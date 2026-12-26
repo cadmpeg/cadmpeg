@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Admit straight edge endpoint bounds and cache-first spring support relations.
 
-use crate::history_records::fast_map::FastMap;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_ir::geometry::curve_payloads::SpringCurvePayload;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::surface_curves::SpringLayout;
@@ -12,18 +13,15 @@ use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-/// What the admission of one record leaves unstated.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Note {
-    /// A support side of the procedural curve `curve` keeps its native
-    /// support fields without a neutral surface chart.
-    SupportChart { curve: String, side: usize },
-    /// The spring curve `curve` keeps native support pcurves whose endpoint
-    /// relation is unresolved.
-    SpringPcurve { curve: String },
-    /// The vertex at end `end` of the edge `edge` lies off the edge's line.
-    /// `retained` states that the end keeps its stored parameter rather than
-    /// the vertex's projection onto the line.
+    SupportChart {
+        curve: String,
+        side: usize,
+    },
+    SpringPcurve {
+        curve: String,
+    },
     LineEndpointOffCarrier {
         edge: String,
         end: usize,
@@ -32,7 +30,6 @@ pub(crate) enum Note {
 }
 
 impl Note {
-    /// The record the note names.
     pub(crate) fn record(&self) -> &str {
         match self {
             Self::LineEndpointOffCarrier { edge, .. } => edge,
@@ -40,7 +37,6 @@ impl Note {
         }
     }
 
-    /// The loss of the note for the record whose key is `key`.
     pub(crate) fn loss(&self, key: &str) -> LossNote {
         match self {
             Self::LineEndpointOffCarrier { end, retained, .. } => {
@@ -62,7 +58,6 @@ impl Note {
     }
 }
 
-/// Admits the geometry of `ir`, and pushes to `losses` one loss per note.
 pub(crate) fn admit(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -74,8 +69,6 @@ pub(crate) fn admit(
     Ok(projected)
 }
 
-/// Admits the geometry of `ir`, and pushes to `notes` what the admission of
-/// each record leaves unstated.
 pub(crate) fn admit_noted(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -99,26 +92,18 @@ pub(crate) fn admit_noted(
     Ok(projected)
 }
 
-/// What the admission of the geometry of a model gives: the projection of
-/// each edge, in edge order, the support notes of each procedural curve, in
-/// order, and the procedural curves whose spring definition a support check
-/// replaces.
 pub(crate) struct Admission {
     pub(crate) edges: Vec<Projection>,
     pub(crate) supports: Vec<Vec<Note>>,
-    /// The slots of the replaced spring definitions, in order.
     pub(crate) replaced: Vec<usize>,
 }
 
-/// What the projection of the endpoints of one edge onto its line gives.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Projection {
-    /// The number of its endpoints that the projection moves.
     pub(crate) projected: usize,
     pub(crate) notes: Vec<Note>,
 }
 
-/// Admits the geometry of `ir`, as [`admit_noted`] does, by part.
 pub(crate) fn admit_parts(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -154,14 +139,11 @@ pub(crate) fn admit_parts(
     })
 }
 
-/// Whether `curve` is a spring whose cache comes first.
 pub(crate) fn cache_first(curve: &cadmpeg_ir::geometry::ProceduralCurve) -> bool {
     matches!(curve.definition(), ProceduralCurveDefinition::Spring(spring)
         if matches!(spring.layout(), SpringLayout::CacheFirst { .. }))
 }
 
-/// Pushes to `notes` each support side of `curve` that keeps its native
-/// support fields without a neutral surface chart.
 pub(crate) fn support_notes(curve: &cadmpeg_ir::geometry::ProceduralCurve, notes: &mut Vec<Note>) {
     for side in curve.unmapped_support_sides() {
         notes.push(Note::SupportChart {
@@ -205,8 +187,6 @@ fn check_spring_candidate(
     Ok(Some((slot, replacement)))
 }
 
-/// The slot and the replacement definition of each cache-first spring of
-/// `ir` whose support pcurves do not meet its cache endpoints.
 pub(crate) fn spring_supports(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -234,29 +214,12 @@ pub(crate) fn spring_supports(
         };
         candidates.push((slot, curve, owner));
     }
-    let mut replacements = Vec::new();
-    let workers = cadmpeg_core::parallelism().min(candidates.len());
-    let mut done = 0;
-    if workers > 1 && candidates.len() >= 2 {
-        let forks = ctx.fork_each(workers, &candidates, |local, &(slot, curve, owner)| {
-            Some(check_spring_candidate(local, &index, slot, curve, owner))
-        });
-        for forked in forks {
-            if !ctx.commit_fork(&forked) {
-                break;
-            }
-            done += 1;
-            if let Some(replacement) = forked.value? {
-                replacements.push(replacement);
-            }
-        }
-    }
-    for &(slot, curve, owner) in &candidates[done..] {
-        if let Some(replacement) = check_spring_candidate(ctx, &index, slot, curve, owner)? {
-            replacements.push(replacement);
-        }
-    }
-    Ok(replacements)
+    let replacements = ctx.try_map_ordered_with(
+        Schedule::at_once(cadmpeg_core::parallelism()),
+        &candidates,
+        |ctx, &(slot, curve, owner)| check_spring_candidate(ctx, &index, slot, curve, owner),
+    )?;
+    Ok(replacements.into_iter().flatten().collect())
 }
 
 #[cfg(test)]
@@ -274,8 +237,6 @@ pub(crate) fn project_line_endpoints(
     Ok(projected)
 }
 
-/// Projects the endpoints of each edge of `ir` onto its line carrier, and
-/// gives the projection of each edge, in edge order.
 fn project_edges(ir: &mut CadIr) -> Result<Vec<Projection>, CodecError> {
     let curves = ir
         .geometry
@@ -307,13 +268,10 @@ fn project_edges(ir: &mut CadIr) -> Result<Vec<Projection>, CodecError> {
         });
         compute_edge_projection(edge, linear, line, ends.unwrap_or_default())
     };
-    let computed = if ir.geometry.edges.len() >= 256 && cadmpeg_core::parallelism() > 1 {
-        crate::scoped::ordered(ir.geometry.edges.len(), |idx| {
-            project_one(&ir.geometry.edges[idx])
-        })
-    } else {
-        ir.geometry.edges.iter().map(project_one).collect()
-    };
+    let edges = &ir.geometry.edges;
+    let computed = Schedule::at_once(cadmpeg_core::parallelism())
+        .when(edges.len() >= 256)
+        .map(edges.len(), |at| project_one(&edges[at]));
     let mut projections = Vec::with_capacity(computed.len());
     for (edge, (parameters, projection)) in ir.geometry.edges.iter_mut().zip(computed) {
         if let Some(parameters) = parameters {
@@ -326,7 +284,6 @@ fn project_edges(ir: &mut CadIr) -> Result<Vec<Projection>, CodecError> {
     Ok(projections)
 }
 
-/// The line of `curve`, where it is a solved line.
 pub(crate) fn line(
     curve: &cadmpeg_ir::geometry::Curve,
 ) -> Option<&cadmpeg_ir::geometry::analytic::LineCurve> {
@@ -338,7 +295,6 @@ pub(crate) fn line(
     }
 }
 
-/// An end of an edge: its vertex, and the point of the vertex.
 pub(crate) type End<'a> = Option<(
     &'a cadmpeg_ir::topology::Vertex,
     Option<&'a cadmpeg_ir::topology::Point>,
@@ -349,16 +305,6 @@ pub(crate) type End<'a> = Option<(
 /// not the vertex, misses (CADIR §2.3).
 const OFF_RANGE_FACTOR: f64 = 2.0;
 
-/// Projects the endpoints of `edge` onto `line`, the line of its curve,
-/// where `ends` holds its start and end and `linear` is the linear
-/// tolerance of the model. A stored parameter whose line point misses the
-/// end's vertex beyond the tolerance in force gives way to the vertex's
-/// orthogonal projection onto the line where the vertex lies on the line
-/// within that tolerance, or where the stored point misses the vertex by more
-/// than [`OFF_RANGE_FACTOR`] times the vertex's distance from the line. Where
-/// the projections would leave the range unordered, every stored parameter is
-/// kept. Each end whose vertex lies off the line beyond the tolerance is
-/// noted.
 fn compute_edge_projection(
     edge: &cadmpeg_ir::topology::Edge,
     linear: f64,
@@ -377,7 +323,6 @@ fn compute_edge_projection(
     let stored = range.get();
     let mut parameters = stored;
     let mut projected = 0;
-    // Each end off the line, and whether its projection supersedes it.
     let mut off = Vec::new();
     for (end, found) in ends.into_iter().enumerate() {
         let Some((vertex, point)) = found else {

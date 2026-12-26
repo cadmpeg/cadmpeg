@@ -88,28 +88,29 @@ Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg 
 
 <!-- generated: capability-lines -->
 
-| Format                                                                                                        | Level | Stage          | Write |
-| ------------------------------------------------------------------------------------------------------------- | ----- | -------------- | ----- |
-| [IGES](docs/format-support.md#iges)                                                                           | L9    | Writes back    | Yes   |
-| [STEP Part 21](docs/format-support.md#step-part-21)                                                           | L8    | Full document  | Yes   |
-| [FreeCAD `.FCStd`](docs/format-support.md#freecad-fcstd)                                                      | L5    | Shape complete | Yes   |
-| [Fusion 360 `.f3d`](docs/format-support.md#fusion-360-f3d)                                                    | L5    | Shape complete | Yes   |
-| [SolidCraft `.sc` and `.solidcraft`](docs/format-support.md#solidcraft-sc-and-solidcraft)                     | L5    | Shape complete | Yes   |
-| [Alibre Design `.AD_PRT` and `.AD_ASM`](docs/format-support.md#alibre-design-ad_prt-and-ad_asm)               | L4    | Design records | No    |
-| [Onshape bundle](docs/format-support.md#onshape-bundle)                                                       | L4    | Design records | No    |
-| [SolidWorks `.sldprt`](docs/format-support.md#solidworks-sldprt)                                              | L4    | Design records | Yes   |
-| [ASM/ACIS bare `.sat`/`.smt`/`.smb`/`.sab` streams](docs/format-support.md#asmacis-bare-satsmtsmbsab-streams) | L3    | Model          | No    |
-| [Autodesk Inventor `.ipt` and `.iam`](docs/format-support.md#autodesk-inventor-ipt-and-iam)                   | L3    | Model          | No    |
-| [CATIA V5 `.CATPart`](docs/format-support.md#catia-v5-catpart)                                                | L3    | Model          | No    |
-| [Creo View `.pvz`](docs/format-support.md#creo-view-pvz)                                                      | L3    | Model          | No    |
-| [IronCAD `.ics`](docs/format-support.md#ironcad-ics)                                                          | L3    | Model          | No    |
-| [Rhino `.3dm`](docs/format-support.md#rhino-3dm)                                                              | L3    | Model          | Yes   |
-| [Siemens NX `.prt`](docs/format-support.md#siemens-nx-prt)                                                    | L3    | Model          | No    |
-| [OpenUSD layers](docs/format-support.md#openusd-layers)                                                       | L2    | Geometry       | Yes   |
-| [Solid Edge `.par`, `.psm`, and `.asm`](docs/format-support.md#solid-edge-par-psm-and-asm)                    | L2    | Geometry       | No    |
-| [SolidWorks eDrawings `.eprt` and `.easm`](docs/format-support.md#solidworks-edrawings-eprt-and-easm)         | L2    | Geometry       | No    |
-| [Creo Parametric `.prt`](docs/format-support.md#creo-parametric-prt)                                          | L1    | Opened         | No    |
-| [Parasolid transmit files](docs/format-support.md#parasolid-transmit-files)                                   | L0    | Parsed         | Yes   |
+| Format                                                                                                               | Level | Stage          | Write |
+| -------------------------------------------------------------------------------------------------------------------- | ----- | -------------- | ----- |
+| [IGES](docs/format-support.md#iges)                                                                                  | L9    | Writes back    | Yes   |
+| [STEP Part 21](docs/format-support.md#step-part-21)                                                                  | L8    | Full document  | Yes   |
+| [FreeCAD `.FCStd`](docs/format-support.md#freecad-fcstd)                                                             | L5    | Shape complete | Yes   |
+| [Fusion 360 `.f3d`](docs/format-support.md#fusion-360-f3d)                                                           | L5    | Shape complete | Yes   |
+| [SolidCraft `.sc` and `.solidcraft`](docs/format-support.md#solidcraft-sc-and-solidcraft)                            | L5    | Shape complete | Yes   |
+| [Alibre Design `.AD_PRT` and `.AD_ASM`](docs/format-support.md#alibre-design-ad_prt-and-ad_asm)                      | L4    | Design records | No    |
+| [Onshape bundle](docs/format-support.md#onshape-bundle)                                                              | L4    | Design records | No    |
+| [SolidWorks `.sldprt`](docs/format-support.md#solidworks-sldprt)                                                     | L4    | Design records | Yes   |
+| [ASM/ACIS bare `.sat`/`.smt`/`.smb`/`.sab` streams](docs/format-support.md#asmacis-bare-satsmtsmbsab-streams)        | L3    | Model          | No    |
+| [Autodesk Inventor `.ipt` and `.iam`](docs/format-support.md#autodesk-inventor-ipt-and-iam)                          | L3    | Model          | No    |
+| [CATIA V5 `.CATPart`](docs/format-support.md#catia-v5-catpart)                                                       | L3    | Model          | No    |
+| [Creo View `.pvz`](docs/format-support.md#creo-view-pvz)                                                             | L3    | Model          | No    |
+| [IronCAD `.ics`](docs/format-support.md#ironcad-ics)                                                                 | L3    | Model          | No    |
+| [Rhino `.3dm`](docs/format-support.md#rhino-3dm)                                                                     | L3    | Model          | Yes   |
+| [Siemens NX `.prt`](docs/format-support.md#siemens-nx-prt)                                                           | L3    | Model          | No    |
+| [OpenUSD layers](docs/format-support.md#openusd-layers)                                                              | L2    | Geometry       | Yes   |
+| [Solid Edge `.par`, `.psm`, and `.asm`](docs/format-support.md#solid-edge-par-psm-and-asm)                           | L2    | Geometry       | No    |
+| [SolidWorks eDrawings `.eprt`, `.easm`, and `.edrw`](docs/format-support.md#solidworks-edrawings-eprt-easm-and-edrw) | L2    | Geometry       | No    |
+| [Creo Parametric `.prt`](docs/format-support.md#creo-parametric-prt)                                                 | L1    | Opened         | No    |
+| [Parasolid transmit files](docs/format-support.md#parasolid-transmit-files)                                          | L0    | Parsed         | Yes   |
+| [Shapr3D `.shapr`](docs/format-support.md#shapr3d-shapr)                                                             | L0    | Parsed         | No    |
 
 <!-- /generated: capability-lines -->
 

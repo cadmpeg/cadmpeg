@@ -7,30 +7,29 @@ use crate::container::ContainerScan;
 use crate::design::decode::meta::{
     metadata_for_bulk_stream, scan_design_primary_frames, DesignPrimaryFrame,
 };
-use crate::ids::design_segment;
 use crate::layout::fixed_pipe_operation_prefix as compact;
 use crate::layout::legacy_pipe_operation_prefix as legacy;
 use crate::layout::pipe_section_frame as section_frame;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::path_features::pipe::{self, PipeIndex};
-use crate::records::feature::path_features::{
-    DesignPipeConstruction, DesignPipePointSelection, DesignPipeSection,
-};
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
-};
-use crate::records::feature::work_geometry::DesignWorkPointConstruction;
-use crate::records::parameters::DesignParameterOwner;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::design_segment;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::path_features::pipe::{self, PipeIndex};
+use cadmpeg_f3d_native::records::feature::path_features::{
+    DesignPipeConstruction, DesignPipePointSelection, DesignPipeSection,
+};
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointConstruction;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use std::collections::{HashMap, HashSet};
 
-/// Native records a Pipe binding joins.
 pub(crate) struct PipeSources<'a> {
     pub(crate) types: &'a [SegmentType],
     pub(crate) headers: &'a [DesignRecordHeader],
@@ -39,22 +38,21 @@ pub(crate) struct PipeSources<'a> {
 }
 
 #[derive(Debug)]
-struct PipeObservation {
-    pub(crate) prefix: Option<PipePrefix>,
-    pub(crate) owners: [Vec<u32>; 4],
-    pub(crate) points: Vec<DesignWorkPointConstruction>,
-    pub(crate) point_records: Vec<u32>,
-    pub(crate) prefix_references: Vec<(u32, u64)>,
-    pub(crate) section: Option<DesignPipeSection>,
+struct PipeReading {
+    prefix: Option<PipePrefix>,
+    prefix_references: Vec<(u32, u64)>,
+    points: Vec<DesignWorkPointConstruction>,
+    section: Option<DesignPipeSection>,
+    construction: Option<DesignPipeConstruction>,
 }
 
-fn observe_scope(
+fn read_scope(
     bytes: &[u8],
     scope: &DesignParameterScope,
     frames: &HashMap<u64, Option<&DesignPrimaryFrame<'_>>>,
     records: &IndexedRecordOffsets,
     index: &PipeIndex<'_>,
-) -> Option<PipeObservation> {
+) -> Option<PipeReading> {
     let frame = |id: u32| frames.get(&u64::from(id)).copied().flatten();
     let own = frame(scope.record_index)?;
     if !pipe::is_pipe(own.design_type)
@@ -68,152 +66,174 @@ fn observe_scope(
         return None;
     }
     let segment = design_segment(&scope.id)?;
-    let mut observation = PipeObservation {
-        prefix: pipe_prefix(bytes.get(..table)?, own.start),
-        owners: std::array::from_fn(|_| Vec::new()),
-        points: Vec::new(),
-        point_records: Vec::new(),
-        prefix_references: Vec::new(),
-        section: None,
-    };
-    for id in scope.reference_members().values().copied() {
+    let mut exact = own.class_tag == scope.class_tag;
+
+    let mut lanes = Vec::new();
+    let mut point_records = Vec::new();
+    let mut points = Vec::new();
+    let mut settings = Vec::new();
+    let members = scope.reference_members();
+    for id in members.values().copied() {
         let Some(selected) = frame(id) else {
+            exact = false;
             continue;
         };
         if pipe::is_scalar(selected.design_type) {
-            let Some(scalar) = exact_fixed_scalar(bytes, records, id) else {
-                continue;
-            };
-            let Some(owner) = index.owner(segment, id) else {
-                continue;
-            };
-            let ordinal = usize::from(scalar.ordinal);
-            if ordinal < 4
-                && scalar.owner_record_index == Some(scope.record_index)
-                && scalar.start == u64_from_index(selected.start)
-                && scalar.end == u64_from_index(selected.member_end)
-                && scalar.value.get().to_bits() == owner.evaluated_value().get().to_bits()
-                && scalar.value_offset == owner.evaluated_value_offset()
-                && owner.byte_offset() == scalar.start
-                && owner.byte_offset().checked_add(owner.frame_length()) == Some(scalar.end)
-                && owner.local_ordinal() == u32::from(scalar.ordinal)
-                && owner.scope_record_index() == scope.record_index
-            {
-                observation.owners[ordinal].push(id);
+            if let Some((ordinal, owner)) = scalar_owner(
+                bytes,
+                scope,
+                selected,
+                records,
+                index.owner(segment, id),
+                id,
+            ) {
+                exact &= owner.class_tag() == &selected.class_tag;
+                lanes.push((ordinal, id));
+            } else {
+                exact = false;
             }
+        } else if pipe::is_settings(selected.design_type) {
+            settings.push(id);
         } else if pipe::is_point(selected.design_type) {
-            observation.point_records.push(id);
-            let types = crate::design::decode::meta::StreamTypes::from_iter([(
-                u64::from(id),
-                (
-                    selected.design_type.type_guid.as_str(),
-                    selected.design_type.version,
-                ),
-            )]);
-            if let Some(point) =
-                exact_point_data_construction(bytes, records, std::iter::once(&id), &types).filter(
-                    |point| {
-                        point.point_record_byte_offset == u64_from_index(selected.start)
-                            && records.frames(id).any(|(start, end)| {
-                                start == selected.start && end == selected.member_end
-                            })
-                    },
-                )
-            {
-                observation.points.push(point);
+            point_records.push(id);
+            if let Some(point) = point_data(bytes, records, selected, id) {
+                points.push(point);
+            } else {
+                exact = false;
             }
         }
     }
-    if let Some(start) = observation.prefix.as_ref().and_then(|prefix| {
+    exact &= point_records.len() <= 1 && lanes.iter().map(|(ordinal, _)| *ordinal).eq(0..4);
+    lanes.sort_unstable();
+    let lanes = match lanes[..] {
+        [(0, forward), (1, reverse), (2, size), (3, thickness)] => {
+            Some([forward, reverse, size, thickness])
+        }
+        _ => None,
+    };
+
+    let mut claimed = lanes
+        .iter()
+        .flatten()
+        .chain(&settings)
+        .copied()
+        .collect::<HashSet<_>>();
+    let mut paths = Vec::new();
+    for group in index.groups(segment, scope.record_index) {
+        exact &= frame(group.record_index).is_some_and(|selected| {
+            u64_from_index(selected.start) == group.byte_offset
+                && u64_from_index(selected.member_end) == group.paired_byte_offset
+                && selected.class_tag == group.class_tag
+        });
+        claimed.insert(group.record_index);
+        claimed.extend(group.members().iter().map(|member| member.value));
+        if group.role() == DesignOperandRole::ROLE_0X5 {
+            paths.push(group.record_index);
+        }
+    }
+
+    let prefix = pipe_prefix(bytes.get(..table)?, own.start);
+    let after_prefix = prefix.as_ref().and_then(|prefix| {
         usize::try_from(prefix.opaque_post_operation_offset)
             .ok()?
             .checked_add(2)
-    }) {
-        for at in start..table {
-            if at.checked_add(11).is_some_and(|end| end <= table) {
-                if let Some(id) = marked_record_reference(bytes, at) {
-                    observation
-                        .prefix_references
-                        .push((id, u64_from_index(at + 1)));
-                }
-            }
+    });
+    let prefix_references = after_prefix
+        .into_iter()
+        .flat_map(|after_prefix| after_prefix..table)
+        .filter(|at| at.checked_add(11).is_some_and(|end| end <= table))
+        .filter_map(|at| Some((marked_record_reference(bytes, at)?, u64_from_index(at + 1))))
+        .collect::<Vec<_>>();
+
+    let actual = members.values().copied().collect::<HashSet<_>>();
+    let section = match (after_prefix, lanes, &settings[..], &paths[..]) {
+        (Some(after_prefix), Some(lanes), [settings], [path])
+            if point_records.is_empty() && actual.len() == members.len() && actual == claimed =>
+        {
+            section_frame_shape(bytes, table, after_prefix, lanes, *settings, *path)
         }
+        _ => None,
+    };
+
+    let mut reading = PipeReading {
+        prefix,
+        prefix_references,
+        points,
+        section,
+        construction: None,
+    };
+    if let Some(lanes) = lanes.filter(|_| exact) {
+        reading.construction = construction(&reading, lanes)
+            .filter(|construction| index.check_relation(scope, construction).is_some());
     }
-    observation.section = observe_section(bytes, table, scope, frames, index, &observation);
-    Some(observation)
+    Some(reading)
 }
 
-fn observe_section(
+fn construction(reading: &PipeReading, record_indexes: [u32; 4]) -> Option<DesignPipeConstruction> {
+    let mut construction = reading.prefix.as_ref()?.construction()?;
+    construction.record_indexes = record_indexes;
+    construction.section = reading.section;
+    if let Some(point_data) = reading.points.first() {
+        let mut named = reading
+            .prefix_references
+            .iter()
+            .filter(|(id, _)| *id == point_data.point_record_index);
+        let (_, prefix_reference_offset) = *named.next()?;
+        if named.next().is_some() {
+            return None;
+        }
+        construction.point_selection = Some(DesignPipePointSelection {
+            prefix_reference_offset,
+            point_data: point_data.clone(),
+        });
+    }
+    Some(construction)
+}
+
+fn scalar_owner<'a>(
     bytes: &[u8],
-    table: usize,
     scope: &DesignParameterScope,
-    frames: &HashMap<u64, Option<&DesignPrimaryFrame<'_>>>,
-    index: &PipeIndex<'_>,
-    observation: &PipeObservation,
-) -> Option<DesignPipeSection> {
-    if !observation.point_records.is_empty() {
-        return None;
-    }
-    let [Some(forward), Some(reverse), Some(size), Some(thickness)] =
-        std::array::from_fn(|ordinal| match observation.owners[ordinal].as_slice() {
-            [id] => Some(*id),
-            _ => None,
-        })
-    else {
-        return None;
-    };
-    let owners = [forward, reverse, size, thickness];
-    let settings = scope
-        .reference_members()
-        .values()
-        .copied()
-        .filter(|id| {
-            frames
-                .get(&u64::from(*id))
-                .copied()
-                .flatten()
-                .is_some_and(|frame| pipe::is_settings(frame.design_type))
-        })
-        .collect::<Vec<_>>();
-    let [settings] = settings.as_slice() else {
-        return None;
-    };
-    let groups = index
-        .groups(design_segment(&scope.id)?, scope.record_index)
-        .collect::<Vec<_>>();
-    let paths = groups
-        .iter()
-        .filter(|group| group.role() == DesignOperandRole::ROLE_0X5)
-        .collect::<Vec<_>>();
-    let [path] = paths.as_slice() else {
-        return None;
-    };
-    let mut claimed = HashSet::from(owners);
-    claimed.insert(*settings);
-    for group in &groups {
-        claimed.insert(group.record_index);
-        claimed.extend(group.members().iter().map(|member| member.value));
-    }
-    let actual = scope
-        .reference_members()
-        .values()
-        .copied()
-        .collect::<HashSet<_>>();
-    if actual.len() != scope.reference_members().len() || actual != claimed {
-        return None;
-    }
-    section_frame_shape(
-        bytes,
-        table,
-        observation.prefix.as_ref()?.opaque_post_operation_offset,
-        owners,
-        *settings,
-        path.record_index,
-    )
+    selected: &DesignPrimaryFrame<'_>,
+    records: &IndexedRecordOffsets,
+    owner: Option<&'a DesignParameterOwner>,
+    id: u32,
+) -> Option<(u8, &'a DesignParameterOwner)> {
+    let scalar = exact_fixed_scalar(bytes, records, id)?;
+    let owner = owner?;
+    (scalar.ordinal < 4
+        && scalar.owner_record_index == Some(scope.record_index)
+        && scalar.start == u64_from_index(selected.start)
+        && scalar.end == u64_from_index(selected.member_end)
+        && scalar.value.get().to_bits() == owner.evaluated_value().get().to_bits()
+        && scalar.value_offset == owner.evaluated_value_offset()
+        && owner.byte_offset() == scalar.start
+        && owner.byte_offset().checked_add(owner.frame_length()) == Some(scalar.end)
+        && owner.local_ordinal() == u32::from(scalar.ordinal)
+        && owner.scope_record_index() == scope.record_index)
+        .then_some((scalar.ordinal, owner))
 }
 
-/// Bind every Pipe scope whose source framing and complete native relation
-/// are exact. Other Pipe scopes keep no construction.
+fn point_data(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    selected: &DesignPrimaryFrame<'_>,
+    id: u32,
+) -> Option<DesignWorkPointConstruction> {
+    let types = crate::design::decode::meta::StreamTypes::from_iter([(
+        u64::from(id),
+        (
+            selected.design_type.type_guid.as_str(),
+            selected.design_type.version,
+        ),
+    )]);
+    exact_point_data_construction(bytes, records, std::iter::once(&id), &types).filter(|point| {
+        point.point_record_byte_offset == u64_from_index(selected.start)
+            && records
+                .frames(id)
+                .any(|(start, end)| start == selected.start && end == selected.member_end)
+    })
+}
+
 pub(crate) fn bind_constructions(
     scan: &ContainerScan,
     sources: &PipeSources<'_>,
@@ -238,7 +258,7 @@ pub(crate) fn bind_constructions(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? else {
             continue;
         };
@@ -246,7 +266,6 @@ pub(crate) fn bind_constructions(
         let Ok(frames) = scan_design_primary_frames(scan, &entry.name, &meta) else {
             continue;
         };
-        // A record repeated in the primary index has no unique frame.
         let mut indexed = HashMap::new();
         for frame in &frames {
             indexed
@@ -257,16 +276,16 @@ pub(crate) fn bind_constructions(
         let records = scan.design_record_offsets(&entry.name)?;
         for (ordinal, scope) in scopes.iter().enumerate().filter(|(_, scope)| {
             scope.kind() == DesignFeatureKind::Pipe
-                && crate::ids::native_stream(&scope.id) == Some(stream.as_str())
+                && cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream.as_str())
         }) {
-            if let Some(construction) = read_construction(bytes, scope, &indexed, &records, &index)
-            {
+            let Some(reading) = read_scope(bytes, scope, &indexed, &records, &index) else {
+                continue;
+            };
+            if let Some(construction) = reading.construction {
                 bindings.push((ordinal, construction));
-            } else if let Some(observation) =
-                observe_scope(bytes, scope, &indexed, &records, &index)
-            {
+            } else {
                 let mut omitted = Vec::new();
-                if let Some(prefix) = observation.prefix {
+                if let Some(prefix) = reading.prefix {
                     if prefix.operation_value.is_some() {
                         omitted.push("the operation control");
                     }
@@ -277,13 +296,13 @@ pub(crate) fn bind_constructions(
                         omitted.push("the opaque prefix bytes");
                     }
                 }
-                if !observation.prefix_references.is_empty() {
+                if !reading.prefix_references.is_empty() {
                     omitted.push("the prefix references");
                 }
-                if !observation.points.is_empty() {
+                if !reading.points.is_empty() {
                     omitted.push("the point constructions");
                 }
-                if observation.section.is_some() {
+                if reading.section.is_some() {
                     omitted.push("the section frame");
                 }
                 if !omitted.is_empty() {
@@ -305,7 +324,8 @@ pub(crate) fn bind_constructions(
 
 #[derive(Debug, Clone)]
 pub(crate) struct PipePrefix {
-    pub(crate) operation: Option<crate::records::feature::extrude::DesignExtrudeOperation>,
+    pub(crate) operation:
+        Option<cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation>,
     pub(crate) operation_value: Option<u32>,
     pub(crate) operation_offset: u64,
     pub(crate) is_hollow_value: Option<u8>,
@@ -350,159 +370,35 @@ pub(crate) fn pipe_prefix(bytes: &[u8], start: usize) -> Option<PipePrefix> {
     })
 }
 
-fn exact_pipe_prefix(bytes: &[u8], start: usize) -> Option<DesignPipeConstruction> {
-    let prefix = pipe_prefix(bytes, start)?;
-    let is_hollow = match prefix.is_hollow_value? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
-    Some(DesignPipeConstruction {
-        operation: prefix.operation?,
-        operation_offset: prefix.operation_offset,
-        is_hollow,
-        is_hollow_offset: prefix.is_hollow_offset,
-        opaque_post_operation: prefix.opaque_post_operation?,
-        opaque_post_operation_offset: prefix.opaque_post_operation_offset,
-        record_indexes: [0; 4],
-        point_selection: None,
-        section: None,
-    })
+impl PipePrefix {
+    fn construction(&self) -> Option<DesignPipeConstruction> {
+        let is_hollow = match self.is_hollow_value? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        Some(DesignPipeConstruction {
+            operation: self.operation?,
+            operation_offset: self.operation_offset,
+            is_hollow,
+            is_hollow_offset: self.is_hollow_offset,
+            opaque_post_operation: self.opaque_post_operation?,
+            opaque_post_operation_offset: self.opaque_post_operation_offset,
+            record_indexes: [0; 4],
+            point_selection: None,
+            section: None,
+        })
+    }
 }
 
-fn read_construction(
-    bytes: &[u8],
-    scope: &DesignParameterScope,
-    frames: &HashMap<u64, Option<&DesignPrimaryFrame<'_>>>,
-    records: &IndexedRecordOffsets,
-    index: &PipeIndex<'_>,
-) -> Option<DesignPipeConstruction> {
-    let frame = |id: u32| frames.get(&u64::from(id)).copied().flatten();
-    let own = frame(scope.record_index)?;
-    if !pipe::is_pipe(own.design_type)
-        || u64_from_index(own.start) != scope.byte_offset()
-        || u64_from_index(own.member_end) != scope.paired_byte_offset()
-        || own.class_tag != scope.class_tag
-    {
-        return None;
-    }
-    let segment = design_segment(&scope.id)?;
-    let start = usize::try_from(scope.byte_offset()).ok()?;
-    let table = usize::try_from(scope.reference_count_offset()).ok()?;
-    let mut construction = exact_pipe_prefix(bytes.get(..table)?, start)?;
-    let mut lanes = 0_usize;
-    let mut point = None;
-    for id in scope.reference_members().values().copied() {
-        let selected = frame(id)?;
-        if pipe::is_scalar(selected.design_type) {
-            let scalar = exact_fixed_scalar(bytes, records, id)?;
-            let owner = index.owner(segment, id)?;
-            if lanes >= 4
-                || usize::from(scalar.ordinal) != lanes
-                || scalar.owner_record_index != Some(scope.record_index)
-                || scalar.start != u64_from_index(selected.start)
-                || scalar.end != u64_from_index(selected.member_end)
-                || scalar.value.get().to_bits() != owner.evaluated_value().get().to_bits()
-                || scalar.value_offset != owner.evaluated_value_offset()
-                || owner.byte_offset() != scalar.start
-                || owner.byte_offset().checked_add(owner.frame_length()) != Some(scalar.end)
-                || owner.class_tag() != &selected.class_tag
-                || owner.local_ordinal() != u32::from(scalar.ordinal)
-                || owner.scope_record_index() != scope.record_index
-            {
-                return None;
-            }
-            construction.record_indexes[lanes] = id;
-            lanes += 1;
-        } else if pipe::is_point(selected.design_type) && point.replace((id, selected)).is_some() {
-            return None;
-        }
-    }
-    if lanes != 4 {
-        return None;
-    }
-    let mut paths = Vec::new();
-    for group in index.groups(segment, scope.record_index) {
-        let selected = frame(group.record_index)?;
-        if u64_from_index(selected.start) != group.byte_offset
-            || u64_from_index(selected.member_end) != group.paired_byte_offset
-            || selected.class_tag != group.class_tag
-        {
-            return None;
-        }
-        if group.role() == DesignOperandRole::ROLE_0X5 {
-            paths.push(group.record_index);
-        }
-    }
-    let settings = scope
-        .reference_members()
-        .values()
-        .copied()
-        .filter(|id| frame(*id).is_some_and(|selected| pipe::is_settings(selected.design_type)))
-        .collect::<Vec<_>>();
-    if let (None, [settings], [path]) = (point, settings.as_slice(), paths.as_slice()) {
-        construction.section = section_frame_shape(
-            bytes,
-            table,
-            construction.opaque_post_operation_offset,
-            construction.record_indexes,
-            *settings,
-            *path,
-        );
-    }
-    if let Some((id, selected)) = point {
-        let types = crate::design::decode::meta::StreamTypes::from_iter([(
-            u64::from(id),
-            (
-                selected.design_type.type_guid.as_str(),
-                selected.design_type.version,
-            ),
-        )]);
-        let point_data =
-            exact_point_data_construction(bytes, records, std::iter::once(&id), &types)?;
-        if point_data.point_record_byte_offset != u64_from_index(selected.start)
-            || !records
-                .frames(id)
-                .any(|(start, end)| start == selected.start && end == selected.member_end)
-        {
-            return None;
-        }
-        // Exactly one marked reference between the prefix and the reference
-        // table names the point-data record.
-        let after_prefix = usize::try_from(construction.opaque_post_operation_offset)
-            .ok()?
-            .checked_add(2)?;
-        let mut prefix_reference_offset = None;
-        for at in after_prefix..table {
-            if at.checked_add(11).is_some_and(|after| after <= table)
-                && marked_record_reference(bytes, at) == Some(id)
-                && prefix_reference_offset
-                    .replace(u64_from_index(at + 1))
-                    .is_some()
-            {
-                return None;
-            }
-        }
-        construction.point_selection = Some(DesignPipePointSelection {
-            prefix_reference_offset: prefix_reference_offset?,
-            point_data,
-        });
-    }
-    index.check_relation(scope, &construction)?;
-    Some(construction)
-}
-
-/// Read the section shape when the section frame after the prefix names
-/// exactly the scalar owners and settings record, then the path group.
 fn section_frame_shape(
     bytes: &[u8],
     table: usize,
-    opaque_offset: u64,
+    start: usize,
     owners: [u32; 4],
     settings: u32,
     path: u32,
 ) -> Option<DesignPipeSection> {
-    let start = usize::try_from(opaque_offset).ok()?.checked_add(2)?;
     let frame = bytes.get(start..table)?;
     if frame.len() < section_frame::LEN {
         return None;

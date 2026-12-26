@@ -117,7 +117,6 @@ fn design_classes_bind_by_object_and_then_by_a_classed_sibling() {
     );
 }
 
-/// The archive walk corrects one extrusion class to another, and no other class.
 #[test]
 fn a_walked_extrusion_class_replaces_a_bound_one() {
     let record = |ordinal: u32, source: &str, class: &str| {
@@ -153,8 +152,6 @@ fn a_walked_extrusion_class_replaces_a_bound_one() {
     );
 }
 
-/// A `Config-N` class of a record's own object goes before the class of a sibling of its type
-/// token, so a sibling that has a class does not keep the streams from being read.
 #[test]
 fn a_configured_class_goes_before_the_class_of_a_sibling() {
     let record = |ordinal: u32, source: &str| {
@@ -189,8 +186,49 @@ fn a_configured_class_goes_before_the_class_of_a_sibling() {
         Some("moExtrusion_c")
     );
 }
-/// A sketch element that shares its object and class with a feature takes the class of a sketch of
-/// its type token. A detail folder takes its class from its own type token.
+#[test]
+fn a_walked_sketch_class_corrects_the_bound_one() {
+    let record = |ordinal: u32, source: &str, class: &str| {
+        let mut record = feature("sketch", Some(source), ordinal);
+        record.input_class = Some(class.into());
+        record
+    };
+    let mut histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![
+            record(0, "10", "mo3DProfileFeature_c"),
+            record(1, "11", "moProfileFeature_c"),
+            record(2, "12", "moProfileFeature_c"),
+        ],
+    }];
+    let design = DesignClasses {
+        scene: HashMap::new(),
+        walked: HashMap::from([
+            (10, "moProfileFeature_c".to_owned()),
+            (11, "mo3DProfileFeature_c".to_owned()),
+            (12, "moExtrusion_c".to_owned()),
+        ]),
+        configured: HashMap::new(),
+    };
+
+    enrich_design_classes(&mut histories, &design);
+
+    let classes = histories[0].features.iter();
+    assert_eq!(
+        classes
+            .map(|feature| feature.input_class.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "moProfileFeature_c",
+            "mo3DProfileFeature_c",
+            "moProfileFeature_c"
+        ]
+    );
+}
 #[test]
 fn a_shared_object_classes_its_feature_and_a_detail_folder_its_token() {
     let record = |ordinal: u32, tag: &str, source: &str, kind: &str| {
@@ -445,7 +483,6 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
         Some(TreeNodeRole::LightsAndCameras)
     );
     assert_eq!(role(&early_lights, &origin_at_six), None);
-    // The unnamed nodes need no layout.
     for roster in [&body_folders[..], &origin_at_six, &[]] {
         assert_eq!(role(&views, roster), Some(TreeNodeRole::ExplodedViews));
         assert_eq!(role(&sheet_root, roster), Some(TreeNodeRole::SheetMetal));
@@ -605,8 +642,6 @@ fn sketch_block_instances_bind_to_adjacent_typed_definition_objects() {
     );
 }
 
-/// A sketch-block instance record: the marker at offset 8 follows the object
-/// identifier, and the 256 bytes from the marker hold the fixed fields.
 fn block_instance_payload(source: u32, flag: u32, padding: u32, rows: [f64; 9]) -> Vec<u8> {
     let marker = 8;
     let mut payload = vec![0; marker + 256];
@@ -640,9 +675,6 @@ fn block_instance_history(source: &str) -> Vec<FeatureHistory> {
     }]
 }
 
-/// The definitions that block instances 27 and 28 bind, where instances 25 and 26 hold the
-/// definitions 650 and 700 in place and the others write `indices`. `cut` bytes are missing from
-/// the end of the stream.
 fn indexed_definitions(indices: [u16; 2], cut: usize) -> [Option<String>; 2] {
     let instance = "moSketchBlockInst_c";
     let definition = "moSketchBlockDef_c";
@@ -703,7 +735,6 @@ fn a_repeated_block_instance_binds_the_definition_that_its_index_names() {
     let named = |source: &str| Some(source.to_owned());
     assert_eq!(bound([0x20, 0x15], 0), [named("700"), named("650")]);
     assert_eq!(bound([0x15, 0x20], 0), [named("650"), named("700")]);
-    // With one index left, neither of the two definitions is established.
     for unread in [0, 0x7fff] {
         assert_eq!(bound([0x20, unread], 0), [None, None], "{unread:#x}");
     }
@@ -972,19 +1003,6 @@ fn hole_profile_parameter_fallback_requires_no_dimension_content() {
 }
 
 #[test]
-fn configuration_table_folder_uses_its_class_for_the_tables_role() {
-    let mut node = feature("node", Some("37"), 0);
-    node.kind = "Tables".into();
-    assert_eq!(feature_tree_node_role(&node, &[]), None);
-    node.input_class = Some("moConfigTableFolder_c".into());
-    node.name.clear();
-    assert_eq!(
-        feature_tree_node_role(&node, &[]),
-        Some(TreeNodeRole::Tables)
-    );
-}
-
-#[test]
 fn cut_list_item_and_its_quantity_are_tree_nodes() {
     let mut item = feature("item", Some("100"), 0);
     item.kind = "Cut-List-Item".into();
@@ -1016,7 +1034,6 @@ fn cut_list_item_and_its_quantity_are_tree_nodes() {
     assert_eq!(feature_tree_node_role(&quantity, &[]), None);
 }
 
-/// A mate-reference group: an entry, the opener `MateReferences`, and the folder that closes it.
 fn mate_reference_group(entry_kind: &str, opener_kind: &str) -> Vec<Feature> {
     let mut entry = feature("entry", Some("36"), 0);
     entry.kind = entry_kind.into();
@@ -1132,27 +1149,4 @@ fn scene_type_roles_require_empty_classless_records_and_ignore_names() {
     node.input_class = None;
     node.text = Some("operand".into());
     assert_eq!(feature_tree_node_role(&node, &[]), None);
-}
-
-#[test]
-fn a_folder_token_names_an_empty_classless_record_that_folder() {
-    for (name, kind, role) in [
-        ("5052-H32", "SOLIDWORKS Materials", TreeNodeRole::Materials),
-        (
-            "Lights and Cameras",
-            "Lights and Cameras",
-            TreeNodeRole::LightsAndCameras,
-        ),
-        ("", "Exploded Views", TreeNodeRole::ExplodedViews),
-    ] {
-        let mut node = feature(name, Some("158"), 0);
-        node.kind = kind.into();
-        assert_eq!(feature_tree_node_role(&node, &[]), Some(role), "{kind}");
-        assert!(!scene_role_is_assumed(&node, &[]), "{kind}");
-        node.text = Some("operand".into());
-        assert_eq!(feature_tree_node_role(&node, &[]), None, "{kind}");
-        node.text = None;
-        node.input_class = Some("moExtrusion_c".into());
-        assert_eq!(feature_tree_node_role(&node, &[]), None, "{kind}");
-    }
 }

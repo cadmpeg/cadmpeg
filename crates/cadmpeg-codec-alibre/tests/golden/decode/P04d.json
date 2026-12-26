@@ -745,7 +745,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "3[mm]"
+                "text": "0.1181102362204725[in]"
               }
             }
           },
@@ -767,12 +767,6 @@
           },
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 3.0
@@ -786,7 +780,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "1[mm]"
+                "text": "0.0393700787401575[in]"
               }
             }
           },
@@ -808,12 +802,6 @@
           },
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 1.0
@@ -827,7 +815,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "10[mm]"
+                "text": "0.393700787401575[in]"
               }
             }
           },
@@ -917,12 +905,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 10.0
@@ -4891,11 +4873,15 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
+          "source_name": "P04d",
           "storage": {
-            "document": {},
+            "document": {
+              "document_id": "EB37F295-198C-4DEA-B5BD-CAC06A407959"
+            },
             "kind": "file"
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -5232,9 +5218,17 @@
     "source": {
       "attributes": {
         "acis_save_format_version": "3300",
+        "creation_author": "default user",
+        "creation_time": "9 Dec 2026 19:44:53 GMT",
         "kernel_family": "acis",
+        "last_accessed_author": "default user",
+        "last_accessed_time": "9 Dec 2026 19:44:53 GMT",
+        "last_modification_author": "default user",
+        "last_modification_time": "9 Dec 2026 19:44:53 GMT",
+        "minor_version_number": "1",
         "product_family": "Alibre, Inc",
-        "product_version": "ACIS 33.0.1 NT"
+        "product_version": "ACIS 33.0.1 NT",
+        "step_file_version": "PRODUCTVERSION 28,1,1,28227"
       },
       "identity": {
         "dialects": {
@@ -5308,24 +5302,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.dimension-annotation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
           }
         },
-        "message": "state Extrude2: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "state Extrude2: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -5337,7 +5319,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -6302,7 +6284,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "3d831aff213e2d281d15d702b23330667134786c7127fe3bb858224a5a58aac4",
+    "content_digest": "45f73122dd73afd7bc8863c289d79c69054458cac4dc7762f90adfa2363d9b78",
     "decode_digest": "d45c82fe6b98c03d63556987ce9e004ff8a38dec913b5c21f88e94e4d13b79f0",
     "file_digests": {},
     "retained_records": {},

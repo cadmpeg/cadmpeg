@@ -9,11 +9,24 @@ repository.workspace = true
 homepage.workspace = true
 rust-version.workspace = true
 
-# Golden decode snapshots are a repository-side regression asset, not part of
-# the published API. They dominate the packaged crate (66MB of 70MB for the
-# FreeCAD codec) and a registry consumer cannot act on them. CI runs the golden
-# tests from the repository checkout.
-exclude = ["tests/golden/**"]
+# Golden snapshots and repository-only tests are excluded from the published
+# crate. The excluded tests require repo-only `cadmpeg-test-support` and run
+# from the git checkout.
+exclude = [
+  "tests/golden/**",
+  "src/integration_tests/**",
+  "src/integration_tests.rs",
+  "src/test_support/**",
+  "src/test_support.rs",
+  "src/golden_tests/**",
+  "src/golden_tests.rs",
+  "src/**/tests/**",
+  "src/**/tests.rs",
+  "src/**/*_tests/**",
+  "src/**/*_tests.rs",
+  "src/**/test_support/**",
+  "src/**/test_support.rs",
+]
 readme = "README.md"
 documentation = "https://docs.rs/cadmpeg-codec-f3d"
 keywords = ["cad", "fusion-360", "f3d", "brep", "geometry"]
@@ -24,6 +37,7 @@ cadmpeg-asm.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-derive.workspace = true
+cadmpeg-f3d-native.workspace = true
 cadmpeg-ir.workspace = true
 cadmpeg-protein.workspace = true
 zip.workspace = true

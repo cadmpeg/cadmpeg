@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The input states of datum features and the faces that their face recipes
+//! name there.
+//!
+//! The face recipe of a work plane or work axis that stores no history state
+//! of its own is read in the state that the feature before it leaves.
+
+use super::brep_source::{active_brep_face_matches_source, historical_brep_source};
+use super::face_operand_history::{
+    bind_historical_recipe_reference_candidates, historical_recipe_faces,
+};
+use super::feature_states::FeatureStates;
+use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
+use cadmpeg_ir::ids::FaceId;
+use std::collections::HashMap;
+
+#[cfg(test)]
+mod tests;
+
+type RecipeCandidates = (Vec<FaceId>, Vec<FaceId>);
+
+pub(crate) fn bind_datum_face_history(
+    operands: &mut [DesignFaceOperand],
+    scopes: &[DesignParameterScope],
+    timelines: &[DesignFeatureTimeline],
+    recipes: &[ConstructionRecipe],
+    histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
+) -> Result<(), CodecError> {
+    let kinds = [DesignFeatureKind::WorkPlane, DesignFeatureKind::WorkAxis];
+    let order = crate::design::features::ordinals(scopes, timelines);
+    let features = FeatureStates::new(scopes, &order.positions, histories, scope_histories);
+    let datum_scopes = scopes
+        .iter()
+        .filter(|scope| kinds.contains(&scope.kind()) && scope.history_state_id().is_none())
+        .filter_map(|scope| {
+            let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
+            let state = features.before(scope).last()?.left.known()?;
+            Some(((stream, scope.record_index), state))
+        })
+        .collect::<HashMap<_, _>>();
+    if datum_scopes.is_empty() {
+        return Ok(());
+    }
+    let record_indices = recipes
+        .iter()
+        .filter_map(|recipe| Some((recipe.id.as_str(), recipe.record_index?.value)))
+        .collect::<HashMap<_, _>>();
+    let jobs = operands
+        .iter()
+        .enumerate()
+        .filter(|(_, operand)| {
+            operand.recipe_kind == ConstructionRecipeKind::Face
+                && operand.recipe_program == [0, -1]
+                && operand.group_record_index().is_none()
+                && operand.resolved_face_slots.is_empty()
+                && operand.alternate_selector_candidate_faces.is_empty()
+        })
+        .filter_map(|(position, operand)| {
+            let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id)?;
+            let &(history_index, state_index) =
+                datum_scopes.get(&(stream, operand.scope_record_index))?;
+            let record_index = i64::from(*record_indices.get(operand.recipe_id.as_str())?);
+            let same_brep =
+                historical_brep_source(&histories[history_index].id).is_none_or(|source| {
+                    operand
+                        .candidate_faces
+                        .iter()
+                        .all(|face| active_brep_face_matches_source(face, source))
+                });
+            same_brep.then_some((history_index, state_index, (position, record_index)))
+        })
+        .collect::<Vec<_>>();
+    let shared: &[DesignFaceOperand] = operands;
+    let batches = super::binding_histories::visit_histories_with_topology(
+        super::binding_histories::BindingHistories::Shared(histories),
+        jobs,
+        true,
+        |_histories,
+         _h,
+         _s,
+         topology,
+         group,
+         out: &mut Vec<(usize, Result<RecipeCandidates, CodecError>)>| {
+            let mut recipe_topologies = RecipeTopologyCache::default();
+            for (position, record_index) in group {
+                let candidates = (|| -> Result<RecipeCandidates, CodecError> {
+                    let mut references = shared[position].recipe_references.clone();
+                    for reference in &mut references {
+                        bind_historical_recipe_reference_candidates(
+                            reference,
+                            topology,
+                            &mut recipe_topologies,
+                        )?;
+                    }
+                    let faces = historical_recipe_faces(
+                        record_index,
+                        topology,
+                        &mut recipe_topologies,
+                        ReferenceJoin::Named(&references),
+                    )?;
+                    let referenced = references
+                        .iter()
+                        .filter(|reference| reference.design_reference == record_index)
+                        .flat_map(|reference| &reference.candidate_faces)
+                        .collect::<Vec<_>>();
+                    let unreferenced = faces
+                        .iter()
+                        .filter(|face| !referenced.contains(face))
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    Ok((faces, unreferenced))
+                })();
+                out.push((position, candidates));
+            }
+        },
+    );
+    for (position, candidates) in batches.into_iter().flatten() {
+        let (faces, unreferenced) = candidates?;
+        if faces.len() == unreferenced.len() + 1 {
+            operands[position].candidate_faces = faces;
+            operands[position].unreferenced_candidate_faces = unreferenced;
+            operands[position].past_candidate_faces.clear();
+        }
+    }
+    Ok(())
+}

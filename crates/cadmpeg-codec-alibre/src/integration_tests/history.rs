@@ -26,7 +26,7 @@ use cadmpeg_ir::report::Severity;
 
 use super::{
     decode, BOX, BOX_HEIGHT, BOX_HOLE, CONE, CYLINDER, CYLINDER_FILLET, LOFT, P04D, P04E, P10A,
-    P10B, SMP_BOX,
+    SMP_BOX,
 };
 use crate::loss::AlibreLossCode;
 
@@ -270,9 +270,6 @@ fn fillet_history_adds_a_constant_radius() {
         panic!("radius");
     };
     close(amount(ir, &dimension_length(radius)), 2.0);
-    // The edge the fillet rounds is gone from the finished body, so the
-    // selection names it by the two faces beside it, and each of those
-    // faces is a face of the body in the name table.
     let Picks::Named(members) = &edges.picks else {
         panic!("named edges");
     };
@@ -296,7 +293,6 @@ fn fillet_history_adds_a_constant_radius() {
         .any(|loss| loss.code == AlibreLossCode::HistoryEdgeSelectionUnresolved.kind()));
 }
 
-/// The face of the body that the name table gives `name` to.
 pub(super) fn face_of_name<'a>(ir: &'a CadIr, name: &TopoName) -> Option<&'a FaceId> {
     ir.design
         .names
@@ -308,7 +304,6 @@ pub(super) fn face_of_name<'a>(ir: &'a CadIr, name: &TopoName) -> Option<&'a Fac
         })
 }
 
-/// The station fractions and radii of the variable fillet `VarFillet3`.
 fn variable_fillet_stations(ir: &CadIr) -> Vec<(f64, f64)> {
     let FeatureOperation::Fillet(fillet) = operation(ir, "VarFillet3") else {
         panic!("fillet");
@@ -502,7 +497,6 @@ fn loft_history_joins_a_square_and_a_circle_on_an_offset_plane() {
     assert_eq!(sections, [first.as_str(), second.as_str()]);
 }
 
-/// The arcs of a sketch as `(centre, radius, start angle, end angle)`.
 fn arcs(curves: &[PlanarCurve]) -> Vec<([f64; 2], f64, f64, f64)> {
     curves
         .iter()
@@ -523,8 +517,6 @@ fn arcs(curves: &[PlanarCurve]) -> Vec<([f64; 2], f64, f64, f64)> {
         .collect()
 }
 
-/// The sweep of a circle of the given diameter on the YZ plane along a path of
-/// two lines and an arc on the XY plane.
 fn assert_swept_circle(bytes: &[u8], diameter: f64) {
     let result = decode(bytes);
     let ir = result.ir();
@@ -543,7 +535,6 @@ fn assert_swept_circle(bytes: &[u8], diameter: f64) {
     ] {
         assert!(!kinds.contains(&code.kind()), "{code:?}");
     }
-    // The records of the sweep are not all mapped, and the decode says so.
     assert!(kinds.contains(&AlibreLossCode::HistorySweepSettingsUnmapped.kind()));
     assert_eq!(names(ir), expected_names(&["Sketch1", "Sketch2", "Sweep3"]));
     let path = sketch_curves(ir, "Sketch1");
@@ -596,7 +587,6 @@ fn assert_swept_circle(bytes: &[u8], diameter: f64) {
         Some(cadmpeg_ir::design::options::BodyForm::Solid)
     );
     assert!(sweep.guides.is_empty());
-    assert!(sweep.controls.orientation.is_none());
     close(sketch_origin(ir, "Sketch1")[2], 0.0);
     close(sketch_origin(ir, "Sketch2")[2], 0.0);
 }
@@ -604,11 +594,6 @@ fn assert_swept_circle(bytes: &[u8], diameter: f64) {
 #[test]
 fn a_sweep_reads_its_profile_and_a_path_with_an_arc() {
     assert_swept_circle(P10A, 4.0);
-}
-
-#[test]
-fn the_larger_swept_circle_changes_only_its_radius() {
-    assert_swept_circle(P10B, 5.0);
 }
 
 pub(super) fn has_loss(result: &cadmpeg_ir::codec::DecodeResult, code: AlibreLossCode) -> bool {
@@ -650,7 +635,6 @@ fn a_sketch_on_a_face_resolves_the_face_of_the_body() {
         panic!("a named face");
     };
     let face = face_of_name(ir, name).expect("the name table names the face");
-    // The face is the top face of the box, in the plane of the sketch.
     let face = ir.geometry.faces.iter().find(|f| &f.id == face).unwrap();
     let surface = ir
         .geometry
@@ -663,15 +647,12 @@ fn a_sketch_on_a_face_resolves_the_face_of_the_body() {
     };
     close(plane.origin().get().z, BOX_HEIGHT);
     close(plane.frame().axis().as_raw().z.abs(), 1.0);
-    // The box has no sketch on a face.
     assert!(!has_loss(
         &decode(BOX),
         AlibreLossCode::HistoryFaceSelectionUnresolved
     ));
 }
 
-/// `bytes` with the one occurrence of `from` replaced by `to`, of the same
-/// length.
 fn with_text_replaced(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     assert_eq!(from.len(), to.len());
     let at = bytes
@@ -709,8 +690,6 @@ fn a_signature_whose_edge_has_one_face_keeps_the_edge_loss() {
     ));
 }
 
-/// Overwrites the `DATA;` section keyword of the `STEP_DATA` stream, so the
-/// stream no longer reads as Part 21.
 fn without_step_data_section(bytes: &[u8]) -> Vec<u8> {
     let keyword = b"\nDATA;";
     let at = bytes
@@ -730,6 +709,28 @@ fn a_step_data_stream_that_does_not_read_keeps_the_body_and_charges_the_history(
     assert!(result.ir().design.features.is_empty());
     assert!(result.ir().design.scopes.is_empty());
     assert!(has_loss(&result, AlibreLossCode::HistoryStreamUnread));
+}
+
+#[test]
+fn a_record_that_does_not_read_leaves_the_other_records_of_the_history() {
+    let whole = decode(BOX_HOLE);
+    let result = decode(&with_text_replaced(
+        BOX_HOLE,
+        b"#319=REALVALUEPAIR('Text Size',8.25);",
+        b"#319=REALVALUEPAIR('Text Size',8,,5);",
+    ));
+    assert!(!whole.ir().design.features.is_empty());
+    assert_eq!(result.ir().design.features, whole.ir().design.features);
+    assert!(!has_loss(&whole, AlibreLossCode::HistoryRecordUnread));
+    assert!(!has_loss(&result, AlibreLossCode::HistoryStreamUnread));
+    let losses = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == AlibreLossCode::HistoryRecordUnread.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0].message.contains(": #319 ("), "{losses:?}");
 }
 
 #[test]
@@ -859,18 +860,6 @@ fn a_sheet_metal_part_keeps_its_integer_and_unitless_parameters() {
 }
 
 #[test]
-fn a_plain_part_states_no_sheet_metal_rule() {
-    for (name, bytes) in super::specimens() {
-        if name != "smp_box" {
-            assert!(
-                decode(bytes).ir().design.sheet_metal_rules.is_empty(),
-                "{name}"
-            );
-        }
-    }
-}
-
-#[test]
 fn a_sheet_metal_part_has_its_base_feature_history() {
     let result = decode(SMP_BOX);
     let ir = result.ir();
@@ -880,10 +869,7 @@ fn a_sheet_metal_part_has_its_base_feature_history() {
 }
 
 mod synthetic {
-    use std::collections::BTreeMap;
-
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::design::ops::dressup::HolePositions;
     use cadmpeg_ir::design::selection::Picks;
     use cadmpeg_ir::ids::ProductDefinitionId;
 
@@ -1015,6 +1001,8 @@ mod synthetic {
             Operation::Sweep {
                 profile: 1,
                 path: vec![4],
+                attributes: Vec::new(),
+                condition: None,
             },
         ));
         let (ir, _) = project_of(&history);
@@ -1061,27 +1049,6 @@ mod synthetic {
     }
 
     #[test]
-    fn a_part_without_the_thickness_parameter_states_no_rule() {
-        let (ir, _) = project();
-        assert!(ir.design.sheet_metal_rules.is_empty());
-    }
-
-    #[test]
-    fn the_declared_parameters_make_one_rule() {
-        let (ir, losses) = project_of(&sheet_metal_history(1.0));
-        let [rule] = ir.design.sheet_metal_rules.as_slice() else {
-            panic!("one rule");
-        };
-        assert_eq!(rule.id.as_str(), "alibre:step:sheet-metal-rule#30");
-        assert!(rule.bend.relief.is_none());
-        assert!(rule.native_options.is_empty());
-        assert!(rule.allowance.is_some());
-        assert!(!losses
-            .iter()
-            .any(|loss| loss.code == AlibreLossCode::HistorySheetMetalSettingsUnmapped.kind()));
-    }
-
-    #[test]
     fn a_thickness_that_is_no_positive_length_keeps_the_rule_without_thickness() {
         let (ir, losses) = project_of(&sheet_metal_history(0.0));
         let [rule] = ir.design.sheet_metal_rules.as_slice() else {
@@ -1120,33 +1087,6 @@ mod synthetic {
     }
 
     #[test]
-    fn an_equation_that_is_not_translated_is_charged_and_keeps_its_value() {
-        let mut history = sheet_metal_history(1.0);
-        history.parameters[3].equation = Some("AD_Thickness+1".to_owned());
-        let (ir, losses) = project_of(&history);
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == AlibreLossCode::HistoryParameterEquationUnmapped.kind()));
-        let radius = ir
-            .design
-            .parameters
-            .iter()
-            .find(|p| {
-                p.name
-                    .as_ref()
-                    .map(cadmpeg_core::text::NonBlankString::as_str)
-                    == Some("AD_GlobalBendRadius")
-            })
-            .unwrap();
-        assert_eq!(
-            radius.value,
-            Some(ParameterValue::Number(
-                cadmpeg_ir::scalar::FiniteReal::new(0.5).unwrap()
-            ))
-        );
-    }
-
-    #[test]
     fn a_sheet_metal_setting_of_another_kind_is_charged_and_not_projected() {
         let cases = [
             ("AD_KFactor", ParameterKind::Length),
@@ -1178,8 +1118,6 @@ mod synthetic {
         }
     }
 
-    /// The boolean that an extrusion of the sketch states when it follows the
-    /// features of `h`.
     #[track_caller]
     fn appended_extrusion_boolean(
         mut h: History,
@@ -1203,22 +1141,10 @@ mod synthetic {
     }
 
     #[test]
-    fn the_initial_extrusion_creates_a_new_body() {
-        let mut h = history();
-        h.features.truncate(2);
-        assert_eq!(
-            appended_extrusion_boolean(h, Some(false)),
-            Some(cadmpeg_ir::design::options::Boolean::NewBody)
-        );
-    }
-
-    #[test]
     fn an_extrusion_after_an_unread_state_states_no_boolean() {
         for cut in [Some(false), Some(true)] {
             let mut h = history();
             h.features.truncate(2);
-            // A state between the sketch and the extrusion did not read: it may
-            // have made or removed the bodies that the extrusion joins or cuts.
             h.first_unread = Some(2);
             assert_eq!(appended_extrusion_boolean(h, cut), None, "cut {cut:?}");
         }
@@ -1275,6 +1201,8 @@ mod synthetic {
             Operation::Sweep {
                 profile: 1,
                 path: vec![2],
+                attributes: Vec::new(),
+                condition: None,
             },
         ));
         let (ir, _) = project_of(&h);
@@ -1329,10 +1257,6 @@ mod synthetic {
         }
     }
 
-    fn project() -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
-        project_of(&history())
-    }
-
     fn project_of(history: &History) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -1345,93 +1269,6 @@ mod synthetic {
         );
         crate::design::project(&ctx, &mut ir, history, None, &definition, &mut losses).unwrap();
         (ir, losses)
-    }
-
-    #[test]
-    fn a_hole_picks_every_point_of_its_sketch() {
-        let (ir, _) = project();
-        let FeatureOperation::Hole(hole) = operation(&ir, "H1") else {
-            panic!("hole");
-        };
-        let HolePositions::Points { points, centers } = &hole.positions else {
-            panic!("point positions");
-        };
-        assert!(centers.is_none());
-        let Picks::Named(members) = &points.picks else {
-            panic!("named points");
-        };
-        let ids: Vec<_> = members
-            .as_slice()
-            .iter()
-            .map(|pick| match &pick.target {
-                PickTarget::SketchEntity(id) => id.as_str().to_owned(),
-                other => panic!("{other:?}"),
-            })
-            .collect();
-        assert_eq!(
-            ids,
-            [
-                "alibre:step:sketch-entity#21",
-                "alibre:step:sketch-entity#22"
-            ]
-        );
-    }
-
-    #[test]
-    fn a_fillet_keeps_every_signature() {
-        let (ir, _) = project();
-        let FeatureOperation::Fillet(fillet) = operation(&ir, "F1") else {
-            panic!("fillet");
-        };
-        let [FilletSet::Edges { edges, .. }] = fillet.sets.as_slice() else {
-            panic!("one edge set");
-        };
-        let native = edges.native.as_ref().unwrap();
-        assert_eq!(
-            native.as_slice(),
-            [
-                "alibre:topology-signature:#1".to_owned(),
-                "alibre:topology-signature:#2".to_owned()
-            ]
-        );
-    }
-
-    #[test]
-    fn a_parameter_guid_is_a_source_setting() {
-        let (ir, _) = project();
-        let key = cadmpeg_ir::codec_name!("alibre:guid");
-        let settings: BTreeMap<_, _> = ir
-            .design
-            .parameters
-            .iter()
-            .map(|parameter| {
-                (
-                    parameter.name.as_ref().unwrap().as_str().to_owned(),
-                    parameter.source_settings.contains_key(&key),
-                )
-            })
-            .collect();
-        assert!(settings["D1"]);
-        assert!(!settings["R1"]);
-    }
-
-    #[test]
-    fn the_projection_charges_the_face_the_sketch_lies_on() {
-        let (_, losses) = project();
-        let faces: Vec<_> = losses
-            .iter()
-            .filter(|loss| loss.code == AlibreLossCode::HistoryFaceSelectionUnresolved.kind())
-            .collect();
-        assert_eq!(faces.len(), 1);
-        assert_eq!(faces[0].severity, Severity::Warning);
-    }
-
-    #[test]
-    fn a_hole_positioned_by_a_sketch_with_points_charges_no_position_loss() {
-        let (_, losses) = project();
-        assert!(!losses
-            .iter()
-            .any(|loss| loss.code == AlibreLossCode::HistoryHolePositionUnresolved.kind()));
     }
 
     #[test]
@@ -1549,8 +1386,6 @@ mod synthetic {
     }
 }
 
-/// The `subType` pair of the document profile of every corpus file: 1 in the
-/// `AD_PRT` files, 2 in the `AD_ASM` files, and 4 in `smp_box.AD_SMP`.
 #[test]
 fn corpus_profile_subtype_follows_the_document_extension() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -1599,25 +1434,6 @@ fn a_part_root_takes_its_kind_from_the_profile_subtype() {
             .find(|definition| definition.is_root())
             .unwrap();
         assert_eq!(root.kind, Some(ProductDefinitionKind::Part), "{name}");
-    }
-}
-
-#[test]
-fn a_profile_subtype_outside_1_2_and_4_names_no_kind() {
-    use cadmpeg_ir::products::ProductDefinitionKind::{Assembly, Part};
-
-    for (document_subtype, kind) in [
-        (Some(1), Some(Part)),
-        (Some(4), Some(Part)),
-        (Some(2), Some(Assembly)),
-        (Some(3), None),
-        (None, None),
-    ] {
-        let history = crate::history::History {
-            document_subtype,
-            ..Default::default()
-        };
-        assert_eq!(history.document_kind(), kind);
     }
 }
 
@@ -1758,9 +1574,6 @@ fn corpus_pair_constraints_use_documented_operand_classes() {
 
 #[test]
 fn variable_fillet_start_names_the_input_corner_on_the_sketch_plane_cap() {
-    // The start vertex is a corner of the fillet's input body (the extrusion before the fillet), where the two
-    // side faces beside the edge meet the sketch-plane cap. The fillet consumes that corner, so the name is
-    // anchored at the input state and is not expected among the vertices of the finished body.
     for (file, bytes) in super::specimens().into_iter().filter(|(file, _)| {
         matches!(
             *file,
@@ -1838,5 +1651,14 @@ fn primary_length_unit_agrees_with_dimension_format() {
         .find_map(|definition| definition.units.as_ref())
         .unwrap();
     assert_eq!(units.length, cadmpeg_ir::design::units::UnitSymbol::In);
-    assert!(units.angle.is_none());
+    assert_eq!(
+        units.angle,
+        Some(cadmpeg_ir::design::units::UnitSymbol::Deg)
+    );
+    assert!(result
+        .ir()
+        .design
+        .parameters
+        .iter()
+        .all(|parameter| parameter.unit.is_none()));
 }

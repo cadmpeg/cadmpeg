@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use super::operation::Operation;
 use super::refusal::{Cause, Control, Reading, Refusal};
 use super::selection::{Entities, Profile};
-use super::sketch::{self, SolvedEntity, SolvedGeometry, SolvedSketch};
-use super::{features, regions, rows, text, topology, Mapping};
+use super::sketch::{self, SolvedEntity, SolvedSketch};
+use super::{features, rows, text, topology, Mapping};
 
 const PARAMETER_IDS: &[&str] = &[
     "bodyType",
@@ -48,7 +48,6 @@ const PARAMETER_IDS: &[&str] = &[
 const PATH_CONNECTION_ROUNDOFF_FACTOR: f64 = 64.0;
 const PATH_CONNECTION_WORK_LIMIT: usize = 1_000_000;
 
-/// Refuse a record whose parameter list has no sweep form.
 pub(super) fn validate_record(feature: &Value) -> Reading<()> {
     read_record(feature).map_err(|refusal| Refusal::new(Cause::Parameters, refusal))
 }
@@ -177,7 +176,6 @@ pub(super) fn map(feature: &Value, inputs: &topology::Inputs<'_>) -> Reading<Ope
     Ok(Operation::Sweep)
 }
 
-/// Whether every path selection is an edge that a helix operation names.
 fn helix_path(feature: &Value) -> Reading<bool> {
     let mut named = false;
     for query in features::queries(feature, "path")? {
@@ -230,37 +228,11 @@ fn endpoints(entity: &SolvedEntity) -> Mapping<[[f64; 2]; 2]> {
     if entity.construction {
         return Err("the sweep path contains a construction curve".into());
     }
-    if let SolvedGeometry::Nurbs {
-        degree,
-        knots,
-        points,
-    } = &entity.geometry
-    {
-        let curve = sketch::spline(degree, knots, points)?;
-        let points = curve.control_points();
-        let [from, to] = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
-            curve.degree(),
-            curve.knots(),
-            points.len(),
-        )
-        .ok_or("the sweep path spline has no parameter domain")?
-        .endpoints();
-        let degree = cadmpeg_core::decode::index_from_u32(curve.degree());
-        if curve.knots().iter().take(degree + 1).any(|k| *k != from)
-            || curve
-                .knots()
-                .iter()
-                .skip(points.len())
-                .take(degree + 1)
-                .any(|k| *k != to)
-        {
-            return Err("the sweep path spline needs resolved clamped endpoints".into());
-        }
-        let first = points.first().ok_or("the sweep path spline has no poles")?;
-        let last = points.last().ok_or("the sweep path spline has no poles")?;
-        return Ok([[first.u, first.v], [last.u, last.v]]);
-    }
-    regions::curve_endpoints(entity)
+    entity
+        .geometry
+        .ends()?
+        .map(|ends| ends.map(|end| [end.u, end.v]))
+        .ok_or_else(|| "the sweep path curve needs resolved endpoints".into())
 }
 
 fn order_path(

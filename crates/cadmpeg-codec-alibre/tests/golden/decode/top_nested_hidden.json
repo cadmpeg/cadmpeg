@@ -984,7 +984,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "10[mm]"
+                "text": "0.393700787401575[in]"
               }
             }
           },
@@ -1074,12 +1074,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 10.0
@@ -1093,7 +1087,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "15[mm]"
+                "text": "0.590551181102362[in]"
               }
             }
           },
@@ -1183,12 +1177,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 15.0
@@ -5682,6 +5670,7 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
+          "source_name": "asm_box",
           "storage": {
             "document": {
               "document_id": "58F88938-2D66-43CA-BFF8-892C49CE60A9",
@@ -5691,9 +5680,17 @@
             "source": {
               "attributes": {
                 "acis_save_format_version": "3300",
+                "creation_author": "default user",
+                "creation_time": "24 Nov 2026 01:05:44 GMT",
                 "kernel_family": "acis",
+                "last_accessed_author": "default user",
+                "last_accessed_time": "24 Nov 2026 01:05:44 GMT",
+                "last_modification_author": "default user",
+                "last_modification_time": "24 Nov 2026 01:05:44 GMT",
+                "minor_version_number": "1",
                 "product_family": "Alibre, Inc",
-                "product_version": "ACIS 33.0.1 NT"
+                "product_version": "ACIS 33.0.1 NT",
+                "step_file_version": "PRODUCTVERSION 28,1,1,28227"
               },
               "identity": {
                 "dialects": {
@@ -5723,6 +5720,7 @@
             }
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         },
@@ -5735,6 +5733,7 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
+          "source_name": "asm_cylinder",
           "storage": {
             "document": {
               "document_id": "DEA42A74-1927-4D4B-AC9C-B067E6F17441",
@@ -5744,9 +5743,17 @@
             "source": {
               "attributes": {
                 "acis_save_format_version": "3300",
+                "creation_author": "default user",
+                "creation_time": "24 Nov 2026 01:05:44 GMT",
                 "kernel_family": "acis",
+                "last_accessed_author": "default user",
+                "last_accessed_time": "24 Nov 2026 01:05:44 GMT",
+                "last_modification_author": "default user",
+                "last_modification_time": "24 Nov 2026 01:05:44 GMT",
+                "minor_version_number": "1",
                 "product_family": "Alibre, Inc",
-                "product_version": "ACIS 33.0.1 NT"
+                "product_version": "ACIS 33.0.1 NT",
+                "step_file_version": "PRODUCTVERSION 28,1,1,28227"
               },
               "identity": {
                 "dialects": {
@@ -5776,6 +5783,7 @@
             }
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         },
@@ -5790,8 +5798,14 @@
           ],
           "source_name": "top_nested_hidden",
           "storage": {
-            "document": {},
+            "document": {
+              "document_id": "23F3AB20-3522-405C-BD19-52B337216511"
+            },
             "kind": "file"
+          },
+          "units": {
+            "angle": "deg",
+            "length": "in"
           }
         },
         {
@@ -5814,6 +5828,13 @@
             "kind": "file",
             "source": {
               "attributes": {
+                "creation_author": "default user",
+                "creation_time": "9 Dec 2026 19:41:28 GMT",
+                "last_accessed_author": "default user",
+                "last_accessed_time": "9 Dec 2026 19:41:28 GMT",
+                "last_modification_author": "default user",
+                "last_modification_time": "9 Dec 2026 19:41:28 GMT",
+                "minor_version_number": "1",
                 "product_version": "PRODUCTVERSION 28,1,1,28227"
               },
               "identity": {
@@ -5830,6 +5851,10 @@
                 "kind": "classified"
               }
             }
+          },
+          "units": {
+            "angle": "deg",
+            "length": "in"
           }
         }
       ],
@@ -6238,6 +6263,13 @@
     },
     "source": {
       "attributes": {
+        "creation_author": "default user",
+        "creation_time": "9 Dec 2026 19:41:29 GMT",
+        "last_accessed_author": "default user",
+        "last_accessed_time": "9 Dec 2026 19:41:29 GMT",
+        "last_modification_author": "default user",
+        "last_modification_time": "9 Dec 2026 19:41:29 GMT",
+        "minor_version_number": "1",
         "product_version": "PRODUCTVERSION 28,1,1,28227"
       },
       "identity": {
@@ -6285,48 +6317,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS; the component references of CONSTITUENTS repeat those of STEP_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component sub3: streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS; the component references of CONSTITUENTS repeat those of STEP_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component sub3/asm_box: streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.dimension-annotation-unmapped",
+            "code": "history.presentation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
           }
         },
-        "message": "component sub3/asm_box: state E1: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "document profile pairs other than Default Units and the primary length and angle units, measurement format controls, font, hatch, and version records of the assembly are not mapped",
         "severity": "warning"
       },
       {
@@ -6338,19 +6334,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component sub3/asm_box: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component sub3/asm_cylinder: streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
+        "message": "component sub3: document profile pairs other than Default Units and the primary length and angle units, measurement format controls, font, hatch, and version records of the assembly are not mapped",
         "severity": "warning"
       },
       {
@@ -6362,7 +6346,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component sub3/asm_cylinder: state E1: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "component sub3/asm_box: state E1: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -6374,7 +6358,31 @@
             "namespace": "alibre"
           }
         },
-        "message": "component sub3/asm_cylinder: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "component sub3/asm_box: document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "history.dimension-annotation-unmapped",
+            "kind": "feature_history_retained",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component sub3/asm_cylinder: state E1: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "history.presentation-unmapped",
+            "kind": "feature_history_retained",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component sub3/asm_cylinder: document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -7391,9 +7399,13 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "f5a5055912ab6d5f469f0e06cae0a4677e4d80d3e3af93eff35bd0928be68389",
+    "content_digest": "1cade315f1ab268613883c48e41526c4188a1f79a6f90cb41b8bbf5b2e69e031",
     "decode_digest": "704a59bbd70b5d10162aa059765ca917325028c7dc4bd914ad4ebd752e5e55c7",
-    "file_digests": {},
+    "file_digests": {
+      "alibre:m0@xref:product-definition#m0/m0": "c4fee18548575072bd060addde07f1647145d54ccf46e7eb4fba30d98b76dbcc",
+      "alibre:m0@xref:product-definition#m0/m1": "02d37143c4f702dc0abc11a2bfd0c9cae0efbaf91797a2063043c98e4915411f",
+      "alibre:xref:product-definition#m0": "00ce2719cd98942ccd85a72a548125189f93c01d44edd24f3d88e1b212e33ef3"
+    },
     "retained_records": {},
     "unrepresented": []
   }

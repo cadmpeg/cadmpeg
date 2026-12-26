@@ -1006,12 +1006,17 @@ read = "detected"
 write = "none"
 
 [[support]]
+dialect = "edrawings:hsf-20-90"
+read = "detected"
+write = "none"
+
+[[support]]
 dialect = "edrawings:unknown"
 read = "unclassified-recovered"
 write = "none"
 reason = """
-no known model stream version; the package is read on the residual path and
-charges edrawings/source.dialect-unverified"""
+no known model stream version; the stream is read with the rules of
+edrawings:hsf-19-10 and charges edrawings/source.dialect-unverified"""
 
 # --------------------------------------------------------------------------
 # pvz
@@ -1165,8 +1170,8 @@ dialect = "usd:unknown"
 read = "unclassified-recovered"
 write = "none"
 reason = """
-a text header names no declared version; the layer is read on the residual
-path with the USDA 1.3 grammar and charges usd/source.dialect-unverified"""
+a text header names no declared version; the layer is read with the USDA 1.3
+grammar and charges usd/source.dialect-unverified"""
 
 # --------------------------------------------------------------------------
 # acis
@@ -1470,9 +1475,10 @@ dialect = "solidcraft:unknown"
 read = "unclassified-recovered"
 write = "preserved"
 reason = """
-a container with any other marker, a design format past 87, or an unrecognized
-format_pending list is read on the residual path, and decode charges
-solidcraft/source.dialect-unverified"""
+a design format past 87 is read with the format 87 grammar, a design with an
+unrecognized format_pending list with the grammar of its format, and a
+container with any other marker or a document without a design format on the
+residual path; each charges solidcraft/source.dialect-unverified"""
 
 # --------------------------------------------------------------------------
 # xt
@@ -1507,3 +1513,26 @@ refusal = "no-framing-grammar"
 reason = """
 `xt:unknown` means the preamble names no stream form and the stream does not
 open with the PS signature; decode returns UnsupportedDialect"""
+
+# --------------------------------------------------------------------------
+# shapr3d
+# --------------------------------------------------------------------------
+
+[format.shapr3d]
+level = 0
+scored = ["shapr3d:workspace"]
+
+[[support]]
+dialect = "shapr3d:workspace"
+read = "detected"
+write = "none"
+reason = "Content detection, ZIP container inspection, SQLite 3 header and catalog parsing, Settings and .metadata extraction, and pending losses for bodies, history, and sketches."
+
+[[support]]
+dialect = "shapr3d:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`shapr3d:unknown` means no Shapr3D workspace archive identity matched. Detection
+returns Confidence::No and the forced codec path returns WrongFormat"""

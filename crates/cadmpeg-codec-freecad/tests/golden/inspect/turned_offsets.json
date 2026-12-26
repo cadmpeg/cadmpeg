@@ -1,0 +1,227 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "9141",
+        "crc32": "9e55ef24",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 68708,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 3428
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9199",
+        "crc32": "291206c6",
+        "data_offset": "3513",
+        "header_offset": "3470"
+      },
+      "expanded": 8938,
+      "kind": "deflate",
+      "name": "Box.Shape.brp",
+      "role": "brep",
+      "stored": 727
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9258",
+        "crc32": "0acf42d9",
+        "data_offset": "4288",
+        "header_offset": "4240"
+      },
+      "expanded": 665,
+      "kind": "deflate",
+      "name": "AlongZ30.Shape.brp",
+      "role": "brep",
+      "stored": 205
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9322",
+        "crc32": "d6b17568",
+        "data_offset": "4546",
+        "header_offset": "4493"
+      },
+      "expanded": 665,
+      "kind": "deflate",
+      "name": "AlongZMinus30.Shape.brp",
+      "role": "brep",
+      "stored": 203
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9391",
+        "crc32": "2a4552bf",
+        "data_offset": "4798",
+        "header_offset": "4749"
+      },
+      "expanded": 667,
+      "kind": "deflate",
+      "name": "AlongZ200.Shape.brp",
+      "role": "brep",
+      "stored": 215
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9456",
+        "crc32": "afb663d4",
+        "data_offset": "5063",
+        "header_offset": "5013"
+      },
+      "expanded": 667,
+      "kind": "deflate",
+      "name": "AgainstZ30.Shape.brp",
+      "role": "brep",
+      "stored": 206
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9522",
+        "crc32": "c6cfcd5b",
+        "data_offset": "5324",
+        "header_offset": "5269"
+      },
+      "expanded": 667,
+      "kind": "deflate",
+      "name": "AgainstZMinus30.Shape.brp",
+      "role": "brep",
+      "stored": 204
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9593",
+        "crc32": "c5f69afc",
+        "data_offset": "5579",
+        "header_offset": "5528"
+      },
+      "expanded": 667,
+      "kind": "deflate",
+      "name": "AgainstZ200.Shape.brp",
+      "role": "brep",
+      "stored": 216
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9660",
+        "crc32": "01c5d15a",
+        "data_offset": "5845",
+        "header_offset": "5795"
+      },
+      "expanded": 667,
+      "kind": "deflate",
+      "name": "AgainstX30.Shape.brp",
+      "role": "brep",
+      "stored": 204
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9726",
+        "crc32": "0e062941",
+        "data_offset": "6104",
+        "header_offset": "6049"
+      },
+      "expanded": 667,
+      "kind": "deflate",
+      "name": "AgainstXMinus30.Shape.brp",
+      "role": "brep",
+      "stored": 203
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9797",
+        "crc32": "6d25d2e4",
+        "data_offset": "6358",
+        "header_offset": "6307"
+      },
+      "expanded": 669,
+      "kind": "deflate",
+      "name": "AgainstX200.Shape.brp",
+      "role": "brep",
+      "stored": 211
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9864",
+        "crc32": "f1e0ed11",
+        "data_offset": "6617",
+        "header_offset": "6569"
+      },
+      "expanded": 667,
+      "kind": "deflate",
+      "name": "Tilted30.Shape.brp",
+      "role": "brep",
+      "stored": 277
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9928",
+        "crc32": "0726a372",
+        "data_offset": "6947",
+        "header_offset": "6894"
+      },
+      "expanded": 667,
+      "kind": "deflate",
+      "name": "TiltedMinus30.Shape.brp",
+      "role": "brep",
+      "stored": 276
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9997",
+        "crc32": "ab346d8d",
+        "data_offset": "7272",
+        "header_offset": "7223"
+      },
+      "expanded": 666,
+      "kind": "deflate",
+      "name": "Tilted200.Shape.brp",
+      "role": "brep",
+      "stored": 275
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10062",
+        "crc32": "00c44a54",
+        "data_offset": "7592",
+        "header_offset": "7547"
+      },
+      "expanded": 5980,
+      "kind": "deflate",
+      "name": "Helix.Shape.brp",
+      "role": "brep",
+      "stored": 1549
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "1.1R20260928 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=part-design",
+    "object count=15",
+    "physical ledger spans=106 coverage=exact",
+    "ProgramVersion=1.1R20260928 (Git shallow)"
+  ]
+}

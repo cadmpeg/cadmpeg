@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The v11 history of an Inventor part.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{Construction, ConstructionInput};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::state_view::{ResolvedState, StateResolutionError};
-use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus, StateBase};
+use cadmpeg_ir::design::evaluation::{CurrentState, Evaluation, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
@@ -26,7 +25,6 @@ use crate::feature::node::{Node, NodeKind, Nodes};
 use crate::feature::operation::Operation;
 use crate::loss::InventorLossCode;
 
-/// Why a resolved plane or frame is left out.
 const AXES_REFUSED: &str =
     "has axes that are not orthonormal within the angular tolerance of the document";
 
@@ -45,25 +43,20 @@ mod sketches;
 pub(crate) mod step_effects;
 mod sweep;
 
-/// The native records the parameters of a part project from.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ParameterRecords<'a> {
     pub(crate) parameters: &'a [crate::design::PmDcParameter],
     pub(crate) tables: &'a [crate::design::scope::PmDcParameterTable],
 }
 
-/// Parameters, sketches, history nodes, and operations just read from the
-/// part's records.
 #[derive(Clone, Copy)]
 pub(crate) struct Reads<'a> {
     pub(crate) parameters: &'a [crate::design::ReadParameter],
     pub(crate) sketches: &'a crate::sketch::read::SketchReads,
-    /// The history nodes, and the operation records keyed by their record id.
     pub(crate) nodes: Nodes<'a>,
 }
 
 impl Reads<'static> {
-    /// Nothing read. A test that builds nothing passes this.
     pub(crate) const EMPTY: Self = Self {
         parameters: &[],
         sketches: &crate::sketch::read::SketchReads::EMPTY,
@@ -71,7 +64,6 @@ impl Reads<'static> {
     };
 }
 
-/// The feature and spatial-sketch inventories of one design segment.
 #[derive(Clone, Copy)]
 pub(crate) struct Inventories<'a> {
     pub(crate) features: &'a crate::feature::FeatureInventory,
@@ -165,7 +157,8 @@ fn finish(
         parameters,
         reads.parameters,
     ));
-    place_current_bodies(ir)
+    place_current_bodies(ir);
+    Ok(())
 }
 
 pub(crate) fn unproduced_bodies(ir: &CadIr) -> usize {
@@ -176,84 +169,15 @@ pub(crate) fn unproduced_bodies(ir: &CadIr) -> usize {
         .sum()
 }
 
-/// The members of an ordered container before its rollback.
 fn members_before_rollback<'a>(
     members: &'a [Member],
     rollback: Option<&Rollback>,
 ) -> Result<&'a [Member], CodecError> {
-    let end = match rollback {
-        None | Some(Rollback::End) => members.len(),
-        Some(Rollback::Before(member)) => members
-            .iter()
-            .position(|candidate| candidate == member)
-            .ok_or_else(|| CodecError::malformed("Inventor v11 rollback names no member"))?,
-    };
-    Ok(&members[..end])
+    rollback
+        .map_or(Some(members), |rollback| rollback.built(members))
+        .ok_or_else(|| CodecError::malformed("Inventor v11 rollback names no member"))
 }
 
-/// Whether a member before the rollback of `timeline` can change a state
-/// (§5.4), so that the member produces the timeline's current bodies (§5.5).
-pub(crate) fn timeline_produces(ir: &CadIr, timeline: &Container) -> Result<bool, CodecError> {
-    let Container::Ordered {
-        members, rollback, ..
-    } = timeline
-    else {
-        return Ok(false);
-    };
-    for member in members_before_rollback(members, rollback.as_ref())? {
-        let Member::Feature(id) = member else {
-            continue;
-        };
-        if !ir
-            .is_stateless(id, None)
-            .map_err(|error| CodecError::malformed(error.to_string()))?
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// Resolve every evaluation once, walking each chain from its base outward.
-///
-/// [`CadIr::resolved_evaluation_state`](cadmpeg_ir::CadIr::resolved_evaluation_state)
-/// builds a session with no retained parent, so each call replays the chain
-/// from the current state. A history of length `n` then applies `O(n²)`
-/// deltas. One session keeps the parent, and resolving a state only after
-/// its base applies that state's own delta.
-pub(crate) fn for_each_resolved_evaluation(
-    ir: &CadIr,
-    limits: &cadmpeg_core::decode::ResourceLimits,
-    mut visit: impl FnMut(usize, Result<ResolvedState, StateResolutionError>),
-) {
-    let mut resolver = ir.evaluation_resolver();
-    let evaluations = &ir.design.evaluations;
-    let mut id_at = HashMap::with_capacity(evaluations.len());
-    for (index, evaluation) in evaluations.iter().enumerate() {
-        id_at.entry(evaluation.id.as_str()).or_insert(index);
-    }
-    let base_of = |index: usize| match &evaluations[index].content.as_ref()?.base {
-        StateBase::Evaluation(base) => id_at.get(base.as_str()).copied(),
-        _ => None,
-    };
-    let mut reached = vec![false; evaluations.len()];
-    let mut chain = Vec::new();
-    for start in 0..evaluations.len() {
-        let mut next = Some(start);
-        while let Some(index) = next.filter(|&index| !reached[index]) {
-            reached[index] = true;
-            chain.push(index);
-            next = base_of(index);
-        }
-        while let Some(index) = chain.pop() {
-            visit(index, resolver.resolve(&evaluations[index].id, limits));
-        }
-    }
-}
-
-/// Checks each part scope's states through the IR's checked state resolver:
-/// every current state and evaluation resolves, and the part owns every
-/// body of a current state's extent.
 pub(crate) fn validate_states(
     ir: &CadIr,
     limits: &cadmpeg_core::decode::ResourceLimits,
@@ -293,24 +217,21 @@ pub(crate) fn validate_states(
             }
         }
     }
-    for_each_resolved_evaluation(ir, limits, |index, result| {
-        let Err(error) = result else {
-            return;
-        };
-        let evaluation = &ir.design.evaluations[index];
-        if ir
-            .design
+    let scoped = |evaluation: &Evaluation| {
+        ir.design
             .scopes
             .iter()
-            .all(|scope| scope.definition != evaluation.scope)
-        {
-            return;
-        }
-        fail(
-            format!("Inventor v11 evaluation does not resolve: {error}"),
-            Some(evaluation.id.as_str().to_owned()),
-        );
-    });
+            .any(|scope| scope.definition == evaluation.scope)
+    };
+    ir.evaluation_resolver()
+        .resolve_each(limits, scoped, |index, result| {
+            if let Err(error) = result {
+                fail(
+                    format!("Inventor v11 evaluation does not resolve: {error}"),
+                    Some(ir.design.evaluations[index].id.as_str().to_owned()),
+                );
+            }
+        });
     findings
 }
 
@@ -321,8 +242,6 @@ fn project_history(
     has_rules: bool,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    // A part without features, parameters, or sheet-metal rules has no
-    // design history, so it gets no scope or timeline.
     if reads.nodes.nodes.is_empty() && reads.parameters.is_empty() && !has_rules {
         return Ok(());
     }
@@ -335,17 +254,8 @@ fn project_history(
         return Ok(());
     };
     let definition = part.id.clone();
-    let owned_bodies = part.bodies.iter().collect::<BTreeSet<_>>();
     let mut ordered = reads.nodes.nodes.iter().collect::<Vec<_>>();
     ordered.sort_by_key(|node| (node.ordinal, &node.id));
-    let mut owned = ir
-        .geometry
-        .bodies
-        .iter()
-        .filter(|body| owned_bodies.contains(&body.id))
-        .map(|body| body.id.clone())
-        .collect::<Vec<_>>();
-    owned.sort();
     let mut roots = Vec::new();
     let mut current = Vec::new();
     for (flat, key) in [(false, "root"), (true, "flat-pattern")] {
@@ -365,15 +275,9 @@ fn project_history(
             .map(|node| Member::Feature(node.id.clone()))
             .collect::<Vec<_>>();
         let before = history.iter().position(|node| node.below_end);
-        let rollback = before.map_or(Rollback::End, |index| {
-            Rollback::Before(members[index].clone())
-        });
+        let built = before.unwrap_or(members.len());
+        let (rollback, at) = Rollback::built_through(&id, &members, Some(built));
         if !flat {
-            let count = before.unwrap_or(members.len());
-            let at = count.checked_sub(1).map_or_else(
-                || Position::Start(id.clone()),
-                |index| Position::After(members[index].clone()),
-            );
             current.push(CurrentState {
                 at,
                 bodies: Vec::new(),
@@ -389,7 +293,7 @@ fn project_history(
             kind: OrderedKind::Timeline,
             members,
             folders: Vec::new(),
-            rollback: Some(rollback),
+            rollback,
             placement: None,
         });
     }
@@ -463,54 +367,32 @@ fn project_history(
     ctx.charge_entities(1, "project Inventor v11 scope")?;
     ir.design.features.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.containers.sort_by(|a, b| a.id().cmp(b.id()));
-    let unproduced = owned.into_iter().collect();
-    ir.design.scopes.push(DesignScope {
-        definition,
+    let mut scope = DesignScope {
         roots,
-        active_configuration: None,
-        active_arrangements: BTreeSet::default(),
-        occurrences: BTreeMap::default(),
         current,
-        unproduced,
-        unstated: None,
-    });
+        ..DesignScope::new(definition)
+    };
+    scope.unproduced = ir.unproduced_bodies(&scope);
+    ir.design.scopes.push(scope);
     Ok(())
 }
 
-/// A sketch without a stored history position belongs to an unordered group.
 fn unplaced_sketch(node: &Node) -> bool {
     matches!(node.kind, NodeKind::Sketch) && !node.placed
 }
 
-/// Moves each part scope's bodies from `unproduced` to its root current
-/// state when a member of the root timeline before its rollback can change a
-/// state (§5.5). Runs after the last operation stage, because the predicate
-/// reads the final operations.
-fn place_current_bodies(ir: &mut CadIr) -> Result<(), CodecError> {
-    for index in 0..ir.design.scopes.len() {
-        let Some(at) = ir.design.scopes[index]
-            .current
-            .first()
-            .map(|state| state.at.clone())
-        else {
-            continue;
-        };
-        let produces = match timeline_of(ir, &at) {
-            Some(timeline) => timeline_produces(ir, timeline)?,
-            None => false,
-        };
-        if produces {
-            let scope = &mut ir.design.scopes[index];
-            let bodies = std::mem::take(&mut scope.unproduced);
-            if let Some(state) = scope.current.first_mut() {
-                state.bodies = bodies.into_iter().collect();
-            }
+/// Gives each part scope's bodies to its root current state where the
+/// history can have made them (§5.5). Runs after the last operation stage,
+/// because the history is judged by the final operations.
+fn place_current_bodies(ir: &mut CadIr) {
+    for scope in &mut ir.design.scopes {
+        if let Some(state) = scope.current.first_mut() {
+            state.bodies.extend(std::mem::take(&mut scope.unproduced));
         }
     }
-    Ok(())
+    ir.separate_unproduced_bodies();
 }
 
-/// The ordered container that holds the position `at`.
 fn timeline_of<'ir>(ir: &'ir CadIr, at: &Position) -> Option<&'ir Container> {
     match at {
         Position::Start(id) => ir.design.containers.iter().find(|c| c.id() == id),
@@ -529,8 +411,6 @@ fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
     ))
 }
 
-/// The native options that state the folder holding a work-geometry datum
-/// and its shown state.
 fn holder_options(holder: WorkGeometryHolder, shown: Option<bool>) -> NativeOptions {
     let mut options = match holder {
         WorkGeometryHolder::User => BTreeMap::new(),
@@ -552,8 +432,6 @@ fn holder_options(holder: WorkGeometryHolder, shown: Option<bool>) -> NativeOpti
     options
 }
 
-/// The construction inputs of a work item: a pick on each datum feature its
-/// label lists as the work geometry it is built from, with no determined role.
 fn work_inputs(
     ids: &[cadmpeg_ir::design::ids::FeatureId],
 ) -> Result<Vec<ConstructionInput>, CodecError> {
@@ -562,8 +440,6 @@ fn work_inputs(
         .collect()
 }
 
-/// A datum feature whose construction states its stored value, the work
-/// geometry its label lists as inputs, and its shown state.
 fn stored_datum(
     element: DatumElement,
     holder: WorkGeometryHolder,
@@ -577,10 +453,6 @@ fn stored_datum(
     }))
 }
 
-/// The operation of a history node that its own record states: a work plane,
-/// work axis, work point, or user coordinate system, or the native family of
-/// a record without read operands. A sketch takes its statement from the
-/// sketch read, and a feature with an operation record from that record.
 fn node_operation(
     node: &Node,
     nodes: Nodes<'_>,
@@ -653,6 +525,7 @@ fn node_operation(
         NodeKind::Feature(_) | NodeKind::FlatPattern => {
             Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
                 kind: SheetMetalKind::FlatPattern { fixed: None },
+                allowance: None,
                 native_options: BTreeMap::default(),
                 source_settings: BTreeMap::default(),
             })))

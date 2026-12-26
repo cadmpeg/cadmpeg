@@ -11,41 +11,30 @@ use super::{entity_matches_slot, OperandKey};
 use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::design_v11::read::takes_body_tails;
 use crate::design_v11::records::{BodySlotIndex, IndexedHistoryBodySlots, Records};
-use crate::history::face_resolution::historical_brep_source;
-use crate::ids::native_stream;
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::feature::combine::DesignCombineBodyNode;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use crate::history::brep_source::{historical_brep_source, is_history_of_blob};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
-/// The body slot of one browser node, with the state that holds the body.
 pub(super) struct TailSlot {
     pub(super) slot: i64,
-    /// Whether the slot is the one body that the creating transition
-    /// inserts, with no stored number to confirm it.
     pub(super) assumed: bool,
-    /// The feature after which the body is read. `None` reads the entering
-    /// state of the consuming feature.
     pub(super) after: Option<FeatureId>,
-    /// The ASM history that holds the slot.
     pub(super) history: String,
 }
 
-/// The browser nodes of the whole-body reference tails of the scopes of a
-/// document, and the slots of those that bind.
 #[derive(Default)]
 pub(super) struct TailBodies<'a> {
-    /// The consuming scope and the record of every browser node.
     pub(super) nodes: HashSet<OperandKey<'a>>,
     pub(super) slots: HashMap<OperandKey<'a>, TailSlot>,
-    /// Multi-node operand tails where every node binds to a distinct slot.
     pub(super) multi_slots: HashMap<OperandKey<'a>, Vec<TailSlot>>,
 }
 
 impl<'a> TailBodies<'a> {
-    /// Bind the nodes of the tails in `tails`. A consuming scope binds
-    /// none of its nodes when two of them name one slot.
     pub(super) fn new(
         records: &'a Records,
         scope_histories: &HashMap<String, String>,
@@ -65,6 +54,7 @@ impl<'a> TailBodies<'a> {
             );
             &fallback
         };
+        let body_rows = BodyRows::new(&records.design_body_bindings);
         let mut bound = Self::default();
         for scope in &records.design_parameter_scopes {
             let Some(stream) = native_stream(&scope.id) else {
@@ -94,7 +84,7 @@ impl<'a> TailBodies<'a> {
                     .map(|node| {
                         node_slot(
                             records,
-                            body_slots,
+                            (&body_rows, body_slots),
                             scope_histories,
                             prefix,
                             head_consumed,
@@ -127,7 +117,7 @@ impl<'a> TailBodies<'a> {
             for (record, node) in single {
                 if let Some(slot) = node_slot(
                     records,
-                    body_slots,
+                    (&body_rows, body_slots),
                     scope_histories,
                     prefix,
                     head_consumed,
@@ -146,7 +136,7 @@ impl<'a> TailBodies<'a> {
                 for node in &nodes {
                     let Some(slot) = node_slot(
                         records,
-                        body_slots,
+                        (&body_rows, body_slots),
                         scope_histories,
                         prefix,
                         head_consumed,
@@ -172,7 +162,6 @@ impl<'a> TailBodies<'a> {
         bound
     }
 
-    /// Whether the scope names browser nodes.
     pub(super) fn names_nodes(&self, stream: &str, scope_record_index: u32) -> bool {
         self.nodes
             .iter()
@@ -208,9 +197,6 @@ fn push_tail_for(
     }
 }
 
-/// Operand-record-keyed body browser nodes on scopes that reference tails by
-/// operand record rather than expanding browser-node records (Combine, Split,
-/// Extrude, etc.).
 fn operand_tail_nodes(
     records: &Records,
     scope: &DesignParameterScope,
@@ -261,8 +247,6 @@ fn operand_tail_nodes(
     out
 }
 
-/// Disambiguate a state pair shared by several histories using scope history
-/// bindings and the blob of a solved or history-only body binding.
 fn disambiguated_history_state_pair<'a>(
     body_slots: &'a BodySlotIndex,
     scope_histories: &HashMap<String, String>,
@@ -277,9 +261,7 @@ fn disambiguated_history_state_pair<'a>(
     }
     let consumer_bound = scope_histories.get(&scope.id);
     let pair_blob = pair.and_then(|binding| {
-        (binding.body.is_some() || binding.history_only)
-            .then(|| binding.blob_name().strip_prefix("BREP."))
-            .flatten()
+        (binding.body.is_some() || binding.history_only).then(|| binding.blob_name())
     });
     if consumer_bound.is_none() && creator_bound.is_none() && pair_blob.is_none() {
         return None;
@@ -291,7 +273,7 @@ fn disambiguated_history_state_pair<'a>(
         if creator_bound.is_some_and(|held| *held != history.id) {
             return None;
         }
-        if pair_blob.is_some_and(|expected| historical_brep_source(&history.id) != Some(expected)) {
+        if pair_blob.is_some_and(|blob| !is_history_of_blob(&history.id, blob)) {
             return None;
         }
         history
@@ -302,17 +284,9 @@ fn disambiguated_history_state_pair<'a>(
     matches.next().filter(|_| matches.next().is_none())
 }
 
-/// The slot of `node`, the body that the transition into the state of its
-/// creating scope inserts.
-///
-/// A consuming scope with a history state reads the slot in the history that
-/// holds that state and the preceding state of the scope, and the slot is a
-/// body of the preceding state. A scope with no history state reads the slot
-/// in the history of the creating scope, for a node whose body-map pair
-/// either is history-only or names a solved body.
 fn node_slot(
     records: &Records,
-    body_slots: &BodySlotIndex,
+    (body_rows, body_slots): (&BodyRows<'_>, &BodySlotIndex),
     scope_histories: &HashMap<String, String>,
     prefix: &str,
     head_consumed: &BTreeMap<(String, u64), BodyId>,
@@ -328,19 +302,15 @@ fn node_slot(
     };
     let creator_state = creator.history_state_id()?;
     let bound = scope_histories.get(&creator.id);
-    let mut pairs = records.design_body_bindings.iter().filter(|pair| {
-        pair.entity_suffix == u64::from(node.body_entity_suffix)
-            && native_stream(pair.id()) == Some(stream)
-    });
-    let pair = match (pairs.next(), pairs.next()) {
-        (Some(pair), None) => Some(pair),
-        (None, _) => None,
-        (Some(_), Some(_)) => return None,
-    };
+    let suffix = u64::from(node.body_entity_suffix);
+    if body_rows.is_ambiguous(stream, suffix) {
+        return None;
+    }
+    let pair = body_rows.row(stream, suffix);
     let new_component = scope.combine_operation().is_some_and(|operation| {
         matches!(
             operation.destination,
-            crate::records::feature::combine::DesignCombineDestination::NewComponent { .. }
+            cadmpeg_f3d_native::records::feature::combine::DesignCombineDestination::NewComponent { .. }
         )
     });
     let entering = scope
@@ -388,9 +358,7 @@ fn node_slot(
                 return *bound == history.id;
             }
             pair.is_some_and(|pair| {
-                historical_brep_source(&history.id)
-                    .is_some_and(|source| pair.blob_name().strip_prefix("BREP.") == Some(source))
-                    && has_pair_body(pair)
+                is_history_of_blob(&history.id, pair.blob_name()) && has_pair_body(pair)
             })
         });
         let (Some(held), None) = (histories.next(), histories.next()) else {
@@ -407,7 +375,7 @@ fn node_slot(
     let source = historical_brep_source(&history.id);
     let pair_body = pair.and_then(|pair| {
         pair.body.as_ref().or_else(|| {
-            (pair.history_only && pair.blob_name().strip_prefix("BREP.") == source)
+            (pair.history_only && is_history_of_blob(&history.id, pair.blob_name()))
                 .then(|| head_consumed.get(&(pair.blob_name().to_owned(), pair.asm_body_key)))
                 .flatten()
         })

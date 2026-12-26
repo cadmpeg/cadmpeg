@@ -11,6 +11,7 @@
 //! <!-- /generated: capability ironcad -->
 
 mod acis;
+mod appearance;
 mod binding;
 mod container;
 mod decode;
@@ -19,13 +20,17 @@ mod document_properties;
 mod frame;
 #[doc(hidden)]
 pub mod fuzz;
+mod image_data;
 mod kernel;
 mod layout;
+mod legacy;
 mod loss;
 mod parasolid;
 mod placement;
+mod pmi_draft;
 mod preview;
 mod shape_contents;
+mod shared_objects;
 mod tree;
 mod units;
 

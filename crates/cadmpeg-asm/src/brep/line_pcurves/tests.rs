@@ -18,20 +18,14 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 const FORMAT: IdFormat = crate::asm_format!("f3d");
 
-/// The pcurve every face of [`line_pcurve_uses`] shares.
 const LINE_PCURVE: i64 = 1;
 
-/// One tolerant or ordinary coedge on a plane face. Its edge runs between the
-/// points of the pcurve line at `vertices`, and states `edge` as its interval.
 struct LineUseFixture {
     stated: Option<[f64; 2]>,
     edge: [f64; 2],
     vertices: [f64; 2],
 }
 
-/// Decode faces that share one line pcurve. The pcurve has poles (0, 0) and
-/// (1, 0) on the plane z = 0, so its point at `t` is (t, 0, 0) in native units.
-/// Return the pcurve knots and the range of each coedge use, in `uses` order.
 fn line_pcurve_uses(
     knots: [f64; 2],
     reversed: bool,
@@ -40,13 +34,11 @@ fn line_pcurve_uses(
     knots_and_ranges(&decoded_line_uses(knots, reversed, uses), uses.len())
 }
 
-/// The coedge of use `ordinal`.
 fn coedge_id(ordinal: usize) -> CoedgeId {
     let index = 12 + 10 * i64::try_from(ordinal).expect("test value fits");
     CoedgeId::mint(id(FORMAT, index).as_str()).expect("identity grammar")
 }
 
-/// The knots of the shared pcurve and the range of each of `uses` coedges.
 fn knots_and_ranges(brep: &AsmBrep, uses: usize) -> (Vec<f64>, Vec<[f64; 2]>) {
     let [pcurve] = brep.pcurves.as_slice() else {
         panic!("the faces share one pcurve");
@@ -72,17 +64,21 @@ fn knots_and_ranges(brep: &AsmBrep, uses: usize) -> (Vec<f64>, Vec<[f64; 2]>) {
 
 fn decoded_line_uses(knots: [f64; 2], reversed: bool, uses: &[LineUseFixture]) -> AsmBrep {
     let (records, bytes) = line_use_records(knots, reversed, uses);
+    decoded(&records, &bytes)
+}
+
+fn decoded(records: &[Record], bytes: &[u8]) -> AsmBrep {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &bytes,
+        bytes,
         &arena,
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("fixture is within the service input limit");
     decode_with_purpose(
         &ctx,
-        &records,
-        &bytes,
+        records,
+        bytes,
         "BREP.line-pcurve.smbh",
         FORMAT,
         DecodePurpose::Model,
@@ -90,7 +86,6 @@ fn decoded_line_uses(knots: [f64; 2], reversed: bool, uses: &[LineUseFixture]) -
     .expect("the line pcurve fixture decodes")
 }
 
-/// The record table of [`line_pcurve_uses`] and the header bytes of its stream.
 fn line_use_records(
     knots: [f64; 2],
     reversed: bool,
@@ -109,7 +104,6 @@ fn line_use_records(
         tokens.extend(tail);
         tokens
     };
-    // Knots are stored in order; the poles give (t, 0) at every knot.
     let mut pcurve = then(vec![
         Token::Long(0),
         if reversed { Token::True } else { Token::False },
@@ -248,7 +242,6 @@ fn a_line_pcurve_reaches_the_vertices_past_its_knots() {
 
 #[test]
 fn a_line_pcurve_stays_when_its_held_interval_meets_the_vertices() {
-    // The vertices are at the poles; the stated interval is elsewhere.
     let fixture = LineUseFixture {
         stated: Some([2.0, 3.0]),
         edge: [2.0, 3.0],
@@ -257,7 +250,6 @@ fn a_line_pcurve_stays_when_its_held_interval_meets_the_vertices() {
     let (knots, ranges) = line_pcurve_uses([0.0, 1.0], false, &[fixture]);
     assert_eq!(knots, [0.0, 0.0, 1.0, 1.0]);
     assert_eq!(ranges, [[0.0, 1.0]]);
-    // The stated sign leaves the span and the negated one lies inside it.
     let fixture = LineUseFixture {
         stated: Some([2.0, 3.0]),
         edge: [2.0, 3.0],
@@ -265,7 +257,6 @@ fn a_line_pcurve_stays_when_its_held_interval_meets_the_vertices() {
     };
     let (knots, ranges) = line_pcurve_uses([-3.0, -2.0], false, &[fixture]);
     assert_eq!(knots, [-3.0, -3.0, -2.0, -2.0]);
-    // The negated edge interval, in the order of the edge ends.
     assert_eq!(ranges, [[-2.0, -3.0]]);
 }
 
@@ -281,6 +272,22 @@ fn a_symmetric_interval_takes_its_direction_from_the_vertices() {
         assert_eq!(knots, [-3.0, -3.0, 3.0, 3.0]);
         assert_eq!(ranges, [vertices]);
     }
+}
+
+#[test]
+fn a_line_pcurve_of_a_reversed_coedge_runs_from_the_end_of_the_edge() {
+    let (mut records, bytes) =
+        line_use_records([0.0, 1.0], true, &[tolerant([-3.0, -2.0], [2.0, 3.0])]);
+    let coedge = records
+        .iter_mut()
+        .find(|record| record.name == "tcoedge-coedge")
+        .expect("the fixture has one coedge");
+    let mut tokens = coedge.tokens.to_vec();
+    tokens[7] = Token::True;
+    coedge.tokens = tokens.into();
+    let (knots, ranges) = knots_and_ranges(&decoded(&records, &bytes), 1);
+    assert_eq!(knots, [0.0, 0.0, 3.0, 3.0]);
+    assert_eq!(ranges, [[3.0, 2.0]]);
 }
 
 #[test]
@@ -322,8 +329,6 @@ fn a_line_pcurve_stays_when_neither_interval_meets_the_vertices() {
 
 #[test]
 fn a_line_pcurve_stays_when_both_orders_meet_the_vertices() {
-    // Both ends of the edge are at one point, and the stated interval is
-    // shorter than the allowance, so no vertex gives its direction.
     let fixture = LineUseFixture {
         stated: Some([2.0, 2.0005]),
         edge: [2.0, 2.0005],
@@ -366,7 +371,6 @@ fn a_shared_line_pcurve_keeps_its_span_for_a_use_without_a_range() {
     restate_line_pcurves(&ctx, &mut brep, &stated, None).expect("the pass runs");
     assert_eq!(brep.pcurves, before);
 
-    // With a range on the other use, the same interval applies.
     let mut brep = decoded_line_uses([0.0, 1.0], false, &[moved(), ordinary()]);
     restate_line_pcurves(&ctx, &mut brep, &stated, None).expect("the pass runs");
     let (knots, ranges) = knots_and_ranges(&brep, 2);
@@ -374,8 +378,6 @@ fn a_shared_line_pcurve_keeps_its_span_for_a_use_without_a_range() {
     assert_eq!(ranges, [[2.0, 3.0], [0.0, 1.0]]);
 }
 
-/// A plain coedge whose edge and vertices lie at 2 and 3 on the line, past the
-/// knots. The decode holds the whole domain for it.
 fn moved_use() -> LineUseFixture {
     LineUseFixture {
         stated: None,
@@ -437,15 +439,12 @@ fn a_stored_state_decode_restates_the_line_pcurve() {
 
 #[test]
 fn a_held_interval_within_the_fit_tolerances_stays() {
-    // The vertices are 1.5 mm from the images of the held interval [0, 1].
     let near = || LineUseFixture {
         stated: None,
         edge: [0.15, 1.15],
         vertices: [0.15, 1.15],
     };
     let stated = [(coedge_id(0), [0.15, 1.15])];
-    // A fit of 1 mm gives the held interval an allowance of 2 mm: the binding
-    // allowance of 1 mm and the fit on top of it. A fit of 0.1 mm does not.
     for (fit, knots, range) in [
         (1.0, [0.0, 0.0, 1.0, 1.0], [0.0, 1.0]),
         (0.1, [0.0, 0.0, 1.15, 1.15], [0.15, 1.15]),
@@ -484,7 +483,6 @@ fn a_surface_with_a_procedural_construction_keeps_its_line_pcurve() {
 
 #[test]
 fn a_line_pcurve_on_a_periodic_surface_is_restated() {
-    // On a cylinder the pcurve parameter u = 10 t is an angle in radians.
     let mut brep = decoded_line_uses([0.0, 1.0], false, &[moved_use()]);
     brep.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
         CylinderSurface::try_new(
@@ -498,7 +496,6 @@ fn a_line_pcurve_on_a_periodic_surface_is_restated() {
     let surface = brep.surfaces[0].geometry.clone();
     with_context(|ctx| {
         for point in &mut brep.points {
-            // The plane points lie at x = 10 t.
             let angle = point.position().get().x;
             let position = cadmpeg_ir::eval::decode::surface_point(ctx, &surface, angle, 0.0)
                 .expect("the cylinder has a point at every angle");
@@ -514,8 +511,6 @@ fn a_line_pcurve_on_a_periodic_surface_is_restated() {
 
 #[test]
 fn a_line_pcurve_over_a_longer_span_takes_the_stated_interval() {
-    // The stated interval lies inside the knots and the edge states [0, 1],
-    // which the walk selects and which misses the vertices.
     let fixture = LineUseFixture {
         stated: Some([2.0, 3.0]),
         edge: [0.0, 1.0],

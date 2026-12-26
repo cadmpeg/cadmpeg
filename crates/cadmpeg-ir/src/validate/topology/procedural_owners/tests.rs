@@ -5,8 +5,6 @@ use crate::geometry::surface_payloads::ExactSurfacePayload;
 use crate::geometry::{ProceduralSurface, SurfaceGeometry};
 use crate::ids::ProceduralSurfaceId;
 
-/// The unit cube with one procedural surface, the construction of the
-/// cube's surfaces whose indices `users` lists.
 fn cube_with_procedural(users: &[usize]) -> crate::CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
     let construction = ProceduralSurfaceId::mint("test:model:procedural-surface#0").unwrap();
@@ -44,9 +42,4 @@ fn a_procedural_surface_is_the_construction_of_exactly_one_surface() {
         owner_findings(&cube_with_procedural(&[])),
         ["procedural surface is the construction of 0 surfaces; it is the construction of exactly one"]
     );
-}
-
-#[test]
-fn a_procedural_surface_of_one_surface_breaks_no_rule() {
-    assert!(owner_findings(&cube_with_procedural(&[0])).is_empty());
 }

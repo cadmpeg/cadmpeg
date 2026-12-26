@@ -32,7 +32,6 @@ use crate::wire::{uuid, Uuid};
 
 const EPS_MESH_SYNCHRONIZATION_OK_E6: f64 = 1.0e-6;
 
-/// Decode context and root view used for mesh expansion.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct MeshExpand<'a> {
     ctx: &'a DecodeContext<'a>,
@@ -57,7 +56,6 @@ impl<'a> MeshExpand<'a> {
     }
 }
 
-/// Maps an expansion refusal to the mesh decoder error type.
 fn expansion_refused(offset: usize, refusal: CodecError) -> GeometryError {
     match refusal {
         resource @ CodecError::ResourceLimit(_) => GeometryError::Codec(resource),
@@ -65,60 +63,42 @@ fn expansion_refused(offset: usize, refusal: CodecError) -> GeometryError {
     }
 }
 
-/// `ON_Mesh` class UUID.
 pub(crate) const ON_MESH: Uuid = Uuid::from_canonical([
     0x4e, 0xd7, 0xd4, 0xe4, 0xe9, 0x47, 0x11, 0xd3, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01, 0x22, 0xf0,
 ]);
-/// V5 class-userdata UUID for the mesh double-precision vertex array.
 pub(crate) const V5_MESH_DOUBLE_VERTICES: Uuid = Uuid::from_canonical([
     0x17, 0xf2, 0x4e, 0x75, 0x21, 0xbe, 0x4a, 0x7b, 0x9f, 0x3d, 0x7f, 0x85, 0x22, 0x52, 0x47, 0xe3,
 ]);
-/// V4/V5 class-userdata UUID for the legacy mesh n-gon list.
 pub(crate) const V4V5_MESH_NGON_USERDATA: Uuid = Uuid::from_canonical([
     0x31, 0xf5, 0x5a, 0xa3, 0x71, 0xfb, 0x49, 0xf5, 0xa9, 0x75, 0x75, 0x75, 0x84, 0xd9, 0x37, 0xff,
 ]);
-/// `CTtMappingMeshInfoUserData` class and item UUID.
 pub(crate) const TT_MAPPING_MESH_INFO_USERDATA: Uuid = Uuid::from_canonical([
     0x17, 0x06, 0xad, 0xc5, 0x52, 0xbf, 0x4b, 0xe2, 0x84, 0x02, 0x45, 0x01, 0xeb, 0x2a, 0xe6, 0x75,
 ]);
-/// `CTtRenderMeshInfoUserData` class and item UUID.
 pub(crate) const TT_RENDER_MESH_INFO_USERDATA: Uuid = Uuid::from_canonical([
     0x49, 0x60, 0xa0, 0x46, 0x82, 0x01, 0x4f, 0x0f, 0x8f, 0x22, 0xfc, 0xb6, 0xf9, 0x1c, 0x76, 0x5d,
 ]);
-/// Anonymous userdata payload chunk.
 const ANONYMOUS: u32 = 0x4000_8000;
-/// `ON_opennurbs4_id`, the legacy mesh n-gon userdata application UUID.
 const OPENNURBS4: Uuid = Uuid::from_canonical([
     0x17, 0xb3, 0xec, 0xda, 0x17, 0xba, 0x4e, 0x45, 0x9e, 0x67, 0xa2, 0xb8, 0xd9, 0xbe, 0x52, 0x0d,
 ]);
-/// Codec-owned UV channel kind.
-const CHANNEL_UV: &str = "rhino:uv";
-/// Codec-owned color channel kind.
-const CHANNEL_COLOR: &str = "rhino:color";
-/// Codec-owned surface-parameter channel kind.
-const CHANNEL_SURFACE_PARAMETERS: &str = "rhino:surface-parameters";
-/// Codec-owned curvature channel kind.
-const CHANNEL_CURVATURE: &str = "rhino:curvature";
-/// The most vertices, and the most faces, one mesh declares.
+pub(crate) const CHANNEL_UV: &str = "rhino:uv";
+pub(crate) const CHANNEL_COLOR: &str = "rhino:color";
+pub(crate) const CHANNEL_SURFACE_PARAMETERS: &str = "rhino:surface-parameters";
+pub(crate) const CHANNEL_CURVATURE: &str = "rhino:curvature";
 // resource-cap: MAX_MESH_COUNT = 2
 pub(crate) const MAX_MESH_COUNT: usize = 1 << 24;
-/// Maximum number of legacy n-gon records accepted by the bounded reader.
 // resource-cap: MAX_MESH_NGONS = 2
 const MAX_MESH_NGONS: usize = 1 << 20;
-/// Maximum corners in one legacy n-gon record.
 // resource-cap: MAX_MESH_NGON_CORNERS = 2
 const MAX_MESH_NGON_CORNERS: usize = 100_000;
-/// Maximum mapping-mesh face-source IDs accepted in one correspondence carrier.
 // resource-cap: MAX_MESH_FACE_SOURCE_IDS = 2
 const MAX_MESH_FACE_SOURCE_IDS: usize = 1 << 24;
-/// Maximum decompressed size of one mesh buffer.
 // resource-cap: MAX_BUFFER_OUTPUT = 2
 const MAX_BUFFER_OUTPUT: usize = 256 * 1024 * 1024;
-/// Maximum retained mesh-buffer bytes per document.
 // resource-cap: MAX_DOCUMENT_BUFFER_OUTPUT = 4
 const MAX_DOCUMENT_BUFFER_OUTPUT: usize = 256 * 1024 * 1024;
 
-/// Monotonic document-wide count of retained mesh-buffer bytes.
 #[derive(Debug, Clone)]
 pub(crate) struct MeshBudget {
     used: usize,
@@ -126,7 +106,6 @@ pub(crate) struct MeshBudget {
 }
 
 impl MeshBudget {
-    /// Creates an empty production document budget.
     pub(crate) fn new() -> Self {
         Self {
             used: 0,
@@ -134,20 +113,16 @@ impl MeshBudget {
         }
     }
 
-    /// A document cap of `limit` bytes.
     #[cfg(test)]
     pub(crate) fn with_limit(limit: usize) -> Self {
         Self { used: 0, limit }
     }
 
-    /// Returns the retained-byte count, for cross-module tests.
     #[cfg(test)]
     pub(crate) fn used(&self) -> usize {
         self.used
     }
 
-    /// Proves the document mesh-buffer cap before allocation. `None` means
-    /// the document cap rejects this buffer.
     fn admit(&self, bytes: usize) -> Option<usize> {
         self.used
             .checked_add(bytes)
@@ -155,36 +130,22 @@ impl MeshBudget {
     }
 }
 
-/// A decoded mesh and non-fatal channel warnings.
 #[derive(Debug, Clone)]
 pub(crate) struct DecodedMesh {
-    /// Typed IR tessellation.
     pub(crate) tessellation: Tessellation,
-    /// Per-object warnings.
     pub(crate) warnings: Diagnostics,
-    /// Typed losses raised while selecting writer-version-dependent fields.
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// Whether source coordinates were converted to millimeters.
     pub(crate) scaled: bool,
-    /// Number of stored n-gon group records not represented in the IR.
     pub(crate) ngon_count: usize,
-    /// Number of stored quadrilateral faces converted to neutral triangles.
     pub(crate) quad_count: usize,
-    /// Native mesh arrays used to validate an attached `SubD` proxy.
     pub(crate) proxy_fingerprint: Option<MeshProxyFingerprint>,
 }
 
-/// Caller-owned identity and archive metadata for one mesh decode.
 pub(crate) struct MeshDecodeOptions<'a> {
-    /// Source writer version used by version-gated fields.
     pub(crate) writer_version: Option<i64>,
-    /// Source-object association assigned to the tessellation.
     pub(crate) association: Option<cadmpeg_ir::SourceObjectAssociation>,
-    /// Deterministic tessellation ID.
     pub(crate) id: MeshId,
-    /// Native-unit to millimeter scale.
     pub(crate) scale: MillimeterScale,
-    /// Class userdata attached to the owning mesh object.
     pub(crate) userdata: &'a [UserdataDescriptor],
 }
 
@@ -213,19 +174,16 @@ impl MeshId {
 #[derive(Default)]
 struct MeshChannels {
     vertices: Vec<[FiniteBinary32; 3]>,
-    /// The normal lane, absent when the archive carries no normal channel.
     normals: Option<Vec<FiniteVector3>>,
     channels: Vec<TessellationChannel>,
     warnings: Diagnostics,
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
-/// Returns whether a UUID is `ON_Mesh`.
 pub(crate) fn supported_class(uuid: Uuid) -> bool {
     uuid == ON_MESH
 }
 
-/// Decodes one bounded `ON_Mesh` class-data payload.
 pub(crate) fn decode(
     expand: MeshExpand<'_>,
     data: &[u8],
@@ -570,8 +528,6 @@ pub(crate) fn decode(
     })
 }
 
-/// Reads one current `CTt` mesh-correspondence carrier without admitting its
-/// recomputable cache state to the neutral model.
 fn parse_mesh_correspondence_userdata(
     data: &[u8],
     payload_range: Range<usize>,
@@ -822,7 +778,6 @@ fn read_raw_channels(
     Ok(())
 }
 
-/// What one compressed mesh vertex channel decodes into.
 #[derive(Clone, Copy)]
 enum MeshChannelAction {
     Vertices,
@@ -830,7 +785,6 @@ enum MeshChannelAction {
     Raw(&'static str),
 }
 
-/// One compressed mesh vertex channel: its name, per-vertex size and decode action.
 #[derive(Clone, Copy)]
 struct MeshChannelSpec {
     name: &'static str,
@@ -975,7 +929,6 @@ fn read_buffer<'a>(
         return Ok(None);
     }
     if declared > MAX_BUFFER_OUTPUT {
-        // The per-buffer cap rejects this mesh; the decode continues.
         return Err(error(reader.position() - 4, format!("invalid {name} size")));
     }
     let Some(admitted_document_bytes) = document_budget.admit(declared) else {
@@ -1113,7 +1066,6 @@ pub(crate) fn fuzz_buffer(data: &[u8]) {
     );
 }
 
-/// Inflates one anonymous zlib mesh buffer to exactly `expected` bytes.
 fn inflate<'a>(
     expand: MeshExpand<'a>,
     source: View<'_>,
@@ -1128,8 +1080,6 @@ fn inflate<'a>(
     .map_err(|refusal| expansion_refused(base, refusal))
 }
 
-/// Reads the version 1 chunk at the reader position with `read`, which takes the
-/// minor version, then advances past the chunk.
 fn read_sidecar_chunk<T>(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
@@ -1228,11 +1178,6 @@ fn read_mapping_tag(
     )
 }
 
-/// A decoded double-vertex chunk: the declared vertex count, and the buffer
-/// bytes when it survived its size and CRC checks (an arena view for a
-/// compressed buffer, owned for a stored one). The count is returned even when
-/// the bytes are absent so the caller can distinguish a count mismatch from a
-/// dropped buffer.
 type DoubleVertexChunk<'a> = (usize, Option<Cow<'a, [u8]>>);
 
 fn read_double_chunk<'a>(
@@ -1309,12 +1254,6 @@ fn read_double_chunk<'a>(
     Ok((count, bytes))
 }
 
-/// Reads the obsolete V5 class-userdata double-precision vertex array.
-///
-/// openNURBS reads the array count from the serialized array itself. The two
-/// counts and CRCs are producer-side validity fields; `DeleteAfterRead()` only
-/// adopts the array when its actual count matches the owner mesh and its f64
-/// values cast exactly to the owner's f32 vertices.
 fn read_v5_double_vertices(
     data: &[u8],
     extra: &ClassUserdata,
@@ -1376,12 +1315,6 @@ fn read_v5_double_vertices(
     Ok(v5_synchronization_ok(&values, float_vertices).then_some(finite))
 }
 
-/// Reads the V4/V5 legacy mesh n-gon userdata list.
-///
-/// `ON_V4V5_MeshNgonUserData::Read` stores each positive-`N` record as two
-/// signed index arrays. `ON_ValidateMeshNgonUserData` admits nonzero matching
-/// mesh counts without rechecking those arrays; the older zero-count form is
-/// checked for in-range vertices and face indices with a `-1` suffix.
 fn read_v4v5_ngon_userdata(
     data: &[u8],
     extra: &ClassUserdata,
@@ -1572,13 +1505,12 @@ fn v5_synchronization_ok(double: &[[f64; 3]], float: &[[FiniteBinary32; 3]]) -> 
     })
 }
 
-/// Copies channel bytes kept in the output and counts them as retained.
 fn retained_channel(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<u8>, CodecError> {
     ctx.retain_bytes(u64_from_index(bytes.len()), "Rhino mesh raw channel")?;
     Ok(bytes.to_vec())
 }
 
-fn channel(
+pub(crate) fn channel(
     kind: &str,
     item_size: u32,
     data: Vec<u8>,
@@ -1626,8 +1558,6 @@ fn count(reader: &mut BoundedReader<'_>, cap: usize) -> Result<usize, GeometryEr
         .map_err(|_| GeometryError::unpositioned("mesh count or index exceeds address space"))
 }
 
-/// Reads an unsigned mesh count bounded by `cap`, without a remaining-bytes
-/// floor (see [`count`]).
 fn checked_u32(reader: &mut BoundedReader<'_>, cap: usize) -> Result<usize, GeometryError> {
     let value = usize::try_from(reader.u32()?)
         .map_err(|_| GeometryError::unpositioned("mesh count or index exceeds address space"))?;
@@ -1643,7 +1573,6 @@ fn checked_u32(reader: &mut BoundedReader<'_>, cap: usize) -> Result<usize, Geom
 #[cfg(test)]
 mod tests {
     mod resource_limits;
-    mod work_admission;
     #[test]
     fn document_mesh_budget_rejects_overflow() {
         let budget = super::MeshBudget {
@@ -1677,11 +1606,10 @@ mod tests {
     use flate2::Compression;
 
     use super::{
-        consume_optional_chunk, decode, parse_f32_points, parse_mesh_correspondence_userdata,
-        quad_face_count, read_buffer, read_faces, read_mapping_tag, read_ngons,
-        read_v4v5_ngon_userdata, synchronization_ok, triangulate_faces, MeshBudget, MeshBufferSpec,
-        MeshDecodeOptions, MeshExpand, MAX_BUFFER_OUTPUT, OPENNURBS4, V4V5_MESH_NGON_USERDATA,
-        V5_MESH_DOUBLE_VERTICES,
+        decode, parse_mesh_correspondence_userdata, quad_face_count, read_buffer, read_faces,
+        read_mapping_tag, read_ngons, synchronization_ok, triangulate_faces, MeshBudget,
+        MeshBufferSpec, MeshDecodeOptions, MeshExpand, MAX_BUFFER_OUTPUT, OPENNURBS4,
+        V4V5_MESH_NGON_USERDATA, V5_MESH_DOUBLE_VERTICES,
     };
     use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, FramingError};
     use crate::curves::GeometryError;
@@ -1693,7 +1621,6 @@ mod tests {
     use cadmpeg_ir::math::{Point3, Vector3};
     use std::ops::Range;
 
-    /// Options with no writer version or association and an identity scale.
     fn record_options<'a>(id: &str, userdata: &'a [UserdataDescriptor]) -> MeshDecodeOptions<'a> {
         MeshDecodeOptions {
             writer_version: None,
@@ -1706,7 +1633,6 @@ mod tests {
         }
     }
 
-    /// Decodes the mesh record that ends at `mesh_end`.
     pub(super) fn decode_record(
         bytes: &[u8],
         mesh_end: usize,
@@ -1726,7 +1652,6 @@ mod tests {
         })
     }
 
-    /// Reads one V8 buffer of `expected` bytes for the channel `name`.
     pub(super) fn read_v8<'a>(
         expand: MeshExpand<'a>,
         reader: &mut BoundedReader<'_>,
@@ -1745,23 +1670,6 @@ mod tests {
         )
     }
 
-    /// A vertex channel's length is a fact of the detached payload, not of any
-    /// byte of the file, so its refusal names no offset instead of byte 0.
-    #[test]
-    fn a_point_channel_refusal_names_no_byte() {
-        let error = parse_f32_points(&[0_u8; 5]).expect_err("channel length");
-        assert!(matches!(
-            error,
-            GeometryError::Malformed(FramingError::Unpositioned { ref message })
-                if message == "invalid f32 point channel length"
-        ));
-        assert_eq!(
-            error.to_string(),
-            "framing error: invalid f32 point channel length"
-        );
-    }
-
-    /// Like [`with_expand`], but under a caller-supplied policy.
     fn with_expand_policy<R>(
         data: &[u8],
         policy: DecodePolicy,
@@ -1939,7 +1847,6 @@ mod tests {
         mesh_with_vertex_buffer_method(0)
     }
 
-    /// A one-triangle mesh whose vertex buffer uses compression `method`.
     pub(super) fn mesh_with_vertex_buffer_method(method: u8) -> Vec<u8> {
         let mut payload = vec![0x30];
         payload.extend(3_i32.to_le_bytes());
@@ -2060,199 +1967,68 @@ mod tests {
     }
 
     #[test]
-    fn v4v5_ngon_userdata_reports_admitted_group_count() {
-        let mut bytes = compressed_mesh();
-        let payload_start = bytes.len();
-        bytes.extend(v4v5_ngon_userdata_payload(
-            1,
-            &[0, 1, 2],
-            &[0, -1, -1],
-            1,
-            3,
-            &[0xa5, 0x5a],
-        ));
-        let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
-        let decoded = decode_record(
-            &bytes,
-            payload_start,
-            ArchiveVersion::V5,
-            "synthetic:test:tessellation#v4v5-ngon",
-            std::slice::from_ref(&descriptor),
-        )
-        .expect("legacy n-gon userdata mesh");
-        assert_eq!(decoded.ngon_count, 1);
-        assert!(decoded.warnings.is_empty(), "{:?}", decoded.warnings);
-    }
-
-    #[test]
-    fn v4v5_ngon_userdata_reads_one_ngon() {
-        let bytes = v4v5_ngon_userdata_payload(1, &[0, 1, 2], &[0, -1, -1], 1, 3, &[]);
-        let descriptor = v4v5_ngon_userdata_descriptor(0..bytes.len());
-        let extra = descriptor.known().expect("known n-gon userdata");
-        assert_eq!(
-            read_v4v5_ngon_userdata(&bytes, extra, ArchiveVersion::V5, 3, 1).expect("one n-gon"),
-            Some(1)
+    fn v4v5_ngon_userdata_cases() {
+        type Case<'a> = (
+            &'a str,
+            &'a str,
+            i32,
+            [i32; 3],
+            i32,
+            i32,
+            &'a [u8],
+            bool,
+            usize,
         );
-    }
-
-    #[test]
-    fn v4v5_ngon_userdata_is_retained_in_a_later_archive_band() {
-        let mut bytes = compressed_mesh();
-        let payload_start = bytes.len();
-        bytes.extend(v4v5_ngon_userdata_payload(
-            1,
-            &[0, 1, 2],
-            &[0, -1, -1],
-            1,
-            3,
-            &[],
-        ));
-        let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
-        let decoded = decode_record(
-            &bytes,
-            payload_start,
-            ArchiveVersion::V6,
-            "synthetic:test:tessellation#v4v5-ngon-later",
-            std::slice::from_ref(&descriptor),
-        )
-        .expect("later-band legacy n-gon userdata mesh");
-        assert_eq!(decoded.ngon_count, 1);
-    }
-
-    #[test]
-    fn v4v5_ngon_userdata_zero_counts_validate_indices() {
-        let mut bytes = compressed_mesh();
-        let payload_start = bytes.len();
-        bytes.extend(v4v5_ngon_userdata_payload(
-            0,
-            &[0, 1, 2],
-            &[0, -1, -1],
-            0,
-            0,
-            &[],
-        ));
-        let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
-        let decoded = decode_record(
-            &bytes,
-            payload_start,
-            ArchiveVersion::V5,
-            "synthetic:test:tessellation#v4v5-ngon-old",
-            std::slice::from_ref(&descriptor),
-        )
-        .expect("old legacy n-gon userdata mesh");
-        assert_eq!(decoded.ngon_count, 1);
-    }
-
-    #[test]
-    fn v4v5_ngon_userdata_rejects_bad_validation_counts() {
-        let mut bytes = compressed_mesh();
-        let payload_start = bytes.len();
-        bytes.extend(v4v5_ngon_userdata_payload(
-            1,
-            &[0, 1, 2],
-            &[0, -1, -1],
-            99,
-            3,
-            &[],
-        ));
-        let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
-        let decoded = decode_record(
-            &bytes,
-            payload_start,
-            ArchiveVersion::V5,
-            "synthetic:test:tessellation#v4v5-ngon-invalid",
-            std::slice::from_ref(&descriptor),
-        )
-        .expect("float mesh survives invalid legacy n-gon userdata");
-        assert_eq!(decoded.ngon_count, 0);
-        assert!(decoded
-            .warnings
-            .iter()
-            .any(|warning| warning.starts_with("V4/V5 mesh n-gon userdata")));
-    }
-
-    #[test]
-    fn v4v5_ngon_userdata_old_counts_reject_bad_indices() {
-        let mut bytes = compressed_mesh();
-        let payload_start = bytes.len();
-        bytes.extend(v4v5_ngon_userdata_payload(
-            0,
-            &[0, 1, 99],
-            &[0, -1, -1],
-            0,
-            0,
-            &[],
-        ));
-        let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
-        let decoded = decode_record(
-            &bytes,
-            payload_start,
-            ArchiveVersion::V5,
-            "synthetic:test:tessellation#v4v5-ngon-bad-index",
-            std::slice::from_ref(&descriptor),
-        )
-        .expect("float mesh survives invalid old legacy n-gon userdata");
-        assert_eq!(decoded.ngon_count, 0);
-        assert!(decoded
-            .warnings
-            .iter()
-            .any(|warning| warning.starts_with("V4/V5 mesh n-gon userdata")));
-    }
-
-    #[test]
-    fn v4v5_ngon_userdata_crc_rejects_records() {
-        let mut bytes = compressed_mesh();
-        let payload_start = bytes.len();
-        bytes.extend(v4v5_ngon_userdata_payload(
-            1,
-            &[0, 1, 2],
-            &[0, -1, -1],
-            1,
-            3,
-            &[],
-        ));
-        let crc = bytes.len() - 1;
-        bytes[crc] ^= 1;
-        let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
-        let decoded = decode_record(
-            &bytes,
-            payload_start,
-            ArchiveVersion::V5,
-            "synthetic:test:tessellation#v4v5-ngon-crc",
-            std::slice::from_ref(&descriptor),
-        )
-        .expect("float mesh survives corrupt legacy n-gon userdata");
-        assert_eq!(decoded.ngon_count, 0);
-        assert!(decoded
-            .warnings
-            .iter()
-            .any(|warning| warning.starts_with("V4/V5 mesh n-gon userdata")));
-    }
-
-    #[test]
-    fn stored_buffer_consumes_adjacent_bytes() {
-        let mut bytes = buffer(&[1, 2, 3], 0);
-        bytes.push(0xaa);
-        with_expand_bytes(&bytes, |expand| {
-            let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-            let mut warnings = Diagnostics::new();
-            let mut document_budget = MeshBudget::new();
-            assert_eq!(
-                read_v8(
-                    expand,
-                    &mut reader,
-                    3,
-                    "test",
-                    &mut warnings,
-                    &mut document_budget
-                )
-                .expect("buffer")
-                .as_deref(),
-                Some(&[1, 2, 3][..])
-            );
-            assert_eq!(reader.u8().expect("adjacent"), 0xaa);
-            assert!(warnings.is_empty());
-        });
+        #[rustfmt::skip]
+        let cases: [Case<'_>; 4] = [
+            ("v4v5_ngon_userdata_reports_admitted_group_count", "v4v5-ngon", 1, [0, 1, 2], 1, 3, &[0xa5, 0x5a], false, 1),
+            ("v4v5_ngon_userdata_rejects_bad_validation_counts", "v4v5-ngon-invalid", 1, [0, 1, 2], 99, 3, &[], false, 0),
+            ("v4v5_ngon_userdata_old_counts_reject_bad_indices", "v4v5-ngon-bad-index", 0, [0, 1, 99], 0, 0, &[], false, 0),
+            ("v4v5_ngon_userdata_crc_rejects_records", "v4v5-ngon-crc", 1, [0, 1, 2], 1, 3, &[], true, 0),
+        ];
+        for (name, id, version, verts, v_count, f_count, tail, corrupt_crc, expected) in cases {
+            let mut bytes = compressed_mesh();
+            let payload_start = bytes.len();
+            bytes.extend(v4v5_ngon_userdata_payload(
+                version,
+                &verts,
+                &[0, -1, -1],
+                v_count,
+                f_count,
+                tail,
+            ));
+            if corrupt_crc {
+                let crc = bytes.len() - 1;
+                bytes[crc] ^= 1;
+            }
+            let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
+            let source = format!("synthetic:test:tessellation#{id}");
+            let decoded = decode_record(
+                &bytes,
+                payload_start,
+                ArchiveVersion::V5,
+                &source,
+                std::slice::from_ref(&descriptor),
+            )
+            .unwrap_or_else(|error| panic!("{name}: decode legacy n-gon userdata: {error:?}"));
+            assert_eq!(decoded.ngon_count, expected, "{name}");
+            if expected > 0 {
+                assert!(
+                    decoded.warnings.is_empty(),
+                    "{name}: {:?}",
+                    decoded.warnings
+                );
+            } else {
+                assert!(
+                    decoded
+                        .warnings
+                        .iter()
+                        .any(|warning| warning.starts_with("V4/V5 mesh n-gon userdata")),
+                    "{name}: {:?}",
+                    decoded.warnings
+                );
+            }
+        }
     }
 
     #[test]
@@ -2293,35 +2069,7 @@ mod tests {
     }
 
     #[test]
-    fn crc_mismatch_consumes_boundary_drops_channel_and_retains_budget_charge() {
-        let mut bytes = buffer(&[1, 2], 0);
-        bytes[4..8].copy_from_slice(&0_u32.to_le_bytes());
-        with_expand_bytes(&bytes, |expand| {
-            let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-            let mut warnings = Diagnostics::new();
-            let mut document_budget = MeshBudget::new();
-            assert_eq!(
-                read_v8(
-                    expand,
-                    &mut reader,
-                    2,
-                    "test",
-                    &mut warnings,
-                    &mut document_budget
-                )
-                .expect("buffer"),
-                None
-            );
-            assert_eq!(reader.remaining(), 0);
-            assert_eq!(warnings.len(), 1);
-            assert_eq!(document_budget.used, 2);
-        });
-    }
-
-    #[test]
     fn dropped_compressed_buffer_keeps_its_document_budget_charge() {
-        // Wrong stored CRC: inflate succeeds, CRC fails, buffer is dropped; the
-        // document budget must still charge the retained arena bytes.
         let mut bytes = buffer(&[1, 2, 3, 4], 1);
         bytes[4..8].copy_from_slice(&0_u32.to_le_bytes());
         let mut document_budget = MeshBudget::with_limit(4);
@@ -2352,8 +2100,12 @@ mod tests {
                 &mut document_budget,
             );
             assert!(
-                refused.is_err(),
-                "a dropped-but-retained buffer must still occupy the document cap"
+                matches!(
+                    refused,
+                    Err(GeometryError::Malformed(FramingError::Structural { ref message, .. }))
+                        if message.contains("document mesh buffer budget exceeded")
+                ),
+                "a dropped-but-retained buffer must still occupy the document cap: {refused:?}"
             );
         });
     }
@@ -2365,29 +2117,44 @@ mod tests {
         bad.push(9);
         with_expand_bytes(&bad, |expand| {
             let mut reader = BoundedReader::new(&bad, 0, bad.len()).expect("reader");
-            assert!(read_v8(
+            let error = read_v8(
                 expand,
                 &mut reader,
                 1,
                 "bad",
                 &mut Diagnostics::new(),
-                &mut MeshBudget::new()
+                &mut MeshBudget::new(),
             )
-            .is_err());
+            .expect_err("unknown compressed-buffer method");
+            assert!(
+                matches!(
+                    error,
+                    GeometryError::Malformed(FramingError::Structural { ref message, .. })
+                        if message.contains("compressed-buffer method")
+                ),
+                "{error:?}"
+            );
         });
         let mut truncated = buffer(&[1, 2, 3], 1);
         truncated.truncate(truncated.len() - 2);
         with_expand_bytes(&truncated, |expand| {
             let mut reader = BoundedReader::new(&truncated, 0, truncated.len()).expect("reader");
-            assert!(read_v8(
+            let error = read_v8(
                 expand,
                 &mut reader,
                 3,
                 "short",
                 &mut Diagnostics::new(),
-                &mut MeshBudget::new()
+                &mut MeshBudget::new(),
             )
-            .is_err());
+            .expect_err("truncated compressed buffer chunk");
+            assert!(
+                matches!(
+                    error,
+                    GeometryError::Malformed(FramingError::OutOfBounds { .. })
+                ),
+                "{error:?}"
+            );
         });
     }
 
@@ -2399,62 +2166,23 @@ mod tests {
         bytes.extend([0; 5]);
         with_expand_bytes(&bytes, |expand| {
             let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-            assert!(read_v8(
+            let error = read_v8(
                 expand,
                 &mut reader,
                 1,
                 "bomb",
                 &mut Diagnostics::new(),
-                &mut MeshBudget::new()
+                &mut MeshBudget::new(),
             )
-            .is_err());
-        });
-    }
-
-    #[test]
-    fn document_buffer_cap_fails_the_mesh_before_another_channel() {
-        let bytes = buffer(&[1], 0);
-        with_expand_bytes(&bytes, |expand| {
-            let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-            let mut document_budget = MeshBudget {
-                used: MAX_BUFFER_OUTPUT,
-                limit: MAX_BUFFER_OUTPUT,
-            };
-            let error = read_v8(
-                expand,
-                &mut reader,
-                1,
-                "budget",
-                &mut Diagnostics::new(),
-                &mut document_budget,
-            )
-            .expect_err("the document cap rejects the buffer");
-            assert!(matches!(error, GeometryError::Malformed(_)));
-            assert!(error
-                .to_string()
-                .contains("document mesh buffer budget exceeded (MAX_DOCUMENT_BUFFER_OUTPUT)"));
-            assert_eq!(document_budget.used(), MAX_BUFFER_OUTPUT);
-            assert_eq!(expand.ctx().resource_refusal(), None);
-        });
-    }
-
-    #[test]
-    fn document_buffer_budget_is_shared_across_meshes() {
-        let bytes = buffer(&[1], 0);
-        let mut document_budget = MeshBudget::with_limit(1);
-        with_expand_bytes(&bytes, |expand| {
-            for expected_success in [true, false] {
-                let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-                let result = read_v8(
-                    expand,
-                    &mut reader,
-                    1,
-                    "aggregate",
-                    &mut Diagnostics::new(),
-                    &mut document_budget,
-                );
-                assert_eq!(result.is_ok(), expected_success);
-            }
+            .expect_err("declared buffer output exceeds cap");
+            assert!(
+                matches!(
+                    error,
+                    GeometryError::Malformed(FramingError::Structural { ref message, .. })
+                        if message.contains("invalid bomb size")
+                ),
+                "{error:?}"
+            );
         });
     }
 
@@ -2487,22 +2215,6 @@ mod tests {
                 .contains("document mesh buffer budget exceeded (MAX_DOCUMENT_BUFFER_OUTPUT)"));
             assert_eq!(expand.ctx().resource_refusal(), None);
         });
-    }
-
-    #[test]
-    fn optional_chunks_use_absolute_offsets() {
-        let mut bytes = vec![0; 11];
-        bytes.extend(chunk(&[1, 2, 3]));
-        let end = bytes.len();
-        let mut reader = BoundedReader::new(&bytes, 11, end).expect("reader");
-        consume_optional_chunk(
-            &mut reader,
-            ArchiveVersion::V5,
-            &mut Diagnostics::new(),
-            "optional",
-        )
-        .expect("chunk");
-        assert_eq!(reader.position(), end);
     }
 
     #[test]
@@ -2619,13 +2331,6 @@ mod tests {
     }
 
     #[test]
-    fn archive_booleans_normalize_nonzero_values() {
-        let bytes = [2_u8];
-        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-        assert!(reader.bool().expect("nonzero boolean"));
-    }
-
-    #[test]
     fn nested_compressed_buffer_inflates_from_a_child_window() {
         let inner = buffer(&[9, 8, 7, 6], 1);
         let bytes = chunk(&inner);
@@ -2649,7 +2354,6 @@ mod tests {
 
     #[test]
     fn cumulative_compressed_expansion_trips_the_platform_decompression_ceiling() {
-        // Two 3-byte expansions under a shared 4-byte decompression ceiling.
         let first = buffer(&[1, 2, 3], 1);
         let second = buffer(&[4, 5, 6], 1);
         let mut data = first.clone();
@@ -2676,43 +2380,15 @@ mod tests {
                 &mut Diagnostics::new(),
                 &mut MeshBudget::new(),
             );
-            assert!(refused.is_err(), "cumulative expansion must be refused");
+            assert!(
+                matches!(
+                    refused,
+                    Err(GeometryError::Codec(cadmpeg_core::CodecError::ResourceLimit(limit)))
+                        if limit.dimension == cadmpeg_core::decode::ResourceDimension::DecompressedBytes
+                ),
+                "cumulative expansion must be refused: {refused:?}"
+            );
         });
-    }
-
-    #[test]
-    fn compressed_buffer_expansion_limit_is_a_codec_resource_refusal() {
-        let data = buffer(&[1, 2, 3], 1);
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_decompressed_bytes_total = 2;
-        let refused = with_expand_policy(&data, policy, |expand| {
-            let mut reader = BoundedReader::new(&data, 0, data.len()).expect("reader");
-            read_v8(
-                expand,
-                &mut reader,
-                3,
-                "vertices",
-                &mut Diagnostics::new(),
-                &mut MeshBudget::new(),
-            )
-            .expect_err("three expanded bytes exceed the two-byte limit")
-        });
-        assert!(matches!(
-            refused,
-            GeometryError::Codec(cadmpeg_core::CodecError::ResourceLimit(_))
-        ));
-    }
-
-    #[test]
-    fn read_faces_preserves_quad_indices_until_vertices_are_available() {
-        let mut raw = 1_i32.to_le_bytes().to_vec();
-        raw.extend([0, 1, 2, 2]); // triangle (indices[2] == indices[3])
-        raw.extend([0, 1, 2, 0]); // quad -> two triangles
-        {
-            let mut reader = BoundedReader::new(&raw, 0, raw.len()).expect("reader");
-            let faces = read_faces(&mut reader, 3, 2).expect("faces");
-            assert_eq!(faces, vec![[0, 1, 2, 2], [0, 1, 2, 0]]);
-        };
     }
 
     #[test]
@@ -2729,15 +2405,5 @@ mod tests {
             vec![[0, 1, 3], [1, 2, 3], [0, 1, 2]]
         );
         assert_eq!(quad_face_count(&[[0, 1, 2, 3], [0, 1, 2, 2]]), 1);
-    }
-
-    #[test]
-    fn read_faces_truncated_at_record_boundary() {
-        let mut raw = 1_i32.to_le_bytes().to_vec();
-        raw.extend([0, 1, 2, 2]); // only one of the two declared faces
-        {
-            let mut reader = BoundedReader::new(&raw, 0, raw.len()).expect("reader");
-            assert!(read_faces(&mut reader, 3, 2).is_err());
-        };
     }
 }

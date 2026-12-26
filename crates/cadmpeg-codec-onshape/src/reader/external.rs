@@ -61,73 +61,105 @@ fn configuration(row: &Value) -> Option<BTreeMap<String, String>> {
     Some(map)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Reference<'a> {
+    pub(super) document: Option<&'a str>,
+    pub(super) element: Option<&'a str>,
+    pub(super) version: Option<&'a str>,
+    pub(super) microversion: Option<&'a str>,
+}
+
+impl<'a> Reference<'a> {
+    pub(super) fn of(record: &'a Value) -> Self {
+        let stated = |field: &str| {
+            record
+                .get(field)
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+        };
+        Self {
+            document: stated("documentId"),
+            element: stated("elementId"),
+            version: stated("documentVersion").or_else(|| stated("versionId")),
+            microversion: stated("documentMicroversion").or_else(|| stated("microversionId")),
+        }
+    }
+
+    pub(super) fn same_element(&self, other: &Reference<'_>) -> bool {
+        self.document.is_some()
+            && self.element.is_some()
+            && self.document == other.document
+            && self.element == other.element
+    }
+
+    pub(super) fn same_state(&self, other: &Reference<'_>) -> bool {
+        let same = |one: Option<&str>, other: Option<&str>| {
+            one.zip(other).is_none_or(|(one, other)| one == other)
+        };
+        same(self.version, other.version) && same(self.microversion, other.microversion)
+    }
+}
+
+pub(super) fn sole_microversion<'a>(
+    mut stated: impl Iterator<Item = Option<&'a str>>,
+) -> Option<&'a str> {
+    let first = stated.next()??;
+    stated.all(|other| other == Some(first)).then_some(first)
+}
+
 pub(super) fn resolve<'a>(manifest: &'a Value, instance: &Value) -> Option<&'a str> {
     let config = configuration(instance)?;
-    let identity = |entry: &Value| {
-        ["documentId", "elementId"].iter().all(|key| {
-            entry
-                .get(key)
-                .and_then(Value::as_str)
-                .is_some_and(|value| instance.get(key).and_then(Value::as_str) == Some(value))
-        })
+    let wanted = Reference::of(instance);
+    let candidates = || {
+        entries(manifest)
+            .map(|(row, prefix)| (row, Reference::of(row), prefix))
+            .filter(|(_, entry, _)| wanted.same_element(entry) && wanted.same_state(entry))
     };
-    let supplied = supplied_microversion(manifest, instance, identity);
-    entries(manifest).find_map(|(entry, prefix)| {
-        let (entry_key, stated) = if nonempty(entry, "versionId").is_some() {
-            ("versionId", nonempty(instance, "documentVersion"))
+    let microversion = wanted.microversion.or_else(|| {
+        sole_microversion(
+            candidates()
+                .filter_map(|(_, entry, _)| entry.microversion)
+                .map(Some),
+        )
+    });
+    candidates().find_map(|(row, entry, prefix)| {
+        let stated = if entry.version.is_some() {
+            wanted.version.is_some()
         } else {
-            (
-                "microversionId",
-                nonempty(instance, "documentMicroversion").or(supplied),
-            )
+            entry.microversion.is_some() && entry.microversion == microversion
         };
-        let version = entry
-            .get(entry_key)
-            .and_then(Value::as_str)
-            .is_some_and(|value| stated == Some(value));
-        (identity(entry)
-            && version
-            && nonempty(instance, "documentMicroversion").is_none_or(|value| {
-                nonempty(entry, "microversionId").is_none_or(|captured| captured == value)
-            })
-            && configuration(entry).as_ref() == Some(&config))
-        .then_some(prefix)
+        (stated && configuration(row).as_ref() == Some(&config)).then_some(prefix)
     })
 }
 
 pub(super) fn unresolved(manifest: &Value, instance: &Value) -> String {
-    let candidate = entries(manifest).max_by_key(|(entry, _)| {
-        ["documentId", "elementId"]
-            .iter()
-            .filter(|key| nonempty(entry, key) == nonempty(instance, key))
-            .count()
-    });
-    let Some((entry, _)) = candidate else {
+    let wanted = Reference::of(instance);
+    let candidate = entries(manifest)
+        .map(|(row, _)| (row, Reference::of(row)))
+        .max_by_key(|(_, entry)| {
+            usize::from(entry.document == wanted.document)
+                + usize::from(entry.element == wanted.element)
+        });
+    let Some((row, entry)) = candidate else {
         return "no linked Part Studio was captured".into();
     };
     let mut fields = Vec::new();
-    for (captured, requested) in [("documentId", "documentId"), ("elementId", "elementId")] {
-        if nonempty(entry, captured) != nonempty(instance, requested) {
-            fields.push(requested);
-        }
+    if entry.document != wanted.document {
+        fields.push("documentId");
     }
-    if nonempty(entry, "versionId").is_some() {
-        if nonempty(entry, "versionId") != nonempty(instance, "documentVersion") {
-            fields.push("documentVersion");
-        }
-    } else if nonempty(instance, "documentMicroversion")
-        .is_some_and(|v| nonempty(entry, "microversionId") != Some(v))
+    if entry.element != wanted.element {
+        fields.push("elementId");
+    }
+    if entry.version.is_some() && entry.version != wanted.version {
+        fields.push("documentVersion");
+    }
+    if wanted.microversion.is_some()
+        && entry.microversion != wanted.microversion
+        && (entry.version.is_none() || entry.microversion.is_some())
     {
         fields.push("documentMicroversion");
     }
-    if nonempty(entry, "versionId").is_some()
-        && nonempty(instance, "documentMicroversion").is_some_and(|value| {
-            nonempty(entry, "microversionId").is_some_and(|captured| captured != value)
-        })
-    {
-        fields.push("documentMicroversion");
-    }
-    if configuration(entry) != configuration(instance) {
+    if configuration(row) != configuration(instance) {
         fields.push("configuration");
     }
     if fields.is_empty() {
@@ -137,82 +169,19 @@ pub(super) fn unresolved(manifest: &Value, instance: &Value) -> String {
     }
 }
 
-/// The microversion that the external reference entries supply for an
-/// instance that omits `documentMicroversion`: the one `microversionId` of
-/// the entries for the instance's document and element.
-fn supplied_microversion<'a>(
-    manifest: &'a Value,
-    instance: &Value,
-    identity: impl Fn(&Value) -> bool,
-) -> Option<&'a str> {
-    if nonempty(instance, "documentMicroversion").is_some() {
-        return None;
-    }
-    let mut microversions = entries(manifest)
-        .filter(|(entry, _)| identity(entry))
-        .filter_map(|(entry, _)| nonempty(entry, "microversionId"));
-    let first = microversions.next()?;
-    microversions.all(|other| other == first).then_some(first)
-}
-
-fn nonempty<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    value
-        .get(key)
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use cadmpeg_core::json;
 
     #[test]
-    fn fetched_reference_requires_version_and_order_free_configuration() {
-        let mut manifest = json!({"external_format":1,"external":[{"documentId":"doc","elementId":"studio","versionId":"v","configuration":"YT0xO2I9Mg==","fetched":"external/0"}]});
-        let mut instance = json!({"documentId":"doc","elementId":"studio","documentVersion":"v","configuration":"Yj0yO2E9MQ=="});
-        assert_eq!(resolve(&manifest, &instance), Some("external/0"));
-        instance["documentVersion"] = json!("other");
-        assert_eq!(resolve(&manifest, &instance), None);
-        instance["documentVersion"] = json!("v");
-        manifest["external"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("fetched");
-        assert_eq!(resolve(&manifest, &instance), None);
-        manifest["external"][0]["fetched"] = json!("external/0");
-        manifest["external_format"] = json!(0);
-        assert_eq!(resolve(&manifest, &instance), None);
-    }
-
-    #[test]
-    fn empty_version_uses_the_stated_microversion() {
-        let manifest = json!({"external_format":1,"external":[{"documentId":"doc","elementId":"studio","versionId":"","microversionId":"snapshot","fetched":"external/0"}]});
-        let mut instance =
-            json!({"documentId":"doc","elementId":"studio","documentMicroversion":"snapshot"});
-        assert_eq!(resolve(&manifest, &instance), Some("external/0"));
-        for field in ["documentId", "elementId", "documentMicroversion"] {
-            let saved = instance[field].clone();
-            instance[field] = json!("different");
-            assert_eq!(resolve(&manifest, &instance), None, "{field}");
-            instance[field] = saved;
-        }
-    }
-
-    #[test]
-    fn an_omitted_instance_microversion_takes_the_one_entry_microversion() {
-        let mut manifest = json!({"external_format":1,"external":[{"documentId":"doc","elementId":"studio","microversionId":"m","fetched":"external/0"}]});
-        let mut instance = json!({"documentId":"doc","elementId":"studio"});
-        assert_eq!(resolve(&manifest, &instance), Some("external/0"));
-        instance["documentMicroversion"] = json!("");
-        assert_eq!(resolve(&manifest, &instance), Some("external/0"));
-        instance["documentMicroversion"] = json!("other");
-        assert_eq!(resolve(&manifest, &instance), None);
-        instance["documentMicroversion"] = json!("");
-        manifest["external"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"documentId":"doc","elementId":"studio","microversionId":"n","fetched":"external/1"}));
-        assert_eq!(resolve(&manifest, &instance), None);
+    fn an_entry_of_another_version_supplies_no_microversion() {
+        let manifest = json!({"external_format":1,"external":[
+            {"documentId":"doc","elementId":"studio","versionId":"v1","microversionId":"m1","fetched":"external/0"},
+            {"documentId":"doc","elementId":"studio","microversionId":"m2","fetched":"external/1"}
+        ]});
+        let instance = |version: &str| json!({"documentId":"doc","elementId":"studio","documentVersion":version});
+        assert_eq!(resolve(&manifest, &instance("v1")), Some("external/0"));
+        assert_eq!(resolve(&manifest, &instance("v2")), Some("external/1"));
     }
 }

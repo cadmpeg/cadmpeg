@@ -2,9 +2,10 @@
 //! Exact path-feature construction scopes.
 
 use super::fixed_parameters::{
-    referenced_revolve_angle_owner, to_object_revolve_owner, unique_revolve_angle_owner,
+    referenced_revolve_angle_owner, to_object_revolve_owner, two_sides_revolve_angle_owner,
+    unique_revolve_angle_owner,
 };
-use super::parameter_scope::parameter_scope_payload_length;
+use super::parameter_scope::{parameter_scope_label_bytes, parameter_scope_payload_length};
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::marked_record_reference;
@@ -15,9 +16,11 @@ use crate::layout::compact_sweep_prologue as compact_sweep;
 use crate::layout::direction_pair_revolve_scope_frame as direction_pair_revolve;
 use crate::layout::loft_rail_list_trailer as loft_trailer;
 use crate::layout::loft_scope_body_head as loft_body;
+use crate::layout::marked_symmetric_revolve_prologue as marked_symmetric;
 use crate::layout::marked_to_object_revolve_prologue as marked_to_object;
 use crate::layout::marker_one_revolve_prologue as revolve;
 use crate::layout::referenced_angle_revolve_prologue as referenced_revolve;
+use crate::layout::short_six_lane_sweep_controls as short_sweep;
 use crate::layout::six_lane_sweep_controls as six_lane_sweep;
 use crate::layout::standard_loft_operation_prefix as standard_loft;
 use crate::layout::standard_sweep_prologue as standard_sweep;
@@ -27,30 +30,127 @@ use crate::layout::two_lane_sweep_controls as two_lane_sweep;
 use crate::layout::two_sided_revolve_prologue as two_sided_revolve;
 use crate::layout::typed_unmarked_u32_one_revolve_scope_frame as typed_unmarked_u32_one;
 use crate::layout::unmarked_referenced_angle_revolve_prologue as unmarked_revolve;
+use crate::layout::unmarked_symmetric_revolve_prologue as unmarked_symmetric;
 use crate::layout::unmarked_to_object_revolve_prologue as unmarked_to_object;
 use crate::layout::unmarked_u32_one_revolve_scope_frame as unmarked_u32_one;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features;
-use crate::records::feature::path_features::DesignPathFeatureConstruction;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
-use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features;
+use cadmpeg_f3d_native::records::feature::path_features::{
+    DesignPathFeatureConstruction, DesignSweepBodyForm as SweepForm,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 
-/// Byte length of a marked record reference: marker `1`, the u32 record
-/// index, and six zero bytes.
 const MARKED_REFERENCE_LEN: usize = 11;
 
-/// Prologue spelling of a to-object `Revolve` scope.
 #[derive(Clone, Copy)]
 enum ToObjectPrologue {
     Marked,
     Unmarked,
 }
 
-/// A Symmetric or Two Sides fixed-angle `Revolve` scope. It has the frame
-/// length and reference count of the 372-byte one-sided form, whose arm
+struct TwoAnglePrologue {
+    operation: usize,
+    extent_kind: usize,
+    direction_kind: usize,
+    project_axis: Option<usize>,
+    solid: usize,
+    symmetric: usize,
+    two_sides: usize,
+    opposite_reference: usize,
+    angle_reference: usize,
+}
+
+const MARKED_TWO_ANGLES: TwoAnglePrologue = TwoAnglePrologue {
+    operation: two_sided_revolve::OPERATION,
+    extent_kind: two_sided_revolve::EXTENT_KIND,
+    direction_kind: two_sided_revolve::DIRECTION_KIND,
+    project_axis: Some(two_sided_revolve::PROJECT_AXIS),
+    solid: two_sided_revolve::SOLID,
+    symmetric: two_sided_revolve::SYMMETRIC,
+    two_sides: two_sided_revolve::TWO_SIDES,
+    opposite_reference: two_sided_revolve::OPPOSITE_ANGLE_REFERENCE_MARKER,
+    angle_reference: two_sided_revolve::ANGLE_REFERENCE_MARKER,
+};
+
+const MARKED_SYMMETRIC: TwoAnglePrologue = TwoAnglePrologue {
+    operation: marked_symmetric::OPERATION,
+    extent_kind: marked_symmetric::EXTENT_KIND,
+    direction_kind: marked_symmetric::DIRECTION_KIND,
+    project_axis: None,
+    solid: marked_symmetric::SOLID,
+    symmetric: marked_symmetric::SYMMETRIC,
+    two_sides: marked_symmetric::TWO_SIDES,
+    opposite_reference: marked_symmetric::OPPOSITE_ANGLE_REFERENCE_MARKER,
+    angle_reference: marked_symmetric::ANGLE_REFERENCE_MARKER,
+};
+
+const UNMARKED_SYMMETRIC: TwoAnglePrologue = TwoAnglePrologue {
+    operation: unmarked_symmetric::OPERATION,
+    extent_kind: unmarked_symmetric::EXTENT_KIND,
+    direction_kind: unmarked_symmetric::DIRECTION_KIND,
+    project_axis: Some(unmarked_symmetric::PROJECT_AXIS),
+    solid: unmarked_symmetric::SOLID,
+    symmetric: unmarked_symmetric::SYMMETRIC,
+    two_sides: unmarked_symmetric::TWO_SIDES,
+    opposite_reference: unmarked_symmetric::OPPOSITE_ANGLE_REFERENCE,
+    angle_reference: unmarked_symmetric::ANGLE_REFERENCE,
+};
+
+const UNMARKED_SYMMETRIC_LENGTH: u64 = 400;
+
+const UNMARKED_SYMMETRIC_NULL_SLOT_LENGTH: u64 = 390;
+
+fn two_angle_prologue(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    start: usize,
+) -> Option<TwoAnglePrologue> {
+    match (
+        one_body_revolve_length(bytes, scope)?,
+        scope.reference_members().len(),
+    ) {
+        (372, 7)
+            if bytes.get(start + two_sided_revolve::MARKER) == Some(&1)
+                && View::u32_le_at(bytes, start + two_sided_revolve::ZERO_VALUE) == Some(0) =>
+        {
+            Some(MARKED_TWO_ANGLES)
+        }
+        (388, 9)
+            if bytes.get(start + marked_symmetric::MARKER) == Some(&1)
+                && View::u32_le_at(bytes, start + marked_symmetric::ZERO_VALUE) == Some(0)
+                && matches!(
+                    View::u32_le_at(bytes, start + marked_symmetric::OPERATION),
+                    Some(1..=3)
+                )
+                && bytes.get(start + marked_symmetric::SYMMETRIC) == Some(&1) =>
+        {
+            Some(MARKED_SYMMETRIC)
+        }
+        (length @ (UNMARKED_SYMMETRIC_LENGTH | UNMARKED_SYMMETRIC_NULL_SLOT_LENGTH), 9)
+            if (length == UNMARKED_SYMMETRIC_NULL_SLOT_LENGTH
+                || tail_second_reference(bytes, scope).is_some())
+                && bytes.get(
+                    start + unmarked_symmetric::ZERO_RUN..start + unmarked_symmetric::OPERATION,
+                ) == Some(&[0; 10])
+                && matches!(
+                    View::u32_le_at(bytes, start + unmarked_symmetric::OPERATION),
+                    Some(1..=3)
+                )
+                && bytes.get(start + unmarked_symmetric::SYMMETRIC)
+                    == Some(&unmarked_symmetric::SYMMETRIC_VALUE) =>
+        {
+            Some(UNMARKED_SYMMETRIC)
+        }
+        _ => None,
+    }
+}
+
+/// A Symmetric or Two Sides fixed-angle `Revolve` scope. The marked form has the
+/// frame length and reference count of the 372-byte one-sided form, whose arm
 /// refuses it, so this form is tried first.
 fn two_sided_revolve_construction(
     bytes: &[u8],
@@ -64,91 +164,97 @@ fn two_sided_revolve_construction(
         return None;
     }
     let start = usize::try_from(scope.byte_offset()).ok()?;
+    let prologue = two_angle_prologue(bytes, scope, start)?;
     let symmetric = match (
-        bytes.get(start + two_sided_revolve::SYMMETRIC)?,
-        bytes.get(start + two_sided_revolve::TWO_SIDES)?,
+        bytes.get(start + prologue.symmetric)?,
+        bytes.get(start + prologue.two_sides)?,
     ) {
         (1, 0) => true,
         (0, 1) => false,
         _ => return None,
     };
-    if parameter_scope_payload_length(scope) != Some(372)
-        || scope.reference_members().len() != 7
-        || bytes.get(start + two_sided_revolve::MARKER) != Some(&1)
-        || View::u32_le_at(bytes, start + two_sided_revolve::ZERO_VALUE) != Some(0)
-        || View::u32_le_at(bytes, start + two_sided_revolve::EXTENT_KIND) != Some(2)
-        || bytes.get(start + two_sided_revolve::DIRECTION_KIND) != Some(&0)
-        || !matches!(
-            bytes.get(start + two_sided_revolve::PROJECT_AXIS),
-            Some(0 | 1)
-        )
+    if View::u32_le_at(bytes, start + prologue.extent_kind) != Some(2)
+        || bytes.get(start + prologue.direction_kind) != Some(&0)
+        || prologue
+            .project_axis
+            .is_some_and(|at| !matches!(bytes.get(start + at), Some(0 | 1)))
     {
         return None;
     }
-    let solid = match bytes.get(start + two_sided_revolve::SOLID)? {
+    let solid = match bytes.get(start + prologue.solid)? {
         0 => false,
         1 => true,
         _ => return None,
     };
-    let opposite_record_index = marked_record_reference(
-        bytes,
-        start + two_sided_revolve::OPPOSITE_ANGLE_REFERENCE_MARKER,
-    )?;
-    let angle_record_index =
-        marked_record_reference(bytes, start + two_sided_revolve::ANGLE_REFERENCE_MARKER)?;
+    let opposite_record_index =
+        marked_record_reference(bytes, start + prologue.opposite_reference)?;
+    let angle_record_index = marked_record_reference(bytes, start + prologue.angle_reference)?;
     let angle = unique_revolve_angle_owner(scope, parameter_owners, Some(angle_record_index), 0)?;
-    let opposite =
-        unique_revolve_angle_owner(scope, parameter_owners, Some(opposite_record_index), 1)?;
-    // Symmetric mirrors one angle; both owners then hold the same value.
-    if symmetric && angle.evaluated_value() != opposite.evaluated_value() {
+    let opposite = two_sides_revolve_angle_owner(scope, parameter_owners, opposite_record_index)?;
+    let travel = cadmpeg_ir::scalar::PositiveAngle::new(angle.evaluated_value().get())?;
+    // The form without a Project Axis flag stores a full turn as `2π` and zero.
+    let full_turn = prologue.project_axis.is_none()
+        && opposite.evaluated_value().get() == 0.0
+        && (travel.get() - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE;
+    if symmetric && !full_turn && angle.evaluated_value() != opposite.evaluated_value() {
         return None;
     }
-    let operation_offset = start + two_sided_revolve::OPERATION;
+    if angle.evaluated_value().get() + opposite.evaluated_value().get() <= 0.0 {
+        return None;
+    }
+    let (opposite_angle, second_side) = if full_turn {
+        let zero = Located {
+            value: opposite_record_index,
+            offset: opposite.evaluated_value_offset(),
+        };
+        (Some(zero), None)
+    } else {
+        let side = path_features::DesignRevolveSecondSide {
+            symmetric,
+            angle: cadmpeg_ir::scalar::NonZeroAngle::new(opposite.evaluated_value().get())?,
+            angle_record_index: opposite_record_index,
+            angle_offset: opposite.evaluated_value_offset(),
+        };
+        (None, Some(side))
+    };
+    let operation_offset = start + prologue.operation;
     Some(DesignPathFeatureConstruction::Revolve(
         path_features::DesignRevolveConstruction {
             operation: extrude_operation_at(bytes, operation_offset)?,
             operation_offset: u64::try_from(operation_offset).ok()?,
-            travel: path_features::DesignRevolveTravel::Angle(
-                cadmpeg_ir::scalar::PositiveAngle::new(angle.evaluated_value().get())?,
-            ),
+            travel: path_features::DesignRevolveTravel::Angle(travel),
             angle_record_index,
             angle_offset: angle.evaluated_value_offset(),
-            opposite_angle: None,
-            second_side: Some(path_features::DesignRevolveSecondSide {
-                symmetric,
-                angle: cadmpeg_ir::scalar::PositiveAngle::new(opposite.evaluated_value().get())?,
-                angle_record_index: opposite_record_index,
-                angle_offset: opposite.evaluated_value_offset(),
-            }),
+            opposite_angle,
+            second_side,
             solid: Some(solid),
             reversed: false,
         },
     ))
 }
 
-/// Largest difference from `2π` at which a referenced angle is a full turn.
 const FULL_TURN_TOLERANCE: f64 = 1e-9;
 
-/// Length of the fixed scope tail that carries a second marked reference.
 const SECOND_REFERENCE_TAIL: u64 = 88;
 
-/// Tail offset of the preceding history-state identity after a second marked
-/// tail reference.
 const SECOND_REFERENCE_PREVIOUS_STATE: u64 = 41;
 
 /// The record that the second marked reference of a scope's 88-byte fixed
-/// tail names.
+/// tail names. The text of a custom label moves the reference.
 pub(super) fn tail_second_reference(bytes: &[u8], scope: &DesignParameterScope) -> Option<u64> {
+    let label = parameter_scope_label_bytes(scope)?;
     let tail = scope
         .paired_byte_offset()
-        .checked_sub(SECOND_REFERENCE_TAIL)?;
+        .checked_sub(SECOND_REFERENCE_TAIL)?
+        .checked_sub(label)?;
+    let after_label = tail.checked_add(label)?;
     if scope.feature_ordinal_offset() != tail
         || scope.previous_history_state_id_offset()
-            != tail.checked_add(SECOND_REFERENCE_PREVIOUS_STATE)
+            != after_label.checked_add(SECOND_REFERENCE_PREVIOUS_STATE)
     {
         return None;
     }
-    let marker = usize::try_from(tail)
+    let marker = usize::try_from(after_label)
         .ok()?
         .checked_add(super::parameter_scope::FIXED_TAIL_SECOND_REFERENCE)?;
     if bytes.get(marker) != Some(&1)
@@ -209,6 +315,13 @@ pub(super) fn referenced_revolve_reference_loss(
             scope.id
         )));
     }
+    if one_body_length == UNMARKED_SYMMETRIC_NULL_SLOT_LENGTH && construction.second_side.is_some()
+    {
+        return Some(crate::loss::F3dLossCode::FeatureRevolveLayoutAssumed.note(format!(
+            "Revolve scope {} reads its {length}-byte Symmetric frame at the offsets of the {UNMARKED_SYMMETRIC_LENGTH}-byte frame, whose fixed tail stores a second reference (DR-657).",
+            scope.id
+        )));
+    }
     let base_length = match (one_body_length, usize::try_from(operation).ok()?) {
         (361, referenced_revolve::OPERATION) => 351,
         (383, referenced_revolve::OPERATION) => 373,
@@ -222,18 +335,14 @@ pub(super) fn referenced_revolve_reference_loss(
     )))
 }
 
-/// The number of UTF-16 code units of the null GUID in a scope frame.
 const NULL_GUID_UNITS: u32 = 36;
 
-/// The result-body node count of a new-body `Revolve` scope that has the
-/// referenced-angle prologue and six ordered references.
 fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Option<u32> {
-    if scope.reference_members().len() != 6 {
-        return None;
-    }
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let end = usize::try_from(scope.reference_count_offset()).ok()?;
-    if View::u32_le_at(bytes, start.checked_add(referenced_revolve::OPERATION)?) != Some(4) {
+    if bytes.get(start.checked_add(referenced_revolve::MARKER)?) != Some(&1)
+        || View::u32_le_at(bytes, start.checked_add(referenced_revolve::OPERATION)?) != Some(4)
+    {
         return None;
     }
     let ordered = |at: usize| {
@@ -245,17 +354,35 @@ fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Opti
             .then_some(())
     };
     let word = |at: usize, value: u32| (View::u32_le_at(bytes, at)? == value).then_some(());
-    let null_slot = |at: usize| (bytes.get(at)? == &0).then_some(());
+    let slot = |at: usize| {
+        if bytes.get(at)? == &0 {
+            Some((false, at + 1))
+        } else {
+            ordered(at).map(|()| (true, at + MARKED_REFERENCE_LEN))
+        }
+    };
 
-    let axis_group = start
-        .checked_add(referenced_revolve::ANGLE_REFERENCE_MARKER)?
-        .checked_add(MARKED_REFERENCE_LEN)?;
+    let (opposite_angle, angle_owner) =
+        slot(start.checked_add(two_sided_revolve::OPPOSITE_ANGLE_REFERENCE_MARKER)?)?;
+    let axis_group = angle_owner + MARKED_REFERENCE_LEN;
     ordered(axis_group)?;
-    null_slot(axis_group + MARKED_REFERENCE_LEN)?;
-    let start_record = axis_group + MARKED_REFERENCE_LEN + 1;
+    let (side_two_target, start_record) = slot(axis_group + MARKED_REFERENCE_LEN)?;
     ordered(start_record)?;
-    null_slot(start_record + MARKED_REFERENCE_LEN)?;
-    let profile_count = start_record + MARKED_REFERENCE_LEN + 1;
+    let (side_one_target, profile_count) = slot(start_record + MARKED_REFERENCE_LEN)?;
+    if !matches!(
+        (
+            opposite_angle,
+            side_two_target,
+            side_one_target,
+            scope.reference_members().len()
+        ),
+        (false, false, false, 6)
+            | (true, false, false, 7)
+            | (false, false, true, 8)
+            | (false, true, true, 10)
+    ) {
+        return None;
+    }
     word(profile_count, 1)?;
     ordered(profile_count + 4)?;
     let zero_word = profile_count + 4 + MARKED_REFERENCE_LEN;
@@ -267,8 +394,6 @@ fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Opti
         .ok()?
         .checked_mul(MARKED_REFERENCE_LEN)?
         .checked_add(nodes)?;
-    // A zero u32, the body-operand group count, the null GUID, and three zero
-    // bytes stand between the node list and the ordered-reference count.
     let guid_text = nodes_end.checked_add(12)?;
     let guid_end = guid_text.checked_add(usize::try_from(NULL_GUID_UNITS).ok()? * 2)?;
     if guid_end.checked_add(3)? != end {
@@ -283,9 +408,6 @@ fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Opti
         .then_some(count)
 }
 
-/// The token-independent frame length that a `Revolve` scope has when its
-/// result-body node list names one body. Each further node adds one marked
-/// reference to the frame.
 fn one_body_revolve_length(bytes: &[u8], scope: &DesignParameterScope) -> Option<u64> {
     let length = parameter_scope_payload_length(scope)?;
     let further = revolve_result_body_nodes(bytes, scope)
@@ -302,7 +424,6 @@ fn referenced_boolean_revolve_frame(length: u64, count: usize) -> bool {
     matches!((length, count), (373, 8) | (384, 9))
 }
 
-/// A referenced-angle `Revolve` scope whose angle owner can store a negative angle.
 fn referenced_angle_revolve_construction(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -432,7 +553,7 @@ fn typed_unmarked_u32_one_revolve_construction(
     {
         return None;
     }
-    let angle_record_index = crate::bytes::typed_local_reference_target(
+    let angle_record_index = cadmpeg_f3d_native::bytes::typed_local_reference_target(
         bytes,
         start + typed_unmarked_u32_one::ANGLE_REFERENCE,
     )?;
@@ -460,12 +581,8 @@ fn typed_unmarked_u32_one_revolve_construction(
     })
 }
 
-/// Token-independent frame length of the typed-reference one-sided
-/// fixed-angle `Revolve` scope.
 const TYPED_UNMARKED_U32_ONE_REVOLVE_LENGTH: u64 = 900;
 
-/// A to-object `Revolve` scope: a marked or unmarked prologue with extent
-/// kind `1`, a zero-valued owner, and one target group for each side.
 fn to_object_revolve_construction(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -476,7 +593,7 @@ fn to_object_revolve_construction(
         return None;
     }
     let (prologue, two_sided, boolean) = match (
-        parameter_scope_payload_length(scope)?,
+        one_body_revolve_length(bytes, scope)?,
         scope.reference_members().len(),
     ) {
         (383, 8) => (ToObjectPrologue::Marked, false, false),
@@ -659,12 +776,8 @@ pub(super) fn loft_lists_loss(
     })
 }
 
-/// The `Loft` scope type version that settles the place of the tangent-edge
-/// merge flag in the four-flag prefix forms and of the end conditions.
 const SETTLED_LOFT_VERSION: u32 = 9;
 
-/// The name of `type_version`, the version that the scope class row states,
-/// where it is not `SETTLED_LOFT_VERSION`.
 fn unsettled_loft_version(type_version: Option<u32>) -> Option<String> {
     match type_version {
         Some(SETTLED_LOFT_VERSION) => None,
@@ -673,8 +786,6 @@ fn unsettled_loft_version(type_version: Option<u32>) -> Option<String> {
     }
 }
 
-/// The loss of a Loft that states the merge flag of an unsettled scope type
-/// version.
 pub(super) fn loft_merge_flag_loss(
     scope: &DesignParameterScope,
     construction: &path_features::DesignLoftConstruction,
@@ -691,8 +802,6 @@ pub(super) fn loft_merge_flag_loss(
     )))
 }
 
-/// The loss of a Loft that states an end condition of an unsettled scope type
-/// version.
 pub(super) fn loft_end_condition_loss(
     scope: &DesignParameterScope,
     construction: &path_features::DesignLoftConstruction,
@@ -708,25 +817,18 @@ pub(super) fn loft_end_condition_loss(
     )))
 }
 
-/// The lists and the end conditions of a Loft scope body.
 struct LoftBody {
     sections: Vec<u32>,
     rails: Vec<u32>,
-    /// Offset of the six bytes after the rail list.
     trailer: usize,
     first_condition: Option<path_features::DesignLoftEndCondition>,
     last_condition: Option<path_features::DesignLoftEndCondition>,
 }
 
-/// The end-condition block of a Loft scope body.
 struct LoftEnd {
-    /// The condition, in a body form that has the condition word.
     condition: Option<path_features::DesignLoftEndCondition>,
 }
 
-/// The end-condition block at `at`: the head, the angle reference, the
-/// condition word of a body form that has one, and the weight reference. A
-/// block with a reference that `members` does not list has no condition.
 fn loft_end_condition(
     bytes: &[u8],
     members: &[&u32],
@@ -739,7 +841,7 @@ fn loft_end_condition(
             *at += 1;
             return Some(None);
         }
-        let target = crate::bytes::take_reference(bytes, at)?
+        let target = cadmpeg_f3d_native::bytes::take_reference(bytes, at)?
             .local()
             .and_then(|(target, _)| u32::try_from(target).ok())
             .filter(|target| members.contains(&target));
@@ -771,7 +873,6 @@ fn loft_end_condition(
     })
 }
 
-/// The reading of the Loft scope body that starts at `body`.
 fn loft_scope_body(bytes: &[u8], scope: &DesignParameterScope, body: usize) -> Option<LoftBody> {
     let members = scope.reference_members().values().collect::<Vec<_>>();
     let counted = |at: &mut usize| -> Option<Vec<u32>> {
@@ -782,7 +883,7 @@ fn loft_scope_body(bytes: &[u8], scope: &DesignParameterScope, body: usize) -> O
         *at += 4;
         let mut targets = Vec::new();
         for _ in 0..count {
-            let (target, _) = crate::bytes::take_reference(bytes, at)?.local()?;
+            let (target, _) = cadmpeg_f3d_native::bytes::take_reference(bytes, at)?.local()?;
             targets.push(u32::try_from(target).ok()?);
         }
         Some(targets)
@@ -793,7 +894,7 @@ fn loft_scope_body(bytes: &[u8], scope: &DesignParameterScope, body: usize) -> O
         let rails = counted(&mut at)?;
         let trailer = at;
         at = at.checked_add(loft_trailer::LEN)?;
-        crate::bytes::take_reference(bytes, &mut at)?;
+        cadmpeg_f3d_native::bytes::take_reference(bytes, &mut at)?;
         let sections = counted(&mut at)?;
         let in_table =
             |record: Option<u32>| record.is_some_and(|record| members.contains(&&record));
@@ -911,7 +1012,7 @@ pub(super) fn exact_path_feature_construction(
                     angle_record_index,
                     angle_offset: angle.value_offset,
                     second_side: None,
-                    opposite_angle: Some(crate::records::identity::Located {
+                    opposite_angle: Some(cadmpeg_f3d_native::records::identity::Located {
                         value: opposite_angle_record_index,
                         offset: opposite.value_offset,
                     }),
@@ -1170,6 +1271,7 @@ pub(super) fn exact_path_feature_construction(
                         } else {
                             standard_sweep::OPERATION
                         };
+                    let form = six_lane_form(bytes, op_offset);
                     Some(DesignPathFeatureConstruction::Sweep(
                         path_features::DesignSweepConstruction {
                             operation: operation(op_offset)?,
@@ -1183,10 +1285,10 @@ pub(super) fn exact_path_feature_construction(
                                 .iter()
                                 .map(|(_, scalar)| scalar.value_offset)
                                 .collect(),
-                            orientation: sweep_orientation(bytes, op_offset, 6),
-                            profile_scaling: sweep_profile_scaling(bytes, op_offset),
+                            orientation: sweep_orientation(bytes, op_offset, form),
+                            profile_scaling: sweep_profile_scaling(bytes, op_offset, form),
                             solid_flag: (compact || standard)
-                                .then(|| sweep_solid_flag_offset(scope_body, op_offset))
+                                .then(|| sweep_solid_flag_offset(scope_body, op_offset, form))
                                 .flatten()
                                 .and_then(|at| {
                                     Some(path_features::DesignStoredFlag {
@@ -1219,7 +1321,7 @@ pub(super) fn exact_path_feature_construction(
                                 .iter()
                                 .map(|(_, scalar)| scalar.value_offset)
                                 .collect(),
-                            orientation: sweep_orientation(bytes, op_offset, 2),
+                            orientation: sweep_orientation(bytes, op_offset, SweepForm::Two),
                             profile_scaling: None,
                             solid_flag: None,
                         },
@@ -1232,40 +1334,87 @@ pub(super) fn exact_path_feature_construction(
     }
 }
 
-/// Offset of the six-lane Sweep solid flag in `bytes` when the lead flag,
-/// lead word, and zero pair follow the result-operation u32 at `op_offset`.
-fn sweep_solid_flag_offset(bytes: &[u8], op_offset: usize) -> Option<usize> {
-    (bytes.get(op_offset.checked_add(six_lane_sweep::LEAD_FLAG)?) == Some(&1)
-        && View::u32_le_at(bytes, op_offset.checked_add(six_lane_sweep::LEAD_WORD)?) == Some(3)
-        && bytes.get(
-            op_offset.checked_add(six_lane_sweep::ZERO_PAIR)?
-                ..op_offset.checked_add(six_lane_sweep::SOLID_FLAG)?,
-        ) == Some(&[0; 2]))
-    .then(|| op_offset.checked_add(six_lane_sweep::SOLID_FLAG))
-    .flatten()
+fn six_lane_form(bytes: &[u8], operation: usize) -> SweepForm {
+    if is_short_sweep(bytes, operation).unwrap_or(false) {
+        SweepForm::ShortSix
+    } else {
+        SweepForm::Six
+    }
 }
 
-/// Whether the six-lane Sweep scope whose result-operation u32 starts at
-/// `operation` names a guide-rail group.
-fn sweep_names_rail(bytes: &[u8], operation: usize) -> bool {
-    operation
-        .checked_add(six_lane_sweep::RAIL_REFERENCE)
-        .is_some_and(|at| crate::bytes::local_reference_target(bytes, at, false).is_some())
+fn is_short_sweep(bytes: &[u8], operation: usize) -> Option<bool> {
+    let byte = |field: usize| bytes.get(operation.checked_add(field)?).copied();
+    let names = |field: usize| {
+        let at = operation.checked_add(field)?;
+        Some(cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, false).is_some())
+    };
+    let growth = |present: bool| usize::from(present) * path_features::GUIDE_REFERENCE_GROWTH;
+    let faces = names(short_sweep::GUIDE_FACE_REFERENCE)?;
+    let rail = names(short_sweep::RAIL_REFERENCE + growth(faces))?;
+    let orientation =
+        operation.checked_add(short_sweep::ORIENTATION + growth(faces) + growth(rail))?;
+    let follow = short_sweep::ORIENTATION_FOLLOW - short_sweep::ORIENTATION;
+    Some(
+        byte(short_sweep::LEAD_FLAG)? == 1
+            && byte(short_sweep::GUIDE_FLAG)? == u8::from(faces || rail)
+            && byte(short_sweep::ZERO_BYTE)? == 0
+            && matches!(View::u32_le_at(bytes, orientation)?, 1..=5)
+            && View::u32_le_at(bytes, orientation.checked_add(follow)?)?
+                == short_sweep::ORIENTATION_FOLLOW_VALUE
+            && bytes.get(orientation.checked_sub(2)?..orientation)? == [0, 0],
+    )
 }
 
-/// The profile scaling of a six-lane Sweep scope that names a guide rail.
+fn sweep_solid_flag_offset(bytes: &[u8], op_offset: usize, form: SweepForm) -> Option<usize> {
+    let leads = form != SweepForm::Six
+        || (bytes.get(op_offset.checked_add(six_lane_sweep::LEAD_FLAG)?) == Some(&1)
+            && View::u32_le_at(bytes, op_offset.checked_add(six_lane_sweep::LEAD_WORD)?)
+                == Some(3)
+            && bytes.get(
+                op_offset.checked_add(six_lane_sweep::ZERO_PAIR)?
+                    ..op_offset.checked_add(six_lane_sweep::SOLID_FLAG)?,
+            ) == Some(&[0; 2]));
+    leads
+        .then(|| op_offset.checked_add(form.solid_flag()?))
+        .flatten()
+}
+
+fn sweep_names_rail(bytes: &[u8], operation: usize, form: SweepForm) -> bool {
+    let names = |field: usize| {
+        operation.checked_add(field).is_some_and(|at| {
+            cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, false).is_some()
+        })
+    };
+    match form {
+        SweepForm::Two => false,
+        SweepForm::Six => names(six_lane_sweep::RAIL_REFERENCE),
+        SweepForm::ShortSix => {
+            !names(short_sweep::GUIDE_FACE_REFERENCE) && names(short_sweep::RAIL_REFERENCE)
+        }
+    }
+}
+
 fn sweep_profile_scaling(
     bytes: &[u8],
     operation: usize,
+    form: SweepForm,
 ) -> Option<path_features::DesignSweepProfileScaling> {
     use path_features::DesignSweepProfileScaling as Scaling;
-    sweep_solid_flag_offset(bytes, operation)?;
-    sweep_names_rail(bytes, operation).then_some(())?;
+    sweep_solid_flag_offset(bytes, operation, form)?;
+    sweep_names_rail(bytes, operation, form).then_some(())?;
+    let (first, second) = match form {
+        SweepForm::Two => return None,
+        SweepForm::Six => (
+            six_lane_sweep::RAIL_SCALING_FIRST,
+            six_lane_sweep::RAIL_SCALING_SECOND,
+        ),
+        SweepForm::ShortSix => (
+            short_sweep::RAIL_SCALING_FIRST,
+            short_sweep::RAIL_SCALING_SECOND,
+        ),
+    };
     let flag = |field: usize| bytes.get(operation.checked_add(field)?).copied();
-    match (
-        flag(six_lane_sweep::RAIL_SCALING_FIRST)?,
-        flag(six_lane_sweep::RAIL_SCALING_SECOND)?,
-    ) {
+    match (flag(first)?, flag(second)?) {
         (1, 1) => Some(Scaling::Scale),
         (1, 0) => Some(Scaling::Stretch),
         (0, 0) => Some(Scaling::None),
@@ -1273,31 +1422,30 @@ fn sweep_profile_scaling(
     }
 }
 
-/// The section-orientation word in the body of a Sweep scope with `lanes`
-/// scalar lanes whose result-operation u32 starts at `operation`. The word is
-/// a known orientation, follows a marked reference and precedes a u32 one.
 fn sweep_orientation(
     bytes: &[u8],
     operation: usize,
-    lanes: usize,
+    form: SweepForm,
 ) -> Option<path_features::DesignSweepOrientation> {
     use path_features::DesignSweepOrientationKind as Kind;
-    let (follow, follow_value) = match lanes {
-        6 => (
+    let (follow, follow_value) = match form {
+        SweepForm::Six => (
             six_lane_sweep::ORIENTATION_FOLLOW - six_lane_sweep::ORIENTATION,
             six_lane_sweep::ORIENTATION_FOLLOW_VALUE,
         ),
-        2 => (
+        SweepForm::ShortSix => (
+            short_sweep::ORIENTATION_FOLLOW - short_sweep::ORIENTATION,
+            short_sweep::ORIENTATION_FOLLOW_VALUE,
+        ),
+        SweepForm::Two => (
             two_lane_sweep::ORIENTATION_FOLLOW - two_lane_sweep::ORIENTATION,
             two_lane_sweep::ORIENTATION_FOLLOW_VALUE,
         ),
-        _ => return None,
     };
-    let rail = lanes == 6
-        && sweep_solid_flag_offset(bytes, operation).is_some()
-        && sweep_names_rail(bytes, operation);
+    let rail = sweep_solid_flag_offset(bytes, operation, form).is_some()
+        && sweep_names_rail(bytes, operation, form);
     let read = |kind: Kind| {
-        let at = operation.checked_add(kind.offset_from_operation(lanes)?)?;
+        let at = operation.checked_add(form.orientation(kind)?)?;
         let value = View::u32_le_at(bytes, at)?;
         (Kind::from_stored(value) == Some(kind)
             && View::u32_le_at(bytes, at.checked_add(follow)?) == Some(follow_value)

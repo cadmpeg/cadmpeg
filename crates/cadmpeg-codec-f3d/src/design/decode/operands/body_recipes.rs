@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body recipe operands and frames.
 
-use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
 use crate::container::ContainerScan;
+use crate::design::decode::dimension_frames::RecipeTags;
 use crate::design::decode::text::design_record_id;
-use crate::ids::native_stream;
 use crate::layout::{
     body_recipe_family_name_frame as body_recipe_end, body_recipe_single_entry as recipe_record,
     indexed_design_record_header as indexed_header,
@@ -12,18 +11,20 @@ use crate::layout::{
 use crate::metastream::{
     indexed_record_header_at, next_indexed_record_offset, IndexedRecordOffsets,
 };
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::sketch_links::PersistentSubentityTag;
-use crate::records::topology::body_recipe::{
+use cadmpeg_core::container::ContainerRole;
+use cadmpeg_core::decode::{unique_index, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
+use cadmpeg_f3d_native::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeReference, DesignOperandOwner,
 };
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignExtrudeOperandRole;
-use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeOperandRole;
 use std::collections::HashMap;
 
 pub(crate) fn body_recipe_serialization_form_losses(
@@ -36,7 +37,6 @@ pub(crate) fn body_recipe_serialization_form_losses(
     })).collect()
 }
 
-/// Decode whole-body construction operands that contain one persistent body recipe.
 pub(crate) fn decode_body_recipe_operands(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
@@ -74,7 +74,9 @@ pub(crate) fn decode_body_recipe_operands(
     }
     let hole_scopes: std::collections::HashSet<_> = scopes
         .iter()
-        .filter(|scope| scope.kind() == crate::records::feature::scope::DesignFeatureKind::Hole)
+        .filter(|scope| {
+            scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
+        })
         .map(|scope| (native_stream(&scope.id), scope.record_index))
         .collect();
     let cut_scopes: HashMap<_, _> = scopes
@@ -148,7 +150,7 @@ pub(crate) fn decode_body_recipe_operands(
     }
     for scope in scopes.iter().filter(|scope| {
         scope.combine_operation().is_some()
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::Hole
+            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
     }) {
         let Some(stream) = native_stream(&scope.id) else {
             continue;
@@ -223,8 +225,6 @@ pub(crate) fn decode_body_recipe_operands(
     let mut owner_counts = HashMap::<String, u32>::new();
     for operand in &out {
         if let Some(count) = owner_counts.get_mut(&operand.id) {
-            // Only a count of exactly one is kept, so a count that cannot
-            // grow further already means more than one.
             if let Some(next) = count.checked_add(1) {
                 *count = next;
             }
@@ -309,11 +309,6 @@ impl BodyRecipeFrame {
     }
 }
 
-/// Select the sole body recipe in the structural interval after the `N+3`
-/// header and before the enclosing `N+4` header. The bounded Design stream,
-/// rather than an arbitrary byte distance, limits the interval. A stream with
-/// no `N+4` header after the prologue admits the first body recipe that
-/// `body_recipe_operand_end_with_index` closes.
 #[cfg(test)]
 pub(super) fn unique_body_recipe<'a>(
     bytes: &[u8],
@@ -368,12 +363,6 @@ pub(super) fn unique_body_recipe_with_index<'a>(
     Some(recipe)
 }
 
-/// Offset past the four consecutively indexed records that open a body-recipe
-/// operand, or `None` when the records after `start` do not carry
-/// `record_index` through `record_index + 3` in order.
-///
-/// The prologue depends only on the operand header, so a caller weighing many
-/// candidate recipes against one header resolves it once.
 #[cfg(test)]
 pub(super) fn body_recipe_prologue_end(
     bytes: &[u8],
@@ -402,14 +391,6 @@ pub(super) fn body_recipe_prologue_end_with_index(
     Some(search)
 }
 
-/// Record index and offset of the indexed header that closes a body-recipe
-/// operand whose recipe sits at `recipe_at`. The recipe must follow the
-/// prologue that ends at `prologue_end`.
-///
-/// The header is record `record_index + 4` when the stream stores that record
-/// after the prologue. Otherwise the header at the recipe's fixed end closes
-/// the operand: the recipe is the entry table of the last prologue record, or
-/// the only indexed record after the prologue.
 #[cfg(test)]
 pub(super) fn body_recipe_operand_end(
     bytes: &[u8],
@@ -452,9 +433,6 @@ pub(super) fn body_recipe_operand_end_with_index(
     ))
 }
 
-/// Offset of the family name that follows the entry table of the body-recipe
-/// record whose indexed header ends at `prologue_end`. A record with further
-/// items has no name there.
 fn family_name_after_entries(bytes: &[u8], prologue_end: usize) -> Option<usize> {
     let record = prologue_end.checked_sub(indexed_header::LEN)?;
     let entry_count = View::u32_le_at(bytes, record.checked_add(recipe_record::ENTRY_COUNT)?)?;
@@ -564,8 +542,6 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
         return None;
     }
     let mut cursor = start.checked_add(25)?;
-    // Each reference consumes 12 bytes; a count the remaining bytes cannot
-    // supply is corrupt and must not reach the allocator.
     if reference_count > bytes.len().checked_sub(cursor)? / 12 {
         return None;
     }
@@ -584,7 +560,7 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
         cursor = cursor.checked_add(12)?;
     }
     let nested_reference_at = cursor;
-    let nested_reference = crate::bytes::take_reference(bytes, &mut cursor)?;
+    let nested_reference = cadmpeg_f3d_native::bytes::take_reference(bytes, &mut cursor)?;
     let nested_record_index = nested_reference.local()?.0;
     if View::u32_le_at(bytes, cursor)? != 1 {
         return None;
@@ -606,7 +582,7 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
     }
     let recipe_id = recipe.id.clone();
     DesignBodyRecipeOperand::try_new(
-        crate::records::topology::body_recipe::DesignBodyRecipeOperandDraft {
+        cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperandDraft {
             id: String::new(),
             scope_record_index,
             owner,
@@ -617,7 +593,7 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
             asset_id_offset: u64::try_from(asset_id_at + 4).ok()?,
             context_id: context_id.try_into().ok()?,
             context_id_offset: u64::try_from(after_asset_id + 4).ok()?,
-            selector_tail: Some(crate::records::identity::Located {
+            selector_tail: Some(cadmpeg_f3d_native::records::identity::Located {
                 value: selector_tail,
                 offset: u64::try_from(selector_tail_at).ok()?,
             }),
@@ -636,85 +612,57 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
     .ok()
 }
 
-/// Join body-recipe Design references to solved persistent face tags.
 pub(crate) fn bind_body_recipe_operand_candidates(
     operands: &mut [DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],
     tags: &[PersistentSubentityTag],
     scopes: &[DesignParameterScope],
 ) {
-    use cadmpeg_ir::attributes::AttributeTarget;
-
-    let mut recipes_by_id = HashMap::<_, Option<&ConstructionRecipe>>::new();
-    for recipe in recipes {
-        if let Some(existing) = recipes_by_id.get_mut(recipe.id.as_str()) {
-            *existing = None;
-        } else {
-            recipes_by_id.insert(recipe.id.as_str(), Some(recipe));
-        }
+    if operands.is_empty() {
+        return;
     }
-    // The scopes of each (stream, record index), and the tags that name each
-    // Design reference.
-    let mut scopes_by_record = HashMap::<_, Vec<&DesignParameterScope>>::new();
-    for scope in scopes {
-        scopes_by_record
-            .entry((native_stream(&scope.id), scope.record_index))
-            .or_default()
-            .push(scope);
-    }
-    let discriminated = crate::records::sketch_links::discriminated_attributes(tags);
-    let mut tags_by_reference = HashMap::<i64, Vec<&PersistentSubentityTag>>::new();
-    for tag in tags
-        .iter()
-        .filter(|tag| !discriminated.contains(tag.attribute_id()))
-    {
-        for &reference in &tag.design_references {
-            let named = tags_by_reference.entry(reference).or_default();
-            if !named.last().is_some_and(|last| std::ptr::eq(*last, tag)) {
-                named.push(tag);
-            }
-        }
-    }
+    let recipes_by_id = unique_index(recipes.iter().map(|recipe| (recipe.id.as_str(), recipe)));
+    let scopes_by_record = unique_index(
+        scopes
+            .iter()
+            .map(|scope| ((native_stream(&scope.id), scope.record_index), scope)),
+    );
+    let tags = RecipeTags::new(tags);
     for operand in operands {
         // The recipe selector is a persistent-tag selector for Combine's
         // form-three clauses. In the class-365 body-member grammar it names
         // the enclosing N+4 record instead, so each clause joins by its own
         // Design reference and the history pass performs the body proof.
-        let form_three_uses_recipe_selector = match scopes_by_record
+        let form_three_uses_recipe_selector = scopes_by_record
             .get(&(native_stream(&operand.id), operand.scope_record_index))
-            .map(Vec::as_slice)
-        {
-            Some([scope]) => scope.combine_operation().is_some(),
-            _ => true,
-        };
+            .copied()
+            .flatten()
+            .is_none_or(|scope| scope.combine_operation().is_some());
         let tag_selector = recipes_by_id
             .get(operand.recipe_id.as_str())
-            .and_then(|recipe| *recipe)
+            .copied()
+            .flatten()
             .and_then(|recipe| recipe.design.as_ref()?.selector)
             .map(|selector| i64::from(selector.value));
         let operand_id = operand.id.clone();
-        for reference in operand.reference_bindings_mut() {
-            reference.candidate_faces.clear();
-            let Ok(design_reference) = i64::try_from(reference.design_reference) else {
-                continue;
-            };
-            let named = tags_by_reference
-                .get(&design_reference)
-                .map_or(&[][..], Vec::as_slice);
-            for tag in named.iter().filter(|tag| {
-                crate::ids::same_native_occurrence(&tag.id, &operand_id)
-                    && (reference.form != 3
-                        || !form_three_uses_recipe_selector
-                        || tag_selector == Some(tag.selector))
-            }) {
-                if let AttributeTarget::Face(face) = &tag.target {
-                    reference.candidate_faces.push(face.clone());
-                }
+        for tags in tags.current_then_past() {
+            let mut answered = false;
+            for reference in operand.reference_bindings_mut() {
+                reference.candidate_faces.clear();
+                let Ok(design_reference) = i64::try_from(reference.design_reference) else {
+                    continue;
+                };
+                *reference.candidate_faces =
+                    tags.recipe_faces_where(design_reference, &[], &operand_id, |tag| {
+                        reference.form != 3
+                            || !form_three_uses_recipe_selector
+                            || tag_selector == Some(tag.selector)
+                    });
+                answered |= !reference.candidate_faces.is_empty();
             }
-            reference
-                .candidate_faces
-                .sort_by(|left, right| left.as_str().cmp(right.as_str()));
-            reference.candidate_faces.dedup();
+            if answered {
+                break;
+            }
         }
     }
 }

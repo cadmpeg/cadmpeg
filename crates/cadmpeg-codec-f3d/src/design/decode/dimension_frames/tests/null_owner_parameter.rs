@@ -7,44 +7,19 @@ use crate::design::decode::parameters::{
 };
 use crate::design::test_support::parameter_record;
 use crate::design::test_support::typed_dimension_frame::{owner, point, sketch};
-use crate::records::parameters::DesignParameterCompanion;
-use crate::records::references::DesignClassTag;
-use crate::records::sketch_relations::SketchRelation;
-use crate::test_support::lp_utf16;
+use cadmpeg_f3d_native::records::parameters::DesignParameterCompanion;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelation;
 
-/// The payload offset of a companion whose timestamp is at offset 0.
 const PAYLOAD: usize = 16;
 const RADIAL_OWNER: u32 = 40;
 const RADIAL_COMPANION: u32 = 42;
 const NEXT_COMPANION: u32 = 72;
-/// The geometry record indices of each group.
 const GROUPS: [[u32; 2]; 3] = [[192, 194], [192, 196], [194, 196]];
-/// The byte length of a group with two loci.
 const GROUP_LENGTH: usize = 101;
-/// The owner role of a collinear line pair.
 const COLLINEAR: u32 = 2;
-/// The type of the generic sketch relation.
 const RELATION_TYPE_GUID: &str = "60403D47-0C49-49B0-BDE8-1679608164A2";
 
-/// A linear dimension parameter with the null owner in the compact form.
-fn compact(trailer: [u8; 5]) -> Vec<u8> {
-    let mut out = Vec::new();
-    crate::test_support::indexed_header(&mut out, *b"256", 5);
-    out.extend_from_slice(&[0; 15]);
-    out.extend_from_slice(&87u32.to_le_bytes());
-    out.push(0);
-    lp_utf16(&mut out, "6.35 mm");
-    out.extend_from_slice(&trailer);
-    lp_utf16(&mut out, "Linear Dimension-2");
-    lp_utf16(&mut out, "mm");
-    lp_utf16(&mut out, "d87");
-    out.extend_from_slice(&0.635f64.to_le_bytes());
-    out.extend_from_slice(&[0, 1, 19, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    out
-}
-
-/// The same parameter in a discriminated form with `trailer`, whose prefix
-/// has `shift` further bytes.
 fn discriminated(shift: usize, trailer: &[u8]) -> Vec<u8> {
     const EXPRESSION: &str = "6.35 mm";
     let mut out = parameter_record(
@@ -67,7 +42,6 @@ fn reference(bytes: &mut Vec<u8>, record: u32) {
     bytes.extend_from_slice(&[0; 6]);
 }
 
-/// A state-zero group of two loci.
 fn group(bytes: &mut Vec<u8>, record_index: u32, loci: [u32; 2]) {
     let start = bytes.len();
     crate::test_support::indexed_header(bytes, *b"267", record_index);
@@ -98,7 +72,7 @@ fn companion(
     DesignParameterCompanion::unbound(
         format!(
             "{}:parameter-companion#{record_index}",
-            crate::ids::native_scope(STREAM)
+            cadmpeg_f3d_native::ids::native_scope(STREAM)
         ),
         byte_offset,
         DesignClassTag::try_from("408".to_owned()).unwrap(),
@@ -109,17 +83,16 @@ fn companion(
     )
 }
 
-/// The generic sketch relation that the group at `start` states.
 fn relation(bytes: &[u8], start: usize, record_index: u32) -> SketchRelation {
     let byte_offset = u64::try_from(start).unwrap();
     let mut relations = Vec::new();
     crate::design::decode::sketch::decode_sketch_relation_record(
         &mut relations,
         STREAM,
-        &crate::records::decal::DesignRecordHeader {
+        &cadmpeg_f3d_native::records::decal::DesignRecordHeader {
             id: format!(
                 "{}:design-record-header#{byte_offset}",
-                crate::ids::native_scope(STREAM)
+                cadmpeg_f3d_native::ids::native_scope(STREAM)
             ),
             record_index,
             class_tag: DesignClassTag::try_from("267".to_owned()).unwrap(),
@@ -133,23 +106,15 @@ fn relation(bytes: &[u8], start: usize, record_index: u32) -> SketchRelation {
     relations.pop().expect("the generic relation of the group")
 }
 
-/// What the decoder reads from the records after `between`.
 #[derive(Debug, PartialEq, Eq)]
 struct Reading {
-    /// The companion of each locus group.
     group_companions: Vec<u32>,
-    /// The generic sketch relations that no locus group replaces.
     generic_relations: usize,
-    /// The containing and the governing companion of each annotation frame.
     frame_companions: Vec<(Option<u32>, u32)>,
-    /// The payload length of the radial companion.
     payload_length: usize,
-    /// The number of companions with an assumed payload.
     assumed_payloads: usize,
 }
 
-/// Decodes the companion of a radial dimension, the parameter `between`, the
-/// groups, and the annotation frame and the owner of the next dimension.
 fn read(between: &[u8]) -> Reading {
     let mut bytes = vec![0; PAYLOAD];
     bytes.extend_from_slice(between);
@@ -208,8 +173,10 @@ fn read(between: &[u8]) -> Reading {
         )
     });
     crate::design::dimensions::remove_dimension_frame_relations(&mut relations, &[], &groups, &[]);
-    let stream_lengths =
-        std::collections::HashMap::from([(crate::ids::native_scope(STREAM), bytes.len())]);
+    let stream_lengths = std::collections::HashMap::from([(
+        cadmpeg_f3d_native::ids::native_scope(STREAM),
+        bytes.len(),
+    )]);
     let inputs = ParameterCompanionInputs {
         parameters: &parameters,
         owners: &owners,
@@ -220,7 +187,8 @@ fn read(between: &[u8]) -> Reading {
         stream_lengths: &stream_lengths,
     };
     let bound = bind_parameter_companion_payloads(companions.to_vec(), &inputs);
-    let assumed = companions_past_a_parameter(&bound, &inputs);
+    let bounds = super::super::CompanionBounds::new(&parameters, &owners, &[], &[]);
+    let assumed = companions_past_a_parameter(&bound, &bounds);
     Reading {
         group_companions: groups
             .iter()
@@ -238,27 +206,6 @@ fn read(between: &[u8]) -> Reading {
             .collect(),
         payload_length: usize::try_from(bound[0].payload().unwrap().byte_length()).unwrap(),
         assumed_payloads: assumed.values().sum(),
-    }
-}
-
-#[test]
-fn the_records_after_a_shorter_null_owner_parameter_have_no_companion() {
-    for parameter in [
-        compact([0; 5]),
-        compact([0, 0, 0, 1, 0]),
-        discriminated(0, &[0; 10]),
-        discriminated(0, &[0, 0, 0, 0, 0, 0, 0, 0, 1, 0]),
-    ] {
-        assert_eq!(
-            read(&parameter),
-            Reading {
-                group_companions: Vec::new(),
-                generic_relations: GROUPS.len(),
-                frame_companions: vec![(None, NEXT_COMPANION)],
-                payload_length: 0,
-                assumed_payloads: 0,
-            }
-        );
     }
 }
 

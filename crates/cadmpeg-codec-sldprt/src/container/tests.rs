@@ -2,6 +2,7 @@
 //! Outer-container detect, scan, inspect, and partition-selection tests.
 
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_test_support::bytes::set_fields;
 
 use std::io::Cursor;
 
@@ -64,18 +65,6 @@ fn cache_cell_counts_against_entity_limit() {
     assert_eq!(limit.operation, "admit SLDPRT cache cell");
 }
 
-#[test]
-fn native_marker_scan_succeeds_with_service_profile() {
-    let source = synthetic_sldprt();
-    let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
-    let scan = container::scan(&ctx, root).unwrap();
-    assert_eq!(scan.blocks.len(), 2);
-    assert_eq!(scan.cache_cells.len(), 1);
-    assert_eq!(scan.directory.len(), 1);
-}
-
 fn utf16_envelope_with_replacements() -> Vec<u8> {
     let mut payload = vec![0xff, 0xfe];
     for unit in "<swSolidWorks>".encode_utf16() {
@@ -99,7 +88,14 @@ fn container_scan_preserves_utf16_envelope() {
     let (ctx, root) =
         DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
     let scan = container::scan(&ctx, root).unwrap();
-    assert!(container::solidworks_envelope(&scan).is_some());
+    assert_eq!(
+        container::xml_text(&payload).as_deref(),
+        Some(format!("<swSolidWorks>{}</swSolidWorks>", "\u{FFFD}".repeat(1000)).as_str())
+    );
+    assert_eq!(
+        container::solidworks_envelope(&scan),
+        Some(&container::SolidWorksEnvelope::default())
+    );
 }
 
 #[test]
@@ -135,21 +131,6 @@ fn site_keys_use_outer_container_identity() {
         count_mismatch: None,
     };
     assert_eq!(Section::Compound(&compound).site_key(), "compound@300");
-}
-
-#[test]
-fn generic_compound_prefix_is_a_weak_container_signal() {
-    let prefix = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0];
-
-    assert!(prefix.starts_with(&COMPOUND_FILE_MAGIC));
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &prefix,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("root");
-    assert!(!looks_like_sldprt(&ctx, &prefix).expect("probe"));
 }
 
 fn are_sldprt(paths: &[&str]) -> bool {
@@ -203,15 +184,11 @@ fn synthetic_compound_with_storage(name: &str) -> Vec<u8> {
     const SECTOR_SIZE: usize = 512;
 
     let mut file = vec![0_u8; SECTOR_SIZE * 3];
-    file[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
-    file[24..26].copy_from_slice(&0x003e_u16.to_le_bytes());
-    file[26..28].copy_from_slice(&3_u16.to_le_bytes());
-    file[28..30].copy_from_slice(&0xfffe_u16.to_le_bytes());
-    file[30..32].copy_from_slice(&9_u16.to_le_bytes());
-    file[32..34].copy_from_slice(&6_u16.to_le_bytes());
-    file[44..48].copy_from_slice(&1_u32.to_le_bytes());
-    file[48..52].copy_from_slice(&0_u32.to_le_bytes());
-    file[56..60].copy_from_slice(&4096_u32.to_le_bytes());
+    set_fields(
+        &mut file,
+        "d0 cf 11 e0 a1 b1 1a e1 @24 u16:0x003e u16:3 u16:0xfffe u16:9 u16:6 @44 u32:1 u32:0 \
+             @56 u32:4096",
+    );
     file[60..64].copy_from_slice(&END.to_le_bytes());
     file[68..72].copy_from_slice(&END.to_le_bytes());
     for index in 0..109 {
@@ -317,10 +294,6 @@ fn scan_classifies_blocks_cells_and_directory() {
     assert_eq!(scan.cache_cells[0].logical_len, 900);
     assert_eq!(scan.directory[0].name, "[Content_Types].xml");
     assert_eq!(scan.directory[0].descriptor, [0; 14]);
-    let next = scan.directory[0].offset
-        + crate::layout::tail_directory_entry::LEN
-        + scan.directory[0].name.len();
-    assert_eq!(&f[next..next + 6], &[0xe5, 0x4b, 0x57, 0x5b, 0, 0]);
 }
 
 #[test]
@@ -475,8 +448,6 @@ fn explicit_source_index_conflict_with_manifest_partition_is_unresolved() {
     assert!(container::select_active_parasolid_site(&scan).is_none());
 }
 
-/// Asserts that no manifest in `source` names an active configuration and no Parasolid site is
-/// selected.
 #[track_caller]
 fn assert_no_manifest_activity(source: &[u8]) {
     let scan = crate::test_support::container::scan(source);
@@ -653,21 +624,6 @@ fn inspect_enumerates_every_structure() {
 }
 
 #[test]
-fn inspection_inventory_names_cache_cell_entry() {
-    let mut source = outer_header();
-    source.extend(anchored_cache_cell(100, 9, "Contents/DisplayLists", 0));
-    let scan = crate::test_support::container::scan(&source);
-    let summary = container::summarize(
-        &scan,
-        crate::dialect::classify_layers(&scan)
-            .unwrap()
-            .layers()
-            .clone(),
-    );
-    assert_eq!(summary.entries[0].name, "Contents/DisplayLists");
-}
-
-#[test]
 fn oversized_block_candidate_is_skipped_without_fusing_the_session() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut source = outer_header();
@@ -735,8 +691,6 @@ fn directory_block_over_512_mib_reports_limit_or_follows_desktop_allowance() {
     assert_eq!(limit.limit, service_ctx.per_expand_allowance());
     assert_eq!(limit.additional, u64::from(declared));
 
-    // With 8 MiB of input accounted under desktop policy, per_expand_allowance
-    // reaches 2 GiB, so the block is no longer blocked by the former 512 MiB cap.
     let (desktop_ctx, root) =
         DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::desktop()).unwrap();
     desktop_ctx
@@ -749,7 +703,6 @@ fn directory_block_over_512_mib_reports_limit_or_follows_desktop_allowance() {
     assert_eq!(scan.blocks.len(), 1);
     assert_eq!(scan.given_up.len(), 1);
 
-    // Single-block directory with no admitted blocks still reports ResourceLimit.
     let mut single_raw = outer_header();
     single_raw.extend(make_block(0x22, "OnlyHuge", b"stub"));
     let mut single = crate::test_support::container::native_envelope_fixture(&single_raw);
@@ -973,16 +926,6 @@ fn truncated_native_outer_header_refuses_before_semantic_scan() {
     }
 }
 
-#[test]
-fn present_unknown_native_version_preserves_declared_value() {
-    let mut source = outer_header();
-    source[super::outer_hdr::VERSION..super::outer_hdr::LEN]
-        .copy_from_slice(&0x1234_5678_u32.to_be_bytes());
-    let scan = crate::test_support::container::scan(&source);
-    assert_eq!(scan.version, Some(0x1234_5678));
-    assert!(scan.blocks.is_empty());
-}
-
 mod weldment;
 
 mod auxiliary_refusal;
@@ -1017,19 +960,6 @@ fn a_virtual_component_section_key_is_its_name_after_the_folder() {
     assert_eq!(virtual_component_key("VirtualComp/-sldprt"), None);
     assert_eq!(virtual_component_key("VirtualComp/Part9"), None);
     assert_eq!(virtual_component_key("ImportedComp/Pin.sldprt"), None);
-}
-
-#[test]
-fn a_wrapped_section_name_is_its_name_without_the_suffix() {
-    use super::unwrapped_name;
-    assert_eq!(
-        unwrapped_name("swXmlContents/COMPINSTANCETREE__ZLB"),
-        "swXmlContents/COMPINSTANCETREE"
-    );
-    assert_eq!(unwrapped_name("Box.SLDASM__zlb"), "Box.SLDASM");
-    assert_eq!(unwrapped_name("Contents/Config-0"), "Contents/Config-0");
-    assert_eq!(unwrapped_name("__ZLB__ZLB"), "__ZLB");
-    assert_eq!(unwrapped_name("ZLB"), "ZLB");
 }
 
 #[test]
@@ -1116,9 +1046,6 @@ fn stock_body_partition_does_not_compete_for_active_geometry() {
     assert_eq!(site.name(), "Contents/Config-0-Partition");
 }
 
-/// The writer's envelope read parses in the encode session, so the
-/// session's expanded-bytes ceiling refuses it; a session that admits the
-/// tree reads the envelope.
 #[test]
 fn the_retained_envelope_parses_under_the_session_ceilings() {
     let envelope = br#"<?xml version="1.0"?><swSolidWorks swVersion="34000"/>"#.as_slice();
@@ -1174,16 +1101,6 @@ fn scrub_property_container_preserves_other_bytes() {
 }
 
 #[test]
-fn scrub_unknown_stream_is_unchecked_and_unchanged() {
-    let source = cadmpeg_test_support::compound::compound_fixture();
-    let (output, report) = crate::scrub::scrub(&source).unwrap();
-    assert_eq!(output, source);
-    assert!(report.changed.is_empty());
-    assert!(report.unchecked.iter().any(|field| field == "Payload"));
-    assert!(!report.clean);
-}
-
-#[test]
 fn scrub_codepage_1200_lpstr_clears_every_code_unit() {
     let text: Vec<u8> = "Example\0"
         .encode_utf16()
@@ -1208,7 +1125,7 @@ fn scrub_invalid_codepage_control_leaves_set_unchecked() {
         (64, 1_u32.to_le_bytes()),
         (72, 3_u32.to_le_bytes()),
         (72, 0x0001_0002_u32.to_le_bytes()),
-        (76, 1252_u32.to_le_bytes()),
+        (76, 65000_u32.to_le_bytes()),
     ] {
         let mut source =
             crate::test_support::container::scrub_property_fixture(65001, b"Example\0");

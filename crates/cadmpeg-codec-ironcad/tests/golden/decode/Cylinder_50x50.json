@@ -556,8 +556,38 @@
     },
     "ir_version": "11",
     "model": {
-      "appearance_bindings": [],
-      "appearances": [],
+      "appearance_bindings": [
+        {
+          "appearance": "ironcad:model:appearance#0",
+          "channels": {},
+          "id": "ironcad:model:appearance-binding#0",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "ironcad:brep:body#2"
+            }
+          }
+        }
+      ],
+      "appearances": [
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 0.7764705882352941,
+            "g": 0.8274509803921568,
+            "r": 0.9019607843137255
+          },
+          "id": "ironcad:model:appearance#0",
+          "properties": {
+            "diffuse_intensity": 0.8,
+            "ior": 1.5,
+            "shininess": 150.0,
+            "specular_intensity": 0.9
+          },
+          "schema": "IronCAD SmartPaint",
+          "textures": []
+        }
+      ],
       "articulations": [],
       "assets": [
         {
@@ -1069,7 +1099,29 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_layers": [],
+      "presentation_layers": [
+        {
+          "description": "All objects are Blue",
+          "id": "ironcad:presentation:layer#0",
+          "items": [],
+          "name": "Base",
+          "visible": true
+        },
+        {
+          "description": "Bill Of Materials Layer",
+          "id": "ironcad:presentation:layer#1",
+          "items": [],
+          "name": "BOM",
+          "visible": true
+        },
+        {
+          "description": "Hidded Annotation Layer",
+          "id": "ironcad:presentation:layer#2",
+          "items": [],
+          "name": "HiddenAnnotations",
+          "visible": false
+        }
+      ],
       "product_definitions": [
         {
           "bodies": [
@@ -1268,18 +1320,6 @@
             "namespace": "ironcad"
           }
         },
-        "message": "stream `Image Data` of 1188 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "scene.decode-pending",
-            "kind": "object_records_untransferred",
-            "namespace": "ironcad"
-          }
-        },
         "message": "stream `View` of 98 bytes is not decoded",
         "severity": "warning"
       },
@@ -1340,18 +1380,6 @@
             "namespace": "ironcad"
           }
         },
-        "message": "stream `PMIDraftDb` of 8 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "scene.decode-pending",
-            "kind": "object_records_untransferred",
-            "namespace": "ironcad"
-          }
-        },
         "message": "stream `Shared Objects` of 2513 bytes is not decoded",
         "severity": "warning"
       },
@@ -1365,18 +1393,6 @@
           }
         },
         "message": "stream `Public Access Data` of 3028 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "placement.bound-by-identity",
-            "kind": "decode_diagnostic",
-            "namespace": "ironcad"
-          }
-        },
-        "message": "each `Public Access` record is bound to the `Shape Contents` object of its name and identifier, taken in stored order where several match, and the object to the part result record or assembly node that ends at its `Brep Data` end; the record matrix places the frame in its parent as a row-vector rotation and a translation in metres",
         "severity": "warning"
       }
     ],
@@ -1395,7 +1411,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "823bc7e5a4f66d22913aef461f7725f3df3e2864808bbf6bb0d1ea863e9c0f7a",
+    "content_digest": "d2855e2c5441fc3963cf453dddb7fba81e0f241d0fa76927af337ea5ba8ab9bd",
     "decode_digest": "9ef6166cbf7c9e3f3841a4f931f7d0c78e06e155e26911b6ca500d66f120eb6c",
     "file_digests": {},
     "retained_records": {
@@ -1418,12 +1434,13 @@
         "offset": 60,
         "stream": "",
         "untyped": [
-          "model"
+          "design"
         ]
       }
     },
     "unrepresented": [
-      "model"
+      "model",
+      "design"
     ]
   }
 }

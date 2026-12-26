@@ -6,14 +6,19 @@ use cadmpeg_core::container::ContainerRole;
 use std::collections::HashMap;
 use std::path::Path;
 
-use cadmpeg_container::ArchiveSnapshot;
+use cadmpeg_container::{ArchiveSnapshot, MemberPath};
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::text::percent_decoded;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
+
+use crate::loss::StepLossCode;
 
 pub(crate) mod recovery;
 
-/// The required root member name from Part 21 Annex A.4.
 pub(crate) const ROOT_NAME: &str = "ISO-10303.p21";
+
+const ESCAPES_ROOT: &str = "its path leaves the archive root";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ReferenceTarget<'a> {
@@ -25,43 +30,28 @@ enum ReferenceTarget<'a> {
     External,
 }
 
-/// Returns whether the input begins with a ZIP local-file header.
-pub(crate) fn has_zip_magic(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"PK\x03\x04")
+pub(crate) fn is_root_name(name: &str) -> bool {
+    name == ROOT_NAME
 }
 
-/// Returns whether a detection prefix names the required STEP root member.
-pub(crate) fn has_root_marker(
-    ctx: &DecodeContext<'_>,
-    prefix: View<'_>,
-) -> Result<bool, CodecError> {
-    // The root name is evidence only in the structured central directory.
-
-    if !has_zip_magic(prefix.window()) && !ArchiveSnapshot::has_footer(prefix.window()) {
-        return Ok(false);
-    }
-    match ArchiveSnapshot::contains_matching_name(ctx, prefix, |name| name == ROOT_NAME) {
-        Ok(found) => Ok(found),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(false),
-    }
-}
-
-/// One STEP ZIP container whose required root member is proven present.
 pub(crate) struct OpenedRoot<'a> {
     pub(crate) archive: ArchiveSnapshot<'a>,
     pub(crate) view: View<'a>,
     pub(crate) data_start: u64,
 }
 
-/// Opens and validates the required root member of one STEP ZIP container.
 pub(crate) fn open_root<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
 ) -> Result<OpenedRoot<'a>, CodecError> {
     let archive = ArchiveSnapshot::new(ctx, root)?;
     for entry in archive.entries() {
-        validate_entry_name(&entry.name)?;
+        if MemberPath::of(&entry.name) == MemberPath::Unsafe {
+            return Err(CodecError::malformed(format_args!(
+                "unsafe STEP ZIP entry path {:?}",
+                entry.name
+            )));
+        }
     }
     let root_entry = archive.entry(ROOT_NAME).ok_or_else(|| {
         CodecError::WrongFormat(format!("STEP ZIP has no required root {ROOT_NAME}"))
@@ -77,8 +67,10 @@ pub(crate) fn open_root<'a>(
     })
 }
 
-/// Resolves one archive URI against the directory of its referencing member.
-fn resolve_uri<'a>(base_member: &'a str, uri: &'a str) -> Result<ReferenceTarget<'a>, CodecError> {
+fn resolve_uri<'a>(
+    base_member: &'a str,
+    uri: &'a str,
+) -> Result<ReferenceTarget<'a>, &'static str> {
     if has_uri_scheme(uri) || uri.starts_with("//") {
         return Ok(ReferenceTarget::External);
     }
@@ -86,17 +78,13 @@ fn resolve_uri<'a>(base_member: &'a str, uri: &'a str) -> Result<ReferenceTarget
         .split_once('#')
         .map_or((uri, None), |(uri, fragment)| (uri, Some(fragment)));
     if fragment.is_some_and(|fragment| fragment.contains('#')) {
-        return Err(CodecError::malformed(format_args!(
-            "invalid STEP ZIP URI fragment {uri:?}"
-        )));
+        return Err("its fragment holds a second `#`");
     }
     let (path, query) = uri
         .split_once('?')
         .map_or((uri, None), |(path, query)| (path, Some(query)));
     if path.starts_with('/') {
-        return Err(CodecError::malformed(format_args!(
-            "STEP ZIP URI escapes the archive root: {uri:?}"
-        )));
+        return Err(ESCAPES_ROOT);
     }
     let mut components = Vec::new();
 
@@ -115,25 +103,19 @@ fn resolve_uri<'a>(base_member: &'a str, uri: &'a str) -> Result<ReferenceTarget
     for component in path.split('/') {
         match component {
             "" => {
-                return Err(CodecError::malformed(format_args!(
-                    "invalid empty path component in STEP ZIP URI {uri:?}"
-                )));
+                return Err("its path has an empty component");
             }
             "." => {}
             ".." => {
                 if components.pop().is_none() {
-                    return Err(CodecError::malformed(format_args!(
-                        "STEP ZIP URI escapes the archive root: {uri:?}"
-                    )));
+                    return Err(ESCAPES_ROOT);
                 }
             }
             component => components.push(component),
         }
     }
     if components.is_empty() {
-        return Err(CodecError::malformed(format_args!(
-            "STEP ZIP URI resolves to no member: {uri:?}"
-        )));
+        return Err("its path names the archive root");
     }
     Ok(ReferenceTarget::Internal {
         member: components.join("/"),
@@ -142,44 +124,56 @@ fn resolve_uri<'a>(base_member: &'a str, uri: &'a str) -> Result<ReferenceTarget
     })
 }
 
-/// Resolves all root-file resource bindings and checks internal members.
-pub(crate) fn root_reference_notes(
+#[derive(Debug, Default)]
+pub(crate) struct RootReferences {
+    pub(crate) notes: Vec<String>,
+    pub(crate) losses: Vec<LossNote>,
+}
+
+pub(crate) fn root_references(
     archive: &ArchiveSnapshot<'_>,
     exchange: &crate::parse::Exchange,
-) -> Result<Vec<String>, CodecError> {
+) -> RootReferences {
     // CE-02: Annex A.4 makes subsidiary access a root reference operation;
     // this pass records the binding and does not import a subsidiary graph.
     let anchors = anchor_targets(exchange);
-    let mut notes = Vec::new();
+    let mut references = RootReferences::default();
     for reference in exchange.references() {
         let name = reference.name;
         let uri = forwarded_reference_uri(&anchors, &reference.uri);
 
-        match resolve_uri(ROOT_NAME, uri)? {
+        let target = resolve_uri(ROOT_NAME, uri).and_then(|target| match target {
             ReferenceTarget::Internal {
                 member,
                 query,
                 fragment,
             } => {
-                if archive.entry(&member).is_none() {
-                    return Err(CodecError::malformed(format_args!(
-                        "STEP ZIP resource {uri:?} for {name} has no archive member {member:?}"
-                    )));
-                }
-                notes.push(reference_note(
+                let entry = percent_decoded(&member)
+                    .and_then(|name| archive.entry(&name))
+                    .or_else(|| archive.entry(&member))
+                    .ok_or("the archive has no such member")?;
+                Ok(reference_note(
                     "internal resource ",
                     name,
-                    &member,
+                    &entry.name,
                     query,
                     fragment,
-                ));
+                ))
             }
             ReferenceTarget::External => {
-                notes.push(reference_note("external resource ", name, uri, None, None));
+                Ok(reference_note("external resource ", name, uri, None, None))
             }
+        });
+        match target {
+            Ok(note) => references.notes.push(note),
+            Err(reason) => references
+                .losses
+                .push(StepLossCode::ContainerReferenceUnresolved.note(format!(
+                    "root reference {name} to {uri:?} resolves to `$`: {reason}"
+                ))),
         }
     }
-    Ok(notes)
+    references
 }
 
 fn reference_note(
@@ -205,7 +199,6 @@ fn reference_note(
     note
 }
 
-/// Anchor names mapped to their values; anchor names are unique per exchange.
 fn anchor_targets(exchange: &crate::parse::Exchange) -> HashMap<&str, &crate::parse::Value> {
     exchange
         .anchors()
@@ -239,7 +232,6 @@ fn has_uri_scheme(uri: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
 }
 
-/// Classifies a physical ZIP member for the STEP container report.
 pub(crate) fn classify_entry(name: &str) -> ContainerRole {
     match name {
         ROOT_NAME => ContainerRole::RootExchange,
@@ -260,24 +252,6 @@ fn extension_is(name: &str, expected: &str) -> bool {
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case(expected))
-}
-
-fn validate_entry_name(name: &str) -> Result<(), CodecError> {
-    if name.is_empty()
-        || name.starts_with('/')
-        || name.contains('\\')
-        || name.contains('\0')
-        || name.split('/').enumerate().any(|(index, component)| {
-            component.is_empty() && !(index == name.split('/').count() - 1 && name.ends_with('/'))
-                || component == "."
-                || component == ".."
-        })
-    {
-        return Err(CodecError::malformed(format_args!(
-            "unsafe STEP ZIP entry path {name:?}"
-        )));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

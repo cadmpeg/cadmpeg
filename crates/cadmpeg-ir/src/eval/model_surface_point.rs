@@ -1,687 +1,596 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Model surface point evaluation across stored and procedural carriers.
+//! The carrier walk of a model surface: its point and partials from the
+//! construction that defines it, or from its solved geometry.
 
-use super::admission::{self, EvaluationRefusal};
-use super::cacheless_constant_rolling_ball_section;
-use super::cacheless_law_sweep_point;
-use super::cacheless_variable_blend_point;
-use super::constant_rolling_ball_first_order;
-use super::model_axis_revolution_jet;
-use super::model_axis_revolution_point;
-use super::model_linear_sweep_jet;
-use super::model_linear_sweep_point;
-use super::model_native_extrusion_point;
-use super::model_native_revolution_point;
-use super::model_ruled_surface_jet;
-use super::model_sum_surface_jet;
-use super::model_surface_jet_by_id;
-use super::model_surface_point;
-use super::offset;
-use super::placed_reach;
-use super::placed_vectors;
-use super::refusal_of;
-use super::revision_surface_tail_has_current_cache;
-use super::rolling_ball_jet_point;
-use super::scale_vector;
+use super::admission::{EvaluationAdmission, EvaluationRefusal};
 use super::spine_rolling_ball::spine_rolling_ball_point;
-use super::subset_support_parameters_with_derivatives;
-use super::surface_first_order;
-use super::sweep_has_current_cache;
-use super::unit_cross_direction;
-use super::variable_blend_has_current_cache;
-use super::EvaluationFailure;
-use super::ModelEvaluationDepthGuard;
-use super::ModelEvaluationIdentity;
-use super::PartialOrder;
-use super::UNREACHED_POINT;
+use super::{
+    admit_lanes, admit_point, cacheless_constant_rolling_ball_first_order,
+    cacheless_constant_rolling_ball_point, cacheless_law_sweep_first_order,
+    cacheless_law_sweep_point, cacheless_variable_blend_first_order,
+    cacheless_variable_blend_point, helix_surface, model_axis_revolution_jet,
+    model_axis_revolution_point, model_linear_sweep_jet, model_linear_sweep_point,
+    model_native_extrusion_jet, model_native_extrusion_point, model_native_revolution_jet,
+    model_native_revolution_point, model_ruled_surface_jet, model_sum_surface_jet, offset,
+    placed_jet, placed_reach, refusal_of, revision_surface_tail_has_current_cache,
+    rolling_ball_jet_point, surface_first_order, surface_jet, sweep_has_current_cache,
+    unit_cross_direction, variable_blend_has_current_cache, vector_sum, EvaluationFailure,
+    ModelEvaluationDepthGuard, ModelEvaluationIdentity, SurfaceFirstOrder, SurfaceJet,
+    UNREACHED_POINT,
+};
+use crate::geometry::procedural_curves::DirectedParameterRange;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use crate::geometry::surface_payloads::SubsetSurfaceConstruction;
+use crate::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use crate::ids::SurfaceId;
+use crate::index::{ModelIndex, SurfaceLookup};
 use crate::math::{Point3, Vector3};
+use crate::scalar::FiniteReal;
 use crate::units::{FinitePoint3, FiniteVector3};
 
-pub(super) fn model_surface_point_by_id_inner<'ir>(
-    admission: admission::EvaluationAdmission<'_, '_>,
-    index: &crate::index::ModelIndex<'ir>,
-    surface: &crate::ids::SurfaceId,
+type JetResult = Result<SurfaceJet, EvaluationFailure<Point3>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SurfaceOrder {
+    Point,
+    First,
+    Second,
+}
+
+const OFFSET_REPLICA_DEVIATION: f64 = 1.0e-9;
+
+#[derive(Clone, Copy)]
+struct SupportOrder {
+    order: SurfaceOrder,
+    offset: bool,
+}
+
+impl SupportOrder {
+    fn of(order: SurfaceOrder) -> Self {
+        Self {
+            order,
+            offset: false,
+        }
+    }
+
+    fn below_offset(self) -> Self {
+        Self {
+            order: match self.order {
+                order if self.offset => order,
+                SurfaceOrder::Point => SurfaceOrder::First,
+                SurfaceOrder::First | SurfaceOrder::Second => SurfaceOrder::Second,
+            },
+            offset: true,
+        }
+    }
+}
+
+impl SurfaceJet {
+    fn at(point: FinitePoint3) -> Self {
+        Self {
+            point,
+            first: Err(EvaluationFailure::NoValue),
+            second: Err(EvaluationFailure::NoValue),
+        }
+    }
+
+    fn completes(&self, order: SurfaceOrder) -> Result<bool, EvaluationRefusal> {
+        match refusal_of(&self.first).or_else(|| refusal_of(&self.second)) {
+            Some(refusal) => Err(refusal),
+            None => Ok(match order {
+                SurfaceOrder::Point => true,
+                SurfaceOrder::First => self.first.is_ok(),
+                SurfaceOrder::Second => self.first.is_ok() && self.second.is_ok(),
+            }),
+        }
+    }
+}
+
+pub(super) fn model_surface_jet<'ir>(
+    admission: EvaluationAdmission<'_, '_>,
+    index: &ModelIndex<'ir>,
+    surface: &SurfaceId,
     u: f64,
     v: f64,
-    selected: Option<&crate::index::SurfaceLookup<'ir>>,
+    order: SurfaceOrder,
+    selected: Option<&SurfaceLookup<'ir>>,
+) -> JetResult {
+    let order = SupportOrder::of(order);
+    surface_mapping(admission, index, surface, [u, v], order, selected)?.jet()
+}
+
+pub(super) struct SurfaceWithBase {
+    pub(super) surface: SurfaceFirstOrder,
+    pub(super) base: SurfaceJet,
+}
+
+pub(super) fn model_surface_with_base(
+    admission: EvaluationAdmission<'_, '_>,
+    index: &ModelIndex<'_>,
+    surface: &SurfaceId,
+    [u, v]: [f64; 2],
+) -> Result<SurfaceWithBase, EvaluationFailure<Point3>> {
+    let order = SupportOrder::of(SurfaceOrder::Second);
+    let mapping = surface_mapping(admission, index, surface, [u, v], order, None)?;
+    Ok(SurfaceWithBase {
+        surface: mapping.jet()?.first_order(),
+        base: mapping.in_own_parameters(mapping.base),
+    })
+}
+
+pub(super) fn model_carrier_point(
+    admission: EvaluationAdmission<'_, '_>,
+    index: &ModelIndex<'_>,
+    geometry: &SurfaceGeometry,
+    u: f64,
+    v: f64,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
-    /// An arm's point, admitted where the arm computes it raw, and the
-    /// support's oriented unit normal for an offset that reads it.
-    struct SurfaceEvaluation {
-        /// The point, or the non-finite point the arm reached.
-        point: Result<FinitePoint3, Point3>,
-        /// The oriented unit normal, or why it has none: an arm that forms
-        /// no normal, and an evaluation whose reader reads none, have no
-        /// value.
-        oriented_normal: Result<Vector3, EvaluationFailure<()>>,
-        /// Refusal of work or scratch used by the selected carrier or
-        /// support.
-        refusal: Option<EvaluationRefusal>,
-    }
-
-    fn refused(refusal: impl Into<EvaluationRefusal>) -> SurfaceEvaluation {
-        let refusal = refusal.into();
-        SurfaceEvaluation {
-            point: Err(UNREACHED_POINT),
-            oriented_normal: Err(refusal.into()),
-            refusal: Some(refusal),
+    let _depth =
+        ModelEvaluationDepthGuard::enter(admission).map_err(EvaluationFailure::ResourceLimit)?;
+    let construction = match geometry {
+        SurfaceGeometry::Procedural {
+            construction,
+            cache: None | Some(SolvedSurfaceGeometry::Unknown { .. }),
+        } => construction,
+        SurfaceGeometry::Procedural { .. } | SurfaceGeometry::Solved(_) => {
+            return super::decode::surface_point(admission, geometry, u, v)
         }
-    }
-
-    /// Admit a point an arm computes raw, keeping the non-finite point.
-    fn evaluated(point: Point3) -> Result<FinitePoint3, Point3> {
-        FinitePoint3::new(point).ok_or(point)
-    }
-
-    /// The point of an evaluation, finite or not.
-    fn reached(point: Result<FinitePoint3, Point3>) -> Point3 {
-        point.map_or_else(|point| point, FinitePoint3::get)
-    }
-
-    /// The evaluation of an arm that forms its point alone.
-    fn point_evaluation(
-        point: Result<FinitePoint3, EvaluationFailure<Point3>>,
-    ) -> Option<SurfaceEvaluation> {
-        let point = match point {
-            Ok(point) => Ok(point),
-            Err(EvaluationFailure::NonFinite(point)) => Err(point),
-            Err(EvaluationFailure::NoValue) => return None,
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Some(refused(limit)),
-            Err(EvaluationFailure::WorkExhausted) => {
-                return Some(refused(EvaluationRefusal::WorkExhausted))
-            }
-        };
-        Some(SurfaceEvaluation {
-            point,
-            oriented_normal: Err(EvaluationFailure::NoValue),
-            refusal: None,
-        })
-    }
-
-    /// The evaluation of a construction that falls back to its current
-    /// cache: the cache's point where it has one, otherwise the construction's
-    /// point outside the finite range, otherwise the cache's point outside the
-    /// finite range.
-    fn cache_fallback(
-        construction: EvaluationFailure<Point3>,
-        cached: Option<SurfaceEvaluation>,
-    ) -> Option<SurfaceEvaluation> {
-        if let Some(refusal) = cached.as_ref().and_then(|evaluation| evaluation.refusal) {
-            return Some(refused(refusal));
-        }
-        match (cached, construction) {
-            (_, EvaluationFailure::ResourceLimit(limit)) => Some(refused(limit)),
-            (_, EvaluationFailure::WorkExhausted) => {
-                Some(refused(EvaluationRefusal::WorkExhausted))
-            }
-            (Some(cached), _) if cached.point.is_ok() => Some(cached),
-            (_, EvaluationFailure::NonFinite(point)) => Some(SurfaceEvaluation {
-                point: Err(point),
-                oriented_normal: Err(EvaluationFailure::NonFinite(())),
-                refusal: None,
-            }),
-            (cached, EvaluationFailure::NoValue) => cached,
-        }
-    }
-
-    /// The oriented unit normal of first partials: their cross product,
-    /// reversed where `reversed` is set. A normal whose direction is zero
-    /// has no value.
-    fn oriented_normal(
-        first: Result<[FiniteVector3; 2], EvaluationFailure<()>>,
-        reversed: bool,
-    ) -> Result<Vector3, EvaluationFailure<()>> {
-        let [du, dv] = first?;
-        let cross = du.get().cross(dv.get());
-        let magnitude = cross.norm();
-        let normal = if magnitude.is_finite() && magnitude > 0.0 {
-            Vector3::new(
-                cross.x / magnitude,
-                cross.y / magnitude,
-                cross.z / magnitude,
-            )
-        } else {
-            unit_cross_direction(du, dv)?
-        };
-        Ok(if reversed {
-            scale_vector(normal, -1.0)
-        } else {
-            normal
-        })
-    }
-
-    fn jet_evaluation(
-        jet: Result<super::SurfaceJet, EvaluationFailure<Point3>>,
-    ) -> Option<SurfaceEvaluation> {
-        let jet = match jet {
-            Ok(jet) => jet,
-            Err(failure) => return point_evaluation(Err(failure)),
-        };
-        let oriented_normal = oriented_normal(jet.first, false);
-        if let Some(refusal) = refusal_of(&oriented_normal) {
-            return Some(refused(refusal));
-        }
-        Some(SurfaceEvaluation {
-            point: Ok(jet.point),
-            oriented_normal,
-            refusal: None,
-        })
-    }
-
-    /// A stored cache's point and unit normal from the same first partials.
-    fn cache_evaluation(
-        admission: admission::EvaluationAdmission<'_, '_>,
-        geometry: &SurfaceGeometry,
-        u: f64,
-        v: f64,
-    ) -> Option<SurfaceEvaluation> {
-        let (point, first) = match surface_first_order(admission, geometry, u, v) {
-            Ok(order) => (Ok(order.point), order.first),
-            Err(EvaluationFailure::NonFinite(point)) => {
-                (Err(point), Err(EvaluationFailure::NonFinite(())))
-            }
-            Err(EvaluationFailure::NoValue) => return None,
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Some(refused(limit)),
-            Err(EvaluationFailure::WorkExhausted) => {
-                return Some(refused(EvaluationRefusal::WorkExhausted))
-            }
-        };
-        let oriented_normal = first.and_then(|[du, dv]| {
-            du.get()
-                .cross(dv.get())
-                .unit()
-                .ok_or(EvaluationFailure::NoValue)
-        });
-        if let Some(refusal) = refusal_of(&oriented_normal) {
-            return Some(refused(refusal));
-        }
-        Some(SurfaceEvaluation {
-            point,
-            oriented_normal,
-            refusal: None,
-        })
-    }
-
-    /// A directly stored carrier's point and, for a reader that reads it,
-    /// its oriented unit normal. The point is evaluated alone where no normal
-    /// is read; otherwise it is the point of the first partials, which leave
-    /// the point finite where they leave the finite range.
-    fn direct_evaluation(
-        admission: admission::EvaluationAdmission<'_, '_>,
-        geometry: &SurfaceGeometry,
-        u: f64,
-        v: f64,
-        normal: bool,
-    ) -> Option<SurfaceEvaluation> {
-        if !normal {
-            return point_evaluation(crate::eval::decode::surface_point(
-                admission, geometry, u, v,
-            ));
-        }
-        let order = match surface_first_order(admission, geometry, u, v) {
-            Ok(order) => order,
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Some(refused(limit)),
-            Err(EvaluationFailure::WorkExhausted) => {
-                return Some(refused(EvaluationRefusal::WorkExhausted))
-            }
-            Err(EvaluationFailure::NoValue) => return None,
-            Err(EvaluationFailure::NonFinite(point)) => {
-                return Some(SurfaceEvaluation {
-                    point: Err(point),
-                    oriented_normal: Err(EvaluationFailure::NonFinite(())),
-                    refusal: None,
-                })
-            }
-        };
-        let reversed = matches!(
-            geometry,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) if nurbs.normal_reversed()
-        );
-        let oriented_normal = oriented_normal(order.first, reversed);
-        if let Some(refusal) = refusal_of(&oriented_normal) {
-            return Some(refused(refusal));
-        }
-        Some(SurfaceEvaluation {
-            point: Ok(order.point),
-            oriented_normal,
-            refusal: None,
-        })
-    }
-
-    /// A stored cache evaluated to the order its reader needs.
-    fn cache_for_reader(
-        admission: admission::EvaluationAdmission<'_, '_>,
-        geometry: &SurfaceGeometry,
-        u: f64,
-        v: f64,
-        normal: bool,
-    ) -> Option<SurfaceEvaluation> {
-        if normal {
-            cache_evaluation(admission, geometry, u, v)
-        } else {
-            direct_evaluation(admission, geometry, u, v, false)
-        }
-    }
-
-    /// The offset of a support whose normal has no value: a support point
-    /// outside the finite range, and a normal outside it, reach no offset
-    /// coordinate; a finite support point without a normal has no offset.
-    fn offset_without_normal(
-        support: &SurfaceEvaluation,
-        failure: EvaluationFailure<()>,
-    ) -> Option<SurfaceEvaluation> {
-        if let Some(refusal) = failure.refusal().or(support.refusal) {
-            return Some(refused(refusal));
-        }
-        (support.point.is_err() || failure == EvaluationFailure::NonFinite(())).then_some(
-            SurfaceEvaluation {
-                point: Err(Point3::new(f64::NAN, f64::NAN, f64::NAN)),
-                oriented_normal: Err(EvaluationFailure::NonFinite(())),
-                refusal: None,
-            },
-        )
-    }
-
-    /// The evaluation of `surface_id` at `(u, v)`, with the oriented normal
-    /// where `normal` is set: an offset reads its support's normal, and a
-    /// placement or subset passes its reader's need on to its support.
-    fn evaluate<'ir>(
-        admission: admission::EvaluationAdmission<'_, '_>,
-        index: &crate::index::ModelIndex<'ir>,
-        surface_id: &crate::ids::SurfaceId,
-        u: f64,
-        v: f64,
-        normal: bool,
-        selected: Option<&crate::index::SurfaceLookup<'ir>>,
-    ) -> Option<SurfaceEvaluation> {
-        let depth_guard = match ModelEvaluationDepthGuard::enter(admission) {
-            Ok(guard) => guard,
-            Err(limit) => return Some(refused(limit)),
-        };
-        if let Err(failure) = admission.model_step::<()>() {
-            return failure.refusal().map(refused);
-        }
-        let surface = match super::selected_surface(admission, index, surface_id, selected) {
-            Ok(Some(surface)) => surface,
-            Ok(None) => return None,
-            Err(limit) => return Some(refused(limit)),
-        };
-        if !depth_guard.bind(
-            ModelEvaluationIdentity::Surface(std::ptr::from_ref(surface)),
-            admission,
-        ) {
-            return None;
-        }
-        let procedural =
-            match super::selected_procedural_surface(admission, index, surface_id, selected) {
-                Ok(value) => value,
-                Err(limit) => return Some(refused(limit)),
-            };
-        let carrier_interval =
-            procedural.and_then(crate::geometry::ProceduralSurface::directrix_carrier_interval);
-        let result = match procedural.map(crate::geometry::ProceduralSurface::definition) {
-            Some(ProceduralSurfaceDefinition::AxisRevolution(definition_payload)) if normal => {
-                jet_evaluation(model_axis_revolution_jet(
-                    admission,
-                    index,
-                    definition_payload.directrix(),
-                    definition_payload.axis_origin().get(),
-                    definition_payload.axis_direction(),
-                    u,
-                    v,
-                ))
-            }
-            Some(ProceduralSurfaceDefinition::AxisRevolution(definition_payload)) => {
-                point_evaluation(model_axis_revolution_point(
-                    admission,
-                    index,
-                    definition_payload.directrix(),
-                    definition_payload.axis_origin().get(),
-                    definition_payload.axis_direction(),
-                    u,
-                    v,
-                ))
-            }
-            Some(ProceduralSurfaceDefinition::Extrusion(definition_payload)) => {
-                point_evaluation(model_native_extrusion_point(
-                    admission,
-                    index,
-                    definition_payload,
-                    carrier_interval,
-                    u,
-                    v,
-                ))
-            }
-            Some(ProceduralSurfaceDefinition::LinearSweep(definition_payload)) => {
-                if normal {
-                    jet_evaluation(model_linear_sweep_jet(
-                        admission,
-                        index,
-                        definition_payload,
-                        u,
-                        v,
-                    ))
-                } else {
-                    point_evaluation(model_linear_sweep_point(
-                        admission,
-                        index,
-                        definition_payload,
-                        u,
-                        v,
-                    ))
-                }
-            }
-            Some(ProceduralSurfaceDefinition::Revolution(definition_payload)) => {
-                point_evaluation(model_native_revolution_point(
-                    admission,
-                    index,
-                    definition_payload,
-                    carrier_interval,
-                    u,
-                    v,
-                ))
-            }
-            Some(ProceduralSurfaceDefinition::Ruled { first, second, .. }) => point_evaluation(
-                model_ruled_surface_jet(admission, index, first, second, u, v).map(|jet| jet.point),
-            ),
-            Some(ProceduralSurfaceDefinition::Sum(definition_payload)) => point_evaluation(
-                model_sum_surface_jet(admission, index, definition_payload, u, v)
-                    .map(|jet| jet.point),
-            ),
-            Some(ProceduralSurfaceDefinition::Sweep(definition_payload)) => {
-                if let Some(construction) = definition_payload.native() {
-                    let profile = definition_payload.profile();
-                    let spine = definition_payload.spine();
-
-                    match cacheless_law_sweep_point(
-                        admission,
-                        index,
-                        profile,
-                        spine,
-                        construction,
-                        u,
-                        v,
-                    ) {
-                        Err(EvaluationFailure::ResourceLimit(limit)) => Some(refused(limit)),
-                        Err(EvaluationFailure::WorkExhausted) => {
-                            Some(refused(EvaluationRefusal::WorkExhausted))
-                        }
-                        Ok(point) => Some(SurfaceEvaluation {
-                            point: evaluated(point),
-                            oriented_normal: Err(EvaluationFailure::NoValue),
-                            refusal: None,
-                        }),
-                        Err(failure) => cache_fallback(
-                            failure,
-                            sweep_has_current_cache(construction)
-                                .then(|| {
-                                    cache_for_reader(admission, &surface.geometry, u, v, normal)
-                                })
-                                .flatten(),
-                        ),
-                    }
-                } else {
-                    direct_evaluation(admission, &surface.geometry, u, v, normal)
-                }
-            }
-            Some(ProceduralSurfaceDefinition::VariableBlend(definition_payload)) => {
-                let construction = definition_payload.construction();
-
-                match cacheless_variable_blend_point(admission, index, definition_payload, u, v) {
-                    Err(EvaluationFailure::ResourceLimit(limit)) => Some(refused(limit)),
-                    Err(EvaluationFailure::WorkExhausted) => {
-                        Some(refused(EvaluationRefusal::WorkExhausted))
-                    }
-                    Ok(point) => Some(SurfaceEvaluation {
-                        point: evaluated(point),
-                        oriented_normal: Err(EvaluationFailure::NoValue),
-                        refusal: None,
-                    }),
-                    Err(failure) => cache_fallback(
-                        failure,
-                        variable_blend_has_current_cache(construction)
-                            .then(|| cache_for_reader(admission, &surface.geometry, u, v, normal))
-                            .flatten(),
-                    ),
-                }
-            }
-            Some(ProceduralSurfaceDefinition::Blend(definition_payload)) => {
-                if let Some(native) = definition_payload.native() {
-                    match cacheless_constant_rolling_ball_section(
-                        admission,
-                        index,
-                        definition_payload,
-                        u,
-                        v,
-                    )
-                    .and_then(|section| {
-                        let point = super::minor_circular_arc_point(
-                            section.center,
-                            section.first.point(),
-                            section.second.point(),
-                            section.radius,
-                            u,
-                        )?;
-                        Ok((section, point))
-                    }) {
-                        Err(EvaluationFailure::ResourceLimit(limit)) => Some(refused(limit)),
-                        Err(EvaluationFailure::WorkExhausted) => {
-                            Some(refused(EvaluationRefusal::WorkExhausted))
-                        }
-                        Ok((section, point)) => Some(SurfaceEvaluation {
-                            point: evaluated(point),
-                            oriented_normal: if normal {
-                                constant_rolling_ball_first_order(&section, u)
-                                    .map_err(|failure| failure.map(|_| ()))
-                                    .and_then(|order| {
-                                        let [du, dv] = order.first?;
-                                        du.get()
-                                            .cross(dv.get())
-                                            .unit()
-                                            .ok_or(EvaluationFailure::NoValue)
-                                    })
-                            } else {
-                                Err(EvaluationFailure::NoValue)
-                            },
-                            refusal: None,
-                        }),
-                        Err(failure) => cache_fallback(
-                            failure.map(|()| UNREACHED_POINT),
-                            revision_surface_tail_has_current_cache(&native.cache)
-                                .then(|| {
-                                    cache_for_reader(admission, &surface.geometry, u, v, normal)
-                                })
-                                .flatten(),
-                        ),
-                    }
-                } else if surface.geometry.solved().is_none() {
-                    point_evaluation(spine_rolling_ball_point(
-                        admission,
-                        index,
-                        definition_payload,
-                        u,
-                        v,
-                    ))
-                } else {
-                    direct_evaluation(admission, &surface.geometry, u, v, normal)
-                }
-            }
-            Some(definition @ ProceduralSurfaceDefinition::RollingBallJet(_)) => {
-                point_evaluation(rolling_ball_jet_point(definition, u, v))
-            }
-            Some(ProceduralSurfaceDefinition::CurveBounded { support, .. }) => {
-                evaluate(admission, index, support, u, v, normal, None)
-            }
-            Some(ProceduralSurfaceDefinition::Replica { source, transform }) => {
-                let placed_normal = if normal {
-                    let placed_normal = model_surface_jet_by_id(
-                        admission,
-                        index,
-                        source,
-                        u,
-                        v,
-                        PartialOrder::First,
-                    )
-                    .map_err(|failure| failure.map(|_| ()))
-                    .and_then(|jet| {
-                        let [du, dv] = placed_vectors(*transform, jet.first?)?;
-                        du.get()
-                            .cross(dv.get())
-                            .unit()
-                            .ok_or(EvaluationFailure::NoValue)
-                    });
-                    if let Some(refusal) = refusal_of(&placed_normal) {
-                        return Some(refused(refusal));
-                    }
-                    placed_normal
-                } else {
-                    Err(EvaluationFailure::NoValue)
-                };
-                let mut evaluation = evaluate(
-                    admission,
-                    index,
-                    source,
-                    u,
-                    v,
-                    normal && placed_normal.is_err(),
-                    None,
-                )?;
-                if evaluation.refusal.is_some() {
-                    return Some(evaluation);
-                }
-                if normal {
-                    evaluation.oriented_normal = placed_normal.or_else(|placed_failure| {
-                        evaluation
-                            .oriented_normal
-                            .and_then(|normal| {
-                                transform
-                                    .apply_normal(normal)
-                                    .ok_or(EvaluationFailure::NonFinite(()))
-                            })
-                            .and_then(|normal| {
-                                Ok(scale_vector(
-                                    *normal.as_raw(),
-                                    transform.orientation().ok_or(EvaluationFailure::NoValue)?,
-                                ))
-                            })
-                            .map_err(|evaluation_failure| match placed_failure {
-                                EvaluationFailure::NonFinite(()) => placed_failure,
-                                EvaluationFailure::NoValue => evaluation_failure,
-                                EvaluationFailure::WorkExhausted => {
-                                    EvaluationFailure::WorkExhausted
-                                }
-                                EvaluationFailure::ResourceLimit(limit) => {
-                                    EvaluationFailure::ResourceLimit(limit)
-                                }
-                            })
-                    });
-                }
-                evaluation.point = match evaluation.point {
-                    Ok(point) => transform.apply_point_reaching(point.get()),
-                    // The placement of a point outside the finite range stays
-                    // outside it, whatever point the placement reaches.
-                    Err(point) => Err(placed_reach(*transform, point)),
-                };
-                Some(evaluation)
-            }
-            Some(ProceduralSurfaceDefinition::Subset(definition_payload)) => {
-                let support = definition_payload.support();
-                let parameter_ranges = definition_payload.parameter_ranges().map(
-                    crate::geometry::procedural_curves::DirectedParameterRange::finite_endpoints,
-                );
-                let u_sense = definition_payload.u_sense();
-                let v_sense = definition_payload.v_sense();
-                {
-                    let (support_u, support_v, u_derivative, v_derivative) =
-                        subset_support_parameters_with_derivatives(
-                            u,
-                            v,
-                            parameter_ranges,
-                            *u_sense,
-                            *v_sense,
-                        )?;
-                    let mut evaluation = evaluate(
-                        admission, index, support, support_u, support_v, normal, None,
-                    )?;
-                    if u_derivative * v_derivative < 0.0 {
-                        evaluation.oriented_normal = evaluation
-                            .oriented_normal
-                            .map(|normal| scale_vector(normal, -1.0));
-                    }
-                    Some(evaluation)
-                }
-            }
-            Some(ProceduralSurfaceDefinition::ParallelOffset(definition_payload)) => {
-                let support = definition_payload.support();
-                let distance = definition_payload.distance();
-                {
-                    let support = evaluate(admission, index, support, u, v, true, None)?;
-                    if support.refusal.is_some() {
-                        return Some(support);
-                    }
-                    match support.oriented_normal {
-                        Ok(normal) => Some(SurfaceEvaluation {
-                            point: evaluated(offset(
-                                reached(support.point),
-                                &[(distance.get(), normal)],
-                            )),
-                            oriented_normal: Ok(normal),
-                            refusal: None,
-                        }),
-                        Err(failure) => offset_without_normal(&support, failure),
-                    }
-                }
-            }
-            Some(ProceduralSurfaceDefinition::Offset(definition_payload)) => {
-                let support = definition_payload.support();
-                let distance = definition_payload.distance();
-                {
-                    let support = evaluate(admission, index, support, u, v, true, None)?;
-                    if distance.get() == 0.0 || support.refusal.is_some() {
-                        return Some(support);
-                    }
-                    match support.oriented_normal {
-                        Ok(normal) => Some(SurfaceEvaluation {
-                            point: evaluated(offset(
-                                reached(support.point),
-                                &[(distance.get(), normal)],
-                            )),
-                            oriented_normal: Ok(normal),
-                            refusal: None,
-                        }),
-                        Err(failure) => offset_without_normal(&support, failure),
-                    }
-                }
-            }
-            _ if procedural.is_some() => {
-                // A non-finite point enters the evaluation as a finite one
-                // does.
-                point_evaluation(model_surface_point(
-                    admission,
-                    index,
-                    &surface.geometry,
-                    u,
-                    v,
-                ))
-            }
-            _ => direct_evaluation(admission, &surface.geometry, u, v, normal),
-        };
-        result.map(|evaluation| {
-            let refusal = evaluation
-                .refusal
-                .or_else(|| refusal_of(&evaluation.oriented_normal));
-            refusal.map_or(evaluation, refused)
-        })
-    }
-
-    let evaluation = evaluate(admission, index, surface, u, v, false, selected)
+    };
+    let procedural = index
+        .procedural_surface_construction(construction.as_str(), admission)
+        .map_err(EvaluationFailure::from)?
         .ok_or(EvaluationFailure::NoValue)?;
-    if let Some(refusal) = evaluation.refusal {
-        return Err(refusal.into());
+    let order = SupportOrder::of(SurfaceOrder::Point);
+    construction_mapping(admission, index, procedural, geometry, [u, v], order)?
+        .jet()
+        .map(|jet| jet.point)
+}
+
+#[derive(Clone, Copy)]
+struct SurfaceMapping {
+    base: SurfaceJet,
+    offset_distance: f64,
+    reversed: [bool; 2],
+    normal_reversed: bool,
+}
+
+impl SurfaceMapping {
+    fn direct(base: SurfaceJet) -> Self {
+        Self {
+            base,
+            offset_distance: 0.0,
+            reversed: [false, false],
+            normal_reversed: false,
+        }
     }
-    evaluation.point.map_err(EvaluationFailure::NonFinite)
+
+    fn offset(self, distance: f64) -> Self {
+        let distance = if self.normal_reversed {
+            -distance
+        } else {
+            distance
+        };
+        Self {
+            offset_distance: self.offset_distance + distance,
+            ..self
+        }
+    }
+
+    fn offset_base(&self) -> JetResult {
+        if self.offset_distance == 0.0 {
+            Ok(self.base)
+        } else {
+            offset_surface_jet(self.base, self.offset_distance)
+        }
+    }
+
+    fn jet(&self) -> JetResult {
+        self.offset_base().map(|jet| self.in_own_parameters(jet))
+    }
+
+    fn in_own_parameters(&self, jet: SurfaceJet) -> SurfaceJet {
+        let [u_reversed, v_reversed] = self.reversed;
+        let directed = |vector: FiniteVector3, reversed: bool| {
+            if reversed {
+                vector.negated()
+            } else {
+                vector
+            }
+        };
+        SurfaceJet {
+            point: jet.point,
+            first: jet
+                .first
+                .map(|[du, dv]| [directed(du, u_reversed), directed(dv, v_reversed)]),
+            second: jet
+                .second
+                .map(|[duu, duv, dvv]| [duu, directed(duv, u_reversed != v_reversed), dvv]),
+        }
+    }
+}
+
+fn surface_mapping<'ir>(
+    admission: EvaluationAdmission<'_, '_>,
+    index: &ModelIndex<'ir>,
+    surface: &SurfaceId,
+    uv: [f64; 2],
+    order: SupportOrder,
+    selected: Option<&SurfaceLookup<'ir>>,
+) -> Result<SurfaceMapping, EvaluationFailure<Point3>> {
+    let depth_guard =
+        ModelEvaluationDepthGuard::enter(admission).map_err(EvaluationFailure::ResourceLimit)?;
+    admission.model_step()?;
+    let carrier = selected_surface(admission, index, surface, selected)
+        .map_err(EvaluationFailure::from)?
+        .ok_or(EvaluationFailure::NoValue)?;
+    if !depth_guard.bind(
+        ModelEvaluationIdentity::Surface(std::ptr::from_ref(carrier)),
+        admission,
+    ) {
+        return Err(EvaluationFailure::NoValue);
+    }
+    match selected_procedural_surface(admission, index, surface, selected)
+        .map_err(EvaluationFailure::from)?
+    {
+        Some(procedural) => {
+            construction_mapping(admission, index, procedural, &carrier.geometry, uv, order)
+        }
+        None => solved_mapping(admission, &carrier.geometry, uv, order.order),
+    }
+}
+
+fn selected_surface<'ir>(
+    admission: EvaluationAdmission<'_, '_>,
+    index: &ModelIndex<'ir>,
+    id: &SurfaceId,
+    selected: Option<&SurfaceLookup<'ir>>,
+) -> Result<Option<&'ir Surface>, EvaluationRefusal> {
+    match selected {
+        Some(selected) => selected.surface(&admission).map(Some),
+        None => index.surfaces(id.as_str(), admission),
+    }
+}
+
+fn selected_procedural_surface<'ir>(
+    admission: EvaluationAdmission<'_, '_>,
+    index: &ModelIndex<'ir>,
+    id: &SurfaceId,
+    selected: Option<&SurfaceLookup<'ir>>,
+) -> Result<Option<&'ir ProceduralSurface>, EvaluationRefusal> {
+    match selected {
+        Some(selected) => selected.procedural(&admission),
+        None => index.procedural_surface_for_surface(id.as_str(), admission),
+    }
+}
+
+fn solved_mapping(
+    admission: EvaluationAdmission<'_, '_>,
+    geometry: &SurfaceGeometry,
+    uv: [f64; 2],
+    order: SurfaceOrder,
+) -> Result<SurfaceMapping, EvaluationFailure<Point3>> {
+    let base = solved_jet(admission, geometry, uv, order)?;
+    Ok(SurfaceMapping {
+        normal_reversed: matches!(
+            geometry.solved().map(SolvedSurfaceGeometry::unplaced),
+            Some(SolvedSurfaceGeometry::Nurbs(nurbs)) if nurbs.normal_reversed()
+        ),
+        ..SurfaceMapping::direct(base)
+    })
+}
+
+fn solved_jet(
+    admission: EvaluationAdmission<'_, '_>,
+    geometry: &SurfaceGeometry,
+    [u, v]: [f64; 2],
+    order: SurfaceOrder,
+) -> JetResult {
+    match order {
+        SurfaceOrder::Point => {
+            super::decode::surface_point(admission, geometry, u, v).map(SurfaceJet::at)
+        }
+        SurfaceOrder::First => {
+            surface_first_order(admission, geometry, u, v).map(SurfaceFirstOrder::without_second)
+        }
+        SurfaceOrder::Second => surface_jet(admission, geometry, u, v),
+    }
+}
+
+fn construction_mapping(
+    admission: EvaluationAdmission<'_, '_>,
+    index: &ModelIndex<'_>,
+    procedural: &ProceduralSurface,
+    geometry: &SurfaceGeometry,
+    uv: [f64; 2],
+    order: SupportOrder,
+) -> Result<SurfaceMapping, EvaluationFailure<Point3>> {
+    let [u, v] = uv;
+    let point_alone = order.order == SurfaceOrder::Point;
+    let carrier_interval = procedural.directrix_carrier_interval();
+    let at = |point: Result<FinitePoint3, EvaluationFailure<Point3>>| {
+        point.map(|point| SurfaceMapping::direct(SurfaceJet::at(point)))
+    };
+    let construction_or_cache = |construction: JetResult, has_current_cache: bool| {
+        let complete = |jet: &JetResult| match jet {
+            Ok(jet) => jet.completes(order.order),
+            Err(failure) => failure.refusal().map_or(Ok(false), Err),
+        };
+        if complete(&construction)? || !has_current_cache {
+            return construction.map(SurfaceMapping::direct);
+        }
+        let cached = solved_mapping(admission, geometry, uv, order.order);
+        if complete(&cached.map(|cached| cached.base))? {
+            return cached;
+        }
+        match (construction, cached) {
+            (Ok(jet), _) => Ok(SurfaceMapping::direct(jet)),
+            (Err(EvaluationFailure::NoValue), cached) | (Err(_), cached @ Ok(_)) => cached,
+            (Err(failure), Err(_)) => Err(failure),
+        }
+    };
+    match procedural.definition() {
+        ProceduralSurfaceDefinition::AxisRevolution(payload) => {
+            let (directrix, origin) = (payload.directrix(), payload.axis_origin().get());
+            let axis = payload.axis_direction();
+            if point_alone {
+                return at(model_axis_revolution_point(
+                    admission, index, directrix, origin, axis, u, v,
+                ));
+            }
+            model_axis_revolution_jet(admission, index, directrix, origin, axis, u, v)
+                .map(SurfaceMapping::direct)
+        }
+        ProceduralSurfaceDefinition::Extrusion(payload) => {
+            if point_alone {
+                return at(model_native_extrusion_point(
+                    admission,
+                    index,
+                    payload,
+                    carrier_interval,
+                    u,
+                    v,
+                ));
+            }
+            model_native_extrusion_jet(admission, index, payload, carrier_interval, u, v)
+                .map(SurfaceMapping::direct)
+        }
+        ProceduralSurfaceDefinition::LinearSweep(payload) => {
+            if point_alone {
+                return at(model_linear_sweep_point(admission, index, payload, u, v));
+            }
+            model_linear_sweep_jet(admission, index, payload, u, v).map(SurfaceMapping::direct)
+        }
+        ProceduralSurfaceDefinition::Revolution(payload) => {
+            if point_alone {
+                return at(model_native_revolution_point(
+                    admission,
+                    index,
+                    payload,
+                    carrier_interval,
+                    u,
+                    v,
+                ));
+            }
+            model_native_revolution_jet(admission, index, payload, carrier_interval, u, v)
+                .map(SurfaceMapping::direct)
+        }
+        ProceduralSurfaceDefinition::Helix { construction }
+            if matches!(
+                geometry.solved(),
+                None | Some(SolvedSurfaceGeometry::Unknown { .. })
+            ) =>
+        {
+            helix_surface::surface_jet(construction, u, v).map(SurfaceMapping::direct)
+        }
+        ProceduralSurfaceDefinition::Ruled { first, second, .. } => {
+            model_ruled_surface_jet(admission, index, first, second, u, v)
+                .map(SurfaceMapping::direct)
+        }
+        ProceduralSurfaceDefinition::Sum(payload) => {
+            model_sum_surface_jet(admission, index, payload, u, v).map(SurfaceMapping::direct)
+        }
+        ProceduralSurfaceDefinition::Sweep(payload) => {
+            let Some(native) = payload.native().as_deref() else {
+                return solved_mapping(admission, geometry, uv, order.order);
+            };
+            let (profile, spine) = (payload.profile(), payload.spine());
+            let construction = if point_alone {
+                cacheless_law_sweep_point(admission, index, profile, spine, native, u, v)
+                    .and_then(admit_point)
+                    .map(SurfaceJet::at)
+            } else {
+                cacheless_law_sweep_first_order(admission, index, profile, spine, native, u, v)
+                    .map(SurfaceFirstOrder::without_second)
+            };
+            construction_or_cache(construction, sweep_has_current_cache(native))
+        }
+        ProceduralSurfaceDefinition::VariableBlend(payload) => {
+            let construction = if point_alone {
+                cacheless_variable_blend_point(admission, index, payload, u, v)
+                    .and_then(admit_point)
+                    .map(SurfaceJet::at)
+            } else {
+                cacheless_variable_blend_first_order(admission, index, payload, u, v)
+                    .map(SurfaceFirstOrder::without_second)
+            };
+            construction_or_cache(
+                construction,
+                variable_blend_has_current_cache(payload.construction()),
+            )
+        }
+        ProceduralSurfaceDefinition::Blend(payload) => {
+            let Some(native) = payload.native() else {
+                return match geometry.solved() {
+                    None | Some(SolvedSurfaceGeometry::Unknown { .. }) if point_alone => {
+                        at(spine_rolling_ball_point(admission, index, payload, u, v))
+                    }
+                    _ => solved_mapping(admission, geometry, uv, order.order),
+                };
+            };
+            let construction = if point_alone {
+                cacheless_constant_rolling_ball_point(admission, index, payload, u, v)
+                    .map_err(|failure| failure.map(|()| UNREACHED_POINT))
+                    .and_then(admit_point)
+                    .map(SurfaceJet::at)
+            } else {
+                cacheless_constant_rolling_ball_first_order(admission, index, payload, u, v)
+                    .map(SurfaceFirstOrder::without_second)
+            };
+            construction_or_cache(
+                construction,
+                revision_surface_tail_has_current_cache(&native.cache),
+            )
+        }
+        definition @ ProceduralSurfaceDefinition::RollingBallJet(_) if point_alone => {
+            at(rolling_ball_jet_point(definition, u, v))
+        }
+        ProceduralSurfaceDefinition::CurveBounded { support, .. } => {
+            surface_mapping(admission, index, support, uv, order, None)
+        }
+        ProceduralSurfaceDefinition::Replica { source, transform } => {
+            let order = SupportOrder::of(order.order);
+            let source = surface_mapping(admission, index, source, uv, order, None)
+                .map_err(|failure| failure.map(|point| placed_reach(*transform, point)))?;
+            if let Some(map) = transform.similarity(OFFSET_REPLICA_DEVIATION) {
+                let side = if map.mirrored { -1.0 } else { 1.0 };
+                return Ok(SurfaceMapping {
+                    base: placed_jet(*transform, Ok(source.base))?,
+                    offset_distance: side * map.scale.get() * source.offset_distance,
+                    ..source
+                });
+            }
+            Ok(SurfaceMapping {
+                base: placed_jet(*transform, source.offset_base())?,
+                offset_distance: 0.0,
+                ..source
+            })
+        }
+        ProceduralSurfaceDefinition::Subset(payload) => {
+            let [u_range, v_range] = payload
+                .parameter_ranges()
+                .map(crate::geometry::procedural_curves::DirectedParameterRange::finite_endpoints);
+            let (support_u, u_reversed) = subset_parameter(u_range, u, *payload.u_sense())
+                .ok_or(EvaluationFailure::NoValue)?;
+            let (support_v, v_reversed) = subset_parameter(v_range, v, *payload.v_sense())
+                .ok_or(EvaluationFailure::NoValue)?;
+            let support = surface_mapping(
+                admission,
+                index,
+                payload.support(),
+                [support_u, support_v],
+                order,
+                None,
+            )?;
+            Ok(SurfaceMapping {
+                reversed: [
+                    support.reversed[0] != u_reversed,
+                    support.reversed[1] != v_reversed,
+                ],
+                normal_reversed: support.normal_reversed != (u_reversed != v_reversed),
+                ..support
+            })
+        }
+        definition => {
+            let Some((support, distance)) = definition.uniform_offset() else {
+                return solved_mapping(admission, geometry, uv, order.order);
+            };
+            let distance = distance.get();
+            if distance == 0.0 {
+                return surface_mapping(admission, index, support, uv, order, None);
+            }
+            surface_mapping(admission, index, support, uv, order.below_offset(), None)
+                .map(|support| support.offset(distance))
+                .map_err(|failure| failure.map(|_| UNREACHED_POINT))
+        }
+    }
+}
+
+pub(crate) fn subset_intervals(subset: &SubsetSurfaceConstruction) -> Option<[[[f64; 2]; 2]; 2]> {
+    let interval = |range: DirectedParameterRange, sense| {
+        let range = range.finite_endpoints();
+        let [start, end] = range.map(FiniteReal::get);
+        let span = (end - start).abs();
+        let (last, _) = subset_parameter(range, span, sense)?;
+        Some([[0.0, span], [start, last]])
+    };
+    let [u, v] = subset.parameter_ranges();
+    Some([
+        interval(u, *subset.u_sense())?,
+        interval(v, *subset.v_sense())?,
+    ])
+}
+
+fn subset_parameter(
+    range: [FiniteReal; 2],
+    parameter: f64,
+    sense: Option<bool>,
+) -> Option<(f64, bool)> {
+    let [start, end] = range.map(FiniteReal::get);
+    let span = (end - start).abs();
+    if !parameter.is_finite() || parameter < 0.0 || parameter > span {
+        return None;
+    }
+    let agrees = sense.unwrap_or(end >= start);
+    let derivative = if agrees { 1.0 } else { -1.0 };
+    Some((start + derivative * parameter, !agrees))
+}
+
+pub(super) fn offset_surface_jet(base: SurfaceJet, distance: f64) -> JetResult {
+    let unreached = |failure: EvaluationFailure<()>| failure.map(|()| UNREACHED_POINT);
+    if !distance.is_finite() {
+        return Err(EvaluationFailure::NonFinite(UNREACHED_POINT));
+    }
+    let [finite_du, finite_dv] = base.first.map_err(unreached)?;
+    let (du, dv) = (finite_du.get(), finite_dv.get());
+    let cross = du.cross(dv);
+    let magnitude = cross.norm();
+    let formed = magnitude.is_finite() && magnitude > 0.0;
+    let normal = if formed {
+        Vector3::new(
+            cross.x / magnitude,
+            cross.y / magnitude,
+            cross.z / magnitude,
+        )
+    } else {
+        unit_cross_direction(finite_du, finite_dv).map_err(unreached)?
+    };
+    let point = admit_point(offset(base.point.get(), &[(distance, normal)]))?;
+    let unit_normal_derivative = |derivative: Vector3| {
+        let normal_component =
+            normal.x * derivative.x + normal.y * derivative.y + normal.z * derivative.z;
+        Vector3::new(
+            (derivative.x - normal_component * normal.x) / magnitude,
+            (derivative.y - normal_component * normal.y) / magnitude,
+            (derivative.z - normal_component * normal.z) / magnitude,
+        )
+    };
+    let first = base.second.and_then(|second| {
+        if !formed {
+            return Err(EvaluationFailure::NonFinite(()));
+        }
+        let [duu, duv, dvv] = FiniteVector3::raw_array(second);
+        let normal_u =
+            unit_normal_derivative(vector_sum(&[(1.0, duu.cross(dv)), (1.0, du.cross(duv))]));
+        let normal_v =
+            unit_normal_derivative(vector_sum(&[(1.0, duv.cross(dv)), (1.0, du.cross(dvv))]));
+        admit_lanes([
+            Vector3::new(
+                du.x + distance * normal_u.x,
+                du.y + distance * normal_u.y,
+                du.z + distance * normal_u.z,
+            ),
+            Vector3::new(
+                dv.x + distance * normal_v.x,
+                dv.y + distance * normal_v.y,
+                dv.z + distance * normal_v.z,
+            ),
+        ])
+    });
+    Ok(SurfaceJet {
+        point,
+        first,
+        second: Err(EvaluationFailure::NoValue),
+    })
 }
 
 #[cfg(test)]

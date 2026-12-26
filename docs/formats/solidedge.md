@@ -664,10 +664,19 @@ byte. The function names are:
 | `JMRefoldFunction` | sheet-metal refold |
 | `JMCloseCornerAssocFunction` | sheet-metal closed corner |
 | `JMScaleBodyFunction` | body scale |
+| `JMMultibodyBooleanFunction` | multibody Boolean (`Combine`) |
+| `JMRibAssocFunction` | rib |
 | `JMPartCopyFunction` | linked part copy |
 | `JMBodyStateToggleAssocFunction` | conversion of a construction body to a design body |
 | `SEDirectEditFeatureAssocFunc` | synchronous base body without history |
 | `JMBodyFeatureAssocFunc` | stored base body |
+
+Construction objects (`CLSID_JMConstruction`) store a single counted ASCII
+`JM` or `SE` function name; `SEFaceOffsetAssocFunction`,
+`JMCopySurfaceAssocFunc`, and `SEDerivedCurveAssocFunction` classify into
+`Offset`, `Extract`, and `Curve` families respectively. A `CLSID_JMPartOwner`
+named `SYNC_COORSYS` or `SECTIONVIEWMANAGER` holds no part features and does
+not trigger `feature.navigator-absent`.
 
 A `CLSID_JMGroup` feature is a mirror copy or a pattern.
 
@@ -687,7 +696,10 @@ position. The features up to and including that feature are built. The
 listed features after it are rolled back. When the identifier is the last
 listed feature, no feature is rolled back. The navigator order gives this
 position even when the referenced object is unreadable: decoded features
-after that entry are rolled back. The `CLSID_JMPartOwner` object
+after that entry are rolled back. When the identifier names no entry of the
+navigator, the decoder charges `feature.rollback-unread` and states no
+rollback: the stored bodies are the state after the timeline, at a rollback
+that is not stated (cadir-v11.md §5.3). The `CLSID_JMPartOwner` object
 stores the same position: after the ASCII text
 `JMTransmigrateAssocFunction` and its zero byte, the `u32` values at offsets
 60, 64 and 68 are `16`, `0x80000000` and the identifier of the last built
@@ -1177,6 +1189,24 @@ When the reference direction is a unit vector parallel to the sketch x axis,
 `CLSID_JAlignHz2d` states horizontal alignment of the two keypoints and
 `CLSID_JAlignVt2d` states vertical alignment.
 
+In `CLSID_JKeyPoint2d`, `CLSID_JAlignHz2d` and `CLSID_JAlignVt2d`, one operand
+can name a `CLSID_JMTopologyProxy` representing the sketch frame origin instead
+of a sketch curve:
+
+- A proxy carrying the five-byte tag `0xC8 0x06 0x93 0xC0 0x02` at offset 16
+  with selector `0x40` and equal source object identifiers at offsets 384 and
+  412 naming a `CLSID_JMCoordinateSystem` whose 13-`f64` world transform (at
+  111 bytes before the end of the coordinate-system object) projects onto
+  `(0, 0)` of the sketch frame.
+- A proxy carrying the five-byte tag `0xC8 0x04 0x93 0x48 0x00` at offset 16
+  with selector `0x20` and equal source object identifiers at offsets 368 and
+  396 naming a `ReferencePlaneObject` perpendicular to the sketch plane whose
+  stored origin projects onto `(0, 0)` of the sketch frame.
+
+When the other operand's keypoint satisfies the coincidence or alignment
+relation against `(0, 0)` in sketch coordinates, the proxy projects as
+`Operand::Frame(PrincipalEntity::Origin)`.
+
 A `CLSID_JIntersect2d` object has 38 bytes and places a keypoint at the
 intersection of two curves:
 
@@ -1354,6 +1384,9 @@ loss text names the assumption (DR-4541).
 A protrusion adds material to the part body and a cutout removes material
 from it. The feature stores no target body. A protrusion that is the first
 function or pattern feature in the feature order (§4) creates the part body.
+A suppressed feature makes no body, so the first protrusion that is not
+suppressed also creates it when all earlier features of these kinds are
+suppressed.
 
 ### 6.2 Extent kind and side
 
@@ -2024,7 +2057,7 @@ attributes on surviving faces. When the header frames sequentially to the
 30-byte footer, every leaf record is `0x02 93 42 02`, the leaf count equals
 both the geometry record count and the stored count, and the footer count
 matches that count, the decoder keeps each record's bytes in the pick's
-native name. When a round or chamfer edge pick resolves both adjacent faces through
+native name. When an edge pick of any feature resolves both adjacent faces through
 `SolidEdge/MNKR_ATTR_CID` to distinct structured face names from features
 strictly before the selecting feature, the pick uses `TopoName::Bounded` over
 those two face names and keeps its native moniker bytes; when either face
@@ -2043,10 +2076,12 @@ start-edge monikers and `Propagation::Connected` with `Continuity::G1`, and
 retains every decoded geometry witness in `resolved`. `SEGetRoundableEdgeSeq`
 can turn sharp corners, and `JMGetRoundableEdgesOfFace2` wraps one
 `0x01 93 42 02` face moniker while omitting non-roundable edges of that face,
-so those selectors stay `Picks::Named` with their witnesses. Similarly, face
-selections and extent end-face picks preserve `0x01 93 42 02` bytes when the
-header frames cleanly and resolve surviving earlier faces to their structured
-names. Moniker records with another tag (`0x43`, `0x46`, or `0x04`) or a
+so those selectors stay `Picks::Named` with their witnesses. Similarly, the face
+picks of every feature preserve `0x01 93 42 02` bytes when the header frames
+cleanly and resolve surviving earlier faces to their structured names. A face
+that does not survive charges `feature.pick-face-missing`, except where the
+feature removes the faces it selects: a thin wall, a face deletion and a face
+replacement. Moniker records with another tag (`0x43`, `0x46`, or `0x04`) or a
 mismatched count leave the native name unset (for edges) or fall back to the
 proxy object identifier and record index (for faces).
 
@@ -2276,11 +2311,13 @@ function of that seed, and matches the seed list in order. When the header,
 entry names, or part count do not match, or the paired seed and copy functions
 disagree, the copy-list face links are not inferred.
 
-A seed of a mirror or smart pattern must name a listed feature or a copy that
-an earlier listed mirror or smart pattern made (§8.3). A copy stands for the
-group that made it, because the navigator lists no feature for the copy. All
-copies of one mirror or smart pattern give one seed. When only some copies of a
-group are seeds, the later feature stays unresolved. Any other seed outside
+The seeds of each pattern and mirror form (§4.2, §8.1, §8.3) resolve by one
+rule. A seed must name a listed feature, a folder, or a copy that an earlier
+listed mirror or smart pattern made (§8.3). A folder stands for its members. A
+copy stands for the group that made it, because the navigator lists no feature
+for the copy. All copies of one mirror or smart pattern give one seed. When
+only some copies of a group are seeds, the later feature stays unresolved. A
+repeated seed counts once, at its first position. Any other seed outside
 the feature list leaves the feature unresolved, and the loss names the class of
 the seed. Links to several parts do not establish which part result the mirror
 uses.
@@ -2575,6 +2612,9 @@ after that size word. A reader can take a site's document path from
 `Attachments` when the site's `JSite<N>/\x01Ole` stream is absent or
 unreadable.
 
+A site states one external product definition. Where its link does not read,
+the definition has no path and states `unstated: members`.
+
 ### 9.4 Occurrence structure list
 
 The stream `Preview/Structure/IOT` lists the occurrences that take part in
@@ -2660,7 +2700,17 @@ An object of class `CLSID_JAsmGroundConstraint` or `JAsmGroundConstraint` stores
 
 The values at offsets 12, 84 and 108 equal the placement words of the
 grounded occurrence (§9.2). An occurrence has a ground relation if and only
-if its state word is `2`. An assembly can ground several occurrences.
+if its state word is `2`, except for an occurrence created by a decoded
+`CLSID_JAssemblyCopyFeature` mirror (§9.16), which stores state word `2`
+without a separate `CLSID_JAsmGroundConstraint` while it remains locked to
+its mirror feature. An assembly can ground several occurrences.
+
+A ground relation is the grounding of its occurrence and no joint. Where the
+relation and the state word disagree for an occurrence not created by a decoded
+assembly mirror, the state word holds and the decode adds
+`assembly.ground-disagrees`. An occurrence whose state word is none of `1`, `2`
+and `4` is grounded where it has a ground relation, and an occurrence whose
+placement words do not read takes the placement of its ground relation.
 
 ### 9.7 Placement relations
 
@@ -2705,13 +2755,18 @@ and direction use the local coordinates of the referenced document. The sign
 of the stored direction does not state whether the two placed axes of a
 relation are aligned or opposed.
 
-For an active zero-offset planar relation between two placed occurrences, the
-transformed planes are coplanar and their normals agree with flag bit `0x2`;
-the decoder emits a `Coincident` joint with `Alignment::Opposed` or
-`Alignment::Aligned`. For an active zero-offset 56-byte or 64-byte axial
+For an active planar relation between two placed occurrences without free-offset
+flag bit `0x4`, the transformed planes are parallel with normal sense matching
+flag bit `0x2`, and their signed distance `(p2 - p1) · n1` along the first
+plane's normal equals the stored offset; the decoder emits a `Coincident` joint
+with `Alignment::Opposed` or `Alignment::Aligned` and `offset` set when the
+offset is non-zero. Planar relations with flag bit `0x4` (free offset) remain
+native records only. For an active zero-offset 56-byte or 64-byte axial
 relation between two placed occurrences, the transformed axes are collinear;
 the decoder emits a `Concentric` joint without an alignment sense. Each typed
-joint retains its native `assembly_relations` record.
+joint retains its native `assembly_relations` record. The relation list
+states no history, so the joints are the members of one unordered group. Each
+joint states that it is not suppressed.
 
 An object of class `CLSID_JAsmPlanarConstraint` or `JAsmPlanarConstraint` is 52 bytes long and continues:
 
@@ -3015,7 +3070,11 @@ hold a `CLSID_JAsmReference` object with role `0x40` that no
 and the reference of a repeated copy are not occurrences. The occurrences of
 a pattern are its seed and the references of its copies that are the first of
 their index. Where a copy list or a listed copy does not read, the decoder
-excludes only the references of repeated copies.
+excludes only the references of repeated copies. Where the layout of a pattern
+does not read, the decoder keeps every reference that the copies of that
+pattern name, and excludes only the references of repeated copies of the other
+patterns. It reports each excluded reference with
+`assembly.pattern-copy-excluded`.
 
 ### 9.15 Mirrored occurrences
 
@@ -3039,10 +3098,35 @@ of the part feature navigator. Its header has this layout:
 | 12 | `u32` name code-unit count `n` |
 | 16 | `n` UTF-16LE code units, without a terminator |
 
-Let `T` = 16 + 2 × `n`. The `u32` at `T` + 4 names a
-`CLSID_JAssemblyCopyReference`. For a mirror copy, the `u32` at `T` + 8
-names the assembly reference plane (`JAsmRefPlane`). A plane change changes
-this link. The name length determines both link positions.
+Let `T` = 16 + 2 × `n`. The `u32` at `T` + 0 is the copy kind (`3` for an
+assembly mirror). The `u32` at `T` + 4 names a `CLSID_JAssemblyCopyReference`
+or `0`. For a mirror copy, the `u32` at `T` + 8 names the mirror plane
+(`JAsmRefPlane` or `ReferencePlaneObject`). A plane change changes this link.
+The name length determines both link positions.
+
+In the assembly-mirror form (`kind = 3` with a readable `ReferencePlaneObject`
+at `T` + 8), 16 zero bytes follow the plane identifier, followed by a counted
+list of `cnt1` 36-byte reference blocks (`u32 2`, `u32 20`, UTF-16LE
+`"References"`, `u32 4`, `u32 object_id`) and a counted list of `cnt2` 80-byte
+mirror entries. Each mirror entry holds a 36-byte reference block naming the
+seed `CLSID_JAsmReference`, a `u32` copy `CLSID_JAsmReference` identifier, a
+`u32` `CLSID_JExtRefObject` identifier, and a 36-byte reference block repeating
+the copy identifier.
+
+Each referenced `CLSID_JExtRefObject` stores a `u32` mirror mode at offset 56
+(`5` for a rotated copy referencing the same `CLSID_JSite`, `1` for an
+opposite-hand mirrored part referencing a different `CLSID_JSite`), the seed
+occurrence's row-major rotation at offset 68 (nine `f64`), translation at
+offset 140 (three `f64` in metres), unit `f64` `1` at offset 164, copy-mode
+byte `1` at offset 172, the `u32` local axis reversal selector at offset 175
+(`0` for Z, `1` for X, `2` for Y), and the corresponding unit basis vector
+(`three f64`) at offset 203. When every seed-to-copy pair agrees with its
+mode's site relationship and matches the mirror plane reflection composed with
+the stated axis reversal about the seed origin, the decoder orders the mirror
+features topologically by seed dependency and emits typed `MirrorComponents`
+features in an ordered timeline container (with `SeedAxes` orientation for mode
+`5` and opposite-hand `None` orientation for mode `1`). Unmatched copy features
+remain native operations with `assembly.copy-operands-pending`.
 
 ### 9.17 Embedded document of the assembly features
 
@@ -3722,9 +3806,8 @@ record starts at offset `E + 16N + 403`. The records follow one another; the
 `u32` value 15 follows the last record. Synchronous owner objects can also end
 with the `u32` value 31, and can follow the design body record with
 construction records (`kind` = 2) whose tail byte 8 is 2, followed by a `u32`
-byte count and that many ASCII bytes in place of the creator identifier. The
-creator-lookup reader rejects the owner record set when any record header,
-flag, or terminator is unrecognized.
+byte count and that many ASCII bytes in place of the creator identifier. A
+record set with another record header, flag, or end value does not read.
 
 A record whose byte 3 is `0x84` starts with this header. All integers are
 little-endian.
@@ -4148,10 +4231,9 @@ curve table of that view. When no unique relation names the view, a
 class-qualified direct reference from the drawing view can select the table,
 and the decoder charges an ownership assumption. If both are absent and
 document counts match, the decoder pairs tables and drawing views in
-object-index order. This route charges `drawing.curve-owner-assumed`. A decoded
-view direction or X direction must equal the corresponding table vector before
-curves attach. Unequal counts or vectors leave the curves unattached and charge
-`drawing.curve-owner-unread`.
+object-index order. This route charges `drawing.curve-owner-assumed`. The view
+takes its direction and X direction from the same table. Unequal counts leave
+the curves unattached and charge `drawing.curve-owner-unread`.
 
 Curves attach also when the view position or scale is unread. The view fields
 charge their own loss codes.
@@ -4384,8 +4466,14 @@ The slots from offset 492 on are 24 bytes later where the extent kind is
 those of the extent kind `134` layout; where the extent kind is `138`, `139`
 or `140` the bend method, bend deduction and bend allowance slots lie at
 offsets 876, 904 and 932, and where it is `135` at offsets 856, 884 and 912.
-The feature holds one edge. A flange
-that follows another flange in the part names that flange at offset 40.
+When `end + 60` holds a counted list header (`0x80000010`, count `m` ≥ 2,
+`0x80000000`), `m` edge proxy identifiers lie at `72 + 20 * k` for `k` from
+`0` through `m - 1`, and every slot from offset `100` onward shifts by
+`20 * (m - 1)`. When all three bend-method, bend-deduction and bend-allowance
+slots are zero (`0`), the flange stores only its neutral-factor slot at offset
+`324` (plus any edge shift) and follows the document rule when bound to the
+document neutral-factor variable. A flange that follows another flange in the
+part names that flange at offset 40.
 
 The relief-extension kind uses `44` for no extension, `51` for rectangular
 bend relief, `52` for fillet bend relief, `53` for rip bend relief, `54` for
@@ -4942,7 +5030,13 @@ immediately before `0x01 0x00 <kind: 0x01|0x0F> <string_flags>`, followed by
 counted UTF-16LE strings for each set bit in order `0x10`, `0x04`, `0x02`,
 `0x01`, `0x08` (bit `0x10` is a comment string) and a zero-filled tail
 starting with a `u32` word in `0..=3`. When both header and tail carry a
-value, the §7.1 header value is authoritative.
+value, the §7.1 header value is authoritative, except for kinds `4` and `5`.
+Their trailing value is the diameter, and their header value is the radius or
+the diameter (§5.5). Without a trailing value, the variable has the diameter
+that the sketch dimension of the same object states, where the header value
+agrees with its circle. Without such a dimension, the decoder takes the header
+value as the diameter. No field that tells a radius from a diameter there is
+known.
 
 ### 17.3 Relation formulas
 
@@ -4976,7 +5070,8 @@ copies of omitted group-`4` option codes are omitted with no loss. For an
 emitted literal sketch dimension whose object identifier is not in the `Name
 Manager object`, a `0E` relation of the form `0E$1` (with optional `=` and
 spaces) binds `Dimension::Parameter` when input port `1` is a kept parameter
-with matching quantity and value within `1e-9` relative tolerance; any other
+with matching quantity and value within `1e-9` (relative above a magnitude
+of 1); any other
 `0E`, `1E`, or `0M` relation on an emitted literal sketch dimension keeps the
 literal value and adds one grouped `parameters.expression-unread` loss per
 kind.

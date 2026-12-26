@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::graph::{reached, Descent, Refusal};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
@@ -35,15 +36,10 @@ use crate::pvs::{DefinitionRole, Placement, Structure};
 /// [`Transform::similarity`] measures it: an error `e` in the length of a
 /// vector is a deviation of `2e`.
 const EPS_BASIS_SIMILARITY: f64 = 2e-5;
-/// Distance of a basis length from 1 below which the placement is rigid.
 const EPS_UNIT_SCALE: f64 = 1e-6;
-/// Operation that charges the text a definition carries into the model.
 const RETAIN_DEFINITION_TEXT: &str = "pvz_definition_text";
-/// Operation that charges the name an occurrence carries into the model.
 const RETAIN_OCCURRENCE_NAME: &str = "pvz_occurrence_name";
 
-/// Adds one product definition per structure definition, with its general
-/// `Title` property as its title and every other property as an attribute.
 pub(crate) fn definitions(
     ctx: &DecodeContext<'_>,
     structure: &Structure,
@@ -121,15 +117,6 @@ pub(crate) fn definitions(
     Ok(())
 }
 
-/// How far the walk from the roots has reached a definition.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Reached {
-    No,
-    /// On the path from a root to the definition being walked.
-    OnPath,
-    Done,
-}
-
 /// Adds the occurrences each definition places, walking the definition graph
 /// from its roots (§3.11). A definition reached from a root lists its child
 /// occurrences once, in stored order; a child occurrence of a definition on
@@ -153,7 +140,6 @@ pub(crate) fn occurrences(
         .filter(|index| !targeted.contains(index))
         .collect();
     let max_depth = ctx.policy().limits.max_recursion_depth;
-    let depth_limit = usize::try_from(max_depth).ok();
     let mut admitted = u64_from_index(ir.entity_count());
     let mut emitted = 0_usize;
     let mut cycles = Vec::new();
@@ -163,7 +149,11 @@ pub(crate) fn occurrences(
     let mut invalid = 0_usize;
     let mut owned: Vec<Vec<cadmpeg_ir::ids::OccurrenceId>> = vec![Vec::new(); definitions.len()];
     match roots.as_slice() {
-        [] => {}
+        [] if definitions.is_empty() => {}
+        [] => losses.push(PvzLossCode::StructureRootAmbiguous.note(
+            "the structure has no root definition: each definition is a child of another; none \
+             is placed",
+        )),
         [root] => set_root(ir, &crate::ids::definition(*root)),
         _ => {
             losses.push(PvzLossCode::StructureRootAmbiguous.note(format!(
@@ -200,40 +190,31 @@ pub(crate) fn occurrences(
             )?;
         }
     }
-    let mut reached = vec![Reached::No; definitions.len()];
+    let children = |definition: usize| {
+        definitions
+            .get(definition)
+            .map_or(&[][..], |definition| &definition.occurrences[..])
+    };
+    let mut walk = Descent::new(max_depth);
     for root in roots.iter().copied() {
-        // Each frame is a definition, its depth, and its next child.
-        let mut stack = vec![(root, 1_usize, 0_usize)];
-        reached[root] = Reached::OnPath;
-        while let Some(frame) = stack.last_mut() {
-            let (parent_definition, depth, next) = *frame;
-            let Some(definition) = definitions.get(parent_definition) else {
-                stack.pop();
-                continue;
-            };
-            if next == 0 && depth_limit.is_some_and(|limit| depth >= limit) {
-                past_depth
-                    .extend((0..definition.occurrences.len()).map(|n| (parent_definition, n)));
-                reached[parent_definition] = Reached::Done;
-                stack.pop();
-                continue;
-            }
-            let Some(child) = definition.occurrences.get(next) else {
-                reached[parent_definition] = Reached::Done;
-                stack.pop();
-                continue;
-            };
-            frame.2 += 1;
-            if reached.get(child.definition) == Some(&Reached::OnPath) {
-                cycles.push((parent_definition, next));
-                continue;
+        walk.start(root);
+        while let Some((parent_definition, next)) =
+            walk.next_edge(|definition| children(definition).len())
+        {
+            let child = &children(parent_definition)[next];
+            match walk.enter(child.definition) {
+                Ok(()) => {}
+                Err(Refusal::Cycle) => {
+                    cycles.push((parent_definition, next));
+                    continue;
+                }
+                Err(Refusal::Depth) => {
+                    past_depth.push((parent_definition, next));
+                    continue;
+                }
             }
             if emitted >= max_occurrences {
                 unplaced += 1;
-                if reached.get(child.definition) == Some(&Reached::No) {
-                    reached[child.definition] = Reached::OnPath;
-                    stack.push((child.definition, depth + 1, 0));
-                }
                 continue;
             }
             let transform = match placement(&child.placement) {
@@ -270,10 +251,6 @@ pub(crate) fn occurrences(
                 &mut admitted,
                 "pvz_occurrence",
             )?;
-            if reached.get(child.definition) == Some(&Reached::No) {
-                reached[child.definition] = Reached::OnPath;
-                stack.push((child.definition, depth + 1, 0));
-            }
         }
     }
     let mut owned: BTreeMap<_, _> = owned
@@ -294,6 +271,22 @@ pub(crate) fn occurrences(
         )
         .loss()
     }));
+    let placed = reached(roots.iter().copied(), |definition| {
+        children(definition).iter().map(|child| child.definition)
+    });
+    if !roots.is_empty() {
+        for definition in (0..definitions.len()).filter(|index| !placed.contains(index)) {
+            losses.extend((0..children(definition).len()).map(|occurrence| {
+                GivenUpRecord::new(
+                    child_occurrence(definition, occurrence),
+                    Cause::Unreadable,
+                    "no root definition reaches the child occurrence, whose definition lies in or \
+                     below a definition cycle",
+                )
+                .loss()
+            }));
+        }
+    }
     if unplaced > 0 {
         let loss = GivenUpRecord::new(
             crate::ids::occurrence(emitted),
@@ -336,8 +329,6 @@ pub(crate) fn occurrences(
     Ok(())
 }
 
-/// The id of child occurrence `occurrence` of definition `definition` in
-/// loss messages.
 fn child_occurrence(definition: usize, occurrence: usize) -> cadmpeg_ir::ids::Identity {
     cadmpeg_ir::ids::Identity::compose(
         &cadmpeg_ir::identity_namespace!("pvz", "model", "child-occurrence"),
@@ -345,7 +336,6 @@ fn child_occurrence(definition: usize, occurrence: usize) -> cadmpeg_ir::ids::Id
     )
 }
 
-/// Marks the definition the file holds at its top as the root definition.
 fn set_root(ir: &mut CadIr, id: &cadmpeg_ir::ids::ProductDefinitionId) {
     if let Some(definition) = ir
         .model
@@ -360,20 +350,15 @@ fn set_root(ir: &mut CadIr, id: &cadmpeg_ir::ids::ProductDefinitionId) {
     }
 }
 
-/// The uniform scale a similarity applies before its rigid transform.
 fn uniform_scale_transform(scale: PositiveReal) -> Result<Transform, CodecError> {
     let s = scale.get();
     Transform::affine([[s, 0.0, 0.0, 0.0], [0.0, s, 0.0, 0.0], [0.0, 0.0, s, 0.0]])
         .ok_or_else(|| CodecError::malformed("occurrence scale must be finite"))
 }
 
-/// A placement in model terms.
 enum Placed {
-    /// A rigid transform and the uniform scale applied before it.
     Similarity(ProperRigidTransform, PositiveReal),
-    /// A general affine transform.
     Affine(Transform),
-    /// The placement holds a non-finite value.
     Invalid,
 }
 
@@ -399,11 +384,6 @@ fn placement(placement: &Placement) -> Placed {
     }
 }
 
-/// Adds the display geometry of one geometry member: one tessellation per
-/// mesh, and the appearances the meshes use. A mesh displays `exact`, the
-/// member's first exact body, where the member holds one, and is otherwise the
-/// geometry of `definition`, the one definition that uses the member. Each
-/// mesh names the member as the object it was read from.
 pub(crate) fn display_geometry(
     ctx: &DecodeContext<'_>,
     member: &str,
@@ -448,16 +428,11 @@ pub(crate) fn display_geometry(
                 );
                 if let Some(base) = mesh.appearance {
                     used.insert(base);
-                    ir.model.appearance_bindings.push(AppearanceBinding {
-                        id: crate::ids::appearance_binding(member, index),
-                        target: AppearanceTarget::Tessellation(id.clone()).into(),
-                        appearance: crate::ids::appearance(member, base),
-                        precedence: None,
-                        source_entity_id: None,
-                        visible: None,
-                        channels: BTreeMap::new(),
-                        native_ref: None,
-                    });
+                    ir.model.appearance_bindings.push(AppearanceBinding::new(
+                        crate::ids::appearance_binding(member, index),
+                        AppearanceTarget::Tessellation(id.clone()),
+                        crate::ids::appearance(member, base),
+                    ));
                 }
             }
             Err(reason) => rejected.push((id, format!("mesh {index}: {reason}"))),
@@ -477,6 +452,11 @@ pub(crate) fn display_geometry(
         colors_rejected += rejected_values;
         ir.model.appearances.push(appearance);
     }
+    ctx.admit_entities(
+        u64_from_index(ir.entity_count()),
+        &mut admitted,
+        "pvz_appearance",
+    )?;
     if untriangulated > 0 {
         losses.push(PvzLossCode::TessellationRecordsUndecoded.note(format!(
             "geometry member {member:?}: {untriangulated} vertices that no triangle primitive \
@@ -501,7 +481,6 @@ pub(crate) fn display_geometry(
     Ok(())
 }
 
-/// Builds the tessellation of one mesh.
 fn tessellation(
     id: cadmpeg_ir::tessellation::TessellationId,
     mesh: &Mesh,
@@ -586,17 +565,10 @@ fn appearance(member: &str, base: u32, defined: &crate::ol::Appearance) -> (Appe
         }
     }
     let appearance = Appearance {
-        id: crate::ids::appearance(member, base),
         name: (!defined.name.is_empty()).then(|| defined.name.clone()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
         base_color,
         properties,
-        textures: Vec::new(),
+        ..Appearance::new(crate::ids::appearance(member, base))
     };
     (appearance, rejected)
 }

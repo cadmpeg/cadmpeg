@@ -40,8 +40,6 @@ use crate::ids::{self, kind};
 use crate::loss::StepLossCode;
 use crate::parse::Exchange;
 
-/// File the features of `csg` under design scopes. `definitions_by_shape`
-/// maps each `PRODUCT_DEFINITION_SHAPE` to its product definition.
 pub(in crate::reader) fn attach(
     csg: &CsgData,
     exchange: &Exchange,
@@ -172,21 +170,14 @@ pub(in crate::reader) fn attach(
             members: container_members,
         });
         ir.design.scopes.push(DesignScope {
-            definition,
             roots: vec![container],
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
             current,
-            unproduced: BTreeSet::default(),
-            unstated: None,
+            ..DesignScope::new(definition)
         });
     }
     losses
 }
 
-/// The plant item orientation of a swept-area solid, which places the
-/// result of its sweep. A primitive states the orientation in its own frame.
 fn swept_placement(item: &Item) -> Option<Box<Construction<kinds::Frame>>> {
     match (&item.shape, &item.orientation) {
         (Shape::Extruded { .. } | Shape::Revolved { .. }, Some(frame)) => {
@@ -221,8 +212,6 @@ fn new_solid() -> SolidOutput {
     }
 }
 
-/// The operation an item states, or a native operation where a stated
-/// value falls outside the IR's admitted range.
 fn operation(item: &Item, csg: &CsgData) -> FeatureOperation {
     typed_operation(item, csg).unwrap_or_else(|| FeatureOperation::Native {
         kind: native_kind(item.entity),
@@ -403,7 +392,6 @@ fn typed_operation(item: &Item, csg: &CsgData) -> Option<FeatureOperation> {
     })
 }
 
-/// The selection of one pick.
 fn single<O: MemberOrder>(at: Anchor, pick: Picked) -> Selection<O> {
     let picks = Members::new(vec![pick]).map_or(Picks::Unread, Picks::Named);
     Selection {
@@ -420,52 +408,29 @@ fn step_name(id: u64) -> NativeName {
     }
 }
 
-/// The swept area, picked by its `CURVE_BOUNDED_SURFACE` record. No body
-/// of the current geometry reaches the surface decoded from it, so the pick
-/// states no resolved entity.
 fn profile_pick<O: MemberOrder>(area: u64) -> Selection<O> {
     single(
         Anchor::Current,
         Picked {
-            target: PickTarget::Native { within: None },
-            context: None,
             native: Some(step_name(area)),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Native { within: None })
         },
     )
 }
 
-/// A Boolean operand: the result of its feature, or the source record where
-/// the operand is not a CSG item.
 fn operand_pick<O: MemberOrder>(operand: u64, csg: &CsgData) -> Selection<O> {
     if csg.items.contains_key(&operand) {
         let feature = feature_id(operand);
         return single(
             Anchor::Pinned(Position::After(Member::Feature(feature.clone()))),
-            Picked {
-                target: PickTarget::FeatureResult(feature),
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            },
+            Picked::new(PickTarget::FeatureResult(feature)),
         );
     }
     single(
         Anchor::Current,
         Picked {
-            target: PickTarget::Native { within: None },
-            context: None,
             native: Some(step_name(operand)),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Native { within: None })
         },
     )
 }
@@ -488,8 +453,6 @@ fn transform(frame: &Frame) -> Option<Transform> {
     ])
 }
 
-/// The source's placement, then a move by `shift` along its z axis where
-/// the CADIR frame lies there.
 fn fixed_frame(frame: &Frame, shift: Option<f64>) -> Option<Construction<kinds::Frame>> {
     let mut after = vec![PostStep::Fixed(transform(frame)?)];
     let mut resolved = *frame;
@@ -515,8 +478,6 @@ fn fixed_frame(frame: &Frame, shift: Option<f64>) -> Option<Construction<kinds::
     })
 }
 
-/// The placement, or `None` where it resolves to the identity, which a
-/// placement with no binding does not state.
 fn stated(placement: Construction<kinds::Frame>) -> Option<Construction<kinds::Frame>> {
     let identity = placement
         .resolved

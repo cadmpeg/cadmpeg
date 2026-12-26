@@ -326,10 +326,42 @@
             "operation": {
               "kind": "sweep",
               "value": {
-                "controls": {},
+                "controls": {
+                  "orientation": {
+                    "kind": "follow_path"
+                  },
+                  "scaling": {
+                    "kind": "taper",
+                    "value": {
+                      "kind": "literal",
+                      "value": 0.0
+                    }
+                  }
+                },
+                "extent": {
+                  "along": {
+                    "kind": "literal",
+                    "value": 1.0
+                  }
+                },
                 "guides": [],
                 "limits": {},
-                "native_options": {},
+                "native_options": {
+                  "alibre:path-condition": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "SWEEPENTIREPATHCONDITION"
+                    }
+                  },
+                  "alibre:step-data-attributes": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "[List([]), Int(0), Ref(162), List([Ref(161)]), Null, Null, Null, Enum(\"F\"), Int(2), Ref(98), Enum(\"F\")]"
+                    }
+                  }
+                },
                 "output": {
                   "body": {
                     "kind": "solid"
@@ -2593,11 +2625,15 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
+          "source_name": "P10b",
           "storage": {
-            "document": {},
+            "document": {
+              "document_id": "4CE1FA14-5039-4B27-920E-94409F3E2A16"
+            },
             "kind": "file"
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -2767,9 +2803,17 @@
     "source": {
       "attributes": {
         "acis_save_format_version": "3300",
+        "creation_author": "default user",
+        "creation_time": "9 Dec 2026 19:44:53 GMT",
         "kernel_family": "acis",
+        "last_accessed_author": "default user",
+        "last_accessed_time": "9 Dec 2026 19:44:53 GMT",
+        "last_modification_author": "default user",
+        "last_modification_time": "9 Dec 2026 19:44:53 GMT",
+        "minor_version_number": "1",
         "product_family": "Alibre, Inc",
-        "product_version": "ACIS 33.0.1 NT"
+        "product_version": "ACIS 33.0.1 NT",
+        "step_file_version": "PRODUCTVERSION 28,1,1,28227"
       },
       "identity": {
         "dialects": {
@@ -2843,24 +2887,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.sweep-settings-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
           }
         },
-        "message": "state Sweep3 holds sweep attributes, and a condition record, that the history does not map",
+        "message": "state Sweep3 holds sweep attributes, and a condition record SWEEPENTIREPATHCONDITION, that the history does not map; the stored faces are those of the whole path with no scaling; the section keeps its angle to the path; a twist of circles and arcs about the path does not show; the path has no sharp corner, so the faces do not show how a corner is made",
         "severity": "warning"
       },
       {
@@ -2872,7 +2904,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -2972,6 +3004,14 @@
           "fields": {
             "geometry.value.axis": "derived",
             "geometry.value.ref_direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:step:feature#194": {
+          "fields": {
+            "definition.operation.value.controls.orientation": "derived",
+            "definition.operation.value.controls.scaling": "derived",
+            "definition.operation.value.extent": "derived"
           },
           "kind": "fields"
         }
@@ -3335,7 +3375,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "ecff7a50379faf4c59487de3d38ce5b54e126b9c38c6005e9be2f7148e14afcd",
+    "content_digest": "c502e6eebe098b0734b4c51c77d3f85a89968076435859865b5b588e447b8378",
     "decode_digest": "2601c128d7c1ce4c9e98125766216f27a1301960bb8f235d1831b92769ed246d",
     "file_digests": {},
     "retained_records": {},

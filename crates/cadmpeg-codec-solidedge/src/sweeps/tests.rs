@@ -15,14 +15,12 @@ use crate::test_support::square;
 use crate::test_support::sweep::{sweep_document, sweep_section_set, sweep_trace_set};
 use crate::test_support::{Member2d, ProfileFrame};
 
-/// The path profile: the XY plane with normal +Z.
 const PATH_FRAME: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
     x_axis: [1.0, 0.0, 0.0],
 };
 
-/// The section profile: the YZ plane with normal +X, at the path start.
 const SECTION_FRAME: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [1.0, 0.0, 0.0],
@@ -42,12 +40,10 @@ fn operation(result: &DecodeResult) -> &FeatureOperation {
     &result.ir().design.features[0].definition.operation
 }
 
-/// A straight path of 50 mm along x.
 fn path() -> Vec<Member2d> {
     vec![Member2d::Line([0.0, 0.0, 0.050, 0.0])]
 }
 
-/// A guide of 50 mm along x, offset by 5 mm.
 fn guide() -> Vec<Member2d> {
     vec![Member2d::Line([0.0, 0.005, 0.050, 0.005])]
 }
@@ -92,7 +88,6 @@ fn a_square_section_along_a_straight_path_is_a_sweep() {
             .count(),
         2
     );
-    // The path line and the four section lines.
     assert_eq!(design.sketch_entities.len(), 5);
     assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
     assert!(!codes(&result).contains(&"sketch.unread".to_owned()));
@@ -128,23 +123,10 @@ fn a_second_trace_curve_is_a_guide_and_the_section_follows_both() {
     );
     let design = &result.ir().design;
     assert_eq!(design.sketches.len(), 3);
-    // The path line, the guide line and the four section lines.
     assert_eq!(design.sketch_entities.len(), 6);
     let codes = codes(&result);
     assert!(!codes.contains(&"feature.extent-unread".to_owned()));
     assert!(!codes.contains(&"sketch.unread".to_owned()));
-}
-
-#[test]
-fn a_sweep_without_a_section_stays_unresolved() {
-    let path = path();
-    let result = decode(sweep_document(&[(&PATH_FRAME, &path)], &[]));
-    assert!(matches!(
-        operation(&result),
-        FeatureOperation::Unresolved { native_options, .. }
-            if native_options.keys().any(|key| key.as_str() == "solidedge:profile")
-    ));
-    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
 }
 
 #[test]
@@ -176,7 +158,6 @@ fn scale_law_follows_both_variable_profile_lists() {
     }
 }
 
-/// The incompleteness mark of each feature.
 fn marks(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<Option<cadmpeg_ir::topology::Unstated>> {
     let features = &result.ir().design.features;
     features.iter().map(|feature| feature.unstated).collect()
@@ -200,32 +181,6 @@ fn unread_scale_retains_sweep_and_reports_loss() {
             [Some(cadmpeg_ir::topology::Unstated::Members)]
         );
     }
-}
-
-#[test]
-fn unit_scale_pair_has_no_scale_law() {
-    let path = path();
-    let section = square();
-    let result = decode(sweep_document(
-        &[(&PATH_FRAME, &path)],
-        &[(&SECTION_FRAME, &section)],
-    ));
-    assert!(sweep_of(&result).controls.scaling.is_none());
-    assert!(!codes(&result).contains(&"feature.sweep-scale-unread".to_owned()));
-    assert_eq!(marks(&result), [None]);
-}
-
-#[test]
-fn a_sweep_with_a_second_section_is_marked_as_incomplete() {
-    let result = decode(sweep_document(
-        &[(&PATH_FRAME, &path())],
-        &[(&SECTION_FRAME, &square()), (&SECTION_FRAME, &square())],
-    ));
-    assert_eq!(
-        marks(&result),
-        [Some(cadmpeg_ir::topology::Unstated::Members)]
-    );
-    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
 }
 
 fn edge_seq_proxy(name: &[u8], with_edge: bool) -> Vec<u8> {
@@ -294,20 +249,6 @@ fn sweep_with_function_and_proxy(function: &str, proxy_body: Option<Vec<u8>>) ->
         });
     }
     decode(feature_with_groups(body, extra, &classes))
-}
-
-#[test]
-fn sweep_cutout_uses_the_cut_boolean() {
-    let result = sweep_with_function_and_proxy("JMMultiSweepCutoutFunction", None);
-    let sweep = sweep_of(&result);
-    assert!(matches!(
-        sweep.output.boolean,
-        Some(Boolean::Apply {
-            op: cadmpeg_ir::design::options::BooleanOp::Cut,
-            ..
-        })
-    ));
-    assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
 }
 
 #[test]

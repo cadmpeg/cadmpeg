@@ -34,8 +34,6 @@ fn length(
         .and_then(|value| Length::new(value.value.get())))
 }
 
-/// The zone offset and the maximum tolerance that a geometric tolerance's
-/// complex instance introduces.
 pub(super) struct ZoneLimits {
     pub(super) displacement: Option<Length>,
     pub(super) maximum_upper: Option<PositiveLength>,
@@ -201,15 +199,11 @@ pub(super) fn attach(
     Ok(losses)
 }
 
-/// Why a zone record transfers no value: a lost instance that it needs, or
-/// the cause and reason of its own give-up.
 enum Untransferred {
     Needs(u64),
     GiveUp(Cause, String),
 }
 
-/// `Needs(reference)` where the parser or the reader gave up or dropped
-/// `reference`.
 fn needs_lost(exchange: &Exchange, reference: u64) -> Result<(), Untransferred> {
     if instance_is_lost(exchange, reference) {
         Err(Untransferred::Needs(reference))
@@ -218,8 +212,6 @@ fn needs_lost(exchange: &Exchange, reference: u64) -> Result<(), Untransferred> 
     }
 }
 
-/// The `TOLERANCE_ZONE_FORM` of tolerance zone `record` and the form it
-/// names.
 fn zone_form_of(
     exchange: &Exchange,
     record: &RawRecord,
@@ -272,9 +264,6 @@ fn is_zone_target(record: &RawRecord) -> bool {
     })
 }
 
-/// Settles tolerance zone `id`, which transfers no value: the projections
-/// that define it drop with it, and it drops with the instance it needs or
-/// gives up as its own.
 fn settle_zone(
     exchange: &Exchange,
     id: u64,
@@ -294,8 +283,6 @@ fn settle_zone(
     }
 }
 
-/// Checks that `aspect`, which a projected zone names as a boundary or as its
-/// projection end, is a shape aspect.
 fn projection_aspect(exchange: &Exchange, aspect: u64) -> Result<(), Untransferred> {
     needs_lost(exchange, aspect)?;
     if exchange.records().get(aspect).is_some_and(|record| {

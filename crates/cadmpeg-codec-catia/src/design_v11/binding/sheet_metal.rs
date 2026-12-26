@@ -15,7 +15,6 @@ use super::{drawn, limit, shapes};
 use crate::design_v11::selections::{construction_on, unread, unread_construction, Field, Reach};
 use crate::operation::{Drawn, Operands};
 
-/// The operation of `kind`, whose selections `operands` hold.
 pub(super) fn state(
     kind: &SheetMetalKind,
     operands: &Operands,
@@ -25,6 +24,7 @@ pub(super) fn state(
     fill(&mut kind, operands, reach)?;
     Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
+        allowance: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))
@@ -151,7 +151,6 @@ fn outline(
     Ok(())
 }
 
-/// The construction on the sketch that places a stamp.
 fn placed<K: ConstructionKind>(
     operands: &Operands,
     reach: Reach<'_>,

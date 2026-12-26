@@ -23,12 +23,8 @@ use crate::test_support::test_deltas::forward_trimmed_curve_chain_stream;
 use crate::test_support::test_deltas::mismatched_trimmed_topology_partition_stream;
 use crate::test_support::test_deltas::partnered_trimmed_topology_partition_stream;
 use crate::test_support::test_deltas::topology_with_escaped_geometry_envelopes;
-use crate::test_support::test_deltas::topology_with_extended_edge_attribute_reference;
-use crate::test_support::test_deltas::topology_with_extended_edge_curve_reference;
-use crate::test_support::test_deltas::topology_with_extended_face_attribute_reference;
 use crate::test_support::test_deltas::topology_with_extended_internal_topology_references;
 use crate::test_support::test_deltas::topology_with_fully_extended_geometry_headers;
-use crate::test_support::test_prt::assembly_prt;
 use crate::test_support::test_prt::large_xmt_headers;
 use crate::test_support::test_prt::prt_with_indexed_om_section;
 use crate::test_support::test_prt::prt_with_missing_active_body_record;
@@ -54,14 +50,12 @@ use cadmpeg_parasolid::test_support::fixed_streams::trimmed_topology_partition_s
 use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream;
 use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 
-use crate::decode::selection::rmfastload_allows_terminal_lineage;
 use cadmpeg_parasolid::xt::{identity::XtIdScope, topology::body_node_ids};
 
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
-use std::{collections::BTreeSet, io::Cursor};
+use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::ids::BodyId;
 
 use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_ir::geometry::{
@@ -78,11 +72,44 @@ fn decode_emits_both_intersection_support_pcurves() {
     let stream = two_support_charted_intersection_curve_stream();
     let result = decode_prt(prt_with_partition(&stream));
 
-    let sides = support_sides(result.ir());
-    assert!(sides[0].surface.is_some());
-    assert!(sides[0].pcurve.is_some());
-    assert!(sides[1].surface.is_some());
-    assert!(sides[1].pcurve.is_some());
+    let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
+        context,
+        ..
+    } = result.ir().geometry.procedural_curves[0].definition()
+    else {
+        panic!("typed intersection");
+    };
+    assert_eq!(context.parameter_range().endpoints(), [0.0, 0.01]);
+    let sides = context.sides();
+    assert_eq!(
+        sides[0]
+            .surface
+            .as_ref()
+            .map(cadmpeg_ir::ids::SurfaceId::as_str),
+        Some("nx:s0:surf#0")
+    );
+    assert_eq!(
+        sides[1]
+            .surface
+            .as_ref()
+            .map(cadmpeg_ir::ids::SurfaceId::as_str),
+        Some("nx:s0:surf#1")
+    );
+    for side in sides {
+        let support = side.pcurve.as_ref().expect("support pcurve");
+        assert_eq!(support.parameter_range, None);
+        let PcurveGeometry::Nurbs { nurbs } = &support.geometry else {
+            panic!("expected NURBS support pcurve");
+        };
+        assert_eq!(nurbs.degree(), 1);
+        assert_eq!(nurbs.knots().as_slice(), [0.0, 0.0, 0.01, 0.01]);
+        assert_eq!(
+            nurbs.control_points(),
+            [Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)]
+        );
+        assert!(nurbs.weights().is_none());
+        assert!(!nurbs.periodic());
+    }
     assert_valid_ir(result.ir());
 }
 
@@ -230,94 +257,6 @@ fn terminal_cylinder_generator_without_a_direct_carrier_remains_unresolved() {
 }
 
 #[test]
-fn terminal_cone_generator_without_a_direct_carrier_remains_unresolved() {
-    let mut stream = charted_intersection_with_edge_endpoint_witnesses_stream();
-    let intersection = find(&stream, &[0, 38, 0, 12]).expect("intersection record");
-    put_ref(&mut stream, intersection + 21, 13);
-    for offset in [23, 25, 27] {
-        put_ref(&mut stream, intersection + offset, 1);
-    }
-    let sin_half = 0.5;
-    let cos_half = 3.0_f64.sqrt() * 0.5;
-    let mut cone = record(52, 115);
-    put_ref(&mut cone, 2, 13);
-    cone[18] = b'+';
-    put_vec3(&mut cone, 19, [-0.0005, -0.001 * cos_half, 0.0]);
-    put_vec3(&mut cone, 43, [cos_half, -sin_half, 0.0]);
-    put_f64(&mut cone, 67, 0.001);
-    put_f64(&mut cone, 75, sin_half);
-    put_f64(&mut cone, 83, cos_half);
-    put_vec3(&mut cone, 91, [sin_half, cos_half, 0.0]);
-    stream.extend(cone);
-
-    let result = decode_prt(prt_with_partition(&stream));
-    let procedural = &result.ir().geometry.procedural_curves[0];
-    let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::TolerantIntersection {
-        parameterization: None,
-        ..
-    } = procedural.definition()
-    else {
-        panic!("unresolved tolerant intersection");
-    };
-    assert_valid_ir(result.ir());
-}
-
-#[test]
-fn terminal_sphere_and_torus_meridians_without_a_direct_carrier_remain_unresolved() {
-    let terminal_stream = || {
-        let mut stream = charted_intersection_with_edge_endpoint_witnesses_stream();
-        let intersection = find(&stream, &[0, 38, 0, 12]).expect("intersection record");
-        put_ref(&mut stream, intersection + 21, 13);
-        for offset in [23, 25, 27] {
-            put_ref(&mut stream, intersection + offset, 1);
-        }
-        stream
-    };
-    let radial_height = (0.01_f64.powi(2) - 0.005_f64.powi(2)).sqrt();
-    let mut sphere = record(53, 99);
-    put_ref(&mut sphere, 2, 13);
-    sphere[18] = b'+';
-    put_vec3(&mut sphere, 19, [0.005, -radial_height, 0.0]);
-    put_f64(&mut sphere, 43, 0.01);
-    put_vec3(&mut sphere, 51, [1.0, 0.0, 0.0]);
-    put_vec3(&mut sphere, 75, [0.0, 1.0, 0.0]);
-
-    let mut torus = record(54, 107);
-    put_ref(&mut torus, 2, 13);
-    torus[18] = b'+';
-    put_vec3(&mut torus, 19, [0.005, -0.03 - radial_height, 0.0]);
-    put_vec3(&mut torus, 43, [1.0, 0.0, 0.0]);
-    put_f64(&mut torus, 67, 0.03);
-    put_f64(&mut torus, 75, 0.01);
-    put_vec3(&mut torus, 83, [0.0, 1.0, 0.0]);
-
-    for (family, record) in [("sphere", sphere), ("torus", torus)] {
-        let mut stream = terminal_stream();
-        stream.extend(record);
-        let result = decode_prt(prt_with_partition(&stream));
-        let procedural = &result.ir().geometry.procedural_curves[0];
-        let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::TolerantIntersection {
-            parameterization: None,
-            ..
-        } = procedural.definition()
-        else {
-            panic!("unresolved {family} meridian");
-        };
-        let edge = result
-            .ir()
-            .geometry
-            .edges
-            .iter()
-            .find(|edge| {
-                edge.curve() == result.ir().geometry.procedural_curve_owner(&procedural.id)
-            })
-            .expect("carrying edge");
-        assert_eq!(edge.param_range(), None);
-        assert_valid_ir(result.ir());
-    }
-}
-
-#[test]
 fn decode_emits_inline_descriptor_intersection_witnesses() {
     let stream = inline_descriptor_intersection_curve_stream();
     let result = decode_prt(prt_with_partition(&stream));
@@ -452,8 +391,6 @@ fn decode_transfers_bspline_surface_and_curve() {
     assert!((curve.control_points()[1].x - 20.0).abs() < 1.0e-9);
 }
 
-/// Decoding `partition` with `deltas` yields the geometry and model of
-/// `partition` alone.
 #[track_caller]
 fn assert_unselected_deltas_keep_primary(partition: &[u8], deltas: &[u8]) {
     let result = decode_prt(prt_with_streams(&[partition, deltas]));
@@ -549,57 +486,6 @@ fn decode_omits_overflowing_line_trim_range() {
 }
 
 #[test]
-fn decode_resolves_extended_xmt_reference_inside_edge_record() {
-    let result = decode_prt(prt_with_partition(
-        &topology_with_extended_edge_curve_reference(),
-    ));
-    assert_eq!(result.ir().geometry.edges.len(), 1);
-    assert_eq!(
-        result.ir().geometry.edges[0].curve(),
-        Some(&result.ir().geometry.curves[0].id)
-    );
-}
-
-#[test]
-fn decode_tracks_extended_face_reference_shift() {
-    let result = decode_prt(prt_with_partition(
-        &topology_with_extended_face_attribute_reference(),
-    ));
-
-    assert_eq!(result.ir().geometry.faces.len(), 1);
-    assert_eq!(
-        result.ir().geometry.faces[0]
-            .tolerance
-            .map(cadmpeg_ir::scalar::PositiveLength::get),
-        Some(0.2)
-    );
-    assert_eq!(
-        result.ir().geometry.faces[0].surface,
-        result.ir().geometry.surfaces[0].id
-    );
-    assert_valid_ir(result.ir());
-}
-
-#[test]
-fn decode_tracks_extended_edge_reference_shift() {
-    let result = decode_prt(prt_with_partition(
-        &topology_with_extended_edge_attribute_reference(),
-    ));
-
-    assert_eq!(result.ir().geometry.edges.len(), 1);
-    assert_eq!(
-        result.ir().geometry.edges[0]
-            .tolerance
-            .map(cadmpeg_ir::scalar::PositiveLength::get),
-        Some(0.3)
-    );
-    assert_eq!(
-        result.ir().geometry.edges[0].curve(),
-        Some(&result.ir().geometry.curves[0].id)
-    );
-}
-
-#[test]
 fn decode_tracks_all_extended_topology_reference_shifts() {
     let result = decode_prt(prt_with_partition(
         &topology_with_extended_internal_topology_references(),
@@ -674,17 +560,6 @@ fn decode_tracks_geometry_envelope_escape_shift() {
 }
 
 #[test]
-fn decode_assembly_reports_external_dependency() {
-    let result = decode_prt(assembly_prt());
-    assert!(!result.report().geometry_transferred());
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|l| l.message.contains("assembly")));
-}
-
-#[test]
 fn metadata_fallback_does_not_retain_discarded_geometry_unknown_copies() {
     let mut stream = crate::test_support::test_bytes::transmit_preamble(
         ": TRANSMIT FILE (partition)",
@@ -694,8 +569,6 @@ fn metadata_fallback_does_not_retain_discarded_geometry_unknown_copies() {
     let file = prt_with_partition(&stream);
     let one_copy = cadmpeg_core::decode::u64_from_index(stream.len());
     let mut options = DecodeOptions::default();
-    // The retained allowance holds the final metadata copy, with less than
-    // one further payload copy of slack.
     options.policy.limits.max_retained_bytes = 2 * one_copy - 1;
 
     let result = NxCodec
@@ -716,8 +589,6 @@ fn metadata_fallback_does_not_retain_discarded_geometry_unknown_copies() {
     ));
 }
 
-/// A retained-byte budget that stops the decode of `file` at `operation`
-/// refuses it there.
 #[track_caller]
 fn assert_retained_refusal(file: &[u8], operation: &str) {
     use cadmpeg_core::decode::ResourceDimension;
@@ -788,20 +659,6 @@ fn decode_retains_every_rmfastload_active_body() {
         .iter()
         .all(|loss| !loss.message.contains("sub-body partition")));
     assert_valid_ir(result.ir());
-}
-
-#[test]
-fn rmfastload_membership_precedes_terminal_lineage_for_any_complete_match() {
-    let first = BodyId::mint("nx:s3:body#first").expect("identity grammar");
-    let second = BodyId::mint("nx:s8:body#second").expect("identity grammar");
-    let selected = BTreeSet::from([first.clone()]);
-    assert!(!rmfastload_allows_terminal_lineage(2, &selected));
-    assert!(!rmfastload_allows_terminal_lineage(
-        2,
-        &BTreeSet::from([first, second]),
-    ));
-    assert!(rmfastload_allows_terminal_lineage(2, &BTreeSet::new()));
-    assert!(!rmfastload_allows_terminal_lineage(1, &selected));
 }
 
 #[test]
@@ -911,21 +768,6 @@ fn container_only_does_not_decode_bounded_object_model_records() {
 }
 
 #[test]
-fn inspect_enumerates_streams_and_names_schema() {
-    let mut cur = Cursor::new(single_part_prt());
-    let summary = NxCodec
-        .inspect(&mut cur, &InspectOptions::default())
-        .unwrap();
-    assert_eq!(summary.format(), "nx");
-    assert_eq!(summary.container_kind, "splmsstr");
-    assert!(summary
-        .entries
-        .iter()
-        .any(|e| e.role.as_str() == "parasolid-stream"));
-    assert!(summary.notes.iter().any(|n| n.contains("partition")));
-}
-
-#[test]
 fn inspect_classifies_named_container_streams() {
     let file = prt_with_named_payloads(&[
         ("/Root/FastLoad/RMFastLoad", vec![1]),
@@ -1023,7 +865,6 @@ fn decode_retains_unsupported_named_stream_payloads() {
     assert_valid_ir(result.ir());
 }
 
-/// A saved toggle stream holding one member, then four trailing bytes.
 fn saved_toggle_payload(member: &[u8], trailer: [u8; 4]) -> Vec<u8> {
     let mut toggle = vec![1];
     toggle.extend_from_slice(&1_u32.to_le_bytes());

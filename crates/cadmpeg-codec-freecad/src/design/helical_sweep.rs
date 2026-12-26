@@ -7,10 +7,11 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveR
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::operand::{allow_multi, Links, ReadBoolean, ReadMultiFace, ReadProfile, ReadSelection};
+use super::operand::{
+    allow_multi, Links, ReadBoolean, ReadLinePick, ReadMultiFace, ReadProfile, ReadSelection,
+};
 use super::{DesignReferenceGraph, PropertyRecord};
 
-/// The values `Mode` drives; the others follow from them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadHelixMode {
     PitchHeightAngle,
@@ -19,26 +20,20 @@ pub(super) enum ReadHelixMode {
     HeightTurnsGrowth,
 }
 
-/// One additive or subtractive helix.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadHelicalSweep {
-    /// Never `Unresolved`.
     pub(super) profile: ReadProfile,
     pub(super) axis_origin: FinitePoint3,
-    /// The axis direction before `Reversed`.
     pub(super) axis_direction: UnitVector3,
-    /// The `ReferenceAxis` selection, where it links an object.
     pub(super) reference: Option<ReadSelection>,
     pub(super) mode: ReadHelixMode,
     pub(super) pitch: NonNegativeLength,
-    /// `Height` and `Growth` are not both zero.
     pub(super) height: Length,
     pub(super) growth: Length,
     pub(super) turns: PositiveReal,
     pub(super) angle: Angle,
     pub(super) left_handed: bool,
     pub(super) reversed: bool,
-    /// `None` where `Tolerance` is not stored.
     pub(super) tolerance: Option<PositiveReal>,
     pub(super) allow_multi: ReadMultiFace,
     pub(super) boolean: ReadBoolean,
@@ -61,22 +56,40 @@ pub(super) fn read(
         3 => ReadHelixMode::HeightTurnsGrowth,
         _ => return Ok(None),
     };
-    let (axis_origin, axis_direction) = match super::vector_property(ctx, properties, "Base")?
+    let linked = super::property(properties, "ReferenceAxis").filter(|property| {
+        property
+            .links()
+            .iter()
+            .any(|link| super::nonempty_link(link.as_ref()))
+    });
+    let (axis_origin, axis_direction, pick) = match super::vector_property(ctx, properties, "Base")?
         .zip(super::vector_property(ctx, properties, "Axis")?)
     {
-        Some((origin, direction)) => (
-            origin.as_point(),
-            required!(UnitVector3::normalized(direction.get())),
-        ),
+        Some((origin, direction)) => {
+            let origin = origin.as_point();
+            let direction = required!(UnitVector3::normalized(direction.get()));
+            let pick = match linked {
+                Some(property) => {
+                    let stored = (origin.get(), direction);
+                    super::axis_line::stored_pick(ctx, property, references, stored)?
+                }
+                None => ReadLinePick::None,
+            };
+            (origin, direction, pick)
+        }
         None => {
-            let (origin, direction) = required!(super::axis_reference(
+            let axis = required!(super::axis_reference(
                 ctx,
                 properties,
                 "ReferenceAxis",
-                references.objects,
-                references.properties_by_owner
+                references,
+                super::axis_line::Edges::Lines
             )?);
-            (required!(FinitePoint3::new(origin)), direction)
+            (
+                required!(FinitePoint3::new(axis.origin)),
+                axis.direction,
+                axis.pick,
+            )
         }
     };
     let profile = match links.profile(owner, properties) {
@@ -92,7 +105,6 @@ pub(super) fn read(
     let angle = required!(Angle::new(required!(scalar("Angle")?).get().to_radians()));
     let left_handed = required!(flag("LeftHanded")?);
     let reversed = required!(flag("Reversed")?);
-    // A helix with no rise and no growth is no curve.
     if height.get() == 0.0 && growth.get() == 0.0 {
         return Ok(None);
     }
@@ -114,14 +126,8 @@ pub(super) fn read(
     } else {
         ReadBoolean::of(kind, links.starts())
     };
-    let reference = super::property(properties, "ReferenceAxis")
-        .filter(|property| {
-            property
-                .links()
-                .iter()
-                .any(|link| super::nonempty_link(link.as_ref()))
-        })
-        .map(|property| links.selection(property));
+    let reference =
+        linked.map(|property| super::axis_line::picked(links.selection(property), pick));
     Ok(Some(ReadHelicalSweep {
         profile,
         axis_origin,

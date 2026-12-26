@@ -14,46 +14,29 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::up_axis::UpAxis;
 
-use crate::bytes::{
-    local_reference_target, lp_utf16_bounded_view_no_control, TYPED_LOCAL_REFERENCE_LEN,
-};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{asset_settings_registration, AssetSettingsRegistration};
+use crate::layout::asset_settings_v0 as first_form;
 use crate::layout::base_feature_asset_settings as settings;
 use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_f3d_native::bytes::{
+    local_reference_target, lp_utf16_bounded_view_no_control, TYPED_LOCAL_REFERENCE_LEN,
+};
 
-/// The record index of `AssetSettings` where the type table names no single
-/// record.
 const RECORD_INDEX: u32 = 0;
-/// Byte width of a plain local reference.
 const PLAIN_REFERENCE_LEN: usize = 11;
-/// The scene scale `AssetSettings` stores.
 pub(crate) const SCENE_SCALE_VALUE: [f64; 3] = [1.8; 3];
-/// Byte length of the separator of the 494-byte form: the flag byte and five
-/// zero bytes.
 const WIDE_SEPARATOR_LEN: usize = settings::LIGHTING - settings::NAMED_VIEWS - PLAIN_REFERENCE_LEN;
-/// Offset of the u32 count of the viewport list, which ends at the
-/// unit-system reference.
 const VIEWPORT_COUNT: usize = settings::UNIT_SYSTEM - 4;
-/// Byte length of one viewport: the `i32` values left, top, right, bottom.
 const VIEWPORT_LEN: usize = 16;
-/// Offset of the field after a plain unit-system reference in the 494-byte
-/// form.
 const UNIT_SYSTEM_END: usize = settings::UNIT_SYSTEM + PLAIN_REFERENCE_LEN;
-/// Offset of the u32 count of the client-type name list in the 494-byte form.
 const CLIENT_TYPE_COUNT: usize = settings::ZERO_D;
-/// The most code units of one client-type name.
 const CLIENT_TYPE_UNITS: usize = 256;
-/// The most bytes of one record that the reader examines.
 const RECORD_WINDOW: usize = 0x1_0000;
-/// The stored (front, up) pair of a Z-up document.
 pub(crate) const Z_UP_PAIR: ([f64; 3], [f64; 3]) = ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
-/// The stored (front, up) pair of a Y-up document.
 pub(crate) const Y_UP_PAIR: ([f64; 3], [f64; 3]) = ([0.0, 0.0, -1.0], [0.0, 1.0, 0.0]);
 
-/// The (front, up) pair `AssetSettings` stores twice for `axis`: the Y-up
-/// form for `Y`, the Z-up form for `Z` or no stated axis.
 pub(crate) fn stored_pair(axis: Option<UpAxis>) -> ([f64; 3], [f64; 3]) {
     match axis {
         Some(UpAxis::Y) => Y_UP_PAIR,
@@ -61,30 +44,25 @@ pub(crate) fn stored_pair(axis: Option<UpAxis>) -> ([f64; 3], [f64; 3]) {
     }
 }
 
-/// What the `AssetSettings` record states about the up axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum UpAxisRead {
-    /// No design stream holds a settings record: neither the record that
-    /// the type table registers as `AssetSettings` nor, without a registered
-    /// record other than 0, a record 0.
     Absent,
     /// A design stream holds a record 0 that closes no `AssetSettings` form
     /// and holds no agreeing stored pairs at the offsets of the 494-byte
     /// form, or that holds another key.
     RecordUnreadable,
-    /// The type table registers `AssetSettings` as `record`, the stream
-    /// holds no readable `AssetSettings` record at that index, and record 0
-    /// states no form either.
-    RegisteredRecordUnreadable { record: u32 },
-    /// The type table registers `AssetSettings` as `record`, the stream holds
-    /// no readable `AssetSettings` record at that index, and record 0 states
-    /// `axis`.
-    RecordZeroAssumed { axis: UpAxis, record: u32 },
-    /// Both stored pairs agree and are one of the two stored forms.
+    RegisteredRecordUnreadable {
+        record: u32,
+    },
+    RecordZeroAssumed {
+        axis: UpAxis,
+        record: u32,
+    },
     Stated(UpAxis),
-    /// A recognised pair supplies the axis when the stored pairs differ.
-    Assumed { axis: UpAxis, copy: u8 },
-    /// Neither stored pair is a recognised form. The first pair is named.
+    Assumed {
+        axis: UpAxis,
+        copy: u8,
+    },
     Unrecognized {
         front: [f64; 3],
         up: [f64; 3],
@@ -94,7 +72,6 @@ pub(crate) enum UpAxisRead {
 
 type Pair = ([f64; 3], [f64; 3]);
 
-/// Whether two vectors store the same components, with `-0` equal to `0`.
 fn same(a: [f64; 3], b: [f64; 3]) -> bool {
     a.iter()
         .zip(b)
@@ -108,8 +85,6 @@ fn pair_at(record: &[u8], at: usize) -> Option<Pair> {
     ))
 }
 
-/// The width of each reference form that fits at `at`: a plain reference, a
-/// typed reference, and, where `nullable`, a null reference of one zero byte.
 fn reference_widths(record: &[u8], at: usize, nullable: bool) -> impl Iterator<Item = usize> {
     [
         (nullable && record.get(at) == Some(&0)).then_some(1),
@@ -120,7 +95,6 @@ fn reference_widths(record: &[u8], at: usize, nullable: bool) -> impl Iterator<I
     .flatten()
 }
 
-/// The width of the null or plain reference at `at`.
 fn untyped_slot_width(record: &[u8], at: usize) -> Option<usize> {
     if record.get(at) == Some(&0) {
         return Some(1);
@@ -152,8 +126,6 @@ fn separator_widths(record: &[u8], at: usize, wide: bool) -> impl Iterator<Item 
     .flatten()
 }
 
-/// The width of the long run whose flag byte is at `at`: the flag, a null or
-/// plain reference, a zero `u32`, and a second null or plain reference.
 fn long_separator_width(record: &[u8], at: usize) -> Option<usize> {
     let first = at.checked_add(1)?;
     let word = first.checked_add(untyped_slot_width(record, first)?)?;
@@ -164,9 +136,6 @@ fn long_separator_width(record: &[u8], at: usize) -> Option<usize> {
         .checked_sub(at)
 }
 
-/// The offset of the unit-system reference of an `AssetSettings` record: the
-/// end of its viewport list. A list with a viewport whose sides are out of
-/// order is no list, and the reference is then at the offset of an empty one.
 pub(crate) fn unit_system_at(record: &[u8]) -> usize {
     viewport_list_end(record).unwrap_or(settings::UNIT_SYSTEM)
 }
@@ -184,8 +153,6 @@ fn viewport_list_end(record: &[u8]) -> Option<usize> {
         .then_some(end)
 }
 
-/// The byte length of the names of the client-type name list whose u32 count
-/// is at `at`, or `None` where a counted name is not stored.
 fn client_type_names_len(record: &[u8], at: usize) -> Option<usize> {
     let names = at.checked_add(4)?;
     let mut end = names;
@@ -195,7 +162,6 @@ fn client_type_names_len(record: &[u8], at: usize) -> Option<usize> {
     end.checked_sub(names)
 }
 
-/// The stored form that `pair` is.
 fn form(pair: Pair) -> Option<UpAxis> {
     if same(pair.0, Z_UP_PAIR.0) && same(pair.1, Z_UP_PAIR.1) {
         Some(UpAxis::Z)
@@ -206,16 +172,31 @@ fn form(pair: Pair) -> Option<UpAxis> {
     }
 }
 
-/// The axis that two agreeing copies of a stored form state.
 fn stated((first, second): (Pair, Pair)) -> Option<UpAxis> {
     form(first).filter(|_| same(first.0, second.0) && same(first.1, second.1))
 }
 
-/// The two pairs at the offsets of the 494-byte form, when they state an axis.
 fn fixed_offset_pairs(record: &[u8]) -> Option<(Pair, Pair)> {
     let pairs = (
         pair_at(record, settings::FRONT_A)?,
         pair_at(record, settings::FRONT_B)?,
+    );
+    stated(pairs).map(|_| pairs)
+}
+
+/// The two pairs of the form of type version 0, when they state an axis. The
+/// unit-system reference of that form directly follows the two zero bytes
+/// after the key.
+fn first_form_pairs(record: &[u8]) -> Option<(Pair, Pair)> {
+    let scale = View::f64s_le_at(record, first_form::SCENE_SCALE)?;
+    (record.get(first_form::ZERO_B..first_form::UNIT_SYSTEM)? == first_form::ZERO_B_VALUE
+        && local_reference_target(record, first_form::UNIT_SYSTEM, false)
+            .is_some_and(|target| target != 0)
+        && same(scale, SCENE_SCALE_VALUE))
+    .then_some(())?;
+    let pairs = (
+        pair_at(record, first_form::FRONT_A)?,
+        pair_at(record, first_form::FRONT_B)?,
     );
     stated(pairs).map(|_| pairs)
 }
@@ -225,7 +206,7 @@ fn fixed_offset_pairs(record: &[u8]) -> Option<(Pair, Pair)> {
 /// and separator forms puts the scene scale before the scene radius. The
 /// six-byte separator and the long run belong to the forms without a typed
 /// reference. Where that choice states no axis, the offsets of the 494-byte
-/// form supply two pairs that state one.
+/// form or those of the form of type version 0 supply two pairs that state one.
 fn pairs(bytes: &[u8], at: usize) -> Option<(Pair, Pair)> {
     let rest = bytes.get(at..)?;
     let record = rest.get(..RECORD_WINDOW).unwrap_or(rest);
@@ -269,11 +250,10 @@ fn pairs(bytes: &[u8], at: usize) -> Option<(Pair, Pair)> {
     closed
         .filter(|pairs| stated(*pairs).is_some())
         .or_else(|| fixed_offset_pairs(record))
+        .or_else(|| first_form_pairs(record))
         .or(closed)
 }
 
-/// Whether the record whose header starts at `at` holds the `AssetSettings`
-/// key, whole or not.
 fn holds_settings_key(bytes: &[u8], at: usize) -> bool {
     let Some(key_at) = at.checked_add(settings::KEY) else {
         return false;
@@ -284,13 +264,6 @@ fn holds_settings_key(bytes: &[u8], at: usize) -> bool {
     bytes.get(key_at..key_end) == Some(settings::KEY_VALUE.as_slice())
 }
 
-/// What one stream states for `registration`. A registered record other
-/// than 0 is read at its own index. Where that record is missing or
-/// unreadable, the record-0 rule of `read_stream` still supplies a stated
-/// axis as `RecordZeroAssumed`, a recognised copy as `Assumed`, or a pair that
-/// is neither form; otherwise the
-/// stream states `RegisteredRecordUnreadable`. Record 0 and an unregistered
-/// stream take the record-0 rule.
 fn read_registered_stream(
     bytes: &[u8],
     registration: AssetSettingsRegistration,
@@ -314,16 +287,10 @@ fn read_registered_stream(
     }
 }
 
-/// What one stream states under the record-0 rule.
 fn read_stream(bytes: &[u8]) -> Option<UpAxisRead> {
     read_stream_record(bytes, RECORD_INDEX)
 }
 
-/// What one stream states at `record`: `None` where no candidate of that
-/// index is the settings record, and `RecordUnreadable` where one is and
-/// `pairs` cannot read it. A candidate is the settings record when it is the
-/// stream's first indexed record or holds the `AssetSettings` key; a word that
-/// the index scan reads inside another record's payload is neither.
 fn read_stream_record(bytes: &[u8], record: u32) -> Option<UpAxisRead> {
     let offsets = IndexedRecordOffsets::build(bytes);
     let first = offsets
@@ -360,10 +327,6 @@ fn read_stream_record(bytes: &[u8], record: u32) -> Option<UpAxisRead> {
     ))
 }
 
-/// The document up axis, read from the first design `BulkStream` that holds
-/// a readable `AssetSettings` record. An entry whose bytes cannot be read is
-/// skipped. Where streams hold settings records and none is readable, the
-/// result is the first unreadable read.
 pub(crate) fn decode_document_up_axis(scan: &ContainerScan) -> UpAxisRead {
     let mut unreadable = None;
     for entry in scan
@@ -387,9 +350,6 @@ pub(crate) fn decode_document_up_axis(scan: &ContainerScan) -> UpAxisRead {
     unreadable.unwrap_or(UpAxisRead::Absent)
 }
 
-/// Record the read: the stated axis on `up_axis`, or a loss for a pair that is
-/// not one of the two stored forms or for an unreadable settings record,
-/// leaving `up_axis` unstated.
 pub(crate) fn apply(read: UpAxisRead, up_axis: &mut Option<UpAxis>, losses: &mut Vec<LossNote>) {
     match read {
         UpAxisRead::Absent => {}

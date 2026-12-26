@@ -171,7 +171,7 @@
                             "value": {
                               "kind": "generated",
                               "value": {
-                                "feature": "alibre:step:feature#159",
+                                "feature": "alibre:m1@step:feature#159",
                                 "kind": "face",
                                 "role": {
                                   "kind": "start"
@@ -215,7 +215,7 @@
                             "value": {
                               "kind": "generated",
                               "value": {
-                                "feature": "alibre:step:feature#216",
+                                "feature": "alibre:m0@step:feature#216",
                                 "kind": "face",
                                 "role": {
                                   "kind": "end"
@@ -319,10 +319,10 @@
                             "value": {
                               "kind": "generated",
                               "value": {
-                                "feature": "alibre:step:feature#159",
+                                "feature": "alibre:m1@step:feature#159",
                                 "generator": {
                                   "kind": "sketch_entity",
-                                  "value": "alibre:step:sketch-entity#128"
+                                  "value": "alibre:m1@step:sketch-entity#128"
                                 },
                                 "kind": "face",
                                 "role": {
@@ -367,7 +367,7 @@
                             "value": {
                               "kind": "generated",
                               "value": {
-                                "feature": "alibre:step:feature#218",
+                                "feature": "alibre:m0@step:feature#218",
                                 "index": 65537,
                                 "kind": "face",
                                 "role": {
@@ -799,7 +799,7 @@
                     "kind": "input"
                   },
                   "native": [
-                    "alibre:m0@topology-signature:#0"
+                    "alibre:topology-signature:#0"
                   ],
                   "picks": {
                     "kind": "named",
@@ -1439,7 +1439,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "5[mm]"
+                "text": "0.1968503937007874[in]"
               }
             }
           },
@@ -1462,12 +1462,6 @@
           },
           "scope": "alibre:xref:product-definition#m0",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 5.0
@@ -1481,7 +1475,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "10[mm]"
+                "text": "0.393700787401575[in]"
               }
             }
           },
@@ -1571,12 +1565,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 10.0
@@ -1590,7 +1578,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "20[mm]"
+                "text": "0.78740157480315[in]"
               }
             }
           },
@@ -1680,12 +1668,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 20.0
@@ -2353,7 +2335,7 @@
                       "kind": "input"
                     },
                     "native": [
-                      "alibre:m0@topology-signature:#0"
+                      "alibre:topology-signature:#0"
                     ],
                     "picks": {
                       "kind": "named",
@@ -6737,8 +6719,14 @@
           ],
           "source_name": "M02b",
           "storage": {
-            "document": {},
+            "document": {
+              "document_id": "D61FCCFA-04DB-43A7-8805-1959AB12FF15"
+            },
             "kind": "file"
+          },
+          "units": {
+            "angle": "deg",
+            "length": "in"
           }
         },
         {
@@ -6750,6 +6738,7 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
+          "source_name": "P03a",
           "storage": {
             "document": {
               "document_id": "F7B4C26B-8200-4C32-8605-78000E2CED6C",
@@ -6759,9 +6748,17 @@
             "source": {
               "attributes": {
                 "acis_save_format_version": "3300",
+                "creation_author": "default user",
+                "creation_time": "30 Nov 2026 17:01:41 GMT",
                 "kernel_family": "acis",
+                "last_accessed_author": "default user",
+                "last_accessed_time": "30 Nov 2026 17:01:41 GMT",
+                "last_modification_author": "default user",
+                "last_modification_time": "30 Nov 2026 17:01:41 GMT",
+                "minor_version_number": "1",
                 "product_family": "Alibre, Inc",
-                "product_version": "ACIS 33.0.1 NT"
+                "product_version": "ACIS 33.0.1 NT",
+                "step_file_version": "PRODUCTVERSION 28,1,1,28227"
               },
               "identity": {
                 "dialects": {
@@ -6791,6 +6788,7 @@
             }
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         },
@@ -6803,6 +6801,7 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
+          "source_name": "P16a",
           "storage": {
             "document": {
               "document_id": "E0C65765-C804-49D5-BFE7-0F8BF928B47C",
@@ -6812,9 +6811,17 @@
             "source": {
               "attributes": {
                 "acis_save_format_version": "3300",
+                "creation_author": "default user",
+                "creation_time": "30 Nov 2026 17:01:41 GMT",
                 "kernel_family": "acis",
+                "last_accessed_author": "default user",
+                "last_accessed_time": "30 Nov 2026 17:01:41 GMT",
+                "last_modification_author": "default user",
+                "last_modification_time": "30 Nov 2026 17:01:41 GMT",
+                "minor_version_number": "1",
                 "product_family": "Alibre, Inc",
-                "product_version": "ACIS 33.0.1 NT"
+                "product_version": "ACIS 33.0.1 NT",
+                "step_file_version": "PRODUCTVERSION 28,1,1,28227"
               },
               "identity": {
                 "dialects": {
@@ -6844,6 +6851,7 @@
             }
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -7259,6 +7267,13 @@
     },
     "source": {
       "attributes": {
+        "creation_author": "default user",
+        "creation_time": "30 Nov 2026 17:01:43 GMT",
+        "last_accessed_author": "default user",
+        "last_accessed_time": "30 Nov 2026 17:01:43 GMT",
+        "last_modification_author": "default user",
+        "last_modification_time": "30 Nov 2026 17:01:43 GMT",
+        "minor_version_number": "1",
         "product_version": "PRODUCTVERSION 28,1,1,28227"
       },
       "identity": {
@@ -7306,12 +7321,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
+            "code": "history.presentation-unmapped",
+            "kind": "feature_history_retained",
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS; the component references of CONSTITUENTS repeat those of STEP_DATA",
+        "message": "document profile pairs other than Default Units and the primary length and angle units, measurement format controls, font, hatch, and version records of the assembly are not mapped",
         "severity": "warning"
       },
       {
@@ -7323,7 +7338,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P03a: streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, LIGHT_CONFIGURATION_DATA",
+        "message": "component P03a: streams without a decoder: HOLE_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -7335,7 +7350,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P03a: state Extrude2: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "component P03a: state Extrude2: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -7347,19 +7362,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P03a: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component P16a: streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
+        "message": "component P03a: document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -7371,7 +7374,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P16a: state Extrude2: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "component P16a: state Extrude2: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -7383,7 +7386,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P16a: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "component P16a: document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -8563,9 +8566,12 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "b1b8c17035fca13f8dba08ca037dedd8f1a6e9c218b26098488a912dee719e71",
+    "content_digest": "7ae090db973200cce8ca4eb1d803094f32f18e4346580b5c210638a26a4c0bb4",
     "decode_digest": "6a371f3283b1d682938234521183a10af7dba505b1ad955df0917a2b0cc21314",
-    "file_digests": {},
+    "file_digests": {
+      "alibre:xref:product-definition#m0": "12957dc3b1666b015a74c36b5b7f92a6cd229b64f263fcc2776022f26dd01b0a",
+      "alibre:xref:product-definition#m1": "894c87f8bfdf52eedf3c1ec56cb94c3e6bf94b663c6bcd5bf4abf660aef4393f"
+    },
     "retained_records": {},
     "unrepresented": []
   }

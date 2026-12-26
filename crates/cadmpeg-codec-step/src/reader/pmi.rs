@@ -13,10 +13,11 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::parameter::{DeviationPair, FitDeviations, Tolerance};
+use cadmpeg_ir::design::parameter::{FitDeviations, Tolerance};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{PmiId, ProductDefinitionId};
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
+use cadmpeg_ir::pmi::stated::StatedTolerance;
 use cadmpeg_ir::pmi::{
     DatumReference, DimensionModifier, FitZone, GeometricToleranceKind, LimitsAndFits, Movable,
     PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
@@ -38,6 +39,7 @@ use super::StageOutcome;
 
 mod annotations;
 mod aspects;
+mod datum_references;
 mod datum_targets;
 pub(crate) mod dimensions;
 mod frames;
@@ -55,8 +57,6 @@ struct MeasureContext<'a> {
     length_scale: f64,
     angle_scale: f64,
     losses: &'a mut Vec<LossNote>,
-    /// The measure that each completed record evaluated to under these
-    /// scales.
     measured: BTreeMap<u64, Option<PmiValue>>,
 }
 
@@ -355,7 +355,6 @@ pub(super) fn decode(
         else {
             continue;
         };
-        // The entity of an angular kind is that kind's own name.
         let replaceable = !matches!(
             kind,
             PmiDimensionKind::AngularSize
@@ -576,9 +575,12 @@ pub(super) fn decode(
                 .flatten();
             if let (Some(lower), Some(upper)) = (lower, upper) {
                 let annotation = &mut ir.model.pmi[index.get()];
-                if let Some(why) =
-                    deviation_quantity_mismatch(&annotation.definition, &lower, &upper)
-                {
+                let stated = StatedTolerance::Deviations { lower, upper };
+                let quantity = match &annotation.definition {
+                    PmiDefinition::Dimension(dimension) => dimension.quantity(),
+                    _ => None,
+                };
+                if let Err(why) = stated.check(quantity) {
                     exchange.lost().give_up_for(
                         id,
                         Cause::Unreadable,
@@ -586,7 +588,7 @@ pub(super) fn decode(
                             "PLUS_MINUS_TOLERANCE #{id}: {why}; the dimension has no tolerance from it"
                         )),
                     );
-                } else if state_deviations(annotation, lower, upper) {
+                } else if state_deviations(annotation, stated) {
                     typed.insert(id);
                     typed.extend(refs);
                     toleranced.extend(dimension_id);
@@ -765,12 +767,25 @@ pub(super) fn decode(
                 )
             })
         })?
-        .and_then(|id| {
-            annotations
-                .get(id)
-                .map(|index| &ir.model.pmi[index.get()].id)
-        })
-        .cloned();
+        .map(pmi_id)
+        .or_else(|| {
+            let (references, records) = datum_references::listed(
+                datum_system_parameter(record)?,
+                exchange,
+                &annotations,
+                &aspects,
+            )?;
+            typed.extend(records);
+            let system = PmiId::from(ids::presentation(kind!("datum-system"), id));
+            let draft = AnnotationDraft {
+                name: None,
+                targets: Vec::new(),
+                visible: None,
+                definition: PmiDefinition::DatumSystem { references },
+            };
+            ir.model.pmi.push(draft.annotation(system.clone()));
+            Some(system)
+        });
         let datums_unread = names_datums && datum_system.is_none();
         let targets = tolerance_targets(
             id,
@@ -877,7 +892,6 @@ pub(super) fn decode(
     typed.extend(claims);
     losses.extend(aspect_losses);
     mark_characteristic_representations(exchange, &annotations, &mut typed, ctx)?;
-    // Two passes can read one string.
     let mut strings = BTreeSet::new();
     losses.retain(|loss| {
         loss.code != StepLossCode::MetadataStringInvalid.kind()
@@ -891,9 +905,6 @@ pub(super) fn decode(
     })
 }
 
-/// Add a tolerance to a dimension, or join a designation and deviations
-/// that two records state for it; `false` where the dimension already holds
-/// a tolerance this one cannot join.
 fn set_dimension_tolerance(definition: &mut PmiDefinition, value: Tolerance) -> bool {
     let PmiDefinition::Dimension(dimension) = definition else {
         return false;
@@ -922,66 +933,36 @@ fn set_dimension_tolerance(definition: &mut PmiDefinition, value: Tolerance) -> 
     true
 }
 
-/// State the deviations of a `PLUS_MINUS_TOLERANCE` on its dimension; `false`
-/// where the dimension already holds a tolerance they cannot join. Two equal
-/// deviations are no tolerance and stay native.
-fn state_deviations(annotation: &mut PmiAnnotation, lower: PmiValue, upper: PmiValue) -> bool {
-    match DeviationPair::new(lower.value, upper.value) {
-        DeviationPair::Ordered(deviations) | DeviationPair::Reversed(deviations) => {
-            set_dimension_tolerance(
-                &mut annotation.definition,
-                Tolerance::Deviations(deviations),
-            )
-        }
-        DeviationPair::Equal(_) => {
-            let lower_name = cadmpeg_ir::codec_name!("step:lower_deviation");
-            let PmiDefinition::Dimension(PmiDimension {
-                tolerance:
-                    None
-                    | Some(Tolerance::Fit {
-                        deviations: None, ..
-                    }),
-                ..
-            }) = &annotation.definition
-            else {
-                return false;
-            };
-            if annotation.native_options.contains_key(&lower_name) {
-                return false;
-            }
-            for (name, value) in [
-                (lower_name, lower),
-                (cadmpeg_ir::codec_name!("step:upper_deviation"), upper),
-            ] {
-                annotation
-                    .native_options
-                    .insert(name, NativeOption::measured(value));
-            }
-            true
-        }
+fn state_deviations(annotation: &mut PmiAnnotation, stated: StatedTolerance) -> bool {
+    if let Some(deviations) = stated.deviations(None) {
+        return set_dimension_tolerance(
+            &mut annotation.definition,
+            Tolerance::Deviations(deviations),
+        );
     }
-}
-
-/// Why the deviations `lower` and `upper` cannot tolerance the dimension
-/// `definition`, where their quantities disagree.
-fn deviation_quantity_mismatch(
-    definition: &PmiDefinition,
-    lower: &PmiValue,
-    upper: &PmiValue,
-) -> Option<&'static str> {
-    if lower.quantity != upper.quantity {
-        return Some("dimension tolerance quantities disagree");
-    }
-    let PmiDefinition::Dimension(dimension) = definition else {
-        return None;
+    let lower_name = cadmpeg_ir::codec_name!("step:lower_deviation");
+    let PmiDefinition::Dimension(PmiDimension {
+        tolerance: None
+        | Some(Tolerance::Fit {
+            deviations: None, ..
+        }),
+        ..
+    }) = &annotation.definition
+    else {
+        return false;
     };
-    dimension
-        .quantity()
-        .is_some_and(|quantity| quantity != lower.quantity)
-        .then_some("dimension tolerance quantity disagrees with its kind or nominal")
+    if annotation.native_options.contains_key(&lower_name) {
+        return false;
+    }
+    let names = [lower_name, cadmpeg_ir::codec_name!("step:upper_deviation")];
+    for (name, value) in names.into_iter().zip(stated.values()) {
+        annotation
+            .native_options
+            .insert(name, NativeOption::measured(value));
+    }
+    true
 }
 
-/// The zone a `LIMITS_AND_FITS` zone variance names, where it names one.
 pub(crate) fn named_zone(zone_variance: &str) -> Option<FitZone> {
     let zone = zone_variance.trim();
     if zone.eq_ignore_ascii_case("hole") {
@@ -1031,72 +1012,42 @@ fn step_fit(
     })
 }
 
-/// A dimension admitted from its characteristic values, with the native
-/// values its annotation keeps.
 struct AdmittedDimension {
     dimension: PmiDimension,
     native_options: cadmpeg_ir::design::options::NativeOptions,
     source_settings: cadmpeg_ir::design::options::NativeOptions,
 }
 
-/// Admit a dimension of `kind` with its nominal, its limits, and its
-/// dimensional notes, refusing quantities that disagree with the kind.
-///
-/// Limits about a nominal are its deviations, displayed as limits
-/// (`step:tolerance_display`); limits with no nominal, and equal limits, state
-/// no deviations and stay native. [`state_theoretical`] states the `theoretical` note.
 fn admit_dimension(
     kind: &PmiDimensionKind,
     nominal: Option<PmiValue>,
     limits: Option<(PmiValue, PmiValue)>,
     notes: &[String],
-) -> Result<AdmittedDimension, String> {
-    let expected = kind.quantity().or(nominal.map(|value| value.quantity));
-    if nominal.is_some_and(|value| Some(value.quantity) != expected) {
-        return Err("dimension nominal quantity disagrees with its kind".into());
-    }
+) -> Result<AdmittedDimension, &'static str> {
+    let stated = limits.map(|(lower, upper)| StatedTolerance::Limits { lower, upper });
+    let mut dimension = PmiDimension::admit(kind.clone(), nominal, stated)?;
     let mut native_options = cadmpeg_ir::design::options::NativeOptions::new();
     let mut source_settings = cadmpeg_ir::design::options::NativeOptions::new();
-    let mut tolerance = None;
-    if let Some((lower, upper)) = limits {
-        if lower.quantity != upper.quantity {
-            return Err("dimension tolerance quantities disagree".into());
-        }
-        if expected.is_some_and(|quantity| lower.quantity != quantity) {
-            return Err("dimension tolerance quantity disagrees with its kind or nominal".into());
-        }
-        if lower.value.get() > upper.value.get() {
-            return Err("dimension lower limit exceeds its upper limit".into());
-        }
-        let pair = nominal
-            .and_then(|nominal| DeviationPair::of_limits(nominal.value, lower.value, upper.value));
-        if let Some(DeviationPair::Ordered(deviations) | DeviationPair::Reversed(deviations)) = pair
-        {
-            tolerance = Some(Tolerance::Deviations(deviations));
-            source_settings.insert(
-                cadmpeg_ir::codec_name!("step:tolerance_display"),
-                NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!(
-                    "limits"
-                ))),
-            );
-        } else {
-            for (name, limit) in [
-                (cadmpeg_ir::codec_name!("step:lower_limit"), lower),
-                (cadmpeg_ir::codec_name!("step:upper_limit"), upper),
-            ] {
-                native_options.insert(name, NativeOption::measured(limit));
-            }
+    if dimension.tolerance.is_some() {
+        source_settings.insert(
+            cadmpeg_ir::codec_name!("step:tolerance_display"),
+            NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!(
+                "limits"
+            ))),
+        );
+    } else if let Some((lower, upper)) = limits {
+        for (name, limit) in [
+            (cadmpeg_ir::codec_name!("step:lower_limit"), lower),
+            (cadmpeg_ir::codec_name!("step:upper_limit"), upper),
+        ] {
+            native_options.insert(name, NativeOption::measured(limit));
         }
     }
-    let modifiers = notes
+    dimension.modifiers = notes
         .iter()
         .filter(|note| !pmi_words::is_theoretical(note))
         .filter_map(|note| pmi_words::dimension_modifier(note))
         .collect();
-    let mut dimension = PmiDimension::new(kind.clone());
-    dimension.nominal = nominal.map(Dimension::Literal);
-    dimension.tolerance = tolerance;
-    dimension.modifiers = modifiers;
     Ok(AdmittedDimension {
         dimension,
         native_options,
@@ -1104,9 +1055,6 @@ fn admit_dimension(
     })
 }
 
-/// States the `theoretical` note or qualifier `text` on a dimension that holds
-/// its other tolerances. A dimension whose source states none is basic. Where
-/// the source states one that the dimension does not hold, the text stays native.
 fn state_theoretical(annotation: &mut PmiAnnotation, text: &str, stated: bool) {
     let PmiDefinition::Dimension(dimension) = &mut annotation.definition else {
         return;
@@ -1171,11 +1119,9 @@ fn mark_characteristic_representations(
     Ok(())
 }
 
-/// The targets of a dimension and the sides they divide into.
 struct DimensionTargets {
     targets: Vec<InstanceTarget<PmiTarget>>,
     first_side: Option<NonZeroU32>,
-    /// Why `targets` do not divide into the sides that the source states.
     unstated: Option<SidesUnstated>,
 }
 
@@ -1183,9 +1129,7 @@ struct DimensionTargets {
 enum SidesUnstated {
     /// One aspect is both sides, which `dimensional_location` WR1 excludes.
     OneAspect,
-    /// An attribute is no reference.
     NoReference,
-    /// An attribute names a record that is no decoded aspect.
     NoAspect,
 }
 
@@ -1199,8 +1143,6 @@ impl SidesUnstated {
     }
 }
 
-/// The targets of the relating aspect before those of the related aspect. An
-/// attribute that names no aspect leaves the sides unstated.
 fn dimension_targets(
     id: u64,
     record: &RawRecord,
@@ -1266,7 +1208,6 @@ fn dimension_targets(
     }
 }
 
-/// The targets that `toleranced_shape_aspect` names.
 fn tolerance_targets(
     id: u64,
     record: &RawRecord,
@@ -1313,8 +1254,6 @@ fn tolerance_targets(
     Ok(vec![InstanceTarget::new(unresolved(target))])
 }
 
-/// Joins each lower segment of a composite tolerance to its upper segment. The
-/// relating tolerance is the upper segment.
 fn attach_segments(
     exchange: &Exchange,
     ir: &mut CadIr,
@@ -1394,8 +1333,6 @@ fn attach_segments(
     }
 }
 
-/// The references of one compartment, or why they are not all of those that
-/// it states.
 fn datum_references_for_compartment(
     value: &Value,
     precedence: NonZeroU32,
@@ -1637,8 +1574,6 @@ fn hidden_presentation_annotation_ids(
     Ok(hidden)
 }
 
-/// The attribute that `entity` introduces at `index`, after the `inherited`
-/// attributes of a simple instance.
 fn introduced<'a>(
     record: &'a RawRecord,
     entity: &str,
@@ -1878,8 +1813,6 @@ fn dimension_kind(name: &str) -> Option<PmiDimensionKind> {
     }
 }
 
-/// The partial that names the dimension and its kind. A size or a location
-/// partial beside a more specific one is its supertype.
 fn dimension_descriptor(record: &RawRecord) -> Option<(&str, PmiDimensionKind)> {
     let mut descriptor = None;
     for partial in &record.partials {
@@ -1931,6 +1864,17 @@ fn tolerance_modifiers(
             modifier_values(value, &mut modifiers, ctx)?;
         }
     }
+    if let Some(word) =
+        named_parameter(record, "MODIFIED_GEOMETRIC_TOLERANCE", 0).and_then(ValueExt::enumeration)
+    {
+        let words = pmi_words::limit_condition(word).unwrap_or(std::slice::from_ref(&word));
+        modifiers.extend(
+            words
+                .iter()
+                .copied()
+                .filter_map(pmi_words::tolerance_modifier),
+        );
+    }
     if tolerance_target(record)
         .and_then(|target| exchange.records().get(target))
         .is_some_and(|target| target.partial("ALL_AROUND_SHAPE_ASPECT").is_some())
@@ -1974,7 +1918,6 @@ fn modifier_values(
 struct CharacteristicValues {
     nominal: Option<PmiValue>,
     limits: Option<(PmiValue, PmiValue)>,
-    /// The source states a limit, which `limits` may not hold.
     limited: bool,
     modifiers: Vec<String>,
 }
@@ -2254,7 +2197,6 @@ impl MeasureParameters<'_> {
     }
 }
 
-/// A measure item. `value` is absent where the item does not read.
 struct NamedMeasure {
     name: Option<String>,
     value: Option<PmiValue>,
@@ -2294,8 +2236,6 @@ fn characteristic_measure_values(
     Ok(values)
 }
 
-/// Collects the measure records that `value` reaches through other records.
-/// `visited` holds every record already walked, so each is walked once.
 fn collect_measure_ids(
     value: &Value,
     exchange: &Exchange,

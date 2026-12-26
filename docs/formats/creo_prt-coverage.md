@@ -177,7 +177,9 @@ that gate.
   separate from material bodies.
 - Legacy ASCII `Sld_VisGeom.active_geom.crv_array` joins complete curve objects
   to their two face references, two successor references, signed endpoint
-  directions, and bounded `crv_pnt_arr` endpoint witnesses. These rows use the
+  directions, and complete `crv_pnt_arr` sample paths. A path with samples
+  between its endpoints supplies the same two-chart evidence for a curve
+  carrier as a binary canonical two-chart body. These rows use the
   common guarded half-edge, vertex, and face-loop transfer path; incomplete or
   ambiguous curve objects remain native.
 - Legacy ASCII topology admission filters persistence components by admitted
@@ -397,7 +399,8 @@ that gate.
   `Version`/`Release` product token, including the concatenated `Release` form,
   are preserved as source metadata. Legacy `@Toc` rows enumerate exact
   banner-relative named-section extents; monolithic framing markers are not
-  exposed as sections. Attribute declarations, locally resolved depth/value
+  exposed as sections. A body that the file stores as Unix `compress` streams
+  expands before these records are read. Attribute declarations, locally resolved depth/value
   rows, and immediate `$` continuations are structurally enumerated. A unique
   legacy type-10 `principal_sys_units` scalar transfers the active length
   system and its canonical millimeter scale. The neutral unit boundary applies
@@ -1257,8 +1260,12 @@ before it transfer, and the decoder gives up the rest of the section as one
 `component-rows` part. A table that closes with a row count other than its
 declared count retains `assembly.member-table-incomplete`. A `members` field
 whose table does not transfer is given up from the field to the end of its
-section as a `component-table` part. An `ASSEMBLY` header with no `members`
-field in a `NeuAsmSld` section retains `assembly.member-table-unread`.
+section as a `component-table` part. The component features of a legacy ASCII
+assembly transfer in the same way, with the suppressed state of the component
+and the family-table instance that its model reference names. An `ASSEMBLY`
+header with neither a `members` field in a `NeuAsmSld` section nor a legacy
+feature list retains `assembly.member-table-unread`, and so does a component
+feature that does not read or that is not placed.
 `assembly.components-external` counts the external occurrences and files, and
 `assembly.constraints-not-transferred` records that placement constraints do
 not transfer. Synthetic checks cover each frame-slot form, repeat runs, row

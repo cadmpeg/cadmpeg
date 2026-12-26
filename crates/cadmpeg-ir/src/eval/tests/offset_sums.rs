@@ -4,9 +4,6 @@
 use crate::eval::{offset, summed_offset};
 use crate::math::{Point3, Vector3};
 
-/// Coordinates that reach every branch of the sum: zeros, subnormals,
-/// values near the ends of the finite range, non-finite values, and values
-/// that cancel one another.
 const VALUES: [f64; 16] = [
     0.0,
     -0.0,
@@ -34,7 +31,6 @@ fn offset_has_the_bits_of_its_summed_form() {
         state ^= state >> 7;
         state ^= state << 17;
         let pick = VALUES[usize::try_from(state % 16).unwrap()];
-        // Scale some values by an inexact factor so sums round.
         if state & 0x30 == 0 {
             pick * 1.000_000_000_000_1
         } else {

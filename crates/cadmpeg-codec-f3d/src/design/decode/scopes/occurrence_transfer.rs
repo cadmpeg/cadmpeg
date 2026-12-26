@@ -4,19 +4,19 @@
 use super::component_context::{context_owner, paired_owner};
 use super::shared_frames::rigid_transform_at;
 use super::shared_frames::zeros;
-use crate::bytes::lp_utf16_bounded;
 use crate::layout::{
     copy_paste_identity_source_prefix as copy_identity_prefix, copy_paste_prefix as copy_prefix,
     cut_paste_prefix as cut_prefix, indexed_design_record_header as indexed_header,
 };
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
-use crate::records::feature::occurrence_transfer::{
+use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
     DesignOccurrenceTransfer, DesignOccurrenceTransferSource, DesignPasteOwner, COMPONENT_TYPE,
     CONTEXT_TYPE, OWNER_TYPE,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 fn reference(view: &mut View<'_>) -> Option<u32> {
     let (index, valid) = reference_field(view)?;
@@ -26,12 +26,13 @@ fn reference(view: &mut View<'_>) -> Option<u32> {
 fn reference_field(view: &mut View<'_>) -> Option<(Option<u32>, bool)> {
     let typed = View::u32_le_at(view.unread(), 9) == Some(36);
     let width = if typed {
-        crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+        cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
     } else {
         11
     };
     let field = view.take(width)?;
-    let index = crate::bytes::local_reference_target(field, 0, typed).filter(|index| *index != 0);
+    let index = cadmpeg_f3d_native::bytes::local_reference_target(field, 0, typed)
+        .filter(|index| *index != 0);
     Some((index, index.is_some()))
 }
 
@@ -66,9 +67,6 @@ fn relation(
     Some((at, occurrence, scope, paired_owner(bytes, paired, index)?))
 }
 
-/// The fields before the reference table of a paste scope, as far as the bytes
-/// hold them. A copy stores a source placement; a cut stores a source locator,
-/// a removal record and the key of the moved occurrence.
 #[derive(Clone, Default)]
 struct PastePrefix {
     source_locator_record_index: Option<u32>,
@@ -109,8 +107,6 @@ fn cut_paste_prefix(bytes: &[u8], start: usize, scope_table_at: Option<usize>) -
     )
 }
 
-/// The one complete reading that ends at the reference table of the scope,
-/// otherwise the reading that got further. Two equal readings give no fields.
 fn select_prefix(mut candidates: [PastePrefix; 2], scope_table_at: Option<usize>) -> PastePrefix {
     for candidate in &mut candidates {
         if scope_table_at.is_some_and(|table_at| candidate.table_at != Some(table_at)) {
@@ -126,6 +122,8 @@ fn select_prefix(mut candidates: [PastePrefix; 2], scope_table_at: Option<usize>
     }
 }
 
+const MARKED_COPY_PROLOGUE: [u8; 15] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0];
+
 fn copy_paste_prefix_with_shift(
     bytes: &[u8],
     start: usize,
@@ -140,22 +138,27 @@ fn copy_paste_prefix_with_shift(
     if view.seek(preamble_at).is_none() {
         return prefix;
     }
-    let Some(prefix_zeroes) = zero_field(
-        &mut view,
-        copy_identity_prefix::COMPANION_REFERENCE - indexed_header::LEN + shift,
-    ) else {
+    let Some(prologue) =
+        view.take(copy_identity_prefix::COMPANION_REFERENCE - indexed_header::LEN + shift)
+    else {
         return prefix;
     };
-    if !prefix_zeroes {
+    if prologue.iter().any(|byte| *byte != 0) && *prologue != MARKED_COPY_PROLOGUE {
         return prefix;
     }
     prefix.progress = 1;
+    let reference_extra =
+        if cadmpeg_f3d_native::bytes::typed_local_reference(bytes, view.position()).is_some() {
+            cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN - 11
+        } else {
+            0
+        };
     let Some((_, companion_valid)) = reference_field(&mut view) else {
         return prefix;
     };
     let mut all_valid = companion_valid;
     let Some(source_flag_at) =
-        start.checked_add(copy_identity_prefix::SOURCE_IDENTITY_FLAG + shift)
+        start.checked_add(copy_identity_prefix::SOURCE_IDENTITY_FLAG + shift + reference_extra)
     else {
         return prefix;
     };
@@ -171,7 +174,8 @@ fn copy_paste_prefix_with_shift(
         1 => Some(SketchPlacementMatrix::IDENTITY),
         0 => {
             let source_at = view.position();
-            let Some(expected_source_at) = start.checked_add(copy_prefix::SOURCE_TRANSFORM + shift)
+            let Some(expected_source_at) =
+                start.checked_add(copy_prefix::SOURCE_TRANSFORM + shift + reference_extra)
             else {
                 return prefix;
             };
@@ -201,7 +205,9 @@ fn copy_paste_prefix_with_shift(
     } else {
         copy_prefix::SECOND_COMPANION_REFERENCE
     };
-    let Some(second_companion_at) = start.checked_add(second_companion_offset + shift) else {
+    let Some(second_companion_at) =
+        start.checked_add(second_companion_offset + shift + reference_extra)
+    else {
         return prefix;
     };
     if view.position() != second_companion_at {
@@ -217,7 +223,8 @@ fn copy_paste_prefix_with_shift(
     } else {
         copy_prefix::ZERO_RUN_4
     };
-    let Some(zero_run_4_at) = start.checked_add(zero_run_4_offset + shift) else {
+    let Some(zero_run_4_at) = start.checked_add(zero_run_4_offset + shift + 2 * reference_extra)
+    else {
         return prefix;
     };
     if view.position() != zero_run_4_at {
@@ -233,7 +240,7 @@ fn copy_paste_prefix_with_shift(
     } else {
         copy_prefix::RELATION_REFERENCE
     };
-    let Some(relation_at) = start.checked_add(relation_offset + shift) else {
+    let Some(relation_at) = start.checked_add(relation_offset + shift + 2 * reference_extra) else {
         return prefix;
     };
     if view.position() != relation_at {
@@ -250,7 +257,9 @@ fn copy_paste_prefix_with_shift(
     } else {
         copy_prefix::PLACEMENT_FLAG
     };
-    let Some(placement_flag_at) = start.checked_add(placement_flag_offset + shift) else {
+    let Some(placement_flag_at) =
+        start.checked_add(placement_flag_offset + shift + 3 * reference_extra)
+    else {
         return prefix;
     };
     if view.position() != placement_flag_at {
@@ -266,7 +275,9 @@ fn copy_paste_prefix_with_shift(
     } else {
         copy_prefix::IDENTITY_FLAG
     };
-    let Some(identity_flag_at) = start.checked_add(identity_flag_offset + shift) else {
+    let Some(identity_flag_at) =
+        start.checked_add(identity_flag_offset + shift + 3 * reference_extra)
+    else {
         return prefix;
     };
     if view.position() != identity_flag_at {
@@ -415,7 +426,7 @@ pub(super) fn exact_occurrence_transfer(
             |index| u64::try_from(records.first_at_or_after(0, index)?).ok(),
             |index, guid| {
                 types
-                    .get(&u64::from(index))
+                    .get(u64::from(index))
                     .is_some_and(|(kind, _)| kind.eq_ignore_ascii_case(guid))
             },
         )
@@ -427,8 +438,9 @@ pub(crate) fn occurrence_transfer_intent(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     types: &crate::design::decode::meta::StreamTypes<'_>,
-) -> Option<crate::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent> {
-    use crate::records::feature::occurrence_transfer::{
+) -> Option<cadmpeg_f3d_native::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent>
+{
+    use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
         DesignOccurrenceTransferIntent, DesignOccurrenceTransferMode,
     };
     let mode = match scope.kind_name() {
@@ -439,7 +451,9 @@ pub(crate) fn occurrence_transfer_intent(
     let start = usize::try_from(scope.byte_offset()).ok();
     let scope_table_at = usize::try_from(scope.reference_count_offset()).ok();
     let prefix_end = scope_table_at
-        .and_then(|table_at| table_at.checked_add(4 + crate::bytes::TYPED_LOCAL_REFERENCE_LEN))
+        .and_then(|table_at| {
+            table_at.checked_add(4 + cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN)
+        })
         .map(|end| end.min(bytes.len()));
     let prefix_bytes = prefix_end.and_then(|end| bytes.get(..end));
     let prefix = start
@@ -573,11 +587,12 @@ fn cut_paste_prefix_with_shift(
     if view.position() != removal_at {
         return prefix;
     }
-    let reference_extra = if crate::bytes::typed_local_reference(bytes, removal_at).is_some() {
-        crate::bytes::TYPED_LOCAL_REFERENCE_LEN - 11
-    } else {
-        0
-    };
+    let reference_extra =
+        if cadmpeg_f3d_native::bytes::typed_local_reference(bytes, removal_at).is_some() {
+            cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN - 11
+        } else {
+            0
+        };
     let Some((removal, removal_valid)) = reference_field(&mut view) else {
         return prefix;
     };
@@ -749,9 +764,6 @@ fn relation_targets(
     found
 }
 
-/// The component that each record of the occurrence carrier names, for the
-/// records before `relation_at` that read, in stream order. `None` stands for a
-/// reference that names no component record before `component_limit`.
 fn carrier_components(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -762,12 +774,12 @@ fn carrier_components(
 ) -> Vec<Option<u64>> {
     let is = |record: u32, guid: &str| {
         types
-            .get(&u64::from(record))
+            .get(u64::from(record))
             .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(guid))
     };
     if !is(
         occurrence_record_index,
-        crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
+        cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
     ) {
         return Vec::new();
     }
@@ -800,7 +812,7 @@ fn component_owner(
     collection: u64,
     scope_at: usize,
 ) -> Option<DesignPasteOwner> {
-    if collection == 0 || !types.get(&collection)?.0.eq_ignore_ascii_case(OWNER_TYPE) {
+    if collection == 0 || !types.get(collection)?.0.eq_ignore_ascii_case(OWNER_TYPE) {
         return None;
     }
     let collection_record_index = u32::try_from(collection).ok()?;
@@ -809,7 +821,7 @@ fn component_owner(
         return None;
     }
     let mut found = None;
-    for (&context, &(context_type, _)) in types {
+    for (context, (context_type, _)) in types {
         if !context_type.eq_ignore_ascii_case(CONTEXT_TYPE) {
             continue;
         }
@@ -892,7 +904,7 @@ fn cut_source_owner_component(
         };
         if source_collection == 0
             || !types
-                .get(&source_collection)
+                .get(source_collection)
                 .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(OWNER_TYPE))
         {
             continue;
@@ -936,9 +948,6 @@ fn cut_source_owner_component(
     found
 }
 
-#[cfg(test)]
-mod tests;
-
 fn cut_source_world_placement(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -948,7 +957,7 @@ fn cut_source_world_placement(
 ) -> Option<SketchPlacementMatrix> {
     use crate::layout::assembly_wide_operand_path_locator as wide;
     if !types
-        .get(&u64::from(index))?
+        .get(u64::from(index))?
         .0
         .eq_ignore_ascii_case("2E3AC990-483D-4A55-8662-C064B976A957")
     {

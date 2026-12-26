@@ -1,16 +1,18 @@
 use super::point_data::{PointDataVersion, POINT_DATA_TYPE_GUID};
-use crate::bytes::property_block::PropertyType;
-use crate::bytes::reference_fields::{read_reference_fields, ReadField};
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::work_axes::{
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::property_block::PropertyType;
+use cadmpeg_f3d_native::bytes::reference_fields::{read_reference_fields, ReadField};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_axes::{
     AxisCarrierPrefix, AxisCarrierProperty, AxisCarrierPropertyValue, AxisEndpoint,
     AxisEndpointReading, AxisReference, AxisReferenceRun, DesignWorkAxisCandidate,
     DesignWorkAxisConstruction, DesignWorkAxisSource,
 };
-use crate::records::feature::work_geometry::{PointDirectionVersion, POINT_DIRECTION_TYPE_GUID};
-use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::work_geometry::{
+    PointDirectionVersion, POINT_DIRECTION_TYPE_GUID,
+};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use std::collections::{HashMap, HashSet};
@@ -53,9 +55,6 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// Records a failure over `start..end`. A failure that starts inside the
-    /// previous failure comes from a read past it, so the previous cause and
-    /// text state both. An adjacent failure of another cause is its own part.
     fn fail(&mut self, start: usize, end: usize, cause: Cause, error: CodecError) {
         if let Some(previous) = self.failures.last_mut().filter(|previous| {
             previous.end > start
@@ -73,12 +72,7 @@ impl<'a> Reader<'a> {
     }
 
     fn tail(&mut self, start: usize, cause: Cause, message: &'static str) {
-        self.fail(
-            start,
-            self.view.end(),
-            cause,
-            crate::loss::give_up_error(cause, message),
-        );
+        self.fail(start, self.view.end(), cause, cause.error(message));
         self.view.seek_to_end();
     }
 
@@ -194,10 +188,7 @@ impl<'a> Reader<'a> {
                 leading_at,
                 self.view.end(),
                 Cause::Undecoded,
-                crate::loss::give_up_error(
-                    Cause::Undecoded,
-                    "WorkAxis carrier leading block layout is assumed",
-                ),
+                Cause::Undecoded.error("WorkAxis carrier leading block layout is assumed"),
             ),
             ReadField::Absent | ReadField::Unread => return Ok(false),
         }
@@ -659,10 +650,7 @@ pub(super) fn decode_work_axis(
         .filter_map(|candidate| candidate.record_index)
         .collect::<HashSet<_>>();
     for (ordinal, record_index) in scope.reference_members().values().enumerate() {
-        let registered = registrations
-            .entities
-            .get(&u64::from(*record_index))
-            .copied();
+        let registered = registrations.entities.get(u64::from(*record_index));
         if registered.is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID))
         {
             continue;
@@ -725,7 +713,7 @@ pub(super) fn decode_work_axis(
                     let Ok(target) = u32::try_from(target) else {
                         continue;
                     };
-                    let registered = registrations.entities.get(&u64::from(target)).copied();
+                    let registered = registrations.entities.get(u64::from(target));
                     if registered
                         .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(POINT_DATA_TYPE_GUID))
                         || inline

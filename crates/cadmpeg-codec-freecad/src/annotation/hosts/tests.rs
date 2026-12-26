@@ -62,10 +62,6 @@ fn annotation(
     }
 }
 
-/// A first parent link to a missing object, to a template, or to an object
-/// in another document is read as no link: the annotation lies on the page
-/// that lists it, in the frame of that page, and the link stays a native
-/// option. An absent link is stated by the placement.
 #[test]
 fn an_unresolved_parent_link_is_not_read_by_the_placement() {
     use AnnotationRuntimeType as Kind;

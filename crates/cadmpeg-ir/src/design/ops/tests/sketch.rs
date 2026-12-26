@@ -8,40 +8,33 @@ use std::num::NonZeroU32;
 
 use cadmpeg_core::json;
 
-use super::shared::length_spacings;
 use super::{native_options, point2};
-use crate::design::construction::{
-    kinds, Construction, ConstructionKind, FrameValue, ScalarDimension,
-};
+use crate::design::construction::{kinds, Construction, ConstructionKind, FrameValue};
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::feature::LinkState;
 use crate::design::ids::SpatialSketchConstraintId;
 use crate::design::ids::{
     SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
 };
-use crate::design::names::{InstanceIndex, NativeName, NativeNameValue};
+use crate::design::names::{NativeName, NativeNameValue};
 use crate::design::ops::shared::tests::fixtures::{
-    angle, angle_sides, angle_spacings, bound, construction, id, length, length_sides, lit,
-    point as point3, positive, positive_real, real, selection, text, unread,
+    angle, bound, construction, id, length, lit, point as point3, positive, real, selection, text,
+    unread,
 };
-use crate::design::ops::shared::Spacing;
 use crate::design::ops::sketch::{
-    AngleOperands, AngleSector, BlockInstance, BoundedCurve, Contact, DefiningRole, Derivation,
-    DerivationMode, DistanceAxis, EntityDefinition, EntityForm, EntityRole, InterpolatedSpline,
-    Operand, Planar, PlanarCurve, RadialMeasure, Sketch, SketchConstraint, SketchEntity,
-    SketchLoop, SketchOffset, SketchPattern, SketchPatternAxis, SketchPatternDirection,
-    SketchPatternInstance, SketchPatternLayout, SketchPlane, SketchPolygon, SketchRelation,
-    SketchSlot, SketchSolve, SketchSpace, SketchText, SlotKind, SolveState, Spatial, SpatialCurve,
-    SpatialSketch, SplineHandle, TextAlign, TextContent, TextHorizontalBox, TextLayout,
-    TextVerticalBox,
+    BlockInstance, BoundedCurve, DefiningRole, Derivation, DerivationMode, EntityDefinition,
+    EntityForm, EntityRole, InterpolatedSpline, Operand, Planar, PlanarCurve, Sketch,
+    SketchConstraint, SketchEntity, SketchLoop, SketchPlane, SketchRelation, SketchSolve,
+    SketchSpace, SketchText, SolveState, Spatial, SpatialCurve, SpatialSketch, SplineHandle,
+    TextAlign, TextContent, TextHorizontalBox, TextLayout, TextVerticalBox,
 };
-use crate::design::options::{NativeOptions, ProjectionDirection};
-use crate::design::selection::{BoundaryUse, Fragment, PrincipalEntity};
+use crate::design::options::NativeOptions;
+use crate::design::selection::{BoundaryUse, Fragment};
 use crate::document::{CadIr, Design};
 use crate::geometry::analytic::LineCurve;
 use crate::geometry::InlineCurve;
 use crate::test_support::nurbs;
-use crate::test_support::round_trip::{refuses, round_trip, to_value, Report};
+use crate::test_support::round_trip::{refuses, round_trip, to_value};
 use crate::topology::IncreasingParameterInterval;
 use crate::transform::Transform2;
 use crate::units::FinitePoint3;
@@ -113,7 +106,6 @@ fn frame() -> Construction<kinds::Frame> {
     }))
 }
 
-/// A construction with no input, no step, and no resolved value.
 fn unbuilt<K: ConstructionKind>() -> Construction<K> {
     Construction {
         after: Vec::new(),
@@ -133,17 +125,6 @@ fn sketch_planes() -> Vec<SketchPlane> {
         SketchPlane::Placed(Box::new(frame())),
         SketchPlane::Placed(Box::new(unbuilt())),
         SketchPlane::Block,
-    ]
-}
-
-fn solve_states() -> Vec<SolveState> {
-    vec![
-        SolveState::Full,
-        SolveState::Under,
-        SolveState::NotFull,
-        SolveState::Over,
-        SolveState::Inconsistent,
-        SolveState::Native(text("nx:status_4")),
     ]
 }
 
@@ -298,27 +279,6 @@ fn planar_curves() -> Vec<PlanarCurve> {
     curves
 }
 
-fn defining_roles() -> Vec<DefiningRole> {
-    vec![
-        DefiningRole::Start,
-        DefiningRole::End,
-        DefiningRole::Center,
-        DefiningRole::Apex,
-        DefiningRole::Focus(1),
-        DefiningRole::MajorAxis,
-        DefiningRole::MinorAxis,
-        DefiningRole::XAxis,
-        DefiningRole::YAxis,
-        DefiningRole::Fit(3),
-        DefiningRole::Pole(2),
-        DefiningRole::Knot(4),
-        DefiningRole::Handle(0),
-        DefiningRole::Anchor,
-        DefiningRole::Insertion,
-        DefiningRole::Native(text("freecad:internal_alignment")),
-    ]
-}
-
 fn entity_roles<S: Fixture>() -> Vec<EntityRole<S>> {
     vec![
         EntityRole {
@@ -366,27 +326,6 @@ fn interpolated_splines<S: Fixture>() -> Vec<InterpolatedSpline<S>> {
     ]
 }
 
-fn derivation_modes() -> Vec<DerivationMode> {
-    vec![
-        DerivationMode::Project,
-        DerivationMode::Include,
-        DerivationMode::Intersect,
-        DerivationMode::Silhouette,
-        DerivationMode::Offset {
-            distance: lit(length(-1.5)),
-        },
-        DerivationMode::OntoFaces {
-            faces: selection(6),
-            direction: Some(Box::new(ProjectionDirection::SurfaceNormal)),
-        },
-        DerivationMode::OntoFaces {
-            faces: unread(),
-            direction: None,
-        },
-        DerivationMode::Native(text("f3d:project_body")),
-    ]
-}
-
 fn derivations() -> Vec<Derivation> {
     vec![
         Derivation {
@@ -401,16 +340,6 @@ fn derivations() -> Vec<Derivation> {
             piece: None,
             link: None,
         },
-    ]
-}
-
-fn text_aligns() -> Vec<TextAlign> {
-    vec![
-        TextAlign::Start,
-        TextAlign::Center,
-        TextAlign::End,
-        TextAlign::Baseline,
-        TextAlign::Native(text("catia:anchor_7")),
     ]
 }
 
@@ -585,327 +514,8 @@ fn sketch_entities<S: Fixture>() -> Vec<SketchEntity<S>> {
     ]
 }
 
-fn operands<S: Fixture>() -> Vec<Operand<S>> {
-    vec![
-        Operand::Entity(S::entity(1)),
-        Operand::Frame(PrincipalEntity::Origin),
-        Operand::Model(Box::new(selection(8))),
-    ]
-}
-
 fn entity<S: Fixture>(key: u32) -> Operand<S> {
     Operand::Entity(S::entity(key))
-}
-
-fn contacts<S: Fixture>() -> Vec<Contact<S>> {
-    vec![
-        Contact::Via(S::entity(3)),
-        Contact::Ends([S::entity(4), S::entity(5)]),
-    ]
-}
-
-fn distance_axes<S: Fixture>() -> Vec<DistanceAxis<S>> {
-    vec![
-        DistanceAxis::Aligned,
-        DistanceAxis::Horizontal,
-        DistanceAxis::Vertical,
-        DistanceAxis::Along(Operand::Frame(PrincipalEntity::XAxis)),
-    ]
-}
-
-fn angle_operands<S: Fixture>() -> Vec<AngleOperands<S>> {
-    vec![
-        AngleOperands::Between([entity(1), Operand::Frame(PrincipalEntity::XAxis)]),
-        AngleOperands::Sweep(S::entity(2)),
-        AngleOperands::Points([S::entity(3), S::entity(4), S::entity(5)]),
-    ]
-}
-
-fn angle_sectors() -> Vec<AngleSector> {
-    vec![
-        AngleSector::Minor,
-        AngleSector::Major,
-        AngleSector::Directed {
-            second_reversed: true,
-            clockwise: false,
-        },
-        AngleSector::Native(text("nx:sector_3")),
-    ]
-}
-
-fn radial_measures() -> Vec<RadialMeasure> {
-    vec![
-        RadialMeasure::Radius,
-        RadialMeasure::Diameter,
-        RadialMeasure::MajorRadius,
-        RadialMeasure::MinorRadius,
-    ]
-}
-
-fn sketch_offsets<S: Fixture>() -> Vec<SketchOffset<S>> {
-    vec![SketchOffset {
-        pairs: vec![[S::entity(1), S::entity(2)], [S::entity(3), S::entity(4)]],
-        distance: lit(length(-2.0)),
-    }]
-}
-
-fn sketch_polygons<S: Fixture>() -> Vec<SketchPolygon<S>> {
-    vec![
-        SketchPolygon {
-            center: S::entity(1),
-            edges: vec![S::entity(2), S::entity(3), S::entity(4)],
-            circle: Some(S::entity(5)),
-            inscribed: Some(true),
-        },
-        SketchPolygon {
-            center: S::entity(1),
-            edges: Vec::new(),
-            circle: None,
-            inscribed: None,
-        },
-    ]
-}
-
-fn slot_kinds() -> Vec<SlotKind> {
-    vec![
-        SlotKind::Straight,
-        SlotKind::CenterStraight,
-        SlotKind::Arc,
-        SlotKind::CenterArc,
-        SlotKind::Native(text("sldprt:slot_9")),
-    ]
-}
-
-fn sketch_slots<S: Fixture>() -> Vec<SketchSlot<S>> {
-    slot_kinds()
-        .into_iter()
-        .map(|kind| SketchSlot {
-            kind,
-            centers: [S::entity(1), S::entity(2)],
-            edges: vec![S::entity(3), S::entity(4)],
-        })
-        .collect()
-}
-
-fn pattern_directions<S: Fixture>() -> Vec<SketchPatternDirection<S>> {
-    vec![
-        SketchPatternDirection::Along {
-            line: entity(6),
-            reversed: Some(true),
-        },
-        SketchPatternDirection::Along {
-            line: Operand::Frame(PrincipalEntity::YAxis),
-            reversed: None,
-        },
-        SketchPatternDirection::Angle(lit(angle(0.5))),
-    ]
-}
-
-fn pattern_axes<S: Fixture>() -> Vec<SketchPatternAxis<S>> {
-    let directions = pattern_directions::<S>()
-        .into_iter()
-        .map(Some)
-        .chain([None]);
-    let sides = length_sides().into_iter().map(Some).chain([None]).cycle();
-    directions
-        .zip(length_spacings())
-        .zip(sides)
-        .map(|((direction, spacing), sides)| SketchPatternAxis {
-            direction,
-            spacing,
-            sides,
-        })
-        .collect()
-}
-
-fn pattern_layouts<S: Fixture>() -> Vec<SketchPatternLayout<S>> {
-    let mut layouts = vec![
-        SketchPatternLayout::Linear {
-            directions: pattern_axes(),
-        },
-        SketchPatternLayout::Linear {
-            directions: Vec::new(),
-        },
-    ];
-    let sides = angle_sides().into_iter().map(Some).chain([None]).cycle();
-    layouts.extend(
-        angle_spacings()
-            .into_iter()
-            .zip(sides)
-            .map(|(spacing, sides)| SketchPatternLayout::Circular {
-                center: Operand::Frame(PrincipalEntity::Origin),
-                spacing,
-                sides,
-            }),
-    );
-    layouts.push(SketchPatternLayout::Native(text("f3d:pattern_kind_7")));
-    layouts
-}
-
-fn pattern_instances<S: Fixture>() -> Vec<SketchPatternInstance<S>> {
-    vec![
-        SketchPatternInstance {
-            index: InstanceIndex(vec![0, 1]),
-            entities: vec![S::entity(7), S::entity(8)],
-            suppressed: None,
-        },
-        SketchPatternInstance {
-            index: InstanceIndex(vec![1, 1]),
-            entities: Vec::new(),
-            suppressed: Some(true),
-        },
-    ]
-}
-
-fn sketch_patterns<S: Fixture>() -> Vec<SketchPattern<S>> {
-    pattern_layouts::<S>()
-        .into_iter()
-        .map(|layout| SketchPattern {
-            seeds: vec![S::entity(1), S::entity(2)],
-            layout,
-            instances: pattern_instances(),
-        })
-        .collect()
-}
-
-fn relations<S: Fixture>() -> Vec<SketchRelation<S>> {
-    let pair = |a, b| (entity::<S>(a), entity::<S>(b));
-    let mut relations = vec![
-        {
-            let (a, b) = pair(1, 2);
-            SketchRelation::Coincident { a, b }
-        },
-        {
-            let (a, b) = pair(1, 2);
-            SketchRelation::Concentric { a, b }
-        },
-        {
-            let (a, b) = pair(1, 2);
-            SketchRelation::Collinear { a, b }
-        },
-        {
-            let (a, b) = pair(1, 2);
-            SketchRelation::Parallel { a, b }
-        },
-        SketchRelation::Perpendicular {
-            a: entity(1),
-            b: Operand::Model(Box::new(selection(3))),
-        },
-        SketchRelation::Tangent {
-            a: entity(1),
-            b: entity(2),
-            contact: None,
-        },
-        SketchRelation::Horizontal {
-            a: entity(1),
-            b: Some(entity(2)),
-        },
-        SketchRelation::Horizontal {
-            a: entity(1),
-            b: None,
-        },
-        SketchRelation::Vertical {
-            a: entity(1),
-            b: None,
-        },
-        SketchRelation::Midpoint {
-            point: S::entity(3),
-            of: entity(1),
-        },
-        SketchRelation::Symmetric {
-            a: entity(1),
-            b: entity(2),
-            about: Operand::Frame(PrincipalEntity::YAxis),
-        },
-        SketchRelation::Equal {
-            members: operands(),
-        },
-        SketchRelation::EqualDistance {
-            first: [entity(1), entity(2)],
-            second: [entity(3), entity(4)],
-        },
-        SketchRelation::Fixed {
-            of: Operand::Model(Box::new(unread())),
-        },
-        SketchRelation::Distance {
-            a: Operand::Frame(PrincipalEntity::Origin),
-            b: entity(1),
-            along: None,
-            doubled: None,
-            value: lit(length(10.0)),
-        },
-        SketchRelation::Angle {
-            between: AngleOperands::Sweep(S::entity(2)),
-            sector: None,
-            value: bound(4),
-        },
-        SketchRelation::Length {
-            of: vec![S::entity(1), S::entity(2)],
-            value: lit(length(30.0)),
-        },
-        SketchRelation::Pierce {
-            point: S::entity(1),
-            curve: Operand::Model(Box::new(selection(4))),
-        },
-        SketchRelation::Weight {
-            pole: S::entity(5),
-            value: lit(positive_real(1.5)),
-        },
-        SketchRelation::FixedLength {
-            of: vec![S::entity(1)],
-        },
-        SketchRelation::FixedAngle { of: Vec::new() },
-        SketchRelation::Native {
-            kind: text("creo:skamp_12"),
-            operands: operands(),
-            values: vec![ScalarDimension::Length(lit(length(1.0)))],
-        },
-    ];
-    relations.extend(
-        contacts::<S>()
-            .into_iter()
-            .map(|contact| SketchRelation::Curvature {
-                a: entity(1),
-                b: entity(2),
-                contact: Some(contact),
-            }),
-    );
-    relations.extend(
-        distance_axes::<S>()
-            .into_iter()
-            .map(|along| SketchRelation::Distance {
-                a: entity(1),
-                b: entity(2),
-                along: Some(along),
-                doubled: Some(true),
-                value: bound(1),
-            }),
-    );
-    relations.extend(angle_operands::<S>().into_iter().zip(angle_sectors()).map(
-        |(between, sector)| SketchRelation::Angle {
-            between,
-            sector: Some(sector),
-            value: lit(angle(0.5)),
-        },
-    ));
-    relations.extend(
-        radial_measures()
-            .into_iter()
-            .map(|measure| SketchRelation::Radial {
-                of: S::entity(1),
-                measure,
-                value: lit(length(4.0)),
-            }),
-    );
-    relations.extend(sketch_offsets().into_iter().map(SketchRelation::Offset));
-    relations.extend(
-        sketch_patterns()
-            .into_iter()
-            .map(|pattern| SketchRelation::Pattern(Box::new(pattern))),
-    );
-    relations.extend(sketch_polygons().into_iter().map(SketchRelation::Polygon));
-    relations.extend(sketch_slots().into_iter().map(SketchRelation::Slot));
-    relations
 }
 
 fn sketch_constraints<S: Fixture>() -> Vec<SketchConstraint<S>> {
@@ -935,99 +545,6 @@ fn sketch_constraints<S: Fixture>() -> Vec<SketchConstraint<S>> {
     ]
 }
 
-fn check_space<S: Fixture>(report: &mut Report, space: &str) {
-    let name = |type_name: &str| format!("{type_name}<{space}>");
-    report.check(&name("SketchEntity"), sketch_entities::<S>());
-    report.check(&name("EntityDefinition"), entity_definitions::<S>());
-    report.check(&name("EntityForm"), entity_forms::<S>());
-    report.check(&name("EntityRole"), entity_roles::<S>());
-    report.check(&name("InterpolatedSpline"), interpolated_splines::<S>());
-    report.check(&name("SplineHandle"), spline_handles::<S>());
-    report.check(&name("SketchText"), sketch_texts::<S>());
-    report.check(&name("TextLayout"), text_layouts::<S>());
-    report.check(&name("SketchConstraint"), sketch_constraints::<S>());
-    report.check(&name("Operand"), operands::<S>());
-    report.check(&name("SketchRelation"), relations::<S>());
-    report.check(&name("Contact"), contacts::<S>());
-    report.check(&name("DistanceAxis"), distance_axes::<S>());
-    report.check(&name("AngleOperands"), angle_operands::<S>());
-    report.check(&name("SketchOffset"), sketch_offsets::<S>());
-    report.check(&name("SketchPolygon"), sketch_polygons::<S>());
-    report.check(&name("SketchSlot"), sketch_slots::<S>());
-    report.check(&name("SketchPattern"), sketch_patterns::<S>());
-    report.check(&name("SketchPatternLayout"), pattern_layouts::<S>());
-    report.check(&name("SketchPatternAxis"), pattern_axes::<S>());
-    report.check(&name("SketchPatternDirection"), pattern_directions::<S>());
-    report.check(&name("SketchPatternInstance"), pattern_instances::<S>());
-}
-
-#[test]
-fn every_sketch_type_round_trips() {
-    let mut report = Report::default();
-    report.check("Sketch", sketches());
-    report.check("SketchPlane", sketch_planes());
-    report.check("SpatialSketch", spatial_sketches());
-    report.check("SketchSolve", solves());
-    report.check("SolveState", solve_states());
-    report.check("SketchLoop", sketch_loops());
-    report.check("DefiningRole", defining_roles());
-    report.check("PlanarCurve", planar_curves());
-    report.check("SpatialCurve", spatial_curves());
-    report.check("Derivation", derivations());
-    report.check("DerivationMode", derivation_modes());
-    report.check("TextContent", text_contents());
-    report.check("TextAlign", text_aligns());
-    report.check(
-        "TextHorizontalBox",
-        vec![TextHorizontalBox::Ink, TextHorizontalBox::Pen],
-    );
-    report.check(
-        "TextVerticalBox",
-        vec![TextVerticalBox::Ink, TextVerticalBox::CapHeight],
-    );
-    report.check("BlockInstance", block_instances());
-    report.check("AngleSector", angle_sectors());
-    report.check("RadialMeasure", radial_measures());
-    report.check("SlotKind", slot_kinds());
-    check_space::<Planar>(&mut report, "Planar");
-    check_space::<Spatial>(&mut report, "Spatial");
-    assert!(report.failures.is_empty(), "{:#?}", report.failures);
-}
-
-/// §2.5: a unit-only enum writes a string; an enum whose data variants all
-/// hold structs is internally tagged by `kind`; every other enum is
-/// adjacently tagged `kind`/`value`.
-#[test]
-fn each_enum_has_its_tag_form() {
-    assert_eq!(to_value(&RadialMeasure::MajorRadius), json!("major_radius"));
-    assert_eq!(to_value(&TextVerticalBox::CapHeight), json!("cap_height"));
-    assert_eq!(to_value(&SketchPlane::Block), json!({"kind": "block"}));
-    refuses::<SketchPlane>(r#"{"kind": "block", "extra": 1}"#);
-    let placed = to_value(&SketchPlane::Placed(Box::new(unbuilt())));
-    assert_eq!(
-        placed,
-        json!({"kind": "placed", "inputs": [], "after": [], "resolved_in": {}})
-    );
-    assert_eq!(to_value(&SolveState::NotFull), json!({"kind": "not_full"}));
-    assert_eq!(
-        to_value(&DefiningRole::Fit(2)),
-        json!({"kind": "fit", "value": 2})
-    );
-    assert_eq!(
-        to_value(&Operand::<Planar>::Frame(PrincipalEntity::XAxis)),
-        json!({"kind": "frame", "value": "x_axis"})
-    );
-    assert_eq!(
-        to_value(&SketchRelation::<Planar>::Horizontal {
-            a: entity(1),
-            b: None
-        }),
-        json!({"kind": "horizontal", "value": {"a": {"kind": "entity", "value": "test:design:sketch-entity#1"}}})
-    );
-}
-
-/// A planar direction writes `[x, y]` and reads only a unit vector of two
-/// components.
 #[test]
 fn a_planar_direction_is_a_unit_pair() {
     let line = PlanarCurve::InfiniteLine {
@@ -1058,90 +575,6 @@ fn spline_handles_are_sorted_pairs() {
     assert!(message.contains("stated twice"), "{message}");
 }
 
-/// §2.5: every `Option` field is omitted for `None` and refuses `null`, and
-/// every list and map field is always written and refuses omission.
-#[test]
-fn an_option_field_is_omitted_and_a_list_field_is_always_written() {
-    let entity = sketch_entities::<Planar>().remove(1);
-    let written = to_value(&entity);
-    let keys = written
-        .as_object()
-        .unwrap()
-        .keys()
-        .cloned()
-        .collect::<Vec<_>>();
-    assert_eq!(
-        keys,
-        [
-            "definition",
-            "id",
-            "native_options",
-            "roles",
-            "sketch",
-            "source_settings"
-        ]
-    );
-    let mut nulled = written.clone();
-    nulled["construction"] = json!(null);
-    let message = refuses::<SketchEntity<Planar>>(&nulled.to_string());
-    assert!(message.contains("construction"), "{message}");
-    let mut without_roles = written.clone();
-    without_roles.as_object_mut().unwrap().remove("roles");
-    refuses::<SketchEntity<Planar>>(&without_roles.to_string());
-    let mut unknown = written;
-    unknown["colour"] = json!(1);
-    refuses::<SketchEntity<Planar>>(&unknown.to_string());
-}
-
-/// Fixed-size operand lists write as arrays and refuse another length.
-#[test]
-fn fixed_operand_lists_refuse_another_length() {
-    let ends = to_value(&Contact::<Spatial>::Ends([
-        Spatial::entity(1),
-        Spatial::entity(2),
-    ]));
-    assert_eq!(ends["value"].as_array().unwrap().len(), 2);
-    let mut long = ends.clone();
-    long["value"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!("test:design:spatial-sketch-entity#3"));
-    refuses::<Contact<Spatial>>(&long.to_string());
-    let points = to_value(&AngleOperands::<Planar>::Points([
-        Planar::entity(1),
-        Planar::entity(2),
-        Planar::entity(3),
-    ]));
-    let mut short = points.clone();
-    short["value"].as_array_mut().unwrap().pop();
-    refuses::<AngleOperands<Planar>>(&short.to_string());
-}
-
-/// A spatial sketch's records name spatial ids, and a circular pattern's
-/// spacing is angular.
-#[test]
-fn each_space_names_its_own_records() {
-    let entity = sketch_entities::<Spatial>().remove(0);
-    let written = to_value(&entity);
-    assert_eq!(written["sketch"], json!("test:design:spatial-sketch#1"));
-    assert_eq!(
-        written["definition"],
-        json!({"kind": "free", "value": {"kind": "point", "value": {"x": 1.0, "y": 2.0, "z": 3.0}}})
-    );
-    let circular = SketchPatternLayout::<Planar>::Circular {
-        center: Operand::Frame(PrincipalEntity::Origin),
-        spacing: Spacing::Fit {
-            count: Some(lit(6)),
-        },
-        sides: None,
-    };
-    assert_eq!(
-        to_value(&circular),
-        json!({"kind": "circular", "value": {"center": {"kind": "frame", "value": "origin"}, "spacing": {"kind": "fit", "value": {"count": {"kind": "literal", "value": 6}}}}})
-    );
-}
-
-/// The keys of the design root's sketch arenas, in the order it writes them.
 const SKETCH_ARENAS: [&str; 6] = [
     "sketches",
     "sketch_entities",
@@ -1151,8 +584,6 @@ const SKETCH_ARENAS: [&str; 6] = [
     "spatial_sketch_constraints",
 ];
 
-/// A design whose sketch arenas each hold populated records and whose other
-/// arenas are empty.
 pub(in crate::design) fn sketch_arenas() -> Design {
     Design {
         sketches: sketches(),

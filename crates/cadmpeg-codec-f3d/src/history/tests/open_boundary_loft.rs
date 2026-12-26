@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for open-sheet boundary edge resolution in swept/loft recipes.
 
-use crate::history::edge_operand_history::unique_open_boundary_recipe_edge;
+use crate::history::edge_operand_history::{unique_open_boundary_recipe_edge, EdgeReading};
 use crate::history::selection::EdgeContextIndex;
-use crate::history_records::{AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology};
-use crate::records::dimensions::DesignRecipeReference;
-use crate::records::topology::edge_recipe::{DesignEdgeRecipeStructure, DesignTopologyRecipeSide};
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::records::topology::edge_recipe::{
+    DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
+};
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 
 fn edge_id(slot: i64) -> EdgeId {
@@ -52,11 +56,9 @@ fn side_with_header(header_value: i32, scalars: Vec<i32>) -> DesignEdgeRecipeStr
 }
 
 fn open_sheet_topology() -> AsmHistoricalTopology {
-    // Face 10 owns open-boundary edge 30 and shared interior edge 31.
-    // Face 20 shares interior edge 31 and owns open-boundary edge 32.
     AsmHistoricalTopology {
-        faces: vec![10, 20],
-        edges: vec![30, 31, 32],
+        faces: vec![10, 20].into(),
+        edges: vec![30, 31, 32].into(),
         face_loops: vec![
             AsmHistoricalRelation {
                 owner_ref: 10,
@@ -129,14 +131,13 @@ fn resolves_unique_open_boundary_edge_corroborated_by_remaining_references() {
     ];
     assert_eq!(
         unique_open_boundary_recipe_edge(&refs, Some(&structure), &topology, &contexts),
-        Some(30)
+        Some((30, EdgeReading::Plain))
     );
 
-    // Also accepts ordinal 1 carried in side scalars rather than header_value.
     let scalar_structure = side_with_header(0, vec![1]);
     assert_eq!(
         unique_open_boundary_recipe_edge(&refs, Some(&scalar_structure), &topology, &contexts),
-        Some(30)
+        Some((30, EdgeReading::Plain))
     );
 }
 
@@ -146,7 +147,6 @@ fn rejects_interior_uncorroborated_ambiguous_or_missing_ordinal_edges() {
     let contexts = EdgeContextIndex::new(&topology);
     let structure = side_with_header(1, Vec::new());
 
-    // Interior edge 31 is incident to two faces (10 and 20).
     let interior_refs = vec![
         recipe_ref(1, "1", Vec::new(), vec![31]),
         recipe_ref(2, "2", vec![10, 20], Vec::new()),
@@ -156,7 +156,6 @@ fn rejects_interior_uncorroborated_ambiguous_or_missing_ordinal_edges() {
         None
     );
 
-    // Open-boundary edge 30 is not corroborated when rest names only face 20.
     let wrong_face_refs = vec![
         recipe_ref(1, "1", Vec::new(), vec![30]),
         recipe_ref(2, "2", vec![20], Vec::new()),
@@ -166,7 +165,6 @@ fn rejects_interior_uncorroborated_ambiguous_or_missing_ordinal_edges() {
         None
     );
 
-    // Two corroborated open-boundary edges (30 on face 10 and 32 on face 20) are ambiguous.
     let ambiguous_refs = vec![
         recipe_ref(1, "1", Vec::new(), vec![30, 32]),
         recipe_ref(2, "2", vec![10, 20], Vec::new()),
@@ -176,7 +174,6 @@ fn rejects_interior_uncorroborated_ambiguous_or_missing_ordinal_edges() {
         None
     );
 
-    // Missing ordinal 1 in first side header and scalars is rejected.
     let other_side = side_with_header(2, vec![3]);
     let valid_refs = vec![
         recipe_ref(1, "1", Vec::new(), vec![30]),
@@ -191,7 +188,6 @@ fn rejects_interior_uncorroborated_ambiguous_or_missing_ordinal_edges() {
         None
     );
 
-    // Non-empty candidate_faces on first reference is outside this open-boundary lane.
     let with_face_refs = vec![
         recipe_ref(1, "1", vec![10], vec![30]),
         recipe_ref(2, "2", vec![10], Vec::new()),
@@ -200,4 +196,30 @@ fn rejects_interior_uncorroborated_ambiguous_or_missing_ordinal_edges() {
         unique_open_boundary_recipe_edge(&with_face_refs, Some(&structure), &topology, &contexts),
         None
     );
+}
+
+#[test]
+fn the_first_design_reference_selects_among_the_edges_of_one_operand() {
+    let topology = open_sheet_topology();
+    let contexts = EdgeContextIndex::new(&topology);
+    let structure = side_with_header(1, Vec::new());
+    let mut refs = [
+        recipe_ref(1, "1", Vec::new(), vec![30]),
+        recipe_ref(2, "1", Vec::new(), vec![32]),
+        recipe_ref(3, "2", vec![10, 20], Vec::new()),
+    ];
+    let edge = |refs: &[DesignRecipeReference]| {
+        unique_open_boundary_recipe_edge(refs, Some(&structure), &topology, &contexts)
+    };
+    for reference in &mut refs[..2] {
+        reference.operand_offset = Some(1);
+    }
+    assert_eq!(edge(&refs), Some((30, EdgeReading::FirstNamed)));
+
+    refs[0].design_reference = -1;
+    assert_eq!(edge(&refs), Some((32, EdgeReading::Plain)));
+
+    refs[1].design_reference = -2;
+    refs[0].candidate_edges.clear();
+    assert_eq!(edge(&refs), Some((32, EdgeReading::FirstNamed)));
 }

@@ -679,7 +679,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "6[mm]"
+                "text": "0.236220472440945[in]"
               }
             }
           },
@@ -702,12 +702,6 @@
           },
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 6.0
@@ -721,7 +715,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "10[mm]"
+                "text": "0.393700787401575[in]"
               }
             }
           },
@@ -811,12 +805,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 10.0
@@ -4785,11 +4773,15 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
+          "source_name": "box_hole",
           "storage": {
-            "document": {},
+            "document": {
+              "document_id": "7B1A3330-B157-4891-9F6A-2BF247292320"
+            },
             "kind": "file"
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -5113,9 +5105,17 @@
     "source": {
       "attributes": {
         "acis_save_format_version": "3300",
+        "creation_author": "default user",
+        "creation_time": "23 Nov 2026 17:40:03 GMT",
         "kernel_family": "acis",
+        "last_accessed_author": "default user",
+        "last_accessed_time": "23 Nov 2026 17:40:03 GMT",
+        "last_modification_author": "default user",
+        "last_modification_time": "23 Nov 2026 17:40:03 GMT",
+        "minor_version_number": "1",
         "product_family": "Alibre, Inc",
-        "product_version": "ACIS 33.0.1 NT"
+        "product_version": "ACIS 33.0.1 NT",
+        "step_file_version": "PRODUCTVERSION 28,1,1,28227"
       },
       "identity": {
         "dialects": {
@@ -5194,7 +5194,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, LIGHT_CONFIGURATION_DATA",
+        "message": "streams without a decoder: HOLE_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -5206,7 +5206,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state E1: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "state E1: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -5218,7 +5218,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -6156,7 +6156,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "c2e6f51c80ba4051193214f1b4d8988e1999d41b153c1a40ac9b9624132e4c66",
+    "content_digest": "3e7b696c459bf672bc470d1a64c0255382df3e7e94216c335c3be3472b50eafd",
     "decode_digest": "a7fddcdb0d293a96783dae2f0a1ae0a2ac11c4fec864c4a4acdd675117ab45c2",
     "file_digests": {},
     "retained_records": {},

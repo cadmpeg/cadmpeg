@@ -1,27 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Edges that the clauses of `Fillet` and `Chamfer` edge recipes bind.
+//! Edges that the clauses of `Fillet`, `Chamfer` and circular-pattern axis
+//! edge recipes bind.
 
 use crate::history::binding_histories::BindingHistories;
 use crate::history::edge_operand_history::bind_edge_operand_history_candidates_with_notes;
-use crate::history_records::{
-    AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPersistentSubentityTag,
-    AsmHistoricalRelation, AsmHistoricalTopology,
-};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{
+    AsmDeltaState, AsmEntityVersion, AsmHistoricalCoedge, AsmHistoricalEdge,
+    AsmHistoricalPersistentSubentityTag, AsmHistoricalRelation, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use std::collections::HashMap;
 
-/// The edge that the treatment deletes, and its two faces.
 const TREATED: i64 = 31;
 const FACES: [i64; 2] = [10, 20];
 
-/// One loop of one edge on each face of `edges`, an `(edge, faces, start
-/// vertex, end vertex)` list.
 fn topology(edges: &[(i64, &[i64], i64, i64)]) -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology {
-        faces: FACES.to_vec(),
+        faces: FACES.to_vec().into(),
         persistent_subentity_tags: FACES
             .into_iter()
             .zip(["first", "second"])
@@ -79,8 +77,6 @@ fn topology(edges: &[(i64, &[i64], i64, i64)]) -> AsmHistoricalTopology {
     topology
 }
 
-/// The edge that a one-clause recipe of `values` selects across a transition
-/// from `before` that deletes the treated edge, and the notes of the reading.
 fn bind(
     kind: DesignFeatureKind,
     values: [i32; 2],
@@ -102,12 +98,8 @@ fn bind(
     (operand.resolved_edge_slot, notes)
 }
 
-/// The names of one prefix reference, each a token and its Design references.
 pub(super) type Names<'a> = &'a [(&'a str, &'a [i64])];
 
-/// The operand of a recipe `program` over the prefix references
-/// `references`, read across the transition from `before` to `after`, and the
-/// notes of the reading.
 pub(super) fn bind_recipe(
     kind: DesignFeatureKind,
     program: &[i32],
@@ -115,9 +107,21 @@ pub(super) fn bind_recipe(
     before: AsmHistoricalTopology,
     after: AsmHistoricalTopology,
 ) -> (DesignEdgeOperand, Vec<String>) {
+    bind_recipe_updating(kind, program, references, before, after, &[])
+}
+
+pub(super) fn bind_recipe_updating(
+    kind: DesignFeatureKind,
+    program: &[i32],
+    references: &[Names<'_>],
+    before: AsmHistoricalTopology,
+    after: AsmHistoricalTopology,
+    updated: &[i64],
+) -> (DesignEdgeOperand, Vec<String>) {
     let stream = "f3d:Design/BulkStream.dat";
     let mut scope =
-        DesignParameterScope::empty(&format!("{stream}:design-parameter-scope#10"), kind, 10);
+        DesignParameterScope::try_empty(&format!("{stream}:design-parameter-scope#10"), kind, 10)
+            .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(2);
@@ -181,7 +185,13 @@ pub(super) fn bind_recipe(
                 transition: None,
             },
             Some(topology),
-            Vec::new(),
+            updated
+                .iter()
+                .map(|&entity_ref| AsmEntityVersion {
+                    entity_ref,
+                    record_ref: state_id,
+                })
+                .collect(),
         )
     };
     let history = crate::test_support::history::history(
@@ -191,13 +201,13 @@ pub(super) fn bind_recipe(
         false,
         vec![state(2, Some(1), after), state(1, None, before)],
     );
-    let recipe = crate::records::recipes::ConstructionRecipe {
+    let recipe = cadmpeg_f3d_native::records::recipes::ConstructionRecipe {
         id: operand.recipe_id.clone(),
         byte_offset: 44,
-        kind: crate::records::recipes::ConstructionRecipeKind::Edge,
+        kind: cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Edge,
         design: None,
         recipe_index: 0,
-        record_index: Some(crate::records::identity::RecordedValue {
+        record_index: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
             value: 23,
             offset: 32,
         }),
@@ -216,6 +226,87 @@ pub(super) fn bind_recipe(
         .map(|note| note.code.local_code().to_owned())
         .collect();
     (operand, notes)
+}
+
+fn bind_without_clauses(
+    references: &[Names<'_>],
+    before: &AsmHistoricalTopology,
+) -> (Vec<i64>, Option<i64>, Vec<String>) {
+    let read = |kind| {
+        let (operand, notes) = bind_recipe(
+            kind,
+            &[-1, -1, 2, 0, -1, 1, -1, 0, -1],
+            references,
+            before.clone(),
+            topology(&[(30, &[10], 6, 6), (32, &[20], 7, 7)]),
+        );
+        assert_eq!(operand.recipe_structure, None);
+        assert!(operand.transition_deleted_edge_slots.contains(&TREATED));
+        assert_eq!(
+            crate::design::edge_resolve::resolved_edge_operand(&operand),
+            operand.resolved_edge_slot
+        );
+        (operand.clause_edge_slots, operand.resolved_edge_slot, notes)
+    };
+    let fillet = read(DesignFeatureKind::Fillet);
+    assert_eq!(read(DesignFeatureKind::Chamfer), fillet);
+    fillet
+}
+
+const ONE_NAME_EACH: [Names<'static>; 2] = [&[("first", &[50])], &[("second", &[50])]];
+
+#[test]
+fn a_recipe_without_clauses_binds_the_treated_closed_edge_of_its_two_faces() {
+    let before = topology(&[
+        (30, &FACES, 6, 6),
+        (TREATED, &FACES, 5, 5),
+        (34, &[10], 8, 8),
+    ]);
+    let with_unbound_reference: [Names<'_>; 2] = [
+        &[("first", &[50, 60])],
+        &[("second", &[50]), ("lost", &[50])],
+    ];
+    for references in [ONE_NAME_EACH, with_unbound_reference] {
+        assert_eq!(
+            bind_without_clauses(&references, &before),
+            (vec![TREATED], Some(TREATED), Vec::new())
+        );
+    }
+}
+
+#[test]
+fn a_recipe_without_clauses_keeps_several_treated_closed_edges_as_candidates() {
+    let before = topology(&[(TREATED, &FACES, 5, 5), (34, &FACES, 6, 6)]);
+    assert_eq!(
+        bind_without_clauses(&ONE_NAME_EACH, &before),
+        (vec![TREATED, 34], None, Vec::new())
+    );
+}
+
+#[test]
+fn a_recipe_without_clauses_binds_no_open_edge() {
+    let before = topology(&[(30, &[10], 6, 6), (TREATED, &FACES, 5, 8)]);
+    assert_eq!(
+        bind_without_clauses(&ONE_NAME_EACH, &before),
+        (Vec::new(), None, Vec::new())
+    );
+}
+
+const INFERRED: &str = "history.edge-selection-inferred";
+
+#[test]
+fn a_recipe_without_clauses_whose_names_join_different_faces_is_inferred() {
+    let references: [Names<'_>; 2] = [&[("first", &[50]), ("second", &[50])], &[("second", &[50])]];
+    let one = topology(&[(30, &[10], 6, 6), (TREATED, &FACES, 5, 5)]);
+    assert_eq!(
+        bind_without_clauses(&references, &one),
+        (vec![TREATED], Some(TREATED), vec![INFERRED.to_owned()])
+    );
+    let two = topology(&[(TREATED, &FACES, 5, 5), (34, &FACES, 6, 6)]);
+    assert_eq!(
+        bind_without_clauses(&references, &two),
+        (vec![TREATED, 34], None, vec![INFERRED.to_owned(); 2])
+    );
 }
 
 const ASSUMED: &str = "feature.edge-recipe-one-side-zero-based-assumed";
@@ -248,10 +339,33 @@ fn a_one_clause_recipe_whose_fan_the_edge_does_not_match_stays_assumed() {
 }
 
 #[test]
-fn a_one_clause_recipe_selects_no_edge_from_two_treated_edges() {
-    let before = topology(&[(TREATED, &FACES, 5, 5), (34, &FACES, 6, 6)]);
-    assert_eq!(
-        bind(DesignFeatureKind::Fillet, [0, 1], before),
-        (None, Vec::new())
-    );
+fn the_axis_recipe_of_a_circular_pattern_binds_the_closed_edge_that_the_pattern_keeps() {
+    let program = [
+        0, -1, 2, 1, -1, 2, -1, 1, -1, 2, 1, -1, 2, -1, 1, 0, -1, 0, 0, -1, 1, 0, 2, 2, 2, 2, 1, 0,
+        1, 0,
+    ];
+    let references: [Names<'_>; 3] = [
+        &[("edge", &[50])],
+        &[("first", &[50])],
+        &[("second", &[50])],
+    ];
+    let one = [(30, &[10][..], 6, 6), (TREATED, &FACES[..], 5, 5)];
+    let two = [(TREATED, &FACES[..], 5, 5), (34, &FACES[..], 6, 6)];
+    for (edges, expected) in [(one, Some(TREATED)), (two, None)] {
+        for kind in [
+            DesignFeatureKind::CPattern,
+            DesignFeatureKind::CircularPattern,
+        ] {
+            let (operand, notes) = bind_recipe(
+                kind,
+                &program,
+                &references,
+                topology(&edges),
+                topology(&edges),
+            );
+            assert_eq!(operand.resolved_edge_slot, expected);
+            assert!(operand.recipe_reference_contexts.is_empty());
+            assert!(notes.is_empty());
+        }
+    }
 }

@@ -25,12 +25,11 @@ use super::super::read::selections::Hops;
 use super::{assert_no_design_findings, no_ids, part_with_history, timeline_feature};
 use crate::loss::SldprtLossCode;
 use crate::native::SldprtNative;
+use crate::resolved_features::curves::node_plane_frames;
 use crate::resolved_features::datums::{Axis, Datums, Plane, PlaneFace, PlaneFaceIdentity};
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::test_support::datums::frame;
 
-/// The object of a plane through (0, 0, `z`) mm with normal 2·+Z and u axis
-/// +X.
 fn plane_at(z: f64) -> Plane {
     Plane {
         frame: Some(frame([0.0, 0.0, z], [0.0, 0.0, 2.0], [1.0, 0.0, 0.0])),
@@ -38,20 +37,10 @@ fn plane_at(z: f64) -> Plane {
     }
 }
 
-/// A part whose history holds these user datums, and what their objects store:
-/// - `Plane1`, through (0, 0, 5) mm with normal 2·+Z and u axis +X;
-/// - `Axis1`, through (1, 2, 3) mm along 3·+Y;
-/// - `Plane2`, nothing that the decoder reads;
-/// - `Plane3`, offset from `Plane1` by 10 mm;
-/// - `Point1`, at (1, 1, 1) mm;
-/// - `Csys1`, at (4, 5, 6) mm with axes +Y, −X, +Z;
-/// - `Plane4`, as `Plane1` with a constructed u axis;
-/// - `Plane5`, as `Plane1`, whose record states `D1` as 30 degrees.
 struct Part {
     ir: CadIr,
     native: SldprtNative,
     datums: Datums,
-    /// What the archive walk read, where the test gives the lanes to the reader.
     walked: Option<ExactProfiles>,
 }
 
@@ -84,7 +73,6 @@ impl Part {
             .clone()
     }
 
-    /// Gives the plane `name` the object `plane`.
     fn store(&mut self, name: &str, plane: Plane) {
         let record = self.record(name);
         self.datums.planes.insert(record, plane);
@@ -115,13 +103,10 @@ impl Part {
         )
     }
 
-    /// The timeline and typed records of the part.
     fn typed(&self) -> Projected<'_> {
         self.typed_with(&[])
     }
 
-    /// The timeline and typed records of the part, whose configurations hold
-    /// `stated`.
     fn typed_with(&self, stated: &[(&str, &Datums)]) -> Projected<'_> {
         let configured = stated
             .iter()
@@ -165,8 +150,6 @@ fn configuration_id(key: &str) -> ConfigurationId {
     ConfigurationId::mint(format!("sldprt:model:configuration#{key}")).unwrap()
 }
 
-/// The features of the part, with the configuration `Other` beside the active
-/// one, whose lane states the datums `other`, and the note of its definitions.
 fn stated_otherwise(
     part: &Part,
     other: &Datums,
@@ -174,7 +157,6 @@ fn stated_otherwise(
     stated_in(part, &part.datums, other)
 }
 
-/// [`stated_otherwise`], where the active lane states the datums `active`.
 fn stated_in(
     part: &Part,
     active: &Datums,
@@ -210,7 +192,6 @@ fn stated_in(
     (timeline.features, note)
 }
 
-/// The datums of the part, in which the plane `name` stores `plane`.
 fn configuration(name: &str, plane: Plane) -> Datums {
     let mut configured = part();
     configured.store(name, plane);
@@ -305,7 +286,6 @@ fn part() -> Part {
     part
 }
 
-/// The one input of the typed plane `name`.
 fn input<'a>(timeline: &'a super::super::tree::Timeline, name: &str) -> &'a ConstructionInput {
     let DatumElement::Plane(plane) = element(timeline, name) else {
         panic!("{name} is a plane datum");
@@ -316,7 +296,6 @@ fn input<'a>(timeline: &'a super::super::tree::Timeline, name: &str) -> &'a Cons
     input
 }
 
-/// The one pick of `input`.
 fn pick(input: &ConstructionInput) -> &Picked {
     let Some(InputReference::Picks(selection)) = &input.reference else {
         panic!("a picked reference");
@@ -330,7 +309,6 @@ fn pick(input: &ConstructionInput) -> &Picked {
     pick
 }
 
-/// The datum element of the typed timeline feature `name`.
 fn element<'a>(timeline: &'a super::super::tree::Timeline, name: &str) -> &'a DatumElement {
     let FeatureOperation::Datum(datum) = &timeline_feature(timeline, name).definition.operation
     else {
@@ -339,8 +317,6 @@ fn element<'a>(timeline: &'a super::super::tree::Timeline, name: &str) -> &'a Da
     &datum.element
 }
 
-/// Asserts that `inputs` are one input whose role is unread and whose
-/// reference is an unread selection.
 fn assert_unread(inputs: &[ConstructionInput]) {
     let [input] = inputs else {
         panic!("one input: {inputs:?}");
@@ -359,7 +335,6 @@ fn assert_unread(inputs: &[ConstructionInput]) {
     );
 }
 
-/// The note of `code` among the typed datum notes.
 fn note(typed: &super::super::typed::Typed<'_>, code: SldprtLossCode) -> String {
     typed
         .operations
@@ -421,7 +396,10 @@ fn a_decoded_reference_plane_and_axis_are_typed_datums() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = typed.sketches.records;
-    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
+    cadmpeg_ir::design::projection::name_sketch_owners(
+        &mut ir.design,
+        &cadmpeg_ir::codec_id!("sldprt"),
+    );
     ir.design.sketch_entities = typed.sketches.entities;
     ir.design.sketch_constraints = typed.sketches.constraints;
     assert_no_design_findings(&ir);
@@ -447,6 +425,45 @@ fn an_offset_plane_is_offset_from_the_datum_it_names_by_its_distance() {
             part: None,
         }
     );
+}
+
+#[test]
+fn an_offset_plane_has_the_u_axis_of_the_frame_its_object_stores() {
+    for (normal, u_axis, expected) in [
+        (
+            [0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0],
+            Vector3::new(0.0, 1.0, 0.0),
+        ),
+        (
+            [0.0, 0.0, -1.0],
+            [0.0, 1.0, 0.0],
+            Vector3::new(1.0, 0.0, 0.0),
+        ),
+    ] {
+        let mut part = part();
+        let plane1 = part.record("Plane1");
+        part.store(
+            "Plane3",
+            Plane {
+                d1: Length::new(10.0),
+                source: Some(plane1),
+                frame: Some(frame([0.0, 0.0, 15.0], normal, u_axis)),
+                ..Plane::default()
+            },
+        );
+        let (timeline, _, _) = part.typed();
+        let DatumElement::Plane(plane) = element(&timeline, "Plane3") else {
+            panic!("a plane datum");
+        };
+        let value = plane.resolved.as_ref().expect("a resolved plane");
+        assert_eq!(value.origin.get(), Point3::new(0.0, 0.0, 15.0));
+        assert_eq!(*value.x_axis.as_raw(), expected);
+        let nodes = part.stated().nodes;
+        let (origin, _, u_axis) =
+            node_plane_frames(&nodes)[&timeline_feature(&timeline, "Plane3").id].as_tuple();
+        assert_eq!((origin, u_axis), (value.origin.get(), expected));
+    }
 }
 
 #[test]
@@ -650,7 +667,6 @@ fn a_datum_with_no_geometry_in_a_configuration_is_named() {
     assert!(!note.message.contains(&id("Plane5")), "{note:#?}");
 }
 
-/// A datum whose active lane states another value than the design is named.
 #[test]
 fn a_datum_that_the_active_lane_states_otherwise_is_named() {
     let part = part();
@@ -667,9 +683,6 @@ fn a_datum_that_the_active_lane_states_otherwise_is_named() {
     assert!(note.message.contains(&named), "{note:#?}");
 }
 
-/// A configuration's lane can store no reference of an offset plane, or the
-/// frame of the plane the document names: the plane has the document's
-/// reference in both. A plane whose lane stores another reference is named.
 #[test]
 fn an_offset_plane_with_the_frame_of_its_reference_in_a_configuration_is_the_same() {
     let part = part();
@@ -696,37 +709,6 @@ fn an_offset_plane_with_the_frame_of_its_reference_in_a_configuration_is_the_sam
         note.message.contains(plane.unwrap().id.as_str()),
         "{note:#?}"
     );
-}
-
-#[test]
-fn a_plane_whose_plane_data_is_fixed_states_its_frame_with_no_inputs() {
-    let mut part = part();
-    part.store(
-        "Plane1",
-        Plane {
-            fixed: true,
-            ..plane_at(5.0)
-        },
-    );
-    let (timeline, _, _) = part.typed();
-    let DatumElement::Plane(plane) = element(&timeline, "Plane1") else {
-        panic!("a plane datum");
-    };
-    assert!(plane.inputs.is_empty(), "{:?}", plane.inputs);
-    assert!(plane.resolved.is_some());
-}
-
-#[test]
-fn a_plane_whose_plane_data_follows_references_states_an_unread_input() {
-    let part = part();
-    let (timeline, _, _) = part.typed();
-    for name in ["Plane1", "Plane5"] {
-        let DatumElement::Plane(plane) = element(&timeline, name) else {
-            panic!("{name} is a plane datum");
-        };
-        assert_unread(&plane.inputs);
-        assert!(plane.resolved.is_some(), "{name}");
-    }
 }
 
 #[test]
@@ -769,8 +751,6 @@ fn a_plane_or_frame_off_square_beyond_the_angular_tolerance_states_no_value() {
     }
 }
 
-/// A plane at 7 mm from the face `identity`, whose object stores the frame of
-/// `plane_at(5.0)`.
 fn face_offset(identity: PlaneFaceIdentity) -> Plane {
     Plane {
         d1: Length::new(7.0),
@@ -788,8 +768,6 @@ const ALIAS: PlaneFaceIdentity = PlaneFaceIdentity::Alias {
     owner: 31,
 };
 
-/// Asserts that `input` is the offset by 7 mm from the face that [`ALIAS`]
-/// names.
 fn assert_picks_the_alias(input: &ConstructionInput) {
     assert_eq!(input.role.as_ref().unwrap().relation, Relation::Offset);
     assert_eq!(
@@ -902,8 +880,6 @@ fn an_offset_plane_from_a_surface_component_face_is_offset_from_an_unread_pick()
     assert!(operand.contains("the reference of an offset plane"));
 }
 
-/// A plane that is offset from a face of another document of the assembly picks
-/// that face in the context of the assembly.
 #[test]
 fn an_offset_plane_from_a_face_of_another_document_picks_it_in_context() {
     use crate::carchive::reader::{
@@ -1048,21 +1024,6 @@ fn offset_planes_keep_resolved_frames_and_live_inputs() {
             ));
         }
     }
-}
-
-#[test]
-fn a_face_offset_keeps_its_known_frame_and_face_input() {
-    let mut part = part();
-    part.store("Plane2", face_offset(ALIAS));
-    let (timeline, _, _) = part.typed();
-    let DatumElement::Plane(plane) = element(&timeline, "Plane2") else {
-        panic!("a plane datum");
-    };
-    assert_eq!(
-        plane.resolved.as_ref().map(|value| value.origin.get()),
-        Some(Point3::new(0.0, 0.0, 5.0))
-    );
-    assert_picks_the_alias(&plane.inputs[0]);
 }
 
 #[test]

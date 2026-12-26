@@ -10554,8 +10554,16 @@ value = [0x1, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x1, 0x0, 0
 
 [[record.gap]]
 offset = 176
-size = 16
-note = "The sixteen bytes at +176; their meaning is open item DR-1191."
+size = 12
+note = "The twelve bytes at +176; their meaning is open item DR-1191."
+
+[[record.field]]
+name = "merge"
+offset = 188
+type = "u32"
+source = "spec"
+anchor = "The u32 at +188 is the merge word"
+note = "`0` for a result of its own, `1` or `2` for a join."
 
 [[record.field]]
 name = "flags_tail"
@@ -14430,7 +14438,7 @@ anchor = "four-f32 LE tuple at `M+0x70`"
 
 [[record]]
 name = "parasolid_nurbs_curve_short"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs"
+parsed_by = "crates/cadmpeg-parasolid/src/records/primary.rs"
 kind = "byte"
 section = "2"
 anchor = "The NURBS_CURVE payload is 25 bytes"
@@ -14531,7 +14539,7 @@ anchor = "knot pointer at `+23`"
 
 [[record]]
 name = "parasolid_construction_prefix"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs"
+parsed_by = "crates/cadmpeg-parasolid/src/records/primary.rs"
 kind = "byte"
 section = "2"
 anchor = "A BODY-leading schema-13006 construction stream has an eight-byte prefix"
@@ -14888,176 +14896,6 @@ offset = 8
 type = "bytes[4]"
 source = "spec"
 anchor = "type-signature bytes 4 through 7 contain the native feature object ID"
-
-[[record]]
-name = "oleps_stream_header"
-kind = "byte"
-section = "8.1"
-anchor = "Its fixed header is byte-order u16"
-size = 28
-endianness = "little"
-
-[[record.field]]
-name = "byte_order"
-offset = 0
-type = "u16"
-source = "spec"
-anchor = "byte-order u16"
-value = 0xfffe
-
-[[record.field]]
-name = "version"
-offset = 2
-type = "u16"
-source = "spec"
-anchor = "version u16"
-
-[[record.field]]
-name = "system_identifier"
-offset = 4
-type = "u32"
-source = "spec"
-anchor = "system identifier u32"
-
-[[record.field]]
-name = "clsid"
-offset = 8
-type = "bytes[16]"
-source = "spec"
-anchor = "CLSID bytes[16]"
-
-[[record.field]]
-name = "section_count"
-offset = 24
-type = "u32"
-source = "spec"
-anchor = "section count u32"
-
-[[record]]
-name = "oleps_section_descriptor"
-kind = "byte"
-section = "8.1"
-anchor = "Each descriptor is FMTID bytes[16]"
-size = 20
-endianness = "little"
-
-[[record.field]]
-name = "fmtid"
-offset = 0
-type = "bytes[16]"
-source = "spec"
-anchor = "FMTID bytes[16]"
-
-[[record.field]]
-name = "section_offset"
-offset = 16
-type = "u32"
-source = "spec"
-anchor = "stream-relative section offset u32"
-
-[[record]]
-name = "oleps_property_set_header"
-kind = "byte"
-section = "8.1"
-anchor = "A property set begins with total size u32"
-size = 8
-endianness = "little"
-
-[[record.field]]
-name = "size"
-offset = 0
-type = "u32"
-source = "spec"
-anchor = "total size u32"
-
-[[record.field]]
-name = "property_count"
-offset = 4
-type = "u32"
-source = "spec"
-anchor = "property count u32"
-
-[[record]]
-name = "oleps_property_identifier_offset"
-kind = "byte"
-section = "8.1"
-anchor = "Each property-directory entry is PID u32"
-size = 8
-endianness = "little"
-
-[[record.field]]
-name = "pid"
-offset = 0
-type = "u32"
-source = "spec"
-anchor = "PID u32"
-
-[[record.field]]
-name = "value_offset"
-offset = 4
-type = "u32"
-source = "spec"
-anchor = "set-relative value offset u32"
-
-[[record]]
-name = "oleps_typed_value_header"
-kind = "byte"
-section = "8.1"
-anchor = "A typed value begins with type u16"
-size = 4
-endianness = "little"
-
-[[record.field]]
-name = "type"
-offset = 0
-type = "u16"
-source = "spec"
-anchor = "type u16"
-
-[[record.field]]
-name = "padding"
-offset = 2
-type = "u16"
-source = "spec"
-anchor = "zero padding u16"
-value = 0
-
-[[record]]
-name = "oleps_dictionary_header"
-kind = "byte"
-section = "8.1"
-anchor = "PID 0 instead begins with dictionary-entry count u32"
-size = 4
-endianness = "little"
-
-[[record.field]]
-name = "entry_count"
-offset = 0
-type = "u32"
-source = "spec"
-anchor = "dictionary-entry count u32"
-
-[[record]]
-name = "oleps_dictionary_entry_prefix"
-kind = "byte"
-section = "8.1"
-anchor = "A dictionary entry starts with PID u32"
-size = 8
-endianness = "little"
-
-[[record.field]]
-name = "pid"
-offset = 0
-type = "u32"
-source = "spec"
-anchor = "PID u32"
-
-[[record.field]]
-name = "name_length"
-offset = 4
-type = "u32"
-source = "spec"
-anchor = "name length u32"
 
 [[record]]
 name = "parasolid_terminal"
@@ -15428,91 +15266,6 @@ offset = 84
 type = "f64[3]"
 source = "spec"
 anchor = "signed unit normal at +84"
-
-[[record]]
-name = "compact_line_reference_terminated_eight"
-kind = "byte"
-section = "2"
-anchor = "exactly eight finite f64 values in a 136-byte token-terminated record"
-size = 136
-endianness = "little"
-
-[[record.field]]
-name = "handles"
-offset = 0
-type = "bytes[8]"
-source = "spec"
-anchor = "Its handle pair is at +0"
-
-[[record.field]]
-name = "zero_at_8"
-offset = 8
-type = "u32"
-source = "spec"
-anchor = "zero u32 at +8"
-
-[[record.field]]
-name = "version"
-offset = 12
-type = "u32"
-source = "spec"
-anchor = "nonzero version number at +12"
-
-[[record.field]]
-name = "prefix_zero"
-offset = 16
-type = "bytes[8]"
-source = "spec"
-anchor = "eight zero bytes at +16"
-
-[[record.field]]
-name = "leading_scalars"
-offset = 24
-type = "f64[5]"
-source = "spec"
-anchor = "Five leading scalar values start at +24"
-
-[[record.field]]
-name = "direction"
-offset = 64
-type = "f64[3]"
-source = "spec"
-anchor = "the unit xyz direction starts at +64"
-
-[[record.field]]
-name = "zero_trailer"
-offset = 88
-type = "bytes[14]"
-source = "spec"
-anchor = "Fourteen zero bytes start at +88"
-
-[[record.field]]
-name = "first_one"
-offset = 102
-type = "u32"
-source = "spec"
-anchor = "u32 values `1` and `1` are at +102 and +106"
-
-[[record.field]]
-name = "second_one"
-offset = 106
-type = "u32"
-source = "spec"
-anchor = "u32 values `1` and `1` are at +102 and +106"
-
-[[record.field]]
-name = "zero_tail"
-offset = 110
-type = "bytes[24]"
-source = "spec"
-anchor = "24 zero bytes start at +110"
-
-[[record.field]]
-name = "terminal"
-offset = 134
-type = "u16"
-source = "spec"
-anchor = "a non-sentinel high-bit u16 instance token is at +134"
 
 [[record]]
 name = "relation_row_header"
@@ -16054,7 +15807,7 @@ offset = 8
 type = "bytes[2]"
 source = "spec"
 anchor = "has the fields of `compact_component_plane_frame`"
-value = [0, 0]
+note = "Zero, or the u16 handle of the plane object where the source is not zero."
 
 [[record.field]]
 name = "selector"
@@ -17513,10 +17266,56 @@ type = "f64"
 source = "spec"
 anchor = "The section diameter f64 is in metres"
 
+[[record.field]]
+name = "scale"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "The options hold f64 `1` at +8"
+value = 1.0
+
+[[record.field]]
+name = "thin"
+offset = 35
+type = "u8"
+source = "spec"
+anchor = "a thin byte (`0` or `1`) at +35"
+
+[[record.field]]
+name = "thickness"
+offset = 36
+type = "f64"
+source = "spec"
+anchor = "the wall thickness as an f64 in metres at +36"
+
+[[record.field]]
+name = "second_thickness"
+offset = 44
+type = "f64"
+source = "spec"
+anchor = "a second f64 thickness at +44"
+
+[[record.field]]
+name = "wall_type"
+offset = 52
+type = "u32"
+source = "spec"
+anchor = "the u32 wall type at +52"
+
 [[record.gap]]
 offset = 0
-size = 86
-note = "Sweep options before the section fields."
+size = 8
+note = "Sweep options before the f64 1."
+
+[[record.gap]]
+offset = 16
+size = 19
+note = "Sweep options between the f64 1 and the thin byte."
+
+[[record.gap]]
+offset = 56
+size = 30
+note = "Sweep options between the wall type and the section fields."
 
 [[record.gap]]
 offset = 98
@@ -22102,6 +21901,64 @@ note = "The second table starts after the first table and the u32 that a nonzero
 path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs"
 contains = "objat(reader, rest + rest_table::LEN)"
 note = "The next object opens at the end of the second table, which places the end of the block tail."
+
+[[record]]
+name = "sketch_pattern_reference_tail"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
+size = 54
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/patterns/sketch.rs"
+
+[[record.field]]
+name = "zero_prefix"
+offset = 0
+type = "bytes[12]"
+source = "spec"
+anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
+
+[[record.field]]
+name = "kind"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
+
+[[record.field]]
+name = "separator"
+offset = 16
+type = "u16"
+source = "spec"
+anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
+
+[[record.field]]
+name = "x"
+offset = 18
+type = "f64"
+source = "spec"
+anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
+
+[[record.field]]
+name = "y"
+offset = 26
+type = "f64"
+source = "spec"
+anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
+
+[[record.field]]
+name = "z"
+offset = 34
+type = "f64"
+source = "spec"
+anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
+
+[[record.field]]
+name = "zero_tail"
+offset = 42
+type = "bytes[12]"
+source = "spec"
+anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
 
 [[record]]
 name = "three_sentinel_box_block"

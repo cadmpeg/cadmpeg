@@ -33,15 +33,16 @@ use crate::design::ids::{
 use crate::design::names::{InstanceIndex, NativeName};
 use crate::design::options::{NativeOptions, ProjectionDirection};
 use crate::design::selection::{BoundaryUse, OrderedSelection, PrincipalEntity, SetSelection};
+use crate::geometry::analytic::LineCurve;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::geometry::InlineCurve;
 use crate::ids::Identity;
-use crate::math::{portable::Portable, Point2};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 use crate::topology::IncreasingParameterInterval;
 use crate::transform::Transform2;
-use crate::units::FinitePoint3;
-use crate::units::{FinitePoint2, UnitVector2, UnitVector3};
+use crate::units::{FinitePoint2, FinitePoint3, FiniteVector3, UnitVector2, UnitVector3};
+
+mod planar;
 
 /// A planar sketch: entities in sketch coordinates on a placed plane.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -136,6 +137,17 @@ pub enum SketchPlane {
     /// instances in other sketches place.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
     Block,
+}
+
+impl SketchPlane {
+    /// The normal of the solved plane frame.
+    #[must_use]
+    pub fn normal(&self) -> Option<UnitVector3> {
+        match self {
+            Self::Placed(construction) => construction.resolved.as_ref().map(|frame| frame.z_axis),
+            Self::Block => None,
+        }
+    }
 }
 
 /// A spatial sketch: entities in the coordinates of its definition. It has
@@ -616,46 +628,6 @@ pub enum PlanarCurve {
     Spatial(SpatialCurve),
 }
 
-impl PlanarCurve {
-    /// The point that `role` names on the curve: an end of a segment or an
-    /// arc, or the center of a circle, an arc, an ellipse, or a hyperbola.
-    /// `None` for every other role, and for an end of another curve.
-    #[must_use]
-    pub fn role_point(&self, role: &DefiningRole) -> Option<Point2> {
-        match (self, role) {
-            (Self::Line { start, .. }, DefiningRole::Start) => Some(start.get()),
-            (Self::Line { end, .. }, DefiningRole::End) => Some(end.get()),
-            (
-                Self::Circle { center, .. }
-                | Self::Arc { center, .. }
-                | Self::Ellipse { center, .. }
-                | Self::Hyperbola { center, .. },
-                DefiningRole::Center,
-            ) => Some(center.get()),
-            (
-                Self::Arc {
-                    center,
-                    radius,
-                    start,
-                    end,
-                },
-                DefiningRole::Start | DefiningRole::End,
-            ) => {
-                let angle = if matches!(role, DefiningRole::Start) {
-                    start.get()
-                } else {
-                    end.get()
-                };
-                Some(Point2 {
-                    u: radius.get().mul_add(angle.portable_cos(), center.u),
-                    v: radius.get().mul_add(angle.portable_sin(), center.v),
-                })
-            }
-            _ => None,
-        }
-    }
-}
-
 /// The axes of an ellipse. Its point at the parameter `t` is the center plus
 /// `radii[0]` times `cos t` along the direction at `angle`, plus `radii[1]`
 /// times `sin t` along that direction turned a quarter counterclockwise.
@@ -736,6 +708,20 @@ pub struct BoundedCurve {
         deserialize_with = "deserialize_range"
     )]
     pub range: Option<IncreasingParameterInterval>,
+}
+
+impl BoundedCurve {
+    /// The line from `start` to `end`, with the length from `start` as its
+    /// parameter. `None` where the two points have no distance.
+    #[must_use]
+    pub fn segment(start: FinitePoint3, end: FinitePoint3) -> Option<Self> {
+        let along = end.get().vector_from(start.get());
+        let direction = UnitVector3::normalized_nonzero(FiniteVector3::new(along)?)?;
+        Some(Self {
+            carrier: InlineCurve::Line(LineCurve::new(start, direction)),
+            range: Some(IncreasingParameterInterval::new([0.0, along.norm()])?),
+        })
+    }
 }
 
 /// A spline through its fit points, the point entities with `Fit(0)` to
@@ -1849,3 +1835,6 @@ cadmpeg_core::named_optional_field!(deserialize_tracking<T>, T, "tracking");
 cadmpeg_core::named_optional_field!(deserialize_vertical<T>, T, "vertical");
 cadmpeg_core::named_optional_field!(deserialize_vertical_box<T>, T, "vertical_box");
 cadmpeg_core::named_optional_field!(deserialize_width_factor<T>, T, "width_factor");
+
+#[cfg(test)]
+mod tests;

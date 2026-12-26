@@ -3,11 +3,10 @@
 
 use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{
-    CompoundClassId, CompoundDeviation, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot,
-    CompoundStreamEntry,
+    CompoundClassId, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
 };
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, ResourceLimit, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
@@ -17,20 +16,15 @@ use cadmpeg_ir::{ContainerKind, ContainerSummary};
 use crate::dialect;
 use crate::loss::IronCadLossCode;
 
-/// Stream that holds the kernel record tree.
 pub(crate) const BREP_DATA: &str = "Brep Data";
 
-/// The stream that holds the part and assembly records.
 pub(crate) const PUBLIC_ACCESS: &str = "Public Access";
 
-/// The stream that holds the scene objects.
 pub(crate) const SHAPE_CONTENTS: &str = "Shape Contents";
 
-/// Root streams that identify a scene, with [`BREP_DATA`].
-const SHAPE_DATA: &str = "Shape Data";
+pub(crate) const SHAPE_DATA: &str = "Shape Data";
 pub(crate) const DOCUMENT_DATA: &str = "Document Data";
 
-/// Root storage class of a scene.
 pub(crate) const SCENE_CLASS: CompoundClassId = CompoundClassId::from_guid(
     0x0002_c52b,
     0x0000,
@@ -38,10 +32,11 @@ pub(crate) const SCENE_CLASS: CompoundClassId = CompoundClassId::from_guid(
     [0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
 );
 
-/// Whether a directory is that of a scene; `has` states whether it holds a
-/// path.
 fn evidence(has: impl Fn(&str) -> bool, class: CompoundClassId) -> bool {
-    class == SCENE_CLASS && has(BREP_DATA) && has(SHAPE_DATA) && has(DOCUMENT_DATA)
+    class == SCENE_CLASS
+        && has(SHAPE_DATA)
+        && has(DOCUMENT_DATA)
+        && (has(BREP_DATA) || has(SHAPE_CONTENTS))
 }
 
 pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confidence, CodecError> {
@@ -60,15 +55,7 @@ pub(crate) fn open<'a>(
     root: View<'a>,
 ) -> Result<CompoundSnapshot<'a>, CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
-    if !evidence(
-        |path| {
-            snapshot
-                .entries()
-                .iter()
-                .any(|entry| entry.path().eq_ignore_ascii_case(path))
-        },
-        snapshot.root_class(),
-    ) {
+    if !evidence(|path| snapshot.entry(path).is_some(), snapshot.root_class()) {
         return Err(CodecError::WrongFormat(
             "IronCAD scene streams or root class are absent".into(),
         ));
@@ -76,7 +63,6 @@ pub(crate) fn open<'a>(
     Ok(snapshot)
 }
 
-/// Reads the root stream `name`. `None` for a stream that is absent or given up.
 pub(crate) fn read<'a, T>(
     streams: &mut StreamLedger<'a>,
     ctx: &DecodeContext<'a>,
@@ -97,8 +83,6 @@ pub(crate) fn read<'a, T>(
     Ok(result.ok())
 }
 
-/// Lists the streams that no reader took. States the deviations of the
-/// container and the streams given up.
 pub(crate) fn reports<'a>(
     mut streams: StreamLedger<'a>,
     ctx: &DecodeContext<'a>,
@@ -107,13 +91,51 @@ pub(crate) fn reports<'a>(
     streams.inventory_rest(snapshot, stream_part)?;
     let damaged = streams.damaged().collect::<Vec<_>>();
     let losses = snapshot
-        .deviations()
-        .filter(|deviation| {
-            !matches!(deviation, CompoundDeviation::StreamChainBroken(id) if damaged.contains(id))
-        })
-        .map(|deviation| IronCadLossCode::ContainerNoncanonical.note(deviation.description()))
+        .deviation_notes(|id| damaged.contains(&id))
+        .map(|note| IronCadLossCode::ContainerNoncanonical.note(note))
         .collect();
     Ok((losses, streams.give_ups(ctx, true)?))
+}
+
+/// What `state` makes of the stream `name`, which the scene does not need, in
+/// the budget that the scene leaves. A stream that does not open and one that
+/// `state` refuses are charged with the reason. An absent, empty or damaged
+/// stream is left to the stream inventory.
+pub(crate) fn spare_stream<'a, T>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &CompoundSnapshot<'a>,
+    name: &str,
+    losses: &mut Vec<LossNote>,
+    state: impl FnOnce(View<'a>) -> Result<Result<T, String>, CodecError>,
+) -> Result<Option<T>, CodecError> {
+    let Some(entry) = snapshot.stream(name) else {
+        return Ok(None);
+    };
+    let length = entry.logical_size();
+    if length == 0 || entry.chain_error().is_some() {
+        return Ok(None);
+    }
+    let stated = match ctx.run_part(|| snapshot.open_part(ctx, entry))? {
+        Ok(stream) => state(stream)?,
+        Err(error) => Err(format!("the stream does not open ({error})")),
+    };
+    match stated {
+        Ok(stated) => Ok(Some(stated)),
+        Err(reason) => {
+            losses.push(IronCadLossCode::SceneStreamsPending.note(format!(
+                "stream `{name}` of {length} bytes is not decoded: {reason}"
+            )));
+            Ok(None)
+        }
+    }
+}
+
+/// The reason that `limit` keeps `what` of a spare stream out of the model.
+pub(crate) fn unheld(limit: &ResourceLimit, what: &str) -> String {
+    format!(
+        "the {} budget left by the scene cannot hold {what}",
+        limit.dimension.as_str()
+    )
 }
 
 fn stream_part<'a>(entry: &CompoundStreamEntry, bytes: &'a [u8]) -> Part<'a> {

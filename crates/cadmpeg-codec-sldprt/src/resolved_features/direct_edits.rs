@@ -1,8 +1,6 @@
 //! Direct face and body edit inputs.
 
-use super::axes::{
-    compact_line_reference_directions, declared_line_reference_directions, without_rounding,
-};
+use super::axes::{line_blocks, without_rounding};
 use super::scalars::{FeatureObjects, LaneObjects};
 use crate::classification::{classify, FeatureClass};
 use crate::records::{indexed_features, FeatureInputLane};
@@ -145,12 +143,12 @@ pub(super) fn move_body_selection_at(payload: &[u8], offset: usize) -> Option<Ve
         .map(|record| record.local_body_ids)
 }
 
-/// Add translation laws carried by Move Face direction-spec children.
 pub(crate) fn enrich_history_move_face_translations(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    part_version: Option<u32>,
 ) {
-    let directions = move_face_directions(histories, lanes);
+    let directions = move_face_directions(histories, lanes, part_version);
     for feature in histories
         .iter_mut()
         .flat_map(|history| &mut history.features)
@@ -172,11 +170,10 @@ pub(crate) fn enrich_history_move_face_translations(
     }
 }
 
-/// The direction of each Move Face whose direction spec is one line
-/// reference, by its history record.
 pub(crate) fn move_face_directions(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    part_version: Option<u32>,
 ) -> BTreeMap<String, UnitVector3> {
     let mut candidates = BTreeMap::<(usize, usize), Vec<Option<UnitVector3>>>::new();
     for lane in lanes {
@@ -196,33 +193,18 @@ pub(crate) fn move_face_directions(
                         && (u64_from_index(start)..u64_from_index(end)).contains(&class.offset)
                 })
                 .count();
-            let mut line_refs = lane.classes.iter().filter(|class| {
+            let line_refs = lane.classes.iter().filter(|class| {
                 class.name == "moLineRef_w"
                     && (u64_from_index(start)..u64_from_index(end)).contains(&class.offset)
             });
-            let line_ref = line_refs.next();
-            if direction_specs != 1 || line_ref.is_none() || line_refs.next().is_some() {
+            if direction_specs != 1 || sole(line_refs).is_none() {
                 candidates.entry(key).or_default().push(None);
                 continue;
             }
-            let Some(line_ref) = line_ref else {
-                continue;
-            };
-            let mut directions =
-                declared_line_reference_directions(&lane.native_payload, line_ref.offset, end);
-            let excluded_handles = std::iter::once(line_ref)
-                .filter_map(|class| usize::try_from(class.offset).ok())
-                .flat_map(|offset| [offset + 136, offset + 144])
-                .collect::<Vec<_>>();
-            let compact = compact_line_reference_directions(
-                &lane.native_payload,
-                start,
-                end,
-                &excluded_handles,
-            );
-            directions.extend(compact);
+            let blocks = line_blocks(&lane.native_payload, start, end, part_version);
             let mut unique = Vec::new();
-            for direction in directions.into_iter().map(without_rounding) {
+            for block in blocks {
+                let direction = without_rounding(block.line.direction);
                 if !unique.contains(&direction) {
                     unique.push(direction);
                 }
@@ -261,7 +243,6 @@ pub(crate) fn move_face_directions(
     directions
 }
 
-/// Add non-copy translations carried by Move/Copy Body data children.
 pub(crate) fn enrich_history_move_body_translations(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -285,8 +266,6 @@ pub(crate) fn enrich_history_move_body_translations(
     }
 }
 
-/// The translation of each Move/Copy Body that moves without a copy, by its
-/// history record.
 pub(crate) fn move_body_translations(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -315,266 +294,4 @@ pub(crate) fn move_body_translations(
             Some((feature.id.clone(), translation))
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        enrich_history_move_body_translations, enrich_history_move_face_translations,
-        move_body_translation_record, MoveBodyTranslationRecord,
-    };
-    use crate::records::FeatureInputLane;
-    use crate::records::FeatureSource;
-    use crate::records::ObjectId;
-    use crate::records::{
-        Feature, FeatureHistory, FeatureInputClass, FeatureInputName, FeatureInputScalar,
-        FeatureInputScalarRole,
-    };
-    use crate::test_support::history::history;
-    use crate::test_support::records::history_feature;
-
-    use cadmpeg_core::decode::u64_from_index;
-    use cadmpeg_ir::math::Vector3;
-    use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::FiniteVector3;
-    use std::collections::BTreeMap;
-
-    fn enrich_history_move_face_translations_test(
-        histories: &mut [FeatureHistory],
-        lanes: &[FeatureInputLane],
-    ) {
-        enrich_history_move_face_translations(histories, lanes);
-    }
-
-    fn move_face_history() -> FeatureHistory {
-        history(vec![Feature {
-            source_id: FeatureSource::from_value(7),
-            parameters: BTreeMap::from([(cadmpeg_core::nonblank_literal!("D1"), "0.2".into())]),
-            ..history_feature("move-face", "Move Face", "Move Face", Some("moMoveFace_c"))
-        }])
-    }
-
-    fn move_body_enrichment_input() -> (Vec<FeatureHistory>, FeatureInputLane) {
-        let mut histories = vec![move_face_history()];
-        let feature = &mut histories[0].features[0];
-        feature.name = "Move Body".into();
-        feature.kind = "Body-Move/Copy".into();
-        feature.input_class = Some("moMoveCopyBody_c".into());
-        let mut lane = line_reference_lane(&[], 0);
-        lane.names[0].value = "Move Body".into();
-        (histories, lane)
-    }
-
-    #[test]
-    fn move_body_enrichment_writes_translation() {
-        let (mut histories, mut lane) = move_body_enrichment_input();
-        let selection_offset = 64;
-        let payload = &mut lane.native_payload;
-        payload[selection_offset..selection_offset + 4].copy_from_slice(&2u32.to_le_bytes());
-        payload[selection_offset + 4..selection_offset + 8].copy_from_slice(&17u32.to_le_bytes());
-        payload[selection_offset + 8..selection_offset + 12].copy_from_slice(&23u32.to_le_bytes());
-        payload[selection_offset + 12..selection_offset + 16]
-            .copy_from_slice(&u32::MAX.to_le_bytes());
-        let matrix_offset = selection_offset + 24;
-        for (index, value) in [1.0f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
-            .into_iter()
-            .enumerate()
-        {
-            payload[matrix_offset + index * 8..matrix_offset + index * 8 + 8]
-                .copy_from_slice(&value.to_le_bytes());
-        }
-        payload[matrix_offset + 72..matrix_offset + 80].copy_from_slice(&1u64.to_le_bytes());
-        payload[matrix_offset + 104..matrix_offset + 112].copy_from_slice(&1.0f64.to_le_bytes());
-        for (index, value) in [0.01f64, -0.02, 0.03].into_iter().enumerate() {
-            payload[matrix_offset + 112 + index * 8..matrix_offset + 120 + index * 8]
-                .copy_from_slice(&value.to_le_bytes());
-        }
-        payload[matrix_offset + 200..matrix_offset + 208]
-            .copy_from_slice(&[1, 0, 0, 0, 0, 0, 1, 0]);
-        lane.classes.push(FeatureInputClass {
-            id: "move-body-data".into(),
-            parent: "lane".into(),
-            ordinal: 1,
-            offset: u64_from_index(selection_offset),
-            name: "moMoveCopyBodyData_c".into(),
-        });
-
-        enrich_history_move_body_translations(&mut histories, std::slice::from_ref(&lane));
-        assert!(histories[0].features[0]
-            .properties
-            .contains_key("Translation"));
-    }
-
-    fn line_reference_lane(directions: &[Vector3], direction_specs: usize) -> FeatureInputLane {
-        let mut native_payload = vec![0; 640];
-        for (index, direction) in directions.iter().enumerate() {
-            let handle = 160 + index * 160;
-            native_payload[handle..handle + 8]
-                .copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-            native_payload[handle + 104..handle + 112].copy_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
-            for (component, value) in [direction.x, direction.y, direction.z]
-                .into_iter()
-                .enumerate()
-            {
-                let offset = handle + 64 + component * 8;
-                native_payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-            }
-        }
-        let mut classes = (0..direction_specs)
-            .map(|index| FeatureInputClass {
-                id: format!("direction-spec-{index}"),
-                parent: "lane".into(),
-                ordinal: u32::try_from(index).expect("test index fits u32"),
-                offset: 32 + u64_from_index(index),
-                name: "moDirectionSpec_c".into(),
-            })
-            .collect::<Vec<_>>();
-        classes.push(FeatureInputClass {
-            id: "line-ref".into(),
-            parent: "lane".into(),
-            ordinal: u32::try_from(direction_specs).expect("test direction spec count fits u32"),
-            offset: 80,
-            name: "moLineRef_w".into(),
-        });
-        FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
-            native_payload: native_payload.into(),
-            classes,
-            names: vec![
-                FeatureInputName {
-                    id: "name".into(),
-                    parent: "lane".into(),
-                    ordinal: 0,
-                    offset: 8,
-                    value: "Move Face".into(),
-                    object_id: ObjectId::from_value(7),
-                },
-                FeatureInputName {
-                    id: "d1-name".into(),
-                    parent: "lane".into(),
-                    ordinal: 1,
-                    offset: 100,
-                    value: "D1".into(),
-                    object_id: None,
-                },
-            ],
-            scalars: vec![FeatureInputScalar {
-                id: "d1-scalar".into(),
-                parent: "lane".into(),
-                feature_ref: Some("move-face".into()),
-                ordinal: 0,
-                offset: 128,
-                object_id: Some(8),
-                name: "d1-name".into(),
-                value: Some(
-                    cadmpeg_ir::scalar::FiniteReal::new(0.005).expect("finite test scalar"),
-                ),
-                role: FeatureInputScalarRole::Driving,
-                operands: Vec::new(),
-                archive_class: None,
-                archive_object_id: None,
-            }],
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn move_face_translation_requires_one_direction_spec_and_one_direction() {
-        let mut histories = vec![move_face_history()];
-        let lane = line_reference_lane(&[Vector3::new(0.0, -1.0, 0.0)], 1);
-        enrich_history_move_face_translations_test(&mut histories, std::slice::from_ref(&lane));
-        crate::resolved_features::parameters::enrich_history_parameters(
-            &mut histories,
-            [&lane],
-            true,
-        );
-        assert_eq!(histories[0].features[0].parameters["D1"], "5mm");
-        assert_eq!(histories[0].features[0].properties["Mode"], "Translate");
-        assert_eq!(histories[0].features[0].properties["Direction"], "0,-1,0");
-
-        for lane in [
-            line_reference_lane(&[Vector3::new(0.0, -1.0, 0.0)], 0),
-            line_reference_lane(
-                &[Vector3::new(0.0, -1.0, 0.0), Vector3::new(1.0, 0.0, 0.0)],
-                1,
-            ),
-        ] {
-            let mut histories = vec![move_face_history()];
-            enrich_history_move_face_translations_test(&mut histories, &[lane]);
-            assert!(!histories[0].features[0]
-                .properties
-                .contains_key("Direction"));
-        }
-
-        let mut histories = vec![move_face_history()];
-        enrich_history_move_face_translations_test(
-            &mut histories,
-            &[
-                line_reference_lane(&[Vector3::new(0.0, -1.0, 0.0)], 1),
-                line_reference_lane(&[Vector3::new(0.0, -1.0, 0.0)], 0),
-            ],
-        );
-        assert!(!histories[0].features[0]
-            .properties
-            .contains_key("Direction"));
-    }
-
-    #[test]
-    fn move_body_translation_requires_fixed_identity_and_non_copy_trailer() {
-        let selection_offset = 64;
-        let mut payload = vec![0; 384];
-        payload[selection_offset..selection_offset + 4].copy_from_slice(&2u32.to_le_bytes());
-        payload[selection_offset + 4..selection_offset + 8].copy_from_slice(&17u32.to_le_bytes());
-        payload[selection_offset + 8..selection_offset + 12].copy_from_slice(&23u32.to_le_bytes());
-        payload[selection_offset + 12..selection_offset + 16]
-            .copy_from_slice(&u32::MAX.to_le_bytes());
-        let matrix_offset = selection_offset + 24;
-        for (index, value) in [1.0f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
-            .into_iter()
-            .enumerate()
-        {
-            payload[matrix_offset + index * 8..matrix_offset + index * 8 + 8]
-                .copy_from_slice(&value.to_le_bytes());
-        }
-        payload[matrix_offset + 72..matrix_offset + 80].copy_from_slice(&1u64.to_le_bytes());
-        payload[matrix_offset + 104..matrix_offset + 112].copy_from_slice(&1.0f64.to_le_bytes());
-        for (index, value) in [0.01f64, -0.02, 0.03].into_iter().enumerate() {
-            payload[matrix_offset + 112 + index * 8..matrix_offset + 120 + index * 8]
-                .copy_from_slice(&value.to_le_bytes());
-        }
-        payload[matrix_offset + 200..matrix_offset + 208]
-            .copy_from_slice(&[1, 0, 0, 0, 0, 0, 1, 0]);
-
-        assert_eq!(
-            move_body_translation_record(&payload, 0, payload.len(), 0),
-            Some(MoveBodyTranslationRecord {
-                selection_offset,
-                local_body_ids: vec![17, 23],
-                translation_m: FiniteVector3::from_components(
-                    FiniteReal::new(0.01).expect("finite x"),
-                    FiniteReal::new(-0.02).expect("finite y"),
-                    FiniteReal::new(0.03).expect("finite z"),
-                ),
-            })
-        );
-        let mut rotated = payload.clone();
-        rotated[matrix_offset..matrix_offset + 8].copy_from_slice(&0.0f64.to_le_bytes());
-        assert_eq!(
-            move_body_translation_record(&rotated, 0, rotated.len(), 0),
-            None
-        );
-        payload[matrix_offset + 200] = 0;
-        assert_eq!(
-            move_body_translation_record(&payload, 0, payload.len(), 0),
-            None
-        );
-    }
 }

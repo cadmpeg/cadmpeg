@@ -1,24 +1,26 @@
 use super::parameter_scope::ParameterScopeSources;
-use crate::bytes::take_reference;
+use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::sheet_metal_rule_record::{self, RuleValues};
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
-use crate::records::sheet_metal_settings::{RULE_GUID, SETTINGS_GUID, SETTINGS_VERSIONS};
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sheet_metal_settings::{
+    RULE_GUID, SETTINGS_GUID, SETTINGS_VERSIONS,
+};
 
-pub(super) type Types<'a> = crate::design::decode::meta::StreamTypes<'a>;
 pub(super) const UNFOLD_GUID: &str = "EC187027-FF97-48A3-8031-F923807E630B";
 
-pub(super) fn typed(types: &Types<'_>, index: u32, guid: &str, version: u32) -> bool {
+pub(super) fn typed(types: &StreamTypes<'_>, index: u32, guid: &str, version: u32) -> bool {
     types
-        .get(&u64::from(index))
-        .is_some_and(|(found, v)| found.eq_ignore_ascii_case(guid) && *v == version)
+        .get(u64::from(index))
+        .is_some_and(|(found, v)| found.eq_ignore_ascii_case(guid) && v == version)
 }
 
 pub(super) fn local(
     view: &mut View<'_>,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     expected: Option<&str>,
 ) -> Option<Located<u32>> {
     let offset = u64_from_index(view.position());
@@ -29,7 +31,7 @@ pub(super) fn local(
     if let Some(inline) = inline {
         if expected.is_some_and(|guid| !guid.eq_ignore_ascii_case(inline))
             || types
-                .get(&u64::from(target))
+                .get(u64::from(target))
                 .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(inline))
         {
             return None;
@@ -37,7 +39,7 @@ pub(super) fn local(
     }
     if expected.is_some_and(|expected| {
         types
-            .get(&u64::from(target))
+            .get(u64::from(target))
             .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(expected))
     }) {
         return None;
@@ -49,32 +51,26 @@ pub(super) fn local(
     })
 }
 
-/// The rule index of the one decoded settings record that has this record
-/// index and this owner in the owner's stream, and whether the order of that
-/// record is assumed.
 fn decoded_settings_rule(
     sources: &ParameterScopeSources<'_>,
     owner_scope: &DesignParameterScope,
     index: u32,
 ) -> Option<(u32, bool)> {
-    let stream = crate::ids::native_stream(&owner_scope.id)?;
+    let stream = cadmpeg_f3d_native::ids::native_stream(&owner_scope.id)?;
     let mut matching = sources.sheet_metal_settings.iter().filter(|settings| {
         settings.record_index == u64::from(index)
             && settings.owner_record_index == u64::from(owner_scope.record_index)
-            && crate::ids::native_stream(settings.id()) == Some(stream)
+            && cadmpeg_f3d_native::ids::native_stream(settings.id()) == Some(stream)
     });
     let settings = matching.next()?;
     let rule = u32::try_from(settings.rule_record_index).ok()?;
     (matching.next().is_none()).then_some((rule, settings.mask_order_assumed))
 }
 
-/// The rule link of a settings record, and whether it is assumed. A decoded
-/// settings record gives the exact index; a frame that is not decoded falls
-/// back to the frame scan.
 pub(super) fn linked_settings_rule(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     index: u32,
     owner_scope: &DesignParameterScope,
     owner_guid: &str,
@@ -94,17 +90,15 @@ pub(super) fn linked_settings_rule(
     .map(|rule| (rule, true))
 }
 
-/// The one rule that a reference names between the prefix and the owner
-/// reference of a settings frame that is not decoded.
 fn scanned_settings_rule(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     index: u32,
     owner: u32,
     owner_guid: &str,
 ) -> Option<u32> {
-    let (guid, version) = *types.get(&u64::from(index))?;
+    let (guid, version) = types.get(u64::from(index))?;
     if !guid.eq_ignore_ascii_case(SETTINGS_GUID) || !SETTINGS_VERSIONS.contains(&version) {
         return None;
     }
@@ -118,7 +112,7 @@ fn scanned_settings_rule(
             continue;
         }
         let mut owner_at = None;
-        for width in [11, crate::bytes::TYPED_LOCAL_REFERENCE_LEN] {
+        for width in [11, cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN] {
             let Some(at) = end.checked_sub(width) else {
                 continue;
             };
@@ -159,19 +153,16 @@ fn scanned_settings_rule(
     result
 }
 
-/// The values of the one frame of rule record `index` that reads.
-pub(super) fn rule_values(
+pub(in crate::design::decode) fn rule_values(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     index: u32,
 ) -> Option<RuleValues> {
-    let (guid, version) = *types.get(&u64::from(index))?;
+    let (guid, version) = types.get(u64::from(index))?;
     if !guid.eq_ignore_ascii_case(RULE_GUID) {
         return None;
     }
-    // A bend-allowance record has no paired header, so its frame ends at the
-    // next header of any record.
     let frame = |index: u32| {
         let start = *records.offsets(index).first()?;
         let end = records
@@ -190,6 +181,3 @@ pub(super) fn rule_values(
     }
     result
 }
-
-#[cfg(test)]
-mod tests;

@@ -2,34 +2,32 @@
 //! Edge, surface patch, and face recipe structure.
 
 use super::FaceRecipeProgramKind;
-use crate::records::topology::edge_recipe::{
-    DesignTopologyRecipeEntry, DesignTopologyRecipeSide, DesignTopologyRecipeTriplet,
-};
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::topology::edge_recipe::{
+    DesignTopologyRecipeEntry, DesignTopologyRecipeSide, DesignTopologyRecipeTriplet,
+};
 
-/// Work cap for the side-sequence search of one recipe program.
-///
-/// Each search level tries every payload-prefix split of a candidate side,
-/// and each candidate side branches the search, so a crafted program grows
-/// the work combinatorially. Decoded Design recipe programs stay several
-/// orders of magnitude below this cap.
 pub(crate) const RECIPE_SIDE_SEARCH_WORK: usize = 1 << 22;
 
 pub(crate) fn edge_recipe_structure(
     ctx: &DecodeContext<'_>,
     program: &[i32],
-) -> Result<Option<crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>, CodecError> {
+) -> Result<
+    Option<cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
+    CodecError,
+> {
     edge_recipe_structure_within(ctx, &WorkBudget::new(RECIPE_SIDE_SEARCH_WORK), program)
 }
 
-/// Decode the edge-recipe structure within `budget`. A search that exhausts
-/// the budget yields no structure.
 pub(crate) fn edge_recipe_structure_within(
     ctx: &DecodeContext<'_>,
     budget: &WorkBudget,
     program: &[i32],
-) -> Result<Option<crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>, CodecError> {
+) -> Result<
+    Option<cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
+    CodecError,
+> {
     let Some(prelude_length) = edge_recipe_prelude_length(program, budget) else {
         return Ok(None);
     };
@@ -64,8 +62,10 @@ pub(in crate::design::decode) fn edge_recipe_prelude_length(
     Some(length)
 }
 
-/// The face-reference count `word` of a clause when `words` words follow it.
-/// Each reference takes an ordinal and a delimiter.
+pub(crate) fn names_faces_without_clauses(program: &[i32]) -> bool {
+    matches!(program, [-1, -1, 2, 0, -1..=1, 1, -1..=1, 0, -1..=1])
+}
+
 pub(super) fn clause_face_count(word: i32, words: usize) -> Option<usize> {
     usize::try_from(word)
         .ok()
@@ -83,7 +83,7 @@ pub(super) fn clause_face_count(word: i32, words: usize) -> Option<usize> {
 pub(crate) fn surface_patch_recipe_structure(
     program: &[i32],
     reference_count: usize,
-) -> Option<crate::records::topology::edge_recipe::DesignSurfacePatchRecipeStructure> {
+) -> Option<cadmpeg_f3d_native::records::topology::edge_recipe::DesignSurfacePatchRecipeStructure> {
     let mut remaining = program.get(7..)?;
     let mut clauses = Vec::new();
     for _ in 0..2 {
@@ -156,7 +156,7 @@ pub(crate) fn surface_patch_recipe_structure(
         let edge_reference_ordinals = [ordinal_word(third[1])?, ordinal_word(fifth[0])?];
         fields.extend(trailing_fields);
         clauses.push(
-            crate::records::topology::edge_recipe::DesignSurfacePatchRecipeClause {
+            cadmpeg_f3d_native::records::topology::edge_recipe::DesignSurfacePatchRecipeClause {
                 fields,
                 face_reference_ordinals,
                 edge_reference_ordinals,
@@ -174,18 +174,21 @@ pub(crate) fn surface_patch_recipe_structure(
         return None;
     }
     clauses.try_into().ok().map(|clauses| {
-        crate::records::topology::edge_recipe::DesignSurfacePatchRecipeStructure { clauses }
+        cadmpeg_f3d_native::records::topology::edge_recipe::DesignSurfacePatchRecipeStructure {
+            clauses,
+        }
     })
 }
 
 pub(super) fn edge_recipe_local_topology_references(
-    structure: &crate::records::topology::edge_recipe::DesignEdgeRecipeStructure,
+    structure: &cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure,
     reference_count: usize,
 ) -> Option<Vec<std::num::NonZeroU32>> {
     topology_recipe_references(
-        structure.sides.iter().flat_map(|side| {
-            std::iter::once(side.header_value).chain(side.scalars.iter().copied())
-        }),
+        structure
+            .sides
+            .iter()
+            .flat_map(DesignTopologyRecipeSide::values),
         reference_count,
     )
 }
@@ -194,7 +197,10 @@ pub(super) fn edge_recipe_structure_tail(
     ctx: &DecodeContext<'_>,
     budget: &WorkBudget,
     program: &[i32],
-) -> Result<Option<crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>, CodecError> {
+) -> Result<
+    Option<cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
+    CodecError,
+> {
     let Some((&root, mut remaining)) = program.split_first() else {
         return Ok(None);
     };
@@ -204,7 +210,7 @@ pub(super) fn edge_recipe_structure_tail(
     if side_count == 0 {
         return Ok(None);
     }
-    let Some(delimited) = edge_recipe_delimiter(remaining) else {
+    let Some(delimited) = recipe_ordinal_tag(remaining) else {
         return Ok(None);
     };
     remaining = delimited;
@@ -221,8 +227,12 @@ pub(super) fn edge_recipe_structure_tail(
         if structure.is_some() {
             return Ok(None);
         }
-        structure =
-            Some(crate::records::topology::edge_recipe::DesignEdgeRecipeStructure { root, sides });
+        structure = Some(
+            cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure {
+                root,
+                sides,
+            },
+        );
     }
     Ok(structure)
 }
@@ -285,13 +295,13 @@ pub(super) enum RecipeSideGrammar {
 impl RecipeSideGrammar {
     pub(super) fn delimiter(self, words: &[i32]) -> Option<&[i32]> {
         match self {
-            Self::Edge => edge_recipe_delimiter(words),
+            Self::Edge => recipe_ordinal_tag(words),
             Self::Face => recipe_delimiter(words),
         }
     }
 }
 
-pub(super) fn edge_recipe_delimiter(words: &[i32]) -> Option<&[i32]> {
+pub(crate) fn recipe_ordinal_tag(words: &[i32]) -> Option<&[i32]> {
     matches!(words.first(), Some(-1..=1)).then(|| &words[1..])
 }
 
@@ -330,9 +340,6 @@ pub(super) fn complete_recipe_payload_prefix(budget: &WorkBudget, prefix: &[i32]
     false
 }
 
-/// Return every byte-valid face-recipe payload prefix end offset in
-/// `remaining`, scanning strictly left-to-right so dead tails never incur
-/// quadratic work.
 fn face_recipe_payload_prefix_ends(budget: &WorkBudget, remaining: &[i32]) -> Vec<usize> {
     let Some(&first) = remaining.first() else {
         return Vec::new();
@@ -406,11 +413,9 @@ pub(super) fn edge_recipe_counted_side_candidates<'w>(
     let Some(&header_value) = words.get(1) else {
         return Vec::new();
     };
-    let Some(mut remaining) = words.get(2..).and_then(|tail| grammar.delimiter(tail)) else {
+    let Some(mut remaining) = words.get(2..).and_then(recipe_ordinal_tag) else {
         return Vec::new();
     };
-    // Each scalar consumes at least one remaining word; a larger count is
-    // corrupt and must not reach the allocator.
     if scalar_count > remaining.len() {
         return Vec::new();
     }
@@ -420,7 +425,7 @@ pub(super) fn edge_recipe_counted_side_candidates<'w>(
             return Vec::new();
         };
         scalars.push(scalar);
-        let Some(tail) = grammar.delimiter(tail) else {
+        let Some(tail) = recipe_ordinal_tag(tail) else {
             return Vec::new();
         };
         remaining = tail;
@@ -430,7 +435,6 @@ pub(super) fn edge_recipe_counted_side_candidates<'w>(
         RecipeSideGrammar::Face => face_recipe_payload_prefix_ends(budget, remaining),
         RecipeSideGrammar::Edge => (0..remaining.len())
             .filter(|&entry_count_at| {
-                // The prefix check scans `entry_count_at` words.
                 budget.charge_by(entry_count_at + 1)
                     && complete_recipe_payload_prefix(budget, &remaining[..entry_count_at])
             })
@@ -468,27 +472,31 @@ pub(super) fn edge_recipe_counted_side_candidates<'w>(
 pub(crate) fn face_recipe_structure(
     ctx: &DecodeContext<'_>,
     program: &[i32],
-) -> Result<Option<crate::records::topology::face::DesignFaceRecipeStructure>, CodecError> {
+) -> Result<
+    Option<cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeStructure>,
+    CodecError,
+> {
     face_recipe_structure_within(ctx, &WorkBudget::new(RECIPE_SIDE_SEARCH_WORK), program)
 }
 
-/// Decode the face-recipe structure within `budget`. A search that exhausts
-/// the budget yields no structure.
 pub(crate) fn face_recipe_structure_within(
     ctx: &DecodeContext<'_>,
     budget: &WorkBudget,
     program: &[i32],
-) -> Result<Option<crate::records::topology::face::DesignFaceRecipeStructure>, CodecError> {
+) -> Result<
+    Option<cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeStructure>,
+    CodecError,
+> {
     let Some((&root, remaining)) = program.split_first() else {
         return Ok(None);
     };
-    let Some(remaining) = recipe_delimiter(remaining) else {
+    let Some(remaining) = recipe_ordinal_tag(remaining) else {
         return Ok(None);
     };
     let Some((&first_prelude, remaining)) = remaining.split_first() else {
         return Ok(None);
     };
-    let Some(remaining) = recipe_delimiter(remaining) else {
+    let Some(remaining) = recipe_ordinal_tag(remaining) else {
         return Ok(None);
     };
     let Some((&second_prelude, remaining)) = remaining.split_first() else {
@@ -517,12 +525,14 @@ pub(crate) fn face_recipe_structure_within(
         if structure.is_some() {
             return Ok(None);
         }
-        structure = Some(crate::records::topology::face::DesignFaceRecipeStructure {
-            root,
-            prelude: [first_prelude, second_prelude],
-            sides,
-            postlude_value: postlude,
-        });
+        structure = Some(
+            cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeStructure {
+                root,
+                prelude: [first_prelude, second_prelude],
+                sides,
+                postlude_value: postlude,
+            },
+        );
     }
     Ok(structure.filter(|_| !budget.exhausted()))
 }
@@ -531,7 +541,10 @@ pub(crate) fn scan_face_recipe_node(
     ctx: &DecodeContext<'_>,
     program: &[i32],
     exhausted: &mut u32,
-) -> Result<Option<crate::records::topology::face::DesignFaceRecipeStructure>, CodecError> {
+) -> Result<
+    Option<cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeStructure>,
+    CodecError,
+> {
     let Some(tail) = program.get(3..) else {
         return Ok(None);
     };
@@ -547,7 +560,10 @@ pub(super) fn face_recipe_nodes(
     recipe_program_at: usize,
     program_kind: FaceRecipeProgramKind,
     exhausted: &mut u32,
-) -> Result<Option<Vec<crate::records::topology::face::DesignFaceRecipeNode>>, CodecError> {
+) -> Result<
+    Option<Vec<cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeNode>>,
+    CodecError,
+> {
     let mut recipe_node_indices = Vec::new();
     for (index, values) in recipe_program.windows(3).enumerate() {
         if values != [-1, -1, 2] {
@@ -589,12 +605,14 @@ pub(super) fn face_recipe_nodes(
         };
         let recipe_structure = scan_face_recipe_node(ctx, program, exhausted)?;
         let program = program.to_vec();
-        recipe_nodes.push(crate::records::topology::face::DesignFaceRecipeNode {
-            byte_offset,
-            end_byte_offset,
-            program,
-            recipe_structure,
-        });
+        recipe_nodes.push(
+            cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeNode {
+                byte_offset,
+                end_byte_offset,
+                program,
+                recipe_structure,
+            },
+        );
     }
     Ok(Some(recipe_nodes))
 }
@@ -669,12 +687,12 @@ pub(super) fn edge_recipe_topology_triplet(
     let vertex_ordinal = outer.get().checked_sub(1)?;
     let incident = if *middle == i32::try_from(outer.get()).ok()? {
         Some((
-            crate::records::topology::edge_recipe::DesignTopologyIncidentSide::Following,
+            cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncidentSide::Following,
             vertex_ordinal,
         ))
     } else if *middle >= 0 && middle.checked_add(1) == i32::try_from(outer.get()).ok() {
         Some((
-            crate::records::topology::edge_recipe::DesignTopologyIncidentSide::Preceding,
+            cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncidentSide::Preceding,
             vertex_ordinal
                 .checked_add(boundary_edge_count.get())?
                 .checked_sub(1)?
@@ -687,25 +705,19 @@ pub(super) fn edge_recipe_topology_triplet(
         outer,
         middle: *middle,
         incident: incident.map(|(side, ordinal)| {
-            crate::records::topology::edge_recipe::DesignTopologyIncident { ordinal, side }
+            cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncident {
+                ordinal,
+                side,
+            }
         }),
     })
 }
 
-/// Find the indexed header that terminates a face-recipe member.
-///
-/// The ordinary envelope terminates at `N+4`. One serialized generation
-/// omits that header and terminates at `N+5`. When neither expected index is
-/// present within the enclosing boundary, the first following valid indexed
-/// header terminates the envelope; its record index has no fixed delta from
-/// `N`. Select an expected continuation before applying that fallback.
-/// Without an enclosing boundary and a following header, the stream end
-/// terminates the envelope and the returned record index is `0`.
 pub(super) fn face_recipe_next_boundary_in(
     bytes_len: usize,
     records: &crate::metastream::IndexedRecordOffsets,
     position: usize,
-    record_index: u32,
+    recipe_record_index: u32,
     limit: Option<u64>,
 ) -> Option<(usize, u32)> {
     let within_limit = |offset: usize| {
@@ -715,31 +727,21 @@ pub(super) fn face_recipe_next_boundary_in(
                 .is_some_and(|limit| offset <= limit)
         })
     };
-    [record_index.checked_add(4)?, record_index.checked_add(5)?]
-        .into_iter()
-        .filter_map(|expected_index| {
-            records
-                .first_at_or_after(position, expected_index)
-                .map(|offset| (expected_index, offset))
-        })
-        .filter(|(_, offset)| within_limit(*offset))
-        .min_by_key(|(_, offset)| *offset)
-        .or_else(|| match records.next_header(position) {
-            Some(header) => {
-                within_limit(header.offset).then_some((header.record_index, header.offset))
-            }
-            None => limit.is_none().then_some((0, bytes_len)),
-        })
-        .map(|(record_index, offset)| (offset, record_index))
-}
-
-#[cfg(test)]
-pub(super) fn face_recipe_next_boundary(
-    bytes: &[u8],
-    position: usize,
-    record_index: u32,
-    limit: Option<u64>,
-) -> Option<(usize, u32)> {
-    let records = crate::metastream::IndexedRecordOffsets::build(bytes);
-    face_recipe_next_boundary_in(bytes.len(), &records, position, record_index, limit)
+    [
+        recipe_record_index.checked_add(1)?,
+        recipe_record_index.checked_add(2)?,
+    ]
+    .into_iter()
+    .filter_map(|expected_index| {
+        records
+            .first_at_or_after(position, expected_index)
+            .map(|offset| (expected_index, offset))
+    })
+    .filter(|(_, offset)| within_limit(*offset))
+    .min_by_key(|(_, offset)| *offset)
+    .or_else(|| match records.next_header(position) {
+        Some(header) => within_limit(header.offset).then_some((header.record_index, header.offset)),
+        None => limit.is_none().then_some((0, bytes_len)),
+    })
+    .map(|(record_index, offset)| (offset, record_index))
 }

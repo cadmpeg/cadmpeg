@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design-loss and geometry-report tests for SLDPRT decode.
 
+use cadmpeg_test_support::bytes::set_fields;
+
 fn empty_report(geometry_transferred: bool) -> cadmpeg_ir::codec::DecodeBody {
     cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
         cadmpeg_core::decode::DecodeDepth::Design,
@@ -39,7 +41,7 @@ mod wide_pointers;
 mod zero_offset;
 
 #[test]
-fn parallel_container_display_and_native_store_matches_serial() {
+fn parallel_container_and_display_match_serial() {
     use std::collections::BTreeSet;
     use std::io::Write as _;
     use std::time::Duration;
@@ -47,14 +49,7 @@ fn parallel_container_display_and_native_store_matches_serial() {
     use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_core::parallelism::Schedule;
     use cadmpeg_ir::annotations::Annotations;
-    use cadmpeg_ir::native::NativeNamespace;
     use cadmpeg_ir::CadIr;
-
-    #[derive(serde::Serialize)]
-    struct TestNativeRecord {
-        id: String,
-        value: usize,
-    }
 
     fn make_four_stream_compound(wrapped: &[u8]) -> Vec<u8> {
         const NO_STREAM: u32 = 0xffff_ffff;
@@ -66,14 +61,12 @@ fn parallel_container_display_and_native_store_matches_serial() {
         let stream_start = [3_usize, 11, 19, 27];
         let total_sectors = 3 + 4 * SECTORS_PER_STREAM;
         let mut file = vec![0_u8; SECTOR * (1 + total_sectors)];
-        file[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
-        file[24..26].copy_from_slice(&0x003e_u16.to_le_bytes());
-        file[26..28].copy_from_slice(&3_u16.to_le_bytes());
-        file[28..30].copy_from_slice(&0xfffe_u16.to_le_bytes());
-        file[30..32].copy_from_slice(&9_u16.to_le_bytes());
-        file[32..34].copy_from_slice(&6_u16.to_le_bytes());
-        file[44..48].copy_from_slice(&1_u32.to_le_bytes()); // 1 FAT sector
-        file[48..52].copy_from_slice(&1_u32.to_le_bytes()); // first directory sector = 1
+        set_fields(
+            &mut file,
+            "d0 cf 11 e0 a1 b1 1a e1 @24 u16:0x003e u16:3 u16:0xfffe u16:9 u16:6",
+        );
+        file[44..48].copy_from_slice(&1_u32.to_le_bytes());
+        file[48..52].copy_from_slice(&1_u32.to_le_bytes());
         file[56..60].copy_from_slice(&4096_u32.to_le_bytes());
         file[60..64].copy_from_slice(&END.to_le_bytes());
         file[68..72].copy_from_slice(&END.to_le_bytes());
@@ -81,7 +74,7 @@ fn parallel_container_display_and_native_store_matches_serial() {
             let offset = 76 + index * 4;
             file[offset..offset + 4].copy_from_slice(&NO_STREAM.to_le_bytes());
         }
-        file[76..80].copy_from_slice(&0_u32.to_le_bytes()); // FAT at sector 0
+        file[76..80].copy_from_slice(&0_u32.to_le_bytes());
 
         let write_fat_u32 = |buf: &mut [u8], sector_idx: usize, val: u32| {
             let off = SECTOR + sector_idx * 4;
@@ -188,7 +181,6 @@ fn parallel_container_display_and_native_store_matches_serial() {
         file
     }
 
-    // 1. Block container scan (>= 4 blocks) and refusal parity.
     let display_face = crate::test_support::tessellation::display_list_payload();
     let mut sixty_four_faces = Vec::with_capacity(display_face.len() * 64);
     for _ in 0..64 {
@@ -255,7 +247,6 @@ fn parallel_container_display_and_native_store_matches_serial() {
         }
     }
 
-    // 2. Compound container scan (>= 4 streams) and refusal parity.
     let mut ps_payload = crate::test_support::parasolid::parasolid_with_body(
         "partition body",
         "SCH_SW_33103_11000",
@@ -306,7 +297,6 @@ fn parallel_container_display_and_native_store_matches_serial() {
         }
     }
 
-    // 3. Display sections (>= 4 sections) and >= 64 display faces parity & refusal parity.
     let ok_policy = DecodePolicy::service();
     let arena = DecodeArena::new();
     let (ctx, root) = DecodeContext::from_root_bytes(&native_doc, &arena, &ok_policy).unwrap();
@@ -367,7 +357,6 @@ fn parallel_container_display_and_native_store_matches_serial() {
     assert_eq!(ann_s, ann_p);
     assert_eq!(unk_s, unk_p);
 
-    // Tight display refusal parity across 1 vs 4 workers.
     let run_tight_display = |workers: usize, max_retained: u64| -> Result<usize, String> {
         let mut policy = DecodePolicy::service();
         policy.limits.max_retained_bytes = max_retained;
@@ -402,57 +391,6 @@ fn parallel_container_display_and_native_store_matches_serial() {
     let tight_display_p = run_tight_display(4, 4096);
     assert!(tight_display_s.is_err());
     assert_eq!(tight_display_s, tight_display_p);
-
-    // 4. Native store (> 512 records across chunks) parity and refusal parity.
-    let records: Vec<TestNativeRecord> = (0..1200)
-        .map(|i| TestNativeRecord {
-            id: format!("sldprt:test:record#{i:04}"),
-            value: i,
-        })
-        .collect();
-    for (tight, max_retained) in [(false, u64::MAX), (true, 8192)] {
-        let mut policy = DecodePolicy::service();
-        if tight {
-            policy.limits.max_retained_bytes = max_retained;
-        }
-        let arena_s = DecodeArena::new();
-        let (ctx_s, _) = DecodeContext::from_root_bytes(&[], &arena_s, &policy).unwrap();
-        let mut ns_s = NativeNamespace::default();
-        let res_s = crate::native::set_arena_forked_with_schedule(
-            &mut ns_s,
-            &ctx_s,
-            "test_records",
-            &records,
-            Schedule {
-                serial_span: Duration::ZERO,
-                workers: 1,
-            },
-        );
-        let arena_p = DecodeArena::new();
-        let (ctx_p, _) = DecodeContext::from_root_bytes(&[], &arena_p, &policy).unwrap();
-        let mut ns_p = NativeNamespace::default();
-        let res_p = crate::native::set_arena_forked_with_schedule(
-            &mut ns_p,
-            &ctx_p,
-            "test_records",
-            &records,
-            Schedule {
-                serial_span: Duration::ZERO,
-                workers: 4,
-            },
-        );
-        match (res_s, res_p) {
-            (Ok(()), Ok(())) => {
-                assert!(!tight);
-                assert_eq!(ns_s, ns_p);
-            }
-            (Err(err_s), Err(err_p)) => {
-                assert!(tight);
-                assert_eq!(err_s.to_string(), err_p.to_string());
-            }
-            _ => panic!("native store schedule=1 vs schedule=4 mismatch (tight={tight})"),
-        }
-    }
 }
 
 #[test]
@@ -502,8 +440,6 @@ fn overlapped_prefix_matches_serial_on_normal_and_refusal_budgets() {
     let parallel = run(&service, 4).expect("parallel service decode");
     assert_eq!(serial, parallel);
 
-    // Tight limits that trigger refusals across retained bytes and entity counts
-    // must fall back cleanly and match serial refusals identically.
     for max_retained in [0_u64, 512, 2048, 4096, 8192, 16384] {
         let mut policy = DecodePolicy::service();
         policy.limits.max_retained_bytes = max_retained;

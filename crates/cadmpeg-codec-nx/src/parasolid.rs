@@ -11,17 +11,17 @@
 
 #![deny(clippy::disallowed_methods)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
-use cadmpeg_container::compression::inflate_zlib_member;
+use cadmpeg_container::compression::inflate_zlib_member_owned;
 use cadmpeg_core::bytes::{contains, find};
-use cadmpeg_core::decode::{ByteRange, DecodeContext, ExpandSpec, View};
+use cadmpeg_core::decode::{u64_from_index, ByteRange, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_parasolid::xt::XtKind;
+use cadmpeg_parasolid::xt::{file, XtKind};
 
 use crate::container::Container;
 use cadmpeg_parasolid::xt::stream::{
-    description_kind, read as read_transmit_header, DescriptionKind, TransmitForm,
+    description_kind, mesh_file_after, read as read_transmit_header, DescriptionKind, TransmitForm,
 };
 
 /// Classification of an inflated payload in the part stream.
@@ -40,7 +40,6 @@ pub(crate) enum StreamKind {
 }
 
 impl StreamKind {
-    /// Return the stable label used in summaries and reports.
     pub(crate) fn label(self) -> &'static str {
         match self {
             StreamKind::Partition => "partition",
@@ -50,15 +49,12 @@ impl StreamKind {
         }
     }
 
-    /// Return whether this kind contains Parasolid neutral-binary records.
     pub(crate) fn is_parasolid(self) -> bool {
         !matches!(self, StreamKind::Preview)
     }
 }
 
 impl From<XtKind> for StreamKind {
-    /// The summary kind of a declared stream form. A retained payload whose
-    /// description is unresolved contributes to the plain kind.
     fn from(kind: XtKind) -> Self {
         match kind {
             XtKind::Partition => Self::Partition,
@@ -69,14 +65,11 @@ impl From<XtKind> for StreamKind {
     }
 }
 
-/// Classified stream body and its Parasolid schema.
 #[derive(Debug, Clone)]
 pub(crate) enum StreamBody {
     /// Parasolid records.
     Parasolid {
-        /// Record subtype: any declared form but [`XtKind::Preview`].
         subtype: XtKind,
-        /// Schema token.
         schema: Option<cadmpeg_parasolid::OwnedSchemaToken>,
     },
     /// Non-Parasolid payload.
@@ -84,10 +77,6 @@ pub(crate) enum StreamBody {
 }
 
 impl StreamBody {
-    /// The shared stream kind this classification names.
-    ///
-    /// A preview payload is not a Parasolid body. The shared readers treat it
-    /// as an undeclared plain body, so its bytes contribute no topology.
     pub(crate) fn xt_kind(&self) -> XtKind {
         match self {
             Self::Parasolid { subtype, .. } => *subtype,
@@ -100,7 +89,6 @@ impl StreamBody {
     }
 }
 
-/// A located and inflated stream from the canonical part payload.
 #[derive(Debug, Clone)]
 pub(crate) struct Stream {
     /// Byte offset of the stream start in the source file.
@@ -114,25 +102,17 @@ pub(crate) struct Stream {
     /// legacy section it is the section length. The physical extent
     /// `[file_offset, file_offset + consumed)` is source-owned.
     pub(crate) consumed: u64,
-    /// Whether `[file_offset, file_offset + consumed)` holds a zlib member;
-    /// otherwise it holds the stream bytes as stored.
     pub(crate) compressed: bool,
-    /// Inflated bytes.
     pub(crate) inflated: Vec<u8>,
-    /// Payload classification.
     pub(crate) body: StreamBody,
-    /// The inflated `MESH FILE` stream that follows this transmit stream and
-    /// holds the PSM meshes its MESH records receive.
     pub(crate) mesh_file: Option<Vec<u8>>,
 }
 
 impl Stream {
-    /// Stream classification.
     pub(crate) fn kind(&self) -> StreamKind {
         self.body.kind()
     }
 
-    /// Parasolid schema token.
     pub(crate) fn schema_token(&self) -> Option<&cadmpeg_parasolid::OwnedSchemaToken> {
         match &self.body {
             StreamBody::Parasolid { schema, .. } => schema.as_ref(),
@@ -141,12 +121,10 @@ impl Stream {
     }
 }
 
-/// The shared XT view of every located stream.
 pub(crate) fn xt_streams(streams: &[Stream]) -> Vec<cadmpeg_parasolid::xt::XtStream<'_>> {
     streams.iter().map(xt_stream).collect()
 }
 
-/// The shared XT view of one located stream.
 pub(crate) fn xt_stream(stream: &Stream) -> cadmpeg_parasolid::xt::XtStream<'_> {
     cadmpeg_parasolid::xt::XtStream {
         bytes: &stream.inflated,
@@ -161,34 +139,44 @@ pub(crate) fn xt_stream(stream: &Stream) -> cadmpeg_parasolid::xt::XtStream<'_> 
     }
 }
 
-/// Whether an inflated payload is a `MESH FILE` node sequence.
 fn is_mesh_file(inflated: &[u8]) -> bool {
     read_transmit_header(inflated, TransmitForm::Transmit)
         .is_some_and(|header| description_kind(header.description) == DescriptionKind::Mesh)
 }
 
-/// Move each `MESH FILE` stream onto the transmit stream that precedes it in
-/// file order. A mesh file with no preceding transmit stream, or one that
-/// follows another mesh file, stays in the list as a retained stream.
-fn attach_mesh_files(streams: &mut Vec<Stream>) {
-    let mut kept: Vec<Stream> = Vec::new();
-    for stream in streams.drain(..) {
-        if is_mesh_file(&stream.inflated) {
-            if let Some(owner) = kept.last_mut().filter(|owner| {
-                owner.mesh_file.is_none()
-                    && matches!(owner.kind(), StreamKind::Partition | StreamKind::Plain)
-                    && !is_mesh_file(&owner.inflated)
-            }) {
-                owner.mesh_file = Some(stream.inflated);
-                continue;
-            }
-        }
-        kept.push(stream);
+fn sequence_kind(stream: &Stream) -> DescriptionKind {
+    if is_mesh_file(&stream.inflated) {
+        return DescriptionKind::Mesh;
     }
-    *streams = kept;
+    match stream.body.xt_kind() {
+        XtKind::Partition => DescriptionKind::Partition,
+        XtKind::Deltas => DescriptionKind::Deltas,
+        XtKind::Plain | XtKind::Unresolved => DescriptionKind::Plain,
+        XtKind::Preview => DescriptionKind::Unresolved,
+    }
 }
 
-/// Locates, inflates, and classifies zlib streams in `/Root/UG_PART/UG_PART`.
+fn attach_mesh_files(streams: &mut Vec<Stream>) {
+    let kinds = streams.iter().map(sequence_kind).collect::<Vec<_>>();
+    if !kinds.contains(&DescriptionKind::Mesh) {
+        return;
+    }
+    let mut received = HashSet::new();
+    for (at, kind) in kinds.iter().enumerate() {
+        if !matches!(kind, DescriptionKind::Partition | DescriptionKind::Plain) {
+            continue;
+        }
+        let following = at + 1;
+        if let Some(position) = mesh_file_after(kinds[following..].iter().copied()) {
+            let mesh = std::mem::take(&mut streams[following + position].inflated);
+            streams[at].mesh_file = Some(mesh);
+            received.insert(following + position);
+        }
+    }
+    let mut positions = 0..;
+    streams.retain(|_| positions.next().is_none_or(|at| !received.contains(&at)));
+}
+
 pub(crate) fn extract_streams<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
@@ -342,7 +330,6 @@ fn append_all_zlib_streams<'a>(
                 i += packed_member_advance(offset, consumed)?;
                 continue;
             }
-            // `child` takes positions in the view's own space, which may not start at zero.
             let view_start = part_view.start();
             let source_end = following.map_or(part_view.end(), |(&offset, _)| {
                 view_start + (offset - file_start)
@@ -467,13 +454,9 @@ pub(crate) fn extract_legacy_streams<'a>(
     Ok(streams)
 }
 
-/// The text-header terminator of a text-wrapped transmit section.
-const TEXT_HEADER_END: &[u8] = b"**END_OF_HEADER";
-
 /// Inflate the text-wrapped transmit sections of a legacy part payload
-/// (spec §2.4): after `**END_OF_HEADER`, zero or more `*` to the line end,
-/// the newline, an optional `+`, and one zlib member. The search resumes
-/// after each inflated member.
+/// (spec §2.4): after the end-of-header line, which only `*` fills, an
+/// optional `+` and one zlib member. The search resumes after each inflated member.
 fn append_text_wrapped_streams<'a>(
     ctx: &DecodeContext<'a>,
     part: View<'a>,
@@ -481,25 +464,12 @@ fn append_text_wrapped_streams<'a>(
 ) -> Result<(), CodecError> {
     let bytes = part.window();
     let mut search = 0;
-    while let Some(relative) = bytes
-        .get(search..)
-        .and_then(|rest| find(rest, TEXT_HEADER_END))
-    {
-        let Some(after) = search
-            .checked_add(relative)
-            .and_then(|at| at.checked_add(TEXT_HEADER_END.len()))
-        else {
-            break;
-        };
-        search = after;
-        let Some(rest) = bytes.get(after..) else {
-            break;
-        };
-        let stars = rest.iter().take_while(|byte| **byte == b'*').count();
-        if rest.get(stars) != Some(&b'\n') {
+    while let Some((length, filling)) = bytes.get(search..).and_then(file::after_header) {
+        search += length;
+        if filling.iter().any(|byte| *byte != b'*') {
             continue;
         }
-        let mut start = after + stars + 1;
+        let mut start = search;
         if bytes.get(start) == Some(&b'+') {
             start += 1;
         }
@@ -562,11 +532,6 @@ fn legacy_transmit_header(bytes: &[u8], start: usize) -> bool {
         })
 }
 
-/// The shortest zlib member: the two-byte header, the two bytes a final empty
-/// deflate block needs, and the four-byte Adler-32 trailer.
-///
-/// `inflate_zlib_member` returns only on the decompressor's `StreamEnd`, so it
-/// read a complete member and nothing shorter than this is one.
 const MIN_ZLIB_MEMBER_LEN: usize = 8;
 
 /// The distance the packed-member scan advances past the member at
@@ -595,27 +560,17 @@ fn inflate_stream<'a>(
     ctx: &DecodeContext<'a>,
     source: View<'a>,
 ) -> Result<Option<(Vec<u8>, u64)>, CodecError> {
-    let (view, consumed) = match inflate_zlib_member(ctx, source, ExpandSpec::Unknown) {
-        Ok(result) => result,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
-    };
-    let Ok(consumed) = u64::try_from(consumed) else {
-        return Ok(None);
-    };
-    let inflated = view.window().to_vec();
-    Ok(Some((inflated, consumed)))
+    match inflate_zlib_member_owned(ctx, source, ExpandSpec::Unknown) {
+        Ok((inflated, consumed)) => Ok(Some((inflated, u64_from_index(consumed)))),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(_) => Ok(None),
+    }
 }
 
-/// A zlib header has compression method 8 and a 16-bit header divisible by
-/// 31. NX uses the standard `78 01`, `78 9c`, and `78 da` variants, but the
-/// predicate accepts every standards-conforming FLG byte rather than treating a
-/// compression level as a format discriminator.
 fn is_zlib_header(cmf: u8, flg: u8) -> bool {
     cmf & 0x0f == 8 && cmf >> 4 <= 7 && ((u16::from(cmf) << 8) | u16::from(flg)).is_multiple_of(31)
 }
 
-/// Classify an inflated payload from its prologue text and read the schema token.
 pub(crate) fn classify(inflated: &[u8]) -> StreamBody {
     let Some(header) = read_transmit_header(inflated, TransmitForm::Signature) else {
         return StreamBody::Preview;

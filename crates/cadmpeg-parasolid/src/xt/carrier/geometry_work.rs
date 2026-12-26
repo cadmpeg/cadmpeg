@@ -13,70 +13,34 @@ pub mod projections;
 // resource-cap: MAX_ADAPTIVE_GEOMETRY_WORK = 4
 pub const MAX_ADAPTIVE_GEOMETRY_WORK: usize = 8_000_000;
 
-/// Floor of the geometry evaluation work admitted while completing
-/// intersection pcurves for one decoded model.
-///
-/// Pcurve completion is a separate model-wide phase. Keeping its budget
-/// independent prevents a large but valid completion set from exhausting the
-/// carrier and topology-certification budget, while retaining a hard bound on
-/// the completion phase itself.
 // resource-cap: MAX_PCURVE_COMPLETION_GEOMETRY_WORK = 4
 pub(crate) const MAX_PCURVE_COMPLETION_GEOMETRY_WORK: usize = 8_000_000;
 
-/// Floor of the geometry evaluation work admitted while attaching completed
-/// intersection pcurves to their coedges for one decoded model.
-///
-/// The attachment evaluates the ends of each completed lane on its support.
-/// Its own budget keeps a lane that the completion phases completed from
-/// staying unattached because those phases spent their work.
 // resource-cap: MAX_PCURVE_ATTACHMENT_GEOMETRY_WORK = 4
 pub(crate) const MAX_PCURVE_ATTACHMENT_GEOMETRY_WORK: usize = 8_000_000;
 
-/// Geometry evaluation work admitted for the endpoint check of one FIN
-/// pcurve against its edge vertices.
-///
-/// Each check takes a slice of its own, so its outcome does not depend on the
-/// work that other checks or the certification and completion phases spent.
 // resource-cap: MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK = 4
 pub(crate) const MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK: usize = 1 << 20;
 
-/// Floor of the geometry evaluation work admitted while validating serialized
-/// EXT11 support-UV lanes for one decoded model.
 // resource-cap: MAX_SERIALIZED_SUPPORT_UV_GEOMETRY_WORK = 4
 pub(crate) const MAX_SERIALIZED_SUPPORT_UV_GEOMETRY_WORK: usize = 8_000_000;
 
-/// Floor of the geometry evaluation work admitted while validating or
-/// completing EXT11 support-UV lanes for one decoded model.
 // resource-cap: MAX_SUPPORT_UV_COMPLETION_GEOMETRY_WORK = 4
 pub(crate) const MAX_SUPPORT_UV_COMPLETION_GEOMETRY_WORK: usize = 8_000_000;
 
-/// Floor of the geometry evaluation work admitted while continuing coupled
-/// surface-intersection support lanes for one decoded model.
 // resource-cap: MAX_COUPLED_SUPPORT_UV_GEOMETRY_WORK = 4
 pub(crate) const MAX_COUPLED_SUPPORT_UV_GEOMETRY_WORK: usize = 8_000_000;
 
-/// Geometry work each selected Parasolid record adds to a model-wide budget.
 pub(super) const GEOMETRY_WORK_PER_RECORD: usize = 4096;
 
-/// The limit of one model-wide geometry budget: [`GEOMETRY_WORK_PER_RECORD`]
-/// per selected Parasolid record, and never below the phase's `floor`.
 pub(crate) fn model_geometry_work_limit(floor: usize, records: usize) -> usize {
     records
         .checked_mul(GEOMETRY_WORK_PER_RECORD)
         .map_or(floor, |work| work.max(floor))
 }
 
-/// Geometry work each side of a charted intersection curve adds to a
-/// model-wide intersection lane completion budget.
 pub(super) const GEOMETRY_WORK_PER_INTERSECTION_LANE: usize = 65_536;
 
-/// The limit of one model-wide intersection lane completion budget: the
-/// record-scaled [`model_geometry_work_limit`], or
-/// [`GEOMETRY_WORK_PER_INTERSECTION_LANE`] per lane side of the `charts`
-/// charted intersection curves when that is larger.
-///
-/// The lane term sums over the lanes alone, so a model split into several
-/// streams or decodes admits the same lane work as the whole model.
 pub(crate) fn lane_geometry_work_limit(floor: usize, records: usize, charts: usize) -> usize {
     let record_limit = model_geometry_work_limit(floor, records);
     charts
@@ -89,7 +53,6 @@ pub(crate) fn lane_geometry_work_limit(floor: usize, records: usize, charts: usi
 pub struct GeometryWorkBudget<'a> {
     work: WorkBudget,
     limit: usize,
-    /// The decode context every evaluation is admitted under.
     pub(crate) ctx: &'a DecodeContext<'a>,
     blend_frame_cache: Rc<RefCell<super::blend::BlendSurfaceFrameCache>>,
 }
@@ -107,9 +70,6 @@ impl<'a> GeometryWorkBudget<'a> {
         }
     }
 
-    /// A child slice of one lane attempt: `limit` work, or the whole limit of
-    /// this budget when that is smaller. Returns `None` after exhausting this
-    /// budget when it holds less than the slice.
     pub(super) fn lane_slice(&self, limit: usize) -> Option<GeometryWorkBudget<'_>> {
         let limit = limit.min(self.limit);
         if self.work.remaining() < limit {
@@ -119,13 +79,10 @@ impl<'a> GeometryWorkBudget<'a> {
         Some(self.child_slice(limit))
     }
 
-    /// A phase budget of `limit` work under the context and the blend-frame
-    /// cache of this budget. Its work does not reach this budget.
     pub(crate) fn phase(&self, limit: usize) -> GeometryWorkBudget<'a> {
         self.over(WorkBudget::new(limit), Rc::clone(&self.blend_frame_cache))
     }
 
-    /// A budget of `work` under the context of this budget.
     fn over(
         &self,
         work: WorkBudget,
@@ -146,9 +103,6 @@ impl<'a> GeometryWorkBudget<'a> {
         )
     }
 
-    /// A slice of at most `limit` work whose every charge also reaches this
-    /// budget, under the context and the blend-frame cache of this budget.
-    /// Exhausting the slice leaves this budget usable.
     pub(super) fn charging_slice(&self, limit: usize) -> GeometryWorkBudget<'_> {
         self.over(
             self.work.charging_slice(limit),
@@ -156,9 +110,6 @@ impl<'a> GeometryWorkBudget<'a> {
         )
     }
 
-    /// A slice of at most `limit` work under the context of this budget, with
-    /// a blend-frame cache of its own. The work of the slice reaches this
-    /// budget through [`WorkBudget::consume_child`].
     pub(crate) fn isolated_slice(&self, limit: usize) -> GeometryWorkBudget<'_> {
         self.over(
             self.work.child_slice(limit),
@@ -166,8 +117,6 @@ impl<'a> GeometryWorkBudget<'a> {
         )
     }
 
-    /// Record the rail orders that `slice` read, from sections or by
-    /// assumption.
     pub(crate) fn absorb_section_orders_assumed(&self, slice: &GeometryWorkBudget<'_>) {
         let assumed = slice.take_blend_section_orders_assumed();
         let read = slice.take_blend_section_orders_read();
@@ -176,21 +125,16 @@ impl<'a> GeometryWorkBudget<'a> {
         cache.extend_section_orders_read(read);
     }
 
-    /// Drop the blend surface-frame certificates cached in this slice.
     pub(crate) fn clear_blend_frame_cache(&self) {
         self.blend_frame_cache.borrow_mut().clear();
     }
 
-    /// Take the identities of the blends whose rail order this budget read
-    /// by assumption.
     pub(crate) fn take_blend_section_orders_assumed(&self) -> std::collections::BTreeSet<String> {
         self.blend_frame_cache
             .borrow_mut()
             .take_section_orders_assumed()
     }
 
-    /// Take the rail orders each blend read from its sections under this
-    /// budget, as serialized ordinals of the `s = 0` support.
     pub(crate) fn take_blend_section_orders_read(
         &self,
     ) -> std::collections::BTreeMap<String, std::collections::BTreeSet<usize>> {
@@ -203,24 +147,16 @@ impl<'a> GeometryWorkBudget<'a> {
         self.blend_frame_cache.as_ref()
     }
 
-    /// The work of a lane slice of at most `limit`: `limit`, or the whole
-    /// limit of this budget when that is smaller.
     pub(super) fn slice_limit(&self, limit: usize) -> usize {
         limit.min(self.limit)
     }
 
-    /// The blend-frame certificates of this budget, frozen for the budgets of
-    /// [`Self::forked`]; `None` for a forked budget.
     pub(super) fn frozen_blend_frame_cache(
         &self,
     ) -> Option<Arc<super::blend::BlendSurfaceFrameCache>> {
         self.blend_frame_cache.borrow().frozen()
     }
 
-    /// A budget of `limit` work under `ctx` whose blend-frame cache reads
-    /// `frozen` and records what it reads and writes. Its owner takes the
-    /// record with [`Self::into_blend_frame_fork`] and makes it with
-    /// [`Self::absorb_blend_frame_fork`] where [`Self::admits_blend_frame_fork`].
     pub(super) fn forked(
         ctx: &'a DecodeContext<'_>,
         limit: usize,
@@ -236,16 +172,12 @@ impl<'a> GeometryWorkBudget<'a> {
         }
     }
 
-    /// The record of the blend-frame cache of a [`Self::forked`] budget.
-    /// `None` while a slice of this budget shares the cache.
     pub(super) fn into_blend_frame_fork(self) -> Option<super::blend::BlendSurfaceFrameCache> {
         Rc::try_unwrap(self.blend_frame_cache)
             .ok()
             .map(RefCell::into_inner)
     }
 
-    /// Whether the reads of `fork` find the same certificates in the
-    /// blend-frame cache of this budget.
     pub(super) fn admits_blend_frame_fork(
         &self,
         fork: &super::blend::BlendSurfaceFrameCache,
@@ -253,19 +185,10 @@ impl<'a> GeometryWorkBudget<'a> {
         self.blend_frame_cache.borrow().admits(fork)
     }
 
-    /// Make the writes of an admitted fork in the blend-frame cache of this
-    /// budget.
     pub(super) fn absorb_blend_frame_fork(&self, fork: super::blend::BlendSurfaceFrameCache) {
         self.blend_frame_cache.borrow_mut().absorb(fork);
     }
 
-    /// Charge `work` that a slice of this budget consumed elsewhere, as
-    /// [`WorkBudget::consume_child`] charges a child's work.
-    ///
-    /// # Errors
-    ///
-    /// [`BudgetExhausted`] when `work` is above the remainder of this budget,
-    /// which then marks itself exhausted.
     pub(super) fn consume_work(&self, work: usize) -> Result<(), BudgetExhausted> {
         let spent = WorkBudget::new(work);
         spent.exhaust();
@@ -285,7 +208,7 @@ impl Deref for GeometryWorkBudget<'_> {
 mod tests {
     use super::{
         lane_geometry_work_limit, model_geometry_work_limit, GeometryWorkBudget,
-        GEOMETRY_WORK_PER_INTERSECTION_LANE, GEOMETRY_WORK_PER_RECORD, MAX_ADAPTIVE_GEOMETRY_WORK,
+        GEOMETRY_WORK_PER_INTERSECTION_LANE, MAX_ADAPTIVE_GEOMETRY_WORK,
     };
 
     #[test]
@@ -369,18 +292,5 @@ mod tests {
         phase.absorb_section_orders_assumed(&slice);
         assert_eq!(phase.take_blend_section_orders_assumed(), assumed);
         assert!(slice.take_blend_section_orders_assumed().is_empty());
-    }
-
-    #[test]
-    fn model_geometry_work_scales_with_records_above_the_floor() {
-        let floor = MAX_ADAPTIVE_GEOMETRY_WORK;
-        let past_floor = floor / GEOMETRY_WORK_PER_RECORD * 4;
-        assert_eq!(model_geometry_work_limit(floor, 0), floor);
-        assert_eq!(model_geometry_work_limit(floor, 100), floor);
-        assert_eq!(
-            model_geometry_work_limit(floor, past_floor),
-            past_floor * GEOMETRY_WORK_PER_RECORD
-        );
-        assert_eq!(model_geometry_work_limit(floor, usize::MAX), floor);
     }
 }

@@ -4,6 +4,7 @@
 use std::collections::{btree_map::Entry, BTreeMap};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -17,7 +18,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::selection::{
-    Keyed, MemberOrder, NativeOwner, PickTarget, Picked, Picks, Selection,
+    Keyed, MemberOrder, NativeOwner, PickTarget, Picked, Picks, Selection, SetSelection,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -32,41 +33,46 @@ use cadmpeg_ir::Exactness;
 use super::body::{Source, MM_PER_CM};
 use super::records::Records;
 use super::{pattern, read, selections};
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::sheet_metal::contour::{
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::sheet_metal::contour::{
     DesignContourExtent, DesignContourFlangeOperation,
 };
-use crate::records::feature::sheet_metal::convert::DesignConvertOperation;
-use crate::records::feature::sheet_metal::edge::{
+use cadmpeg_f3d_native::records::feature::sheet_metal::convert::DesignConvertOperation;
+use cadmpeg_f3d_native::records::feature::sheet_metal::edge::{
     DesignEdgeFlangeScope, DesignReferenceEdgeFlange, DesignReferenceFlangeEdge,
 };
-use crate::records::feature::sheet_metal::fold::{
+use cadmpeg_f3d_native::records::feature::sheet_metal::fold::{
     DesignBendLine, DesignRefoldOperation, DesignUnfoldOperation,
 };
-use crate::records::feature::sheet_metal::{
+use cadmpeg_f3d_native::records::feature::sheet_metal::{
     DesignBendPosition, DesignEdgeFlangeHeightExtent, DesignEdgeFlangeOperation,
     DesignEdgeFlangeShape, DesignEdgeFlangeWidthParameterSource, DesignFlangeSide, DesignHemForm,
     DesignHemFrame, DesignHemGapForm, DesignHemOperation, DesignSheetMetalHeightDatum,
     SheetMetalHemBendPosition,
 };
-use crate::records::identity::Located;
-use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sheet_metal_settings::{
+    DesignRuleReliefs, DesignSheetMetalSettings,
+};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
-/// A rule record as the native record that names it repeats its values, with
-/// lengths in centimetres.
+mod contour;
+mod reliefs;
+pub(super) mod seams;
+
 struct StoredRule<'a> {
+    name: Option<&'a str>,
     named_by: &'a str,
     record: u64,
     thickness: Option<PositiveReal>,
     bend_radius: Option<NonNegativeReal>,
     k_factor: Option<FiniteReal>,
+    reliefs: Option<DesignRuleReliefs>,
     values_assumed: bool,
 }
 
-/// The rules that the settings records and the conversions name.
 pub(super) fn rules(
     ctx: &DecodeContext<'_>,
     records: &Records,
@@ -78,28 +84,36 @@ pub(super) fn rules(
         .design_sheet_metal_settings
         .iter()
         .map(|settings| StoredRule {
+            name: settings.rule_name.as_deref(),
             named_by: settings.id(),
             record: settings.rule_record_index,
             thickness: settings.rule_thickness,
             bend_radius: settings.rule_bend_radius.map(|radius| radius.value),
             k_factor: settings.rule_k_factor.map(|factor| factor.value),
+            reliefs: settings.rule_reliefs,
             values_assumed: settings.rule_values_assumed,
         });
     let converted = records.design_parameter_scopes.iter().filter_map(|scope| {
         let rule = scope.convert_operation()?.rule.as_ref()?;
         Some(StoredRule {
+            name: rule.name.as_deref(),
             named_by: &scope.id,
             record: u64::from(rule.record_index),
             thickness: rule.thickness.map(|thickness| thickness.value),
             bend_radius: rule.bend_radius.map(|radius| radius.value),
             k_factor: rule.k_factor.map(|factor| factor.value),
+            reliefs: rule.reliefs,
             values_assumed: rule.values_assumed,
         })
     });
     for stored in named.chain(converted) {
         let Some((id, definition)) = native_stream(stored.named_by).and_then(|stream| {
-            let definition = definitions.get(crate::ids::document_prefix(stream))?;
-            let id = crate::ids::neutral_sheet_metal_rule_id(definition, stream, stored.record);
+            let definition = definitions.get(cadmpeg_f3d_native::ids::document_prefix(stream))?;
+            let id = cadmpeg_f3d_native::ids::neutral_sheet_metal_rule_id(
+                definition,
+                stream,
+                stored.record,
+            );
             Some((id, definition))
         }) else {
             continue;
@@ -124,14 +138,34 @@ pub(super) fn rules(
             if stored.k_factor.is_none() {
                 retained.push("its allowance");
             }
-            retained.push("its gap, relief and corner entries");
-            let retained = retained.join(", ");
-            losses.push(F3dLossCode::SheetMetalRuleControlsNative.note(format!(
-                "Sheet-metal rule {id} retains {retained} in the source record (DR-93)."
-            )));
+            let name = stored.name.and_then(NonBlankString::new);
+            if name.is_none() {
+                retained.push("its name");
+            }
+            let mut native_options = NativeOptions::new();
+            let relief = stored.reliefs.map(|stored| {
+                losses.push(reliefs::assumed(&id, stored));
+                reliefs::project(stored, &mut native_options, &mut retained)
+            });
+            if relief.is_none() {
+                retained.push("its gap, relief and corner entries");
+            }
+            if !retained.is_empty() {
+                let retained = retained.join(", ");
+                losses.push(F3dLossCode::SheetMetalRuleControlsNative.note(format!(
+                    "Sheet-metal rule {id} retains {retained} in the source record (DR-93)."
+                )));
+            }
+            if !native_options.is_empty() {
+                losses.push(F3dLossCode::SheetMetalRuleControlsNative.note(format!(
+                    "Sheet-metal rule {id} keeps its gap, its bend-relief remnant and its corner reliefs as native options."
+                )));
+            }
             if stored.values_assumed {
-                let reading = if radius.is_some() || stored.k_factor.is_some() {
-                    "The bend radius and the K factor of version-0 sheet-metal rule"
+                let from_version_one =
+                    radius.is_some() || stored.k_factor.is_some() || stored.reliefs.is_some();
+                let reading = if from_version_one {
+                    "Each of the bend radius, the relief, corner and gap values and the K factor of version-0 sheet-metal rule"
                 } else {
                     "The thickness, in a record version above 1, of sheet-metal rule"
                 };
@@ -142,17 +176,17 @@ pub(super) fn rules(
             entry.insert(SheetMetalRule {
                 id,
                 scope: definition.clone(),
-                name: None,
+                name,
                 thickness: thickness.map(Dimension::Literal),
                 bend: BendSpec {
                     radius: radius.map(Dimension::Literal),
                     radius_side: radius.map(|_| RadiusSide::Inside),
-                    relief: None,
+                    relief,
                 },
                 allowance: stored
                     .k_factor
                     .map(|factor| BendAllowance::KFactor(Dimension::Literal(factor))),
-                native_options: NativeOptions::new(),
+                native_options,
                 source_settings: NativeOptions::new(),
                 native_ref: native_record_id(stored.named_by.to_owned()),
             });
@@ -161,14 +195,12 @@ pub(super) fn rules(
     Ok(rules.into_values().collect())
 }
 
-/// The rule thickness that `settings` states, as a length.
 fn rule_thickness(settings: &DesignSheetMetalSettings) -> Option<PositiveLength> {
     settings
         .rule_thickness
         .and_then(|value| positive(value.get()))
 }
 
-/// The inside bend radius that the rule of `settings` states.
 fn rule_bend_radius(settings: &DesignSheetMetalSettings) -> Option<NonNegativeLength> {
     NonNegativeLength::new(settings.rule_bend_radius?.value.get() * MM_PER_CM)
 }
@@ -176,13 +208,12 @@ fn rule_bend_radius(settings: &DesignSheetMetalSettings) -> Option<NonNegativeLe
 fn sheet_metal(kind: SheetMetalKind, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
+        allowance: None,
         native_options,
         source_settings: NativeOptions::new(),
     }))
 }
 
-/// The rule that the settings record at `record` names, else the one that the
-/// settings record of the scope names.
 fn rule(record: Option<u32>, source: &mut Source<'_>) -> Option<SheetMetalRuleId> {
     let rule = source
         .read
@@ -198,19 +229,16 @@ fn positive(value: f64) -> Option<PositiveLength> {
     PositiveLength::new(value * MM_PER_CM)
 }
 
-/// The positive length whose owner record is `record`.
 fn length(record: u32, source: &mut Source<'_>) -> Option<Dimension<PositiveLength>> {
     source.scalar(record, Quantity::LENGTH, positive)
 }
 
-/// The length that has the stored role `role`.
 fn role_length(role: &str, source: &Source<'_>) -> Option<Dimension<PositiveLength>> {
     source
         .role(role, &ValueKind::Quantity(Quantity::LENGTH))
         .map(|parameter| Dimension::Parameter(parameter.id.clone()))
 }
 
-/// The thickness of a wall that no rule gives one.
 fn wall_thickness(
     settings: Option<u32>,
     stored: Option<(f64, u32)>,
@@ -244,7 +272,6 @@ fn wall_thickness(
     thickness
 }
 
-/// The side of the profile's normal that a stored flange side selects.
 fn normal_side(stored: DesignFlangeSide) -> NormalSide {
     match stored {
         DesignFlangeSide::SideOne => NormalSide::Along,
@@ -277,9 +304,6 @@ fn selection_has_resolved_target<O: MemberOrder>(selection: &Selection<O>) -> bo
     )
 }
 
-/// A base flange: a flat sheet from a closed profile. The scope states its
-/// side when its frame stores an admitted side pair; otherwise a base flange
-/// whose operation frame is read lies on the profile's normal.
 pub(super) fn base_flange(source: &mut Source<'_>) -> FeatureOperation {
     let stored = source.scope.base_flange_operation();
     let group = source.group(DesignOperandRole::PROFILE);
@@ -329,9 +353,6 @@ pub(super) fn base_flange(source: &mut Source<'_>) -> FeatureOperation {
     )
 }
 
-/// A Face feature: a flat sheet from the regions that its source pairs name.
-/// The sketch-profile operand of a pair selects its regions; a pair without a
-/// readable operand keeps its source identity.
 pub(super) fn face(source: &mut Source<'_>) -> FeatureOperation {
     let mut picks: Vec<Picked> = Vec::new();
     for (record, profile) in source.read.face_sources(source.scope) {
@@ -377,8 +398,6 @@ pub(super) fn face(source: &mut Source<'_>) -> FeatureOperation {
     )
 }
 
-/// The stored role of the offset of a height up to an object. A flange that
-/// owns this parameter does not use its `FlangeHeight`.
 const TO_OBJECT_OFFSET: &str = "ToObjectOffset";
 
 fn height_offset(owner: u32, source: &mut Source<'_>) -> Option<Dimension<Length>> {
@@ -391,24 +410,23 @@ fn height_offset(owner: u32, source: &mut Source<'_>) -> Option<Dimension<Length
     offset
 }
 
-/// What an Edge Flange scope stores, whichever of its two frames holds it.
 struct EdgeFlange<'a> {
     edges: Vec<u32>,
-    /// Whether the scope stores an edge whose group is unread.
     unread_edge: bool,
     height: Option<u32>,
     angle: Option<u32>,
     radius: Option<f64>,
-    /// The scalar of the scope in millimetres.
     thickness_copy: Option<f64>,
     datum: Option<DesignSheetMetalHeightDatum>,
     position: Option<DesignBendPosition>,
     settings: Option<u32>,
-    /// The target group and the offset owner of a height up to an object.
     height_target: Option<(u32, u32)>,
     flipped: bool,
+    mitered: Option<bool>,
     frame: Frame<'a>,
 }
+
+const EDGE_WIDTHS: [&str; 3] = ["EdgeWidth", "EdgeWidth_1", "EdgeWidth_2"];
 
 enum Frame<'a> {
     Unread,
@@ -431,6 +449,7 @@ impl<'a> EdgeFlange<'a> {
                 settings: None,
                 height_target: None,
                 flipped: false,
+                mitered: None,
                 frame: Frame::Unread,
             },
             DesignEdgeFlangeScope::Legacy(stored) => Self::classed(stored, class),
@@ -438,7 +457,6 @@ impl<'a> EdgeFlange<'a> {
         }
     }
 
-    /// The scalar of a frame of two edges in these classes is no bend radius.
     fn classed(stored: &'a DesignEdgeFlangeOperation, class: &str) -> Self {
         let edges = stored
             .selection
@@ -462,6 +480,7 @@ impl<'a> EdgeFlange<'a> {
             settings: Some(stored.settings_record_index),
             height_target: None,
             flipped: false,
+            mitered: None,
             frame: Frame::Classed(stored),
         }
     }
@@ -489,6 +508,7 @@ impl<'a> EdgeFlange<'a> {
             height_target: value(&stored.height_target_group)
                 .zip(value(&stored.height_offset_owner)),
             flipped: stored.flipped.as_ref().is_some_and(|field| field.value),
+            mitered: stored.mitered.as_ref().map(|field| field.value),
             frame: Frame::References(&stored.edges),
         }
     }
@@ -554,8 +574,6 @@ impl<'a> EdgeFlange<'a> {
         angle
     }
 
-    /// The width, and the offsets and boundaries of a flange that two
-    /// boundaries bound at each edge.
     fn width(
         &self,
         native_options: &mut NativeOptions,
@@ -563,6 +581,13 @@ impl<'a> EdgeFlange<'a> {
     ) -> Option<FlangeWidth> {
         let width = match &self.frame {
             Frame::Classed(stored) => classed_width(stored, native_options, source),
+            Frame::References(edges)
+                if !edges.is_empty()
+                    && edges.iter().all(DesignReferenceFlangeEdge::spans_full_edge)
+                    && EDGE_WIDTHS.iter().all(|role| source.held(role).is_empty()) =>
+            {
+                Some(FlangeWidth::Full)
+            }
             Frame::References(edges) => {
                 bounded_width(edges, native_options, source);
                 None
@@ -628,7 +653,6 @@ fn classed_width(
     })
 }
 
-/// The signed offsets of the boundaries of each edge, in edge order.
 fn offset_option(
     owners: Vec<Option<u32>>,
     native_options: &mut NativeOptions,
@@ -687,8 +711,6 @@ fn bounded_width(
     }
 }
 
-/// Whether `copy`, the scalar of a flange or hem scope in millimetres, is the
-/// thickness of the rule that `settings` names. Another thickness is charged.
 fn is_rule_thickness(copy: f64, settings: Option<u32>, source: &mut Source<'_>) -> bool {
     let thickness = source
         .read
@@ -709,9 +731,6 @@ fn is_rule_thickness(copy: f64, settings: Option<u32>, source: &mut Source<'_>) 
     equal
 }
 
-/// The inside bend radius: the parameter of the feature, else that of its
-/// rule, which the feature leaves unstated, else `stored` in millimetres.
-/// A parameter of 0 has no typed form.
 fn bend_radius(
     stored: Option<f64>,
     ruled: bool,
@@ -738,8 +757,6 @@ fn bend_radius(
     Ok(radius)
 }
 
-/// The typed part of `radius`. A native option keeps a radius of 0, and marks
-/// an override of the rule's radius whose own value is unread.
 fn typed_bend_radius(
     radius: Result<Option<Dimension<NonNegativeLength>>, ParameterId>,
     overridden: bool,
@@ -781,11 +798,21 @@ pub(super) fn edge_flange(
         );
         source.unstated("the flipped side of the wall");
     }
+    if matches!(stored.frame, Frame::References(edges) if edges.len() > 1) {
+        if let Some(mitered) = stored.mitered {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("f3d:mitered_corners"),
+                NativeOption::Bool(Dimension::Literal(mitered)),
+            );
+        }
+        if stored.mitered != Some(false) {
+            source.unstated("the miter between adjacent walls");
+        }
+    }
     let height = stored.height(source);
     let angle = stored.angle(source);
     let width = stored.width(&mut native_options, source);
     let height_datum = match stored.datum {
-        // The datum measures a distance. It has no typed form beside another height.
         Some(datum) if !matches!(height, Some(FlangeHeight::Distance(_))) => {
             let code = match datum {
                 DesignSheetMetalHeightDatum::InnerFaces => 1,
@@ -886,13 +913,13 @@ pub(super) fn edge_flange(
             rule,
             height_datum,
             position,
+            corner: None,
             outline: None,
         }),
         native_options,
     )
 }
 
-/// A hem. The edge group holds its picked edge.
 pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> FeatureOperation {
     let edges = source.listed([stored.edge_group_record_index.get()], "the edges");
     let mut native_options = NativeOptions::new();
@@ -965,7 +992,6 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
     if shown.is_some() {
         source.mark("value.kind.value.form", Exactness::Derived);
     }
-    // A flat or open hem runs from the outer apex of its fold to its free end.
     let length_basis = Some(HemLengthBasis::OuterApex);
     let form = match form {
         DesignHemForm::Flat => HemForm::Flat {
@@ -1052,12 +1078,13 @@ fn length_option(value: Dimension<PositiveLength>) -> NativeOption {
     })
 }
 
-/// A contour flange. Its record does not give the side of the profile's plane
-/// that its extent lies on, so its values are native options.
 pub(super) fn contour_flange(
     stored: Option<&DesignContourFlangeOperation>,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
+    if let Some(typed) = stored.and_then(|stored| contour::typed(stored, source)) {
+        return typed;
+    }
     let mut native_options = NativeOptions::new();
     let role = |role: &str, source: &Source<'_>| {
         source
@@ -1261,8 +1288,6 @@ pub(super) fn contour_flange(
     )
 }
 
-/// A selection with no read picks whose native reference is the group at
-/// `record`.
 fn unread_group<O: MemberOrder>(
     record: Option<u32>,
     operand: &'static str,
@@ -1283,69 +1308,83 @@ fn unread_group<O: MemberOrder>(
     }
 }
 
-/// An unfold. Which of its references are its bends and which its stationary
-/// face is assumed, so both are unread.
+/// The selection of the members of the group at `record`, or one with no read
+/// picks where the group does not read.
+fn stored_group(
+    record: Option<u32>,
+    operand: &'static str,
+    source: &mut Source<'_>,
+) -> SetSelection {
+    let group = record
+        .and_then(|record| source.read.group_at(source.scope, record))
+        .filter(|group| !group.members().is_empty());
+    match group {
+        Some(group) => source.members(Some(group), operand),
+        None => unread_group(record, operand, source),
+    }
+}
+
+/// An unfold. Its bend group names both faces of each picked bend.
 pub(super) fn unfold(
     stored: Option<&DesignUnfoldOperation>,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
     let mut native_options = NativeOptions::new();
-    if let Some(stored) = stored {
+    if let Some(factor) = stored.and_then(|stored| stored.rule_k_factor.as_ref()) {
         native_options.insert(
-            cadmpeg_ir::codec_name!("f3d:unfold_all_bends"),
-            match stored.control.value {
-                value @ 0..=1 => {
-                    source.assume(
-                        F3dLossCode::UnfoldAllBendsFlagAssumed,
-                        format_args!("control {value} is read as the all-bends flag"),
-                    );
-                    NativeOption::Bool(Dimension::Literal(value == 1))
-                }
-                value => NativeOption::Integer(Dimension::Literal(i64::from(value))),
-            },
+            cadmpeg_ir::codec_name!("f3d:unfold_k_factor"),
+            NativeOption::Real(Dimension::Literal(factor.value)),
         );
-        if let Some(factor) = &stored.rule_k_factor {
-            if stored.rule_reference_assumed {
-                source.assume(
-                    F3dLossCode::UnfoldSettingsRuleReferenceAssumed,
-                    "the one registered rule before the settings tail is read as the linked rule",
-                );
-            }
-            native_options.insert(
-                cadmpeg_ir::codec_name!("f3d:unfold_k_factor"),
-                NativeOption::Real(Dimension::Literal(factor.value)),
-            );
-            if stored.rule_values_assumed {
-                source.assume(
-                    F3dLossCode::UnfoldMaterialScalarFactorAssumed,
-                    "the material scalar of the linked version-0 rule is read as the neutral-axis factor",
-                );
-            }
-        } else {
-            source.unstated("the neutral-axis factor");
-        }
+    } else if stored.is_some() {
+        source.unstated("the neutral-axis factor");
     } else {
         source.unstated("the operation frame");
     }
-    if stored.is_some() {
-        source.assume(
-            F3dLossCode::UnfoldSelectionSlotsAssumed,
-            "the stationary and bend groups are read from their stored slot order",
-        );
+    if let Some(stored) = stored.filter(|stored| stored.rule_k_factor.is_some()) {
+        if stored.rule_reference_assumed {
+            source.assume(
+                F3dLossCode::UnfoldSettingsRuleReferenceAssumed,
+                "the one registered rule before the settings tail is read as the linked rule",
+            );
+        }
+        if stored.rule_values_assumed {
+            source.assume(
+                F3dLossCode::UnfoldMaterialScalarFactorAssumed,
+                "the material scalar of the linked version-0 rule is read as the neutral-axis factor",
+            );
+        }
     }
     let fixed = stored.map(|stored| stored.stationary_group.value);
-    let bends = stored.map(|stored| stored.bend_group.value);
+    let fixed = stored_group(fixed, "the stationary face", source);
+    let bends = match stored.map(|stored| stored.control.value) {
+        Some(1) => {
+            source.assume(
+                F3dLossCode::UnfoldAllBendsFlagAssumed,
+                "control 1 is read as the all-bends flag (SM-02)",
+            );
+            BendSet::All
+        }
+        control => {
+            if let Some(control) = control.filter(|control| *control != 0) {
+                native_options.insert(
+                    cadmpeg_ir::codec_name!("f3d:unfold_all_bends"),
+                    NativeOption::Integer(Dimension::Literal(i64::from(control))),
+                );
+                source.unstated("the all-bends control");
+            }
+            let bends = stored.map(|stored| stored.bend_group.value);
+            BendSet::Selected(stored_group(bends, "the bends", source))
+        }
+    };
     sheet_metal(
         SheetMetalKind::Unfold {
-            fixed: Some(unread_group(fixed, "the stationary face", source)),
-            bends: Some(BendSet::Selected(unread_group(bends, "the bends", source))),
+            fixed: Some(fixed),
+            bends: Some(bends),
         },
         native_options,
     )
 }
 
-/// A refold. Its group names the operations between it and the unfold that it
-/// folds back.
 pub(super) fn refold(
     stored: Option<&DesignRefoldOperation>,
     source: &mut Source<'_>,
@@ -1375,7 +1414,6 @@ pub(super) fn refold(
     sheet_metal(SheetMetalKind::Refold { bends: None }, native_options)
 }
 
-/// The bend-line record that names the line group `line`.
 fn bend_line_of<'a>(
     line: &DesignConstructionOperandGroup,
     links: &'a [DesignBendLine],
@@ -1385,8 +1423,6 @@ fn bend_line_of<'a>(
         .find(|link| link.line_group.value == line.record_index)
 }
 
-/// Where the bend lies against its lines, where the bend-line record of every
-/// line stores the same known position.
 fn bend_zone(lines: &[&DesignConstructionOperandGroup], source: &Source<'_>) -> Option<BendZone> {
     let links = &source.scope.bend_operation()?.lines;
     let mut zones = lines.iter().map(|line| {
@@ -1401,8 +1437,6 @@ fn bend_zone(lines: &[&DesignConstructionOperandGroup], source: &Source<'_>) -> 
     zones.all(|zone| zone == Some(first)).then_some(first)
 }
 
-/// The angle that the bend-line record of each line names, where every line has
-/// one member and one record.
 fn linked_angles<'a>(
     lines: &[&DesignConstructionOperandGroup],
     source: &Source<'a>,
@@ -1426,8 +1460,6 @@ fn linked_angles<'a>(
         .collect()
 }
 
-/// The angle of each line of the bend, where every line group has one member and
-/// is followed by one angle owner before the next line group.
 fn tabled_angles<'a>(
     lines: &[&DesignConstructionOperandGroup],
     source: &Source<'a>,
@@ -1453,9 +1485,6 @@ fn tabled_angles<'a>(
         .collect()
 }
 
-/// The angle of each of several lines, one of `angles` for each. The bend-line
-/// records name it. Where they do not, or where the reference table shows
-/// another one, the table gives it.
 fn line_angles<'a>(
     lines: &[&DesignConstructionOperandGroup],
     angles: &[&DesignParameter],
@@ -1479,9 +1508,6 @@ fn line_angles<'a>(
     Some(tabled)
 }
 
-/// A bend along the lines of its line groups. The angle of one line is typed
-/// where it is positive. The angles of several lines are listed in the order of
-/// `f3d:bend_lines`, because the typed selection has no order.
 pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
     let mut native_options = NativeOptions::new();
     let is_line = |role| role == DesignOperandRole::ROLE_0X21;
@@ -1565,8 +1591,6 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
     )
 }
 
-/// A thin solid turned into sheet metal. Its first face group is the face that
-/// stays in place. The scope stores neither its body nor its rule.
 pub(super) fn convert(
     stored: Option<&DesignConvertOperation>,
     source: &mut Source<'_>,
@@ -1631,6 +1655,7 @@ pub(super) fn convert(
             keep_solid: None,
             rule: made.map(|(_, rule)| rule),
         }),
+        allowance: None,
         native_options: NativeOptions::new(),
         source_settings,
     }))

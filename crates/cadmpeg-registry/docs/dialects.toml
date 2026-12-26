@@ -1315,19 +1315,19 @@ id = "pvz:unknown"
 unknown_kind = "recovered-residual"
 title = "Creo View package with an unrecognized structure-member signature"
 discriminants = { pvs_signature = "any other leading ten bytes", pvs_xml_version = "absent or any other value" }
-witness = "code:crates/cadmpeg-codec-pvz/src/dialect.rs:66"
+witness = "code:crates/cadmpeg-codec-pvz/src/dialect.rs:49"
 
 # --------------------------------------------------------------------------
-# eDrawings .eprt and .easm packages
+# eDrawings .eprt, .easm, and .edrw packages
 # --------------------------------------------------------------------------
-# An eDrawings part (`.eprt`) or assembly (`.easm`) is a ZIP package. Its
-# `eModel` member opens with the ASCII comment line `;; HSF V<major>.<minor> `
-# and holds a HOOPS Stream Format model (docs/formats/edrawings.md section 2).
-# The discriminant is the stream version the comment line declares
-# (`stream::parse`, crates/cadmpeg-codec-edrawings/src/stream.rs). Only the
-# versions 19.10 (streams re-saved by the eDrawings viewer), 18.00, and 19.00
-# (streams written directly by SolidWorks) were observed; the writer and the declared
-# version are confounded. `dialect::classify`
+# An eDrawings part (`.eprt`), assembly (`.easm`), or drawing (`.edrw`) is a
+# ZIP package (optionally preceded by a 92-byte archive prefix), or a bare HSF
+# model stream. Its `eModel` member opens with the ASCII comment line
+# `;; HSF V<major>.<minor> ` and holds a HOOPS Stream Format model
+# (docs/formats/edrawings.md section 2). The discriminant is the stream version
+# the comment line declares (`stream::parse`,
+# crates/cadmpeg-codec-edrawings/src/stream.rs). Only the versions 18.00,
+# 19.00, 19.10, and 20.90 are admitted; `dialect::classify`
 # (crates/cadmpeg-codec-edrawings/src/dialect.rs) is the codec's single
 # construction path for a `DialectMatch`.
 #
@@ -1351,6 +1351,12 @@ witness = "spec:docs/formats/edrawings.md section 2"
 id = "edrawings:hsf-19-00"
 title = "eDrawings package, HSF V19.00 model stream written directly by SolidWorks"
 discriminants = { hsf_version = "19.00" }
+witness = "spec:docs/formats/edrawings.md section 2"
+
+[[dialect]]
+id = "edrawings:hsf-20-90"
+title = "eDrawings package, HSF V20.90 model stream"
+discriminants = { hsf_version = "20.90" }
 witness = "spec:docs/formats/edrawings.md section 2"
 
 [[dialect]]
@@ -1509,14 +1515,14 @@ witness = "spec:docs/formats/usd.md section 1"
 
 [[dialect]]
 # Mandatory `unknown` row (B4). A text layer whose header names no declared
-# version is read on the residual path with the USDA 1.3 grammar, and decode
-# charges `usd/source.dialect-unverified`. A `PXR-USDC` header with an
+# version is read unverified with the USDA 1.3 grammar, and decode charges
+# `usd/source.dialect-unverified`. A `PXR-USDC` header with an
 # undeclared version is classified here and refused.
 id = "usd:unknown"
 unknown_kind = "recovered-residual"
 title = "OpenUSD layer with an undeclared header version"
 discriminants = { header = "#usda or #sdf with any other version", version = "any other PXR-USDC version" }
-witness = "code:crates/cadmpeg-codec-usd/src/dialect.rs:87"
+witness = "code:crates/cadmpeg-codec-usd/src/dialect.rs:72"
 
 # --------------------------------------------------------------------------
 # SolidCraft designs (.sc, .solidcraft)
@@ -1608,16 +1614,16 @@ discriminants = { encoding = "zip", container_format = "solidcraft-container/1",
 witness = "spec:docs/formats/solidcraft.md section 2"
 
 [[dialect]]
-# Mandatory `unknown` row (B4). A file with any other container marker, a
-# design format past 87, a nonempty `format_pending`, or no readable design
-# document is admitted on the residual path: decode charges
-# `solidcraft/source.dialect-unverified` and reads the document with the
-# format 87 grammar.
+# Mandatory `unknown` row (B4). A design format past 87 is read unverified
+# with the format 87 grammar, and a design with an unknown `format_pending`
+# change with the grammar of its format. A file with any other container
+# marker, or without a readable design document, is admitted on the residual
+# path. Decode charges `solidcraft/source.dialect-unverified` for each.
 id = "solidcraft:unknown"
 unknown_kind = "recovered-residual"
 title = "SolidCraft design with an undeclared container marker or design format"
 discriminants = { container_format = "any other marker", document_format = "past 87 or not a design tag", format_pending = "nonempty" }
-witness = "code:crates/cadmpeg-codec-solidcraft/src/dialect.rs:72"
+witness = "code:crates/cadmpeg-codec-solidcraft/src/dialect.rs:157"
 
 # --------------------------------------------------------------------------
 # ACIS / ASM kernel namespace (embedded layer)
@@ -1903,3 +1909,28 @@ unknown_kind = "refused-residual"
 title = "Transmit file with an undeclared stream form"
 discriminants = { preamble_format = "none, and no PS stream signature" }
 witness = "spec:docs/formats/parasolid.md §3.1"
+
+# --------------------------------------------------------------------------
+# Shapr3D (.shapr)
+# --------------------------------------------------------------------------
+# A Shapr3D archive is a ZIP container whose `workspace` member is a SQLite 3
+# database, optionally paired with a `.metadata` JSON sidecar.
+[format.shapr3d]
+complete = false
+aliases = ["shapr"]
+
+[[dialect]]
+id = "shapr3d:workspace"
+title = "Shapr3D SQLite workspace archive"
+discriminants = { container = "ZIP", member = "workspace (SQLite format 3)" }
+witness = "spec:docs/formats/shapr3d.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `shapr3d:workspace`.
+id = "shapr3d:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the Shapr3D workspace archive identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-shapr3d/src/container.rs"

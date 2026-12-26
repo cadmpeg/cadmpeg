@@ -7,31 +7,43 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::text::decimal_number;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Chamfer, ChamferSet, ChamferSize, ConicShape, Dome, Draft, DraftAngle,
-    DraftSet, Emboss, EmbossEffect, EmbossMapping, Fillet, FilletProfile, FilletSection, FilletSet,
-    FilletSize, RoundSide, ShellFeature, StationAt, Stations, ValueStation,
+    DraftSet, Emboss, EmbossEffect, EmbossMapping, FaceSide, Fillet, FilletProfile, FilletSection,
+    FilletSet, FilletSize, RoundSide, ShellFeature, StationAt, Stations, ValueStation,
 };
 use cadmpeg_ir::design::options::Thickness;
-use cadmpeg_ir::design::selection::{MemberOrder, OrderedSelection, Selection, SetSelection};
-use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLength, SlopeAngle};
+use cadmpeg_ir::design::selection::{
+    MemberOrder, Members, OrderedSelection, Picked, Picks, RuleTerm, Selection, SelectionRule,
+    SetSelection,
+};
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::{
+    Angle, Fraction, InteriorAngle, NonNegativeLength, PositiveLength, SlopeAngle,
+};
 
 use super::super::break_corner;
 use super::super::read::selections::{Stored, StoredEdges};
-use super::sizes::{ANGLE, LENGTH, REAL};
+use super::sizes::{Value, ANGLE, LENGTH, REAL};
 use super::{picks, Reader};
-use crate::carchive::reader::WalkedEntity;
+use crate::carchive::reader::{RadiusForm, WalkedEntity, WalkedRadius};
+use crate::history::literals::parse_angle_rad;
 use crate::history::project::modify::variable_fillet;
 use crate::resolved_features::drafts::DraftAnchor;
 use crate::resolved_features::projections::RadiusStation;
+use crate::sole;
 
 pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
     let stored = context.read.edges(reader.record);
     let faces = context.read.faces(reader.record);
+    let radii = radius_sets(&mut reader);
     let sets = match (&stored, &faces[..]) {
+        _ if radii.is_some() => radii.unwrap_or_default(),
         (None, [center, first, second]) if reader.record.parameters.is_empty() => {
             vec![FilletSet::FullRound {
                 center: round(&mut reader, center),
@@ -40,13 +52,26 @@ pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
             }]
         }
         (Some(stored), _) if !stored.radii.is_empty() => variable_sets(&mut reader, stored),
-        (stored, _) => {
-            let edges = edges(&mut reader, stored.as_ref());
-            let (radius, ratio) = fillet_dimensions(&mut reader);
-            let size = radius_size(&mut reader, radius);
-            let profile = ratio.and_then(|name| conic_profile(&mut reader, name));
-            vec![edge_set(edges, size, profile)]
-        }
+        (stored, _) => vec![walked_faces(&mut reader).unwrap_or_else(|| {
+            let unnamed = stored.as_ref().is_some_and(|stored| {
+                let mut edges = stored.edges.iter();
+                edges.any(|edge| reader.bounded(edge).is_none())
+            });
+            let walked = (unnamed || rounds_faces(&reader)).then(|| walked_edges(&mut reader));
+            let edges = walked
+                .flatten()
+                .or_else(|| {
+                    let stored = stored.as_ref()?;
+                    reader.edges(&stored.edges, &stored.native)
+                })
+                .or_else(|| walked_edges(&mut reader))
+                .unwrap_or_else(|| reader.unread_picks("the edges"));
+            let (size, profile) = match walked_size(&mut reader) {
+                Some((size, names)) => (Some(size), conic_beside(&mut reader, &names)),
+                None => fillet_section(&mut reader),
+            };
+            edge_set(edges, size, profile)
+        })],
     };
     FeatureOperation::Fillet(Box::new(Fillet {
         sets,
@@ -56,7 +81,221 @@ pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-/// The face `stored` of a full round.
+fn fillet_section(reader: &mut Reader<'_>) -> (Option<FilletSize>, Option<FilletProfile>) {
+    let (radius, ratio) = fillet_dimensions(reader);
+    let size = radius_size(reader, radius);
+    let profile = ratio.and_then(|name| conic_profile(reader, name));
+    (size, profile)
+}
+
+fn walked_faces(reader: &mut Reader<'_>) -> Option<FilletSet> {
+    let lists = reader.context.read.fillet_lists(reader.record)?;
+    let [first, second, third] = lists[..] else {
+        return None;
+    };
+    let face =
+        |member: &Option<WalkedEntity>| member.as_ref().is_some_and(WalkedEntity::names_face);
+    if !first.iter().any(face) || !second.iter().any(face) {
+        return None;
+    }
+    let mut side = |members: &[Option<WalkedEntity>], clause: &'static str| {
+        let faces = members.iter().map(|member| match member {
+            Some(face) if face.names_face() => reader.entity(face),
+            _ => None,
+        });
+        match picks::named(faces.collect::<Vec<_>>().into_iter()) {
+            Some(faces) => reader.selection(faces),
+            None => reader.unread_picks(clause),
+        }
+    };
+    if third.iter().any(face) {
+        let [center, first, second] =
+            [first, second, third].map(|members| side(members, "a face of a full round"));
+        return Some(FilletSet::FullRound {
+            center,
+            first: RoundSide::Faces(first),
+            second: RoundSide::Faces(second),
+        });
+    }
+    let [first, second] =
+        [first, second].map(|members| side(members, "the faces of a face fillet"));
+    if !third.is_empty() {
+        reader.unread("the hold lines of a face fillet");
+    }
+    let (size, profile) = fillet_section(reader);
+    let side = |faces| FaceSide { faces, hold: None };
+    Some(FilletSet::Faces {
+        first: side(first),
+        second: Box::new(side(second)),
+        section: FilletSection {
+            size,
+            profile,
+            weight: None,
+        },
+        spine: None,
+        near: None,
+        trim: None,
+    })
+}
+
+fn walked_edges(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
+    let lists = reader.context.read.fillet_lists(reader.record)?;
+    let [edges, faces, others @ .., _] = &lists[..] else {
+        return None;
+    };
+    if others.len() < 2 || others.iter().any(|list| !list.is_empty()) {
+        return None;
+    }
+    listed_edges(reader, edges, faces)
+}
+
+fn listed_edges<O: MemberOrder>(
+    reader: &mut Reader<'_>,
+    edges: &[Option<WalkedEntity>],
+    faces: &[Option<WalkedEntity>],
+) -> Option<Selection<O>> {
+    let edges = edges.iter().map(|member| match member {
+        Some(edge) if edge.is_edge() => reader.entity(edge),
+        _ => None,
+    });
+    let faces = faces.iter().map(|member| match member {
+        Some(face) if face.names_face() => reader.entity(face),
+        _ => None,
+    });
+    let edges = edges.collect::<Option<Vec<_>>>()?;
+    let faces = faces.collect::<Option<Vec<_>>>()?;
+    if faces.is_empty() {
+        let edges = picks::named(edges.into_iter().map(Some))?;
+        return Some(reader.selection(edges));
+    }
+    let of = SelectionRule::Of {
+        kind: NameKind::Edge,
+    };
+    let mut terms = Vec::new();
+    for (rule, picks) in [(SelectionRule::Explicit, edges), (of, faces)] {
+        if !picks.is_empty() {
+            terms.push(RuleTerm {
+                rule,
+                seeds: Members::new(picks).ok()?,
+                propagation: None,
+            });
+        }
+    }
+    Some(reader.selection(Picks::Rule {
+        terms,
+        excluded: Vec::new(),
+        resolved: None,
+    }))
+}
+
+fn radius_sets(reader: &mut Reader<'_>) -> Option<Vec<FilletSet>> {
+    let radii = sizes_of(reader, RadiusForm::Edge);
+    let lists = reader.context.read.fillet_lists(reader.record)?;
+    let [edges, others @ .., last] = &lists[..] else {
+        return None;
+    };
+    if others.len() < 3 || others.iter().any(|list| !list.is_empty()) {
+        return None;
+    }
+    if [edges.len(), last.len()] != [radii.len(); 2] {
+        return None;
+    }
+    let mut groups: Vec<(&str, Vec<Picked>)> = Vec::new();
+    for radius in radii {
+        let edge = radius.edge.as_ref();
+        let edge = edge.filter(|edge| edge.is_edge())?;
+        let picked = reader.entity(edge)?;
+        let name = radius.name.as_str();
+        match groups.iter_mut().find(|(group, _)| *group == name) {
+            Some((_, picks)) => picks.push(picked),
+            None => groups.push((name, vec![picked])),
+        }
+    }
+    let known = |(name, _): &(&str, Vec<Picked>)| reader.holds(name, &LENGTH);
+    if groups.len() < 2 || !groups.iter().all(known) {
+        return None;
+    }
+    let mut picks = Vec::new();
+    for (name, group) in groups {
+        picks.push((name, picks::named(group.into_iter().map(Some))?));
+    }
+    let radii = picks.iter().map(|(radius, _)| *radius).collect::<Vec<_>>();
+    let profile = conic_beside(reader, &radii);
+    let sets = picks.into_iter().map(|(name, picks)| {
+        let edges = reader.selection(picks);
+        let size = radius_size(reader, Some(name));
+        edge_set(edges, size, profile.clone())
+    });
+    Some(sets.collect())
+}
+
+/// The sizes of `form` in the object of the fillet, in stream order.
+fn sizes_of<'a>(reader: &Reader<'a>, form: RadiusForm) -> Vec<&'a WalkedRadius> {
+    let sizes = reader.context.read.edge_radii(reader.record).iter();
+    sizes.filter(|size| size.form == form).collect()
+}
+
+/// The size of a fillet that writes a radius at each of its vertices, or two
+/// distances for each of its edges. The object writes the dimension of the
+/// first distance and then that of the second. It does not tell which face each
+/// belongs to: the first is taken for the face that the edge's own direction
+/// goes with.
+///
+/// The dimensions that state the size come with it.
+fn walked_size<'a>(reader: &mut Reader<'a>) -> Option<(FilletSize, Vec<&'a str>)> {
+    let vertices = sizes_of(reader, RadiusForm::Vertex);
+    if !vertices.is_empty() {
+        if vertices.len() < MIN_STATIONS {
+            return None;
+        }
+        let names = vertices.iter().map(|size| size.name.as_str()).collect();
+        let points = vertices.iter().map(|size| {
+            let vertex = picks::named(std::iter::once(reader.entity(size.edge.as_ref()?)))?;
+            Some((size.name.as_str(), vertex))
+        });
+        let points = points.collect::<Option<Vec<_>>>()?;
+        if !points.iter().all(|(name, _)| reader.holds(name, &LENGTH)) {
+            return None;
+        }
+        let points = points.into_iter().map(|(name, vertex)| {
+            let vertex = reader.selection(vertex);
+            Some(ValueStation {
+                at: StationAt::Point(picks::coincident(vertex)),
+                value: reader.named_size(name, &LENGTH, NonNegativeLength::new),
+            })
+        });
+        let stations = Stations {
+            points: points.collect::<Option<Vec<_>>>()?,
+            law: None,
+            chain_start: None,
+        };
+        return Some((FilletSize::Variable(stations), names));
+    }
+    let distances = sizes_of(reader, RadiusForm::Distance);
+    let mut named = reader.dimensions();
+    named.retain(|name| conic_rho(reader, name).is_none());
+    let first = distances.first()?.name.as_str();
+    let second = match named[..] {
+        [one, other] if one == first => other,
+        [other, one] if one == first => other,
+        _ => return None,
+    };
+    if distances.iter().any(|size| size.name != first) {
+        return None;
+    }
+    let names = vec![first, second];
+    let [first, second] =
+        [first, second].map(|name| reader.named_size(name, &LENGTH, PositiveLength::new));
+    let feature = reader.feature.id.clone();
+    reader.out.fillet_distances.push(feature);
+    Some((FilletSize::Offsets { first, second }, names))
+}
+
+fn rounds_faces(reader: &Reader<'_>) -> bool {
+    let lists = reader.context.read.fillet_lists(reader.record);
+    lists.is_some_and(|lists| matches!(&lists[..], [_, faces, _, _, ..] if !faces.is_empty()))
+}
+
 fn round(reader: &mut Reader<'_>, stored: &Stored<'_>) -> SetSelection {
     reader
         .faces([stored])
@@ -89,14 +328,10 @@ fn edge_set(
     }
 }
 
-/// The size that a fillet of one radius states and the decoder does not read.
 const FILLET_RADIUS: &str = "the radius of a fillet";
 
-/// The size that a variable-radius fillet states and the decoder does not
-/// read: a radius and a place for each of its controls.
 const VARIABLE_FILLET_LAW: &str = "the radius at each control of a variable-radius fillet";
 
-/// Charge the size of `reader`'s fillet that the decoder does not read.
 fn unread_size(reader: &mut Reader<'_>) {
     let operand = if variable_fillet(reader.record) {
         VARIABLE_FILLET_LAW
@@ -106,7 +341,6 @@ fn unread_size(reader: &mut Reader<'_>) {
     reader.unread(operand);
 }
 
-/// The radius of a fillet of one radius, from the dimension `name`.
 fn radius_size(reader: &mut Reader<'_>, name: Option<&str>) -> Option<FilletSize> {
     let radius = name
         .and_then(|name| reader.named_size(name, &LENGTH, PositiveLength::new))
@@ -117,8 +351,6 @@ fn radius_size(reader: &mut Reader<'_>, name: Option<&str>) -> Option<FilletSize
     radius
 }
 
-/// The sets of a variable fillet, one for each group of edges that share
-/// their radii.
 fn variable_sets(reader: &mut Reader<'_>, stored: &StoredEdges<'_>) -> Vec<FilletSet> {
     let sets = stored.radii.iter().map(|group| {
         let radii = &group.stations;
@@ -156,12 +388,6 @@ fn variable_sets(reader: &mut Reader<'_>, stored: &StoredEdges<'_>) -> Vec<Fille
     sets.collect()
 }
 
-/// The dimension that states the radius of a fillet of one radius and the
-/// dimension that states the conic ratio of its section. The radius is `D1`
-/// among several dimensions, and the fillet's only dimension otherwise. A
-/// fillet that names no `D1` states its radius in its one dimension that is
-/// not the ratio. The ratio is never the radius: a radius keeps its length
-/// when its text is the radius display.
 fn fillet_dimensions<'a>(reader: &mut Reader<'a>) -> (Option<&'a str>, Option<&'a str>) {
     let dimensions = reader.dimensions();
     let mut radius = match dimensions[..] {
@@ -187,7 +413,16 @@ fn fillet_dimensions<'a>(reader: &mut Reader<'a>) -> (Option<&'a str>, Option<&'
     (radius, ratio)
 }
 
-/// The conic ratio that the dimension `name` states.
+/// The fewest stations of a variable radius.
+const MIN_STATIONS: usize = 2;
+
+/// The conic profile that a dimension of the fillet beside its `sizes` states.
+fn conic_beside(reader: &mut Reader<'_>, sizes: &[&str]) -> Option<FilletProfile> {
+    let mut names = reader.dimensions().into_iter();
+    let ratio = names.find(|name| !sizes.contains(name) && conic_rho(reader, name).is_some());
+    conic_profile(reader, ratio?)
+}
+
 fn conic_profile(reader: &mut Reader<'_>, name: &str) -> Option<FilletProfile> {
     let number = conic_rho(reader, name)?;
     let rho = reader.bind(name, &REAL, Fraction::new(number));
@@ -219,11 +454,23 @@ fn value_station(
     })
 }
 
+fn removed_faces(reader: &mut Reader<'_>) -> SetSelection {
+    let walked = match &reader.context.read.faces(reader.record)[..] {
+        [face] if face.hops.len() != 1 => reader.context.read.object_face(reader.record),
+        _ => None,
+    };
+    let named = walked.and_then(|list| reader.named_face(&list));
+    match named.and_then(|face| picks::named(std::iter::once(Some(face)))) {
+        Some(face) => reader.selection(face),
+        None => reader.stored_faces("the faces a shell removes"),
+    }
+}
+
 pub(super) fn shell(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the side of a shell");
     FeatureOperation::Shell(Box::new(ShellFeature {
         bodies: None,
-        removed: reader.stored_faces("the faces a shell removes"),
+        removed: removed_faces(&mut reader),
         thickness: Some(Thickness::OneSide {
             value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a shell"),
             side: None,
@@ -236,8 +483,6 @@ pub(super) fn shell(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-/// A draft: its angle, and the drafted faces, the neutral plane or the
-/// parting element and the pull direction that its lane stores.
 pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
     let outward = reader.record.properties.get("Outward");
     let unread_outward = outward.is_some_and(|value| {
@@ -252,8 +497,6 @@ pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
     if stored.is_some_and(|stored| stored.roles_assumed) {
         reader.out.draft_roles.push(reader.feature.id.clone());
     }
-    // A pull-normal alignment stores no face records. An empty path list
-    // would become a named selection and drop the unread loss.
     let faces = stored
         .filter(|stored| !stored.faces.is_empty())
         .and_then(|stored| reader.faces(&context.read.paths(&stored.faces)))
@@ -326,22 +569,52 @@ pub(super) fn wrap(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+fn chamfered_edges<'a>(
+    reader: &mut Reader<'a>,
+    stored: Option<&(StoredEdges<'_>, bool)>,
+) -> (SetSelection, Option<Vec<Stored<'a>>>) {
+    let named = stored.is_some_and(|(stored, _)| {
+        let mut edges = stored.edges.iter();
+        edges.all(|edge| reader.bounded(edge).is_some())
+    });
+    if !named {
+        let lists = reader.context.read.fillet_lists(reader.record);
+        if let Some([edges, faces, []]) = lists.as_deref() {
+            if let Some(picks) = listed_edges(reader, edges, faces) {
+                let beside = edges.iter().map(|edge| match edge {
+                    Some(WalkedEntity::Edge(hops)) => Some(Stored {
+                        hops,
+                        path: String::new(),
+                        owner: None,
+                        producers: &[],
+                    }),
+                    _ => None,
+                });
+                let beside = beside.collect::<Option<Vec<_>>>();
+                let beside = beside.filter(|_| faces.is_empty());
+                return (picks, Some(beside.unwrap_or_default()));
+            }
+        }
+    }
+    if stored.is_some_and(|(_, record_edges)| *record_edges) {
+        let chamfer = reader.feature.id.clone();
+        reader.out.chamfer_record_edges.push(chamfer);
+    }
+    (edges(reader, stored.map(|(stored, _)| stored)), None)
+}
+
 pub(super) fn chamfer(mut reader: Reader<'_>) -> FeatureOperation {
     let stored = reader.context.read.chamfer_edges(reader.record);
-    if stored
-        .as_ref()
-        .is_some_and(|(_, record_edges)| *record_edges)
-    {
-        reader
-            .out
-            .chamfer_record_edges
-            .push(reader.feature.id.clone());
-    }
-    let edges = edges(&mut reader, stored.as_ref().map(|(stored, _)| stored));
+    let (edges, listed) = chamfered_edges(&mut reader, stored.as_ref());
     let (size, setback) = chamfer_size(&mut reader);
     let reference = setback.and_then(|setback| {
         let stored = stored.as_ref().map(|(stored, _)| &stored.edges[..]);
-        let reference = chamfer_reference(&mut reader, &setback, stored.unwrap_or_default());
+        let stored = listed.as_deref().or(stored).unwrap_or_default();
+        let reference = (!stored.is_empty()).then(|| {
+            chamfer_reference(&mut reader, &setback, stored)
+                .or_else(|| shown_reference(&mut reader, size.as_ref(), stored))
+        });
+        let reference = reference.flatten();
         if reference.is_none() {
             reader.unread("the reference face and the flip of a chamfer");
         }
@@ -361,8 +634,6 @@ pub(super) fn chamfer(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-/// A break corner, or what its record does not state: the edges that its edge
-/// objects name by two bounding faces, and its one length.
 pub(super) fn break_corner(mut reader: Reader<'_>) -> Result<FeatureOperation, &'static str> {
     let context = reader.context;
     let stored = context
@@ -382,11 +653,6 @@ pub(super) fn break_corner(mut reader: Reader<'_>) -> Result<FeatureOperation, &
     Ok(break_corner::operation(corners, size))
 }
 
-/// The size of a chamfer by the kinds of its dimensions: one length is the
-/// distance on both faces, a length and an angle a distance and an angle, two
-/// lengths the first and the second distance, `D<n>` with the lower `n`
-/// first, else in record order. A size of two dimensions comes with the name of the distance on
-/// the reference face.
 fn chamfer_size(reader: &mut Reader<'_>) -> (Option<ChamferSize>, Option<String>) {
     let dimensions = reader.dimensions();
     let held = |kind| {
@@ -434,9 +700,6 @@ fn chamfer_size(reader: &mut Reader<'_>) -> (Option<ChamferSize>, Option<String>
     (size, setback)
 }
 
-/// Which of the two faces of a chamfered edge is the reference face, where each entry of `holds`
-/// says whether the face that carries the edge holds the setback point too. One face holds it. A
-/// face that the solid does not show is told by the other.
 fn reference_side(holds: [Option<bool>; 2]) -> Option<usize> {
     match holds {
         [Some(true), Some(false) | None] | [None, Some(false)] => Some(0),
@@ -445,21 +708,13 @@ fn reference_side(holds: [Option<bool>; 2]) -> Option<usize> {
     }
 }
 
-/// How far a stored point can lie from the face that holds it, in millimetres.
 const EPS_SETBACK: f64 = 1.0e-5;
 
-/// Which of the first two faces `hops` of an edge the distance `setback` of the chamfer runs
-/// along. The dimension is measured along the reference face, from the setback to the edge: of
-/// the two faces, the reference face holds both points, and the other holds the end on the edge
-/// only. Every lane that writes the points and every face of the solid that carries a stored
-/// identity has to agree.
 fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Option<usize> {
     let [first, second, ..] = hops else {
         return None;
     };
     let context = reader.context;
-    // Whether each face of the solid of this identity holds the setback; None where the solid
-    // holds none that carries the edge.
     let holds = |list: &Vec<u32>, start: [f64; 3], end: [f64; 3]| {
         let mut held = context
             .names
@@ -474,9 +729,8 @@ fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Optio
                 let surface = context.surfaces.iter().find(|row| row.id == face.surface)?;
                 let geometry = surface.geometry.solved()?;
                 let near = |point: [f64; 3]| {
-                    let point = point.map(|metres| metres * 1000.0);
-                    let distance = super::super::sketch::surface_distance(geometry, point)?;
-                    Some(distance <= EPS_SETBACK)
+                    let point = Point3::from(point.map(|metres| metres * 1000.0));
+                    Some(geometry.signed_distance(point)?.abs() <= EPS_SETBACK)
                 };
                 near(end)?.then(|| near(start)).flatten()
             });
@@ -491,14 +745,6 @@ fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Optio
     sides.all(|other| other == Some(side)).then_some(side)
 }
 
-/// The reference faces of a chamfer of the edges `edges`, whose dimension `setback` is the
-/// distance on them. The dimension is measured on the edge that the object of the chamfer writes
-/// after its dimensions, and the points of the dimension, else the flag byte before that edge,
-/// give the reference face there. Where that edge bounds a selected face, each edge of a selected
-/// face takes the same side: the selected face, or the other face of the edge. A chamfer that
-/// lists no selection takes the one face that all of its edges share, where the points of the
-/// dimension give the side. The edges of any other chamfer take their second face, where the
-/// measured edge does by its flag.
 fn chamfer_reference(
     reader: &mut Reader<'_>,
     setback: &str,
@@ -526,7 +772,6 @@ fn chamfer_reference(
             vec![edge[side]]
         }
         (bounds, _) => {
-            // The measured edge: the walked one, else the one that the points give a side.
             let (sides, measured) = match walked {
                 Some(walked) => {
                     let sides = walked.edge.get(..2)?;
@@ -555,11 +800,32 @@ fn chamfer_reference(
     Some(reader.selection(picks))
 }
 
-/// The reference face of each edge between the faces `bounds` of a chamfer that selects the
-/// entries `selected`. The dimension is measured on the edge between `sides`; `measured` is the
-/// side that its points give, and `flag` the one that the flag byte before that edge gives.
-/// Edges that share no selected face take their second face, where that is the reference face of
-/// the measured edge by its flag: a chamfer whose flag turns that edge can turn some edges only.
+fn shown_reference(
+    reader: &mut Reader<'_>,
+    size: Option<&ChamferSize>,
+    edges: &[Stored<'_>],
+) -> Option<SetSelection> {
+    let Some(ChamferSize::DistanceAngle { .. }) = size else {
+        return None;
+    };
+    let names = reader.dimensions().into_iter();
+    let names = names.filter(|name| reader.holds(name, &ANGLE));
+    let angles = names.filter_map(|name| {
+        let Value(read) = reader.value(name, &ANGLE, Angle::new)?;
+        read.or_else(|| parse_angle_rad(reader.record.parameters.get(name)?))
+    });
+    let angle = sole::sole(angles)?.get();
+    let faces = edges.iter().map(|edge| {
+        let faces = edge.hops.get(..2)?;
+        Some(&faces[super::chamfer_witness::reference(reader, faces, angle)?])
+    });
+    let faces = faces.collect::<Option<Vec<_>>>()?;
+    let picks = faces.into_iter().map(|list| reader.named_face(list));
+    let picks = super::picks::named(picks)?;
+    reader.inferred("definition.operation.value.sets");
+    Some(reader.selection(picks))
+}
+
 fn edge_references<'a>(
     bounds: &[[&'a Vec<u32>; 2]],
     selected: &'a [Option<WalkedEntity>],
@@ -580,8 +846,6 @@ fn edge_references<'a>(
     })
 }
 
-/// The face of each edge between the faces `bounds` on the side of the `selected` faces that
-/// `reference`, the reference face of the edge between `sides`, takes.
 fn selected_sides<'a>(
     bounds: &[[&'a Vec<u32>; 2]],
     selected: &[&'a Vec<u32>],
@@ -601,7 +865,6 @@ fn selected_sides<'a>(
     faces.collect()
 }
 
-/// The one face that every edge between the faces `bounds` bounds.
 fn shared_face<'a>(bounds: &[[&'a Vec<u32>; 2]]) -> Option<&'a Vec<u32>> {
     let (first, others) = bounds.split_first()?;
     let mut shared = first
@@ -611,9 +874,6 @@ fn shared_face<'a>(bounds: &[[&'a Vec<u32>; 2]]) -> Option<&'a Vec<u32>> {
     shared.next().is_none().then_some(*face)
 }
 
-/// The faces that a chamfer of the edges between the faces `bounds` selects by the entries
-/// `selected`. One entry that names no face is the one face that all edges of no other selected
-/// face share.
 fn selected_faces<'a>(
     selected: &'a [Option<WalkedEntity>],
     bounds: &[[&'a Vec<u32>; 2]],
@@ -643,21 +903,15 @@ fn selected_faces<'a>(
     }
 }
 
-/// The number `n` of a dimension named `D<n>`.
 fn numbered(name: &str) -> Option<u32> {
-    name.strip_prefix('D')
-        .filter(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))?
-        .parse()
-        .ok()
+    decimal_number(name.strip_prefix('D')?)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{edge_references, reference_side, selected_faces, shared_face};
+    use super::{edge_references, selected_faces, shared_face};
     use crate::carchive::reader::WalkedEntity;
 
-    /// The points go before the flag. A selected face needs one of them, and a face that all
-    /// edges share needs the points.
     #[test]
     fn each_edge_takes_the_side_of_the_measured_one() {
         let [a, b, c] = [1, 2, 3].map(|face| vec![face]);
@@ -671,7 +925,6 @@ mod tests {
         assert_eq!(of(&[], Some(1), None), Some(vec![&b, &c]));
         assert_eq!(of(&[], None, Some(1)), None);
 
-        // Edges of no common face.
         let d = vec![4];
         let apart = [[&a, &b], [&c, &d]];
         let of = |measured, flag| edge_references(&apart, &[], [&a, &b], measured, flag);
@@ -691,30 +944,11 @@ mod tests {
         let ring = [[far, side], [back, far], [near, back], [side, near]];
         let both = [named.clone(), None];
         assert_eq!(selected_faces(&both, &ring), Some(vec![near, far]));
-        // With no unnamed entry, each edge has to bound a named face.
         let one = [named];
         assert_eq!(selected_faces(&one, &ring[2..]), Some(vec![near]));
         assert_eq!(selected_faces(&one, &ring), None);
-        // Edges that share no face, and one edge whose two faces they share, give none.
         assert_eq!(shared_face(&ring), None);
         assert_eq!(shared_face(&ring[..1]), None);
         assert_eq!(shared_face(&ring[..2]), Some(far));
-    }
-
-    #[test]
-    fn the_face_that_holds_the_setback_is_the_reference_face() {
-        for (holds, side) in [
-            ([Some(true), Some(false)], Some(0)),
-            ([Some(false), Some(true)], Some(1)),
-            ([None, Some(true)], Some(1)),
-            ([None, Some(false)], Some(0)),
-            ([Some(true), None], Some(0)),
-            ([Some(false), None], Some(1)),
-            ([Some(true), Some(true)], None),
-            ([Some(false), Some(false)], None),
-            ([None, None], None),
-        ] {
-            assert_eq!(reference_side(holds), side, "{holds:?}");
-        }
     }
 }

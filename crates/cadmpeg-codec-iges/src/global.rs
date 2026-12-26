@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Global delimiters, count-driven Hollerith values, units, and metadata.
 
-use crate::card::{hollerith_marker, CardScan, Section};
+use crate::card::{counted_string, CardScan, CountedStringFault, Section};
 use crate::loss::IgesLossCode;
 use crate::version::{DialectRecovery, UnverifiedDialectRecovery, VersionFlag};
 use cadmpeg_core::CodecError;
@@ -123,7 +123,6 @@ enum SuppliedReal {
     Malformed,
 }
 
-/// Global field boundaries recovered from the card stream, with no values resolved.
 #[derive(Debug)]
 struct RawGlobal {
     parameter_delimiter: u8,
@@ -191,17 +190,10 @@ impl GlobalTable {
         matches!(self, Self::V5_0 | Self::V5Later)
     }
 
-    const fn string_byte_is_forbidden(self, byte: u8) -> bool {
+    pub(crate) const fn string_byte_is_forbidden(self, byte: u8) -> bool {
         !byte.is_ascii() || (byte.is_ascii_control() && !matches!(self, Self::V4_0))
     }
 
-    /// Whether an empty field has no specification default in this Global table.
-    ///
-    /// A required-no-default field must contain a supplied value. Its data
-    /// type's implicit default does not override that category. V4.0 names
-    /// only fields 1, 2, and 23 as defaulted. V5.0's Recommended Practices
-    /// Guide marks its unconditional required fields explicitly; conditional
-    /// requirements remain with the consumer that can observe the condition.
     const fn field_requires_value(self, index: usize) -> bool {
         match self {
             Self::V4_0 => {
@@ -229,7 +221,6 @@ impl GlobalTable {
     }
 }
 
-/// Global field values, fallbacks, and absences after one resolution pass.
 #[derive(Debug)]
 pub(crate) struct ResolvedGlobal {
     pub(crate) parameter_delimiter: u8,
@@ -247,6 +238,7 @@ pub(crate) struct ResolvedGlobal {
     drafting_standard: i64,
     numeric: NumericDeclarations,
     minimum_resolution: NonNegativeReal,
+    maximum_coordinate: Option<PositiveReal>,
     unit_mm: Option<PositiveReal>,
     length_factor_mm: Option<PositiveReal>,
     line_weight_scale: Option<LineWeightScale>,
@@ -275,13 +267,12 @@ impl GlobalRecord {
     }
 }
 
-/// Length-valued Global view. It exists only when the millimetre factor resolved.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ProjectedGlobal {
-    /// The millimetre length of the model unit, before the model scale.
     unit_mm: PositiveReal,
     length_factor_mm: PositiveReal,
     minimum_resolution_mm: f64,
+    maximum_coordinate_mm: Option<f64>,
     precision: RealPrecision,
     line_weight_scale: Option<LineWeightScale>,
     global_table: GlobalTable,
@@ -297,6 +288,16 @@ struct LineWeightScale {
 enum LineWeightMode {
     Absolute { maximum_width: PositiveReal },
     Relative,
+    Unavailable,
+}
+
+/// What the Global Section states about the reading of a Type 124 matrix.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MatrixContext {
+    pub(crate) length_factor_mm: f64,
+    pub(crate) precision: RealPrecision,
+    pub(crate) minimum_resolution_mm: f64,
+    pub(crate) maximum_coordinate_mm: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -434,135 +435,6 @@ fn ended(message: impl Into<String>) -> GlobalFault {
     GlobalFault::Ended(malformed(message))
 }
 
-fn layout_hollerith(bytes: &[u8], start: usize) -> Result<Option<(usize, usize)>, CodecError> {
-    let Some(cursor) = hollerith_marker(bytes, start) else {
-        return Ok(None);
-    };
-    let count = std::str::from_utf8(&bytes[start..cursor])
-        .map_err(|_| malformed("Hollerith count is not ASCII"))?
-        .parse::<usize>()
-        .map_err(|_| malformed("Hollerith count is out of range"))?;
-    let payload_start = cursor
-        .checked_add(1)
-        .ok_or_else(|| malformed("Hollerith payload offset overflows"))?;
-    let payload_end = payload_start
-        .checked_add(count)
-        .ok_or_else(|| malformed("Hollerith payload length overflows"))?;
-    bytes
-        .get(payload_start..payload_end)
-        .ok_or_else(|| malformed("Hollerith payload is truncated"))?;
-    Ok(Some((cursor + 1, payload_end)))
-}
-
-/// Lay out a logical Global stream into 72-column card payloads.
-///
-/// Spaces inserted before a field are ignored by the Global reader. They let
-/// generated output keep a Hollerith count and `H` on one card and keep every
-/// non-string field together with its delimiter. Hollerith payload bytes may
-/// cross cards.
-pub(crate) fn layout_global_cards(bytes: &[u8]) -> Result<Vec<Vec<u8>>, CodecError> {
-    let (parameter_delimiter, mut cursor) = if bytes.first() == Some(&b',') {
-        (b',', 1)
-    } else {
-        let Some((header_end, payload_end)) = layout_hollerith(bytes, 0)? else {
-            return Err(malformed("parameter delimiter is not a Hollerith string"));
-        };
-        let payload = bytes
-            .get(header_end..payload_end)
-            .ok_or_else(|| malformed("parameter delimiter is truncated"))?;
-        if payload.len() != 1 {
-            return Err(malformed("parameter delimiter must contain one byte"));
-        }
-        let delimiter = payload[0];
-        if bytes.get(payload_end) != Some(&delimiter) {
-            return Err(malformed(
-                "parameter delimiter does not terminate its Global field",
-            ));
-        }
-        (delimiter, payload_end + 1)
-    };
-
-    let record_delimiter = if bytes.get(cursor) == Some(&parameter_delimiter) {
-        cursor += 1;
-        b';'
-    } else {
-        let Some((header_end, payload_end)) = layout_hollerith(bytes, cursor)? else {
-            return Err(malformed("record delimiter is not a Hollerith string"));
-        };
-        let payload = bytes
-            .get(header_end..payload_end)
-            .ok_or_else(|| malformed("record delimiter is truncated"))?;
-        if payload.len() != 1 {
-            return Err(malformed("record delimiter must contain one byte"));
-        }
-        let delimiter = payload[0];
-        if bytes.get(payload_end) != Some(&parameter_delimiter) {
-            return Err(malformed(
-                "record delimiter does not terminate its Global field",
-            ));
-        }
-        cursor = payload_end + 1;
-        delimiter
-    };
-
-    let mut fields: Vec<_> = std::iter::once(0..cursor).collect();
-    while cursor < bytes.len() {
-        let start = cursor;
-        let mut end = cursor;
-        if let Some((_, payload_end)) = layout_hollerith(bytes, cursor)? {
-            end = payload_end;
-        }
-        while end < bytes.len()
-            && bytes[end] != parameter_delimiter
-            && bytes[end] != record_delimiter
-        {
-            end += 1;
-        }
-        let is_record = bytes
-            .get(end)
-            .ok_or_else(|| malformed("Global record delimiter is missing"))?
-            == &record_delimiter;
-        end += 1;
-        fields.push(start..end);
-        cursor = end;
-        if is_record {
-            break;
-        }
-    }
-
-    let mut cards = Vec::new();
-    let mut card = Vec::new();
-    for field in fields.iter().map(|range| &bytes[range.clone()]) {
-        let leading = field
-            .iter()
-            .position(|byte| !byte.is_ascii_whitespace())
-            .unwrap_or(field.len());
-        let header_end = if leading < field.len() {
-            layout_hollerith(field, leading)?.map(|(header_end, _)| header_end)
-        } else {
-            None
-        };
-        let minimum = header_end.map_or(field.len(), |end| leading + end);
-        if minimum > 72 {
-            return Err(malformed("Global field exceeds one card"));
-        }
-        if card.len() + minimum > 72 {
-            card.extend(std::iter::repeat_with(|| b' ').take(72 - card.len()));
-            cards.push(std::mem::take(&mut card));
-        }
-        for byte in field.iter().copied() {
-            if card.len() == 72 {
-                cards.push(std::mem::take(&mut card));
-            }
-            card.push(byte);
-        }
-    }
-    if !card.is_empty() {
-        cards.push(card);
-    }
-    Ok(cards)
-}
-
 fn field_name(index: usize) -> &'static str {
     FIELD_NAMES.get(index).copied().unwrap_or("extra field")
 }
@@ -579,23 +451,15 @@ fn source_span_crosses_card(start: usize, end: usize) -> bool {
 }
 
 fn hollerith(bytes: &[u8], start: usize) -> Result<Option<(&[u8], usize)>, GlobalFault> {
-    let Some(cursor) = hollerith_marker(bytes, start) else {
+    let Some(string) = counted_string(bytes, start) else {
         return Ok(None);
     };
-    let count = std::str::from_utf8(&bytes[start..cursor])
-        .map_err(|_| defect("Hollerith count is not ASCII"))?
-        .parse::<usize>()
-        .map_err(|_| defect("Hollerith count is out of range"))?;
-    let payload_start = cursor
-        .checked_add(1)
-        .ok_or_else(|| defect("Hollerith payload offset overflow"))?;
-    let payload_end = payload_start
-        .checked_add(count)
-        .ok_or_else(|| defect("Hollerith payload length overflow"))?;
-    let payload = bytes
-        .get(payload_start..payload_end)
-        .ok_or_else(|| ended("Hollerith payload is truncated"))?;
-    Ok(Some((payload, payload_end)))
+    let payload = string.payload.map_err(|fault| match fault {
+        CountedStringFault::Count => defect("Hollerith count is out of range"),
+        CountedStringFault::Truncated => ended("Hollerith payload is truncated"),
+    })?;
+    let end = payload.end;
+    Ok(Some((&bytes[payload], end)))
 }
 
 fn first_delimiter(bytes: &[u8]) -> Result<(u8, usize), GlobalFault> {
@@ -798,9 +662,6 @@ fn parse_bytes(bytes: &[u8]) -> Result<RawOutcome, CodecError> {
         );
         let (value, next, ended) = match framed {
             Ok(value) => value,
-            // Every field after the version declaration is descriptive. The
-            // Global cards bound their suffix independently of Directory and
-            // Parameter cards; no later field boundary needs to be guessed.
             Err(fault) if field_count > FIELD_VERSION_FLAG => {
                 let (error, open) = match fault {
                     GlobalFault::Ended(error) => (error, true),
@@ -833,7 +694,6 @@ fn parse_bytes(bytes: &[u8]) -> Result<RawOutcome, CodecError> {
     }))
 }
 
-/// A Global field as the source wrote it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SourceField {
     Omitted,
@@ -894,12 +754,10 @@ pub(crate) fn resolved(bytes: &[u8]) -> Option<ResolvedGlobal> {
     Some(resolve(raw).0)
 }
 
-/// Whether `bytes` is a Global date the `table` grammar admits.
 pub(crate) fn date_is_valid(bytes: &[u8], table: GlobalTable) -> bool {
     date_value_is_valid(bytes, table.accepts_four_digit_date())
 }
 
-/// Recover the Global field boundaries, then resolve every field once.
 pub(crate) fn parse(scan: &CardScan) -> Result<(ResolvedGlobal, Vec<LossNote>), CodecError> {
     match parse_outcome(scan)? {
         RawOutcome::Closed(raw) => Ok(resolve(raw)),
@@ -907,14 +765,11 @@ pub(crate) fn parse(scan: &CardScan) -> Result<(ResolvedGlobal, Vec<LossNote>), 
     }
 }
 
-/// The Global record when the file ends before the Directory Entry section.
 pub(crate) enum GlobalParse {
     Resolved(Box<ResolvedGlobal>, Vec<LossNote>),
     Unfinished,
 }
 
-/// Resolve a finished Global record. An unfinished record, whose record
-/// delimiter the file never reaches, is [`GlobalParse::Unfinished`].
 pub(crate) fn parse_if_complete(scan: &CardScan) -> Result<GlobalParse, CodecError> {
     match parse_outcome(scan)? {
         RawOutcome::Open(_)
@@ -990,8 +845,6 @@ fn delegated_unit_factor_mm(name: &str) -> Option<f64> {
     }
 }
 
-/// The millimetre length of the unit that a Type 406 Form 17 drawing-units
-/// property states: its flag, or for flag 3 its unit name.
 pub(crate) fn drawing_unit_factor_mm(flag: i64, name: &[u8]) -> Option<f64> {
     if flag == 3 {
         std::str::from_utf8(name)
@@ -1175,12 +1028,6 @@ impl Resolution {
         self.losses.push(note);
     }
 
-    /// Charges the field when the declaration states no value the model can use.
-    ///
-    /// This is the one place a metadata field states its defect. Every
-    /// metadata method below resolves its declaration into a `Supplied` and
-    /// then calls this; the value-returning methods hand the value on, and
-    /// the charging methods state the charge alone.
     fn charge_metadata<T>(
         &mut self,
         index: usize,
@@ -1200,7 +1047,6 @@ impl Resolution {
         );
     }
 
-    /// The supplied integer, with a value the field does not admit read as malformed.
     fn admitted_integer(&self, index: usize, admits: fn(i64) -> bool) -> Supplied<i64> {
         match self.supplied_integer(index) {
             Supplied::Value(value) if admits(value) => Supplied::Value(value),
@@ -1218,7 +1064,6 @@ impl Resolution {
         }
     }
 
-    /// Charges a metadata string field whose value the model does not carry.
     fn charge_metadata_string(&mut self, index: usize, global_table: GlobalTable) {
         let supplied = self.supplied_string(index);
         self.charge_metadata(index, &supplied, global_table);
@@ -1250,13 +1095,7 @@ impl Resolution {
         supplied
     }
 
-    /// Charges the maximum-coordinate field.
-    ///
-    /// The coordinate is not carried into the model, so the charge the
-    /// absent and malformed arms state is the whole effect and there is no
-    /// value for a caller to take. The arms are the ones the reading kept;
-    /// only the values they answered are gone.
-    fn charge_maximum_coordinate(&mut self, global_table: GlobalTable) {
+    fn maximum_coordinate(&mut self, global_table: GlobalTable) -> Option<PositiveReal> {
         match self.supplied_real(FIELD_MAXIMUM_COORDINATE) {
             SuppliedReal::Absent if global_table == GlobalTable::V5_0 => {}
             SuppliedReal::Absent if global_table == GlobalTable::V4_0 => {
@@ -1268,9 +1107,12 @@ impl Resolution {
                 );
             }
             SuppliedReal::Absent => {}
-            SuppliedReal::Value(value) if value.get() >= 0.0 => {}
+            SuppliedReal::Value(value) if value.get() >= 0.0 => {
+                return PositiveReal::try_from(value).ok();
+            }
             SuppliedReal::Recovered(value) if value.get() >= 0.0 => {
                 self.charge_recovered_real(FIELD_MAXIMUM_COORDINATE, value.get());
+                return PositiveReal::try_from(value).ok();
             }
             SuppliedReal::Value(_) | SuppliedReal::Recovered(_) | SuppliedReal::Malformed => {
                 self.charge(
@@ -1281,6 +1123,7 @@ impl Resolution {
                 );
             }
         }
+        None
     }
 
     fn significance(&mut self, index: usize, global_table: GlobalTable) -> Supplied<u32> {
@@ -1419,7 +1262,16 @@ impl Resolution {
             );
         }
         let (Some(gradations), Some(mode)) = (gradations, mode) else {
-            return None;
+            return gradations
+                .filter(|_| {
+                    !(global_table == GlobalTable::V5_0
+                        && !gradations_was_supplied
+                        && width_defect.is_none())
+                })
+                .map(|gradations| LineWeightScale {
+                    gradations,
+                    mode: LineWeightMode::Unavailable,
+                });
         };
         Some(LineWeightScale { gradations, mode })
     }
@@ -1524,12 +1376,10 @@ impl Resolution {
     }
 }
 
-/// Global fields 13 through 15 and the millimetre factor they resolve to.
 struct LengthUnit {
     model_scale: Option<PositiveReal>,
     units_flag: Option<i64>,
     units_name: Option<String>,
-    /// The millimetre length of the model unit, before the model scale.
     unit_mm: Option<PositiveReal>,
     length_factor_mm: Option<PositiveReal>,
 }
@@ -1650,11 +1500,9 @@ fn resolve(raw: RawGlobal) -> (ResolvedGlobal, Vec<LossNote>) {
     let line_weight_scale = resolution.line_weight_scale(global_table);
     resolution.metadata_date(FIELD_GENERATION_DATE, global_table);
     let minimum_resolution = resolution.minimum_resolution(global_table);
-    resolution.charge_maximum_coordinate(global_table);
+    let maximum_coordinate = resolution.maximum_coordinate(global_table);
     let author = resolution.metadata_string(FIELD_AUTHOR, global_table);
     let organization = resolution.metadata_string(FIELD_ORGANIZATION, global_table);
-    // The unreadable suffix starts at field index `field_count`. A field 24
-    // inside it is malformed, and its fallback is charged as such.
     let drafting_standard =
         if unreadable_suffix_start.is_some_and(|start| start <= FIELD_DRAFTING_STANDARD) {
             resolution.charge(
@@ -1700,6 +1548,7 @@ fn resolve(raw: RawGlobal) -> (ResolvedGlobal, Vec<LossNote>) {
             double_significance,
         },
         minimum_resolution,
+        maximum_coordinate,
         unit_mm,
         length_factor_mm,
         line_weight_scale,
@@ -1709,13 +1558,15 @@ fn resolve(raw: RawGlobal) -> (ResolvedGlobal, Vec<LossNote>) {
 }
 
 impl ResolvedGlobal {
-    /// The projection view, present only when the millimetre length factor resolved.
     pub(crate) fn length_context(&self) -> Option<ProjectedGlobal> {
         let length_factor_mm = self.length_factor_mm?;
         Some(ProjectedGlobal {
             unit_mm: self.unit_mm?,
             length_factor_mm,
             minimum_resolution_mm: self.minimum_resolution.get() * length_factor_mm.get(),
+            maximum_coordinate_mm: self
+                .maximum_coordinate
+                .map(|bound| bound.get() * length_factor_mm.get()),
             precision: self.real_precision(),
             line_weight_scale: self.line_weight_scale,
             global_table: self.global_table(),
@@ -1777,12 +1628,10 @@ impl ResolvedGlobal {
         self.drafting_standard
     }
 
-    /// The version flag as declared, with the specification default for an absent field.
     pub(crate) fn declared_version_flag(&self) -> i64 {
         self.declaration.declared_flag()
     }
 
-    /// The exact field-23 table entry, before postprocessor recovery.
     pub(crate) fn declared_version(&self) -> Option<VersionFlag> {
         VersionFlag::exact(self.declared_version_flag())
     }
@@ -1795,7 +1644,6 @@ impl ResolvedGlobal {
         }
     }
 
-    /// The declared version flag after the specification's postprocessor clamp.
     pub(crate) fn effective_version_flag(&self) -> i64 {
         self.declaration.effective_version().value()
     }
@@ -1849,12 +1697,6 @@ impl ResolvedGlobal {
         losses
     }
 
-    /// Inspection notes for this Global section.
-    ///
-    /// Any recovery other than [`DialectRecovery::Verified`] means the
-    /// effective Global table was not verified for the source declaration. In
-    /// that case, retain the declared flag and label the effective version as
-    /// recovery rather than presenting it as the document's verified version.
     pub(crate) fn summary_notes(&self) -> Vec<String> {
         let mut notes = Vec::new();
         notes.push(format!(
@@ -1899,7 +1741,6 @@ impl ProjectedGlobal {
         self.length_factor_mm.get()
     }
 
-    /// The millimetre length of the model unit, before the model scale.
     pub(crate) fn unit_mm(&self) -> f64 {
         self.unit_mm.get()
     }
@@ -1910,6 +1751,15 @@ impl ProjectedGlobal {
 
     pub(crate) fn real_precision(&self) -> RealPrecision {
         self.precision
+    }
+
+    pub(crate) fn matrix_context(&self) -> MatrixContext {
+        MatrixContext {
+            length_factor_mm: self.length_factor_mm.get(),
+            precision: self.precision,
+            minimum_resolution_mm: self.minimum_resolution_mm,
+            maximum_coordinate_mm: self.maximum_coordinate_mm,
+        }
     }
 
     pub(crate) fn single_precision_significance(&self) -> u32 {

@@ -21,9 +21,12 @@ pub(crate) fn append_body_owners(
         for (target, guid) in [
             (
                 350_u64,
-                crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
+                cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
             ),
-            (*owner, crate::records::body_ownership::COMPONENT_GUID),
+            (
+                *owner,
+                cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
+            ),
         ] {
             bulk.push(1);
             bulk.extend_from_slice(&target.to_le_bytes());
@@ -38,8 +41,8 @@ type TypeRegistration<'a> = (&'a str, &'a str, u32, &'a str, &'a [u64]);
 
 pub(crate) fn container_type(containers: &[u64]) -> TypeRegistration<'_> {
     (
-        crate::records::body_ownership::CONTAINER_GUID,
-        crate::records::body_ownership::CONTAINER_BASE_GUID,
+        cadmpeg_f3d_native::records::body_ownership::CONTAINER_GUID,
+        cadmpeg_f3d_native::records::body_ownership::CONTAINER_BASE_GUID,
         4,
         "Body",
         containers,
@@ -48,31 +51,23 @@ pub(crate) fn container_type(containers: &[u64]) -> TypeRegistration<'_> {
 
 pub(crate) fn body_type() -> TypeRegistration<'static> {
     (
-        crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
-        crate::records::presentation::BODY_PRESENTATION_BASE_TYPE_GUID,
+        cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
+        cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_BASE_TYPE_GUID,
         15,
         "Body",
         &[350],
     )
 }
 
-/// Body-container record of [`history_only_design`].
 #[derive(Clone, Copy)]
 pub(crate) enum HistoryOnlyContainer<'a> {
-    /// No registered Body container.
     Absent,
-    /// A version-4 container that lists these Body entities.
     Lists(&'a [u64]),
-    /// A registered version-4 container whose frame has no membership.
     Malformed,
-    /// A container that lists these entities, registered at another version.
     OtherVersion(&'a [u64]),
-    /// An admitted empty list and a second registered container with no membership.
     ListsAndMalformed,
 }
 
-/// Design with one body-map pair `(0, 350)` naming `blob`, an optional browser
-/// node for entity 350, and one Body-container form.
 pub(crate) fn history_only_design(
     blob: &str,
     hidden: Option<bool>,
@@ -81,8 +76,6 @@ pub(crate) fn history_only_design(
     history_only_pairs_design(blob, &[(0, 350, hidden)], container)
 }
 
-/// Design with one body map naming `blob` and holding one pair per
-/// `(selector, entity, hidden flag)` row. A row with no flag has no browser node.
 pub(crate) fn history_only_pairs_design(
     blob: &str,
     pairs: &[(u64, u64, Option<bool>)],
@@ -101,38 +94,25 @@ pub(crate) fn history_only_pairs_with_cluster(
 }
 
 pub(crate) const BODY_CONSUMER_SCOPE: u32 = 710;
-/// The browser node that a [`BodyConsumer`] selects first.
 pub(crate) const BODY_CONSUMER_NODE: u32 = 700;
 
-/// A scope that owns one whole-body selection of one browser node.
 #[derive(Clone, Copy)]
 pub(crate) struct BodyConsumer<'a> {
     pub(crate) scope_type_guid: &'a str,
     pub(crate) entity: u64,
     pub(crate) hidden: u8,
     pub(crate) flag: u8,
-    /// Record that the selection's closing reference names.
     pub(crate) selection_owner: Option<u32>,
-    /// The selected record is registered as a browser node.
     pub(crate) registered_node: bool,
-    /// Registered type version of the scope.
     pub(crate) scope_version: u32,
-    /// Result operation of a join or cut `Extrude` scope prologue; `None`
-    /// writes nine zero bytes after the scope header.
     pub(crate) extrude_operation: Option<u32>,
-    /// Further browser nodes, each a hidden flag and a body entity, that the
-    /// same selection names.
     pub(crate) others: &'a [(u8, u64)],
-    /// The browser nodes of the consumed-body run of the scope; `None` writes
-    /// no body runs.
+    pub(crate) typed_references: bool,
     pub(crate) consumed_run: Option<&'a [u32]>,
-    /// A timeline lists the scope.
     pub(crate) listed: bool,
 }
 
 impl<'a> BodyConsumer<'a> {
-    /// A consumer of `scope_type_guid` that selects the hidden browser node of
-    /// entity 350.
     pub(crate) fn of(scope_type_guid: &'a str) -> Self {
         Self {
             scope_type_guid,
@@ -144,12 +124,12 @@ impl<'a> BodyConsumer<'a> {
             scope_version: 1,
             extrude_operation: None,
             others: &[],
+            typed_references: false,
             consumed_run: None,
             listed: false,
         }
     }
 
-    /// A join or cut `Extrude` scope with result operation `operation`.
     pub(crate) fn extrude(operation: u32) -> Self {
         Self {
             scope_version: 8,
@@ -170,11 +150,17 @@ pub(crate) fn history_only_pairs_with_consumer(
     const NODE: u32 = BODY_CONSUMER_NODE;
     const SCOPE: u32 = BODY_CONSUMER_SCOPE;
     const SELECTION: u32 = 720;
-    fn local(bulk: &mut Vec<u8>, target: u64) {
+    let typed = consumer.is_some_and(|consumer| consumer.typed_references);
+    let local = |bulk: &mut Vec<u8>, target: u64, guid: &str| {
         bulk.push(1);
         bulk.extend_from_slice(&target.to_le_bytes());
+        if typed {
+            lp_ascii(bulk, guid);
+        }
         bulk.extend_from_slice(&[0, 0]);
-    }
+    };
+    let node_guid = cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID;
+    let body_guid = cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID;
     let mut bulk = Vec::new();
     let mut records = Vec::new();
     records.push((900, u64_from_index(bulk.len())));
@@ -217,8 +203,8 @@ pub(crate) fn history_only_pairs_with_consumer(
         bulk.extend_from_slice(&[0; 10]);
         super::lp_utf16(&mut bulk, "11111111-2222-8333-A444-000000000700");
         bulk.extend_from_slice(&[consumer.hidden, consumer.flag]);
-        local(&mut bulk, consumer.entity);
-        local(&mut bulk, u64::from(SCOPE));
+        local(&mut bulk, consumer.entity, body_guid);
+        local(&mut bulk, u64::from(SCOPE), consumer.scope_type_guid);
         for (record, (hidden, entity)) in (NODE + 1..).zip(consumer.others) {
             nodes.push(u64::from(record));
             records.push((u64::from(record), u64_from_index(bulk.len())));
@@ -226,8 +212,8 @@ pub(crate) fn history_only_pairs_with_consumer(
             bulk.extend_from_slice(&[0; 10]);
             super::lp_utf16(&mut bulk, &format!("11111111-2222-8333-A444-{record:012}"));
             bulk.extend_from_slice(&[*hidden, 1]);
-            local(&mut bulk, *entity);
-            local(&mut bulk, u64::from(SCOPE));
+            local(&mut bulk, *entity, body_guid);
+            local(&mut bulk, u64::from(SCOPE), consumer.scope_type_guid);
         }
     }
     let entities = pairs
@@ -251,10 +237,13 @@ pub(crate) fn history_only_pairs_with_consumer(
             .map(|body| {
                 (
                     *body,
-                    crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
+                    cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
                 )
             })
-            .chain([(COMPONENT, crate::records::body_ownership::COMPONENT_GUID)]);
+            .chain([(
+                COMPONENT,
+                cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
+            )]);
         for (target, guid) in references {
             bulk.push(1);
             bulk.extend_from_slice(&target.to_le_bytes());
@@ -293,9 +282,9 @@ pub(crate) fn history_only_pairs_with_consumer(
             &[900][..],
         ),
         (
-            crate::records::presentation::BROWSER_NODE_TYPE_GUID,
-            crate::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
-            crate::records::presentation::BROWSER_NODE_TYPE_VERSION,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
             "Fusion",
             &nodes,
         ),
@@ -307,8 +296,8 @@ pub(crate) fn history_only_pairs_with_consumer(
             &entities,
         ),
         (
-            crate::records::body_ownership::COMPONENT_GUID,
-            crate::records::body_ownership::CONTAINER_BASE_GUID,
+            cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
+            cadmpeg_f3d_native::records::body_ownership::CONTAINER_BASE_GUID,
             1,
             "Body",
             &component_entities,
@@ -329,7 +318,7 @@ pub(crate) fn history_only_pairs_with_consumer(
         super::lp_utf16(&mut bulk, "00000000-0000-4000-8000-000000000300");
         types.extend([
             (
-                crate::records::body_ownership::COMPONENT_GUID,
+                cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
                 "",
                 2,
                 "Component",
@@ -362,17 +351,17 @@ pub(crate) fn history_only_pairs_with_consumer(
             bulk.extend_from_slice(&operation.to_le_bytes());
         }
         if let Some(run) = consumer.consumed_run {
-            // No created body, the consumed bodies, and no operand group.
             bulk.extend_from_slice(&0_u32.to_le_bytes());
             bulk.extend_from_slice(&u32::try_from(run.len()).unwrap().to_le_bytes());
             for node in run {
-                local(&mut bulk, u64::from(*node));
+                local(&mut bulk, u64::from(*node), node_guid);
             }
             bulk.extend_from_slice(&0_u32.to_le_bytes());
             super::lp_utf16(&mut bulk, "00000000-0000-0000-0000-000000000000");
-            bulk.extend_from_slice(&[0; 3]);
+            let table_gap: &[u8] = if typed { &[0] } else { &[0; 3] };
+            bulk.extend_from_slice(table_gap);
             bulk.extend_from_slice(&1_u32.to_le_bytes());
-            local(&mut bulk, u64::from(NODE));
+            local(&mut bulk, u64::from(NODE), node_guid);
         }
         types.push((
             consumer.scope_type_guid,
@@ -393,7 +382,11 @@ pub(crate) fn history_only_pairs_with_consumer(
         indexed_header(&mut bulk, class, SELECTION);
         bulk.extend_from_slice(&[0; 10]);
         bulk.extend_from_slice(&0_u32.to_le_bytes());
-        local(&mut bulk, u64::from(SELECTION) + 3);
+        local(
+            &mut bulk,
+            u64::from(SELECTION) + 3,
+            "7ACC0000-0000-4000-8000-000000000003",
+        );
         bulk.extend_from_slice(&1_u32.to_le_bytes());
         super::lp_utf16(&mut bulk, "11111111-2222-3333-4444-555555555555");
         super::lp_utf16(&mut bulk, "66666666-7777-8888-9999-AAAAAAAAAAAA");
@@ -402,11 +395,11 @@ pub(crate) fn history_only_pairs_with_consumer(
             bulk.extend_from_slice(&word.to_le_bytes());
         }
         for record in NODE..NODE + named {
-            local(&mut bulk, u64::from(record));
+            local(&mut bulk, u64::from(record), node_guid);
         }
         bulk.extend_from_slice(&9_u32.to_le_bytes());
         if let Some(owner) = consumer.selection_owner {
-            local(&mut bulk, u64::from(owner));
+            local(&mut bulk, u64::from(owner), consumer.scope_type_guid);
         }
         if consumer.listed {
             super::timeline_fixture::append_timeline(

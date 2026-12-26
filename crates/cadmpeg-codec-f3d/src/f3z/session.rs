@@ -13,7 +13,7 @@ use cadmpeg_ir::native::NativeToken;
 
 use super::archive::{self, ClassifiedMember};
 use crate::container::{ContainerScan, F3dContainerKind};
-use crate::records::feature::scope_joint::ScopeJoint;
+use cadmpeg_f3d_native::records::feature::scope_joint::ScopeJoint;
 
 /// The role of one archive entry in a multi-document session.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,13 +61,8 @@ impl F3zMember {
     }
 }
 
-/// Most members [`F3zSession::decode_reachable_members`] decodes at once. Each
-/// decode holds its member's expanded entries until it ends, and every result
-/// stays until composition takes it.
 const MEMBER_WORKERS: usize = 8;
 
-/// Most uncompressed member working bytes allowed in flight at once during
-/// parallel member pre-decode so several large members do not collide.
 const MEMBER_INFLIGHT_WEIGHT_BUDGET: u64 = 128 << 20;
 const MEMBER_INFLIGHT_WEIGHT_WINDOW: usize = 128 << 20;
 
@@ -83,38 +78,55 @@ pub struct F3zDecodedMember {
     poses: MemberPoses,
     scene_sources: crate::scene::Sources,
     joints: Vec<ScopeJoint>,
-    walk: RootWalk,
+    pub(super) walk: RootWalk,
     trace: DecodeTrace,
 }
 
-/// What the decode of a member keeps for the stored states of its scopes.
 #[derive(Debug, Default)]
 pub(super) struct RootWalk {
     pub(super) skipped_history: bool,
-    /// The native ids of the ASM history states that hold a body.
     pub(super) body_states: std::collections::BTreeSet<String>,
-    /// The ASM history of each parameter scope that binds one, by scope id.
     pub(super) scope_histories: std::collections::HashMap<String, String>,
-    /// The owner that the component-ownership rule gives each history-only
-    /// body-map pair, by pair id.
     pub(super) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
-    /// Compact body-slot index built before the member's full ASM histories
-    /// were dropped.
     pub(super) body_slots: crate::design_v11::records::BodySlotIndex,
-    /// Whole-body reference tails decoded from the member document.
     pub(super) body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
 }
 
-/// What the pose passes read from one member document.
 #[derive(Debug, Default)]
 pub(super) struct MemberPoses {
-    /// The poses of the operation tables, by occurrence record.
     pub(super) operations: BTreeMap<String, crate::xref::operation_pose::OperationPose>,
+    pub(super) superseded: std::collections::BTreeSet<String>,
     pub(super) insertion_frames: crate::xref_compose::insertion_frame::InsertionFrames,
 }
 
-type MemberDecoded = (
+impl MemberPoses {
+    pub(super) fn merge(
+        &mut self,
+        member: Self,
+        label: &str,
+        occurrence: &str,
+    ) -> Result<(), CodecError> {
+        let rescope = |key: &str| {
+            super::merge::rescope(key, occurrence)
+                .ok_or_else(|| CodecError::malformed("invalid F3Z operation-pose identity"))
+        };
+        for (key, pose) in member.operations {
+            self.operations.insert(rescope(&key)?, pose);
+        }
+        for key in member.superseded {
+            self.superseded.insert(rescope(&key)?);
+        }
+        self.insertion_frames.append(
+            member
+                .insertion_frames
+                .in_member(label, |id| super::merge::rescope(id, occurrence))?,
+        );
+        Ok(())
+    }
+}
+
+pub(super) type MemberDecoded = (
     Decoded,
     MemberPoses,
     crate::scene::Sources,
@@ -304,7 +316,6 @@ impl<'a> F3zSession<'a> {
         })
     }
 
-    /// The identity the archive's design description states for the member `path`.
     pub(super) fn document_identity(
         &self,
         path: &str,
@@ -374,10 +385,6 @@ impl<'a> F3zSession<'a> {
         })
     }
 
-    /// Decodes on worker threads each member that the model root reaches
-    /// through member references, for composition to take at its traversal
-    /// position. Returns no result where an observer times member decodes on
-    /// this thread.
     pub(super) fn decode_reachable_members(&self) -> BTreeMap<String, F3zDecodedMember> {
         if crate::f3z_observer::installed() {
             return BTreeMap::new();
@@ -385,8 +392,6 @@ impl<'a> F3zSession<'a> {
         self.decode_reachable_members_on(cadmpeg_core::parallelism().min(MEMBER_WORKERS))
     }
 
-    /// [`Self::decode_reachable_members`] on up to `workers` threads. Returns
-    /// no result where one thread would decode every member.
     fn decode_reachable_members_on(&self, workers: usize) -> BTreeMap<String, F3zDecodedMember> {
         struct InflightGuard<'a> {
             lock: &'a std::sync::Mutex<(u64, usize)>,
@@ -490,10 +495,6 @@ impl<'a> F3zSession<'a> {
             .unwrap_or(MEMBER_INFLIGHT_WEIGHT_BUDGET)
     }
 
-    /// The decodable members that the model root reaches through member
-    /// references, each once, the largest first. Composition takes each
-    /// result by its member path, so this order changes only when a decode
-    /// starts.
     fn reachable_members(&self) -> Vec<&str> {
         let listed = self
             .members
@@ -572,10 +573,6 @@ impl<'a> F3zSession<'a> {
         super::compose(ctx, self, &mut results)
     }
 
-    /// The decode of member `id` at its traversal position: its result from
-    /// `results` where `ctx` accepts that result's trace, else a new decode on
-    /// `ctx`. With `design`, a result that cut the member's design intent is
-    /// decoded again with it.
     pub(super) fn take_member(
         &self,
         ctx: &DecodeContext<'_>,
@@ -699,6 +696,7 @@ impl<'a> F3zSession<'a> {
                 }
                 let poses = MemberPoses {
                     operations: std::mem::take(&mut decoded.operation_poses),
+                    superseded: std::mem::take(&mut decoded.superseded_poses),
                     insertion_frames: std::mem::take(&mut decoded.insertion_frames),
                 };
                 let sources = std::mem::take(&mut decoded.scene_sources);
@@ -726,7 +724,6 @@ impl F3zSession<'_> {
             .store(required, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Total member decodes executed by composition calls on this archive.
     pub(crate) fn composition_reexecutions(&self) -> usize {
         self.reexecutions.load(std::sync::atomic::Ordering::Relaxed)
     }

@@ -24,7 +24,6 @@ use super::super::frames::{held_by, point, vector, Placement};
 use super::super::matching::StateTopology;
 use super::position;
 
-/// `outer` after a carrier's own rigid placement `inner`.
 fn within(outer: Placement, inner: &Transform) -> Option<Placement> {
     if !inner.is_proper_rigid() {
         return None;
@@ -35,15 +34,12 @@ fn within(outer: Placement, inner: &Transform) -> Option<Placement> {
     }))
 }
 
-/// Whether weights share one sign, so that the carrier lies in the convex
-/// hull of its poles. Unstated weights are all one.
 fn convex(weights: Option<Vec<f64>>) -> bool {
     weights.is_none_or(|weights| {
         weights.iter().all(|&weight| weight > 0.0) || weights.iter().all(|&weight| weight < 0.0)
     })
 }
 
-/// An axis-aligned box.
 #[derive(Clone, Copy)]
 struct Boxed {
     min: Point3,
@@ -73,7 +69,6 @@ impl Boxed {
         ))
     }
 
-    /// The distance between two boxes.
     fn distance(self, other: Self) -> f64 {
         let gap = |low: f64, high: f64, other_low: f64, other_high: f64| {
             (other_low - high).max(low - other_high).max(0.0)
@@ -94,8 +89,6 @@ impl Boxed {
     }
 }
 
-/// The distance from `point` to the circle of `center`, unit `axis`, and
-/// `radius`.
 fn circle_distance(center: Point3, axis: Vector3, radius: f64, point: Point3) -> f64 {
     let offset = point.vector_from(center);
     let height = offset.dot(axis);
@@ -103,8 +96,6 @@ fn circle_distance(center: Point3, axis: Vector3, radius: f64, point: Point3) ->
     height.portable_hypot(across)
 }
 
-/// The least and the greatest length of `start + t (end - start)` over
-/// `t` in `[0, 1]`; the length is convex in `t`.
 fn span(start: Vector3, end: Vector3) -> (f64, f64) {
     let along = end - start;
     let length = along.dot(along);
@@ -119,26 +110,20 @@ fn span(start: Vector3, end: Vector3) -> (f64, f64) {
     )
 }
 
-/// How far a set whose distances from a core lie in `[least, greatest]` is
-/// from the points at `radius` from that core.
 fn off_radius((least, greatest): (f64, f64), radius: f64) -> f64 {
     (least - radius).max(radius - greatest)
 }
 
-/// Where a face's surface lies.
 enum Sheet {
     Plane {
         origin: Point3,
         normal: Vector3,
     },
-    /// The points at `radius` from the axis line.
     Cylinder {
         origin: Point3,
         axis: Vector3,
         radius: f64,
     },
-    /// The points at `scale` times `|radius + slope * h|` from the axis at
-    /// height `h`, for some `scale` in `[inner, outer]`.
     Cone {
         origin: Point3,
         axis: Vector3,
@@ -147,20 +132,16 @@ enum Sheet {
         inner: f64,
         outer: f64,
     },
-    /// The points at `radius` from the center.
     Sphere {
         center: Point3,
         radius: f64,
     },
-    /// The points within `minor` of the core circle, all of them at `minor`
-    /// where the torus is a ring.
     Torus {
         center: Point3,
         axis: Vector3,
         major: f64,
         minor: f64,
     },
-    /// The box of a NURBS surface's poles.
     Hull(Boxed),
 }
 
@@ -223,7 +204,6 @@ impl Sheet {
         })
     }
 
-    /// A lower bound on the distance from `point` to the surface.
     fn distance(&self, point: Point3) -> f64 {
         match *self {
             Self::Plane { origin, normal } => point.vector_from(origin).dot(normal).abs(),
@@ -243,8 +223,6 @@ impl Sheet {
                 let offset = point.vector_from(origin);
                 let across = offset.cross(axis).norm();
                 let section = (radius + slope * offset.dot(axis)).abs();
-                // The distance, in the point's meridian plane, to the two
-                // generator lines of the circular cone of `scale`.
                 let to = |scale: f64| {
                     (scale * section - across).abs() / (scale * slope).portable_hypot(1.0)
                 };
@@ -274,8 +252,6 @@ impl Sheet {
         }
     }
 
-    /// Whether `reach` lies farther than `tolerance` from the surface.
-    /// `None` where no bound reads it.
     fn apart(&self, reach: &Reach, tolerance: f64) -> Option<bool> {
         if let Self::Plane { origin, normal } = *self {
             let height = |point: Point3| point.vector_from(origin).dot(normal);
@@ -326,18 +302,17 @@ impl Sheet {
     }
 }
 
-/// Where an edge's curve lies.
 enum Reach {
-    /// A whole line carrier.
-    Line { origin: Point3, direction: Vector3 },
-    /// A line edge between its two ends.
+    Line {
+        origin: Point3,
+        direction: Vector3,
+    },
     Segment(Point3, Point3),
     Circle {
         center: Point3,
         axis: Vector3,
         radius: f64,
     },
-    /// The poles of a NURBS curve, whose hull holds it.
     Hull(Vec<Point3>),
 }
 
@@ -361,7 +336,6 @@ impl Reach {
         let carried = |at| point(placement, at);
         Some(match geometry.unplaced() {
             SolvedCurveGeometry::Line(line) => match &record.ends {
-                // The ends are vertices of the body, placed by it alone.
                 Some(ends) => Self::Segment(
                     point(body, position(topology, ends.start.as_str())?)?,
                     point(body, position(topology, ends.end.as_str())?)?,
@@ -395,7 +369,6 @@ impl Reach {
         })
     }
 
-    /// A ball that holds the reach: its center and radius.
     fn ball(&self) -> Option<(Point3, f64)> {
         match self {
             Self::Line { .. } => None,
@@ -412,7 +385,6 @@ impl Reach {
         }
     }
 
-    /// A box that holds the reach.
     fn boxed(&self) -> Option<Boxed> {
         match self {
             Self::Line { .. } => None,
@@ -422,8 +394,6 @@ impl Reach {
                 axis,
                 radius,
             } => {
-                // Along each model axis the circle spans its radius times the
-                // sine of that axis's angle to the circle's axis.
                 let span = |along: f64| radius * (1.0 - along * along).max(0.0).sqrt();
                 let half = Vector3::new(span(axis.x), span(axis.y), span(axis.z));
                 Some(Boxed {
@@ -435,8 +405,6 @@ impl Reach {
         }
     }
 
-    /// A lower bound on the distance from `point` to the curve, through the
-    /// whole carrier of a line.
     fn distance(&self, point: Point3) -> Option<f64> {
         match self {
             Self::Line { origin, direction } => {
@@ -456,8 +424,6 @@ impl Reach {
     }
 }
 
-/// Whether `edge` lies farther than `tolerance` from the surface of `face`.
-/// `None` where either carrier gives no bound.
 pub(super) fn apart(
     topology: &StateTopology<'_>,
     face: &str,
@@ -467,9 +433,6 @@ pub(super) fn apart(
     Sheet::of(topology, face)?.apart(&Reach::of(topology, edge)?, tolerance)
 }
 
-/// A lower bound on the distance from `point` to the curve of `edge`,
-/// through the whole carrier of a line. `None` where the carrier gives no
-/// bound.
 pub(super) fn curve_distance(
     topology: &StateTopology<'_>,
     edge: &str,
@@ -478,8 +441,6 @@ pub(super) fn curve_distance(
     Reach::of(topology, edge)?.distance(point)
 }
 
-/// The position of `vertex` in the definition's frame, where the bodies
-/// that hold it give it one rigid placement.
 pub(super) fn placed_position(topology: &StateTopology<'_>, vertex: &str) -> Option<Point3> {
     let bodies = topology.vertex_bodies(vertex);
     let placement = held_by(
@@ -490,8 +451,6 @@ pub(super) fn placed_position(topology: &StateTopology<'_>, vertex: &str) -> Opt
     point(placement, position(topology, vertex)?)
 }
 
-/// A lower bound on the distance from `point` to the surface of `face`.
-/// `None` where no bound reads the surface.
 pub(super) fn surface_distance(
     topology: &StateTopology<'_>,
     face: &str,
@@ -500,7 +459,6 @@ pub(super) fn surface_distance(
     Some(Sheet::of(topology, face)?.distance(point))
 }
 
-/// The length of a line edge between two vertices.
 pub(super) fn straight_length(topology: &StateTopology<'_>, edge: &str) -> Option<f64> {
     match Reach::of(topology, edge)? {
         Reach::Segment(start, end) => Some(start.distance(end)),

@@ -7,8 +7,10 @@
 //! topology projection.
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, VertexId};
-use std::collections::{BTreeMap, BTreeSet};
+use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_parasolid::xt::identity::XtIdScope;
 
@@ -39,17 +41,12 @@ pub(super) fn rmfastload_allows_terminal_lineage(
     body_count > 1 && rmfastload_selected.is_empty()
 }
 
-/// Selector name of the `RMFastLoad` object-id membership rule.
 pub(super) const RMFASTLOAD_MEMBERSHIP_SELECTOR: &str = "rmfastload_object_id_membership";
 
-/// The stream ordinal a body identity names.
 fn body_stream_index(body: &BodyId) -> Option<usize> {
     XtIdScope::of_identity(NX_PROFILES.identity.format(), body.as_str())?.stream_index()
 }
 
-/// Return the stream ordinals that can contain selected body images. A
-/// malformed body identity disables preselection rather than guessing a
-/// stream owner.
 pub(super) fn rmfastload_stream_indices(selected: &BTreeSet<BodyId>) -> Option<BTreeSet<usize>> {
     let mut streams = BTreeSet::new();
     for body in selected {
@@ -58,7 +55,6 @@ pub(super) fn rmfastload_stream_indices(selected: &BTreeSet<BodyId>) -> Option<B
     Some(streams)
 }
 
-/// Whether a part has both partition streams and plain cached-body streams.
 pub(super) fn has_plain_beside_partition_streams(
     kinds: impl IntoIterator<Item = StreamKind>,
 ) -> bool {
@@ -73,9 +69,6 @@ pub(super) fn has_plain_beside_partition_streams(
     partition && plain
 }
 
-/// The stream-level preselection. Plain history images beside partition
-/// streams are withheld before terminal lineage selects, so terminal-lineage
-/// preselection runs only for a part without them.
 pub(super) fn body_preselection<T>(
     membership: Option<T>,
     terminal_lineage: Option<T>,
@@ -88,8 +81,6 @@ pub(super) fn body_preselection<T>(
     }
 }
 
-/// The plain-stream bodies of a part that also has partition-stream bodies.
-/// A body identity without a known stream withholds nothing.
 pub(super) fn plain_history_images<'a>(
     stream_kind: impl Fn(usize) -> Option<StreamKind>,
     bodies: impl IntoIterator<Item = &'a BodyId>,
@@ -108,7 +99,6 @@ pub(super) fn plain_history_images<'a>(
     (partition && !plain.is_empty()).then_some(plain)
 }
 
-/// Remove plain-stream history images and return their count.
 pub(super) fn withhold_plain_history_images(ir: &mut CadIr, streams: &[Stream]) -> usize {
     let Some(images) = plain_history_images(
         |index| streams.get(index).map(Stream::kind),
@@ -213,9 +203,6 @@ pub(super) fn select_terminal_feature_bodies(
     for body in &ir.geometry.bodies {
         emitted.insert(body.id.clone());
     }
-    // A complete terminal mapping resolves composition even when every emitted
-    // body is terminal. The absence of pruning is a valid result: it means the
-    // retained body images are all final, not that lineage was unresolved.
     let Some(selected) =
         crate::native::model::terminal_feature_body_ids(&emitted, bindings, statuses)
     else {
@@ -224,76 +211,25 @@ pub(super) fn select_terminal_feature_bodies(
     apply_preselected_active_body_selection(ir, &selected, "terminal_feature_body_lineage", None)
 }
 
-/// Drop the topology of every body outside `selected`. The host drops the
-/// carriers this leaves unreferenced through
-/// [`cadmpeg_ir::geometry::carrier_use::drop_unused_carriers`].
 fn prune_inactive_topology(ir: &mut CadIr, selected: &BTreeSet<BodyId>) {
-    ir.geometry
-        .bodies
-        .retain(|body| selected.contains(&body.id));
-    ir.geometry
-        .regions
-        .retain(|region| selected.contains(&region.body));
-    let mut regions: BTreeSet<RegionId> = BTreeSet::new();
-    for region in &ir.geometry.regions {
-        regions.insert(region.id.clone());
-    }
-    ir.geometry
-        .shells
-        .retain(|shell| regions.contains(&shell.region));
-    let mut shells: BTreeSet<ShellId> = BTreeSet::new();
-    for shell in &ir.geometry.shells {
-        shells.insert(shell.id.clone());
-    }
-    ir.geometry
-        .faces
-        .retain(|face| shells.contains(&face.shell));
-    let mut faces: BTreeSet<FaceId> = BTreeSet::new();
-    for face in &ir.geometry.faces {
-        faces.insert(face.id.clone());
-    }
-    ir.geometry
-        .loops
-        .retain(|loop_| faces.contains(&loop_.face));
-    let mut loops: BTreeSet<LoopId> = BTreeSet::new();
-    for loop_ in &ir.geometry.loops {
-        loops.insert(loop_.id.clone());
-    }
-    ir.geometry
-        .coedges
-        .retain(|coedge| loops.contains(&coedge.owner_loop));
-    let mut edges: BTreeSet<EdgeId> = BTreeSet::new();
-    for coedge in &ir.geometry.coedges {
-        edges.insert(coedge.edge.clone());
-    }
-    for shell in &ir.geometry.shells {
-        for edge in shell.wire_edges() {
-            edges.insert(edge.clone());
+    let used: HashSet<String, FastBuildHasher> = {
+        let index = BodyIndex::new(&ir.geometry);
+        let mut reached = ReachedIds::default();
+        for body in &ir.geometry.bodies {
+            if selected.contains(&body.id) {
+                index.walk(UsedRecord::Body(&body.id), |record| {
+                    reached.insert(record.as_str())
+                });
+            }
         }
+        reached.into_iter().map(str::to_owned).collect()
+    };
+    macro_rules! retain {
+        ($($arena:ident),*) => {
+            $(ir.geometry.$arena.retain(|record| used.contains(record.id.as_str()));)*
+        };
     }
-    ir.geometry.edges.retain(|edge| edges.contains(&edge.id));
-    let mut vertices: BTreeSet<VertexId> = BTreeSet::new();
-    for edge in &ir.geometry.edges {
-        vertices.extend(edge.vertices().cloned());
-    }
-    for shell in &ir.geometry.shells {
-        for vertex in shell.free_vertices() {
-            vertices.insert(vertex.clone());
-        }
-    }
-    for loop_ in &ir.geometry.loops {
-        vertices.extend(loop_.vertices().cloned());
-    }
-    ir.geometry
-        .vertices
-        .retain(|vertex| vertices.contains(&vertex.id));
-    let mut points: BTreeSet<PointId> = BTreeSet::new();
-    for vertex in &ir.geometry.vertices {
-        points.insert(vertex.point.clone());
-    }
-    ir.geometry
-        .points
-        .retain(|point| points.contains(&point.id));
+    retain!(bodies, regions, shells, faces, loops, coedges, edges, vertices, points);
 }
 
 #[cfg(test)]

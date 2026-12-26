@@ -2,7 +2,7 @@
 //! Revolutions in the v11 design layer (§6.3).
 
 use cadmpeg_ir::design::construction::{
-    AxisValue, Construction, ConstructionInput, InputReference, Relation, Subject,
+    AxisValue, Construction, ConstructionInput, InputReference,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -11,29 +11,30 @@ use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::scalar::{Angle, PositiveAngle};
+use cadmpeg_ir::scalar::{Angle, NonZeroAngle};
 use cadmpeg_ir::Exactness;
 
-use super::body::{input, output, Source};
-use super::extrude::{body_form, plane, profile, targets};
+use super::body::{output, Source};
+use super::extrude::{body_form, plane, profile, profile_place, targets};
 use super::read::Read;
 use crate::loss::F3dLossCode;
-use crate::records::feature::path_features::{DesignRevolveConstruction, DesignRevolveTravel};
-use crate::records::feature::swept_selection::DesignAxisSense;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::path_features::{
+    DesignRevolveConstruction, DesignRevolveTravel,
+};
+use cadmpeg_f3d_native::records::feature::swept_selection::DesignAxisSense;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const TARGET: &str = "the target of the extent";
+const BETWEEN_TARGETS: &str = "the span between the two targets of the extent";
 
 pub(super) fn revolve(
     stored: &DesignRevolveConstruction,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
-    let profile = profile(source);
+    let mut profile = profile(source);
     let axis = source.group(DesignOperandRole::ROLE_0X21);
-    let mut line = input(
-        source.members(axis, "the axis selection"),
-        Some((Subject::Whole, Relation::Coincident)),
-    );
+    let mut line = ConstructionInput::coincident(source.members(axis, "the axis selection"));
     let selected = source.scope.swept_selection.as_ref();
     let axis = selected.and_then(|selected| selected.axis.clone());
     let sense = selected.and_then(|selected| selected.axis_sense);
@@ -42,7 +43,6 @@ pub(super) fn revolve(
         None => source.unstated("the axis"),
         Some(value) => {
             line.reversed = opposes(&line, value, source.read).then_some(true);
-            // The side of the profile directs the axis.
             if !stored.turns_full() {
                 let exactness = match sense {
                     Some(_) => Exactness::Inferred,
@@ -64,7 +64,8 @@ pub(super) fn revolve(
             }
         }
     }
-    let span = span(stored, source);
+    profile_place::state_revolve(&mut profile, &mut line, &mut native_options, source);
+    let span = span(stored, &mut native_options, source);
     let body = body_form(stored.solid);
     let targets = targets(stored.operation, source);
     FeatureOperation::Revolve(Box::new(Revolve {
@@ -97,7 +98,7 @@ fn assume_sense(
         let toward = if against { "against" } else { "toward" };
         let (turn, body) = match (stored.travel, stored.second_side) {
             (DesignRevolveTravel::Angle(travel), Some(second))
-                if second.symmetric || second.angle == travel =>
+                if second.symmetric || second.angle == NonZeroAngle::from(travel) =>
             {
                 (
                     "side one of the turn",
@@ -118,7 +119,6 @@ fn assume_sense(
     );
 }
 
-/// Whether `axis` points against the one line that `line` selects.
 fn opposes(line: &ConstructionInput, axis: &AxisValue, read: &Read<'_>) -> bool {
     const EPS_AXIS_OPPOSED: f64 = 1e-9;
     let Some(InputReference::Picks(selection)) = &line.reference else {
@@ -134,61 +134,85 @@ fn opposes(line: &ConstructionInput, axis: &AxisValue, read: &Read<'_>) -> bool 
         .is_some_and(|along| along.dot(*axis.direction.as_raw()) <= EPS_AXIS_OPPOSED - 1.0)
 }
 
-fn span(stored: &DesignRevolveConstruction, source: &mut Source<'_>) -> Span<Angle> {
-    let angle = |angle: PositiveAngle, record, source: &Source<'_>| {
-        source.owned(Angle::from(angle), angle.get(), Quantity::ANGLE, record)
+fn span(
+    stored: &DesignRevolveConstruction,
+    native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
+) -> Span<Angle> {
+    let angle = |angle: Angle, record, source: &Source<'_>| {
+        source.owned(angle, angle.get(), Quantity::ANGLE, record)
     };
     let (start, end) = match (stored.travel, stored.second_side) {
         (DesignRevolveTravel::Angle(travel), None) => (
             Limit::AtOrigin,
-            Limit::Amount(angle(travel, stored.angle_record_index, source)),
+            Limit::Amount(angle(travel.into(), stored.angle_record_index, source)),
         ),
         (DesignRevolveTravel::Angle(travel), Some(second)) if second.symmetric => {
             return Span::Symmetric {
-                amount: Some(angle(travel, stored.angle_record_index, source)),
+                amount: Some(angle(travel.into(), stored.angle_record_index, source)),
                 measure: Some(SymmetricMeasure::PerSide),
                 limit: None,
             }
         }
         (DesignRevolveTravel::Angle(travel), Some(second)) => (
-            Limit::Amount(angle(second.angle, second.angle_record_index, source)),
-            Limit::Amount(angle(travel, stored.angle_record_index, source)),
+            Limit::Amount(angle(
+                second.angle.into(),
+                second.angle_record_index,
+                source,
+            )),
+            Limit::Amount(angle(travel.into(), stored.angle_record_index, source)),
         ),
         (DesignRevolveTravel::ToTargets(targets), _) => match targets.side_two {
             None => (Limit::AtOrigin, target(targets.side_one.value, source)),
-            // The records state no side for either target.
-            Some(_) => {
-                source.unread.push(TARGET);
+            // The span starts away from the profile, and a pair of limits
+            // starts at it (DR-206).
+            Some(side_two) => {
+                source.unread.push(BETWEEN_TARGETS);
+                for (key, record) in [
+                    (
+                        cadmpeg_ir::codec_name!("f3d:side_one_target"),
+                        targets.side_one.value,
+                    ),
+                    (
+                        cadmpeg_ir::codec_name!("f3d:side_two_target"),
+                        side_two.value,
+                    ),
+                ] {
+                    let group = source.read.group_at(source.scope, record);
+                    assume_work_plane(group, source);
+                    let selection = source.members(group, TARGET);
+                    native_options.insert(key, NativeOption::Selection(selection));
+                }
                 (Limit::Unread, Limit::Unread)
             }
         },
     };
-    Span::Between {
-        start: Box::new(start),
-        end: Box::new(end),
+    Span::between(start, end)
+}
+
+fn assume_work_plane(group: Option<&DesignConstructionOperandGroup>, source: &mut Source<'_>) {
+    let work_plane = group
+        .and_then(|group| group.members().first())
+        .and_then(|member| source.read.named_work_plane(source.scope, member.value));
+    if let Some(work_plane) = work_plane {
+        source.assume(
+            F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed,
+            format_args!(
+                "the target plane is read from work plane scope {}, the record after the identity of its selection (DR-400)",
+                work_plane.record_index
+            ),
+        );
     }
 }
 
 fn target(record: u32, source: &mut Source<'_>) -> Limit<Angle> {
-    let groups = source.read.groups(source.scope);
-    let group = groups.iter().find(|group| group.record_index == record);
+    let group = source.read.group_at(source.scope, record);
     if let Some(plane) = group.and_then(|group| plane(group, TARGET, source)) {
-        let plane_scope = group
-            .and_then(|group| group.members().first())
-            .and_then(|member| source.read.named_work_plane(source.scope, member.value));
-        if let Some(work_plane) = plane_scope {
-            source.assume(
-                F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed,
-                format_args!(
-                    "the target plane is read from work plane scope {}, the record after the identity of its selection (DR-400)",
-                    work_plane.record_index
-                ),
-            );
-        }
+        assume_work_plane(group, source);
         return Limit::ToPlane(plane);
     }
     Limit::ToGeometry {
-        target: source.members(group.copied(), TARGET),
+        target: source.members(group, TARGET),
         offset: None,
         extend: None,
         far: None,

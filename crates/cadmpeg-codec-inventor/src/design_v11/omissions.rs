@@ -5,8 +5,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::TopoName;
-use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::outputs::unstated_outputs;
+use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
@@ -19,20 +20,13 @@ use crate::loss::InventorLossCode;
 
 use super::Reads;
 
-/// Bound history rows and the ASM keys of the current bodies.
 #[derive(Copy, Clone)]
 pub(crate) struct ResultKeys<'a> {
-    /// Feature history states.
     pub(crate) history: &'a [FeatureHistoryState],
-    /// ASM body keys of the current model.
     pub(crate) body_keys: &'a [BodyNativeKey],
-    /// The part-solid key when the part has one part solid, and `None` when
-    /// it has none or more than one. A part solid is a kernel-entity link of
-    /// state 0 for the active carrier.
     pub(crate) sole_part_key: Option<u64>,
 }
 
-/// Design-feature ids whose bound history state records one `result_key`.
 fn stated_result_keys<'a>(ir: &'a CadIr, history: &[FeatureHistoryState]) -> HashMap<&'a str, u64> {
     let mut rows: HashMap<&str, Vec<Option<u64>>> = HashMap::new();
     for row in history {
@@ -61,7 +55,6 @@ fn stated_result_keys<'a>(ir: &'a CadIr, history: &[FeatureHistoryState]) -> Has
     stated
 }
 
-/// Current bodies that carry one ASM body key.
 fn sole_asm_keys(body_keys: &[BodyNativeKey]) -> HashMap<&str, u64> {
     let mut grouped: HashMap<&str, BTreeSet<u64>> = HashMap::new();
     for record in body_keys {
@@ -79,7 +72,6 @@ fn sole_asm_keys(body_keys: &[BodyNativeKey]) -> HashMap<&str, u64> {
         .collect()
 }
 
-/// Report read output bodies that no design record states.
 pub(crate) fn charge(
     token: NativeToken,
     ir: &CadIr,
@@ -89,52 +81,31 @@ pub(crate) fn charge(
     keys: ResultKeys<'_>,
     losses: &mut Vec<LossNote>,
 ) {
-    let mut produced = HashSet::new();
-    for (entity, entry) in ir.design.names.entries() {
-        if let (EntityRef::Body(body), Some(TopoName::Generated { feature, .. })) =
-            (entity, &entry.name)
-        {
-            produced.insert((body.as_str().to_owned(), feature.as_str().to_owned()));
-        }
-    }
-    for evaluation in &ir.design.evaluations {
-        if let (Evaluated::State(Position::After(Member::Feature(feature))), Some(content)) =
-            (&evaluation.of, &evaluation.content)
-        {
-            for body in &content.delta.records.bodies {
-                produced.insert((body.id.as_str().to_owned(), feature.as_str().to_owned()));
-            }
-        }
-    }
-    super::for_each_resolved_evaluation(
-        ir,
+    let outputs = ir.design.stated_outputs();
+    let mut results_held = HashSet::new();
+    let holds_result = |feature: &FeatureId| {
+        held_bodies.iter().any(|body| {
+            matches!(body.role, Role::Result | Role::LinkedResult) && &body.feature == feature
+        })
+    };
+    ir.evaluation_resolver().resolve_each(
         &cadmpeg_core::decode::ResourceLimits::default(),
+        |evaluation| {
+            matches!(
+                &evaluation.of,
+                Evaluated::State(Position::After(Member::Feature(feature))) if holds_result(feature)
+            )
+        },
         |index, result| {
-            let Ok(state) = result else {
-                return;
-            };
-            let evaluation = &ir.design.evaluations[index];
-            let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of else {
-                return;
-            };
-            if held_bodies.iter().any(|body| {
-                matches!(body.role, Role::Result | Role::LinkedResult) && &body.feature == feature
-            }) {
+            if let (Ok(state), Evaluated::State(Position::After(Member::Feature(feature)))) =
+                (result, &ir.design.evaluations[index].of)
+            {
                 for body in &state.records().bodies {
-                    produced.insert((body.id.as_str().to_owned(), feature.as_str().to_owned()));
+                    results_held.insert((body.id.clone(), feature.clone()));
                 }
             }
         },
     );
-    for scope in &ir.design.scopes {
-        for state in &scope.current {
-            if let Position::After(Member::Feature(feature)) = &state.at {
-                for body in &state.bodies {
-                    produced.insert((body.as_str().to_owned(), feature.as_str().to_owned()));
-                }
-            }
-        }
-    }
     let stated = stated_result_keys(ir, keys.history);
     let sole_keys = sole_asm_keys(keys.body_keys);
     let features = ir
@@ -207,13 +178,9 @@ pub(crate) fn charge(
         let Some(result) = unique.get(id).copied().flatten() else {
             continue;
         };
-        let Some(feature) = features.get(id) else {
+        if !features.contains_key(id) {
             continue;
-        };
-        let stored = match &feature.definition.operation {
-            FeatureOperation::Stored { bodies, .. } => bodies.as_deref().unwrap_or_default(),
-            _ => &[],
-        };
+        }
         let missing = result
             .bodies
             .iter()
@@ -226,22 +193,18 @@ pub(crate) fn charge(
                         && keys
                             .sole_part_key
                             .is_some_and(|part| body_key == Some(&part)));
-                !stored.contains(body)
-                    && !produced.contains(&(body.as_str().to_owned(), id.as_str().to_owned()))
-                    && !identified
+                !identified
+                    && !outputs.contains(&(*body, id))
+                    && !results_held.contains(&((*body).clone(), id.clone()))
             })
-            .map(ToString::to_string)
             .collect::<BTreeSet<_>>();
-        if !missing.is_empty() {
-            losses.push(InventorLossCode::FeatureOutputNotStated.note(format!(
-                "Feature {id} names output bodies {} that no design state identifies as its results.",
-                missing.into_iter().collect::<Vec<_>>().join(", ")
-            )));
-        }
+        losses.extend(
+            unstated_outputs(id, missing)
+                .map(|text| InventorLossCode::FeatureOutputNotStated.note(text)),
+        );
     }
 }
 
-/// Report read records for which a non-part document has no design record.
 pub(crate) fn charge_unprojected(ir: &CadIr, reads: Reads<'_>, losses: &mut Vec<LossNote>) {
     let parameters = ir
         .design

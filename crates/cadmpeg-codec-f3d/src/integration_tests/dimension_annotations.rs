@@ -13,8 +13,7 @@ use crate::test_support::zip_fixture::{
 };
 use crate::F3dCodec;
 
-/// The design entity of the sketch point whose record index is `index`.
-fn point_entity(ir: &Value, native: &crate::native::F3dNative, index: u32) -> String {
+fn point_entity(ir: &Value, native: &cadmpeg_f3d_native::native::F3dNative, index: u32) -> String {
     let source = native
         .sketch_points
         .iter()
@@ -27,7 +26,6 @@ fn point_entity(ir: &Value, native: &crate::native::F3dNative, index: u32) -> St
     entity["id"].as_str().unwrap().to_owned()
 }
 
-/// The two entities and the parameter of a horizontal distance.
 fn horizontal_distance(constraint: &Value) -> Option<([Value; 2], Value)> {
     let relation = &constraint["relation"];
     let value = &relation["value"];

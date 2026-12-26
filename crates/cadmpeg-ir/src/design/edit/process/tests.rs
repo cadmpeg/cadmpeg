@@ -28,7 +28,7 @@ use crate::design::refs::{Evaluated, Member, Position};
 use crate::design::scope::DesignScope;
 use crate::design::selection::{Anchor, Picks, Selection};
 use crate::design::units::{Quantity, ValueKind};
-use crate::ids::ProductDefinitionId;
+use crate::ids::{BodyId, ProductDefinitionId};
 use crate::pmi::{
     FitZone, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
 };
@@ -37,7 +37,9 @@ use crate::process::operation::Operation;
 use crate::process::setup::Setup;
 use crate::process::state::{ProcessBase, ProcessContent, ProcessState, ProcessStateOf};
 use crate::process::toolpath::{Toolpath, ToolpathContent};
+use crate::products::{ProductDefinition, Storage};
 use crate::scalar::FiniteReal;
+use crate::topology::{Body, BodyKind};
 use crate::CadIr;
 
 fn id<T>(kind: &str, key: u32) -> T
@@ -171,14 +173,6 @@ fn state(key: u32, of: ProcessStateOf) -> ProcessState {
     }
 }
 
-/// One scope whose timeline holds feature 1, bound to design parameter 1
-/// (10 mm), and feature 2, unbound; one current state after feature 2.
-/// Design parameter 2 is independent (5 mm). Process parameter 1, owned by
-/// operation 1, is three times design parameter 1 (30). Setup 1 machines
-/// operations 1, 2, and 3 in that order, where 3 is a modifier of 1; setup
-/// 2 machines operation 4, which depends on nothing. Each operation has one
-/// toolpath (keys match) and one `After` state (keys match); each setup
-/// has a `Stock` state (10 and 20).
 fn machined() -> CadIr {
     let mut document = CadIr::empty();
     let container: crate::design::ids::ContainerId = id("container", 1);
@@ -457,11 +451,13 @@ fn a_bound_pmi_dimension_loses_its_cached_fit_deviations() {
     );
 }
 
-#[test]
-fn switching_the_active_configuration_rebases_process_states() {
+fn configuration(key: u32) -> ConfigurationId {
+    id("configuration", key)
+}
+
+fn machined_in_two_configurations(delta: StateDelta) -> CadIr {
     let mut document = machined();
     let scope = definition();
-    let configuration = |key: u32| -> ConfigurationId { id("configuration", key) };
     for key in [1, 2] {
         document.design.configurations.push(DesignConfiguration {
             id: configuration(key),
@@ -480,16 +476,22 @@ fn switching_the_active_configuration_rebases_process_states() {
     document.design.scopes[0].active_configuration = Some(configuration(1));
     document.design.evaluations.push(Evaluation {
         id: id("evaluation", 2),
-        scope: scope.clone(),
+        scope,
         configuration: Some(configuration(2)),
         of: Evaluated::State(after(2)),
         status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
-            delta: StateDelta::default(),
+            delta,
         }),
         native_ref: None,
     });
+    document
+}
+
+#[test]
+fn switching_the_active_configuration_rebases_process_states() {
+    let mut document = machined_in_two_configurations(StateDelta::default());
     let based = |base: StateBase| {
         Some(ProcessContent {
             base: ProcessBase::Design(base),
@@ -499,7 +501,7 @@ fn switching_the_active_configuration_rebases_process_states() {
     document.process.states[0].content = based(StateBase::Current(after(2)));
     document.process.states[1].content = based(StateBase::Evaluation(id("evaluation", 2)));
     document
-        .set_active_configuration(&scope, &configuration(2))
+        .set_active_configuration(&definition(), &configuration(2))
         .unwrap();
     let written = document
         .design
@@ -517,4 +519,60 @@ fn switching_the_active_configuration_rebases_process_states() {
         document.process.states[1].content,
         based(StateBase::Current(after(2)))
     );
+}
+
+#[test]
+fn a_configuration_switch_that_moves_a_body_keeps_its_owner_in_process_states() {
+    let body = || Body {
+        unstated: None,
+        id: id("body", 1),
+        kind: BodyKind::Solid,
+        transform: None,
+        name: None,
+        color: None,
+        visible: None,
+    };
+    let holding = |owners: BTreeMap<BodyId, Option<ProductDefinitionId>>| {
+        let mut delta = StateDelta::default();
+        delta.records.bodies.push(body());
+        delta.owners = owners;
+        delta
+    };
+    let child: ProductDefinitionId = id("product-definition", 2);
+    let mut document = machined_in_two_configurations(holding(BTreeMap::from([(
+        id("body", 1),
+        Some(child.clone()),
+    )])));
+    document.geometry.bodies.push(body());
+    document.design.scopes[0].current[0].bodies = vec![id("body", 1)];
+    document.model.product_definitions = [definition(), child]
+        .map(|id| ProductDefinition::new(id, Storage::Embedded))
+        .into();
+    document.model.product_definitions[0].bodies = vec![id("body", 1)];
+    document.process.states[0].content = Some(ProcessContent {
+        base: ProcessBase::Design(StateBase::Empty),
+        delta: holding(BTreeMap::new()),
+    });
+    document.process.states[1].content = Some(ProcessContent {
+        base: ProcessBase::State(id("process-state", 1)),
+        delta: StateDelta::default(),
+    });
+
+    document
+        .set_active_configuration(&definition(), &configuration(2))
+        .unwrap();
+
+    assert_eq!(
+        document.model.product_definitions[1].bodies,
+        vec![id::<BodyId>("body", 1)]
+    );
+    let owners = |key: usize| {
+        let content = document.process.states[key].content.as_ref().unwrap();
+        content.delta.owners.clone()
+    };
+    assert_eq!(
+        owners(0),
+        BTreeMap::from([(id("body", 1), Some(definition()))])
+    );
+    assert_eq!(owners(1), BTreeMap::new());
 }

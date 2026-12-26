@@ -3,8 +3,8 @@
   "entries": [
     {
       "attributes": {
-        "central_header_offset": "3457",
-        "crc32": "69df8b51",
+        "central_header_offset": "3663",
+        "crc32": "3617a157",
         "data_offset": "36",
         "header_offset": "0",
         "hsf_version": "19.10"
@@ -14,15 +14,15 @@
       "role": "model-data",
       "size": {
         "kind": "exact",
-        "size": 3122
+        "size": 3328
       }
     },
     {
       "attributes": {
-        "central_header_offset": "3509",
+        "central_header_offset": "3715",
         "crc32": "00983853",
-        "data_offset": "3199",
-        "header_offset": "3158"
+        "data_offset": "3405",
+        "header_offset": "3364"
       },
       "kind": "stored",
       "name": "preview.jpg",
@@ -34,10 +34,10 @@
     },
     {
       "attributes": {
-        "central_header_offset": "3566",
+        "central_header_offset": "3772",
         "crc32": "7bd5c66f",
-        "data_offset": "3251",
-        "header_offset": "3218"
+        "data_offset": "3457",
+        "header_offset": "3424"
       },
       "kind": "stored",
       "name": "OLE",
@@ -49,10 +49,10 @@
     },
     {
       "attributes": {
-        "central_header_offset": "3615",
+        "central_header_offset": "3821",
         "crc32": "ffb8728e",
-        "data_offset": "3302",
-        "header_offset": "3263"
+        "data_offset": "3508",
+        "header_offset": "3469"
       },
       "kind": "stored",
       "name": "scene.xml",
@@ -64,10 +64,10 @@
     },
     {
       "attributes": {
-        "central_header_offset": "3670",
+        "central_header_offset": "3876",
         "crc32": "782fc053",
-        "data_offset": "3380",
-        "header_offset": "3337"
+        "data_offset": "3586",
+        "header_offset": "3543"
       },
       "kind": "stored",
       "name": "materials.xml",
@@ -79,10 +79,10 @@
     },
     {
       "attributes": {
-        "central_header_offset": "3729",
+        "central_header_offset": "3935",
         "crc32": "bd77646e",
-        "data_offset": "3440",
-        "header_offset": "3392"
+        "data_offset": "3646",
+        "header_offset": "3598"
       },
       "kind": "stored",
       "name": "FileProperties.xml",

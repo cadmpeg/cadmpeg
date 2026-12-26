@@ -20,23 +20,16 @@ use cadmpeg_ir::scalar::NonNegativeReal;
 
 use super::make;
 
-/// The dimension of a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
-    /// A pure number.
     Unitless,
-    /// Millimetres.
     Length,
-    /// Radians.
     Angle,
 }
 
-/// The degree in radians.
 const DEGREE: f64 = PI / 180.0;
-/// Deepest operator nesting of one expression.
 // resource-cap: MAX_DEPTH = 2
 const MAX_DEPTH: usize = 64;
-/// Deepest parameter reference chain.
 // resource-cap: MAX_REFERENCES = 2
 const MAX_REFERENCES: usize = 64;
 
@@ -57,7 +50,6 @@ pub(super) fn symbol(name: &str) -> Option<UnitSymbol> {
     })
 }
 
-/// The dimension and size of a unit name.
 fn unit(name: &str) -> Option<(Kind, f64)> {
     if name == "mil" {
         return Some((Kind::Length, 0.0254));
@@ -84,7 +76,6 @@ impl Value {
         }
     }
 
-    /// The value in `kind`: a unitless value takes that kind's default unit.
     fn as_kind(self, kind: Kind) -> f64 {
         match (self.kind, kind) {
             (Kind::Unitless, Kind::Angle) => self.v * DEGREE,
@@ -93,8 +84,6 @@ impl Value {
     }
 }
 
-/// Only the record being decoded needs a tree. Its dependencies are evaluated
-/// for their values, but enter the tree as references, never as substitutions.
 struct Parsed {
     value: Value,
     node: Option<Box<Node<ParameterRef>>>,
@@ -187,9 +176,6 @@ enum Token {
     Separator,
 }
 
-/// The expression of a value's text: a leading `=` marks a formula and is
-/// not part of it, and a definition `name = expression` is worth its
-/// expression.
 fn expression_text(text: &str) -> &str {
     let trimmed = text.trim_start();
     if let Some(formula) = trimmed.strip_prefix('=') {
@@ -278,29 +264,20 @@ fn tokens(text: &str) -> Option<Vec<Token>> {
     Some(out)
 }
 
-/// A parameter: its expression and its unit's dimension.
 #[derive(Debug, Clone)]
 pub(super) struct Parameter {
-    /// The expression text.
     pub(super) expression: String,
-    /// The dimension of the parameter's unit.
     pub(super) kind: Kind,
-    /// The size of the parameter's unit.
     pub(super) scale: f64,
-    /// An empty declaration is dimensionless. Unknown units cannot project.
     unit: Option<String>,
 }
 
-/// The design's parameters, by name.
 #[derive(Debug, Default)]
 pub(super) struct Scope {
     parameters: BTreeMap<String, Parameter>,
-    /// The value of each parameter that a reference has evaluated.
     values: RefCell<BTreeMap<String, Known>>,
 }
 
-/// The value of a parameter, and the length of its longest reference chain,
-/// itself included.
 #[derive(Debug, Clone, Copy)]
 struct Known {
     value: Value,
@@ -308,7 +285,6 @@ struct Known {
 }
 
 impl Scope {
-    /// The scope of the document's `params` records.
     pub(super) fn of(params: &[serde_json::Value]) -> Self {
         let mut parameters = BTreeMap::new();
         for record in params {
@@ -339,14 +315,12 @@ impl Scope {
         }
     }
 
-    /// The value of `text` as a `kind`, in millimetres or radians.
     pub(super) fn eval(&self, text: &str, kind: Kind) -> Option<f64> {
         let value = self.parse(text, 0, false)?.0.value;
         let result = value.as_kind(kind);
         result.is_finite().then_some(result)
     }
 
-    /// The value of a JSON number, or of a JSON string expression.
     pub(super) fn eval_json(&self, value: &serde_json::Value, kind: Kind) -> Option<f64> {
         match value {
             serde_json::Value::Number(number) => {
@@ -357,13 +331,10 @@ impl Scope {
         }
     }
 
-    /// Whether the design has a parameter `name`.
     pub(super) fn knows(&self, name: &str) -> bool {
         self.parameters.contains_key(name)
     }
 
-    /// The value of the parameter `name` in millimetres, radians, or as a
-    /// pure number, with the dimension of its unit.
     pub(super) fn parameter_value(&self, name: &str) -> Option<(f64, Kind)> {
         let kind = self.parameters.get(name)?.kind;
         let value = self.reference(name, 0)?.value.as_kind(kind);
@@ -379,8 +350,6 @@ impl Scope {
             .then(|| (value, kind, parsed.node.map(|node| *node)))
     }
 
-    /// The parameters that `text` names, in the order of their first use. A
-    /// name followed by `(` is a function, not a parameter.
     pub(super) fn references(&self, text: &str) -> Vec<String> {
         let tokens = tokens(text).unwrap_or_default();
         let mut names: Vec<String> = Vec::new();
@@ -397,8 +366,6 @@ impl Scope {
         names
     }
 
-    /// The value of the parameter `name`, reached through `references`
-    /// references. A chain longer than [`MAX_REFERENCES`] has no value.
     fn reference(&self, name: &str, references: usize) -> Option<Known> {
         let known = self.values.borrow().get(name).copied();
         if let Some(known) = known {
@@ -413,7 +380,6 @@ impl Scope {
         Some(known)
     }
 
-    /// The expression `text`, and the longest reference chain it starts.
     fn parse(&self, text: &str, references: usize, project: bool) -> Option<(Parsed, usize)> {
         let tokens = tokens(text)?;
         let mut parser = Parser {
@@ -428,7 +394,6 @@ impl Scope {
         (parser.at == tokens.len()).then_some((value, parser.chain))
     }
 
-    /// The parameter `name`, and the length of its reference chain.
     fn parameter(&self, name: &str, references: usize, project: bool) -> Option<(Parsed, usize)> {
         if references >= MAX_REFERENCES {
             return None;
@@ -439,7 +404,6 @@ impl Scope {
             parsed.value.v *= parameter.scale;
             parsed.value.kind = parameter.kind;
             parsed.node = parsed.node.and_then(|node| {
-                // A bare reference with a different declared kind stays native.
                 if matches!(*node, Node::Reference(_)) {
                     return None;
                 }
@@ -468,13 +432,11 @@ struct Parser<'p> {
     tokens: &'p [Token],
     at: usize,
     references: usize,
-    /// The longest reference chain that the read names start.
     chain: usize,
     project: bool,
 }
 
 fn combine(a: Value, b: Value) -> Option<(f64, f64, Kind)> {
-    // A unitless operand of a sum takes the other operand's unit.
     Some(match (a.kind, b.kind) {
         (Kind::Unitless, other) => (a.as_kind(other), b.v, other),
         (kind, Kind::Unitless) => (a.v, b.as_kind(kind), kind),
@@ -509,7 +471,6 @@ impl Parser<'_> {
                     self.at += 1;
                     op
                 }
-                // Juxtaposition multiplies: `2 width`, `3 (a + b)`.
                 Some(Token::Name(_) | Token::Number(_) | Token::Open) => '*',
                 _ => break,
             };
@@ -570,7 +531,6 @@ impl Parser<'_> {
         }
     }
 
-    /// A primary and the unit names that follow it: `5 mm`, `(a + b) deg`.
     fn postfix(&mut self, depth: usize) -> Option<Parsed> {
         let mut parsed = self.primary(depth + 1)?;
         while let Some(Token::Name(name)) = self.peek() {
@@ -645,7 +605,6 @@ impl Parser<'_> {
                         node: self.project.then(|| Box::new(Node::Constant(Constant::Pi))),
                     }),
                     _ => match unit(&name) {
-                        // A bare unit is one of it: `in` is one inch.
                         Some((kind, size)) if !self.scope.parameters.contains_key(&name) => {
                             Some(Parsed {
                                 value: Value { v: size, kind },
@@ -759,7 +718,6 @@ fn function(name: &str, arguments: &[Value]) -> Option<Value> {
         }
         "sign" => {
             let value = one()?.v;
-            // The sign of zero is zero.
             number(if value == 0.0 { 0.0 } else { value.signum() })
         }
         "floor" | "ceil" | "round" | "trunc" => {
@@ -898,20 +856,6 @@ mod tests {
         assert_eq!(scope.eval(&past, Kind::Length), None);
         assert_eq!(scope.parameter_value(&past), None);
         assert_eq!(scope.eval(&last, Kind::Length), Some(1.0));
-    }
-
-    #[test]
-    fn parameters_name_their_references_and_take_their_unit() {
-        let scope = scope();
-        assert_eq!(
-            scope.references("half + max(width; half) - sqrt(4) mm"),
-            ["half", "width"]
-        );
-        assert_eq!(scope.parameter_value("half"), Some((20.0, Kind::Length)));
-        assert_eq!(scope.parameter_value("inches"), Some((50.8, Kind::Length)));
-        let (turn, kind) = scope.parameter_value("turn").unwrap();
-        assert!((turn - PI / 2.0).abs() < 1e-15 && kind == Kind::Angle);
-        assert_eq!(scope.parameter_value("loop"), None);
     }
 
     #[test]

@@ -25,7 +25,6 @@ use super::index::{DesignIndex, StateAt};
 use super::ops::picks::share_pick;
 use super::records::MemberKey;
 
-/// The rule a sheet-metal kind names.
 pub(super) const fn named_rule(kind: &SheetMetalKind) -> Option<&SheetMetalRuleId> {
     match kind {
         SheetMetalKind::ApplyRule { rule, .. } => Some(rule),
@@ -43,29 +42,16 @@ pub(super) const fn named_rule(kind: &SheetMetalKind) -> Option<&SheetMetalRuleI
     }
 }
 
-/// The sheet-metal bodies of the state entering a feature in one
-/// configuration.
 pub(super) struct Entering {
-    /// Whether the state can hold a sheet-metal body: a sheet-metal feature
-    /// of the state has a result that no `DeleteBodies` of the state removes
-    /// whole, or that a feature of the state can change.
     pub(super) sheet_metal: bool,
-    /// The literal thicknesses the sheet-metal features state, where every
-    /// feature of the state keeps each sheet's thickness edges whole.
     pub(super) thicknesses: Option<Vec<f64>>,
 }
 
-/// What an operation does to the sheet-metal bodies of a state.
 enum Effect<'a> {
-    /// It makes, removes, and reshapes no sheet-metal body.
     Keeps,
-    /// It can reshape, copy, or split a body and makes no sheet-metal body.
     Reshapes,
-    /// It removes bodies.
     Deletes(&'a DeleteBodies),
-    /// It is a sheet-metal feature, with the literal thicknesses it states.
     Sheet(Option<Vec<f64>>),
-    /// Its effect is not read.
     Unknown,
 }
 
@@ -78,7 +64,6 @@ pub(super) struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
-    /// The reading of a configuration, or of the base, with no arrangement.
     pub(super) const fn of(configuration: Option<&'a str>) -> Self {
         Self {
             configuration,
@@ -104,11 +89,6 @@ impl<'a> Reading<'a> {
     }
 }
 
-/// The sheet-metal bodies entering `feature`, a member of an ordered
-/// container, where each feature of the state has the definition and
-/// suppression in force in `reading`. `None` where a feature of the state
-/// has an effect that is not read, or the definition takes bodies from
-/// elsewhere.
 pub(super) fn entering<'a>(
     index: &DesignIndex<'a>,
     feature: &'a str,
@@ -123,7 +103,6 @@ pub(super) fn entering<'a>(
     let mut thicknesses = Some(Vec::new());
     let mut sheets = Vec::new();
     let mut reshapers = Vec::new();
-    // The `DeleteBodies` features in force that remove each sheet whole.
     let mut deleters: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for &id in index.state_features(StateAt::Entering(feature))?.iter() {
         let record = *index.records.features.get(id)?;
@@ -161,16 +140,11 @@ pub(super) fn entering<'a>(
             Effect::Unknown => return None,
         }
     }
-    // Whether `earlier` is in the state entering `feature`, taken as so where
-    // that state is not read.
     let before = |earlier: &str, feature: &'a str| {
         index
             .state_features(StateAt::Entering(feature))
             .is_none_or(|state| state.contains(earlier))
     };
-    // A sheet survives where no delete removes it whole, or where a feature
-    // that runs after it and before every delete of it can copy or reshape
-    // it.
     let sheet_metal = sheets.iter().any(|&sheet| match deleters.get(sheet) {
         None => true,
         Some(deletes) => reshapers.iter().any(|&reshaper| {
@@ -183,8 +157,6 @@ pub(super) fn entering<'a>(
     })
 }
 
-/// The features whose whole results a `DeleteBodies` removes: those its
-/// `FeatureResult` picks name with no narrowing `resolved` list.
 fn whole_results(delete: &DeleteBodies) -> Vec<&str> {
     let Picks::Named(picks) = &delete.bodies.picks else {
         return Vec::new();
@@ -204,10 +176,6 @@ fn whole_results(delete: &DeleteBodies) -> Vec<&str> {
         .collect()
 }
 
-/// The readings a member's features are judged in: the base and each
-/// configuration of its scope, and each arrangement of the scope that
-/// overrides a feature's definition or suppression over each configuration
-/// it applies in.
 fn readings<'a>(index: &DesignIndex<'a>, member: MemberKey<'a>) -> Vec<Reading<'a>> {
     let records = &index.records;
     let scope = records.scope_of(member);
@@ -280,9 +248,6 @@ fn effect<'a>(index: &DesignIndex<'_>, operation: &'a FeatureOperation) -> Effec
     }
 }
 
-/// The literal thicknesses a sheet-metal kind and the rule it names state.
-/// `None` where one is not literal, or where the kind can change a sheet's
-/// thickness edges in a way that is not read.
 fn thicknesses(index: &DesignIndex<'_>, kind: &SheetMetalKind) -> Option<Vec<f64>> {
     let rule = named_rule(kind);
     let mut found = Vec::new();
@@ -321,7 +286,6 @@ fn thicknesses(index: &DesignIndex<'_>, kind: &SheetMetalKind) -> Option<Vec<f64
     Some(found)
 }
 
-/// The whole thickness a literal `Thickness` states.
 fn whole(thickness: &Thickness) -> Option<f64> {
     match thickness {
         Thickness::OneSide { value, .. } => Some(value.as_ref()?.literal()?.get()),
@@ -334,7 +298,6 @@ fn whole(thickness: &Thickness) -> Option<f64> {
     }
 }
 
-/// Whether a definition is an extrude that cuts with `sheet_cut`.
 fn sheet_cut(definition: &FeatureDefinition) -> bool {
     matches!(
         &definition.operation,
@@ -381,8 +344,6 @@ pub(super) fn check(index: &DesignIndex<'_>, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Two `ApplyRule` members of one unordered container that are in force in
-/// one reading and pick one body name two rules.
 fn check_applied_rules<'a>(
     index: &DesignIndex<'a>,
     container: &'a str,

@@ -4,10 +4,10 @@
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_same_segment_record_reference;
 use super::shared_frames::rigid_transform_at;
-use crate::bytes::lp_ascii_filtered_view;
 use crate::design::assembly::{
     path_keys_allow_wrapper_gap, typed_path_wrapper_gap, RigidGroupLocatorLayout,
 };
+use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::assembly_operand_path_locator as path_locator;
 use crate::layout::assembly_operand_path_locator_reference_run as path_locator_run;
@@ -20,18 +20,15 @@ use crate::layout::captured_position_v4_identity_locator as v4_identity;
 use crate::layout::captured_position_v4_path_wrapper as v4_wrapper;
 use crate::metastream::next_indexed_record_offset;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::assembly::DesignAssemblyOperandPath;
-use crate::records::feature::assembly::DesignAssemblyOperandPathLink;
-use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPathLink;
+use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 
-/// Type GUID of the operand-path locator of the 945-byte `Assemble` scope.
 pub(super) const WIDE_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
-
-/// Record types of one Design stream by entity id: type GUID and version.
-pub(super) type StreamTypes<'a> = crate::design::decode::meta::StreamTypes<'a>;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 const RETAINED_BYTES_PER_SOURCE_BYTE: u64 = 16;
 pub(super) const POSITION_PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
@@ -44,7 +41,8 @@ pub(super) fn exact_assembly_operand_paths(
 ) -> Result<Option<[DesignAssemblyOperandPath; 2]>, CodecError> {
     (|| {
         let scope_at = usize::try_from(scope.byte_offset()).ok()?;
-        let rigid = crate::records::feature::scope_layout::RigidGroupLayout::for_scope(scope);
+        let rigid =
+            cadmpeg_f3d_native::records::feature::scope_layout::RigidGroupLayout::for_scope(scope);
         let v3 = super::assembly_v3::parse(bytes, scope, stream_types);
         let locator_offsets = v3
             .as_ref()
@@ -58,10 +56,11 @@ pub(super) fn exact_assembly_operand_paths(
             |layout| layout.count_at,
         ))?;
         let expected = rigid.map_or(2, |layout| layout.members);
-        let typed_references = v3
-            .as_ref()
-            .is_some_and(|grammar| grammar.stride == crate::bytes::TYPED_LOCAL_REFERENCE_LEN)
-            || rigid.is_some_and(|layout| layout.stride == crate::bytes::TYPED_LOCAL_REFERENCE_LEN);
+        let typed_references = v3.as_ref().is_some_and(|grammar| {
+            grammar.stride == cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
+        }) || rigid.is_some_and(|layout| {
+            layout.stride == cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
+        });
         if usize::try_from(View::u32_le_at(bytes, count_at)?).ok()? != expected {
             return None;
         }
@@ -85,16 +84,12 @@ pub(super) fn exact_assembly_operand_paths(
     .transpose()
 }
 
-/// The offset after the paired header of `scope`, where the envelopes of its
-/// operand paths can start.
 pub(super) fn envelope_search_start(scope: &DesignParameterScope) -> Option<usize> {
     usize::try_from(scope.paired_byte_offset())
         .ok()?
         .checked_add(crate::layout::indexed_design_record_header::LEN)
 }
 
-/// The path of the one record `record_index` at or after `start` that `parse`
-/// reads as a path envelope.
 pub(super) fn unique_envelope(
     records: &IndexedRecordOffsets,
     record_index: u32,
@@ -115,8 +110,6 @@ pub(super) fn unique_envelope(
     Ok(found)
 }
 
-/// Whether the paths have distinct locator records and no two of their
-/// envelopes, each from its locator to the end of its wrapper, overlap.
 pub(super) fn separate_envelopes<'p>(
     bytes: &[u8],
     paths: impl IntoIterator<Item = &'p DesignAssemblyOperandPath>,
@@ -145,8 +138,6 @@ pub(super) fn separate_envelopes<'p>(
     true
 }
 
-/// The path that the locator reference at `reference_at` of an assembly scope
-/// names.
 fn referenced_operand_path(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -174,10 +165,6 @@ fn referenced_operand_path(
     })
 }
 
-/// The operand paths of a rigid group's members after its first two, in
-/// locator order. Each member's locator reference follows the previous one;
-/// every locator is a distinct record whose envelope overlaps no other
-/// member's.
 pub(super) fn exact_rigid_group_member_paths(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -186,8 +173,10 @@ pub(super) fn exact_rigid_group_member_paths(
     leading: &[DesignAssemblyOperandPath; 2],
 ) -> Result<Option<Vec<DesignAssemblyOperandPath>>, CodecError> {
     (|| {
-        let layout = crate::records::feature::scope_layout::RigidGroupLayout::for_scope(scope)?;
-        let typed_references = layout.stride == crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
+        let layout =
+            cadmpeg_f3d_native::records::feature::scope_layout::RigidGroupLayout::for_scope(scope)?;
+        let typed_references =
+            layout.stride == cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
         let scope_at = usize::try_from(scope.byte_offset()).ok()?;
         let mut paths = Vec::new();
         for member in 2..layout.members {
@@ -219,15 +208,15 @@ pub(super) fn exact_position_operand_path(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
-    target: &crate::records::identity::Located<u32>,
+    target: &cadmpeg_f3d_native::records::identity::Located<u32>,
 ) -> Result<Option<DesignAssemblyOperandPath>, CodecError> {
     let Some(position) = super::position::registered(scope, types) else {
         return Ok(None);
     };
     if !types
-        .get(&u64::from(target.value))
+        .get(u64::from(target.value))
         .is_some_and(|(guid, version)| {
-            super::position::admits_locator_version(position, *version)
+            super::position::admits_locator_version(position, version)
                 && guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID)
         })
     {
@@ -262,8 +251,8 @@ pub(super) fn version_four_wide_prefix_loss(
     types: &StreamTypes<'_>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let link = path.link();
-    let (guid, version) = types.get(&u64::from(link.locator_record_index))?;
-    if *version != 4
+    let (guid, version) = types.get(u64::from(link.locator_record_index))?;
+    if version != 4
         || !guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID)
         || path.byte_offset().checked_sub(link.locator_byte_offset)?
             != cadmpeg_core::decode::u64_from_index(
@@ -288,7 +277,7 @@ pub(super) fn version_four_wide_prefix_loss(
 
 fn local_record_reference(bytes: &[u8], at: usize, typed: bool) -> Option<(u32, u64)> {
     Some((
-        crate::bytes::local_reference_target(bytes, at, typed)?,
+        cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, typed)?,
         u64::try_from(at.checked_add(1)?).ok()?,
     ))
 }
@@ -320,7 +309,7 @@ fn exact_assembly_operand_path_envelope(
             .is_some_and(crate::design::assembly::AssemblyOperandFrameVariant::is_wide_family)
             || crate::design::assembly::wide_as_built_scope(scope);
         let registered_locator = stream_types
-            .get(&u64::from(locator_record_index))
+            .get(u64::from(locator_record_index))
             .filter(|(guid, _)| guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID));
         let locator_end = next_indexed_record_offset(bytes, locator_at.checked_add(1)?)?;
         let assemble = position.is_some()
@@ -329,17 +318,17 @@ fn exact_assembly_operand_path_envelope(
         let group_layout = if rigid_as_built || compact_as_built || assemble {
             Some(if assemble {
                 RigidGroupLocatorLayout::admit_assemble(
-                    registered_locator.copied(),
+                    registered_locator,
                     locator_end.checked_sub(locator_at)?,
                 )?
             } else if compact_as_built {
                 RigidGroupLocatorLayout::admit_compact_as_built(
-                    registered_locator.copied(),
+                    registered_locator,
                     locator_end.checked_sub(locator_at)?,
                 )?
             } else {
                 RigidGroupLocatorLayout::admit(
-                    registered_locator.copied(),
+                    registered_locator,
                     locator_end.checked_sub(locator_at)?,
                 )?
             })
@@ -532,15 +521,13 @@ fn exact_assembly_operand_path_envelope(
         let (wrapper_record_index, wrapper_reference_offset) =
             local_record_reference(bytes, locator_at.checked_add(wrapper_reference)?, typed)?;
         let path_record_index = locator_record_index.checked_add(1)?;
-        // A variable-reference or wide locator's path can continue over
-        // further path records before its wrapper.
         let counted_wrapper = variable_reference || wide || group_layout.is_some();
         let discriminator = View::u32_le_at(bytes, locator_at.checked_add(constant_two)?)?;
         let earlier_identity = matches!(
             position,
-            Some(crate::records::feature::position::DesignPositionVersion::V4)
+            Some(cadmpeg_f3d_native::records::feature::position::DesignPositionVersion::V4)
         ) && locator_length == v4_identity::LEN
-            && registered_locator.is_some_and(|(_, version)| *version == 3)
+            && registered_locator.is_some_and(|(_, version)| version == 3)
             && discriminator == v4_identity::DISCRIMINATOR_VALUE;
         if scope_record_index != scope.record_index
             || if counted_wrapper {
@@ -601,9 +588,9 @@ fn exact_assembly_operand_path_envelope(
             && bytes.get(wrapper_at.checked_add(v4_wrapper::MARKER)?)
                 == Some(&v4_wrapper::MARKER_VALUE)
             && stream_types
-                .get(&u64::from(wrapper_record_index))
+                .get(u64::from(wrapper_record_index))
                 .is_some_and(|(guid, version)| {
-                    *version == 1 && guid.eq_ignore_ascii_case(POSITION_PATH_WRAPPER_TYPE_GUID)
+                    version == 1 && guid.eq_ignore_ascii_case(POSITION_PATH_WRAPPER_TYPE_GUID)
                 });
         if variable_reference && wrapper_class_tag != "397"
             || bytes.get(
@@ -666,16 +653,16 @@ fn exact_assembly_operand_path_envelope(
         let mut paths = path_spans.into_iter().map(|(record_index, start, limit)| {
             if (compact_as_built || super::assembly_v3::registered(scope, stream_types))
                 && !stream_types
-                    .get(&u64::from(record_index))
+                    .get(u64::from(record_index))
                     .is_some_and(|(guid, version)| {
-                        guid.eq_ignore_ascii_case(TYPED_OCCURRENCE_PATH_TYPE_GUID) && *version == 4
+                        guid.eq_ignore_ascii_case(TYPED_OCCURRENCE_PATH_TYPE_GUID) && version == 4
                     })
             {
                 return Ok(None);
             }
             let type_guid = stream_types
-                .get(&u64::from(record_index))
-                .map(|(guid, _)| *guid)
+                .get(u64::from(record_index))
+                .map(|(guid, _)| guid)
                 .filter(|guid| guid.eq_ignore_ascii_case(TYPED_OCCURRENCE_PATH_TYPE_GUID));
             exact_assembly_operand_path(bytes, start, record_index, limit, link.clone(), type_guid)
         });
@@ -712,8 +699,6 @@ fn exact_assembly_operand_path_envelope(
     .transpose()
 }
 
-/// Read one path record. `type_guid` is the record's type GUID when it is the
-/// identity-qualified counted path type, which admits it whatever its class.
 fn exact_assembly_operand_path(
     bytes: &[u8],
     start: usize,
@@ -749,7 +734,7 @@ fn exact_assembly_operand_path(
                         Ok(None) => return None,
                         Err(error) => return Some(Err(error)),
                     };
-                occurrence_guids.push(crate::records::identity::Located {
+                occurrence_guids.push(cadmpeg_f3d_native::records::identity::Located {
                     value: occurrence.into(),
                     offset: u64::try_from(position + 4).ok()?,
                 });
@@ -761,7 +746,7 @@ fn exact_assembly_operand_path(
                             Ok(None) => return None,
                             Err(error) => return Some(Err(error)),
                         };
-                    identity_guids.push(crate::records::identity::Located {
+                    identity_guids.push(cadmpeg_f3d_native::records::identity::Located {
                         value: guid,
                         offset: u64::try_from(position + 4).ok()?,
                     });
@@ -778,7 +763,7 @@ fn exact_assembly_operand_path(
                             Ok(None) => return None,
                             Err(error) => return Some(Err(error)),
                         };
-                    identity_guids.push(crate::records::identity::Located {
+                    identity_guids.push(cadmpeg_f3d_native::records::identity::Located {
                         value: guid,
                         offset: u64::try_from(position + 4).ok()?,
                     });
@@ -814,7 +799,7 @@ fn exact_assembly_operand_path(
                     if key.as_str() != "00000000-0000-0000-0000-000000000000" {
                         return None;
                     }
-                    occurrence_guids.push(crate::records::identity::Located {
+                    occurrence_guids.push(cadmpeg_f3d_native::records::identity::Located {
                         value: key.into(),
                         offset: u64::try_from(start.checked_add(root::ROOT_KEY + 4)?).ok()?,
                     });
@@ -825,7 +810,7 @@ fn exact_assembly_operand_path(
                             Ok(None) => return None,
                             Err(error) => return Some(Err(error)),
                         };
-                        identity_guids.push(crate::records::identity::Located {
+                        identity_guids.push(cadmpeg_f3d_native::records::identity::Located {
                             value: guid,
                             offset: u64::try_from(at.checked_add(4)?).ok()?,
                         });
@@ -846,7 +831,7 @@ fn exact_assembly_operand_path(
                                 Ok(None) => return None,
                                 Err(error) => return Some(Err(error)),
                             };
-                        occurrence_guids.push(crate::records::identity::Located {
+                        occurrence_guids.push(cadmpeg_f3d_native::records::identity::Located {
                             value: guid,
                             offset: u64::try_from(position + 4).ok()?,
                         });
@@ -864,7 +849,7 @@ fn exact_assembly_operand_path(
                                     Ok(None) => return None,
                                     Err(error) => return Some(Err(error)),
                                 };
-                            identity_guids.push(crate::records::identity::Located {
+                            identity_guids.push(cadmpeg_f3d_native::records::identity::Located {
                                 value: guid,
                                 offset: u64::try_from(position + 4).ok()?,
                             });
@@ -877,7 +862,7 @@ fn exact_assembly_operand_path(
                         }
                         let word = View::u32_le_at(bytes, position + 4)?;
                         if type_guid.is_some() {
-                            pair_words.push(crate::records::identity::Located {
+                            pair_words.push(cadmpeg_f3d_native::records::identity::Located {
                                 value: word,
                                 offset: u64::try_from(position + 4).ok()?,
                             });
@@ -892,7 +877,7 @@ fn exact_assembly_operand_path(
                                     Ok(None) => return None,
                                     Err(error) => return Some(Err(error)),
                                 };
-                            identity_guids.push(crate::records::identity::Located {
+                            identity_guids.push(cadmpeg_f3d_native::records::identity::Located {
                                 value: guid,
                                 offset: u64::try_from(position + 4).ok()?,
                             });
@@ -907,15 +892,12 @@ fn exact_assembly_operand_path(
                                 .get(..limit)
                                 .and_then(|slice| View::u32_le_at(slice, position))
                             {
-                                pair_words.push(crate::records::identity::Located {
+                                pair_words.push(cadmpeg_f3d_native::records::identity::Located {
                                     value: word,
                                     offset: u64::try_from(position).ok()?,
                                 });
                             }
                         }
-                        // After its pair word, a typed path can store a list count
-                        // and per list a key count and that many occurrence
-                        // identities; a zero tail has no lists.
                         if !bytes.get(position..limit)?.iter().all(|byte| *byte == 0) {
                             if type_guid.is_none() || View::u32_le_at(bytes, position)? > 1 {
                                 return None;
@@ -944,7 +926,7 @@ fn exact_assembly_operand_path(
                                             Ok(None) => return None,
                                             Err(error) => return Some(Err(error)),
                                         };
-                                    list.push(crate::records::identity::Located {
+                                    list.push(cadmpeg_f3d_native::records::identity::Located {
                                         value: key,
                                         offset: u64::try_from(position + 4).ok()?,
                                     });

@@ -5,10 +5,13 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::geometry::analytic::CircleCurve;
+use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, SphereSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles};
+use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::{
+    CurveGeometry, PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{Edge, ParameterInterval};
 
@@ -149,7 +152,6 @@ fn a_use_that_already_runs_on_the_edge_range_or_states_no_range_is_kept() {
     }
 }
 
-/// The parameter-space point a reparameterized spline reaches at `t`.
 fn point_at(geometry: &PcurveGeometry, t: f64) -> Point2 {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         panic!("spline")
@@ -176,7 +178,6 @@ fn a_decreasing_use_reverses_the_spline_onto_the_increasing_edge_range() {
     for (actual, expected) in nurbs.knots().iter().zip([2.0, 2.0, 3.0, 3.0]) {
         assert!((actual - expected).abs() < EPS_KNOT);
     }
-    // The edge start maps to the use start `s = 0`, and the edge end to `s = -1`.
     for (t, s) in [(2.0, 0.0), (2.5, -0.5), (3.0, -1.0)] {
         let expected = point_at(&geometry, s);
         let actual = point_at(aligned.as_ref(), t);
@@ -304,8 +305,6 @@ fn normal_and_split_edges_keep_the_coedge_interval_until_spline_emission() {
     }
 }
 
-/// A cylinder strip of two lines and two arcs, as in #190: the first arc lies
-/// one period above the lines and the second one period below.
 fn strip_ends() -> Vec<([f64; 2], [f64; 2])> {
     let (first, second, height) = (5.6, 6.9, 8.15);
     vec![
@@ -318,7 +317,7 @@ fn strip_ends() -> Vec<([f64; 2], [f64; 2])> {
 
 #[test]
 fn loop_pcurves_in_other_periods_move_onto_the_previous_pcurve() {
-    let shifts = super::loop_period_shifts(&strip_ends(), [Some(TAU), None]);
+    let shifts = super::loop_period_shifts(&strip_ends(), LoopWalk::new([Some(TAU), None]));
     let expected = [[0.0, 0.0], [-TAU, 0.0], [0.0, 0.0], [TAU, 0.0]];
     for (shift, expected) in shifts.iter().zip(expected) {
         assert!((shift[0] - expected[0]).abs() < EPS_KNOT);
@@ -327,41 +326,63 @@ fn loop_pcurves_in_other_periods_move_onto_the_previous_pcurve() {
 }
 
 #[test]
-fn a_gap_that_no_whole_period_closes_and_a_nonperiodic_surface_keep_their_pcurves() {
-    let mut ends = strip_ends();
-    ends[1].0[0] += 0.5;
-    let shifts = super::loop_period_shifts(&ends, [Some(TAU), None]);
-    assert_eq!(shifts[1], [0.0, 0.0]);
+fn the_seam_sides_of_a_sphere_stay_a_turn_apart_at_its_poles() {
+    use std::f64::consts::FRAC_PI_2;
 
-    let shifts = super::loop_period_shifts(&strip_ends(), [None, None]);
-    assert!(shifts.iter().all(|shift| *shift == [0.0, 0.0]));
+    let sphere = SolvedSurfaceGeometry::Sphere(
+        SphereSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .unwrap(),
+    );
+    let ends = [
+        ([TAU, -FRAC_PI_2], [TAU, FRAC_PI_2]),
+        ([0.0, FRAC_PI_2], [0.0, -FRAC_PI_2]),
+    ];
+    let shifts = super::loop_period_shifts(&ends, LoopWalk::on(&sphere));
+    assert_eq!(shifts, [[0.0; 2]; 2]);
 }
 
 #[test]
-fn a_shifted_spline_moves_every_pole_and_keeps_its_knots() {
-    let geometry = spline();
-    let moved = super::shifted(&geometry, [-TAU, 1.0]).unwrap();
-    let PcurveGeometry::Nurbs { nurbs } = &moved else {
-        panic!("spline")
-    };
-    let PcurveGeometry::Nurbs { nurbs: source } = &geometry else {
-        panic!("spline")
-    };
-    assert_eq!(nurbs.knots(), source.knots());
-    for (moved, source) in nurbs
-        .pole_rows()
-        .points()
-        .iter()
-        .zip(source.pole_rows().points())
-    {
-        assert!((moved.get().u - (source.get().u - TAU)).abs() < EPS_KNOT);
-        assert!((moved.get().v - (source.get().v + 1.0)).abs() < EPS_KNOT);
-    }
+fn loop_pcurves_on_a_placed_cylinder_move_onto_the_previous_pcurve() {
+    let cylinder = SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .unwrap(),
+    );
+    let placement = cadmpeg_ir::transform::Transform::affine([
+        [1.0, 0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0, 2.0],
+        [0.0, 0.0, 1.0, 3.0],
+    ])
+    .unwrap();
+    let placed = SolvedSurfaceGeometry::Transformed(
+        PlacedSurface::try_new(Box::new(cylinder), placement).unwrap(),
+    );
+    assert_eq!(
+        super::loop_period_shifts(&strip_ends(), LoopWalk::on(&placed)),
+        super::loop_period_shifts(&strip_ends(), LoopWalk::new([Some(TAU), None])),
+    );
 }
 
-/// The unit cube with the surface of a face on its first edge replaced by a
-/// plane whose u axis runs along that edge from its start vertex, and a
-/// linear spline pcurve from `from` to `to` in that plane.
+#[test]
+fn a_gap_that_no_whole_period_closes_and_a_nonperiodic_surface_keep_their_pcurves() {
+    let mut ends = strip_ends();
+    ends[1].0[0] += 0.5;
+    let shifts = super::loop_period_shifts(&ends, LoopWalk::new([Some(TAU), None]));
+    assert_eq!(shifts[1], [0.0, 0.0]);
+
+    let shifts = super::loop_period_shifts(&strip_ends(), LoopWalk::new([None, None]));
+    assert!(shifts.iter().all(|shift| *shift == [0.0, 0.0]));
+}
+
 fn cube_edge_with_pcurve(from: f64, to: f64) -> (cadmpeg_ir::CadIr, PcurveGeometry, String, Edge) {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let edge = ir.geometry.edges[0].clone();
@@ -525,8 +546,87 @@ fn spline_pcurve_uses_the_active_edge_interval_at_a_tolerant_vertex() {
 }
 
 #[test]
-fn a_closed_edge_directs_only_an_increasing_use_interval() {
+fn a_closed_edge_directs_a_use_interval_by_a_point_inside_it() {
+    use cadmpeg_ir::geometry::pcurve::CirclePcurve;
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    let (mut ir, _, surface, mut edge) = cube_edge_with_pcurve(0.0, 1.0);
+    let frame = match ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|carrier| carrier.id.as_str() == surface)
+        .and_then(|carrier| carrier.geometry.solved())
+    {
+        Some(SolvedSurfaceGeometry::Plane(plane)) => *plane,
+        other => panic!("the face lies on a plane, not on {other:?}"),
+    };
+    let radius = 2.0;
+    let circle = CircleCurve::new(
+        frame.origin(),
+        *frame.frame(),
+        cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap(),
+    );
+    let ends = edge.ends.as_mut().unwrap();
+    ends.end = ends.start.clone();
+    let start = ends.start.clone();
+    edge.set_param_range(Some(ParameterInterval::new([0.0, TAU]).unwrap()));
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|curve| Some(&curve.id) == edge.curve())
+        .unwrap()
+        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle));
+    let point = ir
+        .geometry
+        .vertices
+        .iter()
+        .find(|vertex| vertex.id == start)
+        .unwrap()
+        .point
+        .clone();
+    let on_circle = frame.point(Point2::new(radius, 0.0));
+    ir.geometry
+        .points
+        .iter_mut()
+        .find(|stored| stored.id == point)
+        .unwrap()
+        .set_position(cadmpeg_ir::units::FinitePoint3::new(on_circle).unwrap());
+    ir.geometry.edges[0] = edge.clone();
+    let builder = super::super::Builder::new(
+        &ir,
+        crate::StepSchema::Ap214,
+        HashSet::new(),
+        crate::test_support::write_context(),
+    )
+    .unwrap();
+    for (v_axis, expected) in [(1.0, [0.0, TAU]), (-1.0, [TAU, 0.0])] {
+        let pcurve = PcurveGeometry::Circle(
+            CirclePcurve::try_new(
+                Point2::new(0.0, 0.0),
+                Point2::new(1.0, 0.0),
+                Point2::new(0.0, v_axis),
+                radius,
+            )
+            .unwrap(),
+        );
+        for stored in [[0.0, TAU], [TAU, 0.0]] {
+            let directed = builder
+                .directed_use_range(
+                    &pcurve,
+                    Some(DirectedParameterRange::new(stored).unwrap()),
+                    &surface,
+                    &edge,
+                )
+                .unwrap();
+            assert_eq!(directed, Some(expected), "v axis {v_axis}, use {stored:?}");
+        }
+    }
+}
+
+#[test]
+fn a_closed_edge_without_an_interval_directs_only_an_increasing_use_interval() {
     let (mut ir, pcurve, surface, mut edge) = cube_edge_with_pcurve(0.0, 0.0);
+    edge.set_param_range(None);
     edge.ends.as_mut().unwrap().end = edge.ends.as_ref().unwrap().start.clone();
     ir.geometry.edges[0] = edge.clone();
     let builder = super::super::Builder::new(
@@ -655,7 +755,8 @@ fn reflected_conics_lower_to_exact_rational_splines() {
         )
     };
     let reflected = placed([[1.0, 0.0, 0.0], [0.0, -1.0, 0.0]]);
-    let Cow::Owned(PcurveGeometry::Nurbs { nurbs }) = super::lower_placed_conic(&reflected, None)
+    let Cow::Owned(PcurveGeometry::Nurbs { nurbs }) =
+        super::lower_conic_without_record(&reflected, None, &edge([0.0, TAU]))
     else {
         panic!("a reflected circle lowers to a spline");
     };
@@ -702,9 +803,10 @@ fn reflected_conics_lower_to_exact_rational_splines() {
         assert!(((u - 1.0).hypot(v + 2.0) - 3.0).abs() < EPS_KNOT);
     }
 
-    let arc = super::lower_placed_conic(
+    let arc = super::lower_conic_without_record(
         &reflected,
         Some(DirectedParameterRange::new([0.0, FRAC_PI_2]).unwrap()),
+        &edge([0.0, TAU]),
     );
     let PcurveGeometry::Nurbs { nurbs } = arc.as_ref() else {
         panic!("a reflected arc lowers to a spline");
@@ -713,9 +815,99 @@ fn reflected_conics_lower_to_exact_rational_splines() {
 
     let turned = placed([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0]]);
     assert!(matches!(
-        super::lower_placed_conic(&turned, None),
+        super::lower_conic_without_record(&turned, None, &edge([0.0, TAU])),
         Cow::Borrowed(_)
     ));
+}
+
+#[test]
+fn a_conic_pcurve_with_another_parameter_than_its_record_is_a_spline() {
+    use cadmpeg_ir::geometry::pcurve::{CirclePcurve, HyperbolaPcurve, ParabolaPcurve};
+    use std::f64::consts::FRAC_PI_4;
+
+    let center = Point2::new(1.0, 2.0);
+    let x = Point2::new(0.6, 0.8);
+    let left = Point2::new(-0.8, 0.6);
+    let right = Point2::new(0.8, -0.6);
+    let circle = |y| PcurveGeometry::Circle(CirclePcurve::try_new(center, x, y, 3.0).unwrap());
+    let hyperbola =
+        |y| PcurveGeometry::Hyperbola(HyperbolaPcurve::try_new(center, x, y, 3.0, 2.0).unwrap());
+    let unit_parabola =
+        PcurveGeometry::Parabola(ParabolaPcurve::try_new(center, x, left, 3.0).unwrap());
+    let curve_parabola = |y| {
+        PcurveGeometry::Parabola(ParabolaPcurve::with_curve_parameter(center, x, y, 3.0).unwrap())
+    };
+    let edge = edge([-FRAC_PI_4, FRAC_PI_4]);
+    for conic in [circle(left), hyperbola(left), curve_parabola(left)] {
+        assert!(matches!(
+            super::lower_conic_without_record(&conic, None, &edge),
+            Cow::Borrowed(_)
+        ));
+    }
+    for (conic, range) in [
+        (circle(right), Some([-FRAC_PI_4, FRAC_PI_4])),
+        (hyperbola(right), None),
+        (unit_parabola, None),
+        (curve_parabola(right), None),
+    ] {
+        let range = range.map(|range| DirectedParameterRange::new(range).unwrap());
+        let lowered = super::lower_conic_without_record(&conic, range, &edge);
+        assert!(
+            matches!(*lowered, PcurveGeometry::Nurbs { .. }),
+            "{conic:?}"
+        );
+        for parameter in [-FRAC_PI_4, 0.0, FRAC_PI_4] {
+            let [expected, actual] = [&conic, lowered.as_ref()].map(|geometry| {
+                cadmpeg_ir::eval::decode::pcurve_uv(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                    geometry,
+                    parameter,
+                )
+                .unwrap()
+                .get()
+            });
+            assert!(
+                (expected.u - actual.u).hypot(expected.v - actual.v) < EPS_KNOT,
+                "{conic:?} at {parameter}: {actual:?}, not {expected:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_harmonic_pcurve_lowers_to_its_rational_spline() {
+    use cadmpeg_ir::geometry::pcurve::HarmonicPcurve;
+    use std::f64::consts::FRAC_PI_2;
+
+    let harmonic = PcurveGeometry::Harmonic(
+        HarmonicPcurve::try_new(
+            Point2::new(1.0, 2.0),
+            Point2::new(3.0, 1.0),
+            Point2::new(0.5, 2.0),
+        )
+        .unwrap(),
+    );
+    let lowered = super::lower_conic_without_record(
+        &harmonic,
+        Some(DirectedParameterRange::new([3.0 * FRAC_PI_2, FRAC_PI_2]).unwrap()),
+        &edge([0.0, TAU]),
+    );
+    let PcurveGeometry::Nurbs { nurbs } = lowered.as_ref() else {
+        panic!("a harmonic pcurve lowers to a spline");
+    };
+    assert_eq!(nurbs.pole_rows().count(), 5);
+    for angle in [FRAC_PI_2, 2.0 * FRAC_PI_2, 3.0 * FRAC_PI_2] {
+        let [expected, actual] = [&harmonic, lowered.as_ref()].map(|geometry| {
+            cadmpeg_ir::eval::decode::pcurve_uv(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                geometry,
+                angle,
+            )
+            .unwrap()
+        });
+        assert!((expected.u - actual.u).abs() < EPS_KNOT);
+        assert!((expected.v - actual.v).abs() < EPS_KNOT);
+    }
 }
 
 #[test]
@@ -742,7 +934,7 @@ fn reflected_ellipse_uses_follow_edge_ranges_and_loop_shifts() {
         .unwrap(),
     );
     let source = DirectedParameterRange::new([FRAC_PI_2, 0.0]).unwrap();
-    let lowered = super::lower_placed_conic(&reflected, Some(source));
+    let lowered = super::lower_conic_without_record(&reflected, Some(source), &edge([10.0, 20.0]));
     let target = edge([10.0, 20.0]);
     let aligned = super::align_spline_to_edge(&lowered, Some(source.endpoints()), &target);
     let evaluate = |geometry: &PcurveGeometry, parameter| {
@@ -766,7 +958,7 @@ fn reflected_ellipse_uses_follow_edge_ranges_and_loop_shifts() {
             ([0.0, 0.0], [start.u - TAU, start.v]),
             ([start.u, start.v], [end.u, end.v]),
         ],
-        [Some(TAU), None],
+        LoopWalk::new([Some(TAU), None]),
     );
     let moved = super::shifted(&aligned, shifts[1]).unwrap();
     for parameter in [10.0, 15.0, 20.0] {

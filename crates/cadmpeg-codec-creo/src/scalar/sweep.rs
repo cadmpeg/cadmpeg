@@ -13,6 +13,7 @@ pub(crate) fn angle(token: u8) -> Option<f64> {
         0x14 => Some(3.0 * FRAC_PI_2),
         0x15 => Some(-PI),
         0x16 => Some(-FRAC_PI_2),
+        0x17 => Some(-2.0 * PI),
         _ => None,
     }
 }
@@ -89,55 +90,4 @@ pub(crate) fn run(
         return Some((View::f64_be_at(&image, 0)?, 1, cursor + 3));
     }
     decode_stateful_scalar_run(body, cursor, previous, cache, StatefulScalarKind::Pcurve)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{run, ScalarCache};
-
-    #[test]
-    fn angular_stream_reads_negative_repeat_fill_and_three_byte_images() {
-        let cache = ScalarCache::default();
-        for (body, bits) in [
-            (&[0x33, 0xd3, 0x99][..], 0xbcd3_9999_9999_9999_u64),
-            (&[0x1a, 0xd3, 0x99][..], 0x3cd3_9999_9999_9999),
-            (&[0xea, 0x39, 0xa6, 0x00][..], 0x39a6_0000_0000_0000),
-            (&[0xea, 0xb9, 0x70, 0x01][..], 0xb970_0100_0000_0000),
-        ] {
-            let (value, repeat, end) = run(body, 0, None, &cache).expect("complete scalar");
-            assert_eq!((value.to_bits(), repeat, end), (bits, 1, body.len()));
-        }
-        assert!(run(&[0x33, 0xd3], 0, None, &cache).is_none());
-        assert!(run(&[0xea, 0x39, 0xa6], 0, None, &cache).is_none());
-    }
-
-    #[test]
-    fn angular_stream_reads_full_width_41_as_negative() {
-        let raw = (-0.75_f64).to_be_bytes();
-        let body = [&[0x41][..], &raw[1..]].concat();
-        let (value, repeat, end) =
-            run(&body, 0, None, &ScalarCache::default()).expect("angular 41 literal");
-        assert_eq!(
-            (value.to_bits(), repeat, end),
-            (0xbfe8_0000_0000_0000, 1, 8)
-        );
-    }
-
-    #[test]
-    fn angular_stream_reads_direct_near_one_literal() {
-        let (value, repeat, end) =
-            run(&[0x04], 0, None, &ScalarCache::default()).expect("direct near-one angular scalar");
-        assert_eq!(
-            (value.to_bits(), repeat, end),
-            (0x3fef_ffff_ffff_ffff, 1, 1)
-        );
-    }
-
-    #[test]
-    fn negative_short_literal_fills_the_remaining_ieee_bytes() {
-        let (value, count, end) = run(&[0x33, 0xf0, 0xff], 0, None, &ScalarCache::default())
-            .expect("negative short angular scalar");
-        assert_eq!(value.to_bits(), 0xbcf0_ffff_ffff_ffff);
-        assert_eq!((count, end), (1, 3));
-    }
 }

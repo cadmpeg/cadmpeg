@@ -23,11 +23,9 @@ fn the_ownership_chains_of_a_solid_end_at_its_body() {
     let entities = entities(&solid);
     assert!(!entities.is_empty());
     for (kind, id) in &entities {
-        assert_eq!(owners.body(*kind, id), Some(body), "{id}");
+        assert_eq!(owners.bodies(*kind, id), [body], "{id}");
     }
 
-    // A chain that ends before a body gives no owner, unless another topology
-    // has the rest of it.
     let mut faces = solid.clone();
     faces.shells.clear();
     let mut shells = Topology::default();
@@ -35,11 +33,10 @@ fn the_ownership_chains_of_a_solid_end_at_its_body() {
     let owners = Owners::new(&[&faces]);
     let joined = Owners::new(&[&faces, &shells]);
     for (kind, id) in &entities {
-        assert_eq!(owners.body(*kind, id), None, "{id}");
-        assert_eq!(joined.body(*kind, id), Some(body), "{id}");
+        assert!(owners.bodies(*kind, id).is_empty(), "{id}");
+        assert_eq!(joined.bodies(*kind, id), [body], "{id}");
     }
 
-    // Two owners are none.
     let mut moved = Topology::default();
     moved.regions.clone_from(&solid.regions);
     for region in &mut moved.regions {
@@ -47,7 +44,7 @@ fn the_ownership_chains_of_a_solid_end_at_its_body() {
     }
     let owners = Owners::new(&[&solid, &moved]);
     for (kind, id) in &entities {
-        assert_eq!(owners.body(*kind, id), None, "{id}");
+        assert_eq!(owners.bodies(*kind, id).len(), 2, "{id}");
     }
 }
 
@@ -70,8 +67,8 @@ fn the_wire_edges_and_free_vertices_of_a_shell_belong_to_its_body() {
         vec![vertex.clone()],
     ));
     let owners = Owners::new(&[&wire]);
-    let body = Some("f3d:brep:entity#1");
-    assert_eq!(owners.body(EntityKind::Edge, edge.as_str()), body);
-    assert_eq!(owners.body(EntityKind::Vertex, vertex.as_str()), body);
-    assert_eq!(owners.body(EntityKind::Face, edge.as_str()), None);
+    let body = ["f3d:brep:entity#1"];
+    assert_eq!(owners.bodies(EntityKind::Edge, edge.as_str()), body);
+    assert_eq!(owners.bodies(EntityKind::Vertex, vertex.as_str()), body);
+    assert!(owners.bodies(EntityKind::Face, edge.as_str()).is_empty());
 }

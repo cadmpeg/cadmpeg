@@ -107,7 +107,7 @@
                             "value": {
                               "kind": "generated",
                               "value": {
-                                "feature": "alibre:step:feature#193",
+                                "feature": "alibre:m0@step:feature#193",
                                 "kind": "face",
                                 "role": {
                                   "kind": "end"
@@ -151,7 +151,7 @@
                             "value": {
                               "kind": "generated",
                               "value": {
-                                "feature": "alibre:step:feature#193",
+                                "feature": "alibre:m0@step:feature#193",
                                 "kind": "face",
                                 "role": {
                                   "kind": "end"
@@ -168,8 +168,8 @@
                   "kind": "angle",
                   "value": {
                     "angle": {
-                      "kind": "literal",
-                      "value": 0.523598775598299
+                      "kind": "parameter",
+                      "value": "alibre:design:parameter#133"
                     }
                   }
                 },
@@ -711,7 +711,42 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "10[mm]"
+                "text": "30[deg]"
+              }
+            }
+          },
+          "id": "alibre:design:parameter#133",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 1,
+              "length": 0,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Angle",
+          "native_options": {},
+          "owner": {
+            "kind": "feature",
+            "value": "alibre:design:feature#110"
+          },
+          "scope": "alibre:model:product-definition#root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 0.523598775598299
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "0.393700787401575[in]"
               }
             }
           },
@@ -801,12 +836,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 10.0
@@ -4217,8 +4246,14 @@
           ],
           "source_name": "M04a",
           "storage": {
-            "document": {},
+            "document": {
+              "document_id": "DE314924-C6BB-4CFA-B1BA-4326CDE62F1D"
+            },
             "kind": "file"
+          },
+          "units": {
+            "angle": "deg",
+            "length": "in"
           }
         },
         {
@@ -4230,6 +4265,7 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
+          "source_name": "P01a",
           "storage": {
             "document": {
               "document_id": "E2F7898F-4D4D-4B3B-AE14-E65C08D143C5",
@@ -4239,9 +4275,17 @@
             "source": {
               "attributes": {
                 "acis_save_format_version": "3300",
+                "creation_author": "default user",
+                "creation_time": "30 Nov 2026 17:01:40 GMT",
                 "kernel_family": "acis",
+                "last_accessed_author": "default user",
+                "last_accessed_time": "30 Nov 2026 17:01:40 GMT",
+                "last_modification_author": "default user",
+                "last_modification_time": "30 Nov 2026 17:01:40 GMT",
+                "minor_version_number": "1",
                 "product_family": "Alibre, Inc",
-                "product_version": "ACIS 33.0.1 NT"
+                "product_version": "ACIS 33.0.1 NT",
+                "step_file_version": "PRODUCTVERSION 28,1,1,28227"
               },
               "identity": {
                 "dialects": {
@@ -4271,6 +4315,7 @@
             }
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -4579,6 +4624,13 @@
     },
     "source": {
       "attributes": {
+        "creation_author": "default user",
+        "creation_time": "30 Nov 2026 17:01:44 GMT",
+        "last_accessed_author": "default user",
+        "last_accessed_time": "30 Nov 2026 17:01:44 GMT",
+        "last_modification_author": "default user",
+        "last_modification_time": "30 Nov 2026 17:01:44 GMT",
+        "minor_version_number": "1",
         "product_version": "PRODUCTVERSION 28,1,1,28227"
       },
       "identity": {
@@ -4626,24 +4678,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
+            "code": "history.presentation-unmapped",
+            "kind": "feature_history_retained",
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS; the component references of CONSTITUENTS repeat those of STEP_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component P01a: streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
+        "message": "document profile pairs other than Default Units and the primary length and angle units, measurement format controls, font, hatch, and version records of the assembly are not mapped",
         "severity": "warning"
       },
       {
@@ -4655,7 +4695,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P01a: state Extrude2: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "component P01a: state Extrude2: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -4667,7 +4707,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P01a: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "component P01a: document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -5442,9 +5482,11 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "6b11537a1f22310d7c854f484a73241f7a241c162c28a643ad33ca9d8ffdb2ef",
+    "content_digest": "3c80c5f3ddc1f98858d3b5459ae4282e450f6244c477de57dff7cfacf9bf59ca",
     "decode_digest": "34601f42a19306748725d7278e18dc454480617f3852fd4fbf61bee6afe08bd4",
-    "file_digests": {},
+    "file_digests": {
+      "alibre:xref:product-definition#m0": "c29e5781a594201b8ed4eec4768f6a99489d66891d4c02eb6428476c020f6f73"
+    },
     "retained_records": {},
     "unrepresented": []
   }

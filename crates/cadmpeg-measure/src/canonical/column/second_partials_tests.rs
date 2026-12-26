@@ -6,8 +6,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 
 use super::{
-    basis_order, eval_basis_fixed, next_curve_span_epoch, nurbs_curve_second_derivative_cached,
-    nurbs_surface_second_partials_fast,
+    nurbs_curve_second_derivative_cached, nurbs_surface_second_partials_fast, CurveSpanCache,
 };
 use crate::budget::{PassAllowance, WorkProfile};
 use crate::canonical::placement::Placement;
@@ -18,45 +17,6 @@ fn vec_rel_err(a: [f64; 3], b: [f64; 3]) -> f64 {
     let scale = a.iter().chain(&b).fold(1.0_f64, |m, v| m.max(v.abs()));
     let diff = (0..3).fold(0.0_f64, |m, i| m.max((a[i] - b[i]).abs()));
     diff / scale
-}
-
-#[test]
-fn bezier_basis_fixed_matches_cox_de_boor_within_1e12() {
-    for (p, n, knots, span_idx, t) in [
-        (
-            2_usize,
-            3_usize,
-            vec![-1.5, -1.5, -1.5, 2.75, 2.75, 2.75],
-            2_usize,
-            0.37,
-        ),
-        (
-            3,
-            4,
-            vec![-2.5, -2.5, -2.5, -2.5, 3.75, 3.75, 3.75, 3.75],
-            3,
-            1.13,
-        ),
-    ] {
-        let (mut fv, mut fs, mut cv, mut cs) = ([0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]);
-        let ok_fast = if p == 2 {
-            eval_basis_fixed::<3, 2>(&knots, span_idx, t, &mut fv[..n], &mut fs[..n])
-        } else {
-            eval_basis_fixed::<4, 3>(&knots, span_idx, t, &mut fv[..n], &mut fs[..n])
-        };
-        let ok_ref = if p == 2 {
-            basis_order::<3, 2>(&knots, span_idx, t, &mut cv[..n], &mut cs[..n])
-        } else {
-            basis_order::<4, 3>(&knots, span_idx, t, &mut cv[..n], &mut cs[..n])
-        };
-        assert!(ok_fast && ok_ref);
-        for i in 0..n {
-            let s = 1.0_f64.max(cv[i].abs());
-            assert!((fv[i] - cv[i]).abs() <= 1.0e-12 * s);
-            let sd = 1.0_f64.max(cs[i].abs());
-            assert!((fs[i] - cs[i]).abs() <= 1.0e-12 * sd);
-        }
-    }
 }
 
 #[test]
@@ -90,7 +50,6 @@ fn nurbs_surface_second_partials_fast_matches_ir_within_1e12_for_no_more_work() 
         ] {
             type SurfaceCase = (Vec<f64>, Vec<f64>, Vec<(f64, f64)>);
             let knot_cases: Vec<SurfaceCase> = vec![
-                // Single-span clamped Bezier with non-unit interval width.
                 (
                     {
                         let mut k = vec![-1.5; du + 1];
@@ -104,7 +63,6 @@ fn nurbs_surface_second_partials_fast_matches_ir_within_1e12_for_no_more_work() 
                     },
                     vec![(-1.5, 0.0), (0.37, 1.4), (2.75, 3.5)],
                 ),
-                // Multi-span non-uniform clamped knots (exercises span-search steps and knot boundaries).
                 (
                     {
                         let mut k = vec![0.0; du + 1];
@@ -243,7 +201,6 @@ fn curve_span_power_second_derivative_matches_ir_within_1e12_for_no_more_work() 
     for rational in [false, true] {
         for deg in 1_usize..=3 {
             let knot_cases: Vec<(Vec<f64>, Vec<f64>)> = vec![
-                // Single-span clamped Bezier with non-unit width.
                 (
                     {
                         let mut k = vec![-2.0; deg + 1];
@@ -252,7 +209,6 @@ fn curve_span_power_second_derivative_matches_ir_within_1e12_for_no_more_work() 
                     },
                     vec![-2.0, -0.35, 1.5],
                 ),
-                // Multi-span non-uniform clamped knots (endpoints, interior knot boundaries, interior points).
                 (
                     {
                         let mut k = vec![0.0; deg + 1];
@@ -286,7 +242,8 @@ fn curve_span_power_second_derivative_matches_ir_within_1e12_for_no_more_work() 
                 let geom = cadmpeg_ir::geometry::CurveGeometry::Solved(
                     cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(curve.clone()),
                 );
-                let epoch = next_curve_span_epoch();
+                let cache = CurveSpanCache::for_nurbs(&curve);
+                let mut local = None;
                 for t in params {
                     let before_fast = eval.work.slice().consumed();
                     let fast = nurbs_curve_second_derivative_cached(
@@ -294,7 +251,8 @@ fn curve_span_power_second_derivative_matches_ir_within_1e12_for_no_more_work() 
                         &curve,
                         t,
                         Placement::identity(),
-                        Some(epoch),
+                        &cache,
+                        &mut local,
                     )
                     .unwrap()
                     .expect("cached curve second derivative");

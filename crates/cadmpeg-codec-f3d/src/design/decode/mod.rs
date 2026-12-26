@@ -8,6 +8,7 @@ pub(crate) mod body_reference_tails;
 pub(crate) mod canvas;
 pub(crate) mod component_bodies;
 pub(crate) mod component_contexts;
+pub(crate) mod component_items;
 pub(crate) mod component_properties;
 pub(crate) mod components;
 pub(crate) mod configuration_root;
@@ -18,7 +19,7 @@ pub(crate) mod dimension_frames;
 mod entity_offsets;
 pub(crate) mod external_derive;
 pub(crate) mod hidden_occurrences;
-mod image;
+pub(crate) mod image;
 pub(crate) mod inline_mesh;
 mod item_tail;
 pub(crate) mod joint_motion;
@@ -37,6 +38,7 @@ pub(crate) mod scopes;
 mod sheet_metal_rule_record;
 pub(crate) mod sheet_metal_settings;
 pub(crate) mod sketch;
+pub(crate) mod sketch_component_place;
 pub(crate) mod sketch_derivations;
 pub(crate) mod sketch_owners;
 pub(crate) mod surface_trim;
@@ -45,8 +47,6 @@ pub(crate) mod timeline_group;
 pub(crate) mod units;
 pub(crate) mod up_axis;
 
-/// A cheap identity of a table: its length and up to five evenly spaced items,
-/// folded by `mix`.
 fn sampled_fingerprint<T>(items: &[T], mix: impl Fn(u64, &T) -> u64) -> u64 {
     let last = items.len().checked_sub(1);
     [

@@ -5,46 +5,38 @@ use super::point_data::{exact_point_data, POINT_DATA_TYPE_GUID};
 use super::point_direction::{
     point_direction_carrier_at, point_direction_input_loss, PointDirectionBoundary,
 };
-use crate::bytes::finite_reals_at;
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::lp_utf16_bounded;
-use crate::bytes::property_block::{Property, PropertyBlock, PropertyValue};
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::hole;
-use crate::records::feature::hole::DesignHoleConstruction;
-use crate::records::feature::hole::DesignHoleEdge;
-use crate::records::feature::hole::DesignHoleFaceSelection;
-use crate::records::feature::hole::DesignHoleLocation;
-use crate::records::feature::hole::DesignHolePlane;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::work_geometry::DesignWorkPointRuleForm;
-use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
-use crate::records::identity::Located;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::finite_reals_at;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::property_block::{Property, PropertyBlock, PropertyValue};
+use cadmpeg_f3d_native::records::feature::hole;
+use cadmpeg_f3d_native::records::feature::hole::DesignHoleConstruction;
+use cadmpeg_f3d_native::records::feature::hole::DesignHoleEdge;
+use cadmpeg_f3d_native::records::feature::hole::DesignHoleFaceSelection;
+use cadmpeg_f3d_native::records::feature::hole::DesignHoleLocation;
+use cadmpeg_f3d_native::records::feature::hole::DesignHolePlane;
+use cadmpeg_f3d_native::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointRuleForm;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;
 
-/// Type GUID of the direct persistent face selection carried by a `Hole`.
 const HOLE_FACE_SELECTION_TYPE_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
 
-/// Type GUID of the reconstructed construction plane record that a direct
-/// persistent selection owns. Its type version is `0`.
 const RECONSTRUCTED_PLANE_TYPE_GUID: &str = "8D424E29-DE23-4B1F-A3AD-84C52A497D1A";
 
-/// Point-data `refType` of a point on a face or reconstructed plane.
 const POINT_DATA_HOST_POINT: u32 = 17;
 
-/// Records after a direct persistent selection that can belong to it.
 // resource-cap: MAX_SELECTION_CHAIN = 4
 const MAX_SELECTION_CHAIN: u32 = 16;
 
-/// Accepted norm error for a serialized Hole drilling direction.
 const EPS_HOLE_DIRECTION_NORM: f64 = 1.0e-12;
 
-/// Longest standard sizing name, in UTF-16 code units, that a Hole extent
-/// block admits.
 // resource-cap: MAX_HOLE_STANDARD_NAME = 2
 const MAX_HOLE_STANDARD_NAME: usize = 256;
 
@@ -53,14 +45,6 @@ pub(in crate::design::decode) struct ExactHole {
     pub(in crate::design::decode) input_loss: Option<LossNote>,
 }
 
-/// Decode the exact point-and-direction carrier owned by a `Hole` scope.
-///
-/// The carrier's versioned base level is distinct from the `WorkPoint` level:
-/// it writes the position, direction, two construction parameters, `refType`,
-/// and a counted input-reference run. Version four inserts tangent-point data
-/// before that run; version one omits it and retains additional class members
-/// before the paired header. The type GUID and version select the layout; the
-/// dynamic class tag does not.
 pub(in crate::design::decode) fn exact_hole_construction(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -75,10 +59,10 @@ pub(in crate::design::decode) fn exact_hole_construction(
     let face_selection = exact_hole_face_selection(bytes, records, scope, stream_types, None);
     let mut candidate = None;
     for record_index in scope.reference_members().values() {
-        let Some((type_guid, version)) = stream_types.get(&u64::from(*record_index)) else {
+        let Some((type_guid, version)) = stream_types.get(u64::from(*record_index)) else {
             continue;
         };
-        if *type_guid != POINT_DIRECTION_TYPE_GUID {
+        if type_guid != POINT_DIRECTION_TYPE_GUID {
             continue;
         }
         for (start, paired_at) in records.frames(*record_index) {
@@ -88,7 +72,7 @@ pub(in crate::design::decode) fn exact_hole_construction(
                 start,
                 PointDirectionBoundary::Indexed(paired_at),
                 *record_index,
-                *version,
+                version,
             )?
             else {
                 continue;
@@ -114,7 +98,7 @@ pub(in crate::design::decode) fn exact_hole_construction(
             let local_input_count = carrier.local_inputs().count();
             let mut input_records = ctx.alloc_filled(
                 local_input_count,
-                crate::records::identity::Located {
+                cadmpeg_f3d_native::records::identity::Located {
                     value: 0,
                     offset: 0,
                 },
@@ -186,9 +170,6 @@ pub(in crate::design::decode) fn exact_hole_construction(
     }))
 }
 
-/// Read every point-data record that `scope` references, in reference order.
-/// A record that does not read leaves no location, so a partial run cannot
-/// stand for the Hole's placements.
 fn hole_locations(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -200,8 +181,8 @@ fn hole_locations(
         .values()
         .filter(|record_index| {
             stream_types
-                .get(&u64::from(**record_index))
-                .is_some_and(|(type_guid, _)| *type_guid == POINT_DATA_TYPE_GUID)
+                .get(u64::from(**record_index))
+                .is_some_and(|(type_guid, _)| type_guid == POINT_DATA_TYPE_GUID)
         })
         .map(|record_index| {
             let (point, parameters_at) =
@@ -243,28 +224,20 @@ fn hole_locations(
         .unwrap_or_default()
 }
 
-/// Read the reconstructed construction plane that the direct persistent
-/// selection at `selection` owns.
-///
-/// The plane record is the only record of type `8D424E29-...` and version `0`
-/// between the selection and the next direct persistent selection. Its payload
-/// stores two f64 minimum extents, a zero byte, the origin, the u axis, the v
-/// axis, and two f64 maximum extents.
 fn reconstructed_plane(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     selection: u32,
 ) -> Option<DesignHolePlane> {
-    if stream_types.get(&u64::from(selection)) != Some(&(HOLE_FACE_SELECTION_TYPE_GUID, 1)) {
+    if stream_types.get(u64::from(selection)) != Some((HOLE_FACE_SELECTION_TYPE_GUID, 1)) {
         return None;
     }
     let mut found = None;
     for record_index in selection.checked_add(1)?..=selection.checked_add(MAX_SELECTION_CHAIN)? {
-        match stream_types.get(&u64::from(record_index)) {
+        match stream_types.get(u64::from(record_index)) {
             Some((HOLE_FACE_SELECTION_TYPE_GUID, _)) => break,
             Some((RECONSTRUCTED_PLANE_TYPE_GUID, 0)) => {
-                // The record has one indexed header and no paired header.
                 if let &[start] = records.offsets(record_index) {
                     if let Some(plane) =
                         reconstructed_plane_at(bytes, start, selection, record_index)
@@ -291,7 +264,6 @@ fn reconstructed_plane_at(
     if View::u32_le_at(bytes, after_tag) != Some(record_index) {
         return None;
     }
-    // The record name is empty.
     let name_at = after_tag.checked_add(8)?;
     if View::u32_le_at(bytes, name_at)? != 0 {
         return None;
@@ -306,7 +278,7 @@ fn reconstructed_plane_at(
     let [origin, u_axis, v_axis] = [0, 24, 48].map(|delta| {
         frame_at
             .checked_add(delta)
-            .and_then(|at| crate::bytes::finite_reals_at::<3>(bytes, at))
+            .and_then(|at| cadmpeg_f3d_native::bytes::finite_reals_at::<3>(bytes, at))
     });
     Some(DesignHolePlane {
         selection_record_index: selection,
@@ -318,8 +290,6 @@ fn reconstructed_plane_at(
     })
 }
 
-/// Read the Hole extent controls of `scope`. `type_version` is the Hole type
-/// version that the scope class row states.
 pub(super) fn hole_extent(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -337,8 +307,6 @@ pub(super) fn hole_extent(
     hole_extent_payload(bytes, prologue, extent_layout(type_version?)?)
 }
 
-/// The extent block of a Hole type version: whether a u32 word precedes the
-/// `01 01` marker, and whether an extent control byte follows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ExtentLayout {
     leading_word: bool,
@@ -372,7 +340,7 @@ fn hole_extent_payload(
             value: PropertyValue::Real(depth),
             value_at,
             ..
-        }) => Some(crate::records::identity::Located {
+        }) => Some(cadmpeg_f3d_native::records::identity::Located {
             value: cadmpeg_ir::scalar::FiniteReal::try_from(depth).ok()?,
             offset: u64::try_from(value_at).ok()?,
         }),
@@ -384,7 +352,7 @@ fn hole_extent_payload(
         let value = View::u32_le_at(bytes, cursor)?;
         let offset = u64::try_from(cursor).ok()?;
         cursor = cursor.checked_add(4)?;
-        Some(crate::records::identity::Located { value, offset })
+        Some(cadmpeg_f3d_native::records::identity::Located { value, offset })
     } else {
         None
     };
@@ -429,11 +397,10 @@ fn hole_extent_payload(
     })
 }
 
-/// The fields that type versions 5 and 7 store after their extent controls.
 struct HoleStandardBlock {
     standard: Option<hole::DesignHoleStandard>,
-    direction_control: Option<crate::records::identity::Located<u8>>,
-    hole_type: crate::records::identity::Located<u32>,
+    direction_control: Option<cadmpeg_f3d_native::records::identity::Located<u8>>,
+    hole_type: cadmpeg_f3d_native::records::identity::Located<u32>,
 }
 
 /// Read the block after the extent controls at `controls`: u32 `1`, four
@@ -453,7 +420,7 @@ fn hole_standard_block(bytes: &[u8], controls: usize, flag: u8) -> Option<HoleSt
         names.push(name);
         at = end;
     }
-    let hole_type = crate::records::identity::Located {
+    let hole_type = cadmpeg_f3d_native::records::identity::Located {
         value: View::u32_le_at(bytes, at)?,
         offset: u64::try_from(at).ok()?,
     };
@@ -462,11 +429,12 @@ fn hole_standard_block(bytes: &[u8], controls: usize, flag: u8) -> Option<HoleSt
     }
     at = at.checked_add(4)?;
     let value = *bytes.get(at)?;
-    let direction_control =
-        hole::valid_hole_direction_control(value).then_some(crate::records::identity::Located {
+    let direction_control = hole::valid_hole_direction_control(value).then_some(
+        cadmpeg_f3d_native::records::identity::Located {
             value,
             offset: u64::try_from(at).ok()?,
-        });
+        },
+    );
     let standard = match (flag, names.as_slice()) {
         (0, [standard, fit, size, fastener])
             if standard.is_empty() && fit.is_empty() && size.is_empty() && fastener.is_empty() =>
@@ -491,8 +459,6 @@ fn hole_standard_block(bytes: &[u8], controls: usize, flag: u8) -> Option<HoleSt
     })
 }
 
-/// The one direct support-face selection that `scope` references, at
-/// `record` where it is given.
 fn exact_hole_face_selection(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -502,7 +468,7 @@ fn exact_hole_face_selection(
 ) -> Option<DesignHoleFaceSelection> {
     let mut candidate = None;
     for record_index in scope.reference_members().values() {
-        if stream_types.get(&u64::from(*record_index)) != Some(&(HOLE_FACE_SELECTION_TYPE_GUID, 1))
+        if stream_types.get(u64::from(*record_index)) != Some((HOLE_FACE_SELECTION_TYPE_GUID, 1))
             || record.is_some_and(|record| record != *record_index)
         {
             continue;
@@ -531,13 +497,13 @@ fn exact_hole_face_selection(
                 continue;
             };
             let Ok(asset_id) =
-                crate::records::mesh::DesignRelaxedGuidText::try_from(frame.asset_id)
+                cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(frame.asset_id)
             else {
                 continue;
             };
-            let Ok(context_id) =
-                crate::records::mesh::DesignRelaxedGuidText::try_from(frame.context_id)
-            else {
+            let Ok(context_id) = cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                frame.context_id,
+            ) else {
                 continue;
             };
             let next = DesignHoleFaceSelection {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Check counted member pieces against the partition of a member ring.
 
+pub(in crate::design) mod named_pieces;
+
 use super::curve_pieces::CurvePieces;
 use super::{
     point_distance, sketch_geometry_point, ArrangementCurveKind, ArrangementRing, CodecError,
@@ -8,33 +10,24 @@ use super::{
 };
 use crate::design::sketches::{SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
-use cadmpeg_ir::math::planar::line_projection_parameter;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
-
+use cadmpeg_ir::math::planar::segment::{spans_cover, PlanarSegment};
+use cadmpeg_ir::math::planar::{line_circle_touch, line_projection_parameter};
+use std::collections::HashSet;
 use std::f64::consts::TAU;
 
-/// Angular tolerance in radians for treating an arc span as a full circle.
+type CountedMembers = Vec<(SketchEntityUse, [u32; 2])>;
+
 const FULL_CIRCLE_SPAN_TOLERANCE: f64 = 1.0e-9;
 
-/// Minimum curve parameter span below which an interval is treated as
-/// degenerate in coincident-overlap matching.
 const MIN_PARAMETER_SPAN_TOLERANCE: f64 = 1.0e-9;
 
-/// Minimum fractional overlap relative to a piece's parameter span so
-/// endpoint-only contacts are not treated as coincident overlaps.
 const MIN_OVERLAP_FRACTION_TOLERANCE: f64 = 1.0e-6;
 
-/// Normalized `[0, 1]` coverage gap tolerance when checking that fragments and
-/// counted members mutually cover each other.
 pub(super) const COVERAGE_GAP_TOLERANCE: f64 = 1.0e-4;
 
-/// Whether each member `(use, [k, n])` names a distinct fragment of `ring`
-/// with its curve and direction, and that fragment is piece `k` of the `n`
-/// pieces into which the other curves of the ring cut the curve. Pieces
-/// follow the curve's parameter direction. The first piece of a circle
-/// holds angle zero, or ends there.
 pub(super) fn ring_holds(
     ring: &ArrangementRing,
     members: &[(SketchEntityUse, [u32; 2])],
@@ -44,6 +37,47 @@ pub(super) fn ring_holds(
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
     ring_holds_with_seams(ring, members, entities, tolerance, work, ctx, true)
+}
+
+pub(in crate::design) fn leaves_out_pieces(
+    ring: &[(&SketchEntityId, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+) -> bool {
+    let names_every_piece = |curve: &SketchEntityId, count: u32| {
+        (1..=count).all(|ordinal| ring.contains(&(curve, [ordinal, count])))
+    };
+    ring.iter()
+        .filter(|(curve, [_, count])| *count > 1 && !names_every_piece(curve, *count))
+        .any(|(curve, [_, count])| {
+            pieces_in_ring(curve, ring, entities, tolerance)
+                .is_none_or(|pieces| u32::try_from(pieces) == Ok(*count))
+        })
+}
+
+fn pieces_in_ring(
+    curve: &SketchEntityId,
+    ring: &[(&SketchEntityId, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+) -> Option<usize> {
+    let find = |id: &SketchEntityId| entities.iter().find(|entity| entity.id() == id);
+    let entity = find(curve)?;
+    let kind = ArrangementCurveKind::of(entity)?;
+    let mut cuts = Vec::new();
+    let mut met = HashSet::from([curve]);
+    for (other, _) in ring {
+        if met.insert(other)
+            && !kind.meet(
+                &ArrangementCurveKind::of(find(other)?)?,
+                tolerance,
+                &mut cuts,
+            )
+        {
+            return None;
+        }
+    }
+    Some(CurvePieces::of(entity, &cuts, tolerance)?.ranges.len())
 }
 
 pub(super) fn ring_holds_without_circle_seams(
@@ -145,6 +179,11 @@ fn ring_holds_with_seams(
             if !entries[curve_index].meet(other, tolerance, &mut cuts) {
                 return Ok(false);
             }
+            if let (ArrangementCurveKind::Analytic(left), ArrangementCurveKind::Analytic(right)) =
+                (&entries[curve_index], other)
+            {
+                cuts.extend(end_points_on(left, right, tolerance));
+            }
         }
         let Some(mut pieces) = CurvePieces::of(curves[curve_index], &cuts, tolerance) else {
             return Ok(false);
@@ -158,6 +197,25 @@ fn ring_holds_with_seams(
                 return Ok(false);
             };
             pieces = with_seams;
+        }
+        if usize::try_from(*count).ok() != Some(pieces.ranges.len()) {
+            let crossings = cuts.len();
+            for (other_index, other) in entries.iter().enumerate() {
+                if let (
+                    true,
+                    ArrangementCurveKind::Analytic(left),
+                    ArrangementCurveKind::Analytic(right),
+                ) = (other_index != curve_index, &entries[curve_index], other)
+                {
+                    collect_touching_ends(left, right, tolerance, &mut cuts);
+                }
+            }
+            if cuts.len() > crossings {
+                let Some(with_ends) = CurvePieces::of(curves[curve_index], &cuts, tolerance) else {
+                    return Ok(false);
+                };
+                pieces = with_ends;
+            }
         }
         let Some(piece) = pieces.numbered(*ordinal, *count) else {
             return Ok(false);
@@ -287,11 +345,75 @@ fn ring_holds_with_seams(
         }
     }
     Ok(frag_covered
-        .iter()
-        .all(|spans| unit_interval_covered(spans, COVERAGE_GAP_TOLERANCE))
-        && member_covered
-            .iter()
-            .all(|spans| unit_interval_covered(spans, COVERAGE_GAP_TOLERANCE)))
+        .iter_mut()
+        .chain(&mut member_covered)
+        .all(|spans| spans_cover(spans, [0.0, 1.0], COVERAGE_GAP_TOLERANCE)))
+}
+
+pub(in crate::design) fn members_of_lengthened_lines(
+    ring: &[(SketchEntityUse, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> Option<CountedMembers> {
+    if !ring
+        .len()
+        .checked_mul(ring.len())
+        .is_some_and(|count| work.arrangement.charge_by(count))
+    {
+        work.arrangement_skipped.set(true);
+        return None;
+    }
+    let mut curves = Vec::<(&SketchEntity, PlanarSegment)>::new();
+    for (use_, _) in ring {
+        if curves.iter().any(|(curve, _)| curve.id() == &use_.entity) {
+            continue;
+        }
+        let curve = work.find_entity(entities, &use_.entity)?;
+        curves.push((curve, full_segment(curve)?));
+    }
+    let mut members = ring.to_vec();
+    let mut lengthened = false;
+    for (index, (curve, segment)) in curves.iter().enumerate() {
+        let PlanarSegment::Line { start, end } = segment else {
+            continue;
+        };
+        let mut cuts = Vec::new();
+        let mut free = [true, true];
+        for (other_index, (_, other)) in curves.iter().enumerate() {
+            if other_index == index {
+                continue;
+            }
+            if !collect_coincident_cuts(segment, other, tolerance, &mut cuts, &mut Vec::new()) {
+                collect_crossing_cuts(segment, other, tolerance, &mut cuts);
+            }
+            for (point, free) in [start, end].into_iter().zip(&mut free) {
+                *free &= other.distance(*point) > tolerance;
+            }
+        }
+        let partition = CurvePieces::of(curve, &cuts, tolerance)?;
+        let pieces = u32::try_from(partition.ranges.len()).ok()?;
+        let mut stored = None;
+        for (_, [ordinal, count]) in members
+            .iter_mut()
+            .filter(|(use_, _)| &use_.entity == curve.id())
+        {
+            let counted = *stored.get_or_insert(*count) == *count;
+            if !counted || *ordinal == 0 || *ordinal > *count {
+                return None;
+            }
+            let before = match (pieces.checked_sub(*count), free) {
+                (Some(0), _) => continue,
+                (Some(1), [false, true]) => 0,
+                (Some(1), [true, false]) | (Some(2), [true, true]) => 1,
+                _ => return None,
+            };
+            *ordinal += before;
+            *count = pieces;
+            lengthened = true;
+        }
+    }
+    lengthened.then_some(members)
 }
 
 fn same_curve_param(
@@ -323,6 +445,122 @@ fn same_curve_param(
         return Ok(point_distance(lp, rp) <= 2.0 * tolerance);
     }
     Ok(false)
+}
+
+fn collect_crossing_cuts(
+    left: &PlanarSegment,
+    right: &PlanarSegment,
+    tolerance: f64,
+    cuts: &mut Vec<Point2>,
+) {
+    let right = ArrangementCurveKind::Analytic(*right);
+    ArrangementCurveKind::Analytic(*left).meet(&right, tolerance, cuts);
+}
+
+/// Collect the ends of `right` that lie on `left` within `tolerance`, where no
+/// crossing of the two is found. The end of an arc that touches a line can miss
+/// the line by the rounding of its center and radius.
+fn collect_touching_ends(
+    left: &PlanarSegment,
+    right: &PlanarSegment,
+    tolerance: f64,
+    cuts: &mut Vec<Point2>,
+) {
+    if let PlanarSegment::Arc {
+        start_angle,
+        end_angle,
+        ..
+    } = right
+    {
+        if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE {
+            return;
+        }
+    }
+    let mut crossings = Vec::new();
+    collect_crossing_cuts(left, right, tolerance, &mut crossings);
+    if crossings.is_empty() {
+        let (start, end) = right.ends();
+        cuts.extend(
+            [start, end]
+                .into_iter()
+                .filter(|point| left.distance(*point) <= tolerance),
+        );
+    }
+}
+
+/// Collect the points where `right` divides `left` when distances up to
+/// `tolerance` count as none: the one point where a line touches a circle, else
+/// the crossings and the ends of `right` on `left`.
+fn collect_near_cuts(
+    left: &PlanarSegment,
+    right: &PlanarSegment,
+    tolerance: f64,
+    cuts: &mut Vec<Point2>,
+) {
+    if let Some(point) = whole_circle_touch(left, right, tolerance) {
+        cuts.push(point);
+        return;
+    }
+    collect_crossing_cuts(left, right, tolerance, cuts);
+    collect_touching_ends(left, right, tolerance, cuts);
+}
+
+/// Where a line touches a whole circle within `tolerance`. By the rounding of
+/// the circle the line can miss it or cross it at two points near each other.
+fn whole_circle_touch(
+    left: &PlanarSegment,
+    right: &PlanarSegment,
+    tolerance: f64,
+) -> Option<Point2> {
+    let ((PlanarSegment::Line { start, end }, circle)
+    | (circle, PlanarSegment::Line { start, end })) = (left, right)
+    else {
+        return None;
+    };
+    let PlanarSegment::Arc {
+        center,
+        radius,
+        start_angle,
+        end_angle,
+    } = circle
+    else {
+        return None;
+    };
+    if (end_angle - start_angle).abs() < TAU - FULL_CIRCLE_SPAN_TOLERANCE {
+        return None;
+    }
+    let (along, point) = line_circle_touch(*start, *end, *center, radius.get(), tolerance)?;
+    (0.0..=1.0).contains(&along.get()).then(|| point.get())
+}
+
+fn full_segment(entity: &SketchEntity) -> Option<PlanarSegment> {
+    if matches!(
+        entity.geometry,
+        SketchGeometry::Curve(PlanarCurve::Nurbs(_))
+    ) {
+        return None;
+    }
+    match ArrangementCurveKind::of(entity)? {
+        ArrangementCurveKind::Analytic(segment) => Some(segment),
+        ArrangementCurveKind::Nurbs { .. } => None,
+    }
+}
+
+fn end_points_on(
+    curve: &PlanarSegment,
+    other: &PlanarSegment,
+    tolerance: f64,
+) -> impl Iterator<Item = Point2> {
+    let closed = matches!(
+        other,
+        PlanarSegment::Arc { start_angle, end_angle, .. }
+            if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE
+    );
+    let (start, end) = other.ends();
+    [start, end]
+        .map(|point| (!closed && curve.distance(point) <= tolerance).then_some(point))
+        .into_iter()
+        .flatten()
 }
 
 fn collect_coincident_cuts(
@@ -365,21 +603,12 @@ fn collect_coincident_cuts(
             },
         ) => {
             if point_distance(*c1, *c2) <= tolerance && (r1.get() - r2.get()).abs() <= tolerance {
-                let r = r2.get();
+                let (start, end) = right.ends();
                 if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE {
-                    circle_seams.push(Point2::new(
-                        c2.u + r * start_angle.cos(),
-                        c2.v + r * start_angle.sin(),
-                    ));
+                    circle_seams.push(start);
                 } else {
-                    cuts.push(Point2::new(
-                        c2.u + r * start_angle.cos(),
-                        c2.v + r * start_angle.sin(),
-                    ));
-                    cuts.push(Point2::new(
-                        c2.u + r * end_angle.cos(),
-                        c2.v + r * end_angle.sin(),
-                    ));
+                    cuts.push(start);
+                    cuts.push(end);
                 }
                 return true;
             }
@@ -554,20 +783,4 @@ pub(super) fn coincident_interval_overlap(
         }
         _ => Ok(Vec::new()),
     }
-}
-
-pub(super) fn unit_interval_covered(spans: &[[f64; 2]], eps: f64) -> bool {
-    if spans.is_empty() {
-        return false;
-    }
-    let mut sorted = spans.to_vec();
-    sorted.sort_by(|a, b| a[0].total_cmp(&b[0]));
-    let mut reach = 0.0f64;
-    for [lo, hi] in sorted {
-        if lo > reach + eps {
-            return false;
-        }
-        reach = reach.max(hi);
-    }
-    reach >= 1.0 - eps
 }

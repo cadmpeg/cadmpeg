@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The text of a quantity expression.
 
-use std::fmt::Write;
 use std::ops::Range;
 
+use cadmpeg_core::text::number_length;
 use cadmpeg_ir::design::edit::{self, EvalError};
-use cadmpeg_ir::design::expr::{self, format_number, Node};
+use cadmpeg_ir::design::expr::{CanonicalText, Node};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::scalar::FiniteReal;
@@ -53,7 +53,6 @@ pub(crate) struct Evaluated {
     pub computed: bool,
 }
 
-/// The definition of a stored quantity: its text and the variables it reads.
 #[derive(Debug, Clone)]
 pub(crate) struct Definition {
     pub expression: String,
@@ -63,7 +62,6 @@ pub(crate) struct Definition {
 }
 
 impl Definition {
-    /// The definition of a quantity that the source states with its value.
     pub(super) const fn stated(expression: String) -> Self {
         Self {
             expression,
@@ -73,8 +71,6 @@ impl Definition {
     }
 }
 
-/// The definition of the stored quantity `parameter` of `dimension`. A
-/// quantity with no expression is its stored value in its stored unit.
 pub(super) fn definition(
     parameter: &Value,
     dimension: Dimension,
@@ -109,8 +105,6 @@ pub(super) fn definition(
     ))
 }
 
-/// The unit that `word` names: its factor to the canonical unit, its
-/// dimension, and its symbol.
 pub(super) fn unit(word: &str) -> Option<(f64, Dimension, UnitSymbol)> {
     let (dimension, symbol) = match word {
         "mm" | "millimeter" => (Dimension::Length, UnitSymbol::Mm),
@@ -125,8 +119,6 @@ pub(super) fn unit(word: &str) -> Option<(f64, Dimension, UnitSymbol)> {
     Some((symbol.canonical().0, dimension, symbol))
 }
 
-/// The stored value of a quantity row. A row with an expression stores `0.0`
-/// as a placeholder, which is not a value.
 pub(super) fn stored(parameter: &Value, dimension: Dimension) -> Option<f64> {
     let factor = if matches!(dimension, Dimension::Scalar | Dimension::Count) {
         1.0
@@ -149,7 +141,6 @@ pub(super) fn stored(parameter: &Value, dimension: Dimension) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
-/// Whether the source states one signed number with an optional unit suffix.
 pub(super) fn literal(source: &str) -> bool {
     let mut words = source.split_whitespace();
     match (words.next(), words.next(), words.next()) {
@@ -161,8 +152,6 @@ pub(super) fn literal(source: &str) -> bool {
     }
 }
 
-/// The `#var` and `#ns.var` variables that `source` reads, each with its byte
-/// range from the `#` on, in the order of the text.
 pub(super) fn variables(source: &str) -> impl Iterator<Item = (Range<usize>, &str)> {
     source.match_indices('#').filter_map(|(at, _)| {
         let rest = source[at + 1..].trim_start();
@@ -171,7 +160,6 @@ pub(super) fn variables(source: &str) -> impl Iterator<Item = (Range<usize>, &st
     })
 }
 
-/// The variable name that `text` starts with.
 fn variable_name(text: &str) -> Option<&str> {
     let first = word(text);
     if first.is_empty() {
@@ -182,8 +170,6 @@ fn variable_name(text: &str) -> Option<&str> {
     Some(&text[..first.len() + dot + second.len()])
 }
 
-/// The letters, digits, and `_` that `text` starts with, empty where it starts
-/// with a digit.
 fn word(text: &str) -> &str {
     if text.starts_with(|c: char| c.is_ascii_digit()) {
         return "";
@@ -192,32 +178,6 @@ fn word(text: &str) -> &str {
     &text[..end.unwrap_or(text.len())]
 }
 
-/// The unsigned number that `text` starts with, and the text after it.
-fn split_number(text: &str) -> Reading<(f64, &str)> {
-    let digits = |text: &str| {
-        text.find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(text.len())
-    };
-    let mut end = text
-        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .unwrap_or(text.len());
-    if let Some(exponent) = text[end..].strip_prefix(['e', 'E']) {
-        let unsigned = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
-        if digits(unsigned) == 0 {
-            return Err(refused());
-        }
-        end = text.len() - unsigned.len() + digits(unsigned);
-    }
-    let number = text[..end].parse::<f64>().map_err(|_| refused())?;
-    if !number.is_finite() {
-        return Err("the variable expression exceeds the finite range".into());
-    }
-    Ok((number, &text[end..]))
-}
-
-/// The tree of an expression of numbers with an optional unit, unit words,
-/// variables, signs, `+ - * /`, and parentheses. `variable` gives the reference
-/// for the name of a variable.
 pub(super) fn parse<R: Clone>(
     source: &str,
     mut variable: impl FnMut(&str) -> Reading<R>,
@@ -225,23 +185,15 @@ pub(super) fn parse<R: Clone>(
     if source.len() > 65_536 {
         return Err("the variable expression exceeds the size limit".into());
     }
-    let mut text = String::with_capacity(source.len());
-    let mut references = Vec::new();
+    let mut text = CanonicalText::default();
     let mut operands = 0;
-    let mut at_operand = true;
     let mut rest = source.trim_start();
     while let Some(first) = rest.chars().next() {
-        text.push(' ');
         if matches!(first, '+' | '-' | '*' | '/' | '(' | ')') {
             rest = rest[1..].trim_start();
-            // Canonical text states no positive sign.
-            if first != '+' || !at_operand {
-                text.push(first);
-                at_operand = first != ')';
-            }
+            text.mark(first);
             continue;
         }
-        at_operand = false;
         operands += 1;
         if operands > super::ROWS {
             return Err("the variable expression exceeds the row limit".into());
@@ -250,29 +202,30 @@ pub(super) fn parse<R: Clone>(
             rest = rest[1..].trim_start();
             let name = variable_name(rest).ok_or_else(refused)?;
             rest = rest[name.len()..].trim_start();
-            write!(text, "${}", references.len()).map_err(|_| refused())?;
-            references.push(variable(name)?);
+            text.reference(variable(name)?);
             continue;
         }
         let mut number = 1.0;
-        if first.is_ascii_digit() || first == '.' {
-            (number, rest) = split_number(rest)?;
-            rest = rest.trim_start();
+        if let Some(length) = number_length(rest.as_bytes()) {
+            number = rest[..length].parse::<f64>().map_err(|_| refused())?;
+            if !number.is_finite() {
+                return Err("the variable expression exceeds the finite range".into());
+            }
+            rest = rest[length..].trim_start();
         } else if !first.is_ascii_alphabetic() {
             return Err(refused());
         }
-        text.push_str(&format_number(number).map_err(|_| refused())?);
+        let mut symbol = None;
         if rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
             let word = word(rest);
-            let (_, _, symbol) = unit(word).ok_or_else(refused)?;
-            write!(text, "[{}]", symbol.name()).map_err(|_| refused())?;
+            symbol = Some(unit(word).ok_or_else(refused)?.2);
             rest = rest[word.len()..].trim_start();
         }
+        text.number(number, symbol).map_err(|_| refused())?;
     }
-    expr::parse(&text, &references, &[]).map_err(|_| refused())
+    text.tree().map_err(|_| refused())
 }
 
-/// The variable `name` in force, whose value the reader has.
 fn valued<'a>(name: &str, history: &'a History) -> Reading<&'a Parameter> {
     if history.unresolved.contains(name) {
         return Err(format!("variable #{name} has an unresolved latest binding").into());
@@ -284,8 +237,6 @@ fn valued<'a>(name: &str, history: &'a History) -> Reading<&'a Parameter> {
     parameter.value.map(|_| parameter).ok_or_else(refused)
 }
 
-/// The first unit that the text of `tree` states, or that a variable it reads
-/// is displayed in.
 fn display_unit<'a>(tree: &Node<&'a Parameter>) -> Option<&'a str> {
     match tree {
         Node::Number { unit, .. } => unit.symbol().map(UnitSymbol::name),

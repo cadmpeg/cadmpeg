@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use cadmpeg_core::graph::{closing_edges, dependency_order};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::parameter_table::{parameter_table, NoExpression};
 use cadmpeg_ir::codec::write::{dependency_cycle_broken, parameter_flattened};
-use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
+use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
 use cadmpeg_ir::design::edit::{evaluate, Value};
 use cadmpeg_ir::design::expr::{
     AddOp, BinaryOp, Constant, Expression, Function, MulOp, Node, UnaryOp, WriterExpression,
@@ -21,81 +21,50 @@ use cadmpeg_ir::scalar::{FiniteReal, Length};
 use super::{omitted_fields, unsupported};
 use crate::builder::FcstdDocumentBuilder;
 use crate::design::cell_content::formula;
+use crate::design::cell_content::neutral::unit_factors;
 use crate::writer::synthesis::value;
 
 #[derive(Clone, Debug)]
 pub(super) struct LengthValue {
     pub(super) mm: f64,
     pub(super) expression: Option<String>,
+    pub(super) driven: bool,
 }
 
-pub(super) struct Parameters(BTreeMap<ParameterId, Cell>);
+pub(super) struct Parameters {
+    cells: BTreeMap<ParameterId, Cell>,
+    omitted: BTreeMap<ParameterId, String>,
+}
 
 struct Cell {
     row: usize,
     content: String,
     quantity: Quantity,
     canonical: FiniteReal,
-    /// The cell holds the stored value in place of the expression.
-    stored: bool,
+    source: CellSource,
 }
 
-struct Entry<'a> {
-    id: &'a ParameterId,
-    text: String,
-    quantity: Quantity,
-    source: CellSource<'a>,
-    /// The entries that the formula names.
-    inputs: Vec<usize>,
-    stored: Option<FiniteReal>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CellSource {
+    Formula,
+    Stored,
+    Driven,
 }
 
-/// What a cell's content states.
-enum CellSource<'a> {
-    Formula(&'a Node<ParameterRef>),
-    /// The parameter's stored value, in canonical units.
-    Stored(FiniteReal),
+enum Unstated {
+    NoForm(String),
+    NoValue(String),
 }
 
-/// The formula content of a stored value: a number in the canonical units of
-/// its quantity.
 fn literal(value: FiniteReal, quantity: Quantity) -> String {
-    let units = [
-        ("mm", quantity.length),
-        ("kg", quantity.mass),
-        ("rad", quantity.angle),
-        ("s", quantity.time),
-    ]
-    .into_iter()
-    .filter(|(_, power)| *power != 0)
-    .map(|(unit, power)| {
-        if power == 1 {
-            unit.to_owned()
-        } else {
-            format!("{unit}^{power}")
-        }
-    })
-    .collect::<Vec<_>>();
     let number = value.get();
-    match units.as_slice() {
+    match unit_factors(quantity, "rad").as_slice() {
         [] => number.to_string(),
         [unit] => format!("{number} {unit}"),
         units => format!("{number} ({})", units.join("*")),
     }
 }
 
-fn local(reference: &ParameterRef) -> Option<&ParameterId> {
-    match reference {
-        ParameterRef {
-            target: RefTarget::Parameter(id),
-            through: None,
-        } => Some(id),
-        _ => None,
-    }
-}
-
-/// The `FreeCAD` function of the same value, for each function that has one.
-/// `FreeCAD` has no sign function.
 const fn function_name(function: Function) -> Option<&'static str> {
     Some(match function {
         Function::Sin => "sin",
@@ -121,13 +90,10 @@ const fn function_name(function: Function) -> Option<&'static str> {
     })
 }
 
-/// A Boolean expression as the condition of a `FreeCAD` conditional, which
-/// takes a number other than zero as true. Conjunctions are conditionals:
-/// `FreeCAD` has had `and`, `or`, and `not` only since 1.0.
 fn condition(
     node: &Node<ParameterRef>,
-    row: &mut dyn FnMut(&ParameterId) -> Result<usize, CodecError>,
-) -> Result<String, CodecError> {
+    row: &dyn Fn(&ParameterId) -> Option<usize>,
+) -> Result<String, String> {
     Ok(match node {
         Node::Boolean(value) => i32::from(*value).to_string(),
         Node::Unary {
@@ -156,29 +122,25 @@ fn condition(
                 BinaryOp::LessEqual => "<=",
                 BinaryOp::Greater => ">",
                 BinaryOp::GreaterEqual => ">=",
-                BinaryOp::Power => return Err(unsupported("a number as a condition")),
+                BinaryOp::Power => return Err("a number as a condition".into()),
             };
             format!("({} {symbol} {})", render(left, row)?, render(right, row)?)
         }
-        _ => return Err(unsupported("unsupported spreadsheet condition")),
+        _ => return Err("unsupported spreadsheet condition".into()),
     })
 }
 
 fn render(
     node: &Node<ParameterRef>,
-    row: &mut dyn FnMut(&ParameterId) -> Result<usize, CodecError>,
-) -> Result<String, CodecError> {
+    row: &dyn Fn(&ParameterId) -> Option<usize>,
+) -> Result<String, String> {
     Ok(match node {
         Node::Number { value, unit } if unit.0.is_empty() => value.get().to_string(),
         Node::Number { value, unit } => {
-            let symbol = unit
-                .symbol()
-                .ok_or_else(|| unsupported("compound parameter unit"))?;
+            let symbol = unit.symbol().ok_or("compound parameter unit")?;
             let (scale, quantity) = symbol.canonical();
             if quantity != Quantity::LENGTH && quantity != Quantity::ANGLE {
-                return Err(unsupported(
-                    "expected length, angle or dimensionless quantity",
-                ));
+                return Err("expected length, angle or dimensionless quantity".into());
             }
             let number = value.get();
             match symbol {
@@ -189,9 +151,11 @@ fn render(
             }
         }
         Node::Reference(reference) => {
-            let id = local(reference)
-                .ok_or_else(|| unsupported("external or occurrence parameter reference"))?;
-            format!("A{}", row(id)?)
+            let row = reference
+                .local()
+                .and_then(row)
+                .ok_or("external or occurrence parameter reference")?;
+            format!("A{row}")
         }
         Node::Constant(Constant::Pi) => "pi".into(),
         Node::Constant(Constant::E) => "e".into(),
@@ -232,9 +196,8 @@ fn render(
             format!("(({}) ^ ({}))", render(left, row)?, render(right, row)?)
         }
         Node::Call { function, args } => {
-            let name = function_name(*function).ok_or_else(|| {
-                unsupported(format!("FreeCAD has no function {}", function.name()))
-            })?;
+            let name = function_name(*function)
+                .ok_or_else(|| format!("FreeCAD has no function {}", function.name()))?;
             let args = args
                 .iter()
                 .map(|arg| render(arg, row))
@@ -253,26 +216,59 @@ fn render(
             }
             text
         }
-        _ => return Err(unsupported("unsupported spreadsheet expression")),
+        _ => return Err("unsupported spreadsheet expression".into()),
     })
 }
 
-/// The formula of `expression`, or [`CodecError::NotImplemented`] with the
-/// reason where `FreeCAD` has no form for it. `row` gives the sheet row of a
-/// parameter.
 fn formula_of<'a>(
     expression: &'a Expression,
-    row: &mut dyn FnMut(&ParameterId) -> Result<usize, CodecError>,
-) -> Result<(String, &'a Node<ParameterRef>), CodecError> {
+    row: &dyn Fn(&ParameterId) -> Option<usize>,
+) -> Result<(String, &'a Node<ParameterRef>), String> {
     let WriterExpression::Neutral(node) = expression.for_design_writer("fcstd") else {
-        return Err(unsupported("untranslated Expression::Source"));
+        return Err("untranslated Expression::Source".into());
     };
     if node.depth() > formula::MAX_NESTING {
-        return Err(unsupported("spreadsheet expression nesting limit"));
+        return Err("spreadsheet expression nesting limit".into());
     }
     let text = render(node, row)?;
-    formula::parse(&text).map_err(|_| unsupported("unsupported FreeCAD formula"))?;
+    formula::parse(&text).map_err(|_| "unsupported FreeCAD formula")?;
     Ok((text, node))
+}
+
+fn check(
+    parameter: &DesignParameter,
+    scope: &ProductDefinitionId,
+    rows: &BTreeMap<&ParameterId, usize>,
+) -> Result<(), CodecError> {
+    let id = &parameter.id;
+    let refuse = |reason: &str| unsupported(format!("parameter {id}: {reason}"));
+    if &parameter.scope != scope || !parameter.native_options.is_empty() {
+        return Err(refuse("foreign scope or unsupported parameter options"));
+    }
+    if parameter.tolerance.is_some() || parameter.display.is_some() {
+        return Err(refuse("unsupported dimension tolerance or display"));
+    }
+    if let (Some(ValueKind::Quantity(quantity)), Some(unit)) = (&parameter.kind, &parameter.unit) {
+        if unit.canonical().is_none_or(|(_, of)| of != *quantity) {
+            return Err(refuse(
+                "declared unit does not match the parameter quantity",
+            ));
+        }
+    }
+    let ParameterDefinition::Expression(Expression::Neutral(tree)) = &parameter.definition else {
+        return Ok(());
+    };
+    let mut targets = tree
+        .0
+        .references()
+        .into_iter()
+        .filter_map(ParameterRef::local);
+    match targets.find(|target| !rows.contains_key(target)) {
+        Some(target) => Err(CodecError::malformed(format_args!(
+            "parameter {id}: unresolved parameter reference to {target}"
+        ))),
+        None => Ok(()),
+    }
 }
 
 impl Parameters {
@@ -288,155 +284,151 @@ impl Parameters {
             ));
         }
         let by_id: BTreeMap<_, _> = records.iter().map(|p| (&p.id, p)).collect();
-        let positions: BTreeMap<_, _> = by_id.keys().copied().zip(0..).collect();
-        let mut entries = Vec::with_capacity(by_id.len());
-        let mut flattened = Vec::new();
-        for (id, parameter) in by_id {
-            let refuse = |reason: &str| unsupported(format!("parameter {id}: {reason}"));
-            if &parameter.scope != scope || !parameter.native_options.is_empty() {
-                return Err(refuse("foreign scope or unsupported parameter options"));
-            }
-            if parameter.tolerance.is_some() || parameter.display.is_some() {
-                return Err(refuse("unsupported dimension tolerance or display"));
-            }
-            let Some(ValueKind::Quantity(quantity)) = parameter.kind else {
-                return Err(refuse("expected a typed numeric quantity"));
-            };
-            if parameter
-                .unit
-                .as_ref()
-                .is_some_and(|unit| unit.canonical().is_none_or(|(_, of)| of != quantity))
-            {
-                return Err(refuse(
-                    "declared unit does not match the parameter quantity",
-                ));
-            }
-            let expression = match &parameter.definition {
-                ParameterDefinition::Expression(expression) => expression,
-                ParameterDefinition::Driven => return Err(refuse("driven parameter")),
-                _ => return Err(refuse("unsupported parameter definition")),
-            };
-            let mut inputs = Vec::new();
-            let formula = formula_of(expression, &mut |target| {
-                let position = *positions.get(target).ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "parameter {id}: unresolved parameter reference to {target}"
-                    ))
-                })?;
-                inputs.push(position);
-                Ok(position + 1)
-            });
-            let stored = match &parameter.value {
-                Some(ParameterValue::Number(value)) => Some(*value),
-                _ => None,
-            };
-            let (text, source) = match (formula, stored) {
-                (Ok((text, node)), _) => (text, CellSource::Formula(node)),
-                (Err(CodecError::NotImplemented(reason)), Some(value)) => {
-                    flattened.push(format!("{id} ({reason})"));
-                    inputs.clear();
-                    (literal(value, quantity), CellSource::Stored(value))
-                }
-                (Err(CodecError::NotImplemented(reason)), None) => return Err(refuse(&reason)),
-                (Err(error), _) => return Err(error),
-            };
-            entries.push(Entry {
-                id,
-                text,
-                quantity,
-                source,
-                inputs,
-                stored,
-            });
+        if by_id.len() != records.len() {
+            return Err(CodecError::malformed("duplicate parameter id"));
         }
+        let rows: BTreeMap<_, _> = by_id.keys().copied().zip(1..).collect();
+        let parameters = by_id.into_values().collect::<Vec<_>>();
+        for parameter in &parameters {
+            check(parameter, scope, &rows)?;
+        }
+        let quantity = |index: usize| match parameters[index].kind {
+            Some(ValueKind::Quantity(quantity)) => Some(quantity),
+            _ => None,
+        };
+        let expressions = parameters
+            .iter()
+            .map(|parameter| (&parameter.id, parameter.definition.expression()))
+            .collect::<Vec<_>>();
+        let table = parameter_table(
+            &expressions,
+            |index, expression| {
+                let quantity = quantity(index)
+                    .ok_or_else(|| Unstated::NoForm("expected a typed numeric quantity".into()))?;
+                let expression = expression.ok_or_else(|| {
+                    Unstated::NoForm(match parameters[index].definition {
+                        ParameterDefinition::Driven => "driven parameter".into(),
+                        _ => "unsupported parameter definition".into(),
+                    })
+                })?;
+                let (text, node) = formula_of(expression, &|target| rows.get(target).copied())
+                    .map_err(Unstated::NoForm)?;
+                Ok((quantity, text, node))
+            },
+            |index, (quantity, text, node), table| {
+                let evaluated = evaluate(node, &mut |reference| {
+                    let cell: &Cell = table.held(reference.local()?)?;
+                    Some(Value::Number {
+                        value: cell.canonical,
+                        quantity: cell.quantity,
+                    })
+                })
+                .map_err(|error| Unstated::NoValue(error.to_string()))?;
+                match evaluated {
+                    Value::Number {
+                        value: canonical,
+                        quantity: found,
+                    } if found == quantity => Ok(Cell {
+                        row: index + 1,
+                        content: format!("={text}"),
+                        quantity,
+                        canonical,
+                        source: CellSource::Formula,
+                    }),
+                    Value::Number { .. } => {
+                        Err(Unstated::NoValue("incompatible expression quantity".into()))
+                    }
+                    _ => Err(Unstated::NoValue("expected a number".into())),
+                }
+            },
+            |index, reason| {
+                let parameter = parameters[index];
+                let (Some(quantity), Some(ParameterValue::Number(canonical))) =
+                    (quantity(index), &parameter.value)
+                else {
+                    return None;
+                };
+                if matches!(reason, NoExpression::NoForm(Unstated::NoValue(_))) {
+                    return None;
+                }
+                Some(Cell {
+                    row: index + 1,
+                    content: format!("={}", literal(*canonical, quantity)),
+                    quantity,
+                    canonical: *canonical,
+                    source: match parameter.definition {
+                        ParameterDefinition::Driven => CellSource::Driven,
+                        _ => CellSource::Stored,
+                    },
+                })
+            },
+        );
+        let text = |reason: &NoExpression<Unstated>| match reason {
+            NoExpression::NoForm(Unstated::NoForm(reason) | Unstated::NoValue(reason)) => {
+                reason.clone()
+            }
+            NoExpression::ReadsOmitted(read) => format!("reads omitted parameter {read}"),
+            NoExpression::ClosesCycle => "cyclic reference".into(),
+        };
+        let mut flattened = Vec::new();
+        let mut broken = Vec::new();
+        let mut cells = BTreeMap::new();
+        for row in table.rows {
+            let id = &parameters[row.index].id;
+            match row.instead {
+                None => {}
+                Some(NoExpression::ClosesCycle) => broken.push(id.to_string()),
+                Some(reason) => flattened.push(format!("{id} ({})", text(&reason))),
+            }
+            cells.insert(id.clone(), row.content);
+        }
+        let omitted = table
+            .omitted
+            .iter()
+            .map(|(index, reason)| (parameters[*index].id.clone(), text(reason)))
+            .collect::<BTreeMap<_, _>>();
         losses.extend(parameter_flattened(
             "FCStd",
             "writes these parameters as their stored values: a spreadsheet cell has no form for \
              their expressions",
             flattened,
         ));
-        let mut broken = Vec::new();
-        // A cycle can be cut only at a parameter that has a stored value.
-        let closing = closing_edges(
-            entries.len(),
-            |index| entries[index].inputs.iter().copied(),
-            |index| (entries[index].stored.is_none(), index),
-        );
-        for index in closing
-            .into_iter()
-            .map(|(index, _)| index)
-            .collect::<BTreeSet<_>>()
-        {
-            let entry = &mut entries[index];
-            let value = entry
-                .stored
-                .ok_or_else(|| unsupported(format!("parameter {}: cyclic reference", entry.id)))?;
-            entry.text = literal(value, entry.quantity);
-            entry.source = CellSource::Stored(value);
-            entry.inputs.clear();
-            broken.push(entry.id.to_string());
-        }
+        losses.extend(parameter_flattened(
+            "FCStd",
+            "omits these parameters: they have no expression that a spreadsheet cell can hold and \
+             no usable stored value",
+            omitted
+                .iter()
+                .map(|(id, reason)| format!("{id} ({reason})")),
+        ));
         losses.extend(dependency_cycle_broken(
             "FCStd",
             "writes these parameters as their stored values, each on the edge that closes a \
              cycle of parameter references, which a spreadsheet cannot hold",
             broken,
         ));
-        // A formula supplies its evaluated value, never its input cache.
-        let mut cells = BTreeMap::<ParameterId, Cell>::new();
-        for index in dependency_order(
-            entries.len(),
-            |index| entries[index].inputs.iter().copied(),
-            |index| index,
-        ) {
-            let entry = &entries[index];
-            let id = entry.id;
-            let (value, quantity, stored) = match entry.source {
-                CellSource::Stored(value) => (value, entry.quantity, true),
-                CellSource::Formula(node) => {
-                    let result = evaluate(node, &mut |reference| {
-                        let cell = cells.get(local(reference)?)?;
-                        Some(Value::Number {
-                            value: cell.canonical,
-                            quantity: cell.quantity,
-                        })
-                    })
-                    .map_err(|error| unsupported(format!("parameter {id}: {error}")))?;
-                    let Value::Number { value, quantity } = result else {
-                        return Err(unsupported(format!("parameter {id}: expected a number")));
-                    };
-                    (value, quantity, false)
-                }
-            };
-            if quantity != entry.quantity {
-                return Err(unsupported(format!(
-                    "parameter {id}: incompatible expression quantity"
-                )));
-            }
-            cells.insert(
-                id.clone(),
-                Cell {
-                    row: index + 1,
-                    content: format!("={}", entry.text),
-                    quantity,
-                    canonical: value,
-                    stored,
-                },
-            );
-        }
-        Ok(Self(cells))
+        Ok(Self { cells, omitted })
     }
 
-    /// The cell of parameter `id` holds the stored value of the parameter.
+    pub(super) fn is_empty(&self) -> bool {
+        self.cells.is_empty()
+    }
+
+    pub(super) fn holds(&self, id: &ParameterId) -> bool {
+        self.cells.contains_key(id)
+    }
+
     pub(super) fn holds_stored_value(&self, id: &ParameterId) -> bool {
-        self.0.get(id).is_some_and(|cell| cell.stored)
+        self.cells
+            .get(id)
+            .is_some_and(|cell| cell.source != CellSource::Formula)
     }
 
     pub(super) fn report_sheet(&self, sheet: &Spreadsheet, losses: &mut Vec<LossNote>) {
         let remapped = sheet.cells().iter().any(|cell| {
             cell.address.col() != 1
                 || self
-                    .0
+                    .cells
                     .get(&cell.parameter)
                     .is_none_or(|entry| usize::try_from(cell.address.row()) != Ok(entry.row))
         });
@@ -458,13 +450,19 @@ impl Parameters {
             Dimension::Literal(value) => Ok(LengthValue {
                 mm: value.get(),
                 expression: None,
+                driven: false,
             }),
             Dimension::Parameter(id) | Dimension::Negated(id) => {
                 let cell = self
-                    .0
+                    .cells
                     .get(id)
                     .filter(|c| c.quantity == Quantity::LENGTH)
-                    .ok_or_else(|| unsupported(format!("unresolved length parameter {id}")))?;
+                    .ok_or_else(|| {
+                        unsupported(match self.omitted.get(id) {
+                            Some(reason) => format!("parameter {id}: {reason}"),
+                            None => format!("unresolved length parameter {id}"),
+                        })
+                    })?;
                 let mm = cell.canonical.get();
                 let (mm, sign) = match dimension {
                     Dimension::Negated(_) => (-mm, "-"),
@@ -473,17 +471,18 @@ impl Parameters {
                 Ok(LengthValue {
                     mm,
                     expression: Some(format!("{sign}Parameters.p_{}", cell.row)),
+                    driven: cell.source == CellSource::Driven,
                 })
             }
         }
     }
 
     pub(super) fn emit(&self, builder: &mut FcstdDocumentBuilder) -> Result<(), CodecError> {
-        if self.0.is_empty() {
+        if self.is_empty() {
             return Ok(());
         }
         let mut children = vec![value("XLinks", &[("count", "0".into())], vec![])];
-        children.extend(self.0.values().map(|cell| {
+        children.extend(self.cells.values().map(|cell| {
             value(
                 "Cell",
                 &[
@@ -502,7 +501,10 @@ impl Parameters {
                 "Spreadsheet::PropertySheet",
                 vec![value(
                     "Cells",
-                    &[("Count", self.0.len().to_string()), ("xlink", "1".into())],
+                    &[
+                        ("Count", self.cells.len().to_string()),
+                        ("xlink", "1".into()),
+                    ],
                     children,
                 )],
             )?;
@@ -514,6 +516,7 @@ impl Parameters {
 mod tests {
     use super::*;
     use cadmpeg_core::text::NonBlankString;
+    use cadmpeg_ir::design::dimension::RefTarget;
     use cadmpeg_ir::design::expr::Neutral;
     use cadmpeg_ir::design::units::Unit;
     use cadmpeg_ir::scalar::NonNegativeReal;
@@ -590,10 +593,13 @@ mod tests {
         for record in records.iter_mut() {
             record.value = None;
         }
-        assert!(matches!(
-            Parameters::lower(records, scope, &mut Vec::new()),
-            Err(CodecError::NotImplemented(_))
-        ));
+        let mut losses = Vec::new();
+        let parameters = Parameters::lower(records, scope, &mut losses).unwrap();
+        let refused = parameters.length(&first).unwrap_err().to_string();
+        assert!(refused.contains("cyclic reference"), "{refused}");
+        assert!(records.iter().all(|record| !parameters.holds(&record.id)));
+        let codes = losses.iter().map(|loss| loss.code.local_code());
+        assert_eq!(codes.collect::<Vec<_>>(), ["parameter.flattened"]);
         records.remove(0);
         assert!(matches!(
             Parameters::lower(records, scope, &mut Vec::new()),

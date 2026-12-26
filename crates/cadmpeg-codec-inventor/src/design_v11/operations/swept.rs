@@ -8,6 +8,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput, Targets};
+use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
@@ -48,7 +49,7 @@ pub(super) fn axis(
 pub(super) fn datum_plane(id: &FeatureId) -> Projected<Construction<kinds::Plane>> {
     Ok(Construction {
         inputs: vec![ConstructionInput::coincident(selections::selection(vec![
-            selections::picked(cadmpeg_ir::design::selection::PickTarget::Datum {
+            Picked::new(cadmpeg_ir::design::selection::PickTarget::Datum {
                 feature: id.clone(),
                 part: None,
             }),
@@ -133,7 +134,6 @@ pub(super) fn output(op: BodyBoolean, solid: Option<bool>) -> SolidOutput {
     }
 }
 
-/// The output of a profile operation whose record names the bodies it changes.
 pub(super) fn output_over_bodies(
     op: BodyBoolean,
     solid: Option<bool>,
@@ -148,9 +148,6 @@ pub(super) fn output_over_bodies(
     Ok(output)
 }
 
-/// The bodies a boolean changes. A body list whose every member joins a body of
-/// the current model names those bodies; any other list keeps the unread
-/// targets of a boolean that names no body.
 fn stated_targets(bodies: &crate::feature::maps::BodyOperand) -> Projected<Option<Targets>> {
     if !matches!(
         bodies.decision,

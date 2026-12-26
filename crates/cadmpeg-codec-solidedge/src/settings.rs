@@ -11,27 +11,18 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::layout::property_set_header as header;
 use crate::loss::SolidEdgeLossCode;
 
-/// The stream that holds the document property sets.
 pub(crate) const CLUSTER_STREAM: &str = "PSMcluster0";
 
-/// The smallest record: name count, a four-byte name, three words and a
-/// four-byte value.
 const MIN_RECORD_LEN: usize = 24;
-/// The largest name field a record stores, in bytes.
 // resource-cap: MAX_NAME_BYTES = 1
 const MAX_NAME_BYTES: usize = 512;
-/// The largest UTF-16LE string value field a record stores, in bytes.
 // resource-cap: MAX_STRING_BYTES = 1
 const MAX_STRING_BYTES: usize = 4096;
 
-/// The record naming the document length unit.
 const LENGTH_PROPERTY: &str = "DefaultDistancePrimary";
-/// The record naming the document angle unit.
 const ANGLE_PROPERTY: &str = "DefaultAnglePrimary";
-/// The index of the property set that stores the document unit settings.
 const UNITS_SET_INDEX: u32 = 2;
 
-/// One property value.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
     /// Types 1, 2 and 6: a little-endian `u32`.
@@ -42,14 +33,12 @@ pub(crate) enum Value {
     Text(String),
 }
 
-/// One named property record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Property {
     pub(crate) name: String,
     pub(crate) value: Value,
 }
 
-/// One property set: its index and records in stored order.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PropertySet {
     pub(crate) index: u32,
@@ -68,10 +57,6 @@ impl PropertySet {
     }
 }
 
-/// Every property set in `bytes` that walks to its declared record count.
-///
-/// A tag match that does not walk is not a property set: the stream holds
-/// other object data, and the tag bytes can occur in it.
 pub(crate) fn property_sets(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Vec<PropertySet> {
     let mut sets = Vec::new();
     let mut at = 0;
@@ -87,8 +72,6 @@ pub(crate) fn property_sets(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Vec<Proper
     sets
 }
 
-/// The next header start at or after `from`: a zero `u32` and the `u16`
-/// set tag. The `u16` set form that follows does not change the grammar.
 fn find(bytes: &[u8], from: usize) -> Option<usize> {
     let [low, high] = header::TAG_VALUE.to_le_bytes();
     let opening = [0, 0, 0, 0, low, high];
@@ -115,8 +98,6 @@ fn walk(ctx: &DecodeContext<'_>, bytes: &[u8], start: usize) -> Option<(Property
     Some((PropertySet { index, properties }, at))
 }
 
-/// One record: `u32` name byte count `n`, `n` bytes of UTF-16LE name
-/// filled with NUL, `u32` identifier, `u32` flag, `u32` type, and the value.
 fn record(ctx: &DecodeContext<'_>, bytes: &[u8], at: usize) -> Option<(Property, usize)> {
     let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
     if !(4..=MAX_NAME_BYTES).contains(&length) || length % 2 != 0 {
@@ -156,7 +137,6 @@ fn record(ctx: &DecodeContext<'_>, bytes: &[u8], at: usize) -> Option<(Property,
     Some((Property { name, value }, value_at + width))
 }
 
-/// Reads a `length`-byte UTF-16LE field filled with trailing NUL code units.
 fn nul_padded_utf16(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -177,8 +157,6 @@ fn nul_padded_utf16(
     Some(text)
 }
 
-/// The document unit system the property sets select, with a loss for each
-/// unit the bytes do not settle.
 pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> Option<UnitSystem> {
     for set in sets.iter().filter(|set| set.index == UNITS_SET_INDEX) {
         let omitted: Vec<_> = [
@@ -229,7 +207,6 @@ pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> O
     })
 }
 
-/// What `sets` lack where the units set stores no length unit code.
 fn absent_length_unit(sets: &[PropertySet]) -> String {
     if sets.iter().any(|set| set.index == UNITS_SET_INDEX) {
         return format!(
@@ -277,17 +254,12 @@ fn resolve(
     }
 }
 
-/// A unit code read from a unit record.
 #[derive(Clone, Copy)]
 enum Code {
-    /// A unit with a neutral symbol.
     Unit(UnitSymbol),
-    /// A settled unit option that has no neutral symbol.
     NotNeutral(&'static str),
 }
 
-/// `DefaultDistancePrimary` codes. The abbreviated and full display forms
-/// of one unit have distinct codes.
 fn length_code(code: u32) -> Option<Code> {
     Some(match code {
         59 => Code::Unit(UnitSymbol::M),
@@ -310,7 +282,6 @@ fn length_code(code: u32) -> Option<Code> {
     })
 }
 
-/// `DefaultAnglePrimary` codes.
 fn angle_code(code: u32) -> Option<Code> {
     Some(match code {
         77 => Code::Unit(UnitSymbol::Rad),

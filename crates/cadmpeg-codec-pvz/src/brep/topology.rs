@@ -12,7 +12,11 @@
 //! the domain normal.
 
 use cadmpeg_ir::disjoint_set;
+use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
 use cadmpeg_ir::math::array::cross;
+use cadmpeg_ir::math::point_grid::PointGrid;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::Sense;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::WorkBudget;
@@ -26,105 +30,56 @@ use super::resolve::{
     LoopPolygon, PcurveSlot, RegionLoops, ENDPOINT_TOLERANCE,
 };
 
-/// Largest distance between two coedge ends that a loop joins into one
-/// vertex, in metres.
 const VERTEX_JOIN_TOLERANCE: f64 = 1.0e-3;
-/// Parameter step of the finite-difference surface normal, relative to the
-/// parameter magnitude.
 const NORMAL_STEP: f64 = 1.0e-6;
-/// Interior samples per region axis used to find an extreme point.
 const INTERIOR_SAMPLES: usize = 6;
-/// Samples that test whether a singular-use curve collapses.
 const COLLAPSE_SAMPLES: usize = 8;
-/// A component takes the outward test when at most one in this many of its
-/// edge classes is open: it then encloses a volume up to small gaps.
 const OPEN_CLASS_DIVISOR: usize = 4;
-/// Smallest `|n·x̂|` of a unit normal that decides the side of a component.
 const SIDE_DECISION: f64 = 0.1;
-/// Floor of the derived-search work of one stream: containment tests in
-/// face region nesting, charged per polygon sample, and coincident-edge
-/// candidate tests.
 // resource-cap: MAX_TOPOLOGY_WORK = 4
 pub(crate) const MAX_TOPOLOGY_WORK: usize = 1 << 24;
-/// Derived-search work allowed per face, loop, coedge, and edge record.
 const TOPOLOGY_WORK_PER_RECORD: usize = 1 << 10;
-/// Natural-interval fractions of the interior samples that a coincident
-/// edge must pass through.
 const PARTNER_FRACTIONS: [f64; 3] = [0.25, 0.5, 0.75];
-/// Work of one coincidence test of two curves: the nearest-point searches
-/// for both sample sets.
-const PARTNER_COINCIDENCE_WORK: usize = 2 * PARTNER_FRACTIONS.len() * NEAREST_POINT_WORK;
 
-/// One loop with its resolved coedges.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LoopTopology {
-    /// Global loop index.
     pub(crate) index: usize,
-    /// Resolved coedges in stored order.
     pub(crate) coedges: Vec<CoedgeGeometry>,
-    /// Pcurve direction of each coedge along the stored order.
     pub(crate) directions: Vec<bool>,
-    /// Edge-curve direction of each coedge along the stored order.
     pub(crate) along: Vec<bool>,
-    /// Largest gap between consecutive coedge ends, in metres.
     pub(crate) gap: Option<f64>,
-    /// Domain polygon of the loop.
     pub(crate) polygon: Option<LoopPolygon>,
 }
 
-/// One face with its loops and regions.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FaceTopology {
-    /// Pcurve domain of the face.
     pub(crate) slot: Option<PcurveSlot>,
-    /// Periods of the pcurve domain.
     pub(crate) periods: [Option<f64>; 2],
-    /// Loops in the face's record order.
     pub(crate) loops: Vec<LoopTopology>,
-    /// Regions, as positions in `loops`.
     pub(crate) regions: Vec<RegionLoops>,
     /// `+1` when outer loops run counter-clockwise in the domain, else `-1`.
     pub(crate) winding: f64,
-    /// Neutral loops run against the stored order.
     pub(crate) reversed: bool,
-    /// The side came from an outward test of a closed component.
     pub(crate) side_derived: bool,
-    /// [`MAX_TOPOLOGY_WORK`] ran out before the loops were nested; the
-    /// face has one unclassified region.
     pub(crate) nesting_exhausted: bool,
 }
 
-/// Start and end slots of a coedge end in stored order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EndSlots {
-    /// Slot at the stored-order start.
     pub(crate) start: usize,
-    /// Slot at the stored-order end.
     pub(crate) end: usize,
 }
 
-/// Resolved topology of one exact stream.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Topology {
-    /// Faces in record order.
     pub(crate) faces: Vec<FaceTopology>,
-    /// Vertex index of each end slot. Slots `2e` and `2e + 1` are the start
-    /// and end of edge `e`; edgeless coedges own the slots after them.
     pub(crate) slot_vertex: Vec<usize>,
-    /// Vertex positions, in metres.
     pub(crate) vertices: Vec<Vec3>,
-    /// Largest distance from a vertex to a joined end, in metres.
     pub(crate) vertex_spread: Vec<f64>,
-    /// First end slot of each edgeless coedge, keyed by loop and position.
     pub(crate) free_slots: std::collections::BTreeMap<(usize, usize), usize>,
-    /// Edges of singular uses whose curve collapses to one point.
     pub(crate) singular_edges: BTreeSet<usize>,
-    /// Loop junctions whose ends lie farther apart than the join tolerance.
     pub(crate) split_junctions: usize,
-    /// Two-use edges whose uses cannot run opposite ways.
     pub(crate) side_conflicts: usize,
-    /// Derived searches that [`MAX_TOPOLOGY_WORK`] stopped: face region
-    /// nesting and coincident-edge pairing.
     pub(crate) work_exhausted: usize,
     /// Coincident partner of each single-use edge that one model edge stores
     /// once per use (§8.20): the edge with the smaller index that the class
@@ -133,13 +88,10 @@ pub(crate) struct Topology {
 }
 
 impl Topology {
-    /// The edge that edge record `edge` is written as, and whether that edge
-    /// runs the same way as the record.
     pub(crate) fn written_edge(&self, edge: usize) -> (usize, bool) {
         self.partners.get(&edge).copied().unwrap_or((edge, true))
     }
 
-    /// End slots of a coedge in stored order.
     pub(crate) fn end_slots(
         &self,
         model: &ExactModel,
@@ -169,8 +121,6 @@ impl Topology {
     }
 }
 
-/// Resolves loops, regions, vertices, and face sides with the derived-search
-/// work limit `work`.
 pub(crate) fn resolve(model: &ExactModel, work: usize) -> Result<Topology, CodecError> {
     let budget = WorkBudget::new(work);
     let mut faces: Vec<FaceTopology> = (0..model.faces.len())
@@ -222,8 +172,6 @@ pub(crate) fn resolve(model: &ExactModel, work: usize) -> Result<Topology, Codec
     Ok(topology)
 }
 
-/// Work limit of the derived searches of `model`: the larger of
-/// [`MAX_TOPOLOGY_WORK`] and [`TOPOLOGY_WORK_PER_RECORD`] per record.
 pub(crate) fn work_limit(model: &ExactModel) -> usize {
     let coedges: usize = model.loops.iter().map(|record| record.coedges.len()).sum();
     let records = model.faces.len() + model.loops.len() + coedges + model.edges.len();
@@ -232,7 +180,6 @@ pub(crate) fn work_limit(model: &ExactModel) -> usize {
         .map_or(MAX_TOPOLOGY_WORK, |work| work.max(MAX_TOPOLOGY_WORK))
 }
 
-/// Whether a curve stays within the endpoint tolerance of its start.
 fn collapsed(curve: &CurveGeometry<3>) -> bool {
     let Some([low, high]) = super::eval::curve_interval(curve) else {
         return false;
@@ -318,7 +265,6 @@ fn face_topology(model: &ExactModel, face: usize, budget: &WorkBudget) -> FaceTo
     }
 }
 
-/// Coedge uses of each edge: face and edge direction along the stored order.
 fn edge_uses(model: &ExactModel, faces: &[FaceTopology]) -> Vec<Vec<(usize, bool)>> {
     let mut uses = vec![Vec::new(); model.edges.len()];
     for (face, topology) in faces.iter().enumerate() {
@@ -334,8 +280,6 @@ fn edge_uses(model: &ExactModel, faces: &[FaceTopology]) -> Vec<Vec<(usize, bool
     uses
 }
 
-/// Uses of each edge class: an edge with one use joins the class of its
-/// coincident partner, with its direction restated against the partner.
 fn class_uses(
     uses: &[Vec<(usize, bool)>],
     partners: &std::collections::BTreeMap<usize, (usize, bool)>,
@@ -352,54 +296,6 @@ fn class_uses(
     classes
 }
 
-/// Components of `count` nodes under parity constraints `(a, b, differ)`:
-/// `flip[a] != flip[b]` exactly when `differ`. Seeds keep their flip; a
-/// constraint that contradicts an earlier one is counted and skipped.
-fn propagate(
-    count: usize,
-    constraints: &[(usize, usize, bool)],
-    flip: &mut [bool],
-) -> (Vec<usize>, Vec<Vec<usize>>, usize) {
-    let mut neighbours: Vec<Vec<(usize, bool)>> = vec![Vec::new(); flip.len()];
-    for (a, b, differ) in constraints {
-        neighbours[*a].push((*b, *differ));
-        neighbours[*b].push((*a, *differ));
-    }
-    let mut component_of: Vec<Option<usize>> = vec![None; flip.len()];
-    let mut components: Vec<Vec<usize>> = Vec::new();
-    let mut conflicts = 0;
-    for seed in 0..count {
-        if component_of[seed].is_some() {
-            continue;
-        }
-        let id = components.len();
-        component_of[seed] = Some(id);
-        let mut members = vec![seed];
-        let mut stack = vec![seed];
-        while let Some(node) = stack.pop() {
-            for (other, differ) in &neighbours[node] {
-                let wanted = flip[node] != *differ;
-                if component_of[*other].is_some() {
-                    if flip[*other] != wanted {
-                        conflicts += 1;
-                    }
-                    continue;
-                }
-                component_of[*other] = Some(id);
-                flip[*other] = wanted;
-                members.push(*other);
-                stack.push(*other);
-            }
-        }
-        components.push(members);
-    }
-    let component_of = component_of.into_iter().map(|id| id.unwrap_or(0)).collect();
-    (component_of, components, conflicts / 2)
-}
-
-/// Sample points of a single-use edge for the coincident-edge search: the
-/// ends, the interior samples at [`PARTNER_FRACTIONS`], and the natural
-/// interval.
 struct EdgeShape {
     ends: [Vec3; 2],
     interior: Vec<Vec3>,
@@ -427,33 +323,6 @@ impl EdgeShape {
     }
 }
 
-/// Cell of a point in the grid of [`ENDPOINT_TOLERANCE`] cells.
-fn end_cell(point: Vec3) -> Option<[i64; 3]> {
-    let cell = |value: f64| {
-        cadmpeg_core::convert::truncate_f64_to_i64((value / ENDPOINT_TOLERANCE).floor())
-    };
-    Some([cell(point[0])?, cell(point[1])?, cell(point[2])?])
-}
-
-/// Cells within one step of `cell` on every axis: every point within
-/// [`ENDPOINT_TOLERANCE`] of a point of `cell` lies in one of them.
-fn neighbour_cells(cell: [i64; 3]) -> impl Iterator<Item = [i64; 3]> {
-    let steps = [-1_i64, 0, 1];
-    steps.into_iter().flat_map(move |x| {
-        steps.into_iter().flat_map(move |y| {
-            steps.into_iter().filter_map(move |z| {
-                Some([
-                    cell[0].checked_add(x)?,
-                    cell[1].checked_add(y)?,
-                    cell[2].checked_add(z)?,
-                ])
-            })
-        })
-    })
-}
-
-/// Largest distance from an interior sample of either edge to the other
-/// curve, or `None` when it exceeds the endpoint tolerance.
 fn coincidence_gap(
     model: &ExactModel,
     (edge, shape): (usize, &EdgeShape),
@@ -489,10 +358,7 @@ fn coincident_partners(
     singular: &BTreeSet<usize>,
     budget: &WorkBudget,
 ) -> std::collections::BTreeMap<usize, (usize, bool)> {
-    let mut shapes: std::collections::BTreeMap<usize, EdgeShape> =
-        std::collections::BTreeMap::new();
-    let mut cells: std::collections::BTreeMap<[i64; 3], Vec<usize>> =
-        std::collections::BTreeMap::new();
+    let mut shapes = Vec::new();
     for (edge, list) in uses.iter().enumerate() {
         let geometry = &model.edges[edge].geometry;
         if list.len() != 1
@@ -501,46 +367,38 @@ fn coincident_partners(
         {
             continue;
         }
-        let Some(shape) = EdgeShape::of(geometry) else {
-            continue;
-        };
-        let Some(cell) = end_cell(shape.ends[0]) else {
-            continue;
-        };
-        cells.entry(cell).or_default().push(edge);
-        shapes.insert(edge, shape);
-    }
-    let mut candidates: Vec<(f64, usize, usize, bool)> = Vec::new();
-    'edges: for (edge, shape) in &shapes {
-        let [start, end] = shape.ends;
-        let mut near: BTreeSet<usize> = BTreeSet::new();
-        for point in [start, end] {
-            let Some(cell) = end_cell(point) else {
-                continue;
-            };
-            for neighbour in neighbour_cells(cell) {
-                near.extend(cells.get(&neighbour).into_iter().flatten().copied());
-            }
+        if let Some(shape) = EdgeShape::of(geometry) {
+            shapes.push((edge, shape));
         }
-        for other in near.range(edge + 1..) {
+    }
+    let starts =
+        PointGrid::<Vec3, 3>::of(ENDPOINT_TOLERANCE, shapes.iter().map(|(_, it)| it.ends[0]));
+    let mut candidates: Vec<(f64, usize, usize, bool)> = Vec::new();
+    'edges: for (number, (edge, shape)) in shapes.iter().enumerate() {
+        let [start, end] = shape.ends;
+        let near = [start, end].map(|point| starts.near(point));
+        let near = near.iter().flatten().copied().collect::<BTreeSet<_>>();
+        for later in near.range(number + 1..) {
             if !budget.charge() {
                 break 'edges;
             }
-            let other_shape = &shapes[other];
-            let [other_start, other_end] = other_shape.ends;
-            let forward = distance(start, other_start).max(distance(end, other_end));
-            let backward = distance(start, other_end).max(distance(end, other_start));
-            if forward.min(backward) > ENDPOINT_TOLERANCE {
-                continue;
-            }
-            let same = if forward.max(backward) <= ENDPOINT_TOLERANCE {
-                let [early, .., late] = other_shape.interior.as_slice() else {
-                    continue;
-                };
-                let probe = shape.interior[0];
-                distance(probe, *early) <= distance(probe, *late)
-            } else {
-                forward <= backward
+            let (other, other_shape) = &shapes[*later];
+            let misses = EndMisses::new(
+                shape.ends.map(Point3::from),
+                other_shape.ends.map(Point3::from),
+            );
+            let same = match misses.within(ENDPOINT_TOLERANCE) {
+                None => continue,
+                Some(EndOrder::Along) => true,
+                Some(EndOrder::Against) => false,
+                Some(EndOrder::Either) => {
+                    let [early, .., late] = other_shape.interior.as_slice() else {
+                        continue;
+                    };
+                    let probe = shape.interior[0].into();
+                    sense_from_inside(probe, [(*early).into(), (*late).into()])
+                        != Some(Sense::Reversed)
+                }
             };
             let matched = shape
                 .interior
@@ -555,7 +413,10 @@ fn coincident_partners(
             let gap = if matched <= ENDPOINT_TOLERANCE {
                 matched
             } else {
-                if !budget.charge_by(PARTNER_COINCIDENCE_WORK) {
+                // The searches from the samples of both curves.
+                let charged = usize::try_from(NEAREST_POINT_WORK)
+                    .is_ok_and(|search| budget.charge_by(2 * PARTNER_FRACTIONS.len() * search));
+                if !charged {
                     break 'edges;
                 }
                 let Some(gap) = coincidence_gap(model, (*edge, shape), (*other, other_shape))
@@ -564,7 +425,7 @@ fn coincident_partners(
                 };
                 gap
             };
-            let ends = if same { forward } else { backward };
+            let ends = if same { misses.along } else { misses.against };
             candidates.push((gap.max(ends), *edge, *other, same));
         }
     }
@@ -582,10 +443,6 @@ fn coincident_partners(
     partners
 }
 
-/// Chooses `reversed` for every face so that the uses of each two-use edge
-/// run opposite ways, then turns closed components outward. Returns the
-/// number of two-use edges whose constraint cannot hold and the coincident
-/// partners of single-use edges.
 fn orient(
     model: &ExactModel,
     faces: &mut [FaceTopology],
@@ -593,55 +450,41 @@ fn orient(
     budget: &WorkBudget,
 ) -> (usize, std::collections::BTreeMap<usize, (usize, bool)>) {
     let uses = edge_uses(model, faces);
-    let mut seam_conflicts = 0;
-    let mut shared = Vec::new();
-    for list in &uses {
-        let [(a, along_a), (b, along_b)] = list.as_slice() else {
-            continue;
-        };
-        if a == b {
-            if along_a == along_b {
-                seam_conflicts += 1;
-            }
-            continue;
-        }
-        shared.push((*a, *b, along_a == along_b));
-    }
-    let mut reversed: Vec<bool> = faces.iter().map(|face| face.reversed).collect();
-    let (component_of, components, shared_conflicts) =
-        propagate(faces.len(), &shared, &mut reversed);
+    let shared = uses.iter().filter_map(|list| match list.as_slice() {
+        [(a, along_a), (b, along_b)] => Some((*a, *b, along_a == along_b)),
+        _ => None,
+    });
+    let stated: Vec<Option<bool>> = faces.iter().map(|face| Some(face.reversed)).collect();
+    let components = disjoint_set::flips(&stated, shared);
     let partners = coincident_partners(model, &uses, singular, budget);
-    let mut linked = Vec::new();
-    for (edge, (class, same)) in &partners {
+    let linked = partners.iter().filter_map(|(edge, (class, same))| {
         let ([(a, along_a)], [(b, along_b)]) = (uses[*class].as_slice(), uses[*edge].as_slice())
         else {
-            continue;
+            return None;
         };
-        let differ = *along_a == (*along_b == *same);
-        let (left, right) = (component_of[*a], component_of[*b]);
-        if left != right {
-            linked.push((left, right, differ != (reversed[*a] != reversed[*b])));
-        }
-    }
-    let mut component_flip = vec![false; components.len()];
-    let (group_of, groups, _) = propagate(components.len(), &linked, &mut component_flip);
-    for (face, flag) in reversed.iter_mut().enumerate() {
-        *flag = *flag != component_flip[component_of[face]];
-    }
-    for (face, flag) in faces.iter_mut().zip(&reversed) {
-        face.reversed = *flag;
+        let apart = *along_a == (*along_b == *same);
+        let (left, right) = (components.groups[*a], components.groups[*b]);
+        (left != right).then_some((
+            left,
+            right,
+            apart != (components.flipped[*a] != components.flipped[*b]),
+        ))
+    });
+    let bodies = disjoint_set::flips(&vec![None; faces.len()], linked);
+    let group_of = |face: usize| bodies.groups[components.groups[face]];
+    let mut members: Vec<Vec<usize>> = vec![Vec::new(); faces.len()];
+    for (index, face) in faces.iter_mut().enumerate() {
+        face.reversed = components.flipped[index] != bodies.flipped[components.groups[index]];
+        members[group_of(index)].push(index);
     }
     let classes = class_uses(&uses, &partners);
-    let mut closed_classes: Vec<usize> = groups.iter().map(|_| 0).collect();
+    let mut closed_classes = vec![0_usize; faces.len()];
     let mut open_classes = closed_classes.clone();
     for (edge, list) in classes.iter().enumerate() {
         if singular.contains(&edge) {
             continue;
         }
-        let owners: BTreeSet<usize> = list
-            .iter()
-            .map(|(face, _)| group_of[component_of[*face]])
-            .collect();
+        let owners: BTreeSet<usize> = list.iter().map(|(face, _)| group_of(*face)).collect();
         for owner in &owners {
             if list.len() == 2 && owners.len() == 1 {
                 closed_classes[*owner] += 1;
@@ -650,7 +493,7 @@ fn orient(
             }
         }
     }
-    for (group, members) in groups.iter().enumerate() {
+    for (group, group_faces) in members.iter().enumerate() {
         let encloses = closed_classes[group] > 0
             && open_classes[group]
                 .checked_mul(OPEN_CLASS_DIVISOR)
@@ -658,12 +501,8 @@ fn orient(
         if !encloses {
             continue;
         }
-        let group_faces: Vec<usize> = members
-            .iter()
-            .flat_map(|component| components[*component].iter().copied())
-            .collect();
-        if let Some(outward) = outward(model, faces, &group_faces) {
-            for face in &group_faces {
+        if let Some(outward) = outward(model, faces, group_faces) {
+            for face in group_faces {
                 if !outward {
                     faces[*face].reversed = !faces[*face].reversed;
                 }
@@ -671,11 +510,10 @@ fn orient(
             }
         }
     }
-    (shared_conflicts + seam_conflicts, partners)
+    let conflicts = components.conflicts.len();
+    (conflicts, partners)
 }
 
-/// Unit normal of the domain surface of `face` at `uv`, from central
-/// differences.
 pub(crate) fn domain_normal(
     model: &ExactModel,
     face: usize,
@@ -698,8 +536,6 @@ pub(crate) fn domain_normal(
     (length > 0.0 && length.is_finite()).then(|| scale(normal, length.recip()))
 }
 
-/// Domain samples of a face: loop polygon points and an interior grid of
-/// each classified region.
 fn face_samples(face: &FaceTopology) -> Vec<Vec2> {
     let mut samples = Vec::new();
     for topology in &face.loops {
@@ -756,7 +592,6 @@ fn face_samples(face: &FaceTopology) -> Vec<Vec2> {
     samples
 }
 
-/// Directions whose extreme points vote on the side of a closed component.
 const SIDE_DIRECTIONS: [Vec3; 6] = [
     [1.0, 0.0, 0.0],
     [-1.0, 0.0, 0.0],
@@ -766,8 +601,6 @@ const SIDE_DIRECTIONS: [Vec3; 6] = [
     [0.0, 0.0, -1.0],
 ];
 
-/// Whether the current sides of `component` face outward: the majority of
-/// the decided votes of [`side_votes`].
 fn outward(model: &ExactModel, faces: &[FaceTopology], component: &[usize]) -> Option<bool> {
     let votes = side_votes(model, faces, component);
     let outward = votes.iter().filter(|vote| **vote == Some(true)).count();
@@ -779,10 +612,6 @@ fn outward(model: &ExactModel, faces: &[FaceTopology], component: &[usize]) -> O
     }
 }
 
-/// One vote per direction `d` of [`SIDE_DIRECTIONS`]: at the sample that
-/// lies farthest along `d`, an outward face normal `n` has `n·d ≥ 0`. A
-/// vote is absent when no sample there has `|n·d|` of at least
-/// [`SIDE_DECISION`].
 fn side_votes(
     model: &ExactModel,
     faces: &[FaceTopology],

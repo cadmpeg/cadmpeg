@@ -34,7 +34,7 @@ fn decode_parameters(records: &[(u32, &str, &str)]) -> DecodeResult {
                 .is_some()
         );
     }
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
@@ -59,6 +59,7 @@ fn parameters(decoded: &DecodeResult) -> Vec<crate::design::parameters::Paramete
         &crate::design::parameters::Inputs {
             parameters: &native.design_parameters,
             owners: &native.design_parameter_owners,
+            companions: &native.design_parameter_companions,
             scopes: &native.design_parameter_scopes,
             ordinals: crate::design::features::ordinals(
                 &native.design_parameter_scopes,

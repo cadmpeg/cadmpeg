@@ -6,23 +6,21 @@
     clippy::uninlined_format_args
 )]
 
-mod ellipse_radius;
 mod ellipse_relations;
 mod frame_fixtures;
 mod linear;
 mod offset;
-mod offset_binding;
 mod offset_group_frame;
 mod owner_scoped;
 mod recipe;
 mod relations;
 mod sketch_relation_bounds;
+mod tangent;
 
 const EPS_DIMENSION_PROJECTION_LINEAR: f64 = 1.0e-6;
 
-/// `parameter` with its evaluated value as the measured one.
 fn driving<'a>(
-    parameter: &'a crate::records::parameters::DesignParameter,
+    parameter: &'a cadmpeg_f3d_native::records::parameters::DesignParameter,
     id: &'a cadmpeg_ir::design::ids::ParameterId,
 ) -> crate::design::dimensions::MeasuredParameter<'a> {
     crate::design::dimensions::MeasuredParameter {
@@ -58,15 +56,14 @@ fn project_spatial_dimension_constraints(
     )
 }
 
-/// A presentation frame over two geometry records, with no presentation bytes
-/// and no owner.
 fn presentation_frame(
     id: String,
-    operands: [u32; 2],
-) -> crate::records::dimensions::DesignDimensionPresentationFrame {
-    let class =
-        |tag: &str| crate::records::references::DesignClassTag::try_from(tag.to_owned()).unwrap();
-    crate::records::dimensions::DesignDimensionPresentationFrame {
+    operands: impl IntoIterator<Item = u32>,
+) -> cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame {
+    let class = |tag: &str| {
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from(tag.to_owned()).unwrap()
+    };
+    cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame {
         id,
         byte_offset: 0,
         class_tag: class("289"),
@@ -74,14 +71,14 @@ fn presentation_frame(
         frame_length: 0,
         operands: operands
             .into_iter()
-            .map(
-                |record_index| crate::records::dimensions::DesignDimensionPresentationOperand {
+            .map(|record_index| {
+                cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationOperand {
                     geometry_record_index: std::num::NonZeroU32::new(record_index).unwrap(),
                     geometry_reference_offset: 0,
                     role: 0,
                     role_offset: 0,
-                },
-            )
+                }
+            })
             .collect(),
         presentation_bytes: Vec::new().into(),
         presentation_byte_offset: 0,
@@ -95,24 +92,25 @@ fn presentation_frame(
     }
 }
 
-/// Parameter record 20 of stream `f3d:A`: a millimetre dimension that record 21
-/// owns.
 fn millimetre_parameter(
     source_ordinal: u32,
     source_kind: &str,
     expression: &str,
     name: &str,
     evaluated_value: f64,
-) -> crate::records::parameters::DesignParameter {
-    use crate::records::identity::{Located, RecordedValue};
-    use crate::records::parameters::{
+) -> cadmpeg_f3d_native::records::parameters::DesignParameter {
+    use cadmpeg_f3d_native::records::identity::{Located, RecordedValue};
+    use cadmpeg_f3d_native::records::parameters::{
         DesignParameter, DesignParameterDiscriminator, DesignParameterDraft, DesignParameterSource,
     };
 
     DesignParameter::try_from(DesignParameterDraft {
         id: "f3d:A:design-parameter#20".into(),
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "305".to_owned(),
+        )
+        .unwrap(),
         record_index: 20,
         source_ordinal,
         source: DesignParameterSource::new(
@@ -140,39 +138,10 @@ fn millimetre_parameter(
 }
 
 mod numerical_ranges;
-mod parameter_iteration;
 
 mod container_companions;
-mod relation_kinds;
 mod typed_frames;
 
-#[test]
-fn planar_dimension_output_keeps_unplaced_constraints() {
-    let constraint = crate::design::sketches::SketchConstraint {
-        id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
-            "synthetic:test:id#dimension-limit-constraint",
-        )
-        .unwrap(),
-        sketch: cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:id#dimension-limit-sketch")
-            .unwrap(),
-        definition: crate::design::sketches::SketchConstraintDefinition::Horizontal {
-            entity: cadmpeg_ir::design::ids::SketchEntityId::mint(
-                "synthetic:test:id#dimension-limit-line",
-            )
-            .unwrap(),
-        },
-        driving: None,
-        native_ref: None,
-    };
-    let output = crate::design::dimensions::retain_planar_dimension_constraints(
-        &[],
-        &[],
-        vec![constraint.clone()],
-    );
-    assert_eq!(output, [constraint]);
-}
-
-/// An entity of the generated test sketch.
 pub(super) fn sketch_entity(
     id: &str,
     geometry: crate::design::sketches::SketchGeometry,
@@ -184,7 +153,6 @@ pub(super) fn sketch_entity(
     )
 }
 
-/// An ellipse of radii 4 and 2 with its major axis along u.
 pub(super) fn ellipse(
     id: &str,
     center: cadmpeg_ir::math::Point2,

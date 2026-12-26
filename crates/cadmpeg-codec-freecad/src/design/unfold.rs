@@ -20,25 +20,20 @@ use super::feature::ReadFeature;
 use super::operand::{Links, ReadSelection, ReadTarget};
 use super::{property, ObjectRecord, PropertyRecord};
 
-/// A flat pattern, or why it stays native.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadUnfold {
-    /// The scalar properties of the object, by name.
     pub(super) parameters: BTreeMap<NonBlankString, String>,
     pub(super) flat: Result<ReadFlat, &'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadFlat {
-    /// The `baseObject` property: the face that stays in place.
     pub(super) face: ReadSelection,
     pub(super) k_factor: FiniteReal,
-    /// Whether the object draws the flat pattern in sketches of the document.
     pub(super) sketches: bool,
 }
 
 impl ReadFlat {
-    /// The feature whose result the flat pattern unfolds.
     pub(super) fn folded(&self) -> Option<&FeatureId> {
         match self.face.links.first()?.as_ref()?.target.as_ref()? {
             ReadTarget::Feature(feature) => Some(feature),
@@ -47,7 +42,6 @@ impl ReadFlat {
     }
 }
 
-/// Whether `object` is a flat pattern of the `SheetMetal` add-on.
 pub(super) fn is_unfold(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
     bend_wall::is_command(object, properties, "SheetMetalUnfoldCmd", "SMUnfold")
 }
@@ -107,9 +101,6 @@ fn read_flat(
     }))
 }
 
-/// Each feature that builds on the result of another object, with that object.
-/// A `PartDesign` feature names it in `BaseFeature`, and a feature of the
-/// `SheetMetal` add-on in `baseObject` too.
 pub(super) fn bases<'a>(
     properties: &'a [PropertyRecord],
     features: &[ReadFeature],
@@ -135,9 +126,6 @@ pub(super) fn bases<'a>(
     bases
 }
 
-/// Whether the flat pattern `feature` of `object` is beside the folded history
-/// of a Body of `bodies`, which holds the feature it unfolds. It is a step of
-/// that history where another feature of the Body builds on it (`bases`).
 pub(super) fn placed(
     feature: &FeatureId,
     object: &str,
@@ -167,12 +155,66 @@ pub(super) fn placed(
 const NO_SHAPE: &str = "its shape or that of the folded part is not decoded";
 const NO_FACE: &str = "the face it keeps in place is not planar";
 const NO_BEND: &str = "a bend at the face it keeps in place is not read";
+const NO_FURTHER_BEND: &str = "a bend beyond a wall of the folded part is not read";
 const NO_MATCH: &str = "its stored shape does not agree with its properties";
 
+#[derive(Clone, Copy)]
+struct Motion {
+    from: Point3,
+    to: Point3,
+    axes: [[Vector3; 2]; 3],
+}
+
+impl Motion {
+    fn none(at: Point3) -> Self {
+        Self {
+            from: at,
+            to: at,
+            axes: [
+                Vector3::new(1.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+            ]
+            .map(|axis| [axis; 2]),
+        }
+    }
+
+    fn vector(&self, vector: Vector3) -> Vector3 {
+        let [first, second, third] = self
+            .axes
+            .map(|[folded, flat]| flat.scale(vector.dot(folded)));
+        first + second + third
+    }
+
+    fn point(&self, point: Point3) -> Point3 {
+        self.to
+            .translated(self.vector(point.vector_from(self.from)), 1.0)
+    }
+
+    fn beyond(&self, bend: &Bend<'_>) -> Option<Self> {
+        let along = bend.line[1].vector_from(bend.line[0]).unit()?;
+        let through = bend.through.unit()?;
+        let turned = (bend.through + bend.across[1] - bend.across[0]).unit()?;
+        let outward = self.vector(bend.outward);
+        Some(Self {
+            from: bend.line[0].translated(bend.across[0], 1.0),
+            to: self.point(bend.line[0]).translated(outward, bend.developed),
+            axes: [
+                [along, self.vector(along)],
+                [bend.beyond, outward],
+                [turned, self.vector(through)],
+            ],
+        })
+    }
+}
+
+struct Followed<'a> {
+    face: &'a str,
+    from: Option<&'a str>,
+    motion: Motion,
+}
+
 impl<'a> StoredShapes<'a> {
-    /// Compares `flat` with the shape of `object`: the face it keeps in place,
-    /// the one thickness of the flat sheet, and the free corners of each wall
-    /// that a bend joins to that face.
     pub(super) fn settle_flat(&self, object: &str, flat: &ReadFlat) -> Result<(), &'static str> {
         let (part, numbers) = bend_wall::element_numbers(&flat.face, "Face").ok_or(NO_FACE)?;
         let (shape, _) = self.shape(part).ok_or(NO_SHAPE)?;
@@ -197,30 +239,55 @@ impl<'a> StoredShapes<'a> {
         }
         let through = normal.scale(depth.ok_or(NO_MATCH)?);
 
-        for edge in self.face_edges.get(face).into_iter().flatten() {
-            if !self.starts_bend(edge, normal).ok_or(NO_BEND)? {
-                continue;
+        let mut seen = BTreeSet::from([face]);
+        let mut open = vec![Followed {
+            face,
+            from: None,
+            motion: Motion::none(origin),
+        }];
+        while let Some(Followed { face, from, motion }) = open.pop() {
+            let unread = if from.is_some() {
+                NO_FURTHER_BEND
+            } else {
+                NO_BEND
+            };
+            for edge in self.bend_edges(face, from).ok_or(unread)? {
+                let bend = self.bend(shape, edge, flat.k_factor.get()).ok_or(unread)?;
+                if (motion.vector(bend.through) - through).norm() > EPS_VERTEX_MM {
+                    return Err(NO_MATCH);
+                }
+                let motion = motion.beyond(&bend).ok_or(unread)?;
+                let walls = self.walls(&bend);
+                let mut shown = false;
+                for wall in walls {
+                    let corners = self.flat_vertices(wall);
+                    shown |= !corners.is_empty()
+                        || self
+                            .bend_edges(wall, Some(bend.face))
+                            .is_some_and(|edges| !edges.is_empty());
+                    compared.extend(corners.into_iter().map(|corner| motion.point(corner)));
+                    if seen.insert(wall) {
+                        open.push(Followed {
+                            face: wall,
+                            from: Some(bend.face),
+                            motion,
+                        });
+                    }
+                }
+                if !shown {
+                    return Err(NO_MATCH);
+                }
             }
-            let bend = self.bend(shape, edge, flat.k_factor.get()).ok_or(NO_BEND)?;
-            let corners = self.free_corners(&bend);
-            if (bend.through - through).norm() > EPS_VERTEX_MM || corners.is_empty() {
-                return Err(NO_MATCH);
-            }
-            compared.extend(corners);
         }
         (!compared.is_empty() && compared.iter().all(|vertex| holds(vertices, *vertex)))
             .then_some(())
             .ok_or(NO_MATCH)
     }
 
-    /// The faces that edge `edge` bounds.
     fn neighbours(&self, edge: &str) -> impl Iterator<Item = &'a str> + '_ {
         self.edge_faces.get(edge).into_iter().flatten().copied()
     }
 
-    /// The vertices of planar face `face` that are on no curved face. The flat
-    /// state joins the planes on both sides of a bend, so a vertex on a bend is
-    /// no vertex of it.
     fn flat_vertices(&self, face: &str) -> Vec<Point3> {
         let curved = self
             .face_edges
@@ -240,10 +307,6 @@ impl<'a> StoredShapes<'a> {
             .collect()
     }
 
-    /// Whether a bend starts at edge `edge` of a planar face with `normal`. A
-    /// closed edge and an edge of a face perpendicular to the planar face, a
-    /// side or the wall of a hole, start none. `None` where another surface
-    /// joins the edge.
     fn starts_bend(&self, edge: &str, normal: Vector3) -> Option<bool> {
         let Some([start, end]) = self.ends(edge) else {
             return Some(false);
@@ -276,9 +339,24 @@ impl<'a> StoredShapes<'a> {
         Some(starts)
     }
 
-    /// Where the flat state puts the vertices of the wall beyond `bend`, on the
-    /// face of its line.
-    fn free_corners(&self, bend: &Bend<'_>) -> Vec<Point3> {
+    fn bend_edges(&self, face: &str, from: Option<&str>) -> Option<Vec<&'a str>> {
+        let normal = self.plane_normal(face)?;
+        let mut edges = Vec::new();
+        for edge in self.face_edges.get(face).into_iter().flatten().copied() {
+            if from.is_some_and(|from| self.neighbours(edge).any(|face| face == from)) {
+                continue;
+            }
+            match self.starts_bend(edge, normal) {
+                Some(true) => edges.push(edge),
+                Some(false) => {}
+                None if from.is_some() => {}
+                None => return None,
+            }
+        }
+        Some(edges)
+    }
+
+    fn walls(&self, bend: &Bend<'_>) -> BTreeSet<&'a str> {
         let end = bend.line[0].translated(bend.across[0], 1.0);
         let along = bend.line[1].vector_from(bend.line[0]);
         let is_wall = |face: &str| {
@@ -291,24 +369,15 @@ impl<'a> StoredShapes<'a> {
                         .all(|vertex| vertex.vector_from(end).dot(normal).abs() <= EPS_VERTEX_MM)
             })
         };
-        let walls = self
-            .face_edges
+        self.face_edges
             .get(bend.face)
             .into_iter()
             .flatten()
             .flat_map(|edge| self.neighbours(edge))
             .filter(|face| is_wall(face))
-            .collect::<BTreeSet<_>>();
-        walls
-            .into_iter()
-            .flat_map(|wall| self.flat_vertices(wall))
-            .map(|vertex| {
-                let offset = vertex.vector_from(end);
-                let height = offset.dot(bend.beyond);
-                bend.line[0]
-                    .translated(offset - bend.beyond.scale(height), 1.0)
-                    .translated(bend.outward, bend.developed + height)
-            })
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests;

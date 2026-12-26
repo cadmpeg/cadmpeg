@@ -51,7 +51,6 @@ pub struct PrimaryRecords<'a> {
     source: &'a [u8],
     version: BaseVersion,
     header: Header,
-    /// The field list of each node type the sequence declares.
     schemas: BTreeMap<u16, Rc<SchemaPlan>>,
     records: Vec<PrimaryRecord>,
     end: PrimaryEnd,
@@ -59,7 +58,6 @@ pub struct PrimaryRecords<'a> {
     assumed: Option<AssumedSchema>,
 }
 
-/// The field-list state that one transmit header selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Header {
     pub(super) version: BaseVersion,
@@ -68,30 +66,20 @@ pub(super) struct Header {
     pub(super) assumed: Option<AssumedSchema>,
 }
 
-/// The node sequence a transmit-form header introduces.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Sequence {
-    /// A partition or plain transmit body.
     Transmit,
-    /// A `MESH FILE` sequence.
     Mesh,
 }
 
-/// One parsed transmit-header reading.
 pub(super) enum HeaderRead {
-    /// The header names an established base the reading admits.
     Framed(Header, usize),
-    /// The header names a numeric base without established field lists.
     UnestablishedBase {
         base: u32,
         body_offset: usize,
         embedded: bool,
     },
-    /// A direct token names a schema without established field lists; the
-    /// header frames with the assumed list set when the node sequence ends
-    /// at its terminator.
     Assumed(Header, usize),
-    /// The payload is not a primary stream this reading admits.
     NotPrimary,
 }
 
@@ -117,7 +105,6 @@ pub enum PrimaryRead<'a> {
     NotPrimary,
 }
 
-/// Reads the transmit-form header.
 pub(super) fn header(stream: &[u8], sequence: Sequence) -> HeaderRead {
     use crate::xt::stream::DescriptionKind;
     let Some(parsed) = crate::xt::stream::read(stream, crate::xt::stream::TransmitForm::Transmit)
@@ -154,10 +141,6 @@ pub(super) fn header(stream: &[u8], sequence: Sequence) -> HeaderRead {
     )
 }
 
-/// The framing a transmit-form schema token selects for a node sequence at
-/// `offset`.
-///
-/// `maximum` is the embedded-form maximum node type.
 fn schema_header(token: &str, embedded: bool, maximum: Option<u16>, offset: usize) -> HeaderRead {
     match SchemaBase::parse(token) {
         None => HeaderRead::NotPrimary,
@@ -202,15 +185,12 @@ fn schema_header(token: &str, embedded: bool, maximum: Option<u16>, offset: usiz
 }
 
 impl PrimaryRecord {
-    /// The node's byte range in the stream.
     #[must_use]
     pub(crate) fn range(&self) -> Range<usize> {
         self.range.clone()
     }
 }
 
-/// Pointer-class edits that keep a base field's role: node type, field name,
-/// base class, and edited class.
 const ROLE_PRESERVING_CLASS_EDITS: [(u16, &str, u16, u16); 1] = [(12, "owner", 101, 1040)];
 
 fn keeps_pointer_role(kind: u16, actual: &SchemaField, base: &BorrowedField<'_>) -> bool {
@@ -223,8 +203,6 @@ fn keeps_pointer_role(kind: u16, actual: &SchemaField, base: &BorrowedField<'_>)
         ))
 }
 
-/// Whether a node's effective field list starts with fields encoded as the
-/// base fields of its type, each in its base role.
 fn has_base_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
     let kind = record.definition.kind;
     let Some(expected) = base::fields(version, kind) else {
@@ -245,7 +223,6 @@ fn has_base_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
             })
 }
 
-/// The BODY effective field list with both lattice fields.
 const MESH_BODY_FIELDS: [&str; 36] = [
     "highest_node_id",
     "attributes_features",
@@ -285,12 +262,6 @@ const MESH_BODY_FIELDS: [&str; 36] = [
     "mesh_offset_data",
 ];
 
-/// Whether a BODY's effective field list is the 33-, 34-, 35-, or 36-field
-/// list: [`MESH_BODY_FIELDS`] without both lattice fields and
-/// `mesh_offset_data`, without both lattice fields, without
-/// `boundary_lattice`, or whole. Each base field keeps its base encoding and
-/// role; each other field is a transmitted scalar integer
-/// (`index_map_offset`, `lowest_node_id`) or pointer.
 fn has_mesh_body_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
     let kind = record.definition.kind;
     if kind != super::node_type::BODY {
@@ -394,16 +365,6 @@ impl<'a> PrimaryRecords<'a> {
         }
     }
 
-    /// Reads one stream's primary node sequence, distinguishing an
-    /// unestablished schema base from a payload that is not a primary stream.
-    ///
-    /// The transmit header gates match [`Self::read`]. A header whose schema
-    /// token's last component is a decimal base without established field
-    /// lists returns [`PrimaryRead::UnestablishedBase`] without framing.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when an embedded field name is outside printable ASCII.
     pub(crate) fn read_source(stream: &'a [u8]) -> Result<PrimaryRead<'a>, CodecError> {
         Self::read_sequence(stream, Sequence::Transmit)
     }
@@ -502,10 +463,6 @@ impl<'a> PrimaryRecords<'a> {
         }))
     }
 
-    /// Whether the node sequence reached its end.
-    ///
-    /// A terminator ends the sequence. A carrier-form stream that states no
-    /// terminator also ends when the walk consumes every byte of the stream.
     #[must_use]
     pub(crate) fn is_complete(&self) -> bool {
         match &self.end {
@@ -517,9 +474,6 @@ impl<'a> PrimaryRecords<'a> {
             }
         }
     }
-    /// The node that starts at `offset`, read with the field lists the
-    /// sequence declares before its end. `None` where no complete node of a
-    /// declared or declaring type starts there.
     #[must_use]
     pub(crate) fn read_at(&self, offset: usize) -> Option<PrimaryRecord> {
         let mut view = View::over_retained(self.source);
@@ -532,14 +486,12 @@ impl<'a> PrimaryRecords<'a> {
     }
 }
 
-/// What one read at a node start finds.
 enum Step {
     Record(PrimaryRecord),
     Terminator,
     Stop(StopReason),
 }
 
-/// Read the node, or the terminator, that starts at the view's position.
 fn step(
     view: &mut View<'_>,
     header: Header,
@@ -626,14 +578,6 @@ fn step(
     }))
 }
 
-/// Skip the first-use byte that the embedded carrier form repeats on every
-/// typed node of base 11000.
-///
-/// The carrier form stores `ff` before every typed node, where the base grammar
-/// writes it only at the first instance of a type. An emitted node identity is
-/// a one-word cell, so a `ff` byte at the identity position is the repeated
-/// marker. A type with a variable field reads a count before its identity, so
-/// the byte before it can be that count and the skip does not apply.
 fn skip_repeated_marker(
     view: &mut View<'_>,
     version: BaseVersion,

@@ -11,9 +11,10 @@
 //! A face with a loop that is not one circle keeps the stored frame, as does
 //! a torus.
 
+use cadmpeg_core::decode::extend_unique;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::{parallel, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{LoopId, SurfaceId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Face;
@@ -21,20 +22,10 @@ use cadmpeg_ir::topology::Face;
 use super::face_emit::ModelTables;
 use super::{FastMap, FastSet};
 
-/// The spheres to write in another frame, by surface.
-///
-/// A sphere is turned only where no record depends on its stored parameters:
-/// it has one face, it supports no construction, and no loop of the face
-/// states a parameter-space curve.
 pub(super) fn turned_spheres<'a>(tables: &ModelTables<'a>) -> FastMap<&'a str, SphereSurface> {
-    // `None` marks a surface that more than one face uses.
     let mut faces: FastMap<&'a str, Option<&'a Face>> = FastMap::default();
-    for face in &tables.ir.geometry.faces {
-        faces
-            .entry(face.surface.as_str())
-            .and_modify(|only| *only = None)
-            .or_insert(Some(face));
-    }
+    let stored = tables.ir.geometry.faces.iter();
+    extend_unique(&mut faces, stored.map(|face| (face.surface.as_str(), face)));
     let supports: FastSet<&str> = tables
         .procedural_surfaces
         .values()
@@ -59,8 +50,6 @@ pub(super) fn turned_spheres<'a>(tables: &ModelTables<'a>) -> FastMap<&'a str, S
         .collect()
 }
 
-/// The sphere of `face` in the frame of its first bounding circle, when each
-/// loop is a circle and none of them shares the sphere's axis.
 fn turned(tables: &ModelTables<'_>, face: &Face) -> Option<SphereSurface> {
     let SolvedSurfaceGeometry::Sphere(sphere) = tables
         .surfaces
@@ -70,20 +59,14 @@ fn turned(tables: &ModelTables<'_>, face: &Face) -> Option<SphereSurface> {
     else {
         return None;
     };
-    // A negative radius is normalized through the written chart of the sphere.
     if sphere.radius().get() < 0.0 {
         return None;
     }
     let mut first: Option<&CircleCurve> = None;
     for bound in face.loops.boundary()?.iter() {
         let rim = latitude_rim(tables, sphere.center().get(), bound)?;
-        let across = rim
-            .frame()
-            .axis()
-            .as_raw()
-            .cross(*sphere.frame().axis().as_raw())
-            .norm();
-        if across <= PARALLEL_SINE {
+        let axes = [*rim.frame().axis(), *sphere.frame().axis()];
+        if parallel::directions(axes[0], axes[1], PARALLEL_SINE).is_some() {
             return None;
         }
         first.get_or_insert(rim);
@@ -95,9 +78,6 @@ fn turned(tables: &ModelTables<'_>, face: &Face) -> Option<SphereSurface> {
     ))
 }
 
-/// The one circle that the loop `bound` runs on, when its axis passes through
-/// `center`, so that it is a circle of latitude of a sphere about `center`,
-/// and no coedge of the loop states a parameter-space curve.
 fn latitude_rim<'t>(
     tables: &'t ModelTables<'_>,
     center: Point3,
@@ -117,10 +97,10 @@ fn latitude_rim<'t>(
             return None;
         };
         let first = *rim.get_or_insert(circle);
-        let axis = *first.frame().axis().as_raw();
         if first.center().get().distance(circle.center().get()) > linear
             || (first.radius().get() - circle.radius().get()).abs() > linear
-            || axis.cross(*circle.frame().axis().as_raw()).norm() > PARALLEL_SINE
+            || parallel::directions(*first.frame().axis(), *circle.frame().axis(), PARALLEL_SINE)
+                .is_none()
         {
             return None;
         }
@@ -130,7 +110,6 @@ fn latitude_rim<'t>(
     (offset.cross(*rim.frame().axis().as_raw()).norm() <= linear).then_some(rim)
 }
 
-/// The largest sine of the angle between two axes taken as one.
 const PARALLEL_SINE: f64 = 1.0e-9;
 
 #[cfg(test)]

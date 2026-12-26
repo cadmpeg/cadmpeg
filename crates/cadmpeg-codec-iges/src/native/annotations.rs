@@ -10,12 +10,14 @@ use super::{collect_native_items, OverdeclaredCounts};
 
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::entities::annotation::{
-    classify, parameterized_curve_type, section_boundary_type, AnnotationKind,
+    classify, is_leader, is_witness_line, parameterized_curve_type, section_boundary_type,
+    AnnotationKind,
 };
 use crate::global::GlobalTable;
 use crate::graph::expectation::{ExpectationLabel, ReferenceExpectation};
 use crate::graph::ParameterResolver;
 use crate::parameter::ParameterRecord;
+use crate::profile::general_note_form_admitted;
 use cadmpeg_core::CodecError;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -194,9 +196,6 @@ fn entity_link_id(sequence: u32) -> String {
     format!("iges:entity:directory#{sequence}")
 }
 
-/// One admitted directory entry under construction: its record, its
-/// precomputed clamped primary end, and the resolver context the link
-/// builders read.
 struct Subject<'a> {
     sequence: u32,
     form: i64,
@@ -288,13 +287,12 @@ impl Subject<'_> {
     }
 
     fn note_link(&self, index: usize) -> Option<String> {
-        let sequence = self.record.and_then(|record| record.integer(index))?;
-        self.parameter_resolver
-            .resolve_type(self.sequence, index, sequence, 212, &[0])
-            .map(annotation_link_id)
+        self.named_target(index, ExpectationLabel::Type212GeneralNote, |target| {
+            target.entity_type == 212 && general_note_form_admitted(target.form)
+        })
+        .map(annotation_link_id)
     }
 
-    /// The pointer at `index`, resolved against the named expectation.
     fn named_target(
         &self,
         index: usize,
@@ -312,10 +310,8 @@ impl Subject<'_> {
     }
 
     fn leader_link(&self, index: usize) -> Option<String> {
-        self.named_target(index, ExpectationLabel::Type214Form1Through12, |target| {
-            target.entity_type == 214 && matches!(target.form, 1..=12)
-        })
-        .map(annotation_link_id)
+        self.named_target(index, ExpectationLabel::Type214Form1Through12, is_leader)
+            .map(annotation_link_id)
     }
 
     fn leader_list(
@@ -348,8 +344,7 @@ impl Subject<'_> {
 
     fn ordinate_link(&self, index: usize) -> Option<String> {
         self.named_target(index, ExpectationLabel::Type106Form40OrLeader, |target| {
-            (target.entity_type == 106 && target.form == 40)
-                || (target.entity_type == 214 && matches!(target.form, 1..=12))
+            is_witness_line(target) || is_leader(target)
         })
         .map(|sequence| {
             self.entries
@@ -551,16 +546,11 @@ fn general_symbol(
     let record = subject.record;
     let end = subject.primary_end;
     let declared_geometry_count = record.and_then(|record| record.integer(2));
-    // The leader count follows the declared geometry span, even when that
-    // span cannot be admitted. This preserves the second declaration without
-    // allowing an invalid count to alias a geometry pointer.
     let declared_leader_count_index = declared_geometry_count
         .and_then(|count| usize::try_from(count).ok())
         .and_then(|count| 3_usize.checked_add(count));
     let declared_leader_count = declared_leader_count_index
         .and_then(|index| record.and_then(|record| record.integer(index)));
-    // On any checked failure the tuple defaults to (0, 0, 0), so
-    // leader_count_index is read only when leader_count > 0 admitted it.
     let (geometry_count, leader_count_index, leader_count) = record
         .and_then(|record| record.count_with_stride_before(2, 1, end))
         .and_then(|geometry_count| {

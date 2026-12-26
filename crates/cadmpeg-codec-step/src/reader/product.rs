@@ -2,10 +2,11 @@
 //! STEP product prototypes, occurrence identity, and relative placement.
 
 use crate::ids::{key_word, kind};
-use std::collections::{btree_map, BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::{named_parameter, RecordExt, ValueExt};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::graph::{reached, Descent, Refusal};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::document::CadIr;
@@ -29,16 +30,14 @@ use super::StageOutcome;
 
 mod bodies;
 
-/// Occurrences that product expansion may add to the model. Expansion stops
-/// at the limit and reports one loss.
 // resource-cap: MAX_OCCURRENCES = 4
 pub(super) const MAX_OCCURRENCES: usize = 100_000;
-const PRODUCT_DEFINITION_FORMATION_TYPES: &[&str] = &[
+pub(super) const PRODUCT_DEFINITION_FORMATION_TYPES: &[&str] = &[
     "PRODUCT_DEFINITION_FORMATION",
     "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE",
     "FINAL_SOLUTION",
 ];
-const PRODUCT_DEFINITION_TYPES: &[&str] = &[
+pub(super) const PRODUCT_DEFINITION_TYPES: &[&str] = &[
     "PRODUCT_DEFINITION",
     "PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS",
     "DUCTING_SYSTEM",
@@ -59,17 +58,7 @@ const DRAWING_ITEM_OWNER_TYPES: &[&str] = &[
 pub(super) struct ProductData {
     pub(super) product_definition_ids_by_source: BTreeMap<u64, Vec<ProductDefinitionId>>,
     pub(super) product_definition_ids_by_shape: BTreeMap<u64, ProductDefinitionId>,
-    /// The product definition that each read `PRODUCT_DEFINITION` record
-    /// stands for.
     pub(super) prototypes_by_definition: BTreeMap<u64, ProductDefinitionId>,
-}
-
-/// How far the walk from the roots has reached a product definition.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Reached {
-    /// On the path from a root to the definition being walked.
-    OnPath,
-    Done,
 }
 
 fn join_product_references(ids: impl IntoIterator<Item = u64>) -> String {
@@ -164,8 +153,8 @@ pub(super) fn decode(
         }
     }
     let mut shape_bindings = shape_bindings(exchange, &definitions, topology, ctx)?;
-    // An assembly's shape representation places its components and holds
-    // no body of its own.
+    // ISO 10303-44 names the relating definition of a usage the assembly. Its
+    // shape representation places its components and holds no body of its own.
     let mut assemblies = HashSet::new();
     for (_, record) in exchange.entities("NEXT_ASSEMBLY_USAGE_OCCURRENCE") {
         if let Some(parent) = named_parameter(record, "NEXT_ASSEMBLY_USAGE_OCCURRENCE", 3)
@@ -292,10 +281,8 @@ pub(super) fn decode(
                     "{owner} omitted uncommitted shape body reference(s): {missing}"
                 )));
             }
-            if has_shape_binding
-                && bodies.is_empty()
-                && !definition.is_some_and(|definition| assemblies.contains(&definition))
-            {
+            let is_assembly = definition.is_some_and(|definition| assemblies.contains(&definition));
+            if has_shape_binding && bodies.is_empty() && !is_assembly {
                 losses.push(StepLossCode::DecodeWarning.note(format!(
                     "{owner} has a shape representation with no committed topology body"
                 )));
@@ -305,7 +292,11 @@ pub(super) fn decode(
                 definition.and_then(|definition| definition_units.get(&definition).cloned());
             ir.model.product_definitions.push(ProductDefinition {
                 id: product_definition_id.clone(),
-                kind: Some(ProductDefinitionKind::Part),
+                kind: Some(if is_assembly {
+                    ProductDefinitionKind::Assembly
+                } else {
+                    ProductDefinitionKind::Part
+                }),
                 source_name: name.as_deref().map(std::borrow::ToOwned::to_owned),
                 label: name.as_deref().map(std::borrow::ToOwned::to_owned),
                 description,
@@ -408,8 +399,6 @@ pub(super) fn decode(
             owned.entry(prototype.clone()).or_default();
         }
         _ => {
-            // Several top-level definitions: the file itself is the root, and
-            // it places each of them.
             let document = document_definition_id();
             let mut root = ProductDefinition::root(document.clone(), ExternalDocument::default());
             for (definition, prototype) in &roots {
@@ -438,8 +427,6 @@ pub(super) fn decode(
             owned.entry(document).or_default();
         }
     }
-    // The one top definition is the root, and so is a file's one product
-    // where no PRODUCT_DEFINITION can place it.
     let top = match (
         roots.as_slice(),
         ir.model.product_definitions.as_mut_slice(),
@@ -505,31 +492,23 @@ pub(super) fn decode(
         grouped.push(usage_id);
     }
     let had_roots = !roots.is_empty();
-    // The walk is iterative, so the session depth ceiling bounds the
-    // definition path length directly.
     let depth_limit = ctx.policy().limits.max_recursion_depth;
     let mut depth_truncated = Vec::new();
-    let mut reached = BTreeMap::<u64, Reached>::new();
+    let children = |definition: u64| {
+        usages_by_parent
+            .get(&definition)
+            .map_or(&[][..], Vec::as_slice)
+    };
+    let mut walk = Descent::new(depth_limit);
     'roots: for (root, _) in &roots {
         if output_truncated_at.is_some() {
             break;
         }
-        // Each frame is a definition, the length of its path, and its next
-        // usage.
-        let mut stack = vec![(*root, 1_usize, 0_usize)];
-        reached.insert(*root, Reached::OnPath);
-        while let Some(frame) = stack.last_mut() {
-            let (parent_definition, parent_length, next) = *frame;
-            let children = usages_by_parent
-                .get(&parent_definition)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            let Some(&usage_id) = children.get(next) else {
-                reached.insert(parent_definition, Reached::Done);
-                stack.pop();
-                continue;
-            };
-            frame.2 += 1;
+        walk.start(*root);
+        while let Some((parent_definition, next)) =
+            walk.next_edge(|definition| children(definition).len())
+        {
+            let usage_id = children(parent_definition)[next];
             if ambiguous_placements.contains_key(&usage_id) {
                 continue;
             }
@@ -545,23 +524,26 @@ pub(super) fn decode(
                 );
                 continue;
             };
-            if u64_from_index(parent_length) >= depth_limit {
-                depth_truncated.push(usage_id);
-                continue;
-            }
-            if reached.get(&usage.child_definition) == Some(&Reached::OnPath) {
-                exchange.lost().give_up_for(
-                    usage_id,
-                    Cause::Unreadable,
-                    &StepLossCode::DecodeWarning.note(format!(
-                        "NAUO #{usage_id} closes an assembly definition cycle"
-                    )),
-                );
-                continue;
-            }
             let Some(owner) = definition_prototypes.get(&parent_definition).cloned() else {
                 continue;
             };
+            match walk.enter(usage.child_definition) {
+                Ok(()) => {}
+                Err(Refusal::Depth) => {
+                    depth_truncated.push(usage_id);
+                    continue;
+                }
+                Err(Refusal::Cycle) => {
+                    exchange.lost().give_up_for(
+                        usage_id,
+                        Cause::Unreadable,
+                        &StepLossCode::DecodeWarning.note(format!(
+                            "NAUO #{usage_id} closes an assembly definition cycle"
+                        )),
+                    );
+                    continue;
+                }
+            }
             let id = OccurrenceId::from(ids::product(
                 kind!("occurrence"),
                 IdentityKey::from(usage_id),
@@ -585,10 +567,6 @@ pub(super) fn decode(
                 admitted_ir_entities,
                 "step_assembly_occurrence",
             )?;
-            if let btree_map::Entry::Vacant(entry) = reached.entry(usage.child_definition) {
-                entry.insert(Reached::OnPath);
-                stack.push((usage.child_definition, parent_length + 1, 0));
-            }
             typed.insert(usage_id);
         }
     }
@@ -604,7 +582,6 @@ pub(super) fn decode(
         ));
         match usage {
             Some(usage) => exchange.lost().give_up_for(usage, Cause::Undecoded, &why),
-            // The occurrence of a root definition has no source record.
             None => losses.push(why),
         }
     }
@@ -617,6 +594,29 @@ pub(super) fn decode(
                  product definition levels"
             ),
         );
+    }
+    let tops = definitions
+        .keys()
+        .copied()
+        .filter(|definition| !child_definitions.contains(definition));
+    let placed = reached(tops, |definition| {
+        children(definition)
+            .iter()
+            .map(|usage| usages[usage].child_definition)
+    });
+    if had_roots {
+        for (&usage_id, _) in usages
+            .iter()
+            .filter(|(_, usage)| !placed.contains(&usage.parent_definition))
+        {
+            exchange.lost().give_up_for(
+                usage_id,
+                Cause::Unreadable,
+                &StepLossCode::DecodeWarning.note(format!(
+                    "NAUO #{usage_id} is reached from no root product definition"
+                )),
+            );
+        }
     }
     if !had_roots && !usages.is_empty() {
         losses.push(
@@ -733,7 +733,7 @@ fn apply_body_placements(
     for (index, body) in ir.geometry.bodies.iter().enumerate() {
         body_indices.insert(body.id.clone(), index);
     }
-    let mut representation_cache = BTreeMap::new();
+    let mut represented = super::topology::representation_bodies::RepresentationBodies::default();
     let mut placements_by_body = BTreeMap::<BodyId, Vec<(u64, Transform)>>::new();
     let drawing_owned_items = drawing_owned_items(exchange, ctx)?;
     for (id, item) in exchange.entities("MAPPED_ITEM") {
@@ -752,14 +752,7 @@ fn apply_body_placements(
         if is_two_dimensional_mapping(origin, target, exchange) {
             continue;
         }
-        let body_ids = super::topology::representation_bodies(
-            representation,
-            exchange,
-            topology,
-            &mut representation_cache,
-            &mut BTreeSet::new(),
-            ctx,
-        )?;
+        let body_ids = represented.of(representation, exchange, topology, ctx)?;
         if body_ids.is_empty() {
             continue;
         }
@@ -774,10 +767,11 @@ fn apply_body_placements(
             }
             Err(error) => return Err(placement_error(error)),
         };
-        for body in body_ids {
-            let grouped = placements_by_body.entry(body).or_default();
-
-            grouped.push((id, transform));
+        for body in body_ids.iter() {
+            placements_by_body
+                .entry(body.clone())
+                .or_default()
+                .push((id, transform));
         }
     }
     for (body, placements) in placements_by_body {
@@ -888,18 +882,15 @@ fn shape_bindings(
         }
     }
     let mut result = BTreeMap::<u64, Vec<BodyId>>::new();
-    let ownership =
-        bodies::RepresentationOwnership::build(exchange, topology, &pds, definitions, ctx);
+    let ownership = bodies::RepresentationOwnership::build(exchange, topology, &pds, definitions);
     for record in exchange
         .records()
         .values()
         .filter(|record| record.partial("SHAPE_DEFINITION_REPRESENTATION").is_some())
     {
-        if let Some((definition, body_ids)) = shape_binding(record, &pds, definitions, &ownership)?
-        {
-            let grouped = result.entry(definition).or_default();
-
-            grouped.extend(body_ids);
+        if let Some((definition, representation)) = shape_binding(record, &pds, definitions) {
+            let bodies = ownership.bodies(definition, representation, ctx)?;
+            result.entry(definition).or_default().extend(bodies);
         }
     }
     Ok(result)
@@ -909,26 +900,16 @@ fn shape_binding(
     record: &RawRecord,
     pds: &BTreeMap<u64, u64>,
     definitions: &BTreeMap<u64, u64>,
-    ownership: &bodies::RepresentationOwnership<'_, '_>,
-) -> Result<Option<(u64, Vec<BodyId>)>, CodecError> {
-    let Some(shape) =
-        named_parameter(record, "SHAPE_DEFINITION_REPRESENTATION", 0).and_then(ValueExt::reference)
-    else {
-        return Ok(None);
-    };
-    let Some(&definition) = pds.get(&shape) else {
-        return Ok(None);
-    };
+) -> Option<(u64, u64)> {
+    let shape = named_parameter(record, "SHAPE_DEFINITION_REPRESENTATION", 0)
+        .and_then(ValueExt::reference)?;
+    let &definition = pds.get(&shape)?;
     if !definitions.contains_key(&definition) {
-        return Ok(None);
+        return None;
     }
-    let Some(representation) =
-        named_parameter(record, "SHAPE_DEFINITION_REPRESENTATION", 1).and_then(ValueExt::reference)
-    else {
-        return Ok(None);
-    };
-    let bodies = ownership.bodies(definition, representation)?;
-    Ok(Some((definition, bodies)))
+    let representation = named_parameter(record, "SHAPE_DEFINITION_REPRESENTATION", 1)
+        .and_then(ValueExt::reference)?;
+    Some((definition, representation))
 }
 
 fn definition_unit_systems(
@@ -1476,8 +1457,6 @@ fn product_definition_ir_id(
     }
 }
 
-/// The parameters of the `keyword` partial, or of a simple instance of one of
-/// its `subtypes`.
 fn subtype_parameters<'a>(
     record: &'a RawRecord,
     keyword: &str,
@@ -1492,15 +1471,13 @@ fn subtype_parameters<'a>(
         .map(|_| record.partials.first().parameters.as_slice())
 }
 
-fn product_definition_parameters(record: &RawRecord) -> Option<&[Value]> {
+pub(super) fn product_definition_parameters(record: &RawRecord) -> Option<&[Value]> {
     subtype_parameters(record, "PRODUCT_DEFINITION", PRODUCT_DEFINITION_TYPES)
 }
 
 #[cfg(test)]
 pub(crate) mod tests;
 
-/// The root definition where the file itself is the root: the document,
-/// which places the file's top definitions.
 pub(crate) fn document_definition_id() -> ProductDefinitionId {
     ProductDefinitionId::from(ids::product(kind!("product"), key_word!("document")))
 }

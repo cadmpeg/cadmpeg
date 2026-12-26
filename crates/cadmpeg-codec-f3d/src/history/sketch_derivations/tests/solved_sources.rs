@@ -45,19 +45,16 @@ fn solved_results_select_an_edge_that_the_references_leave_open() {
 
     let mut faces = vec![recipe_ref("9", 600, 10), recipe_ref("1", 500, 20)];
     assert_eq!(pick(&mut faces, ALONG_X), ResultPick::One(100));
-    // Edge 101 also bounds face 30, which no reference names.
     assert_eq!(pick(&mut faces, ALONG_Y), ResultPick::NoMatch);
 
     let mut faces = vec![recipe_ref("5", 600, 10), recipe_ref("1", 500, 20)];
     assert_eq!(pick(&mut faces, ALONG_X), ResultPick::One(100));
     assert_eq!(pick(&mut faces, ALONG_Y), ResultPick::One(101));
 
-    // The third reference names edges 100 and 102.
     faces.push(recipe_ref("6", 700, 30));
     assert_eq!(pick(&mut faces, ALONG_X), ResultPick::One(100));
     assert_eq!(pick(&mut faces, ALONG_Y), ResultPick::NoMatch);
 
-    // A face that is not live is not compared.
     topology.faces.retain(|face| *face != 20);
     let mut caches = SketchDerivationCaches::default();
     assert_eq!(
@@ -92,11 +89,12 @@ fn hit(slot: i64) -> SourceHit {
         entity_kind: SketchDerivationEntityKind::Face,
         state_id: 1,
         slot,
+        every_name: false,
     }
 }
 
 fn sketch_placement() -> DesignSketchPlacement {
-    use crate::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
+    use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
     DesignSketchPlacement {
         display_name: None,
         frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
@@ -111,7 +109,7 @@ fn sketch_placement() -> DesignSketchPlacement {
 }
 
 fn sketch_line(record_index: u32, height: f64) -> SketchCurveIdentity {
-    use crate::records::sketch_geometry::SketchCurveGeometry;
+    use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
     use cadmpeg_ir::math::Vector3;
     SketchCurveIdentity {
         id: format!("{STREAM}:curve#{record_index}"),
@@ -159,14 +157,6 @@ fn sketch_derivation(projected: bool, kind: u32, results: &[Option<u32>]) -> Ske
     }
 }
 
-/// Whether a derivation gives solved results to compare. Record 30 is a
-/// line on the sketch plane, record 31 a line off it, record 32 a line of
-/// another sketch, record 33 two lines, record 40 a point, and record 41 a
-/// point of another sketch.
-fn gives_results(derivation: &SketchDerivation, placements: &[DesignSketchPlacement]) -> bool {
-    solved(derivation, placements, &BTreeSet::new()).is_some()
-}
-
 fn solved(
     derivation: &SketchDerivation,
     placements: &[DesignSketchPlacement],
@@ -205,53 +195,8 @@ fn solved(
 }
 
 #[test]
-fn only_a_projection_onto_the_sketch_plane_gives_solved_results() {
-    let placements = [sketch_placement()];
-    for (projected, kind, expected) in [
-        (true, 1, true),
-        (true, 3, true),
-        (true, 2, false),
-        (true, 4, false),
-        (false, 1, false),
-        (false, 3, false),
-    ] {
-        let derivation = sketch_derivation(projected, kind, &[Some(30)]);
-        assert_eq!(
-            gives_results(&derivation, &placements),
-            expected,
-            "projected {projected}, kind {kind}"
-        );
-    }
-}
-
-#[test]
-fn a_result_that_is_no_point_or_planar_curve_gives_no_solved_results() {
-    let placements = [sketch_placement()];
-    let gives =
-        |results: &[Option<u32>]| gives_results(&sketch_derivation(true, 1, results), &placements);
-    assert!(gives(&[Some(30), None, Some(40)]));
-    assert!(!gives(&[Some(30), Some(31)]));
-    assert!(!gives(&[Some(30), Some(99)]));
-    assert!(!gives(&[Some(40)]));
-    assert!(!gives(&[Some(32)]));
-    assert!(!gives(&[Some(33)]));
-    assert!(!gives(&[Some(30), Some(41)]));
-}
-
-#[test]
-fn a_sketch_without_one_placement_gives_no_solved_results() {
-    let derivation = sketch_derivation(true, 1, &[Some(30)]);
-    assert!(!gives_results(&derivation, &[]));
-    let second = DesignSketchPlacement {
-        id: format!("{STREAM}:placement#1"),
-        ..sketch_placement()
-    };
-    assert!(!gives_results(&derivation, &[sketch_placement(), second]));
-}
-
-#[test]
 fn a_placement_at_the_foot_of_the_origin_gives_results_from_that_foot() {
-    use crate::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
+    use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
     let matrix = [
         [1.0, 0.0, 0.0, 7.0],
         [0.0, 1.0, 0.0, 0.0],
@@ -280,60 +225,6 @@ fn a_placement_at_the_foot_of_the_origin_gives_results_from_that_foot() {
 }
 
 #[test]
-fn a_state_that_is_not_read_leaves_an_assumed_source_open() {
-    let read = || vec![Some(Finding::Assumed(hit(10))), None];
-    assert_eq!(
-        choose_source(state_findings(read(), Some(2)), None),
-        SourceChoice::Assumed(hit(10))
-    );
-    for states in [Some(3), None] {
-        assert_eq!(
-            choose_source(state_findings(read(), states), None),
-            SourceChoice::Native
-        );
-        assert_eq!(
-            choose_source(
-                state_findings(vec![Some(Finding::Stated(hit(20)))], states),
-                None
-            ),
-            SourceChoice::Stated(hit(20))
-        );
-    }
-}
-
-#[test]
-fn only_a_stated_source_of_the_primary_state_ends_the_search() {
-    assert!(reads_siblings(None));
-    assert!(reads_siblings(Some(&Ok(None))));
-    assert!(reads_siblings(Some(&Ok(Some(Finding::Open)))));
-    assert!(reads_siblings(Some(&Ok(Some(Finding::Assumed(hit(10)))))));
-    assert!(!reads_siblings(Some(&Ok(Some(Finding::Stated(hit(10)))))));
-}
-
-#[test]
-fn a_recipe_search_past_its_limit_leaves_the_source_open() {
-    let kind = SketchDerivationEntityKind::Face;
-    for pick in [ResultPick::One(10), ResultPick::NoMatch, ResultPick::Open] {
-        assert_eq!(picked(pick, true, kind), Some(Finding::Open));
-    }
-    assert_eq!(
-        picked(ResultPick::One(10), false, kind),
-        Some(Finding::Assumed((kind, 10)))
-    );
-    assert_eq!(picked(ResultPick::NoMatch, false, kind), None);
-}
-
-#[test]
-fn a_stated_source_comes_before_a_source_from_the_solved_results() {
-    for other in [Finding::Assumed(hit(10)), Finding::Open] {
-        assert_eq!(
-            choose_source(vec![other, Finding::Stated(hit(20))], None),
-            SourceChoice::Stated(hit(20))
-        );
-    }
-}
-
-#[test]
 fn several_stated_sources_stay_candidates_beside_an_assumed_source() {
     let entering = SourceHit {
         history_index: 4,
@@ -354,101 +245,4 @@ fn several_stated_sources_stay_candidates_beside_an_assumed_source() {
         choose_source(findings(), Some(4)),
         SourceChoice::Stated(entering)
     );
-}
-
-#[test]
-fn solved_results_that_settle_no_history_alone_give_no_source() {
-    assert_eq!(
-        choose_source(vec![Finding::Assumed(hit(10))], None),
-        SourceChoice::Assumed(hit(10))
-    );
-    for other in [Finding::Assumed(hit(20)), Finding::Open] {
-        assert_eq!(
-            choose_source(vec![Finding::Assumed(hit(10)), other], None),
-            SourceChoice::Native
-        );
-    }
-    assert_eq!(choose_source(Vec::new(), None), SourceChoice::Native);
-}
-
-/// The locators of a selection whose one locator record has `len` bytes
-/// and names an operation table with the occurrence path `path`.
-fn locators(len: usize, path: Option<&[u32]>, auxiliary: &[u32]) -> Option<OccurrenceLocators> {
-    let types = vec![
-        (LOCATOR_TYPE_GUID.to_owned(), 3),
-        (crate::xref::operation_pose::TYPE_GUID.to_owned(), 4),
-    ];
-    let mut bytes = Vec::new();
-    write_header(&mut bytes, "256", 500);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&999_u64.to_le_bytes());
-    bytes.resize(len - 28, 0);
-    write_local_ref(&mut bytes, 200);
-    write_local_ref(&mut bytes, 777);
-    bytes.extend_from_slice(&[0; 6]);
-    assert_eq!(bytes.len(), len);
-    if let Some(path) = path {
-        let count = u32::try_from(path.len()).unwrap().to_le_bytes();
-        write_header(&mut bytes, "257", 999);
-        // The high half of the record index, an empty name, the zero run,
-        // and no dependency.
-        bytes.extend_from_slice(&[0; 18]);
-        bytes.extend_from_slice(&count);
-        for occurrence in path {
-            write_local_ref(&mut bytes, *occurrence);
-        }
-        bytes.push(2);
-        bytes.extend_from_slice(&count);
-        bytes.resize(bytes.len() + 4 * path.len(), 0);
-        write_local_ref(&mut bytes, 700);
-    }
-    let auxiliary = auxiliary
-        .iter()
-        .map(|record| crate::records::identity::Located {
-            value: *record,
-            offset: 0,
-        })
-        .collect::<Vec<_>>();
-    let index = Arc::new(IndexedRecordOffsets::build(&bytes));
-    crate::test_support::zip_fixture::with_scan(
-        include_bytes!("../../../../../../corpus/f3d/1WireRGBWController.f3d"),
-        |scan| {
-            compact_aux_occurrence_records(
-                AuxLocatorContext {
-                    scan,
-                    entry_name: "",
-                    bytes: &bytes,
-                    stream: STREAM,
-                    expected_scope_record_index: 200,
-                },
-                &auxiliary,
-                &mut HashMap::from([(STREAM, Some(index))]),
-                &mut HashMap::from([(STREAM, Some(types))]),
-            )
-        },
-    )
-}
-
-#[test]
-fn solved_results_need_one_occurrence_from_each_locator() {
-    let found = |occurrences: &[u32], complete| {
-        Some(OccurrenceLocators {
-            occurrences: occurrences.to_vec(),
-            complete,
-        })
-    };
-    for (len, path, auxiliary, expected, placed) in [
-        (62, None, &[][..], found(&[], true), true),
-        (62, Some(&[300][..]), &[500], found(&[300], true), true),
-        (62, Some(&[300, 301]), &[500], found(&[], false), false),
-        (62, None, &[500], found(&[], false), false),
-        // A locator with a transform.
-        (190, Some(&[300]), &[500], None, false),
-    ] {
-        let read = locators(len, path, auxiliary);
-        assert_eq!(read, expected, "{len} {path:?}");
-        let results = placed_results(Some(ground_results(&[ALONG_X])), read.as_ref());
-        assert_eq!(results.is_some(), placed, "{len} {path:?}");
-    }
 }

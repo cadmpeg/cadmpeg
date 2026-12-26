@@ -7,6 +7,7 @@
 //! the saved states of one site share.
 
 pub(crate) mod blend_fit;
+mod blend_patches;
 pub(crate) mod blend_surface;
 pub mod carrier;
 pub(crate) mod chart_refine;
@@ -14,9 +15,9 @@ pub mod evaluate;
 pub mod fit;
 pub mod inverse_cache;
 pub mod lane_refusal;
-pub mod pole_hull;
 pub mod project;
 pub mod replay_solves;
+mod spine_samples;
 pub mod spline;
 pub(crate) mod support;
 pub mod topology;

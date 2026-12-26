@@ -2,35 +2,33 @@
 //! What a walk of a history does at each state: the wants that it reads, the
 //! read of one, and the reason that it reads no more.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_asm::history::{DeltaStateView, EntityChange};
+use cadmpeg_asm::sab::Token;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::ids::BodyId;
 
 use super::{
     state_task, stored_id, task, wants_at, Ambiguous, Head, HeadBodies, Read, Sink, SlotVersions,
     StateDecoder, StateRecords, Want,
 };
 
-/// The head of a walked history, and the bodies of it that the read keeps.
 pub(super) struct HeadState<'h> {
     pub(super) held: &'h HeadBodies<'h>,
     pub(super) id: i64,
     pub(super) found: Head,
+    key_lost: BTreeSet<BodyId>,
 }
 
-/// A want of a state that the walk reads.
 #[derive(Clone, Copy)]
 pub(super) struct WantRead<'w> {
     pub(super) want: &'w Want,
-    /// The want is the projection of the head. A failure to read it leaves
-    /// the earlier states readable, and its table is charged with the head.
     pub(super) projection: bool,
 }
 
 impl HeadState<'_> {
-    /// The wants of `state` that the walk reads. The projection of a head
-    /// whose records omit no body of it is not read.
     pub(super) fn wants<'w>(
         &self,
         wanted: &'w BTreeSet<Want>,
@@ -51,28 +49,28 @@ impl HeadState<'_> {
             .filter(move |read| omits || !read.projection)
     }
 
-    /// What the walk read of the head.
     pub(super) fn into_read(self, refusals: Refusals) -> Read {
+        let key_lost = self.key_lost;
+        let mut working = self.found.working;
+        working.retain(|body, _| !key_lost.contains(body));
         Read {
             head: self.id,
             head_consumed: self.found.consumed,
             head_unnamed: self.found.unnamed,
+            head_working: working.into_keys().collect(),
+            head_key_lost: key_lost,
             head_unread: refusals.unread,
         }
     }
 }
 
-/// The states that a walk has refused.
 #[derive(Default)]
 pub(super) struct Refusals {
-    /// Why the walk reads no earlier state.
     pub(super) stopped: Option<String>,
-    /// Why the projection of the head is not read.
     pub(super) unread: Option<String>,
 }
 
 impl Refusals {
-    /// Notes that a state is not read for `reason`.
     pub(super) fn note(&mut self, reason: &str, projection: bool) {
         if projection {
             self.unread = Some(reason.to_owned());
@@ -81,8 +79,6 @@ impl Refusals {
         }
     }
 
-    /// Why the walk does not read its next state: it has stopped, or the
-    /// boards of the later states do not fix the state.
     pub(super) fn next(&mut self, ambiguous: &Ambiguous) -> Option<String> {
         if self.stopped.is_some() {
             return self.stopped.clone();
@@ -95,11 +91,35 @@ impl Refusals {
 }
 
 impl StateDecoder<'_> {
-    /// Reads the head, whose slots hold `versions`, into `sink`.
+    fn keyed_earlier(
+        &self,
+        states: &[DeltaStateView<'_>],
+        working: &BTreeMap<BodyId, i64>,
+    ) -> BTreeSet<BodyId> {
+        let keyed = |revision| {
+            let key = self.archive.get(revision).and_then(|body| body.chunk(1));
+            matches!(key, Some(Token::Long(key)) if *key >= 0)
+        };
+        working
+            .iter()
+            .filter(|(_, slot)| {
+                states
+                    .iter()
+                    .flat_map(|state| &state.changes)
+                    .any(|change| {
+                        matches!(change, EntityChange::Update { old, new }
+                            if new == *slot && keyed(*old))
+                    })
+            })
+            .map(|(body, _)| body.clone())
+            .collect()
+    }
+
     pub(super) fn read_head<'h>(
         &self,
         ctx: &DecodeContext<'_>,
         sink: &mut dyn Sink,
+        states: &[DeltaStateView<'_>],
         (id, versions): (i64, &SlotVersions),
         held: &'h HeadBodies<'h>,
     ) -> Result<Result<HeadState<'h>, String>, CodecError> {
@@ -114,13 +134,15 @@ impl StateDecoder<'_> {
         })?;
         Ok(head.map(|(found, records)| {
             sink.head_records(records);
-            HeadState { held, id, found }
+            HeadState {
+                held,
+                id,
+                key_lost: self.keyed_earlier(states, &found.working),
+                found,
+            }
         }))
     }
 
-    /// The records of `read`, whose slots hold `versions`, beside the states
-    /// that `sink` keeps. `prior` is the last state, where the sink released
-    /// it. It goes back to the sink where the records do not take it.
     pub(super) fn read_state(
         &self,
         ctx: &DecodeContext<'_>,
@@ -153,8 +175,6 @@ impl StateDecoder<'_> {
         records
     }
 
-    /// The records of `read` as the next state of a serial walk, or why the
-    /// walk does not read it, which `refusals` takes.
     pub(super) fn step(
         &self,
         ctx: &DecodeContext<'_>,

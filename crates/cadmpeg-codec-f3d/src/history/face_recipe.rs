@@ -2,17 +2,22 @@
 //! Bind bounded-face nodes to complete historical face boundaries.
 
 use super::cache::SnapshotCache;
-use crate::history_records::sole_relation_members;
-use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::face::{
+use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
+use cadmpeg_core::matching;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalRow,
+    AsmHistoricalTopology, PagedSlots, SharedVec,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::topology::face::{
     prefix_operand_count, prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
 };
-use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+use std::collections::BTreeSet;
+use std::convert::Infallible;
+use std::ops::{Index, Range};
+use std::sync::{Arc, OnceLock};
 
 mod mixed_nodes;
 pub(super) mod own_name;
@@ -27,7 +32,8 @@ pub(super) fn bind_operation_operand<'a>(
     topology: &'a AsmHistoricalTopology,
     indices: &mut SnapshotCache<'a, AsmHistoricalTopology, FaceRecipeIndex>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    if operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::BoundedFace
+    if operand.recipe_kind
+        != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
         || !matches!(
             kind,
             DesignFeatureKind::MoveFace | DesignFeatureKind::OffsetFaces | DesignFeatureKind::Shell
@@ -69,41 +75,27 @@ pub(super) fn bind_operation_operand<'a>(
 
 struct Corner {
     face: i64,
-    /// The edge of the coedge that ends at the vertex, then the edge of the
-    /// coedge that starts there.
     edges: [i64; 2],
-    /// Whether the loop states that order. A loop of two edges does not, and
-    /// neither does a corner at which one edge meets itself.
     ordered: bool,
 }
 
-/// The faces around one end of an edge.
 struct Fan {
     faces: Vec<i64>,
-    /// Whether `faces` runs against the coedges of the loops, or `None` when
-    /// the loops do not state one direction.
     against_loops: Option<bool>,
 }
 
-/// The direction in which an endpoint clause lists the faces around a vertex.
 #[derive(Clone, Copy)]
 enum ClauseDirection {
-    /// Not known.
     Either,
-    /// Against the coedges of the loops of the faces.
     AgainstLoops,
 }
 
 const BOTH_DIRECTIONS: &[bool] = &[false, true];
 
-/// Which faces of the topology one prefix operand of a recipe supplies.
 #[derive(Clone, Copy, PartialEq)]
 enum Lanes {
-    /// The faces that any nonnegative Design reference of the operand names.
     Any,
-    /// The faces that any Design reference of the operand names.
     PriorFeature,
-    /// The faces that every nonnegative Design reference of the operand names.
     EveryName,
 }
 
@@ -113,49 +105,496 @@ struct BoundaryRecipe<'a> {
     candidates: BTreeSet<i64>,
 }
 
-pub(super) struct FaceRecipeIndex {
-    boundaries: FastMap<i64, Vec<i64>>,
-    loops: FastMap<i64, Vec<std::ops::Range<usize>>>,
-    edge_faces: FastMap<i64, Vec<i64>>,
-    endpoints: FastMap<i64, Option<[i64; 2]>>,
-    corners: FastMap<i64, Vec<Corner>>,
-    vertex_edges: FastMap<i64, Vec<i64>>,
+struct SortedTable<T> {
+    rows: SharedVec<T>,
+    order: OnceLock<Option<Vec<usize>>>,
 }
 
-fn members_by_owner<'a>(
-    relations: &'a [AsmHistoricalRelation],
-) -> impl Fn(i64) -> Option<&'a [i64]> {
-    let ordered = relations.is_sorted_by(|a, b| a.owner_ref < b.owner_ref);
-    move |owner| {
-        if !ordered {
-            return sole_relation_members(relations, owner);
+impl<T: AsmHistoricalRow> SortedTable<T> {
+    fn new(rows: &SharedVec<T>) -> Self {
+        Self {
+            rows: rows.clone(),
+            order: OnceLock::new(),
         }
-        let index = relations
-            .binary_search_by_key(&owner, |row| row.owner_ref)
-            .ok()?;
-        Some(&relations[index].member_refs)
+    }
+
+    fn order(&self) -> Option<&[usize]> {
+        self.order
+            .get_or_init(|| {
+                (!self.rows.in_key_order()).then(|| {
+                    let mut order: Vec<usize> = (0..self.rows.len()).collect();
+                    order.sort_by_key(|&index| self.rows[index].key());
+                    order
+                })
+            })
+            .as_deref()
+    }
+
+    fn key_range(&self, key: i64) -> Range<usize> {
+        match self.order() {
+            Some(order) => {
+                let start = order.partition_point(|&index| self.rows[index].key() < key);
+                let end = order.partition_point(|&index| self.rows[index].key() <= key);
+                start..end
+            }
+            None => {
+                let start = self.rows.partition_point(|row| row.key() < key);
+                let end = self.rows.partition_point(|row| row.key() <= key);
+                start..end
+            }
+        }
+    }
+
+    fn row_at(&self, rank: usize) -> &T {
+        match self.order() {
+            Some(order) => &self.rows[order[rank]],
+            None => &self.rows[rank],
+        }
+    }
+
+    fn sole(&self, key: i64) -> Option<&T> {
+        let range = self.key_range(key);
+        (range.len() == 1).then(|| self.row_at(range.start))
     }
 }
 
-/// The vertices at which each edge of a loop meets the next edge. That is one
-/// vertex, except in a loop of two edges between two vertices: its first edge
-/// gives both and its second edge gives none.
-///
-/// Two consecutive edges that share both vertices, such as the two uses of an
-/// edge that ends inside the face, meet at the end that the loop reaches by
-/// the first of them.
-fn loop_corner_vertices(
+struct RecipeSource {
+    faces: PagedSlots,
+    faces_order: OnceLock<Option<Vec<usize>>>,
+    face_loops: SortedTable<AsmHistoricalRelation>,
+    loop_coedges: SortedTable<AsmHistoricalRelation>,
+    coedges: SortedTable<AsmHistoricalCoedge>,
+    edge_vertices: SortedTable<AsmHistoricalEdge>,
+}
+
+type EndpointSlots = Box<[OnceLock<Option<[i64; 2]>>]>;
+type BoundarySlots = Box<[OnceLock<Option<FaceBoundaryData>>]>;
+type EdgeFaceVecs = Box<[OnceLock<Vec<i64>>]>;
+
+impl RecipeSource {
+    fn new(topology: &AsmHistoricalTopology) -> Self {
+        Self {
+            faces: topology.faces.clone(),
+            faces_order: OnceLock::new(),
+            face_loops: SortedTable::new(&topology.face_loops),
+            loop_coedges: SortedTable::new(&topology.loop_coedges),
+            coedges: SortedTable::new(&topology.coedge_topology),
+            edge_vertices: SortedTable::new(&topology.edge_vertices),
+        }
+    }
+
+    fn faces_order(&self) -> Option<&[usize]> {
+        self.faces_order
+            .get_or_init(|| {
+                (!self.faces.in_key_order()).then(|| {
+                    let mut order: Vec<usize> = (0..self.faces.len()).collect();
+                    order.sort_by_key(|&index| self.faces[index]);
+                    order
+                })
+            })
+            .as_deref()
+    }
+
+    fn face_rank(&self, face: i64) -> Option<usize> {
+        let (start, end) = match self.faces_order() {
+            Some(order) => (
+                order.partition_point(|&index| self.faces[index] < face),
+                order.partition_point(|&index| self.faces[index] <= face),
+            ),
+            None => (
+                self.faces.partition_point(|&slot| slot < face),
+                self.faces.partition_point(|&slot| slot <= face),
+            ),
+        };
+        (start < end).then_some(start)
+    }
+
+    fn compute_face_boundary(
+        &self,
+        face: i64,
+        endpoints: &LazyEndpoints,
+    ) -> Option<FaceBoundaryData> {
+        let loops = self.face_loops.sole(face)?.member_refs.as_slice();
+        let mut boundary = Vec::new();
+        let mut loop_boundaries = Vec::with_capacity(loops.len());
+        let mut edges_buf = Vec::new();
+        let mut ends_buf = Vec::new();
+        let mut vertices_buf = Vec::new();
+        for &loop_ in loops {
+            let coedges = self.loop_coedges.sole(loop_)?.member_refs.as_slice();
+            if coedges.is_empty() {
+                return None;
+            }
+            edges_buf.clear();
+            edges_buf.reserve(coedges.len());
+            for &coedge in coedges {
+                let row = self.coedges.sole(coedge)?;
+                if row.owner_loop != loop_ {
+                    return None;
+                }
+                edges_buf.push(row.edge);
+            }
+            if !loop_corner_vertices_into(&edges_buf, endpoints, &mut ends_buf, &mut vertices_buf) {
+                return None;
+            }
+            let start = boundary.len();
+            boundary.extend_from_slice(&edges_buf);
+            loop_boundaries.push(start..boundary.len());
+        }
+        (!boundary.is_empty()).then_some(FaceBoundaryData {
+            edges: boundary,
+            loops: loop_boundaries,
+        })
+    }
+
+    fn compute_face_corners(
+        face: i64,
+        boundary: &FaceBoundaryData,
+        endpoints: &LazyEndpoints,
+        ends_buf: &mut Vec<[i64; 2]>,
+        vertices_buf: &mut Vec<CornerVertices>,
+        out: &mut Vec<(i64, Corner)>,
+    ) {
+        for range in &boundary.loops {
+            let edges = &boundary.edges[range.clone()];
+            if !loop_corner_vertices_into(edges, endpoints, ends_buf, vertices_buf) {
+                continue;
+            }
+            for (ordinal, shared) in vertices_buf.iter().enumerate() {
+                let edge = edges[ordinal];
+                let next = edges[(ordinal + 1) % edges.len()];
+                let ordered = edge != next && shared.len == 1;
+                for &vertex in shared.as_slice() {
+                    out.push((
+                        vertex,
+                        Corner {
+                            face,
+                            edges: [edge, next],
+                            ordered,
+                        },
+                    ));
+                }
+            }
+        }
+    }
+}
+
+struct FaceBoundaryData {
+    edges: Vec<i64>,
+    loops: Vec<Range<usize>>,
+}
+
+struct LazyEndpoints {
+    source: Arc<RecipeSource>,
+    slots: OnceLock<EndpointSlots>,
+}
+
+static NONE_ENDPOINTS: Option<[i64; 2]> = None;
+
+impl LazyEndpoints {
+    fn new(source: Arc<RecipeSource>) -> Self {
+        Self {
+            source,
+            slots: OnceLock::new(),
+        }
+    }
+
+    fn get<K: std::borrow::Borrow<i64> + ?Sized>(&self, edge: &K) -> Option<&Option<[i64; 2]>> {
+        let edge = *edge.borrow();
+        let range = self.source.edge_vertices.key_range(edge);
+        match range.len() {
+            0 => None,
+            1 => {
+                let slots = self.slots.get_or_init(|| {
+                    (0..self.source.edge_vertices.rows.len())
+                        .map(|_| OnceLock::new())
+                        .collect()
+                });
+                let row = self.source.edge_vertices.row_at(range.start);
+                Some(slots[range.start].get_or_init(|| Some([row.start_vertex, row.end_vertex])))
+            }
+            _ => Some(&NONE_ENDPOINTS),
+        }
+    }
+}
+
+struct LazyBoundaries {
+    source: Arc<RecipeSource>,
+    endpoints: Arc<LazyEndpoints>,
+    slots: OnceLock<BoundarySlots>,
+}
+
+impl LazyBoundaries {
+    fn new(source: Arc<RecipeSource>, endpoints: Arc<LazyEndpoints>) -> Self {
+        Self {
+            source,
+            endpoints,
+            slots: OnceLock::new(),
+        }
+    }
+
+    fn data(&self, face: i64) -> Option<&FaceBoundaryData> {
+        let rank = self.source.face_rank(face)?;
+        let slots = self.slots.get_or_init(|| {
+            (0..self.source.faces.len())
+                .map(|_| OnceLock::new())
+                .collect()
+        });
+        slots[rank]
+            .get_or_init(|| self.source.compute_face_boundary(face, &self.endpoints))
+            .as_ref()
+    }
+
+    fn contains_key<K: std::borrow::Borrow<i64> + ?Sized>(&self, face: &K) -> bool {
+        self.data(*face.borrow()).is_some()
+    }
+
+    fn get<K: std::borrow::Borrow<i64> + ?Sized>(&self, face: &K) -> Option<&Vec<i64>> {
+        self.data(*face.borrow()).map(|data| &data.edges)
+    }
+
+    fn loops(&self, face: i64) -> Option<&[Range<usize>]> {
+        self.data(face).map(|data| data.loops.as_slice())
+    }
+}
+
+struct Csr<T> {
+    keys: Vec<i64>,
+    offsets: Vec<usize>,
+    values: Vec<T>,
+}
+
+impl<T> Csr<T> {
+    fn from_sorted_pairs(pairs: Vec<(i64, T)>) -> Self {
+        let mut keys = Vec::new();
+        let mut offsets = Vec::new();
+        let mut values = Vec::with_capacity(pairs.len());
+        for (key, value) in pairs {
+            if keys.last() != Some(&key) {
+                keys.push(key);
+                offsets.push(values.len());
+            }
+            values.push(value);
+        }
+        offsets.push(values.len());
+        Self {
+            keys,
+            offsets,
+            values,
+        }
+    }
+
+    fn slice(&self, key: i64) -> Option<&[T]> {
+        let index = self.keys.binary_search(&key).ok()?;
+        Some(&self.values[self.offsets[index]..self.offsets[index + 1]])
+    }
+
+    fn slice_with_index(&self, key: i64) -> Option<(usize, &[T])> {
+        let index = self.keys.binary_search(&key).ok()?;
+        Some((
+            index,
+            &self.values[self.offsets[index]..self.offsets[index + 1]],
+        ))
+    }
+}
+
+struct EdgeFacesCsr {
+    csr: Csr<i64>,
+    vecs: OnceLock<EdgeFaceVecs>,
+}
+
+struct LazyEdgeFaces {
+    source: Arc<RecipeSource>,
+    boundaries: Arc<LazyBoundaries>,
+    built: OnceLock<EdgeFacesCsr>,
+}
+
+impl LazyEdgeFaces {
+    fn new(source: Arc<RecipeSource>, boundaries: Arc<LazyBoundaries>) -> Self {
+        Self {
+            source,
+            boundaries,
+            built: OnceLock::new(),
+        }
+    }
+
+    fn csr(&self) -> &EdgeFacesCsr {
+        self.built.get_or_init(|| {
+            let mut pairs = Vec::with_capacity(self.source.coedges.rows.len());
+            for &face in &self.source.faces {
+                if let Some(data) = self.boundaries.data(face) {
+                    for &edge in &data.edges {
+                        pairs.push((edge, face));
+                    }
+                }
+            }
+            pairs.sort_by_key(|&(edge, _)| edge);
+            EdgeFacesCsr {
+                csr: Csr::from_sorted_pairs(pairs),
+                vecs: OnceLock::new(),
+            }
+        })
+    }
+
+    fn slice(&self, edge: i64) -> Option<&[i64]> {
+        self.csr().csr.slice(edge)
+    }
+
+    fn get<K: std::borrow::Borrow<i64> + ?Sized>(&self, edge: &K) -> Option<&Vec<i64>> {
+        let built = self.csr();
+        let (index, slice) = built.csr.slice_with_index(*edge.borrow())?;
+        let vecs = built
+            .vecs
+            .get_or_init(|| (0..built.csr.keys.len()).map(|_| OnceLock::new()).collect());
+        Some(vecs[index].get_or_init(|| slice.to_vec()))
+    }
+}
+
+struct VertexMaps {
+    corners: Csr<Corner>,
+    vertex_edges: Csr<i64>,
+}
+
+impl VertexMaps {
+    fn build(
+        source: &RecipeSource,
+        boundaries: &LazyBoundaries,
+        endpoints: &LazyEndpoints,
+    ) -> Self {
+        let mut ve_pairs = Vec::with_capacity(source.edge_vertices.rows.len() * 2);
+        for row in &source.edge_vertices.rows {
+            ve_pairs.push((row.start_vertex, row.edge));
+            if row.end_vertex != row.start_vertex {
+                ve_pairs.push((row.end_vertex, row.edge));
+            }
+        }
+        ve_pairs.sort_by_key(|&(vertex, _)| vertex);
+        let mut dedup_ve = Vec::with_capacity(ve_pairs.len());
+        let mut current_vertex: Option<i64> = None;
+        let mut current_start = 0usize;
+        for (vertex, edge) in ve_pairs {
+            if current_vertex != Some(vertex) {
+                current_vertex = Some(vertex);
+                current_start = dedup_ve.len();
+            }
+            if !dedup_ve[current_start..]
+                .iter()
+                .any(|&(_, existing)| existing == edge)
+            {
+                dedup_ve.push((vertex, edge));
+            }
+        }
+        let vertex_edges = Csr::from_sorted_pairs(dedup_ve);
+
+        let mut corner_pairs = Vec::with_capacity(source.coedges.rows.len());
+        let mut ends_buf = Vec::new();
+        let mut vertices_buf = Vec::new();
+        for &face in &source.faces {
+            if let Some(data) = boundaries.data(face) {
+                RecipeSource::compute_face_corners(
+                    face,
+                    data,
+                    endpoints,
+                    &mut ends_buf,
+                    &mut vertices_buf,
+                    &mut corner_pairs,
+                );
+            }
+        }
+        corner_pairs.sort_by_key(|&(vertex, _)| vertex);
+        let corners = Csr::from_sorted_pairs(corner_pairs);
+
+        Self {
+            corners,
+            vertex_edges,
+        }
+    }
+}
+
+struct LazyCorners {
+    source: Arc<RecipeSource>,
+    boundaries: Arc<LazyBoundaries>,
+    endpoints: Arc<LazyEndpoints>,
+    maps: Arc<OnceLock<VertexMaps>>,
+}
+
+impl LazyCorners {
+    fn maps(&self) -> &VertexMaps {
+        self.maps
+            .get_or_init(|| VertexMaps::build(&self.source, &self.boundaries, &self.endpoints))
+    }
+
+    fn get<K: std::borrow::Borrow<i64> + ?Sized>(&self, vertex: &K) -> Option<&[Corner]> {
+        self.maps().corners.slice(*vertex.borrow())
+    }
+}
+
+impl Index<&i64> for LazyCorners {
+    type Output = [Corner];
+
+    fn index(&self, vertex: &i64) -> &Self::Output {
+        self.get(vertex).unwrap_or(&[])
+    }
+}
+
+struct LazyVertexEdges {
+    source: Arc<RecipeSource>,
+    boundaries: Arc<LazyBoundaries>,
+    endpoints: Arc<LazyEndpoints>,
+    maps: Arc<OnceLock<VertexMaps>>,
+}
+
+impl LazyVertexEdges {
+    fn maps(&self) -> &VertexMaps {
+        self.maps
+            .get_or_init(|| VertexMaps::build(&self.source, &self.boundaries, &self.endpoints))
+    }
+
+    fn get<K: std::borrow::Borrow<i64> + ?Sized>(&self, vertex: &K) -> Option<&[i64]> {
+        self.maps().vertex_edges.slice(*vertex.borrow())
+    }
+}
+
+pub(super) struct FaceRecipeIndex {
+    boundaries: Arc<LazyBoundaries>,
+    edge_faces: LazyEdgeFaces,
+    endpoints: Arc<LazyEndpoints>,
+    corners: LazyCorners,
+    vertex_edges: LazyVertexEdges,
+}
+
+#[derive(Clone, Copy)]
+struct CornerVertices {
+    slots: [i64; 2],
+    len: u8,
+}
+
+impl CornerVertices {
+    #[inline]
+    fn as_slice(&self) -> &[i64] {
+        &self.slots[..usize::from(self.len)]
+    }
+}
+
+fn loop_corner_vertices_into(
     edges: &[i64],
-    endpoints: &FastMap<i64, Option<[i64; 2]>>,
-) -> Option<Vec<Vec<i64>>> {
-    let ends = edges
-        .iter()
-        .map(|edge| *endpoints.get(edge)?)
-        .collect::<Option<Vec<_>>>()?;
-    let count = ends.len();
-    let mut vertices = Vec::with_capacity(count);
-    for (ordinal, ends_here) in ends.iter().enumerate() {
-        let next = ends[(ordinal + 1) % count];
+    endpoints: &LazyEndpoints,
+    ends_buf: &mut Vec<[i64; 2]>,
+    vertices: &mut Vec<CornerVertices>,
+) -> bool {
+    ends_buf.clear();
+    ends_buf.reserve(edges.len());
+    for edge in edges {
+        let Some(Some(end)) = endpoints.get(edge) else {
+            return false;
+        };
+        ends_buf.push(*end);
+    }
+    let count = ends_buf.len();
+    vertices.clear();
+    vertices.reserve(count);
+    for (ordinal, ends_here) in ends_buf.iter().enumerate() {
+        let next = ends_buf[(ordinal + 1) % count];
         let mut shared = [0_i64; 2];
         let mut shared_len = 0_usize;
         for &vertex in ends_here {
@@ -167,132 +606,75 @@ fn loop_corner_vertices(
         if shared_len == 2 && shared[0] > shared[1] {
             shared.swap(0, 1);
         }
-        vertices.push(match (shared_len, count) {
-            (0, _) => return None,
-            (2, 2) if ordinal == 1 => return Some(vec![shared[..2].to_vec(), Vec::new()]),
-            (1, _) => vec![shared[0]],
-            _ => Vec::new(),
-        });
-    }
-    let first = vertices
-        .iter()
-        .position(|shared: &Vec<i64>| !shared.is_empty())?;
-    for ordinal in (first + 1..first + count).map(|ordinal| ordinal % count) {
-        if vertices[ordinal].is_empty() {
-            let reached = vertices[(ordinal + count - 1) % count][0];
-            let vertex = ends[ordinal]
-                .into_iter()
-                .find(|vertex| *vertex != reached)?;
-            vertices[ordinal].push(vertex);
+        match (shared_len, count) {
+            (0, _) => return false,
+            (2, 2) if ordinal == 1 => {
+                vertices.clear();
+                vertices.push(CornerVertices {
+                    slots: shared,
+                    len: 2,
+                });
+                vertices.push(CornerVertices {
+                    slots: [0, 0],
+                    len: 0,
+                });
+                return true;
+            }
+            (1, _) => vertices.push(CornerVertices {
+                slots: [shared[0], 0],
+                len: 1,
+            }),
+            _ => vertices.push(CornerVertices {
+                slots: [0, 0],
+                len: 0,
+            }),
         }
     }
-    Some(vertices)
+    let Some(first) = vertices.iter().position(|shared| shared.len > 0) else {
+        return false;
+    };
+    for ordinal in (first + 1..first + count).map(|ordinal| ordinal % count) {
+        if vertices[ordinal].len == 0 {
+            let reached = vertices[(ordinal + count - 1) % count].slots[0];
+            let Some(vertex) = ends_buf[ordinal]
+                .into_iter()
+                .find(|vertex| *vertex != reached)
+            else {
+                return false;
+            };
+            vertices[ordinal] = CornerVertices {
+                slots: [vertex, 0],
+                len: 1,
+            };
+        }
+    }
+    true
 }
 
 impl FaceRecipeIndex {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
-        let endpoints = super::topology_cache::endpoint_index(topology);
-        let mut boundaries = FastMap::with_capacity_and_hasher(
-            topology.faces.len(),
-            std::hash::BuildHasherDefault::default(),
-        );
-        let mut face_loops = FastMap::with_capacity_and_hasher(
-            topology.faces.len(),
-            std::hash::BuildHasherDefault::default(),
-        );
-        let mut edge_faces = FastMap::<_, Vec<_>>::with_capacity_and_hasher(
-            topology.edges.len(),
-            std::hash::BuildHasherDefault::default(),
-        );
-        let mut corners = FastMap::<_, Vec<_>>::with_capacity_and_hasher(
-            topology.vertices.len(),
-            std::hash::BuildHasherDefault::default(),
-        );
-        let mut vertex_edges = FastMap::<_, Vec<_>>::with_capacity_and_hasher(
-            topology.vertices.len(),
-            std::hash::BuildHasherDefault::default(),
-        );
-        for row in &topology.edge_vertices {
-            for vertex in [row.start_vertex, row.end_vertex] {
-                let edges = vertex_edges.entry(vertex).or_default();
-                if !edges.contains(&row.edge) {
-                    edges.push(row.edge);
-                }
-            }
-        }
-        let mut coedge_rows = FastMap::with_capacity_and_hasher(
-            topology.coedge_topology.len(),
-            std::hash::BuildHasherDefault::default(),
-        );
-        for row in &topology.coedge_topology {
-            coedge_rows
-                .entry(row.coedge)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(row));
-        }
-        let loops_of = members_by_owner(&topology.face_loops);
-        let coedges_of = members_by_owner(&topology.loop_coedges);
-        for &face in &topology.faces {
-            let Some(loops) = loops_of(face) else {
-                continue;
-            };
-            let mut boundary = Vec::new();
-            let mut loop_boundaries = Vec::new();
-            let mut face_corners = Vec::new();
-            let complete = loops.iter().all(|&loop_| {
-                let Some(coedges) = coedges_of(loop_) else {
-                    return false;
-                };
-                if coedges.is_empty() {
-                    return false;
-                }
-                let mut edges = Vec::new();
-                for &coedge in coedges {
-                    let Some(Some(row)) = coedge_rows.get(&coedge) else {
-                        return false;
-                    };
-                    if row.owner_loop != loop_ {
-                        return false;
-                    }
-                    edges.push(row.edge);
-                }
-                let Some(vertices) = loop_corner_vertices(&edges, &endpoints) else {
-                    return false;
-                };
-                for (ordinal, vertices) in vertices.into_iter().enumerate() {
-                    let edge = edges[ordinal];
-                    let next = edges[(ordinal + 1) % edges.len()];
-                    let ordered = edge != next && vertices.len() == 1;
-                    for vertex in vertices {
-                        face_corners.push((
-                            vertex,
-                            Corner {
-                                face,
-                                edges: [edge, next],
-                                ordered,
-                            },
-                        ));
-                    }
-                }
-                let start = boundary.len();
-                boundary.extend(edges);
-                loop_boundaries.push(start..boundary.len());
-                true
-            });
-            if complete && !boundary.is_empty() {
-                for &edge in &boundary {
-                    edge_faces.entry(edge).or_default().push(face);
-                }
-                for (vertex, corner) in face_corners {
-                    corners.entry(vertex).or_default().push(corner);
-                }
-                boundaries.insert(face, boundary);
-                face_loops.insert(face, loop_boundaries);
-            }
-        }
+        let source = Arc::new(RecipeSource::new(topology));
+        let endpoints = Arc::new(LazyEndpoints::new(Arc::clone(&source)));
+        let boundaries = Arc::new(LazyBoundaries::new(
+            Arc::clone(&source),
+            Arc::clone(&endpoints),
+        ));
+        let edge_faces = LazyEdgeFaces::new(Arc::clone(&source), Arc::clone(&boundaries));
+        let vertex_maps = Arc::new(OnceLock::new());
+        let corners = LazyCorners {
+            source: Arc::clone(&source),
+            boundaries: Arc::clone(&boundaries),
+            endpoints: Arc::clone(&endpoints),
+            maps: Arc::clone(&vertex_maps),
+        };
+        let vertex_edges = LazyVertexEdges {
+            source,
+            boundaries: Arc::clone(&boundaries),
+            endpoints: Arc::clone(&endpoints),
+            maps: vertex_maps,
+        };
         Self {
             boundaries,
-            loops: face_loops,
             edge_faces,
             endpoints,
             corners,
@@ -300,8 +682,6 @@ impl FaceRecipeIndex {
         }
     }
 
-    /// Whether every edge of the topology that meets `vertex`, including
-    /// the edges of faces without a complete boundary, bounds a corner there.
     fn corners_cover_vertex_edges(&self, vertex: i64, corners: &[Corner]) -> bool {
         self.vertex_edges.get(&vertex).is_some_and(|edges| {
             edges
@@ -349,10 +729,6 @@ impl FaceRecipeIndex {
         }
     }
 
-    /// The faces around the one vertex of the closed `edge`: the corners of
-    /// one side of the edge, then those of the other side, each against the
-    /// coedges of the loops. A seam edge of a face that meets the vertex gives
-    /// that face two corners.
     fn closed_edge_fan(&self, edge: i64, vertex: i64) -> Option<Vec<i64>> {
         let corners = self.corners.get(&vertex)?;
         if !self.corners_cover_vertex_edges(vertex, corners)
@@ -453,10 +829,10 @@ impl FaceRecipeIndex {
         edge: i64,
         lanes: &[BTreeSet<i64>],
     ) -> bool {
-        let Some(faces) = self.edge_faces.get(&edge) else {
+        let Some(faces) = self.edge_faces.slice(edge) else {
             return false;
         };
-        let [left, right] = faces.as_slice() else {
+        let [left, right] = faces else {
             return false;
         };
         let Some(root) = usize::try_from(node.root).ok().and_then(|i| lanes.get(i)) else {
@@ -471,9 +847,6 @@ impl FaceRecipeIndex {
         root.contains(left) && other.contains(right) || root.contains(right) && other.contains(left)
     }
 
-    /// The edges of `edges` that `node` binds: the faces of `lanes` that its
-    /// incident pair names bound the edge, and the faces around the ends of
-    /// the edge match its endpoint clauses in the stored direction.
     pub(super) fn node_edges(
         &self,
         node: &DesignFaceRecipeStructure,
@@ -497,34 +870,27 @@ impl FaceRecipeIndex {
         if !self.node_incident_matches(node, edge, lanes) {
             return false;
         }
-        let faces = &self.edge_faces[&edge];
+        let Some(faces) = self.edge_faces.slice(edge) else {
+            return false;
+        };
         let left = faces[0];
-        let Some(Some(vertices)) = self.endpoints.get(&edge) else {
+        let Some(&Some(vertices)) = self.endpoints.get(&edge) else {
             return false;
         };
         let closed = vertices[0] == vertices[1];
-        if closed != (node.sides.len() == 1) || node.sides.is_empty() {
-            return false;
+        if node.sides.is_empty() {
+            return closed;
         }
-        let ordinals = |side: usize| {
-            let side = &node.sides[side];
-            std::iter::once(side.header_value)
-                .chain(side.scalars.iter().copied())
-                .collect::<Vec<_>>()
-        };
-        if closed {
-            return self
-                .closed_edge_fan(edge, vertices[0])
-                .is_some_and(|fan| fan_matches(&ordinals(0), &fan, lanes));
-        }
-        let fans = [
-            self.fan(edge, vertices[0], left),
-            self.fan(edge, vertices[1], left),
-        ];
-        let matches = |side: usize, endpoint: usize| {
+        let ordinals = |side: usize| node.sides[side].values().collect::<Vec<_>>();
+        let fans = (!closed && node.sides.len() > 1)
+            .then(|| vertices.map(|vertex| self.fan(edge, vertex, left)));
+        let Ok(holds) = sides_hold(node.sides.len(), vertices, |side, end| {
             let ordinals = ordinals(side);
-            match &fans[endpoint] {
-                Some(fan) => {
+            Ok::<_, Infallible>(match fans.as_ref().map(|fans| &fans[end]) {
+                None => self
+                    .closed_edge_fan(edge, vertices[end])
+                    .is_some_and(|fan| fan_matches(&ordinals, &fan, lanes)),
+                Some(Some(fan)) => {
                     let reversed = match (direction, fan.against_loops) {
                         (ClauseDirection::AgainstLoops, Some(true)) => &[false],
                         (ClauseDirection::AgainstLoops, Some(false)) => &[true],
@@ -532,12 +898,12 @@ impl FaceRecipeIndex {
                     };
                     fan_matches_in(&ordinals, &fan.faces, lanes, reversed)
                 }
-                None => {
-                    self.branching_fan_matches(edge, vertices[endpoint], left, &ordinals, lanes)
+                Some(None) => {
+                    self.branching_fan_matches(edge, vertices[end], left, &ordinals, lanes)
                 }
-            }
-        };
-        matches(0, 0) && matches(1, 1) || matches(1, 0) && matches(0, 1)
+            })
+        });
+        holds
     }
 
     pub(super) fn resolve(&self, operand: &DesignFaceOperand) -> Option<i64> {
@@ -557,12 +923,27 @@ impl FaceRecipeIndex {
         self.resolve_prepared_boundary(&self.prepare(operand, Lanes::PriorFeature)?, false)
     }
 
-    /// Resolves a counted bounded-face recipe some of whose prefix operands
-    /// bind no tagged face under their token: each such lane holds every
-    /// preceding face that `feature_faces` gives for the operand's first
-    /// Design reference. Several lanes can then hold the same faces, so a node
-    /// can match several boundary edges; the nodes need one node-to-edge
-    /// bijection over a complete boundary, and exactly one face may admit it.
+    /// The one face whose complete boundary the nodes of `operand` bind when
+    /// each prefix operand also supplies the faces that its negative Design
+    /// references name. `None` for an operand without a negative reference.
+    pub(super) fn resolve_earlier_features(
+        &self,
+        operand: &DesignFaceOperand,
+        work: &WorkBudget,
+    ) -> Result<Option<i64>, BudgetExhausted> {
+        if operand
+            .recipe_references
+            .iter()
+            .all(|reference| reference.design_reference >= 0)
+        {
+            return Ok(None);
+        }
+        let Some(recipe) = self.prepare(operand, Lanes::PriorFeature) else {
+            return Ok(None);
+        };
+        self.resolve_program(&recipe, false, work)
+    }
+
     pub(super) fn resolve_feature_side_lanes(
         &self,
         operand: &DesignFaceOperand,
@@ -571,36 +952,13 @@ impl FaceRecipeIndex {
         let Some(recipe) = self.prepare_lanes(operand, Lanes::Any, Some(feature_faces)) else {
             return Ok(None);
         };
-        let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-        let mut resolved = None;
-        for &face in &recipe.candidates {
-            let Some(boundary) = self.boundaries.get(&face) else {
-                return Ok(None);
-            };
-            if boundary.len() != recipe.nodes.len()
-                || boundary.iter().collect::<FastSet<_>>().len() != boundary.len()
-            {
-                continue;
-            }
-            if self.program_matches(&recipe.nodes, boundary, &recipe.lanes, &work)? {
-                if resolved.is_some_and(|previous| previous != face) {
-                    return Ok(None);
-                }
-                resolved = Some(face);
-            }
-        }
-        Ok(resolved)
+        self.resolve_program(&recipe, false, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
     }
 
-    /// The faces whose complete boundaries the counted recipe of `operand`
-    /// binds, or `None` where the index cannot read the recipe.
     pub(super) fn complete_boundaries(&self, operand: &DesignFaceOperand) -> Option<Vec<i64>> {
         Some(self.bindings(&self.prepare(operand, Lanes::Any)?, false))
     }
 
-    /// The one face of several complete bindings of `operand` that also binds
-    /// when each prefix operand supplies only the faces that carry all of its
-    /// nonnegative Design references.
     pub(super) fn resolve_every_name(&self, operand: &DesignFaceOperand) -> Option<i64> {
         let any = self.bindings(&self.prepare(operand, Lanes::Any)?, false);
         if any.len() < 2 {
@@ -612,8 +970,6 @@ impl FaceRecipeIndex {
         kept.next().is_none().then_some(face)
     }
 
-    /// Whether the nodes of the recipe of `operand` bind the complete boundary,
-    /// or one complete loop, of `face` and of no other face.
     pub(super) fn binds_face(&self, operand: &DesignFaceOperand, face: i64) -> bool {
         self.resolve(operand) == Some(face)
             || self.resolve_every_name(operand) == Some(face)
@@ -634,21 +990,17 @@ impl FaceRecipeIndex {
         self.resolve_boundary(operand, true)
     }
 
-    /// Whether an index can resolve `operand`: a bounded-face recipe whose
-    /// counted program states one structure per node, each over reference
-    /// ordinals the recipe holds. The index answers no other operand, so a
-    /// caller builds it only for one that passes.
     pub(super) fn reads(operand: &DesignFaceOperand) -> bool {
         Self::counted(operand).is_some() || mixed_nodes::has_mixed_counted_recipe(operand)
     }
 
-    /// The reference ordinals and node structures of a counted bounded-face
-    /// recipe.
     fn counted(
         operand: &DesignFaceOperand,
     ) -> Option<(Vec<usize>, Vec<&DesignFaceRecipeStructure>)> {
         use crate::design::decode::operands::{face_recipe_program_kind, FaceRecipeProgramKind};
-        if operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::BoundedFace {
+        if operand.recipe_kind
+            != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
+        {
             return None;
         }
         let FaceRecipeProgramKind::Counted { header_value } =
@@ -683,10 +1035,6 @@ impl FaceRecipeIndex {
         self.prepare_lanes(operand, reading, None)
     }
 
-    /// Prepares the recipe of `operand`; with `feature_faces`, each prefix
-    /// operand whose references all name positive Design references and bind
-    /// no tagged face or edge takes the faces that `feature_faces` gives for
-    /// its first Design reference.
     fn prepare_lanes<'a>(
         &self,
         operand: &'a DesignFaceOperand,
@@ -785,9 +1133,6 @@ impl FaceRecipeIndex {
         }
     }
 
-    /// The faces with a boundary, or with one loop where `single_loop`, whose
-    /// edges the nodes of `recipe` bind one to one. A candidate face without a
-    /// boundary vetoes every binding.
     fn bindings(&self, recipe: &BoundaryRecipe<'_>, single_loop: bool) -> Vec<i64> {
         let BoundaryRecipe {
             lanes,
@@ -796,39 +1141,55 @@ impl FaceRecipeIndex {
         } = recipe;
         let mut resolved = Vec::new();
         for &face in candidates {
-            let (Some(boundary), Some(loops)) = (self.boundaries.get(&face), self.loops.get(&face))
-            else {
+            let Some(mut rings) = self.rings(face, single_loop, nodes.len()) else {
                 return Vec::new();
             };
-            let whole = 0..boundary.len();
-            let ranges = if single_loop {
-                loops.as_slice()
-            } else {
-                std::slice::from_ref(&whole)
-            };
-            for range in ranges {
-                let boundary = &boundary[range.clone()];
-                if boundary.len() != nodes.len()
-                    || boundary.iter().collect::<FastSet<_>>().len() != boundary.len()
-                {
-                    continue;
-                }
+            let bound = rings.any(|ring| {
                 let mut covered = FastSet::default();
-                let complete = nodes.iter().all(|node| {
-                    let mut matches = boundary.iter().copied().filter(|edge| {
+                nodes.iter().all(|node| {
+                    sole(ring.iter().copied().filter(|edge| {
                         self.node_matches(node, *edge, lanes, ClauseDirection::Either)
-                    });
-                    let Some(edge) = matches.next() else {
-                        return false;
-                    };
-                    matches.next().is_none() && covered.insert(edge)
-                });
-                if complete && covered.len() == boundary.len() && !resolved.contains(&face) {
-                    resolved.push(face);
-                }
+                    }))
+                    .is_some_and(|edge| covered.insert(edge))
+                })
+            });
+            if bound {
+                resolved.push(face);
             }
         }
         resolved
+    }
+
+    fn rings(
+        &self,
+        face: i64,
+        single_loop: bool,
+        count: usize,
+    ) -> Option<impl Iterator<Item = &[i64]>> {
+        let boundary = self.boundaries.get(&face)?;
+        let loops = self.boundaries.loops(face)?;
+        let whole = (!single_loop).then_some(0..boundary.len());
+        let loops = single_loop.then_some(loops).into_iter().flatten().cloned();
+        Some(
+            whole
+                .into_iter()
+                .chain(loops)
+                .map(|range| &boundary[range])
+                .filter(move |ring| {
+                    ring.len() == count && ring.iter().collect::<FastSet<_>>().len() == count
+                }),
+        )
+    }
+
+    pub(super) fn resolve_complete(
+        &self,
+        operand: &DesignFaceOperand,
+        work: &WorkBudget,
+    ) -> Result<Option<i64>, BudgetExhausted> {
+        match self.resolve(operand) {
+            None => self.resolve_boundary_program(operand, work),
+            face => Ok(face),
+        }
     }
 
     pub(super) fn resolve_boundary_program(
@@ -837,7 +1198,7 @@ impl FaceRecipeIndex {
         work: &WorkBudget,
     ) -> Result<Option<i64>, BudgetExhausted> {
         if let Some(recipe) = self.prepare(operand, Lanes::Any) {
-            return self.resolve_program_ranges(&recipe, false, true, work);
+            return self.resolve_program(&recipe, false, work);
         }
         mixed_nodes::resolve_mixed_boundary_program(self, operand, work)
     }
@@ -850,80 +1211,58 @@ impl FaceRecipeIndex {
         let Some(recipe) = self.prepare(operand, Lanes::Any) else {
             return Ok(None);
         };
-        self.resolve_program_ranges(&recipe, true, false, work)
+        self.resolve_program(&recipe, true, work)
     }
 
-    fn resolve_program_ranges(
+    fn resolve_program(
         &self,
         recipe: &BoundaryRecipe<'_>,
         single_loop: bool,
-        veto_missing_boundary: bool,
         work: &WorkBudget,
     ) -> Result<Option<i64>, BudgetExhausted> {
+        let BoundaryRecipe {
+            lanes,
+            nodes,
+            candidates,
+        } = recipe;
+        self.resolve_nodes(candidates, nodes, single_loop, work, |_, node, edge| {
+            if !self.node_incident_matches(node, edge, lanes) {
+                return Ok(false);
+            }
+            self.charge_match(edge, work)?;
+            Ok(self.node_matches(node, edge, lanes, ClauseDirection::Either))
+        })
+    }
+
+    fn resolve_nodes<N>(
+        &self,
+        candidates: &BTreeSet<i64>,
+        nodes: &[N],
+        single_loop: bool,
+        work: &WorkBudget,
+        binds: impl Fn(i64, &N, i64) -> Result<bool, BudgetExhausted>,
+    ) -> Result<Option<i64>, BudgetExhausted> {
         let mut resolved = None;
-        for &face in &recipe.candidates {
-            let (Some(boundary), Some(loops)) = (self.boundaries.get(&face), self.loops.get(&face))
-            else {
-                if veto_missing_boundary {
-                    return Ok(None);
-                }
-                continue;
+        for &face in candidates {
+            let Some(rings) = self.rings(face, single_loop, nodes.len()) else {
+                return Ok(None);
             };
-            let whole = 0..boundary.len();
-            let ranges = if single_loop {
-                loops.as_slice()
-            } else {
-                std::slice::from_ref(&whole)
-            };
-            for range in ranges {
-                let boundary = &boundary[range.clone()];
-                if boundary.len() != recipe.nodes.len()
-                    || boundary.iter().collect::<FastSet<_>>().len() != boundary.len()
-                {
+            for ring in rings {
+                if !nodes_take_edges(nodes, ring, work, |node, edge| binds(face, node, edge))? {
                     continue;
                 }
-                if self.program_matches(&recipe.nodes, boundary, &recipe.lanes, work)? {
-                    if resolved.is_some_and(|previous| previous != face) {
-                        return Ok(None);
-                    }
-                    resolved = Some(face);
+                if resolved.is_some_and(|previous| previous != face) {
+                    return Ok(None);
                 }
+                resolved = Some(face);
             }
         }
         Ok(resolved)
     }
 
-    fn program_matches(
-        &self,
-        nodes: &[&DesignFaceRecipeStructure],
-        boundary: &[i64],
-        lanes: &[BTreeSet<i64>],
-        work: &WorkBudget,
-    ) -> Result<bool, BudgetExhausted> {
-        let mut choices = Vec::new();
-        for node in nodes {
-            let mut edges = Vec::new();
-            for &edge in boundary {
-                if !work.charge() {
-                    return Err(BudgetExhausted);
-                }
-                if !self.node_incident_matches(node, edge, lanes) {
-                    continue;
-                }
-                let cost = self.match_work(edge).ok_or(BudgetExhausted)?;
-                if !work.charge_by(cost) {
-                    return Err(BudgetExhausted);
-                }
-                if self.node_matches(node, edge, lanes, ClauseDirection::Either) {
-                    edges.push(edge);
-                }
-            }
-            if edges.is_empty() {
-                return Ok(false);
-            }
-            choices.push(edges);
-        }
-        complete_assignment(&choices, work)
+    fn charge_match(&self, edge: i64, work: &WorkBudget) -> Result<(), BudgetExhausted> {
+        let cost = self.match_work(edge).ok_or(BudgetExhausted)?;
+        work.charge_by(cost).then_some(()).ok_or(BudgetExhausted)
     }
 
     fn match_work(&self, edge: i64) -> Option<usize> {
@@ -931,7 +1270,7 @@ impl FaceRecipeIndex {
             return Some(1);
         };
         vertices.iter().try_fold(1usize, |total, vertex| {
-            let corners = self.corners.get(vertex).map_or(0, Vec::len);
+            let corners = self.corners.get(vertex).map_or(0, <[Corner]>::len);
             total.checked_add(
                 corners
                     .checked_mul(corners)?
@@ -941,46 +1280,53 @@ impl FaceRecipeIndex {
     }
 }
 
-fn complete_assignment(choices: &[Vec<i64>], work: &WorkBudget) -> Result<bool, BudgetExhausted> {
-    let mut edge_nodes = FastMap::default();
-    let mut node_edges = FastMap::default();
-    for root in 0..choices.len() {
-        let mut pending = VecDeque::from([root]);
-        let mut parents = FastMap::default();
-        let mut free = None;
-        'search: while let Some(node) = pending.pop_front() {
-            for &edge in &choices[node] {
-                if !work.charge() {
-                    return Err(BudgetExhausted);
-                }
-                if let std::collections::hash_map::Entry::Vacant(entry) = parents.entry(edge) {
-                    entry.insert(node);
-                } else {
-                    continue;
-                }
-                if let Some(&owner) = edge_nodes.get(&edge) {
-                    pending.push_back(owner);
-                } else {
-                    free = Some(edge);
-                    break 'search;
-                }
+fn sides_hold<E>(
+    clauses: usize,
+    vertices: [i64; 2],
+    holds: impl Fn(usize, usize) -> Result<bool, E>,
+) -> Result<bool, E> {
+    let closed = vertices[0] == vertices[1];
+    if clauses == 0 || closed != (clauses == 1) {
+        return Ok(false);
+    }
+    if closed {
+        return holds(0, 0);
+    }
+    Ok(holds(0, 0)? && holds(1, 1)? || holds(0, 1)? && holds(1, 0)?)
+}
+
+fn nodes_take_edges<N>(
+    nodes: &[N],
+    ring: &[i64],
+    work: &WorkBudget,
+    binds: impl Fn(&N, i64) -> Result<bool, BudgetExhausted>,
+) -> Result<bool, BudgetExhausted> {
+    let mut choices = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let mut edges = Vec::new();
+        for &edge in ring {
+            if !work.charge() {
+                return Err(BudgetExhausted);
+            }
+            if binds(node, edge)? {
+                edges.push(edge);
             }
         }
-        let Some(mut edge) = free else {
+        if edges.is_empty() {
             return Ok(false);
-        };
-        loop {
-            let Some(node) = parents.remove(&edge) else {
-                return Ok(false);
-            };
-            edge_nodes.insert(edge, node);
-            let Some(previous) = node_edges.insert(node, edge) else {
-                break;
-            };
-            edge = previous;
         }
+        choices.push(edges);
     }
-    Ok(true)
+    has_distinct_edges(&choices, work)
+}
+
+fn has_distinct_edges(choices: &[Vec<i64>], work: &WorkBudget) -> Result<bool, BudgetExhausted> {
+    let edges = matching::complete_within(
+        choices.len(),
+        |node| choices[node].iter().copied(),
+        || work.charge().then_some(()).ok_or(BudgetExhausted),
+    )?;
+    Ok(edges.is_some())
 }
 
 fn corner_walk_matches(
@@ -1030,13 +1376,10 @@ fn corner_walk_matches(
     false
 }
 
-/// Whether `ordinals` names the faces of `fan` from any start, in either
-/// direction.
 fn fan_matches(ordinals: &[i32], fan: &[i64], lanes: &[BTreeSet<i64>]) -> bool {
     fan_matches_in(ordinals, fan, lanes, BOTH_DIRECTIONS)
 }
 
-/// [`fan_matches`] in the directions of `reversed` alone.
 fn fan_matches_in(
     ordinals: &[i32],
     fan: &[i64],
@@ -1063,3 +1406,67 @@ fn fan_matches_in(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod prh16b_tests {
+    use super::FaceRecipeIndex;
+    use crate::test_support::history::tetrahedron_topology;
+
+    #[test]
+    fn lazy_face_recipe_index_matches_eager() {
+        let mut topology = tetrahedron_topology();
+        let index = FaceRecipeIndex::new(&topology);
+        // Querying individual faces before touching reverse maps must populate only face data.
+        for &face in &topology.faces {
+            assert!(index.boundaries.contains_key(&face));
+            assert!(index.boundaries.get(&face).is_some_and(|e| !e.is_empty()));
+        }
+        assert!(!index.boundaries.contains_key(&999_999));
+        assert!(index.edge_faces.built.get().is_none());
+        assert!(index.corners.maps.get().is_none());
+
+        // Trigger lazy reverse maps and verify consistency across forward/reversed tables.
+        let mut expected_edges: Vec<(i64, Vec<i64>)> = Vec::new();
+        for &face in &topology.faces {
+            for &edge in index.boundaries.get(&face).unwrap() {
+                if let Some((_, faces)) = expected_edges.iter_mut().find(|(e, _)| *e == edge) {
+                    faces.push(face);
+                } else {
+                    expected_edges.push((edge, vec![face]));
+                }
+            }
+        }
+        for (edge, mut expected_faces) in expected_edges {
+            let mut got = index.edge_faces.get(&edge).unwrap().clone();
+            got.sort_unstable();
+            expected_faces.sort_unstable();
+            assert_eq!(got, expected_faces);
+            assert_eq!(
+                index.edge_faces.slice(edge).unwrap(),
+                index.edge_faces.get(&edge).unwrap().as_slice()
+            );
+        }
+        for &vertex in &topology.vertices {
+            assert!(index
+                .vertex_edges
+                .get(&vertex)
+                .is_some_and(|e| !e.is_empty()));
+            assert!(index.corners.get(&vertex).is_some_and(|c| !c.is_empty()));
+            assert_eq!(
+                index.corners[&vertex].len(),
+                index.corners.get(&vertex).unwrap().len()
+            );
+        }
+
+        // Unsorted topology order must produce identical boundary and edge-face sets.
+        topology.faces.reverse();
+        topology.face_loops.reverse();
+        topology.loop_coedges.reverse();
+        topology.coedge_topology.reverse();
+        topology.edge_vertices.reverse();
+        let rev_index = FaceRecipeIndex::new(&topology);
+        for &face in &topology.faces {
+            assert_eq!(rev_index.boundaries.get(&face), index.boundaries.get(&face));
+        }
+    }
+}

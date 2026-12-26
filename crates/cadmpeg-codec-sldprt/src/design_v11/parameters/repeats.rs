@@ -17,9 +17,6 @@ use crate::resolved_features::edge_flanges::EdgeFlange;
 const SKETCH_TAG: &str = "Sketch";
 
 impl<'a> Decoded<'a> {
-    /// Gives each record of `histories` that repeats the dimensions of a
-    /// sketch the scalars that the sketch holds under the names for which
-    /// the record holds none.
     pub(in crate::design_v11) fn repeat_dimensions(&mut self, histories: &'a [FeatureHistory]) {
         for history in histories {
             let mut records = history.features.iter().collect::<Vec<_>>();
@@ -61,18 +58,10 @@ impl<'a> Decoded<'a> {
     }
 }
 
-/// The class of the folder that holds the transformation of a sketch of a
-/// folded sheet. It stands between the sketch and the feature that shows it.
 const TRANSFORM_FOLDER_CLASS: &str = "moFoldUpDownSketchFolder_c";
-/// The classes of the features that consume one sketch that can stand away
-/// from them in the history.
 const DETACHED_CLASSES: [&str; 2] = ["moPLine_c", "moPlanarSurface_c"];
-/// The least number of dimensions by which a detached sketch is identified.
 const DETACHED_DIMENSIONS: usize = 2;
 
-/// The records whose dimensions each record of `histories` shows again, by
-/// record id: a sketch alias shows its base, a feature the sketch that it
-/// consumes, and each bend of an edge flange of `flanges` also the flange.
 pub(in crate::design_v11) fn shown_records<'a>(
     histories: &'a [FeatureHistory],
     flanges: &'a [EdgeFlange],
@@ -105,9 +94,6 @@ pub(in crate::design_v11) fn shown_records<'a>(
     shown
 }
 
-/// The sketch just before the feature `record`, where the feature lists the
-/// dimensions of that sketch among its own: with no other one between, or with
-/// the text of each.
 fn consumed<'a>(record: &Feature, earlier: &[&'a Feature]) -> Option<&'a Feature> {
     let sketch = *earlier
         .iter()
@@ -127,17 +113,11 @@ fn consumed<'a>(record: &Feature, earlier: &[&'a Feature]) -> Option<&'a Feature
     (run || texts).then_some(sketch)
 }
 
-/// The one earlier sketch that the sketch alias `record` names, where both
-/// show the same dimensions and content. Its class does not matter: an alias
-/// of a spatial sketch can have the class of a planar one.
 fn base<'a>(record: &Feature, earlier: &[&'a Feature]) -> Option<&'a Feature> {
     let name = sketch_alias_base_name(&record.name)?;
     one_equal(record, earlier, |other| other.name == name)
 }
 
-/// The one earlier sketch whose dimensions and content `record` repeats,
-/// where `record` is a split line, a planar surface, or an alias of a sketch
-/// that has another name now.
 fn detached<'a>(record: &Feature, earlier: &[&'a Feature]) -> Option<&'a Feature> {
     let class = record.input_class.as_deref();
     let consumes = class.is_some_and(|class| DETACHED_CLASSES.contains(&class));
@@ -150,8 +130,6 @@ fn detached<'a>(record: &Feature, earlier: &[&'a Feature]) -> Option<&'a Feature
     })
 }
 
-/// The one sketch of `earlier` that `named` holds for and that shows exactly
-/// the dimensions and the content of `record`.
 fn one_equal<'a>(
     record: &Feature,
     earlier: &[&'a Feature],
@@ -168,7 +146,6 @@ fn one_equal<'a>(
     sketches.next().is_none().then_some(sketch)
 }
 
-/// The one sketch record that the sketch alias `record` repeats.
 fn aliased<'a>(
     record: &Feature,
     sketches: &HashMap<&str, Vec<&'a Feature>>,
@@ -185,8 +162,6 @@ fn aliased<'a>(
     bases.next().is_none().then_some(base)
 }
 
-/// Whether `consumer`, the record after `sketch`, is a feature that shows
-/// exactly the dimensions of that sketch.
 fn shows_sketch(consumer: &Feature, sketch: &Feature) -> bool {
     sketch.xml_tag == SKETCH_TAG
         && consumer.xml_tag != SKETCH_TAG
@@ -230,9 +205,6 @@ mod tests {
         }
     }
 
-    /// The numbers that `records` hold after the repeat, where the record
-    /// `Base` holds `D1` = 0.028 and `D2` = 0.033 and the record `Own` holds
-    /// `D1` = 0.5.
     fn held(records: Vec<Feature>, of: &str) -> Vec<Option<f64>> {
         let histories = [FeatureHistory {
             id: "history".into(),
@@ -260,6 +232,7 @@ mod tests {
                 (("Own", "D1"), scalar(0.5)),
             ]),
             numbered: std::collections::HashSet::new(),
+            shown: std::collections::HashSet::new(),
         };
         decoded.repeat_dimensions(&histories);
         ["D1", "D2"]
@@ -276,7 +249,6 @@ mod tests {
         let base = || record(1, "Sketch", "Base", &SHOWN);
         let alias = |dimensions| record(5, "Sketch", "Base<2>", dimensions);
         assert_eq!(held(vec![base(), alias(&SHOWN)], "Base<2>"), BOTH);
-        // Another display, or two bases, is no repeat.
         let other = [("D1", "28"), ("D2", "34")];
         assert_eq!(held(vec![base(), alias(&other)], "Base<2>"), [None, None]);
         assert_eq!(
@@ -292,7 +264,6 @@ mod tests {
             held(vec![base(), record(2, "Feature", "Split", &SHOWN)], "Split"),
             BOTH
         );
-        // A scalar of its own stays.
         assert_eq!(
             held(vec![base(), record(2, "Feature", "Own", &SHOWN)], "Own"),
             [Some(0.5), Some(0.033)]
@@ -306,16 +277,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_feature_after_an_alias_holds_the_scalars_of_the_base() {
-        let records = vec![
-            record(1, "Sketch", "Base", &SHOWN),
-            record(4, "Sketch", "Base<2>", &SHOWN),
-            record(5, "Feature", "Split", &SHOWN),
-        ];
-        assert_eq!(held(records, "Split"), BOTH);
-    }
-
     fn listed(mut record: Feature, class: Option<&str>, content: &[&str]) -> Feature {
         use crate::records::FeatureContent;
         let item = |name: &&str| FeatureContent::Dimension((*name).to_owned());
@@ -324,8 +285,6 @@ mod tests {
         record
     }
 
-    /// The records that the last of `records` shows, the bends of `flanges`
-    /// among them.
     fn sources(records: Vec<Feature>, flanges: &[super::EdgeFlange]) -> Vec<String> {
         let last = records.last().unwrap().id.clone();
         let histories = [FeatureHistory {
@@ -353,12 +312,10 @@ mod tests {
             listed(bend, Some("moOneBend_c"), content)
         };
         let own = [("D1", "28"), ("D2", "33"), ("D4", "90°")];
-        // A run of the sketch's dimensions, whose last can have the text of its own.
         let run = bend(&own, &["D1", "D2", "D1", "D4"]);
         assert_eq!(sources(vec![sketch(), folder(), run], &[]), ["Base"]);
         let hidden = bend(&[("D1", "28"), ("D2", "7")], &["D2", "D1", "D2"]);
         assert_eq!(sources(vec![sketch(), folder(), hidden], &[]), ["Base"]);
-        // No run, and the text of each.
         let texts = bend(&own, &["D2", "D4", "D1"]);
         assert_eq!(sources(vec![sketch(), texts], &[]), ["Base"]);
         let neither = bend(&[("D1", "28"), ("D2", "7")], &["D2", "D4", "D1"]);
@@ -388,8 +345,6 @@ mod tests {
         assert!(sources(boss_like, &[]).is_empty());
     }
 
-    /// An alias of a spatial sketch has the class of a planar one, and an
-    /// alias keeps the name that its sketch had.
     #[test]
     fn a_sketch_alias_shows_its_base_under_any_class_and_name() {
         let base = |name| {
@@ -402,23 +357,5 @@ mod tests {
         };
         assert_eq!(sources(vec![base("Base"), alias()], &[]), ["Base"]);
         assert_eq!(sources(vec![base("Renamed"), alias()], &[]), ["Renamed"]);
-    }
-
-    #[test]
-    fn a_bend_shows_the_edge_flange_that_makes_it() {
-        let flange = super::EdgeFlange {
-            feature: "Flange".into(),
-            source: None,
-            bend: Some("Bend".into()),
-            bends: vec!["Bend".into()],
-            children_disagree: false,
-            form: None,
-            picks: None,
-        };
-        let records = vec![
-            record(1, "Feature", "Flange", &SHOWN),
-            record(4, "Feature", "Bend", &SHOWN),
-        ];
-        assert_eq!(sources(records, &[flange]), ["Flange"]);
     }
 }

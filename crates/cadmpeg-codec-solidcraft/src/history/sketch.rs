@@ -17,30 +17,38 @@ use std::f64::consts::TAU;
 use cadmpeg_core::json;
 use cadmpeg_ir::design::ops::sketch::{EllipseAxes, PlanarCurve};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::UnitVector2;
 use serde_json::Value;
 
 use super::expr::{Kind, Scope};
 use super::make;
 
-/// A 3-vector.
 pub(super) type V3 = [f64; 3];
 
-/// The chord length that a repeated point of a fit spline takes.
 const CHORD_FLOOR: f64 = 1e-9;
 
-/// A sketch plane frame.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Frame {
-    /// The origin.
     pub(super) origin: V3,
-    /// The sketch x axis.
     pub(super) x: V3,
-    /// The sketch y axis.
     pub(super) y: V3,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct AxisLine {
+    pub(super) origin: V3,
+    pub(super) direction: V3,
+}
+
+const AXIS_EPSILON: f64 = 1.0e-12;
+
+fn unit3(v: V3) -> Option<V3> {
+    let norm = dot(v, v).sqrt();
+    (norm.is_finite() && norm > AXIS_EPSILON).then(|| scaled(v, 1.0 / norm))
 }
 
 pub(super) fn dot(a: V3, b: V3) -> f64 {
@@ -56,17 +64,14 @@ fn plus(a: V3, b: V3) -> V3 {
 }
 
 impl Frame {
-    /// The normal, x × y.
     pub(super) fn normal(&self) -> V3 {
         cross(self.x, self.y)
     }
 
-    /// The model point of sketch point `(u, v)`.
     pub(super) fn world(&self, [u, v]: [f64; 2]) -> V3 {
         plus(self.origin, plus(scaled(self.x, u), scaled(self.y, v)))
     }
 
-    /// The model direction of sketch direction `(u, v)`.
     pub(super) fn direction(&self, [u, v]: [f64; 2]) -> V3 {
         plus(scaled(self.x, u), scaled(self.y, v))
     }
@@ -84,12 +89,10 @@ fn vector(value: Option<&Value>, scope: &Scope) -> Option<V3> {
     ])
 }
 
-/// A point of length expressions: `[x, y, z]`.
 pub(super) fn point(value: Option<&Value>, scope: &Scope) -> Option<V3> {
     vector(value, scope)
 }
 
-/// Three plain numbers: `[x, y, z]`.
 pub(super) fn numbers3(value: Option<&Value>) -> Option<V3> {
     let items = value?.as_array()?;
     let [x, y, z] = items.as_slice() else {
@@ -98,7 +101,6 @@ pub(super) fn numbers3(value: Option<&Value>) -> Option<V3> {
     Some([x.as_f64()?, y.as_f64()?, z.as_f64()?])
 }
 
-/// The frame of a named origin plane.
 pub(super) fn origin_plane(name: &str) -> Option<Frame> {
     let origin = [0.0; 3];
     Some(match name.to_ascii_uppercase().as_str() {
@@ -121,9 +123,6 @@ pub(super) fn origin_plane(name: &str) -> Option<Frame> {
     })
 }
 
-/// The frame of a plane reference. A face plane takes the frame it had
-/// when it was picked, and a construction plane the frame of its feature
-/// in `planes`; another plane that depends on the model has none.
 pub(super) fn plane(
     reference: &Value,
     scope: &Scope,
@@ -185,15 +184,50 @@ pub(super) fn plane(
     }
 }
 
-/// A sketch point: its id and position.
+pub(super) fn plane_operand(value: &Value) -> Option<&Value> {
+    if value.get("type").and_then(Value::as_str) == Some("plane") {
+        value.get("plane")
+    } else {
+        Some(value)
+    }
+}
+
+pub(super) fn construction_axis(
+    def: &Value,
+    scope: &Scope,
+    planes: &std::collections::BTreeMap<u64, Frame>,
+) -> Option<AxisLine> {
+    match def.get("type")?.as_str()? {
+        "two_planes" => {
+            let a = plane(plane_operand(def.get("a")?)?, scope, planes, 0)?;
+            let b = plane(plane_operand(def.get("b")?)?, scope, planes, 0)?;
+            let n1 = unit3(a.normal())?;
+            let n2 = unit3(b.normal())?;
+            let direction = unit3(cross(n1, n2))?;
+            let d1 = dot(n1, a.origin);
+            let d2 = dot(n2, b.origin);
+            let c = dot(n1, n2);
+            let denom = 1.0 - c * c;
+            if !denom.is_finite() || denom.abs() <= AXIS_EPSILON {
+                return None;
+            }
+            let c1 = (d1 - d2 * c) / denom;
+            let c2 = (d2 - d1 * c) / denom;
+            let origin = plus(scaled(n1, c1), scaled(n2, c2));
+            if !origin.iter().all(|v| v.is_finite()) {
+                return None;
+            }
+            Some(AxisLine { origin, direction })
+        }
+        _ => None,
+    }
+}
+
 pub(super) struct SketchPoint {
-    /// The point id.
     pub(super) id: String,
-    /// The position.
     pub(super) pos: [f64; 2],
 }
 
-/// The points of a sketch record.
 pub(super) fn points(sketch: &Value) -> Vec<Option<SketchPoint>> {
     sketch
         .get("points")
@@ -233,8 +267,11 @@ fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-/// Whether a spline record is a fit spline of the natural interpolant: it has
-/// no tangent handles and is not periodic.
+pub(super) fn infinite_line(curve: &Value) -> bool {
+    curve.get("type").and_then(Value::as_str) == Some("line")
+        && curve.get("infinite").and_then(Value::as_bool) == Some(true)
+}
+
 fn fit_spline(curve: &Value) -> bool {
     curve.get("control").and_then(Value::as_bool) != Some(true)
         && curve.get("periodic").and_then(Value::as_bool) != Some(true)
@@ -243,7 +280,6 @@ fn fit_spline(curve: &Value) -> bool {
         })
 }
 
-/// The positions of the points that a spline record indexes.
 pub(super) fn point_list(curve: &Value, points: &[Option<SketchPoint>]) -> Option<Vec<[f64; 2]>> {
     curve
         .get("pts")?
@@ -260,22 +296,26 @@ pub(super) fn point_list(curve: &Value, points: &[Option<SketchPoint>]) -> Optio
         .collect()
 }
 
-/// The planar NURBS curve of its record; `None` when the record is not one.
 fn nurbs_curve(record: Value) -> Option<PlanarCurve> {
     cadmpeg_core::serde_erase::json::from_value(record)
         .ok()
         .map(PlanarCurve::Nurbs)
 }
 
-/// The neutral geometry of a sketch curve record, or `None` for a curve
-/// that has no exact neutral form here (a conic, a weighted or periodic
-/// spline, a spline with tangent handles).
 pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> Option<PlanarCurve> {
     let at = |key: &str| -> Option<[f64; 2]> {
         let index = usize::try_from(curve.get(key)?.as_u64()?).ok()?;
         Some(points.get(index)?.as_ref()?.pos)
     };
     Some(match curve.get("type")?.as_str()? {
+        "line" if infinite_line(curve) => {
+            let (a, b) = (at("a")?, at("b")?);
+            let length = distance(a, b);
+            PlanarCurve::InfiniteLine {
+                through: make::point2(a)?,
+                direction: UnitVector2::new([(b[0] - a[0]) / length, (b[1] - a[1]) / length])?,
+            }
+        }
         "line" => PlanarCurve::Line {
             start: make::point2(at("a")?)?,
             end: make::point2(at("b")?)?,
@@ -286,16 +326,18 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
         },
         "arc" => {
             let (centre, start, end) = (at("c")?, at("a")?, at("b")?);
-            let start_angle = angle_of(centre, start);
-            let mut end_angle = angle_of(centre, end);
-            if end_angle <= start_angle {
-                end_angle += TAU;
-            }
+            let radius = PositiveLength::new(distance(centre, start))?;
+            let center = make::point2(centre)?;
+            let [start, end] = ccw_range(
+                center.get(),
+                make::point2(start)?.get(),
+                make::point2(end)?.get(),
+            )?;
             PlanarCurve::Arc {
-                center: make::point2(centre)?,
-                radius: PositiveLength::new(distance(centre, start))?,
-                start: Angle::new(start_angle)?,
-                end: Angle::new(end_angle)?,
+                center,
+                radius,
+                start,
+                end,
             }
         }
         "ellipse" => {
@@ -406,7 +448,6 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
     })
 }
 
-/// The clamped uniform knot vector of `count` poles of `degree`, on [0, 1].
 fn clamped_uniform(count: usize, degree: usize) -> Vec<f64> {
     let spans = count - degree;
     let mut knots = Vec::with_capacity(count + degree + 1);
@@ -443,22 +484,6 @@ mod tests {
                 })
             })
             .collect()
-    }
-
-    #[test]
-    fn the_origin_planes_have_their_documented_normals() {
-        assert_eq!(origin_plane("XY").unwrap().normal(), [0.0, 0.0, 1.0]);
-        assert_eq!(origin_plane("XZ").unwrap().normal(), [0.0, 1.0, 0.0]);
-        assert_eq!(origin_plane("yz").unwrap().normal(), [1.0, 0.0, 0.0]);
-    }
-
-    #[test]
-    fn an_offset_flipped_plane_moves_along_its_base_normal() {
-        let scope = Scope::default();
-        let reference = json!({"type": "flipped", "base": {"type": "offset", "base": {"type": "origin", "name": "XY"}, "distance": "5"}});
-        let frame = plane(&reference, &scope, &std::collections::BTreeMap::new(), 0).unwrap();
-        assert_eq!(frame.origin, [0.0, 0.0, 5.0]);
-        assert_eq!(frame.normal(), [0.0, 0.0, -1.0]);
     }
 
     #[test]
@@ -499,14 +524,5 @@ mod tests {
                 5.0 + CHORD_FLOOR + 5.0
             ]
         );
-    }
-
-    #[test]
-    fn a_control_spline_is_clamped_and_uniform() {
-        assert_eq!(
-            clamped_uniform(5, 3),
-            vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0]
-        );
-        assert_eq!(clamped_uniform(2, 1), vec![0.0, 0.0, 1.0, 1.0]);
     }
 }

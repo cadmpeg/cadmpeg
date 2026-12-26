@@ -1,8 +1,8 @@
 use crate::decode::analytic::edges::{
-    exact_line_edge_parameter_range, full_periodic_conic_edge_parameter_range,
-    full_periodic_nurbs_edge_parameter_range, nonperiodic_conic_parameter,
-    nonperiodic_nurbs_edge_parameter_range, orient_nonperiodic_conic_edge_carrier,
-    orient_nonperiodic_nurbs_edge_carrier, orient_periodic_conic_edge_carrier,
+    full_periodic_conic_edge_parameter_range, full_periodic_nurbs_edge_parameter_range,
+    line_edge_parameter_range, nonperiodic_conic_parameter, nonperiodic_nurbs_edge_parameters,
+    orient_nonperiodic_conic_edge_carrier, orient_nonperiodic_nurbs_edge_carrier,
+    orient_periodic_conic_edge_carrier, orient_periodic_conic_edge_carrier_within,
     periodic_conic_edge_parameter_range, periodic_conic_edge_parameter_range_containing,
 };
 use crate::decode::analytic::pcurves::{
@@ -20,29 +20,17 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FiniteReal;
 
 fn circle() -> CurveGeometry {
-    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-        )
-        .expect("valid CircleCurve fixture"),
-    ))
+    CurveGeometry::Solved(cadmpeg_test_support::model::xy_circle(2.0))
 }
 
 fn ellipse() -> CurveGeometry {
-    CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-        cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            4.0,
-            2.0,
-        )
-        .expect("valid EllipseCurve fixture"),
+    CurveGeometry::Solved(cadmpeg_test_support::model::xy_ellipse(
+        Point3::new(0.0, 0.0, 0.0),
+        4.0,
+        2.0,
     ))
 }
 
@@ -104,7 +92,12 @@ fn periodic_range(
         .expect("find the periodic conic edge parameter range")
 }
 
-/// The line through (1, 2, 3) along +x.
+fn edge_parameters(geometry: &CurveGeometry, points: [[f64; 3]; 2]) -> Option<[f64; 2]> {
+    with_service_context(|ctx| nonperiodic_nurbs_edge_parameters(ctx, geometry, points))
+        .expect("find the parameters of the edge")
+        .map(FiniteReal::raw_array)
+}
+
 fn unit_x_line() -> CurveGeometry {
     CurveGeometry::Solved(SolvedCurveGeometry::Line(
         cadmpeg_ir::geometry::analytic::LineCurve::try_new(
@@ -118,19 +111,31 @@ fn unit_x_line() -> CurveGeometry {
 }
 
 #[test]
-fn preserves_unit_line_parameterization_and_orders_the_interval() {
-    let line = unit_x_line();
+fn a_line_keeps_its_parameters_unless_the_edge_runs_against_it() {
+    let ends = [[-3.0, 2.0, 3.0], [7.0, 2.0, 3.0]];
+    let mut line = unit_x_line();
     assert_eq!(
-        exact_line_edge_parameter_range(&line, [[7.0, 2.0, 3.0], [-3.0, 2.0, 3.0]]),
+        line_edge_parameter_range(&mut line, ends),
         Some([-4.0, 6.0])
     );
+    assert_eq!(line, unit_x_line());
+
+    assert_eq!(
+        line_edge_parameter_range(&mut line, [ends[1], ends[0]]),
+        Some([0.0, 10.0])
+    );
+    let CurveGeometry::Solved(SolvedCurveGeometry::Line(turned)) = line else {
+        panic!("the edge stays on a line");
+    };
+    assert_eq!(turned.origin().get(), Point3::from(ends[1]));
+    assert_eq!(turned.direction().as_raw().x, -1.0);
 }
 
 #[test]
 fn withholds_parameters_for_points_off_the_line() {
-    let line = unit_x_line();
+    let mut line = unit_x_line();
     assert_eq!(
-        exact_line_edge_parameter_range(&line, [[7.0, 2.0, 3.0], [-3.0, 2.1, 3.0]]),
+        line_edge_parameter_range(&mut line, [[7.0, 2.0, 3.0], [-3.0, 2.1, 3.0]]),
         None
     );
 }
@@ -149,21 +154,11 @@ fn full_nonperiodic_nurbs_recovers_its_intrinsic_domain() {
         false,
     );
     assert_eq!(
-        with_service_context(|ctx| nonperiodic_nurbs_edge_parameter_range(
-            ctx,
-            &nurbs,
-            [[9.0, 8.0, 3.0], [1.0, 2.0, 3.0]]
-        ))
-        .expect("find the nonperiodic NURBS edge parameter range"),
-        Some([2.0, 5.0])
+        edge_parameters(&nurbs, [[9.0, 8.0, 3.0], [1.0, 2.0, 3.0]]),
+        Some([5.0, 2.0])
     );
     assert_eq!(
-        with_service_context(|ctx| nonperiodic_nurbs_edge_parameter_range(
-            ctx,
-            &nurbs,
-            [[9.0, 8.0, 3.0], [1.0, 2.1, 3.0]]
-        ))
-        .expect("find the nonperiodic NURBS edge parameter range"),
+        edge_parameters(&nurbs, [[9.0, 8.0, 3.0], [1.0, 2.1, 3.0]]),
         None
     );
 }
@@ -209,21 +204,11 @@ fn degree_one_nurbs_recovers_unique_bounded_parameters() {
         false,
     );
     assert_eq!(
-        with_service_context(|ctx| nonperiodic_nurbs_edge_parameter_range(
-            ctx,
-            &nurbs,
-            [[3.0, 3.0, 0.0], [1.0, 0.0, 0.0]]
-        ))
-        .expect("find the nonperiodic NURBS edge parameter range"),
-        Some([3.5, 7.0])
+        edge_parameters(&nurbs, [[3.0, 3.0, 0.0], [1.0, 0.0, 0.0]]),
+        Some([7.0, 3.5])
     );
     assert_eq!(
-        with_service_context(|ctx| nonperiodic_nurbs_edge_parameter_range(
-            ctx,
-            &nurbs,
-            [[3.0, 3.0, 0.0], [1.0, 0.1, 0.0]]
-        ))
-        .expect("find the nonperiodic NURBS edge parameter range"),
+        edge_parameters(&nurbs, [[3.0, 3.0, 0.0], [1.0, 0.1, 0.0]]),
         None
     );
 
@@ -238,12 +223,10 @@ fn degree_one_nurbs_recovers_unique_bounded_parameters() {
         false,
     );
     assert_eq!(
-        with_service_context(|ctx| nonperiodic_nurbs_edge_parameter_range(
-            ctx,
+        edge_parameters(
             &translated,
             [[100_000_001.0, 0.01, 0.0], [100_000_003.0, 0.0, 0.0]]
-        ))
-        .expect("find the nonperiodic NURBS edge parameter range"),
+        ),
         None
     );
 
@@ -259,12 +242,7 @@ fn degree_one_nurbs_recovers_unique_bounded_parameters() {
         false,
     );
     assert_eq!(
-        with_service_context(|ctx| nonperiodic_nurbs_edge_parameter_range(
-            ctx,
-            &self_intersecting,
-            [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]
-        ))
-        .expect("find the nonperiodic NURBS edge parameter range"),
+        edge_parameters(&self_intersecting, [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]),
         None
     );
 
@@ -281,13 +259,8 @@ fn degree_one_nurbs_recovers_unique_bounded_parameters() {
         false,
     );
     assert_eq!(
-        with_service_context(|ctx| nonperiodic_nurbs_edge_parameter_range(
-            ctx,
-            &constant_span,
-            [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]
-        ))
-        .expect("find the nonperiodic NURBS edge parameter range"),
-        None
+        edge_parameters(&constant_span, [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]),
+        Some([1.0, 3.0])
     );
 }
 
@@ -301,12 +274,7 @@ fn periodic_nurbs_does_not_imply_a_full_edge_trim() {
         true,
     );
     assert_eq!(
-        with_service_context(|ctx| nonperiodic_nurbs_edge_parameter_range(
-            ctx,
-            &nurbs,
-            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]
-        ))
-        .expect("find the nonperiodic NURBS edge parameter range"),
+        edge_parameters(&nurbs, [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
         None
     );
 
@@ -582,29 +550,6 @@ fn adjacent_face_pcurves_must_select_the_same_circle_arc() {
     );
 }
 
-#[test]
-fn analytic_nurbs_endpoints_of_a_degree_sixteen_spline() {
-    // Degree 16 needs a heap basis; lower degrees evaluate inline.
-    let mut knots = vec![0.0; 17];
-    knots.extend(vec![1.0; 17]);
-    let nurbs = NurbsCurve::from_lanes(
-        16,
-        knots,
-        (0..17)
-            .map(|pole| Point3::new(f64::from(pole) / 16.0, 0.0, 0.0))
-            .collect(),
-        None,
-        false,
-    )
-    .expect("degree-16 spline");
-    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
-    assert_eq!(
-        with_service_context(|ctx| { super::nonperiodic_nurbs_endpoint_points(ctx, &geometry) })
-            .expect("compute the nonperiodic NURBS endpoint points"),
-        Some([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
-    );
-}
-
 fn assert_traverses(geometry: &CurveGeometry, range: [f64; 2], points: [[f64; 3]; 2]) {
     for (parameter, point) in range.into_iter().zip(points) {
         let evaluated = evaluated(geometry, parameter);
@@ -678,6 +623,40 @@ fn a_periodic_arc_from_the_end_vertex_reverses_its_carrier() {
         Some([0.0, std::f64::consts::PI])
     );
     assert_eq!(forward, circle());
+}
+
+#[test]
+fn a_periodic_arc_accepts_a_stored_sample_endpoint_within_its_tolerance() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("root");
+    let mut points = [[-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]];
+    points[1][1] = 1.0e-7;
+    let mut strict = circle();
+    assert_eq!(
+        orient_periodic_conic_edge_carrier(&ctx, &mut strict, [0.0, std::f64::consts::PI], points,)
+            .expect("orient the circle"),
+        None
+    );
+    let mut tolerant = circle();
+    let range = orient_periodic_conic_edge_carrier_within(
+        &ctx,
+        &mut tolerant,
+        [0.0, std::f64::consts::PI],
+        points,
+        1.0e-5,
+    )
+    .expect("orient the circle")
+    .expect("range");
+    assert_eq!(range, [std::f64::consts::PI, std::f64::consts::TAU]);
+    let first = evaluated(&tolerant, range[0]);
+    assert!(
+        (first[0] - points[0][0]).abs() <= 1.0e-12 && (first[1] - points[0][1]).abs() <= 1.0e-12
+    );
 }
 
 #[test]

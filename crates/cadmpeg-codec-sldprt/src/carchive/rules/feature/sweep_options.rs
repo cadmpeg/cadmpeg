@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The options of a sweep that the archive walk reads in place.
+
+use super::super::super::reader::{
+    Ptr, Reader, WalkedSweep, WalkedSweepCurve, WalkedSweepOptions, V,
+};
+use crate::layout::sweep_options as options;
+
+const LEADS: [usize; 2] = [0, 6];
+
+pub(super) fn at(reader: &Reader<'_>, at: usize) -> Option<(usize, WalkedSweepOptions)> {
+    let start = LEADS.map(|lead| at + lead).into_iter().find(|start| {
+        reader
+            .pf64(start + options::SCALE)
+            .is_ok_and(|scale| scale == options::SCALE_VALUE)
+    })?;
+    let thin = match reader.byte(start + options::THIN).ok()? {
+        0 => None,
+        1 => Some(reader.pu32(start + options::WALL_TYPE).ok()?),
+        _ => return None,
+    };
+    let diameter_m = match reader.pu16(start + options::CIRCULAR_SECTION).ok()? {
+        0 => None,
+        1 => Some(reader.pf64(start + options::DIAMETER).ok()?)
+            .filter(|diameter| diameter.is_finite() && *diameter > 0.0),
+        _ => return None,
+    };
+    Some((start, WalkedSweepOptions { thin, diameter_m }))
+}
+
+/// The options of a surface sweep in `span`, which stand after the reference of its path: f64 `1`,
+/// a flag byte and two i32 `-1` end that reference.
+pub(super) fn after(
+    reader: &Reader<'_>,
+    span: std::ops::Range<usize>,
+) -> Option<(usize, WalkedSweepOptions)> {
+    let limit = span.end;
+    let scaled = |scale: usize| reader.pf64(scale).is_ok_and(|scale| scale == 1.0);
+    let mut ends = span
+        .filter(|&scale| scaled(scale) && reader.ffs(scale + 9, 8))
+        .map(|scale| scale + 17);
+    let options = ends.find_map(|end| at(reader, end));
+    options.filter(|(start, _)| start + options::LEN <= limit)
+}
+
+pub(super) fn null_curve(reader: &Reader<'_>, start: usize, limit: usize) -> bool {
+    let pointer = start + options::LEN;
+    pointer + 2 <= limit && reader.pu16(pointer).is_ok_and(|pointer| pointer == 0)
+}
+
+pub(super) fn note_curve(reader: &mut Reader<'_>, sweep: Option<usize>, curve: &Ptr) {
+    let curve = match (curve.is_null(), curve.class()) {
+        (true, _) => WalkedSweepCurve::None,
+        (false, Some(class)) => WalkedSweepCurve::Class(class.to_owned()),
+        (false, None) => WalkedSweepCurve::Unread,
+    };
+    if let Some(sweep) = sweep.and_then(|sweep| reader.sweeps.get_mut(sweep)) {
+        sweep.curve = curve;
+    }
+}
+
+/// Notes the features of the `section` and the `path` and the `options` of the sweep whose feature
+/// head is `head`, where it has a name. The path was read from `path_at` on, and the chains in it
+/// that name curves name the same ones. The result is its place in the list of the reader.
+pub(super) fn note_sweep(
+    reader: &mut Reader<'_>,
+    head: &V,
+    section: Option<&Ptr>,
+    (path, path_at): (&Ptr, usize),
+    options: Option<WalkedSweepOptions>,
+) -> Option<usize> {
+    let V::Str(name) = head.get("name") else {
+        return None;
+    };
+    let source = |curve: &Ptr| curve.value().and_then(curve_source);
+    let mut chains = reader
+        .sketch_chains
+        .iter()
+        .filter(|chain| chain.end > path_at)
+        .map(|chain| &chain.curves);
+    let chain = chains
+        .next()
+        .filter(|first| !first.is_empty() && chains.all(|chain| chain == *first));
+    let chain = chain.cloned();
+    reader.sweeps.push(WalkedSweep {
+        name: name.clone(),
+        section: section.and_then(source),
+        path: source(path),
+        chain,
+        options,
+        curve: WalkedSweepCurve::Unread,
+    });
+    reader.sweeps.len().checked_sub(1)
+}
+
+pub(super) fn curve_source(value: &V) -> Option<u32> {
+    match value {
+        V::Map(_) => value
+            .get("fid")
+            .as_int()
+            .and_then(|fid| u32::try_from(fid).ok())
+            .filter(|fid| *fid != 0)
+            .or_else(|| curve_source(value.get("entry"))),
+        V::List(values) => curve_source(values.first()?),
+        V::Ptr(pointer) => curve_source(pointer.value()?),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{at, options, WalkedSweepOptions};
+    use crate::test_support::carchive::reader_over;
+    use cadmpeg_test_support::bytes::push_fields;
+
+    fn read(edit: impl FnOnce(&mut Vec<u8>)) -> Option<WalkedSweepOptions> {
+        let mut bytes = vec![0; options::LEN];
+        bytes[options::SCALE..options::SCALE + 8].copy_from_slice(&1.0_f64.to_le_bytes());
+        edit(&mut bytes);
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        at(&reader_over(&ctx, &bytes), 0).map(|(_, options)| options)
+    }
+
+    #[test]
+    fn the_options_state_a_wall_only_with_the_thin_byte() {
+        let plain = WalkedSweepOptions {
+            thin: None,
+            diameter_m: None,
+        };
+        assert_eq!(read(|_| {}), Some(plain));
+        assert_eq!(read(|bytes| bytes[options::WALL_TYPE] = 1), Some(plain));
+        let thin = read(|bytes| {
+            bytes[options::THIN] = 1;
+            bytes[options::WALL_TYPE] = 1;
+        });
+        assert_eq!(thin.expect("options").thin, Some(1));
+        assert_eq!(read(|bytes| bytes[options::THIN] = 2), None);
+    }
+
+    #[test]
+    fn the_options_state_a_diameter_only_for_a_circular_section() {
+        let sized = |selector| {
+            read(|bytes| {
+                bytes[options::CIRCULAR_SECTION] = selector;
+                bytes[options::DIAMETER..options::DIAMETER + 8]
+                    .copy_from_slice(&0.007_f64.to_le_bytes());
+            })
+        };
+        assert_eq!(sized(1).expect("options").diameter_m, Some(0.007));
+        assert_eq!(sized(0).expect("options").diameter_m, None);
+    }
+
+    #[test]
+    fn six_bytes_can_precede_the_options() {
+        assert!(read(|bytes| drop(bytes.splice(0..0, [0; 6]))).is_some());
+        assert!(read(|bytes| drop(bytes.splice(0..0, [0; 4]))).is_none());
+    }
+
+    #[test]
+    fn the_options_of_a_surface_sweep_stand_after_the_reference_of_its_path() {
+        let mut bytes = vec![0; 20];
+        let component = bytes.len();
+        push_fields(&mut bytes, "ff*16 00*9 f64:1.0");
+        bytes.push(0);
+        bytes.extend_from_slice(&[0xff; 8]);
+        let end = bytes.len();
+        bytes.extend_from_slice(&[0; 6]);
+        let mut fields = vec![0; options::LEN];
+        fields[options::SCALE..options::SCALE + 8].copy_from_slice(&1.0_f64.to_le_bytes());
+        bytes.extend_from_slice(&fields);
+        bytes.extend_from_slice(&[0; 17]);
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let reader = reader_over(&ctx, &bytes);
+        let len = bytes.len();
+        let plain = WalkedSweepOptions {
+            thin: None,
+            diameter_m: None,
+        };
+        assert_eq!(
+            super::after(&reader, component..len),
+            Some((end + 6, plain))
+        );
+        assert_eq!(super::after(&reader, end..len), None);
+        // The options and the pointer after them end in the object.
+        let last = end + 6 + options::LEN;
+        assert!(super::after(&reader, component..last).is_some());
+        assert_eq!(super::after(&reader, component..last - 1), None);
+        assert!(super::null_curve(&reader, end + 6, last + 2));
+        assert!(!super::null_curve(&reader, end + 6, last + 1));
+    }
+
+    #[test]
+    fn a_curve_after_options_without_leading_bytes_is_not_null() {
+        let mut bytes = vec![0; options::LEN];
+        bytes.extend_from_slice(&[0x12, 0x80, 0, 0, 0, 0, 0, 0]);
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let reader = reader_over(&ctx, &bytes);
+        assert!(!super::null_curve(&reader, 0, bytes.len()));
+    }
+
+    #[test]
+    fn the_curve_of_a_sweep_stays_with_its_entry() {
+        use crate::carchive::reader::{Ptr, WalkedSweep, WalkedSweepCurve};
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut reader = reader_over(&ctx, &[]);
+        reader.sweeps.push(WalkedSweep {
+            chain: None,
+            name: "Sweep1".to_owned(),
+            section: None,
+            path: None,
+            options: None,
+            curve: WalkedSweepCurve::Unread,
+        });
+        super::note_curve(&mut reader, None, &Ptr::Null);
+        assert_eq!(reader.sweeps[0].curve, WalkedSweepCurve::Unread);
+        super::note_curve(&mut reader, Some(0), &Ptr::Null);
+        assert_eq!(reader.sweeps[0].curve, WalkedSweepCurve::None);
+    }
+}

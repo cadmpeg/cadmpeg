@@ -16,14 +16,19 @@ use crate::FcstdCodec;
 
 const EPS_COORDINATE: f64 = 1.0e-9;
 
-/// An object's placement, written both as its `Placement` property and as the
-/// root location of its stored shape, which carries the same frame.
 pub(super) struct Frame {
     pub(super) position: [f64; 3],
     pub(super) quarter_turn: bool,
 }
 
 impl Frame {
+    pub(super) const fn new(position: [f64; 3], quarter_turn: bool) -> Self {
+        Self {
+            position,
+            quarter_turn,
+        }
+    }
+
     pub(super) fn property(&self, name: &str) -> String {
         let [x, y, z] = self.position;
         let qz = usize::from(self.quarter_turn);
@@ -57,10 +62,28 @@ fn decode(objects: &[(&str, &str, Vec<String>)], payloads: &[(String, String)]) 
     decode_result(objects, payloads).ir().clone()
 }
 
+fn decode_case(
+    case: &str,
+    objects: &[(&str, &str, Vec<String>)],
+    payloads: &[(String, String)],
+) -> CadIr {
+    try_decode_result(objects, payloads)
+        .unwrap_or_else(|error| panic!("{case}: placed shape archive: {error:?}"))
+        .ir()
+        .clone()
+}
+
 pub(super) fn decode_result(
     objects: &[(&str, &str, Vec<String>)],
     payloads: &[(impl AsRef<str>, impl AsRef<[u8]>)],
 ) -> cadmpeg_ir::DecodeResult {
+    try_decode_result(objects, payloads).expect("placed shape archive")
+}
+
+fn try_decode_result(
+    objects: &[(&str, &str, Vec<String>)],
+    payloads: &[(impl AsRef<str>, impl AsRef<[u8]>)],
+) -> Result<cadmpeg_ir::DecodeResult, cadmpeg_ir::DecodeFailure> {
     let mut declarations = String::new();
     let mut data = String::new();
     for (name, kind, properties) in objects {
@@ -88,17 +111,12 @@ pub(super) fn decode_result(
             .iter()
             .map(|(name, brep)| (name.as_ref(), brep.as_ref())),
     );
-    FcstdCodec
-        .decode(
-            &mut Cursor::new(archive_entries(&entries)),
-            &DecodeOptions::default(),
-        )
-        .expect("placed shape archive")
+    FcstdCodec.decode(
+        &mut Cursor::new(archive_entries(&entries)),
+        &DecodeOptions::default(),
+    )
 }
 
-/// Every world position of each payload's vertex: the placement of each
-/// instance that shows its body, walking occurrences from the root
-/// definitions, then the body transform, then the stored point.
 pub(super) fn world_vertices(ir: &CadIr) -> HashMap<String, Vec<[f64; 3]>> {
     let definitions = ir
         .model
@@ -173,23 +191,38 @@ pub(super) fn world_vertices(ir: &CadIr) -> HashMap<String, Vec<[f64; 3]>> {
     world
 }
 
+fn assert_world_case(
+    case: &str,
+    world: &HashMap<String, Vec<[f64; 3]>>,
+    payload: &str,
+    expected: &[[f64; 3]],
+) {
+    let actual = world
+        .get(payload)
+        .unwrap_or_else(|| panic!("{case}: missing payload {payload}"));
+    let mut expected = expected.to_vec();
+    expected.sort_by(|a, b| a.partial_cmp(b).expect("finite"));
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "{case}: {payload}: {actual:?}"
+    );
+    for (actual, expected) in actual.iter().zip(&expected) {
+        for (a, e) in actual.iter().zip(expected) {
+            assert!(
+                (a - e).abs() < EPS_COORDINATE,
+                "{case}: {payload}: {actual:?} != {expected:?}"
+            );
+        }
+    }
+}
+
 pub(super) fn assert_world(
     world: &HashMap<String, Vec<[f64; 3]>>,
     payload: &str,
     expected: &[[f64; 3]],
 ) {
-    let actual = &world[payload];
-    let mut expected = expected.to_vec();
-    expected.sort_by(|a, b| a.partial_cmp(b).expect("finite"));
-    assert_eq!(actual.len(), expected.len(), "{payload}: {actual:?}");
-    for (actual, expected) in actual.iter().zip(&expected) {
-        for (a, e) in actual.iter().zip(expected) {
-            assert!(
-                (a - e).abs() < EPS_COORDINATE,
-                "{payload}: {actual:?} != {expected:?}"
-            );
-        }
-    }
+    assert_world_case("assert_world", world, payload, expected);
 }
 
 #[test]
@@ -244,7 +277,6 @@ fn shape_features_apply_their_placement_once() {
             ],
         );
         let world = world_vertices(&ir);
-        // Outer turns (2, 2, 0) a quarter about z, then moves it by 10 along x.
         assert_world(&world, "Member.Shape.brp", &[[8.0, 2.0, 0.0]]);
         assert_world(&world, "Free.Shape.brp", &[[5.0, 1.0, 0.0]]);
         let link_use = if link_transform {
@@ -257,155 +289,69 @@ fn shape_features_apply_their_placement_once() {
 }
 
 #[test]
-fn shape_feature_placement_is_its_shape_root_location() {
-    let stored = Frame {
-        position: [0.0, 0.0, 0.0],
-        quarter_turn: false,
-    };
-    let location = Frame {
-        position: [5.0, 0.0, 0.0],
-        quarter_turn: true,
-    };
-    let ir = decode(
-        &[
-            (
-                "Outer",
-                "App::Part",
-                vec![
-                    link_list_property("Group", &["Member"]),
-                    stored.property("Placement"),
-                ],
-            ),
-            (
-                "Member",
-                "Part::Feature",
-                vec![shape("Member"), stored.property("Placement")],
-            ),
-        ],
-        &[(
-            "Member.Shape.brp".to_owned(),
-            located_vertex(&location, [1.0, 0.0, 0.0]),
-        )],
-    );
-    assert_world(&world_vertices(&ir), "Member.Shape.brp", &[[5.0, 1.0, 0.0]]);
+fn container_member_placement_cases() {
+    let zero = Frame::new([0.0, 0.0, 0.0], false);
+    #[rustfmt::skip]
+    let cases = [
+        ("shape_feature_placement_is_its_shape_root_location", "Outer", "App::Part", "Group", &zero, Frame::new([5.0, 0.0, 0.0], true), [5.0, 1.0, 0.0]),
+        ("link_group_element_keeps_its_own_placement", "Group", "App::LinkGroup", "ElementList", &Frame::new([1.0, 2.0, 0.0], true), Frame::new([1.0, 2.0, 0.0], true), [1.0, 3.0, 0.0]),
+    ];
+    for (case, holder, kind, prop, member_prop, location, expected) in cases {
+        let ir = decode_case(
+            case,
+            &[
+                (
+                    holder,
+                    kind,
+                    vec![
+                        link_list_property(prop, &["Member"]),
+                        zero.property("Placement"),
+                    ],
+                ),
+                (
+                    "Member",
+                    "Part::Feature",
+                    vec![shape("Member"), member_prop.property("Placement")],
+                ),
+            ],
+            &[(
+                "Member.Shape.brp".to_owned(),
+                located_vertex(&location, [1.0, 0.0, 0.0]),
+            )],
+        );
+        assert_world_case(case, &world_vertices(&ir), "Member.Shape.brp", &[expected]);
+    }
 }
 
 #[test]
-fn link_group_element_keeps_its_own_placement() {
-    let origin = Frame {
-        position: [0.0, 0.0, 0.0],
-        quarter_turn: false,
-    };
-    let member = Frame {
-        position: [1.0, 2.0, 0.0],
-        quarter_turn: true,
-    };
-    let ir = decode(
-        &[
-            (
-                "Group",
-                "App::LinkGroup",
-                vec![
-                    link_list_property("ElementList", &["Member"]),
-                    origin.property("Placement"),
-                ],
-            ),
-            (
-                "Member",
-                "Part::Feature",
-                vec![shape("Member"), member.property("Placement")],
-            ),
-        ],
-        &[(
-            "Member.Shape.brp".to_owned(),
-            located_vertex(&member, [1.0, 0.0, 0.0]),
-        )],
-    );
-    assert_world(&world_vertices(&ir), "Member.Shape.brp", &[[1.0, 3.0, 0.0]]);
-}
-
-#[test]
-fn listed_link_prototype_is_shown_only_through_its_links() {
-    let feature = Frame {
-        position: [0.0, 0.0, 7.0],
-        quarter_turn: false,
-    };
-    let link = Frame {
-        position: [0.0, 30.0, 0.0],
-        quarter_turn: false,
-    };
-    let ir = decode(
-        &[
-            ("Body", "PartDesign::Body", vec![link_list_property("Group", &["Feature"])]),
-            (
-                "Feature",
-                "Part::Feature",
-                vec![shape("Feature"), feature.property("Placement")],
-            ),
-            (
-                "Link",
-                "App::Link",
-                vec![
-                    r#"<Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Feature"/></Property>"#.to_owned(),
-                    r#"<Property name="LinkTransform" type="App::PropertyBool"><Bool value="true"/></Property>"#.to_owned(),
-                    link.property("LinkPlacement"),
-                ],
-            ),
-        ],
-        &[(
-            "Feature.Shape.brp".to_owned(),
-            located_vertex(&feature, [1.0, 0.0, 0.0]),
-        )],
-    );
-    assert_world(
-        &world_vertices(&ir),
-        "Feature.Shape.brp",
-        &[[1.0, 30.0, 7.0]],
-    );
-}
-
-#[test]
-fn python_group_member_link_prototype_keeps_its_own_use() {
-    let feature = Frame {
-        position: [0.0, 0.0, 7.0],
-        quarter_turn: false,
-    };
-    let link = Frame {
-        position: [0.0, 30.0, 0.0],
-        quarter_turn: false,
-    };
-    let ir = decode(
-        &[
-            (
-                "Holder",
-                "App::DocumentObjectGroupPython",
-                vec![link_list_property("Group", &["Feature"])],
-            ),
-            (
-                "Feature",
-                "Part::Feature",
-                vec![shape("Feature"), feature.property("Placement")],
-            ),
-            (
-                "Link",
-                "App::Link",
-                vec![
-                    r#"<Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Feature"/></Property>"#.to_owned(),
-                    r#"<Property name="LinkTransform" type="App::PropertyBool"><Bool value="true"/></Property>"#.to_owned(),
-                    link.property("LinkPlacement"),
-                ],
-            ),
-        ],
-        &[(
-            "Feature.Shape.brp".to_owned(),
-            located_vertex(&feature, [1.0, 0.0, 0.0]),
-        )],
-    );
-    assert_world(
-        &world_vertices(&ir),
-        "Feature.Shape.brp",
-        &[[1.0, 0.0, 7.0], [1.0, 30.0, 7.0]],
-    );
+fn linked_prototype_visibility_cases() {
+    let feature = Frame::new([0.0, 0.0, 7.0], false);
+    let link = Frame::new([0.0, 30.0, 0.0], false);
+    #[rustfmt::skip]
+    let cases: [(&str, &str, &str, &[[f64; 3]]); 2] = [
+        ("listed_link_prototype_is_shown_only_through_its_links", "Body", "PartDesign::Body", &[[1.0, 30.0, 7.0]]),
+        ("python_group_member_link_prototype_keeps_its_own_use", "Holder", "App::DocumentObjectGroupPython", &[[1.0, 0.0, 7.0], [1.0, 30.0, 7.0]]),
+    ];
+    for (case, holder, kind, expected) in cases {
+        let ir = decode_case(
+            case,
+            &[
+                (holder, kind, vec![link_list_property("Group", &["Feature"])]),
+                ("Feature", "Part::Feature", vec![shape("Feature"), feature.property("Placement")]),
+                (
+                    "Link",
+                    "App::Link",
+                    vec![
+                        r#"<Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Feature"/></Property>"#.to_owned(),
+                        r#"<Property name="LinkTransform" type="App::PropertyBool"><Bool value="true"/></Property>"#.to_owned(),
+                        link.property("LinkPlacement"),
+                    ],
+                ),
+            ],
+            &[("Feature.Shape.brp".to_owned(), located_vertex(&feature, [1.0, 0.0, 0.0]))],
+        );
+        assert_world_case(case, &world_vertices(&ir), "Feature.Shape.brp", expected);
+    }
 }
 
 #[test]

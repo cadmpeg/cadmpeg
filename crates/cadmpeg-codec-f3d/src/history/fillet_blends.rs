@@ -3,32 +3,30 @@
 //! and the binding of `Fillet` and `Chamfer` edges from their transitions.
 
 use super::blend_spine::{
-    blend_spines, cylinder_axes, edge_ends, edge_geometry, edge_points, plane_rows, BlendSpine,
-    CylinderAxis, EdgeGeometry, SurfaceIndex,
+    blend_spines, cylinder_axes, edge_ends, edge_points, plane_rows, BlendSpine, CylinderAxis,
+    EdgeGeometry, EdgeRows,
 };
+use super::tied_members::ReplacedEdges;
+use super::topology_cache::BoundaryEdges;
+use super::treatment_candidates::shared_support_edges;
 use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
 };
-use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory};
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::keyed_rows::unique_rows;
+use cadmpeg_f3d_native::history_records::surface_rows::StateRows;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
+};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
-
-/// Millimetres between a blend radius and the radius of its group.
-const FILLET_BLEND_RADIUS_TOLERANCE: f64 = 1.0e-6;
-/// Millimetres by which an edge may pass the axial extent of a blend's
-/// boundary and still lie within it.
-const FILLET_BLEND_EXTENT_TOLERANCE: f64 = 1.0e-6;
-/// Millimetres by which the span of an edge may fall short of an end of the
-/// axial extent of a blend's boundary and still cover it.
+pub(super) const FILLET_BLEND_RADIUS_TOLERANCE: f64 = 1.0e-6;
+pub(super) const FILLET_BLEND_EXTENT_TOLERANCE: f64 = 1.0e-6;
 const FILLET_BLEND_COVER_TOLERANCE: f64 = 1.0e-6;
 
-/// One new blend face: its radius, the deleted edge along its spine, and how
-/// the proof found that edge.
 #[derive(Clone, Debug, PartialEq)]
 struct Blend {
     radius: f64,
@@ -36,49 +34,28 @@ struct Blend {
     found: Found,
 }
 
-/// How the proof found a blend's edge.
 #[derive(Clone, Debug, PartialEq)]
 enum Found {
-    /// Two supports of the blend share the edge.
     Shared,
-    /// The sole shared edge whose span intersects the cylinder blend extent.
     Overlapping,
-    /// Supports of the blend share several edges along its axis; `shared`
-    /// lists those within the blend extent in slot order, and the edge is the one that covers the
-    /// blend's axial extent.
     Covering { shared: Vec<SharedEdge> },
-    /// The supports share no edge along the axis; `candidates` are the
-    /// candidates of `BlendRows::rounded_edge` in rank order, and the edge is
-    /// the best-ranked deleted one.
     Inferred { candidates: Vec<Candidate> },
 }
 
-/// One candidate edge of `BlendRows::rounded_edge`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Candidate {
     edge: i64,
-    /// Whether the edge has two owner faces and its other owner is a removed
-    /// face that `BlendRows::reaches` another support.
     linked: bool,
-    /// Whether the transition deletes the edge.
     deleted: bool,
 }
 
-/// One edge along the axis of a cylinder blend that two of its supports share.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct SharedEdge {
     edge: i64,
-    /// Whether the span of the edge between its end points covers the axial
-    /// extent of the blend's boundary.
     covers: bool,
-    /// Whether the transition deletes the edge.
     deleted: bool,
 }
 
-/// The boundary edges of each face whose boundary rebuilds.
-pub(super) type Boundaries = FastMap<i64, FastSet<i64>>;
-
-/// The spine, axis, radius, and axial extent of one cylinder blend.
 #[derive(Clone, Copy)]
 struct CylinderBlend {
     spine: BlendSpine,
@@ -89,15 +66,12 @@ struct CylinderBlend {
 }
 
 impl CylinderBlend {
-    /// Whether `point` lies within the axial extent of the blend's boundary.
     fn spans(self, point: Point3) -> bool {
         let position = self.axis.position(point);
         position >= self.low - FILLET_BLEND_EXTENT_TOLERANCE
             && position <= self.high + FILLET_BLEND_EXTENT_TOLERANCE
     }
 
-    /// Whether an edge runs along the axis: `None` when its rows cannot show
-    /// it.
     fn runs_along(self, geometry: EdgeGeometry) -> Option<bool> {
         if self.spine.rules_out(geometry) {
             return Some(false);
@@ -108,12 +82,11 @@ impl CylinderBlend {
     }
 }
 
-/// Rows of both states that locate the edge a blend replaces.
 struct BlendRows<'a> {
-    edges: FastMap<i64, EdgeGeometry>,
+    edges: EdgeRows<'a>,
     deleted: FastSet<i64>,
-    input_boundaries: &'a Boundaries,
-    output_boundaries: &'a Boundaries,
+    input_boundaries: &'a BoundaryEdges,
+    output_boundaries: &'a BoundaryEdges,
     input_carriers: &'a FastMap<i64, Option<i64>>,
     input_points: FastMap<i64, Option<Point3>>,
     input_ends: FastMap<i64, Option<[Point3; 2]>>,
@@ -126,18 +99,18 @@ struct BlendRows<'a> {
 impl<'a> BlendRows<'a> {
     fn new(
         transition: &AsmHistoricalTransition,
-        (input, output): (&AsmHistoricalTopology, &AsmHistoricalTopology),
-        (input_boundaries, output_boundaries): (&'a Boundaries, &'a Boundaries),
+        (input, output): (&'a AsmHistoricalTopology, &AsmHistoricalTopology),
+        (input_boundaries, output_boundaries): (&'a BoundaryEdges, &'a BoundaryEdges),
         input_carriers: &'a FastMap<i64, Option<i64>>,
     ) -> Self {
         let mut owners = FastMap::<i64, Vec<i64>>::default();
-        for (face, boundary) in input_boundaries {
+        for (face, boundary) in input_boundaries.iter() {
             for edge in boundary {
-                owners.entry(*edge).or_default().push(*face);
+                owners.entry(*edge).or_default().push(face);
             }
         }
         Self {
-            edges: edge_geometry(input),
+            edges: EdgeRows::new(input),
             deleted: transition.topology.edges.deleted.iter().copied().collect(),
             input_boundaries,
             output_boundaries,
@@ -151,13 +124,9 @@ impl<'a> BlendRows<'a> {
         }
     }
 
-    /// The lowest and highest positions along `axis` of the interior sample
-    /// points of the boundary edges of `blend_face`. `None` when the face has
-    /// no rebuilt boundary or no boundary edge, or a boundary edge has no
-    /// single finite interior sample.
     fn extent(&self, blend_face: i64, axis: CylinderAxis) -> Option<(f64, f64)> {
         let mut extent = None::<(f64, f64)>;
-        for edge in self.output_boundaries.get(&blend_face)? {
+        for edge in self.output_boundaries.get(blend_face)? {
             let position = axis.position(self.output_points.get(edge).copied().flatten()?);
             let (low, high) = extent.unwrap_or((position, position));
             extent = Some((low.min(position), high.max(position)));
@@ -165,7 +134,6 @@ impl<'a> BlendRows<'a> {
         extent
     }
 
-    /// Retain shared-edge extent evidence for the selected edge's loss note.
     fn covering_edge(
         &self,
         blend_face: i64,
@@ -199,17 +167,6 @@ impl<'a> BlendRows<'a> {
         axis.clears(radius, point).then_some(edges)
     }
 
-    /// The candidates of a cylinder blend whose supports share no edge along
-    /// its axis, in rank order. A
-    /// candidate lies on the preceding boundary of a support, runs along the
-    /// axis, lies farther than the radius from the axis line and within the
-    /// axial extent of the blend's boundary, and has a support owner whose
-    /// plane touches the cylinder. Candidates rank first when their other
-    /// owner is a face that the transition removes and that `reaches`
-    /// another support, then by distance from the axis line, then by slot.
-    /// The blend replaces the best-ranked deleted candidate. `None` when no
-    /// candidate is deleted, or when a row that decides an edge is missing or
-    /// unusable.
     fn rounded_edge(
         &self,
         blend_face: i64,
@@ -226,14 +183,14 @@ impl<'a> BlendRows<'a> {
             low,
             high,
         };
-        let mut pool = BTreeSet::new();
+        let mut pool = BTreeSet::<i64>::new();
         for support in supports {
-            pool.extend(self.input_boundaries.get(support)?);
+            pool.extend(self.input_boundaries.get(*support)?);
         }
         let mut along = BTreeMap::new();
         for edge in pool {
-            if blend.runs_along(self.edges.get(edge).copied().unwrap_or_default())? {
-                along.insert(*edge, self.input_points.get(edge).copied().flatten()?);
+            if blend.runs_along(self.edges.geometry(edge))? {
+                along.insert(edge, self.input_points.get(&edge).copied().flatten()?);
             }
         }
         let mut candidates = Vec::new();
@@ -299,35 +256,22 @@ impl<'a> BlendRows<'a> {
         (blend, along): (CylinderBlend, &BTreeMap<i64, Point3>),
     ) -> bool {
         !self.output_faces.contains(&face)
-            && self.input_boundaries.get(&face).is_some_and(|boundary| {
-                supports
-                    .iter()
-                    .filter(|other| **other != support)
-                    .filter_map(|other| self.input_boundaries.get(other))
-                    .flat_map(|edges| boundary.intersection(edges))
-                    .filter_map(|edge| along.get(edge))
-                    .any(|point| blend.axis.meets(blend.radius, *point) && blend.spans(*point))
-            })
+            && supports
+                .iter()
+                .filter(|other| **other != support)
+                .flat_map(|other| self.input_boundaries.shared(face, *other))
+                .filter_map(|edge| along.get(&edge))
+                .any(|point| blend.axis.meets(blend.radius, *point) && blend.spans(*point))
     }
 }
 
-/// The faces that a transition inserts on new carriers, with the face
-/// boundaries and carriers of both states.
 pub(super) struct TreatmentFaces {
-    pub(super) input_boundaries: Boundaries,
-    pub(super) output_boundaries: Boundaries,
+    pub(super) input_boundaries: BoundaryEdges,
+    pub(super) output_boundaries: BoundaryEdges,
     pub(super) input_carriers: FastMap<i64, Option<i64>>,
-    /// Each inserted face on a new carrier, with its carrier, its input
-    /// supports, and whether those supports are complete.
     pub(super) supports: Vec<(i64, i64, Vec<i64>, bool)>,
 }
 
-/// The inserted faces on new carriers of a transition with their supports,
-/// or `None` when a face of either state has no rebuilt boundary or no single
-/// carrier, a result face on a new carrier is not listed as inserted or
-/// persists with a carrier of other geometry than before, the transition
-/// inserts no face on a new carrier, or an inserted
-/// face on a new carrier has no supports.
 pub(super) fn treatment_faces(
     transition: &AsmHistoricalTransition,
     input: &AsmHistoricalTopology,
@@ -336,9 +280,6 @@ pub(super) fn treatment_faces(
     let inserted = &transition.topology.faces.inserted;
     let carriers = super::treatment_candidates::unique_face_carriers(output);
     let input_surfaces = input.surfaces.iter().copied().collect::<FastSet<_>>();
-    // A result face on a new carrier that persists from the preceding
-    // topology, or that the transition does not list as inserted, could be
-    // an unlisted blend.
     let input_faces = input.faces.iter().copied().collect::<FastSet<_>>();
     let listed = inserted.iter().copied().collect::<FastSet<_>>();
     let preceding_carriers = super::treatment_candidates::unique_face_carriers(input);
@@ -348,18 +289,15 @@ pub(super) fn treatment_faces(
         if !input_surfaces.contains(&carrier)
             && (input_faces.contains(face) || !listed.contains(face))
         {
-            // A face that persists with a new carrier of its old geometry
-            // is no blend: the transition only recorded the surface again.
             let rerecorded = !listed.contains(face)
                 && preceding_carriers
                     .get(face)
                     .copied()
                     .flatten()
                     .is_some_and(|before| {
-                        let (old, new) = surfaces.get_or_insert_with(|| {
-                            (SurfaceIndex::new(input), SurfaceIndex::new(output))
-                        });
-                        old.matches(before, new, carrier)
+                        let (old, new) = surfaces
+                            .get_or_insert_with(|| (StateRows::new(input), StateRows::new(output)));
+                        super::blend_spine::same_surface((old, before), (new, carrier))
                     });
             if rerecorded {
                 continue;
@@ -377,20 +315,19 @@ pub(super) fn treatment_faces(
     if blend_faces.is_empty() {
         return None;
     }
-    let output_boundaries = super::topology_cache::complete_face_boundaries(output);
-    let input_boundaries = super::topology_cache::complete_face_boundaries(input);
-    // A face whose boundary does not rebuild, or that has no single carrier,
-    // could hide a support or a shared edge, in either state.
+    let output_boundaries = BoundaryEdges::new(output);
+    let input_boundaries = BoundaryEdges::new(input);
     let input_carriers = super::treatment_candidates::unique_face_carriers(input);
-    let rebuilt = |faces: &[i64],
-                   boundaries: &FastMap<i64, FastSet<i64>>,
-                   carriers: &FastMap<i64, Option<i64>>| {
-        faces.iter().all(|face| {
-            boundaries.contains_key(face) && carriers.get(face).copied().flatten().is_some()
-        })
-    };
-    if !rebuilt(&output.faces, &output_boundaries, &carriers)
-        || !rebuilt(&input.faces, &input_boundaries, &input_carriers)
+    let rebuilt =
+        |faces: &[i64], boundaries: &BoundaryEdges, carriers: &FastMap<i64, Option<i64>>| {
+            faces.iter().all(|face| {
+                boundaries.contains(*face) && carriers.get(face).copied().flatten().is_some()
+            })
+        };
+    let output_faces = output.faces.to_vec();
+    let input_faces = input.faces.to_vec();
+    if !rebuilt(&output_faces, &output_boundaries, &carriers)
+        || !rebuilt(&input_faces, &input_boundaries, &input_carriers)
     {
         return None;
     }
@@ -411,20 +348,6 @@ pub(super) fn treatment_faces(
     })
 }
 
-/// The blend faces that a transition inserts on new carriers, each with the
-/// one deleted edge that it replaces, or `None` when a face of either state
-/// has no rebuilt boundary or no single carrier, a result face on a new
-/// carrier persists or is not listed as inserted, a new carrier has no spine
-/// or finite positive radius row, an adjacent face of a blend maps to no single input
-/// face or has no rebuilt boundary, a support has no input boundary, an edge
-/// that two supports share has no axis row or tangent, a blend's supports
-/// share more than one edge along its spine and the blend is not a cylinder
-/// whose row radius is its radius and for which `BlendRows::covering_edge`
-/// reads an edge, or none and the blend is not such a cylinder for which
-/// `BlendRows::rounded_edge` reads an edge, the transition keeps that edge,
-/// two blends replace one edge, or a deleted edge that the covering reading
-/// of a blend assumes the blend consumes is replaced by a blend or consumed
-/// by another blend.
 fn transition_blends(
     transition: &AsmHistoricalTransition,
     input: &AsmHistoricalTopology,
@@ -437,13 +360,12 @@ fn transition_blends(
         supports,
     } = treatment_faces(transition, input, output)?;
     let spines = blend_spines(output);
-    let mut radii = FastMap::<i64, Option<f64>>::default();
-    for row in &output.surface_radii {
-        radii
-            .entry(row.surface)
-            .and_modify(|radius| *radius = None)
-            .or_insert(Some(row.radius));
-    }
+    let radii = unique_rows(
+        output
+            .surface_radii
+            .iter()
+            .map(|row| (row.surface, row.radius)),
+    );
     let rows = BlendRows::new(
         transition,
         (input, output),
@@ -464,20 +386,13 @@ fn transition_blends(
             .flatten()
             .filter(|radius| radius.is_finite() && *radius > 0.0)?;
         let mut candidates = BTreeSet::new();
-        for (ordinal, left) in supports.iter().enumerate() {
-            let left_edges = input_boundaries.get(left)?;
-            for right in &supports[ordinal + 1..] {
-                let right_edges = input_boundaries.get(right)?;
-                let intersection = left_edges.intersection(right_edges);
-                for edge in intersection {
-                    let geometry = rows.edges.get(edge).copied().unwrap_or_default();
-                    if !geometry.is_classified() {
-                        return None;
-                    }
-                    if spine.admits(geometry) {
-                        candidates.insert(*edge);
-                    }
-                }
+        for (_, edge) in shared_support_edges(&supports, &input_boundaries) {
+            let geometry = rows.edges.geometry(edge);
+            if !geometry.is_classified() {
+                return None;
+            }
+            if spine.admits(geometry) {
+                candidates.insert(edge);
             }
         }
         let axis = || {
@@ -522,8 +437,6 @@ fn transition_blends(
     (!consumption_conflicts(&blends, &replaced)).then_some(blends)
 }
 
-/// Whether a deleted edge that the covering reading of a blend assumes the
-/// blend consumes is also `replaced` by a blend or consumed by another blend.
 fn consumption_conflicts(blends: &[Blend], replaced: &FastSet<i64>) -> bool {
     let mut consumed = FastSet::default();
     blends.iter().any(|blend| match &blend.found {
@@ -535,8 +448,6 @@ fn consumption_conflicts(blends: &[Blend], replaced: &FastSet<i64>) -> bool {
     })
 }
 
-/// The sorted edges of each spec, where exactly one spec `owns` each edge's
-/// value.
 pub(super) fn edges_by_sole_spec<S, V: Copy>(
     specs: &[Option<S>],
     edges: impl IntoIterator<Item = (i64, V)>,
@@ -559,8 +470,6 @@ pub(super) fn edges_by_sole_spec<S, V: Copy>(
     Some(groups)
 }
 
-/// The edges each group rounds, sorted, by the constant radius of its blends,
-/// or `None` when a blend matches no group radius or more than one.
 fn group_edges(radii: &[Option<f64>], blends: &[Blend]) -> Option<Vec<Vec<i64>>> {
     edges_by_sole_spec(
         radii,
@@ -569,11 +478,6 @@ fn group_edges(radii: &[Option<f64>], blends: &[Blend]) -> Option<Vec<Vec<i64>>>
     )
 }
 
-/// Whether the edges of a set agree with the blend edges `slots` at its
-/// radius. A set whose records show no edge states none. A partial reading
-/// agrees when every edge it states is in `slots`, and a complete one when it
-/// states exactly `slots`. Edges outside the input topology are edges that
-/// `slots` cannot confirm.
 pub(super) fn agrees(edges: &GroupEdges, previous_state_id: i64, slots: &[i64]) -> bool {
     match edges {
         GroupEdges::Unread | GroupEdges::Unresolved => true,
@@ -591,12 +495,10 @@ pub(super) fn agrees(edges: &GroupEdges, previous_state_id: i64, slots: &[i64]) 
     }
 }
 
-/// The group of a set whose edges the blend edges replace, or `None` when
-/// they stay. A complete reading that agrees already states the blend edges,
-/// in its operand order.
 pub(super) fn replaceable<'a>(
     set: &TreatmentSet<'a>,
-) -> Option<&'a crate::records::topology::construction::DesignConstructionOperandGroup> {
+) -> Option<&'a cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup>
+{
     let replaced = match &set.edges {
         GroupEdges::Unread => true,
         GroupEdges::State { unresolved, .. } => !unresolved.is_empty(),
@@ -606,28 +508,6 @@ pub(super) fn replaceable<'a>(
         .filter(|group| replaced && !group.members().is_empty())
 }
 
-/// Bind each `Fillet` group whose operand proofs leave it native or partial
-/// to the edges its blends replace.
-///
-/// A constant-radius fillet replaces each edge that it rounds with a blend
-/// face at its group's radius. When every new carrier of the transition is a
-/// blend whose supports share one edge along its spine and the transition
-/// deletes that edge, those edges hold every rounded edge: a rounded edge
-/// that kept its slot would leave its blend with a kept edge along its spine.
-/// The blends at a group's radius therefore name exactly its edges, and a
-/// tangent chain can give the group more or fewer members than edges. A
-/// selection that disagrees with its blend edges contradicts that claim for
-/// the whole transition, so then no group binds. A cylinder blend whose
-/// supports share no edge along its axis gives its best-ranked deleted
-/// candidate. A group that binds such an edge gets a note that states the
-/// assumptions of the reading and, when other candidates exist, a note that
-/// states the rank and the status of every candidate. A slot that the
-/// replaced partial selection already states gets no such note. A cylinder
-/// blend whose supports share several edges along its axis gives the one
-/// whose span covers the blend's axial extent, with a note that states the
-/// status of every shared edge; a stated slot keeps this note, because the
-/// edges that the blend consumes stay assumed. Returns whether a group binds, and whether a blend of the transition takes the
-/// covering reading.
 pub(super) fn bind_fillet_groups(
     sets: &mut [TreatmentSet<'_>],
     feature_id: &cadmpeg_ir::design::ids::FeatureId,
@@ -733,25 +613,14 @@ pub(super) fn bind_fillet_groups(
     }
 }
 
-/// What `bind_fillet_groups` bound from one transition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum GroupBinding {
-    /// No group binds.
     Unbound,
-    /// A group binds, and no blend of the transition takes the covering
-    /// reading.
     Bound,
-    /// A group binds, and a blend of the transition takes the covering
-    /// reading.
     BoundCovering,
-    /// A group binds through one intersecting edge without a covering edge.
     BoundOverlapping,
 }
 
-/// The notes of an edge that a blend reading infers from `candidates`, in
-/// rank order: the assumptions of the reading and, when other candidates
-/// exist, the rank and status of every candidate. `None` when no candidate
-/// is deleted.
 fn inferred_edge_notes(at: &str, candidates: &[Candidate]) -> Option<Vec<LossNote>> {
     let selected = candidates.iter().position(|candidate| candidate.deleted)?;
     let mut notes = vec![F3dLossCode::HistoricalFilletEdgeInferred.note(format!(
@@ -804,8 +673,6 @@ fn inferred_edge_notes(at: &str, candidates: &[Candidate]) -> Option<Vec<LossNot
     Some(notes)
 }
 
-/// The note of an edge that a blend reading takes from the edges `shared`
-/// along the blend's axis that its supports share, in slot order.
 fn covering_edge_note(at: &str, shared: &[SharedEdge]) -> LossNote {
     let status = shared
         .iter()
@@ -829,18 +696,15 @@ fn covering_edge_note(at: &str, shared: &[SharedEdge]) -> LossNote {
     ))
 }
 
-/// Loss notes and inferred history bindings of `bind_treatment_edges`.
 pub(crate) struct TreatmentBlendBindings {
     pub(crate) notes: Vec<LossNote>,
     pub(crate) equal_radius_blend_groups: HashSet<String>,
-    /// Each unbound scope that took the one history in which its edges
-    /// resolve, with that history's id.
     pub(crate) inferred_scope_histories: Vec<(String, String)>,
+    /// What the transition of each scope with an open set shows of its deleted
+    /// edges, by scope id.
+    pub(crate) replaced_edges: HashMap<String, ReplacedEdges>,
 }
 
-/// Bind the edges of each fillet from the blend faces of its transition and
-/// of each chamfer from the bevel faces of its transition, with a note for
-/// each edge that the binding infers.
 pub(crate) fn bind_treatment_edges(
     treatments: &mut [Treatment<'_>],
     histories: &mut [AsmHistory],
@@ -908,17 +772,15 @@ pub(crate) fn bind_treatment_edges(
          previous_index,
          input,
          group,
-         out: &mut Vec<(usize, Option<usize>, _, Vec<LossNote>, GroupBinding)>| {
+         out: &mut Vec<(usize, Option<usize>, _, Vec<LossNote>, _)>| {
             let Some(history) = all.get(history_index) else {
                 return;
             };
             let Some(previous_state) = history.states().get(previous_index) else {
                 return;
             };
-            let mut stepped_outputs: crate::history_records::fast_map::FastMap<
-                usize,
-                Option<AsmHistoricalTopology>,
-            > = crate::history_records::fast_map::FastMap::default();
+            let mut stepped_outputs: FastMap<usize, Option<AsmHistoricalTopology>> =
+                FastMap::default();
             for (position, candidate, state) in group {
                 let Some(output_state) = history.states().get(state.state) else {
                     continue;
@@ -934,7 +796,7 @@ pub(crate) fn bind_treatment_edges(
                             .apply_topology_without_envelopes(&mut next)
                             .ok()?;
                         (history.topology_scope
-                            != crate::history_records::AsmTopologyScope::Retained
+                            != cadmpeg_f3d_native::history_records::AsmTopologyScope::Retained
                             || next.has_retained_rows())
                         .then_some(next)
                     });
@@ -957,18 +819,28 @@ pub(crate) fn bind_treatment_edges(
                     (transition, input, output),
                     &mut local_notes,
                 );
-                out.push((position, candidate, bound.sets, local_notes, binding));
+                let open =
+                    candidate.is_none() && bound.sets.iter().any(|set| replaceable(set).is_some());
+                let replaced = open
+                    .then(|| super::tied_members::replaced_edges(transition, input, output))
+                    .flatten();
+                out.push((
+                    position,
+                    candidate,
+                    bound.sets,
+                    local_notes,
+                    (binding, replaced),
+                ));
             }
         },
     );
-    let mut primary_results: crate::history_records::fast_map::FastMap<usize, _> =
-        crate::history_records::fast_map::FastMap::default();
-    let mut candidate_results = crate::history_records::fast_map::FastMap::default();
+    let mut primary_results: FastMap<usize, _> = FastMap::default();
+    let mut candidate_results = FastMap::default();
     for batch in batches {
-        for (position, candidate, sets, local_notes, binding) in batch {
+        for (position, candidate, sets, local_notes, (binding, replaced)) in batch {
             match candidate {
                 None => {
-                    primary_results.insert(position, (sets, local_notes));
+                    primary_results.insert(position, (sets, local_notes, replaced));
                 }
                 Some(idx) => {
                     candidate_results
@@ -981,6 +853,7 @@ pub(crate) fn bind_treatment_edges(
     }
     let mut notes = Vec::new();
     let mut inferred_scope_histories = Vec::new();
+    let mut replaced_edges = HashMap::new();
     for (position, ((treatment, state), candidates)) in treatments
         .iter_mut()
         .zip(states)
@@ -988,16 +861,14 @@ pub(crate) fn bind_treatment_edges(
         .enumerate()
     {
         if state.is_some() {
-            if let Some((sets, mut primary_notes)) = primary_results.remove(&position) {
+            if let Some((sets, mut primary_notes, replaced)) = primary_results.remove(&position) {
                 treatment.sets = sets;
                 notes.append(&mut primary_notes);
+                replaced_edges
+                    .extend(replaced.map(|replaced| (treatment.scope.id.clone(), replaced)));
             }
             continue;
         }
-        // An unbound scope whose state pair several histories hold takes the
-        // one history whose blends bind a group and leave every group
-        // historical, ranking histories that bind through the covering
-        // reading below the others.
         let mut results_for_pos = candidate_results.remove(&position).unwrap_or_default();
         results_for_pos.sort_unstable_by_key(|(idx, ..)| *idx);
         let mut resolved = Vec::new();
@@ -1066,11 +937,10 @@ pub(crate) fn bind_treatment_edges(
         notes,
         equal_radius_blend_groups,
         inferred_scope_histories,
+        replaced_edges,
     }
 }
 
-/// Bind the sets of a fillet or chamfer from the blends or bevels of its
-/// transition. Only a fillet reports notes.
 fn bind_treatment_groups(
     treatment: &mut Treatment<'_>,
     previous_state_id: i64,

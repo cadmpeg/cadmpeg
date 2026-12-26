@@ -16,14 +16,10 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Sweep {
-    /// Extrusion along a unit direction.
     Along(Vector3),
-    /// Revolution about the Z direction through a point.
     About(Point3),
 }
 
-/// Adds the segment between `profile` and its sweep to `ir`, and returns the
-/// geometry of the swept surface.
 pub(crate) fn swept_segment(ir: &mut CadIr, profile: [Point3; 2], sweep: Sweep) -> SurfaceGeometry {
     let key = ir.geometry.procedural_surfaces.len();
     let directrix = CurveId::mint(format!("catia:test:profile#{key}")).expect("curve id");

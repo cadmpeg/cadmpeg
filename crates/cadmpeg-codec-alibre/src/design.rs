@@ -2,7 +2,7 @@
 //! Projection of the Alibre feature history into the design layer: one scope,
 //! one ordered timeline, one feature for each state, sketches, and parameters.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
@@ -14,9 +14,8 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
-use cadmpeg_ir::design::expr::{Expression, MulOp, Neutral, Node};
+use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{
     ContainerId, FeatureId, ParameterId, SheetMetalRuleId, SketchConstraintId, SketchEntityId,
@@ -28,7 +27,7 @@ use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Bore, Chamfer, ChamferSet, ChamferSize, Fillet, FilletSection, FilletSet,
     FilletSize, Hole, HoleHead, HolePositions, HoleShape, StationAt, Stations, ValueStation,
 };
-use cadmpeg_ir::design::ops::shared::{Interpolation, Limit, Span};
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, BendSpec, Relief, SheetMetalRule};
 use cadmpeg_ir::design::ops::sketch::{
     BoundedCurve, DefiningRole, DistanceAxis, EntityDefinition, EntityRole, Operand, Planar,
@@ -36,42 +35,42 @@ use cadmpeg_ir::design::ops::sketch::{
     Spatial, SpatialCurve, SpatialSketch,
 };
 use cadmpeg_ir::design::ops::swept::{
-    Extrude, ExtrudeDirection, ExtrudeOrigin, Loft, LoftShape, Revolve, Section, SectionForm,
-    SpineLimits, Sweep, SweepControls, SweepSection,
+    CornerTransition, Correspondence, CouplingMode, Extrude, ExtrudeDirection, ExtrudeOrigin, Loft,
+    LoftShape, LoftStyle, PathExtent, Revolve, ScalingLaw, Section, SectionForm, SpineLimits,
+    Sweep, SweepControls, SweepOrientation, SweepSection, Twist,
 };
-use cadmpeg_ir::design::options::{BodyForm, Boolean, NativeOption, NativeOptions, SolidOutput};
-use cadmpeg_ir::design::parameter::{
-    DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
+use cadmpeg_ir::design::options::{
+    BodyForm, Boolean, NativeOption, NativeOptions, SectionCondition, SolidOutput,
 };
+use cadmpeg_ir::design::parameter::{DesignParameter, DimensionDisplay, ParameterOwner};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::blend_rails::BlendRails;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{
-    Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, PositiveLength,
-};
+use cadmpeg_ir::scalar::{Angle, Fraction, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
-use cadmpeg_ir::geometry::analytic::LineCurve;
-use cadmpeg_ir::geometry::InlineCurve;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-
 use crate::autograph::Autograph;
+use crate::equation;
 use crate::history::{
-    parse_equation, Constraint, Curve, End, Feature as HistoryFeature, Frame, History, Operation,
-    Parameter, ParameterKind, PointRole, Sketch as HistorySketch, SketchAxis, Support, Vec3,
+    Constraint, Curve, End, Feature as HistoryFeature, Frame, History, Operation, Parameter,
+    ParameterKind, PointRole, Sketch as HistorySketch, SketchAxis, Support, Vec3,
 };
+use crate::loft_shape;
 use crate::loss::AlibreLossCode;
-use crate::radius_law;
+use crate::parameters::design_parameter;
+use crate::part21::Value;
+use crate::radius_law::{self, Radius, Stored};
 use crate::selections::Selections;
+use crate::stored_body::{faces_of, Unproven};
+use crate::sweep_shape::{self, SweepShape};
 
 fn invalid(what: &str) -> CodecError {
     CodecError::malformed(format_args!("STEP_DATA feature model: {what}"))
@@ -116,20 +115,8 @@ fn frame_value(frame: &Frame) -> Result<FrameValue, CodecError> {
     })
 }
 
-fn picked(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
-}
-
 fn named<O: MemberOrder>(targets: Vec<PickTarget>) -> Result<Selection<O>, CodecError> {
-    picks_of(targets.into_iter().map(picked).collect(), Vec::new())
+    picks_of(targets.into_iter().map(Picked::new).collect(), Vec::new())
 }
 
 fn native_text<T: TryFrom<Vec<String>>>(native: Vec<String>) -> Result<Option<T>, CodecError> {
@@ -151,7 +138,6 @@ fn unread<O: MemberOrder>(native: Vec<String>) -> Result<Selection<O>, CodecErro
     })
 }
 
-/// A selection of `picks`, with the source's own text of the selection.
 fn picks_of<O: MemberOrder>(
     picks: Vec<Picked>,
     native: Vec<String>,
@@ -170,6 +156,184 @@ fn signature_text(signature: &str) -> String {
     format!("alibre:topology-signature:{signature}")
 }
 
+fn attribute_text(attributes: &[Value]) -> Result<NativeOption, CodecError> {
+    Ok(NativeOption::Text(Dimension::Literal(
+        NonBlankString::new(format!("{attributes:?}"))
+            .ok_or_else(|| invalid("operation attributes are empty"))?,
+    )))
+}
+
+#[derive(Default)]
+struct StoredShapes {
+    lofts: BTreeMap<usize, Result<loft_shape::LoftShape, &'static str>>,
+    sweeps: BTreeMap<usize, Result<SweepShape, &'static str>>,
+}
+
+impl StoredShapes {
+    fn read(ctx: &DecodeContext<'_>, ir: &CadIr, history: &History) -> Result<Self, CodecError> {
+        let resolution = ir.tolerances.linear.get();
+        let mut shapes = Self::default();
+        for (at, feature) in history.features.iter().enumerate() {
+            match &feature.operation {
+                Operation::Loft { sections, .. } => {
+                    let sketch = |section: usize| match &history.features[section].operation {
+                        Operation::Sketch(sketch) => Some(&**sketch),
+                        _ => None,
+                    };
+                    let sketches = match sections.as_slice() {
+                        [first, last] => sketch(*first).zip(sketch(*last)),
+                        _ => None,
+                    };
+                    let shape = sketches
+                        .ok_or(Unproven::Reason(
+                            "the loft does not have two sketch sections",
+                        ))
+                        .and_then(|(first, last)| {
+                            let faces = faces_of(ir, history, at)?;
+                            loft_shape::prove(ctx, &faces, [first, last], resolution)
+                        });
+                    shapes.lofts.insert(at, settled(shape)?);
+                }
+                Operation::Sweep { profile, path, .. } => {
+                    let shape = faces_of(ir, history, at).and_then(|faces| {
+                        sweep_shape::prove(&faces, history, *profile, path, resolution)
+                    });
+                    shapes.sweeps.insert(at, settled(shape)?);
+                }
+                _ => {}
+            }
+        }
+        Ok(shapes)
+    }
+
+    fn notes(&self, history: &History) -> Vec<LossNote> {
+        let shown = |shape: Result<String, &str>| match shape {
+            Ok(text) => text,
+            Err(reason) => {
+                format!("the stored faces are not compared with the settings, because {reason}")
+            }
+        };
+        let mut notes = Vec::new();
+        for (at, feature) in history.features.iter().enumerate() {
+            let name = &feature.name;
+            if let Some(shape) = self.lofts.get(&at) {
+                let shown = shown(
+                    shape
+                        .as_ref()
+                        .map(loft_shape::LoftShape::describe)
+                        .map_err(|reason| *reason),
+                );
+                notes.push(AlibreLossCode::HistoryLoftSettingsUnmapped.note(format!(
+                    "state {name} holds loft settings after the section list, which the history does not map; {shown}"
+                )));
+            }
+            if let Some(shape) = self.sweeps.get(&at) {
+                let shown = shown(
+                    shape
+                        .as_ref()
+                        .map(SweepShape::describe)
+                        .map_err(|reason| *reason),
+                );
+                let record = match &feature.operation {
+                    Operation::Sweep {
+                        condition: Some(class),
+                        ..
+                    } => format!(", and a condition record {class},"),
+                    _ => String::new(),
+                };
+                notes.push(AlibreLossCode::HistorySweepSettingsUnmapped.note(format!(
+                    "state {name} holds sweep attributes{record} that the history does not map; {shown}"
+                )));
+            }
+        }
+        notes
+    }
+
+    fn derived(&self, features: &[FeatureId]) -> Vec<(FeatureId, FieldName)> {
+        let mut derived = Vec::new();
+        for (at, shape) in &self.lofts {
+            let Ok(shape) = shape else { continue };
+            let mut fields = vec![
+                cadmpeg_ir::field_name!("definition.operation.value.shape.ruled"),
+                cadmpeg_ir::field_name!(
+                    "definition.operation.value.native_options.alibre:loft-joints"
+                ),
+            ];
+            if !shape.straight {
+                fields.push(cadmpeg_ir::field_name!(
+                    "definition.operation.value.shape.style"
+                ));
+            }
+            if shape.is_unmatched() {
+                fields.push(cadmpeg_ir::field_name!(
+                    "definition.operation.value.correspondence"
+                ));
+            }
+            let conditions = [
+                cadmpeg_ir::field_name!("definition.operation.value.sections.0.condition"),
+                cadmpeg_ir::field_name!("definition.operation.value.sections.1.condition"),
+            ];
+            for (field, end) in conditions.into_iter().zip(shape.ends) {
+                if section_condition(end).is_some() {
+                    fields.push(field);
+                }
+            }
+            derived.extend(
+                fields
+                    .into_iter()
+                    .map(|field| (features[*at].clone(), field)),
+            );
+        }
+        for (at, shape) in &self.sweeps {
+            let Ok(shape) = shape else { continue };
+            let mut fields = vec![
+                cadmpeg_ir::field_name!("definition.operation.value.controls.scaling"),
+                cadmpeg_ir::field_name!("definition.operation.value.extent"),
+            ];
+            if shape.turns {
+                fields.push(cadmpeg_ir::field_name!(
+                    "definition.operation.value.controls.orientation"
+                ));
+            }
+            if shape.twist_shows {
+                fields.push(cadmpeg_ir::field_name!(
+                    "definition.operation.value.controls.twist"
+                ));
+            }
+            if shape.corners > 0 {
+                fields.push(cadmpeg_ir::field_name!(
+                    "definition.operation.value.transition"
+                ));
+            }
+            derived.extend(
+                fields
+                    .into_iter()
+                    .map(|field| (features[*at].clone(), field)),
+            );
+        }
+        derived
+    }
+}
+
+fn settled<T>(proof: Result<T, Unproven>) -> Result<Result<T, &'static str>, CodecError> {
+    match proof {
+        Ok(shape) => Ok(Ok(shape)),
+        Err(Unproven::Reason(reason)) => Ok(Err(reason)),
+        Err(Unproven::Limit(limit)) => Err(CodecError::ResourceLimit(limit)),
+    }
+}
+
+fn section_condition(end: loft_shape::End) -> Option<SectionCondition> {
+    match end {
+        loft_shape::End::Free => Some(SectionCondition::Free { support: None }),
+        loft_shape::End::Normal { .. } => Some(SectionCondition::NormalToProfile {
+            angle: Some(Dimension::Literal(Angle::ZERO)),
+            weight: None,
+        }),
+        loft_shape::End::OneDirection | loft_shape::End::Slanted | loft_shape::End::Other => None,
+    }
+}
+
 type SketchRecords = (Vec<SketchEntity<Planar>>, Vec<SketchConstraint<Planar>>);
 
 struct Projection<'a> {
@@ -182,85 +346,242 @@ struct Projection<'a> {
     parameters: Vec<ParameterId>,
     sketches: BTreeMap<usize, SketchId>,
     scope: ProductDefinitionId,
-    /// The faces that the topology signatures select, where the part stores
-    /// them.
     selections: Option<Selections>,
-    /// The positions of the variable fillets whose blend proves a linear
-    /// radius.
-    linear: BTreeSet<usize>,
+    stored: StoredShapes,
+    radii: BTreeMap<usize, Result<Radius, &'static str>>,
 }
 
 impl Projection<'_> {
+    fn loft(
+        &self,
+        at: usize,
+        sections: &[usize],
+        attributes: &[Value],
+        output: SolidOutput,
+    ) -> Result<Loft, CodecError> {
+        let shape = self
+            .stored
+            .lofts
+            .get(&at)
+            .and_then(|shape| shape.as_ref().ok());
+        let native = |text: &str| {
+            NonBlankString::new(text).ok_or_else(|| invalid("a loft control has no name"))
+        };
+        let mut native_options = NativeOptions::from([(
+            cadmpeg_ir::codec_name!("alibre:step-data-attributes"),
+            attribute_text(attributes)?,
+        )]);
+        let mut correspondence = None;
+        let mut style = None;
+        if let Some(shape) = shape {
+            let joints = shape
+                .joints
+                .iter()
+                .map(|joint| {
+                    let points = joint
+                        .iter()
+                        .map(|point| Ok(NativeOption::Point(point3((*point).into())?)))
+                        .collect::<Result<_, CodecError>>()?;
+                    Ok(NativeOption::List(points))
+                })
+                .collect::<Result<_, CodecError>>()?;
+            native_options.insert(
+                cadmpeg_ir::codec_name!("alibre:loft-joints"),
+                NativeOption::List(joints),
+            );
+            if shape.is_unmatched() {
+                correspondence = Some(Correspondence {
+                    mode: Some(CouplingMode::Native(native("alibre:loft-joints")?)),
+                    connectors: Vec::new(),
+                });
+            }
+            if !shape.straight {
+                style = Some(LoftStyle::Native(native("alibre:not-straight")?));
+            }
+        }
+        Ok(Loft {
+            start: None,
+            sections: sections
+                .iter()
+                .enumerate()
+                .map(|(index, sketch)| {
+                    Ok(Section {
+                        form: SectionForm::Profile(self.sketch_pick(*sketch)?),
+                        flip: None,
+                        seam: None,
+                        condition: shape
+                            .and_then(|shape| shape.ends.get(index))
+                            .and_then(|end| section_condition(*end)),
+                        trim_support: None,
+                        spine_point: None,
+                    })
+                })
+                .collect::<Result<Vec<_>, CodecError>>()?,
+            end: None,
+            cross: Vec::new(),
+            spine: None,
+            guides: Vec::new(),
+            correspondence,
+            shape: LoftShape {
+                style,
+                max_degree: None,
+                rebuild: None,
+                ruled: shape.map(|shape| Dimension::Literal(shape.straight)),
+                closed: None,
+                relimit: None,
+                merge_tangent_faces: None,
+                smoothing: None,
+                section_law: None,
+            },
+            output,
+            native_options,
+            source_settings: BTreeMap::new(),
+        })
+    }
+
+    fn sweep_controls(
+        &self,
+        at: usize,
+    ) -> Result<(SweepControls, Option<PathExtent>, Option<CornerTransition>), CodecError> {
+        let Some(Ok(shape)) = self.stored.sweeps.get(&at) else {
+            let open = SweepControls {
+                orientation: None,
+                twist: None,
+                scaling: None,
+            };
+            return Ok((open, None, None));
+        };
+        let whole = Fraction::new(1.0).ok_or_else(|| invalid("a path has no whole"))?;
+        Ok((
+            SweepControls {
+                orientation: shape.turns.then_some(SweepOrientation::FollowPath),
+                twist: shape
+                    .twist_shows
+                    .then_some(Twist::Angle(Dimension::Literal(Angle::ZERO))),
+                scaling: Some(ScalingLaw::Taper(Dimension::Literal(Angle::ZERO))),
+            },
+            Some(PathExtent {
+                along: Some(Dimension::Literal(whole)),
+                against: None,
+            }),
+            (shape.corners > 0).then_some(CornerTransition::Mitre),
+        ))
+    }
+
     fn dimension<T>(&self, parameter: usize) -> Dimension<T> {
         Dimension::Parameter(self.parameters[parameter].clone())
     }
 
-    /// The face that `signature` selects for a sketch with `frame`.
-    fn face_pick(&self, signature: &str, frame: &Frame) -> Option<Picked> {
+    fn face_pick(&self, signature: &str, frame: &Frame, at: usize) -> Option<Picked> {
         self.selections
             .as_ref()
-            .and_then(|selections| selections.face(signature, Some(frame)))
+            .and_then(|selections| selections.face(signature, Some(frame), at))
     }
 
-    /// The edges of every signature of a fillet, where each one resolves.
-    fn edge_picks(&self, signatures: &[String]) -> Option<Vec<Picked>> {
+    fn edge_picks(&self, signatures: &[String], at: usize) -> Option<Vec<Picked>> {
         let selections = self.selections.as_ref()?;
         let picks = signatures
             .iter()
-            .map(|signature| selections.edge(signature))
+            .map(|signature| selections.edge(signature, at))
             .collect::<Option<Vec<_>>>()?;
         (!picks.is_empty()).then_some(picks)
     }
 
-    fn fillet_start(&self, signatures: &[String]) -> Option<Picked> {
+    fn fillet_start(&self, at: usize, signatures: &[String]) -> Option<Picked> {
+        self.shown_start(at)
+            .cloned()
+            .or_else(|| self.recorded_start(signatures))
+    }
+
+    fn proven(&self, at: usize) -> Option<&Radius> {
+        self.radii.get(&at)?.as_ref().ok()
+    }
+
+    fn shown_start(&self, at: usize) -> Option<&Picked> {
+        self.proven(at)?.start.as_ref()
+    }
+
+    fn recorded_start(&self, signatures: &[String]) -> Option<Picked> {
         let [signature] = signatures else {
             return None;
         };
         self.selections.as_ref()?.fillet_start(signature)
     }
 
-    /// The positions of the variable fillets whose blend in `ir` proves a
-    /// linear radius.
-    fn linear_fillets(&self, ir: &CadIr) -> Result<BTreeSet<usize>, CodecError> {
-        let mut linear = BTreeSet::new();
-        let Some(selections) = &self.selections else {
-            return Ok(linear);
-        };
+    fn variable_radii(
+        &self,
+        ir: &CadIr,
+    ) -> Result<BTreeMap<usize, Result<Radius, &'static str>>, CodecError> {
+        let mut radii = BTreeMap::new();
         let mut rails = None;
         for (at, feature) in self.history.features.iter().enumerate() {
             let Operation::Fillet {
-                end_radius: Some(_),
+                radius,
+                end_radius: Some(end_radius),
                 edge_signatures,
-                ..
             } = &feature.operation
             else {
                 continue;
             };
-            let proven = radius_law::is_linear(
+            let Some(selections) = &self.selections else {
+                radii.insert(at, Err("the part stores no topology signatures"));
+                continue;
+            };
+            let stored = Stored {
+                fillet: &self.features[at],
+                earlier: &self.features[..at],
+                signatures: edge_signatures,
+                radii: [*radius, *end_radius]
+                    .map(|parameter| self.history.parameters[parameter].value),
+            };
+            let shown = radius_law::prove(
                 rails.get_or_insert_with(|| BlendRails::new(&ir.geometry)),
                 selections,
-                edge_signatures,
-                &self.features[at],
-                &self.features[..at],
+                stored,
                 ir.tolerances.linear.get(),
             )
             .map_err(CodecError::ResourceLimit)?;
-            if proven {
-                linear.insert(at);
-            }
+            radii.insert(at, shown);
         }
-        Ok(linear)
+        Ok(radii)
     }
 
-    /// The selection of the face `signature` for a sketch with `frame`: the
-    /// face of the body where it resolves, else the signature as text.
+    fn derived_fields(&self) -> Vec<(FeatureId, FieldName)> {
+        let mut fields = Vec::new();
+        for (at, feature) in self.history.features.iter().enumerate() {
+            let Operation::Fillet {
+                edge_signatures, ..
+            } = &feature.operation
+            else {
+                continue;
+            };
+            let Some(radius) = self.proven(at) else {
+                continue;
+            };
+            fields.push((
+                self.features[at].clone(),
+                cadmpeg_ir::field_name!("definition.operation.value.sets.0.section.size.value.law"),
+            ));
+            if radius.start.is_some() && radius.start != self.recorded_start(edge_signatures) {
+                fields.push((
+                    self.features[at].clone(),
+                    cadmpeg_ir::field_name!(
+                        "definition.operation.value.sets.0.section.size.value.chain_start"
+                    ),
+                ));
+            }
+        }
+        fields
+    }
+
     fn face_selection<O: MemberOrder>(
         &self,
         signature: &str,
         frame: &Frame,
+        at: usize,
     ) -> Result<Selection<O>, CodecError> {
         let native = vec![signature_text(signature)];
-        match self.face_pick(signature, frame) {
+        match self.face_pick(signature, frame, at) {
             Some(pick) => picks_of(vec![pick], native),
             None => unread(native),
         }
@@ -302,13 +623,14 @@ impl Projection<'_> {
 
     fn sketch(
         &self,
+        at: usize,
         sketch: &HistorySketch,
         id: &SketchId,
         owner: &FeatureId,
     ) -> Result<Sketch, CodecError> {
         let reference = match &sketch.support {
             Support::Plane(feature) => self.datum_pick(*feature)?,
-            Support::Face(signature) => self.face_selection(signature, &sketch.frame)?,
+            Support::Face(signature) => self.face_selection(signature, &sketch.frame, at)?,
         };
         Ok(Sketch {
             loops: Vec::new(),
@@ -365,16 +687,16 @@ impl Projection<'_> {
                     start,
                     end,
                 } => {
-                    let angle = |at: [f64; 2]| {
-                        Angle::new((at[1] - center[1]).portable_atan2(at[0] - center[0]))
-                            .ok_or_else(|| invalid("an arc angle is not finite"))
-                    };
+                    let center = point2(center)?;
+                    let [start, end] =
+                        ccw_range(center.get(), point2(start)?.get(), point2(end)?.get())
+                            .ok_or_else(|| invalid("an arc angle is not finite"))?;
                     PlanarCurve::Arc {
-                        center: point2(center)?,
+                        center,
                         radius: PositiveLength::new(radius)
                             .ok_or_else(|| invalid("an arc radius is not positive"))?,
-                        start: angle(start)?,
-                        end: angle(end)?,
+                        start,
+                        end,
                     }
                 }
             };
@@ -459,11 +781,10 @@ impl Projection<'_> {
         &self,
         at: usize,
         feature: &HistoryFeature,
+        no_body: bool,
     ) -> Result<FeatureOperation, CodecError> {
-        // A state that does not read may have made a body, so only a feature
-        // whose earlier states all read can be a new body.
         let all_read = self.history.first_unread.is_none_or(|first| first > at);
-        let new_body = all_read && initial_solid(&self.history.features[..at]);
+        let new_body = all_read && no_body;
         let output = || SolidOutput {
             body: self
                 .history
@@ -603,7 +924,7 @@ impl Projection<'_> {
                             .iter()
                             .map(|text| signature_text(text))
                             .collect();
-                        match self.edge_picks(edge_signatures) {
+                        match self.edge_picks(edge_signatures, at) {
                             Some(picks) => picks_of(picks, native)?,
                             None => unread(native)?,
                         }
@@ -628,9 +949,9 @@ impl Projection<'_> {
                                         })
                                     })
                                     .collect::<Result<_, CodecError>>()?,
-                                law: self.linear.contains(&at).then_some(Interpolation::Linear),
+                                law: self.proven(at).map(|radius| radius.law.clone()),
                                 chain_start: self
-                                    .fillet_start(edge_signatures)
+                                    .fillet_start(at, edge_signatures)
                                     .map(|pick| picks_of(vec![pick], Vec::new()))
                                     .transpose()?,
                             }),
@@ -665,7 +986,7 @@ impl Projection<'_> {
                     .iter()
                     .map(|text| signature_text(text))
                     .collect();
-                let edges = match self.edge_picks(edge_signatures) {
+                let edges = match self.edge_picks(edge_signatures, at) {
                     Some(picks) => picks_of(picks, native)?,
                     None => unread(native)?,
                 };
@@ -700,10 +1021,7 @@ impl Projection<'_> {
                     },
                     native_options: BTreeMap::from([(
                         cadmpeg_ir::codec_name!("alibre:step-data-attributes"),
-                        NativeOption::Text(Dimension::Literal(
-                            NonBlankString::new(format!("{attributes:?}"))
-                                .ok_or_else(|| invalid("chamfer attributes are empty"))?,
-                        )),
+                        attribute_text(attributes)?,
                     )]),
                     source_settings: BTreeMap::new(),
                 }))
@@ -736,7 +1054,7 @@ impl Projection<'_> {
                 };
                 let start = match &hole_sketch.support {
                     Support::Face(signature) => {
-                        Some(self.face_selection(signature, &hole_sketch.frame)?)
+                        Some(self.face_selection(signature, &hole_sketch.frame, at)?)
                     }
                     Support::Plane(_) => None,
                 };
@@ -770,93 +1088,81 @@ impl Projection<'_> {
                     source_settings: BTreeMap::new(),
                 }))
             }
-            Operation::Loft { sections } => FeatureOperation::Loft(Box::new(Loft {
-                start: None,
-                sections: sections
-                    .iter()
-                    .map(|sketch| {
-                        Ok(Section {
-                            form: SectionForm::Profile(self.sketch_pick(*sketch)?),
-                            flip: None,
-                            seam: None,
-                            condition: None,
-                            trim_support: None,
-                            spine_point: None,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, CodecError>>()?,
-                end: None,
-                cross: Vec::new(),
-                spine: None,
-                guides: Vec::new(),
-                correspondence: None,
-                shape: LoftShape {
-                    style: None,
-                    max_degree: None,
-                    rebuild: None,
-                    ruled: None,
-                    closed: None,
-                    relimit: None,
-                    merge_tangent_faces: None,
-                    smoothing: None,
-                    section_law: None,
-                },
-                output: SolidOutput {
+            Operation::Loft {
+                sections,
+                attributes,
+            } => FeatureOperation::Loft(Box::new(self.loft(
+                at,
+                sections,
+                attributes,
+                SolidOutput {
                     body: Some(BodyForm::Solid),
                     ..output()
                 },
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
-            Operation::Sweep { profile, path } => FeatureOperation::Sweep(Box::new(Sweep {
-                section: SweepSection::Profile(self.sketch_pick(*profile)?),
-                path: named(
-                    path.iter()
-                        .map(|sketch| match &self.history.features[*sketch].operation {
-                            Operation::SpatialSketch(spatial) => spatial
-                                .entities
-                                .iter()
-                                .filter(|(_, curve)| {
-                                    matches!(curve, crate::history::SpatialCurve::Line { .. })
-                                })
-                                .map(|(record, _)| {
-                                    Ok(PickTarget::SpatialSketchEntity(mint(
-                                        "spatial-sketch-entity",
-                                        record,
-                                    )?))
-                                })
-                                .collect::<Result<Vec<_>, CodecError>>(),
-                            _ => self
-                                .sketches
-                                .get(sketch)
-                                .cloned()
-                                .map(|id| vec![PickTarget::Sketch(id)])
-                                .ok_or_else(|| {
-                                    invalid("an operation names a state that holds no sketch")
-                                }),
-                        })
-                        .collect::<Result<Vec<_>, CodecError>>()?
-                        .into_iter()
-                        .flatten()
-                        .collect(),
-                )?,
-                controls: SweepControls {
-                    orientation: None,
-                    twist: None,
-                    scaling: None,
-                },
-                guides: Vec::new(),
-                extent: None,
-                placement: None,
-                limits: SpineLimits {
-                    start: None,
-                    end: None,
-                },
-                transition: None,
-                output: output(),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
+            )?)),
+            Operation::Sweep {
+                profile,
+                path,
+                attributes,
+                condition,
+            } => {
+                let (controls, extent, transition) = self.sweep_controls(at)?;
+                let mut native_options = NativeOptions::from([(
+                    cadmpeg_ir::codec_name!("alibre:step-data-attributes"),
+                    attribute_text(attributes)?,
+                )]);
+                if let Some(class) = condition.clone().and_then(NonBlankString::new) {
+                    native_options.insert(
+                        cadmpeg_ir::codec_name!("alibre:path-condition"),
+                        NativeOption::Text(Dimension::Literal(class)),
+                    );
+                }
+                FeatureOperation::Sweep(Box::new(Sweep {
+                    section: SweepSection::Profile(self.sketch_pick(*profile)?),
+                    path: named(
+                        path.iter()
+                            .map(|sketch| match &self.history.features[*sketch].operation {
+                                Operation::SpatialSketch(spatial) => spatial
+                                    .entities
+                                    .iter()
+                                    .filter(|(_, curve)| {
+                                        matches!(curve, crate::history::SpatialCurve::Line { .. })
+                                    })
+                                    .map(|(record, _)| {
+                                        Ok(PickTarget::SpatialSketchEntity(mint(
+                                            "spatial-sketch-entity",
+                                            record,
+                                        )?))
+                                    })
+                                    .collect::<Result<Vec<_>, CodecError>>(),
+                                _ => self
+                                    .sketches
+                                    .get(sketch)
+                                    .cloned()
+                                    .map(|id| vec![PickTarget::Sketch(id)])
+                                    .ok_or_else(|| {
+                                        invalid("an operation names a state that holds no sketch")
+                                    }),
+                            })
+                            .collect::<Result<Vec<_>, CodecError>>()?
+                            .into_iter()
+                            .flatten()
+                            .collect(),
+                    )?,
+                    controls,
+                    guides: Vec::new(),
+                    extent,
+                    placement: None,
+                    limits: SpineLimits {
+                        start: None,
+                        end: None,
+                    },
+                    transition,
+                    output: output(),
+                    native_options,
+                    source_settings: BTreeMap::new(),
+                }))
+            }
             Operation::Unmapped(name) => FeatureOperation::Native {
                 kind: CodecName::new(&cadmpeg_ir::codec_id!("alibre"), &name.to_ascii_lowercase())
                     .ok_or_else(|| invalid("an operation record has no name"))?,
@@ -874,50 +1180,10 @@ impl Projection<'_> {
         }
     }
 
-    /// The index of the parameter with this name.
     fn parameter_named(&self, name: &str) -> Option<usize> {
         self.parameter_by_name.get(name).copied()
     }
 
-    /// The expression of a parameter that states an equation of another
-    /// parameter of its own kind, or `None` where it states none or states one
-    /// the decoder does not translate.
-    fn equation(&self, at: usize, parameter: &Parameter) -> Option<Expression> {
-        let equation = parse_equation(parameter.equation.as_deref()?)?;
-        let target = self.parameter_named(&equation.name)?;
-        let own = std::mem::discriminant(&parameter.kind);
-        let translated = matches!(parameter.kind, ParameterKind::Length | ParameterKind::Real)
-            && target != at
-            && std::mem::discriminant(&self.history.parameters[target].kind) == own;
-        if !translated {
-            return None;
-        }
-        let reference = Node::Reference(ParameterRef {
-            target: RefTarget::Parameter(self.parameters[target].clone()),
-            through: None,
-        });
-        let node = match equation.scale {
-            None => reference,
-            Some((divides, factor)) => Node::Product {
-                first: Box::new(reference),
-                rest: vec![(
-                    if divides {
-                        MulOp::Divide
-                    } else {
-                        MulOp::Multiply
-                    },
-                    Node::Number {
-                        value: NonNegativeReal::new(factor)?,
-                        unit: Unit(Vec::new()),
-                    },
-                )],
-            },
-        };
-        Some(Expression::Neutral(Neutral(node)))
-    }
-
-    /// The parameter with this name, where its kind satisfies `kind`. A
-    /// parameter of another kind is named in `unread`.
     fn typed(
         &self,
         name: &str,
@@ -933,8 +1199,6 @@ impl Projection<'_> {
         }
     }
 
-    /// A length that binds the parameter with this name. A parameter that is
-    /// no length, or whose value `admits` refuses, is named in `unread`.
     fn length<T>(
         &self,
         name: &str,
@@ -951,8 +1215,6 @@ impl Projection<'_> {
         }
     }
 
-    /// The sheet-metal rule of the root definition, where `STEP_DATA` declares
-    /// the `AD_Thickness` parameter of a sheet-metal part.
     fn sheet_metal_rule(
         &self,
         definition: &ProductDefinitionId,
@@ -1050,33 +1312,11 @@ impl Projection<'_> {
         parameter: &Parameter,
         equation: Option<Expression>,
     ) -> Result<DesignParameter, CodecError> {
-        let (kind, symbol) = match parameter.kind {
-            ParameterKind::Length => (ValueKind::Quantity(Quantity::LENGTH), Some(UnitSymbol::Mm)),
-            ParameterKind::Angle => (ValueKind::Quantity(Quantity::ANGLE), Some(UnitSymbol::Rad)),
-            ParameterKind::Real => (ValueKind::Quantity(Quantity::REAL), None),
-            ParameterKind::Integer(_) => (ValueKind::Integer, None),
-        };
-        let unit = symbol.map(Unit::from);
-        let value = FiniteReal::new(parameter.value)
-            .ok_or_else(|| invalid("a parameter value is not finite"))?;
-        let definition = match equation {
-            Some(expression) => expression,
-            None => Node::stored(parameter.value, unit.clone().unwrap_or_default())
-                .map(|literal| Expression::Neutral(Neutral(literal)))
-                .ok_or_else(|| invalid("a parameter value is not finite"))?,
-        };
         let owner = self
             .owners
             .get(&at)
             .map(|&feature| ParameterOwner::Feature(self.features[feature].clone()));
         let diameter = self.diameters.contains(&at);
-        let mut source_settings = NativeOptions::new();
-        if let Some(guid) = parameter.guid.as_deref().and_then(NonBlankString::new) {
-            source_settings.insert(
-                cadmpeg_ir::codec_name!("alibre:guid"),
-                NativeOption::Text(Dimension::Literal(guid)),
-            );
-        }
         let annotations = self
             .annotations
             .get(&at)
@@ -1097,42 +1337,18 @@ impl Projection<'_> {
                 NativeOption::List(annotations),
             );
         }
-        Ok(DesignParameter {
-            id: self.parameters[at].clone(),
-            scope: self.scope.clone(),
+        let mut stated = design_parameter(
+            parameter,
+            self.parameters[at].clone(),
+            self.scope.clone(),
             owner,
-            position: None,
-            name: NonBlankString::new(parameter.name.clone()),
-            kind: Some(kind),
-            unit,
-            definition: ParameterDefinition::Expression(definition),
-            value: Some(match parameter.kind {
-                ParameterKind::Integer(number) => ParameterValue::Integer(number),
-                _ => ParameterValue::Number(value),
-            }),
-            display: diameter.then_some(DimensionDisplay::Diameter),
-            tolerance: None,
-            decimals: None,
-            comment: None,
-            native_options,
-            source_settings,
-            native_ref: None,
-        })
+            equation,
+            self.history.display_units,
+        )?;
+        stated.display = diameter.then_some(DimensionDisplay::Diameter);
+        stated.native_options = native_options;
+        Ok(stated)
     }
-}
-
-fn initial_solid(features: &[HistoryFeature]) -> bool {
-    features.iter().all(|feature| {
-        matches!(
-            feature.operation,
-            Operation::Origin(_)
-                | Operation::Axis { .. }
-                | Operation::Plane { .. }
-                | Operation::OffsetPlane { .. }
-                | Operation::Sketch(_)
-                | Operation::SpatialSketch(_)
-        )
-    })
 }
 
 fn parameter_uses(operation: &Operation, mut add: impl FnMut(usize, bool)) {
@@ -1198,9 +1414,6 @@ fn datum(element: DatumElement) -> FeatureOperation {
     }))
 }
 
-/// States the design scope of the root definition: its timeline in state
-/// order, its features, its sketches, and its parameters. The result names the
-/// fields of the features that the geometry proves and no record states.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1209,7 +1422,9 @@ pub(crate) fn project(
     definition: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<(FeatureId, FieldName)>, CodecError> {
+    let stored = StoredShapes::read(ctx, ir, history)?;
     let mut notes = history.losses.clone();
+    notes.extend(stored.notes(history));
     for feature in &history.features {
         if let Operation::Hole { sketch, .. } = &feature.operation {
             let placed = matches!(
@@ -1229,10 +1444,10 @@ pub(crate) fn project(
         }
     }
     notes.push(AlibreLossCode::HistoryPresentationUnmapped.note(
-        if history.length_unit.is_some() {
-            "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped"
-        } else {
-            "document profile pairs other than subType, measurement format, font, hatch, configuration, and version records are not mapped"
+        match (history.display_units.length, history.display_units.angle) {
+            (Some(_), Some(_)) => "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
+            (Some(_), None) => "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+            (None, _) => "document profile pairs other than subType, measurement format, font, hatch, configuration, and version records are not mapped",
         },
     ));
     let mut owners = BTreeMap::new();
@@ -1269,26 +1484,27 @@ pub(crate) fn project(
         sketches: BTreeMap::new(),
         scope: definition.clone(),
         selections: None,
-        linear: BTreeSet::new(),
+        stored,
+        radii: BTreeMap::new(),
     };
     for feature in &history.features {
         projection.features.push(mint("feature", feature.record)?);
     }
     projection.selections =
         autograph.map(|autograph| Selections::new(ir, autograph, history, &projection.features));
-    projection.linear = projection.linear_fillets(ir)?;
-    for feature in &history.features {
+    projection.radii = projection.variable_radii(ir)?;
+    for (at, feature) in history.features.iter().enumerate() {
         match &feature.operation {
             Operation::Sketch(sketch) => {
                 if let Support::Face(signature) = &sketch.support {
-                    if projection.face_pick(signature, &sketch.frame).is_none() {
+                    if projection.face_pick(signature, &sketch.frame, at).is_none() {
                         let split = projection
                             .selections
                             .as_ref()
                             .and_then(|selections| selections.split_into(signature));
                         notes.push(AlibreLossCode::HistoryFaceSelectionUnresolved.note(match split {
                             Some(pieces) => format!(
-                                "sketch {} lies on the face that topology signature {signature} names, which a later feature split into {pieces} faces of the body",
+                                "sketch {} lies on the face that topology signature {signature} names, which was split into {pieces} faces of the body",
                                 sketch.name
                             ),
                             None => format!(
@@ -1304,7 +1520,7 @@ pub(crate) fn project(
             }
             | Operation::Chamfer {
                 edge_signatures, ..
-            } if projection.edge_picks(edge_signatures).is_none() => {
+            } if projection.edge_picks(edge_signatures, at).is_none() => {
                 notes.push(AlibreLossCode::HistoryEdgeSelectionUnresolved.note(format!(
                     "state {} selects its edges by topology signature, which names no edge between two faces of the body",
                     feature.name
@@ -1316,43 +1532,36 @@ pub(crate) fn project(
     let variable = history
         .features
         .iter()
-        .filter(|feature| {
+        .enumerate()
+        .filter(|(at, feature)| {
             matches!(
                 &feature.operation,
                 Operation::Fillet {
                     end_radius: Some(_),
                     edge_signatures,
                     ..
-                } if projection.fillet_start(edge_signatures).is_none()
+                } if projection.fillet_start(*at, edge_signatures).is_none()
             )
-        })
-        .map(|feature| feature.name.as_str())
-        .collect::<Vec<_>>();
-    if !variable.is_empty() {
-        notes.push(AlibreLossCode::HistoryVariableFilletDirectionAssumed.note(format!(
-            "variable fillet(s) {} take the radius at attribute 3 at the start of the edge chain, in the stored direction of the first picked edge, which no record checks against the sketch plane",
-            variable.join(", ")
-        )));
-    }
-    let unproven = history
-        .features
-        .iter()
-        .enumerate()
-        .filter(|(at, feature)| {
-            let variable = matches!(
-                &feature.operation,
-                Operation::Fillet {
-                    end_radius: Some(_),
-                    ..
-                }
-            );
-            variable && !projection.linear.contains(at)
         })
         .map(|(_, feature)| feature.name.as_str())
         .collect::<Vec<_>>();
+    if !variable.is_empty() {
+        notes.push(AlibreLossCode::HistoryVariableFilletDirectionAssumed.note(format!(
+            "variable fillet(s) {} take the radius at attribute 3 at the start of the edge chain, in the stored direction of the first picked edge, which neither a record nor the decoded blend checks",
+            variable.join(", ")
+        )));
+    }
+    let unproven = projection
+        .radii
+        .iter()
+        .filter_map(|(at, shown)| {
+            let reason = shown.as_ref().err()?;
+            Some(format!("{} ({reason})", history.features[*at].name))
+        })
+        .collect::<Vec<_>>();
     if !unproven.is_empty() {
         notes.push(AlibreLossCode::HistoryVariableFilletLawUnproven.note(format!(
-            "variable fillet(s) {} state a radius at each end and no law between them, because no record stores the law and the decoded blend does not prove a linear radius",
+            "variable fillet(s) state a radius at each end and no law between them, because no record stores the law and the decoded blend proves none: {}",
             unproven.join(", ")
         )));
     }
@@ -1382,13 +1591,7 @@ pub(crate) fn project(
     for (at, feature) in history.features.iter().enumerate() {
         if let Operation::SpatialSketch(sketch) = &feature.operation {
             let id = mint::<SpatialSketchId>("spatial-sketch", sketch.record)?;
-            let source_name = match NonBlankString::new(sketch.name.clone()) {
-                Some(name) => NativeOption::Text(Dimension::Literal(name)),
-                None => NativeOption::Blank(
-                    cadmpeg_ir::design::options::BlankText::new(sketch.name.clone())
-                        .ok_or_else(|| invalid("a spatial sketch name has invalid text"))?,
-                ),
-            };
+            let source_name = NativeOption::text(sketch.name.as_str());
             spatial_sketches.push(SpatialSketch {
                 id: id.clone(),
                 owner: projection.features[at].clone(),
@@ -1412,17 +1615,9 @@ pub(crate) fn project(
                 let curve = match curve {
                     crate::history::SpatialCurve::Point(at) => SpatialCurve::Point(point3(*at)?),
                     crate::history::SpatialCurve::Line { start, end } => {
-                        let along =
-                            Vector3::new(end[0] - start[0], end[1] - start[1], end[2] - start[2]);
-                        let range = IncreasingParameterInterval::new([0.0, along.norm()])
-                            .ok_or_else(|| invalid("a spatial sketch line has no length"))?;
-                        SpatialCurve::Bounded(BoundedCurve {
-                            carrier: InlineCurve::Line(LineCurve::new(
-                                point3(*start)?,
-                                unit3([along.x, along.y, along.z])?,
-                            )),
-                            range: Some(range),
-                        })
+                        BoundedCurve::segment(point3(*start)?, point3(*end)?)
+                            .map(SpatialCurve::Bounded)
+                            .ok_or_else(|| invalid("a spatial sketch line has no length"))?
                     }
                 };
                 spatial_entities.push(SketchEntity::<Spatial> {
@@ -1441,7 +1636,7 @@ pub(crate) fn project(
         }
         if let Operation::Sketch(sketch) = &feature.operation {
             let id = &projection.sketches[&at];
-            sketches.push(projection.sketch(sketch, id, &projection.features[at])?);
+            sketches.push(projection.sketch(at, sketch, id, &projection.features[at])?);
             let (entities, constraints) = Projection::entities(sketch, id)?;
             ctx.charge_entities(
                 cadmpeg_core::decode::u64_from_index(entities.len() + constraints.len()),
@@ -1450,13 +1645,14 @@ pub(crate) fn project(
             sketch_entities.extend(entities);
             sketch_constraints.extend(constraints);
         }
+        let no_body = features.iter().all(Feature::is_stateless);
         features.push(Feature {
             unstated: None,
             id: projection.features[at].clone(),
             name: Some(feature.name.clone()),
             suppressed: None,
             definition: FeatureDefinition {
-                operation: projection.operation(at, feature)?,
+                operation: projection.operation(at, feature, no_body)?,
                 refine: None,
                 fuzzy_tolerance: None,
                 assembly: None,
@@ -1467,18 +1663,10 @@ pub(crate) fn project(
             native_ref: None,
         });
     }
-    for (at, parameter) in history.parameters.iter().enumerate() {
-        let translated = projection.equation(at, parameter);
-        let unmapped = translated.is_none();
-        parameters.push(projection.parameter(at, parameter, translated)?);
-        if let Some(equation) = &parameter.equation {
-            if unmapped {
-                notes.push(AlibreLossCode::HistoryParameterEquationUnmapped.note(format!(
-                    "parameter {} states the equation {equation:?}, which is not translated; the parameter keeps its value",
-                    parameter.name
-                )));
-            }
-        }
+    let equations = equation::read(&history.parameters, &projection.parameters, &ir.tolerances)?;
+    for ((at, parameter), equation) in history.parameters.iter().enumerate().zip(equations) {
+        let expression = equation::expression(parameter, equation, &mut notes);
+        parameters.push(projection.parameter(at, parameter, expression)?);
     }
     let rule = projection.sheet_metal_rule(definition, &mut notes)?;
     let timeline: ContainerId = mint("container", "timeline")?;
@@ -1486,10 +1674,7 @@ pub(crate) fn project(
         .iter()
         .map(|feature| Member::Feature(feature.id.clone()))
         .collect::<Vec<_>>();
-    let at = members.last().map_or_else(
-        || Position::Start(timeline.clone()),
-        |last| Position::After(last.clone()),
-    );
+    let at = Position::after_members(&timeline, &members);
     let bodies = ir
         .model
         .product_definitions
@@ -1497,19 +1682,14 @@ pub(crate) fn project(
         .filter(|candidate| candidate.id == *definition)
         .flat_map(|candidate| candidate.bodies.iter().cloned())
         .collect();
-    if let Some(length) = history.length_unit {
+    if let Some(system) = history.display_units.system() {
         if let Some(product) = ir
             .model
             .product_definitions
             .iter_mut()
             .find(|p| p.id == *definition)
         {
-            product.units = Some(cadmpeg_ir::design::units::UnitSystem {
-                length,
-                angle: None,
-                mass: None,
-                time: None,
-            });
+            product.units = Some(system);
         }
     }
     losses.append(&mut notes);
@@ -1546,11 +1726,7 @@ pub(crate) fn project(
         placement: None,
     });
     ir.design.scopes.push(DesignScope {
-        definition: definition.clone(),
         roots: vec![timeline],
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
         current: vec![CurrentState {
             at,
             bodies,
@@ -1558,21 +1734,15 @@ pub(crate) fn project(
             status: EvaluationStatus::Current,
             native_ref: None,
         }],
-        unproduced: BTreeSet::default(),
-        unstated: None,
+        ..DesignScope::new(definition.clone())
     });
+    ir.separate_unproduced_bodies();
     ir.design.features.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketches.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketch_entities.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketch_constraints.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(projection
-        .linear
-        .iter()
-        .map(|at| {
-            let law =
-                cadmpeg_ir::field_name!("definition.operation.value.sets.0.section.size.value.law");
-            (projection.features[*at].clone(), law)
-        })
-        .collect())
+    let mut derived = projection.stored.derived(&projection.features);
+    derived.extend(projection.derived_fields());
+    Ok(derived)
 }

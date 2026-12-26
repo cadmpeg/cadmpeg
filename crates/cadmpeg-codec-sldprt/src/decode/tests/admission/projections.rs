@@ -12,7 +12,7 @@ fn metadata_parameter_expression_refuses_nesting_limit() {
     let mut source = outer_header();
     source.extend(make_block(
         0x43, "swXmlContents/KeyWords",
-        br#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="10"><Dimension Name="A">+ + + + + + + + + + + + 1</Dimension></Feature></Keywords>"#,
+        br#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="10"><Dimension Name="A">- - - - - - - - - - - - 1</Dimension></Feature></Keywords>"#,
     ));
     let mut options = DecodeOptions::default();
     options.policy.limits.max_recursion_depth = 8;
@@ -22,6 +22,6 @@ fn metadata_parameter_expression_refuses_nesting_limit() {
     assert!(matches!(error,
         cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::ResourceLimit(limit))
             if limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
-                && limit.operation == "parse SLDPRT parameter unary"
+                && limit.operation == "evaluate SLDPRT parameter expression"
     ));
 }

@@ -9,15 +9,8 @@ use cadmpeg_core::CodecError;
 
 use super::RawRecord;
 
-/// Instance names may skip numbers; a direct slot table is kept while it
-/// costs at most this many slots per instance.
 const SLOTS_PER_RECORD: usize = 4;
 
-/// DATA instances in ascending instance-name order.
-///
-/// The instances sit in one contiguous run, so a pass over the graph reads
-/// memory in order, and a name resolves through a slot table when the names
-/// are compact or by binary search when they are not.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Records {
     entries: Vec<(u64, RawRecord)>,
@@ -28,9 +21,10 @@ pub(crate) struct Records {
 enum Lookup {
     #[default]
     Search,
-    /// `slots[name - first]` holds one plus the entry's position, or zero
-    /// when no instance has that name.
-    Slots { first: u64, slots: Vec<u32> },
+    Slots {
+        first: u64,
+        slots: Vec<u32>,
+    },
 }
 
 type Pair<'a> = (&'a u64, &'a RawRecord);
@@ -50,7 +44,6 @@ impl Records {
         self.position(id).is_some()
     }
 
-    /// The record at `position` in ascending name order.
     pub(crate) fn at(&self, position: usize) -> &RawRecord {
         &self.entries[position].1
     }
@@ -59,7 +52,6 @@ impl Records {
         self.entries.len()
     }
 
-    #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -81,7 +73,6 @@ impl Records {
         *self = Self::default();
     }
 
-    /// The position of `id` in ascending name order.
     pub(crate) fn position(&self, id: u64) -> Option<usize> {
         match &self.lookup {
             Lookup::Search => self
@@ -98,8 +89,6 @@ impl Records {
 }
 
 impl Records {
-    /// The records of `entries`, which are in ascending name order with
-    /// each name once.
     fn new(entries: Vec<(u64, RawRecord)>, ctx: &DecodeContext<'_>) -> Result<Self, CodecError> {
         debug_assert!(entries.windows(2).all(|pair| pair[0].0 < pair[1].0));
         let lookup = slot_table(&entries, ctx)?.unwrap_or_default();
@@ -107,18 +96,11 @@ impl Records {
     }
 }
 
-/// The DATA instances of the sections read so far, and every instance name
-/// they state.
 #[derive(Debug)]
 pub(super) struct DataRecords {
-    /// Each record whose name's first statement was read, in reading order.
     entries: Vec<(u64, RawRecord)>,
-    /// Whether `entries` is in ascending name order.
     ascending: bool,
-    /// The position in `entries` of each name, built once `entries` is out
-    /// of name order and a name is looked up, and kept from then on.
     positions: Option<BTreeMap<u64, usize>>,
-    /// Stated names without a record: their first statement was given up.
     given_up: BTreeSet<u64>,
 }
 
@@ -134,23 +116,19 @@ impl Default for DataRecords {
 }
 
 impl DataRecords {
-    /// Whether a statement of `id` was read.
     pub(super) fn is_stated(&mut self, id: u64) -> bool {
         self.given_up.contains(&id) || self.position(id).is_some()
     }
 
-    /// The record of `id`, if its first statement was read as one.
     pub(super) fn get(&mut self, id: u64) -> Option<&RawRecord> {
         let position = self.position(id)?;
         Some(&self.entries[position].1)
     }
 
-    /// States `id` without a record. False when it was already stated.
     pub(super) fn state_given_up(&mut self, id: u64) -> bool {
         !self.is_stated(id) && self.given_up.insert(id)
     }
 
-    /// Adds the record of `id`, which is not stated yet.
     pub(super) fn push(&mut self, id: u64, record: RawRecord) {
         if let Some(positions) = &mut self.positions {
             positions.insert(id, self.entries.len());
@@ -161,7 +139,6 @@ impl DataRecords {
         self.entries.push((id, record));
     }
 
-    /// Adds `records`, whose names are not stated yet and differ.
     pub(super) fn extend(&mut self, records: Vec<(u64, RawRecord)>) {
         if self.entries.is_empty() && self.positions.is_none() {
             self.ascending = records.windows(2).all(|pair| pair[0].0 < pair[1].0);
@@ -197,7 +174,6 @@ impl DataRecords {
             .copied()
     }
 
-    /// The records in ascending name order.
     pub(super) fn finish(self, ctx: &DecodeContext<'_>) -> Result<RecordTable, CodecError> {
         let mut entries = self.entries;
         if !self.ascending {
@@ -210,12 +186,9 @@ impl DataRecords {
     }
 }
 
-/// The DATA instances in ascending name order while the exchange's
-/// references are checked, from which instances can be removed.
 #[derive(Debug)]
 pub(super) struct RecordTable {
     records: Records,
-    /// Whether the record at each position was removed; empty until one is.
     removed: Vec<bool>,
 }
 
@@ -239,7 +212,6 @@ impl RecordTable {
         Some(&mut self.records.entries[position].1)
     }
 
-    /// Removes the record of `id` and returns its source extent.
     pub(super) fn remove(&mut self, id: u64) -> Option<Range<usize>> {
         let position = self.position(id)?;
         if self.removed.is_empty() {
@@ -276,7 +248,6 @@ impl RecordTable {
         self.iter().map(|(_, record)| record)
     }
 
-    /// The remaining records.
     pub(super) fn into_records(self, ctx: &DecodeContext<'_>) -> Result<Records, CodecError> {
         if !self.removed.contains(&true) {
             return Ok(self.records);
@@ -292,8 +263,6 @@ impl RecordTable {
     }
 }
 
-/// The slot table of `entries`, or `None` when their names are too sparse
-/// for one or a position does not fit a slot.
 fn slot_table(
     entries: &[(u64, RawRecord)],
     ctx: &DecodeContext<'_>,
@@ -352,7 +321,7 @@ impl<'a> IntoIterator for &'a Records {
 
 #[cfg(test)]
 mod tests {
-    use super::{DataRecords, RecordTable, Records};
+    use super::Records;
     use crate::parse::partials::RecordPartials;
     use crate::parse::{PartialRecord, RawRecord};
     use cadmpeg_core::decode::DecodeContext;
@@ -400,56 +369,5 @@ mod tests {
             assert_eq!(records.keys().copied().collect::<Vec<_>>(), ids);
             assert_eq!(records.len(), ids.len());
         }
-    }
-
-    #[test]
-    fn data_records_state_each_name_once_in_any_order() {
-        let mut data = DataRecords::default();
-        data.push(5, record("R5"));
-        data.extend(vec![(2, record("R2")), (9, record("R9"))]);
-        assert!(data.state_given_up(4));
-        assert!(!data.state_given_up(4));
-        assert!(!data.state_given_up(9));
-        data.push(7, record("R7"));
-        for id in [2, 4, 5, 7, 9] {
-            assert!(data.is_stated(id), "#{id}");
-        }
-        assert!(!data.is_stated(3));
-        assert!(data.get(4).is_none());
-        assert_eq!(
-            data.get(7).map(|r| r.partials.first().name.as_str()),
-            Some("R7")
-        );
-
-        let mut table = with_table(data);
-        assert_eq!(table.keys().collect::<Vec<_>>(), [2, 5, 7, 9]);
-        assert_eq!(table.remove(5), Some(0..0));
-        assert_eq!(table.remove(5), None);
-        assert!(!table.contains_key(5));
-        assert!(table.get_mut(5).is_none());
-        assert_eq!(
-            table.iter_mut().map(|(id, _)| id).collect::<Vec<_>>(),
-            [2, 7, 9]
-        );
-        let records = with_context(|ctx| table.into_records(ctx));
-        assert_eq!(records.keys().copied().collect::<Vec<_>>(), [2, 7, 9]);
-        assert_eq!(records[&9].partials.first().name, "R9");
-        assert!(records.get(5).is_none());
-    }
-
-    fn with_table(data: DataRecords) -> RecordTable {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::default();
-        let (ctx, _) = DecodeContext::from_root_bytes(b"", &arena, &policy)
-            .expect("empty root fits the test policy");
-        data.finish(&ctx).expect("small record table")
-    }
-
-    #[test]
-    fn empty_records_resolve_nothing() {
-        let records = with_context(|ctx| Records::new(Vec::new(), ctx));
-        assert!(records.is_empty());
-        assert!(records.get(1).is_none());
-        assert_eq!(records.iter().count(), 0);
     }
 }

@@ -12,32 +12,26 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::layout::{ol_directory_entry as entry, ol_header, ol_preamble_block as preamble, token};
-use crate::loss::{give_up_cause, PvzLossCode};
+use crate::loss::PvzLossCode;
 use crate::read::{at, record};
 pub(crate) use attributes::{Appearance, AppearanceTable};
 pub(crate) use surface::Mesh;
 
-/// Leading member bytes that carry the geometry-member signature.
 const SIGNATURE_LEN: usize = 10;
-/// Directory bytes before the entries: the `entry_count` field.
 const DIRECTORY_COUNT_LEN: u64 = 4;
 
-/// Geometry-member generation named by the member's leading signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Generation {
-    /// Signature `DIV-OL08BL`.
     Ol08,
-    /// Signature `DIV-OL09BL`.
     Ol09,
 }
 
 impl Generation {
     const ALL: [Self; 2] = [Self::Ol08, Self::Ol09];
 
-    /// The ASCII signature at the start of the member.
     pub(crate) const fn signature(self) -> &'static str {
         match self {
             Self::Ol08 => "DIV-OL08BL",
@@ -46,7 +40,6 @@ impl Generation {
     }
 }
 
-/// The generation whose signature opens `member`, if any.
 pub(crate) fn generation(member: View<'_>) -> Option<Generation> {
     let mut cursor = member;
     let leading = cursor.array::<SIGNATURE_LEN>()?;
@@ -55,7 +48,6 @@ pub(crate) fn generation(member: View<'_>) -> Option<Generation> {
         .find(|generation| generation.signature().as_bytes() == leading)
 }
 
-/// The stored streams of one member, in directory order.
 struct Container<'a> {
     /// Whether the 19-byte preamble block precedes the first stream (§4.3).
     preamble: bool,
@@ -164,7 +156,6 @@ impl<'a> Container<'a> {
         })
     }
 
-    /// The stored payload of stream `id`.
     fn stream(&self, id: u32) -> Option<View<'a>> {
         self.streams
             .iter()
@@ -177,11 +168,9 @@ impl<'a> Container<'a> {
 pub(crate) struct StoredExactStream<'m> {
     /// `0x01000003` (`f32` scalars) or `0x01000004` (`f64` scalars).
     pub(crate) stream_id: u32,
-    /// The stream's stored bytes, at their offsets in the member.
     pub(crate) stored: View<'m>,
 }
 
-/// The stored exact-geometry streams of `member`, in stored order.
 pub(crate) fn stored_exact_streams<'m>(
     ctx: &DecodeContext<'_>,
     member: View<'m>,
@@ -195,8 +184,6 @@ pub(crate) fn stored_exact_streams<'m>(
         .collect())
 }
 
-/// The part of a stored stream of geometry member `name`, whose bytes
-/// `stored` lie in `member`.
 pub(crate) fn stream_part<'m>(name: &str, member: View<'_>, stored: View<'m>) -> Part<'m> {
     Part::at(
         "pvz",
@@ -212,23 +199,15 @@ fn is_exact(id: u32) -> bool {
     id == token::STREAM_EXACT_F32 || id == token::STREAM_EXACT_F64
 }
 
-/// The decoded display content of one geometry member.
 #[derive(Debug)]
 pub(crate) struct MemberGeometry {
     pub(crate) appearances: AppearanceTable,
-    /// Surface tessellation, one mesh per appearance and vertex layout.
     pub(crate) meshes: Vec<Mesh>,
-    /// Whether the member carries an exact-geometry stream.
     pub(crate) has_exact: bool,
     pub(crate) residue: MemberResidue,
-    /// The stored streams that did not decode.
     pub(crate) given_up: Vec<GivenUpPart>,
 }
 
-/// Decodes the attribute, surface tessellation, and edge tessellation
-/// streams of geometry member `name`. A stream that does not decode is given
-/// up and recorded in the residue; only a failed container refuses the
-/// member.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     name: &str,
@@ -312,9 +291,6 @@ pub(crate) fn decode(
     })
 }
 
-/// Expands and reads one stream, the part `part` whose stored bytes are
-/// `stored`. A resource refusal stays fatal; any other failure gives the part
-/// up and is recorded, and only a stream that reads whole adds its residue.
 fn read_stream<T>(
     ctx: &DecodeContext<'_>,
     part: Part<'_>,
@@ -324,31 +300,26 @@ fn read_stream<T>(
     read: impl FnOnce(View<'_>, &mut MemberResidue) -> Result<T, CodecError>,
 ) -> Result<Option<T>, CodecError> {
     let mut local = MemberResidue::default();
-    match crate::gzip::expand(ctx, stored).and_then(|stream| read(stream, &mut local)) {
-        Ok(value) => {
-            residue.merge(&local);
-            Ok(Some(value))
-        }
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(error) => {
-            given_up.push(ctx.give_up_part(
-                part,
-                give_up_cause(&error),
-                CodecError::malformed(format_args!(
+    let value = ctx.decode_part(part, Cause::Unreadable, given_up, || {
+        crate::gzip::expand(ctx, stored)
+            .and_then(|stream| read(stream, &mut local))
+            .map_err(|error| match error {
+                error @ (CodecError::Io(_) | CodecError::ResourceLimit(_)) => error,
+                error => Cause::Unreadable.of(&error).error(format!(
                     "the {label} stream {id:#010x} was not decoded: {error}"
                 )),
-            )?);
-            Ok(None)
-        }
+            })
+    })?;
+    if value.is_some() {
+        residue.merge(&local);
     }
+    Ok(value)
 }
 
-/// Records of one stream that the decoder does not transfer, by tag.
 #[derive(Debug, Default)]
 pub(crate) struct StreamTally(BTreeMap<u32, usize>);
 
 impl StreamTally {
-    /// Counts one record of `tag`.
     pub(crate) fn count(&mut self, tag: u32) {
         *self.0.entry(tag).or_default() += 1;
     }
@@ -372,7 +343,6 @@ impl StreamTally {
     }
 }
 
-/// Geometry-member content the model does not carry, counted for loss notes.
 #[derive(Debug, Default)]
 pub(crate) struct MemberResidue {
     pub(crate) attribute_records: StreamTally,
@@ -390,12 +360,10 @@ pub(crate) struct MemberResidue {
     edge_segments: usize,
     preambles: usize,
     unknown_streams: Vec<u32>,
-    /// Why each stream that was not decoded was not decoded.
     failed_streams: Vec<String>,
 }
 
 impl MemberResidue {
-    /// Adds the counts of `other`.
     fn merge(&mut self, other: &Self) {
         self.attribute_records.absorb(&other.attribute_records);
         self.surface_records.absorb(&other.surface_records);
@@ -414,20 +382,15 @@ impl MemberResidue {
     }
 }
 
-/// The residue of every geometry member of a package, for package-level
-/// loss notes.
 #[derive(Debug, Default)]
 pub(crate) struct PackageResidue {
     total: MemberResidue,
     members: usize,
-    /// `(member, reason)` for each stream that was not decoded.
     failures: Vec<(String, String)>,
-    /// Members with unknown stream identities.
     unknown_streams: Vec<(String, Vec<u32>)>,
 }
 
 impl PackageResidue {
-    /// Adds the residue of member `name`.
     pub(crate) fn absorb(&mut self, name: &str, residue: &MemberResidue) {
         self.members += 1;
         self.total.merge(residue);
@@ -440,8 +403,6 @@ impl PackageResidue {
         }
     }
 
-    /// One loss note per kind of geometry-member content the model does not
-    /// carry.
     pub(crate) fn losses(&self) -> Vec<LossNote> {
         let total = &self.total;
         let mut losses = Vec::new();

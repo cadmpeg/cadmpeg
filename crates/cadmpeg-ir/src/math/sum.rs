@@ -3,11 +3,6 @@
 
 use crate::scalar::{FiniteReal, NonZeroReal};
 
-/// A finite dot product with an exact-product fallback for range loss or cancellation.
-///
-/// A non-finite input, and a sum outside the finite range, leave the dot
-/// product non-finite; it then carries the plain left-to-right sum of the
-/// products.
 #[inline]
 pub(crate) fn finite_dot<const N: usize>(
     coefficients: [f64; N],
@@ -19,8 +14,6 @@ pub(crate) fn finite_dot<const N: usize>(
     }
 }
 
-/// The dot product where it is the plain left-to-right sum of the products,
-/// as [`fast_dot`] states it; none where [`finite_dot`] decides otherwise.
 #[inline]
 pub(crate) fn plain_dot<const N: usize>(
     coefficients: [f64; N],
@@ -61,14 +54,8 @@ fn finite_dot_slow<const N: usize>(
     sum.finite_sum().ok_or_else(plain)
 }
 
-// The smallest exponent a finite `f64` significand carries. Every exponent
-// this module handles is biased by it, which keeps the biased value unsigned
-// and makes the product shift below a `usize` with no conversion.
 const MIN_SIGNIFICAND_EXPONENT: i32 = -1074;
 
-// Four finite factors need at most 212 significand bits. The accumulator
-// includes their entire exponent range, 64 low guard bits for rounded scaled
-// terms, and enough high carry bits for any addressable collection of terms.
 const EXACT_PRODUCT_EXPONENT: i32 = 4 * MIN_SIGNIFICAND_EXPONENT - 64;
 const EXACT_SUM_WORDS: usize = 138;
 const EXACT_SUM_WORDS_I32: i32 = 138;
@@ -92,7 +79,6 @@ enum Accumulator {
     Wide(Box<WideWords>),
 }
 
-/// Borrowed word window over either the inline or wide accumulator storage.
 #[derive(Clone, Copy)]
 struct Words<'a> {
     base: usize,
@@ -139,8 +125,6 @@ impl Default for ExactSignedSum {
     }
 }
 
-/// The accumulator words `low..high`. Every word outside them is zero on both
-/// sides, so a scan of the accumulator reads only these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Window {
     low: usize,
@@ -153,7 +137,6 @@ impl Window {
         high: 0,
     };
 
-    /// Widen the window over the words `low..high`.
     fn include(&mut self, low: usize, high: usize) {
         self.low = self.low.min(low);
         self.high = self.high.max(high);
@@ -164,9 +147,6 @@ impl Window {
     }
 }
 
-/// The largest biased significand exponent a finite `f64` states. The field is
-/// eleven bits wide and a finite value never reaches the all-ones field, and
-/// biasing by [`MIN_SIGNIFICAND_EXPONENT`] subtracts one more.
 // resource-cap: MAX_BIASED_SIGNIFICAND_EXPONENT = N
 const MAX_BIASED_SIGNIFICAND_EXPONENT: i32 = 0x7fe - 1;
 
@@ -179,9 +159,6 @@ const MAX_BIASED_SIGNIFICAND_EXPONENT: i32 = 0x7fe - 1;
 // resource-cap: MAX_SIGNIFICAND_BITS = N
 const MAX_SIGNIFICAND_BITS: i32 = 53;
 
-/// The least power of two a [`ScaledExponent`] holds. `ExactSignedSum::finish`
-/// states `EXACT_PRODUCT_EXPONENT + highest_bit + 1` with `highest_bit` at
-/// least zero, which is below everything `scaled_finite` can state.
 const MIN_SCALED_EXPONENT: i32 = EXACT_PRODUCT_EXPONENT + 1;
 
 /// The greatest power of two a [`ScaledExponent`] holds.
@@ -191,13 +168,6 @@ const MIN_SCALED_EXPONENT: i32 = EXACT_PRODUCT_EXPONENT + 1;
 // resource-cap: MAX_SCALED_EXPONENT = N
 const MAX_SCALED_EXPONENT: i32 = EXACT_PRODUCT_EXPONENT + EXACT_SUM_WORDS_I32 * 64 + 1;
 
-/// The power of two that scales a [`ScaledValue`]'s mantissa back to the value.
-///
-/// The field is private and the type has no constructor of its own, so the two
-/// construction expressions in [`ScaledValue::of_nonzero`] and
-/// [`ExactSignedSum::finish`] are the only values that exist. Neither reads an
-/// exponent from outside, and the four `const` assertions below state that
-/// both reach only `MIN_SCALED_EXPONENT..=MAX_SCALED_EXPONENT`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ScaledExponent(i32);
 
@@ -219,11 +189,6 @@ const _: () =
     assert!(EXACT_PRODUCT_EXPONENT + (EXACT_SUM_WORDS_I32 * 64 - 1) + 2 <= MAX_SCALED_EXPONENT);
 
 impl ScaledExponent {
-    /// The exponent shift that rescales a value in this frame into `other`'s.
-    ///
-    /// Plain `-`: both sides lie in `MIN_SCALED_EXPONENT..=MAX_SCALED_EXPONENT`,
-    /// so the difference is at most `MAX_SCALED_EXPONENT - MIN_SCALED_EXPONENT`
-    /// in magnitude.
     fn difference(self, other: Self) -> i32 {
         self.0 - other.0
     }
@@ -257,7 +222,6 @@ impl ScaledValue {
         )
     }
 
-    /// The value, rescaled into the frame whose exponent is `scale_exponent`.
     pub(crate) fn scaled_by(self, scale_exponent: ScaledExponent) -> f64 {
         super::scale_power_of_two(
             self.sign * self.mantissa,
@@ -265,17 +229,11 @@ impl ScaledValue {
         )
         .map_or(self.sign * f64::INFINITY, FiniteReal::get)
     }
-    /// The value, or the signed infinity it overflows to. The mantissa is
-    /// finite and nonzero, so only the scaling can leave the finite range.
     pub(crate) fn finite(self) -> Result<FiniteReal, f64> {
         super::scale_power_of_two(self.sign * self.mantissa, self.exponent.0)
             .ok_or(self.sign * f64::INFINITY)
     }
 
-    /// `self / denominator`, or the signed infinity the quotient overflows
-    /// to. Both mantissas are in `[0.5, 1)`, so their ratio is finite and
-    /// nonzero, and the exponent difference lies in the `ScaledExponent` span:
-    /// only the final scaling can leave the finite range.
     pub(crate) fn quotient(self, denominator: Self) -> Result<FiniteReal, f64> {
         let ratio = self.sign * denominator.sign * (self.mantissa / denominator.mantissa);
         super::scale_power_of_two(ratio, self.exponent.difference(denominator.exponent))
@@ -340,15 +298,12 @@ impl ScaledValue {
             (value, 0)
         };
         let bits = normal.to_bits();
-        // The mask keeps eleven bits, so the field is an `i32` by
-        // construction; a normal field is at least one.
         let field_bits = ((bits >> 52) & 0x7ff).to_le_bytes();
         // endian-exception: reconstructed-scalar
         let field = i32::from(u16::from_le_bytes([field_bits[0], field_bits[1]]));
         let significand = (1_u64 << 52) | (bits & ((1_u64 << 52) - 1));
         Self {
             sign: if bits >> 63 != 0 { -1.0 } else { 1.0 },
-            // The hidden bit and fraction encode the exact normalized mantissa.
             mantissa: f64::from_bits((1022_u64 << 52) | (significand & ((1_u64 << 52) - 1))),
             exponent: ScaledExponent(
                 field - 1 + MIN_SIGNIFICAND_EXPONENT + MAX_SIGNIFICAND_BITS - raised,
@@ -356,12 +311,6 @@ impl ScaledValue {
         }
     }
 
-    /// The scaled form of the exact product of nonzero finite factors,
-    /// rounded once as [`ExactSignedSum::finish`] rounds the same product.
-    ///
-    /// The accumulator holds the one product on the side its sign names, and
-    /// every factor's significand is nonzero, so that side is the product's
-    /// magnitude and has a highest set bit. Nothing is checked.
     pub(crate) fn product_of_nonzero<const N: usize>(factors: [NonZeroReal; N]) -> Option<Self> {
         let mut sum = ExactSignedSum::default();
         sum.add_factors(factors.map(NonZeroReal::get));
@@ -381,13 +330,6 @@ impl ScaledValue {
     }
 }
 
-/// The index of the highest set bit of a nonzero magnitude whose nonzero
-/// words lie in `window`.
-///
-/// `word` indexes `EXACT_SUM_WORDS` words of 64 bits, so a bit index of the
-/// accumulator is a `u16`. `checked_ilog2` answers `None` for a zero word,
-/// which `rposition` has already excluded; the `?` states that rather than
-/// asserting it.
 fn highest_bit(magnitude: Words<'_>, window: Window) -> Option<u16> {
     let words = window.words();
     let start = (words.start.max(magnitude.base) - magnitude.base).min(magnitude.slice.len());
@@ -405,31 +347,21 @@ fn highest_bit(magnitude: Words<'_>, window: Window) -> Option<u16> {
     .ok()
 }
 
-/// The sign, the integer significand, and the significand's exponent biased by
-/// [`MIN_SIGNIFICAND_EXPONENT`], of a finite `f64`.
-///
-/// The biased exponent is a `u16`: the field is eleven bits wide, and a finite
-/// value never reaches the all-ones field, so the biased value is at most 2045.
 fn finite_significand(value: f64) -> Option<(bool, u64, u16)> {
     if !value.is_finite() {
         return None;
     }
     let bits = value.to_bits();
     let negative = bits >> 63 != 0;
-    // The mask keeps eleven bits, so the field is a `u16` by construction.
     let exponent_field = u16::try_from((bits >> 52) & 0x7ff).ok()?;
     let fraction = bits & ((1_u64 << 52) - 1);
     if exponent_field == 0 {
         (fraction != 0).then_some((negative, fraction, 0))
     } else {
-        // A normal value's exponent is `field - 1075`, which is
-        // `field - 1` once biased by `MIN_SIGNIFICAND_EXPONENT`.
         Some((negative, (1_u64 << 52) | fraction, exponent_field - 1))
     }
 }
 
-/// Add `value` at word `index`, carrying upwards, and widen `window` over every
-/// word written.
 fn add_word_wide(
     words: &mut [u64; EXACT_SUM_WORDS],
     window: &mut Window,
@@ -557,13 +489,7 @@ impl ExactSignedSum {
     }
 
     pub(crate) fn add_factors<const N: usize>(&mut self, factors: [f64; N]) {
-        // All callers supply at most four factors, the tensor-product point case.
         assert!(N <= 4);
-        // `product[..words]` holds the product of the significands multiplied
-        // so far. A factor whose significand is the implicit bit alone is a
-        // power of two; it scales the product by its exponent and multiplies
-        // nothing. Either way the product times `2^exponent` is the exact
-        // product of the factors read so far.
         let mut product = [0_u64; 4];
         let mut words = 0;
         let mut negative = false;
@@ -593,9 +519,6 @@ impl ExactSignedSum {
                 ]);
                 carry = value >> 64;
             }
-            // A product of `k` significands, each below `2^53`, fits in `k`
-            // words, so the carry is the next word. The first factor fills
-            // one word and at most three more multiply it.
             let bytes = carry.to_le_bytes();
             // endian-exception: reconstructed-scalar
             product[words] = u64::from_le_bytes([
@@ -609,8 +532,6 @@ impl ExactSignedSum {
             self.invalid = true;
             return;
         };
-        // The product shifted onto word boundaries, least significant word
-        // first.
         let remainder = shift % 64;
         let mut limbs = [0_u64; 5];
         for (index, word) in product[..words].iter().enumerate() {
@@ -630,11 +551,6 @@ impl ExactSignedSum {
         self.add_limbs(negative, shift / 64 + low, &limbs[low..high]);
     }
 
-    /// Add `limbs`, least significant first, from word `index` upwards. A
-    /// value inside the inline window is added in one carry chain, and a wide
-    /// accumulator takes each nonzero limb directly. Otherwise each limb goes
-    /// through [`Self::add_word`], which leaves the accumulator in one of those
-    /// two shapes before it adds.
     fn add_limbs(&mut self, negative: bool, index: usize, limbs: &[u64]) {
         if let Accumulator::Small {
             base,
@@ -694,8 +610,6 @@ impl ExactSignedSum {
         }
     }
 
-    /// Add a rounded extended-range sum times a finite coefficient. Rational
-    /// quotient derivatives use this to subtract weight derivatives before division.
     pub(crate) fn add_scaled_product(
         &mut self,
         value: Option<ScaledValue>,
@@ -779,15 +693,6 @@ impl ExactSignedSum {
         FiniteReal::subnormal_units(negative, units)
     }
 
-    /// Returns the sign and the magnitude of `positive - negative`, or `None`
-    /// when the two accumulators are equal. The magnitude is written over the
-    /// larger side, and its nonzero words lie in the window.
-    ///
-    /// The comparison that names the larger accumulator is the only route to
-    /// the subtraction below, so the minuend is never the smaller side and the
-    /// loop cannot leave a borrow in the highest word. Splitting the
-    /// comparison from the subtraction would state that relation as an
-    /// assertion instead of holding it.
     fn signed_difference(&mut self) -> Option<(bool, Words<'_>)> {
         let words = self.window.words();
         if words.is_empty() {
@@ -838,8 +743,6 @@ fn bit_is_set(words: Words<'_>, bit: usize) -> bool {
     words.get(bit / 64) & (1_u64 << (bit % 64)) != 0
 }
 
-/// The `count` bits of `words` from bit `low` upwards, `count` at most 64,
-/// with bit `low` as the least significant.
 fn bit_field(words: Words<'_>, low: usize, count: usize) -> u64 {
     let (word, offset) = (low / 64, low % 64);
     let mut field = words.get(word) >> offset;
@@ -853,8 +756,6 @@ fn bit_field(words: Words<'_>, low: usize, count: usize) -> u64 {
     }
 }
 
-/// Whether any bit of `words` below `bit` is set, when every word below word
-/// `low` is zero.
 fn any_bit_below(words: Words<'_>, low: usize, bit: usize) -> bool {
     let (word, offset) = (bit / 64, bit % 64);
     let scan_low = low.min(word);
@@ -864,9 +765,6 @@ fn any_bit_below(words: Words<'_>, low: usize, bit: usize) -> bool {
         || words.get(word) & ((1_u64 << offset) - 1) != 0
 }
 
-/// The scaled form of an accumulator magnitude whose highest set bit is
-/// `highest_bit`, rounded to 53 bits, half to even, with `negative` as its
-/// sign. Every word below word `low` is zero.
 fn rounded_magnitude(
     negative: bool,
     magnitude: Words<'_>,
@@ -905,8 +803,6 @@ fn rounded_magnitude(
     })
 }
 
-/// The scaled form of a finite nonzero value; a zero or non-finite value has
-/// none.
 pub(crate) fn scaled_finite(value: f64) -> Option<ScaledValue> {
     NonZeroReal::new(value).map(ScaledValue::of_nonzero)
 }
@@ -927,23 +823,17 @@ pub(crate) fn scaled_ratio_products<const N: usize>(
         .or_else(|| extended_ratio_products(value, denominator, factors))
 }
 
-/// [`scaled_ratio_products`] in the extended exponent range.
 fn extended_ratio_products<const N: usize>(
     value: FiniteReal,
     denominator: FiniteReal,
     factors: [FiniteReal; N],
 ) -> Option<[FiniteReal; N]> {
-    // A finite value has a scaled form exactly when it is not zero.
     let (Some(value), Some(denominator)) =
         (scaled_finite(value.get()), scaled_finite(denominator.get()))
     else {
         return Some([FiniteReal::ZERO; N]);
     };
-    // Both significands are in `[0.5, 1)`, so the ratio is in `(0.5, 2)` and
-    // every product below stays normal until `scale_power_of_two` states it.
     let ratio = value.sign * denominator.sign * (value.mantissa / denominator.mantissa);
-    // Plain `+`: the difference lies inside the `ScaledExponent` span and a
-    // factor's exponent inside the `f64` range.
     let exponent = value.exponent.difference(denominator.exponent);
     let mut products = [FiniteReal::ZERO; N];
     for (product, factor) in products.iter_mut().zip(factors) {
@@ -988,19 +878,8 @@ fn normal_ratio_products<const N: usize>(
     Some(products)
 }
 
-/// The most values [`separable_product_sum`] takes from each side: the
-/// support of a degree 15 basis.
 const SEPARABLE_VALUES: usize = 16;
 
-/// The sum of the products `left[i] · right[j] · factor` over every pair,
-/// settled as [`ExactSignedSum::finish`] rounds it; [`LaneSum::Replay`] where
-/// a side has more than [`SEPARABLE_VALUES`] values or a value or partial sum
-/// that is not finite.
-///
-/// The exact sum is `factor · (Σ left) · (Σ right)`. Each side is summed
-/// exactly into a short expansion, and only the products of the expansion
-/// components enter the accumulator, which holds the same exact value as
-/// the products of every pair would and so rounds it the same way.
 pub(crate) fn separable_product_sum(left: &[f64], right: &[f64], factor: f64) -> LaneSum {
     if !factor.is_finite() {
         return LaneSum::Replay;
@@ -1015,8 +894,6 @@ pub(crate) fn separable_product_sum(left: &[f64], right: &[f64], factor: f64) ->
     };
     let (left, right) = (&left_terms[..left_len], &right_terms[..right_len]);
     if let ([left], [right], 1.0) = (left, right, factor) {
-        // One rounding of a product that stays normal is the rounding of its
-        // exact value to 53 bits.
         let product = left * right;
         if product.is_finite() && product.abs() >= 2.0 * f64::MIN_POSITIVE {
             return LaneSum::Settled(scaled_finite(product));
@@ -1033,8 +910,8 @@ pub(crate) fn separable_product_sum(left: &[f64], right: &[f64], factor: f64) ->
 
 /// Write the exact sum of `values` into `terms` as a nonoverlapping
 /// expansion of nonzero components (Shewchuk's grow-expansion with zero
-/// elimination), and return its length; none where a value or a partial sum
-/// is not finite, or where `values` do not fit.
+/// elimination), and return its length; none where a value, a partial sum or
+/// its error term is not finite, or where `values` do not fit.
 fn expansion(values: &[f64], terms: &mut [f64; SEPARABLE_VALUES]) -> Option<usize> {
     if values.len() > SEPARABLE_VALUES {
         return None;
@@ -1048,7 +925,7 @@ fn expansion(values: &[f64], terms: &mut [f64; SEPARABLE_VALUES]) -> Option<usiz
         let mut kept = 0;
         for at in 0..len {
             let (sum, error) = two_sum(carried, terms[at]);
-            if !sum.is_finite() {
+            if !sum.is_finite() || !error.is_finite() {
                 return None;
             }
             carried = sum;
@@ -1174,10 +1051,6 @@ pub(crate) fn fast_dot<const N: usize>(
     exact_small_dot(coefficients, components, products)
 }
 
-/// The left-to-right sum of the products from `0.0`, and the largest product
-/// magnitude; none when the sum is not finite, or when a product with nonzero
-/// factors lies below the normal range, where it may have rounded before it
-/// reached the sum.
 #[inline]
 fn plain_sum<const N: usize>(
     coefficients: [f64; N],
@@ -1200,19 +1073,13 @@ fn plain_sum<const N: usize>(
     Some((FiniteReal::new(sum)?, scale))
 }
 
-/// The outcome of [`product_sum`].
 pub(crate) enum ProductSum {
-    /// A term is absent, or a factor is not finite. The sum has no value.
     Undefined,
-    /// The terms cancel to exactly zero.
     Zero,
-    /// The sum, in the extended exponent range.
     Value(ScaledValue),
 }
 
 impl ProductSum {
-    /// The two outcomes `ExactSignedSum::finish` and `scaled_finite` state,
-    /// whose `None` is an exact zero.
     fn from_scaled(value: Option<ScaledValue>) -> Self {
         match value {
             Some(value) => Self::Value(value),
@@ -1221,9 +1088,6 @@ impl ProductSum {
     }
 }
 
-/// Sum products without losing a finite result to an intermediate exponent.
-/// Ordinary inputs use f64 arithmetic; range loss and cancellation replay the
-/// same terms through the exact accumulator.
 pub(crate) fn product_sum<const N: usize>(
     terms: impl Iterator<Item = Option<[f64; N]>> + Clone,
 ) -> ProductSum {
@@ -1263,13 +1127,9 @@ pub(crate) fn product_sum<const N: usize>(
     ProductSum::from_scaled(sum.finish())
 }
 
-/// The f64 pass of [`product_sum`] over several sums whose terms share their
-/// leading factors. Each lane settles or replays as `product_sum` does for
-/// its terms `[shared.., lanes[k]]`.
 #[derive(Clone, Copy)]
 pub(crate) struct LaneProductSums<const LANES: usize> {
     sum: [f64; LANES],
-    /// The largest magnitude of a lane product.
     largest: [f64; LANES],
     /// A shared prefix left the normal range or the lane product underflowed.
     outside: [bool; LANES],
@@ -1286,8 +1146,6 @@ impl<const LANES: usize> Default for LaneProductSums<LANES> {
 }
 
 impl<const LANES: usize> LaneProductSums<LANES> {
-    /// Add one term. `None` states a factor that is not finite, for which
-    /// `product_sum` leaves the sum undefined.
     pub(crate) fn add<const SHARED: usize>(
         &mut self,
         shared: [f64; SHARED],
@@ -1307,7 +1165,6 @@ impl<const LANES: usize> LaneProductSums<LANES> {
         Some(())
     }
 
-    /// [`Self::add`] for a term whose factors are all finite.
     #[inline]
     pub(crate) fn add_finite<const SHARED: usize>(
         &mut self,
@@ -1323,7 +1180,6 @@ impl<const LANES: usize> LaneProductSums<LANES> {
             product *= factor;
             smallest = smaller(smallest, product.abs());
         }
-        // A zero lane skips the term even when the shared product overflowed.
         if smallest < f64::MIN_POSITIVE || !product.is_finite() {
             for (lane, factor) in lanes.into_iter().enumerate() {
                 self.outside[lane] |= factor != 0.0;
@@ -1339,12 +1195,9 @@ impl<const LANES: usize> LaneProductSums<LANES> {
         }
     }
 
-    /// Each lane's sum where the f64 pass states it, or its replay.
     pub(crate) fn finish(&self) -> [LaneSum; LANES] {
         std::array::from_fn(|lane| {
             let (sum, largest) = (self.sum[lane], self.largest[lane]);
-            // A product outside the normal range, and a sum that left the
-            // finite range, which no later finite term brings back.
             let outside = self.outside[lane] || largest > f64::MAX || !sum.is_finite();
             let exact = outside || (largest != 0.0 && sum.abs() / largest < f64::EPSILON);
             if exact {
@@ -1356,7 +1209,6 @@ impl<const LANES: usize> LaneProductSums<LANES> {
     }
 }
 
-/// The smaller of two magnitudes that are not NaN.
 #[inline]
 fn smaller(left: f64, right: f64) -> f64 {
     if right < left {
@@ -1366,7 +1218,6 @@ fn smaller(left: f64, right: f64) -> f64 {
     }
 }
 
-/// The larger of two magnitudes that are not NaN.
 #[inline]
 fn larger(left: f64, right: f64) -> f64 {
     if right > left {
@@ -1376,13 +1227,9 @@ fn larger(left: f64, right: f64) -> f64 {
     }
 }
 
-/// A lane of [`LaneProductSums`] after its f64 pass.
 #[derive(Clone, Copy)]
 pub(crate) enum LaneSum {
-    /// The f64 pass states the sum. `None` is an exact zero.
     Settled(Option<ScaledValue>),
-    /// A product left the normal range or the sum cancelled: `product_sum`
-    /// replays the lane's terms through [`ExactSignedSum`].
     Replay,
 }
 

@@ -488,6 +488,71 @@
                       "size": {
                         "kind": "variable",
                         "value": {
+                          "chain_start": {
+                            "at": {
+                              "kind": "input"
+                            },
+                            "picks": {
+                              "kind": "named",
+                              "value": [
+                                {
+                                  "target": {
+                                    "kind": "entity",
+                                    "value": {
+                                      "kind": "meeting",
+                                      "value": {
+                                        "faces": [
+                                          {
+                                            "kind": "generated",
+                                            "value": {
+                                              "feature": "alibre:step:feature#185",
+                                              "kind": "face",
+                                              "role": {
+                                                "kind": "start"
+                                              }
+                                            }
+                                          },
+                                          {
+                                            "kind": "generated",
+                                            "value": {
+                                              "feature": "alibre:step:feature#185",
+                                              "generator": {
+                                                "kind": "sketch_entity",
+                                                "value": "alibre:step:sketch-entity#148"
+                                              },
+                                              "kind": "face",
+                                              "role": {
+                                                "kind": "other",
+                                                "value": "alibre:LF"
+                                              }
+                                            }
+                                          },
+                                          {
+                                            "kind": "generated",
+                                            "value": {
+                                              "feature": "alibre:step:feature#185",
+                                              "generator": {
+                                                "kind": "sketch_entity",
+                                                "value": "alibre:step:sketch-entity#149"
+                                              },
+                                              "kind": "face",
+                                              "role": {
+                                                "kind": "other",
+                                                "value": "alibre:LF"
+                                              }
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          "law": {
+                            "kind": "linear"
+                          },
                           "points": [
                             {
                               "at": {
@@ -720,7 +785,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "1.5707963267949[rad]"
+                "text": "90[deg]"
               }
             }
           },
@@ -742,12 +807,6 @@
           },
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "rad"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 1.5707963267949
@@ -761,7 +820,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "2[mm]"
+                "text": "0.078740157480315[in]"
               }
             }
           },
@@ -783,12 +842,6 @@
           },
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 2.0
@@ -802,7 +855,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "1[mm]"
+                "text": "0.0393700787401575[in]"
               }
             }
           },
@@ -824,12 +877,6 @@
           },
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 1.0
@@ -6227,11 +6274,15 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
+          "source_name": "V6",
           "storage": {
-            "document": {},
+            "document": {
+              "document_id": "61D0A31E-5DC4-4E5D-B9CA-B4AED6F14675"
+            },
             "kind": "file"
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -6568,9 +6619,17 @@
     "source": {
       "attributes": {
         "acis_save_format_version": "3300",
+        "creation_author": "default user",
+        "creation_time": "13 Dec 2026 21:51:49 GMT",
         "kernel_family": "acis",
+        "last_accessed_author": "default user",
+        "last_accessed_time": "13 Dec 2026 21:51:49 GMT",
+        "last_modification_author": "default user",
+        "last_modification_time": "13 Dec 2026 21:51:49 GMT",
+        "minor_version_number": "1",
         "product_family": "Alibre, Inc",
-        "product_version": "ACIS 33.0.1 NT"
+        "product_version": "ACIS 33.0.1 NT",
+        "step_file_version": "PRODUCTVERSION 28,1,1,28227"
       },
       "identity": {
         "dialects": {
@@ -6644,18 +6703,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "geometry.procedural-surface-fields-unprojected",
             "kind": "geometry_not_transferred",
             "namespace": "alibre"
@@ -6673,31 +6720,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.variable-fillet-direction-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "variable fillet(s) VarFillet3 take the radius at attribute 3 at the start of the edge chain, in the stored direction of the first picked edge, which no record checks against the sketch plane",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.variable-fillet-law-unproven",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "variable fillet(s) VarFillet3 state a radius at each end and no law between them, because no record stores the law and the decoded blend does not prove a linear radius",
+        "message": "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -6846,6 +6869,13 @@
           "fields": {
             "geometry.value.axis": "derived",
             "geometry.value.ref_direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:step:feature#186": {
+          "fields": {
+            "definition.operation.value.sets.0.section.size.value.chain_start": "derived",
+            "definition.operation.value.sets.0.section.size.value.law": "derived"
           },
           "kind": "fields"
         }
@@ -7699,7 +7729,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "4bbffce904749f9ccb353017a6fbcf76616c7403e038916430b77a1d64e023e7",
+    "content_digest": "c12187d445ce4f43dbf8d49e9cbefbb929e1826f56675f0487ef75038462e26e",
     "decode_digest": "3d546126b54b07fd2c03b5f3c9ba1f8a409d1dec335bffabd842ac08cdf42f57",
     "file_digests": {},
     "retained_records": {},

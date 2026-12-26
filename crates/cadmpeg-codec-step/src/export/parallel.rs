@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parallel-safe topology precomputation and shape-item emission dispatch.
 
-use std::cmp::Reverse;
 use std::collections::hash_map::Entry;
 use std::collections::BTreeSet;
 use std::hash::BuildHasher;
 use std::ops::Range;
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, ForkOptions};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::approximation::{
     AheadKind, ApproximatorView, BatchCommitOutcome, ExactCurvePeek, SampledCurvePeek, SurfacePeek,
 };
+use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -22,7 +23,7 @@ use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::topology::{BodyKind, Region};
 
 use super::closed_surfaces::ClosedBound;
-use super::face_emit::{self, EmitStore, ModelTables};
+use super::face_emit::{self, EmitStore, ModelTables, WrittenShells};
 use super::implicit_outer::OuterBound;
 use super::{Builder, FastMap, Helices, RegionItem, WrittenAnalyticSurface, WrittenSurface};
 use crate::geometry;
@@ -37,13 +38,6 @@ const WAVE_REGIONS: usize = 256;
 const WAVE_FACES: usize = 65_536;
 
 impl<'a> Builder<'a> {
-    /// Emit all shape items in deterministic document order.
-    ///
-    /// Self-contained B-rep regions run across `workers` in bounded waves using
-    /// a read-only view of precomputed `Approximator` fits (falling back to
-    /// serial for any region that requires dynamic `Approximator` / `Helices`
-    /// mutation, shares topology/carriers with another region, or hits a
-    /// resource refusal).
     pub(super) fn emit_shape_items_parallel(&mut self, context: Ref, workers: usize) -> Vec<Ref> {
         let ir = self.tables.ir;
         let regions = self.region_items();
@@ -51,59 +45,35 @@ impl<'a> Builder<'a> {
         let deferred_parallel = workers > 1 && regions.len() >= 2;
         self.emitter
             .reserve_for_document(&ir.geometry, deferred_parallel);
-        if !deferred_parallel {
-            return self.emit_shape_items_serial(regions, context);
-        }
-
-        let plan = classify_regions(self, regions);
+        let plan = if deferred_parallel {
+            classify_regions(self, regions)
+        } else {
+            regions
+                .iter()
+                .map(|item| RegionPlan::of(&self.tables, *item))
+                .collect()
+        };
         let eligible_count = plan.iter().filter(|m| m.eligible).count();
-        if eligible_count < 2 {
-            return self.emit_shape_items_serial(regions, context);
+        if !deferred_parallel || eligible_count < 2 {
+            let mut items = Vec::new();
+            for (item, plan) in regions.iter().zip(&plan) {
+                self.emit_region_serial(item.region, plan, context, &mut items);
+            }
+            self.emitter.write_for(None);
+            return items;
         }
 
         let closed_regions: Vec<&[ShellId]> = plan
             .iter()
             .filter_map(|meta| (meta.eligible && meta.is_closed()).then_some(meta.complete)?)
             .collect();
-        if closed_regions.len() >= 2 && workers > 1 {
-            let chunk_size = closed_regions.len().div_ceil(workers).max(1);
-            let chunks: Vec<_> = closed_regions.chunks(chunk_size).collect();
-            if chunks.len() > 1 {
-                let next = std::sync::atomic::AtomicUsize::new(0);
-                let results: Vec<std::sync::Mutex<Option<Vec<NonManifoldSplit<'a>>>>> = (0..chunks
-                    .len())
-                    .map(|_| std::sync::Mutex::new(None))
-                    .collect();
-                let run = || loop {
-                    let ci = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(chunk) = chunks.get(ci) else {
-                        break;
-                    };
-                    let out = chunk
-                        .iter()
-                        .map(|shells| collect_non_manifold_splits(&self.tables, shells))
-                        .collect();
-                    if let Ok(mut guard) = results[ci].lock() {
-                        *guard = Some(out);
-                    }
-                };
-                cadmpeg_core::parallelism::join_pool(chunks.len() - 1, &run, run);
-                for cell in results {
-                    if let Some(batch) = cell.into_inner().ok().flatten() {
-                        for split in batch {
-                            apply_non_manifold_split(&mut self.tables, split);
-                        }
-                    }
-                }
-            } else {
-                for shells in closed_regions {
-                    self.split_non_manifold_edges(shells);
-                }
-            }
-        } else {
-            for shells in closed_regions {
-                self.split_non_manifold_edges(shells);
-            }
+        let splits = Schedule::at_once(workers).map_chunks(
+            &closed_regions,
+            closed_regions.len().div_ceil(workers).max(1),
+            |shells| collect_non_manifold_splits(&self.tables, shells),
+        );
+        for split in splits {
+            apply_non_manifold_split(&mut self.tables, split);
         }
 
         let mut items = Vec::new();
@@ -137,14 +107,6 @@ impl<'a> Builder<'a> {
                 continue;
             }
 
-            let mut dispatch: Vec<(usize, usize)> = wave_indices
-                .iter()
-                .enumerate()
-                .map(|(slot, &reg_idx)| (slot, reg_idx))
-                .collect();
-            dispatch
-                .sort_unstable_by_key(|&(_, reg_idx)| (Reverse(plan[reg_idx].face_count), reg_idx));
-
             let forks = {
                 let sources = ChunkSources {
                     tables: &self.tables,
@@ -152,26 +114,27 @@ impl<'a> Builder<'a> {
                     helix_surfaces: &self.helix_surfaces,
                     helix_curves: &self.helix_curves,
                 };
-                self.context
-                    .fork_each(workers, &dispatch, |fork_ctx, &(_, reg_idx)| {
-                        let meta = &plan[reg_idx];
+                self.context.fork_each_with(
+                    ForkOptions {
+                        workers,
+                        max_inflight_weight: None,
+                    },
+                    &wave_indices,
+                    |&index| u64_from_index(plan[index].face_count),
+                    |fork_ctx, &index| {
+                        let meta = &plan[index];
                         Some(emit_brep_region_chunk(
                             &sources,
                             fork_ctx,
-                            regions[reg_idx].region.id.as_str(),
+                            regions[index].region.id.as_str(),
                             meta.shells(),
                             meta.is_closed(),
                         ))
-                    })
+                    },
+                )
             };
+            let mut forks = forks.into_iter();
 
-            let mut ordered_results: Vec<Option<cadmpeg_core::decode::Forked<ChunkOutcome<'a>>>> =
-                (0..wave_indices.len()).map(|_| None).collect();
-            for ((slot, _), forked) in dispatch.into_iter().zip(forks) {
-                ordered_results[slot] = Some(forked);
-            }
-
-            let mut wave_pos = 0_usize;
             let Some(&last_wave_reg) = wave_indices.last() else {
                 continue;
             };
@@ -187,10 +150,7 @@ impl<'a> Builder<'a> {
                     cursor += 1;
                     continue;
                 }
-                debug_assert_eq!(wave_indices[wave_pos], cursor);
-                let slot = ordered_results[wave_pos].take();
-                wave_pos += 1;
-                let Some(forked) = slot else {
+                let Some(forked) = forks.next() else {
                     refused_at = Some(cursor);
                     break;
                 };
@@ -253,71 +213,37 @@ impl<'a> Builder<'a> {
     fn emit_region_serial(
         &mut self,
         region: &'a Region,
-        meta: &RegionPlan<'a>,
+        plan: &RegionPlan<'a>,
         context: Ref,
         items: &mut Vec<Ref>,
     ) {
         self.emitter.write_for(Some(region.body.as_str()));
-        if meta.is_omitted() {
+        if plan.is_omitted() {
             return;
         }
-        let region_shells = meta.shells();
-        if meta.is_wire() {
-            let wire_written = if let Some(item) = self.emit_wire_region(region, region_shells) {
-                let shape_item = self.place_body_item(&region.body, item, context);
-                items.push(shape_item);
-                self.body_shape_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(shape_item);
-                self.body_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(shape_item);
-                self.body_step_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(item);
-                self.body_step_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(item);
-                true
-            } else {
-                self.empty_wire_regions
-                    .insert(region.id.as_str().to_owned());
-                false
-            };
-            self.emit_region_fallback_geometry(region, region_shells, context, wire_written, items);
+        let shells = plan.shells();
+        if plan.is_wire() {
+            let wire_written = self.emit_region_wire(region, shells, context, items);
+            self.emit_region_fallback_geometry(region, shells, context, wire_written, items);
             return;
         }
-        if meta.is_surface_set() {
-            if let Some(item) = self.emit_surface_set_region(region_shells) {
-                self.surface_set_items.insert(item);
-                let shape_item = self.place_body_item(&region.body, item, context);
-                items.push(shape_item);
-                self.body_shape_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(shape_item);
-                self.body_step_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(item);
-                self.body_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(shape_item);
-                self.body_step_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(item);
-                return;
-            }
+        if plan.may_be_surface_set() && self.emit_region_set(region, shells, context, items) {
+            return;
         }
-        self.emit_brep_region_serial(
-            region,
-            region_shells,
-            meta.complete.is_none(),
-            context,
-            items,
+        let Some((outer_id, void_ids)) = shells.split_first() else {
+            self.empty_regions.insert(region.id.as_str().to_owned());
+            return;
+        };
+        if plan.is_closed() && !plan.is_partial() {
+            self.split_non_manifold_edges(shells);
+        }
+        let written = face_emit::emit_region_shells(
+            self,
+            region.id.as_str(),
+            (outer_id, void_ids),
+            plan.is_closed(),
         );
+        self.finish_brep_region(region, plan, written, context, items);
     }
 
     fn stitch_brep_region_chunk(
@@ -457,6 +383,7 @@ impl<'a> Builder<'a> {
         for (id, r) in chunk.curve_refs {
             self.curve_refs.insert(id, map_ref(r));
         }
+        self.consumed_curves.extend(chunk.consumed_curves);
         for (id, mut refs) in chunk.edge_refs {
             for r in &mut refs {
                 *r = map_ref(*r);
@@ -534,15 +461,11 @@ impl<'a> Builder<'a> {
             self.unwritten_pcurve_carriers.insert(id.to_owned());
         }
 
-        let region_shells = meta.shells();
-        let Some((_, void_ids)) = region_shells.split_first() else {
-            return;
+        let map_shell = |(shell, shell_closed): (Ref, bool)| (map_ref(shell), shell_closed);
+        let written = WrittenShells {
+            outer: chunk.shells.outer.map(map_shell),
+            voids: chunk.shells.voids.into_iter().map(map_shell).collect(),
         };
-        let outer = chunk.outer.map(|(r, c)| (map_ref(r), c));
-        let mut voids = Vec::with_capacity(chunk.voids.len());
-        for (r, c) in chunk.voids.into_iter().flatten() {
-            voids.push((map_ref(r), c));
-        }
         if chunk.emitter.span_overflow {
             self.emitter.mark_span_overflow();
         }
@@ -560,101 +483,7 @@ impl<'a> Builder<'a> {
             local_to_global: local_to_global_u32,
         });
 
-        let partial = meta.complete.is_none();
-        let closed = meta.is_closed();
-        let solid = closed
-            && !partial
-            && outer.is_some_and(|(_, shell_closed)| shell_closed)
-            && voids.len() == self.written_void_count(void_ids)
-            && voids.iter().all(|(_, shell_closed)| *shell_closed);
-        let mut shell_refs = outer.iter().map(|(shell, _)| *shell).collect::<Vec<_>>();
-        shell_refs.extend(voids.iter().map(|(shell, _)| *shell));
-        let Some(first_shell) = shell_refs.first().copied() else {
-            self.emit_region_fallback_geometry(region, region_shells, context, false, items);
-            return;
-        };
-        if closed && !solid && !partial {
-            self.region_loss(
-                region.id.as_str(),
-                StepLossCode::RegionSolidReducedToSheet,
-                format!(
-                    "region {} was written as a surface model because its solid shells are incomplete or open",
-                    region.id
-                ),
-            );
-        }
-        let name = crate::writer::string(
-            self.bodies
-                .get(region.body.as_str())
-                .and_then(|body| body.name.as_deref())
-                .unwrap_or(""),
-        );
-        let item = if !solid {
-            self.emitter.emit(
-                "SHELL_BASED_SURFACE_MODEL",
-                &format!("{name},{}", crate::writer::refs(&shell_refs)),
-            )
-        } else if voids.is_empty() {
-            self.emitter
-                .emit("MANIFOLD_SOLID_BREP", &format!("{name},{first_shell}"))
-        } else {
-            let void_refs: Vec<Ref> = voids
-                .iter()
-                .map(|(s, _)| {
-                    self.emitter
-                        .emit("ORIENTED_CLOSED_SHELL", &format!("'',*,{s},.F."))
-                })
-                .collect();
-            self.emitter.emit(
-                "BREP_WITH_VOIDS",
-                &format!("{name},{first_shell},{}", crate::writer::refs(&void_refs)),
-            )
-        };
-        if solid {
-            self.advanced_brep_items.insert(item);
-        }
-        let shape_item = self.place_body_item(&region.body, item, context);
-        items.push(shape_item);
-        self.body_shape_refs
-            .entry(region.body.as_str().to_owned())
-            .or_insert(shape_item);
-        self.body_item_refs
-            .entry(region.body.as_str().to_owned())
-            .or_default()
-            .push(shape_item);
-        self.body_step_item_refs
-            .entry(region.body.as_str().to_owned())
-            .or_default()
-            .push(item);
-        self.body_step_refs
-            .entry(region.body.as_str().to_owned())
-            .or_insert(if solid { item } else { first_shell });
-        let mut wire_written = false;
-        if meta.is_mixed_wire() {
-            if let Some(item) = self.emit_wire_region(region, region_shells) {
-                let shape_item = self.place_body_item(&region.body, item, context);
-                items.push(shape_item);
-                self.body_shape_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(shape_item);
-                self.body_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(shape_item);
-                self.body_step_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(item);
-                self.body_step_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(item);
-                wire_written = true;
-            } else {
-                self.empty_wire_regions
-                    .insert(region.id.as_str().to_owned());
-            }
-        }
-        self.emit_region_fallback_geometry(region, region_shells, context, wire_written, items);
+        self.finish_brep_region(region, meta, written, context, items);
     }
 }
 
@@ -662,12 +491,11 @@ impl<'a> Builder<'a> {
 enum RegionFlavor {
     Omitted,
     Wire,
-    SurfaceSet,
-    Solid { mixed_wire: bool },
+    Solid,
     Sheet { mixed_wire: bool },
 }
 
-struct RegionPlan<'a> {
+pub(super) struct RegionPlan<'a> {
     flavor: RegionFlavor,
     complete: Option<&'a [ShellId]>,
     stated: Vec<ShellId>,
@@ -675,12 +503,61 @@ struct RegionPlan<'a> {
     eligible: bool,
 }
 
-impl RegionPlan<'_> {
-    fn shells(&self) -> &[ShellId] {
-        match self.complete {
-            Some(shells) => shells,
-            None => &self.stated,
+impl<'a> RegionPlan<'a> {
+    fn of(tables: &ModelTables<'a>, item: RegionItem<'a>) -> Self {
+        let region = item.region;
+        if tables.omitted_prototype_bodies.contains(&region.body) {
+            return Self {
+                flavor: RegionFlavor::Omitted,
+                complete: None,
+                stated: Vec::new(),
+                face_count: 0,
+                eligible: false,
+            };
         }
+        // §3.4: a region that is marked, or that holds a marked shell or
+        // a partial face, is written as its stated shells and never as a
+        // solid.
+        let complete = item.complete_shells(&tables.children);
+        let stated = if complete.is_some() {
+            Vec::new()
+        } else {
+            region.stated_shells().cloned().collect()
+        };
+        let body_kind = tables
+            .bodies
+            .get(region.body.as_str())
+            .map_or(BodyKind::General, |body| body.kind);
+        let mut face_count = 0_usize;
+        let mut has_wire_topology = false;
+        let shells = complete.unwrap_or(&stated);
+        for shell_id in shells {
+            if let Some(shell) = tables.shells.get(shell_id.as_str()) {
+                face_count += tables.children.stated_shell_faces(&shell.id).len();
+                has_wire_topology |= !shell.members.is_empty();
+            }
+        }
+        let flavor = match body_kind {
+            BodyKind::Wire => RegionFlavor::Wire,
+            BodyKind::General if face_count == 0 => RegionFlavor::Wire,
+            BodyKind::Solid => RegionFlavor::Solid,
+            BodyKind::General => RegionFlavor::Sheet {
+                mixed_wire: has_wire_topology,
+            },
+            BodyKind::Sheet => RegionFlavor::Sheet { mixed_wire: false },
+        };
+        let eligible = !matches!(flavor, RegionFlavor::Wire) && !shells.is_empty();
+        Self {
+            flavor,
+            complete,
+            stated,
+            face_count,
+            eligible,
+        }
+    }
+
+    pub(super) fn shells(&self) -> &[ShellId] {
+        self.complete.unwrap_or(&self.stated)
     }
 
     fn is_omitted(&self) -> bool {
@@ -691,19 +568,20 @@ impl RegionPlan<'_> {
         matches!(self.flavor, RegionFlavor::Wire)
     }
 
-    fn is_surface_set(&self) -> bool {
-        matches!(self.flavor, RegionFlavor::SurfaceSet)
+    fn may_be_surface_set(&self) -> bool {
+        matches!(self.flavor, RegionFlavor::Sheet { mixed_wire: false })
     }
 
-    fn is_closed(&self) -> bool {
-        matches!(self.flavor, RegionFlavor::Solid { .. })
+    pub(super) fn is_closed(&self) -> bool {
+        matches!(self.flavor, RegionFlavor::Solid)
     }
 
-    fn is_mixed_wire(&self) -> bool {
-        matches!(
-            self.flavor,
-            RegionFlavor::Solid { mixed_wire: true } | RegionFlavor::Sheet { mixed_wire: true }
-        )
+    pub(super) fn is_partial(&self) -> bool {
+        self.complete.is_none()
+    }
+
+    pub(super) fn is_mixed_wire(&self) -> bool {
+        matches!(self.flavor, RegionFlavor::Sheet { mixed_wire: true })
     }
 }
 
@@ -777,57 +655,8 @@ fn push_vertex_touch<'a>(
 fn classify_single_region<'a>(
     tables: &ModelTables<'a>,
     item: RegionItem<'a>,
-) -> (RegionPlan<'a>, RegionTouches<'a>, bool) {
-    let region = item.region;
-    let omitted = tables.omitted_prototype_bodies.contains(&region.body);
-    if omitted {
-        return (
-            RegionPlan {
-                flavor: RegionFlavor::Omitted,
-                complete: None,
-                stated: Vec::new(),
-                face_count: 0,
-                eligible: false,
-            },
-            RegionTouches::default(),
-            false,
-        );
-    }
-    let complete = item.complete_shells(&tables.children);
-    let stated = if complete.is_some() {
-        Vec::new()
-    } else {
-        region.stated_shells().cloned().collect()
-    };
-    let region_shells: &[ShellId] = match complete {
-        Some(shells) => shells,
-        None => &stated,
-    };
-    let body_kind = tables
-        .bodies
-        .get(region.body.as_str())
-        .map_or(BodyKind::General, |body| body.kind);
-    let mut face_count = 0_usize;
-    let mut has_surface_topology = false;
-    let mut has_wire_topology = false;
-    for shell_id in region_shells {
-        if let Some(shell) = tables.shells.get(shell_id.as_str()).copied() {
-            let n_faces = tables.children.stated_shell_faces(&shell.id).len();
-            face_count += n_faces;
-            if n_faces > 0 {
-                has_surface_topology = true;
-            }
-            if !shell.members.is_empty() {
-                has_wire_topology = true;
-            }
-        }
-    }
-    let mixed_wire = body_kind == BodyKind::General && has_wire_topology;
-    let is_wire =
-        body_kind == BodyKind::Wire || (body_kind == BodyKind::General && !has_surface_topology);
-    let closed = body_kind == BodyKind::Solid;
-    let need_surface_set_check = !is_wire && !closed && !mixed_wire;
-
+) -> (RegionPlan<'a>, RegionTouches<'a>) {
+    let plan = RegionPlan::of(tables, item);
     let mut touches = RegionTouches::default();
     let mut surface_stack: Vec<&'a str> = Vec::new();
     let mut curve_stack: Vec<&'a str> = Vec::new();
@@ -836,7 +665,7 @@ fn classify_single_region<'a>(
     let mut seen_surfaces: super::FastSet<&'a str> = super::FastSet::default();
     let mut seen_curves: super::FastSet<&'a str> = super::FastSet::default();
 
-    for shell_id in region_shells {
+    for shell_id in plan.shells() {
         let Some(shell) = tables.shells.get(shell_id.as_str()).copied() else {
             continue;
         };
@@ -1108,22 +937,7 @@ fn classify_single_region<'a>(
         }
     }
 
-    let flavor = if is_wire {
-        RegionFlavor::Wire
-    } else if closed {
-        RegionFlavor::Solid { mixed_wire }
-    } else {
-        RegionFlavor::Sheet { mixed_wire }
-    };
-    let eligible = !is_wire && !region_shells.is_empty();
-    let plan = RegionPlan {
-        flavor,
-        complete,
-        stated,
-        face_count,
-        eligible,
-    };
-    (plan, touches, need_surface_set_check)
+    (plan, touches)
 }
 
 fn mark_dense_owner(owners: &mut [u32], idx: u32, reg_idx: u32, self_contained: &mut [bool]) {
@@ -1143,47 +957,12 @@ fn mark_dense_owner(owners: &mut [u32], idx: u32, reg_idx: u32, self_contained: 
 fn classify_regions<'a>(builder: &Builder<'a>, regions: &[RegionItem<'a>]) -> Vec<RegionPlan<'a>> {
     let tables = &builder.tables;
     let workers = cadmpeg_core::parallelism();
-    let entries: Vec<(RegionPlan<'a>, RegionTouches<'a>, bool)> =
-        if workers > 1 && regions.len() >= 16 {
-            let chunk_size = regions.len().div_ceil(workers).max(4);
-            let chunks: Vec<_> = regions.chunks(chunk_size).collect();
-            if chunks.len() > 1 {
-                type ClassifySlot<'c> =
-                    std::sync::Mutex<Option<Vec<(RegionPlan<'c>, RegionTouches<'c>, bool)>>>;
-                let next = std::sync::atomic::AtomicUsize::new(0);
-                let results: Vec<ClassifySlot<'a>> = (0..chunks.len())
-                    .map(|_| std::sync::Mutex::new(None))
-                    .collect();
-                let run = || loop {
-                    let ci = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(chunk) = chunks.get(ci) else {
-                        break;
-                    };
-                    let out = chunk
-                        .iter()
-                        .map(|item| classify_single_region(tables, *item))
-                        .collect();
-                    if let Ok(mut guard) = results[ci].lock() {
-                        *guard = Some(out);
-                    }
-                };
-                cadmpeg_core::parallelism::join_pool(chunks.len() - 1, &run, run);
-                results
-                    .into_iter()
-                    .flat_map(|cell| cell.into_inner().ok().flatten().into_iter().flatten())
-                    .collect()
-            } else {
-                regions
-                    .iter()
-                    .map(|item| classify_single_region(tables, *item))
-                    .collect()
-            }
-        } else {
-            regions
-                .iter()
-                .map(|item| classify_single_region(tables, *item))
-                .collect()
-        };
+    let entries: Vec<(RegionPlan<'a>, RegionTouches<'a>)> = Schedule::at_once(workers)
+        .when(regions.len() >= 16)
+        .map_chunks(regions, regions.len().div_ceil(workers).max(4), |item| {
+            classify_single_region(tables, *item)
+        })
+        .collect();
 
     let empty_owner = u32::MAX - 1;
     let mut shell_owners = vec![empty_owner; tables.shells.len()];
@@ -1200,14 +979,13 @@ fn classify_regions<'a>(builder: &Builder<'a>, regions: &[RegionItem<'a>]) -> Ve
     let mut self_contained = vec![true; regions.len()];
     let mut plans = Vec::with_capacity(regions.len());
 
-    for (reg_idx, (mut plan, touches, need_surface_set_check)) in entries.into_iter().enumerate() {
+    for (reg_idx, (mut plan, touches)) in entries.into_iter().enumerate() {
         let reg_u32 = u32::try_from(reg_idx).unwrap_or(u32::MAX - 2);
-        if need_surface_set_check
+        if plan.may_be_surface_set()
             && builder
                 .qualifying_surface_set_faces(plan.shells())
                 .is_some()
         {
-            plan.flavor = RegionFlavor::SurfaceSet;
             plan.eligible = false;
         }
         plans.push(plan);
@@ -1534,6 +1312,7 @@ struct RegionChunk<'a> {
     emitter: ChunkEmitter,
     surface_refs: FastMap<&'a str, WrittenSurface>,
     curve_refs: FastMap<&'a str, Ref>,
+    consumed_curves: BTreeSet<&'a str>,
     edge_refs: FastMap<&'a str, Vec<Ref>>,
     edge_occurrence_refs: FastMap<(&'a str, usize), Vec<Ref>>,
     edge_midpoints: FastMap<&'a str, Ref>,
@@ -1562,8 +1341,7 @@ struct RegionChunk<'a> {
     edge_split_error: Option<CodecError>,
     surface_error: Option<CodecError>,
     consumed_approximations: Vec<(AheadKind, &'a str)>,
-    outer: Option<(Ref, bool)>,
-    voids: Vec<Option<(Ref, bool)>>,
+    shells: WrittenShells,
 }
 
 struct RegionChunkRunner<'t, 'a, 'c> {
@@ -1602,6 +1380,7 @@ impl<'t, 'a, 'c> RegionChunkRunner<'t, 'a, 'c> {
                 emitter: ChunkEmitter::new(tables.schema),
                 surface_refs: FastMap::default(),
                 curve_refs: FastMap::default(),
+                consumed_curves: BTreeSet::new(),
                 edge_refs: FastMap::default(),
                 edge_occurrence_refs: FastMap::default(),
                 edge_midpoints: FastMap::default(),
@@ -1630,8 +1409,7 @@ impl<'t, 'a, 'c> RegionChunkRunner<'t, 'a, 'c> {
                 edge_split_error: None,
                 surface_error: None,
                 consumed_approximations: Vec::new(),
-                outer: None,
-                voids: Vec::new(),
+                shells: WrittenShells::default(),
             },
             active_surfaces: BTreeSet::new(),
             active_curves: BTreeSet::new(),
@@ -1669,7 +1447,7 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
         self.chunk.surface_refs.insert(id, written);
     }
 
-    fn surface_chart(&self, surface_id: &str) -> Option<geometry::WrittenChart> {
+    fn surface_chart(&self, surface_id: &str) -> Option<UnsignedChart> {
         self.chunk
             .surface_refs
             .get(surface_id)
@@ -1704,6 +1482,10 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
 
     fn insert_curve(&mut self, id: &'a str, r: Ref) {
         self.chunk.curve_refs.insert(id, r);
+    }
+
+    fn note_consumed_curve(&mut self, id: &'a str) {
+        self.chunk.consumed_curves.insert(id);
     }
 
     fn get_edge(&mut self, id: &'a str) -> Option<Vec<Ref>> {
@@ -2000,12 +1782,6 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
         }
     }
 
-    fn loss(&mut self, code: StepLossCode, message: String) {
-        self.chunk.losses.push(ChunkLoss::Direct(code, message));
-    }
-}
-
-impl RegionChunkRunner<'_, '_, '_> {
     fn region_relation_loss(
         &mut self,
         region: &str,
@@ -2021,6 +1797,10 @@ impl RegionChunkRunner<'_, '_, '_> {
                 message,
             });
         }
+    }
+
+    fn loss(&mut self, code: StepLossCode, message: String) {
+        self.chunk.losses.push(ChunkLoss::Direct(code, message));
     }
 }
 
@@ -2048,36 +1828,10 @@ fn emit_brep_region_chunk<'a>(
     let Some((outer_id, void_ids)) = region_shells.split_first() else {
         return ChunkOutcome::NeedsSerial;
     };
-    runner.chunk.outer = face_emit::emit_shell_with(&mut runner, outer_id.as_str(), closed, false);
+    runner.chunk.shells =
+        face_emit::emit_region_shells(&mut runner, region_id, (outer_id, void_ids), closed);
     if runner.needs_serial {
         return ChunkOutcome::NeedsSerial;
-    }
-    if runner.chunk.outer.is_none() && !runner.tables.is_zero_area_shell(outer_id.as_str()) {
-        runner.region_relation_loss(
-            region_id,
-            format!("region:{region_id}:outer-shell:{outer_id}"),
-            StepLossCode::RegionNoWritableOuterShell,
-            format!("region {region_id} has no writable outer shell"),
-        );
-    }
-    let void_reversed = closed;
-    runner.chunk.voids.reserve(void_ids.len());
-    for sid in void_ids {
-        let void = face_emit::emit_shell_with(&mut runner, sid.as_str(), closed, void_reversed);
-        if runner.needs_serial {
-            return ChunkOutcome::NeedsSerial;
-        }
-        if void.is_none() && !runner.tables.is_zero_area_shell(sid.as_str()) {
-            runner.region_relation_loss(
-                region_id,
-                format!("region:{region_id}:void-shell:{sid}"),
-                StepLossCode::RegionOmittedVoidShell,
-                format!(
-                    "region {region_id} omitted void shell {sid} because it has no writable faces"
-                ),
-            );
-        }
-        runner.chunk.voids.push(void);
     }
     if runner.chunk.edge_split_error.is_some()
         || runner.chunk.surface_error.is_some()

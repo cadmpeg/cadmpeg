@@ -12,7 +12,7 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::design::construction::{kinds, Construction};
+use crate::design::construction::{kinds, Construction, ConstructionInput};
 use crate::design::dimension::Dimension;
 use crate::design::ops::shared::{
     Interpolation, Law, Limit, OffsetJoin, RadialDimension, SheetCutNormal, Span,
@@ -23,10 +23,15 @@ use crate::design::options::{
 };
 use crate::design::selection::{OrderedSelection, SetSelection};
 use crate::design::units::PositiveArea;
+use crate::geometry::parallel;
 use crate::scalar::{
     Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonZeroLength, PositiveLength,
     PositiveReal,
 };
+use crate::topology::Sense;
+use crate::units::UnitVector3;
+
+const EPS_PROFILE_NORMAL_SINE: f64 = 4.472_135_954e-5;
 
 /// An extrude: a profile swept along a direction over a span measured from
 /// an origin.
@@ -105,6 +110,84 @@ pub struct Extrude {
     /// Source options that select how the source computes the result.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub source_settings: NativeOptions,
+}
+
+impl Extrude {
+    /// Whether the material lies against the profile normal before the span
+    /// turns it, `false` where the extrude states no direction or no
+    /// reversal.
+    ///
+    /// `normal` is the profile normal where no edit turns it. A direction
+    /// built from its value and parallel to it is then the profile normal or
+    /// its reverse, and a length along the one is a length along the other.
+    /// `None` along each other constructed direction, and where a parameter
+    /// selects how lengths are measured.
+    #[must_use]
+    pub fn normal_reversal(&self, normal: Option<UnitVector3>) -> Option<Dimension<bool>> {
+        match &self.direction {
+            None => Some(Dimension::Literal(false)),
+            Some(ExtrudeDirection::ProfileNormal { reversed }) => {
+                Some(reversed.clone().unwrap_or(Dimension::Literal(false)))
+            }
+            Some(ExtrudeDirection::Along {
+                lengths_along_normal: Some(Dimension::Parameter(_) | Dimension::Negated(_)),
+                ..
+            }) => None,
+            Some(ExtrudeDirection::Along {
+                direction,
+                lengths_along_normal: None | Some(Dimension::Literal(_)),
+            }) => {
+                let sense = parallel::directions(
+                    normal?,
+                    *direction.built_from_value()?,
+                    EPS_PROFILE_NORMAL_SINE,
+                )?;
+                Some(Dimension::Literal(sense == Sense::Reversed))
+            }
+        }
+    }
+
+    /// The inputs of the constructed direction.
+    #[must_use]
+    pub fn direction_inputs(&self) -> &[ConstructionInput] {
+        match &self.direction {
+            Some(ExtrudeDirection::Along { direction, .. }) => &direction.inputs,
+            Some(ExtrudeDirection::ProfileNormal { .. }) | None => &[],
+        }
+    }
+
+    /// The typed options that make the swept material another than the
+    /// span of the profile's regions from the profile plane. A stated
+    /// default is no option.
+    pub fn options(&self) -> impl Iterator<Item = ExtrudeOption> {
+        let outside = !matches!(self.outside, None | Some(Dimension::Literal(false)));
+        let origin = !matches!(self.origin, None | Some(ExtrudeOrigin::ProfilePlane));
+        [
+            (origin, ExtrudeOption::Origin),
+            (self.draft.is_some(), ExtrudeOption::Draft),
+            (self.fit.is_some(), ExtrudeOption::Fit),
+            (outside, ExtrudeOption::Outside),
+            (self.sheet_cut.is_some(), ExtrudeOption::SheetCut),
+        ]
+        .into_iter()
+        .filter_map(|(stated, option)| stated.then_some(option))
+    }
+}
+
+/// An option of an [`Extrude`] that its typed fields state and that changes
+/// the swept material.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtrudeOption {
+    /// An origin other than the profile plane.
+    Origin,
+    /// A draft.
+    Draft,
+    /// An offset of the profile in its plane.
+    Fit,
+    /// The outside of the profile, or a flag that a parameter holds.
+    Outside,
+    /// The way a sheet-metal wall is cut.
+    SheetCut,
 }
 
 /// The direction an extrude sweeps its profile along.

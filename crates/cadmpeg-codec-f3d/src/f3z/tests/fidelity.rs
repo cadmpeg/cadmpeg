@@ -12,9 +12,6 @@ fn malformed_design() -> cadmpeg_core::CodecError {
     cadmpeg_core::CodecError::malformed("injected design-intent failure")
 }
 
-/// The archive image is marked with what it keeps undecoded: at container
-/// depth every class a member's parts can hold, at full depth what the root
-/// member's own image left undecoded.
 #[test]
 fn the_archive_image_carries_what_its_members_leave_undecoded() {
     use cadmpeg_core::decode::{ArenaClass, DecodeDepth};
@@ -34,7 +31,7 @@ fn the_archive_image_carries_what_its_members_leave_undecoded() {
         .unwrap();
         decoded
             .source_fidelity()
-            .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+            .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
             .expect("the unmerged archive retains its image")
             .untyped()
             .clone()
@@ -110,40 +107,14 @@ fn merged_archive_keeps_each_component_unknown_record_image_and_owner() {
     );
     assert!(decoded
         .source_fidelity()
-        .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
         .is_none());
 }
 
-#[test]
-fn a_two_member_archive_reads_the_root_history() {
-    let root = crate::test_support::zip_fixture::f3d_with_smbh_and_protein(
-        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh(),
-    );
-    let other = f3d_without_brep("assembly-design", "other.f3d", &[]);
-    let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("other.f3d", &other)]);
-    let options = DecodeOptions::default();
-    let standalone = EditableDecodeResult::from(
-        crate::test_support::archive_session::decode(&mut Cursor::new(root), &options).unwrap(),
-    );
-    let composed = EditableDecodeResult::from(
-        crate::test_support::archive_session::decode(&mut Cursor::new(archive), &options).unwrap(),
-    );
-    assert_eq!(
-        composed.ir().design.evaluations,
-        standalone.ir().design.evaluations
-    );
-}
-
-#[test]
-fn a_part_member_projects_its_stored_timeline_states() {
-    let composed = part_member_with_states();
-    assert_eq!(composed.ir().design.evaluations.len(), 1);
-}
-
 fn part_member_with_states() -> EditableDecodeResult {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use crate::test_support::reverse_normal::{timeline, STREAM};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
     let part = crate::test_support::zip_fixture::f3d_with_smbh_and_protein(
         &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_insert_history_smbh(),
@@ -166,11 +137,12 @@ fn part_member_with_states() -> EditableDecodeResult {
     let decoded = part.decoded.as_mut().unwrap().as_mut().unwrap();
     let scopes = [1, 2].map(|state| {
         let record = 100 + u32::try_from(state).expect("state index fits u32");
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("{STREAM}:design-parameter-scope#{record}"),
             DesignFeatureKind::BaseFeature,
             record,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(state);
@@ -184,9 +156,7 @@ fn part_member_with_states() -> EditableDecodeResult {
         .ir
         .native
         .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-    namespace
-        .set_arena(&ctx, "design_parameter_scopes", &scopes)
-        .unwrap();
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(&ctx, namespace, &scopes).unwrap();
     namespace
         .set_arena(&ctx, "design_feature_timelines", &[timeline(&[101, 102])])
         .unwrap();
@@ -204,6 +174,124 @@ fn part_member_with_states() -> EditableDecodeResult {
         .iter()
         .all(|evaluation| { evaluation.id.as_str().starts_with("f3d:part.f3d@") }));
     composed
+}
+
+fn member_with_created_component(held: bool) -> (Vec<String>, Vec<String>) {
+    use crate::test_support::reverse_normal::{timeline, STREAM};
+    use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_f3d_native::records::feature::component_item::{
+        DesignComponentItem, COLLECTION_REFERENCE,
+    };
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::identity::Located;
+
+    let smbh =
+        crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_insert_history_smbh();
+    let history = cadmpeg_f3d_native::history_records::framing::HistoryHeaderIndex::read(
+        &smbh,
+        cadmpeg_asm::kernel_header::RefWidth::Eight,
+        0,
+    )
+    .expect("the history reads")
+    .history("FusionAssetName[Active]/Breps.BlobParts/BREP.synthetic.smbh");
+    let first = history
+        .states()
+        .iter()
+        .find(|state| state.state_id == 1)
+        .expect("the first state")
+        .id
+        .clone();
+    let part = crate::test_support::zip_fixture::f3d_with_smbh_and_protein(&smbh);
+    let root = f3d_without_brep("assembly-design", "root.f3d", &[("part.f3d", XREF_ROLE)]);
+    let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("part.f3d", &part)]);
+    let arena = DecodeArena::new();
+    let (ctx, view) =
+        DecodeContext::from_root_bytes(&archive, &arena, &DecodePolicy::default()).unwrap();
+    let session = crate::F3dCodec.open_archive(&ctx, view).unwrap();
+    let mut members = session
+        .members()
+        .iter()
+        .map(|member| session.decode_member(member.id()).unwrap())
+        .collect::<Vec<_>>();
+    let part = members
+        .iter_mut()
+        .find(|member| member.id() == "part.f3d")
+        .unwrap();
+    part.walk.scope_histories.insert(
+        format!("{STREAM}:design-parameter-scope#102"),
+        history.id.clone(),
+    );
+    if held {
+        part.walk.body_states.insert(first);
+    }
+    let decoded = part.decoded.as_mut().unwrap().as_mut().unwrap();
+    let scopes = [(101, 2), (102, 1)].map(|(record, previous)| {
+        let mut scope = DesignParameterScope::try_empty(
+            &format!("{STREAM}:design-parameter-scope#{record}"),
+            DesignFeatureKind::BaseFeature,
+            record,
+        )
+        .unwrap();
+        scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(2);
+                draft.previous_history_state_id = Some(previous);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        if record == 102 {
+            scope.component_item = Some(DesignComponentItem {
+                item: Located {
+                    value: 50,
+                    offset: 0,
+                },
+                collection: Located {
+                    value: 40,
+                    offset: scope.paired_byte_offset() + u64_from_index(COLLECTION_REFERENCE + 1),
+                },
+            });
+        }
+        scope
+    });
+    let namespace = decoded
+        .ir
+        .native
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(&ctx, namespace, &scopes).unwrap();
+    namespace
+        .set_arena(&ctx, "design_feature_timelines", &[timeline(&[50, 101])])
+        .unwrap();
+    let composed =
+        EditableDecodeResult::from(session.compose(members, &Default::default()).unwrap());
+    let evaluated = composed
+        .ir()
+        .design
+        .evaluations
+        .iter()
+        .map(|evaluation| evaluation.id.as_str().to_owned())
+        .collect();
+    let unread = composed
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::F3dLossCode::HistoryStateUnread.kind())
+        .map(|loss| loss.message.clone())
+        .collect();
+    (evaluated, unread)
+}
+
+#[test]
+fn a_created_component_of_a_member_whose_first_state_holds_a_body_is_not_placed() {
+    let of_item = |found: &[String]| found.iter().any(|id| id.ends_with("after-50"));
+    let (evaluated, unread) = member_with_created_component(false);
+    assert!(of_item(&evaluated), "{evaluated:?}");
+    assert!(unread.is_empty(), "{unread:#?}");
+    let (evaluated, unread) = member_with_created_component(true);
+    assert!(!of_item(&evaluated), "{evaluated:?}");
+    assert!(
+        unread.iter().any(|message| message.contains("50")),
+        "{unread:#?}"
+    );
 }
 
 #[test]

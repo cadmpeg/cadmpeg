@@ -9,13 +9,11 @@ use cadmpeg_ir::design::options::{BodyForm, Boolean, SolidOutput};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use super::operations::boolean;
 use super::operations::selections::{path_selection, profile_selection, SketchData};
-use super::partial_operands::{Kind, Partial, Records};
+use super::partial_operands::{Kind, Operands, Partial, Records};
 use super::Reads;
 use crate::design::PmDcParameter;
 use crate::feature::loft_sweep::ResolvedSelection;
-use crate::feature::operation::BodyBoolean;
 use crate::feature::{
     FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcFeatureReferenceFamily,
@@ -151,56 +149,18 @@ pub(super) fn project(
     )
 }
 
-/// The retained operands of a partial sweep.
 pub(super) struct PartialSweep<'a> {
-    /// The profile-selection record of the section.
     pub(super) profile: &'a PmDcFeatureProperty,
-    /// The profile-selection record of the path.
     pub(super) path: &'a PmDcFeatureProperty,
-    /// The guide-rail path selection (slot 11).
     pub(super) rail: Option<&'a PmDcFeatureProperty>,
-    /// The part operation.
     pub(super) boolean: Boolean,
-    /// Section selections after the first, which are not read.
     pub(super) further_sections: usize,
 }
 
-/// The retained operands of a sweep whose path form or controls differ from
-/// the admitted zero-control form. The property vector keeps the sweep operand
-/// slots, the part operation may create, cut, or join, the construction,
-/// orientation, and scaling enumerations may hold any value, and slot 11 may
-/// select a guide rail. A non-null slot outside the operand slots keeps the
-/// sweep native.
 pub(super) fn sweep_operands<'a>(
-    source: &PmDcFeature,
+    source: &'a PmDcFeature,
     property: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
 ) -> Option<PartialSweep<'a>> {
-    fn resolve<'a>(
-        source: &PmDcFeature,
-        property: &impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
-        reference: crate::pmdc::PmDcReference,
-    ) -> Option<&'a PmDcFeatureProperty> {
-        if !reference.qualified() {
-            return None;
-        }
-        let record = property(reference.record_ordinal()?)?;
-        (record.identity.segment_token == source.identity.segment_token
-            && record.save_version_major == source.save_version_major())
-        .then_some(record)
-    }
-
-    fn selection_record<'a>(
-        source: &PmDcFeature,
-        property: &impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
-        reference: crate::pmdc::PmDcReference,
-    ) -> Option<&'a PmDcFeatureProperty> {
-        let record = resolve(source, property, reference)?;
-        match record.kind {
-            PmDcFeaturePropertyKind::ProfileSelection { value: 0, .. } => Some(record),
-            _ => None,
-        }
-    }
-
     let slots = source.properties.references();
     if source.properties.marker() != 2 || slots.len() < 16 {
         return None;
@@ -210,27 +170,23 @@ pub(super) fn sweep_operands<'a>(
     }) {
         return None;
     }
-    let result = resolve(source, &property, slots[15])?;
-    result.sole_result()?;
-    if result
-        .listed(PmDcFeatureReferenceFamily::ObjectCollection)?
-        .marker()
-        != 2
-    {
-        return None;
-    }
-    let boolean = boolean(
-        resolve(source, &property, slots[2])?
-            .part_operation()
-            .and_then(BodyBoolean::from_code)?,
-    );
-    let boundary = resolve(source, &property, slots[0])?;
-    let items = boundary.listed(PmDcFeatureReferenceFamily::BoundaryPatch)?;
-    let first = items.references().first()?;
-    let profile = selection_record(source, &property, *first)?;
-    let path = selection_record(source, &property, slots[1])?;
+    let operands = Operands { source, property };
+    let selection = |reference| {
+        operands.record(reference).filter(|record| {
+            matches!(
+                record.kind,
+                PmDcFeaturePropertyKind::ProfileSelection { value: 0, .. }
+            )
+        })
+    };
+    let boolean = operands.boolean(slots[2], slots[15])?;
+    let items = operands
+        .record(slots[0])?
+        .listed(PmDcFeatureReferenceFamily::BoundaryPatch)?;
+    let profile = selection(*items.references().first()?)?;
+    let path = selection(slots[1])?;
     let rail = if slots[11].index() != 0 {
-        Some(selection_record(source, &property, slots[11])?)
+        Some(selection(slots[11])?)
     } else {
         None
     };

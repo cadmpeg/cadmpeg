@@ -55,28 +55,29 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 
 <!-- generated: ladder-table -->
 
-| Format                                            | Level |
-| ------------------------------------------------- | ----- |
-| Autodesk Inventor `.ipt` and `.iam`               | L3    |
-| ASM/ACIS bare `.sat`/`.smt`/`.smb`/`.sab` streams | L3    |
-| FreeCAD `.FCStd`                                  | L5    |
-| IGES                                              | L9    |
-| Rhino `.3dm`                                      | L3    |
-| SolidWorks `.sldprt`                              | L4    |
-| Fusion 360 `.f3d`                                 | L5    |
-| Siemens NX `.prt`                                 | L3    |
-| CATIA V5 `.CATPart`                               | L3    |
-| Creo Parametric `.prt`                            | L1    |
-| Creo View `.pvz`                                  | L3    |
-| SolidWorks eDrawings `.eprt` and `.easm`          | L2    |
-| Alibre Design `.AD_PRT` and `.AD_ASM`             | L4    |
-| OpenUSD layers                                    | L2    |
-| SolidCraft `.sc` and `.solidcraft`                | L5    |
-| STEP Part 21                                      | L8    |
-| Solid Edge `.par`, `.psm`, and `.asm`             | L2    |
-| IronCAD `.ics`                                    | L3    |
-| Onshape bundle                                    | L4    |
-| Parasolid transmit files                          | L0    |
+| Format                                             | Level |
+| -------------------------------------------------- | ----- |
+| Autodesk Inventor `.ipt` and `.iam`                | L3    |
+| ASM/ACIS bare `.sat`/`.smt`/`.smb`/`.sab` streams  | L3    |
+| FreeCAD `.FCStd`                                   | L5    |
+| IGES                                               | L9    |
+| Rhino `.3dm`                                       | L3    |
+| SolidWorks `.sldprt`                               | L4    |
+| Fusion 360 `.f3d`                                  | L5    |
+| Siemens NX `.prt`                                  | L3    |
+| CATIA V5 `.CATPart`                                | L3    |
+| Creo Parametric `.prt`                             | L1    |
+| Creo View `.pvz`                                   | L3    |
+| SolidWorks eDrawings `.eprt`, `.easm`, and `.edrw` | L2    |
+| Alibre Design `.AD_PRT` and `.AD_ASM`              | L4    |
+| OpenUSD layers                                     | L2    |
+| SolidCraft `.sc` and `.solidcraft`                 | L5    |
+| STEP Part 21                                       | L8    |
+| Solid Edge `.par`, `.psm`, and `.asm`              | L2    |
+| IronCAD `.ics`                                     | L3    |
+| Onshape bundle                                     | L4    |
+| Parasolid transmit files                           | L0    |
+| Shapr3D `.shapr`                                   | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -169,9 +170,9 @@ The cumulative gate reaches L5. Schema 4 / file 1 is the primary dialect; schema
 
 - **Native write (Partial extra):**
   - **In-place patching:** Patches retained `Document.xml` via `ir.native["fcstd"]` and repacks retained side entries deterministically with `Document.xml` first. Unedited XML records and side entries remain intact; checked leaf property edits and side-entry replacements update in place while preserving the retained schema (including schemas 2 and 3).
-  - **Fidelity and error reporting:** `Encoder::plan` reads the codec digest and untyped retained records from `SourceFidelity` (`NotConsumed`, reporting `export:source.carried` / `export:source.unchecked`). Unserializable edits stay as stored and report `export:edit.dropped`. Missing or unreadable side entries report `export:native.records-omitted` and mark owning objects `Touched` in schemas 3 and 4 (or report `export:evaluation.stale` in schema 2).
+  - **Fidelity and error reporting:** `Encoder::plan` reads the codec digest and untyped retained records from `SourceFidelity` (`NotConsumed`, reporting `export:source.carried` / `export:source.unchecked`). A document of schema 4 with an edit that a patch does not write is constructed only where the new file holds its complete design history or, without a history, each of its bodies; otherwise the file keeps the stored content and reports `export:edit.dropped`. Missing or unreadable side entries report `export:native.records-omitted` and mark owning objects `Touched` in schemas 3 and 4 (or report `export:evaluation.stale` in schema 2).
   - **Target selection:** Target requests differing from the retained schema report `target.request-displaced`. New documents use `fcstd:schema-4`. For a geometry-only decode with bodies, or a model with neither history nor retained entries, the writer builds `Part::Feature` shapes from neutral topology.
-  - **Parametric synthesis:** Without retained entries, design history takes precedence over stored bodies. The writer maps supported parameters, planar sketches, constraints, and blind new-body or cut extrusions in one scope to a spreadsheet, Sketcher objects, and PartDesign pads or pockets. It writes no shape cache and reports the feature mappings in `export.lowering`. A parameter whose expression has no FreeCAD form is written as its stored value and reports `export:parameter.flattened`. For unsupported history, including assemblies, configurations, and suppressed features, it writes the stored bodies as `Part::Feature` shapes and reports `fcstd/writer.history-omitted`; without a body to write, it refuses. The CLI edit tier remains `unverified_history`.
+  - **Parametric synthesis:** In a new document, design history takes precedence over stored bodies. The writer maps supported parameters, planar sketches, constraints, and blind new-body or cut extrusions in one scope to a spreadsheet, Sketcher objects, and PartDesign pads or pockets. It writes no shape cache and reports the feature mappings in `export.lowering`. A parameter whose expression has no FreeCAD form is written as its stored value, or left out where it has none, and reports `export:parameter.flattened`. A driven sketch dimension becomes a reference constraint. For unsupported history, including assemblies, configurations, and suppressed features, it writes the stored bodies as `Part::Feature` shapes and reports `fcstd/writer.history-omitted`; without a body to write, it refuses. The CLI edit tier remains `unverified_history`.
 - **Round trip (Verified):** Public fixtures write deterministically, re-decode to the same semantic fingerprint, accept typed property edits, and preserve named entries by identity and digest. Optional FreeCAD interop verification runs via [`tools/validate_fcstd_interop.py`](../tools/validate_fcstd_interop.py).
 - **Parametric verification:** [`scripts/verify-freecad-parametric.py`](../scripts/verify-freecad-parametric.py) uses FreeCAD to recompute cache-free output. Edit cases change a spreadsheet cell, recompute, and save. They check expressions and geometry on reopen with and without cached shapes. Conversion does not run FreeCAD.
 
@@ -319,7 +320,7 @@ Connected Parasolid B-rep together with typed feature operations, sketch geometr
 
 ### Write and round trip
 
-- **Native write (Partial):** Unchanged documents with retained source replay byte for byte. Retained edits diff `design` against the decoded source and patch parameter expressions, feature names/suppression, cleared extrusion reversals, planar/spatial sketch curves, and configuration names/values/active state in place, validating via readback. Solid-shaping edits mark the configuration `swConfigurationNeedsUpdate="YES"` (`export:evaluation.stale`). Declined patches fall back to history-less synthesis (or original bytes with error-level `export:edit.dropped`). Source-less writing emits native blocks, DisplayLists, one active configuration, sketches, and blind one-sided extrusions, reporting omitted design records.
+- **Native write (Partial):** Unchanged documents with retained source replay byte for byte. Retained edits diff `design` against the decoded source and patch parameter expressions, feature names/suppression, cleared extrusion reversals, planar/spatial sketch curves, and configuration names/values/active state in place, validating via readback. Solid-shaping edits mark the configuration `swConfigurationNeedsUpdate="YES"` (`export:evaluation.stale`). Declined patches fall back to history-less synthesis (or original bytes with error-level `export:edit.dropped`). Source-less writing emits native blocks, DisplayLists, one active configuration, sketches, and blind one-sided extrusions, reporting omitted design records. `export.lowering` lists the editable, frozen, and omitted features of a synthesized part; stored bodies hold the frozen ones.
 - **Synthesis limits:** Up to 5 regions per body, 6 shells per solid region, 1 shell per sheet region; analytic and NURBS carriers (surface degree 1 to 8); right-handed rigid body transforms; up to 65,535 members and 32-bit offsets.
 - **Round trip (Partial):** Byte-exact replay and semantic synthesis are covered by generated fixtures.
 
@@ -354,7 +355,7 @@ Typed carriers throughout, with body and face colors across both Design segment 
 
 ### Write and round trip
 
-- **Native write (Partial):** Unchanged retained archives replay byte for byte. In-place patching updates points, analytic/NURBS carriers, pcurves, procedural caches, sketches, constraints, history, ACT fields, and appearances. Source-less generation writes multi-body solid/sheet/wire/general B-reps, supported procedural carriers, tolerant coedges, typed ASM history, Design/sketch streams, and Protein appearances. Source-less ACT generation and unsupported scalar-offset/blend-spine definitions are rejected.
+- **Native write (Partial):** Unchanged retained archives replay byte for byte. In-place patching updates points, analytic/NURBS carriers, pcurves, procedural caches, sketches, constraints, history, ACT fields, and appearances. Source-less generation writes multi-body solid/sheet/wire/general B-reps, supported procedural carriers, tolerant coedges, typed ASM history, Design/sketch streams, and Protein appearances. When it writes a design history, `export.lowering` lists the editable, frozen, and omitted features; a Base Feature holds the frozen ones. Source-less ACT generation and unsupported scalar-offset/blend-spine definitions are rejected.
 - **Round trip (Partial):** Generated fixtures cover byte-exact replay and all writable geometry, history, Design, sketch, ACT, and appearance families.
 
 See [`formats/f3d.md`](formats/f3d.md), [`formats/f3d-open-items.md`](formats/f3d-open-items.md), and [`formats/protein.md`](formats/protein.md).
@@ -483,9 +484,9 @@ Connected B-rep from `.ol` exact-geometry streams establishes L3. Absence of fea
 
 See [`formats/creo_view_pvz.md`](formats/creo_view_pvz.md) and [`formats/creo_view_pvz-open-items.md`](formats/creo_view_pvz-open-items.md).
 
-## SolidWorks eDrawings `.eprt` and `.easm`
+## SolidWorks eDrawings `.eprt`, `.easm`, and `.edrw`
 
-**Container:** ZIP package whose `eModel` member contains a HOOPS Stream Format (HSF) stream.
+**Container:** ZIP package (optionally preceded by a 92-byte archive prefix) whose `eModel` member contains a HOOPS Stream Format (HSF) stream, or a bare HSF model stream.
 
 <!-- generated: dialects edrawings -->
 
@@ -496,16 +497,20 @@ See [`formats/creo_view_pvz.md`](formats/creo_view_pvz.md) and [`formats/creo_vi
 | `edrawings:hsf-19-10` | detected               | none  |
 | `edrawings:hsf-18-00` | detected               | none  |
 | `edrawings:hsf-19-00` | detected               | none  |
+| `edrawings:hsf-20-90` | detected               | none  |
 | `edrawings:unknown`   | unclassified-recovered | none  |
 
 <!-- /generated: dialects edrawings -->
 
-Placed faceted bodies reconstructed from HSF display meshes establish L2 (`edrawings:hsf-19-10` for eDrawings viewer saves; `18-00`/`19-00` for SolidWorks direct exports).
+Placed faceted bodies reconstructed from HSF display meshes establish L2 (`edrawings:hsf-19-10`, `edrawings:hsf-20-90`, and `18-00`/`19-00` for SolidWorks direct exports).
 
 ### Read profile
 
-- **Container and geometry (Partial):** Lists ZIP members, inflates `eModel` under decode caps, classifies dialect from the header comment, and reconstructs faceted planar B-rep bodies in millimeters with colors, names, and display state (`edrawings/geometry.reconstructed-from-mesh`). Non-watertight shells become sheets (`edrawings/geometry.open-body`). Assemblies build shared part definitions, group definitions, and an occurrence tree with absolute placements.
-- **Known gaps:** No exact B-rep in source (`EDR-08`), materials/properties/lighting (`EDR-06`), unknown attribute masks (`EDR-07`), other stream versions (`EDR-04`), and face-group/override colors in `18-00`/`19-00` (`EDR-13`).
+- **Container and versions (Partial):** Lists the members of a ZIP package, with or without the archive prefix, or opens a bare HSF stream. Inflates the model stream under decode caps and classifies the dialect from its header comment. Any other version is read with the rules of `edrawings:hsf-19-10` and charged (`edrawings/source.dialect-unverified`).
+- **Geometry and assemblies (Partial):** Reconstructs faceted planar B-rep bodies in millimeters, with display meshes that carry the stored normals (`edrawings/geometry.reconstructed-from-mesh`). Shells that are not watertight become sheets (`edrawings/geometry.open-body`). Assemblies build shared part definitions, group definitions, and an occurrence tree with placements, names, and visibility. Configurations and display states transfer; bodies come from the active configuration.
+- **Appearance (Partial):** Transfers body and face-group colors, transparency, material channels, embedded textures with their coordinates, `materials.xml` fields, and occurrence and display-state overrides.
+- **Drawings and annotations (Partial):** Transfers sheets, views, curves, clips, layers, texts, and drawing images; 3D notes, dimensions, and hole markers; mass properties, file and node properties, and attachments.
+- **Known gaps:** The source holds no exact B-rep (`EDR-08`), and open shells are not closed or joined (`EDR-19`). Saved views, cameras, section planes, markups, exploded states, and animations are reported, not transferred. Drawings lack trimmed NURBS curves and ellipses with conjugate axes (`EDR-24`) and shaded view images (`EDR-25`), and the axis order of the sheet size is inferred (`EDR-22`). Scene lighting and custom file properties (`EDR-06`) and the faces that a dimension refers to (`EDR-28`) are not read.
 - **Write:** None.
 
 See [`formats/edrawings.md`](formats/edrawings.md) and [`formats/edrawings-open-items.md`](formats/edrawings-open-items.md).
@@ -531,7 +536,7 @@ Connected B-rep from `SAB_DATA` together with typed feature operations, sketch g
 ### Read profile
 
 - **Geometry, assembly, and design (Partial):** Requires `SAB_DATA` and `STEP_DATA` directory entries for a part, or `CONSTITUENTS` and `STEP_DATA` without `SAB_DATA` for an assembly. Decodes planes, cylinders, cones, tori, and B-splines through `cadmpeg-asm` into one body under a root product definition in millimeters. Places assembly components as occurrences, transfers assembly constraints on origin datums and named planar/cylindrical faces as joints, and transfers configurations as design configurations.
-- **Known gaps:** Loft side-face procedural curves/pcurves (`ALB-01`), unmapped feature families and topology-signature selections (`ALB-02`, `ALB-06`, `ALB-07`, `ALB-08`), streams outside `SAB_DATA`/`STEP_DATA` (`ALB-03`), sheet-metal relief codes, flat patterns, and flanges (`ALB-04`), assembly constraints on edges or on faces other than named planar and cylindrical faces (`ALB-09`), component configuration selection on inclusions, and suppressed nested components and moved components of flexible subassemblies (`ALB-11`, `ALB-12`).
+- **Known gaps:** Loft side-face procedural curves/pcurves (`ALB-01`), unmapped feature families and topology-signature selections (`ALB-02`, `ALB-06`, `ALB-07`, `ALB-08`), streams outside `SAB_DATA`/`STEP_DATA` (`ALB-03`), sheet-metal relief codes, flat patterns, and flanges (`ALB-04`), assembly constraints on edges or on faces other than named planar and cylindrical faces (`ALB-09`), the configuration of a part that an inclusion selects where it is not the active one, and suppressed nested components and moved components of flexible subassemblies (`ALB-11`, `ALB-12`).
 - **Write:** None.
 
 See [`formats/alibre.md`](formats/alibre.md) and [`formats/alibre-open-items.md`](formats/alibre-open-items.md).
@@ -629,17 +634,17 @@ Connected neutral B-rep from the container model cache, body and face appearance
 
 ### Known gaps
 
-- **Features and selections:** Plastic features (boss, lip, rest, snap fit) have no neutral IR operation and remain native with their fields ([`formats/solidcraft.md`](formats/solidcraft.md#312-plastic-features) §3.12). Sheet-metal, frame, surface, and remaining unmapped feature families remain native with scalar fields (`solidcraft/history.features-undecoded`), as do variable-radius fillets, path patterns whose copies turn, mirrors that join copies, direction/rail sweeps, rail-stretched lofts, coils on sketch profiles, and model-dependent planes. Patterns about a model face, edge, or construction axis use the stored axis; sweeps retain orientation, twist, and end scale; lofts retain rails ([`formats/solidcraft-open-items.md`](formats/solidcraft-open-items.md) `SC-04`). Edge and face operands remain native persistent-name selections rather than resolved topology.
+- **Features and selections:** Plastic features (boss, lip, rest, snap fit) have no neutral IR operation and remain native with their fields ([`formats/solidcraft.md`](formats/solidcraft.md#312-plastic-features) §3.12). Sheet-metal, frame, surface, and remaining unmapped feature families remain native with scalar fields (`solidcraft/history.features-undecoded`; a field without an option form reports `solidcraft/history.native-value-omitted`), as do variable-radius fillets, path patterns whose copies turn, mirrors that join copies, direction/rail sweeps, rail-stretched lofts, coils on sketch profiles, and model-dependent planes. Patterns about a model face, edge, or construction axis use the stored axis; sweeps retain orientation, twist, and end scale; lofts retain rails ([`formats/solidcraft-open-items.md`](formats/solidcraft-open-items.md) `SC-04`). Edge and face operands remain native persistent-name selections rather than resolved topology.
 - **Earlier format upgrades (`SC-08`):** History from earlier formats runs upgrade steps that affect decoded data, whereas stored-name marking steps (legacy face-name marks and split piece order) are omitted so earlier stored names remain verbatim.
 - **Sketches:** Sketch pattern, arc-length, slot, circle-distance, linear-diameter, offset, pierce, and point-along constraints stay native (`solidcraft/history.sketch-constraint-native`), and constraints on spline control points or ellipse axis ends stay in the retained document. Sketch profiles are not computed. Conics decode as rational quadratics and control splines with knots/weights as NURBS, while periodic splines and fit splines with tangent handles lack sketch entities (`solidcraft/history.sketch-curve-untyped`, `SC-05`). Sketches on a datum or midplane are unplaced (`solidcraft/history.sketch-plane-unresolved`).
 - **Caches and blobs:** Model states prior to the final state are retained undecoded (`solidcraft/cache.model-undecoded`), designs without a cache lack evaluated geometry (`solidcraft/cache.model-absent`), blob payloads remain undecoded (`solidcraft/blob.payload-undecoded`), and drawing containers remain undecoded (`solidcraft/document.drawing-undecoded`).
 - **Assemblies:** Joints snapping to geometry (face or circular-edge centers) and pin-slot, planar, point-on-plane, point-on-line, and line-on-plane joints remain in the retained document (`SC-07`, `solidcraft/assembly.joint-unresolved`), while parallel, perpendicular, and angle joints map to neutral families. Joint links, motion studies, and drive values stay undecoded (`solidcraft/assembly.links-undecoded`), body transfers between components stay native, and edge names are not neutral names.
-- **Surfaces:** Face NURBS-form pcurves are omitted where the face retains its analytic carrier (`solidcraft/geometry.pcurve-omitted`), blend faces retain their net without their definition (`solidcraft/geometry.blend-reduced`), and placed revolution faces without a NURBS form lack a carrier (`solidcraft/geometry.surface-untyped`).
+- **Surfaces:** Face NURBS-form pcurves are omitted where the face retains its analytic carrier (`solidcraft/geometry.pcurve-omitted`), blend, sweep, ball patch, and placed revolution faces retain their net without their definition (`solidcraft/geometry.blend-reduced`, `solidcraft/geometry.sweep-reduced`, `solidcraft/geometry.ball-patch-reduced`, `solidcraft/geometry.revolution-reduced`), and placed revolution faces without a NURBS form lack a carrier (`solidcraft/geometry.surface-untyped`).
 - **Application data and evaluations:** Notes become anchored PMI notes, canvas images become embedded assets (placements stay in the section), and point clouds become placed neutral clouds (segments, triangles, file properties, filters, and display settings stay in the section). Component-wide looks, named views, render setups, metadata, plugin data, browser groups, and other application sections retain per-section identity (`solidcraft/document.section-undecoded`). No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
 
 ### Write and round trip
 
-- **Native write:** An unedited design replays its retained source image byte for byte. Supported parameter-expression edits patch the retained `params` record (repacking a container without its stale `cache/`, reporting `solidcraft/cache.model-stale`). Synthesis writes `solidcraft/87` (container or plain JSON) from neutral CADIR. It leaves out suppressed occurrences, components that only suppressed occurrences reach, and the `Joint` and `Place` features that use them (`solidcraft/writer.suppressed-*`). The kept history becomes STEP imports (`solidcraft/writer.history-step-fallback`) when a kept feature needs an omitted feature or has an unread target after one, or when an omitted feature can change a kept body. `export.lowering` lists editable, frozen, and omitted features and identifies severed links at freeze boundaries (see [`formats/solidcraft-coverage.md`](formats/solidcraft-coverage.md)).
+- **Native write:** An unedited design replays its retained source image byte for byte. Parameter-expression edits patch the retained `params` record (repacking a container without its stale `cache/`, reporting `solidcraft/cache.model-stale`). Another edit of a `solidcraft/87` source is written by synthesis; in a source of an earlier format, `export:edit.dropped` names it. Synthesis writes `solidcraft/87` (container or plain JSON) from neutral CADIR. Sketch curve ends that lie at one place and that the source does not join get a `coincident` constraint (`solidcraft/writer.sketch-joint-assumed`). It leaves out suppressed occurrences, components that only suppressed occurrences reach, and the `Joint` and `Place` features that use them (`solidcraft/writer.suppressed-*`). The kept history becomes STEP imports (`solidcraft/writer.history-step-fallback`) when a kept feature needs an omitted feature or has an unread target after one, or when an omitted feature can change a kept body. `export.lowering` lists editable, frozen, and omitted features and identifies severed links at freeze boundaries (see [`formats/solidcraft-coverage.md`](formats/solidcraft-coverage.md)).
 - **Round trip (Verified):** Edited and generated designs re-decode cleanly and are verified against `solidcraft-cli` ([`scripts/verify-solidcraft-cli.py`](../scripts/verify-solidcraft-cli.py), [`formats/solidcraft-profile.json`](formats/solidcraft-profile.json)).
 
 See [`formats/solidcraft.md`](formats/solidcraft.md), [`formats/solidcraft-coverage.md`](formats/solidcraft-coverage.md), and [`formats/solidcraft-open-items.md`](formats/solidcraft-open-items.md).
@@ -834,7 +839,7 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:writer.face-omitted` | Face with opaque surface or opaque cacheless construction omitted with exclusive topology. |
 | `xt:writer.edge-curve-omitted` | Edge with opaque curve or opaque cacheless construction written without a curve. |
 | `xt:writer.body-kind-restated` | Solid downgraded to sheet after losing a face, or mesh body kind changed between solid and sheet. |
-| `xt:writer.body-omitted` | Body with no remaining faces or no regions/meshes omitted. |
+| `xt:writer.body-omitted` | Body with no remaining faces, no regions/meshes, or shown only by components out of the product omitted. |
 | `xt:writer.open-mesh-assumed` | Open or non-manifold mesh written as a loopless `MESH` face. |
 | `xt:writer.mesh-detail-omitted` | Unsupported mesh details (corner normals, strips, chordal deflection, source object, feature edges, triangle groups, textures, channels, colors) omitted. |
 | `xt:writer.tessellation-omitted` | Tessellation with no `MESH` representation (such as a B-rep tessellation) omitted. |
@@ -843,6 +848,30 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:writer.product-definition-omitted` | Product definitions omitted in an empty bodyless/occurrenceless model. |
 
 See [`formats/parasolid.md`](formats/parasolid.md#31-transmit-files) (§3.1 and §3.2) and [`formats/parasolid-open-items.md`](formats/parasolid-open-items.md).
+
+## Shapr3D `.shapr`
+
+**Container and kernel:** ZIP archive holding a `workspace` SQLite 3 database (with Parasolid neutral-binary transmit payloads in `BodyRevisionBlocks`, `BodyRevisionPartitions`, or `Shapes`) and an optional `.metadata` JSON sidecar.
+
+<!-- generated: dialects shapr3d -->
+
+**Ladder: L0.**
+
+| Dialect             | Read     | Write |
+| ------------------- | -------- | ----- |
+| `shapr3d:workspace` | detected | none  |
+| `shapr3d:unknown`   | refused  | none  |
+
+<!-- /generated: dialects shapr3d -->
+
+Content detection, ZIP container inspection, SQLite 3 header validation, `sqlite_master` catalog and `Settings` extraction, and `.metadata` parsing establish L0. Parasolid body partition decoding, parametric history, and sketch decoding remain open.
+
+### Read profile
+
+- **Container and workspace metadata (Partial):** Detects `.shapr` archives via the `workspace` SQLite 3 signature, lists container members, parses the SQLite 3 header, `sqlite_master` catalog, `Settings` table (both two- and three-column layouts), and optional `.metadata` sidecar into `SourceMeta` attributes, and charges explicit pending losses (`shapr3d/body.decode-pending`, `shapr3d/history.decode-pending`, `shapr3d/sketch.decode-pending`).
+- **Write:** None.
+
+See [`formats/shapr3d.md`](formats/shapr3d.md) and [`formats/shapr3d-open-items.md`](formats/shapr3d-open-items.md).
 
 ## Maintaining these profiles
 

@@ -3,8 +3,8 @@
 //! sets, and their features.
 
 use crate::test_support::test_object_graph::{
-    catalog_stream, entity_table_record_with_definition_and_value, object_graph_from_records,
-    object_graph_record, value_block_stream,
+    catalog_stream, entity_table_record_with_definition_and_value, inline_object_graph_record,
+    object_graph_from_records, object_graph_record, value_block_stream,
 };
 
 /// Zero-based catalog ordinals, so each compact tag is `ordinal + 0x34`.
@@ -34,7 +34,6 @@ pub(crate) const HYBRID_BODY: u8 = 0x3f;
 pub(crate) const PAD: u8 = 0x40;
 pub(crate) const GSM_PLANE: u8 = 0x41;
 pub(crate) const REFERENCE_PLANES: u8 = 0x42;
-/// The tag of the class that [`stream_with_sketches`] appends to [`CATALOG`].
 pub(crate) const SKETCH: u8 = 0x43;
 
 pub(crate) fn escaped(value: u32) -> Vec<u8> {
@@ -43,22 +42,16 @@ pub(crate) fn escaped(value: u32) -> Vec<u8> {
     bytes
 }
 
-/// One graph of `(entity id, definition prefix, payload)` records followed by
-/// its catalog.
 pub(crate) fn stream(records: &[(u32, Vec<u8>, Vec<u8>)]) -> Vec<u8> {
     stream_with_catalog(records, &CATALOG)
 }
 
-/// [`stream`] whose catalog also names `PRTSketch`, at tag [`SKETCH`].
 pub(crate) fn stream_with_sketches(records: &[(u32, Vec<u8>, Vec<u8>)]) -> Vec<u8> {
     let mut catalog = CATALOG.to_vec();
     catalog.push("PRTSketch");
     stream_with_catalog(records, &catalog)
 }
 
-/// One entity in a synthetic catalog stream, with its object payload, value
-/// payload, and record suffix. A record with a suffix has the lead of a value
-/// record.
 pub(crate) struct ValuedEntity {
     pub(crate) entity_id: u32,
     pub(crate) prefix: Vec<u8>,
@@ -67,7 +60,6 @@ pub(crate) struct ValuedEntity {
     pub(crate) suffix: Vec<u8>,
 }
 
-/// [`stream`] with `catalog` in place of [`CATALOG`].
 pub(crate) fn stream_with_catalog(
     records: &[(u32, Vec<u8>, Vec<u8>)],
     catalog: &[&str],
@@ -87,7 +79,6 @@ pub(crate) fn stream_with_catalog(
     )
 }
 
-/// [`stream_with_catalog`] with an entity value payload beside each object payload.
 pub(crate) fn stream_with_catalog_values(records: &[ValuedEntity], catalog: &[&str]) -> Vec<u8> {
     let heads = records
         .iter()
@@ -96,7 +87,6 @@ pub(crate) fn stream_with_catalog_values(records: &[ValuedEntity], catalog: &[&s
     stream_with_catalog_values_and_heads(records, &heads, catalog)
 }
 
-/// [`stream_with_catalog_values`] with one object-record head per entity.
 pub(crate) fn stream_with_catalog_values_and_heads(
     records: &[ValuedEntity],
     heads: &[Vec<u8>],
@@ -107,9 +97,6 @@ pub(crate) fn stream_with_catalog_values_and_heads(
     bytes
 }
 
-/// [`stream_with_catalog_values`] with the display values `groups` between the
-/// graph and the catalog. A record with a suffix has the lead of a stored
-/// value.
 pub(crate) fn stream_with_value_block(
     records: &[ValuedEntity],
     groups: &[u8],
@@ -119,7 +106,6 @@ pub(crate) fn stream_with_value_block(
     stream_with_value_block_and_heads(records, &heads, groups, catalog)
 }
 
-/// [`stream_with_value_block`] with one object-record head per entity.
 pub(crate) fn stream_with_value_block_and_heads(
     records: &[ValuedEntity],
     heads: &[Vec<u8>],
@@ -132,8 +118,6 @@ pub(crate) fn stream_with_value_block_and_heads(
     bytes
 }
 
-/// The entity records and the object graph of `records`. A record with a suffix
-/// has the lead of a stored value.
 fn graph_stream(records: &[ValuedEntity], heads: &[Vec<u8>]) -> Vec<u8> {
     let mut bytes = Vec::new();
     for record in records {
@@ -164,7 +148,6 @@ pub(crate) fn compact(flags: u8, tag: u8) -> Vec<u8> {
     vec![0x00, flags, tag, tag]
 }
 
-/// Compact prefix whose class is a wide one-based selector.
 pub(crate) fn wide(flags: u8, ordinal: u32) -> Vec<u8> {
     let mut prefix = vec![0x00, flags, 0x32];
     prefix.extend_from_slice(&ordinal.to_le_bytes());
@@ -173,8 +156,6 @@ pub(crate) fn wide(flags: u8, ordinal: u32) -> Vec<u8> {
     prefix
 }
 
-/// A part root listing a plane, a hybrid body, and an empty body, with its
-/// in-work object and main body; the hybrid body lists two pads.
 pub(crate) fn part() -> Vec<(u32, Vec<u8>, Vec<u8>)> {
     let mut root = vec![FTR_LIST, 0x84, 0x81, 0x85];
     root.extend(escaped(0x1000));
@@ -197,15 +178,58 @@ pub(crate) fn part() -> Vec<(u32, Vec<u8>, Vec<u8>)> {
     ]
 }
 
-/// The value that a [`NamedEntity`] stores in its suffix.
+pub(crate) const ANNOTATION_SET: u8 = 0x43;
+
+pub(crate) fn part_with_inline_member(body: &[u8]) -> Vec<u8> {
+    let mut records = part();
+    let root = &mut records[0].2;
+    root[1] += 1;
+    let listed = root
+        .iter()
+        .position(|byte| *byte == CURRENT_FEATURE)
+        .expect("the field after the list");
+    root.splice(listed..listed, [0x89].into_iter().chain(escaped(0x1002)));
+    let mut bytes = Vec::new();
+    let mut objects = Vec::new();
+    for (entity_id, prefix, payload) in &records {
+        bytes.extend(entity_table_record_with_definition_and_value(
+            *entity_id,
+            prefix,
+            &[],
+        ));
+        objects.push(object_graph_record(&[0x12, 0x85, 0x83], payload));
+    }
+    bytes.extend([0x7c, 0x05]);
+    let length = u32::try_from(6 + body.len()).expect("generated 7C05 length");
+    bytes.extend(length.to_le_bytes());
+    bytes.extend(body);
+    bytes.push(0xde);
+    objects.push(inline_object_graph_record(&[
+        0x10,
+        0xfe,
+        0x83,
+        0x82,
+        ANNOTATION_SET,
+        ANNOTATION_SET,
+        0x81,
+        0x81,
+        0x06,
+    ]));
+    bytes.extend(object_graph_from_records(&objects));
+    let mut catalog = CATALOG.to_vec();
+    catalog.push("CATTPSSet");
+    bytes.extend(catalog_stream(&catalog));
+    bytes
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Stored {
     Real(f64),
     Integer(u8),
+    Boolean(bool),
     Text(&'static str),
 }
 
-/// One property of a [`NamedEntity`].
 #[derive(Clone)]
 pub(crate) enum Property {
     Integer(u8),
@@ -215,16 +239,14 @@ pub(crate) enum Property {
     Octets(Vec<u8>),
     Text(&'static str),
     Texts(Vec<&'static str>),
-    /// A list of fields without an item.
     NoFields,
 }
 
-/// One record of a [`named_stream`], by the names of its class, its fields,
-/// and its properties.
 #[derive(Clone)]
 pub(crate) struct NamedEntity {
     pub(crate) entity_id: u8,
     pub(crate) owner: u8,
+    pub(crate) flags: u8,
     pub(crate) class: &'static str,
     pub(crate) second: &'static str,
     pub(crate) fields: Vec<(&'static str, Named)>,
@@ -232,12 +254,12 @@ pub(crate) struct NamedEntity {
     pub(crate) stored: Option<Stored>,
 }
 
-/// The value of one named field.
 #[derive(Clone)]
 pub(crate) enum Named {
     One(u8),
     List(Vec<u8>),
     Roster(Vec<u8>),
+    Member(u8, u32),
     FieldOf(u8, &'static str),
 }
 
@@ -246,6 +268,7 @@ impl NamedEntity {
         Self {
             entity_id,
             owner: 2,
+            flags: 0x08,
             class,
             second: class,
             fields: Vec::new(),
@@ -264,6 +287,11 @@ impl NamedEntity {
         self
     }
 
+    pub(crate) fn flags(mut self, flags: u8) -> Self {
+        self.flags = flags;
+        self
+    }
+
     pub(crate) fn one(mut self, field: &'static str, entity_id: u8) -> Self {
         self.fields.push((field, Named::One(entity_id)));
         self
@@ -274,13 +302,16 @@ impl NamedEntity {
         self
     }
 
-    /// The field `of` of an entity.
+    pub(crate) fn member(mut self, field: &'static str, member: u8, identity: u32) -> Self {
+        self.fields.push((field, Named::Member(member, identity)));
+        self
+    }
+
     pub(crate) fn field_of(mut self, field: &'static str, entity_id: u8, of: &'static str) -> Self {
         self.fields.push((field, Named::FieldOf(entity_id, of)));
         self
     }
 
-    /// A list whose members have null links.
     pub(crate) fn roster(mut self, field: &'static str, entities: &[u8]) -> Self {
         self.fields.push((field, Named::Roster(entities.to_vec())));
         self
@@ -301,7 +332,6 @@ impl NamedEntity {
 struct Names(Vec<&'static str>);
 
 impl Names {
-    /// The one-byte field token of `name`.
     fn token(&mut self, name: &'static str) -> u8 {
         let ordinal = self
             .0
@@ -317,17 +347,14 @@ impl Names {
     }
 }
 
-/// One graph of `records` and the catalog that names them.
 pub(crate) fn named_stream(records: &[NamedEntity]) -> Vec<u8> {
     named_stream_after(&CATALOG[..4], records)
 }
 
-/// [`named_stream`] with a catalog that opens with `catalogManager`.
 pub(crate) fn early_named_stream(records: &[NamedEntity]) -> Vec<u8> {
     named_stream_after(&CATALOG[1..4], records)
 }
 
-/// [`named_stream`] whose catalog opens with `opening`, up to the empty entry.
 fn named_stream_after(opening: &[&'static str], records: &[NamedEntity]) -> Vec<u8> {
     let mut names = Names(opening.to_vec());
     let empty = names.token("");
@@ -348,6 +375,10 @@ fn named_stream_after(opening: &[&'static str], records: &[NamedEntity]) -> Vec<
                         payload.push(0x81 + member);
                         payload.extend(escaped(0x1000 + u32::from(*member)));
                     }
+                }
+                Named::Member(member, identity) => {
+                    payload.extend([0x82, 0x81, 0x81 + member]);
+                    payload.extend(escaped(*identity));
                 }
                 Named::FieldOf(entity_id, of) => {
                     payload.extend([0xfd, 0x81 + entity_id, names.token(of)]);
@@ -416,13 +447,17 @@ fn named_stream_after(opening: &[&'static str], records: &[NamedEntity]) -> Vec<
             Some(Stored::Integer(integer)) => {
                 vec![0x84, 0x9d, 0x82, class, 0x81 + integer, 0x81, 0xdb]
             }
+            Some(Stored::Boolean(value)) => {
+                let token = if value { 0x83 } else { 0x82 };
+                vec![0x84, 0x92, 0x82, class, token, 0x81, 0xdb]
+            }
             Some(Stored::Text(text)) => {
                 vec![0x84, 0x93, 0x82, class, names.token(text), 0x81, 0xdb]
             }
         };
         entities.push(ValuedEntity {
             entity_id: u32::from(record.entity_id),
-            prefix: vec![0x00, 0x08, class, names.token(record.second)],
+            prefix: vec![0x00, record.flags, class, names.token(record.second)],
             payload,
             value,
             suffix,
@@ -432,13 +467,10 @@ fn named_stream_after(opening: &[&'static str], records: &[NamedEntity]) -> Vec<
     stream_with_catalog_values_and_heads(&entities, &heads, &names.0)
 }
 
-/// A part of one body, entity 3, that lists `members`. The root is entity 2
-/// and lists the plane that is entity 4.
 pub(crate) fn named_part(members: &[u8], records: Vec<NamedEntity>) -> Vec<u8> {
     named_stream(&part_records(members, records))
 }
 
-/// The records of [`named_part`].
 pub(crate) fn part_records(members: &[u8], records: Vec<NamedEntity>) -> Vec<NamedEntity> {
     let mut all = vec![
         NamedEntity::new(2, "MechanicalPart")
@@ -454,7 +486,6 @@ pub(crate) fn part_records(members: &[u8], records: Vec<NamedEntity>) -> Vec<Nam
     all
 }
 
-/// [`CATALOG`] and the entries that [`displayed_part`] uses.
 pub(crate) const DISPLAY_CATALOG: [&str; 30] = [
     "CATCatalogManager",
     "catalogManager",
@@ -493,7 +524,6 @@ const MM_ALIAS: u8 = 0x45;
 pub(crate) const VP_GLOBAL: u8 = 0x46;
 pub(crate) const VP_MESH: u8 = 0x47;
 pub(crate) const VP_LINE: u8 = 0x48;
-pub(crate) const VP_ASM: u8 = 0x50;
 pub(crate) const VP_EDGE: u8 = 0x51;
 const MATERIAL_LITERAL: u8 = 0x49;
 const STRING: u8 = 0x4a;
@@ -503,7 +533,6 @@ const WALL: u8 = 0x4d;
 const STEEL: u8 = 0x4e;
 const IMPORT: u8 = 0x4f;
 
-/// The entities of [`displayed_part`] in stored order.
 pub(crate) const DISPLAYED: [u32; 8] = [2, 3, 5, 6, 7, 8, 9, 11];
 
 /// The value `<type byte 84> <bytes>` of the property `key`.
@@ -512,11 +541,6 @@ pub(crate) fn display_value(key: u8, bytes: &[u8]) -> Vec<u8> {
     [&[key, 0x8e, code, 0x84], bytes].concat()
 }
 
-/// A part whose root lists the main body 3 (alias `Rotor`), the geometrical
-/// set 7 (second field `Wall`), and the unnamed body 8. Body 3 lists the
-/// import 5 and body 8 the import 6, each with the second field `Import1`.
-/// Set 7 lists the unnamed set 9. `material_owner` selects record 11, the
-/// material name `Steel`. `properties` holds the display values of an entity.
 pub(crate) fn displayed_part(
     material_owner: Option<u32>,
     properties: &[(u32, &[Vec<u8>])],

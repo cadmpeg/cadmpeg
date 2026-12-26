@@ -40,7 +40,6 @@ fn admit_parser(
 struct Meta<'a> {
     kinds: HashMap<u64, Vec<&'a str>>,
     timelines: BTreeMap<u64, String>,
-    /// Timeline entities whose registration the decoder reports as unread.
     unregistered: bool,
 }
 
@@ -55,8 +54,6 @@ fn metadata<'a>(
         budget.check()?;
         let guid = registration.type_guid.as_str();
         let is_timeline = guid.eq_ignore_ascii_case(FEATURE_TIMELINE_TYPE_GUID);
-        // The decoder reports a timeline of an unsupported version, an incompatible
-        // registration or an unrepresentable class tag as unread and reads the rest.
         let readable = !is_timeline
             || (FEATURE_TIMELINE_TYPE_VERSIONS.contains(&registration.version)
                 && is_supported_feature_timeline_type(registration));
@@ -65,12 +62,9 @@ fn metadata<'a>(
             budget.retain(160)?;
             kinds.entry(*id).or_default().push(guid);
             if is_timeline {
-                let class = u64_from_index(ordinal)
-                    .checked_add(256)
-                    .filter(|class| *class <= 999);
-                match class {
+                match cadmpeg_f3d_native::records::references::row_tag(ordinal) {
                     Some(class) if readable => {
-                        timelines.insert(*id, class.to_string());
+                        timelines.insert(*id, class.into());
                     }
                     _ => unregistered = true,
                 }
@@ -102,7 +96,6 @@ fn timeline(
         0,
         &meta.kinds,
     ) else {
-        // The decoder reports a record that misses its exact frame as unread.
         return Ok(false);
     };
     budget.check()?;
@@ -119,9 +112,9 @@ fn timeline(
                 .len()
                 .checked_sub(at)
                 .ok_or_else(|| malformed("Fusion timeline item offset"))?
-                .min(crate::bytes::TYPED_LOCAL_REFERENCE_LEN),
+                .min(cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN),
         ))?;
-        let reference = crate::bytes::take_reference(source.window(), &mut at)
+        let reference = cadmpeg_f3d_native::bytes::take_reference(source.window(), &mut at)
             .ok_or_else(|| malformed("Fusion timeline reference"))?;
         let target = local_reference(&reference, &meta.kinds)
             .ok_or_else(|| malformed("Fusion timeline local reference"))?;
@@ -132,7 +125,7 @@ fn timeline(
             budget.depth(depth.checked_add(1).ok_or(StopReason::NestingDepth)?)?;
             return Err(malformed("Fusion timeline references itself"));
         }
-        let mut kind: Option<crate::records::feature::scope::DesignFeatureKind> = None;
+        let mut kind: Option<cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind> = None;
         if let Some(registered) = meta.kinds.get(&target) {
             for guid in registered {
                 budget.check()?;
@@ -158,7 +151,7 @@ fn timeline(
             visit,
             kind.as_ref().map_or(
                 "unknown",
-                crate::records::feature::scope::DesignFeatureKind::as_str,
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::as_str,
             ),
         )?;
     }
@@ -186,7 +179,6 @@ fn document(
             budget.depth(nested_depth)?;
             scan.declared_size(budget, &entry.name, entry.declared_size)?;
             let bytes = archive.open(entry.ordinal)?;
-            // The decoder reports a member without a readable timeline and continues.
             if document(
                 budget.view(&bytes)?,
                 budget,
@@ -251,7 +243,6 @@ fn document(
                 continue;
             };
             if ids.get(&id) != Some(&1) {
-                // No unique primary record-index entry: unread in the decoder.
                 *unread = true;
                 continue;
             }
@@ -297,7 +288,6 @@ impl crate::F3dCodec {
         let mut unread = false;
         let result = document(input, budget, &mut scan, 1, true, &mut unread).and_then(|found| {
             if unread {
-                // Readable rows stay listed; the listing is not claimed complete.
                 Err(malformed("Fusion timeline records are unread"))
             } else if found {
                 scan.complete();

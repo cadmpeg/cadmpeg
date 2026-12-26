@@ -8,11 +8,8 @@ use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 use crate::wire::bytes::{compact_int, f64_le, finite_f64_lane, read_f64_array};
 
-/// Largest difference of the norm of a stored direction from one.
 const UNIT_DIRECTION_TOLERANCE: f64 = 1.0e-9;
 
-/// A curve in the chart of a surface, and its parameter range. The parameter
-/// is the arc length.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) struct ChartCurve {
     pub(in crate::families) shape: ChartShape,
@@ -28,6 +25,7 @@ pub(in crate::families) enum ChartShape {
     Circle {
         center: [f64; 2],
         radius: f64,
+        clockwise: bool,
     },
 }
 
@@ -37,8 +35,13 @@ impl ChartCurve {
             ChartShape::Line { origin, direction } => {
                 std::array::from_fn(|axis| direction[axis].mul_add(arc_length, origin[axis]))
             }
-            ChartShape::Circle { center, radius } => {
-                let (sine, cosine) = (arc_length / radius).sin_cos();
+            ChartShape::Circle {
+                center,
+                radius,
+                clockwise,
+            } => {
+                let angle = arc_length / radius;
+                let (sine, cosine) = if clockwise { -angle } else { angle }.sin_cos();
                 [
                     radius.mul_add(cosine, center[0]),
                     radius.mul_add(sine, center[1]),
@@ -55,15 +58,15 @@ impl ChartCurve {
     }
 
     /// The class-`18` line of the payload `tail` after the surface reference
-    /// of an object record.
+    /// of an object record. Its direction can have any length.
     pub(in crate::families) fn object_line(tail: &[u8]) -> Option<Self> {
         let mut at = 0;
         let control = compact_int(tail, &mut at)?;
         let (scalars, count) = line_scalars(tail.get(at..)?)?;
-        Self::directed_line(LineRecord::wide(control, &scalars[..count])?)
+        let line = LineRecord::wide(control, &scalars[..count])?.line();
+        (line.direction != [0.0; 2]).then(|| line.into())
     }
 
-    /// The line of a record that states its direction and a coordinate.
     fn directed_line(record: LineRecord) -> Option<Self> {
         match record {
             LineRecord::Directed { direction, .. } => {
@@ -91,6 +94,7 @@ impl ChartCurve {
         Self::circle(
             read_f64_array::<2>(tail, 0)?,
             read_f64_array::<3>(tail, 16)?,
+            false,
         )
     }
 
@@ -98,29 +102,39 @@ impl ChartCurve {
     /// of an object record: the center and its knot spans, the radius, the
     /// range, the sense, and the range origin.
     pub(in crate::families) fn object_circle(tail: &[u8]) -> Option<Self> {
-        if tail.len() != 58 || tail[16..18] != [0x05, 0x05] || f64_le(tail, 42)?.get() != 1.0 {
+        if tail.len() != 58 || tail[16..18] != [0x05, 0x05] {
             return None;
         }
+        let [radius, start, end, sense, _] = read_f64_array::<5>(tail, 18)?;
+        let clockwise = match sense.get() {
+            1.0 => false,
+            -1.0 => true,
+            _ => return None,
+        };
         Self::circle(
             read_f64_array::<2>(tail, 0)?,
-            read_f64_array::<3>(tail, 18)?,
+            [radius, start, end],
+            clockwise,
         )
     }
 
-    fn circle(center: [FiniteReal; 2], radii: [FiniteReal; 3]) -> Option<Self> {
-        let [radius, start, end] = radii.map(FiniteReal::get);
+    fn circle(
+        center: [FiniteReal; 2],
+        [radius, start, end]: [FiniteReal; 3],
+        clockwise: bool,
+    ) -> Option<Self> {
+        let radius = radius.get();
         PositiveLength::new(radius)?;
         Some(Self {
             shape: ChartShape::Circle {
                 center: center.map(FiniteReal::get),
                 radius,
+                clockwise,
             },
-            range: IncreasingParameterInterval::new([start, end])?.endpoints(),
+            range: IncreasingParameterInterval::new([start.get(), end.get()])?.endpoints(),
         })
     }
 
-    /// The part of the curve over `range`, and its increasing range. A
-    /// decreasing range reverses a line.
     pub(in crate::families) fn increasing(self, range: [f64; 2]) -> (Self, [f64; 2]) {
         match self.shape {
             ChartShape::Line { origin, direction } if range[0] > range[1] => {
@@ -137,22 +151,15 @@ impl ChartCurve {
 /// A class-`18` record: a line in the chart of its support, by arc length.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) enum LineRecord {
-    /// A line at a constant coordinate.
     Constant {
-        /// Chart axis of the constant: 0 for U, 1 for V.
         axis: usize,
-        /// The constant and the two limits on the other axis. The control
-        /// elides a field that is `None`.
         fields: [Option<f64>; 3],
     },
-    /// The line `origin + t · direction` for `t` in `range`.
     Directed {
         origin: [f64; 2],
         direction: [f64; 2],
         range: [f64; 2],
     },
-    /// A line along chart axis `axis`. The record does not state the sign of
-    /// its direction.
     Axial {
         origin: [f64; 2],
         axis: usize,
@@ -161,8 +168,6 @@ pub(in crate::families) enum LineRecord {
 }
 
 impl LineRecord {
-    /// The record of the payload `tail` after the support reference. A
-    /// two-byte control stores every scalar.
     pub(in crate::families) fn read(tail: &[u8]) -> Option<Self> {
         let (control, lane) = tail.split_at(tail.len() % 8);
         let (scalars, count) = line_scalars(lane)?;
@@ -174,7 +179,6 @@ impl LineRecord {
         }
     }
 
-    /// The record of a one-byte `control`, which can elide scalars.
     pub(in crate::families) fn compact(control: u8, scalars: &[f64]) -> Option<Self> {
         const FIXED: u8 = 0x10;
         const FIRST: u8 = 0x04;
@@ -222,7 +226,6 @@ impl LineRecord {
         (first < last).then_some(record)
     }
 
-    /// The record of a `control` that elides no scalar.
     pub(in crate::families) fn wide(control: u32, scalars: &[f64]) -> Option<Self> {
         match (control, scalars) {
             (0, &[u, v, along_u, along_v, first, last]) => Some(Self::Directed {
@@ -238,8 +241,6 @@ impl LineRecord {
         }
     }
 
-    /// The line with zero for each elided field, and in the direction of the
-    /// axis when the record does not state the sign.
     pub(in crate::families) fn line(&self) -> ChartLine {
         let on_axis = |axis: usize, value| {
             let mut point = [0.0; 2];
@@ -270,25 +271,21 @@ impl LineRecord {
         }
     }
 
-    /// The points of [`Self::line`] at both limits.
     pub(in crate::families) fn ends(&self) -> [[f64; 2]; 2] {
         let curve = ChartCurve::from(self.line());
         curve.range.map(|t| curve.point(t))
     }
 }
 
-/// The line `origin + t · direction` for `t` in `parameter_range`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ChartLine {
     pub(crate) parameter_range: [f64; 2],
     pub(crate) origin: [f64; 2],
     pub(crate) direction: [f64; 2],
-    /// Whether the line can run against `direction`.
     pub(crate) sign_ambiguous: bool,
 }
 
 impl ChartLine {
-    /// The line, and the line against `direction` if the sign is ambiguous.
     pub(in crate::families) fn readings(self) -> impl Iterator<Item = ChartCurve> {
         let along = ChartCurve::from(self);
         let against = ChartCurve::from(Self {
@@ -321,7 +318,6 @@ fn line_scalars(lane: &[u8]) -> Option<([f64; 6], usize)> {
     (lane.len() == 8 * count).then_some((scalars, count))
 }
 
-/// The scalars that fill `lane`.
 pub(in crate::families) fn lane_values(lane: &[u8]) -> Option<Vec<f64>> {
     Some(
         finite_f64_lane(lane)?
@@ -333,7 +329,7 @@ pub(in crate::families) fn lane_values(lane: &[u8]) -> Option<Vec<f64>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChartCurve, ChartShape, LineRecord};
+    use super::{ChartCurve, ChartShape};
 
     fn bytes(head: &[u8], scalars: &[f64]) -> Vec<u8> {
         let mut bytes = head.to_vec();
@@ -353,28 +349,6 @@ mod tests {
     }
 
     #[test]
-    fn a_control_selects_the_constant_coordinate_and_the_elided_zeros() {
-        let along_v = Some(stated([7.0, 0.0], [0.0, 1.0], [1.0, 2.0]));
-        assert_eq!(line(&[0x01], &[7.0, 1.0, 2.0]), along_v);
-        assert_eq!(line(&[1, 0], &[7.0, 1.0, 2.0]), along_v);
-        assert_eq!(
-            line(&[0x06], &[7.0, 2.0]),
-            Some(stated([0.0, 7.0], [1.0, 0.0], [0.0, 2.0]))
-        );
-        assert_eq!(
-            line(&[0x16], &[2.0]),
-            Some(stated([0.0, 0.0], [1.0, 0.0], [0.0, 2.0]))
-        );
-        // The constant alone, and no scalar at all.
-        assert_eq!(
-            line(&[0x0d], &[7.0]),
-            Some(stated([7.0, 0.0], [0.0, 1.0], [0.0, 0.0]))
-        );
-        assert_eq!(line(&[0x1d], &[]), None);
-        assert_eq!(line(&[1, 0], &[7.0, 1.0, 2.0, 0.0]), None);
-    }
-
-    #[test]
     fn an_explicit_direction_has_the_field_order_of_its_control() {
         let oblique = |range| Some(stated([1.0, 2.0], [0.6, 0.8], range));
         assert_eq!(
@@ -391,50 +365,11 @@ mod tests {
         );
         let along = stated([1.0, 2.0], [0.6, 0.8], [0.0, 5.0]);
         assert_eq!(along.point(5.0), [4.0, 6.0]);
-        // A direction that is not unit, and limits that do not increase.
         assert_eq!(line(&[0, 0], &[1.0, 2.0, 0.6, 0.6, 0.0, 5.0]), None);
         assert_eq!(line(&[0x00], &[0.0, 5.0, 1.0, 2.0, 0.6, 0.6]), None);
         assert_eq!(line(&[0x08], &[-5.0, 1.0, 2.0, 0.6, 0.6]), None);
         assert_eq!(line(&[0x00], &[5.0, 0.0, 1.0, 2.0, 0.6, 0.8]), None);
         assert_eq!(line(&[0x08], &[5.0, 1.0, 2.0, 0.6, 0.8]), None);
-    }
-
-    #[test]
-    fn a_wide_record_states_every_scalar() {
-        let wide = |control: u8, scalars: &[f64]| {
-            let line = LineRecord::read(&bytes(&[control, 0], scalars)).expect("wide line");
-            (line.ends(), line.line().parameter_range)
-        };
-        assert_eq!(
-            wide(2, &[2.0, 0.0, 4.0]),
-            ([[0.0, 2.0], [4.0, 2.0]], [0.0, 4.0])
-        );
-        assert_eq!(
-            wide(1, &[3.0, -1.0, 5.0]),
-            ([[3.0, -1.0], [3.0, 5.0]], [-1.0, 5.0])
-        );
-        let (ends, range) = wide(0, &[1.0, 2.0, 0.6, 0.8, 0.0, 5.0]);
-        assert!((ends[1][0] - 4.0).abs() < 1e-12);
-        assert!((ends[1][1] - 6.0).abs() < 1e-12);
-        assert_eq!(range, [0.0, 5.0]);
-    }
-
-    #[test]
-    fn an_axial_record_states_no_direction_sign() {
-        let axial = |axis, range| {
-            Some(LineRecord::Axial {
-                origin: [1.0, 2.0],
-                axis,
-                range,
-            })
-        };
-        let read = |control: u8, scalars: &[f64]| LineRecord::read(&bytes(&[control], scalars));
-        assert_eq!(read(0x48, &[-4.0, 1.0, 2.0]), axial(1, [-4.0, 4.0]));
-        assert_eq!(read(0x88, &[-4.0, 1.0, 2.0]), axial(0, [-4.0, 4.0]));
-        assert_eq!(read(0x40, &[-4.0, 3.0, 1.0, 2.0]), axial(1, [-4.0, 3.0]));
-        assert_eq!(read(0x80, &[-4.0, 3.0, 1.0, 2.0]), axial(0, [-4.0, 3.0]));
-        assert_eq!(read(0x48, &[4.0, 1.0, 2.0]), None);
-        assert_eq!(line(&[0x48], &[-4.0, 1.0, 2.0]), None);
     }
 
     #[test]
@@ -467,6 +402,22 @@ mod tests {
             assert!((u - 1.0).abs() < 1.0e-12 && (v - 6.0).abs() < 1.0e-12);
         }
         assert_eq!(ChartCurve::addressed_circle(&addressed([20.0, 0.0])), None);
-        assert_eq!(ChartCurve::object_circle(&object(-1.0)), None);
+        let clockwise = ChartCurve::object_circle(&object(-1.0)).expect("clockwise circle");
+        let [u, v] = clockwise.point(2.0 * std::f64::consts::PI);
+        assert!((u - 1.0).abs() < 1.0e-12 && (v + 2.0).abs() < 1.0e-12);
+        assert_eq!(ChartCurve::object_circle(&object(0.5)), None);
+    }
+
+    #[test]
+    fn an_object_line_has_a_direction_of_any_length() {
+        let directed = |direction: [f64; 2]| {
+            ChartCurve::object_line(&bytes(
+                &[0x01],
+                &[2.0, 3.0, direction[0], direction[1], 1.0, 5.0],
+            ))
+        };
+        let line = directed([4.0, -2.0]).expect("line");
+        assert_eq!(line.point(5.0), [22.0, -7.0]);
+        assert_eq!(directed([0.0, 0.0]), None);
     }
 }

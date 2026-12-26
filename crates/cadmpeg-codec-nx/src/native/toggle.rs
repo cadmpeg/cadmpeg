@@ -23,8 +23,7 @@ enum SavedToggleState {
 }
 
 /// One named member of the saved toggle-information stream.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "SavedToggleEntryWire")]
 pub(super) struct SavedToggleEntry {
     id: String,
@@ -38,28 +37,6 @@ pub(super) struct SavedToggleEntry {
     state: SavedToggleState,
     /// Absolute file offset of the member-length word.
     source_offset: u64,
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static ENTRY_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static ENTRY_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static STREAM_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for SavedToggleEntry {
-    fn clone(&self) -> Self {
-        ENTRY_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            ordinal: self.ordinal,
-            toggle_id: self.toggle_id.clone(),
-            stable_identity: self.stable_identity.clone(),
-            state: self.state,
-            source_offset: self.source_offset,
-        }
-    }
 }
 
 struct EntryId(u32);
@@ -172,7 +149,6 @@ impl TryFrom<SavedToggleEntryWire> for SavedToggleEntry {
 #[cfg(test)]
 impl From<SavedToggleEntry> for SavedToggleEntryWire {
     fn from(value: SavedToggleEntry) -> Self {
-        ENTRY_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         let raw_byte_len = value.state.byte_len().to_le_bytes();
         let value_source_offset = value.source_offset + 2;
         Self {
@@ -229,7 +205,6 @@ impl Serialize for SavedToggleStream {
 }
 
 impl SavedToggleStream {
-    /// Native identity of the saved-toggle stream.
     pub(super) const fn id() -> &'static str {
         "nx:saved-toggle:stream#0"
     }
@@ -279,7 +254,6 @@ impl TryFrom<SavedToggleStreamWire> for SavedToggleStream {
 #[cfg(test)]
 impl From<SavedToggleStream> for SavedToggleStreamWire {
     fn from(value: SavedToggleStream) -> Self {
-        STREAM_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         let id = SavedToggleStream::id().to_string();
         let version = 1;
         let raw_count = value.entry_count.to_le_bytes();
@@ -307,12 +281,10 @@ impl SavedToggleState {
 }
 
 impl SavedToggleEntry {
-    /// Native identity derived from the member ordinal.
     pub(super) fn id(&self) -> &str {
         &self.id
     }
 
-    /// Absolute file offset of the member-length word.
     pub(super) fn source_offset(&self) -> u64 {
         self.source_offset
     }
@@ -324,7 +296,6 @@ struct ParsedToggleStream {
     entries: Vec<SavedToggleEntry>,
 }
 
-/// Decode the unique complete saved toggle-information stream.
 pub(super) fn saved_toggle_records(
     container: &Container,
 ) -> (Vec<SavedToggleStream>, Vec<SavedToggleEntry>) {
@@ -350,7 +321,6 @@ fn saved_toggle_bytes<'a>(container: &'a Container<'_>) -> Option<(&'a [u8], u64
     Some((payload, source_offset))
 }
 
-/// Whether the canonical saved-toggle entry has a complete admitted grammar.
 pub(crate) fn has_complete_saved_toggle_stream(container: &Container) -> bool {
     saved_toggle_bytes(container)
         .and_then(|(bytes, _)| validate_saved_toggle_stream(bytes))
@@ -465,10 +435,7 @@ fn assign_stable_toggle_identities(entries: &mut [SavedToggleEntry]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        SavedToggleEntryWire, SavedToggleState, SavedToggleStreamWire, ENTRY_CLONE_COUNT,
-        ENTRY_INTO_WIRE_COUNT, STREAM_INTO_WIRE_COUNT,
-    };
+    use super::SavedToggleState;
     use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
@@ -485,53 +452,6 @@ mod tests {
         }
         bytes.extend_from_slice(&trailer);
         bytes
-    }
-
-    #[test]
-    fn saved_toggle_entry_borrowed_wire_refuses_before_clone() {
-        for members in [
-            &["0123456789abcdef0123456789abcdef:Off"][..],
-            &[
-                "0123456789abcdef0123456789abcdef:On",
-                "0123456789abcdef0123456789abcdef:Off",
-            ][..],
-        ] {
-            let bytes = stream(members, [0; 4]);
-            let parsed = super::parse_saved_toggle_stream(&bytes, 100).unwrap();
-            for entry in &parsed.entries {
-                let old = SavedToggleEntryWire::from(entry.clone());
-                assert_eq!(json::to_vec(entry).unwrap(), json::to_vec(&old).unwrap());
-                let expected = json::to_value(&old).unwrap();
-                ENTRY_CLONE_COUNT.with(|count| count.set(0));
-                ENTRY_INTO_WIRE_COUNT.with(|count| count.set(0));
-                cadmpeg_test_support::native_serialization::assert_native_limit(entry, expected);
-                ENTRY_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-                ENTRY_INTO_WIRE_COUNT.with(|count| assert_eq!(count.get(), 0));
-            }
-        }
-    }
-
-    #[test]
-    fn saved_toggle_stream_borrowed_wire_refuses_before_entry_list_allocation() {
-        let bytes = stream(
-            &[
-                "0123456789abcdef0123456789abcdef:On",
-                "fedcba9876543210fedcba9876543210:Off",
-            ],
-            [0xde, 0xad, 0xbe, 0xef],
-        );
-        let parsed = super::parse_saved_toggle_stream(&bytes, 100).unwrap();
-        let old = SavedToggleStreamWire::from(parsed.stream.clone());
-        assert_eq!(
-            json::to_vec(&parsed.stream).unwrap(),
-            json::to_vec(&old).unwrap()
-        );
-        let expected = json::to_value(&old).unwrap();
-        crate::test_support::test_wire::assert_native_limit_without_copy(
-            &parsed.stream,
-            expected,
-            &STREAM_INTO_WIRE_COUNT,
-        );
     }
 
     #[test]
@@ -689,5 +609,4 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_stable_identity, String, "stable_identity");

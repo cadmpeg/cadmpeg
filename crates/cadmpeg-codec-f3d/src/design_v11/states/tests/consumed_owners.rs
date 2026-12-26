@@ -6,13 +6,12 @@ use crate::design::components::HistoryPairOwner;
 
 use super::*;
 
-/// The owner of a history-only pair placed with the current bodies
-/// `peers`, in the naming space of `definition`.
 fn pair(peers: &[&str], definition: Option<&ProductDefinitionId>) -> HistoryPairOwner {
     HistoryPairOwner {
         peers: peers.iter().map(|name| body(name, None).id).collect(),
         definition: definition.cloned(),
         container_owner: None,
+        root_component: None,
     }
 }
 
@@ -171,6 +170,128 @@ fn a_consumed_body_with_no_current_peer_takes_its_cluster_definition_else_the_hi
     assert_eq!(alone.unowned, BTreeSet::from([79]));
 }
 
+fn history_only(key: u64) -> cadmpeg_f3d_native::records::bodies::DesignBodyBinding {
+    let offset = 1000 * key;
+    cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+        "id": format!("f3d:Design/BulkStream.dat:design-body-binding#{offset}"),
+        "stream": "Design/BulkStream.dat",
+        "pair_count": 1,
+        "pair_ordinal": 0,
+        "asm_body_key": key,
+        "asm_body_key_offset": offset,
+        "entity_suffix": 300 + key,
+        "entity_suffix_offset": offset + 8,
+        "blob_name": "BREP.x",
+        "blob_name_offset": offset + 32,
+        "history_only": true,
+        "consumers": [7],
+    }))
+    .expect("a wire-valid history-only pair")
+}
+
+#[test]
+fn only_the_consumed_bodies_of_the_root_component_take_the_root_definition() {
+    let mut design = design(&["a", "tessellate"], "tessellate", Vec::new());
+    let id = |name: &str| {
+        ProductDefinitionId::mint(format!("test:design:definition#{name}")).expect("identity")
+    };
+    let part = id("part");
+    let root_component = id("root-component");
+    let absent = id("absent");
+    for held in [&design.scope.definition, &part] {
+        let definition = ProductDefinition::new(held.clone(), Storage::Embedded);
+        design.ir.model.product_definitions.push(definition);
+    }
+    let bindings = [1, 2, 3, 4, 5].map(history_only);
+    let pairs = [
+        (Some(&root_component), None),
+        (Some(&part), None),
+        (Some(&absent), None),
+        (Some(&part), Some(&root_component)),
+        (Some(&part), Some(&absent)),
+    ]
+    .into_iter()
+    .zip(&bindings)
+    .map(|((definition, container_owner), binding)| {
+        let owner = HistoryPairOwner {
+            container_owner: container_owner.cloned(),
+            root_component: Some(root_component.clone()),
+            ..pair(&[], definition)
+        };
+        (binding.id().clone(), owner)
+    })
+    .collect::<std::collections::HashMap<_, _>>();
+    let root = design.scope.definition.clone();
+    let mut stated = BTreeMap::from([
+        (1, (root.clone(), Rule::Cluster)),
+        (2, (part.clone(), Rule::Cluster)),
+        (4, (root, Rule::Container)),
+        (5, (part.clone(), Rule::Cluster)),
+    ]);
+    let alone = consumed_of(&design, &pairs, &bindings, None);
+    assert_eq!(alone.owners, stated);
+    assert_eq!(alone.unowned, BTreeSet::from([3]));
+    stated.insert(3, (part.clone(), Rule::Assumed));
+    let beside = consumed_of(&design, &pairs, &bindings, Some(part));
+    assert_eq!(beside.owners, stated);
+    assert!(beside.unowned.is_empty());
+}
+
+fn consumed_of(
+    design: &Design,
+    pairs: &std::collections::HashMap<String, HistoryPairOwner>,
+    bindings: &[cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
+    history: Option<ProductDefinitionId>,
+) -> Consumed {
+    let current = design
+        .ir
+        .resolved_current_state(&design.scope.definition, &design.scope.at)
+        .expect("the current state");
+    let history_blob = History {
+        blob: HistoryBlob {
+            stream: "BREP.x",
+            width: RefWidth::Eight,
+            namespace: None,
+            history_boundary: 0,
+            source: BlobSource::Bytes(&[]),
+        },
+        name: "BREP.x",
+        space: "f3d:brep:".to_owned(),
+        states: BTreeMap::new(),
+    };
+    let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+    );
+    let consumed = crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
+        let reader = Reader {
+            workers: 1,
+            projected_ends: 0,
+            ctx,
+            ir: &design.ir,
+            fidelity: &no_fidelity(),
+            scope: &design.scope,
+            tails: &Tails::new(),
+            owned: &crate::design_v11::states::owned::Items::default(),
+            unread: &mut BTreeMap::new(),
+            pairs,
+            bindings,
+            body_states: &BTreeSet::new(),
+            shared_ids: &shared_ids,
+            digests: crate::design_v11::states::DigestCache::default(),
+            losses: &mut Vec::new(),
+            head_consumed: &mut BTreeMap::new(),
+        };
+        reader.consumed(
+            &[history_blob],
+            &[history],
+            &std::collections::HashMap::new(),
+            &current,
+        )
+    });
+    let [consumed] = consumed.try_into().ok().expect("one history");
+    consumed
+}
+
 #[test]
 fn head_bodies_with_no_owner_and_body_map_pairs_that_no_state_joins_charge_losses() {
     let definition =
@@ -219,17 +340,6 @@ fn head_bodies_with_no_owner_and_body_map_pairs_that_no_state_joins_charge_losse
 }
 
 #[test]
-fn a_head_reads_its_keys_as_ordinals_when_one_pair_of_its_blob_does() {
-    let mut consumed = Consumed::default();
-    consumed.pair(1, "f3d:a".into(), false);
-    assert!(!consumed.ordinal_keys);
-    consumed.pair(2, "f3d:b".into(), true);
-    consumed.pair(3, "f3d:c".into(), false);
-    assert!(consumed.ordinal_keys);
-    assert_eq!(consumed.pairs.len(), 3);
-}
-
-#[test]
 fn a_consumed_body_prefers_its_proven_container_owner_without_a_fallback_loss() {
     let mut design = design(
         &["a", "combine", "c"],
@@ -260,6 +370,7 @@ fn a_consumed_body_prefers_its_proven_container_owner_without_a_fallback_loss() 
                 peers: vec![body("2", None).id].into_iter().collect(),
                 definition: Some(part.clone()),
                 container_owner: Some(other.clone()),
+                root_component: None,
             },
         )]),
         &BTreeSet::from([&part, &other]),

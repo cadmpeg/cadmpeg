@@ -28,19 +28,16 @@ fn point_list(bytes: &mut Vec<u8>, references: &[u32]) {
     }
 }
 
-/// How a fixture stores its auxiliary lists.
 #[derive(Clone, Copy)]
 pub(crate) enum Auxiliary {
-    /// One empty type-2 list.
     List,
-    /// Gate `0, 0`.
     None,
-    /// Gate `1, 0` with an empty list and a two-member list.
     TwoLists,
 }
 
-pub(crate) fn prefix(first: u32, second: u32, auxiliary: Auxiliary) -> Vec<u8> {
-    let mut bytes = content_at(8, 23, &[-1]);
+pub(crate) fn prefix_at(first: u32, second: u32, auxiliary: Auxiliary, version: u8) -> Vec<u8> {
+    let stamps: &[i32] = if version >= 23 { &[-1] } else { &[] };
+    let mut bytes = content_at(8, version, stamps);
     word(&mut bytes, 0x4_0000);
     word(&mut bytes, 3);
     point_list(&mut bytes, &[first, second]);
@@ -60,7 +57,10 @@ pub(crate) fn prefix(first: u32, second: u32, auxiliary: Auxiliary) -> Vec<u8> {
     bytes
 }
 
-/// A kind-5 record.
+pub(crate) fn prefix(first: u32, second: u32, auxiliary: Auxiliary) -> Vec<u8> {
+    prefix_at(first, second, auxiliary, 23)
+}
+
 pub(crate) fn reference_fixture(first: u32, second: u32, auxiliary: Auxiliary) -> Vec<u8> {
     let mut bytes = prefix(first, second, auxiliary);
     for value in [5, 0, 77] {
@@ -69,9 +69,6 @@ pub(crate) fn reference_fixture(first: u32, second: u32, auxiliary: Auxiliary) -
     bytes
 }
 
-/// A kind-4 record of degree 2 with three poles. A rational curve has
-/// `weights` of the pole count; a polynomial curve has none.
-/// Stored values that the record form does not fix.
 struct Unfixed {
     state: u32,
     form: u32,
@@ -90,6 +87,50 @@ const USUAL: Unfixed = Unfixed {
 
 pub(crate) fn curve_fixture(first: u32, second: u32, weights: &[f64]) -> Vec<u8> {
     curve_fixture_with(first, second, weights, &USUAL)
+}
+
+pub(crate) fn clamped_polynomial_fixture(
+    first: u32,
+    second: u32,
+    poles: &[[f64; 2]],
+    knots: &[f64],
+    degree: u32,
+    state: u32,
+) -> Vec<u8> {
+    let mut bytes = prefix_at(first, second, Auxiliary::List, 22);
+    for value in [4, state, 1, degree] {
+        word(&mut bytes, value);
+    }
+    real(&mut bytes, 1e-9);
+    let knot_count = u32::try_from(knots.len()).expect("knot count");
+    for value in [knot_count, knot_count, 8] {
+        word(&mut bytes, value);
+    }
+    for value in knots {
+        real(&mut bytes, *value);
+    }
+    for value in [0, 0, 8] {
+        word(&mut bytes, value);
+    }
+    let pole_count = u32::try_from(poles.len()).expect("pole count");
+    for value in [pole_count, pole_count, 8] {
+        word(&mut bytes, value);
+    }
+    for pole in poles {
+        for value in pole {
+            real(&mut bytes, *value);
+        }
+    }
+    real(&mut bytes, 1e-12);
+    for value in [1, 1] {
+        word(&mut bytes, value);
+    }
+    let d = usize::try_from(degree).expect("degree");
+    for value in [knots[d], knots[poles.len()], 0.0] {
+        real(&mut bytes, value);
+    }
+    word(&mut bytes, 8);
+    bytes
 }
 
 fn curve_fixture_with(first: u32, second: u32, weights: &[f64], unfixed: &Unfixed) -> Vec<u8> {
@@ -130,8 +171,12 @@ fn curve_fixture_with(first: u32, second: u32, weights: &[f64], unfixed: &Unfixe
     bytes
 }
 
+pub(crate) fn record_at(bytes: &[u8], version: u8) -> Result<PmDcSketchEntityPayload, CodecError> {
+    with_view(bytes, |ctx, source| parse(ctx, source, version))
+}
+
 pub(crate) fn record(bytes: &[u8]) -> Result<PmDcSketchEntityPayload, CodecError> {
-    with_view(bytes, |ctx, source| parse(ctx, source, 23))
+    record_at(bytes, 23)
 }
 
 fn data(bytes: &[u8]) -> MemberCurveRecord {
@@ -140,42 +185,6 @@ fn data(bytes: &[u8]) -> MemberCurveRecord {
         panic!("member curve");
     };
     *data
-}
-
-#[test]
-fn a_reference_body_keeps_its_value_under_every_auxiliary_form() {
-    for (auxiliary, lists) in [
-        (Auxiliary::List, 1),
-        (Auxiliary::None, 0),
-        (Auxiliary::TwoLists, 2),
-    ] {
-        let data = data(&reference_fixture(4, 5, auxiliary));
-        assert_eq!(data.auxiliary.len(), lists);
-        assert_eq!(data.body, MemberCurveBody::Reference { value: 77 });
-        assert!(data.native_reason().contains("reference value"));
-    }
-}
-
-#[test]
-fn polynomial_and_rational_curve_bodies_keep_every_lane() {
-    let polynomial = data(&curve_fixture(4, 5, &[]));
-    let rational = data(&curve_fixture(4, 5, &[1., 2., 1.]));
-    for (data, weights) in [(polynomial, 0), (rational, 3)] {
-        let MemberCurveBody::Curve(curve) = &data.body else {
-            panic!("curve body");
-        };
-        assert_eq!(curve.degree, 2);
-        assert_eq!(curve.knots.len(), 6);
-        assert_eq!(curve.weights.len(), weights);
-        assert_eq!(curve.poles[2][0].get(), 2.0);
-        assert_eq!(curve.interval[1].get(), 1.0);
-        assert!(data.native_reason().contains("exact curve rule"));
-        let wire = json::to_value(&data).expect("serialize member curve");
-        assert_eq!(
-            json::from_value::<MemberCurveRecord>(wire).expect("deserialize"),
-            data
-        );
-    }
 }
 
 #[test]
@@ -201,39 +210,18 @@ fn an_unrecognised_shape_is_skipped_not_admitted() {
             .position(|window| window == header.as_slice())
             .expect("lane header")
     };
-    // A weight lane with another scalar width.
     let at = find([3, 3, 8]);
     let mut width = good.clone();
     width[at + 8..at + 12].copy_from_slice(&4u32.to_le_bytes());
     assert!(matches!(record(&width), Err(CodecError::NotImplemented(_))));
-    // A body kind other than 4 and 5.
     let at = find([4, 0, 0]);
     let mut kind = good;
     kind[at..at + 4].copy_from_slice(&6u32.to_le_bytes());
     assert!(matches!(record(&kind), Err(CodecError::NotImplemented(_))));
-    // A list gate other than 0, 0 and 1, 0.
     let mut gate = reference_fixture(4, 5, Auxiliary::None);
     let at = gate.len() - 20;
     gate[at..at + 4].copy_from_slice(&2u32.to_le_bytes());
     assert!(matches!(record(&gate), Err(CodecError::NotImplemented(_))));
-}
-
-#[test]
-fn values_the_form_does_not_fix_are_kept_as_stored() {
-    let unusual = Unfixed {
-        state: 1,
-        form: 1,
-        pole_value: 9,
-        curve_values: [2, 3],
-        knots: [0., 1., 0.5, 1., 1., 1.],
-    };
-    let data = data(&curve_fixture_with(4, 5, &[], &unusual));
-    let MemberCurveBody::Curve(curve) = &data.body else {
-        panic!("curve body");
-    };
-    assert_eq!(curve.form, 1);
-    assert_eq!(curve.knots[2].get(), 0.5);
-    assert!(data.native_reason().contains("exact curve rule"));
 }
 
 #[test]

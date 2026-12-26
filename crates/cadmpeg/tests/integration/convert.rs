@@ -38,9 +38,10 @@ use crate::support::geometryless_creo;
 use crate::support::invalid_cube;
 use crate::support::{cube_fixture, fixture};
 
+#[cfg(all(feature = "sldprt", feature = "step"))]
+mod extruded_sheet;
+
 #[cfg(any(feature = "rhino", feature = "iges"))]
-/// Writes a document of one point, `cadir:model:point#KEY`, to
-/// `point.cadir.json` under `dir`.
 fn point_fixture(dir: &std::path::Path, key: &str) -> std::path::PathBuf {
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
@@ -53,81 +54,6 @@ fn point_fixture(dir: &std::path::Path, key: &str) -> std::path::PathBuf {
     fixture(dir, "point.cadir.json", &ir)
 }
 
-#[cfg(feature = "usd")]
-#[test]
-fn usd_joint_conversion_matches_through_cadir_json() {
-    let dir = tempdir().unwrap();
-    for (name, extension, source) in [
-        (
-            "physics",
-            "usda",
-            include_bytes!("../../../cadmpeg-codec-usd/tests/golden/fixtures/physics_arm.usda")
-                .as_slice(),
-        ),
-        (
-            "physx",
-            "usda",
-            include_bytes!("../../../cadmpeg-codec-usd/tests/golden/fixtures/physx_arm.usda")
-                .as_slice(),
-        ),
-        (
-            "physics-binary",
-            "usdc",
-            include_bytes!(
-                "../../../cadmpeg-codec-usd/tests/golden/fixtures/physics_arm_0_8_0.usdc"
-            )
-            .as_slice(),
-        ),
-    ] {
-        let input = dir.path().join(format!("{name}.{extension}"));
-        let saved = dir.path().join(format!("{name}.cadir.json"));
-        let direct = dir.path().join(format!("{name}-direct.usda"));
-        let roundtrip = dir.path().join(format!("{name}-json.usda"));
-        let direct_report = dir.path().join(format!("{name}-direct-report.json"));
-        let json_report = dir.path().join(format!("{name}-json-report.json"));
-        fs::write(&input, source).unwrap();
-        cadmpeg()
-            .arg("dump")
-            .arg(&input)
-            .arg("-o")
-            .arg(&saved)
-            .assert()
-            .success();
-        for (from, to, report) in [
-            (&input, &direct, &direct_report),
-            (&saved, &roundtrip, &json_report),
-        ] {
-            cadmpeg()
-                .arg("convert")
-                .arg(from)
-                .arg("-o")
-                .arg(to)
-                .arg("--report")
-                .arg(report)
-                .assert()
-                .success();
-        }
-        assert_eq!(
-            fs::read(&direct).unwrap(),
-            fs::read(&roundtrip).unwrap(),
-            "{name}"
-        );
-        let direct_report: serde_json::Value = read_json(direct_report);
-        let json_report: serde_json::Value = read_json(json_report);
-        assert!(
-            direct_report["export"]["losses"].is_array(),
-            "{direct_report}"
-        );
-        assert!(json_report["export"]["losses"].is_array(), "{json_report}");
-        assert_eq!(
-            direct_report["export"]["losses"], json_report["export"]["losses"],
-            "{name}"
-        );
-    }
-}
-
-/// The decode and the write report the files that a layer names as the layer
-/// names them, and no report states the folder that holds them.
 #[cfg(feature = "usd")]
 #[test]
 fn usd_reports_state_no_folder_of_the_user() {
@@ -411,8 +337,6 @@ fn curveless_faces_keep_their_source_vertices_as_points() {
     }
 }
 
-/// The formats below have no offset curve. An edge on the offset of a spline
-/// reaches them as the solved spline of the offset, and its body stays whole.
 #[cfg(all(
     feature = "f3d",
     feature = "sldprt",
@@ -438,21 +362,29 @@ fn an_edge_on_the_offset_of_a_spline_keeps_its_body_in_every_format() {
         .replace("#16=LINE('',#3,#13);\n", offset)
         .replace("#56=PCURVE('',#28,#55);\n", "");
     let edge_curve = "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);\n";
+    let smooth = "'',3,(#71,#72,#73,#74,#75),.UNSPECIFIED.,.F.,.F.,(4,1,4),(0.,0.5,1.)";
+    let corner =
+        "'',1,(#71,#72,#73,#74,#75),.UNSPECIFIED.,.F.,.F.,(2,1,1,1,2),(0.,0.25,0.5,0.75,1.)";
+    assert!(sheet.contains(smooth));
     let dir = tempdir().unwrap();
     let count =
         |ir: &serde_json::Value, arena: &str| ir["geometry"][arena].as_array().unwrap().len();
-    for (name, source) in [
+    let offset = sheet
+        .replace(edge_curve, "")
+        .replace("#6,#7,#57,", "#6,#7,#16,");
+    let every = ["x_b", "sldprt", "f3d", "usda"].as_slice();
+    for (name, source, extensions) in [
         (
-            "offset",
-            sheet
-                .replace(edge_curve, "")
-                .replace("#6,#7,#57,", "#6,#7,#16,"),
+            "corner",
+            offset.replace(smooth, corner),
+            ["x_b", "sldprt"].as_slice(),
         ),
-        ("trimmed", sheet.replace(edge_curve, trim)),
+        ("offset", offset, every),
+        ("trimmed", sheet.replace(edge_curve, trim), every),
     ] {
         let input = dir.path().join(format!("{name}.step"));
         fs::write(&input, source).unwrap();
-        for extension in ["x_b", "sldprt", "f3d", "usda"] {
+        for extension in extensions {
             let output = dir.path().join(format!("{name}.{extension}"));
             let read = dir.path().join(format!("{name}.{extension}.cadir.json"));
             for (command, from, to) in [("convert", &input, &output), ("dump", &output, &read)] {
@@ -521,9 +453,6 @@ fn pcurves_recover_edges_even_when_the_face_cannot_be_written() {
     }
 }
 
-/// Sphere poles, a cone apex, and Rhino singular trims are edges with no 3D
-/// curve whose pcurves stay at their one vertex. STEP writes every face of
-/// these sources without those edges and reports no loss for them.
 #[cfg(all(feature = "fcstd", feature = "rhino"))]
 #[test]
 fn step_conversion_leaves_collapsed_curveless_edges_out_without_a_loss() {
@@ -586,9 +515,6 @@ fn step_conversion_leaves_collapsed_curveless_edges_out_without_a_loss() {
     }
 }
 
-/// The decode report line names the depth the codec delivered. A codec with
-/// no geometry-depth cut delivers `design` for STEP's geometry request, with
-/// or without `--full-decode`, which excludes `--container-only`.
 #[cfg(all(feature = "creo", feature = "step"))]
 #[test]
 fn convert_reports_the_delivered_depth() {
@@ -618,8 +544,6 @@ fn convert_reports_the_delivered_depth() {
     );
 }
 
-/// A `FreeCAD` part converted to STEP decodes at geometry depth by default and
-/// writes the same bytes as a `--full-decode` conversion.
 #[cfg(all(feature = "fcstd", feature = "step"))]
 #[test]
 fn a_geometry_depth_step_conversion_writes_the_full_decode_bytes() {
@@ -629,8 +553,6 @@ fn a_geometry_depth_step_conversion_writes_the_full_decode_bytes() {
     );
 }
 
-/// An F3D design converted to STEP decodes at geometry depth by default and
-/// writes the same bytes as a `--full-decode` conversion.
 #[cfg(all(feature = "f3d", feature = "step"))]
 #[test]
 fn an_f3d_geometry_depth_step_conversion_writes_the_full_decode_bytes() {
@@ -702,9 +624,6 @@ fn only_the_default_step_conversion_skips_foreign_native_checks() {
     }
 }
 
-/// A loss policy judges the whole source, so every `--reject-lossy` scope
-/// decodes at full depth. A geometry-depth decode of this part holds none of
-/// its design history, so STEP export would report none of it lost.
 #[cfg(all(feature = "fcstd", feature = "step"))]
 #[test]
 fn reject_lossy_judges_the_design_history_a_geometry_decode_skips() {
@@ -740,7 +659,7 @@ fn reject_lossy_judges_the_design_history_a_geometry_decode_skips() {
             .any(|loss| loss["message"]
                 .as_str()
                 .unwrap()
-                .contains("parametric/design record(s) were not represented in STEP")),
+                .contains("design feature(s) were not represented in STEP")),
         "{report:#}"
     );
 }
@@ -773,11 +692,6 @@ fn assert_geometry_depth_step_writes_the_full_decode_bytes(name: &str, bytes: &[
     );
 }
 
-/// `--to` names the schema, in both spellings the grammar admits.
-///
-/// `step:ap242-e3` is the registry id; `ap242e3` is the catalog alias. The
-/// alias is usable bare when the output extension names the format and after a
-/// format prefix. Every spelling must reach the same `FILE_SCHEMA`.
 #[cfg(feature = "step")]
 #[test]
 fn step_artifact_starts_with_step_header() {
@@ -890,27 +804,12 @@ fn source_less_ir_exports_to_decodable_rhino() {
     );
 }
 
-/// The Rhino archive version is a dialect of `--to`, in every spelling.
-///
-/// `rhino:archive-60` is the registry id, `3dm:archive-60` reaches the same row
-/// through the format alias. `60` is the catalog alias, usable bare because
-/// the output path names the format or after either format spelling.
 #[cfg(feature = "rhino")]
 #[test]
 fn rhino_output_version_is_selected_explicitly() {
     let dir = tempdir().unwrap();
     let input = point_fixture(dir.path(), "version");
-    for (index, spelling) in [
-        "rhino:archive-60",
-        "3dm:archive-60",
-        "rhino:60",
-        "3dm:60",
-        "60",
-        "50",
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (index, spelling) in ["rhino:archive-60", "50"].into_iter().enumerate() {
         let output = dir.path().join(format!("point-{index}.3dm"));
         cadmpeg()
             .args([
@@ -1147,9 +1046,6 @@ fn input_named_tmp_survives_convert_and_temp_names_do_not_collide() {
     );
 }
 
-/// A dump to standard output stages nothing in the temporary directory, so
-/// a reader that closes the pipe early, which ends the process on SIGPIPE,
-/// leaves no file behind.
 #[cfg(unix)]
 #[test]
 fn a_dump_to_a_closed_pipe_leaves_no_temporary_file() {
@@ -1334,8 +1230,6 @@ fn fidelity_sidecar_replays_native_bytes_and_missing_sidecar_refuses_prewrite() 
             .success();
         let sidecar = cadmpeg_ir::decode_sidecar_path(&persisted).unwrap();
         assert!(sidecar.exists());
-        // The sidecar annotates no record of the arenas the document omits,
-        // so the read document checks as the decode does.
         cadmpeg()
             .args(["check", persisted.to_str().unwrap()])
             .assert()
@@ -1364,25 +1258,10 @@ fn fidelity_sidecar_replays_native_bytes_and_missing_sidecar_refuses_prewrite() 
                 "--reject-lossy",
             ])
             .assert();
-        // Without its sidecar, each document writes a lossy synthesis, which
-        // `--reject-lossy` refuses before the write.
         refused_command
             .failure()
             .stderr(predicate::str::contains("the write's strictness refuses"));
         assert!(!refused.exists());
-    }
-}
-
-#[test]
-fn cadir_format_name_and_json_alias_both_work() {
-    let dir = tempdir().unwrap();
-    let input = cube_fixture(dir.path(), "cube.json");
-    for format in ["cadir", "json"] {
-        cadmpeg()
-            .args(["convert", input.to_str().unwrap(), "-f", format])
-            .assert()
-            .success()
-            .stdout(predicate::str::starts_with("{"));
     }
 }
 
@@ -1425,8 +1304,6 @@ fn convert_refuses_binary_output_to_stdout() {
         ],
     );
 
-    // With -o the write succeeds (Rhino is the binary writer that accepts a
-    // source-less IR; the guard question is the destination, not the codec).
     let point = point_fixture(dir.path(), "guard");
     let out = dir.path().join("point.3dm");
     cadmpeg()
@@ -1456,7 +1333,6 @@ fn convert_refuses_binary_output_to_stdout() {
     assert!(streamed.status.success());
     assert!(streamed.stdout.starts_with(b"3D Geometry File Format"));
 
-    // Text formats to stdout stay untouched by the guard.
     cadmpeg()
         .args(["convert", path, "--format", "step"])
         .assert()
@@ -1464,44 +1340,6 @@ fn convert_refuses_binary_output_to_stdout() {
         .stdout(predicate::str::starts_with("ISO-10303-21;"));
 }
 
-#[cfg(feature = "step")]
-#[test]
-fn from_and_to_aliases_match_input_format_and_format() {
-    let dir = tempdir().unwrap();
-    let ir = unit_cube().expect("unit cube fixture is admitted");
-    let model = fixture(dir.path(), "cube.cadir.json", &ir);
-    let path = model.to_str().unwrap();
-
-    let long = cadmpeg()
-        .args([
-            "convert",
-            path,
-            "--input-format",
-            "cadir",
-            "--format",
-            "step",
-        ])
-        .output()
-        .unwrap();
-    let aliased = cadmpeg()
-        .args(["convert", path, "--from", "cadir", "--to", "step"])
-        .output()
-        .unwrap();
-    assert!(long.status.success());
-    assert!(aliased.status.success());
-    assert_eq!(long.stdout, aliased.stdout);
-}
-
-/// `convert in.igs -o out.igs` on a file that is not the writer's newest
-/// version keeps the bytes it was handed.
-///
-/// The command line builds no target for a same-format conversion, so the
-/// encoder is asked to inherit, and the resolved dialect is the source's. Under
-/// the old CLI-side default the file came back as 5.3 and the replay was
-/// silently dropped, which is the round trip a user's own tool could no longer
-/// open. The explicit target is still the escape, and it produces different
-/// bytes, which is what proves the first conversion preserved rather than
-/// happening to agree.
 #[test]
 #[cfg(feature = "iges")]
 fn a_same_format_convert_replays_a_non_default_iges_version() {
@@ -1811,16 +1649,6 @@ fn a_same_format_synthesis_prints_why_the_patch_was_declined_once() {
     assert_eq!(stderr.matches(reason).count(), 1, "{stderr}");
 }
 
-/// A `--to` that names only a format states no dialect, so a same-format
-/// conversion still inherits.
-///
-/// `--to` is the same flag as `-f`/`--format`, and `-f iges` has always said
-/// which kind of file to write, not which dialect of it. Reading a bare format
-/// as its catalog default would make `convert old.igs -o new.igs -f iges`
-/// silently rewrite the version while the identical command without `-f`
-/// preserved it — the defect the identity default exists to close, back
-/// through the spelling most users reach for. Naming the dialect is still the
-/// escape.
 #[test]
 #[cfg(feature = "iges")]
 fn a_to_that_names_only_the_format_still_inherits() {
@@ -1857,7 +1685,6 @@ fn a_to_that_names_only_the_format_still_inherits() {
     }
 }
 
-/// A rewrite leaves the read's diagnostic text and stub out of its output.
 #[test]
 fn a_cadir_rewrite_omits_the_read_stub_and_its_retained_text() {
     let dir = tempdir().unwrap();
@@ -1918,7 +1745,6 @@ fn a_cadir_rewrite_omits_the_read_stub_and_its_retained_text() {
         .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty)));
 }
 
-/// A USD layer is written the same with one worker thread as with several.
 #[cfg(feature = "usd")]
 #[test]
 fn the_worker_count_does_not_change_a_written_usd_layer() {

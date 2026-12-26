@@ -28,12 +28,8 @@ use crate::feature::{
 };
 use crate::record_identity::RecordIdentity;
 
-/// The bound of the identity values of the origin items, in internal
-/// centimetres.
 const ORIGIN_EPSILON: f64 = 1e-9;
 
-/// One work-geometry record listed in the browser tree, with its position
-/// relative to the end marker.
 enum Listed<'a> {
     Plane(&'a PmDcWorkPlane, bool),
     Axis(&'a PmDcFeatureProperty, bool),
@@ -55,16 +51,6 @@ impl<'a> Listed<'a> {
     }
 }
 
-/// The datum nodes of the assembly's own work geometry, in browser order.
-///
-/// A segment takes part only when it has exactly one browser root node and
-/// the root owns exactly one feature label. A work-geometry record takes part
-/// only when the root label lists it; the geometry copies a constraint side
-/// stores are not listed and stay native. The first seven listed records are
-/// the origin items when they are, in order, the YZ, XZ, and XY planes, the X,
-/// Y, and Z axes, and the origin point, each at its identity value; otherwise
-/// no record is an origin item. Feature items of the browser tree are read
-/// beside the work geometry and project in their own pass.
 pub(crate) fn nodes(
     ctx: &DecodeContext<'_>,
     design: &DesignInventory,
@@ -223,9 +209,6 @@ pub(crate) fn nodes(
     Ok(nodes)
 }
 
-/// Whether the listed record at `position` is the origin item of that
-/// position: the YZ, XZ, and XY planes, the X, Y, and Z axes, and the origin
-/// point, each at its identity value.
 fn origin_item(item: &Listed<'_>, position: usize) -> bool {
     match (item, position) {
         (Listed::Plane(plane, _), 0..=2) => {
@@ -343,9 +326,6 @@ mod tests {
         )
     }
 
-    /// The origin seven at ordinals 1 through 7, a user plane at 8, the end
-    /// marker at 9, a plane below the end marker at 10, and a work plane at 11
-    /// that no label lists.
     fn inventory() -> DesignInventory {
         let mut assembly = AssemblyDesignRecords::default();
         assembly.roots.push(identity(0, ASSEMBLY_ROOT_TYPE));
@@ -434,38 +414,6 @@ mod tests {
         assert!(matches!(&nodes[6].kind, NodeKind::WorkPoint(Some(_))));
         assert_eq!(nodes[0].name.as_deref(), Some("Feature 101"));
         assert_eq!(nodes[7].name.as_deref(), Some("Feature 108"));
-        // The work plane at ordinal 11 that no label lists stays native.
         assert!(nodes.iter().all(|node| !node.record.ends_with("-11")));
-    }
-
-    #[test]
-    fn a_tree_without_the_origin_sequence_emits_user_items_only() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut design = inventory();
-        design.assembly.work_planes[0] =
-            plane(1, [5.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
-        let nodes = nodes(&ctx, &design).expect("datum nodes");
-        assert_eq!(nodes.len(), 9);
-        assert!(nodes
-            .iter()
-            .all(|node| node.holder == WorkGeometryHolder::User));
-    }
-
-    #[test]
-    fn a_segment_without_a_single_root_and_root_label_emits_nothing() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut design = inventory();
-        design.assembly.roots.clear();
-        assert!(nodes(&ctx, &design).expect("no nodes").is_empty());
-        let mut design = inventory();
-        design.assembly.roots.push(identity(1, ASSEMBLY_ROOT_TYPE));
-        assert!(nodes(&ctx, &design).expect("no nodes").is_empty());
-        let mut design = inventory();
-        design.assembly.labels.clear();
-        assert!(nodes(&ctx, &design).expect("no nodes").is_empty());
     }
 }

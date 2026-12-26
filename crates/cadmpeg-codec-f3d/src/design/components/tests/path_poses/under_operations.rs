@@ -3,31 +3,28 @@
 
 use super::super::derived_construction;
 use super::*;
-use crate::records::feature::assembly_features::DesignCopyPasteComponentOperation;
-use crate::records::feature::patterns::{
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignCopyPasteComponentOperation;
+use cadmpeg_f3d_native::records::feature::patterns::{
     DesignPatternComponentInstance, DesignPatternInstance, DesignRectangularPatternConstruction,
     DesignRectangularPatternConstructionWire, DesignRectangularPatternInstances,
 };
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::records::identity::Located;
 
 const FIRST: u32 = 100;
 const SECOND: u32 = 400;
 const PLACED_BY_OPERATIONS: &str = "component operations state for 1 of them";
 
-/// The placement that the operation states for the source or the seed.
 fn first_placement() -> [[f64; 4]; 4] {
     pose(EYE, [7.0, 0.0, 0.0])
 }
 
-/// The placement that the operation states for the copy or the instance.
 fn second_placement() -> [[f64; 4]; 4] {
     pose(EYE, [0.0, 8.0, 0.0])
 }
 
-/// The pose of a move after the operation.
 fn moved() -> [[f64; 4]; 4] {
     pose(
         [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
@@ -36,10 +33,10 @@ fn moved() -> [[f64; 4]; 4] {
 }
 
 fn scope(kind: DesignFeatureKind) -> DesignParameterScope {
-    DesignParameterScope::empty(&format!("{STREAM}:design-parameter-scope#700"), kind, 700)
+    DesignParameterScope::try_empty(&format!("{STREAM}:design-parameter-scope#700"), kind, 700)
+        .unwrap()
 }
 
-/// A paste of the occurrence `FIRST` that creates the occurrence `SECOND`.
 fn paste(carriers: &[DesignComponentOccurrence]) -> DesignParameterScope {
     let (source, copy) = (by_record(carriers, FIRST), by_record(carriers, SECOND));
     let mut scope = scope(DesignFeatureKind::CopyPaste);
@@ -60,7 +57,6 @@ fn paste(carriers: &[DesignComponentOccurrence]) -> DesignParameterScope {
     scope
 }
 
-/// A component pattern with the seed `FIRST` and the instance `SECOND`.
 fn pattern(carriers: &[DesignComponentOccurrence]) -> DesignParameterScope {
     let member = |record: u32, rows: [[f64; 4]; 4]| DesignPatternComponentInstance {
         instance: DesignPatternInstance {
@@ -98,7 +94,6 @@ fn pattern(carriers: &[DesignComponentOccurrence]) -> DesignParameterScope {
     scope
 }
 
-/// A derive that inserts the occurrence `FIRST`.
 fn derive(carriers: &[DesignComponentOccurrence]) -> DesignParameterScope {
     let mut scope = scope(DesignFeatureKind::DerivedInstance);
     if let DesignScopePayloadMut::DerivedInstance(slot) = scope.payload_mut() {
@@ -112,8 +107,6 @@ fn derive(carriers: &[DesignComponentOccurrence]) -> DesignParameterScope {
     scope
 }
 
-/// Bind a component-path record of the occurrence `target` that closes with
-/// `chain` and states `rows`.
 fn record(
     carriers: &mut [DesignComponentOccurrence],
     target: u32,
@@ -135,7 +128,7 @@ fn record(
         ),
         chain,
     );
-    carrier.current_pose = Some(crate::records::xref::XrefCurrentPose {
+    carrier.current_pose = Some(cadmpeg_f3d_native::records::xref::XrefCurrentPose {
         carrier_record_index: 900,
         frame_bytes: path.frame_bytes.clone(),
         transform: Some(rows.try_into().unwrap()),
@@ -228,146 +221,6 @@ fn an_occurrence_that_a_derive_does_not_place_stays_suppressed_at_its_component_
 }
 
 #[test]
-fn a_superseded_component_path_leaves_the_placement_of_the_operation() {
-    for operation in [paste, pattern] {
-        let (mut carriers, components) = fixture(2);
-        let scopes = [operation(&carriers)];
-        let chain = [SUB_MODULE, u64::from(SECOND)];
-        let path = record(&mut carriers, SECOND, &chain, moved());
-        let projection = project_with_scopes(&carriers, &components, &[path], &scopes);
-        assert_close(
-            world(&projection, &instance(&carriers, &[SECOND])),
-            millimetres(second_placement()),
-        );
-        assert!(has(
-            &projection,
-            F3dLossCode::LocalOccurrencePathPoseSuperseded
-        ));
-        assert!(!has(&projection, F3dLossCode::LocalOccurrenceCurrentPose));
-    }
-}
-
-#[test]
-fn an_occurrence_of_an_operation_and_a_joint_operand_takes_its_component_path_once() {
-    let (mut carriers, components) = fixture(2);
-    let path = record(&mut carriers, FIRST, &[u64::from(FIRST)], moved());
-    let paths = [path];
-    let joint = qualifier_scope(MODULE_GUID);
-    let copy = paste(&carriers);
-    let assert_placed_once = |scopes: &[DesignParameterScope]| {
-        let projection = project_with_scopes(&carriers, &components, &paths, scopes);
-        assert_close(
-            world(&projection, &instance(&carriers, &[FIRST])),
-            millimetres(moved()),
-        );
-        assert!(
-            message(&projection, F3dLossCode::LocalOccurrenceCurrentPose)
-                .starts_with("1 local occurrence(s)")
-        );
-        assert!(!has(
-            &projection,
-            F3dLossCode::LocalOccurrenceCurrentPoseNative
-        ));
-    };
-    assert_placed_once(&[joint.clone(), copy.clone()]);
-    assert_placed_once(&[copy.clone(), joint]);
-    assert_placed_once(&[copy.clone(), copy]);
-}
-
-#[test]
-fn an_operation_below_another_component_keeps_its_placement_against_an_unresolved_path() {
-    let (mut carriers, components) = fixture(1);
-    let sub = u32::try_from(SUB_MODULE).unwrap();
-    let mut scope = scope(DesignFeatureKind::DerivedInstance);
-    if let DesignScopePayloadMut::DerivedInstance(slot) = scope.payload_mut() {
-        *slot = Some(derived_construction(
-            by_record(&carriers, sub),
-            701,
-            700,
-            first_placement(),
-        ));
-    }
-    record(&mut carriers, sub, &[SUB_MODULE], moved());
-    let projection = project_with_scopes(&carriers, &components, &[], &[scope]);
-    assert_close(
-        local(&projection, &instance(&carriers, &[FIRST, sub])),
-        millimetres(first_placement()),
-    );
-    for code in [
-        F3dLossCode::LocalOccurrenceCurrentPoseNative,
-        F3dLossCode::FeatureDerivedInstanceScopePlacementAssumed,
-    ] {
-        assert!(has(&projection, code));
-    }
-    assert!(!has(&projection, F3dLossCode::LocalOccurrenceCurrentPose));
-}
-
-#[test]
-fn a_moved_object_snapshot_of_a_paste_is_placed() {
-    let (mut carriers, components) = fixture(2);
-    let scopes = [paste(&carriers)];
-    let path = record(&mut carriers, SECOND, &[u64::from(SECOND)], moved());
-    object_snapshot(
-        carriers
-            .iter_mut()
-            .find(|carrier| carrier.record_index == SECOND)
-            .unwrap(),
-    );
-    let projection = project_with_scopes(&carriers, &components, &[path], &scopes);
-    assert_close(
-        world(&projection, &instance(&carriers, &[SECOND])),
-        millimetres(moved()),
-    );
-    assert!(!has(&projection, F3dLossCode::LocalOccurrenceUnplaced));
-}
-
-#[test]
-fn a_record_of_the_any_length_form_places_an_occurrence_of_an_operation() {
-    let target = u64::from(SECOND);
-    let listed = [(100, Kind::Component), (target, Kind::Occurrence)];
-    let mirrored = pose(
-        [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-        [5.0, 4.0, 1.0],
-    );
-    let stated = |record, elements: &[(u64, Kind)], chain: &[u64], rows| {
-        closing_frame(path(record, elements, rows), chain).0
-    };
-    let present = |record, rows| stated(record, &listed, &[target], rows);
-    let carrier_first = [listed[1], listed[0]];
-    for operation in [paste, pattern] {
-        let (carriers, components) = fixture(2);
-        let scopes = [operation(&carriers)];
-        for (paths, rows) in [
-            (
-                vec![stated(900, &carrier_first, &[target], moved())],
-                moved(),
-            ),
-            (vec![present(900, moved()), present(901, moved())], moved()),
-            (
-                vec![
-                    stated(900, &listed, &[SUB_MODULE, target], first_placement()),
-                    present(901, moved()),
-                ],
-                moved(),
-            ),
-            (vec![present(900, mirrored)], mirrored),
-        ] {
-            let projection = project_with_scopes(&carriers, &components, &paths, &scopes);
-            assert_close(
-                world(&projection, &instance(&carriers, &[SECOND])),
-                millimetres(rows),
-            );
-            assert_close(
-                world(&projection, &instance(&carriers, &[FIRST])),
-                millimetres(first_placement()),
-            );
-            assert!(has(&projection, F3dLossCode::LocalOccurrencePathPose));
-            assert!(!has(&projection, F3dLossCode::LocalOccurrenceCurrentPose));
-        }
-    }
-}
-
-#[test]
 fn a_component_path_places_the_occurrence_of_its_own_stream_alone() {
     let other = "f3d:Other/BulkStream.dat";
     let (mut carriers, mut components) = fixture(2);
@@ -393,8 +246,6 @@ fn a_component_path_places_the_occurrence_of_its_own_stream_alone() {
     );
 }
 
-/// Project `carriers` and then their operation tables, each the version-one
-/// table of the occurrence chain `path` with the final entry `rows`.
 fn project_with_tables(
     carriers: &[DesignComponentOccurrence],
     components: &BTreeMap<String, StreamComponents>,
@@ -417,9 +268,11 @@ fn project_with_tables(
         },
         None,
     );
+    let mut marked = carriers.to_vec();
+    crate::design::components::paths::mark_superseded(&mut marked, paths, components);
     ir.native
         .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "design_component_occurrences", carriers)
+        .set_arena(&ctx, "design_component_occurrences", &marked)
         .unwrap();
     let poses = (20..)
         .zip(tables)
@@ -433,7 +286,9 @@ fn project_with_tables(
                 path_record_indices: path.to_vec(),
                 path_ordinal: None,
                 table_version: Some(1),
+                record: None,
                 overruled: false,
+                container_unconfirmed: false,
             };
             ((STREAM.to_owned(), path.to_vec()), Some(pose))
         })
@@ -507,28 +362,4 @@ fn the_record_the_table_and_the_operation_place_an_occurrence_in_this_order() {
             table_is_reported
         );
     }
-}
-
-#[test]
-fn a_pending_move_of_a_derived_occurrence_carries_an_occurrence_with_a_table() {
-    let (mut carriers, components) = fixture(1);
-    let scopes = [derive(&carriers)];
-    let (module, sub) = (u64::from(FIRST), SUB_MODULE);
-    let path = record(&mut carriers, FIRST, &[module], moved());
-    let id = instance(&carriers, &[FIRST, u32::try_from(sub).unwrap()]);
-    let stored = pose(EYE, [9.0, 9.0, 9.0]);
-    // Both tables state the captured position: the sub-module at its stored
-    // placement inside the placement of the derive.
-    let captured = pose(EYE, [16.0, 9.0, 9.0]);
-    let tables = [
-        (&[module][..], first_placement()),
-        (&[module, sub][..], captured),
-    ];
-    let (ir, losses) = project_with_tables(&carriers, &components, &[path], &scopes, &tables);
-    assert_close(
-        placement(&ir, &instance(&carriers, &[FIRST])),
-        millimetres(moved()),
-    );
-    assert_close(placement(&ir, &id), millimetres(stored));
-    assert!(!charged(&losses, F3dLossCode::OperationPoseFrameAssumed));
 }

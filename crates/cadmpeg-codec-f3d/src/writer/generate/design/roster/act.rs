@@ -70,7 +70,6 @@ const INSTANCE_ROOT: TypeRow = row(
     "CommonData",
 );
 
-/// The rows the ACT type table lists with an empty entity-ID run.
 const EMPTY_ROWS: [TypeRow; 11] = [
     row("98542EB9-A4F2-4137-A808-DBB5B3CD6159", None, 0, ""),
     row(
@@ -125,25 +124,15 @@ const EMPTY_ROWS: [TypeRow; 11] = [
     row("70BD8285-AEDC-4E05-9632-B8B57FEA1E42", None, 0, ""),
 ];
 
-/// The ACT table.
 const ACT_TABLE: u32 = 0;
-/// The components root.
 const ACT_COMPONENTS_ROOT: u32 = 1;
-/// The aspect entry of the component record.
 const COMPONENT_ASPECTS: u32 = 3;
-/// The instances root.
 const ACT_INSTANCES_ROOT: u32 = 5;
-/// The aspect entry of the instance root.
 const INSTANCE_ASPECTS: u32 = 7;
-/// The aspect entries of the first body's design and parameter
-/// body-reference records.
 const FIRST_BODY_ASPECTS: [u32; 2] = [8, 10];
-/// The first aspect entry of a further body.
 const FURTHER_BODY_ASPECTS: u32 = 12;
-/// The ACT records that store an LP-ASCII name after four zero bytes.
 const NAMED: [u32; 4] = [0, 1, 5, 6];
 
-/// The six aspects, in the order every aspect list stores them.
 const ASPECTS: [&str; 6] = [
     "Appearance",
     "Geometry",
@@ -153,15 +142,12 @@ const ASPECTS: [&str; 6] = [
     "Transform",
 ];
 
-/// One aspect entry: its record, its key, and the GUID of each aspect it
-/// lists.
 struct AspectEntry {
     record: u32,
     key: String,
     guids: Vec<String>,
 }
 
-/// The ACT segment's type table and records.
 pub(super) struct Act {
     table: TypeTable,
     records: DesignRecords,
@@ -352,9 +338,6 @@ impl Act {
     }
 }
 
-/// The aspect entries: the six-aspect entries of the component record and
-/// the instance root, and a four-aspect entry for each body-reference
-/// record.
 fn aspect_entries(ctx: &Context<'_>) -> Result<Vec<AspectEntry>, CodecError> {
     let fresh =
         |record: u32, aspect: &str| ctx.values.lower_guid(&format!("act-{record}-{aspect}"));

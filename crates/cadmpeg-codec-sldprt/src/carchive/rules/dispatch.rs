@@ -4,7 +4,6 @@ use super::{
 };
 use crate::carchive::reader::{Reader, Res, V};
 
-/// The rule for objects of `class`.
 pub(crate) fn rule(class: &str) -> Option<RuleFn> {
     if class.starts_with("moMate") && !class.ends_with("_c")
         || matches!(
@@ -77,7 +76,11 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moSurfaceBodyRef_w" => |r| feature::bodyref(r),
         "moDerivedFeatRef_w" => |r| refs::derivedfeatref(r),
         "moBendSketchLineData_c" => |r| feature::bendsketchline(r),
-        "moBlend_c" => |r| either(r, feature::blend, feature::loft::loft),
+        "moBlend_c" => |r| {
+            let value = either(r, feature::blend, feature::loft::loft)?;
+            feature::loft::note_merge(r);
+            Ok(value)
+        },
         "moBlendCut_c" => |r| feature::loft::loft(r),
         "moBoss_c" => |r| feature::extrusion(r, "moExtrusion_c"),
         "moCStringHandle_c" => |r| idrep::cstringhandle(r),
@@ -259,7 +262,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moFromEndSpec_c" => |r| endspec::fromendspec(r),
         "moFromSktEnt3IntSurfIdRep_c" => |r| idrep::rep(r),
         "moFromSktTopSurfIdRep_c" => |r| idrep::rep(r),
-        "moPLine_c" => |r| feature::surfacefeature(r),
+        "moPLine_c" => |r| feature::split_line::split_line(r),
         "moPLineProject_c" => |r| feature::plineproject(r),
         "moPLineSurfIdRep_c" => |r| idrep::rep(r),
         "moPLineProjIdRep_c" => |r| idrep::rep(r),
@@ -267,7 +270,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moCopySurfIdRep_c" => |r| idrep::rep(r),
         "moMoldPartingLine_c" => |r| feature::surfacefeature(r),
         "moMoldShutOffSrf_c" => |r| feature::framedfeature(r),
-        "moSweepRefSurface_c" => |r| feature::framedfeature(r),
+        "moSweepRefSurface_c" => |r| feature::surfacesweep(r),
         "moBlendRefSurface_c" => |r| feature::framedfeature(r),
         "moBlendRefSurfIdKeeper_c" => |r| feature::blendkeeper(r),
         "moSewRefSurface_c" => |r| feature::framedfeature(r),
@@ -480,7 +483,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moRevolvSurfData_c" => |r| feature::revolvsurfdata(r),
         "moExtruRefSurfIdKeeper_c" => |r| feature::surfidkeeper(r),
         "moExtendRefSurfIdKeeper_c" => |r| feature::extendkeeper(r),
-        "moExtendRefSurfaceData_c" => |r| feature::extenddata(r),
+        "moExtendRefSurfaceData_c" => |r| feature::surface_extension::extenddata(r),
         "moRevolvRefSurfIdKeeper_c" => |r| feature::surfidkeeper(r),
         "moOffsetRefSurfIdKeeper_c" => |r| feature::surfidkeeper(r),
         "moSweepRefSurfIdKeeper_c" => |r| feature::surfidkeeper(r),
@@ -564,7 +567,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moTempAxisRef_w" => |r| sketch::tempaxis(r),
         "moTrimRefSurface_c" | "moUnTrimRefSurf_c" => |r| feature::framedfeature(r),
         "moUnTrimRefSurfIdKeeper_c" => |r| feature::extendkeeper(r),
-        "moUnTrimRefSurfData_c" => |r| feature::extenddata(r),
+        "moUnTrimRefSurfData_c" => |r| feature::surface_extension::extenddata(r),
         "moSurfCut_c" => |r| feature::framedfeature(r),
         "moReplaceFace_c" => |r| feature::framedfeature(r),
         "moTrimWireExtEdgeIdRep_c" => |r| idrep::rep(r),
@@ -686,8 +689,6 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
     })
 }
 
-/// The value of `first` at the reader's position, or, where `first` refuses
-/// the bytes, the value of `second` read from the same position.
 fn either(r: &mut Reader<'_>, first: RuleFn, second: RuleFn) -> Res<V> {
     match r.attempt(first)? {
         Ok(value) => Ok(value),

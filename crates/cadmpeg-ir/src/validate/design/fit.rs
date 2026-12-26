@@ -18,19 +18,15 @@
 use crate::design::construction::{InputReference, Kind, Relation};
 use crate::design::names::NameKind;
 use crate::design::ops::datum::DatumElement;
-use crate::design::ops::sketch::{
-    EntityDefinition, EntityForm, PlanarCurve, SketchSpace, SpatialCurve,
-};
 use crate::design::refs::EntityRef;
 use crate::design::selection::{DatumPart, PickTarget, Picked, Picks, PrincipalEntity};
-use crate::geometry::{InlineCurve, SolvedCurveGeometry};
+use crate::geometry::SolvedCurveGeometry;
 use crate::report::check::Ruled;
 
 use super::constructions::{datum_element, DatumFeature};
 use super::index::DesignIndex;
-use super::names::derived_kinds;
+use super::sketch_shape::EntityShape;
 
-/// Checks the kinds that an input of `relation` references.
 pub(super) fn check_input(
     index: &DesignIndex<'_>,
     relation: &Relation,
@@ -182,7 +178,7 @@ fn pick_fits(index: &DesignIndex<'_>, relation: &Relation, pick: &Picked) -> boo
     }
     match &pick.target {
         PickTarget::Entity(name) => {
-            let kinds = derived_kinds(name);
+            let kinds = name.kinds();
             kinds.is_empty()
                 || kinds.iter().any(|kind| match kind {
                     NameKind::Body => true,
@@ -200,7 +196,7 @@ fn pick_fits(index: &DesignIndex<'_>, relation: &Relation, pick: &Picked) -> boo
                 .sketch_entities
                 .get(entity.as_str())
                 .is_none_or(|entity| {
-                    sketch_entity_kind(&entity.definition, planar_point)
+                    sketch_entity_kind(EntityShape::of(&entity.definition))
                         .is_none_or(|kind| target_kind_fits(relation, kind))
                 })
         }
@@ -208,7 +204,7 @@ fn pick_fits(index: &DesignIndex<'_>, relation: &Relation, pick: &Picked) -> boo
             .spatial_sketch_entities
             .get(entity.as_str())
             .is_none_or(|entity| {
-                sketch_entity_kind(&entity.definition, spatial_point)
+                sketch_entity_kind(EntityShape::of(&entity.definition))
                     .is_none_or(|kind| target_kind_fits(relation, kind))
             }),
         PickTarget::SketchRegion { .. } | PickTarget::SketchLoopRegion { .. } => {
@@ -251,53 +247,34 @@ fn pick_fits(index: &DesignIndex<'_>, relation: &Relation, pick: &Picked) -> boo
 
 /// The kind a sketch entity states for the §5.9 table, or `None` where it
 /// states none.
-fn sketch_entity_kind<S: SketchSpace>(
-    definition: &EntityDefinition<S>,
-    is_point: fn(Option<&S::Curve>) -> bool,
-) -> Option<TargetKind> {
-    let curve_kind = |curve: Option<&S::Curve>| {
-        if is_point(curve) {
-            TargetKind::Point
-        } else {
-            TargetKind::Curve
-        }
-    };
-    match definition {
-        EntityDefinition::Free(curve) => Some(curve_kind(Some(curve))),
-        EntityDefinition::Defined { form, solved } => match form.as_ref() {
-            EntityForm::Frame => Some(TargetKind::Point),
-            EntityForm::Conic { .. } => Some(TargetKind::Curve),
-            EntityForm::Native(_) | EntityForm::Text(_) | EntityForm::BlockInstance(_) => None,
-            EntityForm::Interpolated(_) | EntityForm::Derived(_) | EntityForm::Instanced { .. } => {
-                solved.as_ref().map(|curve| curve_kind(Some(curve)))
-            }
-        },
-    }
+fn sketch_entity_kind(shape: EntityShape) -> Option<TargetKind> {
+    Some(if shape.is_point()? {
+        TargetKind::Point
+    } else {
+        TargetKind::Curve
+    })
 }
 
-/// Whether `resolved` holds only entities `admits` takes, where it is stated.
 fn resolved_admits(pick: &Picked, admits: fn(&EntityRef) -> bool) -> bool {
     pick.resolved
         .as_ref()
         .is_none_or(|resolved| resolved.iter().all(admits))
 }
 
-/// Whether a pick may pick a point: a vertex, a sketch point, a points datum
-/// or its point, an origin, or a target whose kind is not stated.
 fn may_be_point(index: &DesignIndex<'_>, pick: &Picked) -> bool {
     let target = match &pick.target {
         PickTarget::Entity(name) => {
-            let kinds = derived_kinds(name);
+            let kinds = name.kinds();
             kinds.is_empty() || kinds.contains(&NameKind::Vertex) || kinds.contains(&NameKind::Body)
         }
         PickTarget::SketchEntity(entity) => index
             .sketch_entities
             .get(entity.as_str())
-            .is_none_or(|entity| entity_may_be(&entity.definition, planar_point)),
+            .is_none_or(|entity| EntityShape::of(&entity.definition).may_be_point()),
         PickTarget::SpatialSketchEntity(entity) => index
             .spatial_sketch_entities
             .get(entity.as_str())
-            .is_none_or(|entity| entity_may_be(&entity.definition, spatial_point)),
+            .is_none_or(|entity| EntityShape::of(&entity.definition).may_be_point()),
         PickTarget::Datum { feature, part } => match part {
             Some(DatumPart::Point(_)) => true,
             Some(DatumPart::Principal(entity)) => *entity == PrincipalEntity::Origin,
@@ -326,8 +303,6 @@ fn may_be_point(index: &DesignIndex<'_>, pick: &Picked) -> bool {
         })
 }
 
-/// Whether a pick may pick a straight edge: an edge or curve, a straight
-/// sketch entity, an axis, or a target whose kind is not stated.
 pub(super) fn may_be_straight_edge(index: &DesignIndex<'_>, pick: &Picked) -> bool {
     let axis = |entity: &PrincipalEntity| {
         matches!(
@@ -337,7 +312,7 @@ pub(super) fn may_be_straight_edge(index: &DesignIndex<'_>, pick: &Picked) -> bo
     };
     let target = match &pick.target {
         PickTarget::Entity(name) => {
-            let kinds = derived_kinds(name);
+            let kinds = name.kinds();
             kinds.is_empty()
                 || kinds.contains(&NameKind::Edge)
                 || kinds.contains(&NameKind::Curve)
@@ -346,11 +321,11 @@ pub(super) fn may_be_straight_edge(index: &DesignIndex<'_>, pick: &Picked) -> bo
         PickTarget::SketchEntity(entity) => index
             .sketch_entities
             .get(entity.as_str())
-            .is_none_or(|entity| entity_may_be(&entity.definition, planar_straight)),
+            .is_none_or(|entity| EntityShape::of(&entity.definition).may_be_straight()),
         PickTarget::SpatialSketchEntity(entity) => index
             .spatial_sketch_entities
             .get(entity.as_str())
-            .is_none_or(|entity| entity_may_be(&entity.definition, spatial_straight)),
+            .is_none_or(|entity| EntityShape::of(&entity.definition).may_be_straight()),
         PickTarget::Datum { feature, part } => match part {
             Some(DatumPart::Principal(entity)) => axis(entity),
             Some(DatumPart::Point(_)) => false,
@@ -382,66 +357,6 @@ pub(super) fn may_be_straight_edge(index: &DesignIndex<'_>, pick: &Picked) -> bo
         })
 }
 
-/// Whether a sketch entity's curve may be one `admits` takes. A `Frame` is a
-/// point entity; a `Text` or `BlockInstance` is no curve and no point; a
-/// conic is curved; a `Native` form, or another form with no solved curve,
-/// states no kind.
-fn entity_may_be<S: SketchSpace>(
-    definition: &EntityDefinition<S>,
-    admits: fn(Option<&S::Curve>) -> bool,
-) -> bool {
-    match definition {
-        EntityDefinition::Free(curve) => admits(Some(curve)),
-        EntityDefinition::Defined { form, solved } => match form.as_ref() {
-            EntityForm::Frame => admits(None),
-            EntityForm::Text(_) | EntityForm::BlockInstance(_) | EntityForm::Conic { .. } => false,
-            EntityForm::Native(_) => true,
-            EntityForm::Interpolated(_) | EntityForm::Derived(_) | EntityForm::Instanced { .. } => {
-                solved.as_ref().is_none_or(|curve| admits(Some(curve)))
-            }
-        },
-    }
-}
-
-/// A point, or no stated curve (a frame entity, which is a point).
-const fn planar_point(curve: Option<&PlanarCurve>) -> bool {
-    match curve {
-        None => true,
-        Some(PlanarCurve::Spatial(curve)) => spatial_point(Some(curve)),
-        Some(curve) => matches!(curve, PlanarCurve::Point(_)),
-    }
-}
-
-const fn spatial_point(curve: Option<&SpatialCurve>) -> bool {
-    matches!(curve, None | Some(SpatialCurve::Point(_)))
-}
-
-/// A curve that may be straight; a frame entity, a point, is not.
-fn planar_straight(curve: Option<&PlanarCurve>) -> bool {
-    match curve {
-        None => false,
-        Some(PlanarCurve::Spatial(curve)) => spatial_straight(Some(curve)),
-        Some(curve) => matches!(
-            curve,
-            PlanarCurve::Line { .. } | PlanarCurve::InfiniteLine { .. } | PlanarCurve::Nurbs(_)
-        ),
-    }
-}
-
-fn spatial_straight(curve: Option<&SpatialCurve>) -> bool {
-    match curve {
-        None | Some(SpatialCurve::Point(_)) => false,
-        Some(SpatialCurve::Bounded(bounded)) => !matches!(
-            bounded.carrier,
-            InlineCurve::Circle(_)
-                | InlineCurve::Ellipse(_)
-                | InlineCurve::Parabola(_)
-                | InlineCurve::Hyperbola(_)
-        ),
-    }
-}
-
-/// Whether a solved carrier is a conic, which is never straight.
 pub(super) const fn curved(carrier: &SolvedCurveGeometry) -> bool {
     matches!(
         carrier,

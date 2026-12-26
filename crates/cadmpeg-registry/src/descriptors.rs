@@ -33,72 +33,12 @@ type ScanConstructor = fn(
     feature = "edrawings",
     feature = "alibre",
     feature = "onshape",
-    feature = "solidcraft"
+    feature = "solidcraft",
+    feature = "shapr3d"
 ))]
 macro_rules! scan_backend {
     (F3D) => {
         Some(cadmpeg_codec_f3d::F3dCodec::scan_design_with_budget)
-    };
-    ($name:ident) => {
-        None
-    };
-}
-
-#[cfg(any(
-    feature = "fcstd",
-    feature = "f3d",
-    feature = "inventor",
-    feature = "sldprt",
-    feature = "catia",
-    feature = "creo",
-    feature = "nx",
-    feature = "rhino",
-    feature = "step",
-    feature = "iges",
-    feature = "sat",
-    feature = "xt",
-    feature = "pvz",
-    feature = "usd",
-    feature = "solidedge",
-    feature = "ironcad",
-    feature = "edrawings",
-    feature = "alibre",
-    feature = "onshape",
-    feature = "solidcraft"
-))]
-macro_rules! zip_scan_probe {
-    (FCSTD) => {
-        Some(|name: &str| name == "Document.xml")
-    };
-    (F3D) => {
-        Some(|name: &str| {
-            [
-                "Breps.BlobParts",
-                "FusionAssetName",
-                "FusionDocType",
-                ".smbh",
-                "Manifest.json",
-                "DesignDescription.json",
-                ".f3d",
-            ]
-            .iter()
-            .any(|marker| name.contains(marker))
-        })
-    };
-    (PVZ) => {
-        Some(|name: &str| {
-            name.rsplit_once('.')
-                .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("pvs"))
-        })
-    };
-    (USD) => {
-        Some(|name: &str| {
-            name.rsplit_once('.').is_some_and(|(_, extension)| {
-                ["usd", "usda", "usdc"]
-                    .iter()
-                    .any(|kind| extension.eq_ignore_ascii_case(kind))
-            })
-        })
     };
     ($name:ident) => {
         None
@@ -112,11 +52,9 @@ pub struct NativeDescriptor {
     input_extensions: &'static [&'static str],
     pub(crate) decoder: DecoderConstructor,
     pub(crate) scanner: Option<ScanConstructor>,
-    pub(crate) zip_scan_probe: Option<fn(&str) -> bool>,
 }
 
 impl NativeDescriptor {
-    /// Stable native format identifier.
     pub(crate) const fn id(&self) -> FormatId {
         self.id
     }
@@ -137,7 +75,6 @@ impl NativeDescriptor {
     }
 }
 
-/// Whether a compiled input is neutral CADIR or has a native decoder.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FormatKind {
     Neutral {
@@ -164,17 +101,15 @@ pub(crate) enum FormatKind {
         feature = "alibre",
         feature = "usd",
         feature = "onshape",
-        feature = "solidcraft"
+        feature = "solidcraft",
+        feature = "shapr3d"
     ))]
     Native(NativeDescriptor),
 }
 
-/// Delivery form of a writable format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OutputPhysics {
-    /// Text output.
     Text,
-    /// A binary container.
     #[cfg(any(
         feature = "fcstd",
         feature = "f3d",
@@ -203,26 +138,21 @@ impl OutputPhysics {
     }
 }
 
-/// Facts that exist together only when a format is writable.
 #[derive(Debug)]
 pub(crate) struct OutputDescriptor {
     pub(crate) extensions: &'static [&'static str],
-    /// The dialect that an output extension names, for the extensions that
-    /// name one.
     pub(crate) extension_dialects:
         &'static [(&'static str, cadmpeg_core::dialect::StaticDialectId)],
     pub(crate) physics: OutputPhysics,
     pub(crate) encoder: EncoderConstructor,
 }
 
-/// One compiled format and all registration facts owned by the registry.
 #[derive(Debug)]
 pub(crate) struct FormatDescriptor {
     pub(crate) kind: FormatKind,
 }
 
 impl FormatDescriptor {
-    /// Stable format identifier.
     pub(crate) const fn id(&self) -> FormatId {
         match &self.kind {
             FormatKind::Neutral { id, .. } => *id,
@@ -246,13 +176,13 @@ impl FormatDescriptor {
                 feature = "alibre",
                 feature = "usd",
                 feature = "onshape",
-                feature = "solidcraft"
+                feature = "solidcraft",
+                feature = "shapr3d"
             ))]
             FormatKind::Native(native) => native.id,
         }
     }
 
-    /// Recognized lowercase filename extensions.
     pub(crate) const fn input_extensions(&self) -> &'static [&'static str] {
         match &self.kind {
             FormatKind::Neutral {
@@ -278,7 +208,8 @@ impl FormatDescriptor {
                 feature = "alibre",
                 feature = "usd",
                 feature = "onshape",
-                feature = "solidcraft"
+                feature = "solidcraft",
+                feature = "shapr3d"
             ))]
             FormatKind::Native(native) => native.input_extensions,
         }
@@ -307,7 +238,8 @@ impl FormatDescriptor {
                 feature = "alibre",
                 feature = "usd",
                 feature = "onshape",
-                feature = "solidcraft"
+                feature = "solidcraft",
+                feature = "shapr3d"
             ))]
             FormatKind::Native(native) => ForcedInput::Codec(native),
         }
@@ -325,7 +257,8 @@ impl FormatDescriptor {
     feature = "pvz",
     feature = "edrawings",
     feature = "alibre",
-    feature = "onshape"
+    feature = "onshape",
+    feature = "shapr3d"
 ))]
 macro_rules! reader {
     ($name:ident, $id:expr, $input_exts:expr, $decoder:expr) => {
@@ -335,7 +268,6 @@ macro_rules! reader {
                 input_extensions: $input_exts,
                 decoder: $decoder,
                 scanner: scan_backend!($name),
-                zip_scan_probe: zip_scan_probe!($name),
             }),
         };
     };
@@ -379,7 +311,6 @@ macro_rules! writable {
                 input_extensions: $input_exts,
                 decoder: $decoder,
                 scanner: scan_backend!($name),
-                zip_scan_probe: zip_scan_probe!($name),
             }),
         };
     };
@@ -418,6 +349,13 @@ reader!(
 reader!(IRONCAD, cadmpeg_ir::format_id!("ironcad"), &["ics"], || {
     Box::new(cadmpeg_codec_ironcad::IronCadCodec)
 });
+#[cfg(feature = "shapr3d")]
+reader!(
+    SHAPR3D,
+    cadmpeg_ir::format_id!("shapr3d"),
+    &["shapr"],
+    || { Box::new(cadmpeg_codec_shapr3d::Shapr3dCodec) }
+);
 #[cfg(feature = "inventor")]
 reader!(
     INVENTOR,
@@ -514,7 +452,7 @@ reader!(
 reader!(
     EDRAWINGS,
     cadmpeg_ir::format_id!("edrawings"),
-    &["easm", "eprt"],
+    &["easm", "edrw", "eprt"],
     || Box::new(cadmpeg_codec_edrawings::EdrawingsCodec)
 );
 #[cfg(feature = "onshape")]
@@ -666,14 +604,14 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
     &ONSHAPE,
     #[cfg(feature = "solidcraft")]
     &SOLIDCRAFT,
+    #[cfg(feature = "shapr3d")]
+    &SHAPR3D,
     #[cfg(feature = "xt")]
     &XT,
     &CADIR,
 ];
 
 impl Format {
-    /// The compiled descriptor pair behind a writable format. Total: every
-    /// variant names its statics, so no lookup can miss.
     pub(crate) fn descriptor(self) -> (&'static FormatDescriptor, &'static OutputDescriptor) {
         match self {
             Self::Cadir => (&CADIR, &CADIR_OUTPUT),

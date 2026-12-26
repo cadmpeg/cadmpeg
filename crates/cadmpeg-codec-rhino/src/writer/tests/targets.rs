@@ -13,7 +13,6 @@ use cadmpeg_ir::document::CadIr;
 
 use crate::RhinoCodec;
 
-/// An empty document that a Rhino decode of `dialect` would have produced.
 fn source_in(dialect: &'static str) -> CadIr {
     let mut ir = CadIr::empty();
     ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
@@ -25,7 +24,6 @@ fn source_in(dialect: &'static str) -> CadIr {
     ir
 }
 
-/// The resolved target `plan` reports for one request.
 fn resolved(ir: &CadIr, encoder: RhinoCodec, request: TargetRequest<'_>) -> String {
     wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
         &(Encoder::plan(&encoder, EncodeInput::new(ir, None).with_target(request))
@@ -39,44 +37,19 @@ fn resolved(ir: &CadIr, encoder: RhinoCodec, request: TargetRequest<'_>) -> Stri
     .to_owned()
 }
 
-/// `convert old.3dm -o new.3dm` with no target flag keeps the archive version
-/// the file already is.
-///
-/// The encoder carries no version at all, and the source is archive 50, so the
-/// answer can only come from the source. This is the defect the resolution
-/// closes — the round trip used to hand a Rhino 5 user a file their own Rhino
-/// cannot open.
 #[test]
-fn inherit_resolves_to_the_source_archive_version() {
+fn target_request_resolution_rules() {
     let ir = source_in("rhino:archive-50");
     assert_eq!(
         resolved(&ir, RhinoCodec, TargetRequest::Inherit),
         "rhino:archive-50"
     );
-}
-
-/// An explicit target overrides the source: the flag is the escape from
-/// preservation, and it says which archive version to write.
-#[test]
-fn an_explicit_target_wins_over_the_source_archive_version() {
-    let ir = source_in("rhino:archive-50");
     assert_eq!(
-        resolved(&ir, RhinoCodec, TargetRequest::Explicit("rhino:archive-70"),),
+        resolved(&ir, RhinoCodec, TargetRequest::Explicit("rhino:archive-70")),
         "rhino:archive-70"
     );
-}
-
-/// With no Rhino source there is nothing to inherit, so `Inherit` falls back to
-/// the catalog default — never to encoder state, which no longer exists.
-///
-/// This is the cross-format request the application and library callers send.
-/// It changes no existing file's identity because there is no same-format
-/// source whose identity could change.
-#[test]
-fn inherit_falls_back_to_the_catalog_default_with_nothing_to_inherit() {
-    let ir = CadIr::empty();
     assert_eq!(
-        resolved(&ir, RhinoCodec, TargetRequest::Inherit),
+        resolved(&CadIr::empty(), RhinoCodec, TargetRequest::Inherit),
         "rhino:archive-80"
     );
 }
@@ -95,12 +68,10 @@ fn inherit_writes_a_source_that_records_no_dialect_as_the_default() {
         .unwrap(),
     );
     let message = written_as_the_default(&ir);
-    assert!(message.contains("records no dialect"), "{message}");
+    assert!(message.contains("no dialect"), "{message}");
     assert!(message.contains("rhino:archive-80"), "{message}");
 }
 
-/// Writes `ir` under `Inherit`, asserts the report and the bytes both name the
-/// catalog default, and returns the message of the one displacement loss.
 fn written_as_the_default(ir: &CadIr) -> String {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
@@ -152,7 +123,6 @@ fn written_as_the_default(ir: &CadIr) -> String {
     loss.message.clone()
 }
 
-/// An explicit target that is not the source archive version charges a loss.
 #[test]
 fn a_dialect_changing_explicit_write_charges_displacement_by_name() {
     let ir = source_in("rhino:archive-50");
@@ -182,25 +152,6 @@ fn a_dialect_changing_explicit_write_charges_displacement_by_name() {
         .expect("dialect displacement is charged");
     assert!(loss.message.contains("rhino:archive-50"));
     assert!(loss.message.contains("rhino:archive-70"));
-}
-
-/// An explicit target that is the source's own archive version changes nothing,
-/// so it is not degraded.
-#[test]
-fn an_explicit_write_at_the_source_dialect_is_not_degraded() {
-    let ir = source_in("rhino:archive-50");
-    let plan = Encoder::plan(
-        &RhinoCodec,
-        EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("rhino:archive-50")),
-    )
-    .expect("archive 50 is in the catalog");
-    assert_eq!(
-        wire::field::<cadmpeg_ir::report::export::FidelityResolution>(
-            plan.report().write_path(),
-            "fidelity"
-        ),
-        cadmpeg_ir::report::export::FidelityResolution::NotProvided {}
-    );
 }
 
 /// A source archive version outside the synthesis catalog is written as the

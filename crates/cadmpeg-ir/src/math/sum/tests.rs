@@ -26,8 +26,6 @@ fn a_zero_value_or_denominator_makes_every_ratio_product_zero() {
 #[test]
 fn a_ratio_that_rounds_up_to_the_least_normal_keeps_its_products_exact() {
     let real = |value| FiniteReal::new(value).expect("finite test value");
-    // The exact quotient is `2^-1022 - 2^-1075`: its double is representable,
-    // and the quotient itself is a tie that rounds to the even `2^-1022`.
     assert_eq!(
         super::scaled_ratio_products(
             real(4.556_951_262_222_748e-305),
@@ -74,16 +72,12 @@ fn exact_dot_rounds_subnormal_ties_using_the_full_product_sum() {
 
 #[test]
 fn every_exponent_the_scaled_value_constructors_produce_stays_inside_the_stated_range() {
-    // The two ends `scaled_finite` reaches: the smallest positive subnormal and
-    // the largest finite magnitude.
     let smallest_subnormal = f64::from_bits(1);
     let low = scaled_finite(smallest_subnormal).expect("finite value");
     let high = scaled_finite(f64::MAX).expect("finite value");
     assert_eq!(low.exponent.0, MIN_SIGNIFICAND_EXPONENT + 1);
     assert_eq!(high.exponent.0, 1024);
 
-    // The two ends `ExactSignedSum::finish` reaches: three products of the
-    // largest finite magnitude, and one product of two smallest subnormals.
     let mut largest = ExactSignedSum::default();
     for _ in 0..3 {
         largest.add_product(f64::MAX, f64::MAX);
@@ -102,8 +96,6 @@ fn every_exponent_the_scaled_value_constructors_produce_stays_inside_the_stated_
         );
     }
 
-    // The difference of any two of them is a plain subtraction inside the
-    // span the range states, at both signs.
     let span = MAX_SCALED_EXPONENT - MIN_SCALED_EXPONENT;
     for left in [low, high, largest, smallest] {
         for right in [low, high, largest, smallest] {
@@ -115,9 +107,6 @@ fn every_exponent_the_scaled_value_constructors_produce_stays_inside_the_stated_
         }
     }
 
-    // `apply_normal` scales every value by the maximum exponent of the set, so
-    // the difference the subtraction states is never positive and the power of
-    // two it feeds `powi` is in `(0.0, 1.0]`.
     let scale_exponent = [low, high, largest, smallest]
         .iter()
         .map(|value| value.exponent)
@@ -152,7 +141,6 @@ fn an_overflowing_quotient_value_or_dot_product_carries_the_value_it_reached() {
         sum.finish().expect("nonzero sum").finite(),
         Err(f64::NEG_INFINITY)
     );
-    // The plain left-to-right sum of the products.
     assert_eq!(
         super::finite_dot([1.0, 1.0], [f64::MAX, f64::MAX]),
         Err(f64::INFINITY)
@@ -166,8 +154,6 @@ fn an_overflowing_quotient_value_or_dot_product_carries_the_value_it_reached() {
 
 #[test]
 fn a_nonzero_value_has_a_scaled_form_that_states_it_exactly() {
-    // Normal and subnormal magnitudes of both signs, the two ends of the
-    // finite range among them.
     for value in [
         1.0,
         -3.5,
@@ -190,8 +176,6 @@ fn a_nonzero_value_has_a_scaled_form_that_states_it_exactly() {
     assert!(scaled_finite(f64::INFINITY).is_none());
 }
 
-/// An accumulator magnitude: up to four random words ending at word `top`,
-/// with `low_bit` also set when it lies below them.
 fn magnitude(top: usize, words: &[u64], low_bit: usize) -> [u64; EXACT_SUM_WORDS] {
     let mut magnitude = [0_u64; EXACT_SUM_WORDS];
     for (offset, word) in words.iter().enumerate() {
@@ -215,7 +199,6 @@ fn highest_bit(magnitude: &[u64; EXACT_SUM_WORDS]) -> usize {
     word * 64 + 63 - cadmpeg_core::decode::index_from_u32(magnitude[word].leading_zeros())
 }
 
-/// The narrowest window over a nonzero magnitude's nonzero words.
 fn tight_window(magnitude: &[u64; EXACT_SUM_WORDS]) -> Window {
     let low = magnitude
         .iter()
@@ -231,7 +214,6 @@ fn tight_window(magnitude: &[u64; EXACT_SUM_WORDS]) -> Window {
     }
 }
 
-/// `rounded_magnitude` as it read bit by bit, as `(sign, mantissa, exponent)`.
 fn bitwise_rounded_magnitude(
     negative: bool,
     magnitude: &[u64; EXACT_SUM_WORDS],
@@ -270,7 +252,6 @@ fn bitwise_rounded_magnitude(
     )
 }
 
-/// `ExactSignedSum::finite_sum` below the normal range as it read bit by bit.
 fn bitwise_subnormal_sum(magnitude: &[u64; EXACT_SUM_WORDS], highest_bit: usize) -> FiniteReal {
     let words = Words::full(magnitude);
     let mut units = 0_u64;
@@ -328,23 +309,16 @@ proptest! {
     }
 }
 
-/// A term of an exact sum, as the evaluators add them.
 #[derive(Clone, Debug)]
 enum Term {
     Factors2([f64; 2]),
     Factors3([f64; 3]),
     Factors4([f64; 4]),
-    /// A binary64 value times a coefficient.
     Scaled(f64, f64),
-    /// An exact three-factor product, rounded once into the extended range,
-    /// times a coefficient.
     ScaledProduct([f64; 3], f64),
 }
 
 impl Term {
-    /// The same term with its first factor negated, and with the lowest
-    /// significand bit of that factor flipped when `perturbed`, so that the
-    /// pair cancels exactly or leaves a tail far below both terms.
     fn opposite(&self, perturbed: bool) -> Self {
         let flip = |value: f64| {
             let value = -value;
@@ -385,8 +359,6 @@ impl Term {
         }
     }
 
-    /// Add the term to both accumulators, and answer whether both admitted it
-    /// alike.
     fn add(&self, windowed: &mut ExactSignedSum, scanned: &mut full_scan::FullScanSum) -> bool {
         match self {
             Self::Factors2(factors) => {
@@ -455,8 +427,6 @@ fn any_term() -> impl Strategy<Value = Term> {
     ]
 }
 
-/// A term, and how its opposite follows it: not at all, exactly, or with the
-/// lowest bit of its first factor flipped.
 fn any_paired_term() -> impl Strategy<Value = (Term, Option<bool>)> {
     (
         any_term(),
@@ -495,7 +465,6 @@ fn finished(
     ]
 }
 
-/// Whether every word outside the window is zero on both sides.
 fn window_holds_every_nonzero_word(sum: &ExactSignedSum) -> bool {
     let words = sum.window.words();
     (0..EXACT_SUM_WORDS)
@@ -505,10 +474,6 @@ fn window_holds_every_nonzero_word(sum: &ExactSignedSum) -> bool {
 
 #[test]
 fn a_carry_out_of_a_full_word_rounds_as_the_full_scan_rounds() {
-    // `2^64 - 1` is the product of the subnormal significand 3855 and a normal
-    // significand. A normal exponent field of 29 modulo 64 places the product
-    // on a word boundary, so it fills one word and writes none above it; a
-    // unit at the right place then carries into a word nothing has written.
     const SUBNORMAL_SIGNIFICAND: u64 = 3855;
     assert_eq!(u64::MAX % SUBNORMAL_SIGNIFICAND, 0);
     let normal_fraction = u64::MAX / SUBNORMAL_SIGNIFICAND - (1 << 52);
@@ -621,9 +586,6 @@ proptest! {
             lanes.add_finite(*shared, *lane_factors);
         }
         for (lane, settled) in lanes.finish().into_iter().enumerate() {
-            // The f64 pass of `product_sum`: a product of the factors read so
-            // far outside the normal range, a sum outside the finite range,
-            // or a sum that cancels below one unit of its largest term.
             let mut sum = 0.0_f64;
             let mut largest = 0.0_f64;
             let mut replays = false;
@@ -662,8 +624,6 @@ proptest! {
             0..8,
         ),
     ) {
-        // The lanes of a homogeneous sum are pole coordinates and a unit
-        // weight factor, all finite.
         let terms: Vec<_> = terms
             .into_iter()
             .map(|(shared, [x, y, z])| {
@@ -705,8 +665,6 @@ proptest! {
     }
 }
 
-/// `fast_dot` as one early return per condition, in the order its
-/// documentation states them.
 fn fast_dot_by_cases<const N: usize>(
     coefficients: [f64; N],
     components: [f64; N],
@@ -735,7 +693,6 @@ fn fast_dot_by_cases<const N: usize>(
     FiniteReal::new(sum)
 }
 
-/// The bits of `finite_dot`, and of `fast_dot` over the same products.
 fn finite_dot_bits<const N: usize>(
     coefficients: [f64; N],
     components: [f64; N],
@@ -780,8 +737,6 @@ fn finite_dot_by_cases_bits<const N: usize>(
     (finite, fast.map(|value| value.get().to_bits()))
 }
 
-/// A factor whose bits are `value`'s moved by up to three units in the last
-/// place, so that a product built from it nearly cancels its opposite.
 fn nudged(value: f64, units: i64) -> f64 {
     f64::from_bits(value.to_bits().wrapping_add_signed(units))
 }
@@ -815,8 +770,6 @@ proptest! {
         units in [-3_i64..=3, -3_i64..=3],
         swapped in proptest::bool::ANY,
     ) {
-        // `a * b - b' * a'` with `a'` and `b'` near `a` and `b`, as a cross
-        // product component forms it, and the same pair beside a third term.
         let (left, right) = if swapped { (b, a) } else { (a, b) };
         let coefficients = [a, -nudged(right, units[0])];
         let components = [b, nudged(left, units[1])];
@@ -833,8 +786,6 @@ proptest! {
     }
 }
 
-/// A blend as a basis or its derivative states it: a value of one sign
-/// below one, or the difference of two such values, which cancel in a sum.
 fn any_blend() -> impl Strategy<Value = f64> {
     prop_oneof![
         2 => (0_u64..1 << 52, 1000_u64..=1022).prop_map(|(fraction, field)| {
@@ -849,8 +800,6 @@ fn any_blend() -> impl Strategy<Value = f64> {
     ]
 }
 
-/// The sum of `left[i] · right[j] · factor` over every pair, as the replay
-/// of a tensor-product lane forms it.
 fn every_pair(left: &[f64], right: &[f64], factor: f64) -> ScaledParts {
     let mut sum = ExactSignedSum::default();
     for &left in left {
@@ -881,8 +830,6 @@ proptest! {
 
 #[test]
 fn a_separable_sum_rounds_a_cancelling_derivative_blend() {
-    // The derivative blends of a cubic span sum to zero in exact arithmetic
-    // only up to their rounding; the separable sum keeps that remainder.
     let derivative = [
         -2.999_999_999_999_999_6,
         1.000_000_000_000_000_2,
@@ -899,4 +846,15 @@ fn a_separable_sum_rounds_a_cancelling_derivative_blend() {
             every_pair(&derivative, &basis, factor)
         );
     }
+}
+
+#[test]
+fn a_separable_sum_replays_where_the_error_of_a_partial_sum_overflows() {
+    let left = [1.197_557_621_403_716_4e-7];
+    let right = [f64::MAX, -4.756_206_341_884_759e307];
+    assert!((right[0] + right[1]).is_finite());
+    assert!(matches!(
+        super::separable_product_sum(&left, &right, 1.0),
+        LaneSum::Replay
+    ));
 }

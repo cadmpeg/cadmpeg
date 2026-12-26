@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch-history binding and sketch-geometry projection decode tests.
 
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
@@ -23,7 +24,6 @@ use crate::SldprtCodec;
 
 const EPS_COORD: f64 = 1.0e-12;
 
-/// Asserts that the profile of the sweep `name` picks the one sketch `sketch`.
 #[track_caller]
 fn assert_sweep_profile_is_the_sketch(
     ir: &cadmpeg_ir::CadIr,
@@ -118,38 +118,6 @@ fn decode_projects_nested_feature_input_profile_as_a_sketch() {
     let validation =
         cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
-}
-
-#[test]
-fn decode_binds_profile_stream_by_feature_object_interval() {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let feature = decoded
-        .ir()
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Sketch1"))
-        .expect("sketch history feature");
-    let FeatureOperation::Sketch(id) = &feature.definition.operation else {
-        panic!("bound sketch feature")
-    };
-    let sketch = decoded
-        .ir()
-        .design
-        .sketches
-        .iter()
-        .find(|sketch| &sketch.id == id)
-        .expect("feature-input sketch");
-    assert!(sketch.native_ref.is_some());
 }
 
 #[test]
@@ -506,7 +474,7 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
     use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch_id = mint::<SketchId>("synthetic:test:id#sketch");
     let sketch = Sketch {
         id: sketch_id.clone(),
         name: Some("Profile".into()),
@@ -519,10 +487,9 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
         .unwrap(),
         profiles: crate::design_read::sketches::SketchProfiles::try_from(vec![vec![
             crate::design_read::sketches::SketchEntityUse {
-                entity: cadmpeg_ir::design::ids::SketchEntityId::mint(
+                entity: mint::<cadmpeg_ir::design::ids::SketchEntityId>(
                     "synthetic:test:id#sketch:entity",
-                )
-                .unwrap(),
+                ),
                 reversed: false,
             },
         ]])

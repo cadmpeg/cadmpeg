@@ -23,8 +23,7 @@ use crate::design::ops::sheet_metal::{
     BendSet, Convert, ConvertBend, ConvertFrom, FlangeWidth, SheetMetalKind, StampForm,
     StampOutline,
 };
-use crate::design::refs::EntityRef;
-use crate::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
+use crate::design::selection::{Anchor, MemberOrder, Picked, Picks, Selection};
 use crate::disjoint_set;
 use crate::geometry::SolvedSurfaceGeometry;
 use crate::ids::VertexId;
@@ -40,8 +39,6 @@ use super::selections::{anchored_states, Site};
 use super::Holder;
 use apart::{straight_length, surface_distance};
 
-/// Checks the picks of every feature definition in the stored states they
-/// anchor in.
 pub(super) fn check<'a>(
     index: &DesignIndex<'a>,
     matchers: &Matchers<'a>,
@@ -85,7 +82,6 @@ pub(super) fn check<'a>(
     }
 }
 
-/// An entity a pick resolves to in a state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Entity<'a> {
     Body(&'a str),
@@ -96,51 +92,32 @@ enum Entity<'a> {
 }
 
 impl<'a> Entity<'a> {
-    fn of_ref(entity: &'a EntityRef) -> Self {
-        match entity {
-            EntityRef::Body(id) => Self::Body(id.as_str()),
-            EntityRef::Face(id) => Self::Face(id.as_str()),
-            EntityRef::Edge(id) => Self::Edge(id.as_str()),
-            EntityRef::Vertex(id) => Self::Vertex(id.as_str()),
-            EntityRef::Surface(_) | EntityRef::Curve(_) | EntityRef::Subd(_) => Self::Other,
-        }
-    }
-
-    /// Whether the state holds the entity; every entity other than a body,
-    /// face, edge, or vertex is taken as held.
-    fn held(self, topology: &StateTopology<'_>) -> bool {
-        match self {
-            Self::Body(id) => topology.bodies.contains_key(id),
-            Self::Face(id) => topology.faces.contains_key(id),
-            Self::Edge(id) => topology.edges.contains_key(id),
-            Self::Vertex(id) => topology.vertices.contains_key(id),
-            Self::Other => true,
-        }
-    }
-
-    /// The entity of the state with identity `id`.
-    fn of_id(topology: &StateTopology<'a>, id: &'a str) -> Self {
+    /// The entity `id` where the state holds it.
+    fn of_id(topology: &StateTopology<'a>, id: &'a str) -> Option<Self> {
         if topology.bodies.contains_key(id) {
-            Self::Body(id)
+            Some(Self::Body(id))
         } else if topology.faces.contains_key(id) {
-            Self::Face(id)
+            Some(Self::Face(id))
         } else if topology.edges.contains_key(id) {
-            Self::Edge(id)
+            Some(Self::Edge(id))
         } else if topology.vertices.contains_key(id) {
-            Self::Vertex(id)
+            Some(Self::Vertex(id))
+        } else if topology.surfaces.contains_key(id)
+            || topology.curves.contains_key(id)
+            || topology.subds.contains_key(id)
+        {
+            Some(Self::Other)
         } else {
-            Self::Other
+            None
         }
     }
 }
 
-/// One stored state a selection anchors in.
 struct InState<'a> {
     matcher: Rc<Matcher<'a>>,
     configuration: Option<&'a str>,
 }
 
-/// The picks of a selection, where it lists them.
 fn picks<O: MemberOrder>(selection: &Selection<O>) -> &[Picked] {
     match &selection.picks {
         Picks::Named(members) => members.as_slice(),
@@ -148,34 +125,21 @@ fn picks<O: MemberOrder>(selection: &Selection<O>) -> &[Picked] {
     }
 }
 
-/// The entities `pick` resolves to in the state, where it resolves there
-/// without a context: its `resolved` entities that the state holds, else the
-/// entities its name matches. `None` where neither gives one.
+/// The entities of the state that `pick` resolves to without a context.
+/// `None` where there is none.
 fn entities<'a>(
     matcher: &Matcher<'a>,
     topology: &StateTopology<'a>,
     pick: &'a Picked,
 ) -> Option<Vec<Entity<'a>>> {
-    if pick.context.is_some() {
-        return None;
-    }
-    let found: Vec<Entity<'a>> = match (&pick.resolved, &pick.target) {
-        (Some(resolved), _) => resolved
-            .iter()
-            .map(Entity::of_ref)
-            .filter(|entity| entity.held(topology))
-            .collect(),
-        (None, PickTarget::Entity(name)) => matcher
-            .matched(name)
-            .into_iter()
-            .map(|id| Entity::of_id(topology, id))
-            .collect(),
-        (None, _) => return None,
-    };
+    let found: Vec<_> = matcher
+        .picked(pick)?
+        .into_iter()
+        .filter_map(|id| Entity::of_id(topology, id))
+        .collect();
     (!found.is_empty()).then_some(found)
 }
 
-/// The entities of every pick of `selection` that resolves in the state.
 fn resolved_entities<'a, O: MemberOrder>(
     matcher: &Matcher<'a>,
     topology: &StateTopology<'a>,
@@ -188,7 +152,6 @@ fn resolved_entities<'a, O: MemberOrder>(
         .collect()
 }
 
-/// The entities of `selection` where every pick resolves in the state.
 fn all_entities<'a, O: MemberOrder>(
     matcher: &Matcher<'a>,
     topology: &StateTopology<'a>,
@@ -205,8 +168,6 @@ fn all_entities<'a, O: MemberOrder>(
     Some(found)
 }
 
-/// The analytic shape of a face's surface, through every placement of an
-/// inline basis, and whether each placement passed is rigid.
 fn surface_shape<'a>(
     topology: &StateTopology<'a>,
     face: &str,
@@ -223,7 +184,6 @@ fn surface_shape<'a>(
     Some((geometry.unplaced(), rigid))
 }
 
-/// Whether a face is planar. `None` where its surface is not analytic.
 fn planar(topology: &StateTopology<'_>, face: &str) -> Option<bool> {
     match surface_shape(topology, face)?.0 {
         SolvedSurfaceGeometry::Plane(_) => Some(true),
@@ -238,8 +198,6 @@ fn planar(topology: &StateTopology<'_>, face: &str) -> Option<bool> {
     }
 }
 
-/// Whether a face is cylindrical. `None` where its surface is not analytic,
-/// is a cone, or places a cylinder by a map that is not rigid.
 fn cylindrical(topology: &StateTopology<'_>, face: &str) -> Option<bool> {
     let (geometry, rigid) = surface_shape(topology, face)?;
     match geometry {
@@ -255,13 +213,11 @@ fn cylindrical(topology: &StateTopology<'_>, face: &str) -> Option<bool> {
     }
 }
 
-/// The position of a vertex.
 fn position(topology: &StateTopology<'_>, vertex: &str) -> Option<Point3> {
     let point = topology.vertices.get(vertex)?.point.as_str();
     Some(topology.points.get(point)?.position().get())
 }
 
-/// The checks of one feature definition.
 struct Probe<'p, 'a> {
     index: &'p DesignIndex<'a>,
     matchers: &'p Matchers<'a>,
@@ -280,8 +236,6 @@ impl<'a> Probe<'_, 'a> {
         super::warning(&mut self.findings, self.feature.id.as_str(), message);
     }
 
-    /// The stored states `anchor` names in which the feature's definition is
-    /// the one being checked.
     fn states(&self, anchor: &'a Anchor) -> Vec<InState<'a>> {
         let records = &self.index.records;
         let site = Site {
@@ -470,7 +424,6 @@ impl<'a> Probe<'_, 'a> {
         }
     }
 
-    /// The one face a selection resolves to in a state.
     fn one_face<O: MemberOrder>(
         state: &InState<'a>,
         topology: &StateTopology<'a>,
@@ -884,14 +837,9 @@ impl<'a> Probe<'_, 'a> {
     }
 }
 
-/// Whether two faces of one sheet body share an edge.
 enum Shared<'a> {
-    /// They do; the sheet body.
     Sheet(&'a str),
-    /// They do not.
     No,
-    /// The state does not say: a face's body is not held, or the body is of
-    /// general kind.
     Unknown,
 }
 
@@ -920,8 +868,6 @@ fn shared_sheet<'a>(topology: &StateTopology<'a>, edge: &str) -> Shared<'a> {
     }
 }
 
-/// The number of pieces the faces of `sheet` form, joined across every edge
-/// they share but those in `cut`.
 fn pieces(topology: &StateTopology<'_>, sheet: &str, cut: &BTreeSet<&str>) -> usize {
     let faces: Vec<&str> = topology
         .faces

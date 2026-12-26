@@ -3,6 +3,7 @@
 
 use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
+use super::brep_source::historical_brep_source;
 use super::cache::SnapshotCache;
 use super::edge_operand_history::keep_first_error;
 use super::face_boundaries::{
@@ -10,38 +11,38 @@ use super::face_boundaries::{
     face_operand_support_candidates,
 };
 use super::face_resolution::{
-    effective_faces, grouped_reference_face_candidate, historical_brep_source,
-    resolve_bounded_face_recipe_target, resolve_direct_face_recipe_clauses,
-    resolve_draft_face_by_surface_transition, resolve_pattern_face_by_surface_radius,
-    resolve_split_tool_face, resolve_thread_face_by_transition,
-    select_legacy_extrude_face_candidate, LegacyFaceResolution,
+    effective_faces, grouped_reference_face_candidate, resolve_bounded_face_recipe_target,
+    resolve_direct_face_recipe_clauses, resolve_draft_face_by_surface_transition,
+    resolve_pattern_face_by_surface_radius, resolve_split_tool_face,
+    resolve_thread_face_by_transition, select_legacy_extrude_face_candidate, LegacyFaceResolution,
 };
 use super::profile_face_groups::bind_profile_face_group_cardinality;
 use super::projection_was_finalized;
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::topology_cache::TopologyQueryCache;
-use crate::history_records::states::StateLookup;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::states::StateLookup;
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use std::collections::HashMap;
 
 fn is_profile_operand(
-    operand: &crate::records::topology::face::DesignFaceOperand,
-    scope: &crate::records::feature::scope::DesignParameterScope,
-    groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
 ) -> bool {
     let Some(group_index) = operand.group_record_index() else {
         return false;
     };
-    let Some(stream) = crate::ids::native_stream(&operand.id) else {
+    let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&operand.id) else {
         return false;
     };
-    if crate::ids::native_stream(&scope.id) != Some(stream) {
+    if cadmpeg_f3d_native::ids::native_stream(&scope.id) != Some(stream) {
         return false;
     }
     let mut matching = groups.iter().filter(|group| {
-        crate::ids::native_stream(&group.id) == Some(stream)
+        cadmpeg_f3d_native::ids::native_stream(&group.id) == Some(stream)
             && group.scope_record_index == scope.record_index
             && group.record_index == group_index
     });
@@ -59,42 +60,32 @@ fn is_profile_operand(
             .is_some_and(|member| member.value == operand.record_index())
 }
 
-/// How a counted face recipe selects its face.
 #[derive(Clone, Copy, PartialEq)]
 enum RecipeReading {
-    /// Its nodes bind one complete face boundary.
     Unique,
-    /// Its references name one earlier feature, whose tag candidates bind one
-    /// complete face boundary.
     PriorFeature,
-    /// Its nodes bind several complete face boundaries, and one of them binds
-    /// faces that carry every persistent name of their operands.
+    /// Its nodes bind one complete boundary of a face that the operation
+    /// deletes, where the negative Design references of its prefix operands
+    /// name faces too.
+    EarlierFeatures,
     EveryName,
     StaleReference,
-    /// Its prefix operands that bind no tagged face take the faces of the
-    /// feature their first Design reference names, and its nodes bind one
-    /// complete face boundary one to one.
     FeatureSide,
 }
 
-/// A face that an operand selects because the first prefix operand of its
-/// recipe names it.
 pub(crate) struct OwnNameFace {
     pub(crate) operand: String,
     pub(crate) face: i64,
 }
 
 impl OwnNameFace {
-    /// Drop the face of `operand` from `held`, where another rule confirms or
-    /// charges the selection.
     pub(crate) fn settle(held: &mut Vec<Self>, operand: &str) {
         held.retain(|own| own.operand != operand);
     }
 
-    /// The losses of the faces of `held` that `operands` still select.
     pub(crate) fn charge(
         held: &[Self],
-        operands: &[crate::records::topology::face::DesignFaceOperand],
+        operands: &[cadmpeg_f3d_native::records::topology::face::DesignFaceOperand],
     ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         if held.is_empty() {
             return Vec::new();
@@ -106,25 +97,21 @@ impl OwnNameFace {
         held.iter()
             .filter(|own| selected.get(own.operand.as_str()) == Some(&&[own.face][..]))
             .map(|own| crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
-                "Face operand {} binds no complete counted boundary and selects preceding face {}, the one that the first prefix operand of its recipe names.",
+                "Face operand {} selects preceding face {}, the one that the first prefix operand of its recipe names: the recipe binds no complete counted boundary, or that of a face that its names or its operation contradict.",
                 own.operand, own.face
             )))
             .collect()
     }
 }
 
-/// The losses of the face-operand binding, and the faces that recipes name,
-/// which a later step can still confirm or replace.
 #[derive(Default)]
 pub(crate) struct FaceOperandLosses {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) own_names: Vec<OwnNameFace>,
 }
 
-/// Select `face`, the one that the first prefix operand of the recipe of
-/// `operand` names.
 fn select_own_face(
-    operand: &mut crate::records::topology::face::DesignFaceOperand,
+    operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     face: i64,
     withdrawals: &mut super::fallback_face::Withdrawals,
 ) {
@@ -137,7 +124,7 @@ fn select_own_face(
 }
 
 fn select_recipe_face(
-    operand: &mut crate::records::topology::face::DesignFaceOperand,
+    operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     face: i64,
     reading: RecipeReading,
     withdrawals: &mut super::fallback_face::Withdrawals,
@@ -152,6 +139,10 @@ fn select_recipe_face(
             "Face operand {} selects preceding face {face} by a complete counted boundary whose references name one earlier feature.",
             operand.id
         )),
+        RecipeReading::EarlierFeatures => crate::loss::F3dLossCode::FeatureFaceRecipePriorFeatureAssumed.note(format!(
+            "Face operand {} selects preceding face {face} by a complete counted boundary whose negative Design references are taken as names of the faces that earlier features changed.",
+            operand.id
+        )),
         RecipeReading::EveryName => crate::loss::F3dLossCode::FeatureExtrudeFaceRecipeEveryNameAssumed.note(format!(
             "Face operand {} binds several complete counted boundaries and selects preceding face {face}, the one whose nodes bind faces that carry every persistent name of their prefix operands.",
             operand.id
@@ -164,20 +155,17 @@ fn select_recipe_face(
     withdrawals.losses.push(loss);
 }
 
-/// Keep the selection of a `SurfaceDeleteFace` member where the operation
-/// deletes every selected face. Otherwise select the one deleted face that the
-/// first prefix operand of the recipe names, or no face. Without the faces
-/// that the operation deletes, the reading stands under a loss.
 fn select_removed_face(
-    operand: &mut crate::records::topology::face::DesignFaceOperand,
+    operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     deleted: Option<&std::collections::HashSet<i64>>,
     withdrawals: &mut super::fallback_face::Withdrawals,
 ) {
     let removed = |slot: &i64| deleted.is_none_or(|deleted| deleted.contains(slot));
     let selected = &operand.resolved_face_slots;
     if selected.is_empty() || !selected.iter().all(removed) {
-        let ordinals =
-            crate::records::topology::face::prefix_operand_ordinals(&operand.recipe_references);
+        let ordinals = cadmpeg_f3d_native::records::topology::face::prefix_operand_ordinals(
+            &operand.recipe_references,
+        );
         let named = operand
             .recipe_references
             .iter()
@@ -220,13 +208,8 @@ fn select_removed_face(
         .retain(|context| deleted.contains(&context.active_face_slot));
 }
 
-/// Keep the selection of a `DeleteFace` member where the operation deletes
-/// every selected face. Of a selection with one deleted face, keep that face
-/// under a loss that names the others. Any other selection is dropped, and its
-/// deleted faces stay candidates of the member. Without the faces that the
-/// operation deletes, the selection stands under a loss.
 fn keep_deleted_face(
-    operand: &mut crate::records::topology::face::DesignFaceOperand,
+    operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     deleted: Option<&std::collections::HashSet<i64>>,
     withdrawals: &mut super::fallback_face::Withdrawals,
 ) {
@@ -268,11 +251,8 @@ fn keep_deleted_face(
     };
 }
 
-/// Record what the recipe of a `DeleteFace` member without a selection says
-/// about the faces that the operation deletes. `named` is the own face of the
-/// recipe.
 fn record_unselected_member(
-    operand: &crate::records::topology::face::DesignFaceOperand,
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     named: Option<i64>,
     topology: &AsmHistoricalTopology,
     changed_faces: &std::collections::HashSet<i64>,
@@ -317,7 +297,7 @@ fn record_unselected_member(
 }
 
 fn stale_reference_face(
-    operand: &crate::records::topology::face::DesignFaceOperand,
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     topology: &AsmHistoricalTopology,
     index: &super::face_recipe::FaceRecipeIndex,
 ) -> Result<Option<i64>, cadmpeg_core::CodecError> {
@@ -352,9 +332,131 @@ fn stale_reference_face(
     Ok(index.resolve(&candidate))
 }
 
-/// The face that the first prefix operand of `operand` names in `topology`.
+pub(crate) fn fully_named_faces(
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+) -> Option<Vec<i64>> {
+    let ordinals = cadmpeg_f3d_native::records::topology::face::prefix_operand_ordinals(
+        &operand.recipe_references,
+    )?;
+    let named = operand
+        .recipe_references
+        .iter()
+        .zip(ordinals)
+        .filter(|(_, ordinal)| *ordinal == 0)
+        .map(|(reference, _)| reference)
+        .collect::<Vec<_>>();
+    let carries = |slot: &i64| {
+        named.iter().all(|reference| {
+            reference
+                .candidate_faces
+                .iter()
+                .any(|face| stable_ref(face.as_str()) == Some(*slot))
+        })
+    };
+    Some(
+        operand
+            .resolved_face_slots
+            .iter()
+            .copied()
+            .filter(carries)
+            .collect(),
+    )
+}
+
+pub(crate) fn is_partly_named(
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+) -> bool {
+    !operand.resolved_face_slots.is_empty()
+        && fully_named_faces(operand).is_some_and(|named| named.is_empty())
+}
+
+fn keep_deleted_candidates(
+    operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    deleted: Option<&std::collections::HashSet<i64>>,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) {
+    let named = fully_named_faces(operand).unwrap_or_default();
+    let Some(deleted) = deleted else {
+        if !named.is_empty() {
+            operand.resolved_face_slots = named;
+        }
+        keep_deleted_face(operand, None, withdrawals);
+        return;
+    };
+    let (removed, kept): (Vec<i64>, Vec<i64>) = operand
+        .resolved_face_slots
+        .iter()
+        .copied()
+        .partition(|slot| deleted.contains(slot));
+    let removed_named = removed
+        .iter()
+        .copied()
+        .filter(|slot| named.contains(slot))
+        .collect::<Vec<_>>();
+    let selected = if removed_named.is_empty() {
+        removed
+    } else {
+        removed_named
+    };
+    if !kept.is_empty() && !selected.is_empty() && selected != named {
+        withdrawals.losses.push(
+            crate::loss::F3dLossCode::FeatureDeleteFaceKeptCandidateDropped.note(format!(
+                "Face operand {} selects faces {selected:?}, which the operation deletes; it drops the kept faces {kept:?} of its simple recipe.",
+                operand.id
+            )),
+        );
+    }
+    operand.resolved_face_slots = selected;
+}
+
+fn keep_changed_candidates(
+    operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    transition: &FaceOperandTransition<'_>,
+    operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+    changed_faces: &std::collections::HashSet<i64>,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) {
+    let named = fully_named_faces(operand).filter(|named| !named.is_empty());
+    let fully_named = named.is_some();
+    if let Some(named) = named {
+        operand.resolved_face_slots = named;
+    }
+    operand
+        .resolved_face_slots
+        .retain(|slot| changed_faces.contains(slot));
+    let selected = operand.resolved_face_slots.len();
+    if selected == 0 || (fully_named && selected == 1) {
+        return;
+    }
+    if let Some(faces) = offset_group_motion(operand, transition, operand_groups) {
+        if is_sole_member(operand, transition.scope, operand_groups) {
+            operand.resolved_face_slots = faces;
+            return;
+        }
+        let mut moved = operand.resolved_face_slots.clone();
+        moved.retain(|slot| faces.contains(slot));
+        if !moved.is_empty() {
+            operand.resolved_face_slots = moved;
+        }
+        if matches!(operand.resolved_face_slots[..], [face] if faces.contains(&face)) {
+            return;
+        }
+    }
+    let names = if fully_named {
+        "each of them carries"
+    } else {
+        "none of them carries"
+    };
+    withdrawals.losses.push(
+        crate::loss::F3dLossCode::FeatureOffsetFacesCandidatesAssumed.note(format!(
+            "Face operand {} selects faces {:?}, the candidate faces of its simple recipe that the operation changes; {names} every name of the recipe.",
+            operand.id, operand.resolved_face_slots
+        )),
+    );
+}
+
 fn own_name_face(
-    operand: &crate::records::topology::face::DesignFaceOperand,
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     topology: &AsmHistoricalTopology,
     index: &super::face_recipe::FaceRecipeIndex,
     withdrawals: &mut super::fallback_face::Withdrawals,
@@ -375,12 +477,78 @@ fn own_name_face(
     }
 }
 
-/// The face that the counted recipe of `operand` binds where each unbound lane
-/// holds the faces of the feature that its Design reference names. Where the
-/// faces of every attribute leave the recipe ambiguous and no name of it stores
-/// a discriminator, the faces of the attributes without one decide.
+/// The face that the own name of the recipe of a `DeleteFace` member gives,
+/// where the operation deletes that face: `named`, else the one face that
+/// repeats a name of earlier features in full.
+fn deleted_name_face(
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    transition: &FaceOperandTransition<'_>,
+    named: Option<i64>,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) -> Option<i64> {
+    let deleted = face_deletions_across_state_chain(
+        transition.history,
+        transition.state,
+        transition.previous.state_id,
+    )?;
+    let work =
+        cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK);
+    let face = match named {
+        Some(face) => Some(face),
+        None => match super::face_recipe::own_name::earlier_feature_name_face(
+            operand,
+            transition.topology,
+            &work,
+        ) {
+            Ok(face) => face,
+            Err(cadmpeg_core::decode::BudgetExhausted) => {
+                withdrawals.losses.push(
+                    crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+                        "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the names that earlier features gave its face; its source recipe is retained.",
+                        operand.id
+                    )),
+                );
+                None
+            }
+        },
+    };
+    face.filter(|face| deleted.contains(face))
+}
+
+/// The face of a `DeleteFace` member whose complete boundary its recipe binds
+/// with the names of negative Design references, where the operation deletes
+/// that face or no complete transition interval shows its deletions.
+fn earlier_feature_face(
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    transition: &FaceOperandTransition<'_>,
+    index: &super::face_recipe::FaceRecipeIndex,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) -> Option<i64> {
+    let work =
+        cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK);
+    match index.resolve_earlier_features(operand, &work) {
+        Ok(face) => face.filter(|face| {
+            face_deletions_across_state_chain(
+                transition.history,
+                transition.state,
+                transition.previous.state_id,
+            )
+            .is_none_or(|deleted| deleted.contains(face))
+        }),
+        Err(cadmpeg_core::decode::BudgetExhausted) => {
+            withdrawals.losses.push(
+                crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+                    "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while assigning counted face nodes to the faces that its negative Design references name; its source recipe is retained.",
+                    operand.id
+                )),
+            );
+            None
+        }
+    }
+}
+
 fn feature_side_face<'a>(
-    operand: &crate::records::topology::face::DesignFaceOperand,
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     topology: &'a AsmHistoricalTopology,
     recipe_topologies: &mut RecipeTopologyCache<'a>,
     recipe_index: &super::face_recipe::FaceRecipeIndex,
@@ -415,7 +583,7 @@ fn feature_side_face<'a>(
     let every = lanes(ReferenceJoin::Every)?;
     let resolved = resolve(&every);
     if matches!(resolved, Ok(Some(_)))
-        || crate::records::dimensions::stores_discriminator(&operand.recipe_references)
+        || cadmpeg_f3d_native::records::dimensions::stores_discriminator(&operand.recipe_references)
     {
         return Ok(resolved);
     }
@@ -426,10 +594,8 @@ fn feature_side_face<'a>(
     Ok(resolve(&plain))
 }
 
-/// Retain the complete face boundaries that the counted recipe of `operand`
-/// binds in `topology`, where no rule selects a face for it.
 fn record_recipe_face_bindings<'a>(
-    operand: &mut crate::records::topology::face::DesignFaceOperand,
+    operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     topology: &'a AsmHistoricalTopology,
     face_recipes: &mut SnapshotCache<
         'a,
@@ -445,18 +611,19 @@ fn record_recipe_face_bindings<'a>(
 }
 
 pub(super) fn exact_face_selection_group<'a>(
-    operand: &crate::records::topology::face::DesignFaceOperand,
-    scope: &crate::records::feature::scope::DesignParameterScope,
-    operand_groups: &'a [crate::records::topology::construction::DesignConstructionOperandGroup],
-) -> Option<&'a crate::records::topology::construction::DesignConstructionOperandGroup> {
-    let stream = crate::ids::native_stream(&operand.id)?;
-    if crate::ids::native_stream(&scope.id) != Some(stream) {
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    operand_groups: &'a [cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+) -> Option<&'a cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup>
+{
+    let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id)?;
+    if cadmpeg_f3d_native::ids::native_stream(&scope.id) != Some(stream) {
         return None;
     }
     let group_record_index = operand.group_record_index()?;
     let group_member_ordinal = usize::try_from(operand.group_member_ordinal()?).ok()?;
     let mut groups = operand_groups.iter().filter(|group| {
-        crate::ids::native_stream(&group.id) == Some(stream)
+        cadmpeg_f3d_native::ids::native_stream(&group.id) == Some(stream)
             && group.scope_record_index == scope.record_index
             && group.record_index == group_record_index
             && group.role() == DesignOperandRole::ROLE_0X10
@@ -470,10 +637,8 @@ pub(super) fn exact_face_selection_group<'a>(
     groups.next().is_none().then_some(group)
 }
 
-/// Bind one recipe reference to every live face or edge fragment carrying its
-/// token and Design reference in the recipe-state topology.
 pub(super) fn bind_historical_recipe_reference_candidates<'a>(
-    reference: &mut crate::records::dimensions::DesignRecipeReference,
+    reference: &mut cadmpeg_f3d_native::records::dimensions::DesignRecipeReference,
     topology: &'a AsmHistoricalTopology,
     recipe_topologies: &mut RecipeTopologyCache<'a>,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -513,7 +678,6 @@ pub(super) fn bind_historical_recipe_reference_candidates<'a>(
     Ok(())
 }
 
-/// The live faces that `join` takes for `design_reference`.
 pub(super) fn historical_recipe_faces<'a>(
     design_reference: i64,
     topology: &'a AsmHistoricalTopology,
@@ -523,7 +687,6 @@ pub(super) fn historical_recipe_faces<'a>(
     let index = recipe_topologies.get(topology);
     let topology = index.topology;
     let mut faces = Vec::new();
-    // The lookup borrows the index, which the loop reads.
     let tag_indices = index.face_tags(design_reference).to_vec();
     for tag_index in tag_indices {
         let tag = &topology.persistent_subentity_tags[tag_index];
@@ -548,11 +711,11 @@ pub(super) fn historical_recipe_faces<'a>(
 }
 
 pub(super) fn direct_face_recipe_candidates(
-    recipe_kind: crate::records::recipes::ConstructionRecipeKind,
-    references: &[crate::records::dimensions::DesignRecipeReference],
+    recipe_kind: cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind,
+    references: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
     recipe_record_index: i32,
 ) -> Option<Vec<cadmpeg_ir::ids::FaceId>> {
-    if recipe_kind != crate::records::recipes::ConstructionRecipeKind::Face {
+    if recipe_kind != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Face {
         return None;
     }
     let mut faces = Vec::new();
@@ -584,9 +747,9 @@ pub(super) fn historical_edge_id(
 
 pub(super) struct FaceOperandJob<'a> {
     position: usize,
-    scope: &'a crate::records::feature::scope::DesignParameterScope,
+    scope: &'a cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     state_index: usize,
-    operand: &'a mut crate::records::topology::face::DesignFaceOperand,
+    operand: &'a mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
 }
 
 #[derive(Default)]
@@ -596,8 +759,9 @@ pub(super) struct FaceOperandBatch {
 }
 
 pub(super) struct FaceOperandPlan<'a> {
-    operand_groups: &'a [crate::records::topology::construction::DesignConstructionOperandGroup],
-    recipe_record_indices: crate::history_records::fast_map::FastMap<&'a str, i32>,
+    operand_groups:
+        &'a [cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+    recipe_record_indices: cadmpeg_f3d_native::history_records::fast_map::FastMap<&'a str, i32>,
     pub(super) independent: bool,
 }
 
@@ -605,10 +769,10 @@ pub(super) type PreparedFaceOperandHistory<'s, 'o> =
     (FaceOperandPlan<'s>, Vec<(usize, usize, FaceOperandJob<'o>)>);
 
 pub(super) fn prepare_face_operand_history<'s, 'o>(
-    operands: &'o mut [crate::records::topology::face::DesignFaceOperand],
-    scopes: &'s [crate::records::feature::scope::DesignParameterScope],
-    operand_groups: &'s [crate::records::topology::construction::DesignConstructionOperandGroup],
-    recipes: &'s [crate::records::recipes::ConstructionRecipe],
+    operands: &'o mut [cadmpeg_f3d_native::records::topology::face::DesignFaceOperand],
+    scopes: &'s [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
+    operand_groups: &'s [cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+    recipes: &'s [cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> Option<PreparedFaceOperandHistory<'s, 'o>>
@@ -621,10 +785,10 @@ where
     let recipe_record_indices = recipes
         .iter()
         .filter_map(|recipe| Some((recipe.id.as_str(), recipe.record_index?.value)))
-        .collect::<crate::history_records::fast_map::FastMap<_, _>>();
+        .collect::<cadmpeg_f3d_native::history_records::fast_map::FastMap<_, _>>();
     let lookup = StateLookup::new(histories);
     let scope_index = super::binding_histories::scope_index(scopes);
-    let mut ids = crate::history_records::fast_map::FastSet::default();
+    let mut ids = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
     let independent = operands
         .iter()
         .all(|operand| ids.insert(operand.id.as_str()));
@@ -640,8 +804,8 @@ where
         operand.resolved_active_face = None;
         operand.recipe_face_bindings = None;
     }
-    let resolve_job = |operand: &crate::records::topology::face::DesignFaceOperand| {
-        let stream = crate::ids::native_stream(&operand.id);
+    let resolve_job = |operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand| {
+        let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
         let scope = *scope_index.get(&(stream, operand.scope_record_index))?;
         let scope = scope?;
         let bound = match scope_histories.get(&scope.id) {
@@ -657,18 +821,10 @@ where
         Some((history_index, previous_index, scope, state_index))
     };
     let workers = cadmpeg_core::parallelism();
-    let resolved_jobs: Vec<_> = if workers > 1 && operands.len() >= 64 {
-        let chunk_size = (operands.len() / workers).clamp(16, 128);
-        let chunks: Vec<_> = operands.chunks(chunk_size).collect();
-        crate::scoped::ordered(chunks.len(), |ci| {
-            chunks[ci].iter().map(resolve_job).collect::<Vec<_>>()
-        })
-        .into_iter()
-        .flatten()
-        .collect()
-    } else {
-        operands.iter().map(resolve_job).collect()
-    };
+    let chunk = (operands.len() / workers).clamp(16, 128);
+    let resolved_jobs = Schedule::at_once(workers)
+        .when(operands.len() >= 64)
+        .map_chunks(operands, chunk, resolve_job);
     let mut jobs = Vec::new();
     for (position, (operand, resolved)) in operands.iter_mut().zip(resolved_jobs).enumerate() {
         if let Some((history_index, previous_index, scope, state_index)) = resolved {
@@ -710,7 +866,7 @@ impl FaceOperandPlan<'_> {
         let Some(previous) = history.states().get(previous_index) else {
             return;
         };
-        let held = crate::history_records::HeldTopologies::new(histories);
+        let held = cadmpeg_f3d_native::history_records::HeldTopologies::new(histories);
         let mut caches = FaceOperandCaches::default();
         for FaceOperandJob {
             position,
@@ -748,7 +904,13 @@ impl FaceOperandPlan<'_> {
                 ) {
                     batch.withdrawals.losses.push(loss);
                 }
+                drop_unmoved_face(operand, &transition, &mut caches.topology_queries);
                 bind_offset_face_motion(operand, &transition, self.operand_groups);
+                if let Some(loss) =
+                    super::full_round_center::bind_full_round_center(operand, &transition)
+                {
+                    batch.withdrawals.losses.push(loss);
+                }
             }
         }
     }
@@ -757,8 +919,8 @@ impl FaceOperandPlan<'_> {
         self,
         decode: &cadmpeg_core::decode::DecodeContext<'_>,
         results: Vec<FaceOperandBatch>,
-        operands: &mut [crate::records::topology::face::DesignFaceOperand],
-        scopes: &[crate::records::feature::scope::DesignParameterScope],
+        operands: &mut [cadmpeg_f3d_native::records::topology::face::DesignFaceOperand],
+        scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
         histories: &[AsmHistory],
         scope_histories: &HashMap<String, String>,
     ) -> Result<FaceOperandLosses, cadmpeg_core::CodecError> {
@@ -807,10 +969,10 @@ impl FaceOperandPlan<'_> {
 
 pub(crate) fn bind_face_operand_history_candidates(
     decode: &cadmpeg_core::decode::DecodeContext<'_>,
-    operands: &mut [crate::records::topology::face::DesignFaceOperand],
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
-    operand_groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
-    recipes: &[crate::records::recipes::ConstructionRecipe],
+    operands: &mut [cadmpeg_f3d_native::records::topology::face::DesignFaceOperand],
+    scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
+    operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+    recipes: &[cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     mut histories: BindingHistories<'_>,
     scope_histories: &HashMap<String, String>,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
@@ -855,11 +1017,59 @@ pub(crate) fn bind_face_operand_history_candidates(
     Ok(losses)
 }
 
-fn bind_offset_face_motion(
-    operand: &mut crate::records::topology::face::DesignFaceOperand,
-    transition: &FaceOperandTransition<'_>,
-    operand_groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
+fn drop_unmoved_face<'a>(
+    operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    transition: &FaceOperandTransition<'a>,
+    topology_queries: &mut TopologyQueryCache<'a>,
 ) {
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+    if !matches!(
+        transition.scope.kind(),
+        DesignFeatureKind::MoveFace | DesignFeatureKind::OffsetFaces
+    ) {
+        return;
+    }
+    operand.resolved_face_slots.retain(|&face| {
+        !super::face_boundaries::leaves_face_unchanged(
+            (
+                transition.history,
+                transition.state,
+                transition.previous.state_id,
+            ),
+            transition.topology,
+            topology_queries,
+            face,
+        )
+    });
+}
+
+fn bind_offset_face_motion(
+    operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    transition: &FaceOperandTransition<'_>,
+    operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+) {
+    if operand.resolved_face_slots.is_empty()
+        && is_sole_member(operand, transition.scope, operand_groups)
+    {
+        operand.resolved_face_slots =
+            offset_group_motion(operand, transition, operand_groups).unwrap_or_default();
+    }
+}
+
+fn is_sole_member(
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+) -> bool {
+    exact_face_selection_group(operand, scope, operand_groups)
+        .is_some_and(|group| group.members().len() == 1)
+}
+
+fn offset_group_motion(
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    transition: &FaceOperandTransition<'_>,
+    operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+) -> Option<Vec<i64>> {
     let FaceOperandTransition {
         scope,
         history,
@@ -867,45 +1077,36 @@ fn bind_offset_face_motion(
         previous,
         topology,
         held,
-        ..
     } = *transition;
-    if operand.resolved_face_slots.is_empty() {
-        if let crate::records::feature::scope::DesignScopePayload::OffsetFaces(Some(stored)) =
-            scope.payload()
-        {
-            let single_member = exact_face_selection_group(operand, scope, operand_groups)
-                .is_some_and(|group| group.members().len() == 1);
-            if single_member {
-                if let (Some(distance), Some(result)) = (
-                    cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0),
-                    held.topology(history, state),
-                ) {
-                    operand.resolved_face_slots = super::face_motion::offset_face_selection(
-                        distance,
-                        history,
-                        (state, previous),
-                        (topology, result),
-                        operand,
-                    )
-                    .unwrap_or_default();
-                }
-            }
-        }
-    }
+    let cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::OffsetFaces(Some(stored)) =
+        scope.payload()
+    else {
+        return None;
+    };
+    let members = exact_face_selection_group(operand, scope, operand_groups)?
+        .members()
+        .iter()
+        .map(|member| member.value)
+        .collect::<Vec<_>>();
+    super::face_motion::offset_face_selection(
+        cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0)?,
+        history,
+        (state, previous),
+        (topology, held.topology(history, state)?),
+        &members,
+        operand,
+    )
 }
 
-/// One face operand's scope and state pair with the previous-state topology.
 pub(super) struct FaceOperandTransition<'a> {
-    pub(super) scope: &'a crate::records::feature::scope::DesignParameterScope,
+    pub(super) scope: &'a cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     pub(super) history: &'a AsmHistory,
     pub(super) state: &'a AsmDeltaState,
     pub(super) previous: &'a AsmDeltaState,
     pub(super) topology: &'a AsmHistoricalTopology,
-    /// The result topologies the operands of this transition read.
-    pub(super) held: &'a crate::history_records::HeldTopologies<'a>,
+    pub(super) held: &'a cadmpeg_f3d_native::history_records::HeldTopologies<'a>,
 }
 
-/// Indexes over the topologies of one previous state and its results.
 #[derive(Default)]
 pub(super) struct FaceOperandCaches<'a> {
     pub(super) topology_queries: TopologyQueryCache<'a>,
@@ -915,10 +1116,10 @@ pub(super) struct FaceOperandCaches<'a> {
 }
 
 pub(super) fn bind_historical_face_operand_candidates<'a>(
-    operand: &mut crate::records::topology::face::DesignFaceOperand,
+    operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     transition: &FaceOperandTransition<'a>,
-    operand_groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
-    recipe_record_indices: &crate::history_records::fast_map::FastMap<&str, i32>,
+    operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+    recipe_record_indices: &cadmpeg_f3d_native::history_records::fast_map::FastMap<&str, i32>,
     caches: &mut FaceOperandCaches<'a>,
     withdrawals: &mut super::fallback_face::Withdrawals,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -936,7 +1137,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         recipe_topologies,
         face_recipes,
     } = caches;
-    let stream = crate::ids::native_stream(&operand.id);
+    let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
     let group_record = operand.group_record_index();
     let matching = std::cell::OnceCell::new();
     let matching_groups = || {
@@ -945,7 +1146,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
                 operand_groups
                     .iter()
                     .filter(|group| {
-                        crate::ids::native_stream(&group.id) == stream
+                        cadmpeg_f3d_native::ids::native_stream(&group.id) == stream
                             && group.scope_record_index == scope.record_index
                             && Some(group.record_index) == group_record
                     })
@@ -980,8 +1181,8 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     let has_extrude_face_group = extrude_face_role.is_some();
     let alternate_start_face = if selected_start_group
         && extrude_face_role
-            == Some(crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Start)
-        && operand.recipe_kind == crate::records::recipes::ConstructionRecipeKind::BoundedFace
+            == Some(cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole::Start)
+        && operand.recipe_kind == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
     {
         recipe_record_indices
             .get(operand.recipe_id.as_str())
@@ -1004,24 +1205,19 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     let mut reading = RecipeReading::Unique;
     if reads_index {
         let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
-        recipe_face = recipe_index.resolve(operand);
-        if recipe_face.is_none() {
-            match recipe_index.resolve_boundary_program(
-                operand,
-                &cadmpeg_core::decode::WorkBudget::new(
-                    super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK,
-                ),
-            ) {
-                Ok(face) => recipe_face = face,
-                Err(cadmpeg_core::decode::BudgetExhausted) => {
-                    withdrawals.losses.push(
-                        crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-                            "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK ({}) while assigning counted face nodes to boundary edges; its source recipe is retained.",
-                            operand.id,
-                            super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK
-                        )),
-                    );
-                }
+        match recipe_index.resolve_complete(
+            operand,
+            &cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK),
+        ) {
+            Ok(face) => recipe_face = face,
+            Err(cadmpeg_core::decode::BudgetExhausted) => {
+                withdrawals.losses.push(
+                    crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+                        "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK ({}) while assigning counted face nodes to boundary edges; its source recipe is retained.",
+                        operand.id,
+                        super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK
+                    )),
+                );
             }
         }
         if recipe_face.is_none()
@@ -1037,10 +1233,18 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         }
         if recipe_face.is_none()
             && (has_extrude_face_group
-                || scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace)
+                || scope.kind()
+                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace)
         {
             recipe_face = recipe_index.resolve_every_name(operand);
             reading = RecipeReading::EveryName;
+        }
+        if recipe_face.is_none()
+            && scope.kind()
+                == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace
+        {
+            recipe_face = earlier_feature_face(operand, transition, recipe_index, withdrawals);
+            reading = RecipeReading::EarlierFeatures;
         }
         if recipe_face.is_none()
             && feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
@@ -1061,7 +1265,17 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             }
         }
     }
-    let own_face = if reads_index && recipe_face.is_none() && has_extrude_face_group {
+    let deletes_faces =
+        scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace;
+    let member_name = if reads_index && recipe_face.is_none() && deletes_faces {
+        let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+        own_name_face(operand, topology, recipe_index, withdrawals)
+    } else {
+        None
+    };
+    let own_face = if reads_index && recipe_face.is_none() && deletes_faces {
+        deleted_name_face(operand, transition, member_name, withdrawals)
+    } else if reads_index && recipe_face.is_none() && has_extrude_face_group {
         let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
         if recipe_index.resolve_loop(operand).is_some() {
             None
@@ -1071,7 +1285,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     } else {
         None
     };
-    if scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace {
+    if scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace {
         if let Some(face) = recipe_face {
             let deleted = face_deletions_across_state_chain(history, state, previous_state_id);
             if deleted
@@ -1080,7 +1294,15 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             {
                 select_recipe_face(operand, face, reading, withdrawals);
             } else {
-                withdrawals.kept_readings.insert(operand.id.clone());
+                let recipe_index =
+                    face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+                let named = own_name_face(operand, topology, recipe_index, withdrawals)
+                    .filter(|own| deleted.as_ref().is_some_and(|faces| faces.contains(own)));
+                if let Some(named) = named {
+                    select_own_face(operand, named, withdrawals);
+                } else {
+                    withdrawals.kept_readings.insert(operand.id.clone());
+                }
             }
             keep_deleted_face(operand, deleted.as_ref(), withdrawals);
             return Ok(());
@@ -1120,7 +1342,9 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         } else if let Some(face) = own_face {
             select_own_face(operand, face, withdrawals);
         }
-        if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace {
+        if scope.kind()
+            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
+        {
             select_removed_face(operand, None, withdrawals);
         }
         if (has_extrude_face_group || records_shell_bindings) && reads_index {
@@ -1154,7 +1378,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         None
     };
     let nested_split_face_candidates = if scope.kind()
-        == crate::records::feature::scope::DesignFeatureKind::SplitFace
+        == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
         && exact_face_selection_group(operand, scope, operand_groups).is_some()
     {
         crate::design::face_resolve::nested_bounded_face_history_candidates(operand)
@@ -1178,7 +1402,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             group.extrude_role().is_some_and(|role| {
                 matches!(
                     role,
-                    crate::records::topology::extrude_selection::DesignExtrudeOperandRole::Faces(_)
+                    cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeOperandRole::Faces(_)
                 )
             }) && group.extrude_face_role().is_some()
         });
@@ -1203,10 +1427,9 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     } else {
         let mut candidates =
             crate::design::face_resolve::historical_face_operand_candidates(operand);
-        // The names select no face, so a face that only a name adds does not
-        // compete with the faces that the Design reference joins alone.
         if recipe_face.is_none()
-            && operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::Face
+            && operand.recipe_kind
+                != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Face
             && candidates.iter().any(|face| plain_faces.contains(face))
         {
             candidates.retain(|face| plain_faces.contains(face));
@@ -1222,7 +1445,8 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     .cloned()
     .collect::<Vec<_>>();
     let support_candidates = if feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
-        && operand.recipe_kind == crate::records::recipes::ConstructionRecipeKind::BoundedFace
+        && operand.recipe_kind
+            == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
     {
         face_operand_support_candidates(
             history_candidates,
@@ -1247,7 +1471,8 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             crate::design::DesignFeatureFamily::Fillet
                 | crate::design::DesignFeatureFamily::Chamfer
         )
-    ) && operand.recipe_kind == crate::records::recipes::ConstructionRecipeKind::BoundedFace
+    ) && operand.recipe_kind
+        == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
     {
         if let Some(reference) = operand.recipe_references.first() {
             operand.first_reference_support_contexts =
@@ -1261,7 +1486,8 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         }
     }
     if feature_family == Some(crate::design::DesignFeatureFamily::Chamfer)
-        && operand.recipe_kind == crate::records::recipes::ConstructionRecipeKind::BoundedFace
+        && operand.recipe_kind
+            == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
     {
         let continuities = super::edge_continuity::support_boundary_edge_continuities(
             operand
@@ -1279,6 +1505,26 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             .iter()
             .filter_map(|face| stable_ref(face.as_str()))
             .collect::<Vec<_>>();
+        if scope.kind()
+            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace
+        {
+            let deleted = face_deletions_across_state_chain(history, state, previous_state_id);
+            let names_faces = !operand.resolved_face_slots.is_empty();
+            keep_deleted_candidates(operand, deleted.as_ref(), withdrawals);
+            if names_faces && operand.resolved_face_slots.is_empty() {
+                withdrawals.kept_readings.insert(operand.id.clone());
+            }
+        } else if scope.kind()
+            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::OffsetFaces
+        {
+            keep_changed_candidates(
+                operand,
+                transition,
+                operand_groups,
+                &changed_faces,
+                withdrawals,
+            );
+        }
         return Ok(());
     }
     let preserves_stable_face_set = feature_family
@@ -1292,10 +1538,10 @@ let mut groups=matching_groups();
                     };
                     groups.next().is_none()
                         && group.extrude_face_role()
-                            == Some(crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Termination)
+                            == Some(cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole::Termination)
                 });
     operand.resolved_face_slots = match &scope.payload() {
-        crate::records::feature::scope::DesignScopePayload::OffsetFaces(Some(_)) => {
+        cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::OffsetFaces(Some(_)) => {
             let direct = resolve_direct_face_recipe_clauses(
                 &operand.recipe_references,
                 topology,
@@ -1309,7 +1555,7 @@ let mut groups=matching_groups();
                 direct
             }
         }
-        crate::records::feature::scope::DesignScopePayload::DeleteFace => {
+        cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::DeleteFace => {
             crate::design::face_resolve::resolve_surface_delete_face_history_set(operand)
                 .or_else(|| {
                     crate::design::face_resolve::resolve_bounded_face_history_candidates(operand)
@@ -1326,7 +1572,7 @@ let mut groups=matching_groups();
             if let Some(direct) = direct {
                 vec![direct]
             } else if scope.kind()
-                == crate::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
+                == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
             {
                 crate::design::face_resolve::resolve_surface_delete_face_history_set(operand)
                     .unwrap_or_default()
@@ -1346,6 +1592,7 @@ let mut groups=matching_groups();
             } else {
                 let pattern = if feature_family
                     == Some(crate::design::DesignFeatureFamily::CircularPattern)
+                    && operand.group_record_index().is_some()
                 {
                     if let Some(result) = history.topology(state) {
                         resolve_pattern_face_by_surface_radius(
@@ -1366,8 +1613,6 @@ let mut groups=matching_groups();
     };
     let fallback_slots = operand.resolved_face_slots.clone();
     if let Some(candidates) = &thread_face_candidates {
-        // Thread's first prefix reference is its exclusive selection lane.
-        // An unresolved lane must not fall back to construction context.
         let mut resized = false;
         operand.resolved_face_slots =
             crate::design::face_resolve::resolve_face_operand_history_candidate_from(
@@ -1396,8 +1641,6 @@ let mut groups=matching_groups();
         }
     }
     if let Some(candidates) = &grouped_reference_face_candidates {
-        // A grouped frame's unique changed topology-face reference is its
-        // exact historical selection lane.
         operand.resolved_face_slots =
             crate::design::face_resolve::resolve_face_operand_history_candidate_from(
                 operand, candidates,
@@ -1411,7 +1654,8 @@ let mut groups=matching_groups();
             .collect();
     }
     if feature_family == Some(crate::design::DesignFeatureFamily::Loft)
-        && operand.recipe_kind == crate::records::recipes::ConstructionRecipeKind::BoundedFace
+        && operand.recipe_kind
+            == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
         && state
             .transition
             .as_ref()
@@ -1433,7 +1677,8 @@ let mut groups=matching_groups();
     }
     if recipe_face.is_none()
         && feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
-        && operand.recipe_kind == crate::records::recipes::ConstructionRecipeKind::BoundedFace
+        && operand.recipe_kind
+            == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
         && grouped_reference_face_candidates.is_none()
         && operand.alternate_selector_candidate_faces.is_empty()
         && operand.resolved_face_slots == fallback_slots
@@ -1446,7 +1691,7 @@ let mut groups=matching_groups();
         );
     }
     if operand.resolved_face_slots.is_empty()
-        && scope.kind() == crate::records::feature::scope::DesignFeatureKind::Draft
+        && scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Draft
     {
         if let Some(result) = history.topology(state) {
             if let Some(face) = resolve_draft_face_by_surface_transition(operand, topology, &result)
@@ -1490,34 +1735,24 @@ let mut groups=matching_groups();
     } else if let Some(face) = own_face.filter(|face| operand.resolved_face_slots != [*face]) {
         select_own_face(operand, face, withdrawals);
     }
-    if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace {
+    if scope.kind()
+        == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
+    {
         let deleted = face_deletions_across_state_chain(history, state, previous_state_id);
         select_removed_face(operand, deleted.as_ref(), withdrawals);
     }
-    if scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace {
+    if scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace {
         let deleted = face_deletions_across_state_chain(history, state, previous_state_id);
         keep_deleted_face(operand, deleted.as_ref(), withdrawals);
         if let Some(deleted) = deleted.filter(|_| operand.resolved_face_slots.is_empty()) {
-            let named = if reads_index {
-                let recipe_index =
-                    face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
-                own_name_face(operand, topology, recipe_index, withdrawals)
-            } else {
-                None
-            };
-            match named {
-                Some(face) if deleted.contains(&face) => {
-                    select_own_face(operand, face, withdrawals);
-                }
-                _ => record_unselected_member(
-                    operand,
-                    named,
-                    topology,
-                    &changed_faces,
-                    &deleted,
-                    withdrawals,
-                ),
-            }
+            record_unselected_member(
+                operand,
+                member_name,
+                topology,
+                &changed_faces,
+                &deleted,
+                withdrawals,
+            );
         }
     }
     if feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
@@ -1552,7 +1787,7 @@ let mut groups=matching_groups();
         let standing = fallback_slots.clone();
         fallback_slots.extend(withdrawals.faces.get(&operand.id).into_iter().flatten());
         if extrude_face_role
-            != Some(crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Start)
+            != Some(cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole::Start)
             || operand.resolved_active_face.is_some()
             || !(operand.resolved_face_slots.is_empty() || operand.resolved_face_slots == standing)
         {
@@ -1602,7 +1837,9 @@ let mut groups=matching_groups();
     }
 
     if extrude_face_role
-        == Some(crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Start)
+        == Some(
+            cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole::Start,
+        )
     {
         if let Some(face) = crate::design::face_resolve::extrude_start_prefix_face(operand)
             .filter(|face| withdrawals.admits(operand, &[*face], topology, topology_queries))
@@ -1614,7 +1851,7 @@ let mut groups=matching_groups();
     }
 
     if extrude_face_role
-        == Some(crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Termination)
+        == Some(cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole::Termination)
         && operand.resolved_face_slots.is_empty()
         && operand.resolved_active_face.is_none()
     {

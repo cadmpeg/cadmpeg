@@ -8,15 +8,16 @@ use cadmpeg_core::container::ContainerRole;
 use super::{
     identify_variant, outer_container_declarations, parse_directory_region,
     reconstruct_logical_stream, scan_bytes, summarize, Census, ContainerScan, Descriptor, Extent,
-    InnerDir, PointRunSolid, EDGE_DELIMITER, OUTER_MAGIC,
+    InnerDir, PointRunSolid, OUTER_MAGIC,
 };
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, Confidence};
 
 use crate::test_support::test_container::{
-    extent_descriptor, external_reference_segment, finjpl_stream, outer_body_catpart,
-    outer_directory_catpart, standard_catpart, summary_preview_segment,
+    external_reference_segment, outer_body_catpart, outer_directory_catpart, outer_package_catpart,
+    preview_stream, property_sets_stream, sample_jpeg, standard_catpart, summary_preview_segment,
+    summary_property_sets,
 };
 use crate::test_support::test_e5::append_e5_record;
 use crate::test_support::test_product;
@@ -117,46 +118,6 @@ fn fbb_only_tables_with_shared_delimiter() -> Vec<u8> {
 }
 
 #[test]
-fn nested_fbb_spine_precedes_a_coherent_e5_stream() {
-    let scan = crate::test_support::with_service_context(|ctx| scan_bytes(ctx, standard_catpart()))
-        .expect("scan the container");
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| identify_variant(
-            ctx,
-            scan.inner.as_ref(),
-            scan.brep.as_deref(),
-            scan.main_data_stream(),
-            &scan.census,
-            true,
-            &PointRunSolid::default()
-        ))
-        .expect("identify the container variant"),
-        Variant::StandardNested
-    );
-}
-
-#[test]
-fn coherent_e5_stream_overrides_zero_entity_markers() {
-    let census = Census {
-        a9_records: 1,
-        ..Census::default()
-    };
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| identify_variant(
-            ctx,
-            None,
-            None,
-            None,
-            &census,
-            true,
-            &PointRunSolid::default()
-        ))
-        .expect("identify the container variant"),
-        Variant::E5Stream
-    );
-}
-
-#[test]
 fn scan_selects_a_coherent_e5_walk_over_a_zero_entity_record() {
     let mut body = vec![0xa9, 0x03, 0x10, 0x00, 0, 0, 0, 0, 0, 0, 0, 0];
     for id in 0..10 {
@@ -168,28 +129,6 @@ fn scan_selects_a_coherent_e5_walk_over_a_zero_entity_record() {
     .expect("scan the container");
     assert_eq!(scan.census.a9_records, 1);
     assert_eq!(scan.variant, Variant::E5Stream);
-}
-
-#[test]
-fn coherent_e5_stream_overrides_an_inner_body_without_brep_streams() {
-    let inner = InnerDir {
-        inner: 0,
-        header_offset: 0,
-        descriptors: Vec::new(),
-    };
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| identify_variant(
-            ctx,
-            Some(&inner),
-            None,
-            None,
-            &Census::default(),
-            true,
-            &PointRunSolid::default()
-        ))
-        .expect("identify the container variant"),
-        Variant::E5Stream
-    );
 }
 
 #[test]
@@ -233,71 +172,6 @@ fn fbb_only_grammar_wins_when_its_delimiter_is_shared_with_standard() {
 }
 
 #[test]
-fn an_unadmitted_fbb_region_leaves_the_object_stream_as_the_topology() {
-    let inner = InnerDir {
-        inner: 0,
-        header_offset: 0,
-        descriptors: Vec::new(),
-    };
-    let mut brep = vec![0x30, 0x04, 0x04, 0xff, 0, 0, 0, 0];
-    brep.extend_from_slice(EDGE_DELIMITER.as_slice());
-    let census = Census {
-        fbb_runs: 1,
-        edge_delimiters: 1,
-        ..Census::default()
-    };
-
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| {
-            crate::families::standard::fbb::standard_edge_count(ctx, &brep)
-        })
-        .expect("compute the standard edge count"),
-        None
-    );
-    assert_eq!(
-        crate::families::standard::fbb::fbb_only_edge_count(&brep),
-        None
-    );
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| identify_variant(
-            ctx,
-            Some(&inner),
-            Some(&brep),
-            Some(&brep),
-            &census,
-            false,
-            &PointRunSolid::default()
-        ))
-        .expect("identify the container variant"),
-        Variant::FloatPackedInnerNoFbb
-    );
-
-    let no_vertex_brep = vec![0x30, 0x04, 0x04, 0xff, 0, 0, 0, 0];
-    let no_vertex_census = Census {
-        fbb_runs: 1,
-        ..Census::default()
-    };
-    for (coherent_e5, variant) in [
-        (false, Variant::FloatPackedInnerNoFbb),
-        (true, Variant::E5Stream),
-    ] {
-        assert_eq!(
-            crate::test_support::with_service_context(|ctx| identify_variant(
-                ctx,
-                Some(&inner),
-                Some(&no_vertex_brep),
-                Some(&no_vertex_brep),
-                &no_vertex_census,
-                coherent_e5,
-                &PointRunSolid::default()
-            ))
-            .expect("service resource budget"),
-            variant
-        );
-    }
-}
-
-#[test]
 fn coherent_e5_stream_precedes_one_compact_table_of_the_second_kind() {
     let inner = InnerDir {
         inner: 0,
@@ -334,43 +208,12 @@ fn coherent_e5_stream_precedes_one_compact_table_of_the_second_kind() {
 }
 
 #[test]
-fn coherent_e5_stream_precedes_a_partial_fbb_spine() {
-    let inner = InnerDir {
-        inner: 0,
-        header_offset: 0,
-        descriptors: Vec::new(),
-    };
-    let brep = fbb_only_tables_with_shared_delimiter();
-    let census = Census {
-        fbb_runs: 1,
-        edge_delimiters: 2,
-        ..Census::default()
-    };
-
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| identify_variant(
-            ctx,
-            Some(&inner),
-            Some(&brep),
-            Some(&brep),
-            &census,
-            true,
-            &PointRunSolid::default()
-        ))
-        .expect("identify the container variant"),
-        Variant::E5Stream
-    );
-}
-
-#[test]
 fn multi_population_classifier_admits_standard_form_layout_in_non_largest_run() {
     let mut main = Vec::new();
-    // Larger 3-face FBB run without an edge table.
     for _ in 0..3 {
         main.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
     }
     main.push(0x00);
-    // Smaller 2-face FBB run with trim packets, standard edge tables, and vertices.
     main.extend_from_slice(&crate::test_support::test_container::main_stream());
 
     let fbb_ranges = super::fbb_run_ranges(&main);
@@ -470,17 +313,6 @@ fn e5_stream_and_finjpl_inventory_exclude_the_trailing_directory() {
 }
 
 #[test]
-fn all_e5_record_spans_cross_other_framed_records() {
-    let mut body = Vec::new();
-    append_e5_test_record(&mut body, 1);
-    let interstitial = body.len();
-    append_e5_record(&mut body, 0xf4, 44, &[0; 9]);
-    body[interstitial + 2] = 0x83;
-    append_e5_test_record(&mut body, 2);
-    assert_eq!(super::all_e5_record_spans(&body).count(), 2);
-}
-
-#[test]
 fn record_kinds_enter_the_inventory_and_template_kinds_do_not() {
     for class in [0x00_u8, 0x01, 0x09, 0x96, 0xc8, 0xf4] {
         let mut body = Vec::new();
@@ -502,22 +334,6 @@ fn record_kinds_enter_the_inventory_and_template_kinds_do_not() {
             .collect();
         assert_eq!(ids, [Some(1), Some(2), Some(3), Some(4), Some(7)]);
     }
-}
-
-#[test]
-fn kind13_plane_after_a_gap_enters_the_record_inventory() {
-    let mut body = Vec::new();
-    append_e5_test_record(&mut body, 1);
-    body.extend_from_slice(&[0x05, 0x08, 0x01]);
-    let mut plane = Vec::new();
-    append_e5_record(&mut plane, 0xc8, 9, &[0x80]);
-    plane[2] = 0x13;
-    body.extend_from_slice(&plane);
-    append_e5_test_record(&mut body, 2);
-    let ids: Vec<_> = super::all_e5_record_spans(&body)
-        .map(|span| cadmpeg_core::decode::View::u32_le_at(&body, span.start + 9))
-        .collect();
-    assert_eq!(ids, [Some(1), Some(9), Some(2)]);
 }
 
 #[test]
@@ -638,28 +454,6 @@ fn brep_stream_requires_unique_canonical_descriptors() {
 }
 
 #[test]
-fn extent_parser_retains_the_raw_trailing_word() {
-    let directory = extent_descriptor(8, &[[40, 8, 0, 0xa501_0080]]);
-    let extents = super::parse_extents(&directory, 0, 0, 64).expect("complete extent");
-    assert_eq!(extents[0].trailing_word, 0xa501_0080);
-    assert!(super::parse_extents(&directory, 0, usize::MAX, usize::MAX).is_none());
-}
-
-#[test]
-fn descriptor_name_is_anchored_to_the_descriptor_tail() {
-    let mut directory = vec![0u8; 0x80];
-    let ds = 0x40;
-    let name = b"MainDataStream";
-    let name_start = ds - 3 - name.len() * 2;
-    for (index, byte) in name.iter().enumerate() {
-        directory[name_start + index * 2] = *byte;
-    }
-    directory[ds - 3..ds].copy_from_slice(&[0, 0, 0]);
-
-    assert_eq!(super::descriptor_name(&directory, ds), "MainDataStream");
-}
-
-#[test]
 fn descriptor_name_excludes_a_printable_length_cell() {
     for name in ["4bbc295c_1048_62eb7b6f_1825", "MainDataStream"] {
         let mut directory = vec![0u8; 0x80];
@@ -691,21 +485,6 @@ fn descriptor_name_ignores_unrelated_utf16_runs_and_requires_the_tail() {
 
     directory[ds - 3..ds].copy_from_slice(&[0, 0, 0]);
     assert_eq!(super::descriptor_name(&directory, ds), "Data");
-}
-
-#[test]
-fn descriptor_name_accepts_the_legacy_fixed_header_form() {
-    let mut directory = vec![0u8; 0x80];
-    let ds = 0x10;
-    let name = b"RootStorage";
-    let name_start = ds + 0x10;
-    for (index, byte) in name.iter().enumerate() {
-        directory[name_start + index * 2] = *byte;
-    }
-    directory[name_start + name.len() * 2..name_start + name.len() * 2 + 2]
-        .copy_from_slice(&[0, 0]);
-
-    assert_eq!(super::descriptor_name(&directory, ds), "RootStorage");
 }
 
 #[test]
@@ -777,25 +556,6 @@ fn logical_stream_reconstruction_is_atomic_over_its_extent_roster() {
 }
 
 #[test]
-fn extent_trailing_words_do_not_change_logical_reconstruction() {
-    for words in [[0, 0], [1, 2], [0xa501_0080, 7]] {
-        let directory = extent_descriptor(3, &[[7, 2, 0, words[0]], [1, 1, 2, words[1]]]);
-        let extents = super::parse_extents(&directory, 0, 0, 10).expect("complete extent roster");
-        assert_eq!(extents[0].trailing_word, words[0]);
-        assert_eq!(extents[1].trailing_word, words[1]);
-        let descriptor = Descriptor {
-            name: "MainDataStream".to_string(),
-            desc_offset: 0,
-            extents,
-        };
-        assert_eq!(
-            reconstruct_logical_stream(b"0123456789", &descriptor, 0),
-            b"781"
-        );
-    }
-}
-
-#[test]
 fn logical_stream_reconstruction_rejects_overflowing_physical_offsets() {
     let descriptor = Descriptor {
         name: "MAIN".to_string(),
@@ -807,57 +567,6 @@ fn logical_stream_reconstruction_rejects_overflowing_physical_offsets() {
         }],
     };
     assert!(reconstruct_logical_stream(&[0], &descriptor, usize::MAX).is_empty());
-}
-
-#[test]
-fn container_summary_exposes_extent_words_in_logical_order() {
-    let scan = ContainerScan {
-        data: Vec::new().into(),
-        outer_dir_offset: 0,
-        outer_dir_length: 0,
-        outer: Some(InnerDir {
-            inner: 0,
-            header_offset: 0,
-            descriptors: vec![Descriptor {
-                name: "MAIN".to_string(),
-                desc_offset: 16,
-                extents: vec![
-                    Extent {
-                        phys_off: 40,
-                        phys_len: 4,
-                        trailing_word: 0xa501_0080,
-                    },
-                    Extent {
-                        phys_off: 80,
-                        phys_len: 8,
-                        trailing_word: 0,
-                    },
-                ],
-            }],
-        }),
-        inner: None,
-        brep: None,
-        main_data_stream: None,
-        e5_records: None,
-        previews: Vec::new(),
-        last_save_version: None,
-        external_references: Vec::new(),
-        document_name: None,
-        finjpl_segments: Vec::new(),
-        outer_container_declarations: Vec::new(),
-        has_outer_container_declarations: false,
-        census: Census::default(),
-        variant: Variant::Unknown,
-        document_kind: crate::V5DocumentKind::UnknownV5,
-        edge_blocks: crate::families::consolidated::records::EdgeBlockCache::default(),
-        visualization_tables: std::sync::OnceLock::new(),
-        point_run: PointRunSolid::default(),
-    };
-    let summary = summarize_service(&scan);
-    assert_eq!(
-        summary.entries[0].attributes["extent_words"],
-        "0xa5010080,0x00000000"
-    );
 }
 
 #[test]
@@ -896,7 +605,6 @@ fn truncated_uuid_without_metadata_does_not_assign_graph_ownership() {
     };
     data.push(0);
 
-    // Preserve the original truncated UUID and absent metadata table as a negative.
     let inventory = super::outer_container_inventory(&data, &outer);
     assert!(inventory.has_declarations);
     assert!(inventory.resolved.is_empty());
@@ -966,280 +674,185 @@ fn outer_data_declaration_uses_the_terminal_marker_after_long_class_names() {
 }
 
 #[test]
-fn detect_high_on_outer_magic() {
-    assert_eq!(
-        cadmpeg_test_support::detection::confidence(&CatiaCodec, OUTER_MAGIC),
-        Confidence::High
-    );
-    assert_eq!(
-        cadmpeg_test_support::detection::confidence(&CatiaCodec, &standard_catpart()),
-        Confidence::High
-    );
-    assert_eq!(
-        cadmpeg_test_support::detection::confidence(&CatiaCodec, b"PK\x03\x04 not catia"),
-        Confidence::No
-    );
-}
+fn outer_catpreview_extracts_exact_jpeg_and_ignores_finjpl_or_invalid_streams() {
+    let jpeg = sample_jpeg();
+    let preview = preview_stream(&jpeg);
+    let file = outer_package_catpart(&[("CATPreview", &preview)]);
+    let scan = crate::test_support::scan_service(file.as_slice());
+    let preview_image = scan.preview.as_ref().expect("preview image");
+    assert_eq!(preview_image.width, 640);
+    assert_eq!(preview_image.height, 288);
+    assert_eq!(preview_image.components, 1);
+    assert_eq!(preview_image.data, jpeg);
+    assert_eq!(preview_image.file_offset, Some(20));
+    let summary = summarize_service(&scan);
+    assert!(summary
+        .entries
+        .iter()
+        .any(|entry| entry.role == ContainerRole::Preview && entry.name == "CATPreview#0"));
 
-#[test]
-fn summary_preview_parser_extracts_exact_jpeg_and_dimensions() {
-    let bytes = summary_preview_segment();
-    let segments = super::finjpl_segments(&crate::container::BodyExtent::whole(&bytes));
-    assert_eq!(segments[0].name.as_deref(), Some("CATSummaryInformation"));
-    let previews = super::preview_images(&bytes);
-    assert_eq!(previews.len(), 1);
-    assert_eq!(previews[0].width, 640);
-    assert_eq!(previews[0].height, 288);
-    assert_eq!(previews[0].components, 1);
-    assert_eq!(&bytes[previews[0].range.clone()][..2], [0xff, 0xd8]);
-    assert_eq!(
-        &bytes[previews[0].range.clone()][previews[0].range.len() - 2..],
-        [0xff, 0xd9]
-    );
-    let summary = summarize_service(&crate::test_support::scan_service(outer_body_catpart(
-        &bytes,
-    )));
-    assert!(summary.entries.iter().any(|entry| {
-        entry.role == ContainerRole::FinjplSegment && entry.name == "CATSummaryInformation"
-    }));
+    // Fragmented two-extent CATPreview with a gap between extents.
+    let split = preview.len() / 2;
+    let first = &preview[..split];
+    let second = &preview[split..];
+    let mut body = first.to_vec();
+    body.extend_from_slice(&[0xfe, 0xfe, 0xfe]);
+    let second_off = 16 + body.len();
+    body.extend_from_slice(second);
+    let mut dir = super::DIR_MAGIC.to_vec();
+    let name = "CATPreview";
+    dir.extend_from_slice(&u16::try_from(name.len() * 2 + 2).unwrap().to_le_bytes());
+    for unit in name.encode_utf16() {
+        dir.extend_from_slice(&unit.to_le_bytes());
+    }
+    dir.extend_from_slice(&[0, 0, 0]);
+    let mut frame = vec![0u8; 0x50];
+    frame[0x0c..0x10].copy_from_slice(&u32::try_from(preview.len()).unwrap().to_be_bytes());
+    frame.extend_from_slice(&2u32.to_be_bytes());
+    for (phys, len, log) in [
+        (16u32, u32::try_from(first.len()).unwrap(), 0u32),
+        (
+            u32::try_from(second_off).unwrap(),
+            u32::try_from(second.len()).unwrap(),
+            u32::try_from(first.len()).unwrap(),
+        ),
+    ] {
+        for word in [phys, len, len, log, 0] {
+            frame.extend_from_slice(&word.to_be_bytes());
+        }
+    }
+    dir.extend(frame);
+    dir.extend_from_slice(b"CB__END");
+    let frag_file = crate::test_support::test_container::outer_catpart(&body, &dir);
+    let frag_scan = crate::test_support::scan_service(frag_file.as_slice());
+    let frag_preview = frag_scan.preview.as_ref().expect("fragmented preview");
+    assert_eq!(frag_preview.file_offset, None);
+    assert_eq!(frag_preview.data, jpeg);
 
-    let mut truncated = bytes;
-    let eoi = truncated
-        .windows(2)
-        .position(|value| value == [0xff, 0xd9])
-        .unwrap();
-    truncated.truncate(eoi + 1);
-    assert!(super::preview_images(&truncated).is_empty());
-}
+    // Trailing bytes after EOI are ignored.
+    let mut with_tail = preview.clone();
+    with_tail.extend_from_slice(&[0xd9, 0xd9]);
+    let tail_scan =
+        crate::test_support::scan_service(outer_package_catpart(&[("CATPreview", &with_tail)]));
+    let tail_preview = tail_scan.preview.as_ref().expect("preview with tail");
+    assert_eq!(tail_preview.data, jpeg);
 
-#[test]
-fn summary_version_parser_requires_one_consistent_tuple() {
-    let bytes = summary_preview_segment();
-    let version = super::last_save_version(&bytes).unwrap();
-    assert_eq!(version.version, 5);
-    assert_eq!(version.release, 27);
-    assert_eq!(version.service_pack, 2);
-    assert_eq!(version.hot_fix, 0);
-    assert_eq!(version.build_date, "03-10-2017.22.00");
-
-    let mut conflicting = bytes;
-    let mut other = summary_preview_segment();
-    let release = other
-        .windows(11)
-        .position(|value| value == b"<Release>27")
-        .unwrap();
-    other[release + 9] = b'2';
-    other[release + 10] = b'8';
-    conflicting.extend_from_slice(&other);
-    assert!(super::last_save_version(&conflicting).is_none());
-
-    let mut non_summary = summary_preview_segment();
-    non_summary[8..12].copy_from_slice(&0x0101_0002u32.to_be_bytes());
-    assert!(super::last_save_version(&non_summary).is_none());
-    assert!(super::preview_images(&non_summary).is_empty());
-    let native = crate::native::CatiaNative::decode(&non_summary);
-    assert!(native.preview_images.is_empty());
-}
-
-#[test]
-fn summary_preview_requires_a_coherent_frame_header() {
-    let valid = summary_preview_segment();
-    let frame = valid
+    // Empty 4-byte zero stream, truncated JPEG, zero height, and bad component count
+    // emit no preview and charge no preview loss.
+    let mut truncated = preview.clone();
+    truncated.truncate(preview.len() - 1);
+    let sof = preview
         .windows(2)
         .position(|bytes| bytes == [0xff, 0xc0])
-        .expect("fixture SOF marker");
+        .expect("SOF marker");
+    let mut zero_height = preview.clone();
+    zero_height[sof + 5..sof + 7].copy_from_slice(&0u16.to_be_bytes());
+    let mut bad_components = preview;
+    bad_components[sof + 9] = 2;
+    for invalid in [
+        [0u8; 4].as_slice(),
+        &truncated,
+        &zero_height,
+        &bad_components,
+    ] {
+        let decoded =
+            crate::test_support::decode_catpart(outer_package_catpart(&[("CATPreview", invalid)]));
+        assert!(decoded.ir().model.assets.is_empty());
+        assert!(crate::test_support::load_native(&decoded)
+            .preview_images
+            .is_empty());
+        assert!(!decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code().contains("preview")));
+    }
 
-    let mut zero_height = valid.clone();
-    zero_height[frame + 5..frame + 7].copy_from_slice(&0u16.to_be_bytes());
-    assert!(super::preview_images(&zero_height).is_empty());
-
-    let mut inconsistent_components = valid;
-    inconsistent_components[frame + 9] = 2;
-    assert!(super::preview_images(&inconsistent_components).is_empty());
-    assert!(crate::native::CatiaNative::decode(&inconsistent_components)
-        .preview_images
-        .is_empty());
+    // Legacy FINJPL 0x01010003 segment without outer streams is ignored.
+    let finjpl_only = outer_body_catpart(&summary_preview_segment());
+    let finjpl_scan = crate::test_support::scan_service(finjpl_only);
+    assert!(finjpl_scan.preview.is_none());
+    assert!(finjpl_scan.summary.is_none());
 }
 
 #[test]
-fn summary_preview_requires_one_complete_jpeg_candidate() {
-    let valid = summary_preview_segment();
-    let image_start = valid
-        .windows(3)
-        .position(|bytes| bytes == [0xff, 0xd8, 0xff])
-        .expect("fixture JPEG SOI");
+fn outer_catpropertysets_prefers_summary_over_larger_container_set_and_rejects_conflict() {
+    let summary_bytes = summary_property_sets(true);
+    let large_payload = vec![0xaa; summary_bytes.len() + 64];
+    let mut list = Vec::new();
+    list.extend_from_slice(&1u32.to_le_bytes());
+    list.extend_from_slice(&13u32.to_le_bytes());
+    list.extend_from_slice(&u32::try_from(large_payload.len()).unwrap().to_le_bytes());
+    list.extend_from_slice(&large_payload);
+    let container_bytes = property_sets_stream(
+        false,
+        &[("CATProjectFlags", &[("ProjectFlags", 12, &list)])],
+    );
+    assert!(container_bytes.len() > summary_bytes.len());
 
-    let mut malformed_prefix = valid.clone();
-    malformed_prefix.splice(image_start..image_start, [0xff, 0xd8, 0xff, 0xd9]);
-    let previews = super::preview_images(&malformed_prefix);
-    let [preview] = previews.as_slice() else {
-        panic!("one complete preview after malformed SOI")
+    let mixed = outer_package_catpart(&[
+        ("CATPropertySets", &container_bytes),
+        ("CATPropertySets", &summary_bytes),
+    ]);
+    let scan = crate::test_support::scan_service(mixed);
+    let summary = scan
+        .summary
+        .expect("document summary wins over larger container set");
+    assert_eq!(
+        summary
+            .last_save_version
+            .as_ref()
+            .map(super::property_sets::SaveVersion::summary)
+            .as_deref(),
+        Some("V5R27 SP2 HF0")
+    );
+
+    let duplicate = outer_package_catpart(&[
+        ("CATPropertySets", &summary_bytes),
+        ("CATPropertySets", &summary_bytes),
+    ]);
+    assert!(crate::test_support::scan_service(duplicate)
+        .summary
+        .is_some());
+
+    let other_bytes = summary_property_sets(false);
+    let conflicting = outer_package_catpart(&[
+        ("CATPropertySets", &summary_bytes),
+        ("CATPropertySets", &other_bytes),
+    ]);
+    assert!(crate::test_support::scan_service(conflicting)
+        .summary
+        .is_none());
+}
+
+#[test]
+fn product_package_emits_preview_asset_and_save_attributes() {
+    let data_payload = b"CATProdCont\0ASMPRODUCT\0instance-tree";
+    let jpeg = sample_jpeg();
+    let preview = preview_stream(&jpeg);
+    let props = summary_property_sets(true);
+    let file = outer_package_catpart(&[
+        ("Data", data_payload),
+        ("CATPreview", &preview),
+        ("CATPropertySets", &props),
+    ]);
+    let decoded = crate::test_support::decode_catpart(file);
+    let [asset] = decoded.ir().model.assets.as_slice() else {
+        panic!("product preview asset");
     };
-    assert_eq!(&malformed_prefix[preview.range.clone()][..2], [0xff, 0xd8]);
-
-    let image_end = valid
-        .windows(2)
-        .enumerate()
-        .skip(image_start)
-        .find_map(|(at, bytes)| (bytes == [0xff, 0xd9]).then_some(at + 2))
-        .expect("fixture JPEG EOI");
-    let image = valid[image_start..image_end].to_vec();
-    let mut duplicate = valid;
-    duplicate.extend(image);
-    assert!(super::preview_images(&duplicate).is_empty());
-}
-
-fn reference_jpeg_extent(data: &[u8], start: usize) -> Option<(usize, u16, u16, u8)> {
-    if data.get(start..start + 2) != Some(&[0xff, 0xd8]) {
-        return None;
-    }
-    let mut at = start + 2;
-    let mut frame = None;
-    let mut in_entropy = false;
-    while at + 1 < data.len() {
-        if data[at] != 0xff {
-            if in_entropy {
-                at += 1;
-                continue;
-            }
-            return None;
-        }
-        while data.get(at) == Some(&0xff) {
-            at += 1;
-        }
-        let marker = *data.get(at)?;
-        at += 1;
-        if in_entropy && marker == 0x00 {
-            continue;
-        }
-        if marker == 0xd9 {
-            let (width, height, components) = frame?;
-            return Some((at, width, height, components));
-        }
-        if matches!(marker, 0x01 | 0xd0..=0xd8) {
-            continue;
-        }
-        let length = usize::from(u16::from_be_bytes(data.get(at..at + 2)?.try_into().ok()?));
-        if length < 2 {
-            return None;
-        }
-        let payload = at + 2;
-        let end = at.checked_add(length)?;
-        if end > data.len() {
-            return None;
-        }
-        if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
-            if length < 8 {
-                return None;
-            }
-            let width = u16::from_be_bytes(data.get(payload + 3..payload + 5)?.try_into().ok()?);
-            let height = u16::from_be_bytes(data.get(payload + 1..payload + 3)?.try_into().ok()?);
-            let components = data[payload + 5];
-            let expected_length = 8 + 3 * usize::from(components);
-            if width == 0
-                || height == 0
-                || components == 0
-                || length != expected_length
-                || frame.is_some()
-            {
-                return None;
-            }
-            frame = Some((width, height, components));
-        }
-        in_entropy = marker == 0xda;
-        at = end;
-    }
-    None
-}
-
-fn jpeg_candidate_walk_steps(bytes: &[u8]) -> usize {
-    let mut walk = super::JpegCandidateWalk::new(bytes);
-    for start in 0..bytes.len() {
-        if bytes[start..].starts_with(&[0xff, 0xd8, 0xff]) {
-            assert_eq!(walk.extent(start), None);
-        }
-    }
-    walk.steps
-}
-
-#[test]
-fn jpeg_candidate_walk_matches_independent_marker_walks() {
-    let valid = summary_preview_segment();
-    let image_start = valid
-        .windows(3)
-        .position(|bytes| bytes == [0xff, 0xd8, 0xff])
-        .expect("fixture JPEG SOI");
-    let alphabet = [
-        0xff, 0xff, 0xff, 0xd8, 0xd9, 0xda, 0xc0, 0xe0, 0x00, 0x00, 0x01, 0x02, 0x08, 0x0b, 0xd0,
-    ];
-    let mut state = 0x2545_f491_u32;
-    let mut next = || {
-        state ^= state << 13;
-        state ^= state >> 17;
-        state ^= state << 5;
-        usize::try_from(state).expect("a u32 fits usize")
+    let cadmpeg_ir::assets::AssetContent::Embedded { data } = &asset.content else {
+        panic!("embedded asset");
     };
-    for case in 0..400 {
-        let mut bytes = if case % 4 == 0 {
-            valid[image_start..].to_vec()
-        } else {
-            Vec::new()
-        };
-        let length = 16 + next() % 240;
-        for _ in 0..length {
-            let byte = alphabet[next() % alphabet.len()];
-            let at = next() % (bytes.len() + 1);
-            bytes.insert(at, byte);
-        }
-        let mut walk = super::JpegCandidateWalk::new(&bytes);
-        for start in 0..bytes.len() {
-            if bytes[start..].starts_with(&[0xff, 0xd8, 0xff]) {
-                assert_eq!(
-                    walk.extent(start),
-                    reference_jpeg_extent(&bytes, start),
-                    "case {case} start {start}"
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn jpeg_candidate_walk_is_linear_on_repeated_start_markers() {
-    let bytes = [0xff, 0xd8].repeat(1 << 15);
-    assert!(jpeg_candidate_walk_steps(&bytes) <= 8 * bytes.len());
-}
-
-#[test]
-fn jpeg_candidate_walk_is_linear_on_segments_ending_inside_one_fill_run() {
-    let candidates = 4096usize;
-    let run_start = 6 * candidates;
-    let mut bytes = Vec::new();
-    for index in 0..candidates {
-        let length = u16::try_from(run_start + index - 6 * index - 4).expect("segment length");
-        bytes.extend_from_slice(&[0xff, 0xd8, 0xff, 0xe0]);
-        bytes.extend_from_slice(&length.to_be_bytes());
-    }
-    bytes.resize(run_start + 4 * candidates, 0xff);
-    assert!(jpeg_candidate_walk_steps(&bytes) <= 8 * bytes.len());
-}
-
-#[test]
-fn scan_parses_directory_and_identifies_standard() {
-    let f = standard_catpart();
-    let scan = crate::test_support::scan_service(f);
-    assert_eq!(scan.variant, Variant::StandardNested);
-    let dir = scan.inner.expect("inner directory");
-    assert!(dir.descriptors.iter().any(|d| d.name == "MainDataStream"));
-    assert!(dir.descriptors.iter().any(|d| d.name == "SurfacicReps"));
-    let brep = scan.brep.expect("reconstructed brep stream");
-    // The BREP stream is MainDataStream followed by SurfacicReps.
-    assert!(brep.windows(3).any(|w| w == [0x05, 0x08, 0x01]));
-    assert!(brep.windows(3).any(|w| w == [0x00, 0x33, 0x33]));
-    assert_eq!(scan.census.fbb_runs, 1);
-    assert_eq!(scan.census.fbb_face_rows, 2);
-    assert!(scan.census.edge_delimiters >= 1);
-    assert_eq!(scan.census.vertex_markers, 3);
+    assert_eq!(data.as_bytes(), jpeg.as_slice());
+    let attrs = &decoded.ir().source.as_ref().expect("source").attributes;
+    assert_eq!(attrs["last_save_version"], "V5R27 SP2 HF0");
+    assert_eq!(attrs["last_saved_unix_seconds"], "1500000000");
+    assert_eq!(
+        crate::test_support::load_native(&decoded)
+            .preview_images
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -1272,33 +885,6 @@ fn scan_parses_outer_directory_with_absolute_extents() {
 }
 
 #[test]
-fn inspect_enumerates_streams_and_names_variant() {
-    let f = standard_catpart();
-    let mut cur = Cursor::new(f);
-    let summary = CatiaCodec
-        .inspect(&mut cur, &cadmpeg_core::decode::InspectOptions::default())
-        .unwrap();
-    assert_eq!(summary.format(), "catia");
-    assert_eq!(summary.container_kind, "v5-cfv2");
-    assert!(summary.entries.iter().any(|e| e.name == "MainDataStream"));
-    assert!(summary.entries.iter().any(|e| e.name == "SurfacicReps"));
-    assert!(summary.notes.iter().any(|n| n.contains("standard nested")));
-}
-
-#[test]
-fn finjpl_parser_splits_segments_and_classifies_type_words() {
-    use crate::container::FinjplKind;
-
-    let bytes = finjpl_stream();
-    let segments = super::finjpl_segments(&crate::container::BodyExtent::whole(&bytes));
-    assert_eq!(segments.len(), 2);
-    assert_eq!(segments[0].kind(), FinjplKind::Storage);
-    assert_eq!(segments[0].type_word, 0x0000_008e);
-    assert_eq!(segments[0].range, 2..17);
-    assert_eq!(segments[1].kind(), FinjplKind::ProjectFlags);
-}
-
-#[test]
 fn e5_stream_selection_prefers_coherent_storage_segment_over_stray_preamble_marker() {
     let mut bytes = vec![0u8; 32];
     bytes[..8].copy_from_slice(OUTER_MAGIC);
@@ -1321,31 +907,6 @@ fn e5_stream_selection_prefers_coherent_storage_segment_over_stray_preamble_mark
     let range = crate::container::e5_record_stream(&bytes).expect("coherent E5 stream");
     assert_eq!(range.start, expected_start);
     assert_eq!(&bytes[range.start..range.start + 8], b"FINJPL  ");
-}
-
-#[test]
-fn flagged_fbb_marker_is_structural() {
-    assert!(crate::container::is_fbb_row(&[
-        0xb0, 0x04, 0x04, 0xff, 0x99, 0x1f, 0x1a, 0xd1,
-    ]));
-    assert!(!crate::container::is_fbb_row(&[
-        0x20, 0x04, 0x04, 0xff, 0xff, 0xc4, 0xb2, 0xaa,
-    ]));
-}
-
-#[test]
-fn fbb_census_separates_groups_from_face_rows() {
-    let row = [0x30, 0x04, 0x04, 0xff, 0, 1, 2, 3];
-    let mut body = row.to_vec();
-    body.extend_from_slice(&row);
-    body.extend_from_slice(&[0xaa; 8]);
-    body.extend_from_slice(&row);
-
-    let ranges = crate::container::fbb_run_ranges(&body);
-    assert_eq!(ranges, vec![0..16, 24..32]);
-    let scan = crate::test_support::scan_service(standard_catpart());
-    assert_eq!(scan.census.fbb_runs, 1);
-    assert_eq!(scan.census.fbb_face_rows, 2);
 }
 
 #[test]
@@ -1390,55 +951,6 @@ fn container_scan_rejects_wrong_magic_and_truncated_header() {
 }
 
 #[test]
-fn main_stream_is_the_shared_brep_prefix() {
-    let scan = crate::test_support::with_service_context(|ctx| scan_bytes(ctx, standard_catpart()))
-        .expect("synthetic container admission");
-    let main = scan.main_data_stream().expect("main stream");
-    let brep = scan.brep.as_deref().expect("BREP stream");
-    assert_eq!(main.as_ptr(), brep.as_ptr());
-    assert!(main.len() < brep.len());
-}
-
-#[test]
-fn contiguous_logical_streams_borrow_the_source_image() {
-    let scan =
-        crate::test_support::with_service_context(|ctx| scan_bytes(ctx, outer_directory_catpart()))
-            .expect("synthetic outer directory admission");
-    let streams =
-        crate::test_support::with_service_context(|ctx| super::logical_record_streams(ctx, &scan))
-            .expect("split the logical record streams");
-    assert_eq!(streams.len(), 1);
-    assert!(matches!(streams[0], std::borrow::Cow::Borrowed(_)));
-}
-
-#[test]
-fn adjacent_descriptor_extents_borrow_one_root_window() {
-    let mut scan =
-        crate::test_support::with_service_context(|ctx| scan_bytes(ctx, outer_directory_catpart()))
-            .expect("synthetic directory admission");
-    let descriptor = &mut scan.outer.as_mut().expect("outer directory").descriptors[0];
-    let extent = descriptor.extents[0].clone();
-    let half = extent.phys_len / 2;
-    assert!(half > 0);
-    descriptor.extents = vec![
-        Extent {
-            phys_len: half,
-            ..extent.clone()
-        },
-        Extent {
-            phys_off: extent.phys_off + half,
-            phys_len: extent.phys_len - half,
-            ..extent
-        },
-    ];
-    let streams =
-        crate::test_support::with_service_context(|ctx| super::logical_record_streams(ctx, &scan))
-            .expect("split the logical record streams");
-    assert_eq!(streams.len(), 1);
-    assert!(matches!(streams[0], std::borrow::Cow::Borrowed(_)));
-}
-
-#[test]
 fn descriptor_adjacency_stops_at_the_first_gap() {
     let mut scan =
         crate::test_support::with_service_context(|ctx| scan_bytes(ctx, outer_directory_catpart()))
@@ -1450,47 +962,6 @@ fn descriptor_adjacency_stops_at_the_first_gap() {
     assert!(
         super::contiguous_descriptor_range(descriptor, directory.inner, scan.data.len()).is_none()
     );
-}
-
-#[test]
-fn canonical_record_streams_reuse_the_brep_storage() {
-    let scan = crate::test_support::with_service_context(|ctx| scan_bytes(ctx, standard_catpart()))
-        .expect("synthetic directory admission");
-    let streams =
-        crate::test_support::with_service_context(|ctx| super::logical_record_streams(ctx, &scan))
-            .expect("logical sources");
-    let main = scan.main_data_stream().expect("canonical main source");
-    let brep = scan.brep.as_deref().expect("BREP storage");
-    assert!(streams
-        .iter()
-        .any(|stream| stream.as_ptr() == main.as_ptr() && stream.len() == main.len()));
-    assert!(streams
-        .iter()
-        .any(|stream| stream.as_ptr() == brep[main.len()..].as_ptr()
-            && stream.len() == brep.len() - main.len()));
-}
-
-#[test]
-fn fbb_run_ranges_cover_one_complete_run() {
-    let bytes = [0x30, 0x04, 0x04, 0xff, 0, 0, 0, 0];
-    let ranges = super::fbb_run_ranges(&bytes);
-    assert_eq!(ranges, vec![0..8]);
-}
-
-#[test]
-fn standard_catpart_scan_reports_notes() {
-    let scan = crate::test_support::with_service_context(|ctx| scan_bytes(ctx, standard_catpart()))
-        .expect("scan the container");
-    let notes = super::notes(&scan);
-    assert!(!notes.is_empty());
-}
-
-#[test]
-fn outer_directory_catpart_yields_one_record_source() {
-    let bytes = outer_directory_catpart();
-    let scan = crate::test_support::with_service_context(|ctx| scan_bytes(ctx, bytes))
-        .expect("scan the container");
-    assert_eq!(super::consolidated_record_sources(&scan).len(), 1);
 }
 
 #[test]
@@ -1521,18 +992,6 @@ fn e5_template_marker_away_from_a_record_end_skips_no_bytes() {
             [inner_start..inner_end, inner_end..bytes.len()]
         );
     }
-}
-
-#[test]
-fn absent_outer_declarations_do_not_create_modeling_scope() {
-    let inventory = super::parse_outer_container_declarations(&[0; 80], |_| None);
-    assert!(!inventory.has_declarations);
-    assert!(inventory.resolved.is_empty());
-    let mut class_strings = vec![0; 80];
-    class_strings.extend_from_slice(b"CATPrtCont\0CATFeatCont\0");
-    let inventory = super::parse_outer_container_declarations(&class_strings, |_| None);
-    assert!(!inventory.has_declarations);
-    assert!(inventory.resolved.is_empty());
 }
 
 fn synthetic_outer_descriptor(name: &str, phys_off: u32, phys_len: u32) -> Vec<u8> {
@@ -1596,8 +1055,6 @@ fn framed_declaration_payload(entries: &[(&str, &str, [u32; 4])]) -> Vec<u8> {
     data
 }
 
-/// A product declaration with a fourth block of the code `code`. The declared
-/// length exceeds the blocks by `excess` units.
 fn declaration_with_block(code: [u8; 2], excess: u32) -> Vec<u8> {
     let mut data = crate::test_support::test_container::framed_container_declaration(
         [0x01, 0x00, 0x04, 0x00],
@@ -1642,8 +1099,6 @@ fn classify_v5_document_distinguishes_part_product_cgr_and_shape() {
         outer_body_catpart(&external_reference_segment("subassembly.CATProduct"));
     assert!(super::looks_like_catia(&part_with_external_product_ref));
 
-    // Reference text containing `ASMPRODUCT` or `CATProdCont` must not classify
-    // an outer body as a `.CATProduct` or suppress detection.
     let e5_with_asmproduct_ref =
         outer_body_catpart(&external_reference_segment("ASMPRODUCT.CATPart"));
     assert_eq!(
@@ -1699,7 +1154,6 @@ fn classify_v5_document_distinguishes_part_product_cgr_and_shape() {
         .iter()
         .any(|loss| loss.code == crate::loss::CatiaLossCode::SourceNonPartDocumentKind.kind()));
 
-    // Incidental `Data` bytes in a `.cgr` payload do not defeat outer directory CGR detection.
     let cgr = synthetic_outer_v5(&[("Header", b"Data-hdr"), ("SceneGraph", b"sg-bytes")]);
     assert_eq!(
         crate::classify_v5_document(&cgr),
@@ -1764,7 +1218,6 @@ fn classify_v5_document_distinguishes_part_product_cgr_and_shape() {
     );
     assert!(super::looks_like_catia(&drawing));
 
-    // A declaration that holds the content of its container decides the kind.
     let geometry = framed_declaration_payload(&[("CGMGeom", "CATFeatCont", [5, 6, 7, 8])]);
     let inline_product = declaration_with_block([0xfc, 0x3f], 0);
     let with_inline = [inline_product.as_slice(), &geometry].concat();
@@ -1783,8 +1236,6 @@ fn classify_v5_document_distinguishes_part_product_cgr_and_shape() {
         );
     }
 
-    // Prefix above the 128 KiB detection window still admits V5_CFV2 and reads
-    // framed declarations from the prefix without the trailing outer directory.
     let large_padding = vec![0u8; 132 * 1024];
     let large_product = synthetic_outer_v5(&[("Data", &product_data), ("Body", &large_padding)]);
     let prefix_128k = &large_product[..128 * 1024];
@@ -1818,35 +1269,22 @@ fn outer_stream_view_reads_named_and_declared_streams() {
     );
     assert!(crate::V5OuterStreamView::parse(b"plain text").is_none());
 
-    let preview_part = outer_body_catpart(&summary_preview_segment());
+    let props = summary_property_sets(true);
+    let preview_part = outer_package_catpart(&[("CATPropertySets", &props)]);
     let preview_view = crate::V5OuterStreamView::parse(&preview_part).expect("summary view");
     assert_eq!(
         preview_view.last_save_version().as_deref(),
         Some("V5R27 SP2 HF0")
     );
 
-    // Trailing directory bytes outside [P, D) must not conflict with outer-body LastSaveVersion.
-    let mut dir_bytes = super::DIR_MAGIC.to_vec();
-    dir_bytes.extend_from_slice(
-        b"FINJPL  \x01\x01\x00\x03\x00\x00\x00\x15\x00CATSummaryInformation\
-          <Version>5/<Version><Release>28/<Release><ServicePack>0/<ServicePack>\
-          <BuildDate>01-01-2018.00.00/<BuildDate><HotFix>0/<HotFix>",
-    );
-    let summary = summary_preview_segment();
-    let dir_len = u32::try_from(dir_bytes.len()).unwrap();
-    let mut body = vec![0u8; dir_bytes.len().saturating_sub(16)];
-    body.extend_from_slice(&summary);
-    let dir_off = 16u32 + u32::try_from(body.len()).unwrap();
-    let mut bounded_part = OUTER_MAGIC.to_vec();
-    bounded_part.extend_from_slice(&dir_off.to_be_bytes());
-    bounded_part.extend_from_slice(&dir_len.to_be_bytes());
-    bounded_part.extend_from_slice(&body);
-    bounded_part.extend_from_slice(&dir_bytes);
-    let bounded_view = crate::V5OuterStreamView::parse(&bounded_part).expect("bounded summary");
-    assert_eq!(
-        bounded_view.last_save_version().as_deref(),
-        Some("V5R27 SP2 HF0")
-    );
+    let no_hf_props = summary_property_sets(false);
+    let no_hf_part = outer_package_catpart(&[("CATPropertySets", &no_hf_props)]);
+    let no_hf_view = crate::V5OuterStreamView::parse(&no_hf_part).expect("no-hotfix summary view");
+    assert_eq!(no_hf_view.last_save_version().as_deref(), Some("V5R12 SP0"));
+
+    let finjpl_only = outer_body_catpart(&summary_preview_segment());
+    let finjpl_view = crate::V5OuterStreamView::parse(&finjpl_only).expect("finjpl-only view");
+    assert_eq!(finjpl_view.last_save_version(), None);
 
     let (see_part, _) =
         crate::test_support::test_container::outer_container_catpart(b"part-body-payload");

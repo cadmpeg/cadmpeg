@@ -4,6 +4,7 @@
 //! record that has no placed image.
 
 use super::written_and_read;
+use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::document::Topology;
@@ -24,20 +25,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::covered_uses::cube_with_pcurves;
 use crate::writer::placement::separated_bodies;
 
-/// The kinds of record that a second body on shared geometry renames.
 const TOPOLOGY_KINDS: [&str; 8] = [
     "body", "region", "shell", "face", "loop", "coedge", "edge", "vertex",
 ];
 
-/// The kinds of record that a second body on shared edges and vertices
-/// renames.
 const FACE_KINDS: [&str; 6] = ["body", "region", "shell", "face", "loop", "coedge"];
 
-/// Bound on the distance between a read-back point and its expected place.
 const PLACED: f64 = 1.0e-9;
 
-/// Appends `suffix` to the key of each identity of a kind in `kinds` in
-/// `value`.
 fn renamed(value: &mut Value, kinds: &[&str], suffix: &str) {
     match value {
         Value::String(text) => {
@@ -61,23 +56,16 @@ fn renamed(value: &mut Value, kinds: &[&str], suffix: &str) {
     }
 }
 
-/// `records` with `suffix` appended to each identity of a kind in `kinds`.
 fn copied<T: Serialize + DeserializeOwned>(records: &[T], kinds: &[&str], suffix: &str) -> Vec<T> {
     let mut value = json::to_value(records).expect("the records serialize");
     renamed(&mut value, kinds, suffix);
     json::from_value(value).expect("the renamed records deserialize")
 }
 
-/// `records` with each identity of a kind in `kinds` renamed for the second
-/// body.
 fn instance<T: Serialize + DeserializeOwned>(records: &[T], kinds: &[&str]) -> Vec<T> {
     copied(records, kinds, "-instance")
 }
 
-/// The cube `ir` under `first`, and a second cube body under `second` on
-/// the same records of each kind outside `kinds`. The radial ring of an edge
-/// that both bodies use holds the coedges of the first body, then those of
-/// the second.
 fn shared_cubes(
     mut ir: CadIr,
     first: Option<Transform>,
@@ -137,7 +125,6 @@ fn cube_corners() -> Vec<[f64; 3]> {
     super::positions(&unit_cube().expect("the example cube builds"))
 }
 
-/// The faces of the body `body` of `read`.
 fn body_faces<'a>(read: &'a CadIr, body: &'a BodyId) -> impl Iterator<Item = &'a Face> {
     let geometry = &read.geometry;
     geometry
@@ -158,7 +145,6 @@ fn body_faces<'a>(read: &'a CadIr, body: &'a BodyId) -> impl Iterator<Item = &'a
         })
 }
 
-/// The positions of the vertices of each read-back body, by body.
 fn body_vertices(read: &CadIr) -> Vec<Vec<[f64; 3]>> {
     let geometry = &read.geometry;
     geometry
@@ -233,8 +219,6 @@ fn stretched(point: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-/// Two copies of `cube` that share the records of each kind outside `kinds`,
-/// the second under the transform whose point map is [`stretched`].
 fn stretched_copies(cube: CadIr, kinds: &[&str]) -> CadIr {
     shared_cubes(
         cube,
@@ -248,8 +232,6 @@ fn stretched_copies(cube: CadIr, kinds: &[&str]) -> CadIr {
     )
 }
 
-/// Writes two cubes that share the records of each kind outside `kinds`, the
-/// second stretched, and reads back each body at its own corners.
 fn placed_once_for_each_body(kinds: &[&str]) {
     let ir = stretched_copies(unit_cube().expect("the example cube builds"), kinds);
     let (losses, read) = written_and_read(&ir);
@@ -271,12 +253,7 @@ fn placed_once_for_each_body(kinds: &[&str]) {
     );
 }
 
-/// Writes two cubes that share the records of each kind outside `kinds`,
-/// the second under a transform that has no finite image of five of its
-/// faces, and reads back the first body and the sixth face of the second.
 fn drops_only_instance_faces(kinds: &[&str]) {
-    // The image of each cube corner at x = 10 leaves the finite range; the
-    // instance face on the plane x = 0 keeps a finite image.
     let ir = shared_cubes(
         unit_cube().expect("the example cube builds"),
         None,
@@ -341,8 +318,6 @@ fn a_copied_edge_or_vertex_with_no_placed_image_drops_only_the_faces_of_its_body
     drops_only_instance_faces(&FACE_KINDS);
 }
 
-/// The support points at the ends of the parameter curves on the faces of
-/// each read-back body, by body.
 fn body_pcurve_ends(read: &CadIr) -> Vec<Vec<[f64; 3]>> {
     let geometry = &read.geometry;
     let arena = DecodeArena::new();
@@ -429,7 +404,7 @@ fn a_parameter_curve_that_bodies_under_different_transforms_share_is_placed_once
 #[test]
 fn the_ring_of_a_copied_edge_holds_only_the_coedges_of_its_body() {
     let ir = stretched_copies(unit_cube().expect("the example cube builds"), &FACE_KINDS);
-    let Ok(separated) = separated_bodies(&ir) else {
+    let Ok(separated) = separated_bodies(&service_decode_context(), &ir) else {
         panic!("the bodies separate");
     };
     let coedges = &separated.geometry.coedges;
@@ -464,7 +439,6 @@ fn the_ring_of_a_copied_edge_holds_only_the_coedges_of_its_body() {
     assert_eq!(edges.len(), 24);
 }
 
-/// The support of the face of `coedge` in `geometry`.
 fn coedge_support<'a>(geometry: &'a Topology, coedge: &Coedge) -> &'a SurfaceId {
     geometry
         .loops
@@ -475,8 +449,6 @@ fn coedge_support<'a>(geometry: &'a Topology, coedge: &Coedge) -> &'a SurfaceId 
         .expect("the coedge face")
 }
 
-/// The cube with a parameter curve on each coedge that names the support of
-/// the face of the coedge.
 fn cube_with_supported_pcurves() -> CadIr {
     let mut ir = cube_with_pcurves(false);
     let supports = ir
@@ -500,8 +472,6 @@ fn cube_with_supported_pcurves() -> CadIr {
     ir
 }
 
-/// Asserts that each parameter curve of `geometry` names the support of the
-/// face of each coedge that uses it.
 fn assert_pcurves_name_their_face_supports(geometry: &Topology) {
     for coedge in &geometry.coedges {
         let support = coedge_support(geometry, coedge);
@@ -528,7 +498,7 @@ fn assert_pcurves_name_their_face_supports(geometry: &Topology) {
 #[test]
 fn a_copied_parameter_curve_names_the_copy_of_its_support() {
     let ir = stretched_copies(cube_with_supported_pcurves(), &TOPOLOGY_KINDS);
-    let Ok(separated) = separated_bodies(&ir) else {
+    let Ok(separated) = separated_bodies(&service_decode_context(), &ir) else {
         panic!("the bodies separate");
     };
     let geometry = &separated.geometry;
@@ -597,7 +567,7 @@ fn a_parameter_curve_on_a_support_that_a_body_under_another_transform_owns_first
         .map(|body| body.transform.is_some())
         .collect::<Vec<_>>();
     assert_eq!(order, [false, true, true], "{:#?}", ir.geometry.bodies);
-    let Ok(separated) = separated_bodies(&ir) else {
+    let Ok(separated) = separated_bodies(&service_decode_context(), &ir) else {
         panic!("the bodies separate");
     };
     let geometry = &separated.geometry;
@@ -646,8 +616,6 @@ fn a_parameter_curve_on_a_support_that_a_body_under_another_transform_owns_first
     }
 }
 
-/// The example cube with a copy of its first face, the fin, in the same
-/// shell on the same edges: each edge of the fin has three coedges.
 fn cube_with_a_fin() -> CadIr {
     let mut ir = unit_cube().expect("the example cube builds");
     let geometry = &mut ir.geometry;
@@ -677,7 +645,6 @@ fn cube_with_a_fin() -> CadIr {
 #[test]
 fn the_ring_of_a_copied_edge_keeps_the_source_order_of_the_coedges_of_its_body() {
     let mut ir = stretched_copies(cube_with_a_fin(), &FACE_KINDS);
-    // Each source ring runs in descending identity order.
     let mut rings = BTreeMap::<EdgeId, Vec<CoedgeId>>::new();
     for coedge in &ir.geometry.coedges {
         rings
@@ -699,7 +666,7 @@ fn the_ring_of_a_copied_edge_keeps_the_source_order_of_the_coedges_of_its_body()
     for coedge in &mut ir.geometry.coedges {
         coedge.radial_next = next[&coedge.id].clone();
     }
-    let Ok(separated) = separated_bodies(&ir) else {
+    let Ok(separated) = separated_bodies(&service_decode_context(), &ir) else {
         panic!("the bodies separate");
     };
     let instance = |coedge: &CoedgeId| coedge.as_str().ends_with("-instance");

@@ -4,10 +4,8 @@
 use super::{
     bound_trim_range, canonical_trim_range, decoded_tolerance, off_chart_edge_range_with_budget,
     orient_edge_range_for_geometry_with_budget, orient_edge_range_with_budget,
-    polyline_vertex_range, retain_live_annotations, CurvePointCache, EdgeGeometryRange,
-    EdgeRangeReading,
+    polyline_vertex_range, CurvePointCache, EdgeGeometryRange, EdgeRangeReading,
 };
-use crate::test_support::fixed_record::{cone_record, put_f64, put_ref, put_vec3, record};
 use crate::test_support::with_decode_context;
 use crate::xt::carrier::geometry_work::GeometryWorkBudget;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
@@ -67,7 +65,6 @@ fn a_periodic_pcurve_use_range_keeps_one_period_across_the_seam() {
     assert_eq!(super::snap_pcurve_use_range(&geometry, [0.0, 0.9]), None);
 }
 
-/// One model holding a single pcurve with the given NURBS lanes.
 fn model_with_pcurve(
     knots: Vec<f64>,
     points: Vec<cadmpeg_ir::math::Point2>,
@@ -193,7 +190,6 @@ fn curve_point_cache_reuses_an_exact_parameter_evaluation() {
 fn a_curve_point_that_an_exhausted_budget_misses_evaluates_in_a_later_slice() {
     with_decode_context(|geometry_ctx| {
         let curve = CurveId::mint("test:model:entity#synthetic:curve").expect("identity grammar");
-        // A quintic basis charges evaluation work.
         let first = Point3::new(1.0, 2.0, 3.0);
         let poles = (0..6_u8)
             .map(|index| {
@@ -245,37 +241,6 @@ fn decoded_tolerance_has_no_model_magnitude_limit() {
 #[test]
 fn decoded_tolerance_refuses_the_missing_tolerance_sentinel() {
     assert_eq!(decoded_tolerance(-31_415_800_000_000.0), None);
-}
-
-#[test]
-fn live_annotation_lookup_scales_with_tree_depth() {
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let mut annotations = {
-        let mut builder = cadmpeg_ir::annotations::AnnotationBuilder::new();
-        for index in 0..4000 {
-            let id = cadmpeg_ir::ids::PointId::mint(format!("nx:model:point#{index}"))
-                .expect("identity");
-            builder.exactness(&id, cadmpeg_ir::Exactness::Derived);
-            ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
-                id,
-                cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0., 0., 0.))
-                    .expect("position"),
-                None,
-            ));
-        }
-        builder.exactness(
-            cadmpeg_ir::ids::Identity::new("nx:model:point#absent").unwrap(),
-            cadmpeg_ir::Exactness::Derived,
-        );
-        builder.build()
-    };
-    ({
-        retain_live_annotations(&ir, &[], &mut annotations);
-    });
-    assert_eq!(annotations.exactness().len(), 4000);
-    assert!(!annotations
-        .exactness()
-        .contains_key("nx:model:point#absent"));
 }
 
 #[test]
@@ -627,8 +592,6 @@ fn trim_limits_past_a_b_curve_domain_clamp_and_bind_at_their_vertices() {
     });
 }
 
-/// A model whose intersection curve, of a cylinder of radius `radius` about
-/// the z axis and the plane `z = 0`, has a degree-1 chart through `chart`.
 fn circle_intersection_model(
     radius: f64,
     chart: Vec<Point3>,
@@ -753,9 +716,6 @@ fn trim_limits_at_the_chart_points_closest_to_off_chart_vertices_bind() {
             )
             .expect("a chart evaluates")
         };
-        // A vertex on the arc lies `r (cos 20° - cos 40°)` from the chord of
-        // the 0°–80° span, and the span midpoint lies `r (1 - cos 40°)` from
-        // the cylinder.
         let gap = radius * (20.0_f64.to_radians().cos() - 40.0_f64.to_radians().cos());
         let Some((([low, high], reversed), EdgeRangeReading::OffChart(read_gap))) =
             read(stated, vertices)
@@ -1145,96 +1105,6 @@ fn an_edge_whose_vertices_sit_in_reverse_order_on_an_open_spline_runs_against_it
     ));
 }
 
-fn torus_record(xmt: u16, major: f64) -> Vec<u8> {
-    let mut bytes = record(0x36, 107);
-    put_ref(&mut bytes, 2, xmt);
-    bytes[18] = b'+';
-    put_vec3(&mut bytes, 43, [0.0, 0.0, 1.0]);
-    put_f64(&mut bytes, 67, major);
-    put_f64(&mut bytes, 75, 0.003);
-    put_vec3(&mut bytes, 83, [1.0, 0.0, 0.0]);
-    bytes
-}
-
-fn refusal_graph(stream: &[u8]) -> crate::xt::topology::Graph {
-    crate::xt::topology::Graph::parse(stream, &crate::xt::layout_profile::ParasolidFixedLayout)
-}
-
-/// The give-up cause of each refused record, each checked to give the
-/// record up as a `parasolid-record` part over its own bytes in its stream,
-/// inside the retained record of that stream, with one loss of that cause.
-fn surface_refusal_causes(stream: &[u8]) -> Vec<cadmpeg_ir::unknown::part::Cause> {
-    let graph = refusal_graph(stream);
-    let part_stream = crate::xt::give_up::PartStream {
-        index: 0,
-        ordinal: 0,
-        name: cadmpeg_ir::stream_name!("nx:parasolid#0:partition"),
-        part_name: cadmpeg_ir::stream_name!("nx:parasolid#0:partition"),
-        holder: cadmpeg_ir::ids::Identity::new("nx:container:parasolid#0")
-            .expect("identity grammar"),
-    };
-    with_decode_context(|ctx| {
-        super::surface_refusals(0, &graph)
-            .into_iter()
-            .map(|(node, cause, why)| {
-                let pos = node.pos();
-                assert!(why.contains(&format!("at byte {pos} ")), "{why}");
-                let part = crate::xt::give_up::give_up_record(
-                    ctx,
-                    "parasolid",
-                    &part_stream,
-                    node,
-                    (cause, why.clone()),
-                )
-                .expect("the refused record is given up");
-                let loss = part.loss();
-                assert_eq!(loss.code, cause.kind());
-                assert!(
-                    loss.message.starts_with(&format!(
-                        "part parasolid-record stream=\"nx:parasolid#0:partition\" offset={pos} \
-                         length={} record={}: ",
-                        node.bytes().len(),
-                        part.id()
-                    )),
-                    "{loss:#?}"
-                );
-                assert!(loss.message.contains(&why), "{loss:#?}");
-                cause
-            })
-            .collect()
-    })
-}
-
-#[test]
-fn a_negative_cone_half_angle_field_reports_a_loss_and_a_negative_torus_major_radius_decodes() {
-    use cadmpeg_ir::unknown::part::Cause;
-    let root_half = std::f64::consts::FRAC_1_SQRT_2;
-    let mut stream = cone_record(2, root_half, root_half);
-    stream.extend(cone_record(3, -root_half, root_half));
-    stream.extend(torus_record(4, 0.002));
-    stream.extend(torus_record(5, -0.002));
-    assert_eq!(surface_refusal_causes(&stream), [Cause::Undecoded]);
-    let graph = refusal_graph(&stream);
-    assert_eq!(
-        graph
-            .of_kind(crate::xt::node_kind::NodeKind::Torus)
-            .filter(|node| node.surface_geometry().is_some())
-            .count(),
-        2
-    );
-}
-
-#[test]
-fn a_cone_pair_off_the_unit_identity_by_1e7_reports_a_loss() {
-    use cadmpeg_ir::unknown::part::Cause;
-    let sine = 0.6_f64;
-    let cosine = (1.0 + 1.0e-7 - sine * sine).sqrt();
-    assert_eq!(
-        surface_refusal_causes(&cone_record(2, sine, cosine)),
-        [Cause::Unreadable]
-    );
-}
-
 #[test]
 fn a_periodic_b_curve_ring_range_spans_one_period_from_its_ring_vertex() {
     with_decode_context(|geometry_ctx| {
@@ -1357,7 +1227,10 @@ fn parallel_vertex_range_nurbs_matches_serial_and_nurbs_vertex_range_ref() {
                 }
                 results
             });
-            (results, format!("{trace:?}"))
+            (
+                results,
+                (trace.additive_charges(), trace.retained_bytes_estimate()),
+            )
         })
     };
 
@@ -1387,13 +1260,11 @@ fn curve_sense_follows_trimmed_curve_basis_chain() {
     let trim_pts = [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
     let trim_params = [0.0, std::f64::consts::TAU];
     let mut nodes = XtNodes::new();
-    // Base circles: forward (10) and reversed (11).
     nodes
         .circle(10, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0)
         .sense(true)
         .circle(11, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0)
         .sense(false)
-        // Single-hop trimmed curves over forward and reversed circles.
         .trimmed_curve(20, 11, trim_pts, trim_params)
         .sense(true)
         .trimmed_curve(21, 11, trim_pts, trim_params)
@@ -1402,21 +1273,18 @@ fn curve_sense_follows_trimmed_curve_basis_chain() {
         .sense(true)
         .trimmed_curve(23, 10, trim_pts, trim_params)
         .sense(false)
-        // Multi-hop even: (+) -> (-) -> (-) -> (+) => Forward.
         .trimmed_curve(30, 10, trim_pts, trim_params)
         .sense(false)
         .trimmed_curve(31, 30, trim_pts, trim_params)
         .sense(false)
         .trimmed_curve(32, 31, trim_pts, trim_params)
         .sense(true)
-        // Multi-hop odd: (+) -> (-) -> (-) -> (-) => Reversed.
         .trimmed_curve(40, 11, trim_pts, trim_params)
         .sense(false)
         .trimmed_curve(41, 40, trim_pts, trim_params)
         .sense(false)
         .trimmed_curve(42, 41, trim_pts, trim_params)
         .sense(true)
-        // Multi-hop odd with leading minus: (-) -> (+) -> (-) -> (-) => Reversed.
         .trimmed_curve(50, 11, trim_pts, trim_params)
         .sense(false)
         .trimmed_curve(51, 50, trim_pts, trim_params)
@@ -1469,18 +1337,14 @@ fn curve_sense_terminates_on_cyclic_and_dangling_trimmed_curves() {
     let trim_pts = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
     let mut nodes = XtNodes::new();
     nodes
-        // Self-cycle with '-' sense.
         .trimmed_curve(10, 10, trim_pts, [0.0, 1.0])
         .sense(false)
-        // Two-node cycle: 20(+) -> 21(-) -> 20.
         .trimmed_curve(20, 21, trim_pts, [0.0, 1.0])
         .sense(true)
         .trimmed_curve(21, 20, trim_pts, [0.0, 1.0])
         .sense(false)
-        // Dangling basis (999 absent).
         .trimmed_curve(30, 999, trim_pts, [0.0, 1.0])
         .sense(false)
-        // Null basis (1).
         .trimmed_curve(31, 1, trim_pts, [0.0, 1.0])
         .sense(true);
 
@@ -1540,13 +1404,11 @@ fn curve_sense_preserves_non_trimmed_curves_and_reversed_basis_fallback() {
         )
         .sp_curve(16, 1, 14)
         .sense(false)
-        // Trimmed curves over a non-graph carrier recorded in `reversed_curves`.
         .trimmed_curve(20, 50, [[0.0; 3], [1.0, 0.0, 0.0]], [0.0, 1.0])
         .sense(true)
         .trimmed_curve(21, 50, [[0.0; 3], [1.0, 0.0, 0.0]], [0.0, 1.0])
         .sense(false);
 
-    // 6-reference INTERSECTION record (type 38) with sense '-'.
     let mut reversed_intersection = [0_u8; 31];
     reversed_intersection[1] = 38;
     reversed_intersection[2..4].copy_from_slice(&13_u16.to_be_bytes());

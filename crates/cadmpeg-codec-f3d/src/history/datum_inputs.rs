@@ -1,104 +1,125 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The entities that the inputs of datum features name in their input states.
 
+#[cfg(test)]
 use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
+use super::brep_source::historical_brep_source;
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
-use super::face_resolution::historical_brep_source;
+use super::feature_states::{last_states, FeatureStates, StateIndex};
 use super::recipe_index::RecipeTopologyCache;
-use super::topology_cache::{
-    complete_face_boundaries, endpoint_index, BoundaryEdges, EdgeEndpoints,
-};
+use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints};
+use super::topology_rows::{plane_of_surface, surface_of_face};
 use super::vertex_recipes::unique_historical_vertex_position;
 use crate::design::decode::operands::datum_inputs::{
     DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
 };
-use crate::history_records::{AsmHistoricalTopology, AsmHistory};
-use crate::ids::{native_stream, DEFAULT_STREAM};
-use crate::records::dimensions::reference_lanes;
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::datum_input::{
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::records::dimensions::reference_lanes;
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::datum_input::{
     DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::recipes::ConstructionRecipeKind;
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// Largest distance, in millimetres, between the stored geometry of a datum
-/// and an entity that one of its inputs selects.
 const EPS_DATUM_INPUT_MM: f64 = 1.0e-6;
 
-/// Largest deviation of the cosine between the direction of a datum and that
-/// of an entity that one of its inputs selects from its exact value.
 const EPS_DATUM_INPUT_AXIS: f64 = 1.0e-9;
 
-/// The sine of the angle whose cosine is `1 - EPS_DATUM_INPUT_AXIS`.
 const DATUM_INPUT_LINE_SINE: f64 = 4.472_135_953_881_546e-5;
 
-/// The entity that a recipe selects, by history.
-struct Found {
+pub(super) struct Found {
     pick: usize,
     history: usize,
     entity: DesignDatumEntity,
 }
 
-/// State what each of `picks` selects on its scope. A pick selects an entity
-/// where the input state of one history alone holds one that agrees. The
-/// inputs of a coordinate frame are stated whether or not they select one.
-pub(crate) fn bind(
-    scopes: &mut [DesignParameterScope],
-    picks: Vec<DatumInputPick>,
+pub(super) struct DatumInputJob<'a> {
+    pick: usize,
+    recipe: &'a DatumRecipe,
+}
+
+pub(super) fn prepare_datum_inputs<'a>(
+    scopes: &[DesignParameterScope],
+    picks: &'a [DatumInputPick],
     timelines: &[DesignFeatureTimeline],
     histories: &[AsmHistory],
-) -> Result<(), CodecError> {
-    let states = input_states(scopes, &picks, timelines, histories);
+    scope_histories: &HashMap<String, String>,
+) -> Vec<(usize, usize, DatumInputJob<'a>)> {
+    let order = crate::design::features::ordinals(scopes, timelines);
+    let features = FeatureStates::new(scopes, &order.positions, histories, scope_histories);
+    let mut states = HashMap::new();
     let mut jobs = Vec::new();
     for (position, pick) in picks.iter().enumerate() {
         let DatumInputName::Recipe(recipe) = &pick.name else {
             continue;
         };
-        for (&history, &state) in states.get(&pick.scope).into_iter().flatten() {
-            jobs.push((history, state, (position, recipe)));
+        let states = states.entry(pick.scope).or_insert_with(|| {
+            let scope = scopes.get(pick.scope);
+            scope.map_or_else(Vec::new, |scope| last_states(features.before(scope)))
+        });
+        for &(history, state) in &*states {
+            jobs.push((
+                history,
+                state,
+                DatumInputJob {
+                    pick: position,
+                    recipe,
+                },
+            ));
         }
     }
-    let batches = visit_histories_with_topology(
-        BindingHistories::Shared(histories),
-        jobs,
-        true,
-        |histories, history, state, topology, group, out: &mut Vec<Result<Found, CodecError>>| {
-            let Some((held, state)) = histories
-                .get(history)
-                .and_then(|held| Some((held, held.states().get(state)?)))
-            else {
-                return;
-            };
-            let surroundings = Surroundings::new(topology);
-            let mut recipe_topologies = RecipeTopologyCache::default();
-            for (pick, recipe) in group {
-                match surroundings.select(recipe, &mut recipe_topologies) {
-                    Ok(Some((kind, slot, ranked))) => out.push(Ok(Found {
-                        pick,
-                        history,
-                        entity: DesignDatumEntity {
-                            state_id: state.state_id,
-                            kind,
-                            slot,
-                            brep_source: historical_brep_source(&held.id).map(str::to_owned),
-                            ranked,
-                        },
-                    })),
-                    Ok(None) => {}
-                    Err(error) => out.push(Err(error)),
-                }
-            }
-        },
-    );
+    jobs
+}
+
+pub(super) fn visit_datum_input_group<'a>(
+    histories: &[AsmHistory],
+    (history_index, state_index): StateIndex,
+    topology: &'a AsmHistoricalTopology,
+    jobs: &[&DatumInputJob<'_>],
+    recipe_topologies: &mut RecipeTopologyCache<'a>,
+    out: &mut Vec<Result<Found, CodecError>>,
+) {
+    let Some((held, state)) = histories
+        .get(history_index)
+        .and_then(|held| Some((held, held.states().get(state_index)?)))
+    else {
+        return;
+    };
+    let surroundings = Surroundings::new(topology);
+    for job in jobs {
+        match surroundings.select(job.recipe, recipe_topologies) {
+            Ok(Some((kind, slot, ranked))) => out.push(Ok(Found {
+                pick: job.pick,
+                history: history_index,
+                entity: DesignDatumEntity {
+                    state_id: state.state_id,
+                    kind,
+                    slot,
+                    brep_source: historical_brep_source(&held.id).map(str::to_owned),
+                    ranked,
+                },
+            })),
+            Ok(None) => {}
+            Err(error) => out.push(Err(error)),
+        }
+    }
+}
+
+pub(super) fn finish_datum_inputs(
+    picks: Vec<DatumInputPick>,
+    results: impl IntoIterator<Item = Result<Found, CodecError>>,
+    scopes: &mut [DesignParameterScope],
+) -> Result<(), CodecError> {
     let mut found = BTreeMap::<usize, BTreeMap<usize, DesignDatumEntity>>::new();
-    for result in batches.into_iter().flatten() {
+    for result in results {
         let Found {
             pick,
             history,
@@ -133,65 +154,35 @@ pub(crate) fn bind(
     Ok(())
 }
 
-/// By scope of `picks` and by history, the last state that a feature before
-/// the scope in authored order leaves.
-fn input_states(
-    scopes: &[DesignParameterScope],
-    picks: &[DatumInputPick],
+#[cfg(test)]
+pub(crate) fn bind(
+    scopes: &mut [DesignParameterScope],
+    picks: Vec<DatumInputPick>,
     timelines: &[DesignFeatureTimeline],
     histories: &[AsmHistory],
-) -> HashMap<usize, BTreeMap<usize, usize>> {
-    let ordinals = crate::design::features::ordinals(scopes, timelines).positions;
-    let mut indexes = HashMap::<i64, Option<(usize, usize)>>::new();
-    for (history, held) in histories.iter().enumerate() {
-        for (state, delta) in held.states().iter().enumerate() {
-            indexes
-                .entry(delta.state_id)
-                .and_modify(|index| *index = None)
-                .or_insert(Some((history, state)));
-        }
-    }
-    let stream = |scope: &DesignParameterScope| {
-        native_stream(&scope.id)
-            .unwrap_or(DEFAULT_STREAM)
-            .to_owned()
-    };
-    let ordinal = |scope: &DesignParameterScope| {
-        let stream = native_stream(&scope.id).unwrap_or(DEFAULT_STREAM);
-        ordinals.get(&(stream, scope.record_index)).copied()
-    };
-    let mut results = HashMap::<String, BTreeMap<u64, (usize, usize)>>::new();
-    for scope in scopes {
-        let index = scope
-            .history_state_id()
-            .and_then(|state| indexes.get(&state).copied().flatten());
-        if let (Some(ordinal), Some(index)) = (ordinal(scope), index) {
-            results
-                .entry(stream(scope))
-                .or_default()
-                .insert(ordinal, index);
-        }
-    }
-    let mut states = HashMap::new();
-    for pick in picks {
-        let Some(scope) = scopes.get(pick.scope) else {
-            continue;
-        };
-        if states.contains_key(&pick.scope) {
-            continue;
-        }
-        let mut before = BTreeMap::new();
-        if let (Some(ordinal), Some(results)) = (ordinal(scope), results.get(&stream(scope))) {
-            for &(history, state) in results.range(..ordinal).rev().map(|(_, index)| index) {
-                before.entry(history).or_insert(state);
-            }
-        }
-        states.insert(pick.scope, before);
-    }
-    states
+    scope_histories: &HashMap<String, String>,
+) -> Result<(), CodecError> {
+    let jobs = prepare_datum_inputs(scopes, &picks, timelines, histories, scope_histories);
+    let batches = visit_histories_with_topology(
+        BindingHistories::Shared(histories),
+        jobs,
+        true,
+        |histories, history, state, topology, group, out: &mut Vec<Result<Found, CodecError>>| {
+            let refs: Vec<&DatumInputJob<'_>> = group.iter().collect();
+            let mut names = RecipeTopologyCache::default();
+            visit_datum_input_group(
+                histories,
+                (history, state),
+                topology,
+                &refs,
+                &mut names,
+                out,
+            );
+        },
+    );
+    finish_datum_inputs(picks, batches.into_iter().flatten(), scopes)
 }
 
-/// The incidence of the faces, edges and vertices of one state.
 struct Surroundings<'a> {
     topology: &'a AsmHistoricalTopology,
     boundaries: BoundaryEdges,
@@ -202,11 +193,11 @@ struct Surroundings<'a> {
 
 impl<'a> Surroundings<'a> {
     fn new(topology: &'a AsmHistoricalTopology) -> Self {
-        let boundaries = complete_face_boundaries(topology);
+        let boundaries = BoundaryEdges::new(topology);
         let ends = endpoint_index(topology);
         let mut edge_faces = HashMap::<i64, BTreeSet<i64>>::new();
         let mut vertex_faces = HashMap::<i64, BTreeSet<i64>>::new();
-        for (&face, edges) in &boundaries {
+        for (face, edges) in boundaries.iter() {
             for edge in edges {
                 edge_faces.entry(*edge).or_default().insert(face);
                 for vertex in ends.get(edge).copied().flatten().into_iter().flatten() {
@@ -223,14 +214,6 @@ impl<'a> Surroundings<'a> {
         }
     }
 
-    /// The one entity that `recipe` names and that agrees with its locus, and
-    /// whether others agree or cannot be compared with the locus.
-    ///
-    /// A face carries a name of the first prefix operand. Every face at an edge
-    /// carries a name, and each operand that names a face of the state names a
-    /// face at a vertex. Of several that agree, the one with the most operands
-    /// that name a face around it is selected. The first operand of a face
-    /// recipe names the pieces of the face itself and does not count.
     fn select(
         &self,
         recipe: &DatumRecipe,
@@ -251,7 +234,7 @@ impl<'a> Surroundings<'a> {
                     .filter(|reference| reference.design_reference >= 0)
                     .flat_map(|reference| &reference.candidate_faces)
                     .filter_map(|face| stable_ref(face.as_str()))
-                    .filter(|face| self.boundaries.contains_key(face))
+                    .filter(|face| self.boundaries.contains(*face))
                     .collect::<BTreeSet<_>>()
             })
             .collect::<Vec<_>>();
@@ -308,12 +291,11 @@ impl<'a> Surroundings<'a> {
             .map(|slot| (kind, slot, true)))
     }
 
-    /// The edges whose every face carries a name of `lanes`.
     fn edges(&self, lanes: &[BTreeSet<i64>]) -> BTreeSet<i64> {
         let named = lanes.iter().flatten().copied().collect::<BTreeSet<_>>();
         named
             .iter()
-            .filter_map(|face| self.boundaries.get(face))
+            .filter_map(|face| self.boundaries.get(*face))
             .flatten()
             .copied()
             .filter(|edge| {
@@ -324,8 +306,6 @@ impl<'a> Surroundings<'a> {
             .collect()
     }
 
-    /// The vertices at which each of `lanes` that names a face of the state
-    /// names one of the faces.
     fn vertices(&self, lanes: &[BTreeSet<i64>]) -> BTreeSet<i64> {
         let lanes = lanes
             .iter()
@@ -341,7 +321,6 @@ impl<'a> Surroundings<'a> {
             .collect()
     }
 
-    /// The faces next to a face or a vertex, or at an edge and its ends.
     fn around(&self, kind: DesignDatumEntityKind, slot: i64) -> BTreeSet<i64> {
         let at_edge = |edge: &i64| self.edge_faces.get(edge).into_iter().flatten().copied();
         let at_vertex = |vertex: i64| {
@@ -354,7 +333,7 @@ impl<'a> Surroundings<'a> {
         match kind {
             DesignDatumEntityKind::Face => self
                 .boundaries
-                .get(&slot)
+                .get(slot)
                 .into_iter()
                 .flatten()
                 .flat_map(at_edge)
@@ -383,20 +362,10 @@ impl<'a> Surroundings<'a> {
     }
 
     fn face_agrees(&self, face: i64, locus: DatumLocus) -> bool {
-        let Some(surface) = self
-            .topology
-            .face_surfaces
-            .iter()
-            .find(|binding| binding.entity == face)
-            .map(|binding| binding.carrier)
-        else {
+        let Some(surface) = surface_of_face(self.topology, face) else {
             return false;
         };
-        let plane = self
-            .topology
-            .surface_planes
-            .iter()
-            .find(|plane| plane.surface == surface)
+        let plane = plane_of_surface(self.topology, surface)
             .and_then(|plane| Some((plane.origin, plane.normal.unit()?)));
         let holds = |point: Point3| {
             plane.is_some_and(|(origin, normal)| {
@@ -413,14 +382,13 @@ impl<'a> Surroundings<'a> {
         let normal_to = |point, direction| holds(point) && along(direction, 1.0);
         let on_line = |point, direction| {
             holds(point) && along(direction, 0.0)
-                || self
-                    .topology
-                    .surface_axes
-                    .iter()
-                    .find(|axis| axis.surface == surface)
-                    .is_some_and(|axis| {
-                        same_line((axis.origin, axis.direction), (point, direction))
-                    })
+                || sole(
+                    self.topology
+                        .surface_axes
+                        .iter()
+                        .filter(|axis| axis.surface == surface),
+                )
+                .is_some_and(|axis| same_line((axis.origin, axis.direction), (point, direction)))
         };
         match locus {
             DatumLocus::Point(point) => holds(point),
@@ -448,15 +416,12 @@ impl<'a> Surroundings<'a> {
         }
     }
 
-    /// Whether `edge` can hold the point of `locus` on a curve that
-    /// [`Self::edge_agrees`] does not evaluate.
     fn edge_is_unchecked(&self, edge: i64, locus: DatumLocus) -> bool {
         matches!(locus, DatumLocus::Point(_))
             && self.straight_edge(edge).is_none()
             && !self.edge_agrees(edge, locus)
     }
 
-    /// The start of a straight edge and its direction.
     fn straight_edge(&self, edge: i64) -> Option<(Point3, Vector3)> {
         let [start, end] = self
             .ends
@@ -475,7 +440,6 @@ impl<'a> Surroundings<'a> {
         line_holds(start, direction, interior).then_some((start, direction))
     }
 
-    /// The centre of the circle or ellipse of an edge, or a point of its line.
     fn center(&self, edge: i64) -> Option<Point3> {
         let curve = self
             .topology
@@ -491,7 +455,6 @@ impl<'a> Surroundings<'a> {
     }
 }
 
-/// Whether the line through `origin` along the unit `direction` holds `point`.
 fn line_holds(origin: Point3, direction: Vector3, point: Point3) -> bool {
     point.vector_from(origin).cross(direction).norm() <= EPS_DATUM_INPUT_MM
 }

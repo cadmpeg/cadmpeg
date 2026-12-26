@@ -7,7 +7,6 @@ const LEGACY_SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x07, 0x00, 0x01];
 
 pub(crate) const LEGACY_EXTENDED_SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x01];
 
-/// Four reference words of -2, which name no record.
 const MINUS_TWO_QUAD: [u8; 16] = [
     0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff,
 ];
@@ -30,8 +29,6 @@ const VALUE_ONLY_SCALAR_HEADER: &[u8] = &[
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00,
 ];
 
-/// The id prefix of a sketch relation instance, which is also the geometry
-/// carrier of a curve built from a dimension record.
 pub(crate) const RELATION_INSTANCE_ID_PREFIX: &str = "sldprt:feature-input:relation-instance#";
 
 const SKETCH_POINT_TOLERANCE: f64 = 1.0e-9;
@@ -46,25 +43,14 @@ fn is_class_token(token: u16) -> bool {
     token & 0x8000 != 0 && token != u16::MAX
 }
 
-/// The end offset one object declares, proved to lie inside the bytes that
-/// carry it.
-///
-/// An object states where it ends. A declared end past the available bytes is
-/// a contradiction inside bytes that are present: the object does not frame
-/// there, and the shorter region is a different record. [`DeclaredEnd::of`] is
-/// the only constructor and refuses that state, so a reader cannot decode a
-/// truncated region as if it were the declared one - the overrun is not
-/// representable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DeclaredEnd(usize);
 
 impl DeclaredEnd {
-    /// The declared end, or `None` when `declared_end` runs past `available`.
     fn of(declared_end: usize, available: usize) -> Option<Self> {
         (declared_end <= available).then_some(Self(declared_end))
     }
 
-    /// The declared end offset.
     fn get(self) -> usize {
         self.0
     }
@@ -118,6 +104,8 @@ pub(crate) mod lofts;
 
 pub(crate) mod markers;
 
+mod measure;
+
 pub(crate) mod names;
 
 pub(crate) mod operands;
@@ -140,6 +128,8 @@ pub(crate) mod relation_geometry;
 mod relation_loci;
 
 mod relation_records;
+
+mod roster;
 
 pub(crate) mod relation_table;
 
