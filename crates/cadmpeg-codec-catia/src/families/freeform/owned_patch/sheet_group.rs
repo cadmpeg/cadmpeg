@@ -966,11 +966,12 @@ fn agreed(sites: Sites) -> KnownVertices {
         .collect()
 }
 
+/// The uses of each edge, with the index of the patch.
+type EdgeUses<'a> = BTreeMap<usize, Vec<(usize, &'a Use)>>;
+
 type KnownVertices = BTreeMap<(usize, usize), BTreeMap<usize, Point3>>;
 
-fn uses_by_edge(
-    patches: &[Patch],
-) -> BTreeMap<(usize, usize), BTreeMap<usize, Vec<(usize, &Use)>>> {
+fn uses_by_edge(patches: &[Patch]) -> BTreeMap<(usize, usize), EdgeUses<'_>> {
     let mut uses = BTreeMap::<_, BTreeMap<_, Vec<_>>>::new();
     for patch in patches {
         let by_edge = uses.entry(patch.body).or_default();
