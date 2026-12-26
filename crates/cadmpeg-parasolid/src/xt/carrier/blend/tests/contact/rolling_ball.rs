@@ -1500,7 +1500,7 @@ fn a_chart_point_searches_the_blend_grid_once_for_all_its_seeds() {
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                     off_surface[0],
-                    off_surface[1].vector_from(off_surface[0]),
+                    Vector3::new(1.0, 0.0, 0.0),
                 )
                 .unwrap(),
             )),
