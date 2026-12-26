@@ -1125,12 +1125,17 @@ fn project(
             }
         }
     }
-    for shape in properties.iter().filter(|property| property.name == "Shape") {
+    for shape in properties
+        .iter()
+        .filter(|property| property.name == "Shape")
+    {
         let owner = shape.owner.as_str();
         if placements_by_object.contains_key(owner) || dropped_link(owner) {
             continue;
         }
-        let owned = properties_by_owner.get(owner).map_or(&[][..], Vec::as_slice);
+        let owned = properties_by_owner
+            .get(owner)
+            .map_or(&[][..], Vec::as_slice);
         let transient_placement = owned.iter().any(|property| {
             matches!(property.name.as_str(), "Placement" | "LinkPlacement")
                 && matches!(placement_matrix(property), Ok(None))

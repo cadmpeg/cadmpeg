@@ -118,7 +118,10 @@ fn transient_link_alias_uses_the_stored_placement_without_loss() {
         quarter_turn: false,
     };
     let target = r#"<Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Source"/></Property>"#;
-    for (saved, unsaved) in [("LinkPlacement", "Placement"), ("Placement", "LinkPlacement")] {
+    for (saved, unsaved) in [
+        ("LinkPlacement", "Placement"),
+        ("Placement", "LinkPlacement"),
+    ] {
         let result = decode_result(
             &[
                 (
@@ -179,7 +182,9 @@ fn unreadable_shape_leaves_transient_placement_unknown_with_a_reason() {
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
             && loss.message.contains("Body:Shape")
-            && loss.message.contains("Shape has no readable rigid root location")
+            && loss
+                .message
+                .contains("Shape has no readable rigid root location")
     }));
     assert!(result
         .report()

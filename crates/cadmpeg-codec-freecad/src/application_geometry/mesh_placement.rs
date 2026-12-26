@@ -146,18 +146,20 @@ pub(crate) fn project(
         // `FreeCAD` applies a mesh object's `Placement` to its kernel.
         let own_placement = match placements.get(property.owner.as_str()).copied() {
             None => Some(Transform::identity()),
-            Some(placement) => crate::placement::placement_matrix(placement)
-                .ok()
-                .and_then(|frame| match frame {
-                    Some(frame) => Some(frame.transform()),
-                    None if !shape_owners.contains(property.owner.as_str()) => {
-                        Some(Transform::identity())
-                    }
-                    None => scene
-                        .own_occurrences
-                        .get(property.owner.as_str())
-                        .and_then(|occurrence| occurrence.transform),
-                }),
+            Some(placement) => {
+                crate::placement::placement_matrix(placement)
+                    .ok()
+                    .and_then(|frame| match frame {
+                        Some(frame) => Some(frame.transform()),
+                        None if !shape_owners.contains(property.owner.as_str()) => {
+                            Some(Transform::identity())
+                        }
+                        None => scene
+                            .own_occurrences
+                            .get(property.owner.as_str())
+                            .and_then(|occurrence| occurrence.transform),
+                    })
+            }
         };
         let transform = match scene.own_occurrences.get(property.owner.as_str()).copied() {
             Some(occurrence) => world_transform(
