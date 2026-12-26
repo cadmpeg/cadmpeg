@@ -12,7 +12,7 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::shared::{AxisLimits, Bounds, Joint};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::EntityRef;
-use cadmpeg_ir::design::selection::{PickTarget, Picked, Witness};
+use cadmpeg_ir::design::selection::{PickTarget, Picked, StepRef, Witness};
 use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
@@ -274,8 +274,14 @@ impl AssemblyPlan {
         let mut hidden_occurrences = hidden_occurrence_paths(&edges_by_parent, hidden_count)?;
         for occurrence in written() {
             for nested in &occurrence.overrides {
-                let path = std::iter::once(&occurrence.id).chain(&nested.path);
-                let path = path.map(|step| occurrences.get(step).copied());
+                let path =
+                    std::iter::once(&occurrence.id)
+                        .map(Some)
+                        .chain(nested.path.0.iter().map(|step| match &step.occurrence {
+                            StepRef::Occurrence(id) => Some(id),
+                            _ => None,
+                        }));
+                let path = path.map(|step| occurrences.get(step?).copied());
                 hidden_occurrences.push(path.collect::<Option<_>>().ok_or_else(|| {
                     CodecError::NotImplemented(format!(
                         "occurrence {} hides an occurrence that is not written",

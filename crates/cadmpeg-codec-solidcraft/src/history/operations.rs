@@ -46,8 +46,7 @@ use cadmpeg_ir::design::options::{
     Hand, LoopNesting, NativeOptions, SymmetricMeasure, Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, NativeOwner, Ordered, PickTarget, Picked, PrincipalEntity, Selection,
-    Unordered,
+    MemberOrder, NativeOwner, Ordered, PickTarget, Picked, PrincipalEntity, Selection, Unordered,
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Vector3;
@@ -138,7 +137,7 @@ impl Inputs<'_> {
         self.picked(record, ["faces", "face_names"], names::parse_face)
     }
 
-    fn edges(&self, record: &Value) -> Option<Selection<Ordered>> {
+    fn edges<O: MemberOrder>(&self, record: &Value) -> Option<Selection<O>> {
         self.picked(record, ["edges", "edge_names"], names::parse_edge)
     }
 

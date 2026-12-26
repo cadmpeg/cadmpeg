@@ -1193,7 +1193,14 @@ fn a_suppressed_occurrence_leaves_the_other_placement_of_its_component() {
         );
         assert_eq!(row.outcome == LoweringOutcome::Editable, kept, "{row:?}");
     }
-    let arenas = coverage(&ir, true, &built.sketches, &built.omissions, true);
+    let arenas = coverage(
+        &ir,
+        true,
+        &built.sketches,
+        &built.omissions,
+        true,
+        built.appearances,
+    );
     assert_eq!(arenas.occurrences, ArenaDisposition::Reported);
     assert_eq!(arenas.product_definitions, ArenaDisposition::Written);
     assert_eq!(arenas.bodies, ArenaDisposition::Written);
@@ -1239,7 +1246,14 @@ fn a_component_that_only_suppressed_occurrences_reach_is_left_out() {
         for name in ["Sketch", "Extrude"] {
             assert!(message.contains(design::feature_id(name).as_str()));
         }
-        let arenas = coverage(&ir, true, &built.sketches, &built.omissions, false);
+        let arenas = coverage(
+            &ir,
+            true,
+            &built.sketches,
+            &built.omissions,
+            false,
+            built.appearances,
+        );
         assert_eq!(arenas.product_definitions, ArenaDisposition::Reported);
         assert_eq!(arenas.bodies, ArenaDisposition::Reported);
         assert_eq!(arenas.design.sketches, ArenaDisposition::Reported);

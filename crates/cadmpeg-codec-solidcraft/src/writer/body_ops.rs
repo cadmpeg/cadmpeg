@@ -11,7 +11,7 @@ use cadmpeg_ir::design::ops::shared::{
     InstanceOrientation, LinearRun, PatternLayout, PatternRun, RunSides, Spacing, ToolDisposition,
 };
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, PathRef, SymmetricMeasure};
-use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::scalar::{Angle, Length};
 use serde_json::Value;
@@ -24,9 +24,9 @@ fn refuse(reason: &str) -> CodecError {
     CodecError::NotImplemented(format!("SolidCraft body operation {reason}"))
 }
 
-pub(super) fn bodies(
+pub(super) fn bodies<O: MemberOrder>(
     lineage: &Lineage,
-    selection: &cadmpeg_ir::design::selection::SetSelection,
+    selection: &Selection<O>,
 ) -> Result<Vec<String>, CodecError> {
     if selection.at != Anchor::Input {
         return Err(refuse("picks bodies of another state than its input"));
