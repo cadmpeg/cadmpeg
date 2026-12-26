@@ -181,7 +181,7 @@ const MIN_SPAN_DEG: f64 = 1.0e-9;
 // Degrees. SolidCraft divides a full turn by the count instead of count minus one.
 const FULL_TURN_BAND_DEG: f64 = 1.0e-9;
 // SolidCraft rejects a pattern step from this length on.
-const MAX_STEP_MM: f64 = 1.0e9;
+const STEP_BOUND_MM: f64 = 1.0e9;
 
 pub(super) fn is_full_turn(angle: f64) -> bool {
     (angle.abs() - TAU).abs() <= FULL_TURN_ROUNDING
@@ -201,7 +201,7 @@ pub(super) fn turn_degrees(angle: f64) -> Option<f64> {
 /// Whether a linear pattern of `count` copies `step` millimetres apart, or
 /// over `step`, puts its copies on places of their own.
 pub(super) fn parts_copies(count: Option<u32>, step: f64) -> bool {
-    (step != 0.0 || count == Some(1)) && step.abs() < MAX_STEP_MM
+    (step != 0.0 || count == Some(1)) && step.abs() < STEP_BOUND_MM
 }
 
 /// The total angle, in radians, that the record of a circular pattern states
