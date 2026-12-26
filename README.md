@@ -97,6 +97,7 @@ Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg 
 | [SolidCraft `.sc` and `.solidcraft`](docs/format-support.md#solidcraft-sc-and-solidcraft)                            | L5    | Shape complete | Yes   |
 | [Alibre Design `.AD_PRT` and `.AD_ASM`](docs/format-support.md#alibre-design-ad_prt-and-ad_asm)                      | L4    | Design records | No    |
 | [Onshape bundle](docs/format-support.md#onshape-bundle)                                                              | L4    | Design records | No    |
+| [Shapr3D `.shapr`](docs/format-support.md#shapr3d-shapr)                                                             | L4    | Design records | No    |
 | [SolidWorks `.sldprt`](docs/format-support.md#solidworks-sldprt)                                                     | L4    | Design records | Yes   |
 | [ASM/ACIS bare `.sat`/`.smt`/`.smb`/`.sab` streams](docs/format-support.md#asmacis-bare-satsmtsmbsab-streams)        | L3    | Model          | No    |
 | [Autodesk Inventor `.ipt` and `.iam`](docs/format-support.md#autodesk-inventor-ipt-and-iam)                          | L3    | Model          | No    |
@@ -110,7 +111,6 @@ Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg 
 | [SolidWorks eDrawings `.eprt`, `.easm`, and `.edrw`](docs/format-support.md#solidworks-edrawings-eprt-easm-and-edrw) | L2    | Geometry       | No    |
 | [Creo Parametric `.prt`](docs/format-support.md#creo-parametric-prt)                                                 | L1    | Opened         | No    |
 | [Parasolid transmit files](docs/format-support.md#parasolid-transmit-files)                                          | L0    | Parsed         | Yes   |
-| [Shapr3D `.shapr`](docs/format-support.md#shapr3d-shapr)                                                             | L0    | Parsed         | No    |
 
 <!-- /generated: capability-lines -->
 

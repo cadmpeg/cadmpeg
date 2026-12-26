@@ -62,7 +62,7 @@ use cadmpeg_f3d_native::records::feature::derived_base::{
 };
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
-use cadmpeg_f3d_native::records::feature::hole::DesignHoleFaceSelection;
+use cadmpeg_f3d_native::records::feature::hole::{DesignHoleFaceSelection, StartFaceEvidence};
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
 use cadmpeg_f3d_native::records::feature::scope::{
@@ -1337,7 +1337,7 @@ impl<'a> Read<'a> {
         )?;
         let motion = match scope.payload() {
             DesignScopePayload::MoveFace(Some(stored)) if stored.preserves_orientation() => {
-                super::move_faces::move_face_motion(stored.transform.as_ref())?
+                crate::history::face_motion::move_face_motion(stored.transform.as_ref())?
             }
             DesignScopePayload::OffsetFaces(Some(stored)) => FaceMotion::Offset {
                 distance: cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0)?,
@@ -2618,7 +2618,7 @@ impl<'a> Read<'a> {
         &self,
         scope: &DesignParameterScope,
         record: u32,
-    ) -> Option<(i64, bool)> {
+    ) -> Option<(i64, StartFaceEvidence)> {
         if scope
             .hole_construction()?
             .face_selection
@@ -2632,7 +2632,7 @@ impl<'a> Read<'a> {
         }
         let (selected, placed) =
             crate::history::input_states::direct_hole_start_face(scope, self.index.face_operands)?;
-        (selected == record).then_some((placed.slot, !placed.drilled))
+        (selected == record).then_some((placed.slot, placed.evidence()))
     }
 
     pub(super) fn face_plane(
@@ -2657,8 +2657,12 @@ impl<'a> Read<'a> {
         let [slot] = self.face(scope, member.value)?.resolved_face_slots[..] else {
             return None;
         };
-        let state = scope.previous_history_state_id()?;
-        plane_outward(Self::input(scope, state, DesignGroupEntity::Face, slot)?)
+        let input = |state: i64| Self::input(scope, state, DesignGroupEntity::Face, slot);
+        let selected = group.selected.as_ref().map(|selected| selected.state_id);
+        let face = selected
+            .and_then(input)
+            .or_else(|| input(scope.previous_history_state_id()?))?;
+        plane_outward(face)
     }
 
     /// The plane of the neutral faces that `group` selects: the plane of its one
