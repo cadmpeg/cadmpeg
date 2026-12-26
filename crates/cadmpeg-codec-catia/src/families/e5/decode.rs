@@ -50,8 +50,8 @@ use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::assemble::{
-    annotate, give_up_faces, insert_unresolved_carrier_loss, link_payload_carriers, ordered_range,
-    preserve_raw_payload, quintic_jet_pcurve, try_topology,
+    annotate, give_up_faces, link_payload_carriers, ordered_range, preserve_raw_payload,
+    quintic_jet_pcurve, try_topology,
 };
 use crate::container::ContainerScan;
 use crate::face_groups::face_groups;
@@ -613,7 +613,6 @@ parameter_range: None,
                 cause,
             ));
         }
-        insert_unresolved_carrier_loss(&ir, &mut losses);
         if let Err(error) = link_payload_carriers(&ir, &mut unknowns[payload_index], &mut annotations) {
             return Some(Err(error));
         }
