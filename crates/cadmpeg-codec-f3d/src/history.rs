@@ -11,9 +11,9 @@
 )]
 
 use cadmpeg_asm::history::{
-    frame_state_records, read_delta_state, snapshot_revision_ids, BulletinBoardItem,
-    DeltaStateFault, DeltaStateHeader, DeltaStateView, EntityChange, EntityVersionWalker,
-    StateChain, StateRecords,
+    frame_state_records, read_delta_state, snapshot_revision_ids, symbolic_binding_census,
+    ArchiveKey, BulletinBoardItem, DeltaStateFault, DeltaStateHeader, DeltaStateView, EntityChange,
+    ExecutionAuthority, StateChain, StateRecords,
 };
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -30,6 +30,7 @@ use cadmpeg_f3d_native::history_records::{
 use std::collections::{BTreeMap, BTreeSet};
 
 mod added_cylinders;
+pub(crate) mod archive_pool;
 pub(crate) mod binding_histories;
 pub(crate) mod body_closures;
 pub(crate) mod datum_inputs;
@@ -231,6 +232,7 @@ pub(crate) fn decode_with_budget(
     decode_with_budget_from(ctx, bytes, stream, width, 0, budget)
 }
 
+#[cfg(test)]
 pub(crate) fn decode_with_budget_from(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -239,13 +241,53 @@ pub(crate) fn decode_with_budget_from(
     history_boundary: usize,
     budget: &mut BindingBudget<'_>,
 ) -> Result<Option<AsmHistory>, HistoryFailure> {
-    decode_framed(ctx, bytes, stream, width, history_boundary, budget).map_err(|error| {
-        HistoryFailure {
-            start: HistoryFraming::scan(bytes, history_boundary)
-                .partition_start()
-                .unwrap_or(0),
-            error,
-        }
+    let pool = archive_pool::active_pool();
+    let (pool, scope) = match pool {
+        Some((pool, scope)) => (pool, scope),
+        None => (
+            std::sync::Arc::new(archive_pool::HistoryArchivePool::new()),
+            String::new(),
+        ),
+    };
+    decode_with_budget_from_pool(
+        ctx,
+        bytes,
+        &scope,
+        stream,
+        width,
+        history_boundary,
+        &pool,
+        budget,
+    )
+    .map(|opt| opt.map(|(history, _)| history))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn decode_with_budget_from_pool(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    bytes: &[u8],
+    scope: &str,
+    stream: &str,
+    width: RefWidth,
+    history_boundary: usize,
+    pool: &std::sync::Arc<archive_pool::HistoryArchivePool>,
+    budget: &mut BindingBudget<'_>,
+) -> Result<Option<(AsmHistory, Option<ArchiveKey>)>, HistoryFailure> {
+    decode_framed_in_pool(
+        ctx,
+        bytes,
+        scope,
+        stream,
+        width,
+        history_boundary,
+        pool,
+        budget,
+    )
+    .map_err(|error| HistoryFailure {
+        start: HistoryFraming::scan(bytes, history_boundary)
+            .partition_start()
+            .unwrap_or(0),
+        error,
     })
 }
 
@@ -259,6 +301,7 @@ pub(crate) struct HistoryFailure {
     pub(crate) error: cadmpeg_core::CodecError,
 }
 
+#[cfg(test)]
 fn decode_framed(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -267,6 +310,138 @@ fn decode_framed(
     history_boundary: usize,
     budget: &mut BindingBudget<'_>,
 ) -> Result<Option<AsmHistory>, cadmpeg_core::CodecError> {
+    let pool = std::sync::Arc::new(archive_pool::HistoryArchivePool::new());
+    decode_framed_in_pool(
+        ctx,
+        bytes,
+        "",
+        stream,
+        width,
+        history_boundary,
+        &pool,
+        budget,
+    )
+    .map(|opt| opt.map(|(history, _)| history))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decode_framed_in_pool(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    bytes: &[u8],
+    scope: &str,
+    stream: &str,
+    width: RefWidth,
+    history_boundary: usize,
+    pool: &std::sync::Arc<archive_pool::HistoryArchivePool>,
+    budget: &mut BindingBudget<'_>,
+) -> Result<Option<(AsmHistory, Option<ArchiveKey>)>, cadmpeg_core::CodecError> {
+    let identity = archive_pool::ArchiveIdentity {
+        raw: archive_pool::RawBufferKey::new(scope, stream),
+        width,
+        history_boundary,
+    };
+    if let archive_pool::PooledArchiveOutcome::Built(pooled) =
+        pool.get_or_build(ctx, &identity, bytes, ExecutionAuthority::GlobalCoordinator)?
+    {
+        let archive = pooled.archive();
+        if archive.state_count() > 0 && !archive.unbound_parse_trace().is_refused() {
+            let views: Vec<DeltaStateView<'static>> = (0..archive.state_count())
+                .filter_map(|ordinal| {
+                    let header = archive.state_header(ordinal)?;
+                    Some(DeltaStateView {
+                        state_id: header.state_id,
+                        node_index: header.node_index,
+                        previous_ref: header.previous_ref(),
+                        next_ref: header.next_ref(),
+                        changes: archive.state_changes(ordinal).to_vec(),
+                        records: Vec::new(),
+                    })
+                })
+                .collect();
+            let archived_ids: Vec<i64> = archive.archived_ids().collect();
+            // Check retained allowance read-only BEFORE accepting the pooled
+            // framing trace so `Skipped` streams jump cleanly to
+            // `compact::read_states_compact` with exact baseline charges and a
+            // single `Event::AllowanceUse`.
+            if !binding_would_skip(
+                &views,
+                Some(archive.active_count()),
+                &archived_ids,
+                *budget.retained,
+                budget.pool,
+            ) && ctx.accept_trace(archive.unbound_parse_trace())
+            {
+                let framing = HistoryFraming::scan(bytes, history_boundary);
+                let history_id = framing.history_id(stream);
+                let mut headers: Vec<AsmDeltaState> = (0..archive.state_count())
+                    .filter_map(|ordinal| {
+                        let header = *archive.state_header(ordinal)?;
+                        Some(delta_state_from_header(
+                            header,
+                            delta_state_record_id(header.offset, stream),
+                            &history_id,
+                            Vec::new(),
+                            Vec::new(),
+                        ))
+                    })
+                    .collect();
+                let skipped = reserve_history_binding(
+                    ctx,
+                    &views,
+                    Some(archive.active_count()),
+                    &archived_ids,
+                    budget.retained,
+                    budget.pool,
+                ) == HistoryBindingAdmission::Skipped;
+                if skipped {
+                    let history = AsmHistory::new(
+                        history_id,
+                        u64_from_index(framing.history_offset()),
+                        framing.preamble(bytes, width),
+                        true,
+                        headers,
+                    );
+                    return Ok(Some((history, None)));
+                }
+                let lease = pooled.lease()?;
+                let state_views = lease.state_views();
+                let mut edges = Vec::new();
+                for state in &state_views {
+                    for (row_index, row) in state.records.iter().enumerate() {
+                        let rev = row
+                            .revision_id
+                            .filter(|_| row.name == "edge")
+                            .and_then(|id| u64::try_from(id).ok())
+                            .unwrap_or(0);
+                        edges.push((u64_from_index(row_index), rev));
+                    }
+                }
+                binding::bind_with_archive(
+                    ctx,
+                    &mut headers,
+                    &views,
+                    &lease,
+                    pooled.ledger(),
+                    ExecutionAuthority::GlobalCoordinator,
+                    budget.work,
+                    budget.workers,
+                )?;
+                let tail = cadmpeg_f3d_native::history_records::tail::compact_lease(&lease);
+                let mut history = AsmHistory::new(
+                    history_id,
+                    u64_from_index(framing.history_offset()),
+                    framing.preamble(bytes, width),
+                    false,
+                    headers,
+                );
+                history.changes = views;
+                history.snapshot_edges = edges;
+                history.set_tail_records(tail);
+                return Ok(Some((history, Some(pooled.key()))));
+            }
+        }
+    }
+
     let framing = HistoryFraming::scan(bytes, history_boundary);
     let mut read =
         compact::read_states_compact(ctx, bytes, stream, width, &framing, budget.workers, true)?;
@@ -315,7 +490,7 @@ fn decode_framed(
     if let Some(archive) = cached {
         history.cache_record_archive(archive);
     }
-    Ok(Some(history))
+    Ok(Some((history, None)))
 }
 
 fn read_states(
@@ -571,6 +746,39 @@ pub(crate) fn admit_history_binding(
     ))
 }
 
+/// Read-only pre-check matching [`reserve_history_binding`] without mutating
+/// `ctx`, `remaining_retained_bytes`, or `pool`.
+fn binding_would_skip(
+    states: &[DeltaStateView<'_>],
+    active_count: Option<usize>,
+    archived_ids: &[i64],
+    remaining_retained_bytes: u64,
+    pool: Option<&std::sync::atomic::AtomicU64>,
+) -> bool {
+    let Some(active_count) = active_count.and_then(|c| i64::try_from(c).ok()) else {
+        return false;
+    };
+    let census = symbolic_binding_census(states, active_count, archived_ids);
+    if !census.complete {
+        return false;
+    }
+    let Some(estimate) = census
+        .changed_slots
+        .and_then(|count| count.checked_mul(HISTORY_RETAINED_BYTES_PER_CHANGED_SLOT))
+    else {
+        return true;
+    };
+    if remaining_retained_bytes < estimate {
+        return true;
+    }
+    if let Some(pool) = pool {
+        if pool.load(std::sync::atomic::Ordering::Relaxed) < estimate {
+            return true;
+        }
+    }
+    false
+}
+
 fn reserve_history_binding(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     states: &[DeltaStateView<'_>],
@@ -585,21 +793,12 @@ fn reserve_history_binding(
     let Ok(active_count) = i64::try_from(active_count) else {
         return HistoryBindingAdmission::Admitted;
     };
-    let mut changed_slots = Some(0_u64);
-    let mut walker = EntityVersionWalker::new(states, active_count, archived_ids);
-    while let Some(ordinal) = walker.next_step() {
-        let state = &states[ordinal];
-        if state.next_ref.is_none() {
-            changed_slots = changed_slots
-                .and_then(|total| total.checked_add(u64_from_index(walker.versions().len())));
-        }
-        changed_slots =
-            changed_slots.and_then(|total| total.checked_add(u64_from_index(state.changes.len())));
-    }
-    if !walker.complete() {
+    let census = symbolic_binding_census(states, active_count, archived_ids);
+    if !census.complete {
         return HistoryBindingAdmission::Admitted;
     }
-    let Some(remaining) = changed_slots
+    let Some(remaining) = census
+        .changed_slots
         .and_then(|count| count.checked_mul(HISTORY_RETAINED_BYTES_PER_CHANGED_SLOT))
         .and_then(|estimate| {
             ctx.observe_retained_allowance(*remaining_retained_bytes, estimate);

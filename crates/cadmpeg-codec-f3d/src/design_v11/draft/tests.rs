@@ -260,6 +260,44 @@ fn an_angle_outside_the_slope_domain_is_not_stated() {
     assert_eq!(angle(&stated), None);
 }
 
+#[test]
+fn a_draft_of_two_angles_states_the_one_that_is_a_slope_and_names_the_other() {
+    let two = |angle: f64, opposite: Option<f64>, flipped| {
+        let mut stored = stored(Some(DesignDraftFlags {
+            flipped,
+            tangent_chain: false,
+            two_sided: Some(DesignDraftTwoSided::TwoAngles),
+            parting: None,
+        }));
+        stored.angle = Angle::new(angle).unwrap();
+        stored.opposite_angle = opposite.and_then(Angle::new);
+        document(Some(stored)).stated()
+    };
+    let stated = two(0.1, None, false);
+    assert_eq!(
+        angle(&stated),
+        Some(&DraftAngle::Two {
+            first: slope(0.1),
+            second: None,
+        })
+    );
+    assert!(stated.marked && stated.lost("the angle of the opposite side"));
+
+    let stated = two(3.0, Some(0.2), true);
+    assert_eq!(
+        angle(&stated),
+        Some(&DraftAngle::Two {
+            first: slope(-0.2),
+            second: None,
+        })
+    );
+    assert!(stated.marked && stated.lost("the angle of the first side"));
+
+    let stated = two(3.0, None, false);
+    assert_eq!(angle(&stated), None);
+    assert!(stated.marked && stated.lost("the angle"));
+}
+
 fn face_document(flags: Option<DesignDraftFlags>, reversed: bool) -> Document {
     let mut document = document(Some(stored(flags)));
     document.records.design_entity_selection_operands.clear();
