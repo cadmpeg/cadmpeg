@@ -6,7 +6,9 @@ use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{in_profile_frame, other_component, Group, Measure, Measures, EPS_PARALLEL};
+use super::{
+    in_profile_frame, limit_point, other_component, Group, Measure, Measures, EPS_PARALLEL,
+};
 use crate::design::extrude_travel::{LimitGroups, Sides, StoredEnd, StoredExtent, StoredSides};
 use crate::design::profile_select::face_profile_sets::side_is_stated;
 use crate::design_v11::body::Source;
@@ -216,7 +218,13 @@ impl<'a, 'b> Heights<'a, 'b> {
     }
 
     fn above_start(&self, group: &Group, offset: f64) -> Option<[f64; 2]> {
-        let (at, facing) = limit_plane(group, self.source)?;
+        let (at, facing) = match limit_point::read(group, self.source) {
+            Some(point) if offset == 0.0 && in_profile_frame(group, self.source) => {
+                (point.position.get(), self.normal)
+            }
+            Some(_) => return None,
+            None => limit_plane(group, self.source)?,
+        };
         let along = facing.dot(self.normal);
         let bare = at.vector_from(self.origin).dot(self.normal) - self.start;
         (1.0 - along.abs() <= EPS_PARALLEL).then(|| [bare, bare + along.signum() * offset])

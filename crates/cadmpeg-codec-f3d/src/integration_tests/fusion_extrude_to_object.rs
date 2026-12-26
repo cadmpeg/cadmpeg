@@ -27,6 +27,36 @@ fn a_cut_to_a_face_behind_its_sketch_runs_against_the_profile_normal() {
     assert_eq!(cut["span"]["end"]["kind"], "to_geometry", "{cut}");
 }
 
+#[test]
+fn an_extrude_to_a_vertex_behind_its_sketch_ends_at_the_vertex() {
+    let result = decode_full(include_bytes!(
+        "../../../../corpus/f3d/extrude_to_vertex_behind_start.f3d"
+    ));
+    let losses = &result.report().losses;
+    for code in [
+        F3dLossCode::FeatureExtrudeTargetDirectionAssumed,
+        F3dLossCode::FeatureExtrudeTargetWordAssumed,
+        F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
+    ] {
+        assert!(
+            losses.iter().all(|loss| loss.code != code.kind()),
+            "{losses:#?}"
+        );
+    }
+    let ir = wire(result.ir());
+    let extrude = operation(feature(&ir, "Extrude2"), "extrude");
+    assert_eq!(extrude["direction"]["reversed"]["value"], true, "{extrude}");
+    let end = &extrude["span"]["end"];
+    assert_eq!(end["kind"], "to_point", "{extrude}");
+    let position = &end["value"]["resolved"];
+    for (axis, expected) in [("x", 0.0), ("y", 0.0), ("z", 10.0)] {
+        let stated = position[axis].as_f64().unwrap();
+        assert!((stated - expected).abs() < 1e-9, "{extrude}");
+    }
+    let pick = &end["value"]["inputs"][0]["reference"]["value"]["picks"]["value"][0];
+    assert_eq!(pick["resolved"][0]["kind"], "vertex", "{pick}");
+}
+
 fn extrude(bytes: &[u8], name: &str) -> serde_json::Value {
     let result = decode_full(bytes);
     let losses = &result.report().losses;

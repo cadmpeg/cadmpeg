@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The entities that the records a datum takes as its inputs select.
+//! The entities that the input records of a datum and the limits of an Extrude
+//! select.
 
+use cadmpeg_ir::units::FinitePoint3;
 use serde::{Deserialize, Serialize};
 
 /// The kind of a B-rep entity that a datum input selects.
@@ -34,9 +36,10 @@ pub struct DesignDatumEntity {
     pub ranked: bool,
 }
 
-/// One record that a datum takes as its input. An input that selects neither
-/// an entity nor a sketch point is unresolved.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One record that a datum takes as its input, or that limits an Extrude at a
+/// point. An input that selects neither an entity nor a sketch point is
+/// unresolved.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesignDatumInput {
     pub record_index: u32,
@@ -54,8 +57,16 @@ pub struct DesignDatumInput {
         deserialize_with = "deserialize_point_native_id"
     )]
     pub point_native_id: Option<String>,
+    /// The position in millimetres of the vertex that limits an Extrude.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_position"
+    )]
+    pub position: Option<FinitePoint3>,
 }
 
 cadmpeg_core::named_optional_field!(deserialize_brep_source, String, "brep_source");
 cadmpeg_core::named_optional_field!(deserialize_datum_entity, DesignDatumEntity, "entity");
 cadmpeg_core::named_optional_field!(deserialize_point_native_id, String, "point_native_id");
+cadmpeg_core::named_optional_field!(deserialize_position, FinitePoint3, "position");

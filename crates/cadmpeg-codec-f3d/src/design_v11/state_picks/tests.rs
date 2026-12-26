@@ -1864,6 +1864,7 @@ mod datum_faces;
 mod other_component_limit;
 mod paged_bits;
 mod pattern_edge_source;
+mod point_limits;
 mod sketch_derivation_candidates;
 mod surface_extend_tail;
 mod sweep_path;

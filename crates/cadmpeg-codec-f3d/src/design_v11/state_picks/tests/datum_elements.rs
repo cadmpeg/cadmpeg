@@ -44,6 +44,7 @@ fn bind_input_in_states(
             record_index: 101,
             entity: Some(entity),
             point_native_id: None,
+            position: None,
         })
         .collect();
     let operation = json::from_value(cadmpeg_core::json!({

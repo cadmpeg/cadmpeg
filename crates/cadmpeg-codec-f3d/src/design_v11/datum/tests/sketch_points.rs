@@ -50,6 +50,7 @@ fn a_work_axis_names_the_sketch_point_that_its_selection_identifies() {
                 record_index,
                 entity: None,
                 point_native_id: Some(point_native_id.to_owned()),
+                position: None,
             })
             .into_iter()
             .collect();
