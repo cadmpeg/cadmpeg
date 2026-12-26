@@ -34,8 +34,7 @@ names = [
     "F3zSession",
     "observe_f3z_members",
 ]
-fuzz = "absent"
-fuzz_reason = "focused targets call cadmpeg_asm"
+fuzz = "required"
 
 [[crate]]
 id = "freecad"
@@ -191,3 +190,9 @@ id = "zw3d"
 names = ["Zw3dCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls Zw3dCodec directly"
+
+[[crate]]
+id = "plasticity"
+names = ["PlasticityCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls PlasticityCodec directly"

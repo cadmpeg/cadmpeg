@@ -18,7 +18,7 @@ mod tests;
 type ById<'a, V> = HashMap<&'a Identity, V, FastBuildHasher>;
 
 /// The statement that colours a record.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, cadmpeg_derive::New)]
 pub struct Look<'a> {
     /// The record that states it: the coloured record, the body that holds
     /// it, or the definition that owns it.

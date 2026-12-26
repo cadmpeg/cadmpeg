@@ -699,7 +699,7 @@ impl Function {
 }
 
 /// A quantity of geometry.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Measure {
@@ -769,7 +769,7 @@ pub enum MeasureTarget {
 /// measures in side lists. `$i` in the text is `refs[i]` and `@i` is
 /// `measures[i]`; each reference and measure appears once in its list, in
 /// order of first use.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NeutralWire<R> {
