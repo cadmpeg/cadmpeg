@@ -2,7 +2,8 @@
 
 > **License:** This document is released under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). Attribute to the cadmpeg project.
 
-This specification covers the Creo Parametric and Pro/ENGINEER `.prt` variant. Creo files use the PSB (Pro/E Session Binary) container.
+This specification covers the Creo Parametric and Pro/ENGINEER `.prt`, `.asm`,
+and `.drw` variants. Creo files use the PSB (Pro/E Session Binary) container.
 
 Record offsets, field widths, and endianness are also maintained as a machine-checked table in [`docs/layouts/creo.md`](../layouts/creo.md), generated from `docs/layouts/creo.toml`. That table is the canonical source for the numbers; the prose below carries the semantics. `cargo test -p cadmpeg-layout-tables` proves the two agree.
 
@@ -8121,8 +8122,8 @@ where `iso_tol_tbls_ptr` is present does not read.
 ## 9. Assembly component table
 
 The second token of the `#UGC:2` header line is the model kind: `PART`,
-`PART/SHEETMETAL`, or `ASSEMBLY`. An assembly file uses the container,
-section directory, and layout discriminators of a part file.
+`PART/SHEETMETAL`, `ASSEMBLY`, or `DRAWING`. Assembly and drawing files use
+the container, section directory, and layout discriminators of a part file.
 
 The `NeuAsmSld` section of an assembly stores the component table in the named
 field `e0 00 members\0`. The table places each component of the assembly. One
@@ -8338,3 +8339,46 @@ stated count that the input breaks and that the decoder reads past:
 holds neither a `members` field in a `NeuAsmSld` section nor a legacy feature
 list, a legacy component feature that does not read, and a legacy component that
 is not placed (§9.2). It carries no strict floor.
+
+## 11. Drawing metadata
+
+A drawing file has the model kind `DRAWING` in the second token of its `#UGC:1`
+or `#UGC:2` header line. Because no `ProductDefinitionKind::Drawing` variant
+exists in CADIR, the root product definition leaves `kind` unset for a drawing.
+
+The decoder scans these drawing-owned sections (raw or expanded when stored as
+Unix `compress` streams). Embedded internal-part sections (`*IntPrt*`) are
+excluded so their records do not mix with the host drawing:
+
+- `Dwg_Models`: reads `e0 0a model_names\0 f8 <count>` followed by
+  NUL-terminated referenced model filenames.
+- `Dwg_Objects`: reads `e0 00 p_objname\0 e3 [e0 01 object_type\0 <byte>]
+  e0 0a name\0 <name>\0` model references and deduplicates case-insensitively
+  against `Dwg_Models`.
+- `Dwg_Drawing` and `DwgData`: reads `format_info` sheet records beginning with
+  `e0 00 format_info\0 e3 e0 01 size_flag\0`, followed by `x_size`, `y_size`,
+  optional `saved_grid_step` and `saved_unit`, optional format `name` (with
+  optional `f2` framing byte), `page_number` (`f6` for `-1`, otherwise a
+  compact integer), screen `height` and `width`, `draw_scale`, optional
+  `attributes`, and optional `sheet_name`. It also records each `view_ptrs`
+  array (`e0 00 view_ptrs\0 f8 <count>`) and reads the named first view header
+  (`id`, `name`, `page_id`, `model_name`).
+
+Physical sheet size in millimetres is `(x_size, y_size)` multiplied by the
+`saved_unit` scale factor when known (`0x0b` = `1.0` mm, `0x01` = `25.4` mm/in).
+When `saved_unit` is absent or unrecognized, the decoder falls back to
+`(width / draw_scale, height / draw_scale)`.
+
+Each decoded sheet projects into `ir.model.drawings` as a `Sheet` referenced by
+a `DrawingSet` (`creo:drawing:set#root`). When `format_name` is present, a
+`Template` carries the sheet size and name, and the `Sheet` references it.
+Drawing metadata losses report:
+
+- `drawing.content-not-transferred`: a `DRAWING` header has no readable sheet
+  records or drawing sections.
+- `drawing.referenced-models-external`: external models listed in `Dwg_Models`
+  or `Dwg_Objects` (not opened).
+- `drawing.views-not-transferred`: declared `view_ptrs` records are not
+  transferred to CADIR views.
+- `drawing.sheet-size-unresolved`: a sheet has neither a known `saved_unit`
+  with positive dimensions nor a positive screen scale.
