@@ -182,9 +182,6 @@ pub(super) fn validate_trim(
     };
     let pcurve = explicit.source;
     let finding = |fault: TrimFault| fault.finding(pcurve.id.as_str(), edge.curve_id);
-    if !explicit.domain_extent_points.iter().all(|uv| inside(*uv)) {
-        return Ok(Some(finding(TrimFault::OutsideDomain)));
-    }
     let along = |parameter: f64| edge_curve_point(ctx, edge, parameter);
     let samples = match edge_samples.get() {
         Some(samples) => samples,

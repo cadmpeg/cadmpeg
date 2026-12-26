@@ -174,6 +174,10 @@ fn trim_finding_on(
         )),
         tolerance: None,
     };
+    let domain_extent_points = match &geometry {
+        PcurveGeometry::Nurbs { nurbs } => nurbs.pole_rows().raw_points(),
+        _ => vec![Point2::new(0.5, 0.), Point2::new(0.5, 1.)],
+    };
     let p = Pcurve {
         id: PcurveId::mint("test:overflow:pcurve#1").unwrap(),
         geometry,
@@ -191,7 +195,7 @@ fn trim_finding_on(
     let explicit = WritablePcurve {
         source: &p,
         payload: ([0; 16], vec![]),
-        domain_extent_points: vec![Point2::new(0.5, 0.), Point2::new(0.5, 1.)],
+        domain_extent_points,
         domain: pcurve_domain,
         reversed: false,
     };
@@ -210,6 +214,27 @@ fn trim_finding_on(
         &explicit,
     )
     .expect("the trim check completes")
+}
+
+/// The arch reaches u = 0.85 between its ends at u = 0.5, under a pole at u = 1.2.
+#[test]
+fn a_trim_inside_the_surface_may_have_a_pole_outside() {
+    let knots = vec![0., 0., 0., 1., 1., 1.];
+    let arch = [[0.5, 0.], [1.2, 0.5], [0.5, 1.]];
+    let pcurve = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(
+            2,
+            knots.clone(),
+            arch.map(Point2::from).to_vec(),
+            None,
+            false,
+        )
+        .unwrap(),
+    };
+    let poles = arch.map(|[u, v]| Point3::new(u, v, 0.)).to_vec();
+    let curve = NurbsCurve::from_lanes(2, knots, poles, None, false).unwrap();
+    let finding = trim_finding_on(&unit_square_surface(), pcurve, [0., 1.], &curve, [0., 1.]);
+    assert_eq!(finding, None);
 }
 
 fn vertical_line_at_max() -> PcurveGeometry {
