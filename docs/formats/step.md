@@ -3751,8 +3751,9 @@ partials state their unit sizes and area shape, and a modifier aggregate its
 enumerators. CADIR decision: an enumerator of AP242 is the arm of its name, in
 any letter case, and another one is a `Native` name.
 A `DATUM_REFERENCE_MODIFIER_WITH_VALUE` states a diameter, a distance or a length
-by its type. CADIR decision: a typed measure in the place of the
-`LENGTH_MEASURE_WITH_UNIT` is read in the length unit of the document. A value of another quantity, or one that is not positive where the
+by its type. CADIR decision: a typed length measure in the place of the
+`LENGTH_MEASURE_WITH_UNIT` states no unit. It is read in the length unit of the
+document and reports `pmi.length-unit-unresolved`. A value of another quantity, or one that is not positive where the
 arm requires it, transfers no modifier and reports `pmi.datum-modifier-unread`,
 as does a type that AP242 does not name, which is a `Native` modifier without its
 value, and a modifier that is neither an enumerator nor such a record.
@@ -3767,7 +3768,8 @@ circular` and `spherical`. `PROJECTED_ZONE_DEFINITION` adds a boundary set,
 projection-end shape aspect, and positive projected length to a zone.
 `PROJECTED_ZONE_DEFINITION_WITH_OFFSET` adds a signed offset. A zone can have
 more than one projected definition. CADIR decision: the end is every item of its aspect. Zone references supply ownership;
-aggregate order does not. All length values use their explicit measure units.
+aggregate order does not. A length that names a `LENGTH_MEASURE_WITH_UNIT` uses
+the unit of that measure.
 ISO 10303-47 `tolerance_zone_target` admits a geometric tolerance, a
 dimensional location, a dimensional size, and a general datum reference as a
 defining tolerance. `PLUS_MINUS_TOLERANCE` is of another type.

@@ -1530,8 +1530,10 @@ fn datum_modifier(
             let stated = partial.parameters.get(1);
             let measure_id = stated.and_then(ValueExt::reference);
             let value = match stated {
-                Some(value) => measure(value, exchange, measurements, ctx)?,
-                None => None,
+                Some(value @ (Value::Reference(_) | Value::Typed(..))) => {
+                    measure(value, exchange, measurements, ctx)?
+                }
+                _ => None,
             };
             let modifier = word.and_then(|word| pmi_words::valued_datum_modifier(word, value));
             if matches!(modifier, None | Some(DatumModifier::Native(_))) {
@@ -1541,6 +1543,11 @@ fn datum_modifier(
             } else {
                 typed.insert(*id);
                 typed.extend(measure_id);
+                if measure_id.is_none() {
+                    measurements.losses.push(StepLossCode::PmiLengthUnitUnresolved.note(format!(
+                        "DATUM_REFERENCE_MODIFIER_WITH_VALUE #{id} states a length without a unit; the document length scale was used"
+                    )));
+                }
             }
             Ok(modifier)
         }
