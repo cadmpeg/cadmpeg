@@ -135,13 +135,21 @@ fn render(ir: &CadIr, args: &AssemblyArgs) -> Result<()> {
 
 // resource-cap: MAX_ASSEMBLY_ROWS = N
 const MAX_ASSEMBLY_ROWS: usize = 1 << 20;
+// resource-cap: MAX_ASSEMBLY_DEPTH = N
+const MAX_ASSEMBLY_DEPTH: usize = 1 << 10;
 
 /// Components that repeat at each level multiply the paths, so a small
-/// document can hold more of them than a table can.
-fn admit_row(listed: usize) -> Result<()> {
+/// document can hold more of them than a table can. Each row repeats its
+/// path, so a deep chain does the same.
+fn admit_row(listed: usize, depth: usize) -> Result<()> {
     anyhow::ensure!(
         listed < MAX_ASSEMBLY_ROWS,
         "the assembly has more than {MAX_ASSEMBLY_ROWS} placed occurrences; \
+         pass --scope to list one product definition"
+    );
+    anyhow::ensure!(
+        depth <= MAX_ASSEMBLY_DEPTH,
+        "the assembly nests occurrences more than {MAX_ASSEMBLY_DEPTH} levels deep; \
          pass --scope to list one product definition"
     );
     Ok(())
@@ -249,7 +257,7 @@ impl<'a> Walk<'a> {
     }
 
     fn visit(&mut self, path: &[OccurrenceId]) -> Result<ProductDefinitionId> {
-        admit_row(self.rows.len())?;
+        admit_row(self.rows.len(), path.len())?;
         let ir = self.ir;
         let id = path.last().context("an occurrence path is empty")?;
         let steps = path.iter().cloned().collect();
@@ -436,9 +444,14 @@ mod tests {
     }
 
     #[test]
-    fn the_table_refuses_the_row_after_its_last() {
-        admit_row(MAX_ASSEMBLY_ROWS - 1).unwrap();
-        admit_row(MAX_ASSEMBLY_ROWS).unwrap_err();
+    fn the_table_refuses_the_row_after_its_last_and_the_level_below_its_deepest() {
+        admit_row(MAX_ASSEMBLY_ROWS - 1, MAX_ASSEMBLY_DEPTH).unwrap();
+        let rows = admit_row(MAX_ASSEMBLY_ROWS, 1).unwrap_err().to_string();
+        assert!(rows.contains("1048576 placed occurrences"), "{rows}");
+        let depth = admit_row(0, MAX_ASSEMBLY_DEPTH + 1)
+            .unwrap_err()
+            .to_string();
+        assert!(depth.contains("1024 levels"), "{depth}");
     }
 
     #[test]

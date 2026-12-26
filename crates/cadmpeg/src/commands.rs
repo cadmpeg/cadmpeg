@@ -542,7 +542,7 @@ pub(crate) fn check_cmd(
             inputs,
             &loaded,
             &args.options().policy,
-            args.policy.limits.work_profile(),
+            args.policy.limits.profile.work_profile(),
             GeometryFindings::All,
         )
         .map_err(|error| error.with_load(&loaded))?;
@@ -639,7 +639,7 @@ pub(crate) fn convert(
                 strictness: conversion.strictness.decode(),
                 ..options
             },
-            work: args.policy.limits.work_profile(),
+            work: args.policy.limits.profile.work_profile(),
             geometry: if conversion.geometry_findings {
                 GeometryFindings::All
             } else {
