@@ -3995,6 +3995,7 @@ name of the wrapped list:
 | 56 | `moIndirectSurfIdRep_c` | none | `moDome_c` | `Generated`, role `Other("sldprt:56")`, with the generator *n* |
 | 55 | `moDerivedSurfIdRep_c` | one word | any | `Generated`, role `Other("sldprt:55")`, with the generator *n* and the word as `index` |
 | 57 | `moLPatternSurfIdRep_c` | *i*, *j* | `moLPattern_c` | `Instance` `[i, j]` of *n*, or `[i]` for a pattern of one direction |
+| 57 | `moLPatternSurfIdRep_c` | *r*, *i* | `moAPattern_c` | `Instance` `[r, i]` of *n*: the number of the ring and the index of the point in the ring block |
 | 59 | `moMirPatternSurfIdRep_c` | none | `moMirrorPattern_c` | `Instance` `[1]` of *n* |
 | 62 | `moPLineSurfIdRep_c` | one word | any | `Generated`, role `Other("sldprt:62")`, with the generator *n* and the word as `index` |
 | 65 | `moShellSurfIdRep_c` | none | `moShell_c` | `Generated` with the generator *n*, no role |
