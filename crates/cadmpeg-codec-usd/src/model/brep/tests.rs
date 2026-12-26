@@ -2,7 +2,7 @@
 
 use cadmpeg_ir::topology::FaceLoops;
 
-use super::import;
+use super::{import, unit};
 use crate::brep::primitive::{plane, sphere, Axis};
 
 #[test]
@@ -39,4 +39,13 @@ fn a_sphere_whose_pole_loop_is_dropped_is_whole() {
     };
     assert_eq!(face.loops, FaceLoops::unspecified(Vec::new()));
     assert!(imported.unstated.is_empty(), "{:?}", imported.unstated);
+}
+
+#[test]
+fn a_direction_of_any_finite_length_is_a_direction() {
+    for length in [1e200, 1e-200, 1.0] {
+        assert_eq!(unit([length, 0.0, 0.0]), Some([1.0, 0.0, 0.0]));
+    }
+    assert_eq!(unit([0.0; 3]), None);
+    assert_eq!(unit([f64::NAN, 0.0, 1.0]), None);
 }
