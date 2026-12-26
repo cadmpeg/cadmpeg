@@ -27,9 +27,10 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::loss::Shapr3dLossCode;
 
 use super::dispatch::{emit_native_step, HistoryContext, StepOutcome};
+use super::ops_faces::retain_non_unset;
 use super::refs::{principal_plane_value, ResolvedRef, TargetKind};
 use super::tree::StepNode;
-use super::value::{build_frame_value, insert_native_option, TypedValue, METRES_TO_MM};
+use super::value::{build_frame_value, TypedValue, METRES_TO_MM};
 
 /// Maximum difference between scale factors treated as uniform.
 const UNIFORM_SCALE_TOL: f64 = 1e-12;
@@ -58,10 +59,10 @@ pub(crate) fn read_align(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
     let to = parse_align_frame(ctx.param_literal(step, 2));
 
     let mut native_options = NativeOptions::new();
-    retain_raw_param(ctx, step, 1, "align_source_frame", &mut native_options);
-    retain_raw_param(ctx, step, 2, "align_target_frame", &mut native_options);
-    retain_raw_param(ctx, step, 3, "align_p3", &mut native_options);
-    retain_raw_param(ctx, step, 4, "align_p4", &mut native_options);
+    retain_non_unset(ctx, step, 1, "align_source_frame", &mut native_options);
+    retain_non_unset(ctx, step, 2, "align_target_frame", &mut native_options);
+    retain_non_unset(ctx, step, 3, "align_p3", &mut native_options);
+    retain_non_unset(ctx, step, 4, "align_p4", &mut native_options);
 
     let step_item = match (from, to) {
         (Some(from_frame), Some(to_frame)) => TransformStep::FrameToFrame {
@@ -128,6 +129,12 @@ pub(crate) fn read_rotate(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
     else {
         return emit_native_step(ctx, step, "Rotate missing angle");
     };
+    let Some(angle) = Angle::new(angle_rad) else {
+        return emit_native_step(ctx, step, "Rotate angle is not representable");
+    };
+    if body_ids.is_empty() && face_ids.is_empty() {
+        return emit_native_step(ctx, step, "Rotate has no body or face selection");
+    }
     let copy = ctx
         .param_literal(step, 5)
         .and_then(TypedValue::as_bool)
@@ -138,11 +145,11 @@ pub(crate) fn read_rotate(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
             .build_ordered_selection(ctx.names, &[axis_id], TargetKind::Axis);
     let rotate_step = TransformStep::Rotate {
         axis: Construction::on_pick(Some(Relation::Coincident), axis_sel, None),
-        angle: Angle::new(angle_rad).map(Dimension::Literal),
+        angle: Some(Dimension::Literal(angle)),
     };
     let mut native_options = NativeOptions::new();
     if step.params.len() == 7 {
-        retain_raw_param(ctx, step, 6, "rotate_p6", &mut native_options);
+        retain_non_unset(ctx, step, 6, "rotate_p6", &mut native_options);
     }
     let mode = if copy {
         TransformMode::Copy {
@@ -153,12 +160,17 @@ pub(crate) fn read_rotate(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
         TransformMode::Move
     };
 
+    let mut dropped_losses = Vec::new();
     let (operation, mut unresolved) = if body_ids.is_empty() {
         let (faces, u) = ctx
             .refs
             .build_set_selection(ctx.names, &face_ids, TargetKind::Face);
         if !edge_ids.is_empty() {
-            retain_raw_param(ctx, step, 2, "rotate_edges", &mut native_options);
+            retain_non_unset(ctx, step, 2, "rotate_edges", &mut native_options);
+            dropped_losses.push(Shapr3dLossCode::HistoryOptionPartial.note(format!(
+                "Rotate step `{}` drops edge selection retained in native_options",
+                step.id
+            )));
         }
         (
             FeatureOperation::MoveFaces(Box::new(MoveFaces {
@@ -177,10 +189,18 @@ pub(crate) fn read_rotate(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
             .refs
             .build_set_selection(ctx.names, &body_ids, TargetKind::Body);
         if !face_ids.is_empty() {
-            retain_raw_param(ctx, step, 1, "rotate_faces", &mut native_options);
+            retain_non_unset(ctx, step, 1, "rotate_faces", &mut native_options);
+            dropped_losses.push(Shapr3dLossCode::HistoryOptionPartial.note(format!(
+                "Rotate step `{}` drops secondary face selection retained in native_options",
+                step.id
+            )));
         }
         if !edge_ids.is_empty() {
-            retain_raw_param(ctx, step, 2, "rotate_edges", &mut native_options);
+            retain_non_unset(ctx, step, 2, "rotate_edges", &mut native_options);
+            dropped_losses.push(Shapr3dLossCode::HistoryOptionPartial.note(format!(
+                "Rotate step `{}` drops edge selection retained in native_options",
+                step.id
+            )));
         }
         (
             FeatureOperation::TransformBodies(Box::new(TransformBodies {
@@ -198,6 +218,9 @@ pub(crate) fn read_rotate(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
     };
     unresolved += axis_unres;
     let mut outcome = StepOutcome::new(operation);
+    for note in dropped_losses {
+        outcome = outcome.with_loss(note);
+    }
     if unresolved > 0 {
         outcome = outcome.with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
             "Rotate step `{}` keeps {unresolved} unresolved reference(s)",
@@ -239,13 +262,13 @@ pub(crate) fn read_loft(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepOu
         });
     }
     let mut native_options = NativeOptions::new();
-    retain_raw_param(ctx, step, 1, "loft_closed", &mut native_options);
-    retain_raw_param(ctx, step, 2, "loft_guides", &mut native_options);
-    retain_raw_param(ctx, step, 3, "loft_alignment", &mut native_options);
-    retain_raw_param(ctx, step, 4, "loft_start_mode", &mut native_options);
-    retain_raw_param(ctx, step, 5, "loft_start_weight", &mut native_options);
-    retain_raw_param(ctx, step, 6, "loft_end_mode", &mut native_options);
-    retain_raw_param(ctx, step, 7, "loft_end_weight", &mut native_options);
+    retain_non_unset(ctx, step, 1, "loft_closed", &mut native_options);
+    retain_non_unset(ctx, step, 2, "loft_guides", &mut native_options);
+    retain_non_unset(ctx, step, 3, "loft_alignment", &mut native_options);
+    retain_non_unset(ctx, step, 4, "loft_start_mode", &mut native_options);
+    retain_non_unset(ctx, step, 5, "loft_start_weight", &mut native_options);
+    retain_non_unset(ctx, step, 6, "loft_end_mode", &mut native_options);
+    retain_non_unset(ctx, step, 7, "loft_end_weight", &mut native_options);
 
     let mut outcome = StepOutcome::new(FeatureOperation::Loft(Box::new(Loft {
         start: None,
@@ -275,7 +298,8 @@ pub(crate) fn read_loft(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepOu
         },
         native_options,
         source_settings: NativeOptions::new(),
-    })));
+    })))
+    .with_loss(low_sample_loss("Loft", step.id));
     if unresolved > 0 {
         outcome = outcome.with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
             "Loft step `{}` keeps {unresolved} unresolved profile reference(s)",
@@ -313,10 +337,10 @@ pub(crate) fn read_boolean(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
         .refs
         .build_ordered_selection(ctx.names, &tool_ids, TargetKind::Body);
     let mut native_options = NativeOptions::new();
-    retain_raw_param(ctx, step, 3, "boolean_p3", &mut native_options);
-    retain_raw_param(ctx, step, 4, "boolean_p4", &mut native_options);
-    retain_raw_param(ctx, step, 5, "boolean_p5", &mut native_options);
-    retain_raw_param(ctx, step, 6, "boolean_p6", &mut native_options);
+    retain_non_unset(ctx, step, 3, "boolean_p3", &mut native_options);
+    retain_non_unset(ctx, step, 4, "boolean_p4", &mut native_options);
+    retain_non_unset(ctx, step, 5, "boolean_p5", &mut native_options);
+    retain_non_unset(ctx, step, 6, "boolean_p6", &mut native_options);
 
     let (op, mode_loss) = match mode {
         0 => (BooleanOp::Join, false),
@@ -350,7 +374,7 @@ pub(crate) fn read_boolean(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
     })));
     if mode_loss {
         outcome = outcome.with_loss(Shapr3dLossCode::HistoryOptionPartial.note(format!(
-            "Boolean step `{}` mode {mode} is not proven across three design groups",
+            "Boolean step `{}` mode {mode} operation semantics and flag tuple are not established",
             step.id
         )));
     }
@@ -398,11 +422,11 @@ pub(crate) fn read_union(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
         .refs
         .build_ordered_selection(ctx.names, &tool_ids, TargetKind::Body);
     let mut native_options = NativeOptions::new();
-    retain_raw_param(ctx, step, 2, "union_p2", &mut native_options);
-    retain_raw_param(ctx, step, 3, "union_p3", &mut native_options);
-    retain_raw_param(ctx, step, 4, "union_p4", &mut native_options);
-    retain_raw_param(ctx, step, 5, "union_p5", &mut native_options);
-    retain_raw_param(ctx, step, 7, "union_p7", &mut native_options);
+    retain_non_unset(ctx, step, 2, "union_p2", &mut native_options);
+    retain_non_unset(ctx, step, 3, "union_p3", &mut native_options);
+    retain_non_unset(ctx, step, 4, "union_p4", &mut native_options);
+    retain_non_unset(ctx, step, 5, "union_p5", &mut native_options);
+    retain_non_unset(ctx, step, 7, "union_p7", &mut native_options);
 
     let mut outcome = StepOutcome::new(FeatureOperation::Combine(Box::new(Combine {
         target: (!target_ids.is_empty()).then_some(target),
@@ -452,7 +476,7 @@ pub(crate) fn read_subtract(ctx: &mut HistoryContext<'_>, step: &StepNode) -> St
         .build_ordered_selection(ctx.names, &tool_ids, TargetKind::Body);
     let mut native_options = NativeOptions::new();
     for idx in 2..6 {
-        retain_raw_param(
+        retain_non_unset(
             ctx,
             step,
             idx,
@@ -504,7 +528,7 @@ pub(crate) fn read_split(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
         .refs
         .build_set_selection(ctx.names, &tool_ids, TargetKind::Any);
     let mut native_options = NativeOptions::new();
-    retain_raw_param(ctx, step, 2, "split_keep_tools", &mut native_options);
+    retain_non_unset(ctx, step, 2, "split_keep_tools", &mut native_options);
     let mut outcome = StepOutcome::new(FeatureOperation::Split(Box::new(Split {
         mode: SplitMode::ByTools {
             targets: (!target_ids.is_empty()).then_some(targets),
@@ -557,7 +581,7 @@ pub(crate) fn read_revolve(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
         .refs
         .build_ordered_selection(ctx.names, &[axis_id], TargetKind::Axis);
     let mut native_options = NativeOptions::new();
-    retain_raw_param(ctx, step, 3, "revolve_offset", &mut native_options);
+    retain_non_unset(ctx, step, 3, "revolve_offset", &mut native_options);
     let span = Angle::new(angle_rad).map(|a| Span::one_side(Limit::Amount(Dimension::Literal(a))));
     let mut outcome = StepOutcome::new(FeatureOperation::Revolve(Box::new(Revolve {
         profile,
@@ -615,28 +639,49 @@ pub(crate) fn read_scale(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
         .param_literal(step, 8)
         .and_then(TypedValue::as_bool)
         .unwrap_or(false);
-    let factors = if uniform
-        && (sx - sy).abs() <= UNIFORM_SCALE_TOL
-        && (sy - sz).abs() <= UNIFORM_SCALE_TOL
-    {
-        NonZeroReal::new(sx).map(|f| ScaleFactors::Uniform(Dimension::Literal(f)))
+    let (px, py, pz) = (
+        NonZeroReal::new(sx),
+        NonZeroReal::new(sy),
+        NonZeroReal::new(sz),
+    );
+    let uniform_match =
+        (sx - sy).abs() <= UNIFORM_SCALE_TOL && (sy - sz).abs() <= UNIFORM_SCALE_TOL;
+    let mut native_options = NativeOptions::new();
+    let mut extra_losses = Vec::new();
+    let factors = if uniform && uniform_match {
+        px.map(|f| ScaleFactors::Uniform(Dimension::Literal(f)))
     } else {
+        if uniform && !uniform_match {
+            retain_non_unset(ctx, step, 7, "scale_uniform", &mut native_options);
+            extra_losses.push(Shapr3dLossCode::HistoryOptionPartial.note(format!(
+                "Scale step `{}` uniform flag disagrees with per-axis factors",
+                step.id
+            )));
+        }
         Some(ScaleFactors::PerAxis {
             factors: [
-                NonZeroReal::new(sx).map(Dimension::Literal),
-                NonZeroReal::new(sy).map(Dimension::Literal),
-                NonZeroReal::new(sz).map(Dimension::Literal),
+                px.map(Dimension::Literal),
+                py.map(Dimension::Literal),
+                pz.map(Dimension::Literal),
             ],
             frame: None,
         })
     };
+    if px.is_none() || py.is_none() || pz.is_none() {
+        retain_non_unset(ctx, step, 4, "scale_factor_x", &mut native_options);
+        retain_non_unset(ctx, step, 5, "scale_factor_y", &mut native_options);
+        retain_non_unset(ctx, step, 6, "scale_factor_z", &mut native_options);
+        extra_losses.push(Shapr3dLossCode::HistoryOptionPartial.note(format!(
+            "Scale step `{}` carries zero or invalid scale factor(s) retained in native_options",
+            step.id
+        )));
+    }
     let (bodies, unresolved) = ctx
         .refs
         .build_set_selection(ctx.names, &body_ids, TargetKind::Body);
-    let mut native_options = NativeOptions::new();
-    retain_raw_param(ctx, step, 1, "scale_faces", &mut native_options);
-    retain_raw_param(ctx, step, 2, "scale_edges", &mut native_options);
-    retain_raw_param(ctx, step, 3, "scale_center_frame", &mut native_options);
+    retain_non_unset(ctx, step, 1, "scale_faces", &mut native_options);
+    retain_non_unset(ctx, step, 2, "scale_edges", &mut native_options);
+    retain_non_unset(ctx, step, 3, "scale_center_frame", &mut native_options);
     let mode = if copy {
         TransformMode::Copy {
             count: Some(Dimension::Literal(1)),
@@ -661,6 +706,9 @@ pub(crate) fn read_scale(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
         },
     )))
     .with_loss(low_sample_loss("Scale", step.id));
+    for note in extra_losses {
+        outcome = outcome.with_loss(note);
+    }
     if unresolved > 0 {
         outcome = outcome.with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
             "Scale step `{}` keeps {unresolved} unresolved body reference(s)",
@@ -691,47 +739,52 @@ pub(crate) fn read_linear_pattern(ctx: &mut HistoryContext<'_>, step: &StepNode)
         .and_then(TypedValue::as_name_list)
         .unwrap_or_default();
     let mut active_runs = Vec::new();
+    let mut skipped_axes = Vec::new();
     for axis_idx in 0..3 {
         let base = 3 + axis_idx * 4;
-        let dir = ctx
-            .param_literal(step, base)
+        let raw_dir = ctx.param_literal(step, base);
+        let raw_count = ctx.param_literal(step, base + 2);
+        let raw_spacing = ctx.param_literal(step, base + 3);
+        let dir = raw_dir
             .and_then(TypedValue::as_map)
             .and_then(|map| map.get("coordinates"))
             .and_then(TypedValue::as_vec3)
             .and_then(|v| UnitVector3::normalized(v.into()));
-        let count = ctx
-            .param_literal(step, base + 2)
-            .and_then(TypedValue::as_real)
-            .and_then(|v| {
-                let rounded = v.round();
-                if rounded >= 1.0
-                    && rounded <= f64::from(u32::MAX)
-                    && (v - rounded).abs() <= PATTERN_COUNT_TOL
-                {
-                    // checked via round-trip below
-                    let s = format!("{rounded:.0}");
-                    s.parse::<u32>().ok()
-                } else {
-                    None
-                }
-            });
-        let spacing_m = ctx
-            .param_literal(step, base + 3)
-            .and_then(TypedValue::as_length_m);
-        if let (Some(direction), Some(count), Some(spacing_m)) = (dir, count, spacing_m) {
-            if count > 1 {
-                active_runs.push(LinearRun {
-                    direction: Construction::new(Vec::new(), Some(direction)),
-                    run: PatternRun {
-                        spacing: cadmpeg_ir::design::ops::shared::Spacing::Pitch {
-                            count: Some(Dimension::Literal(count)),
-                            pitch: Length::new(spacing_m * METRES_TO_MM).map(Dimension::Literal),
+        let count = raw_count.and_then(TypedValue::as_real).and_then(|v| {
+            let rounded = v.round();
+            if (v - rounded).abs() <= PATTERN_COUNT_TOL {
+                f64_to_u32_exact(rounded).filter(|&c| c >= 1)
+            } else {
+                None
+            }
+        });
+        let pitch = raw_spacing
+            .and_then(TypedValue::as_length_m)
+            .and_then(|m| Length::new(m * METRES_TO_MM));
+        match count {
+            Some(1) => {}
+            Some(c) => {
+                if let (Some(direction), Some(pitch)) = (dir, pitch) {
+                    active_runs.push(LinearRun {
+                        direction: Construction::new(Vec::new(), Some(direction)),
+                        run: PatternRun {
+                            spacing: cadmpeg_ir::design::ops::shared::Spacing::Pitch {
+                                count: Some(Dimension::Literal(c)),
+                                pitch: Some(Dimension::Literal(pitch)),
+                            },
+                            sides: None,
+                            seed: None,
+                            increments: Vec::new(),
                         },
-                        sides: None,
-                        seed: None,
-                        increments: Vec::new(),
-                    },
-                });
+                    });
+                } else {
+                    skipped_axes.push(axis_idx);
+                }
+            }
+            None => {
+                if !raw_count.is_some_and(TypedValue::is_unset) {
+                    skipped_axes.push(axis_idx);
+                }
             }
         }
     }
@@ -769,19 +822,55 @@ pub(crate) fn read_linear_pattern(ctx: &mut HistoryContext<'_>, step: &StepNode)
         }
         _ => return emit_native_step(ctx, step, "LinearPattern has no active axis run"),
     };
+    let mut native_options = NativeOptions::new();
+    let mut extra_losses = Vec::new();
     let (seeds, unresolved) = if body_ids.is_empty() {
         let (faces, u) = ctx
             .refs
             .build_set_selection(ctx.names, &face_ids, TargetKind::Face);
         (PatternSeeds::Faces(faces), u)
     } else {
+        if !face_ids.is_empty() {
+            retain_non_unset(ctx, step, 1, "pattern_faces", &mut native_options);
+            extra_losses.push(Shapr3dLossCode::HistoryOptionPartial.note(format!(
+                "LinearPattern step `{}` drops secondary face selection retained in native_options",
+                step.id
+            )));
+        }
         let (bodies, u) = ctx
             .refs
             .build_set_selection(ctx.names, &body_ids, TargetKind::Body);
         (PatternSeeds::Bodies { bodies, join: None }, u)
     };
-    let mut native_options = NativeOptions::new();
-    retain_raw_param(ctx, step, 2, "pattern_center", &mut native_options);
+    for axis_idx in skipped_axes {
+        let base = 3 + axis_idx * 4;
+        retain_non_unset(
+            ctx,
+            step,
+            base,
+            &format!("pattern_axis{axis_idx}_dir"),
+            &mut native_options,
+        );
+        retain_non_unset(
+            ctx,
+            step,
+            base + 2,
+            &format!("pattern_axis{axis_idx}_count"),
+            &mut native_options,
+        );
+        retain_non_unset(
+            ctx,
+            step,
+            base + 3,
+            &format!("pattern_axis{axis_idx}_spacing"),
+            &mut native_options,
+        );
+        extra_losses.push(Shapr3dLossCode::HistoryOptionPartial.note(format!(
+            "LinearPattern step `{}` skips axis {axis_idx} with invalid direction, count, or spacing",
+            step.id
+        )));
+    }
+    retain_non_unset(ctx, step, 2, "pattern_center", &mut native_options);
     let mut outcome = StepOutcome::new(FeatureOperation::Pattern(Box::new(Pattern {
         seeds,
         layout,
@@ -790,6 +879,9 @@ pub(crate) fn read_linear_pattern(ctx: &mut HistoryContext<'_>, step: &StepNode)
         source_settings: NativeOptions::new(),
     })))
     .with_loss(low_sample_loss("LinearPattern", step.id));
+    for note in extra_losses {
+        outcome = outcome.with_loss(note);
+    }
     if unresolved > 0 {
         outcome = outcome.with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
             "LinearPattern step `{}` keeps {unresolved} unresolved seed reference(s)",
@@ -898,20 +990,25 @@ pub(crate) fn read_mirror(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
         value: None,
         reversed: None,
     };
+    let mut native_options = NativeOptions::new();
+    let mut dropped_faces = false;
     let (seeds, u_seeds) = if body_ids.is_empty() {
         let (faces, u) = ctx
             .refs
             .build_set_selection(ctx.names, &face_ids, TargetKind::Face);
         (PatternSeeds::Faces(faces), u)
     } else {
+        if !face_ids.is_empty() {
+            retain_non_unset(ctx, step, 1, "mirror_faces", &mut native_options);
+            dropped_faces = true;
+        }
         let (bodies, u) = ctx
             .refs
             .build_set_selection(ctx.names, &body_ids, TargetKind::Body);
         (PatternSeeds::Bodies { bodies, join: None }, u)
     };
-    let mut native_options = NativeOptions::new();
-    retain_raw_param(ctx, step, 3, "mirror_keep_original", &mut native_options);
-    retain_raw_param(ctx, step, 4, "mirror_p4", &mut native_options);
+    retain_non_unset(ctx, step, 3, "mirror_keep_original", &mut native_options);
+    retain_non_unset(ctx, step, 4, "mirror_p4", &mut native_options);
     let mut outcome = StepOutcome::new(FeatureOperation::Pattern(Box::new(Pattern {
         seeds,
         layout: PatternLayout::Mirror(MirrorLayout {
@@ -923,6 +1020,12 @@ pub(crate) fn read_mirror(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
         source_settings: NativeOptions::new(),
     })))
     .with_loss(low_sample_loss("Mirror", step.id));
+    if dropped_faces {
+        outcome = outcome.with_loss(Shapr3dLossCode::HistoryOptionPartial.note(format!(
+            "Mirror step `{}` drops secondary face selection retained in native_options",
+            step.id
+        )));
+    }
     let unresolved = u_plane + u_seeds;
     if unresolved > 0 {
         outcome = outcome.with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
@@ -999,24 +1102,28 @@ fn parse_align_frame(value: Option<&TypedValue>) -> Option<FrameValue> {
     build_frame_value(origin, normal, ref_dir)
 }
 
-fn retain_raw_param(
-    ctx: &HistoryContext<'_>,
-    step: &StepNode,
-    index: usize,
-    key: &str,
-    options: &mut NativeOptions,
-) {
-    if let Some(val) = ctx.param_literal(step, index) {
-        if !val.is_unset() {
-            if let Some(opt) = val.to_native_option() {
-                insert_native_option(options, key, opt);
-            }
-        }
+fn f64_to_u32_exact(value: f64) -> Option<u32> {
+    if !value.is_finite() || value < 0.0 || value > f64::from(u32::MAX) {
+        return None;
     }
+    if value == 0.0 {
+        return Some(0);
+    }
+    let bits = value.to_bits();
+    let exp = i32::try_from((bits >> 52) & 0x7ff).ok()? - 1023;
+    if !(0..32).contains(&exp) {
+        return None;
+    }
+    let mantissa = (bits & ((1_u64 << 52) - 1)) | (1_u64 << 52);
+    let shift = u32::try_from(52 - exp).ok()?;
+    if mantissa & ((1_u64 << shift) - 1) != 0 {
+        return None;
+    }
+    u32::try_from(mantissa >> shift).ok()
 }
 
 fn low_sample_loss(op: &str, step_id: i64) -> cadmpeg_ir::report::loss::LossNote {
     Shapr3dLossCode::HistoryOptionPartial.note(format!(
-        "{op} step `{step_id}` layout rests on fewer than three design groups"
+        "{op} step `{step_id}` parameter layout and option semantics are not established"
     ))
 }

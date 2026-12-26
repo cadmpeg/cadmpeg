@@ -714,7 +714,13 @@ fn register_decoded_curve(
             }
             CurveWarning::EllipseUnverified => {
                 losses.push(Shapr3dLossCode::SketchCurveUnverified.note(format!(
-                    "ellipse curve {curve_key} in sketch {} orientation and radii need more samples",
+                    "ellipse curve {curve_key} in sketch {} major-axis ordering and direction convention are not established",
+                    acc.key
+                )));
+            }
+            CurveWarning::SplineMagnitudeOmitted(count) => {
+                losses.push(Shapr3dLossCode::SketchSplineMagnitudeOmitted.note(format!(
+                    "fit spline curve {curve_key} in sketch {} omits {count} derivative magnitude(s) with no neutral parameter-scale unit",
                     acc.key
                 )));
             }
@@ -804,12 +810,26 @@ fn decode_legacy_curves(
     }
 
     let mut curve_sketch = BTreeMap::<String, String>::new();
+    let mut ambiguous_curves = BTreeSet::<String>::new();
     let outcome = db.scan_table("SketchCurves", |row| {
         if let (Some(cid), Some(sid)) = (
             ids::raw_value_key(&row.get("CurveID")),
             ids::raw_value_key(&row.get("SketchID")),
         ) {
-            curve_sketch.insert(cid, sid);
+            if ambiguous_curves.contains(&cid) {
+                return Ok(());
+            }
+            if let Some(prev) = curve_sketch.get(&cid).cloned() {
+                if prev != sid {
+                    curve_sketch.remove(&cid);
+                    ambiguous_curves.insert(cid.clone());
+                    losses.push(Shapr3dLossCode::SketchRowUnreadable.note(format!(
+                        "legacy CurveID {cid} appears in multiple sketches ({prev} and {sid})"
+                    )));
+                }
+            } else {
+                curve_sketch.insert(cid, sid);
+            }
         }
         Ok(())
     })?;
@@ -821,6 +841,7 @@ fn decode_legacy_curves(
 
     let mut legacy = LegacyCtx {
         curve_sketch: &curve_sketch,
+        ambiguous_curves: &ambiguous_curves,
         seen_curves: &mut seen_curves,
         seen_once: &mut seen_once,
         shared_points: &mut shared_points,
@@ -1111,6 +1132,7 @@ fn decode_legacy_curves(
 
 struct LegacyCtx<'a> {
     curve_sketch: &'a BTreeMap<String, String>,
+    ambiguous_curves: &'a BTreeSet<String>,
     seen_curves: &'a mut BTreeSet<(String, String)>,
     seen_once: &'a mut BTreeSet<(String, String)>,
     shared_points: &'a mut BTreeSet<(String, String)>,
@@ -1129,6 +1151,9 @@ impl LegacyCtx<'_> {
         start_pt: Option<String>,
         end_pt: Option<String>,
     ) -> Option<(String, SketchEntityId)> {
+        if self.ambiguous_curves.contains(curve_key) {
+            return None;
+        }
         let Some(sk_key) = self.curve_sketch.get(curve_key) else {
             self.losses
                 .push(Shapr3dLossCode::SketchRowUnreadable.note(format!(

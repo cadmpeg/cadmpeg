@@ -6,12 +6,19 @@ use std::io::Cursor;
 
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::design::construction::{InputReference, Relation, ScalarDimension};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ops::body::{
+    PatternSeeds, ScaleFactors, SplitMode, SplitTool, TransformMode, TransformStep,
+};
+use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::dressup::{ChamferSize, FilletSet, FilletSize, OffsetResult};
-use cadmpeg_ir::design::ops::shared::ToolDisposition;
-use cadmpeg_ir::design::options::BooleanOp;
+use cadmpeg_ir::design::ops::shared::{Limit, PatternLayout, Spacing, Span, ToolDisposition};
+use cadmpeg_ir::design::ops::surface::CurveDefinition;
+use cadmpeg_ir::design::options::{BooleanOp, NativeOption, Thickness, WallSide};
 use cadmpeg_ir::design::selection::{PickResolution, Picks, UnresolvedPickReason};
+use cadmpeg_ir::math::Vector3;
 
 use crate::loss::Shapr3dLossCode;
 use crate::test_support::{sqlite_db_with_tables, zip_archive, Field, TableData};
@@ -847,4 +854,939 @@ fn operation_with_unknown_param_count_falls_back_to_native() {
             .count(),
         2
     );
+}
+
+fn mp_lit_real(value: f64) -> Vec<u8> {
+    mp_lit_wrap(mp_array(&[
+        mp_int(12),
+        mp_array(&[mp_array(&[mp_int(0), mp_int(0)]), mp_f64(value)]),
+    ]))
+}
+
+fn mp_lit_angle(rad: f64) -> Vec<u8> {
+    mp_lit_wrap(mp_array(&[
+        mp_int(12),
+        mp_array(&[mp_array(&[mp_int(2), mp_int(1)]), mp_f64(rad)]),
+    ]))
+}
+
+fn mp_lit_vec3_inner(v: [f64; 3]) -> Vec<u8> {
+    mp_array(&[mp_array(&[
+        mp_int(5),
+        mp_array(&[mp_f64(v[0]), mp_f64(v[1]), mp_f64(v[2])]),
+    ])])
+}
+
+fn mp_lit_map_inner(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let mut flat = Vec::with_capacity(entries.len() * 2);
+    for (key, val) in entries {
+        flat.push(mp_str(key));
+        flat.push(val.clone());
+    }
+    mp_array(&[mp_array(&[mp_int(4), mp_array(&flat)])])
+}
+
+fn mp_lit_map(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    mp_array(&[mp_lit_map_inner(entries)])
+}
+
+fn mp_dir_map(v: [f64; 3]) -> Vec<u8> {
+    mp_lit_map(&[("coordinates", mp_lit_vec3_inner(v))])
+}
+
+fn mp_frame_map(origin_m: [f64; 3], normal: [f64; 3], x_hint: [f64; 3]) -> Vec<u8> {
+    let center = mp_lit_map_inner(&[("position", mp_lit_vec3_inner(origin_m))]);
+    let axis = mp_lit_map_inner(&[("coordinates", mp_lit_vec3_inner(normal))]);
+    let ref_dir = mp_lit_map_inner(&[("coordinates", mp_lit_vec3_inner(x_hint))]);
+    mp_lit_map(&[
+        ("center", center),
+        ("axis", axis),
+        ("referenceDirection", ref_dir),
+    ])
+}
+
+fn mp_var_def(name: &str, kind: i64, value_node: i64) -> Vec<u8> {
+    mp_array(&[mp_str(name), mp_int(kind), mp_int(value_node)])
+}
+
+fn mp_var_ref(name: &str) -> Vec<u8> {
+    mp_array(&[mp_str(name)])
+}
+
+#[test]
+fn decodes_shell_positive_negative_and_rejects_zero() {
+    let stream = two_face_partition_stream(1001, 1002, 2001);
+    let names = vec![(
+        10,
+        0,
+        r#"{"callKey":{"nodeID":1,"entropy":[0]},"qualifier":0,"sourceTopologyNames":[]}"#
+            .to_owned(),
+    )];
+    let calls = vec![(pc6_call_key(1), pc6_call_data(500, &[1001], &[10]))];
+    let nodes = vec![
+        (100, 0, mp_root(&[200, 201, 202])),
+        (200, 2, mp_step(80, "Shell Out", "Shell", &[300, 301])),
+        (201, 2, mp_step(80, "Shell In", "Shell", &[300, 302])),
+        (202, 2, mp_step(80, "Shell Zero", "Shell", &[300, 303])),
+        (300, 3, mp_lit_name_list(&[10])),
+        (301, 3, mp_lit_length(0.002)),
+        (302, 3, mp_lit_length(-0.003)),
+        (303, 3, mp_lit_length(0.0)),
+    ];
+    let (features, losses) = decode_design(&build_archive(&nodes, &names, &calls, &stream));
+    let FeatureOperation::Shell(out_shell) = &features[0].definition.operation else {
+        panic!("expected Shell");
+    };
+    assert_eq!(
+        single_set_resolved_id(&out_shell.removed.picks),
+        "shapr3d:p500:face#4"
+    );
+    assert!(matches!(
+        &out_shell.thickness,
+        Some(Thickness::OneSide {
+            value: Some(Dimension::Literal(t)),
+            side: Some(WallSide::Outside),
+        }) if (t.get() - 2.0).abs() < 1e-9
+    ));
+    let FeatureOperation::Shell(in_shell) = &features[1].definition.operation else {
+        panic!("expected Shell");
+    };
+    assert!(matches!(
+        &in_shell.thickness,
+        Some(Thickness::OneSide {
+            value: Some(Dimension::Literal(t)),
+            side: Some(WallSide::Inside),
+        }) if (t.get() - 3.0).abs() < 1e-9
+    ));
+    assert!(matches!(
+        &features[2].definition.operation,
+        FeatureOperation::Native { kind, .. } if kind.as_str() == "shapr3d:Shell"
+    ));
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|n| Shapr3dLossCode::HistoryOptionPartial.matches(n))
+            .count(),
+        2
+    );
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|n| Shapr3dLossCode::HistoryStepNative.matches(n))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn decodes_offset_plane_and_mid_plane_with_principal_offset_guard() {
+    let stream = two_face_partition_stream(1001, 1002, 2001);
+    let names = vec![
+        (10, 16, r#"{"kind":3}"#.to_owned()),
+        (
+            11,
+            0,
+            r#"{"callKey":{"nodeID":1,"entropy":[0]},"qualifier":0,"sourceTopologyNames":[]}"#
+                .to_owned(),
+        ),
+        (
+            12,
+            0,
+            r#"{"callKey":{"nodeID":1,"entropy":[1]},"qualifier":0,"sourceTopologyNames":[]}"#
+                .to_owned(),
+        ),
+    ];
+    let calls = vec![(
+        pc6_call_key(1),
+        pc6_call_data(500, &[1001, 1002], &[11, 12]),
+    )];
+    let nodes = vec![
+        (100, 0, mp_root(&[200, 201, 202, 203])),
+        (
+            200,
+            2,
+            mp_step(
+                80,
+                "Offset Zero",
+                "CreateCGPlaneWithFaceOffset",
+                &[300, 301, 302],
+            ),
+        ),
+        (
+            201,
+            2,
+            mp_step(
+                80,
+                "Offset NonZero",
+                "CreateCGPlaneWithFaceOffset",
+                &[300, 303, 302],
+            ),
+        ),
+        (
+            202,
+            2,
+            mp_step(
+                80,
+                "Offset Face",
+                "CreateCGPlaneWithFaceOffset",
+                &[304, 303, 302],
+            ),
+        ),
+        (
+            203,
+            2,
+            mp_step(
+                80,
+                "Mid Plane",
+                "CreateCGPlaneWithMidPlane",
+                &[304, 305, 302],
+            ),
+        ),
+        (300, 3, mp_lit_name(10)),
+        (301, 3, mp_lit_length(0.0)),
+        (302, 3, mp_lit_length(0.05)),
+        (303, 3, mp_lit_length(0.01)),
+        (304, 3, mp_lit_name(11)),
+        (305, 3, mp_lit_name(12)),
+    ];
+    let (features, losses) = decode_design(&build_archive(&nodes, &names, &calls, &stream));
+
+    let FeatureOperation::Datum(zero_datum) = &features[0].definition.operation else {
+        panic!("expected Datum");
+    };
+    let DatumElement::Plane(zero_plane) = &zero_datum.element else {
+        panic!("expected Plane");
+    };
+    let val = zero_plane
+        .resolved
+        .as_ref()
+        .expect("zero offset principal plane resolves");
+    assert!((val.origin.get().z).abs() < 1e-12);
+    assert!((Vector3::from(val.normal).z - 1.0).abs() < 1e-12);
+    assert!(matches!(
+        &zero_plane.inputs[0].value,
+        Some(ScalarDimension::Length(Dimension::Literal(l))) if l.get() == 0.0
+    ));
+    assert!(matches!(
+        zero_datum.source_settings.iter().find(|(k, _)| k.as_str() == "shapr3d:display_size"),
+        Some((_, NativeOption::Length(Dimension::Literal(l)))) if (l.get() - 50.0).abs() < 1e-9
+    ));
+
+    let FeatureOperation::Datum(nz_datum) = &features[1].definition.operation else {
+        panic!("expected Datum");
+    };
+    let DatumElement::Plane(nz_plane) = &nz_datum.element else {
+        panic!("expected Plane");
+    };
+    assert!(nz_plane.resolved.is_none());
+    assert!(matches!(
+        &nz_plane.inputs[0].value,
+        Some(ScalarDimension::Length(Dimension::Literal(l))) if (l.get() - 10.0).abs() < 1e-9
+    ));
+
+    let FeatureOperation::Datum(face_datum) = &features[2].definition.operation else {
+        panic!("expected Datum");
+    };
+    let DatumElement::Plane(face_plane) = &face_datum.element else {
+        panic!("expected Plane");
+    };
+    assert!(face_plane.resolved.is_none());
+
+    let FeatureOperation::Datum(mid_datum) = &features[3].definition.operation else {
+        panic!("expected Datum");
+    };
+    let DatumElement::Plane(mid_plane) = &mid_datum.element else {
+        panic!("expected Plane");
+    };
+    assert!(matches!(
+        mid_plane.inputs[0].role.as_ref().map(|r| &r.relation),
+        Some(Relation::Midway)
+    ));
+    assert!(matches!(
+        &mid_plane.inputs[0].reference,
+        Some(InputReference::Picks(sel)) if matches!(&sel.picks, Picks::Named(m) if m.as_slice().len() == 2)
+    ));
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|n| Shapr3dLossCode::HistoryOptionPartial.matches(n))
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn decodes_align_and_rotate_with_selection_and_angle_guards() {
+    let stream = two_face_partition_stream(1001, 1002, 2001);
+    let names = vec![
+        (
+            10,
+            0,
+            r#"{"callKey":{"nodeID":1,"entropy":[0]},"qualifier":4,"sourceTopologyNames":[]}"#
+                .to_owned(),
+        ),
+        (
+            11,
+            0,
+            r#"{"callKey":{"nodeID":1,"entropy":[1]},"qualifier":0,"sourceTopologyNames":[]}"#
+                .to_owned(),
+        ),
+        (12, 16, r#"{"kind":2}"#.to_owned()),
+    ];
+    let calls = vec![(pc6_call_key(1), pc6_call_data(500, &[0, 1001], &[10, 11]))];
+    let nodes = vec![
+        (100, 0, mp_root(&[200, 201, 202, 203])),
+        (
+            200,
+            2,
+            mp_step(80, "Align 1", "Align", &[300, 301, 302, 303, 303]),
+        ),
+        (
+            201,
+            2,
+            mp_step(80, "Rotate Body", "Rotate", &[300, 304, 305, 306, 307, 308]),
+        ),
+        (
+            202,
+            2,
+            mp_step(80, "Rotate Face", "Rotate", &[305, 304, 305, 306, 307, 309]),
+        ),
+        (
+            203,
+            2,
+            mp_step(
+                80,
+                "Rotate Empty",
+                "Rotate",
+                &[305, 305, 304, 306, 307, 309],
+            ),
+        ),
+        (300, 3, mp_lit_name_list(&[10])),
+        (
+            301,
+            3,
+            mp_frame_map([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ),
+        (
+            302,
+            3,
+            mp_frame_map([0.01, 0.02, 0.03], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+        ),
+        (303, 3, mp_lit_unset()),
+        (304, 3, mp_lit_name_list(&[11])),
+        (305, 3, mp_lit_name_list(&[])),
+        (306, 3, mp_lit_name(12)),
+        (307, 3, mp_lit_angle(std::f64::consts::FRAC_PI_4)),
+        (308, 3, mp_lit_bool(true)),
+        (309, 3, mp_lit_bool(false)),
+    ];
+    let (features, losses) = decode_design(&build_archive(&nodes, &names, &calls, &stream));
+
+    let FeatureOperation::TransformBodies(align) = &features[0].definition.operation else {
+        panic!("expected TransformBodies");
+    };
+    assert_eq!(
+        single_set_resolved_id(&align.bodies.picks),
+        "shapr3d:p500:body#2"
+    );
+    let TransformStep::FrameToFrame { from, to } = &align.transformation.steps[0] else {
+        panic!("expected FrameToFrame");
+    };
+    let to_val = to.resolved.as_ref().expect("target frame");
+    assert!((to_val.origin.get().x - 10.0).abs() < 1e-9);
+    assert!((to_val.origin.get().y - 20.0).abs() < 1e-9);
+    assert!((to_val.origin.get().z - 30.0).abs() < 1e-9);
+    assert!(from.resolved.is_some());
+
+    let FeatureOperation::TransformBodies(rot_body) = &features[1].definition.operation else {
+        panic!("expected TransformBodies");
+    };
+    assert!(matches!(
+        &rot_body.mode,
+        Some(TransformMode::Copy {
+            count: Some(Dimension::Literal(1)),
+            ..
+        })
+    ));
+    assert!(matches!(
+        &rot_body.transformation.steps[0],
+        TransformStep::Rotate { angle: Some(Dimension::Literal(a)), .. }
+            if (a.get() - std::f64::consts::FRAC_PI_4).abs() < 1e-12
+    ));
+    assert!(rot_body
+        .native_options
+        .keys()
+        .any(|k| k.as_str() == "shapr3d:rotate_faces"));
+
+    let FeatureOperation::MoveFaces(rot_face) = &features[2].definition.operation else {
+        panic!("expected MoveFaces");
+    };
+    assert_eq!(
+        single_set_resolved_id(&rot_face.faces.picks),
+        "shapr3d:p500:face#4"
+    );
+
+    assert!(matches!(
+        &features[3].definition.operation,
+        FeatureOperation::Native { kind, .. } if kind.as_str() == "shapr3d:Rotate"
+    ));
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|n| Shapr3dLossCode::HistoryOptionPartial.matches(n))
+            .count(),
+        2
+    );
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|n| Shapr3dLossCode::HistoryStepNative.matches(n))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn decodes_loft_union_subtract_split_revolve_sweep_mirror_and_project_edge() {
+    let stream = two_face_partition_stream(1001, 1002, 2001);
+    let names = vec![
+        (
+            10,
+            0,
+            r#"{"callKey":{"nodeID":1,"entropy":[0]},"qualifier":4,"sourceTopologyNames":[]}"#
+                .to_owned(),
+        ),
+        (
+            11,
+            0,
+            r#"{"callKey":{"nodeID":1,"entropy":[1]},"qualifier":0,"sourceTopologyNames":[]}"#
+                .to_owned(),
+        ),
+        (
+            12,
+            0,
+            r#"{"callKey":{"nodeID":1,"entropy":[2]},"qualifier":0,"sourceTopologyNames":[]}"#
+                .to_owned(),
+        ),
+        (
+            13,
+            7,
+            r#"{"neighborFaceOriginals0":[11],"neighborFaceOriginals1":[12],"originals":[]}"#
+                .to_owned(),
+        ),
+        (14, 16, r#"{"kind":2}"#.to_owned()),
+        (15, 16, r#"{"kind":3}"#.to_owned()),
+    ];
+    let calls = vec![(
+        pc6_call_key(1),
+        pc6_call_data(500, &[0, 1001, 1002], &[10, 11, 12]),
+    )];
+    let nodes = vec![
+        (100, 0, mp_root(&[200, 201, 202, 203, 204, 205, 206, 207])),
+        (
+            200,
+            2,
+            mp_step(
+                80,
+                "Loft 1",
+                "Loft",
+                &[301, 310, 311, 311, 312, 313, 312, 313],
+            ),
+        ),
+        (
+            201,
+            2,
+            mp_step(
+                80,
+                "Union 1",
+                "Union",
+                &[302, 302, 310, 310, 310, 310, 303, 310],
+            ),
+        ),
+        (
+            202,
+            2,
+            mp_step(80, "Sub 1", "Subtract", &[300, 300, 310, 310, 310, 310]),
+        ),
+        (203, 2, mp_step(80, "Split 1", "Split", &[300, 304, 310])),
+        (
+            204,
+            2,
+            mp_step(80, "Rev 1", "Revolve", &[304, 305, 314, 315]),
+        ),
+        (205, 2, mp_step(80, "Sweep 1", "Sweep", &[304, 306])),
+        (
+            206,
+            2,
+            mp_step(80, "Mirror 1", "Mirror", &[300, 304, 307, 316, 311]),
+        ),
+        (207, 2, mp_step(80, "Proj 1", "ProjectEdge", &[306, 304])),
+        (300, 3, mp_lit_name_list(&[10])),
+        (301, 3, mp_lit_name_list(&[11, 12])),
+        (302, 3, mp_lit_name_list(&[])),
+        (303, 3, mp_lit_name_list(&[10, 11])),
+        (304, 3, mp_lit_name_list(&[11])),
+        (305, 3, mp_lit_name(14)),
+        (306, 3, mp_lit_name_list(&[13])),
+        (307, 3, mp_lit_name(15)),
+        (310, 3, mp_lit_bool(false)),
+        (311, 3, mp_lit_unset()),
+        (312, 3, mp_lit_int(0)),
+        (313, 3, mp_lit_real(1.0)),
+        (314, 3, mp_lit_angle(std::f64::consts::PI)),
+        (315, 3, mp_lit_length(0.0)),
+        (316, 3, mp_lit_bool(true)),
+    ];
+    let (features, losses) = decode_design(&build_archive(&nodes, &names, &calls, &stream));
+    assert_eq!(features.len(), 8);
+
+    let FeatureOperation::Loft(loft) = &features[0].definition.operation else {
+        panic!("expected Loft");
+    };
+    assert_eq!(loft.sections.len(), 2);
+    assert_eq!(loft.shape.closed, Some(Dimension::Literal(false)));
+
+    let FeatureOperation::Combine(union_op) = &features[1].definition.operation else {
+        panic!("expected Union Combine");
+    };
+    assert_eq!(union_op.op, Some(BooleanOp::Join));
+    assert_eq!(union_op.tools_after, Some(ToolDisposition::Consumed));
+    assert_eq!(
+        single_set_resolved_id(&union_op.target.as_ref().expect("target").picks),
+        "shapr3d:p500:body#2"
+    );
+
+    let FeatureOperation::Combine(sub_op) = &features[2].definition.operation else {
+        panic!("expected Subtract Combine");
+    };
+    assert_eq!(sub_op.op, Some(BooleanOp::Cut));
+    assert_eq!(sub_op.tools_after, Some(ToolDisposition::Consumed));
+
+    let FeatureOperation::Split(split) = &features[3].definition.operation else {
+        panic!("expected Split");
+    };
+    assert!(matches!(
+        &split.mode,
+        SplitMode::ByTools {
+            targets: Some(_),
+            tools: SplitTool::Geometry { .. },
+            ..
+        }
+    ));
+
+    let FeatureOperation::Revolve(rev) = &features[4].definition.operation else {
+        panic!("expected Revolve");
+    };
+    assert!(matches!(
+        &rev.span,
+        Some(Span::Between { start, end })
+            if matches!(**start, Limit::AtOrigin)
+            && matches!(**end, Limit::Amount(Dimension::Literal(a)) if (a.get() - std::f64::consts::PI).abs() < 1e-12)
+    ));
+
+    let FeatureOperation::Sweep(sweep) = &features[5].definition.operation else {
+        panic!("expected Sweep");
+    };
+    assert_eq!(
+        single_resolved_id(&sweep.path.picks),
+        "shapr3d:p500:edge#10"
+    );
+
+    let FeatureOperation::Pattern(mirror) = &features[6].definition.operation else {
+        panic!("expected Mirror Pattern");
+    };
+    assert!(matches!(&mirror.seeds, PatternSeeds::Bodies { .. }));
+    assert!(matches!(
+        &mirror.layout,
+        PatternLayout::Mirror(m)
+            if m.plane.resolved.as_ref().is_some_and(|p| (Vector3::from(p.normal).z - 1.0).abs() < 1e-12)
+    ));
+    assert!(mirror
+        .native_options
+        .keys()
+        .any(|k| k.as_str() == "shapr3d:mirror_faces"));
+
+    let FeatureOperation::Curve(proj) = &features[7].definition.operation else {
+        panic!("expected ProjectEdge Curve");
+    };
+    assert!(matches!(
+        &proj.definition,
+        CurveDefinition::Projection { source, onto, direction: None }
+            if single_set_resolved_id(&source.picks) == "shapr3d:p500:edge#10"
+            && single_set_resolved_id(&onto.picks) == "shapr3d:p500:face#4"
+    ));
+
+    assert!(
+        losses
+            .iter()
+            .filter(|n| Shapr3dLossCode::HistoryOptionPartial.matches(n))
+            .count()
+            >= 9
+    );
+}
+
+#[test]
+fn decodes_scale_and_linear_pattern_with_guards() {
+    let stream = two_face_partition_stream(1001, 1002, 2001);
+    let names = vec![
+        (
+            10,
+            0,
+            r#"{"callKey":{"nodeID":1,"entropy":[0]},"qualifier":4,"sourceTopologyNames":[]}"#
+                .to_owned(),
+        ),
+        (
+            11,
+            0,
+            r#"{"callKey":{"nodeID":1,"entropy":[1]},"qualifier":0,"sourceTopologyNames":[]}"#
+                .to_owned(),
+        ),
+    ];
+    let calls = vec![(pc6_call_key(1), pc6_call_data(500, &[0, 1001], &[10, 11]))];
+    let nodes = vec![
+        (100, 0, mp_root(&[200, 201, 202, 203])),
+        (
+            200,
+            2,
+            mp_step(
+                80,
+                "Scale U",
+                "Scale",
+                &[300, 301, 301, 302, 303, 303, 303, 304, 305],
+            ),
+        ),
+        (
+            201,
+            2,
+            mp_step(
+                80,
+                "Scale Bad",
+                "Scale",
+                &[300, 301, 301, 302, 303, 306, 307, 304, 305],
+            ),
+        ),
+        (
+            202,
+            2,
+            mp_step(
+                80,
+                "LP 2Axis",
+                "LinearPattern",
+                &[
+                    300, 308, 302, 310, 313, 314, 316, 311, 313, 315, 317, 312, 313, 318, 319,
+                ],
+            ),
+        ),
+        (
+            203,
+            2,
+            mp_step(
+                80,
+                "LP 3Axis",
+                "LinearPattern",
+                &[
+                    300, 301, 302, 310, 313, 314, 316, 311, 313, 315, 317, 312, 313, 315, 316,
+                ],
+            ),
+        ),
+        (300, 3, mp_lit_name_list(&[10])),
+        (301, 3, mp_lit_name_list(&[])),
+        (302, 3, mp_lit_unset()),
+        (303, 3, mp_lit_real(2.0)),
+        (304, 3, mp_lit_bool(true)),
+        (305, 3, mp_lit_bool(false)),
+        (306, 3, mp_lit_real(0.0)),
+        (307, 3, mp_lit_real(3.0)),
+        (308, 3, mp_lit_name_list(&[11])),
+        (310, 3, mp_dir_map([2.0, 0.0, 0.0])),
+        (311, 3, mp_dir_map([0.0, 1.0, 0.0])),
+        (312, 3, mp_dir_map([0.0, 0.0, 1.0])),
+        (313, 3, mp_lit_int(0)),
+        (314, 3, mp_lit_real(4.0)),
+        (315, 3, mp_lit_real(2.0)),
+        (316, 3, mp_lit_length(0.015)),
+        (317, 3, mp_lit_length(-0.02)),
+        (318, 3, mp_lit_real(3.0)),
+        (319, 3, mp_lit_unset()),
+    ];
+    let (features, losses) = decode_design(&build_archive(&nodes, &names, &calls, &stream));
+
+    let FeatureOperation::TransformBodies(scale_u) = &features[0].definition.operation else {
+        panic!("expected Scale TransformBodies");
+    };
+    assert!(matches!(
+        &scale_u.transformation.steps[0],
+        TransformStep::Scale {
+            factors: Some(ScaleFactors::Uniform(Dimension::Literal(f))),
+            ..
+        } if (f.get() - 2.0).abs() < 1e-12
+    ));
+
+    let FeatureOperation::TransformBodies(scale_bad) = &features[1].definition.operation else {
+        panic!("expected Scale TransformBodies");
+    };
+    assert!(matches!(
+        &scale_bad.transformation.steps[0],
+        TransformStep::Scale {
+            factors: Some(ScaleFactors::PerAxis {
+                factors: [Some(_), None, Some(_)],
+                ..
+            }),
+            ..
+        }
+    ));
+    assert!(scale_bad
+        .native_options
+        .keys()
+        .any(|k| k.as_str() == "shapr3d:scale_uniform"));
+    assert!(scale_bad
+        .native_options
+        .keys()
+        .any(|k| k.as_str() == "shapr3d:scale_factor_y"));
+
+    let FeatureOperation::Pattern(lp2) = &features[2].definition.operation else {
+        panic!("expected LinearPattern");
+    };
+    let PatternLayout::Linear(layout2) = &lp2.layout else {
+        panic!("expected Linear layout");
+    };
+    let d1 = layout2.first.direction.resolved.expect("dir 1");
+    assert!((Vector3::from(d1).x - 1.0).abs() < 1e-12);
+    assert!(matches!(
+        &layout2.first.run.spacing,
+        Spacing::Pitch {
+            count: Some(Dimension::Literal(4)),
+            pitch: Some(Dimension::Literal(p)),
+        } if (p.get() - 15.0).abs() < 1e-9
+    ));
+    assert!(matches!(
+        layout2.second.as_ref().map(|s| &s.run.spacing),
+        Some(Spacing::Pitch {
+            count: Some(Dimension::Literal(2)),
+            pitch: Some(Dimension::Literal(p)),
+        }) if (p.get() + 20.0).abs() < 1e-9
+    ));
+    assert!(lp2
+        .native_options
+        .keys()
+        .any(|k| k.as_str() == "shapr3d:pattern_faces"));
+    assert!(lp2
+        .native_options
+        .keys()
+        .any(|k| k.as_str() == "shapr3d:pattern_axis2_dir"));
+    assert!(lp2
+        .native_options
+        .keys()
+        .any(|k| k.as_str() == "shapr3d:pattern_axis2_count"));
+
+    let FeatureOperation::Pattern(lp3) = &features[3].definition.operation else {
+        panic!("expected LinearPattern");
+    };
+    assert!(matches!(&lp3.layout, PatternLayout::Composite(stages) if stages.len() == 2));
+
+    // Scale U (1) + Scale Bad (3: low sample, uniform mismatch, invalid factor) + LP2 (3: low sample, dropped faces, skipped axis 2) + LP3 (1) = 8
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|n| Shapr3dLossCode::HistoryOptionPartial.matches(n))
+            .count(),
+        8
+    );
+}
+
+#[test]
+fn decodes_variable_fillet_and_guards_chamfer_p4_and_ref2() {
+    let stream = two_face_partition_stream(1001, 1002, 2001);
+    let names = vec![
+        (
+            10,
+            0,
+            r#"{"callKey":{"nodeID":1,"entropy":[0]},"qualifier":0,"sourceTopologyNames":[]}"#
+                .to_owned(),
+        ),
+        (
+            11,
+            0,
+            r#"{"callKey":{"nodeID":1,"entropy":[1]},"qualifier":0,"sourceTopologyNames":[]}"#
+                .to_owned(),
+        ),
+        (
+            12,
+            7,
+            r#"{"neighborFaceOriginals0":[10],"neighborFaceOriginals1":[11],"originals":[]}"#
+                .to_owned(),
+        ),
+    ];
+    let calls = vec![(
+        pc6_call_key(1),
+        pc6_call_data(500, &[1001, 1002], &[10, 11]),
+    )];
+    let nodes = vec![
+        (100, 0, mp_root(&[150, 151, 200, 201, 202, 203])),
+        (150, 4, mp_var_def("r_pos", 1, 160)),
+        (151, 4, mp_var_def("r_zero", 1, 161)),
+        (
+            152,
+            2,
+            mp_step(80, "", "ArithmeticBinaryOperation", &[162, 160, 160]),
+        ),
+        (160, 3, mp_lit_length(0.0007)),
+        (161, 3, mp_lit_length(0.0)),
+        (162, 3, mp_lit_int(0)),
+        (
+            200,
+            2,
+            mp_step(
+                80,
+                "Var Fillet",
+                "Fillet",
+                &[300, 301, 301, 302, 303, 301, 304, 305, 301],
+            ),
+        ),
+        (
+            201,
+            2,
+            mp_step(
+                80,
+                "Zero Var Fillet",
+                "Fillet",
+                &[300, 301, 301, 306, 303, 301, 304, 305, 301],
+            ),
+        ),
+        (
+            202,
+            2,
+            mp_step(
+                80,
+                "Bad Second Chamfer",
+                "Chamfer",
+                &[300, 307, 308, 309, 310, 305],
+            ),
+        ),
+        (
+            203,
+            2,
+            mp_step(
+                80,
+                "Expr Fillet",
+                "Fillet",
+                &[300, 301, 301, 152, 303, 301, 304, 305, 301],
+            ),
+        ),
+        (300, 3, mp_lit_name_list(&[12])),
+        (301, 3, mp_lit_int(0)),
+        (302, 5, mp_var_ref("r_pos")),
+        (303, 3, mp_lit_unset()),
+        (304, 3, mp_lit_bool(true)),
+        (305, 3, mp_lit_bool(false)),
+        (306, 5, mp_var_ref("r_zero")),
+        (307, 3, mp_lit_name(10)),
+        (308, 3, mp_lit_name(11)),
+        (309, 3, mp_lit_length(0.002)),
+        (310, 3, mp_lit_length(-0.001)),
+    ];
+    let (features, losses) = decode_design(&build_archive(&nodes, &names, &calls, &stream));
+
+    let FeatureOperation::Fillet(var_fillet) = &features[0].definition.operation else {
+        panic!("expected Fillet");
+    };
+    let FilletSet::Edges { section, .. } = &var_fillet.sets[0] else {
+        panic!("expected edge set");
+    };
+    assert!(matches!(
+        &section.size,
+        Some(FilletSize::Radius(Dimension::Parameter(_)))
+    ));
+    assert!(matches!(
+        &features[1].definition.operation,
+        FeatureOperation::Native { kind, .. } if kind.as_str() == "shapr3d:Fillet"
+    ));
+
+    let FeatureOperation::Chamfer(chamfer) = &features[2].definition.operation else {
+        panic!("expected Chamfer");
+    };
+    assert!(matches!(
+        &chamfer.sets[0].size,
+        Some(ChamferSize::Distance(_))
+    ));
+    let FeatureOperation::Fillet(expr_fillet) = &features[3].definition.operation else {
+        panic!("expected Fillet");
+    };
+    let FilletSet::Edges {
+        section: expr_section,
+        ..
+    } = &expr_fillet.sets[0]
+    else {
+        panic!("expected edge set");
+    };
+    assert!(matches!(
+        &expr_section.size,
+        Some(FilletSize::Radius(Dimension::Parameter(_)))
+    ));
+    assert!(losses
+        .iter()
+        .any(|n| Shapr3dLossCode::HistoryExpressionPartial.matches(n)));
+    assert!(chamfer
+        .native_options
+        .keys()
+        .any(|k| k.as_str() == "shapr3d:chamfer_p4"));
+    assert!(matches!(
+        chamfer.native_options.iter().find(|(k, _)| k.as_str() == "shapr3d:chamfer_ref_face_2"),
+        Some((_, NativeOption::Text(Dimension::Literal(t)))) if t.as_str() == "shapr3d:p500:face#5"
+    ));
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|n| Shapr3dLossCode::HistoryOptionPartial.matches(n))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn emits_partial_losses_for_delete_faces_and_symmetric_extrude() {
+    let stream = two_face_partition_stream(1001, 1002, 2001);
+    let names = vec![(
+        10,
+        0,
+        r#"{"callKey":{"nodeID":1,"entropy":[0]},"qualifier":0,"sourceTopologyNames":[]}"#
+            .to_owned(),
+    )];
+    let calls = vec![(pc6_call_key(1), pc6_call_data(500, &[1001], &[10]))];
+    let nodes = vec![
+        (100, 0, mp_root(&[200, 201])),
+        (200, 2, mp_step(80, "Del Face", "Delete", &[300])),
+        (
+            201,
+            2,
+            mp_step(
+                80,
+                "Sym Ext",
+                "Extrude",
+                &[300, 301, 302, 303, 304, 304, 303, 305, 305, 306, 304],
+            ),
+        ),
+        (300, 3, mp_lit_name_list(&[10])),
+        (301, 3, mp_lit_length(0.005)),
+        (302, 3, mp_lit_angle(0.0)),
+        (303, 3, mp_lit_name_list(&[])),
+        (304, 3, mp_lit_int(0)),
+        (305, 3, mp_lit_bool(false)),
+        (306, 3, mp_lit_int(1)),
+    ];
+    let (features, losses) = decode_design(&build_archive(&nodes, &names, &calls, &stream));
+    assert!(matches!(
+        &features[0].definition.operation,
+        FeatureOperation::DeleteFaces(_)
+    ));
+    assert!(matches!(
+        &features[1].definition.operation,
+        FeatureOperation::Extrude(_)
+    ));
+    assert!(losses
+        .iter()
+        .any(|n| Shapr3dLossCode::HistoryOptionPartial.matches(n)));
+    assert!(losses
+        .iter()
+        .any(|n| Shapr3dLossCode::HistoryExtrudeOptionPartial.matches(n)));
 }

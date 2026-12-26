@@ -41,7 +41,9 @@ pub(crate) enum Shapr3dLossCode {
     SketchCurveUnverified,
     SketchCurveMissingRef,
     SketchPeriodicUnrolled,
+    SketchSplineMagnitudeOmitted,
     SketchConstraintNative,
+    SketchConstraintUnverified,
     SketchVisibilityNotTransferred,
     SketchAuxTablesPending,
     SketchHistoryConstraintsPending,
@@ -159,8 +161,16 @@ impl Shapr3dLossCode {
                 "sketch.periodic-unroll-assumed",
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
+            Self::SketchSplineMagnitudeOmitted => (
+                "sketch.spline-magnitude-omitted",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
             Self::SketchConstraintNative => (
                 "sketch.constraint-native",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchConstraintUnverified => (
+                "sketch.constraint-unverified",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
             Self::SketchVisibilityNotTransferred => (
@@ -317,8 +327,16 @@ mod tests {
                 "sketch.periodic-unroll-assumed",
             ),
             (
+                Shapr3dLossCode::SketchSplineMagnitudeOmitted,
+                "sketch.spline-magnitude-omitted",
+            ),
+            (
                 Shapr3dLossCode::SketchConstraintNative,
                 "sketch.constraint-native",
+            ),
+            (
+                Shapr3dLossCode::SketchConstraintUnverified,
+                "sketch.constraint-unverified",
             ),
             (
                 Shapr3dLossCode::SketchVisibilityNotTransferred,

@@ -146,10 +146,7 @@ pub(super) fn build_radial(
     curve: &CurveEntry,
     value: Dimension<Length>,
 ) -> Result<ConstraintOutcome, String> {
-    if !matches!(
-        curve.kind,
-        CurveKind::Circle | CurveKind::Arc | CurveKind::Ellipse { .. }
-    ) {
+    if !matches!(curve.kind, CurveKind::Circle | CurveKind::Arc) {
         return Err("radius constraint targets non-radial curve".to_owned());
     }
     Ok(ConstraintOutcome::Neutral(make_constraint(
@@ -575,7 +572,6 @@ pub(super) fn decode_constraint_row(
     }
 
     match ctype {
-        // Angle between curves (endpoints pick inward direction along each line)
         0 => {
             let c1 = curve_operand(refs, obj, "curve1")
                 .ok_or_else(|| "type 0 angle constraint missing curve1".to_owned())?;
@@ -596,7 +592,6 @@ pub(super) fn decode_constraint_row(
                 "shapr3d:constraint-type-0",
             ))
         }
-        // Arc radius (UUID-era JSON)
         1 => {
             let cu = curve_operand(refs, obj, "arc")
                 .or_else(|| curve_operand(refs, obj, "curve"))
@@ -605,7 +600,6 @@ pub(super) fn decode_constraint_row(
                 .ok_or_else(|| "type 1 arc radius constraint lacks finite radius".to_owned())?;
             build_radial(refs, raw_id, &cu, value)
         }
-        // Circle radius (UUID-era JSON)
         2 => {
             let cu = curve_operand(refs, obj, "circle")
                 .or_else(|| curve_operand(refs, obj, "curve"))
@@ -614,7 +608,6 @@ pub(super) fn decode_constraint_row(
                 .ok_or_else(|| "type 2 radius constraint lacks finite radius".to_owned())?;
             build_radial(refs, raw_id, &cu, value)
         }
-        // Unified radius (history-era JSON)
         21 => {
             let cu = curve_operand(refs, obj, "curve")
                 .or_else(|| curve_operand(refs, obj, "circle"))
@@ -623,7 +616,6 @@ pub(super) fn decode_constraint_row(
                 .ok_or_else(|| "type 21 radius constraint lacks finite radius".to_owned())?;
             build_radial(refs, raw_id, &cu, value)
         }
-        // Point-to-point distance (distanceType 2 = aligned Euclidean confirmed)
         3 => {
             let dt = obj.get("distanceType").and_then(Value::as_i64).unwrap_or(2);
             if dt != 2 {
@@ -647,7 +639,6 @@ pub(super) fn decode_constraint_row(
                 .ok_or_else(|| "type 3 distance constraint has invalid distance".to_owned())?;
             Ok(build_distance_aligned(refs, raw_id, a, b, value))
         }
-        // Point-to-line distance
         4 => {
             let point = point_operand(refs, obj, "point")
                 .ok_or_else(|| "type 4 point-line distance missing point".to_owned())?;
@@ -669,7 +660,6 @@ pub(super) fn decode_constraint_row(
                 value,
             ))
         }
-        // Point on curve
         5 => {
             let point = point_operand(refs, obj, "point")
                 .ok_or_else(|| "type 5 point-on-curve missing point".to_owned())?;
@@ -677,7 +667,6 @@ pub(super) fn decode_constraint_row(
                 .ok_or_else(|| "type 5 point-on-curve missing curve".to_owned())?;
             Ok(build_point_on_curve(refs, raw_id, point, &curve))
         }
-        // Parallel lines
         6 => {
             let a = curve_operand(refs, obj, "line1")
                 .ok_or_else(|| "type 6 parallel missing line1".to_owned())?;
@@ -685,7 +674,6 @@ pub(super) fn decode_constraint_row(
                 .ok_or_else(|| "type 6 parallel missing line2".to_owned())?;
             build_parallel(refs, raw_id, &a, &b)
         }
-        // Perpendicular lines
         7 => {
             let a = curve_operand(refs, obj, "line1")
                 .ok_or_else(|| "type 7 perpendicular missing line1".to_owned())?;
@@ -693,7 +681,6 @@ pub(super) fn decode_constraint_row(
                 .ok_or_else(|| "type 7 perpendicular missing line2".to_owned())?;
             build_perpendicular(refs, raw_id, &a, &b)
         }
-        // Horizontal / Vertical line
         8 => {
             let line = curve_operand(refs, obj, "line")
                 .ok_or_else(|| "type 8 H/V missing line".to_owned())?;
@@ -709,7 +696,6 @@ pub(super) fn decode_constraint_row(
             };
             build_horizontal_vertical(refs, raw_id, &line, axis, "shapr3d:constraint-type-8")
         }
-        // Equal length lines
         9 => {
             let a = curve_operand(refs, obj, "line1")
                 .ok_or_else(|| "type 9 equal length missing line1".to_owned())?;
@@ -717,7 +703,6 @@ pub(super) fn decode_constraint_row(
                 .ok_or_else(|| "type 9 equal length missing line2".to_owned())?;
             build_equal_lines(refs, raw_id, &a, &b)
         }
-        // Tangent curves
         11 => {
             let c1 = curve_operand(refs, obj, "curve1")
                 .ok_or_else(|| "type 11 tangent missing curve1".to_owned())?;
@@ -742,7 +727,6 @@ pub(super) fn decode_constraint_row(
             let contact = resolve_tangent_contact(refs, obj, &c1, &c2);
             Ok(build_tangent(refs, raw_id, &c1, &c2, contact))
         }
-        // Midpoint of line
         12 => {
             let line = curve_operand(refs, obj, "line")
                 .ok_or_else(|| "type 12 midpoint missing line".to_owned())?;
@@ -750,7 +734,6 @@ pub(super) fn decode_constraint_row(
                 .ok_or_else(|| "type 12 midpoint missing point".to_owned())?;
             build_midpoint(refs, raw_id, point, &line, "shapr3d:constraint-type-12")
         }
-        // Line-to-line distance
         16 => {
             let a = curve_operand(refs, obj, "line1")
                 .ok_or_else(|| "type 16 line-line distance missing line1".to_owned())?;
@@ -772,7 +755,7 @@ pub(super) fn decode_constraint_row(
                 value,
             ))
         }
-        // Arc sweep angle (confirmed CCW)
+        // CCW sweep angle
         17 => {
             let arc = curve_operand(refs, obj, "arc")
                 .or_else(|| curve_operand(refs, obj, "curve"))

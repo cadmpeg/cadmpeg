@@ -119,6 +119,10 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
             distance_dim.clone(),
             SymmetricMeasure::PerSide,
         ));
+        extra_losses.push(Shapr3dLossCode::HistoryExtrudeOptionPartial.note(format!(
+            "Extrude step `{}` symmetric distance measure (per-side vs total) is not established",
+            step.id
+        )));
     } else if matches!(distance_dim, Dimension::Literal(_)) && extent_mode != 2 {
         if let Some(d_m) = distance_m {
             if d_m < 0.0 {
@@ -412,6 +416,10 @@ pub(crate) fn read_delete(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
         })))
         .with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
             "Delete step `{}` face target(s) retained as native HistoryNames",
+            step.id
+        )))
+        .with_loss(Shapr3dLossCode::HistoryOptionPartial.note(format!(
+            "Delete step `{}` face-delete mapping and face-healing behavior are not established",
             step.id
         )));
     }
