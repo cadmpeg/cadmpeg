@@ -273,9 +273,11 @@ fn decodes_nested_containers_tables_and_both_compressions() {
         let ir = decoded.ir();
         assert_eq!(ir.up_axis, Some(UpAxis::Z));
         assert_eq!(
-            ir.model.product_definitions[0]
-                .units
-                .as_ref()
+            ir.model
+                .product_definitions
+                .iter()
+                .find(|d| d.is_root())
+                .and_then(|d| d.units.as_ref())
                 .map(|u| u.length),
             Some(UnitSymbol::In)
         );
@@ -386,13 +388,16 @@ fn decodes_legacy_format_versions_146_and_186() {
         );
         assert_eq!(attrs.get("vwx.class_count").map(String::as_str), Some("1"));
         assert_eq!(attrs.get("vwx.layer_count").map(String::as_str), Some("1"));
-        assert!(!decoded
-            .report()
-            .losses
-            .iter()
-            .any(|loss| VwxLossCode::RecordTruncated.matches(loss)
+        assert!(!decoded.report().losses.iter().any(|loss| {
+            VwxLossCode::RecordTruncated.matches(loss)
                 || VwxLossCode::RecordTreeAnomaly.matches(loss)
-                || VwxLossCode::LayoutUnsupported.matches(loss)));
+                || (VwxLossCode::LayoutUnsupported.matches(loss)
+                    && !loss.message.starts_with("structure decoding layout"))
+        }));
+        assert!(decoded.report().losses.iter().any(|loss| {
+            VwxLossCode::LayoutUnsupported.matches(loss)
+                && loss.message.starts_with("structure decoding layout")
+        }));
     }
 }
 

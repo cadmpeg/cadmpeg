@@ -148,7 +148,7 @@ Payload offsets below are measured from the start of the record payload (`header
 - **Classes (type `94`):** fixed payload sizes by version:
   - Format versions `146`, `153`, `162`: 68-byte payload (`+0x00` flags, `+0x04` fill palette `u16`, `+0x06` pen palette `u16`, `+0x0a` pen `u8`, `+0x0b` line weight `u8`, `+0x0c` fill `u8`; version `146` visibility `i16` LE at `+0x42`).
   - Format versions `176`, `182`, `186`: 72-byte (`176`) or 76-byte (`182`, `186`) payload (`+0x00` flags, `+0x04` fill palette `u16`, `+0x06` pen palette `u16`, `+0x0a` pen `i32`, `+0x0e` line weight `u16`, `+0x10` fill `i32`).
-  - Format versions `195` through `232`: 108-byte payload (same attribute offsets as `176` through `186`, plus `+0x66` `u8` visibility: `0` visible, `2` greyed, `0xff` invisible).
+  - Format versions `195` through `232`: 108-byte payload (same attribute offsets as `176` through `186`, plus `+0x15` `u8` fill opacity percent, `+0x16` `u8` pen opacity percent, `+0x4e..+0x66` six `u32` LE texture reference numbers, and `+0x66` `u8` visibility: `0` visible, `2` greyed, `0xff` invisible).
   - Class names resolve by `ref_num` in the name list.
 - **Layers (type `31`):** payload offsets depend on format version:
 
@@ -157,13 +157,26 @@ Payload offsets below are measured from the start of the record payload (`header
 | Name | Str63 `+0x6c` | Str63 `+0x6c` | Str63 `+0x74` | Str63 `+0x7c` | UTF-16 `+0x23e` | UTF-16 `+0x242` | UTF-16 `+0x254` | UTF-16 `+0x252` |
 | Visibility (`i16` LE) | `+0xac` | `+0xac` | `+0xb4` | `+0xbc` | `+0x84` | `+0x88` | `+0x88` | `+0x88` |
 | Layer scale (`f64` LE) | `+0xcc` | `+0xcc` | `+0xd4` | `+0xdc` | `+0xa4` | `+0xa8` | `+0xa8` | `+0xa8` |
-| Elevation mm (`f64` LE) | `+0x1d0` | — | — | — | `+0x1ba` | `+0x1be` | `+0x1be` | `+0x1be` |
+| Elevation mm (`f64` LE) | `+0x1d0` | — | — | — | `+0x1a8` | `+0x1ac` | `+0x1be` | `+0x1be` |
+| Default delta Z mm (`f64` LE) | — | — | — | — | `+0x1ba` | `+0x1be` | `+0x1d0` | `+0x1ce` |
 | Layer type (`u8`: `1` design, `2` sheet) | `+0x206` | `+0x206` | `+0x20e` | `+0x216` | `+0x1e8` | `+0x1ec` | `+0x1fe` | `+0x1fc` |
 
 - **User data (type `76`):** payloads beginning with `TDMD` contain a 16-byte header (`"TDMD"`, `u16` LE version, 4-byte key stored in reverse byte order, `u16` LE field count, `u32` LE body size), followed by a field directory of `(u16 LE field_number, u32 LE offset)` entries relative to the start of the body and typed field payloads `(u16 LE kind, u32 LE count, bytes)`. Other user-data records begin with a 4-byte tag.
 - **Colour palette (`TDMD:DCDN`):** document-level `TDMD` record with logical key `DCDN`. Field `1` holds the `u32` LE count in use. Fields `2`, `3`, `4`, and `5` hold cyan, magenta, yellow, and black channels as `f32` LE arrays in `[0, 1]`. Conversion to sRGB uses `(1 - ink) * (1 - black)`. Palette contents vary per document.
 
-## 5. Embedded kernel and image payloads
+## 5. Scene structure, textures, and record attributes
+
+Drawn object payload offsets shift with the record header length (`0x48` for format versions `195` and `199`, `0x50` for `203` through `232`) and an optional 4-byte region after the 2D plan box (`0` bytes in `195`, `199`, and `203`, `4` bytes in `210` through `232`). Letting `d = (header_len + 0x38 + extra) - 0x8c`:
+
+- **Common drawn attributes (from payload start):** `i32` LE pen style at `+0x00`, `u16` LE fill palette index at `+0x08`, `u16` LE pen palette index at `+0x0a`, `u8` fill opacity percent at `+0x0e`, `u8` pen opacity percent at `+0x0f`, and `i32` LE fill style at `+0x14`. Record header byte `0x24` holds by-class flags (`0x10` pen colour, `0x40` fill colour, `0x80` fill); byte `0x25` holds opacity by-class flags (`0x01` fill opacity, `0x02` pen opacity).
+- **Object descriptions (`CSED`, type `76`):** forward ASCII tag `b"CSED"`, `u32` LE byte length at payload `+0x14`, followed by a BOM-prefixed UTF-16LE string.
+- **Symbol definitions (type `16`), folders (type `92`), and instances (type `15`):** folders under the symbol list store slash-joined definition paths. Each symbol instance stores its definition `ref_num` at record `0x8e + d`, a 12-`f64` LE row-vector transform `(row0, row1, row2, offset)` at `0x96 + d`, and a 3-`f64` LE local axis scale `(sx, sy, sz)` at `0x100 + d`. Vectorworks rows transpose into column-vector columns scaled by `(sx, sy, sz)`, preserving negative-determinant mirroring.
+- **Groups (type `11`), plug-in objects (type `86`), walls (type `68`), slabs and roof faces (type `71`), and roofs (type `83`):** groups carrying child user-data tags `b"gchw"`, `b"ggcw"`, or `b"cotq"` are wall-cut and wall-component helper containers and are omitted from product structure. Plug-in objects store a texture `ref_num` at record `0xec + d`, nine axis `f64` LE values at `0xf0 + d`, and three translation `f64` LE values at `0x138 + d`; their name comes from the last child type `48` record's format name.
+- **Textures (type `97`), texture assignments (`TDMD:rwtt`), and images (type `119`):** texture records carry shader child type `48` records (`NNAMaxon Plain Color`, `NNAMaxon Plain Transparency`, `NNAMaxon Image Color`). `NNAMaxon Image Color` stores child bitmap containers (type `93`) holding type `119` image records with reversed format tag `b" gnp"` (PNG) or `b"gepj"` (JPEG) at payload `+0x48` and image bytes at payload `+0x9a` (or `+0xaa` when payload `+0x98..+0x9a` equals `0xffff` and the magic signature follows the 16-byte header). `TDMD:rwtt` stores part IDs in field `1` and signed `i32` texture references in field `3` (part `3` denotes overall assignment; zero and negative values are sentinels).
+- **Record formats (type `47`) and attached records (type `48`):** type `47` payloads start with a `u16` LE field count at `+0x00` and `u16` LE flags at `+0x02`, followed by 136-byte entries from `+0x10`: `(u16 LE field_kind, u16 LE field_offset, 4B reserved, UTF-16LE name[128])`. Field widths are: `1` byte (`27`), `2` bytes (`2`, `28`), `4` bytes (`1`, `16`, `23`–`26`, `29`, `30`), `8` bytes (`4`, `8`, `9`, `14`, `18`, `19` as `(u32 len, u32 offset)` UTF-16LE descriptors), and `10` bytes (`3`, `7`, `10`, `11`, `20`–`22` carrying an `f64` LE value). Type `48` payloads begin with `u32` LE format `ref_num` and a `u16` LE value at `+0x04`. In format versions `203` through `232`, that `u16` is the byte skip before the fixed record body (`fixed_start = 6 + skip`). In format versions `195` and `199`, `fixed_start = 6`; records use either the 8-byte UTF-16LE layout or a sequential legacy layout with 4-byte `(u16 len, u16 offset)` single-byte string descriptors and an optional trailing `0x00` even-alignment byte. Format names prefixed with `NNA_Ifc`, `NNA_TIfc`, `NNA_4Ifc`, or `NNA_Pset_` pair `prm{n}_name` with `prm{n}_value`. `Title Block Project Data` also populates document-level project attributes.
+- **Document user data (type `76`):** root records tagged `b"feRG"` carry a BOM-prefixed `"WKT"` label followed by a BOM-prefixed CRS WKT string (`PROJCS[...]`, `GEOGCS[...]`, `PROJCRS[...]`, or `GEOGCRS[...]`). Root records tagged `b"PTLL"` and `b"TLTS"` store BOM-prefixed UTF-16LE level type and level template names at `+0x10` and `+0x24`.
+
+## 6. Embedded kernel and image payloads
 
 Unpacked body records contain embedded payloads identified by their native headers:
 
