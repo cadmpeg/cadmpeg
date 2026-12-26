@@ -338,7 +338,7 @@ fn stored_chart(points: Vec<Point3>, fit: f64) -> Chart {
         supports: [2, 3],
         curve: NurbsCurve::from_lanes(1, knots, points, None, false).expect("chart"),
         range: [0.0, last],
-        fit: Some(LegacyCache::try_new(fit).expect("fit")),
+        fit: LegacyCache::try_new(fit).expect("fit"),
     }
 }
 

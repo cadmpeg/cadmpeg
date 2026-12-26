@@ -985,3 +985,33 @@ fn multibody_boolean_rib_and_construction_functions_map_to_operation_families() 
         assert_eq!(end, 32 + 4 + name.len() + 1);
     }
 }
+
+#[test]
+fn rollback_at_listed_folder_uses_folder_position() {
+    let listed = [
+        Listed {
+            object: 10,
+            kind: Kind::Folder(Some(vec![11, 12])),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 11,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 12,
+            kind: Kind::Function(Some("JMCutoutFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 13,
+            kind: Kind::Function(Some("JMRoundFunction".to_owned())),
+            suppressed: Some(false),
+        },
+    ];
+    let positions = std::collections::BTreeMap::from([(11, 0), (12, 1), (13, 2)]);
+    let mut losses = Vec::new();
+    let built = super::members_through(10, &positions, &listed, 3, &mut losses);
+    assert_eq!(built, Some(2));
+}

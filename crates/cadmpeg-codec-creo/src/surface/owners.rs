@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Owners named by `srf_array` rows through `topol_ref_data`.
+//! Stored surface-row owners and guarded single-root ownership assumptions.
+
+pub(crate) mod unstated;
 
 use std::collections::{BTreeSet, HashMap};
 use std::ops::ControlFlow;

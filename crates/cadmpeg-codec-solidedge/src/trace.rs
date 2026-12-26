@@ -45,8 +45,6 @@ const EPS_SNAP_MM: f64 = 1.0e-8;
 
 const REACH_PER_FIT: f64 = 4.0;
 
-const REACH_UNSTATED_MM: f64 = 1.0;
-
 pub(crate) struct Traced {
     pub(crate) curve: NurbsCurve,
     pub(crate) departure: f64,
@@ -81,8 +79,8 @@ type Seeds = [Option<Point2>; 2];
 /// The two supports of a chart, with what one solve carries to the next.
 pub(crate) enum Supports<'s, 'ctx, 'arena> {
     Solved([&'s SolvedSurfaceGeometry; 2], Seeds),
-    /// A pair with a support that has no solved carrier, and the fit bound in
-    /// millimetres that the chart states, or zero.
+    /// A pair with a support that has no solved carrier, and the fit bound of
+    /// the chart in millimetres.
     Model(Box<SurfaceIntersection<'s, 'ctx, 'arena>>, f64),
 }
 
@@ -166,10 +164,9 @@ fn points_and_parameters(curve: &NurbsCurve) -> Option<(Vec<Point3>, Vec<f64>)> 
         .then_some((points, parameters))
 }
 
-fn rebuild(curve: &NurbsCurve, points: Vec<Point3>, parameters: &[f64]) -> Option<NurbsCurve> {
+fn rebuild(points: Vec<Point3>, parameters: &[f64]) -> Option<NurbsCurve> {
     let knots = linear_knots(parameters.iter().copied());
-    let closed = curve.periodic() && points.first() == points.last();
-    NurbsCurve::from_lanes(1, knots, points, None, closed).ok()
+    NurbsCurve::from_lanes(1, knots, points, None, false).ok()
 }
 
 fn midpoint(from: Point3, to: Point3) -> Point3 {
@@ -377,7 +374,7 @@ pub(crate) fn refine<'s, 'ctx, 'arena: 'ctx>(
         let last = refined_points.len() - 1;
         refined_points[last] = restore[1];
     }
-    let Some(curve) = rebuild(chart, refined_points, &refined_parameters) else {
+    let Some(curve) = rebuild(refined_points, &refined_parameters) else {
         return Ok(None);
     };
     let departure = match supports {
@@ -396,9 +393,7 @@ pub(crate) fn refine<'s, 'ctx, 'arena: 'ctx>(
 }
 
 fn reach(chart: &Chart) -> f64 {
-    chart.fit.as_ref().map_or(REACH_UNSTATED_MM, |fit| {
-        REACH_PER_FIT * fit.fit_tolerance().get()
-    })
+    REACH_PER_FIT * chart.fit.fit_tolerance().get()
 }
 
 /// The refinement of `chart` on the surfaces `supports` of `model`, for a pair
@@ -413,10 +408,7 @@ pub(crate) fn refine_on_model(
     document_linear: f64,
     work: &WorkBudget,
 ) -> Result<Option<Traced>, CodecError> {
-    let stated = chart
-        .fit
-        .as_ref()
-        .map_or(0.0, |fit| fit.fit_tolerance().get());
+    let stated = chart.fit.fit_tolerance().get();
     let work = work.charging_slice(MAX_CHART_WORK);
     let refined =
         EvaluationAdmission::Decode(ctx).within_work_slice::<_, Point3>(&work, |admission| {
@@ -442,8 +434,8 @@ pub(crate) fn conform(
     ends: Option<[Point3; 2]>,
     document_linear: f64,
     on_model: Option<Traced>,
-) -> Result<Option<(f64, bool)>, CodecError> {
-    let stated = chart.fit.as_ref().map(|fit| fit.fit_tolerance().get());
+) -> Result<f64, CodecError> {
+    let stated = chart.fit.fit_tolerance().get();
     let surfaces = chart.supports.map(|index| {
         nodes
             .get(&index)
@@ -469,17 +461,17 @@ pub(crate) fn conform(
     };
     if let Some(traced) = traced {
         if let Ok(fit) = LegacyCache::try_new(traced.departure) {
-            chart.fit = Some(fit);
+            chart.fit = fit;
             chart.curve = traced.curve;
             chart.range = traced.range;
-            return Ok(Some((traced.departure, true)));
+            return Ok(traced.departure);
         }
     }
     let measured = match solved {
         Some(supports) => departure(ctx, supports, &chart.curve)?,
         None => None,
     };
-    Ok(measured.or(stated).map(|measured| (measured, false)))
+    Ok(measured.unwrap_or(stated))
 }
 
 pub(crate) fn departure(
