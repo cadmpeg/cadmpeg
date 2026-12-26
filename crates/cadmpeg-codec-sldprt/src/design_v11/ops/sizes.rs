@@ -9,7 +9,8 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use super::Reader;
 use crate::history::literals::{parse_angle_rad, parse_dimension_display_length, parse_length_mm};
 use crate::records::FeatureContent;
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i64};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 pub(super) const LENGTH: ValueKind = ValueKind::Quantity(Quantity::LENGTH);
 pub(super) const ANGLE: ValueKind = ValueKind::Quantity(Quantity::ANGLE);
@@ -129,6 +130,34 @@ impl<'a> Reader<'a> {
     ) -> Option<(CodecName, NativeOption)> {
         let key = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name)?;
         Some((key, option(self.named_size(name, kind, of)?)))
+    }
+
+    /// Each dimension of the record as an option that has the name of the
+    /// dimension. A number without a unit stays a number. A dimension whose
+    /// kind or value is not known has no option.
+    pub(super) fn kept_dimensions(&mut self) -> Vec<(CodecName, NativeOption)> {
+        const REAL: ValueKind = ValueKind::Quantity(Quantity::REAL);
+        let names = self.record.parameters.keys();
+        let names = names.map(ToString::to_string).collect::<Vec<_>>();
+        let kept = names.iter().filter_map(|name| match self.held(name)? {
+            Held::Kind(kind, _) if kind == ANGLE => {
+                self.kept(name, &ANGLE, Angle::new, NativeOption::Angle)
+            }
+            Held::Kind(kind, _) if kind == LENGTH => {
+                self.kept(name, &LENGTH, Length::new, NativeOption::Length)
+            }
+            Held::Kind(ValueKind::Integer, _) => {
+                let whole = |value| {
+                    truncate_f64_to_i64(value).filter(|whole| f64_from_i64(*whole) == Some(value))
+                };
+                self.kept(name, &ValueKind::Integer, whole, NativeOption::Integer)
+            }
+            Held::Kind(REAL, _) | Held::Number(_) => {
+                self.kept(name, &REAL, FiniteReal::new, NativeOption::Real)
+            }
+            Held::Kind(..) | Held::Expression => None,
+        });
+        kept.collect()
     }
 
     pub(super) fn amount(&self, operand: &Dimension<Length>) -> Option<Length> {

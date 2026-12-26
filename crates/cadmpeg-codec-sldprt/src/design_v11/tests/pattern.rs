@@ -36,6 +36,7 @@ use crate::resolved_features::walked_patterns::WalkedPatterns;
 mod axis_reference;
 mod body_list;
 mod direction_reference;
+mod fill;
 mod removed_ends;
 mod sketch;
 mod sketch_lines;
