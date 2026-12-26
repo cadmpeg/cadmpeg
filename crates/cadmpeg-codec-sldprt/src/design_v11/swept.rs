@@ -44,6 +44,8 @@ pub(super) struct Context<'a> {
     pub(super) surfaces: &'a [Surface],
     pub(super) faces: &'a [cadmpeg_ir::topology::Face],
     pub(super) last_body: Option<FeatureId>,
+    /// The features that did not run: the suppressed ones, and those after the rollback position.
+    pub(super) idle: HashSet<FeatureId>,
     pub(super) solid: Evidence<'a>,
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
     pub(super) profiles: RefCell<HashMap<(SketchId, bool), Profiled>>,
