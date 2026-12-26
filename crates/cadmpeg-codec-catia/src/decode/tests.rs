@@ -46,7 +46,7 @@ fn modeling_scope_includes_only_the_declared_part_graph() {
 
     assert_eq!(
         modeling_graph_scope(true, &graphs),
-        super::ModelingGraphScope::Scoped("part-graph".to_string())
+        crate::object_graph::ModelingGraphScope::Scoped("part-graph".to_string())
     );
 }
 
@@ -59,7 +59,7 @@ fn modeling_scope_does_not_promote_application_extension_graphs() {
 
     assert_eq!(
         modeling_graph_scope(true, &graphs),
-        super::ModelingGraphScope::Unresolved
+        crate::object_graph::ModelingGraphScope::Unresolved
     );
 }
 
@@ -72,7 +72,7 @@ fn modeling_scope_rejects_multiple_declared_part_graphs() {
 
     assert_eq!(
         modeling_graph_scope(true, &graphs),
-        super::ModelingGraphScope::Unresolved
+        crate::object_graph::ModelingGraphScope::Unresolved
     );
 }
 
@@ -82,7 +82,7 @@ fn modeling_scope_without_outer_declarations_remains_unbounded() {
 
     assert_eq!(
         modeling_graph_scope(false, &graphs),
-        super::ModelingGraphScope::Unscoped
+        crate::object_graph::ModelingGraphScope::Unscoped
     );
 }
 

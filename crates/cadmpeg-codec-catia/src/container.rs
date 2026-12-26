@@ -16,27 +16,25 @@ pub(crate) mod scene_tree;
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index};
 
-use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, VerbatimLabel};
-
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::num::NonZeroU32;
 use std::ops::Range;
 
 use cadmpeg_core::bytes::{find, find_from};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::image::JpegFrame;
-use cadmpeg_core::{CodecError, ContainerEntry};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::ContainerSummary;
 
 use crate::families::e5::early_form::{self, EarlyRecords};
-use crate::families::standard::point_run::{parse_count, PointRunSolid};
+use crate::families::standard::point_run::PointRunSolid;
 use crate::layout::extent_struct as extent;
 use crate::layout::fbb_face_row as fbb_row;
 use crate::layout::outer_header as outer_hdr;
 use crate::layout::stream_descriptor_header as stream_desc;
 use crate::variant::Variant;
+use crate::wire::bytes::parse_count;
 use crate::wire::records::{stream_bytes, LogicalExtents, SourceExtent};
 
 mod declared_contents;
@@ -356,7 +354,7 @@ fn null_pointer_atom(data: &[u8], at: usize) -> bool {
     length_prefixed_ascii(data, &mut cursor) == Some("__NULL_POINTER")
 }
 
-const LENGTH_PREFIXED_ASCII_HEADER: Option<NonZeroU32> = NonZeroU32::new(2);
+pub(crate) const LENGTH_PREFIXED_ASCII_HEADER: Option<NonZeroU32> = NonZeroU32::new(2);
 
 fn length_prefixed_ascii<'a>(data: &'a [u8], at: &mut usize) -> Option<&'a str> {
     (data.get(*at) == Some(&0x34)).then_some(())?;
@@ -733,10 +731,10 @@ const VERTEX_MARKER: &[u8; 3] = &[0x05, 0x08, 0x01];
 pub(crate) const E5_MARKER: &[u8; 3] = &[0xe5, 0x0d, 0x03];
 
 #[derive(Debug, Clone)]
-struct Extent {
+pub(crate) struct Extent {
     phys_off: u32,
     phys_len: u32,
-    trailing_word: u32,
+    pub(crate) trailing_word: u32,
 }
 
 impl Extent {
@@ -749,13 +747,13 @@ impl Extent {
 #[derive(Debug, Clone)]
 pub(crate) struct Descriptor {
     /// UTF-16LE ASCII name (`MainDataStream`, `SurfacicReps`, …).
-    name: String,
-    desc_offset: usize,
-    extents: Vec<Extent>,
+    pub(crate) name: String,
+    pub(crate) desc_offset: usize,
+    pub(crate) extents: Vec<Extent>,
 }
 
 impl Descriptor {
-    fn logical_length(&self) -> u64 {
+    pub(crate) fn logical_length(&self) -> u64 {
         self.extents
             .iter()
             .map(|extent| u64::from(extent.phys_len))
@@ -2415,165 +2413,6 @@ pub(crate) fn scan_bytes<'a>(
         scan.variant = Variant::NoGeometryStore;
     }
     Ok(scan)
-}
-
-pub(crate) fn summarize(
-    ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
-) -> Result<ContainerSummary, CodecError> {
-    struct ExtentWords<'a>(&'a [Extent]);
-    impl std::fmt::Display for ExtentWords<'_> {
-        fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            for (index, extent) in self.0.iter().enumerate() {
-                if index != 0 {
-                    out.write_str(",")?;
-                }
-                write!(out, "0x{:08x}", extent.trailing_word)?;
-            }
-            Ok(())
-        }
-    }
-    let mut entries = Vec::new();
-
-    for (directory, dir) in [
-        ("outer", scan.outer.as_ref()),
-        ("inner", scan.inner.as_ref()),
-    ] {
-        let Some(dir) = dir else { continue };
-        for d in &dir.descriptors {
-            let mut attributes = BTreeMap::new();
-            attributes.insert("directory".to_owned(), directory.to_string());
-            attributes.insert("desc_offset".to_owned(), format!("{}", d.desc_offset));
-            attributes.insert("extent_count".to_owned(), format!("{}", d.extents.len()));
-            attributes.insert(
-                "extent_words".to_owned(),
-                format!("{}", ExtentWords(&d.extents)),
-            );
-            if directory == "outer" {
-                if let Some(declaration) = scan
-                    .outer_container_declarations
-                    .iter()
-                    .find(|declaration| declaration.stream_name == d.name)
-                {
-                    attributes.insert("container_class".to_owned(), declaration.class_name.clone());
-                    attributes.insert(
-                        "container_base_class".to_owned(),
-                        declaration.base_class.clone(),
-                    );
-                    attributes.insert(
-                        "container_ordinal".to_owned(),
-                        format!("{}", declaration.ordinal),
-                    );
-                    attributes.insert(
-                        "container_data_offset".to_owned(),
-                        format!("{}", declaration.data_offset),
-                    );
-                }
-            }
-            let phys = d.logical_length();
-            let name = if d.name.is_empty() {
-                format!("{directory}-stream@{}", d.desc_offset)
-            } else {
-                d.name.clone()
-            };
-            entries.push(ContainerEntry {
-                name,
-                role: ContainerRole::Stream,
-                storage: EntryStorage::verbatim(VerbatimLabel::None, phys),
-                attributes,
-            });
-        }
-    }
-    if let Some(preview) = &scan.preview {
-        let mut attributes = BTreeMap::new();
-        if let Some(offset) = preview.file_offset {
-            attributes.insert("file_offset".to_owned(), format!("{offset}"));
-        }
-        attributes.insert("width".to_owned(), format!("{}", preview.width));
-        attributes.insert("height".to_owned(), format!("{}", preview.height));
-        attributes.insert("components".to_owned(), format!("{}", preview.components));
-        entries.push(ContainerEntry {
-            name: "CATPreview#0".to_owned(),
-            role: ContainerRole::Preview,
-            storage: EntryStorage::Compressed {
-                method: CompressionMethod::Jpeg,
-                stored: Some(u64_from_index(preview.data.len())),
-                expanded: None,
-            },
-            attributes,
-        });
-    }
-    for reference in &scan.external_references {
-        let mut attributes = BTreeMap::new();
-        attributes.insert("file_offset".to_owned(), format!("{}", reference.offset));
-        let storage = EntryStorage::framed_by(
-            VerbatimLabel::None,
-            reference.target.as_str().into(),
-            LENGTH_PREFIXED_ASCII_HEADER.ok_or_else(|| {
-                CodecError::InvalidInput("CATIA ASCII framing must be nonzero".into())
-            })?,
-        );
-        let name = reference.target.clone();
-        entries.push(ContainerEntry {
-            name,
-            role: ContainerRole::ExternalReference,
-            storage,
-            attributes,
-        });
-    }
-    for (index, segment) in scan.finjpl_segments.iter().enumerate() {
-        let mut attributes = BTreeMap::new();
-        attributes.insert("file_offset".to_owned(), format!("{}", segment.range.start));
-        attributes.insert(
-            "type_word".to_owned(),
-            format!("0x{:08x}", segment.type_word),
-        );
-        let family = match segment.kind() {
-            FinjplKind::Storage => "storage",
-            FinjplKind::ProjectFlags => "project-flags",
-            FinjplKind::Other => "other",
-        };
-        attributes.insert("family".to_owned(), family.to_string());
-        let name = match &segment.name {
-            Some(name) => name.to_owned(),
-            None => {
-                format!("FINJPL#{index}")
-            }
-        };
-        entries.push(ContainerEntry {
-            name,
-            role: ContainerRole::FinjplSegment,
-            storage: EntryStorage::verbatim(
-                VerbatimLabel::None,
-                u64_from_index(segment.range.end - segment.range.start),
-            ),
-            attributes,
-        });
-    }
-
-    let notes = notes(scan);
-
-    let matched = crate::dialect::classify(scan)?;
-    let mut losses = Vec::new();
-    let admission = crate::product::admission(
-        ctx,
-        scan.document_kind,
-        &scan.data,
-        scan.outer
-            .as_ref()
-            .map(|outer| (outer, scan.outer_container_declarations.as_slice())),
-    )?;
-    crate::product::record_losses(&mut losses, admission, scan.document_kind);
-    if let Some(loss) = crate::dialect::dialect_loss(&matched) {
-        losses.push(loss);
-    }
-    Ok(ContainerSummary::classified(
-        cadmpeg_core::dialect::DialectLayers::of(matched),
-        cadmpeg_ir::ContainerKind::V5Cfv2,
-        entries,
-        losses,
-        notes,
-    ))
 }
 
 pub(crate) fn notes(scan: &ContainerScan) -> Vec<String> {
