@@ -68,3 +68,28 @@ fn closed_loops_move_by_whole_periods_into_the_face() {
         }
     }
 }
+
+#[test]
+fn a_copy_of_a_shared_record_has_an_identity_of_its_own() {
+    let mut ir = super::super::tests::adjacent_quad_sheet();
+    let [shared, user] = [0, 1].map(|face| {
+        let face = &ir.geometry.faces[face];
+        [face.surface.as_str(), face.id.as_str()].map(str::to_owned)
+    });
+    let (_, key) = user[1].split_once('#').expect("an identity with a key");
+    let taken = super::SurfaceId::mint(format!("{}.on-{key}", shared[0])).expect("an identity");
+    ir.geometry.surfaces[1].id = taken;
+    ir.geometry.faces[1].surface = ir.geometry.faces[0].surface.clone();
+    let origins = super::unshare_carriers(&mut ir);
+    let mut ids = ir
+        .geometry
+        .surfaces
+        .iter()
+        .map(|surface| surface.id.as_str())
+        .collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), 3, "{ids:?}");
+    let written = ir.geometry.faces[1].surface.as_str();
+    assert_eq!(origins.get(written), Some(&shared[0]));
+}
