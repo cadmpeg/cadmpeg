@@ -376,6 +376,7 @@ struct DesignProjectionGaps {
     withheld_equal_ellipse_groups: usize,
     one_operand_offset_frames: usize,
     native_dimensions: usize,
+    assumed_unit_sketch_placements: usize,
     unprojected_sketch_placements: usize,
     unprojected_sketch_points: usize,
     unprojected_sketch_curves: usize,
@@ -679,6 +680,17 @@ fn design_projection_gaps(
         withheld_equal_ellipse_groups,
         one_operand_offset_frames,
         native_dimensions,
+        assumed_unit_sketch_placements: native
+            .design_sketch_placements
+            .iter()
+            .filter(|placement| projected_sketch_refs.contains(placement.id.as_str()))
+            .filter(|placement| {
+                matches!(
+                    placement.frame.form(),
+                    cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeLegacy325(_)
+                ) && placement.transform()[..3].iter().any(|row| row[3] != 0.0)
+            })
+            .count(),
         unprojected_sketch_placements: native
             .design_sketch_placements
             .iter()
@@ -1370,6 +1382,14 @@ fn report_design_projection_gaps(
         format_args!(
             "{} sketch dimension(s) retain native operands because no unique neutral dimension was resolved.",
             gaps.native_dimensions
+        ),
+    )?;
+    push(
+        F3dLossCode::SketchPlacementUnitAssumed,
+        gaps.assumed_unit_sketch_placements,
+        format_args!(
+            "{} Sketch placement frame(s) of 325 bytes have a translation that is read in centimetres.",
+            gaps.assumed_unit_sketch_placements
         ),
     )?;
     push(
@@ -2149,17 +2169,19 @@ impl<'a> F3dDecodeSession<'a> {
             }
         }
         for brep in container::history_breps(scan) {
-            let bytes = scan.entry_bytes(&brep.name)?;
-            let Some(start) =
-                crate::history::partition_start(bytes).filter(|_| !brep.empty_history)
-            else {
+            let start = scan.with_entry_bytes(&brep.name, |bytes| {
+                Ok(crate::history::partition_start(bytes)
+                    .filter(|_| !brep.empty_history)
+                    .map(|start| (start, bytes.len())))
+            })?;
+            let Some((start, len)) = start else {
                 continue;
             };
             self.given_up.push(scan.give_up_entry_span(
                 self.ctx,
                 &brep.name,
                 design_intent::HISTORY_PART,
-                start..bytes.len(),
+                start..len,
                 [ArenaClass::Design],
                 (cause, error()),
             )?);
@@ -3068,6 +3090,7 @@ pub(crate) struct StandalonePrepared<'a> {
     body_tails: ProjectionTails,
     histories: Result<crate::design_v11::states::HistoryBreps<'a>, CodecError>,
     annotation_streams: std::collections::HashMap<String, StreamHandle>,
+    history_pool: std::sync::Arc<crate::archive_pool::HistoryArchivePool>,
 }
 
 pub(crate) fn start_standalone<'h>(
@@ -3115,6 +3138,7 @@ pub(crate) fn start_standalone<'h>(
         body_tails,
         histories,
         annotation_streams,
+        history_pool: std::sync::Arc::clone(scan.history_pool()),
     })
 }
 
@@ -3130,24 +3154,27 @@ pub(crate) fn finish_standalone(
         body_tails,
         histories,
         annotation_streams,
+        history_pool,
     } = prepared;
     let pre_compact: Option<PreCompactHook> =
         (!full_native).then_some(compact_root_source_backed_for_states);
-    let mut decoded = project_document(
-        ctx,
-        token,
-        decoded,
-        body_tails,
-        crate::design_v11::states::HistorySource::Standalone(&histories),
-        pre_compact,
-    )?;
+    let mut decoded = crate::archive_pool::with_active_pool(&history_pool, "", || {
+        project_document(
+            ctx,
+            token,
+            decoded,
+            body_tails,
+            crate::design_v11::states::HistorySource::Standalone(&histories),
+            pre_compact,
+        )
+    })?;
     drop(histories);
     decoded.clear_projection_inputs();
     if ctx.wants_native("f3d")
         || ctx.wants(Product::ModelingHistory)
         || ctx.wants(Product::StoredStates)
     {
-        decoded.retain_image(source_image)?;
+        decoded.retain_image_with_ctx(ctx, source_image, None)?;
     }
     if !full_native {
         compact_source_backed_native_with_streams(
@@ -3177,15 +3204,18 @@ pub(crate) fn decode_scanned_single(
         body_tails.as_deref().unwrap_or(&[]),
         Some(&decoded.scope_histories),
     );
-    let mut decoded = project_document(
-        ctx,
-        token,
-        decoded,
-        body_tails,
-        crate::design_v11::states::HistorySource::Member(scan),
-        None,
-    )?;
-    decoded.retain_image(scan.source_image)?;
+    let mut decoded =
+        crate::archive_pool::with_active_pool(scan.history_pool(), scan.pool_scope(), || {
+            project_document(
+                ctx,
+                token,
+                decoded,
+                body_tails,
+                crate::design_v11::states::HistorySource::Member(scan),
+                None,
+            )
+        })?;
+    decoded.retain_image_with_ctx(ctx, scan.source_image, scan.source_image_arc.as_ref())?;
     Ok(decoded.into_decoded())
 }
 
@@ -3402,7 +3432,7 @@ pub(crate) fn decode_archive_member<'a>(
         Some(&decoded.scope_histories),
     );
     decoded.tail_nodes = tail_nodes;
-    decoded.retain_image(scan.source_image)?;
+    decoded.retain_image_with_ctx(ctx, scan.source_image, scan.source_image_arc.as_ref())?;
     decoded.operation_poses = crate::xref_compose::operation_pose::collect(
         ctx,
         token,
@@ -4534,9 +4564,16 @@ impl AuthoredDecoded {
         self.joints = Vec::new();
     }
 
-    fn retain_image(&mut self, bytes: &[u8]) -> Result<(), CodecError> {
-        self.source_fidelity
-            .retain_unknown_records("f3d", [preserve_source_image(bytes)])?;
+    fn retain_image_with_ctx(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        bytes: &[u8],
+        member_arc: Option<&std::sync::Arc<[u8]>>,
+    ) -> Result<(), CodecError> {
+        self.source_fidelity.retain_unknown_records(
+            "f3d",
+            [preserve_source_image_with_ctx(ctx, bytes, member_arc)],
+        )?;
         self.source_fidelity.mark_untyped(
             cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID,
             std::mem::take(&mut self.untyped),
@@ -4736,11 +4773,23 @@ fn file_definition(
     }
 }
 
-pub(crate) fn preserve_source_image(bytes: &[u8]) -> UnknownRecord {
+pub(crate) fn preserve_source_image_with_ctx(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    member_arc: Option<&std::sync::Arc<[u8]>>,
+) -> UnknownRecord {
+    let shared = member_arc
+        .filter(|arc| std::ptr::eq(bytes.as_ptr(), arc.as_ptr()) && bytes.len() == arc.len())
+        .or_else(|| {
+            ctx.source_image().filter(|arc| {
+                std::ptr::eq(bytes.as_ptr(), arc.as_ptr()) && bytes.len() == arc.len()
+            })
+        })
+        .map_or_else(|| std::sync::Arc::from(bytes), std::sync::Arc::clone);
     UnknownRecord::retained_arc(
         cadmpeg_f3d_native::ids::file_source_image_id(),
         0,
-        std::sync::Arc::from(bytes),
+        shared,
         Vec::new(),
     )
 }
@@ -6338,9 +6387,11 @@ fn try_decode_brep(
         Ok(header) => header,
         Err(failure) => return Ok((Err(failure), None)),
     };
-    let bytes = match solved {
-        Some(bytes) => bytes,
-        None => scan.entry_bytes(&brep_entry.name)?,
+    let Some(bytes) = solved else {
+        return scan.with_entry_bytes(&brep_entry.name, |bytes| {
+            decode_asm_stream(ctx, &brep_entry.name, bytes, header, 1)
+                .map(|decoded| (decoded, None))
+        });
     };
     decode_asm_stream(ctx, &brep_entry.name, bytes, header, 1).map(|decoded| (decoded, None))
 }

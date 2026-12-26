@@ -183,6 +183,24 @@ pub(super) fn resolve_group(
     resolve(&regions, sketch, resolution, coincident)
 }
 
+/// The stored regions of `group` whose rings close with their stored pieces.
+pub(super) fn closed_regions(
+    group: &DesignConstructionOperandGroup,
+    path: &EntitySelectionPathResolution<'_>,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Vec<SketchProfileRegion>, CodecError> {
+    let stored = native_stream(&group.id)
+        .and_then(|stream| profile_curve_selection_curves(group, stream, path, true))
+        .filter(|(owner, _)| *owner == sketch.id)
+        .and_then(|(_, named)| group_regions(group, path.profile_curves, named));
+    let mut closed = Vec::new();
+    for rings in stored.iter().flatten() {
+        closed.extend(region(rings, sketch, resolution, Coincident::Refused)?);
+    }
+    Ok(closed)
+}
+
 /// The rings of each region that the profile curve selections of `group`
 /// store. `named` has the curve of each entry in stored order. `None` when a
 /// region has no reading or two exteriors, or its further regions leave out a

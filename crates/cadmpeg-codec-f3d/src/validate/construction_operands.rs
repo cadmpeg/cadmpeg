@@ -185,10 +185,9 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                         records::topology::construction::DesignConstructionOperandRole::ExtrudeBodiesA
                         | records::topology::construction::DesignConstructionOperandRole::ExtrudeBodiesB => true,
                         records::topology::construction::DesignConstructionOperandRole::ExtrudeProfile => {
-                            scope.extrude_profile().is_none_or(|profile| {
-                                group.members().first().map(|member| &member.value)
-                                    == Some(&profile.record_index)
-                            })
+                            scope
+                                .extrude_profile()
+                                .is_none_or(|profile| group.has_member(profile.record_index))
                         }
                         records::topology::construction::DesignConstructionOperandRole::ExtrudeFaces {
                             encoding,
