@@ -3918,6 +3918,9 @@ fills missing trim and loop boxes from the C2 curves after topology loading;
 they do not replace the ordered topology or the C3-derived vertex positions.
 The render and analysis mesh sides are optional caches. A malformed or wrong-
 class present mesh is discarded while the Brep topology remains transferable.
+A face without a loop, or with a loop that has no trim on an edge, is dropped
+alone with a loss. The other faces stay. A face of a V1 shell that does not
+read is also dropped alone.
 The outer flag is a legacy solid hint: the source reader sets its runtime
 `m_is_solid` cache to outward-solid only when the flag is 1 and the completed
 Brep passes `IsSolid()`. CADIR does not promote that conditional cache to a

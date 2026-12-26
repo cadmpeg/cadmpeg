@@ -1758,7 +1758,7 @@ impl LegacyBrepReader<'_, '_> {
             }
             None => {}
         }
-        self.glue(RawTrimKind::Seam, first_trim, &seams);
+        self.glue(RawTrimKind::Seam, first_trim, &seams, &[]);
         self.brep.faces.push(RawBrepFace {
             index,
             loops,
@@ -1790,21 +1790,53 @@ impl LegacyBrepReader<'_, '_> {
                 "V1 shell face count exceeds the remaining bytes".to_string(),
             ));
         }
-        for _ in 0..face_count {
+        let mut given_up = Vec::new();
+        for position in 0..face_count {
             let face = nested_chunk(self.data, &mut reader, TCODE_LEGACY_FAC)?;
-            self.face(face.body())?;
+            let first_curve = self.edge_curves.len();
+            let first_trim = self.brep.trims.len();
+            let first_loop = self.brep.loops.len();
+            let first_face = self.brep.faces.len();
+            match self.face(face.body()) {
+                Ok(()) => {}
+                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                Err(error) => {
+                    self.edge_curves.truncate(first_curve);
+                    self.brep.c3.truncate(first_curve);
+                    self.brep.c2.truncate(first_trim);
+                    self.brep.trims.truncate(first_trim);
+                    self.brep.loops.truncate(first_loop);
+                    self.brep.surfaces.truncate(first_face);
+                    self.warnings.push_coded(
+                        RhinoLossCode::TopologyBrepFallback,
+                        format_args!("face {position} of the V1 shell was given up: {error}"),
+                    );
+                    given_up.push(first_trim);
+                }
+            }
         }
-        self.glue(RawTrimKind::Mated, 0, &mates);
+        if self.brep.faces.is_empty() {
+            return Err(CodecError::malformed("no face of the V1 shell was read"));
+        }
+        self.glue(RawTrimKind::Mated, 0, &mates, &given_up);
         Ok(())
     }
 
-    fn glue(&mut self, kind: RawTrimKind, first: usize, mates: &[usize]) {
+    /// Gives both trims of each stored pair one edge. `given_up` holds the trim
+    /// position of each face that was not read. The trims of one such face are
+    /// the ones that the list counts and the record does not hold.
+    fn glue(&mut self, kind: RawTrimKind, first: usize, mates: &[usize], given_up: &[usize]) {
         let trims = &mut self.brep.trims;
-        let glued = (first..trims.len())
+        let mut glued = (first..trims.len())
             .filter(|index| trims[*index].trim_type == kind)
+            .map(Some)
             .collect::<Vec<_>>();
         if mates.is_empty() {
             return;
+        }
+        if let ([gap], Some(missing)) = (given_up, mates.len().checked_sub(glued.len())) {
+            let start = glued.partition_point(|index| *index < Some(*gap));
+            glued.splice(start..start, std::iter::repeat_n(None, missing));
         }
         if mates.len() != glued.len() {
             self.warnings.push(format_args!(
@@ -1815,7 +1847,7 @@ impl LegacyBrepReader<'_, '_> {
             return;
         }
         for (index, mate) in glued.iter().zip(mates) {
-            let Some(mate) = glued.get(*mate) else {
+            let (Some(index), Some(Some(mate))) = (index, glued.get(*mate)) else {
                 continue;
             };
             let edge = match (trims[*index].edge, trims[*mate].edge) {
@@ -1867,16 +1899,16 @@ fn legacy_brep(
     }
     let LegacyBrepReader {
         mut brep,
-        edge_curves,
-        warnings,
+        mut edge_curves,
+        mut warnings,
         ..
     } = reader;
-    (brep.vertices, brep.edges) = crate::brep::legacy_topology(
+    crate::brep::legacy_topology(
         ctx,
         chunk.header_start,
-        &edge_curves,
-        &brep.loops,
-        &mut brep.trims,
+        &mut edge_curves,
+        &mut brep,
+        &mut warnings,
     )
     .map_err(geometry_error)?;
     let brep = ValidatedRawBrep::try_new(brep).map_err(geometry_error)?;
@@ -3385,6 +3417,14 @@ mod tests {
     }
 
     fn legacy_face_archive_in(boundary_type: i32, trims: &[Vec<u8>], glue: &[u16]) -> Vec<u8> {
+        let mut archive = crate::chunks::MAGIC.to_vec();
+        archive.extend(*b"       1");
+        archive.extend(chunk(TCODE_COMMENT, b"legacy face"));
+        archive.extend(legacy_face(Some((boundary_type, trims)), glue));
+        archive
+    }
+
+    fn legacy_boundary(boundary_type: i32, trims: &[Vec<u8>]) -> Vec<u8> {
         let mut boundary = (i32::try_from(trims.len()).expect("fixture value fits i32"))
             .to_le_bytes()
             .to_vec();
@@ -3393,13 +3433,16 @@ mod tests {
             boundary.extend(value.to_le_bytes());
         }
         boundary.extend(trims.concat());
-        let boundary = legacy_chunk(
+        legacy_chunk(
             TCODE_LEGACY_BND,
             &legacy_chunk(TCODE_LEGACY_BNDSTUFF, &boundary),
-        );
+        )
+    }
+
+    fn legacy_face(boundary: Option<(i32, &[Vec<u8>])>, glue: &[u16]) -> Vec<u8> {
         let mut face = 0_i32.to_le_bytes().to_vec();
         face.extend(0_i32.to_le_bytes());
-        face.extend(3_i32.to_le_bytes());
+        face.extend((if boundary.is_some() { 3_i32 } else { 1 }).to_le_bytes());
         for value in [0.0_f64, 0.0, 0.0, 1.0, 1.0, 0.0] {
             face.extend(value.to_le_bytes());
         }
@@ -3408,26 +3451,29 @@ mod tests {
             face.extend(value.to_le_bytes());
         }
         face.extend(legacy_surface());
-        face.extend(boundary);
-        let face = legacy_chunk(
+        if let Some((boundary_type, trims)) = boundary {
+            face.extend(legacy_boundary(boundary_type, trims));
+        }
+        legacy_chunk(
             TCODE_LEGACY_FAC,
             &legacy_chunk(TCODE_LEGACY_FACSTUFF, &face),
-        );
-        let mut archive = crate::chunks::MAGIC.to_vec();
-        archive.extend(*b"       1");
-        archive.extend(chunk(TCODE_COMMENT, b"legacy face"));
-        archive.extend(face);
-        archive
+        )
     }
 
-    fn legacy_face_archive() -> Vec<u8> {
+    fn legacy_square_trims(flags: u8) -> Vec<Vec<u8>> {
         let corners = [
             [0.0_f64, 0.0, 0.0],
             [1.0, 0.0, 0.0],
             [1.0, 1.0, 0.0],
             [0.0, 1.0, 0.0],
         ];
-        legacy_face_archive_with(&corners, &[1, 1, 1, 1], &[])
+        (0..4)
+            .map(|index| legacy_trim(corners[index], corners[(index + 1) % 4], flags))
+            .collect()
+    }
+
+    fn legacy_face_archive() -> Vec<u8> {
+        legacy_face_archive_of(&legacy_square_trims(1), &[])
     }
 
     #[test]
@@ -3467,31 +3513,18 @@ mod tests {
         assert_eq!(channel.data(), expected);
     }
 
-    fn legacy_shell_archive() -> Vec<u8> {
-        let face_archive = legacy_face_archive();
-        let comment = chunk_at(
-            &face_archive,
-            32,
-            face_archive.len(),
-            ArchiveVersion::V1,
-            false,
-        )
-        .expect("comment chunk");
-        let face = chunk_at(
-            &face_archive,
-            comment.next_offset(),
-            face_archive.len(),
-            ArchiveVersion::V1,
-            false,
-        )
-        .expect("face chunk");
+    fn legacy_shell_archive(faces: &[Vec<u8>]) -> Vec<u8> {
         let mut shell = 1_i32.to_le_bytes().to_vec();
-        shell.extend(1_i32.to_le_bytes());
+        shell.extend(
+            i32::try_from(faces.len())
+                .expect("fixture value fits i32")
+                .to_le_bytes(),
+        );
         for value in [0.0_f64, 0.0, 0.0, 1.0, 1.0, 0.0] {
             shell.extend(value.to_le_bytes());
         }
         shell.extend(0_i32.to_le_bytes());
-        shell.extend_from_slice(&face_archive[face.range()]);
+        shell.extend(faces.concat());
         let shell = legacy_chunk(
             TCODE_LEGACY_SHL,
             &legacy_chunk(TCODE_LEGACY_SHLSTUFF, &shell),
@@ -3982,7 +4015,10 @@ mod tests {
 
     #[test]
     fn v1_legacy_shell_decodes_nested_faces() {
-        let result = sealed_v1(&legacy_shell_archive(), "valid V1 shell archive");
+        let result = sealed_v1(
+            &legacy_shell_archive(&[legacy_face(Some((0, &legacy_square_trims(1))), &[])]),
+            "valid V1 shell archive",
+        );
         assert_eq!(
             result.ir().geometry.bodies.len(),
             1,
@@ -3994,6 +4030,39 @@ mod tests {
         let report = cadmpeg_ir::validate::validate_neutral(result.ir())
             .expect("validate the neutral model");
         assert!(report.is_ok(), "{report:?}");
+    }
+
+    #[test]
+    fn v1_shell_gives_up_only_the_faces_that_do_not_read() {
+        let whole = legacy_square_trims(1);
+        let unedged = legacy_square_trims(0);
+        let good = legacy_face(Some((0, &whole)), &[]);
+        for (case, bad) in [
+            ("no boundary", legacy_face(None, &[])),
+            ("no edge", legacy_face(Some((0, &unedged)), &[])),
+            ("no trim", legacy_face(Some((0, &[])), &[])),
+            ("no outer boundary", legacy_face(Some((1, &whole)), &[])),
+        ] {
+            for faces in [[bad.clone(), good.clone()], [good.clone(), bad]] {
+                let result = sealed_v1(&legacy_shell_archive(&faces), case);
+                let geometry = &result.ir().geometry;
+                assert_eq!(geometry.faces.len(), 1, "{case}: {:?}", result.report());
+                assert_eq!(geometry.edges.len(), 4, "{case}");
+                assert_eq!(geometry.surfaces.len(), 1, "{case}");
+                let given_up = result
+                    .report()
+                    .losses
+                    .iter()
+                    .filter(|loss| {
+                        loss.code.local_code() == RhinoLossCode::TopologyBrepFallback.code()
+                    })
+                    .count();
+                assert_eq!(given_up, 1, "{case}: {:?}", result.report());
+                let report = cadmpeg_ir::validate::validate_neutral(result.ir())
+                    .expect("validate the neutral model");
+                assert!(report.is_ok(), "{case}: {report:?}");
+            }
+        }
     }
 
     #[test]
