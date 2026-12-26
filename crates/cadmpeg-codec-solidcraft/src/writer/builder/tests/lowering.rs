@@ -370,6 +370,7 @@ fn history_step_fallback_reports_the_freeze_boundary() {
     assert!(report.losses.iter().any(|loss| {
         loss.code == crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.kind()
             && loss.message.contains(base.id.as_str())
+            && loss.message.contains("Import1")
     }));
 }
 

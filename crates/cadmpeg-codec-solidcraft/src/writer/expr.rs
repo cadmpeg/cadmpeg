@@ -183,8 +183,19 @@ const FULL_TURN_BAND_DEG: f64 = 1.0e-9;
 // SolidCraft rejects a pattern step from this length on.
 const STEP_BOUND_MM: f64 = 1.0e9;
 
-pub(super) fn is_full_turn(angle: f64) -> bool {
+fn is_full_turn(angle: f64) -> bool {
     (angle.abs() - TAU).abs() <= FULL_TURN_ROUNDING
+}
+
+/// A literal angle, in radians, with a full turn made exact. `SolidCraft`
+/// evaluates a bound angle itself, so only [`turn_degrees`] says how it reads
+/// one.
+pub(super) fn rounded_turn(angle: f64) -> f64 {
+    if is_full_turn(angle) {
+        TAU.copysign(angle)
+    } else {
+        angle
+    }
 }
 
 /// The degrees of `angle`, in radians, over which a circular pattern spreads
@@ -260,6 +271,15 @@ mod tests {
     use super::*;
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::expr::{parse, ExpressionDialect, Neutral};
+
+    #[test]
+    fn a_literal_near_a_full_turn_is_one_and_a_bound_angle_there_is_not() {
+        let near = 6.283_185_307;
+        assert_eq!(turn_degrees(rounded_turn(near)), Some(360.0));
+        assert_eq!(turn_degrees(rounded_turn(-near)), Some(-360.0));
+        assert!(turn_degrees(near).unwrap() < 360.0);
+        assert_eq!(turn_degrees(rounded_turn(7.0)), None);
+    }
 
     #[test]
     fn a_pitch_becomes_the_total_that_the_record_divides() {

@@ -16,7 +16,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::scalar::{Angle, Length};
 use serde_json::Value;
 
-use super::expr::{is_full_turn, parts_copies, pitch_total, turn_degrees};
+use super::expr::{parts_copies, pitch_total, rounded_turn, turn_degrees};
 use super::lower::Lineage;
 use super::planes::{fixed, has_native_options};
 
@@ -150,28 +150,20 @@ fn path_curves(
     let Picks::Named(picks) = &path.picks else {
         return Err(refuse("has a pattern path that was not read"));
     };
-    let sketch = path
-        .sketch(&ir.design.sketch_entities)
-        .ok_or_else(|| refuse("has a pattern path outside one sketch"))?;
-    let unwritten = || refuse("has a pattern path on a curve that is not written");
-    let entities = lineage.sketches.get(sketch).ok_or_else(unwritten)?;
-    let owner = ir.design.sketches.iter().find(|item| &item.id == sketch);
-    let id = owner
-        .and_then(|sketch| lineage.features.get(&sketch.owner))
-        .ok_or_else(unwritten)?;
+    let (_, entities, id) = super::extrude::picked_sketch(ir, lineage, path).map_err(refuse)?;
     let curves = picks.as_slice().iter().map(|pick| match &pick.target {
         PickTarget::SketchEntity(entity) if pick.context.is_none() && pick.domain.is_none() => {
             let curve = entities
                 .0
                 .get(entity)
                 .and_then(|entry| entry.curve_id.clone());
-            curve.ok_or_else(unwritten)
+            curve.ok_or_else(|| refuse("has a pattern path on a curve that is not written"))
         }
         _ => Err(refuse(
             "has a pattern path that is no chain of whole curves",
         )),
     });
-    Ok((*id, curves.collect::<Result<_, _>>()?))
+    Ok((id, curves.collect::<Result<_, _>>()?))
 }
 
 fn inactive_linear(linear: &LinearRun) -> bool {
@@ -307,15 +299,17 @@ pub(super) fn pattern(
                 .ok_or_else(|| refuse("has an unresolved pattern axis"))?;
             let origin = axis.origin.get();
             let direction = cadmpeg_ir::math::Vector3::from(axis.direction);
-            let within = |span: f64| match turn_degrees(span) {
-                Some(_) => Ok(()),
-                None => Err(refuse("has a pattern angle that is no part of one turn")),
+            let turn = |angle: f64| {
+                turn_degrees(angle)
+                    .ok_or_else(|| refuse("has a pattern angle that is no part of one turn"))
             };
             let total = |angle: f64| {
-                if is_full_turn(angle) {
-                    return Ok(format!("{} deg", 360.0_f64.copysign(angle)));
-                }
-                within(angle).map(|()| format!("{angle} rad"))
+                let degrees = turn(rounded_turn(angle))?;
+                Ok::<_, CodecError>(if degrees.abs() < 360.0 {
+                    format!("{angle} rad")
+                } else {
+                    format!("{degrees} deg")
+                })
             };
             let angle =
                 |value| super::expr::dimension(value, &lineage.parameters, Angle::get, " rad");
@@ -329,7 +323,7 @@ pub(super) fn pattern(
                     let value = span
                         .as_ref()
                         .and_then(|span| ir.dimension_value(span).ok()?);
-                    value.map_or(Ok(()), |value| within(value.get()))?;
+                    value.map(|value| turn(value.get())).transpose()?;
                     (count(c.as_ref())?, angle(span.as_ref())?)
                 }
                 Spacing::Pitch {
@@ -350,7 +344,7 @@ pub(super) fn pattern(
                     )
                     .ok_or_else(|| refuse("has a pattern with an instance on its seed"))?;
                     let angle = match expression {
-                        Some(expression) => within(sum).map(|()| expression)?,
+                        Some(expression) => turn(sum).map(|_| expression)?,
                         None => total(sum)?,
                     };
                     (quantity, angle)

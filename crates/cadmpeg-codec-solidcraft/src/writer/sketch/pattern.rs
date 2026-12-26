@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Map a complete indexed grid or turn to the copy relations used on rebuild.
 
-use super::super::expr::{is_full_turn, parts_copies, pitch_total, turn_degrees};
+use super::super::expr::{parts_copies, pitch_total, rounded_turn, turn_degrees};
 use super::{
     configured_value, indexed_point, point_id, push_named, refuse, scalar, unit_direction, weld,
     welded, Construct, EntityIndices, SketchEntityMap,
@@ -152,8 +152,8 @@ fn layout(
                 (total, expression) = pitch_total((n, binding.as_deref()), (total, expression))
                     .ok_or_else(unspoken)?;
             }
-            if expression.is_none() && is_full_turn(total) {
-                total = std::f64::consts::TAU.copysign(total);
+            if expression.is_none() {
+                total = rounded_turn(total);
             }
             let degrees = turn_degrees(total).ok_or_else(unspoken)?;
             let full = degrees.abs() >= 360.0;
