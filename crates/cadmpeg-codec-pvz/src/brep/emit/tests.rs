@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -13,7 +14,7 @@ use cadmpeg_ir::ids::BodyId;
 use super::{emit, emit_with_work, Sink};
 use crate::brep::model::{CurveGeometry, ExactModel};
 use crate::loss::PvzLossCode;
-use crate::test_support::exact::{cube_stream, Stream, CUBE_SIZE};
+use crate::test_support::exact::{cube_and_sheet_stream, cube_stream, Stream, CUBE_SIZE};
 
 fn emit_stream(stream: Stream) -> (CadIr, Vec<LossNote>, Vec<BodyId>) {
     emit_stream_with(stream, None)
@@ -28,6 +29,15 @@ fn emit_edited(
     work: Option<usize>,
     edit: impl FnOnce(&mut ExactModel),
 ) -> (CadIr, Vec<LossNote>, Vec<BodyId>) {
+    try_emit(stream, work, edit).unwrap()
+}
+
+/// As [`emit_edited`], with the refusal of the stream.
+fn try_emit(
+    stream: Stream,
+    work: Option<usize>,
+    edit: impl FnOnce(&mut ExactModel),
+) -> Result<(CadIr, Vec<LossNote>, Vec<BodyId>), CodecError> {
     let id = stream.id();
     let bytes = stream.finish();
     let arena = DecodeArena::new();
@@ -50,10 +60,9 @@ fn emit_edited(
     let body = match work {
         Some(work) => emit_with_work(&ctx, &model, &scope, &mut sink, work),
         None => emit(&ctx, &model, &scope, &mut sink),
-    }
-    .unwrap();
+    }?;
     ir.finalize();
-    (ir, losses, body)
+    Ok((ir, losses, body))
 }
 
 #[test]
@@ -127,9 +136,11 @@ fn faces_without_loops_are_left_out() {
         (ir.geometry.faces.len(), ir.geometry.surfaces.len()),
         (6, 6)
     );
-    assert!(losses
+    let note = losses
         .iter()
-        .any(|note| note.code == PvzLossCode::ExactFaceUnboundedOmitted.kind()));
+        .find(|note| note.code == PvzLossCode::ExactFaceUnboundedOmitted.kind())
+        .unwrap();
+    assert_eq!(note.count, Some(1));
     let mut lone = Stream::new(true);
     lone.plane([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
     let (ir, _, body) = emit_stream(lone);
@@ -497,4 +508,223 @@ fn face_side_of_an_open_sheet_is_a_gauge() {
     let (ir, losses, _) = emit_stream(square_face(&[0, 1, 2, 3]));
     assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Sheet);
     assert!(reports(&losses, PvzLossCode::ExactFaceSideGauge));
+}
+
+#[test]
+fn unknown_head_bits_are_named_and_the_face_is_kept() {
+    let mut stream = square_face(&[0, 1, 2, 3]);
+    let surface = stream
+        .payload()
+        .u8(5)
+        .u8(0x40)
+        .u8(0x02)
+        .scalars(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])
+        .u8(0)
+        .bytes();
+    let pcurve = stream
+        .payload()
+        .u8(5)
+        .u8(0x10)
+        .scalars(&[0.0, 0.01, 0.0, -0.01])
+        .u8(0)
+        .bytes();
+    stream.replace_record(crate::layout::token::EXACT_SURFACE, 0, &surface);
+    stream.replace_record(crate::layout::token::EXACT_PCURVE, 3, &pcurve);
+    let (ir, losses, _) = emit_stream(stream);
+    assert_eq!(ir.geometry.faces.len(), 1);
+    let notes: Vec<&LossNote> = losses
+        .iter()
+        .filter(|note| note.code == PvzLossCode::ExactHeadBitsUnknown.kind())
+        .collect();
+    let [note] = notes.as_slice() else {
+        panic!("one note: {losses:?}");
+    };
+    assert_eq!(note.count, Some(2));
+
+    let (_, losses, _) = emit_stream(square_face(&[0, 1, 2, 3]));
+    assert!(!reports(&losses, PvzLossCode::ExactHeadBitsUnknown));
+}
+
+/// The one note of `losses` that gives up a record.
+fn given_up(losses: &[LossNote]) -> &LossNote {
+    let notes: Vec<&LossNote> = losses
+        .iter()
+        .filter(|note| cadmpeg_ir::unknown::part::gives_up(&note.code))
+        .collect();
+    let [note] = notes.as_slice() else {
+        panic!("one give-up: {losses:?}");
+    };
+    note
+}
+
+#[test]
+fn a_face_with_an_undefined_loop_marker_opens_the_solid_and_is_named() {
+    let mut stream = cube_stream(true, [false; 6], [false; 6]);
+    stream.set_loop_marker(2, -1);
+    let (ir, losses, bodies) = emit_stream(stream);
+    let geometry = &ir.geometry;
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(geometry.bodies[0].kind, BodyKind::Sheet);
+    assert_eq!((geometry.faces.len(), geometry.shells.len()), (5, 1));
+    assert_eq!((geometry.edges.len(), geometry.coedges.len()), (12, 20));
+    let note = given_up(&losses);
+    assert_eq!(
+        note.code,
+        cadmpeg_ir::unknown::part::record_undecoded_kind()
+    );
+    assert!(!reports(&losses, PvzLossCode::ExactFaceUnboundedOmitted));
+    let findings = serious_findings(&ir);
+    assert!(findings.is_empty(), "{findings:?}");
+}
+
+#[test]
+fn a_left_out_face_beside_a_closed_solid_leaves_the_solid_closed() {
+    let mut stream = cube_and_sheet_stream(true);
+    stream.set_loop_marker(6, -7);
+    let (ir, losses, bodies) = emit_stream(stream);
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
+    assert_eq!((ir.geometry.faces.len(), ir.geometry.edges.len()), (6, 12));
+    assert!(cadmpeg_ir::unknown::part::gives_up(&given_up(&losses).code));
+}
+
+#[test]
+fn a_member_whose_only_face_is_left_out_has_no_exact_body() {
+    let mut stream = square_face(&[0, 1, 2, 3]);
+    stream.set_loop_marker(0, -1);
+    let (ir, losses, bodies) = emit_stream(stream);
+    assert!(bodies.is_empty());
+    assert!(ir.geometry.faces.is_empty() && ir.geometry.edges.is_empty());
+    assert!(cadmpeg_ir::unknown::part::gives_up(&given_up(&losses).code));
+    assert!(!reports(&losses, PvzLossCode::ExactFaceUnboundedOmitted));
+}
+
+#[test]
+fn each_face_without_a_loop_is_named_with_its_surface() {
+    let mut stream = Stream::new(true);
+    stream.plane([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    stream.cylinder(
+        [0.0; 3],
+        [0.01, 0.0, 0.0],
+        [0.0, 0.01, 0.0],
+        [0.0, 0.0, 1.0],
+    );
+    stream.singular_use(0, [0.0, 1.0]);
+    stream.line_edge([0.0; 3], [0.01, 0.0, 0.0]);
+    let (_, losses, bodies) = emit_stream(stream);
+    assert!(bodies.is_empty());
+    let [note] = losses.as_slice() else {
+        panic!("one note: {losses:?}");
+    };
+    assert_eq!(note.code, PvzLossCode::ExactFaceUnboundedOmitted.kind());
+    assert_eq!(note.count, Some(2));
+}
+
+/// The cube with record `index` of `tag` cut to its two head bytes.
+fn cube_with_cut_record(tag: u8, index: usize) -> (CadIr, Vec<LossNote>) {
+    let mut stream = cube_stream(true, [false; 6], [false; 6]);
+    stream.replace_record(tag, index, &[5, 0]);
+    let (ir, losses, bodies) = emit_stream(stream);
+    let geometry = &ir.geometry;
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(geometry.bodies[0].kind, BodyKind::Solid);
+    assert_eq!(
+        (
+            geometry.faces.len(),
+            geometry.edges.len(),
+            geometry.vertices.len(),
+            geometry.coedges.len()
+        ),
+        (6, 12, 8, 24)
+    );
+    let note = given_up(&losses);
+    assert_eq!(
+        note.code,
+        cadmpeg_ir::unknown::part::record_unreadable_kind()
+    );
+    (ir, losses)
+}
+
+#[test]
+fn a_surface_record_that_does_not_read_costs_the_surface_of_its_face_only() {
+    let (ir, losses) = cube_with_cut_record(crate::layout::token::EXACT_SURFACE, 2);
+    let untyped = ir
+        .geometry
+        .surfaces
+        .iter()
+        .filter(|surface| {
+            matches!(
+                surface.geometry,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+            )
+        })
+        .count();
+    assert_eq!((ir.geometry.surfaces.len(), untyped), (6, 1));
+    assert!(cadmpeg_ir::unknown::part::gives_up(&given_up(&losses).code));
+}
+
+#[test]
+fn an_edge_record_that_does_not_read_costs_the_curve_of_its_edge_only() {
+    let (ir, losses) = cube_with_cut_record(crate::layout::token::EXACT_EDGE_CURVE, 3);
+    assert_eq!(ir.geometry.curves.len(), 11);
+    assert!(cadmpeg_ir::unknown::part::gives_up(&given_up(&losses).code));
+}
+
+#[test]
+fn a_pcurve_record_that_does_not_read_costs_the_pcurve_of_its_coedge_only() {
+    let (ir, losses) = cube_with_cut_record(crate::layout::token::EXACT_PCURVE, 7);
+    assert_eq!(ir.geometry.pcurves.len(), 23);
+    let gauges: Vec<&LossNote> = losses
+        .iter()
+        .filter(|note| note.code == PvzLossCode::ExactFaceSideGauge.kind())
+        .collect();
+    assert_eq!(gauges.len(), 1, "{losses:?}");
+    assert!(cadmpeg_ir::unknown::part::gives_up(&given_up(&losses).code));
+}
+
+/// Without an edge curve, the pcurve images place the vertices.
+#[test]
+fn vertices_without_an_edge_curve_lie_at_the_pcurve_images() {
+    let undefined = |model: &mut ExactModel| {
+        for edge in &mut model.edges {
+            edge.geometry = CurveGeometry::Undefined { curve_type: 5 };
+        }
+    };
+    let cube = || cube_stream(true, [false; 6], [false; 6]);
+    let corners = |ir: &CadIr| {
+        let mut corners: Vec<[i64; 3]> = ir
+            .geometry
+            .points
+            .iter()
+            .map(|point| {
+                let point = point.position().get();
+                [point.x, point.y, point.z].map(|value| {
+                    cadmpeg_core::convert::truncate_f64_to_i64((value * 1000.0).round()).unwrap()
+                })
+            })
+            .collect();
+        corners.sort_unstable();
+        corners
+    };
+    let (expected, _, _) = emit_stream(cube());
+    let (ir, _, _) = emit_edited(cube(), None, undefined);
+    assert_eq!(ir.geometry.points.len(), 8);
+    assert_eq!(corners(&ir), corners(&expected));
+}
+
+/// A vertex that nothing places refuses the stream; it does not go to the
+/// origin.
+#[test]
+fn a_vertex_without_a_position_refuses_the_stream() {
+    let refused = try_emit(cube_stream(true, [false; 6], [false; 6]), None, |model| {
+        for edge in &mut model.edges {
+            edge.geometry = CurveGeometry::Undefined { curve_type: 5 };
+        }
+        for pcurve in &mut model.pcurves {
+            pcurve.geometry = CurveGeometry::Undefined { curve_type: 5 };
+        }
+    });
+    let Err(CodecError::NotImplemented(_)) = refused else {
+        panic!("refused stream");
+    };
 }

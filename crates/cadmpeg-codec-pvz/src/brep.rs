@@ -12,6 +12,7 @@ pub(crate) mod eval;
 pub(crate) mod frames;
 pub(crate) mod model;
 pub(crate) mod records;
+mod residue;
 pub(crate) mod resolve;
 pub(crate) mod topology;
 

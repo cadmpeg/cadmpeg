@@ -361,7 +361,7 @@ fn each_assumption_on_the_frame_of_a_box_is_a_loss() {
         }
         if !expected.contains(&offset) {
             for code in expected {
-                assert!(noted_with(&stated, *code, "(DR-123)"));
+                assert!(noted_with(&stated, *code, "record 255 "));
             }
         }
         let found = origin(&stated).unwrap();

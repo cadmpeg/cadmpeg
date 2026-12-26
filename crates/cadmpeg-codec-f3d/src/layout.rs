@@ -14626,6 +14626,10 @@ pub(crate) mod circular_pattern_linked_axis_record {
 pub(crate) mod circular_pattern_typed_linked_axis_record {
     /// Record length in bytes. Spec §Assembly operands.
     pub(crate) const LEN: usize = 495;
+    /// Offset of `selection_link_one` (`bytes[51]`). Spec §Assembly operands.
+    pub(crate) const SELECTION_LINK_ONE: usize = 148;
+    /// Offset of `selection_link_two` (`bytes[51]`). Spec §Assembly operands.
+    pub(crate) const SELECTION_LINK_TWO: usize = 199;
 }
 
 /// Byte offsets for the `assembly_ownerless_as_built_scope` record.
