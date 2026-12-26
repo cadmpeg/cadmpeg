@@ -373,6 +373,64 @@ fn corner_parameters(geometry: &SolvedCurveGeometry) -> Option<Vec<f64>> {
     }
 }
 
+fn nurbs_knots(geometry: &SolvedCurveGeometry) -> Option<&[f64]> {
+    match geometry {
+        SolvedCurveGeometry::Nurbs(nurbs) => Some(nurbs.knots()),
+        SolvedCurveGeometry::Transformed(placed) => nurbs_knots(placed.basis()),
+        _ => None,
+    }
+}
+
+fn curved_model_parameters(geometry: &CurveGeometry, range: [f64; 2]) -> Vec<f64> {
+    // resource-cap: MAX_CURVED_SAMPLES = 4
+    const MAX_CURVED_SAMPLES: usize = 512;
+    const TARGET_CURVED_SAMPLES: usize = 256;
+
+    let Some(knots) = geometry.solved().and_then(nurbs_knots) else {
+        return sample_parameters_with(range, CURVED_MODEL_BOUNDARY_SAMPLES).collect();
+    };
+    let mut breaks = vec![range[0]];
+    for &knot in knots {
+        if knot > range[0] && knot < range[1] && knot > *breaks.last().unwrap_or(&range[0]) {
+            breaks.push(knot);
+        }
+    }
+    breaks.push(range[1]);
+    let Some(span_count) = breaks.len().checked_sub(1) else {
+        return sample_parameters_with(range, CURVED_MODEL_BOUNDARY_SAMPLES).collect();
+    };
+    if span_count <= 1 {
+        return sample_parameters_with(range, CURVED_MODEL_BOUNDARY_SAMPLES).collect();
+    }
+    let max_steps_per_span = usize::try_from(CURVED_MODEL_BOUNDARY_SAMPLES).unwrap_or(64);
+    let steps_per_span = if span_count >= MAX_CURVED_SAMPLES {
+        1_u32
+    } else {
+        u32::try_from((TARGET_CURVED_SAMPLES / span_count).clamp(4, max_steps_per_span))
+            .unwrap_or(4)
+    };
+    let steps_per_span_usize = usize::try_from(steps_per_span).unwrap_or(4);
+    let capacity = span_count
+        .checked_mul(steps_per_span_usize)
+        .map_or(MAX_CURVED_SAMPLES, |n| n.min(MAX_CURVED_SAMPLES))
+        + 1;
+    let mut parameters = Vec::with_capacity(capacity);
+    parameters.push(range[0]);
+    for pair in breaks.windows(2) {
+        for step in 1..=steps_per_span {
+            let t = pair[0] + (pair[1] - pair[0]) * f64::from(step) / f64::from(steps_per_span);
+            parameters.push(t);
+        }
+        if parameters.len() >= MAX_CURVED_SAMPLES {
+            if parameters.last().copied() != Some(range[1]) {
+                parameters.push(range[1]);
+            }
+            break;
+        }
+    }
+    parameters
+}
+
 fn model_curve_points(
     geometry: &CurveGeometry,
     range: [f64; 2],
@@ -380,7 +438,7 @@ fn model_curve_points(
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<Point3>>, CodecError> {
     let parameters = if subdivide_lines {
-        sample_parameters_with(range, CURVED_MODEL_BOUNDARY_SAMPLES).collect::<Vec<_>>()
+        curved_model_parameters(geometry, range)
     } else {
         match geometry.solved().and_then(corner_parameters) {
             Some(corners) => std::iter::once(range[0])
@@ -854,6 +912,145 @@ fn support_oriented_area(twice_area: f64, support: &SolvedSurfaceGeometry) -> f6
 /// `stated` parameter ranges within `resolution`, and exactly two
 /// boundaries turn once around that axis, one of them the outer boundary,
 /// the two bound the strip between them.
+fn degenerate_pole_parameter_area(
+    points: &[[f64; 2]],
+    support: &TrimmedSupport<'_, '_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<SignedArea>, CodecError> {
+    const POLE_CHECK_SAMPLES: u32 = 8;
+
+    let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
+        return Ok(None);
+    };
+    if points.len() < 3 {
+        return Ok(None);
+    }
+    let mut low = first;
+    let mut high = first;
+    for point in points {
+        for axis in 0..2 {
+            low[axis] = low[axis].min(point[axis]);
+            high[axis] = high[axis].max(point[axis]);
+        }
+    }
+    let extent = (high[0] - low[0]).hypot(high[1] - low[1]);
+    if !extent.is_finite() || extent <= 0.0 {
+        return Ok(None);
+    }
+    let fixed_axis_aligned = (0..2).any(|axis| {
+        let gap = (last[axis] - first[axis]).abs();
+        let other_gap = (last[1 - axis] - first[1 - axis]).abs();
+        gap.is_finite()
+            && other_gap.is_finite()
+            && gap <= PARAMETER_RING_CLOSURE_FRACTION * extent
+            && other_gap > PARAMETER_RING_CLOSURE_FRACTION * extent
+    });
+    if !fixed_axis_aligned {
+        return Ok(None);
+    }
+    let eval_at = |uv: [f64; 2]| -> Result<Option<Point3>, CodecError> {
+        let point = match support.geometry.solved() {
+            Some(solved) => finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                cadmpeg_ir::eval::decode::surface_point_solved(ctx, solved, uv[0], uv[1]),
+            )?)?,
+            None => {
+                let Some(evaluator) =
+                    cadmpeg_ir::eval::ModelSurfaceEvaluator::new(support.index, support.surface_id)
+                else {
+                    return Ok(None);
+                };
+                finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(evaluator.point(
+                    EvaluationAdmission::Decode(ctx),
+                    uv[0],
+                    uv[1],
+                ))?)?
+            }
+        };
+        Ok(point.map(cadmpeg_ir::units::FinitePoint3::get))
+    };
+    let Some(anchor) = eval_at(first)? else {
+        return Ok(None);
+    };
+    let tolerance = support.fit_tolerance;
+    if !tolerance.is_finite() || tolerance < 0.0 {
+        return Ok(None);
+    }
+    for step in 1..=POLE_CHECK_SAMPLES {
+        let fraction = f64::from(step) / f64::from(POLE_CHECK_SAMPLES);
+        let uv = [
+            first[0] + (last[0] - first[0]) * fraction,
+            first[1] + (last[1] - first[1]) * fraction,
+        ];
+        let Some(point) = eval_at(uv)? else {
+            return Ok(None);
+        };
+        if point.distance(anchor) > tolerance {
+            return Ok(None);
+        }
+    }
+    Ok(Some(SignedArea {
+        twice: polygon_signed_area_twice(points),
+        extent,
+    }))
+}
+
+fn unwrap_periodic_parameter_image(
+    points: &[[f64; 2]],
+    closed_axes: [Option<f64>; 2],
+) -> Option<Vec<[f64; 2]>> {
+    let first = *points.first()?;
+    if closed_axes.iter().all(Option::is_none) || points.len() < 2 {
+        return None;
+    }
+    let mut low = first;
+    let mut high = first;
+    for point in points {
+        for axis in 0..2 {
+            low[axis] = low[axis].min(point[axis]);
+            high[axis] = high[axis].max(point[axis]);
+        }
+    }
+    let spans = [high[0] - low[0], high[1] - low[1]];
+    if !spans.iter().all(|span| span.is_finite()) {
+        return None;
+    }
+    let mut unwrapped: Vec<[f64; 2]> = Vec::with_capacity(points.len());
+    let mut offsets = [0.0_f64; 2];
+    let mut shifted = false;
+    for &point in points {
+        let mut current = [point[0] + offsets[0], point[1] + offsets[1]];
+        if let Some(previous) = unwrapped.last().copied() {
+            for axis in 0..2 {
+                let Some(period) = closed_axes[axis] else {
+                    continue;
+                };
+                if !period.is_finite() || period <= 0.0 {
+                    continue;
+                }
+                let delta = current[axis] - previous[axis];
+                let turns = (delta / period).round();
+                if turns == 0.0 {
+                    continue;
+                }
+                let residual = (delta - turns * period).abs();
+                let other = 1 - axis;
+                let other_gap = (current[other] - previous[other]).abs();
+                let other_ref = spans[other].max(period);
+                if residual <= PARAMETER_RING_CLOSURE_FRACTION * period
+                    && other_gap <= PARAMETER_RING_CLOSURE_FRACTION * other_ref
+                {
+                    let shift = turns * period;
+                    offsets[axis] -= shift;
+                    current[axis] -= shift;
+                    shifted = true;
+                }
+            }
+        }
+        unwrapped.push(current);
+    }
+    shifted.then_some(unwrapped)
+}
+
 pub(super) fn trimmed_boundary_windings<'a>(
     boundaries: impl IntoIterator<Item = (&'a [BoundaryItem], bool)>,
     support: &TrimmedSupport<'_, '_>,
@@ -861,6 +1058,7 @@ pub(super) fn trimmed_boundary_windings<'a>(
 ) -> Result<Vec<BoundaryWinding>, CodecError> {
     let solved = support.geometry.solved();
     let periods = solved.map_or([None, None], SolvedSurfaceGeometry::parameter_periods);
+    let mut cached_closed_axes: Option<[Option<f64>; 2]> = None;
     let mut windings = Vec::new();
     let mut open = Vec::new();
     let mut imaged = true;
@@ -869,6 +1067,30 @@ pub(super) fn trimmed_boundary_windings<'a>(
         let closed = image
             .as_deref()
             .and_then(|points| closed_parameter_area(points, periods));
+        let closed = match closed {
+            Some(area) => Some(area),
+            None => match image.as_deref() {
+                Some(points) => {
+                    let closed_axes = match cached_closed_axes {
+                        Some(axes) => axes,
+                        None => {
+                            let axes = support_closed_axes(support, ctx)?;
+                            cached_closed_axes = Some(axes);
+                            axes
+                        }
+                    };
+                    if let Some(unwrapped) = unwrap_periodic_parameter_image(points, closed_axes) {
+                        match closed_parameter_area(&unwrapped, periods) {
+                            Some(area) => Some(area),
+                            None => degenerate_pole_parameter_area(&unwrapped, support, ctx)?,
+                        }
+                    } else {
+                        degenerate_pole_parameter_area(points, support, ctx)?
+                    }
+                }
+                None => None,
+            },
+        };
         let area = match (closed, solved) {
             (Some(area), Some(solved)) => Some(SignedArea {
                 twice: support_oriented_area(area.twice, solved),
@@ -890,14 +1112,18 @@ pub(super) fn trimmed_boundary_windings<'a>(
         }
         windings.push(winding_from_area(area, outer));
     }
-    let Some(solved) = solved else {
-        return Ok(windings);
-    };
     if !imaged || open.len() < 2 || !open.iter().any(|(_, outer, _, _)| *outer) {
         return Ok(windings);
     }
-    let Some((axis, length)) = support_turn(solved, support.stated, support.resolution, ctx)?
-    else {
+    let turn_axis = match solved {
+        Some(solved) => support_turn(solved, support.stated, support.resolution, ctx)?,
+        None => match support_closed_axes(support, ctx)? {
+            [Some(length), None] => Some((0, length)),
+            [None, Some(length)] => Some((1, length)),
+            _ => None,
+        },
+    };
+    let Some((axis, length)) = turn_axis else {
         return Ok(windings);
     };
     let mut turns = Vec::new();
@@ -915,7 +1141,7 @@ pub(super) fn trimmed_boundary_windings<'a>(
             extremes,
         });
     }
-    let normal_reversed = support_oriented_area(1.0, solved) < 0.0;
+    let normal_reversed = solved.is_some_and(|solved| support_oriented_area(1.0, solved) < 0.0);
     for (position, winding) in strip_windings(&turns, normal_reversed) {
         windings[position] = winding;
     }

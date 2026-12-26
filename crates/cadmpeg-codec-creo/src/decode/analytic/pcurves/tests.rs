@@ -1313,4 +1313,105 @@ fn linear_pcurve_carrier_accepts_near_constant_torus_and_sphere_endpoints() {
     }
 }
 
+#[test]
+fn settle_admitted_sampled_pcurve_losses_withdraws_only_when_all_charts_agree() {
+    let mut scan = crate::test_support::empty_container_scan();
+    let samples = |perturb: f64| {
+        [0.0_f64, 0.5, 1.0, 1.5]
+            .into_iter()
+            .map(|u| [[u, 0.0], [2.0 * u.cos(), 2.0 * u.sin() + perturb]])
+            .collect()
+    };
+    scan.curves
+        .two_chart_pcurves
+        .push(crate::curve::TwoChartPcurveSamples {
+            curve_id: 42,
+            faces: [10, 11],
+            samples: samples(0.0),
+            offset: 0,
+        });
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(model_surface(
+        10,
+        cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 2.0),
+    ));
+    ir.geometry.surfaces.push(model_surface(
+        11,
+        plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+    ));
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
+        parameter_range: None,
+        id: crate::identity::compose_checked::<cadmpeg_ir::ids::CurveId>(
+            &crate::identity::VISIBGEOM_CURVE,
+            42,
+        )
+        .expect("curve id"),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+            )
+            .expect("circle"),
+        )),
+        source_object: None,
+    });
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let mut losses = vec![super::sampled_path_loss(42, 10)];
+    crate::decode::with_service_context(|ctx| {
+        super::settle_admitted_sampled_pcurve_losses(ctx, &scan, &ir, &mut losses, &carriers)
+    })
+    .expect("settle agreeing sampled pcurve");
+    assert!(losses.is_empty());
+
+    scan.curves.two_chart_pcurves[0].samples = samples(0.1);
+    let mut losses = vec![super::sampled_path_loss(42, 10)];
+    crate::decode::with_service_context(|ctx| {
+        super::settle_admitted_sampled_pcurve_losses(ctx, &scan, &ir, &mut losses, &carriers)
+    })
+    .expect("retain disagreeing sampled pcurve");
+    assert_eq!(losses.len(), 1);
+}
+
+#[test]
+fn sampled_planar_circle_carrier_fits_stored_sample_precision_arcs_and_refuses_lines() {
+    let plane = SurfaceGeometry::Solved(plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+    ));
+    let arc_samples: Vec<[[f64; 2]; 2]> = (0..7)
+        .map(|index| {
+            let angle = std::f64::consts::FRAC_PI_2 * f64::from(index) / 6.0;
+            let jitter = if index % 2 == 1 { 2.0e-6 } else { -2.0e-6 };
+            let r = 0.7 + jitter;
+            [[1.25 + r * angle.cos(), 3.2 + r * angle.sin()], [0.0, 0.0]]
+        })
+        .collect();
+    let record = crate::curve::TwoChartPcurveSamples {
+        curve_id: 9,
+        faces: [10, 0],
+        samples: arc_samples,
+        offset: 0,
+    };
+    let carrier = super::sampled_planar_circle_carrier(&plane, &record, 0)
+        .expect("stored-sample precision planar arc");
+    assert!(matches!(
+        carrier,
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle))
+            if (circle.radius().get() - 0.7).abs() < 1.0e-5
+    ));
+
+    let nearly_collinear = crate::curve::TwoChartPcurveSamples {
+        curve_id: 10,
+        faces: [10, 0],
+        samples: [[0.0, 0.0], [1.0, 2.0e-5], [2.0, 3.0e-5], [3.0, 0.0]]
+            .map(|uv| [uv, [0.0, 0.0]])
+            .to_vec(),
+        offset: 0,
+    };
+    assert!(super::sampled_planar_circle_carrier(&plane, &nearly_collinear, 0).is_none());
+}
+
 mod overflowing_and_envelope;

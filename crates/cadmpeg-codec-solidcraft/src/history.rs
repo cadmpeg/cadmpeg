@@ -31,7 +31,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::codec_id;
 use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, FrameValue};
-use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
+use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
@@ -111,6 +111,7 @@ struct Walk<'w, 'c> {
     tally: Tally,
     sketches: BTreeMap<u64, SketchUse>,
     planes: BTreeMap<u64, Frame>,
+    axes: assembly::ResolvedAxes,
     owners: BTreeMap<String, u64>,
     dimension_parameters: Vec<(u64, DimensionParameter)>,
     features: Vec<(u64, u64, Feature)>,
@@ -133,6 +134,9 @@ pub(crate) struct History {
     /// Whether the `assembly` section holds content that no neutral record
     /// states.
     pub(crate) unread_joints: bool,
+    /// Whether the `timeline_groups` section holds content that no neutral
+    /// folder states.
+    pub(crate) unread_timeline_groups: bool,
 }
 
 /// Decodes the product structure of `document` into `ir` and, at design depth,
@@ -163,20 +167,26 @@ pub(crate) fn decode(
         }
     }
     ctx.charge_entities(u64_from_index(features.len()), "solidcraft feature history")?;
-    let mut assembled = assembly::Assembly { ctx, ir }.decode(document, components)?;
-    losses.append(&mut assembled.losses);
-    history.unread_joints = assembled.unread_joints;
-    if assembled.unread_occurrences {
+    let mut structure = assembly::Assembly { ctx, ir }.decode_structure(document, components)?;
+    losses.append(&mut structure.losses);
+    if structure.unread_occurrences {
         history.unread.insert(ArenaClass::Model);
     }
     if ctx.depth() < DecodeDepth::Design {
-        history.unread_joints |= !assembled.joints.is_empty();
+        let mut assembled = assembly::Assembly { ctx, ir }
+            .decode_joints(document, &assembly::ResolvedAxes::default())?;
+        losses.append(&mut assembled.losses);
+        history.unread_joints = assembled.unread_joints || !assembled.joints.is_empty();
         if !(features.is_empty() && params.is_empty()) {
             history.unread.insert(ArenaClass::Design);
         }
         return Ok(history);
     }
-    let unread_joints = !assembled.joints.is_empty();
+    let has_joints = document
+        .get("assembly")
+        .and_then(|assembly| assembly.get("joints"))
+        .and_then(Value::as_array)
+        .is_some_and(|joints| !joints.is_empty());
     let projected = project_layer(ctx, &codec_id!("solidcraft"), ir, losses, |ir, losses| {
         let mut annotations = AnnotationBuilder::new();
         let scope = Scope::of(params);
@@ -188,6 +198,7 @@ pub(crate) fn decode(
             tally: Tally::default(),
             sketches: BTreeMap::new(),
             planes: BTreeMap::new(),
+            axes: assembly::ResolvedAxes::default(),
             owners: BTreeMap::new(),
             dimension_parameters: Vec::new(),
             features: Vec::new(),
@@ -213,18 +224,32 @@ pub(crate) fn decode(
             walk.feature(feature_id, record)?;
             walk.bodies.read(record);
         }
-        walk.design(params, outputs, components, assembled)?;
+        let mut assembled =
+            assembly::Assembly { ctx, ir: walk.ir }.decode_joints(document, &walk.axes)?;
+        losses.append(&mut assembled.losses);
+        let unread_joints = assembled.unread_joints;
+        let (folders, unread_timeline_groups) = timeline_folders(document, &walk.order);
+        if unread_timeline_groups {
+            losses.push(SolidcraftLossCode::DocumentSectionUndecoded.note(
+                "some timeline_groups entries cannot be represented as contiguous timeline \
+                 folders and stay in the retained section",
+            ));
+        }
+        walk.design(params, outputs, components, assembled, folders)?;
         losses.extend(walk.tally.losses());
         let unread = walk.tally.unread();
-        Ok((annotations, unread))
+        Ok((annotations, unread, unread_joints, unread_timeline_groups))
     })?;
     let unread = match projected {
-        Some((annotations, unread)) => {
+        Some((annotations, unread, unread_joints, unread_timeline_groups)) => {
             history.annotations = annotations;
+            history.unread_joints = unread_joints;
+            history.unread_timeline_groups = unread_timeline_groups;
             unread
         }
         None => {
-            history.unread_joints |= unread_joints;
+            history.unread_joints |= has_joints;
+            history.unread_timeline_groups |= document.contains_key("timeline_groups");
             true
         }
     };
@@ -333,6 +358,8 @@ const TYPED: &[&str] = &[
     "sweep",
     "loft",
     "construction_plane",
+    "construction_axis",
+    "sheet_contour",
     "coil",
     "offset_face",
     "delete_face",
@@ -373,6 +400,20 @@ impl Walk<'_, '_> {
                 .and_then(|plane| sketch::plane(plane, &self.scope, &self.planes, 0))
             {
                 self.planes.insert(feature_id, frame);
+            }
+        }
+        if kind == "construction_axis" {
+            if let Some(line) = record
+                .get("def")
+                .and_then(|def| sketch::construction_axis(def, &self.scope, &self.planes))
+            {
+                let component = record.get("component").and_then(Value::as_u64).unwrap_or(0);
+                self.axes.insert(
+                    feature_id,
+                    component,
+                    record.get("name").and_then(Value::as_str),
+                    line,
+                );
             }
         }
         let operation = match kind {
@@ -949,6 +990,7 @@ impl Walk<'_, '_> {
         outputs: &BTreeMap<u64, Vec<BodyId>>,
         components: &BTreeMap<u64, Vec<BodyId>>,
         assembled: assembly::Outcome,
+        folders: Vec<Folder>,
     ) -> Result<(), CodecError> {
         let root = make::product_id("0");
         self.parameters(params, &root)?;
@@ -1037,7 +1079,7 @@ impl Walk<'_, '_> {
                     .iter()
                     .map(|feature| Member::Feature(feature.id.clone()))
                     .collect(),
-                folders: Vec::new(),
+                folders,
                 rollback: Some(Rollback::End),
                 placement: None,
             });
@@ -1065,6 +1107,82 @@ impl Walk<'_, '_> {
         self.ir.design.scopes.push(scope);
         Ok(())
     }
+}
+
+fn timeline_folders(
+    document: &Map<String, Value>,
+    order: &BTreeMap<u64, usize>,
+) -> (Vec<Folder>, bool) {
+    if !is_list(document, "timeline_groups") {
+        return (Vec::new(), true);
+    }
+    let mut folders: Vec<Folder> = Vec::new();
+    let mut unread = false;
+    for group in list(document, "timeline_groups") {
+        let Some(object) = group.as_object() else {
+            unread = true;
+            continue;
+        };
+        let extra = object.iter().any(|(key, value)| {
+            !value.is_null() && !matches!(key.as_str(), "id" | "name" | "features" | "parent")
+        });
+        let has_parent = object.get("parent").is_some_and(|parent| !parent.is_null());
+        if extra || has_parent {
+            unread = true;
+            continue;
+        }
+        let Some(ids) = object.get("features").and_then(Value::as_array) else {
+            unread = true;
+            continue;
+        };
+        if ids.is_empty() {
+            unread = true;
+            continue;
+        }
+        let mut indices = BTreeSet::new();
+        let mut valid = true;
+        for id in ids {
+            let Some(index) = id
+                .as_u64()
+                .and_then(|id| order.get(&id).copied())
+                .and_then(|index| u32::try_from(index).ok())
+            else {
+                valid = false;
+                break;
+            };
+            if !indices.insert(index) {
+                valid = false;
+                break;
+            }
+        }
+        if !valid {
+            unread = true;
+            continue;
+        }
+        let (Some(&first), Some(&last)) = (indices.first(), indices.last()) else {
+            unread = true;
+            continue;
+        };
+        if usize::try_from(last - first).ok() != Some(indices.len() - 1) {
+            unread = true;
+            continue;
+        }
+        let folder = Folder {
+            name: object
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned),
+            first,
+            last,
+        };
+        if folders.iter().any(|existing| existing.crosses(&folder)) {
+            unread = true;
+            continue;
+        }
+        folders.push(folder);
+    }
+    (folders, unread)
 }
 
 fn linked_length(scope: &Scope, expr: &Value, stored: f64) -> Option<Dimension<Length>> {

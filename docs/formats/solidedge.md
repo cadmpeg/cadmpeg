@@ -664,10 +664,19 @@ byte. The function names are:
 | `JMRefoldFunction` | sheet-metal refold |
 | `JMCloseCornerAssocFunction` | sheet-metal closed corner |
 | `JMScaleBodyFunction` | body scale |
+| `JMMultibodyBooleanFunction` | multibody Boolean (`Combine`) |
+| `JMRibAssocFunction` | rib |
 | `JMPartCopyFunction` | linked part copy |
 | `JMBodyStateToggleAssocFunction` | conversion of a construction body to a design body |
 | `SEDirectEditFeatureAssocFunc` | synchronous base body without history |
 | `JMBodyFeatureAssocFunc` | stored base body |
+
+Construction objects (`CLSID_JMConstruction`) store a single counted ASCII
+`JM` or `SE` function name; `SEFaceOffsetAssocFunction`,
+`JMCopySurfaceAssocFunc`, and `SEDerivedCurveAssocFunction` classify into
+`Offset`, `Extract`, and `Curve` families respectively. A `CLSID_JMPartOwner`
+named `SYNC_COORSYS` or `SECTIONVIEWMANAGER` holds no part features and does
+not trigger `feature.navigator-absent`.
 
 A `CLSID_JMGroup` feature is a mirror copy or a pattern.
 
@@ -1180,6 +1189,24 @@ When the reference direction is a unit vector parallel to the sketch x axis,
 `CLSID_JAlignHz2d` states horizontal alignment of the two keypoints and
 `CLSID_JAlignVt2d` states vertical alignment.
 
+In `CLSID_JKeyPoint2d`, `CLSID_JAlignHz2d` and `CLSID_JAlignVt2d`, one operand
+can name a `CLSID_JMTopologyProxy` representing the sketch frame origin instead
+of a sketch curve:
+
+- A proxy carrying the five-byte tag `0xC8 0x06 0x93 0xC0 0x02` at offset 16
+  with selector `0x40` and equal source object identifiers at offsets 384 and
+  412 naming a `CLSID_JMCoordinateSystem` whose 13-`f64` world transform (at
+  111 bytes before the end of the coordinate-system object) projects onto
+  `(0, 0)` of the sketch frame.
+- A proxy carrying the five-byte tag `0xC8 0x04 0x93 0x48 0x00` at offset 16
+  with selector `0x20` and equal source object identifiers at offsets 368 and
+  396 naming a `ReferencePlaneObject` perpendicular to the sketch plane whose
+  stored origin projects onto `(0, 0)` of the sketch frame.
+
+When the other operand's keypoint satisfies the coincidence or alignment
+relation against `(0, 0)` in sketch coordinates, the proxy projects as
+`Operand::Frame(PrincipalEntity::Origin)`.
+
 A `CLSID_JIntersect2d` object has 38 bytes and places a keypoint at the
 intersection of two curves:
 
@@ -1304,12 +1331,21 @@ and bit `0x80` of byte 11 is clear, bits `0x05` of byte 11 select horizontal
 Each unread profile member is counted by class and reason in
 `sketch.relations-unread`. Because all profiles of a `CLSID_JProfileSet` with
 equal frames share one sketch (§5.1), relations between sibling profiles of
-one set project as ordinary constraints in that sketch. A member whose operand
-is not a stated curve of the same sketch (including topology proxy operands
-and relations across separate sketches), or whose selector, axis mode or
-reference direction is outside the settled values, stays unread. A member
-whose layout and operands parse but whose stored value or geometry disagrees
-with the saved sketch state is reported by class and reason in
+one set project as ordinary constraints in that sketch. A
+`CLSID_JMTopologyProxy` referencing a `ReferencePlaneObject` stores header
+`C8 04 93 48 00` at offset `16` (or offset `20` when bit 31 of the `u32` flags
+at offset `8` is set) and duplicated `0x10 0x80000000` source-plane slot
+headers at `len - 176` and `len - 148`. When the referenced plane is a
+principal plane or an earlier listed datum plane perpendicular to the sketch
+plane, its intersection line resolves to `Operand::Frame(XAxis / YAxis)` when
+coincident with a sketch axis and to `Operand::Model` otherwise, projecting
+geometrically verified `CLSID_JColinear2d`, `CLSID_JPointOn2d`,
+`CLSID_JTangent2d`, and linear `CLSID_JDim` relations. Any other member whose
+operand is not a stated curve of the same sketch (including other topology
+proxy operands and relations across separate sketches), or whose selector,
+axis mode or reference direction is outside the settled values, stays unread.
+A member whose layout and operands parse but whose stored value or geometry
+disagrees with the saved sketch state is reported by class and reason in
 `sketch.relation-disagrees`.
 
 ## 6. Feature extents
@@ -2323,11 +2359,19 @@ normal within `1e-6`, and records the display width and height in millimetres
 as `solidedge:plane-width` and `solidedge:plane-height` in `source_settings`.
 
 In the offset-441 layout, selector `11` with a first parent, no second parent,
-and a finite offset parameter records `parallel-offset` in
-`solidedge:plane-construction-method`; selector `12` with a first parent, no
-third parent, and a finite angle parameter (modulo half-turn) records `angle`.
-The parameter, side, and mode scalars stay in `solidedge:plane-construction-value`,
-`solidedge:plane-construction-side`, and `solidedge:plane-construction-option`.
+no third parent, a finite offset parameter, and side `1` or `2` records
+`parallel-offset` in `solidedge:plane-construction-method`; selector `12` with
+a first parent, no third parent, and a finite angle parameter (modulo
+half-turn) records `angle`. The parameter, side, and mode scalars stay in
+`solidedge:plane-construction-value`, `solidedge:plane-construction-side`, and
+`solidedge:plane-construction-option`. For selector `11`, when the first parent
+is an unlisted principal coordinate plane or an earlier listed
+`ReferencePlaneObject` datum feature, the child normal is parallel to the
+parent normal within `1e-6`, and the signed distance from the parent plane
+along the parent normal equals `+value` (side `2`) or `-value` (side `1`)
+within `1e-3` mm, the decoder emits a typed `Relation::Offset` construction
+input (adding `PostStep::Flip` when the stored child normal opposes the
+neutral reference normal) and omits `feature.plane-construction-assumed`.
 
 A listed `CLSID_JMCoordinateSystem` object stores the counted ASCII name
 `JMCoordinateSystemAssocFunction\0` at offset 204 (ending at 236). Relative to
@@ -2673,10 +2717,14 @@ An object of class `CLSID_JAsmGroundConstraint` or `JAsmGroundConstraint` stores
 
 The values at offsets 12, 84 and 108 equal the placement words of the
 grounded occurrence (§9.2). An occurrence has a ground relation if and only
-if its state word is `2`. An assembly can ground several occurrences.
+if its state word is `2`, except for an occurrence created by a decoded
+`CLSID_JAssemblyCopyFeature` mirror (§9.16), which stores state word `2`
+without a separate `CLSID_JAsmGroundConstraint` while it remains locked to
+its mirror feature. An assembly can ground several occurrences.
 
 A ground relation is the grounding of its occurrence and no joint. Where the
-relation and the state word disagree, the state word holds and the decode adds
+relation and the state word disagree for an occurrence not created by a decoded
+assembly mirror, the state word holds and the decode adds
 `assembly.ground-disagrees`. An occurrence whose state word is none of `1`, `2`
 and `4` is grounded where it has a ground relation, and an occurrence whose
 placement words do not read takes the placement of its ground relation.
@@ -2724,15 +2772,33 @@ and direction use the local coordinates of the referenced document. The sign
 of the stored direction does not state whether the two placed axes of a
 relation are aligned or opposed.
 
-For an active zero-offset planar relation between two placed occurrences, the
-transformed planes are coplanar and their normals agree with flag bit `0x2`;
-the decoder emits a `Coincident` joint with `Alignment::Opposed` or
-`Alignment::Aligned`. For an active zero-offset 56-byte or 64-byte axial
-relation between two placed occurrences, the transformed axes are collinear;
-the decoder emits a `Concentric` joint without an alignment sense. Each typed
-joint retains its native `assembly_relations` record. The relation list
-states no history, so the joints are the members of one unordered group. Each
-joint states that it is not suppressed.
+A `JAsmRefPlane` pick object stores `u32` `0x4101` at offset 8, a `u32`
+UTF-16LE code-unit count `n` at offset 12, and `n` UTF-16LE code units of the
+plane name without a NUL terminator. Immediately after the name follow the
+8-byte header `01 19 00 07 00 00 00 0E` (surface tag `14`), three `f64`
+coordinates of a point on the plane in metres, three `f64` components of the
+unit normal, and three `f64` components of an orthogonal unit local X-axis.
+When the occurrence reference is zero, the plane lies in the assembly frame;
+principal planes resolve to `PickTarget::Principal` (with `PostStep::Flip`
+when the stored normal opposes the neutral principal normal). A `JAsmRefPlane`
+whose plane geometry does not match this layout charges
+`assembly.ref-plane-pick-assumed`.
+
+For an active planar relation without free-offset flag bit `0x4` where at least
+one operand is a placed occurrence and any zero-reference operand carries a
+readable `JAsmRefPlane`, the transformed planes are parallel with normal sense
+matching flag bit `0x2`, and their signed distance `(p2 - p1) · n1` along the
+first plane's normal equals the stored offset; the decoder emits a `Coincident`
+joint with `Alignment::Opposed` or `Alignment::Aligned` and `offset` set when
+the offset is non-zero. Planar relations with flag bit `0x4` (free offset)
+remain native records only. For an active 56-byte or 64-byte axial relation
+between two placed occurrences, the transformed axes are parallel: a zero
+offset with collinear axes emits a `Concentric` joint without an alignment
+sense, and a positive parallel-axis offset matching the perpendicular distance
+between the placed axes emits a `Distance` joint. Each typed joint retains its
+native `assembly_relations` record. The relation list states no history, so the
+joints are the members of one unordered group. Each joint states that it is not
+suppressed.
 
 An object of class `CLSID_JAsmPlanarConstraint` or `JAsmPlanarConstraint` is 52 bytes long and continues:
 
@@ -3064,10 +3130,35 @@ of the part feature navigator. Its header has this layout:
 | 12 | `u32` name code-unit count `n` |
 | 16 | `n` UTF-16LE code units, without a terminator |
 
-Let `T` = 16 + 2 × `n`. The `u32` at `T` + 4 names a
-`CLSID_JAssemblyCopyReference`. For a mirror copy, the `u32` at `T` + 8
-names the assembly reference plane (`JAsmRefPlane`). A plane change changes
-this link. The name length determines both link positions.
+Let `T` = 16 + 2 × `n`. The `u32` at `T` + 0 is the copy kind (`3` for an
+assembly mirror). The `u32` at `T` + 4 names a `CLSID_JAssemblyCopyReference`
+or `0`. For a mirror copy, the `u32` at `T` + 8 names the mirror plane
+(`JAsmRefPlane` or `ReferencePlaneObject`). A plane change changes this link.
+The name length determines both link positions.
+
+In the assembly-mirror form (`kind = 3` with a readable `ReferencePlaneObject`
+at `T` + 8), 16 zero bytes follow the plane identifier, followed by a counted
+list of `cnt1` 36-byte reference blocks (`u32 2`, `u32 20`, UTF-16LE
+`"References"`, `u32 4`, `u32 object_id`) and a counted list of `cnt2` 80-byte
+mirror entries. Each mirror entry holds a 36-byte reference block naming the
+seed `CLSID_JAsmReference`, a `u32` copy `CLSID_JAsmReference` identifier, a
+`u32` `CLSID_JExtRefObject` identifier, and a 36-byte reference block repeating
+the copy identifier.
+
+Each referenced `CLSID_JExtRefObject` stores a `u32` mirror mode at offset 56
+(`5` for a rotated copy referencing the same `CLSID_JSite`, `1` for an
+opposite-hand mirrored part referencing a different `CLSID_JSite`), the seed
+occurrence's row-major rotation at offset 68 (nine `f64`), translation at
+offset 140 (three `f64` in metres), unit `f64` `1` at offset 164, copy-mode
+byte `1` at offset 172, the `u32` local axis reversal selector at offset 175
+(`0` for Z, `1` for X, `2` for Y), and the corresponding unit basis vector
+(`three f64`) at offset 203. When every seed-to-copy pair agrees with its
+mode's site relationship and matches the mirror plane reflection composed with
+the stated axis reversal about the seed origin, the decoder orders the mirror
+features topologically by seed dependency and emits typed `MirrorComponents`
+features in an ordered timeline container (with `SeedAxes` orientation for mode
+`5` and opposite-hand `None` orientation for mode `1`). Unmatched copy features
+remain native operations with `assembly.copy-operands-pending`.
 
 ### 9.17 Embedded document of the assembly features
 
@@ -3331,11 +3422,11 @@ precision. An unknown support, a failed evaluation, or an endpoint mismatch
 keeps the existing unsampled-carrier loss.
 
 On a blend, the SP_CURVE states the spine parameter and the section
-parameter. Where the spine is a chart, the stored spine parameter departs from
-the chart parameter by up to 3 % of the parameter travelled from
-`base_parameter`, and no field states that departure
-([`parasolid-open-items.md`](parasolid-open-items.md), "Native parameter of an
-`xyz3` chart point"). The decoder gives each end of a non-rational SP_CURVE the
+parameter. Where the spine is a chart, the decoder
+gives the chart points their accumulated chords as parameters and not the
+native ones ([`parasolid.md`](parasolid.md) §6.3), and the stored spine
+parameter departs from them by up to 3 % of the parameter travelled from
+`base_parameter`. The decoder gives each end of a non-rational SP_CURVE the
 spine parameter whose blend point is nearest to its edge vertex within that
 bound, lets the departure vary linearly between the ends, and charges
 `curve.blend-parameter-assumed`. Such a curve depends on the vertices, so each
@@ -4321,7 +4412,10 @@ option of the rule and adds `sheet-metal.relief-unstated`.
 
 The bend method selects the variable that sets the flat length of a bend:
 method `0` the neutral factor, method `1` the bend deduction and method `2`
-the bend allowance. The three variables keep their values under every
+the bend allowance. In neutral-factor-only tables that store records `4` to
+`10` without bend deduction (`11`), bend allowance (`12`), or bend method
+(`13`), the neutral factor (`8`) supplies the rule's `KFactor` bend allowance.
+The three variables keep their values under every
 method. The bend method and the three values do not depend on a flange angle
 or the material thickness. The referenced object of the bend method stores the
 UTF-16 text `0=Neutral Factor; 1=Bend Deduction; 2=Bend Allowance`.
@@ -4407,8 +4501,14 @@ The slots from offset 492 on are 24 bytes later where the extent kind is
 those of the extent kind `134` layout; where the extent kind is `138`, `139`
 or `140` the bend method, bend deduction and bend allowance slots lie at
 offsets 876, 904 and 932, and where it is `135` at offsets 856, 884 and 912.
-The feature holds one edge. A flange
-that follows another flange in the part names that flange at offset 40.
+When `end + 60` holds a counted list header (`0x80000010`, count `m` ≥ 2,
+`0x80000000`), `m` edge proxy identifiers lie at `72 + 20 * k` for `k` from
+`0` through `m - 1`, and every slot from offset `100` onward shifts by
+`20 * (m - 1)`. When all three bend-method, bend-deduction and bend-allowance
+slots are zero (`0`), the flange stores only its neutral-factor slot at offset
+`324` (plus any edge shift) and follows the document rule when bound to the
+document neutral-factor variable. A flange that follows another flange in the
+part names that flange at offset 40.
 
 The relief-extension kind uses `44` for no extension, `51` for rectangular
 bend relief, `52` for fillet bend relief, `53` for rip bend relief, `54` for

@@ -798,12 +798,33 @@ pub(super) fn type126_declared_control_points(
             let number = record.number(index)?;
             *value = DeclaredInterval::around(
                 number,
-                record.number_uncertainty(index, number, precision),
+                record.decimal_token_rounding_uncertainty(index, number, precision),
             );
         }
         controls.push(coordinates);
     }
     Some(controls)
+}
+
+pub(super) fn type110_declared_endpoints(
+    record: &ParameterRecord,
+    precision: RealPrecision,
+) -> Option<[[DeclaredInterval; 3]; 2]> {
+    if record.parameter_end() < 7 {
+        return None;
+    }
+    let mut endpoints = [[DeclaredInterval::around(0.0, 0.0); 3]; 2];
+    for (point, endpoint) in endpoints.iter_mut().enumerate() {
+        for (coordinate, value) in endpoint.iter_mut().enumerate() {
+            let index = 1 + point * 3 + coordinate;
+            let number = record.number(index)?;
+            *value = DeclaredInterval::around(
+                number,
+                record.decimal_token_rounding_uncertainty(index, number, precision),
+            );
+        }
+    }
+    Some(endpoints)
 }
 
 /// Return whether finite declared intervals prove one affine progression.

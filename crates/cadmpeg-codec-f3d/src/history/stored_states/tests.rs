@@ -14,6 +14,7 @@ use cadmpeg_asm::history::{DeltaStateView, EntityChange};
 use super::{Ambiguous, Blob, HeadBodies, Read, StateReader, StateRecords, Want, MAX_STATE_WORK};
 
 mod null_keys;
+mod serial_parity;
 
 fn state(state_id: i64, changes: Vec<EntityChange>) -> DeltaStateView<'static> {
     DeltaStateView {
@@ -1432,7 +1433,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
             blob: &b,
             header: &header,
             carriers: cadmpeg_asm::brep::carriers::StreamCarriers::new(&empty_subtypes),
-            archive: &archive,
+            archive: super::table::StateArchive::Legacy(&archive),
             tolerances: &tolerances,
             budget: &budget,
             table: std::cell::RefCell::default(),

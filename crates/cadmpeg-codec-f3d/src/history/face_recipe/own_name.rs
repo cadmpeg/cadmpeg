@@ -195,6 +195,31 @@ fn lanes_across<'a>(own: &OwnOperand<'_>, lanes: &'a [BTreeSet<i64>]) -> Vec<&'a
         .collect()
 }
 
+/// The faces of `topology` that repeat in full a name of the first prefix
+/// operand of `operand`, also where the nodes of its recipe do not read.
+pub(in crate::history) fn faces_with_full_name(
+    operand: &DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    work: &WorkBudget,
+) -> Result<BTreeSet<i64>, BudgetExhausted> {
+    if !is_standard_recipe_reference_frame(&operand.recipe_prefix_bytes) {
+        return Ok(BTreeSet::new());
+    }
+    let Some(ordinals) = prefix_operand_ordinals(&operand.recipe_references) else {
+        return Ok(BTreeSet::new());
+    };
+    let references = operand
+        .recipe_references
+        .iter()
+        .zip(ordinals)
+        .filter(|(_, ordinal)| *ordinal == 0)
+        .map(|(reference, _)| reference)
+        .collect::<Vec<_>>();
+    let faces = topology.faces.iter().copied().collect();
+    let carried = carried_names(&faces, &own_names(&references), topology, work)?;
+    Ok(carried.into_keys().collect())
+}
+
 impl FaceRecipeIndex {
     pub(in crate::history) fn resolve_own_name(
         &self,

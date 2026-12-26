@@ -432,11 +432,11 @@ nonzero finite endpoints or complete cap charts are promoted.
 
 ### GS-22. Remaining fillet spline forms and unvalidated instances
 
-**Question.** Which complete grammars define `shrsrf_data` shared-reference fillets, `offset_type` values other than `0`, `tan_cond` values outside `{0, 3, 4}`, and non-orthogonal or unvalidated fillet spline instances?
+**Question.** Which complete grammars define `shrsrf_data` shared-reference fillets, binary `offset_type` values other than `0`, legacy ASCII `offset_type` values outside `{0, 1}`, `tan_cond` values outside `{0, 3, 4}`, and non-orthogonal or unvalidated fillet spline instances?
 
-**Known.** `creo_prt.md` §3.2 defines the rolling-ball three-spline carrier equation (`pnt_spline`, `ctr_spline`, `tan_spline`, `par_v_0`, `par_v_1`) and decodes both named `srf_prim_ptr(fillet_srf)` prototypes and positional type-41 (`0x29`) rows with `offset_type = 0` and `tan_cond` in `{0, 3, 4}` into NURBS carriers (`crates/cadmpeg-codec-creo/src/surface/fillet.rs`). Scalar tokens use `0x00..=0xdf`, the grouped lattice forms `0x19..=0x4a` of §9.1 (including form 3), `0xe4..=0xe7` repeat runs, `0xea`/`0xec`/`0xed`/`0xee`, `0xa4 -> 0xbfc0`, and optional `0xfc <n>` count overrides (inheriting `n` from the preceding `fillet_srf` instance when omitted). Validation requires strictly increasing matching station parameters, nonzero radial length, and unit tangents perpendicular to the radial vectors. `shrsrf_data` shared-reference targets, nonzero `offset_type`, and other `tan_cond` values remain unresolved.
+**Known.** `creo_prt.md` §3.2 defines the rolling-ball three-spline carrier equation (`pnt_spline`, `ctr_spline`, `tan_spline`, `par_v_0`, `par_v_1`) and decodes named `srf_prim_ptr(fillet_srf)` prototypes (`offset_type = 0` in binary layouts, `offset_type` in `{0, 1}` in legacy ASCII layouts) and positional type-41 (`0x29`) rows with `offset_type = 0` and `tan_cond` in `{0, 3, 4}` into NURBS carriers (`crates/cadmpeg-codec-creo/src/surface/fillet.rs`). Scalar tokens use `0x00..=0xdf`, the grouped lattice forms `0x19..=0x4a` of §9.1 (including form 3), `0xe4..=0xe7` repeat runs, `0xea`/`0xec`/`0xed`/`0xee`, `0xa4 -> 0xbfc0`, and optional `0xfc <n>` count overrides (inheriting `n` from the preceding `fillet_srf` instance when omitted). Validation requires strictly increasing matching station parameters, nonzero radial length, and unit tangents perpendicular to the radial vectors. `shrsrf_data` shared-reference targets, binary nonzero `offset_type`, legacy ASCII `offset_type` outside `{0, 1}`, and other `tan_cond` values remain unresolved.
 
-**Need.** Obtain controlled asymmetric examples for `shrsrf_data`, nonzero `offset_type`, and `tan_cond` outside `{0, 3, 4}` to establish their complete field framing, reference target ownership, and carrier equations.
+**Need.** Obtain controlled asymmetric examples for `shrsrf_data`, unresolved `offset_type` values, and `tan_cond` outside `{0, 3, 4}` to establish their complete field framing, reference target ownership, and carrier equations.
 
 ### GS-23. Round carrier ownership and generated-entry extents
 
@@ -624,7 +624,8 @@ unique constant-angle paths on both incident cone charts and agreeing solved
 vertices and midpoints. It also defines the sampled clamped cubic B-spline
 carrier for a parallel-axis circular cylinder and cone pair selected by a
 complete paired chart sample path with monotone cylinder angles and solved
-edge endpoints, and for a placed NURBS or analytic face pair with a complete
+edge endpoints, and for a placed NURBS or analytic face pair (with plane,
+cylinder, circular cone, sphere, or torus residual surfaces) with a complete
 two-chart sample path, one monotone face parameter, and solved edge endpoints.
 The general carrier includes nonparallel cone and cylinder pairs and fillet
 boundary curves.
@@ -1537,8 +1538,13 @@ Legacy `frst_geom_ptr` is separate from the quilt discriminator; when
 `Sld_GeomDepend.frst_geom_ptr` is positive and its complete `next_geom_ptr`
 chain closes over unique visible `srf_array` rows, that chain assigns the
 solid body and active `Sld_VisGeom.active_geom.qlt_array` chains outside it
-remain native as quilt-owned faces. Quilt-only legacy files with
-`frst_geom_ptr = 0` and modern `body_array` multibody rosters remain open. Modern
+remain native as quilt-owned faces. When `Sld_GeomDepend.frst_geom_ptr` is zero
+and `Sld_GeomDepend.first_quilt_ptr` is positive, a complete acyclic
+`quilt_id -> next_quilt_ptr` walk over unique active `qlt_array` entries with
+non-empty pairwise-disjoint `next_geom_ptr` surface chains assigns each quilt
+to its body and marks unclaimed visible surface rows unowned. Incomplete or
+overlapping legacy quilt chains and modern `body_array` multibody rosters
+remain open. Modern
 `body_array` rows distinguish `body_id` from their first material-geometry
 reference. In ND layouts, the `srf_array` row owner (`list_id`, `list_type`)
 assigns each visible face to its body (`creo_prt.md` §3 and §5); grouping

@@ -52,7 +52,8 @@ macro_rules! require_some {
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_ORTHO: f64 = 1.0e-10;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
-const EPS_SAMPLED_PLANAR_CIRCLE: f64 = 1.0e-7;
+const EPS_SAMPLED_PLANAR_CIRCLE: f64 = EPS_STORED_SAMPLE;
+const SAMPLED_PLANAR_CIRCLE_SAGITTA_RATIO: f64 = 10.0;
 const EPS_ANGULAR_SAMPLE: f64 = 1.0e-5;
 const EPS_CURVE_SAMPLE: f64 = 1.0e-7;
 const SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT: f64 = 1.0e3;
@@ -1434,36 +1435,83 @@ fn sampled_planar_circle_carrier(
     if span <= EPS_NEAR_ZERO {
         return None;
     }
-    let third = points
-        .iter()
-        .copied()
-        .max_by(|left, right| {
-            let area = |point: &[f64; 2]| {
-                ((second[0] - first[0]) * (point[1] - first[1])
-                    - (second[1] - first[1]) * (point[0] - first[0]))
-                    .abs()
-            };
-            area(left).total_cmp(&area(right))
-        })
-        .filter(|point| {
+    let max_area_point = points.iter().copied().max_by(|left, right| {
+        let area = |point: &[f64; 2]| {
             ((second[0] - first[0]) * (point[1] - first[1])
                 - (second[1] - first[1]) * (point[0] - first[0]))
                 .abs()
-                > EPS_NEAR_ZERO * span * span
-        })?;
-    let [first, second, third] = [first, second, third].map(|[u, v]| Point2::new(u, v));
-    let (center, radius) = circle::through(first, second, third)?;
+        };
+        area(left).total_cmp(&area(right))
+    })?;
+    let max_area = ((second[0] - first[0]) * (max_area_point[1] - first[1])
+        - (second[1] - first[1]) * (max_area_point[0] - first[0]))
+        .abs();
+    let sagitta = max_area / span;
+    if !sagitta.is_finite()
+        || max_area <= EPS_NEAR_ZERO * span * span
+        || sagitta <= SAMPLED_PLANAR_CIRCLE_SAGITTA_RATIO * EPS_SAMPLED_PLANAR_CIRCLE
+    {
+        return None;
+    }
+    let third = max_area_point;
+    let [first_pt, second_pt, third_pt] = [first, second, third].map(|[u, v]| Point2::new(u, v));
+    let (three_pt_center, three_pt_radius) = circle::through(first_pt, second_pt, third_pt)?;
     let Point2 {
-        u: center_u,
-        v: center_v,
-    } = center.get();
+        u: mut center_u,
+        v: mut center_v,
+    } = three_pt_center.get();
+    let mut radius = three_pt_radius;
+    let max_radial_error = |cu: f64, cv: f64, r: f64| -> f64 {
+        points
+            .iter()
+            .map(|point| ((point[0] - cu).hypot(point[1] - cv) - r).abs())
+            .fold(0.0_f64, f64::max)
+    };
+    let mut best_error = max_radial_error(center_u, center_v, radius);
+    if let Ok(count_u32) = u32::try_from(points.len()) {
+        let count_f64 = f64::from(count_u32);
+        let mean_u = points.iter().map(|point| point[0]).sum::<f64>() / count_f64;
+        let mean_v = points.iter().map(|point| point[1]).sum::<f64>() / count_f64;
+        let (mut suu, mut suv, mut svv) = (0.0, 0.0, 0.0);
+        let (mut suuu, mut svvv, mut suvv, mut svuu) = (0.0, 0.0, 0.0, 0.0);
+        for point in &points {
+            let du = point[0] - mean_u;
+            let dv = point[1] - mean_v;
+            let uu = du * du;
+            let vv = dv * dv;
+            suu += uu;
+            suv += du * dv;
+            svv += vv;
+            suuu += uu * du;
+            svvv += vv * dv;
+            suvv += du * vv;
+            svuu += dv * uu;
+        }
+        let det = suu * svv - suv * suv;
+        if det.is_finite() && det.abs() > EPS_NEAR_ZERO * (suu * svv).max(1.0e-18) {
+            let rhs_u = 0.5 * (suuu + suvv);
+            let rhs_v = 0.5 * (svvv + svuu);
+            let uc = (rhs_u * svv - rhs_v * suv) / det;
+            let vc = (suu * rhs_v - suv * rhs_u) / det;
+            let rad_sq = uc * uc + vc * vc + (suu + svv) / count_f64;
+            if uc.is_finite() && vc.is_finite() && rad_sq.is_finite() && rad_sq > 0.0 {
+                let kasa_u = mean_u + uc;
+                let kasa_v = mean_v + vc;
+                let kasa_r = rad_sq.sqrt();
+                let kasa_error = max_radial_error(kasa_u, kasa_v, kasa_r);
+                if kasa_error.is_finite() && kasa_error < best_error {
+                    center_u = kasa_u;
+                    center_v = kasa_v;
+                    radius = kasa_r;
+                    best_error = kasa_error;
+                }
+            }
+        }
+    }
     if radius <= EPS_NEAR_ZERO || radius > span * SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT {
         return None;
     }
-    if points.iter().any(|point| {
-        ((point[0] - center_u).hypot(point[1] - center_v) - radius).abs()
-            > EPS_SAMPLED_PLANAR_CIRCLE
-    }) {
+    if !best_error.is_finite() || best_error > EPS_SAMPLED_PLANAR_CIRCLE {
         return None;
     }
     let origin = plane.origin().get();
@@ -1640,6 +1688,89 @@ fn sampled_pcurve_carrier_matches(
         }
     }
     Ok(SampledCarrierMatch::Agrees)
+}
+
+pub(in crate::decode) fn settle_admitted_sampled_pcurve_losses(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan,
+    ir: &CadIr,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+) -> Result<(), cadmpeg_core::CodecError> {
+    if losses.is_empty() || scan.curves.two_chart_pcurves.is_empty() {
+        return Ok(());
+    }
+    let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
+    let model_curves = crate::decode::uniqueness::NumberedIdentityPositions::new_with_prefixes(
+        ir.geometry.curves.iter().map(|curve| curve.id.as_str()),
+        &["creo:visibgeom:curve#", "creo:novisgeom:curve#"],
+    );
+    let mut paths_by_curve = BTreeMap::<u32, Vec<&crate::curve::TwoChartPcurveSamples>>::new();
+    for pcurve in &scan.curves.two_chart_pcurves {
+        if pcurve.samples.len() > 2 {
+            paths_by_curve
+                .entry(pcurve.curve_id)
+                .or_default()
+                .push(pcurve);
+        }
+    }
+    for (curve_id, records) in paths_by_curve {
+        let Some(curve_pos) = model_curves.unique(curve_id) else {
+            continue;
+        };
+        let carrier = source_carriers.curve_geometry(&ir.geometry.curves[curve_pos]);
+        if matches!(
+            carrier,
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
+        ) {
+            continue;
+        }
+        let sample_tolerance = if scan.curves.angular_two_chart_curve_ids.contains(&curve_id) {
+            EPS_ANGULAR_SAMPLE
+        } else {
+            EPS_STORED_SAMPLE
+        };
+        let mut checked = false;
+        let mut all_agree = true;
+        'records: for record in records {
+            for (face_index, face_id) in record.faces.into_iter().enumerate() {
+                if face_id == 0 {
+                    continue;
+                }
+                let Some(surface) = model_surfaces.unique(face_id) else {
+                    continue;
+                };
+                let surface_geometry = source_carriers.surface_geometry(surface);
+                if matches!(
+                    surface_geometry,
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+                ) {
+                    continue;
+                }
+                checked = true;
+                if sampled_pcurve_carrier_matches(
+                    ctx,
+                    surface_geometry,
+                    carrier,
+                    record,
+                    face_index,
+                    sample_tolerance,
+                )? != SampledCarrierMatch::Agrees
+                {
+                    all_agree = false;
+                    break 'records;
+                }
+            }
+        }
+        if checked && all_agree {
+            cadmpeg_ir::report::loss::withdraw(
+                losses,
+                &crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind(),
+                curve_id,
+            );
+        }
+    }
+    Ok(())
 }
 
 pub(in crate::decode) fn transfer_analytic_pcurve_carriers(

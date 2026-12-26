@@ -3,9 +3,10 @@ use crate::native::features::holes::{SimpleHoleEndTreatment, SimpleHoleExtent, S
 use crate::native::features::FeatureBooleanKind;
 use crate::native::history::BodyWriterHistory;
 use crate::native::operation::{
-    Block, BodyOperand, ChamferSize, Counterbore, DatumKind, Definition, Extrude, FaceOperand,
-    Hole, HoleChamfer, HoleExtent, HoleHead, HolePosition, PrimitiveMode, Sphere, SymbolicThread,
-    ThickenSide, WaveSource,
+    Block, BodyOperand, ChamferRecord, ChamferSize, Counterbore, Cylinder, DatumKind, Definition,
+    DraftRecord, EdgeBlend, Extrude, FaceOperand, Hole, HoleChamfer, HoleExtent, HoleHead,
+    HolePosition, MirrorFeatureRecord, PrimitiveMode, Revolve, ShellRecord, Sphere, Sweep,
+    SymbolicThread, ThickenSide, WaveSource,
 };
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
@@ -404,6 +405,7 @@ pub(super) fn thicken_definition(
             faces,
             thickness: Some(thickness),
             side,
+            resolved: None,
         },
         supports,
     ))
@@ -827,6 +829,7 @@ pub(super) fn body_writing_definition(
     kind: &str,
     writes: &[&crate::native::features::FeatureOperationBodyWrite],
     mode: Option<PrimitiveMode>,
+    blend: EdgeBlend,
 ) -> Option<Definition> {
     if writes.is_empty() {
         return None;
@@ -835,7 +838,7 @@ pub(super) fn body_writing_definition(
         "BREP" => Definition::Brep,
         "CONE" => Definition::Cone { mode },
         "SPHERE" => Definition::UnreadSphere { mode },
-        "BLEND" => Definition::EdgeBlend,
+        "BLEND" => Definition::EdgeBlend(blend),
         "FACE_BLEND" => Definition::FaceBlend,
         "DELETE FACE" => Definition::DeleteFace,
         "MIRROR_FACE" => Definition::MirrorFace,
@@ -874,6 +877,7 @@ pub(super) struct HoleProjection {
     pub(super) counterbore: Option<Counterbore>,
     pub(super) chamfer: Option<ChamferSize>,
     pub(super) grouped_simple_through: bool,
+    pub(super) resolved: Option<crate::om::feature_constructions::ResolvedHole>,
 }
 
 #[derive(Default)]
@@ -895,6 +899,16 @@ pub(super) struct LabelSources<'a> {
     pub(super) native_parameters: BTreeMap<NonBlankString, String>,
     pub(super) skin_class: Option<&'a str>,
     pub(super) sweep_class: Option<&'a str>,
+    pub(super) revolve: Revolve,
+    pub(super) sweep: Sweep,
+    pub(super) blend: EdgeBlend,
+    pub(super) chamfer: ChamferRecord,
+    pub(super) shell: ShellRecord,
+    pub(super) draft: DraftRecord,
+    pub(super) mirror: MirrorFeatureRecord,
+    pub(super) cylinder: Cylinder,
+    pub(super) pattern: Option<crate::om::feature_constructions::ResolvedPattern>,
+    pub(super) thicken: Option<crate::om::feature_constructions::ResolvedThicken>,
 }
 
 pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definition {
@@ -919,23 +933,29 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         "MASTER SNAPSHOT BODY" => Definition::Snapshot,
         "THRU_CURVE" => Definition::Loft,
         "SKIN" => match sources.skin_class {
-            Some("UGS::FF_SWEPT_PARMS") => Definition::Sweep,
+            Some("UGS::FF_SWEPT_PARMS") => Definition::Sweep(Sweep::default()),
             Some("UGS::FF_RULED_PARMS") => Definition::RuledSurface,
             Some("UGS::FF_BOUNDED_PLANE_PARMS") => Definition::BoundedPlane,
             _ => Definition::Native {
                 parameters: sources.native_parameters,
             },
         },
-        "SWP104" => match sources.sweep_class {
-            Some("UGS::SWEEP_revolved_parms_mbf") => Definition::Revolve,
-            Some("UGS::SWEEP_swept_parms") => Definition::Sweep,
-            _ => Definition::Native {
-                parameters: sources.native_parameters,
-            },
-        },
+        "SWP104" => {
+            if sources.sweep.tube.is_some() {
+                Definition::Sweep(sources.sweep)
+            } else {
+                match sources.sweep_class {
+                    Some("UGS::SWEEP_revolved_parms_mbf") => Definition::Revolve(sources.revolve),
+                    Some("UGS::SWEEP_swept_parms") => Definition::Sweep(sources.sweep),
+                    _ => Definition::Native {
+                        parameters: sources.native_parameters,
+                    },
+                }
+            }
+        }
         "THRU_CURVE_MESH" => Definition::CurveMesh,
         "Studio Surface" => Definition::FreeformSurface,
-        "DRAFT" => Definition::Draft,
+        "DRAFT" => Definition::Draft(sources.draft),
         "CPROJ" => Definition::ProjectedCurve,
         "TRIMMED_SH" => Definition::TrimSheet,
         "EXTRACT_FACE" => Definition::ExtractFace,
@@ -944,7 +964,10 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         "FILL_HOLE" => Definition::FillHole,
         "MOVE_FACE" => Definition::MoveFace,
         "MOVE_OBJECT" => Definition::MoveObject,
-        "CYLINDER" => Definition::Cylinder { mode: sources.mode },
+        "CYLINDER" => Definition::Cylinder(Cylinder {
+            mode: sources.mode,
+            ..sources.cylinder
+        }),
         "SYMBOLIC_THREAD" => Definition::SymbolicThread(SymbolicThread::default()),
         "EXTEND_SHEET" | "ENLARGE" => Definition::ExtendSheet,
         "SIMPLE HOLE" | "CBORE_HOLE" | "CSUNK_HOLE" => {
@@ -952,9 +975,9 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         }
         "HOLE PACKAGE" => Definition::Hole(hole_package(sources.hole)),
         "RIB" => Definition::Rib,
-        "SHELL" => Definition::Shell,
-        "BLEND" => Definition::EdgeBlend,
-        "CHAMFER" => Definition::Chamfer,
+        "SHELL" => Definition::Shell(sources.shell),
+        "BLEND" => Definition::EdgeBlend(sources.blend),
+        "CHAMFER" => Definition::Chamfer(sources.chamfer),
         "SEW" => Definition::Sew {
             bodies: BodyOperand::Unread,
         },
@@ -971,18 +994,28 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
             faces: FaceOperand::Unread,
             thickness: None,
             side: None,
+            resolved: sources.thicken,
         },
-        "Pattern Feature"
-        | "Pattern Geometry"
-        | "Geometry Instance"
+        "Pattern Feature" => Definition::Pattern {
+            geometry: false,
+            resolved: sources.pattern,
+        },
+        "Pattern Geometry" => Definition::Pattern {
+            geometry: true,
+            resolved: sources.pattern,
+        },
+        "Geometry Instance"
         | "Multi Instance Output"
         | "IDENTICAL INSTANCE OUTPUT"
-        | "Instance Feature" => Definition::Pattern,
+        | "Instance Feature" => Definition::Pattern {
+            geometry: false,
+            resolved: None,
+        },
         "CPROJ_CMB" => Definition::CombinedProjection {
             parameters: sources.native_parameters,
         },
         "ASSOCIATIVE_INTERSECTION" | "Intersection Curve" => Definition::IntersectionCurve,
-        "Mirror Feature" => Definition::MirrorFeature,
+        "Mirror Feature" => Definition::MirrorFeature(sources.mirror),
         "TEXT" => text_curve(sources),
         _ => Definition::Native {
             parameters: sources.native_parameters,
@@ -1049,6 +1082,7 @@ fn hole(kind: &str, payload_strings: &[&str], measured: HoleProjection) -> Hole 
             .map(HoleExtent::Blind)
             .or_else(|| through.then_some(HoleExtent::Through)),
         positions: measured.positions,
+        resolved: measured.resolved,
     }
 }
 
@@ -1071,6 +1105,7 @@ fn hole_package(measured: HoleProjection) -> Hole {
             .and_then(|diameter| PositiveLength::try_from(diameter).ok()),
         extent: grouped.then_some(HoleExtent::Through),
         positions: measured.positions,
+        resolved: measured.resolved,
     }
 }
 
