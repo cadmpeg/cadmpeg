@@ -997,6 +997,7 @@ pub(crate) fn load_active_partitions(
     let mut imported_bodies = BTreeMap::new();
     let mut scan_capped = false;
 
+    let mut loaded_tier = false;
     if db.has_table("BodyRevisionBlocks") && db.table_has_rows("BodyRevisionBlocks")? {
         let mut by_pid: BTreeMap<i64, PartitionChunks> = BTreeMap::new();
         let outcome = db.scan_table("BodyRevisionBlocks", |row| {
@@ -1020,22 +1021,30 @@ pub(crate) fn load_active_partitions(
             Ok(())
         })?;
         scan_capped |= outcome == ScanOutcome::Capped;
-        for (pid, (_, mut chunks)) in by_pid {
-            if replay.is_some_and(|r| r.deleted_partitions.contains(&pid)) {
-                continue;
+        if !by_pid.is_empty() {
+            loaded_tier = true;
+            for (pid, (_, mut chunks)) in by_pid {
+                if replay.is_some_and(|r| {
+                    r.deleted_partitions.contains(&pid)
+                        || r.live_instances_for_partition(pid).len() > 1
+                }) {
+                    continue;
+                }
+                chunks.sort_by_key(|(idx, _)| *idx);
+                let mut joined = Vec::new();
+                for (_, bytes) in chunks {
+                    joined.extend_from_slice(&bytes);
+                }
+                let scope = signed_scope("shapr3d:p", pid);
+                partitions.insert(
+                    pid,
+                    PartitionTopology::from_parasolid_stream(&joined, &scope, None),
+                );
             }
-            chunks.sort_by_key(|(idx, _)| *idx);
-            let mut joined = Vec::new();
-            for (_, bytes) in chunks {
-                joined.extend_from_slice(&bytes);
-            }
-            let scope = signed_scope("shapr3d:p", pid);
-            partitions.insert(
-                pid,
-                PartitionTopology::from_parasolid_stream(&joined, &scope, None),
-            );
         }
-    } else if db.has_table("BodyRevisionPartitions")
+    }
+    if !loaded_tier
+        && db.has_table("BodyRevisionPartitions")
         && db.table_has_rows("BodyRevisionPartitions")?
     {
         let mut rows: BTreeMap<i64, (Option<i64>, Option<Vec<u8>>)> = BTreeMap::new();
@@ -1069,20 +1078,31 @@ pub(crate) fn load_active_partitions(
             Ok(())
         })?;
         scan_capped |= outcome == ScanOutcome::Capped;
-        for (pid, (_, maybe_bytes)) in rows {
-            let Some(bytes) = maybe_bytes else {
-                continue;
-            };
-            if replay.is_some_and(|r| r.deleted_partitions.contains(&pid)) {
-                continue;
+        let live_rows: Vec<(i64, Vec<u8>)> = rows
+            .into_iter()
+            .filter_map(|(pid, (_, maybe_bytes))| Some((pid, maybe_bytes?)))
+            .collect();
+        if !live_rows.is_empty() {
+            loaded_tier = true;
+            for (pid, bytes) in live_rows {
+                if replay.is_some_and(|r| {
+                    r.deleted_partitions.contains(&pid)
+                        || r.live_instances_for_partition(pid).len() > 1
+                }) {
+                    continue;
+                }
+                let scope = signed_scope("shapr3d:p", pid);
+                partitions.insert(
+                    pid,
+                    PartitionTopology::from_parasolid_stream(&bytes, &scope, None),
+                );
             }
-            let scope = signed_scope("shapr3d:p", pid);
-            partitions.insert(
-                pid,
-                PartitionTopology::from_parasolid_stream(&bytes, &scope, None),
-            );
         }
-    } else if db.has_table("HistoryImportedBodies") && db.table_has_rows("HistoryImportedBodies")? {
+    }
+    if !loaded_tier
+        && db.has_table("HistoryImportedBodies")
+        && db.table_has_rows("HistoryImportedBodies")?
+    {
         let mut prototypes: BTreeMap<i64, Vec<u8>> = BTreeMap::new();
         if db.has_table("HistoryImportedPrototypes")
             && db.table_has_rows("HistoryImportedPrototypes")?
@@ -1102,10 +1122,8 @@ pub(crate) fn load_active_partitions(
             let Some(imp_id) = row.get_i64("ImportedBodyID") else {
                 return Ok(());
             };
-            let bytes = if row.has_column("ImportedPrototypeID") {
-                row.get_i64("ImportedPrototypeID")
-                    .and_then(|pid| prototypes.get(&pid))
-                    .cloned()
+            let bytes = if let Some(proto_id) = row.get_i64("ImportedPrototypeID") {
+                prototypes.get(&proto_id).cloned()
             } else {
                 row.get_bytes("BodyData")
                     .filter(|b| !b.is_empty())

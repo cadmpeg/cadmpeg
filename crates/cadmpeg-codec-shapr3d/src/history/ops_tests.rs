@@ -461,13 +461,13 @@ fn decodes_fillet_on_edge_and_face_boundary_via_node_id() {
         (
             10,
             0,
-            r#"{"callKey":{"nodeID":1,"entropy":[0]},"qualifier":0,"sourceTopologyNames":[]}"#
+            r#"{"callKey":{"nodeID":200,"entropy":[0]},"qualifier":0,"sourceTopologyNames":[]}"#
                 .to_owned(),
         ),
         (
             11,
             0,
-            r#"{"callKey":{"nodeID":1,"entropy":[1]},"qualifier":0,"sourceTopologyNames":[]}"#
+            r#"{"callKey":{"nodeID":200,"entropy":[1]},"qualifier":0,"sourceTopologyNames":[]}"#
                 .to_owned(),
         ),
         (
@@ -480,7 +480,7 @@ fn decodes_fillet_on_edge_and_face_boundary_via_node_id() {
         (14, 19, r#"{"kind":2,"wrappedName":13}"#.to_owned()),
     ];
     let calls = vec![(
-        pc6_call_key(1),
+        pc6_call_key(200),
         pc6_call_data(500, &[1001, 1002], &[10, 11]),
     )];
     let nodes = vec![
@@ -551,13 +551,13 @@ fn decodes_chamfer_with_two_distances() {
         (
             10,
             0,
-            r#"{"callKey":{"nodeID":1,"entropy":[0]},"qualifier":0,"sourceTopologyNames":[]}"#
+            r#"{"callKey":{"nodeID":200,"entropy":[0]},"qualifier":0,"sourceTopologyNames":[]}"#
                 .to_owned(),
         ),
         (
             11,
             0,
-            r#"{"callKey":{"nodeID":1,"entropy":[1]},"qualifier":0,"sourceTopologyNames":[]}"#
+            r#"{"callKey":{"nodeID":200,"entropy":[1]},"qualifier":0,"sourceTopologyNames":[]}"#
                 .to_owned(),
         ),
         (
@@ -568,7 +568,7 @@ fn decodes_chamfer_with_two_distances() {
         ),
     ];
     let calls = vec![(
-        pc6_call_key(1),
+        pc6_call_key(200),
         pc6_call_data(500, &[1001, 1002], &[10, 11]),
     )];
     let nodes = vec![
@@ -615,18 +615,18 @@ fn decodes_face_offset_direct_and_reference_modes() {
         (
             10,
             0,
-            r#"{"callKey":{"nodeID":1,"entropy":[0]},"qualifier":0,"sourceTopologyNames":[]}"#
+            r#"{"callKey":{"nodeID":200,"entropy":[0]},"qualifier":0,"sourceTopologyNames":[]}"#
                 .to_owned(),
         ),
         (
             11,
             0,
-            r#"{"callKey":{"nodeID":1,"entropy":[1]},"qualifier":0,"sourceTopologyNames":[]}"#
+            r#"{"callKey":{"nodeID":200,"entropy":[1]},"qualifier":0,"sourceTopologyNames":[]}"#
                 .to_owned(),
         ),
     ];
     let calls = vec![(
-        pc6_call_key(1),
+        pc6_call_key(200),
         pc6_call_data(500, &[1001, 1002], &[10, 11]),
     )];
     let nodes = vec![
@@ -691,13 +691,13 @@ fn vanished_edge_remains_unresolved_native_reference() {
         (
             10,
             0,
-            r#"{"callKey":{"nodeID":1,"entropy":[0]},"qualifier":0,"sourceTopologyNames":[]}"#
+            r#"{"callKey":{"nodeID":200,"entropy":[0]},"qualifier":0,"sourceTopologyNames":[]}"#
                 .to_owned(),
         ),
         (
             11,
             0,
-            r#"{"callKey":{"nodeID":1,"entropy":[1]},"qualifier":0,"sourceTopologyNames":[]}"#
+            r#"{"callKey":{"nodeID":200,"entropy":[1]},"qualifier":0,"sourceTopologyNames":[]}"#
                 .to_owned(),
         ),
         (
@@ -709,7 +709,7 @@ fn vanished_edge_remains_unresolved_native_reference() {
     ];
     // Tag 9999 does not exist in partition 500.
     let calls = vec![(
-        pc6_call_key(1),
+        pc6_call_key(200),
         pc6_call_data(500, &[1001, 9999], &[10, 11]),
     )];
     let nodes = vec![
@@ -763,10 +763,10 @@ fn decodes_boolean_join_and_keeps_unproven_mode_native() {
     let names = vec![(
         10,
         0,
-        r#"{"callKey":{"nodeID":1,"entropy":[0]},"qualifier":4,"sourceTopologyNames":[]}"#
+        r#"{"callKey":{"nodeID":200,"entropy":[0]},"qualifier":4,"sourceTopologyNames":[]}"#
             .to_owned(),
     )];
-    let calls = vec![(pc6_call_key(1), pc6_call_data(500, &[0], &[10]))];
+    let calls = vec![(pc6_call_key(200), pc6_call_data(500, &[0], &[10]))];
     let nodes = vec![
         (100, 0, mp_root(&[200, 201])),
         (

@@ -7,7 +7,8 @@
 //! entries, transfers Parasolid bodies through the shared `cadmpeg_parasolid`
 //! XT layer, attaches item names, visibility, folders, materials, unbaked
 //! placements, and document units, decodes sketches, constraints, and legacy
-//! construction geometry, and reports pending losses for parametric history.
+//! construction geometry, and decodes parametric history trees with core
+//! typed operations and native fallbacks.
 //!
 //! <!-- generated: capability shapr3d -->
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#shapr3d-shapr)).

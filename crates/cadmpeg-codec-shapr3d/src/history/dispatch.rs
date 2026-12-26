@@ -11,15 +11,19 @@ use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::{CodecId, CodecName};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::Shapr3dLossCode;
 use crate::names::HistoryNameTable;
 
+use super::expr::VariableScope;
 use super::ids::step_feature_id;
+use super::ops;
 use super::ops_bodies;
 use super::ops_faces;
+use super::outputs::StepOutputs;
 use super::refs::TopologyResolver;
 use super::tree::{HistoryNode, HistoryTree, StepNode};
 use super::value::insert_native_option;
@@ -50,7 +54,6 @@ impl StepOutcome {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn with_feature_id(mut self, feature_id: FeatureId) -> Self {
         self.feature_id = Some(feature_id);
         self
@@ -62,8 +65,13 @@ impl StepOutcome {
     }
 }
 
+/// Output attribution inputs passed into [`HistoryContext::new`].
+pub(crate) struct OutputCtx<'a> {
+    pub(crate) outputs: Option<&'a StepOutputs>,
+    pub(crate) bodies_by_instance: &'a BTreeMap<(i64, i64), BodyId>,
+}
+
 /// Shared context passed to every step reader.
-#[allow(dead_code)]
 pub(crate) struct HistoryContext<'a> {
     pub(crate) tree: &'a HistoryTree,
     pub(crate) names: &'a HistoryNameTable,
@@ -72,6 +80,10 @@ pub(crate) struct HistoryContext<'a> {
     pub(crate) params_by_name: BTreeMap<String, ParameterId>,
     pub(crate) step_outputs: BTreeMap<i64, Vec<BodyId>>,
     pub(crate) losses: &'a mut Vec<LossNote>,
+    pub(crate) vars: &'a VariableScope,
+    pub(crate) extra_params: Vec<DesignParameter>,
+    pub(crate) outputs: Option<&'a StepOutputs>,
+    pub(crate) bodies_by_instance: &'a BTreeMap<(i64, i64), BodyId>,
 }
 
 impl<'a> HistoryContext<'a> {
@@ -80,21 +92,35 @@ impl<'a> HistoryContext<'a> {
         names: &'a HistoryNameTable,
         refs: &'a TopologyResolver,
         scope_id: ProductDefinitionId,
+        vars: &'a VariableScope,
+        output_ctx: &OutputCtx<'a>,
         losses: &'a mut Vec<LossNote>,
     ) -> Self {
+        let mut step_outputs = BTreeMap::new();
+        if let Some(step_out) = output_ctx.outputs {
+            for step in &tree.steps {
+                let bodies = step_out.bodies_for_step(step.id, output_ctx.bodies_by_instance);
+                if !bodies.is_empty() {
+                    step_outputs.insert(step.id, bodies);
+                }
+            }
+        }
         Self {
             tree,
             names,
             refs,
             scope_id,
-            params_by_name: BTreeMap::new(),
-            step_outputs: BTreeMap::new(),
+            params_by_name: vars.params_by_name.clone(),
+            step_outputs,
             losses,
+            vars,
+            extra_params: Vec::new(),
+            outputs: output_ctx.outputs,
+            bodies_by_instance: output_ctx.bodies_by_instance,
         }
     }
 
     /// Look up a step parameter as a literal [`super::value::TypedValue`].
-    #[allow(dead_code)]
     pub(crate) fn param_literal(
         &self,
         step: &StepNode,
@@ -105,14 +131,47 @@ impl<'a> HistoryContext<'a> {
     }
 
     /// Look up the body outputs attributed to a step node, if exact.
-    #[allow(dead_code)]
     pub(crate) fn outputs_for_step(&self, node_id: i64) -> Option<&[BodyId]> {
         self.step_outputs.get(&node_id).map(Vec::as_slice)
     }
+
+    /// Resolve exact live [`BodyId`] outputs for a `MaterializeImportedBodies`
+    /// step from the shared call replay.
+    pub(crate) fn imported_body_outputs(&self, imported_ids: &[u64]) -> Option<Vec<BodyId>> {
+        let outputs = self.outputs?;
+        Some(outputs.imported_bodies(imported_ids, self.bodies_by_instance))
+    }
+
+    /// Return the subset of `imported_ids` known to have been deleted or used up.
+    pub(crate) fn removed_imported_body_ids(&self, imported_ids: &[u64]) -> Option<Vec<u64>> {
+        let outputs = self.outputs?;
+        Some(outputs.removed_imported_ids(imported_ids))
+    }
 }
 
-/// Built-in operation table for face, edge, body, boolean, and datum steps.
+/// Built-in operation table combining core modeling steps and topology-ref
+/// face, edge, body, boolean, pattern, and datum readers.
 pub(crate) const OP_TABLE: &[OpEntry] = &[
+    OpEntry {
+        op_name: "MaterializeSketchPlane",
+        reader: ops::read_sketch_plane,
+    },
+    OpEntry {
+        op_name: "Extrude",
+        reader: ops::read_extrude,
+    },
+    OpEntry {
+        op_name: "MaterializeImportedBodies",
+        reader: ops::read_imported_bodies,
+    },
+    OpEntry {
+        op_name: "Delete",
+        reader: ops::read_delete,
+    },
+    OpEntry {
+        op_name: "Transform",
+        reader: ops::read_transform,
+    },
     OpEntry {
         op_name: "OffsetFace",
         reader: ops_faces::read_offset_face,

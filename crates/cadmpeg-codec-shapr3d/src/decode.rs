@@ -194,6 +194,15 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                             }
                         }
                     }
+                    let has_construction_tables = db.has_table("ConstructionGeometryPlanes")
+                        || db.has_table("ConstructionGeometryLines");
+                    if summary.has_sketch_tables || has_construction_tables {
+                        if ctx.depth().scope().holds(ArenaClass::Design) {
+                            sketch::decode_into(ctx, &db, &mut ir, &mut losses)?;
+                        } else {
+                            holds_design = true;
+                        }
+                    }
                     if summary.has_history_tables {
                         if ctx.depth().scope().holds(ArenaClass::Design) {
                             if db.has_table("HistoryTreeNodes") {
@@ -245,12 +254,27 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                     });
                                 }
                                 if let Some(names) = shared_names.as_ref() {
+                                    let bodies_by_instance: BTreeMap<
+                                        (i64, i64),
+                                        cadmpeg_ir::ids::BodyId,
+                                    > = body_sources
+                                        .iter()
+                                        .filter_map(|src| {
+                                            Some((
+                                                (src.partition_id?, src.instance_tag?),
+                                                src.body_id.clone(),
+                                            ))
+                                        })
+                                        .collect();
                                     let loaded = history::decode_into(
                                         &db,
                                         &summary.settings,
-                                        names,
-                                        shared_calls.as_ref(),
-                                        shared_replay.as_ref(),
+                                        &history::HistoryInputs {
+                                            names,
+                                            calls: shared_calls.as_ref(),
+                                            replay: shared_replay.as_ref(),
+                                            bodies_by_instance: &bodies_by_instance,
+                                        },
                                         &mut ir,
                                         &mut losses,
                                     )?;
@@ -277,15 +301,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
                             "SQLite catalog or table scan reached its work bound; output may be incomplete",
                         ));
-                    }
-                    let has_construction_tables = db.has_table("ConstructionGeometryPlanes")
-                        || db.has_table("ConstructionGeometryLines");
-                    if summary.has_sketch_tables || has_construction_tables {
-                        if ctx.depth().scope().holds(ArenaClass::Design) {
-                            sketch::decode_into(ctx, &db, &mut ir, &mut losses)?;
-                        } else {
-                            holds_design = true;
-                        }
                     }
                 }
                 Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {

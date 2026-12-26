@@ -1379,4 +1379,104 @@ mod tests {
             .any(|note| Shapr3dLossCode::ItemPlacementAssumed.matches(note)));
         ctx.finish_session().unwrap();
     }
+
+    #[test]
+    fn filters_empty_names_and_reports_missing_face_material_and_invalid_folder_json() {
+        let db_bytes = sqlite_db_with_tables(&[
+            TableData {
+                name: "HistoryTreeNodes",
+                sql: "CREATE TABLE HistoryTreeNodes(HistoryTreeNodeID INTEGER PRIMARY KEY, HistoryTreeNodeType INTEGER, Properties BLOB)",
+                without_rowid: false,
+                rows: vec![
+                    (1, vec![Field::Int(1), Field::Int(0), Field::Text(r#"{"children":[10]}"#)]),
+                    (10, vec![Field::Int(10), Field::Int(2), Field::Text(r#"{"functionName":"MaterializeImportedBodies","stepName":"Import"}"#)]),
+                ],
+            },
+            TableData {
+                name: "HistoryNames",
+                sql: "CREATE TABLE HistoryNames(NameID INTEGER PRIMARY KEY, Type INTEGER, Data BLOB, Version INTEGER)",
+                without_rowid: false,
+                rows: vec![
+                    (1, vec![Field::Int(1), Field::Int(11), Field::Text(r#"{"bodyID":5,"identifier":null}"#), Field::Int(37)]),
+                    (2, vec![Field::Int(2), Field::Int(18), Field::Text(r#"{"callKey":{"nodeID":10,"entropy":[0]},"nameToAnchor":1}"#), Field::Int(37)]),
+                    (3, vec![Field::Int(3), Field::Int(11), Field::Text(r#"{"bodyID":5,"identifier":99}"#), Field::Int(37)]),
+                    (4, vec![Field::Int(4), Field::Int(18), Field::Text(r#"{"callKey":{"nodeID":10,"entropy":[0]},"nameToAnchor":3}"#), Field::Int(37)]),
+                ],
+            },
+            TableData {
+                name: "ModelerEffects",
+                sql: "CREATE TABLE ModelerEffects(CallKey BLOB, Effects BLOB)",
+                without_rowid: false,
+                rows: vec![(
+                    1,
+                    vec![
+                        Field::Blob(&[0x92, 10, 0x91, 0]),
+                        Field::Blob(&[
+                            0x94, 0x91, 0x92, 0x65, 1, 0x90, 0x91, 0x95, 0, 0x91, 0xc2, 0x91,
+                            0xc3, 0x91, 1, 0x91, 1, 0,
+                        ]),
+                    ],
+                )],
+            },
+            TableData {
+                name: "Metadata",
+                sql: "CREATE TABLE Metadata(MetadataID INTEGER PRIMARY KEY, MetadataTypeID INTEGER, Data TEXT)",
+                without_rowid: false,
+                rows: vec![
+                    (100, vec![Field::Int(100), Field::Int(0), Field::Text("")]),
+                    (101, vec![Field::Int(101), Field::Int(2), Field::Text("777")]),
+                ],
+            },
+            TableData {
+                name: "MetadataAssignments",
+                sql: "CREATE TABLE MetadataAssignments(NameID INTEGER, MetadataID INTEGER)",
+                without_rowid: false,
+                rows: vec![
+                    (1, vec![Field::Int(2), Field::Int(100)]),
+                    (2, vec![Field::Int(4), Field::Int(101)]),
+                ],
+            },
+            TableData {
+                name: "HistoryFolders",
+                sql: "CREATE TABLE HistoryFolders(FolderID TEXT, FolderName TEXT, Hidden INTEGER, NamedChildren BLOB)",
+                without_rowid: false,
+                rows: vec![(
+                    1,
+                    vec![
+                        Field::Text("root"),
+                        Field::Text("root"),
+                        Field::Int(0),
+                        Field::Text("{invalid-json"),
+                    ],
+                )],
+            },
+        ]);
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&db_bytes, &arena, &DecodePolicy::default()).unwrap();
+        let db = SqliteDb::open(root, &ctx).unwrap();
+        let ws = read_items(&db, &BTreeMap::new());
+        assert_eq!(ws.unnamed_bodies, 1);
+        assert_eq!(ws.missing_face_materials, 1);
+        assert_eq!(ws.folder_issues, 1);
+        assert_eq!(
+            ws.body_items_by_partition
+                .get(&101)
+                .and_then(|b| b.name.as_deref()),
+            None
+        );
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        let mut losses = Vec::new();
+        apply_to_ir(&ws, &[], &mut ir, &mut losses).unwrap();
+        assert!(losses
+            .iter()
+            .any(|n| Shapr3dLossCode::ItemNameUnresolved.matches(n)));
+        assert!(losses
+            .iter()
+            .any(|n| Shapr3dLossCode::MaterialFaceUnresolved.matches(n)));
+        assert!(losses
+            .iter()
+            .any(|n| Shapr3dLossCode::FolderStructureNoncanonical.matches(n)));
+        ctx.finish_session().unwrap();
+    }
 }

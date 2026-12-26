@@ -37,7 +37,9 @@ const UNIT_SCALES: [(f64, Quantity, UnitSymbol); 10] = [
     (0.453_592_37, Quantity::Mass, UnitSymbol::Lb),
 ];
 
-const EPS_SCALE_RELATIVE: f64 = 1.0e-9;
+// Legacy IronCAD writes 7-digit conversion factors such as 0.453592432 kg/lb
+// (~1.37e-7 relative to exact 0.45359237 kg/lb).
+const EPS_SCALE_RELATIVE: f64 = 1.0e-6;
 
 const ENTRY_STRINGS: usize = 3;
 
