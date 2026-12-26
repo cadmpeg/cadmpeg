@@ -130,6 +130,14 @@ reads its value as the radius with `feature.round-radius-assumed` (§7.3).
 
 **Need.** A round with a conic or G2 blend shape and a round with a setback, each with a copy that differs in one value, saved from the Solid Edge user interface. A round whose radius slot names a `Double Value Object`, with a copy that differs in the radius only.
 
+### DR-5238. Edges that a round continues along
+
+**Question.** Along which tangent edges does a round continue?
+
+**Known.** The table of §7.3 agrees with rounds next to one arc or one spline edge. A round of the middle one of three tangent arcs changes all three arcs and the straight edges next to them. In a run of a straight edge, three arcs of the radii `r`, `3r` and `r` and a straight edge, a round of the first arc also changes the first straight edge and the second arc, but not the third arc. The face of the round on the second arc does not leave the body there. The proxies of a straight edge and of an arc store the carrier and the ends of the edge. No read field states the side of the body.
+
+**Need.** Save the round of the first arc with other ratios of the radii and with other round radii, and compare where it ends.
+
 ### DR-1281. Side value 6
 
 **Question.** How does the side value `6` differ from the side value `3`? How does the finite depth of a hole with side `3` divide between the two sides?
