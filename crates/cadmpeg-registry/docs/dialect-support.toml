@@ -1559,7 +1559,7 @@ scored = ["vwx:document"]
 dialect = "vwx:document"
 read = "detected"
 write = "none"
-reason = "Content detection, 148-byte big-endian outer header parsing, document-header framing, Snappy block framing and bounded decompression, 64-bit length-prefixed body record walking, document table parsing, exact 2D design-layer shapes as Wire bodies, modelling step features (extrude, multiple extrude, sweep, CSG solid, roof, roof face, slab, tapered extrude) with planar sketches, embedded Parasolid transmit stream inventory, and explicit losses for unverified, damaged, hidden-side, missing-body, and associative-link records. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, 148-byte big-endian outer header parsing, document-header framing and settings, Snappy block framing and bounded decompression, 64-bit length-prefixed body record tree and document tables, product structure/layers/classes/appearances/records, embedded Parasolid section-19 solid decoding with 10x transmit-to-mm scaling and placement transforms, native primitives/meshes/NURBS/polygons/loci, exact 2D design-layer shapes and modelling step features with planar sketches, document previews/sheets/viewports/annotations/resources, and explicit losses for unverified, damaged, hidden-side, missing-body, and unread records. No committed binary fixtures exist, so the dialect row remains detected."
 
 [[support]]
 dialect = "vwx:unknown"

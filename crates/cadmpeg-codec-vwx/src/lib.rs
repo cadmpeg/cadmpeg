@@ -22,6 +22,7 @@ mod records;
 mod shapes;
 mod sheets;
 mod snappy;
+mod solids;
 mod structure;
 mod tables;
 

@@ -108,6 +108,8 @@ pub(crate) fn decode(
     }
 
     let mut ir = CadIr::empty();
+    let mut source_fidelity = SourceFidelity::for_root(root);
+    let mut transferred = false;
     ir.up_axis = Some(UpAxis::Z);
     let mut parsed_doc_header = None;
 
@@ -385,6 +387,86 @@ pub(crate) fn decode(
                     &mut losses,
                 )?;
 
+                let solids_outcome = crate::solids::decode_solids(
+                    ctx,
+                    &tree,
+                    opened.header.format_version,
+                    &work,
+                    &mut ir,
+                    &mut source_fidelity,
+                    &mut losses,
+                )?;
+                transferred = solids_outcome.has_geometry;
+                if solids_outcome.emitted_body_count > 0 {
+                    attributes.insert(
+                        cadmpeg_core::nonblank_const!("vwx.emitted_body_count"),
+                        solids_outcome.emitted_body_count.to_string(),
+                    );
+                }
+                if solids_outcome.emitted_mesh_count > 0 {
+                    attributes.insert(
+                        cadmpeg_core::nonblank_const!("vwx.emitted_mesh_count"),
+                        solids_outcome.emitted_mesh_count.to_string(),
+                    );
+                }
+                if !solids_outcome.emitted.is_empty() {
+                    let mut linked_symdef = 0_u64;
+                    let mut linked_layer = 0_u64;
+                    let mut linked_ids = 0_u64;
+                    let mut body_ids = Vec::new();
+                    for entry in &solids_outcome.emitted {
+                        let has_identity = entry.uuid != [0_u8; 16]
+                            || entry.ref_num != 0
+                            || entry.record_index > 0;
+                        let has_target = match &entry.geometry {
+                            crate::solids::EmittedGeometry::Body(id) => {
+                                body_ids.push(id.clone());
+                                !id.as_str().is_empty()
+                            }
+                            crate::solids::EmittedGeometry::Tessellation(id) => {
+                                !id.as_str().is_empty()
+                            }
+                        };
+                        if has_identity && has_target && (entry.rec_type > 0 || entry.class_num > 0)
+                        {
+                            linked_ids += 1;
+                        }
+                        if entry.owner_layer_record.is_some() {
+                            linked_layer += 1;
+                        }
+                        if entry.owner_symdef_record.is_some() {
+                            linked_symdef += 1;
+                        }
+                    }
+                    if !body_ids.is_empty() {
+                        if ir.model.product_definitions.is_empty() {
+                            ir.model.product_definitions.push(ProductDefinition::root(
+                                root_definition_id(),
+                                ExternalDocument::default(),
+                            ));
+                        }
+                        if let Some(root_def) = ir.model.product_definitions.first_mut() {
+                            root_def.bodies.extend(body_ids);
+                        }
+                    }
+                    attributes.insert(
+                        cadmpeg_core::nonblank_const!("vwx.emitted_linked_count"),
+                        linked_ids.to_string(),
+                    );
+                    if linked_layer > 0 {
+                        attributes.insert(
+                            cadmpeg_core::nonblank_const!("vwx.emitted_layer_linked_count"),
+                            linked_layer.to_string(),
+                        );
+                    }
+                    if linked_symdef > 0 {
+                        attributes.insert(
+                            cadmpeg_core::nonblank_const!("vwx.emitted_symdef_count"),
+                            linked_symdef.to_string(),
+                        );
+                    }
+                }
+
                 let inv = inventory_payloads(&tree, &work)?;
                 attributes.insert(
                     cadmpeg_core::nonblank_const!("vwx.parasolid_stream_count"),
@@ -413,7 +495,7 @@ pub(crate) fn decode(
                         "body payload scan reached its work bound; counts may be incomplete",
                     ));
                 }
-                if inv.parasolid_stream_count > 0 {
+                if inv.parasolid_stream_count > 0 && !transferred {
                     losses.push(VwxLossCode::BodiesPending.note(format!(
                         "{} embedded Parasolid transmit stream(s) found; B-rep body decoding is pending",
                         inv.parasolid_stream_count
@@ -438,8 +520,7 @@ pub(crate) fn decode(
         dialect::layers(declared),
         attributes,
     ));
-    let source_fidelity = SourceFidelity::for_root(root);
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
+    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), transferred));
     body.losses = losses;
     Ok(Decoded {
         ir,

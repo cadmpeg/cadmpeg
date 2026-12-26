@@ -4,11 +4,43 @@
 
 ### VW-03. Parasolid body carrier framing and placement transforms
 
-**Question.** How does a Vectorworks body record frame each embedded Parasolid neutral-binary transmit stream, and how are body transforms, units, visibility, and appearance attributes bound to each stream?
+**Question.** How are visibility and appearance attributes bound to embedded Parasolid neutral-binary transmit streams and native 3D records?
 
-**Known.** Unpacked body records embed Parasolid neutral-binary transmit streams beginning with `PS\x00\x00` and carrying `TRANSMIT FILE` and `SCH_*_*_13006` schema tokens in their prologues.
+**Known.** Section 19 of a type `114` solid cache record frames each plain `PS\x00\x00` neutral-binary transmit stream without a section header prefix. One transmit unit equals `10 m` (`10_000 mm`). CSG solids (type `84`), NURBS surfaces (type `113`), walls (type `68`), slabs (type `71`), layers (type `31`), and poly-meshes (type `85`) store geometry in parent coordinates; extrudes (type `24`), sweeps (type `34`), plug-in objects (type `86`), and primitives (type `95`) store section `19` caches in local coordinates under their own 12-double row-vector matrices. Helper groups (`gchw`, `ggcw`, `cotq`, `porc`, `onna`, `mnna`, `hcac`), viewports (type `122`), CSG operand children, and duplicate child faces under plug-in objects with direct section `19` caches are excluded.
 
-**Need.** Save minimal documents containing one unmoved unit cube, one translated and rotated unit cube, one hidden cube, and one colored cube, then inspect the enclosing record header, Parasolid byte span, and adjacent transform and appearance records.
+**Need.** Bind object and class names, colors, visibility, textures, and symbol instance placements onto the emitted IR items using each owning record's UUID identity.
+
+### VW-14. Multiple extrude (type 38) cached-body coordinate frame
+
+**Question.** Are cached section `19` bodies under multiple extrudes (type `38`) stored in local or parent coordinates when the record carries a non-identity matrix?
+
+**Known.** The matrix offset at `ab + 0x40` matches extrudes (type `24`) and sweeps (type `34`), and the decoder composes it while reporting `vwx:solid.body-partial` when the matrix is non-identity.
+
+**Need.** Save minimal documents with translated and rotated multiple extrudes carrying cached section `19` bodies and compare decoded bounds against the stored 3D box and plan box.
+
+### VW-15. Procedural extrudes, sweeps, and multiple extrudes without section 19 caches
+
+**Question.** How should extrudes (type `24`), sweeps (type `34`), and multiple extrudes (type `38`) without a cached section `19` Parasolid body be reconstructed from their profile and operation records?
+
+**Known.** The solid decoder reports `vwx:solid.cache-missing` with the per-type record count when no section `19` cache is present.
+
+**Need.** Decode each operation's profile geometry, height, sweep angle, pitch, and vector fields and build the corresponding swept or extruded B-rep solids.
+
+### VW-16. Type 25 3D polygon open versus closed flag
+
+**Question.** Which field inside a type `25` 3D polygon record distinguishes an open polyline from a closed polygon whose final vertex is not repeated?
+
+**Known.** Exact length and 3D bounding box checks hold for both format versions `195` through `199` and `203` through `232`. The decoder treats a polyline as closed only when its first and last stored vertices coincide.
+
+**Need.** Save two identical 3D polygons differing only in the closed checkbox and diff the record header and payload bytes.
+
+### VW-17. Additional type 95 primitive kinds and non-round variants
+
+**Question.** What exact parameter layouts describe non-round ellipsoids, elliptical or oblique cones, and other type `95` primitive kinds beyond round spheres (kind `0`), hemispheres (kind `4`), and right circular cones (kind `3`)?
+
+**Known.** Non-round and unrecognized kind values fall back to the child type `85` poly-mesh.
+
+**Need.** Save minimal documents containing ellipsoids, elliptical cones, and oblique cones and compare the parameters at `ab + 0x98` against the type `85` mesh vertices.
 
 ### VW-04. Legacy 84-byte (`0x54`) outer header and non-little-endian body framing
 

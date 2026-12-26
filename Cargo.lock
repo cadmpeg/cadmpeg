@@ -598,6 +598,7 @@ version = "0.7.17"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-parasolid",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "memchr",
