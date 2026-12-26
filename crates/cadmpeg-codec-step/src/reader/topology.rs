@@ -20,12 +20,13 @@ use cadmpeg_ir::draft::{CommitSession, DraftError, ModelDraft};
 use cadmpeg_ir::eval::edge_range::model_curve_interval;
 use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::eval::foot::pcurve_foot;
+use cadmpeg_ir::eval::foot::{pcurve_foot, FootAxis};
 use cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance;
 use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
+use cadmpeg_ir::eval::swept::SweptSurface;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::periods::{joint, unwrap_lane};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -2056,13 +2057,12 @@ fn boundary_surface_foot(
     previous: Option<[f64; 2]>,
     sources: CurveBoundedSources<'_, '_>,
 ) -> Result<Option<Point2>, CodecError> {
-    let [Some(u_dom), Some(v_dom)] = domains else {
-        return Ok(None);
-    };
-    let axes = [
-        cadmpeg_ir::eval::foot::FootAxis::between(u_dom),
-        cadmpeg_ir::eval::foot::FootAxis::between(v_dom),
-    ];
+    let periods = procedural_surface_periods(sources.index, surface_id);
+    let axes = std::array::from_fn(|axis| match (domains[axis], periods[axis]) {
+        (None, _) => FootAxis::Free,
+        (Some(domain), None) => FootAxis::between(domain),
+        (Some(domain), Some(_)) => FootAxis::around(domain),
+    });
     let bound = sources.tolerance.max(COINCIDENCE_TOLERANCE);
     let search = cadmpeg_ir::eval::foot::FootSearch {
         axes,
@@ -2122,41 +2122,34 @@ fn boundary_surface_foot(
             }
         }
     }
-    let mut best: Option<(f64, Point2)> = None;
-    for iu in 0..=4 {
-        let fu = f64::from(iu) / 4.0;
-        let u = u_dom[0] + (u_dom[1] - u_dom[0]) * fu;
-        for iv in 0..=4 {
-            let fv = f64::from(iv) / 4.0;
-            let v = v_dom[0] + (v_dom[1] - v_dom[0]) * fv;
-            let Some(point) = (match model_surface_point_by_id(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(sources.ctx),
-                sources.index,
-                surface_id,
-                u,
-                v,
-            ) {
-                Ok(p) => Some(p.get()),
-                Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => {
-                    return Err(CodecError::ResourceLimit(limit));
-                }
-                Err(_) => None,
-            }) else {
-                continue;
-            };
-            let d = point.distance(target);
-            if best.is_none_or(|(bd, _)| d < bd) {
-                best = Some((d, Point2::new(u, v)));
-            }
+    let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(sources.ctx);
+    let start = match (SweptSurface::of(sources.index, surface_id), domains) {
+        (Some(swept), _) => {
+            finite_or_refusal(swept.seed(admission, sources.index, surface_id, target))?.flatten()
         }
-    }
-    let Some((_, seed)) = best else {
+        (None, [Some(u), Some(v)]) => {
+            let mut nearest: Option<(f64, [f64; 2])> = None;
+            for step in 0_u8..25 {
+                let at =
+                    |[low, high]: [f64; 2], step: u8| low + (high - low) * f64::from(step) / 4.0;
+                let uv = [at(u, step / 5), at(v, step % 5)];
+                let point =
+                    model_surface_point_by_id(admission, sources.index, surface_id, uv[0], uv[1]);
+                if let Some(point) = finite_or_refusal(point)? {
+                    let distance = point.get().distance(target);
+                    if nearest.is_none_or(|(least, _)| distance < least) {
+                        nearest = Some((distance, uv));
+                    }
+                }
+            }
+            nearest.map(|(_, uv)| uv)
+        }
+        _ => None,
+    };
+    let Some((distance, uv)) = start.map(try_seed).transpose()?.flatten() else {
         return Ok(None);
     };
-    let Some((dist, uv)) = try_seed([seed.u, seed.v])? else {
-        return Ok(None);
-    };
-    Ok((dist <= bound).then_some(uv))
+    Ok((distance <= bound).then_some(uv))
 }
 
 fn stage_boundary_loop(
