@@ -85,6 +85,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Autodesk Revit `.rvt` and `.rfa`                   | L0    |
 | Siemens JT `.jt`                                   | L1    |
 | AutoCAD `.dwg`                                     | L0    |
+| ZW3D `.z3`, `.z3prt`, and `.z3asm`                 | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -179,7 +180,7 @@ The cumulative gate reaches L5. Schema 4 / file 1 is the primary dialect; schema
   - **In-place patching:** Patches retained `Document.xml` via `ir.native["fcstd"]` and repacks retained side entries deterministically with `Document.xml` first. Unedited XML records and side entries remain intact; checked leaf property edits and side-entry replacements update in place while preserving the retained schema (including schemas 2 and 3).
   - **Fidelity and error reporting:** `Encoder::plan` reads the codec digest and untyped retained records from `SourceFidelity` (`NotConsumed`, reporting `export:source.carried` / `export:source.unchecked`). A document of schema 4 with an edit that a patch does not write is constructed only where the new file holds its complete design history or, without a history, each of its bodies; otherwise the file keeps the stored content and reports `export:edit.dropped`. Missing or unreadable side entries report `export:native.records-omitted` and mark owning objects `Touched` in schemas 3 and 4 (or report `export:evaluation.stale` in schema 2).
   - **Target selection:** Target requests differing from the retained schema report `target.request-displaced`. New documents use `fcstd:schema-4`. For a geometry-only decode with bodies, or a model with neither history nor retained entries, the writer builds `Part::Feature` shapes from neutral topology.
-  - **Parametric synthesis:** In a new document, design history takes precedence over stored bodies. The writer maps supported parameters, planar sketches, constraints, and blind new-body or cut extrusions in one scope to a spreadsheet, Sketcher objects, and PartDesign pads or pockets. It writes no shape cache and reports the feature mappings in `export.lowering`. A parameter whose expression has no FreeCAD form is written as its stored value, or left out where it has none, and reports `export:parameter.flattened`. A driven sketch dimension becomes a reference constraint. For unsupported history, including assemblies, configurations, and suppressed features, it writes the stored bodies as `Part::Feature` shapes and reports `fcstd/writer.history-omitted`; without a body to write, it refuses. The CLI edit tier remains `unverified_history`.
+  - **Parametric synthesis:** In a new document, design history takes precedence over stored bodies. The writer maps supported parameters, planar sketches, constraints, and blind new-body or cut extrusions in one scope to a spreadsheet, Sketcher objects, and PartDesign pads or pockets. It writes no shape cache and reports the feature mappings in `export.lowering`. A parameter whose expression has no FreeCAD form is written as its stored value, or left out where it has none, and reports `export:parameter.flattened`. A driven sketch dimension becomes a reference constraint. Where one feature has no FreeCAD form and the document stores the solid behind it with flat faces only, the file holds that solid as the base of the PartDesign Body, keeps the later features live, and reports `fcstd/writer.history-frozen`. For other unsupported history, including assemblies, configurations, and suppressed features without such a solid, it writes the stored bodies as `Part::Feature` shapes and reports `fcstd/writer.history-omitted`; without a body to write, it refuses. The CLI edit tier remains `unverified_history`.
 - **Round trip (Verified):** Public fixtures write deterministically, re-decode to the same semantic fingerprint, accept typed property edits, and preserve named entries by identity and digest. Optional FreeCAD interop verification runs via [`tools/validate_fcstd_interop.py`](../tools/validate_fcstd_interop.py).
 - **Parametric verification:** [`scripts/verify-freecad-parametric.py`](../scripts/verify-freecad-parametric.py) uses FreeCAD to recompute cache-free output. Edit cases change a spreadsheet cell, recompute, and save. They check expressions and geometry on reopen with and without cached shapes. Conversion does not run FreeCAD.
 
@@ -1070,6 +1071,33 @@ Content detection across R13 through R2018+ (`AC1012` through `AC1032`), header 
 - **Write:** None.
 
 See [`formats/dwg.md`](formats/dwg.md) and [`formats/dwg-open-items.md`](formats/dwg-open-items.md).
+
+## ZW3D `.z3`, `.z3prt`, and `.z3asm`
+
+**Container and kernel:** Custom binary container for ZWSOFT ZW3D Overdrive kernel models (`.z3` multi-object projects, `.z3prt` single-object parts, `.z3asm` single-object assemblies) and legacy VX CAD/CAM models (`.vx` and older `.z3`). Files open with a 768-byte asterisk-padded ASCII preamble (`Z3` or `VX`) or a `Z3******` variant prefix.
+
+<!-- generated: dialects zw3d -->
+
+**Ladder: L0.**
+
+| Dialect           | Read     | Write |
+| ----------------- | -------- | ----- |
+| `zw3d:z3`         | detected | none  |
+| `zw3d:z3-variant` | detected | none  |
+| `zw3d:vx-legacy`  | detected | none  |
+| `zw3d:unknown`    | refused  | none  |
+
+<!-- /generated: dialects zw3d -->
+
+Content detection for 768-byte `Z3` and legacy `VX` preambles as well as `Z3******` variant headers, ASCII preamble field extraction, bounded section-marker and embedded PNG/BMP preview scanning, and explicit pending losses establish L0. Preamble field semantics, multi-object directory framing, ZW3D-specific preview headers, and Overdrive body decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Preamble and detection:** Detects 768-byte `Z3` and legacy `VX` asterisk-padded ASCII preambles (`0x000..0x300`) plus `Z3******` variant headers confirmed by a known marker or asterisk-padded line delimiter, rejecting Infocom Z-Code V3, `VXDS`, and plain text prefixes. Flags truncated or altered 768-byte `Z3` padding/delimiters as `zw3d/container.noncanonical`.
+- **Markers, previews, and pending losses:** Extracts trimmed printable ASCII slices from preamble lines 2–4, counts known internal markers (`CGAT`, `DMAT`, `PMIDMAT`, `WINDOWSNT`, `ZWSOFT`), catalogs well-formed embedded PNG (`IHDR`–`IEND`) and BMP preview images under `WorkBudget`, and reports `zw3d/directory.decode-pending`, `zw3d/metadata.decode-pending`, `zw3d/preview.decode-pending` (when no embedded preview is found), `zw3d/body.scan-capped`, and `zw3d/body.decode-pending`.
+- **Write:** None.
+
+See [`formats/zw3d.md`](formats/zw3d.md) and [`formats/zw3d-open-items.md`](formats/zw3d-open-items.md).
 
 ## Maintaining these profiles
 

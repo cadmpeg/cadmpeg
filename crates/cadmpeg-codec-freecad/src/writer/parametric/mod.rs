@@ -16,6 +16,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::transform::Transform;
@@ -25,7 +26,7 @@ use cadmpeg_lower::lowering::lowering_report;
 use self::features::STORED_BODY;
 use self::plan::Refused;
 use super::synthesis::{
-    dropped, group, label, note_shortened_texts, omitted_coverage, placement, value,
+    dropped, group, label, note_shortened_texts, numbered, omitted_coverage, origin, value,
 };
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 use crate::loss::FreecadLossCode;
@@ -100,74 +101,13 @@ fn expressions(
     Ok(())
 }
 
-fn numbered(prefix: &str, index: usize) -> String {
-    if index == 0 {
-        prefix.to_owned()
-    } else {
-        format!("{prefix}{index:03}")
-    }
-}
-
 fn xy_plane() -> Transform {
     Transform::identity()
 }
 
-fn origin(builder: &mut FcstdDocumentBuilder, body: &str, index: usize) -> Result<(), CodecError> {
-    let origin = numbered("Origin", index);
-    builder
-        .add_object(body, "PartDesign::Body")?
-        .add_object(&origin, "App::Origin")?
-        .add_dependency(body, &origin)?
-        .add_property(
-            body,
-            "Origin",
-            "App::PropertyLink",
-            vec![FcstdPropertyValue::attribute("Link", "value", &origin)],
-        )?;
-    let x = [1.0, 0.0, 0.0, 0.0];
-    let y = [0.0, 1.0, 0.0, 0.0];
-    let z = [0.0, 0.0, 1.0, 0.0];
-    let neg_z = [0.0, 0.0, -1.0, 0.0];
-    let mut links = Vec::new();
-    for (role, kind, rows) in [
-        ("X_Axis", "App::Line", [x, y, z]),
-        ("Y_Axis", "App::Line", [z, x, y]),
-        ("Z_Axis", "App::Line", [[0.0, -1.0, 0.0, 0.0], neg_z, x]),
-        ("XY_Plane", "App::Plane", xy_plane().affine_rows()),
-        ("XZ_Plane", "App::Plane", [x, neg_z, y]),
-        ("YZ_Plane", "App::Plane", [z, x, y]),
-    ] {
-        let name = numbered(role, index);
-        builder
-            .add_object(&name, kind)?
-            .add_dependency(&origin, &name)?
-            .add_property(
-                &name,
-                "Role",
-                "App::PropertyString",
-                vec![FcstdPropertyValue::attribute("String", "value", role)],
-            )?;
-        let frame = Transform::affine(rows)
-            .ok_or_else(|| CodecError::Malformed("invalid origin frame".into()))?;
-        placement(builder, &name, "Placement", frame)?;
-        links.push(FcstdPropertyValue::attribute("Link", "value", name));
-    }
-    builder.add_property(
-        &origin,
-        "OriginFeatures",
-        "App::PropertyLinkList",
-        vec![value(
-            "LinkList",
-            &[("count", links.len().to_string())],
-            links,
-        )],
-    )?;
-    Ok(())
-}
-
 /// Writes the complete design history.
 pub(super) fn plan(ir: &CadIr) -> Result<ExportBody, CodecError> {
-    write(ir, None).map_err(|refused| refused.error)
+    write(ir, None)
 }
 
 /// Writes the design history behind the smallest stored state that holds the
@@ -202,8 +142,8 @@ pub(super) fn plan_over_stored(
         };
         match write(ir, Some(base)) {
             Ok(body) => return Ok(Some(body)),
-            Err(refused) if matches!(refused.error, CodecError::NotImplemented(_)) => {}
-            Err(refused) => return Err(refused.error),
+            Err(CodecError::NotImplemented(_)) => {}
+            Err(error) => return Err(error),
         }
     }
     Ok(None)
@@ -229,12 +169,21 @@ struct StoredBase<'a> {
 }
 
 /// The B-rep text of `topology` where it is one solid body without a placement
-/// that the text holds whole.
+/// that the text holds whole. Each face is flat, because the text holds no
+/// pcurves and `FreeCAD` builds nothing on a curved face without them.
 fn stored_shape(ir: &CadIr, topology: &Topology) -> Option<Vec<u8>> {
     let [body] = topology.bodies.as_slice() else {
         return None;
     };
     if body.kind != BodyKind::Solid || body.transform.is_some() {
+        return None;
+    }
+    if !topology.surfaces.iter().all(|surface| {
+        matches!(
+            surface.geometry.solved(),
+            Some(SolvedSurfaceGeometry::Plane(_))
+        )
+    }) {
         return None;
     }
     let mut stored = CadIr::empty();
@@ -276,10 +225,10 @@ fn stored_base(
     Ok(())
 }
 
-fn write(ir: &CadIr, base: Option<StoredBase<'_>>) -> Result<ExportBody, Refused> {
+fn write(ir: &CadIr, base: Option<StoredBase<'_>>) -> Result<ExportBody, CodecError> {
     let mut losses = Vec::new();
     let stored = base.as_ref().map_or(0, |base| base.boundary.end());
-    let plan = plan::lower(ir, stored, &mut losses)?;
+    let plan = plan::lower(ir, stored, &mut losses).map_err(|refused| refused.error)?;
     let mut builder = FcstdDocumentBuilder::new("Model");
     let mut objects = Vec::with_capacity(ir.design.features.len());
     plan.parameters.emit(&mut builder)?;
@@ -293,6 +242,7 @@ fn write(ir: &CadIr, base: Option<StoredBase<'_>>) -> Result<ExportBody, Refused
     let mut freeze = None;
     if let Some(base) = base {
         let body = numbered("Body", STORED_BODY);
+        builder.add_object(&body, "PartDesign::Body")?;
         origin(&mut builder, &body, STORED_BODY)?;
         stored_base(&mut builder, &body, base.shape)?;
         bodies.push(vec![BASE_FEATURE.to_owned()]);
@@ -318,6 +268,7 @@ fn write(ir: &CadIr, base: Option<StoredBase<'_>>) -> Result<ExportBody, Refused
         let plane = numbered("XY_Plane", step.body);
         let profile = numbered("Sketch", index);
         let name = if step.body == bodies.len() {
+            builder.add_object(&body, "PartDesign::Body")?;
             origin(&mut builder, &body, step.body)?;
             bodies.push(Vec::new());
             numbered("Pad", step.body)

@@ -182,7 +182,7 @@ def native_check(request):
     stored = case.get("stored", [])
     edited = request.with_suffix(".FCStd")
     try:
-        for name in case["shapes"]:
+        for name in case["shapes"].keys() - set(stored):
             require(document.getObject(name).Shape.isNull(), f"{name} already has a shape")
         for name in stored:
             require(not document.getObject(name).Shape.isNull(), f"{name} has no stored shape")
@@ -203,7 +203,7 @@ def native_check(request):
             document = app.openDocument(str(path))
             try:
                 if path != edited:
-                    for name in edit["after"]["shapes"]:
+                    for name in edit["after"]["shapes"].keys() - set(stored):
                         require(document.getObject(name).Shape.isNull(), f"{name} already has a shape")
                 interop["recompute"](document)
                 check_edit(document, edit, edit["value"])

@@ -19,7 +19,7 @@ use super::{expressions, local_settings, unsupported};
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 use crate::writer::synthesis::value;
 
-/// The index of the PartDesign Body that holds the stored geometry.
+/// The index of the `PartDesign` Body that holds the stored geometry.
 pub(super) const STORED_BODY: usize = 0;
 
 #[derive(Default)]
