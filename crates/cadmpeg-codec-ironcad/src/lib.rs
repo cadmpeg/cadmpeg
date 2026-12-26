@@ -3,8 +3,9 @@
 //! [`cadmpeg_ir::CadIr`].
 //!
 //! [`IronCadCodec`] detects `IronCAD` compound containers, inflates framed
-//! streams, extracts ACIS and Parasolid bodies from `Brep Data`, and places
-//! decoded parts into the scene as product occurrences.
+//! streams, extracts ACIS and Parasolid bodies from `Brep Data`, places
+//! decoded parts into the scene as product occurrences, and states the shapes
+//! of each part as a feature history.
 //!
 //! <!-- generated: capability ironcad -->
 //! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#ironcad-ics)).
@@ -17,20 +18,24 @@ mod container;
 mod decode;
 mod dialect;
 mod document_properties;
+mod feature_objects;
 mod frame;
 #[doc(hidden)]
 pub mod fuzz;
+mod history;
 mod image_data;
 mod kernel;
 mod layout;
 mod legacy;
 mod loss;
+mod parameter_table;
 mod parasolid;
 mod placement;
 mod pmi_draft;
 mod preview;
 mod shape_contents;
 mod shared_objects;
+mod sweep;
 mod tree;
 mod units;
 mod vba;
@@ -78,5 +83,7 @@ impl CodecBackend for IronCadCodec {
 mod golden_tests;
 #[cfg(test)]
 mod integration_tests;
+#[cfg(test)]
+mod shape_fixtures;
 #[cfg(test)]
 mod test_support;
