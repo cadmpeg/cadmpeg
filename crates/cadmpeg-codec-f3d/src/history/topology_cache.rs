@@ -5,7 +5,7 @@ use super::loop_index::LoopIndex;
 use super::selection::EdgeContextIndex;
 use cadmpeg_f3d_native::history_records::face_points::FaceBoundaries;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_f3d_native::history_records::keyed_rows::{unique_rows, KeyedRows};
+use cadmpeg_f3d_native::history_records::keyed_rows::unique_rows;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalRow, AsmHistoricalTopology,
     PagedSlots, SharedVec,
@@ -42,31 +42,29 @@ impl<T: AsmHistoricalRow> SortedBoundaryRows<T> {
     }
 
     fn sole(&self, key: i64) -> Option<&T> {
-        let (start, end, row) = match self.order() {
-            Some(order) => {
-                let start = order.partition_point(|&index| self.rows[index].key() < key);
-                let end = order.partition_point(|&index| self.rows[index].key() <= key);
-                (
-                    start,
-                    end,
-                    (end - start == 1).then(|| &self.rows[order[start]]),
-                )
-            }
-            None => {
-                let found = self.rows.binary_search_by_key(&key, AsmHistoricalRow::key);
-                let start = self.rows.partition_point(|row| row.key() < key);
-                let end = self.rows.partition_point(|row| row.key() <= key);
-                (
-                    start,
-                    end,
-                    found
-                        .ok()
-                        .filter(|_| end - start == 1)
-                        .map(|index| &self.rows[index]),
-                )
-            }
-        };
-        (end - start == 1).then_some(row).flatten()
+        if let Some(order) = self.order() {
+            let pos = order
+                .binary_search_by_key(&key, |&index| self.rows[index].key())
+                .ok()?;
+            let unique = (pos == 0 || self.rows[order[pos - 1]].key() != key)
+                && (pos + 1 == order.len() || self.rows[order[pos + 1]].key() != key);
+            return unique.then(|| &self.rows[order[pos]]);
+        }
+        if let [flat] = self.rows.pages() {
+            let idx = flat
+                .binary_search_by_key(&key, AsmHistoricalRow::key)
+                .ok()?;
+            let unique = (idx == 0 || flat[idx - 1].key() != key)
+                && (idx + 1 == flat.len() || flat[idx + 1].key() != key);
+            return unique.then(|| &flat[idx]);
+        }
+        let idx = self
+            .rows
+            .binary_search_by_key(&key, AsmHistoricalRow::key)
+            .ok()?;
+        let unique = (idx == 0 || self.rows[idx - 1].key() != key)
+            && (idx + 1 == self.rows.len() || self.rows[idx + 1].key() != key);
+        unique.then(|| &self.rows[idx])
     }
 }
 
@@ -102,37 +100,35 @@ impl LazyBoundarySource {
     }
 
     fn face_rank(&self, face: i64) -> Option<usize> {
-        let (start, end) = match self.faces_order() {
-            Some(order) => (
-                order.partition_point(|&index| self.faces[index] < face),
-                order.partition_point(|&index| self.faces[index] <= face),
-            ),
-            None => (
-                self.faces.partition_point(|&slot| slot < face),
-                self.faces.partition_point(|&slot| slot <= face),
-            ),
-        };
-        (start < end).then_some(start)
+        if let Some(order) = self.faces_order() {
+            let mut pos = order
+                .binary_search_by_key(&face, |&index| self.faces[index])
+                .ok()?;
+            while pos > 0 && self.faces[order[pos - 1]] == face {
+                pos -= 1;
+            }
+            return Some(pos);
+        }
+        if let [flat] = self.faces.pages() {
+            let mut pos = flat.binary_search(&face).ok()?;
+            while pos > 0 && flat[pos - 1] == face {
+                pos -= 1;
+            }
+            return Some(pos);
+        }
+        let mut pos = self.faces.binary_search(&face).ok()?;
+        while pos > 0 && self.faces[pos - 1] == face {
+            pos -= 1;
+        }
+        Some(pos)
     }
 
     fn compute_edges(&self, face: i64) -> Option<Box<[i64]>> {
         let mut edges = Vec::new();
-        if self.face_loops.rows.pages().len() <= 1
-            && self.loop_coedges.rows.pages().len() <= 1
-            && self.coedges.rows.pages().len() <= 1
-        {
-            let rows = FaceBoundaries {
-                face_loops: KeyedRows::new(&self.face_loops.rows),
-                loop_coedges: KeyedRows::new(&self.loop_coedges.rows),
-                coedges: KeyedRows::new(&self.coedges.rows),
-            };
-            rows.visit_complete_edges(face, |edge| edges.push(edge))?;
-        } else {
-            let loops = &self.face_loops.sole(face)?.member_refs;
-            for &loop_ in loops {
-                for &coedge in &self.loop_coedges.sole(loop_)?.member_refs {
-                    edges.push(self.coedges.sole(coedge)?.edge);
-                }
+        let loops = &self.face_loops.sole(face)?.member_refs;
+        for &loop_ in loops {
+            for &coedge in &self.loop_coedges.sole(loop_)?.member_refs {
+                edges.push(self.coedges.sole(coedge)?.edge);
             }
         }
         edges.sort_unstable();
@@ -372,5 +368,54 @@ mod tests {
         assert!(shared(1, 4).is_empty());
         assert!(shared(1, 9).is_empty());
         assert_eq!(boundaries.get(4), Some(&[][..]));
+    }
+
+    #[test]
+    fn single_probe_boundary_rows_match_sorted_unsorted_and_duplicate_faces() {
+        let relation = |owner_ref, member_refs: &[i64]| AsmHistoricalRelation {
+            owner_ref,
+            member_refs: member_refs.to_vec(),
+        };
+        let coedge = |coedge, edge| AsmHistoricalCoedge {
+            coedge,
+            owner_loop: 0,
+            edge,
+            next: coedge,
+            previous: coedge,
+            radial_next: coedge,
+        };
+        let mut topology = AsmHistoricalTopology {
+            faces: vec![1, 1, 2, 3].into(),
+            face_loops: vec![relation(1, &[10]), relation(2, &[20]), relation(3, &[30])].into(),
+            loop_coedges: vec![
+                relation(10, &[100, 101]),
+                relation(20, &[200]),
+                relation(30, &[300]),
+                relation(30, &[301]),
+            ]
+            .into(),
+            coedge_topology: vec![
+                coedge(100, 5),
+                coedge(101, 6),
+                coedge(200, 7),
+                coedge(300, 8),
+                coedge(301, 9),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let sorted = BoundaryEdges::new(&topology);
+        topology.faces.reverse();
+        topology.face_loops.reverse();
+        topology.loop_coedges.reverse();
+        topology.coedge_topology.reverse();
+        let unsorted = BoundaryEdges::new(&topology);
+        for face in [1, 2, 3, 4] {
+            assert_eq!(sorted.get(face), unsorted.get(face));
+        }
+        assert_eq!(sorted.get(1), Some(&[5, 6][..]));
+        assert_eq!(sorted.get(2), Some(&[7][..]));
+        assert_eq!(sorted.get(3), None);
+        assert_eq!(sorted.get(4), None);
     }
 }
