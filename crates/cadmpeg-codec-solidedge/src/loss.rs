@@ -11,6 +11,7 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum SolidEdgeLossCode {
     ContainerNoncanonical,
     ContainerClusterTableAssumed,
+    ContainerStreamsUndecoded,
     DrawingSheetFramingAssumed,
     DrawingSheetReferenceUnresolved,
     DrawingSheetPrefixUnread,
@@ -384,6 +385,10 @@ impl SolidEdgeLossCode {
             Self::ContainerClusterTableAssumed => (
                 "container.cluster-table-assumed",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::ContainerStreamsUndecoded => (
+                "container.streams-undecoded",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::FamilyReplacementAssumed => {
                 ("family.replacement-assumed", LossTaxonomy::DecodeDiagnostic)

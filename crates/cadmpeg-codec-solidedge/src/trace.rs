@@ -30,8 +30,6 @@ const EPS_SNAP_MM: f64 = 1.0e-8;
 
 const REACH_PER_FIT: f64 = 4.0;
 
-const REACH_UNSTATED_MM: f64 = 1.0;
-
 pub(crate) struct Traced {
     pub(crate) curve: NurbsCurve,
     pub(crate) departure: f64,
@@ -113,10 +111,9 @@ fn points_and_parameters(curve: &NurbsCurve) -> Option<(Vec<Point3>, Vec<f64>)> 
         .then_some((points, parameters))
 }
 
-fn rebuild(curve: &NurbsCurve, points: Vec<Point3>, parameters: &[f64]) -> Option<NurbsCurve> {
+fn rebuild(points: Vec<Point3>, parameters: &[f64]) -> Option<NurbsCurve> {
     let knots = linear_knots(parameters.iter().copied());
-    let closed = curve.periodic() && points.first() == points.last();
-    NurbsCurve::from_lanes(1, knots, points, None, closed).ok()
+    NurbsCurve::from_lanes(1, knots, points, None, false).ok()
 }
 
 pub(crate) fn refine(
@@ -256,7 +253,7 @@ pub(crate) fn refine(
     refined_points[0] = restore[0];
     let last = refined_points.len() - 1;
     refined_points[last] = restore[1];
-    let Some(curve) = rebuild(chart, refined_points, &refined_parameters) else {
+    let Some(curve) = rebuild(refined_points, &refined_parameters) else {
         return Ok(None);
     };
     let departure = self::departure(ctx, supports, &curve)?
@@ -275,8 +272,8 @@ pub(crate) fn conform(
     chart: &mut Chart,
     ends: Option<[Point3; 2]>,
     document_linear: f64,
-) -> Result<Option<(f64, bool)>, CodecError> {
-    let stated = chart.fit.as_ref().map(|fit| fit.fit_tolerance().get());
+) -> Result<f64, CodecError> {
+    let stated = chart.fit.fit_tolerance().get();
     let surfaces = chart.supports.map(|index| {
         nodes
             .get(&index)
@@ -285,28 +282,25 @@ pub(crate) fn conform(
     });
     let [Some(SurfaceGeometry::Solved(first)), Some(SurfaceGeometry::Solved(second))] = surfaces
     else {
-        return Ok(stated.map(|stated| (stated, false)));
+        return Ok(stated);
     };
     let supports = [&first, &second];
-    let reach = stated.map_or(REACH_UNSTATED_MM, |fit| REACH_PER_FIT * fit);
     if let Some(traced) = refine(
         ctx,
         supports,
         &chart.curve,
         ends,
         0.5 * document_linear,
-        reach,
+        REACH_PER_FIT * stated,
     )? {
         if let Ok(fit) = LegacyCache::try_new(traced.departure) {
-            chart.fit = Some(fit);
+            chart.fit = fit;
             chart.curve = traced.curve;
             chart.range = traced.range;
-            return Ok(Some((traced.departure, true)));
+            return Ok(traced.departure);
         }
     }
-    Ok(departure(ctx, supports, &chart.curve)?
-        .or(stated)
-        .map(|measured| (measured, false)))
+    Ok(departure(ctx, supports, &chart.curve)?.unwrap_or(stated))
 }
 
 pub(crate) fn departure(

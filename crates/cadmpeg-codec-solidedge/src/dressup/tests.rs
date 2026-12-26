@@ -909,7 +909,13 @@ fn disagreeing_hole_2d_bores_reject_hole_instead_of_falling_back() {
 /// A topology proxy, frame included, that stores the geometry records
 /// `records`, each a kind and its values.
 fn stored_edges(records: &[(u8, &[f64])]) -> Vec<u8> {
+    counted_edges(u32::try_from(records.len()).unwrap(), records)
+}
+
+/// The proxy of [`stored_edges`] that states `count` geometry records.
+fn counted_edges(count: u32, records: &[(u8, &[f64])]) -> Vec<u8> {
     let mut bytes = vec![0; 24];
+    bytes[15..19].copy_from_slice(&count.to_le_bytes());
     for (kind, values) in records {
         bytes.extend_from_slice(match kind {
             16 => &[0x16, 0x66, 0x43, 0x6b, 0x16, 0x3a],
@@ -1010,6 +1016,42 @@ fn a_round_stops_at_its_edges_where_each_arc_end_meets_a_stored_edge() {
 }
 
 #[test]
+fn a_round_or_chamfer_that_states_more_edges_than_it_stores_states_no_stop() {
+    let proxy = Dress::Proxied(|| counted_edges(2, &[FIRST]));
+    let rounded = decode(dressup_document(
+        ROUND,
+        None,
+        &[
+            (72, proxy),
+            (104, Dress::Value(Slot::Double(1.0))),
+            (136, Dress::Value(Slot::Dim(0.002))),
+        ],
+    ));
+    let FilletSet::Edges { edges, .. } = &fillet(&rounded).sets[0] else {
+        panic!("expected an edge set");
+    };
+    assert!(matches!(edges.picks, Picks::Named(_)));
+    let chamfered = decode(dressup_document(
+        CHAMFER,
+        None,
+        &[
+            (68, Dress::Value(Slot::Double(41.0))),
+            (128, proxy),
+            (156, Dress::Value(Slot::Dim(0.003))),
+        ],
+    ));
+    assert!(matches!(
+        chamfer(&chamfered).sets[0].edges.picks,
+        Picks::Named(_)
+    ));
+    for result in [&rounded, &chamfered] {
+        let found = codes(result);
+        assert!(found.contains(&"feature.selection-unread".to_owned()));
+        assert!(!found.contains(&"feature.edge-stop-assumed".to_owned()));
+    }
+}
+
+#[test]
 fn a_chamfer_stops_at_its_edges() {
     let cases: [StoredProxy; 4] = [
         || stored_edges(&[FIRST, LAST]),
@@ -1031,4 +1073,19 @@ fn a_chamfer_stops_at_its_edges() {
         assert!(listed_edges(edges).is_some());
         assert!(!codes(&result).contains(&"feature.edge-stop-assumed".to_owned()));
     }
+}
+
+#[test]
+fn malformed_dressup_feature_marks_unstated_members() {
+    use crate::test_support::{feature_with_groups, part_body, DRESSUP_CLASSES};
+    let result = decode(feature_with_groups(
+        part_body("JMHoleFunction"),
+        Vec::new(),
+        &DRESSUP_CLASSES,
+    ));
+    assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
 }
