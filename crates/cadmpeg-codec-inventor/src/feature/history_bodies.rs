@@ -14,6 +14,8 @@ use cadmpeg_asm::brep::annotations::AnnotationRecord;
 use cadmpeg_asm::brep::carriers::StreamCarriers;
 use cadmpeg_asm::brep::inspect_with_source_carriers;
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
+use cadmpeg_asm::history::content::{payload, same_content};
+use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -250,6 +252,11 @@ pub(crate) fn build(
     let mut built = Built::default();
     let mut requested = wants(records, &mut built.outcome);
     result_requests(records, &closed.index, &mut requested, &mut built.outcome);
+    let bases = requested
+        .iter()
+        .filter(|want| want.role == Role::Base)
+        .copied()
+        .collect::<Vec<_>>();
     let mut wants = bound(requested, &mut built, records)?;
     let Ok(header) = carrier.header.as_ref() else {
         built.outcome.undecoded += wants.len();
@@ -393,9 +400,96 @@ pub(crate) fn build(
             built.give_up(want, Unbuilt::Undecoded, records)?;
         }
     }
+    release_current(closed, source.archive, &bases, &mut built)?;
     built.unbuilt.sort_by(|left, right| left.0.cmp(&right.0));
     built.held.sort_by(|left, right| left.id.cmp(&right.id));
     Ok(built)
+}
+
+/// Releases the resource-bounded Base bodies that the current geometry holds.
+/// The feature names that current body, so no history body is missing.
+fn release_current(
+    closed: &Closed<'_>,
+    archive: &HashMap<i64, Record>,
+    bases: &[Want],
+    built: &mut Built,
+) -> Result<(), CodecError> {
+    let bounded = built
+        .unbuilt
+        .iter()
+        .filter(|(_, why, _)| matches!(why, Unbuilt::Bounded | Unbuilt::ResourceBounded(_)))
+        .map(|(id, _, _)| id)
+        .collect::<HashSet<_>>();
+    let mut by_ordinal = BTreeMap::<u32, Vec<(Identity, i64)>>::new();
+    for want in bases {
+        let id = history_body_id(want.index)?;
+        if bounded.contains(&id) {
+            by_ordinal
+                .entry(want.ordinal)
+                .or_default()
+                .push((id, want.key));
+        }
+    }
+    let Some((&oldest, _)) = by_ordinal.first_key_value() else {
+        return Ok(());
+    };
+    let current = cadmpeg_core::decode::unique_index((0..closed.active_count).filter_map(|slot| {
+        let record = archive.get(&slot)?;
+        match (record.head(), record.chunk(1)) {
+            ("body", Some(Token::Long(key))) => Some((*key, slot)),
+            _ => None,
+        }
+    }));
+    let work = WorkBudget::new(MAX_HISTORY_BODY_WORK);
+    let mut released = HashSet::new();
+    closed.walk_back_to(oldest, |state| {
+        for (id, key) in by_ordinal.remove(&state.ordinal).into_iter().flatten() {
+            let body = current.get(&key).copied().flatten();
+            if body.is_some_and(|body| is_current(archive, state.versions, body, &work)) {
+                released.insert(id);
+            }
+        }
+        Ok(())
+    })?;
+    built.unbuilt.retain(|(id, _, _)| !released.contains(id));
+    built.outcome.bounded -= released.len();
+    built.outcome.requested -= released.len();
+    Ok(())
+}
+
+/// Whether the state with `versions` holds each record that the current body
+/// at `body` leads to with its current content. Attribute data is not content.
+fn is_current(
+    archive: &HashMap<i64, Record>,
+    versions: &BTreeMap<i64, i64>,
+    body: i64,
+    work: &WorkBudget,
+) -> bool {
+    let mut seen = HashSet::from([body]);
+    let mut queue = vec![body];
+    while let Some(slot) = queue.pop() {
+        if !work.charge_by(1) {
+            return false;
+        }
+        let (Some(revision), Some(current)) = (versions.get(&slot), archive.get(&slot)) else {
+            return false;
+        };
+        let same = *revision == slot
+            || archive
+                .get(revision)
+                .is_some_and(|stored| same_content(stored, current));
+        if !same {
+            return false;
+        }
+        for token in payload(current).iter().skip(1) {
+            if let Token::Ref(reference) = token {
+                if *reference >= 0 && seen.insert(*reference) {
+                    queue.push(*reference);
+                }
+            }
+        }
+    }
+    true
 }
 
 type Candidate = Result<Option<(HeldBody, Extent)>, Unbuilt>;
