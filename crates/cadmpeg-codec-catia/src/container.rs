@@ -958,7 +958,9 @@ fn early_e5_records(
 ) -> Result<Option<E5RecordStream>, CodecError> {
     let mut best: Option<(LogicalExtents, EarlyRecords)> = None;
     for extents in early_geometry_streams(data, outer) {
-        let bytes = extents.read_retained(ctx, data, "catia_e5_stream_bytes")?;
+        // Descriptors can overlap, and each stream is parsed, so a borrowed one is charged too.
+        ctx.retain_bytes(u64_from_index(extents.len()), "catia_e5_stream_bytes")?;
+        let bytes = extents.read(ctx, data, "catia_e5_stream_bytes")?;
         let Some(records) = early_form::read(&bytes) else {
             continue;
         };
