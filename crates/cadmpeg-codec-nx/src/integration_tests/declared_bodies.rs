@@ -7,6 +7,7 @@ use crate::test_support::decode_prt;
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::unknown::part::record_undecoded_kind;
 
+use super::current_bodies::ctc_03_without_body_records;
 use crate::loss::NxLossCode;
 use crate::test_support::test_prt::prt_with_partition;
 use crate::test_support::test_streams::primary_terminated_declared_body_stream;
@@ -72,8 +73,9 @@ fn ctc_03_reads_its_partition_body() {
 
 #[test]
 fn ctc_03_reads_its_child_bodies_as_the_parts_of_their_regions() {
-    let bytes = include_bytes!("../../../../corpus/nist-pmi/nx/nist_ctc_03_asme1_nx1980_rc.prt");
-    let result = decode(bytes);
+    // The body records state that the part does not export these bodies, so
+    // the reader projects them only when the records state nothing.
+    let result = decode(&ctc_03_without_body_records());
     assert!(refused_bodies(&result).is_empty());
     let assumed: Vec<&str> = result
         .report()

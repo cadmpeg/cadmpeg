@@ -3515,6 +3515,9 @@ impl FeatureWalker<'_, '_> {
         };
         let tail = tail_key.and_then(|key| self.tails.slots.get(&key));
         let multi_tail = tail_key.and_then(|key| self.tails.multi_slots.get(&key));
+        // The recipe of an operand with several browser nodes names the last of
+        // its bodies only.
+        let names_several = tail_key.is_some_and(|key| self.tails.several.contains(&key));
         let owned = matches!(pick.target, PickTarget::Native { .. });
         if pick.resolved.is_some()
             || pick.context.is_some()
@@ -3534,7 +3537,8 @@ impl FeatureWalker<'_, '_> {
                     self.slots.resolve(key, expected).map(in_any_brep)
                 }
             })
-        };
+        }
+        .filter(|(kind, ..)| !names_several || *kind != EntityKind::Body);
         if let Some(tail) = tail.filter(|tail| !tail.assumed || slot_resolution.is_none()) {
             if let Some(found) = self.resolve_tail(stored, tail) {
                 if tail.assumed {
@@ -3575,8 +3579,9 @@ impl FeatureWalker<'_, '_> {
                 .then(|| (vec![face], Exactness::Inferred));
         }
         if slot_resolution.is_none() {
-            if let Some(&Some((source, slot))) =
-                tail_key.and_then(|key| self.slots.component_bodies.get(&key))
+            if let Some(&Some((source, slot))) = tail_key
+                .filter(|_| !names_several)
+                .and_then(|key| self.slots.component_bodies.get(&key))
             {
                 let body = self.states.match_slot(
                     stored,

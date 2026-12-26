@@ -237,7 +237,7 @@ pub struct DesignHoleExtent {
     pub extent_control: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saved_non_distance_depth: Option<Located<FiniteReal>>,
-    /// Located control of type versions 5 to 7: `0` travels against the
+    /// Located control: `0` travels against the
     /// carrier normal and `1` travels along it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub direction_control: Option<Located<u8>>,
