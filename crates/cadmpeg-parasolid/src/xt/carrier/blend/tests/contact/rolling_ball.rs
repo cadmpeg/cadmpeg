@@ -1442,6 +1442,129 @@ fn a_grid_place_within_a_wide_tolerance_is_not_the_answer() {
 }
 
 #[test]
+fn a_chart_point_searches_the_blend_grid_once_for_all_its_seeds() {
+    use crate::xt::carrier::blend::{
+        blend_surface_parameter_grid_with_index_and_budget,
+        blend_surface_parameters_from_grid_for_fit_and_budget, BlendSectionDomain,
+    };
+    use crate::xt::carrier::geometry_work::GeometryWorkBudget;
+    use crate::xt::carrier::intersection::chart_samples::ChartSamples;
+    use crate::xt::carrier::support_uv::{
+        complete_support_uv_with_budget_and_endpoint_witnesses, CompletionLedger,
+        SerializedSupportUv, SupportUvCompletionScope, SupportUvLaneWork,
+    };
+    use cadmpeg_core::decode::test_support::work_charged;
+    use cadmpeg_core::decode::WorkBudget;
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::{Curve, ProceduralCurve};
+    use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
+
+    const FIT_TOLERANCE: f64 = 1.0e-7;
+
+    crate::test_support::with_decode_context(|ctx| {
+        let (mut ir, surface) = ring_blend(false);
+        let off_surface = [1.1, 1.2].map(|turn| {
+            let place = blend_surface_point(ctx, &ir, &surface, turn, 0.5)
+                .unwrap()
+                .unwrap();
+            Point3::new(place.x, place.y, place.z - 0.25)
+        });
+        let grid_work = {
+            let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+            let budget = GeometryWorkBudget::from_context(ctx, usize::MAX);
+            let grid =
+                blend_surface_parameter_grid_with_index_and_budget(&index, &surface, 0, &budget)
+                    .unwrap()
+                    .unwrap();
+            let (found, work) = work_charged(|| {
+                blend_surface_parameters_from_grid_for_fit_and_budget(
+                    &index,
+                    &surface,
+                    off_surface[0],
+                    FIT_TOLERANCE,
+                    &grid,
+                    BlendSectionDomain::Canonical,
+                    &budget,
+                )
+            });
+            assert_eq!(found.unwrap(), None);
+            work
+        };
+        let curve = CurveId::mint("test:model:entity#synthetic:off-blend").unwrap();
+        let procedural = ProceduralCurveId::mint("test:model:entity#synthetic:off-blend-proc")
+            .expect("identity grammar");
+        ir.geometry.curves.push(Curve {
+            parameter_range: None,
+            id: curve.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                    off_surface[0],
+                    off_surface[1].vector_from(off_surface[0]),
+                )
+                .unwrap(),
+            )),
+            source_object: None,
+        });
+        let side = |surface| IntcurveSupportSide {
+            surface,
+            pcurve: None,
+        };
+        let context = IntcurveSupportContext::try_new(
+            [side(Some(surface)), side(None)],
+            [0.0, 1.0],
+            [Vec::new(), Vec::new(), Vec::new()],
+        )
+        .unwrap();
+        let _attached = ir.geometry.add_procedural_curve(
+            &curve,
+            ProceduralCurve::new(
+                procedural.clone(),
+                ProceduralCurveDefinition::Intersection {
+                    context,
+                    asm: None,
+                    cache: None,
+                },
+            ),
+        );
+        let lane_work = |serialized: SerializedSupportUv| {
+            let pending = [(
+                procedural.clone(),
+                ChartSamples::from_test_values(off_surface.to_vec(), vec![0.0, 1.0]).unwrap(),
+                FIT_TOLERANCE,
+                serialized,
+            )];
+            let budget = || GeometryWorkBudget::from_context(ctx, usize::MAX);
+            let samples = || WorkBudget::new(usize::MAX);
+            let (done, work) = work_charged(|| {
+                complete_support_uv_with_budget_and_endpoint_witnesses(
+                    &mut ir.clone(),
+                    &pending,
+                    (&samples(), &budget()),
+                    (&samples(), &budget()),
+                    SupportUvCompletionScope {
+                        raises: &CompletionLedger::default(),
+                        endpoint_witnesses: &mut std::collections::BTreeMap::new(),
+                        lane_work: SupportUvLaneWork::default(),
+                        workers: 1,
+                    },
+                )
+            });
+            done.unwrap();
+            work
+        };
+        let unseeded = lane_work(SerializedSupportUv::default());
+        let seeds = Some(vec![[1.1, 0.5], [1.2, 0.5]]);
+        let seeded = lane_work(SerializedSupportUv::from_values([seeds.clone(), seeds]));
+        assert!(unseeded > grid_work, "{unseeded} {grid_work}");
+        assert!(
+            seeded < unseeded + grid_work,
+            "{seeded} {unseeded} {grid_work}"
+        );
+    });
+}
+
+#[test]
 fn refine_blend_surface_parameters_wraps_periodic_nurbs_spine_seam() {
     crate::test_support::with_decode_context(|ctx| {
         let (ir, surface) = ring_blend(true);
