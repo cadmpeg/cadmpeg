@@ -855,6 +855,36 @@ pub(crate) enum MeshSource {
     Feature(u32),
 }
 
+/// How a reference places a plane.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PlaneRelation {
+    Coincident,
+    Parallel,
+    Perpendicular,
+    Tangent,
+    /// At this angle, in radians.
+    Angle(f64),
+    /// Midway between this reference and another one.
+    Midway,
+}
+
+/// One reference of a plane that constraints place.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedPlaneReference {
+    /// `None` for an angle that the walk did not read.
+    pub(crate) relation: Option<PlaneRelation>,
+    /// What the reference names, where it names one entity.
+    pub(crate) entity: Option<WalkedEntity>,
+}
+
+/// The references of a plane that constraints place (`moConstraintRefplaneInterfaceData_c`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedPlane {
+    /// The name of the plane.
+    pub(crate) name: String,
+    pub(crate) references: Vec<WalkedPlaneReference>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedMirror {
     pub(crate) name: String,
@@ -1018,6 +1048,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) wraps: Vec<WalkedWrap>,
     /// The drafts read, in stream order.
     pub(crate) drafts: Vec<WalkedDraft>,
+    /// The references of the planes that constraints place, in stream order.
+    pub(crate) plane_references: Vec<WalkedPlane>,
     pub(crate) mirrors: Vec<WalkedMirror>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     hop_reads: Vec<(usize, Arc<WalkedFaceHop>)>,
@@ -1179,6 +1211,7 @@ pub(crate) struct Snapshot {
     split_lines: usize,
     wraps: usize,
     drafts: usize,
+    plane_references: usize,
     mirrors: usize,
     combine_words: usize,
     hop_reads: usize,
@@ -1283,6 +1316,7 @@ impl<'b> Reader<'b> {
             split_lines: Vec::new(),
             wraps: Vec::new(),
             drafts: Vec::new(),
+            plane_references: Vec::new(),
             mirrors: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
@@ -1428,6 +1462,7 @@ impl<'b> Reader<'b> {
             split_lines: self.split_lines.len(),
             wraps: self.wraps.len(),
             drafts: self.drafts.len(),
+            plane_references: self.plane_references.len(),
             mirrors: self.mirrors.len(),
             combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
@@ -1521,6 +1556,7 @@ impl<'b> Reader<'b> {
         self.split_lines.truncate(snapshot.split_lines);
         self.wraps.truncate(snapshot.wraps);
         self.drafts.truncate(snapshot.drafts);
+        self.plane_references.truncate(snapshot.plane_references);
         self.mirrors.truncate(snapshot.mirrors);
         self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);

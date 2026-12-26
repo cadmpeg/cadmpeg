@@ -416,6 +416,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-jt"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-jt",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+ "lzma-rs",
+ "serde_json",
+]
+
+[[package]]
 name = "cadmpeg-codec-nx"
 version = "0.7.17"
 dependencies = [
@@ -423,6 +437,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-jt",
  "cadmpeg-parasolid",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
@@ -450,6 +465,19 @@ dependencies = [
  "serde_json",
  "thiserror",
  "zip",
+]
+
+[[package]]
+name = "cadmpeg-codec-prc"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+ "memchr",
 ]
 
 [[package]]
@@ -484,6 +512,18 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
+]
+
+[[package]]
+name = "cadmpeg-codec-rvt"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "zip",
 ]
 
 [[package]]
@@ -721,6 +761,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-jt"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+ "lzma-rs",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cadmpeg-layout-tables"
 version = "0.7.17"
 dependencies = [
@@ -790,10 +845,13 @@ dependencies = [
  "cadmpeg-codec-iges",
  "cadmpeg-codec-inventor",
  "cadmpeg-codec-ironcad",
+ "cadmpeg-codec-jt",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
+ "cadmpeg-codec-prc",
  "cadmpeg-codec-pvz",
  "cadmpeg-codec-rhino",
+ "cadmpeg-codec-rvt",
  "cadmpeg-codec-sat",
  "cadmpeg-codec-shapr3d",
  "cadmpeg-codec-skp",

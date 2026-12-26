@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Siemens JT integer packet decoding used by embedded NX display models.
+//! Siemens JT Int32 Compressed Data Packet Mk. 2 and vertex-attribute decoders.
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -10,18 +10,22 @@ use std::cell::Cell;
 /// Ordered finite endpoints of one JT binary32 quantization interval.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "[f32; 2]", into = "[f32; 2]")]
-pub(crate) struct QuantizedRange([FiniteBinary32; 2]);
+pub struct QuantizedRange([FiniteBinary32; 2]);
 
 impl QuantizedRange {
-    pub(crate) const ZERO: Self = Self([FiniteBinary32::ZERO; 2]);
+    /// The degenerate `[0.0, 0.0]` interval.
+    pub const ZERO: Self = Self([FiniteBinary32::ZERO; 2]);
 
-    pub(crate) fn new(minimum: f32, maximum: f32) -> Option<Self> {
+    /// Constructs a validated ordered finite range, or `None` if nonfinite or reversed.
+    pub fn new(minimum: f32, maximum: f32) -> Option<Self> {
         let minimum = FiniteBinary32::new(minimum)?;
         let maximum = FiniteBinary32::new(maximum)?;
         (minimum.get() <= maximum.get()).then_some(Self([minimum, maximum]))
     }
 
-    fn get(self) -> [f32; 2] {
+    /// Returns the `[minimum, maximum]` endpoints.
+    #[must_use]
+    pub fn get(self) -> [f32; 2] {
         self.0.map(FiniteBinary32::get)
     }
 }
@@ -87,19 +91,29 @@ fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
     View::u32_le_at(bytes, offset)
 }
 
+/// Predictor mode used to reconstruct primal Int32 values from residuals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Predictor {
+pub enum Predictor {
+    /// Lag-1 prediction after four unmodified primer values.
     Lag1,
+    /// Identity prediction leaving residuals unchanged.
     Null,
 }
 
-pub(crate) struct DecodedVertexArray<T> {
-    pub(crate) values: Vec<T>,
-    pub(crate) hash: u32,
-    pub(crate) byte_len: usize,
+/// One decoded vertex-attribute array with its trailing integrity hash and byte length.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecodedVertexArray<T> {
+    /// Decoded attribute values in record order.
+    pub values: Vec<T>,
+    /// Trailing 32-bit hash serialized after the component packets.
+    pub hash: u32,
+    /// Complete byte length consumed by the array.
+    pub byte_len: usize,
 }
 
-pub(crate) fn unpack_predictor(residuals: &[i32], predictor: Predictor) -> Vec<i32> {
+/// Unpacks residual Int32 values using the selected JT predictor.
+#[must_use]
+pub fn unpack_predictor(residuals: &[i32], predictor: Predictor) -> Vec<i32> {
     if predictor == Predictor::Null {
         return residuals.to_vec();
     }
@@ -253,7 +267,8 @@ fn deering_normal(
     ])
 }
 
-pub(crate) fn decode_vertex_normals(
+/// Decodes a JT 9 compressed vertex-normal array (lossless or Deering-quantized).
+pub fn decode_vertex_normals(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
     bytes: &[u8],
@@ -321,7 +336,8 @@ pub(crate) fn decode_vertex_normals(
     decoded.transpose()
 }
 
-pub(crate) fn decode_vertex_texture_coordinates(
+/// Decodes one JT 9 compressed vertex texture-coordinate channel.
+pub fn decode_vertex_texture_coordinates(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
     bytes: &[u8],
@@ -405,7 +421,8 @@ pub(crate) fn decode_vertex_texture_coordinates(
     decoded.transpose()
 }
 
-pub(crate) fn decode_vertex_colors(
+/// Decodes a JT 9 compressed vertex-color array (lossless, quantized RGB, or quantized HSV).
+pub fn decode_vertex_colors(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
     bytes: &[u8],
@@ -556,7 +573,8 @@ fn hsv_to_rgb(
     ])
 }
 
-pub(crate) fn decode_vertex_flags(
+/// Decodes a JT 9 compressed vertex-flag array.
+pub fn decode_vertex_flags(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
     bytes: &[u8],
@@ -600,7 +618,8 @@ fn dequantize_uniform(code: u32, range: QuantizedRange, bits: u8) -> Option<Fini
     FiniteBinary32::new(value)
 }
 
-pub(crate) fn decode_vertex_coordinates(
+/// Decodes a JT 9 compressed vertex-coordinate array (lossless or uniformly quantized).
+pub fn decode_vertex_coordinates(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
     bytes: &[u8],
@@ -668,7 +687,8 @@ pub(crate) fn decode_vertex_coordinates(
     decoded.transpose()
 }
 
-pub(crate) fn frame_int32_cdp2(
+/// Frames one Int32 Compressed Data Packet Mk. 2, returning `(value_count, codec, byte_len)`.
+pub fn frame_int32_cdp2(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
     bytes: &[u8],
@@ -819,18 +839,23 @@ impl CodeBits<'_> {
 
 // resource-cap: MAX_ARITHMETIC_VALUES = 2
 const MAX_ARITHMETIC_VALUES: usize = 1_000_000;
+/// Maximum `entries.len() * value_count` product permitted for one arithmetic packet.
 // resource-cap: MAX_ARITHMETIC_WORK = 4
-pub(crate) const MAX_ARITHMETIC_WORK: usize = 64_000_000;
+pub const MAX_ARITHMETIC_WORK: usize = 64_000_000;
 
+/// Sticky flag recording whether any JT arithmetic packet hit [`MAX_ARITHMETIC_WORK`].
 #[derive(Debug, Default)]
-pub(crate) struct ArithmeticWorkBound(Cell<bool>);
+pub struct ArithmeticWorkBound(Cell<bool>);
 
 impl ArithmeticWorkBound {
-    pub(crate) fn reached(&self) -> bool {
+    /// Returns `true` when at least one arithmetic packet exceeded [`MAX_ARITHMETIC_WORK`].
+    #[must_use]
+    pub fn reached(&self) -> bool {
         self.0.get()
     }
 
-    pub(crate) fn include(&self, probe: &Self) {
+    /// Propagates a reached state from `probe` into `self`.
+    pub fn include(&self, probe: &Self) {
         if probe.reached() {
             self.0.set(true);
         }
@@ -993,7 +1018,8 @@ fn decode_bitlength(
     (bits.bit == code_bit_len).then_some(values)
 }
 
-pub(crate) fn decode_int32_cdp2(
+/// Decodes one Int32 Compressed Data Packet Mk. 2, returning `(values, byte_len)`.
+pub fn decode_int32_cdp2(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
     bytes: &[u8],

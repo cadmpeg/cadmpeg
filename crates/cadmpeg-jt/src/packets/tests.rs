@@ -576,9 +576,28 @@ fn jt_probability_context_biases_unsigned_symbols_before_range_admission() {
     }
 }
 
+fn jt_arithmetic_packet_above_the_work_bound() -> Vec<u8> {
+    let mut bits = Vec::new();
+    for (value, width) in [(1_u32, 6), (0, 6), (0, 6), (0, 32)] {
+        bits.extend((0..width).rev().map(|shift| (value >> shift) & 1 != 0));
+    }
+    bits.extend([false; 65]);
+    let mut packet = 1_000_000_u32.to_le_bytes().to_vec();
+    packet.push(3);
+    packet.extend_from_slice(&0_u32.to_le_bytes());
+    packet.extend_from_slice(&65_u16.to_be_bytes());
+    for chunk in bits.chunks(8) {
+        let byte = chunk
+            .iter()
+            .fold(0_u8, |byte, bit| (byte << 1) | u8::from(*bit));
+        packet.push(byte << (8 - chunk.len()));
+    }
+    packet
+}
+
 #[test]
 fn jt_packet_above_the_arithmetic_work_bound_marks_the_bound() {
-    let packet = crate::test_support::test_streams::jt_arithmetic_packet_above_the_work_bound();
+    let packet = jt_arithmetic_packet_above_the_work_bound();
     cadmpeg_core::decode::test_support::with_decode_context_over(
         &packet,
         |_| {},

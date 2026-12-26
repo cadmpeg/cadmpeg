@@ -65,6 +65,9 @@ GENERATED_ID_OWNERS = {
     "inventor": GeneratedIdOwner(
         Path("crates/cadmpeg-codec-inventor/src/dialect/registry_ids.rs"), "pub(crate)"
     ),
+    "jt": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-jt/src/dialect/registry_ids.rs"), "pub(crate)"
+    ),
     "nx": GeneratedIdOwner(
         Path("crates/cadmpeg-codec-nx/src/dialect/registry_ids.rs"), "pub(crate)"
     ),
@@ -111,6 +114,14 @@ GENERATED_ID_OWNERS = {
     ),
     "skp": GeneratedIdOwner(
         Path("crates/cadmpeg-codec-skp/src/dialect/registry_ids.rs"),
+        "pub(crate)",
+    ),
+    "prc": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-prc/src/dialect/registry_ids.rs"),
+        "pub(crate)",
+    ),
+    "rvt": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-rvt/src/dialect/registry_ids.rs"),
         "pub(crate)",
     ),
     "step": GeneratedIdOwner(
