@@ -2002,3 +2002,35 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the 3DXML archive and standalone XML identities"
 discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-3dxml/src/container.rs"
+
+# --------------------------------------------------------------------------
+# SketchUp (.skp, .skb)
+# --------------------------------------------------------------------------
+# A SketchUp model opens with the MFC UTF-16LE `SketchUp Model` signature and
+# `{major.minor.build}` version string, followed by either a classic MFC
+# `CArchive` stream (`CVersionMap`) or a VFF header and embedded ZIP archive.
+[format.skp]
+complete = false
+aliases = ["sketchup"]
+
+[[dialect]]
+id = "skp:classic"
+title = "SketchUp classic MFC binary model"
+discriminants = { container = "flat MFC CArchive stream", marker = "SketchUp Model + {version} + CVersionMap" }
+witness = "spec:docs/formats/skp.md §2"
+
+[[dialect]]
+id = "skp:vff"
+title = "SketchUp VFF ZIP archive"
+discriminants = { container = "VFF-prefixed embedded ZIP", marker = "SketchUp Model + {version} + VFF" }
+witness = "spec:docs/formats/skp.md §3"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `skp:classic` and `skp:vff`.
+id = "skp:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the SketchUp classic and VFF model identities"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-skp/src/container.rs"

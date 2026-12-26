@@ -254,7 +254,8 @@ impl InputCatalog {
                             feature = "solidcraft",
                             feature = "shapr3d",
                             feature = "vwx",
-                            feature = "3dxml"
+                            feature = "3dxml",
+                            feature = "skp"
                         ))]
                         crate::descriptors::FormatKind::Native(native) => InputKind::Native {
                             native,
@@ -509,6 +510,7 @@ mod tests {
         feature = "edrawings",
         feature = "pvz",
         feature = "shapr3d",
+        feature = "skp",
         feature = "usd",
         feature = "vwx",
         feature = "3dxml"
@@ -689,6 +691,20 @@ mod tests {
             b"<?xml version=\"1.0\"?><Model_3dxml xmlns=\"http://www.3ds.com/xsd/3DXML\"/>",
             "3dxml",
         );
+    }
+
+    #[cfg(feature = "skp")]
+    #[test]
+    fn skp_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "skp", &["skp", "skb"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("skp")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::from_name("sketchup")
+            .expect("registry loads")
+            .is_none());
     }
 
     #[cfg(feature = "edrawings")]

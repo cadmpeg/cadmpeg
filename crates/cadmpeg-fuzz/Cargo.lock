@@ -266,6 +266,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-skp"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-codec-sldprt"
 version = "0.7.17"
 dependencies = [
@@ -421,6 +430,7 @@ dependencies = [
  "cadmpeg-codec-rhino",
  "cadmpeg-codec-sat",
  "cadmpeg-codec-shapr3d",
+ "cadmpeg-codec-skp",
  "cadmpeg-codec-sldprt",
  "cadmpeg-codec-solidcraft",
  "cadmpeg-codec-solidedge",

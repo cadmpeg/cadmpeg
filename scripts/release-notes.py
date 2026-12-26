@@ -99,6 +99,8 @@ AREAS = {
     "vwx": "Vectorworks",
     "vectorworks": "Vectorworks",
     "3dxml": "3DXML",
+    "skp": "SketchUp",
+    "sketchup": "SketchUp",
     "nx": "NX",
     "rhino": "Rhino",
     "catia": "CATIA",

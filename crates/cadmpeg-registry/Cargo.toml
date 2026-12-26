@@ -34,6 +34,7 @@ default = [
   "solidcraft",
   "shapr3d",
   "vwx",
+  "skp",
   "xt",
   "3dxml",
 ]
@@ -58,6 +59,7 @@ usd = ["dep:cadmpeg-codec-usd"]
 solidcraft = ["dep:cadmpeg-codec-solidcraft"]
 shapr3d = ["dep:cadmpeg-codec-shapr3d"]
 vwx = ["dep:cadmpeg-codec-vwx"]
+skp = ["dep:cadmpeg-codec-skp"]
 xt = ["dep:cadmpeg-codec-xt"]
 3dxml = ["dep:cadmpeg-codec-3dxml"]
 
@@ -88,6 +90,7 @@ cadmpeg-codec-usd = { workspace = true, optional = true }
 cadmpeg-codec-solidcraft = { workspace = true, optional = true }
 cadmpeg-codec-shapr3d = { workspace = true, optional = true }
 cadmpeg-codec-vwx = { workspace = true, optional = true }
+cadmpeg-codec-skp = { workspace = true, optional = true }
 cadmpeg-codec-xt = { workspace = true, optional = true }
 cadmpeg-codec-3dxml = { workspace = true, optional = true }
 serde.workspace = true
