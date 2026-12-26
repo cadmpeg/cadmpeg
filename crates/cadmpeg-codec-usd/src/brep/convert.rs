@@ -1198,24 +1198,58 @@ fn mapped_point(point: [f64; 2], maps: &[ParamMap; 2]) -> [f64; 2] {
     [maps[0].apply(point[0]), maps[1].apply(point[1])]
 }
 
+/// The straight spans of `curve`, each traced with its image under `maps`.
+fn mapped_polyline(
+    curve: &NurbsCurveRecord<2>,
+    maps: &[ParamMap; 2],
+    tolerance: TraceTolerance<'_>,
+) -> Option<NurbsCurveRecord<2>> {
+    let image = |t: f64| evaluate(curve, t).map(|point| mapped_point(point, maps));
+    let mut out: Option<NurbsCurveRecord<2>> = None;
+    for ends in curve.knots.get(1..=curve.points.len())?.windows(2) {
+        let [start, end] = [ends[0], ends[1]];
+        if start >= end {
+            continue;
+        }
+        let span = traced(&image, start, end, tolerance)?;
+        match &mut out {
+            None => out = Some(span),
+            Some(out) => {
+                out.knots.pop();
+                out.knots.extend(span.knots.get(span.order..)?);
+                out.points.extend(span.points.get(1..)?);
+                out.weights.extend(span.weights.get(1..)?);
+            }
+        }
+    }
+    out
+}
+
 fn mapped_pcurve(
     curve: &NurbsCurveRecord<2>,
     maps: &[ParamMap; 2],
     tolerance: TraceTolerance<'_>,
 ) -> Option<NurbsCurveRecord<2>> {
-    let exact = maps.iter().enumerate().all(|(axis, map)| {
-        *map == ParamMap::Identity
-            || curve
-                .points
-                .iter()
-                .all(|point| point[axis] == curve.points[0][axis])
-    });
-    let out = if exact || curve.order == 2 {
+    let keeps_line = |points: &[[f64; 2]]| {
+        maps.iter().enumerate().all(|(axis, map)| {
+            *map == ParamMap::Identity || points.iter().all(|point| point[axis] == points[0][axis])
+        })
+    };
+    let straight = curve.order == 2;
+    let along_axes = || {
+        curve
+            .points
+            .windows(2)
+            .all(|ends| keeps_line(ends) || (0..2).any(|axis| ends[0][axis] == ends[1][axis]))
+    };
+    let out = if keeps_line(&curve.points) || straight && along_axes() {
         let mut out = curve.clone();
         for point in &mut out.points {
             *point = mapped_point(*point, maps);
         }
         out
+    } else if straight {
+        mapped_polyline(curve, maps, tolerance)?
     } else {
         let domain = [
             *curve.knots.get(curve.order - 1)?,
