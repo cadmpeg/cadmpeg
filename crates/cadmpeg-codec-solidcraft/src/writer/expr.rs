@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn a_literal_near_a_full_turn_is_one_and_a_bound_angle_there_is_not() {
-        let near = 6.283_185_307;
+        let near = TAU - 2.0e-10;
         assert_eq!(turn_degrees(rounded_turn(near)), Some(360.0));
         assert_eq!(turn_degrees(rounded_turn(-near)), Some(-360.0));
         assert!(turn_degrees(near).unwrap() < 360.0);
