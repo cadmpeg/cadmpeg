@@ -212,7 +212,7 @@ fn a_revolution_frame_admitted_when_read_converts_to_a_torus_without_a_second_ax
 #[test]
 fn a_revolved_circle_centered_on_the_axis_is_a_sphere() {
     let mut bytes = crate::test_support::test_b2::b2_resolved_revolution_stream();
-    bytes[32..40].copy_from_slice(&0.0_f64.to_le_bytes());
+    bytes[8..16].copy_from_slice(&0.0_f64.to_le_bytes());
     let records = crate::wire::records::consolidated_records(&bytes);
     let resolved =
         crate::families::b2::records::b2_resolved_revolutions_from_records(&bytes, &records);

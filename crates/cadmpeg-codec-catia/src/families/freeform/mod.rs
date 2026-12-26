@@ -4657,7 +4657,7 @@ mod tests {
             .copy_from_slice(&f64::MAX.to_le_bytes());
         for (bytes, code) in [
             (
-                crate::test_support::test_b2::b2_offset_support_stream_for([0.0, 1.0, 0.0, 1.0]),
+                crate::test_support::test_b2::b2_offset_support_stream_for([0.0, 0.0, 1.0, 1.0]),
                 crate::loss::CatiaLossCode::GeometryOffsetSupportUnbound,
             ),
             (

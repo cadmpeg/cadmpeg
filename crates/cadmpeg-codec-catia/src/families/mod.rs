@@ -41,7 +41,8 @@ pub(crate) struct FamilyOutput {
 pub(crate) struct FamilyEntityAdmission<'a, 'b> {
     ctx: &'a DecodeContext<'b>,
     admitted: u64,
-    trial: bool,
+    /// In a trial, the entities of the model that the trial extends.
+    trial_base: Option<u64>,
 }
 
 impl<'a, 'b> FamilyEntityAdmission<'a, 'b> {
@@ -49,7 +50,7 @@ impl<'a, 'b> FamilyEntityAdmission<'a, 'b> {
         Self {
             ctx,
             admitted: 0,
-            trial: false,
+            trial_base: None,
         }
     }
 
@@ -67,10 +68,12 @@ impl<'a, 'b> FamilyEntityAdmission<'a, 'b> {
         operation: &'static str,
     ) -> Result<(), CodecError> {
         let total = self.admitted.saturating_add(count);
-        if !self.trial {
-            self.ctx.charge_entities(count, operation)?;
-        } else if total > self.ctx.policy().limits.max_entities {
-            self.ctx.charge_entities(total, operation)?;
+        match self.trial_base {
+            None => self.ctx.charge_entities(count, operation)?,
+            Some(base) if base.saturating_add(total) > self.ctx.policy().limits.max_entities => {
+                self.ctx.charge_entities(total, operation)?;
+            }
+            Some(_) => {}
         }
         self.admitted = total;
         Ok(())
@@ -82,7 +85,7 @@ impl<'a, 'b> FamilyEntityAdmission<'a, 'b> {
         transfer: impl FnOnce(&mut Self) -> Result<Option<T>, CodecError>,
     ) -> Result<Option<T>, CodecError> {
         let mut trial = Self {
-            trial: true,
+            trial_base: Some(self.trial_base.unwrap_or(0).saturating_add(self.admitted)),
             ..Self::new(self.ctx)
         };
         let kept = transfer(&mut trial)?;

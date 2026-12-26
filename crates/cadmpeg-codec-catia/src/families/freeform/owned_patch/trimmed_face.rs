@@ -1624,6 +1624,7 @@ where
             return None;
         }
         let support = (self.resolve)(face, allocation_reference(bytes, &mut at)?)?;
+        let carrier = self.carrier(ir, support, carriers, refusal);
         let owner = self.target(face, bytes, &mut at, 0x62)?;
         let inner = (1..count)
             .map(|_| self.target(face, bytes, &mut at, 0x62))
@@ -1634,7 +1635,7 @@ where
         ) {
             return None;
         }
-        let carrier = self.carrier(ir, support, carriers, refusal)?;
+        let carrier = carrier?;
         let carrier = if matches!(carrier, Carrier::Extrusion(_)) {
             self.extrusion_ring_carrier(ir, support, owner, carrier.bounds()?, carriers, refusal)
                 .unwrap_or(carrier)
