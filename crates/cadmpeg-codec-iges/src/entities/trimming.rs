@@ -20,6 +20,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::draft::{CommitSession, ModelDraft};
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::eval::swept::offset_base;
 use cadmpeg_ir::geometry::nurbs::bezier::{self, HomogeneousBezierSpan};
 use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
 use cadmpeg_ir::geometry::nurbs::{NurbsError, NurbsPoles3};
@@ -396,20 +397,12 @@ fn parameter_support<'a>(
     index: &'a ModelIndex<'_>,
     support: &PcurveSupport<'a>,
 ) -> PcurveSupport<'a> {
-    let mut found = PcurveSupport { ..*support };
-    while let Some(ProceduralSurfaceDefinition::Offset(offset)) = index
-        .procedural_surface_for_surface(found.surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
-        .map(ProceduralSurface::definition)
-    {
-        let Some(next) =
-            index.surfaces(offset.support().as_str(), cadmpeg_ir::index::StandardIndex)
-        else {
-            break;
-        };
-        found.surface_id = &next.id;
-        found.geometry = &next.geometry;
+    let base = offset_base(index, support.surface_id).map(|(base, _)| base);
+    PcurveSupport {
+        surface_id: base.map_or(support.surface_id, |base| &base.id),
+        geometry: base.map_or(support.geometry, |base| &base.geometry),
+        ..*support
     }
-    found
 }
 
 #[derive(Clone, Copy)]

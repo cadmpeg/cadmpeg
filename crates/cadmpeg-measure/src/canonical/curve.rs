@@ -8,9 +8,12 @@
 mod inversion;
 
 use cadmpeg_ir::eval::decode::{curve_point, curve_tangent};
+use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use inversion::CurveInverter;
 
 use super::placement::Placement;
@@ -22,6 +25,9 @@ use crate::report::CurveKind;
 
 // resource-cap: MAX_FOOT_POINT_STEPS = 4
 const MAX_FOOT_POINT_STEPS: usize = 16;
+
+// resource-cap: FOOT_POINT_TRIALS = 4
+const FOOT_POINT_TRIALS: usize = 8;
 
 #[derive(Debug, Clone)]
 pub(crate) enum CurveShape {
@@ -672,45 +678,24 @@ impl<'ir> CurveChart<'ir> {
         ) {
             return Ok(t);
         }
-        let domain = self.domain();
-        let clamp = |value: f64| domain.map_or(value, |[lower, upper]| value.clamp(lower, upper));
+        let Some(start) = FiniteReal::new(t) else {
+            return Ok(t);
+        };
+        let search = FootSearch {
+            axes: [self.domain().map_or(FootAxis::Free, FootAxis::between)],
+            steps: MAX_FOOT_POINT_STEPS,
+            trials: FOOT_POINT_TRIALS,
+            reach: 0.0,
+        };
         let mut last_span = None;
-        let (mut cur_point, mut cur_tangent) =
-            self.point_and_tangent_with_local(eval, t, &mut last_span)?;
-        let mut residual = cur_point.vector_from(point);
-        let mut best_sq = residual.dot(residual);
-        let mut best_t = t;
-        let mut current = t;
-        for _ in 0..MAX_FOOT_POINT_STEPS {
-            let speed = cur_tangent.dot(cur_tangent);
-            if !speed.is_finite() || speed <= 0.0 {
-                break;
-            }
-            let next = clamp(current - residual.dot(cur_tangent) / speed);
-            if !next.is_finite() || next == current {
-                break;
-            }
-            let (next_point, next_tangent) =
-                self.point_and_tangent_with_local(eval, next, &mut last_span)?;
-            let next_residual = next_point.vector_from(point);
-            let next_sq = next_residual.dot(next_residual);
-            let improved =
-                if best_sq.is_finite() && next_sq.is_finite() && (best_sq != 0.0 || next_sq != 0.0)
-                {
-                    next_sq < best_sq
-                } else {
-                    next_point.distance(point) < cur_point.distance(point)
-                };
-            if !improved {
-                break;
-            }
-            best_sq = next_sq;
-            best_t = next;
-            current = next;
-            cur_point = next_point;
-            cur_tangent = next_tangent;
-            residual = next_residual;
-        }
-        Ok(best_t)
+        let foot = curve_foot(&search, point, start, |at| {
+            let (place, tangent) =
+                self.point_and_tangent_with_local(eval, at.get(), &mut last_span)?;
+            Ok::<_, MeasureFailure>(FinitePoint3::new(place).map(|point| FootJet {
+                point,
+                partials: FiniteVector3::new(tangent).map(|tangent| [tangent]),
+            }))
+        })?;
+        Ok(foot.map_or(t, |foot| foot.parameters[0].get()))
     }
 }

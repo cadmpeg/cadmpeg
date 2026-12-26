@@ -5133,52 +5133,26 @@ fn helix_parameter_near_point(
         return Ok(None);
     }
 
-    let mut parameter = seed;
-    for _ in 0..MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS {
+    let search = foot::FootSearch {
+        axes: [foot::FootAxis::Within(angles)],
+        steps: MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
+        trials: MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
+        reach: tolerance,
+    };
+    let foot = foot::curve_foot(&search, target, seed, |parameter| {
         let Some(differential) =
             finite_or_refusal(helix_differential(helix_payload, parameter.get()))?
         else {
             return Ok(None);
         };
-        let residual = Vector3::new(
-            differential.point.x - target.x,
-            differential.point.y - target.y,
-            differential.point.z - target.z,
-        );
-        let distance = residual.norm();
-        if distance.is_finite() && distance <= tolerance {
-            return Ok(Some(parameter));
-        }
-        let Some(tangent) = finite_or_refusal(differential.tangent)? else {
-            return Ok(None);
-        };
-        let tangent = tangent.get();
-        let denominator = tangent.dot(tangent);
-        if !denominator.is_finite() || denominator <= 0.0 {
-            break;
-        }
-        let Some(next) = FiniteReal::new(parameter.get() - residual.dot(tangent) / denominator)
-        else {
-            break;
-        };
-        let next = angles.project(ExtendedReal::from_finite(next));
-        if next == parameter {
-            break;
-        }
-        parameter = next;
-    }
-
-    let Some(differential) = finite_or_refusal(helix_differential(helix_payload, parameter.get()))?
-    else {
-        return Ok(None);
-    };
-    let distance = Vector3::new(
-        differential.point.x - target.x,
-        differential.point.y - target.y,
-        differential.point.z - target.z,
-    )
-    .norm();
-    Ok((distance.is_finite() && distance <= tolerance).then_some(parameter))
+        Ok::<_, ResourceLimit>(Some(foot::FootJet {
+            point: differential.point,
+            partials: finite_or_refusal(differential.tangent)?.map(|tangent| [tangent]),
+        }))
+    })?;
+    Ok(foot
+        .filter(|foot| foot.distance <= tolerance)
+        .map(|foot| foot.parameters[0]))
 }
 
 fn subset_parameter_near_point(

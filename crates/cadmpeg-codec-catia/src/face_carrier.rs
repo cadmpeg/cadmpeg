@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::decode::nurbs_surface_point;
-use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::foot::{nearest_starts, surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::pole_box::PoleBox;
 use cadmpeg_ir::eval::{
     finite_or_refusal, nurbs_surface_parameter_and_point_near_point,
@@ -321,9 +321,7 @@ impl Sample {
                 }
             }
         }
-        minima.sort_by(|(left, _), (right, _)| left.total_cmp(right));
-        minima.truncate(SAMPLE_STARTS);
-        minima.into_iter().map(|(_, at)| at).collect()
+        nearest_starts(minima, SAMPLE_STARTS)
     }
 }
 

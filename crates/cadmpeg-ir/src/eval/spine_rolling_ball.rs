@@ -31,6 +31,7 @@ use crate::ids::{CurveId, SurfaceId};
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
+use crate::topology::ParameterInterval;
 use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::convert::f64_from_index;
 
@@ -920,10 +921,12 @@ fn sweep_foot(
                 }
                 _ => ([0.0, std::f64::consts::TAU], true),
             };
+            let interval = ParameterInterval::new(domain).ok_or(EvaluationFailure::NoValue)?;
+            let along = FootAxis::over(interval, closed);
             let descended = match previous {
-                Some(start) => descend_to_sweep_foot(
-                    admission, curve, direction, point, domain, closed, start,
-                )?,
+                Some(start) => {
+                    descend_to_sweep_foot(admission, curve, direction, point, along, start)?
+                }
                 None => None,
             };
             if let Some(parameter) = descended {
@@ -942,9 +945,8 @@ fn sweep_foot(
                         start = u;
                     }
                 }
-                let Some(parameter) = descend_to_sweep_foot(
-                    admission, curve, direction, point, domain, closed, start,
-                )?
+                let Some(parameter) =
+                    descend_to_sweep_foot(admission, curve, direction, point, along, start)?
                 else {
                     return Ok(None);
                 };
@@ -971,51 +973,53 @@ fn descend_to_sweep_foot(
     curve: &SolvedCurveGeometry,
     direction: Vector3,
     point: Point3,
-    domain: [f64; 2],
-    closed: bool,
+    along: FootAxis,
     start: f64,
 ) -> Result<Option<f64>, EvaluationFailure<Point3>> {
-    let project = |v: Vector3| v - super::scale_vector(direction, v.dot(direction));
-    let state = |t: f64| -> Result<(f64, f64, f64), EvaluationFailure<Point3>> {
-        let p = super::decode::curve_point_solved(admission, curve, t)?.get();
-        let tangent = project(
-            super::curve_tangent_solved(admission, curve, t)
-                .map_err(|failure| failure.map(|()| UNREACHED_POINT))?
-                .get(),
-        );
-        let acceleration = project(
-            super::curve_second_derivative_solved(admission, curve, t)
-                .map_err(|failure| failure.map(|()| UNREACHED_POINT))?
-                .get(),
-        );
-        let arm = project(difference(p, point));
-        Ok((
-            arm.dot(tangent),
-            tangent.dot(tangent) + arm.dot(acceleration),
-            tangent.norm(),
-        ))
+    let arm = |parameter: f64| -> Result<Vector3, EvaluationFailure<Point3>> {
+        let place = super::decode::curve_point_solved(admission, curve, parameter)?;
+        Ok(difference(point, place.get()))
     };
-    let mut t = start;
-    for _ in 0..NURBS_ITERATIONS {
-        let (slope, curvature, _) = state(t)?;
-        if curvature == 0.0 {
-            return Ok(None);
-        }
-        let next = t - slope / curvature;
-        let next = if closed && (next < domain[0] || next > domain[1]) {
-            domain[0] + (next - domain[0]).rem_euclid(domain[1] - domain[0])
-        } else {
-            next.clamp(domain[0], domain[1])
-        };
-        if next == t {
-            break;
-        }
-        t = next;
-    }
-    let (slope, curvature, speed) = state(t)?;
+    let bend = |parameter: f64| {
+        super::curve_second_derivative_solved(admission, curve, parameter)
+            .map_err(|failure| failure.map(|()| UNREACHED_POINT))
+    };
+    let (Some(direction), Some(start), Some(moved)) = (
+        FiniteVector3::new(direction),
+        FiniteReal::new(start),
+        FiniteReal::new(arm(start)?.dot(direction)),
+    ) else {
+        return Ok(None);
+    };
+    let search = FootSearch {
+        axes: [along, FootAxis::Free],
+        steps: NURBS_ITERATIONS,
+        trials: 16,
+        reach: 0.0,
+    };
+    let foot = surface_foot(&search, point, [start, moved], |[along, moved], _| {
+        let place = super::decode::curve_point_solved(admission, curve, along.get())?.get();
+        let tangent = super::curve_tangent_solved(admission, curve, along.get())
+            .map_err(|failure| failure.map(|()| UNREACHED_POINT))?;
+        let bend = bend(along.get())?;
+        let place = place.translated(direction.get(), moved.get());
+        Ok::<_, EvaluationFailure<Point3>>(FinitePoint3::new(place).map(|point| SecondOrderJet {
+            point,
+            partials: Some([tangent, direction]),
+            second: Some([bend, FiniteVector3::ZERO, FiniteVector3::ZERO]),
+            noise: 0.0,
+        }))
+    })?;
+    let Some((foot, [tangent, _])) = foot.and_then(|foot| Some((foot, foot.partials?))) else {
+        return Ok(None);
+    };
+    let project = |v: Vector3| v - super::scale_vector(direction.get(), v.dot(direction.get()));
+    let parameter = foot.parameters[0].get();
+    let (arm, tangent) = (project(arm(parameter)?), project(tangent.get()));
+    let curvature = tangent.dot(tangent) - arm.dot(project(bend(parameter)?.get()));
     Ok(
-        (slope.is_finite() && slope.abs() <= SECTION_RESIDUAL * speed && curvature > 0.0)
-            .then_some(t),
+        (arm.dot(tangent).abs() <= SECTION_RESIDUAL * tangent.norm() && curvature > 0.0)
+            .then_some(parameter),
     )
 }
 
