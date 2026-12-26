@@ -6,6 +6,7 @@
 //! [`AssemblyProjection`].
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -137,7 +138,7 @@ impl NativeAssembly {
             .into_iter()
             .map(NativeDefinition::into_product_definition)
             .collect();
-        let mut externals = BTreeMap::<(String, Option<String>), ProductDefinitionId>::new();
+        let mut externals = BTreeMap::<(Arc<str>, Option<String>), ProductDefinitionId>::new();
         let mut occurrences = Vec::new();
         let mut owners = BTreeMap::new();
         for (index, definition) in definitions.iter().enumerate() {
@@ -283,14 +284,14 @@ impl NativeDefinition {
 pub(super) enum NativePrototype {
     Local(ProductDefinitionId),
     External {
-        document: String,
+        document: Arc<str>,
         object: Option<String>,
     },
     Unresolved,
 }
 
 impl NativePrototype {
-    pub(super) fn external(document: impl Into<String>, configuration: Option<&str>) -> Self {
+    pub(super) fn external(document: impl Into<Arc<str>>, configuration: Option<&str>) -> Self {
         Self::External {
             document: document.into(),
             object: configuration

@@ -4716,7 +4716,7 @@ An inline `00 51` ATTRIBUTE has the bare or the prefixed reference form of
 
 ## 11. Assembly documents
 
-An `.sldasm` assembly document uses the container of §1. A document is an assembly when it has a `Contents/Config-N-MatesList` section or a `swXmlContents/COMPINSTANCETREE` section. A part document has neither.
+An `.sldasm` assembly document uses the container of §1. A document is an assembly when it has a `Contents/Config-N-MatesList` section, a `swXmlContents/COMPINSTANCETREE` section or a `Contents/Config-N` section whose first class is `moAssembly_c`. A part document has none of them.
 
 ### 11.1 Component instance tree
 
@@ -4889,6 +4889,27 @@ Additional mate-level assumptions and omissions report the following losses:
 - `assembly.mate-reading-assumed`: width mates, and symmetric mates that take their third component entity as the symmetry plane.
 - `assembly.mate-limits-unread`: limit mates (whose joints omit bounds).
 - `assembly.mate-value-unread`: gear mates (whose joints omit ratios), and non-perpendicular mates whose alignment word is `0` when both connectors are planes or both are axes (whose joints omit alignment).
+
+### 11.9 Component records without an instance tree
+
+A document of one configuration can hold its components only in `Contents/Config-0`, without the section of §11.1. The stream opens with the class declaration `moAssembly_c`. Before the first `moReference_c` declaration it lists, as framed strings, the paths of the documents that the assembly uses, with those of its sub-assemblies and its own. One `moReference_c` object per component follows. In it:
+
+| Offset | Field |
+|---|---|
+| 0 | instance name `<document stem>-<number>` (framed string) |
+| name end +0 | u32 `0`, u32 `0x40000000` |
+| name end +8 | little-endian u32 component identifier, distinct in the document |
+| name end +71, or +67 in an earlier layout | comment (framed string, often empty) |
+| comment end +54 | `02 00 01` or `00 00 01`; in an earlier layout `ff ff ff ff 01` at comment end +42 |
+| then | rotation flag, `0` or `1` |
+| then | with the flag set, nine f64: the rotation of the row-vector matrix of §11.2, row by row |
+| then | three f64 translation in metres, f64 scale `1` |
+| then | `00 00`, or `00 01` and ten f64 |
+| then | two bytes, or six when they begin with `ff 7f`; then eight bytes and the configuration name (framed string) |
+
+The document of a component is the listed path with the stem of its instance name, compared without regard to case. A bare file name beside a path with that file name is the same document. An assembly does not contain itself, so its own path is not a candidate; the first document path in `Contents/CMgr` is the assembly's own.
+
+`Contents/CMgr` names every component again: the instance name, ten bytes (eight in an earlier layout), an empty framed string, then `ff ff ff ff`. A name can occur more than once, with the same state. The last state object before that name holds ten little-endian u32 after its class reference or its `moConfig_c` declaration, and a framed string follows it. The last four are `0`, `6`, `1`, `0`. Words 0 and 2 are `2` and `1` for a component that is shown, `1` and `0` for one that is hidden. Word 4 is `2` for a resolved component, `1` for a lightweight one and `0` for a suppressed one; word 5 is `1` in a component that is suppressed although word 4 is `2`. A suppressed component is not shown. Other values, among them `2` and `0` in words 0 and 2, have no established reading (open item AS-16): the occurrence then states neither `visible` nor `suppressed`, and the reader reports `assembly.component-state-unread`. A component with no readable placement or no single listed document is omitted and named in `assembly.placement-unresolved`.
 
 ## 12. Codec digests
 
