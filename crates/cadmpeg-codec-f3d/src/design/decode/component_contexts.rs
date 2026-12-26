@@ -74,6 +74,7 @@ pub(crate) fn attach_body_contexts(
                     && cadmpeg_f3d_native::ids::native_stream(&space.id) == Some(stream.as_str())
             }) {
                 space.body_context = Some(DesignComponentBodyContext {
+                    definition_record_index: component,
                     uuid: uuid.clone(),
                     uuid_offset: u64_from_index(start + at),
                     blob_names: blobs
