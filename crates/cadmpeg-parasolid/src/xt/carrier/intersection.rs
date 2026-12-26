@@ -662,7 +662,11 @@ fn enrich(
             .and_then(|target| terms.get(&u32::from(target)))
             .copied(),
     ];
-    let (samples, point_chart, terminator_extended) = terminated_samples(chart, witnesses)?;
+    let support_uv_rows = construction.references[5]
+        .and_then(|target| uv.get(&u32::from(target)))
+        .map(SupportUvValues::row_count);
+    let (samples, point_chart, terminator_extended) =
+        terminated_samples(chart, witnesses, support_uv_rows)?;
     let chart_endpoints = samples.endpoints();
     let serialized_terms = witnesses.map(|witness| witness.map(|witness| witness.point));
     let closed_chart = serialized_terms.iter().all(Option::is_none)
@@ -745,9 +749,23 @@ fn enrich(
 fn terminated_samples(
     chart: &Chart,
     witnesses: [Option<TermWitness>; 2],
+    support_uv_rows: Option<usize>,
 ) -> Result<(ChartSamples, Option<PointChart>, [bool; 2]), Rejection> {
     let tolerance = chart_allowance(chart.fit_tolerance);
     let endpoints = chart.samples.endpoints();
+    let extendable = [0usize, 1].map(|end| {
+        chart.chord_scale.is_some()
+            && witnesses[end].is_some_and(|witness| {
+                witness.point != endpoints[end]
+                    && witness.branch.is_some_and(|branch| {
+                        branch != witness.point
+                            && Point3::distance(branch, endpoints[end]) <= tolerance
+                    })
+            })
+    });
+    let extend_for_uv = support_uv_rows.is_some_and(|rows| {
+        rows == chart.samples.len() + usize::from(extendable[0]) + usize::from(extendable[1])
+    });
     let mut samples = chart.samples.clone();
     let mut point_chart = chart.chord_scale.map(|scale| {
         PointChart::new(
@@ -761,7 +779,9 @@ fn terminated_samples(
         let Some(witness) = witness else {
             continue;
         };
-        if Point3::distance(witness.point, endpoints[end]) <= tolerance {
+        if Point3::distance(witness.point, endpoints[end]) <= tolerance
+            && !(extend_for_uv && extendable[end])
+        {
             samples = samples
                 .with_endpoint(end, witness.point, chart.chord_scale)
                 .ok_or(Rejection::EndpointMismatch)?;
