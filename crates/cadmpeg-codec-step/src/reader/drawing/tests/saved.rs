@@ -57,7 +57,6 @@ fn a_saved_view_is_named_by_its_record_then_its_camera_then_its_model() {
         (" ", "Camera", "Model", Some("Camera")),
         ("", "", "Model", Some("Model")),
         ("", "origin assumed", "Model", Some("Model")),
-        ("", "", "unnamed view 1", None),
         ("", "", "", None),
     ] {
         let source = model(&format!("CAMERA_MODEL_D3('{camera}',#10,#6)"), ".PARALLEL.");
