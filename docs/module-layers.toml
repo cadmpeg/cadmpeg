@@ -163,4 +163,3 @@ session = ["declared"]
 
 [cadmpeg-parasolid.backward]
 records = ["deltas", "xt"]
-
