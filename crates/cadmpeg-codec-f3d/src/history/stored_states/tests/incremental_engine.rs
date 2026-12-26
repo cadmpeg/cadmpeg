@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The shadow oracle beside the decode by units, the dispositions of the
+//! The incremental engine across stored-state walks, the dispositions of the
 //! reads of wanted states, and the fallback of a unit decode to the decode of
 //! its table for its state.
 
@@ -45,7 +45,7 @@ fn read_serially(
 }
 
 /// Reads every state of `bytes` into a stepper that steps from the head down,
-/// as the design states do, and hands back what the oracle compared.
+/// as the design states do, and hands back what the incremental engine observed.
 fn step_serially(
     policy: &DecodePolicy,
     bytes: &[u8],
@@ -66,7 +66,7 @@ fn step_serially(
 }
 
 #[test]
-fn the_shadow_oracle_compares_every_table_that_a_walk_decodes() {
+fn the_incremental_engine_decodes_every_table_in_a_walk() {
     let bytes = CHANGES.history_smbh();
     let (current, wanted) = head_bodies_and_states(&bytes);
     drop(engine::take_observed());
@@ -82,24 +82,22 @@ fn the_shadow_oracle_compares_every_table_that_a_walk_decodes() {
     assert_eq!(read, Ok(()));
     assert_eq!(states.0.len(), CHANGES.states);
     assert!(states.0.iter().all(|(_, records)| records.is_ok()));
-    // The head and every state decode through the oracle, which compares
-    // their graphs, charges and sketch-region bodies with those of the decode
-    // by units.
+    // The head and every state decode incrementally without falling back to
+    // `Purpose::State` or link failures.
     assert!(
         observed.units > CHANGES.states,
-        "the oracle compared {observed:?}"
+        "the engine observed {observed:?}"
     );
     assert_eq!(observed.state_purposes, 0);
-    assert_eq!(observed.resource_divergences, 0);
     assert_eq!(observed.link_failures, 0);
-    // A sink that keeps no state before gives the patch nothing to follow,
-    // so every state transfers all its kept rows.
+    // A sink that keeps no state before gives the retention pipeline nothing
+    // to follow, so every state transfers all its kept rows.
     assert!(observed
         .transfers
         .iter()
         .all(|transfer| *transfer == TransferEligibility::FullPatch));
 
-    // A stepper hands each state the one before, which the live patch
+    // A stepper hands each state the one before, which incremental retention
     // updates by the rows the state changes.
     let (steps, observed) = step_serially(&DecodePolicy::desktop(), &bytes, &current, &wanted);
     assert_eq!(steps, Ok(CHANGES.states - 1));
@@ -123,9 +121,9 @@ fn a_failed_unit_decode_decodes_its_table_for_its_state_and_the_walk_steps_on_al
     let (steps, plain) = step_serially(&policy, &bytes, &current, &wanted);
     assert_eq!(steps, Ok(CHANGES.states - 1));
     assert_eq!(plain.state_purposes, 0);
-    // Fail the unit decodes of two states in both decoders: each decodes its
-    // table for its state, with no origins, and the engine applies the slots
-    // it did not apply with those of the next table.
+    // Fail the unit decodes of selected states: each decodes its table for its
+    // state (`Purpose::State`), and the engine applies the slots it did not
+    // apply with those of the next table.
     let all = u32::try_from(CHANGES.states).expect("states fit u32");
     for (after, count) in [(0_u32, 1_u32), (2, 2), (3, 1), (1, all)] {
         engine::force_unit_failures(after, count);
@@ -139,10 +137,9 @@ fn a_failed_unit_decode_decodes_its_table_for_its_state_and_the_walk_steps_on_al
             "after {after}, {count} failures: {forced:?}"
         );
         assert_eq!(forced.units + forced.state_purposes, plain.units);
-        assert_eq!(forced.resource_divergences, 0);
         // Every row of a state decoded for its state is new, which neither
-        // forces the full transfer nor gives up the patch's sequence: the
-        // live patch runs where it ran before.
+        // forces the full transfer nor gives up the sequence: incremental
+        // live eligibility runs where it ran before.
         assert_eq!(forced.transfers, plain.transfers, "after {after}, {count}");
     }
 }
@@ -179,12 +176,12 @@ fn a_failed_read_stops_the_history_unless_it_is_the_projected_head() {
 fn graph_body_selector_and_namespace_scope_match_baseline_without_double_qualification_or_upfront_refusal(
 ) {
     use cadmpeg_asm::brep::carriers::StreamCarriers;
-    use cadmpeg_asm::brep::units::TableDelta;
     use cadmpeg_asm::history::EntityVersionWalker;
     use cadmpeg_ir::ids::BodyId;
 
     use super::super::engine::{
-        F3dIncrementalDecoder, GraphBodySelector, UnitDecodeResult, UnitSource,
+        F3dIncrementalDecoder, GraphBodySelector, HotUnitOutcome, StateArchive, UnitDecodeResult,
+        UnitSource,
     };
 
     let bytes = CHANGES.history_smbh();
@@ -204,13 +201,7 @@ fn graph_body_selector_and_namespace_scope_match_baseline_without_double_qualifi
     let mut walker = EntityVersionWalker::new(&states, cached.active_count, &cached.archived_ids);
     assert!(walker.next_step().is_some());
     let versions = walker.versions();
-    let mut table = super::super::table::RecordTable::default();
-    let (records, delta) = table
-        .records_and_changes_from(
-            versions,
-            super::super::table::StateArchive::Legacy(&cached.archive),
-        )
-        .expect("complete head table");
+    let archive = StateArchive::Legacy(&cached.archive);
     let carriers = StreamCarriers::new(&cached.subtypes);
     let source = UnitSource {
         bytes: &bytes,
@@ -224,8 +215,8 @@ fn graph_body_selector_and_namespace_scope_match_baseline_without_double_qualifi
         //    minting + Scoped selector (no double qualification), matching
         //    Local selector on unqualified graph for both empty and `.f3z` prefix.
         let mut local_dec = F3dIncrementalDecoder::default();
-        let UnitDecodeResult::Incremental(local_out) =
-            local_dec.decode_unit(ctx, records, TableDelta::Full, &source)
+        let HotUnitOutcome::Result(UnitDecodeResult::Incremental(local_out)) =
+            local_dec.decode_unit_from_versions(ctx, versions, None, archive, &source, 1)
         else {
             panic!("expected incremental local head decode");
         };
@@ -234,8 +225,8 @@ fn graph_body_selector_and_namespace_scope_match_baseline_without_double_qualifi
             scoped_dec.body_selector(Some("source"), ""),
             GraphBodySelector::Scoped { prefix: "" }
         );
-        let UnitDecodeResult::Incremental(scoped_out) =
-            scoped_dec.decode_unit(ctx, records, delta, &source)
+        let HotUnitOutcome::Result(UnitDecodeResult::Incremental(scoped_out)) =
+            scoped_dec.decode_unit_from_versions(ctx, versions, None, archive, &source, 1)
         else {
             panic!("expected incremental scoped head decode");
         };
@@ -279,8 +270,8 @@ fn graph_body_selector_and_namespace_scope_match_baseline_without_double_qualifi
                 prefix: "",
             }
         );
-        let UnitDecodeResult::Incremental(invalid_out) =
-            invalid_dec.decode_unit(ctx, records, TableDelta::Full, &source)
+        let HotUnitOutcome::Result(UnitDecodeResult::Incremental(invalid_out)) =
+            invalid_dec.decode_unit_from_versions(ctx, versions, None, archive, &source, 1)
         else {
             panic!("invalid namespace must not refuse upfront during unit decode");
         };
