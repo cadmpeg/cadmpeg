@@ -166,7 +166,7 @@ fn of_two_tags_that_join_one_class_only_the_one_that_the_order_allows_has_it() {
     let read = selection_hops(&lane, [SIDE, FILLET].into_iter(), [side].into_iter());
     assert_eq!(read.classes.get(&0x140), Some(&SIDE));
     assert_ne!(read.classes.get(&0x250), Some(&SIDE));
-    assert_eq!(read.contradicted, []);
+    assert!(read.contradicted.is_empty());
 }
 
 #[test]
