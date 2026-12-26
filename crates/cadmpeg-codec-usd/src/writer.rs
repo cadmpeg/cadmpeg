@@ -3186,8 +3186,7 @@ impl<'ir> Writer<'ir, '_> {
                 let first = |bound: Option<&&cadmpeg_ir::appearance::AppearanceBinding>| {
                     bound.is_some_and(|first| first.appearance == binding.appearance)
                 };
-                binding.target.path.is_some()
-                    || binding.target.state.is_some()
+                binding.target.current().is_none()
                     || match &binding.target.entity {
                         AppearanceTarget::Occurrence(id) => !self.written_occurrences.contains(id),
                         AppearanceTarget::Tessellation(id) => {

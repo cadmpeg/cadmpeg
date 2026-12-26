@@ -97,16 +97,12 @@ impl Builder<'_> {
     fn emit_user_attributes(&mut self, context: Ref) {
         let ir = self.ir;
         for attribute in &ir.model.attributes {
-            let target = &attribute.target;
-            let AttributeTarget::ProductDefinition(definition) = &target.entity else {
+            let Some(AttributeTarget::ProductDefinition(definition)) = attribute.target.current()
+            else {
                 continue;
             };
             let name = attribute.name.as_str();
-            if !attribute.id.as_str().starts_with(USER_ATTRIBUTE)
-                || target.path.is_some()
-                || target.state.is_some()
-                || name.trim().is_empty()
-            {
+            if !attribute.id.as_str().starts_with(USER_ATTRIBUTE) || name.trim().is_empty() {
                 continue;
             }
             let (entity, value) = match &attribute.values[..] {
@@ -308,7 +304,7 @@ impl Builder<'_> {
         let PhysicsTarget::Definition { definition } = &target.entity else {
             return Err("were not written to STEP; their target is no product definition");
         };
-        if target.path.is_some() || target.state.is_some() {
+        if target.current().is_none() {
             return Err(
                 "were not written to STEP; their target is one instance or one state of a product definition",
             );
