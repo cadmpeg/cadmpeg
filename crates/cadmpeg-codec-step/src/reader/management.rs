@@ -77,6 +77,7 @@ struct Reader<'a, 'ctx> {
 pub(super) fn decode(
     exchange: &Exchange,
     product: &ProductData,
+    withheld: &BTreeSet<u64>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
     admitted_ir_entities: &mut u64,
@@ -89,6 +90,7 @@ pub(super) fn decode(
         claims: Claims::default(),
     };
     let mut targets = product_targets(exchange, product);
+    targets.extend(withheld.iter().map(|id| (*id, Targets::new())));
     reader.contexts(&targets)?;
     reader.categories(&targets)?;
 
