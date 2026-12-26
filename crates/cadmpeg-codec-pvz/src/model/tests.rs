@@ -10,7 +10,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use super::{definitions, display_geometry, occurrences, placement, Placed};
+use super::{definitions, display_geometry, occurrences, placement, BasisDefect, Placed};
 use crate::loss::PvzLossCode;
 use crate::ol::{MemberGeometry, Mesh};
 use crate::pvs::{ChildOccurrence, Definition, DefinitionRole, Placement, Property, Structure};
@@ -90,7 +90,7 @@ fn mirrored_skewed_or_unequal_bases_stay_affine() {
             translation: None,
             basis: Some(basis),
         });
-        assert!(matches!(placed, Placed::Affine(_)), "{basis:?}");
+        assert!(matches!(placed, Placed::Affine(..)), "{basis:?}");
     }
     assert!(matches!(
         placement(&Placement {
@@ -99,6 +99,82 @@ fn mirrored_skewed_or_unequal_bases_stay_affine() {
         }),
         Placed::Invalid
     ));
+}
+
+#[test]
+fn each_defect_of_a_basis_is_named() {
+    use BasisDefect::{Flat, Mirrored, OutOfRange, Skewed, Unequal};
+    let half_max = f64::MAX / 2.0;
+    let cases: [([f64; 9], &[BasisDefect]); 7] = [
+        ([-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], &[Mirrored]),
+        ([1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0], &[Unequal]),
+        // Unit axes, of which two meet at 60 degrees.
+        (
+            [1.0, 0.0, 0.0, 0.5, 0.75_f64.sqrt(), 0.0, 0.0, 0.0, 1.0],
+            &[Skewed],
+        ),
+        (
+            [-1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0],
+            &[Mirrored, Unequal],
+        ),
+        (
+            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+            &[Unequal, Flat],
+        ),
+        ([0.0; 9], &[Flat]),
+        // The common axis length exceeds the finite range.
+        (
+            [
+                f64::MAX, f64::MAX, half_max, -half_max, f64::MAX, -f64::MAX, -f64::MAX,
+                half_max, f64::MAX,
+            ],
+            &[OutOfRange],
+        ),
+    ];
+    for (basis, expected) in cases {
+        let Placed::Affine(transform, defects) = placement(&Placement {
+            translation: None,
+            basis: Some(basis),
+        }) else {
+            panic!("affine placement: {basis:?}");
+        };
+        assert_eq!(defects, expected, "{basis:?}");
+        let rows = transform.affine_rows();
+        assert_eq!([rows[0][0], rows[1][0], rows[2][0]], basis[..3]);
+        assert_eq!([rows[0][1], rows[1][1], rows[2][1]], basis[3..6]);
+        assert_eq!([rows[0][2], rows[1][2], rows[2][2]], basis[6..]);
+    }
+}
+
+#[test]
+fn a_general_affine_placement_is_named_with_the_error_of_a_plain_target() {
+    let place = |basis: [f64; 9]| ChildOccurrence {
+        definition: 1,
+        placement: Placement {
+            translation: None,
+            basis: Some(basis),
+        },
+        feature_id: "".into(),
+    };
+    let mut root = definition("ROOT", &[]);
+    root.occurrences = vec![
+        place([0.0, 2.0, 0.0, -2.0, 0.0, 0.0, 0.0, 0.0, 2.0]),
+        place([-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]),
+        place([1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0]),
+    ];
+    let (ir, losses) = expand_within(
+        &structure(vec![root, definition("LEAF", &[])]),
+        usize::MAX,
+    );
+    assert_eq!(ir.model.occurrences.len(), 3);
+    let [note] = losses.as_slice() else {
+        panic!("one note: {losses:?}");
+    };
+    assert_eq!(
+        note.code,
+        PvzLossCode::StructurePlacementNotSimilarity.kind()
+    );
+    assert_eq!(note.count, Some(2));
 }
 
 #[test]
@@ -555,28 +631,134 @@ fn placement_defects_and_deep_chains_are_reported() {
     // Each definition above the depth limit places the next; the root
     // definition, at the top, is placed by no occurrence (§8.1).
     assert_eq!(ir.model.occurrences.len(), depth - 1);
-    assert_eq!(losses, [cadmpeg_ir::unknown::part::record_undecoded_kind()]);
+    // The definition at the limit and the one below it each lose their child.
+    assert_eq!(
+        losses,
+        vec![cadmpeg_ir::unknown::part::record_undecoded_kind(); 2]
+    );
+}
+
+#[test]
+fn occurrences_that_no_root_leads_to_are_given_up() {
+    // A and B place each other, and B places the leaf C.
+    let cycle = |first: usize| {
+        [
+            definition("A", &[first + 1]),
+            definition("B", &[first, first + 2]),
+            definition("C", &[]),
+        ]
+    };
+    let mut beside_a_root = vec![definition("ROOT", &[1]), definition("LEAF", &[])];
+    beside_a_root.extend(cycle(2));
+    for (definitions, first, placed) in [(cycle(0).to_vec(), 0, 0), (beside_a_root, 2, 1)] {
+        let count = definitions.len();
+        let (ir, mut losses) = expand_within(&structure(definitions), usize::MAX);
+        assert_eq!(ir.model.product_definitions.len(), count);
+        assert_eq!(ir.model.occurrences.len(), placed);
+        losses.retain(|loss| loss.code != PvzLossCode::StructureRootAmbiguous.kind());
+        assert_eq!(
+            codes(&losses),
+            vec![cadmpeg_ir::unknown::part::record_unreadable_kind(); 3]
+        );
+        let expected: Vec<_> = [(first, 0), (first + 1, 0), (first + 1, 1)]
+            .into_iter()
+            .map(|(definition, occurrence)| {
+                super::child_occurrence(definition, occurrence).to_string()
+            })
+            .collect();
+        assert_eq!(
+            losses.iter().map(|loss| loss.entity.clone().unwrap()).collect::<Vec<_>>(),
+            expected
+        );
+    }
 }
 
 #[test]
 fn an_appearance_colour_outside_the_unit_range_is_rejected() {
+    let (ir, losses) = display_appearances(&[(
+        "hot",
+        [
+            2.0, 0.0, 0.0, 0.8, 0.0, 0.0, 0.5, 0.5, 0.5, 32.0, 0.0, 0.0, 0.0, 1.0,
+        ],
+    )]);
+    assert!(ir.model.appearances[0].base_color.is_none());
+    assert_eq!(ir.model.appearance_bindings.len(), 1);
+    assert_eq!(
+        codes(&losses),
+        [PvzLossCode::AttributeAppearanceColorRejected.kind()]
+    );
+}
+
+#[test]
+fn a_value_out_of_range_costs_no_other_value_and_no_other_appearance() {
+    let good = [
+        0.25, 0.5, 0.75, 0.8, 0.0, 0.0, 0.5, 0.5, 0.5, 32.0, 0.0, 0.0, 0.0, 0.5,
+    ];
+    let (mut hot, mut dense, mut broken) = (good, good, good);
+    hot[0] = 1.5;
+    dense[13] = 1.5;
+    broken[9] = f32::NAN;
+    let (ir, losses) = display_appearances(&[
+        ("hot", hot),
+        ("dense", dense),
+        ("broken", broken),
+        ("good", good),
+    ]);
+    let appearance = |name: &str| {
+        ir.model
+            .appearances
+            .iter()
+            .find(|appearance| appearance.name.as_deref() == Some(name))
+            .unwrap()
+    };
+    let rgba = |name: &str| {
+        appearance(name)
+            .base_color
+            .map(|color| [color.r(), color.g(), color.b(), color.a()])
+    };
+    let property = |name: &str, key: &str| {
+        appearance(name)
+            .properties
+            .iter()
+            .find(|(stored, _)| stored.as_str() == key)
+            .map(|(_, value)| value.get())
+    };
+    assert_eq!(rgba("good"), Some([0.25, 0.5, 0.75, 0.5]));
+    assert_eq!(rgba("broken"), Some([0.25, 0.5, 0.75, 0.5]));
+    assert_eq!(rgba("dense"), Some([0.25, 0.5, 0.75, 1.0]));
+    assert_eq!(rgba("hot"), None);
+    // A finite value outside its range stays a stored property.
+    assert_eq!(property("hot", "base.r"), Some(1.5));
+    assert_eq!(property("dense", "opacity"), Some(1.5));
+    assert_eq!(property("broken", "shininess"), None);
+    assert_eq!(property("broken", "specular.g"), Some(0.5));
+    let [note] = losses.as_slice() else {
+        panic!("one note: {losses:?}");
+    };
+    assert_eq!(note.code, PvzLossCode::AttributeAppearanceColorRejected.kind());
+    assert_eq!(note.count, Some(3));
+}
+
+/// Displays a member that defines `appearances` in order and holds one
+/// triangle in each of them.
+fn display_appearances(appearances: &[(&str, [f32; 14])]) -> (CadIr, Vec<LossNote>) {
     use crate::layout::token::{STREAM_ATTRIBUTES, STREAM_SURFACE_TESSELLATION};
     use crate::test_support::ol::{
         appearance_reference, appearance_values, member, patch_header, primitive, stream_index,
         vertex_block,
     };
     let mut attributes = stream_index(STREAM_ATTRIBUTES);
-    attributes.extend(appearance_values([
-        2.0, 0.0, 0.0, 0.8, 0.0, 0.0, 0.5, 0.5, 0.5, 32.0, 0.0, 0.0, 0.0, 1.0,
-    ]));
-    attributes.extend(appearance_reference("hot", 1));
     let mut surface = stream_index(STREAM_SURFACE_TESSELLATION);
-    surface.extend(patch_header(0, 0));
-    surface.extend(vertex_block(
-        &[[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-        None,
-    ));
-    surface.extend(primitive(0x1b, &[0, 1, 2]));
+    for (index, (name, values)) in (0_u32..).zip(appearances) {
+        attributes.extend(appearance_values(*values));
+        attributes.extend(appearance_reference(name, index + 1));
+        surface.extend(patch_header(index, index));
+        surface.extend(vertex_block(
+            &[[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            None,
+        ));
+        surface.extend(primitive(0x1b, &[0, 1, 2]));
+    }
     let bytes = member(
         "DIV-OL09BL",
         false,
@@ -595,10 +777,5 @@ fn an_appearance_colour_outside_the_unit_range_is_rejected() {
     let mut ir = CadIr::empty();
     let mut losses = Vec::new();
     display_geometry(&ctx, "hot.ol", &geometry, None, None, &mut ir, &mut losses).unwrap();
-    assert!(ir.model.appearances[0].base_color.is_none());
-    assert_eq!(ir.model.appearance_bindings.len(), 1);
-    assert_eq!(
-        losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>(),
-        [PvzLossCode::AttributeAppearanceColorRejected.kind()]
-    );
+    (ir, losses)
 }

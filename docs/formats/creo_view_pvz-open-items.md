@@ -102,7 +102,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** Which placement encodings do low four-bit nibbles of the occurrence placement kind outside `0x8`, `0xa`, `0xc`, and `0xe` select?
 
-**Known.** `creo_view_pvz.md` §3.9 defines nibbles `0x8` (identity), `0xa` (translation), `0xc` (basis), and `0xe` (translation and basis). `crates/cadmpeg-codec-pvz/src/pvs/structure.rs:192-210` leaves any other low nibble unplaced and records `structure.occurrence-undecoded`.
+**Known.** `creo_view_pvz.md` §3.9 defines nibbles `0x8` (identity), `0xa` (translation), `0xc` (basis), and `0xe` (translation and basis). The decoder places no occurrence with another low nibble and counts it in `pvz/structure.occurrence-undecoded`.
 
 **Need.** Save an assembly with scaled, mirrored, or constrained placements to determine whether any producer writes another low nibble and what scalar count follows it.
 
@@ -172,13 +172,15 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Known.** `creo_view_pvz.md` §8.3 and §8.9. Bits `0x08` and `0x10` of a B-spline surface record mark the periodic directions. The other `flags` bits, and the `marker` bits other than bit 0, have the value 0.
 
-**Need.** We must know them to read a surface record that sets them.
+The decoder reads a record that sets another bit as if the bit were 0 and names it in `pvz/exact.head-bits-unknown` (§8.3). It does the same for the `flags` and `marker` of an embedded B-spline head (§8.10), which have the value 0.
+
+**Need.** We must know them to read a surface record that sets them. An unknown bit can change the parameterisation.
 
 ### PVZ-19. Curve and pcurve flag bits
 
 **Question.** What do bits `0x02` and `0x04` of the edge-curve and pcurve `flags` mean?
 
-**Known.** `creo_view_pvz.md` §8.15 and §8.16. Bit `0x04` occurs on pcurves of all types. Bit `0x02` occurs on composite curves, B-spline curves, and conics without a range pair.
+**Known.** `creo_view_pvz.md` §8.15 and §8.16. Bit `0x04` occurs on pcurves of all types. Bit `0x02` occurs on composite curves, B-spline curves, and conics without a range pair. The decoder reads a bit on another record, and each other bit, as if it were 0 and names it in `pvz/exact.head-bits-unknown` (§8.3). It reports no loss for a bit on the records where it occurs.
 
 **Need.** We must know whether a bit changes the parameterisation or the sense.
 
@@ -186,7 +188,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** What does the `orientation` byte of a coedge record mean?
 
-**Known.** `creo_view_pvz.md` §8.12, §8.17, and §8.18. The byte does not equal the curve sense derived from the endpoints. In a loop of three or more coedges on a face that is not a B-spline face, the byte is 1 when the edge curve runs along the stored coedge order (§8.18) and 0 when it runs against it. On a B-spline face the byte is 0 or 1 in both cases. `brep/resolve.rs:208-218` uses the byte only as a tie-breaker when junction gaps tie, treating 1 as the edge curve running along the stored order.
+**Known.** `creo_view_pvz.md` §8.12, §8.17, and §8.18. The byte does not equal the curve sense derived from the endpoints. In a loop of three or more coedges on a face that is not a B-spline face, the byte is 1 when the edge curve runs along the stored coedge order (§8.18) and 0 when it runs against it. On a B-spline face the byte is 0 or 1 in both cases. The decoder uses the byte only when the junction gaps of both directions are equal, or when the coedge has no edge-curve ends and no pcurve image, and then takes 1 as the edge curve running along the stored order. For an edge with no curve that evaluates, the byte of its first coedge fixes which end is the edge start.
 
 **Need.** We must know whether it gives the loop direction or the face side.
 
@@ -194,9 +196,9 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** What do negative loop markers other than −2 mean? Does marker −1 mark a planar two-edge loop with zero area, which bounds no face region?
 
-**Known.** `creo_view_pvz.md` §8.11 defines −2 and values of 0 or more.
+**Known.** `creo_view_pvz.md` §8.11 defines −2 and values of 0 or more. The decoder leaves out the face of a loop with another marker, keeps the other faces, and names the face in one `record.undecoded` loss (§9).
 
-**Need.** We must know them to build face regions from every loop.
+**Need.** We must know them to build face regions from every loop. If marker −1 marks a loop that bounds no region, the face needs no such loss and its other loops can transfer.
 
 ### PVZ-22. Exact-stream tag `0x0a`
 
@@ -268,15 +270,15 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Known.** `creo_view_pvz.md` §8.2. A coedge edge index is an ordinal among the edge records that no composite lists, and a composite member index is an ordinal among all edge records. Without composite edge records the two spaces are equal.
 
-**Need.** We must know the space to find the edge of a singular use in a stream with composite edges. A stream that has both a composite edge record and a singular-use record can show it.
+The decoder reads the index of a singular use in the coedge index space: a singular use names an edge that a coedge of its face also names.
 
-**Conflict.** `brep/records.rs:376-383` reads every singular-use edge index in the coedge index space unconditionally (`brep/records.rs:369-375` resolves coedges). No test covers a stream with both a composite edge record and a singular-use record.
+**Need.** We must know the space to find the edge of a singular use in a stream with composite edges. A stream that has both a composite edge record and a singular-use record can show it.
 
 ### PVZ-41. Face records without a loop
 
 **Question.** What does a surface record mean when no loop record and no singular-use record follow it (`creo_view_pvz.md` §8.19)?
 
-**Known.** Such faces are plane records with both range pairs (§8.3). They come after every face with a loop in the face section. A member has up to seven of them. They have no coedge, so they bound no face region and share no edge with another face.
+**Known.** Such faces are plane records with both range pairs (§8.3). They come after every face with a loop in the face section. A member has up to seven of them. They have no coedge, so they bound no face region and share no edge with another face. The decoder does not transfer them and names each one in `pvz/exact.face-unbounded-omitted`. A face with a loop that the decoder cannot read (§8.11) is a different case with its own loss.
 
 **Need.** We must know whether they are datum planes, construction geometry, or trimmed faces that another record bounds, to decide whether a decoder can transfer them.
 
@@ -290,51 +292,27 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Conflict.** An agreement band of 2×10⁻⁵ m for every coedge disagrees with the endpoint residuals of up to 10⁻¹ m on B-spline faces (PVZ-24), and with the cone-face residuals of up to 1.4×10⁻⁴ m that PVZ-25 asks about. The decoder applies the band to every face and admits a larger residual on a face with a face tolerance and the loss `pvz/exact.endpoint-mismatch`.
 
-### PVZ-43. Silent acceptance of unknown surface, curve, and pcurve flag bits
+### PVZ-45. Placements that are not similarities
 
-**Question.** What does each surface `flags` bit other than `0x80`, `0x08`, and `0x10`, each `marker` bit other than bit 0, and each edge-curve and pcurve `flags` bit other than `0x08` mean, and must a decoder that sees one transfer, reject, or report the record?
+**Question.** Does a producer write a placement basis that is mirrored, skewed, flat, or of unequal axis lengths, and what does it mean?
 
-**Known.** `brep/records.rs:523-524` masks only `SURFACE_U_RANGE` (`0x80`) and `SURFACE_V_RANGE` (bit 0), with the B-spline periodic bits `0x08` and `0x10` read separately at lines 564-567. `read_curve` masks only `CURVE_RANGE` (`0x08`) at line 738. Every remaining bit passes silently; the decoder records nothing.
+**Known.** `creo_view_pvz.md` §3.10 states the properties of the basis vectors and the decoder's rule: it keeps another finite basis as a general affine transform and names the occurrence and the defect in `pvz/structure.placement-not-similarity`.
 
-**Need.** An unknown bit can change the parameterisation or the sense (PVZ-18, PVZ-19). Silent acceptance risks undetected wrong geometry. We must decide the transfer, reject, or report rule before reading a record that sets such a bit.
+**Need.** We must know whether such a basis is a real placement, for example of a mirrored component, before a decoder takes the transform without a loss.
 
-**Note.** This item touches PVZ-18 and PVZ-19. Keep those items until the bits are settled.
+### PVZ-46. Out-of-range appearance values
 
-### PVZ-44. Negative loop markers other than −2 refuse the exact stream
+**Question.** Does a producer write a base colour or an opacity outside the range 0 to 1, and what does such a value mean?
 
-**Question.** What does each negative loop marker other than −2 mean, and must a decoder that sees one transfer the loop or refuse the stream?
+**Known.** `creo_view_pvz.md` §5.1 gives the range and the decoder's rule: a base colour outside the range is not transferred, an opacity outside the range is assumed to be 1, and each finite value stays a stored property. One such value has no effect on the other values or on the other appearances.
 
-**Known.** The decoder gives up the exact stream of a loop record with a negative marker other than −2 as one `record.undecoded` part (§9), and the member keeps its tessellation only.
-
-**Need.** We must know whether marker −1 marks, for example, a planar two-edge loop with zero area that bounds no face region, before deciding between a targeted transfer and the current whole-stream refusal.
-
-**Note.** This item touches PVZ-21. Keep that item until the markers are settled.
-
-### PVZ-45. Non-similarity placements kept as general affine transforms
-
-**Question.** Which stored placements violate the §3.10 mutually perpendicular, equal-length, right-handed invariant, and what transform must a decoder apply to them?
-
-**Known.** `creo_view_pvz.md` §3.10 states the invariant as fact: the three basis vectors have one common length and form a right-handed set. `model.rs:277-280` keeps a violating basis (classified by `placement()` at lines 414-445) as a general affine transform and reports the loss `StructurePlacementNotSimilarity` at lines 357-362.
-
-**Need.** We must know whether a producer writes such bases and what semantics they carry before accepting affine transfer. A general affine placement can shear geometry.
-
-**Conflict.** The decoder transfers geometry under a general affine placement while the specification admits only similarity placements.
-
-### PVZ-46. Out-of-range appearance values rejected without a palette join
-
-**Question.** Which appearance values can lie outside their range, and which definitions use the ten-value and six-value palette entries?
-
-**Known.** `model.rs:621-673` drops appearance values outside their range (rejection at lines 631-633 and 655) and reports the loss `AttributeAppearanceColorRejected` at lines 566-571. PVZ-07 leaves the semantics of the structure-level palette entries and their definition use open.
-
-**Need.** We must join palette entries to definitions before deciding between rejection and clamping, keeping per-member appearance rejection distinct from structure-level palette overrides.
-
-**Note.** This item touches PVZ-07. Keep that item until the palette semantics are settled.
+**Need.** We must know the meaning to choose a base colour in place of none. A structure-level palette entry (PVZ-07) can give the colour that applies.
 
 ### PVZ-4065A. Secondary pcurve transfer onto analytic face carriers
 
 **Question.** Does an OL exact stream define an explicit parameter map or normal-side flag between an analytic face carrier and its embedded B-spline representation?
 
-**Known.** `creo_view_pvz.md` §8.10 and §8.12 place secondary pcurves in the embedded B-spline parameter domain. When an analytic face has secondary pcurves and no native pcurves, `crates/cadmpeg-codec-pvz/src/brep/emit.rs:377-403` omits the pcurves on the analytic carrier (`exact.secondary-pcurve-omitted`) and selects the normal-side sign by majority vote over loop samples (`brep/emit.rs:468-519`).
+**Known.** `creo_view_pvz.md` §8.10 and §8.12 place secondary pcurves in the embedded B-spline parameter domain. When an analytic face has secondary pcurves and no native pcurves, the decoder omits the pcurves on the analytic carrier (`pvz/exact.secondary-pcurve-omitted`) and selects the normal-side sign by majority vote over loop samples.
 
 **Need.** Determine whether the stream encodes a parameter reparameterization or side flag, or whether analytic carriers require projecting secondary pcurves from the embedded B-spline domain.
 
@@ -342,6 +320,6 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** When must an exact-stream decoder use the embedded B-spline surface in place of the analytic record for a horn/spindle torus or an edgeless analytic face?
 
-**Known.** `crates/cadmpeg-codec-pvz/src/brep/emit.rs:378-389, 423-461` falls back to the embedded B-spline carrier (`exact.surface-as-bspline`) when a secondary-pcurve analytic face has edgeless coedges or a torus with `|major_cos| <= |minor_cos|`, or when `frames::analytic_chart` refuses the analytic record.
+**Known.** The decoder falls back to the embedded B-spline carrier (`pvz/exact.surface-as-bspline`) when a secondary-pcurve analytic face has edgeless coedges or a torus with `|major_cos| <= |minor_cos|`, or when `frames::analytic_chart` refuses the analytic record.
 
 **Need.** Obtain exact streams with horn/spindle tori and edgeless analytic faces to verify whether the analytic record and embedded B-spline remain geometrically equivalent and whether the embedded B-spline is the intended primary carrier.

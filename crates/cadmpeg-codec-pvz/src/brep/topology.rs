@@ -25,9 +25,9 @@ use cadmpeg_core::CodecError;
 use super::eval::{distance, dot, norm, scale, sub, NEAREST_POINT_WORK};
 use super::model::{CurveGeometry, ExactModel, Vec2, Vec3};
 use super::resolve::{
-    closure_gap, coedge_geometry, domain_periods, domain_point, edges_along, encloses,
-    face_regions, face_slot, loop_polygon, pcurve_directions, signed_area, CoedgeGeometry,
-    LoopPolygon, PcurveSlot, RegionLoops, ENDPOINT_TOLERANCE,
+    band_winding, closure_gap, coedge_geometry, domain_periods, domain_point, edges_along,
+    encloses, face_regions, face_slot, loop_polygon, pcurve_directions, signed_area,
+    CoedgeGeometry, LoopPolygon, PcurveSlot, RegionLoops, ENDPOINT_TOLERANCE,
 };
 
 const VERTEX_JOIN_TOLERANCE: f64 = 1.0e-3;
@@ -36,6 +36,7 @@ const INTERIOR_SAMPLES: usize = 6;
 const COLLAPSE_SAMPLES: usize = 8;
 const OPEN_CLASS_DIVISOR: usize = 4;
 const SIDE_DECISION: f64 = 0.1;
+const PARTIAL_WINDING_FLOOR: f64 = 1.0e-6;
 // resource-cap: MAX_TOPOLOGY_WORK = 4
 pub(crate) const MAX_TOPOLOGY_WORK: usize = 1 << 24;
 const TOPOLOGY_WORK_PER_RECORD: usize = 1 << 10;
@@ -57,8 +58,8 @@ pub(crate) struct FaceTopology {
     pub(crate) periods: [Option<f64>; 2],
     pub(crate) loops: Vec<LoopTopology>,
     pub(crate) regions: Vec<RegionLoops>,
-    /// `+1` when outer loops run counter-clockwise in the domain, else `-1`.
     pub(crate) winding: f64,
+    pub(crate) winding_read: bool,
     pub(crate) reversed: bool,
     pub(crate) side_derived: bool,
     pub(crate) nesting_exhausted: bool,
@@ -75,6 +76,7 @@ pub(crate) struct Topology {
     pub(crate) faces: Vec<FaceTopology>,
     pub(crate) slot_vertex: Vec<usize>,
     pub(crate) vertices: Vec<Vec3>,
+    pub(crate) unplaced: BTreeSet<usize>,
     pub(crate) vertex_spread: Vec<f64>,
     pub(crate) free_slots: std::collections::BTreeMap<(usize, usize), usize>,
     pub(crate) singular_edges: BTreeSet<usize>,
@@ -151,10 +153,12 @@ pub(crate) fn resolve(model: &ExactModel, work: usize) -> Result<Topology, Codec
                 .is_some_and(|record| collapsed(&record.geometry))
         })
         .collect();
+    settle_curveless_edges(model, &mut faces);
     let mut topology = Topology {
         faces: Vec::new(),
         slot_vertex: Vec::new(),
         vertices: Vec::new(),
+        unplaced: BTreeSet::new(),
         vertex_spread: Vec::new(),
         free_slots,
         singular_edges,
@@ -242,26 +246,109 @@ fn face_topology(model: &ExactModel, face: usize, budget: &WorkBudget) -> FaceTo
             classified: false,
         }]
     });
-    let winding = regions
+    let side_of = |polygon: &LoopPolygon| {
+        if signed_area(&polygon.points) < 0.0 {
+            -1.0
+        } else {
+            1.0
+        }
+    };
+    let outers = || {
+        loops
+            .iter()
+            .zip(&inner)
+            .filter(|(_, inner)| !**inner)
+            .map(|(topology, _)| topology)
+    };
+    let read = regions
         .iter()
         .find(|region| region.classified)
         .and_then(|region| loops.get(*region.loops.first()?)?.polygon.as_ref())
-        .map_or(1.0, |polygon| {
-            if signed_area(&polygon.points) < 0.0 {
-                -1.0
-            } else {
-                1.0
-            }
+        .map(side_of)
+        .or_else(|| band_winding(&polygons, periods))
+        .or_else(|| {
+            outers()
+                .filter_map(|topology| topology.polygon.as_ref())
+                .find(|polygon| polygon.closes(periods))
+                .map(side_of)
         });
+    let winding_read = read.is_some();
+    let winding = read
+        .or_else(|| outers().find_map(|topology| partial_winding(model, topology, periods)))
+        .unwrap_or(1.0);
     FaceTopology {
         slot,
         periods,
         loops,
         regions,
         winding,
+        winding_read,
         reversed: false,
         side_derived: false,
         nesting_exhausted,
+    }
+}
+
+fn partial_winding(
+    model: &ExactModel,
+    topology: &LoopTopology,
+    periods: [Option<f64>; 2],
+) -> Option<f64> {
+    let (coedges, directions): (Vec<CoedgeGeometry>, Vec<bool>) = topology
+        .coedges
+        .iter()
+        .zip(&topology.directions)
+        .filter(|(coedge, _)| coedge.interval.is_some() && coedge.uv_ends.is_some())
+        .map(|(coedge, forward)| (coedge.clone(), *forward))
+        .unzip();
+    let polygon = loop_polygon(model, &coedges, &directions, periods)?;
+    if !polygon.closes(periods) {
+        return None;
+    }
+    let first = *polygon.points.first()?;
+    let extent = polygon
+        .points
+        .iter()
+        .map(|point| (point[0] - first[0]).hypot(point[1] - first[1]))
+        .fold(0.0, f64::max);
+    let area = signed_area(&polygon.points);
+    (area.abs() > PARTIAL_WINDING_FLOOR * extent * extent).then(|| area.signum())
+}
+
+fn settle_curveless_edges(model: &ExactModel, faces: &mut [FaceTopology]) {
+    let mut settled: std::collections::BTreeMap<usize, [Vec3; 2]> =
+        std::collections::BTreeMap::new();
+    for topology in faces.iter_mut().flat_map(|face| face.loops.iter_mut()) {
+        let Some(record) = model.loops.get(topology.index) else {
+            continue;
+        };
+        for (((coedge, geometry), forward), along) in record
+            .coedges
+            .iter()
+            .zip(&topology.coedges)
+            .zip(&topology.directions)
+            .zip(&mut topology.along)
+        {
+            let (Some(edge), None, Some([first, last])) =
+                (coedge.edge, geometry.edge_ends, geometry.ends)
+            else {
+                continue;
+            };
+            let [start, end] = if *forward {
+                [first, last]
+            } else {
+                [last, first]
+            };
+            let Some([edge_start, edge_end]) = settled.get(&edge).copied() else {
+                settled.insert(edge, if *along { [start, end] } else { [end, start] });
+                continue;
+            };
+            let with = distance(start, edge_start).max(distance(end, edge_end));
+            let against = distance(start, edge_end).max(distance(end, edge_start));
+            if with.max(against) > ENDPOINT_TOLERANCE && with.total_cmp(&against).is_ne() {
+                *along = with < against;
+            }
+        }
     }
 }
 
@@ -506,7 +593,7 @@ fn orient(
                 if !outward {
                     faces[*face].reversed = !faces[*face].reversed;
                 }
-                faces[*face].side_derived = true;
+                faces[*face].side_derived = faces[*face].winding_read;
             }
         }
     }
@@ -656,7 +743,9 @@ fn side_votes(
     })
 }
 
-/// Joins coedge ends into vertices (§8.20).
+/// Joins coedge ends into vertices (§8.20). A vertex lies at the mean of the
+/// edge curve ends it joins. When no edge at the vertex has a curve that
+/// evaluates, it lies at the mean of the pcurve images of the coedge ends.
 fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
     let mut parent: Vec<usize> = (0..slots).collect();
     let mut points: Vec<Option<Vec3>> = vec![None; parent.len()];
@@ -694,10 +783,28 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
         disjoint_set::union_to_least(&mut parent, 2 * edge + 1, end);
     }
     let mut split = 0;
+    let mut images: Vec<Option<Vec3>> = vec![None; parent.len()];
     for face in &topology.faces {
         for loop_ in &face.loops {
             let count = loop_.along.len();
             for position in 0..count {
+                if let (Some(slots), Some([first, last]), Some(forward)) = (
+                    topology.end_slots(model, loop_.index, position, loop_.along[position]),
+                    loop_.coedges.get(position).and_then(|coedge| coedge.ends),
+                    loop_.directions.get(position),
+                ) {
+                    let (start, end) = if *forward {
+                        (first, last)
+                    } else {
+                        (last, first)
+                    };
+                    if let Some(image) = images.get_mut(slots.start) {
+                        image.get_or_insert(start);
+                    }
+                    if let Some(image) = images.get_mut(slots.end) {
+                        image.get_or_insert(end);
+                    }
+                }
                 let next = (position + 1) % count;
                 let (Some(here), Some(there)) = (
                     topology.end_slots(model, loop_.index, position, loop_.along[position]),
@@ -731,6 +838,19 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
             list.push(point);
         }
     }
+    let placed: Vec<bool> = members.iter().map(|list| !list.is_empty()).collect();
+    for (image, vertex) in images.iter().zip(&slot_vertex) {
+        if let (Some(false), Some(image), Some(list)) =
+            (placed.get(*vertex), image, members.get_mut(*vertex))
+        {
+            list.push(*image);
+        }
+    }
+    topology.unplaced = members
+        .iter()
+        .enumerate()
+        .filter_map(|(vertex, list)| list.is_empty().then_some(vertex))
+        .collect();
     let mut positions = Vec::new();
     let mut spread = Vec::new();
     for list in &members {
