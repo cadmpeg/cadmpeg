@@ -122,6 +122,7 @@ walk_fields! {
             attachment,
             transition_form: _,
         },
+        UnchangedBend { plate },
         UnchangedCorner { bend },
         ApplyRule { rule, bodies },
         Wall { rule, thickness, profile, side: _ },

@@ -2,15 +2,12 @@
 //! Procedural carriers: bounded supports, directly evaluated extrusions,
 //! and solved caches with an admitted fit tolerance.
 
-use cadmpeg_ir::codec::write::approximation::linear_sweep_directrix;
+use cadmpeg_ir::eval::approximation::linear_sweep_directrix;
 use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
-use cadmpeg_ir::geometry::{
-    CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
-    SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::units::FiniteVector;
 
@@ -301,10 +298,6 @@ impl<'ir> Carrier<'ir> {
                     && procedural.is_some_and(|item| item.record_bounds().is_none())
                     && extrusion.revision_form().is_none() =>
             {
-                let curve = owners.curve(extrusion.directrix().as_str())?;
-                let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_)) = &curve.geometry else {
-                    return None;
-                };
                 let (period, seeds, clamp) =
                     directrix_parameters(owners, extrusion.directrix(), body)?;
                 Some((
@@ -385,6 +378,9 @@ fn directrix_parameters(
 ) -> Option<DirectrixParameters> {
     let curve = owners.curve(directrix.as_str())?;
     let chart = CurveChart::new(curve, body).ok()?;
+    if matches!(chart.shape, super::curve::CurveShape::Unsupported(_)) {
+        return None;
+    }
     if let Some(period) = chart.period() {
         let low = chart.domain().map_or(0.0, |[low, _]| low);
         return Some((Some(period), [low, low + period], None));

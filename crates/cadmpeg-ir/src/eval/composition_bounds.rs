@@ -58,13 +58,13 @@ enum SurfaceSource<'a> {
     },
 }
 
-pub(crate) struct CompositionBound<'a> {
+pub struct CompositionBound<'a> {
     pcurve: PcurveSource<'a>,
     surface: SurfaceSource<'a>,
 }
 
 impl<'a> CompositionBound<'a> {
-    pub(crate) fn new(
+    pub fn new(
         geometry: &'a PcurveGeometry,
         surface: &'a SolvedSurfaceGeometry,
         range: [f64; 2],
@@ -116,7 +116,7 @@ impl<'a> CompositionBound<'a> {
         Some(Self { pcurve, surface })
     }
 
-    pub(crate) fn breakpoints(&self, range: [f64; 2]) -> Vec<f64> {
+    pub fn breakpoints(&self, range: [f64; 2]) -> Vec<f64> {
         let PcurveSource::Nurbs { spans, .. } = &self.pcurve else {
             return Vec::new();
         };
@@ -128,12 +128,7 @@ impl<'a> CompositionBound<'a> {
             .collect()
     }
 
-    pub(crate) fn chord_bound(
-        &self,
-        span: [f64; 2],
-        middle: Point2,
-        budget: &WorkBudget,
-    ) -> Option<f64> {
+    pub fn chord_bound(&self, span: [f64; 2], middle: Point2, budget: &WorkBudget) -> Option<f64> {
         if !budget.charge() {
             return None;
         }
