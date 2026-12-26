@@ -5,7 +5,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::frame;
 use crate::feature::tests::{segment, test_label, work_axis, work_point};
-use crate::feature::{ClassId, PmDcFeatureLabel, PmDcFeatureProperty};
+use crate::feature::PmDcFeatureProperty;
+use crate::label::{ClassId, PmDcFeatureLabel};
 
 fn properties(
     records: &[PmDcFeatureProperty],

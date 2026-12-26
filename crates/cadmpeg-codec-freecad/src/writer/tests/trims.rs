@@ -10,7 +10,9 @@ use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, SphereSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
-use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::pcurve::{
+    LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
+};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -268,6 +270,70 @@ fn tube(from: f64, normal_reversed: bool) -> CadIr {
     ir
 }
 
+/// The solid cylinder on four rational arcs, each with its own end poles. The
+/// last join has one more pole, which belongs to no span. The last three arcs
+/// of the side have `reach` times the radius of the first.
+fn joined_tube(reach: f64) -> CadIr {
+    let mut ir = tube(0.0, false);
+    let knots = [(0.0, 3), (2.0, 3), (4.0, 3), (6.0, 4), (8.0, 3)];
+    let knots = (knots.into_iter())
+        .flat_map(|(knot, count)| std::iter::repeat_n(knot, count))
+        .collect::<Vec<f64>>();
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let ring = |z: f64, reach: f64| {
+        let mut poles = Vec::new();
+        for arc in 0..4_u8 {
+            if arc == 3 {
+                poles.push((Point3::new(0.0, 0.0, z), 1.0));
+            }
+            let radius = CYLINDER_RADIUS * if arc == 0 { 1.0 } else { reach };
+            for (step, weight) in [(0.0, 1.0), (0.5, half), (1.0, 1.0)] {
+                let (sin, cos) = ((f64::from(arc) + step) * PI / 2.0).sin_cos();
+                let out = radius / weight;
+                poles.push((Point3::new(out * cos, out * sin, z), weight));
+            }
+        }
+        poles
+    };
+    for curve in &mut ir.geometry.curves {
+        let z = match curve.id.as_str().rsplit('#').next() {
+            Some("bottom") => 0.0,
+            Some("top") => CYLINDER_HEIGHT,
+            _ => continue,
+        };
+        let (points, weights): (Vec<_>, Vec<_>) = ring(z, 1.0).into_iter().unzip();
+        let spline = NurbsCurve::from_lanes(2, knots.clone(), points, Some(weights), false);
+        curve.geometry =
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline.expect("joined arcs")));
+    }
+    let rows = ring(0.0, reach)
+        .into_iter()
+        .zip(ring(CYLINDER_HEIGHT, reach));
+    let (poles, weights) = rows
+        .map(|((low, weight), (high, _))| (vec![low, high], vec![weight; 2]))
+        .unzip();
+    let surface = NurbsSurface::new(
+        NurbsSurfaceAxis::new(2, knots, false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, CYLINDER_HEIGHT, CYLINDER_HEIGHT], false),
+        NurbsPoleGrid::from_lanes(poles, Some(weights)).expect("a grid"),
+        false,
+    );
+    let id = ir.geometry.faces[side(&ir)].surface.clone();
+    let carrier = ir.geometry.surfaces.iter_mut().find(|s| s.id == id);
+    carrier.expect("the side").geometry =
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface.expect("joined rows")));
+    let bottom = ir.geometry.pcurves.iter_mut();
+    let bottom = bottom
+        .into_iter()
+        .find(|p| p.id.as_str().ends_with("side-bottom"));
+    let poles = [0.0, 4.0, 4.0, 8.0].map(|u| [u, 0.0].into()).to_vec();
+    let joined = PcurveNurbs::from_lanes(1, vec![0.0, 0.0, 4.0, 4.0, 8.0, 8.0], poles, None, false);
+    bottom.expect("the lower curve").geometry = PcurveGeometry::Nurbs {
+        nurbs: joined.expect("joined lines"),
+    };
+    ir
+}
+
 fn placed(mut ir: CadIr, factors: [f64; 3]) -> CadIr {
     let [x, y, z] = factors;
     ir.geometry.bodies[0].transform =
@@ -298,6 +364,7 @@ fn solids() -> Vec<(&'static str, CadIr, f64)> {
             tube(0.0, true),
             tube_volume(),
         ),
+        ("tube of joined arcs", joined_tube(1.0), cylinder),
         (
             "half size",
             placed(solid_cylinder(), [0.5; 3]),
@@ -372,6 +439,30 @@ fn each_edge_of_a_curved_face_has_a_curve_in_its_parameters() {
         assert_eq!(read.bodies[0].transform, None, "{name}");
         assert_trims_end_at_their_vertices(name, &read);
     }
+}
+
+#[test]
+fn a_join_of_two_arcs_is_written_with_one_pole() {
+    let read = read_back(&joined_tube(1.0));
+    let splines = read.curves.iter().filter_map(|curve| {
+        let SolvedCurveGeometry::Nurbs(spline) = curve.geometry.solved()? else {
+            return None;
+        };
+        Some((spline.poles().count(), spline.knots().as_slice().to_vec()))
+    });
+    let knots = vec![0.0, 0.0, 0.0, 2.0, 2.0, 4.0, 4.0, 6.0, 6.0, 8.0, 8.0, 8.0];
+    assert_eq!(splines.collect::<Vec<_>>(), vec![(9, knots); 2]);
+}
+
+#[test]
+fn a_surface_with_a_jump_leaves_out_its_face_alone() {
+    let read = read_back(&joined_tube(1.5));
+    assert_eq!(read.faces.len(), 2);
+    assert!(read.faces.iter().all(|face| {
+        let surface = read.surfaces.iter().find(|s| s.id == face.surface);
+        let surface = surface.and_then(|surface| surface.geometry.solved());
+        matches!(surface, Some(SolvedSurfaceGeometry::Plane(_)))
+    }));
 }
 
 #[test]

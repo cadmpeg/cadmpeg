@@ -59,11 +59,11 @@ pub struct PlacedBodies<'ir> {
 ///
 /// Returns the refusals of the reference walk and of the evaluation, and
 /// refuses an interval whose image is not finite.
-pub fn placed_bodies<'ir>(
+pub fn placed_bodies<'ir, S: std::hash::BuildHasher>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
     writer: &str,
-    mut placements: HashMap<BodyId, Transform>,
+    mut placements: HashMap<BodyId, Transform, S>,
 ) -> Result<PlacedBodies<'ir>, CodecError> {
     let mut kept = Vec::new();
     let unchanged = |kept| PlacedBodies {
@@ -148,7 +148,7 @@ pub fn placed_bodies<'ir>(
 fn drawn_on_solved_forms(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
-    placements: &HashMap<BodyId, Transform>,
+    placements: &HashMap<BodyId, Transform, impl std::hash::BuildHasher>,
 ) -> Result<RedrawnPcurves, CodecError> {
     let index = BodyIndex::new(&ir.geometry);
     let used: HashSet<&str> = placements

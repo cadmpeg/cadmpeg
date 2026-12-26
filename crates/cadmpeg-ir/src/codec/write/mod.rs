@@ -1100,7 +1100,7 @@ pub enum Outputs<'a> {
 }
 
 /// One output file of an [`ExportPlan`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, cadmpeg_derive::New)]
 pub struct PlannedOutput {
     /// The definition the output holds: the document's root definition, or
     /// `None` where the document states none.

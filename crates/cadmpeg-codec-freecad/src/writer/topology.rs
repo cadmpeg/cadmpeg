@@ -14,11 +14,12 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Edge, Face, Loop, LoopBoundary, Sense, Shell, ShellMember,
 };
 use cadmpeg_ir::units::OrthonormalFrame3;
+use cadmpeg_lower::joined_knots::joined_knots;
 use cadmpeg_lower::use_intervals::UseIntervals;
 
 use crate::topology_transfer::occt_parabola_range;
@@ -208,12 +209,12 @@ impl Shapes<'_, '_, '_, '_> {
                 c.major_radius().get(),
                 c.minor_radius().get()
             ),
-            SolvedCurveGeometry::Nurbs(curve) if !curve.periodic() => curve_text(curve),
+            SolvedCurveGeometry::Nurbs(curve) if !curve.periodic() => curve_text(curve)?,
             _ => curve_text(
                 &geometry
                     .to_nurbs(range, MAX_ARCS)
                     .map_err(|_| unsupported("edge curve family"))?,
-            ),
+            )?,
         };
         let written = match geometry {
             SolvedCurveGeometry::Parabola(parabola) => occt_parabola_range(parabola, range)
@@ -479,6 +480,42 @@ fn edge_range(edge: &Edge, geometry: &SolvedCurveGeometry) -> Result<[f64; 2], C
     }
 }
 
+/// The knots and the poles of a spline that OCCT reads. `None` where the spline
+/// has a jump.
+fn joined_spline<P: AsRef<[f64]> + Clone>(
+    degree: u32,
+    knots: &[f64],
+    poles: &[P],
+) -> Option<(Vec<f64>, Vec<P>)> {
+    let (knots, left_out) = joined_axis(degree, knots, |a, b| {
+        same_pole(poles[a].as_ref(), poles[b].as_ref())
+    })?;
+    let kept = (0..poles.len()).filter(|pole| left_out.binary_search(pole).is_err());
+    Some((knots, kept.map(|pole| poles[pole].clone()).collect()))
+}
+
+fn joined_axis(
+    degree: u32,
+    knots: &[f64],
+    same_pole: impl Fn(usize, usize) -> bool,
+) -> Option<(Vec<f64>, Vec<usize>)> {
+    let (values, multiplicities, left_out) = joined_knots(knots, degree, false, same_pole);
+    let ends = [0, values.len().saturating_sub(1)];
+    let mut joined = Vec::with_capacity(knots.len());
+    for (index, (value, multiplicity)) in values.into_iter().zip(multiplicities).enumerate() {
+        if !ends.contains(&index) && u32::try_from(multiplicity).is_ok_and(|held| held > degree) {
+            return None;
+        }
+        joined.extend(std::iter::repeat_n(value, multiplicity));
+    }
+    Some((joined, left_out))
+}
+
+fn same_pole(left: &[f64], right: &[f64]) -> bool {
+    let mut pairs = left.iter().zip(right);
+    pairs.all(|(left, right)| (left - right).abs() <= EPS_VERTEX)
+}
+
 /// The record of a spline. Each pole is its coordinates and, where the spline
 /// is `rational`, its weight.
 fn spline_text(
@@ -503,7 +540,7 @@ fn spline_text(
     )
 }
 
-fn curve_text(curve: &NurbsCurve) -> String {
+fn curve_text(curve: &NurbsCurve) -> Result<String, CodecError> {
     let weights = curve.weights();
     let points = curve.control_points();
     let poles = points.iter().enumerate().map(|(index, point)| {
@@ -512,8 +549,11 @@ fn curve_text(curve: &NurbsCurve) -> String {
         pole.extend(weights.as_ref().map(|weights| weights[index].get()));
         pole
     });
-    let knots = curve.knots().as_slice();
-    spline_text(curve.degree(), poles, weights.is_some(), knots)
+    let poles = poles.collect::<Vec<_>>();
+    let degree = curve.degree();
+    let (knots, poles) = joined_spline(degree, curve.knots().as_slice(), &poles)
+        .ok_or_else(|| unsupported("edge curve with a jump"))?;
+    Ok(spline_text(degree, poles, weights.is_some(), &knots))
 }
 
 /// The record of `geometry`. That of a periodic spline is the period from
@@ -571,25 +611,46 @@ fn surface_text(
 }
 
 fn nurbs_text(surface: &NurbsSurface) -> Result<String, CodecError> {
-    let (u_knots, u_count) = knots(surface.u_knots().as_slice());
-    let (v_knots, v_count) = knots(surface.v_knots().as_slice());
+    let mut poles = Vec::with_capacity(surface.u_count());
+    for u in 0..surface.u_count() {
+        let row = (0..surface.v_count()).map(|v| {
+            let p = surface.pole(u, v)?.get();
+            let mut pole = vec![p.x, p.y, p.z];
+            pole.extend(surface.weight(u, v).map(PositiveReal::get));
+            Some(pole)
+        });
+        let row: Option<Vec<_>> = row.collect();
+        poles.push(row.ok_or_else(|| unsupported("missing surface pole"))?);
+    }
+    let jump = || unsupported("surface with a jump");
+    let (u_knots, rows_out) =
+        joined_axis(surface.u_degree(), surface.u_knots().as_slice(), |a, b| {
+            let mut pairs = poles[a].iter().zip(&poles[b]);
+            pairs.all(|(left, right)| same_pole(left, right))
+        })
+        .ok_or_else(jump)?;
+    let (v_knots, columns_out) =
+        joined_axis(surface.v_degree(), surface.v_knots().as_slice(), |a, b| {
+            poles.iter().all(|row| same_pole(&row[a], &row[b]))
+        })
+        .ok_or_else(jump)?;
+    let (u_knots, u_count) = knots(&u_knots);
+    let (v_knots, v_count) = knots(&v_knots);
     let rational = u8::from(surface.weight(0, 0).is_some());
     let mut text = format!(
         "9 {rational} {rational} 0 0 {} {} {} {} {u_count} {v_count}\n",
         surface.u_degree(),
         surface.v_degree(),
-        surface.u_count(),
-        surface.v_count()
+        surface.u_count() - rows_out.len(),
+        surface.v_count() - columns_out.len()
     );
-    for u in 0..surface.u_count() {
-        for v in 0..surface.v_count() {
-            let p = surface
-                .pole(u, v)
-                .ok_or_else(|| unsupported("missing surface pole"))?
-                .get();
-            write!(text, "{} {} {} ", p.x, p.y, p.z).map_err(|_| unsupported("BREP text"))?;
-            if let Some(weight) = surface.weight(u, v) {
-                write!(text, "{} ", weight.get()).map_err(|_| unsupported("BREP text"))?;
+    for (u, row) in poles.iter().enumerate() {
+        for (v, pole) in row.iter().enumerate() {
+            if rows_out.binary_search(&u).is_err() && columns_out.binary_search(&v).is_err() {
+                for value in pole {
+                    text.push_str(&value.to_string());
+                    text.push(' ');
+                }
             }
         }
     }

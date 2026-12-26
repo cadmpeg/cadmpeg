@@ -4549,6 +4549,44 @@ pub(crate) fn is_design_object(kind: &str) -> bool {
 }
 
 #[cfg(test)]
+mod direct_value_tests {
+    use super::string_property_value;
+    use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    #[test]
+    fn an_unreadable_property_has_no_value() {
+        let xml =
+            r#"<Property name="Label" type="App::PropertyString"><String value="x"/></Property>"#;
+        let mut property = PropertyRecord {
+            id: "fcstd:native:property#Label".to_owned(),
+            owner: "fcstd:native:object#Body".to_owned(),
+            name: "Label".to_owned(),
+            type_name: "App::PropertyString".to_owned(),
+            family: PropertyFamily::Unknown,
+            status: None,
+            body: PropertyBody::Persisted {
+                values: Vec::new(),
+                links: Vec::new(),
+                side_entries: Vec::new(),
+                dynamic: None,
+            },
+            order: 0,
+            xml: RetainedXml::from_text(xml.to_owned(), 0).expect("a span"),
+        };
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("a context");
+        let read =
+            |property: &PropertyRecord| string_property_value(&ctx, property).expect("a reading");
+        assert_eq!(read(&property).as_deref(), Some("x"));
+        property.body = PropertyBody::Unreadable("a second value".to_owned());
+        assert_eq!(read(&property), None);
+        assert_eq!(crate::facts::attribute(&property, "String"), None);
+    }
+}
+
+#[cfg(test)]
 mod spreadsheet_tests {
     use super::{cell_address, merged_range, offset_cell_address};
 

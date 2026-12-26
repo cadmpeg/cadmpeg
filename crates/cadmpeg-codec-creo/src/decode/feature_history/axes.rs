@@ -3,10 +3,11 @@
 
 use super::super::sketch::coordinates::resolved_section_points;
 use super::super::sketch::intersect::section_point_in_model;
-use super::super::uniqueness::{exactly_one, unique_feature_profile_definition};
+use super::super::uniqueness::unique_feature_profile_definition;
 use crate::container::ContainerScan;
 use crate::decode::operation::{Profile, RevolutionAxis};
 use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::uniqueness::exactly_one;
 use crate::vecmath::normalize;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;

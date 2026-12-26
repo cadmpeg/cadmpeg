@@ -11,6 +11,8 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Region, Shell, Vertex};
 use cadmpeg_ir::CadIr;
 
+use crate::checked_fit::CheckedFit;
+
 pub(crate) enum IndexRef<'a, 'ir> {
     Owned(Box<ModelIndex<'ir>>),
     Borrowed(&'a ModelIndex<'ir>),
@@ -32,8 +34,7 @@ pub(crate) struct Owners<'a, 'ir> {
     pub(crate) ir: &'ir CadIr,
     pub(crate) index: IndexRef<'a, 'ir>,
     inner: std::sync::Arc<OwnerIndex<'ir>>,
-    pub(crate) sampled:
-        Option<&'ir BTreeMap<String, (cadmpeg_ir::geometry::SolvedSurfaceGeometry, f64)>>,
+    pub(crate) sampled: Option<&'ir BTreeMap<String, CheckedFit>>,
 }
 impl<'ir> std::ops::Deref for Owners<'_, 'ir> {
     type Target = OwnerIndex<'ir>;
@@ -54,7 +55,7 @@ pub(crate) struct OwnerIndex<'ir> {
 impl<'a, 'ir> Owners<'a, 'ir> {
     pub(crate) fn with_samples<'s>(
         &'s self,
-        sampled: &'s BTreeMap<String, (cadmpeg_ir::geometry::SolvedSurfaceGeometry, f64)>,
+        sampled: &'s BTreeMap<String, CheckedFit>,
     ) -> Owners<'s, 's> {
         Owners {
             ir: self.ir,

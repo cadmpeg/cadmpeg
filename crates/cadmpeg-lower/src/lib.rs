@@ -10,6 +10,8 @@ pub mod capacity;
 pub mod edge_ranges;
 pub mod edge_recovery;
 pub mod edits;
+pub mod freeze;
+pub mod joined_knots;
 pub mod lowering;
 pub mod parameter_line;
 pub mod parameter_table;

@@ -25,7 +25,7 @@ use super::parameter::Parameter;
 use super::section::Section;
 use super::sketch_ids::sketch_feature_id;
 use super::sketch_transfer::constraints::reconcile_constraint_parameter_reference;
-use super::uniqueness::exactly_one;
+use crate::uniqueness::exactly_one;
 
 #[derive(Clone, Copy)]
 pub(super) struct SurfaceRecord<'a> {
@@ -520,7 +520,7 @@ impl SourceUnitCarriers {
             ir,
             pcurve,
             surface_id,
-            &crate::decode::uniqueness::ExactIdPositions::new(
+            &crate::uniqueness::ExactIdPositions::new(
                 ir.geometry
                     .surfaces
                     .iter()
@@ -535,7 +535,7 @@ impl SourceUnitCarriers {
         ir: &mut CadIr,
         pcurve: Pcurve,
         surface_id: &SurfaceId,
-        surfaces: &crate::decode::uniqueness::ExactIdPositions,
+        surfaces: &crate::uniqueness::ExactIdPositions,
     ) -> Result<(), CodecError> {
         let scales = {
             let surface = surfaces

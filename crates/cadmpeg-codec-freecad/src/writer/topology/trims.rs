@@ -23,7 +23,7 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 use cadmpeg_lower::parameter_line::ParameterLine;
 
-use super::{axes_text, spline_text, unsupported, Shapes, Source, MAX_ARCS};
+use super::{axes_text, joined_spline, spline_text, unsupported, Shapes, Source, MAX_ARCS};
 
 const EPS_ANGLE: f64 = 1.0e-9;
 const EPS_UNIT_SPEED: f64 = 1.0e-12;
@@ -81,13 +81,12 @@ impl Trim {
             let spline = HomogeneousSpline::from(&spline);
             let spline = if to < from { spline.reversed() } else { spline };
             let [start, _] = spline.domain();
-            let knots = spline
-                .knots()
-                .iter()
-                .map(|knot| (knot - start) / speed.abs() + range[0])
-                .collect();
-            let rational = spline.poles().iter().any(|pole| pole[3] != 1.0);
-            let poles = spline.poles().to_vec();
+            let (mut knots, poles) =
+                joined_spline(spline.degree(), spline.knots(), spline.poles())?;
+            for knot in &mut knots {
+                *knot = (*knot - start) / speed.abs() + range[0];
+            }
+            let rational = poles.iter().any(|pole| pole[3] != 1.0);
             Image::Spline(HomogeneousSpline::new(spline.degree(), knots, poles, rational).ok()?)
         };
         Some(Self { range, image })
