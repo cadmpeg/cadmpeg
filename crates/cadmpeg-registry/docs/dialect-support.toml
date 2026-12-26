@@ -563,6 +563,16 @@ but the codec implements no BO-Model graph grammar; `refuse_alternate_encoding`
 returns UnsupportedDialect with that classified row"""
 
 [[support]]
+dialect = "step:ap242-domain-model-xml"
+read = "refused"
+write = "none"
+refusal = "alternate-encoding-no-grammar"
+reason = """
+`step:ap242-domain-model-xml` is recognized from its Domain Model namespace and
+root, but the codec implements no Domain Model graph grammar;
+`refuse_alternate_encoding` returns UnsupportedDialect with that classified row"""
+
+[[support]]
 dialect = "step:part26-hdf5"
 read = "refused"
 write = "none"

@@ -72,7 +72,7 @@ fn parse(mut stream: View<'_>) -> Option<LightConfigurations<'_>> {
     })
 }
 
-fn argb_i32_to_rgba(value: i64) -> Option<[u8; 4]> {
+pub(crate) fn argb_i32_to_rgba(value: i64) -> Option<[u8; 4]> {
     let bits = i32::try_from(value).ok()?.to_be_bytes();
     Some([bits[1], bits[2], bits[3], bits[0]])
 }
