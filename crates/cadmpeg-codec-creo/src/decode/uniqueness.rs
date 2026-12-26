@@ -2,7 +2,7 @@
 //! Unique-owner lookups for feature definitions, transforms, profiles, and datum planes.
 
 use crate::decode::source_carriers::SourceUnitCarriers;
-use cadmpeg_core::decode::{extend_unique, unique_index};
+use cadmpeg_core::decode::{insert_unique, unique_index};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::container::ContainerScan;
@@ -71,7 +71,7 @@ impl NumberedIdentityPositions {
         else {
             return;
         };
-        extend_unique(&mut self.positions, [(number, position)]);
+        insert_unique(&mut self.positions, number, position);
     }
 
     pub(crate) fn contains(&self, number: u32) -> bool {

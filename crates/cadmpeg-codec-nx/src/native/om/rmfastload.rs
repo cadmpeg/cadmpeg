@@ -4,7 +4,7 @@
 use super::RmFastLoadObjectId;
 
 fn assign_with_counts(entries: &mut [RmFastLoadObjectId]) {
-    let unique = cadmpeg_core::decode::unique_index(entries.iter().map(|entry| (entry.value, ())));
+    let unique = cadmpeg_core::decode::unique_keys(entries.iter().map(|entry| entry.value));
     super::assign_rmfastload_object_id_identities(entries, &unique);
 }
 

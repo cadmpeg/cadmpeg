@@ -952,14 +952,13 @@ fn filter_unambiguous_design_primary_frames<'a>(
     mut frames: Vec<DesignPrimaryFrame<'a>>,
     meta: &crate::metastream::MetaStream,
 ) -> Vec<DesignPrimaryFrame<'a>> {
-    let mut registered = FastMap::<u64, Option<()>>::default();
-    cadmpeg_core::decode::extend_unique(
-        &mut registered,
-        meta.types
-            .iter()
-            .flat_map(|row| row.entities.values().map(|&entity_id| (entity_id, ()))),
-    );
-    frames.retain(|frame| registered.get(&frame.entity_id) == Some(&Some(())));
+    let registered: FastMap<_, _> =
+        cadmpeg_core::decode::unique_entries(meta.types.iter().flat_map(|row| {
+            row.entities
+                .values()
+                .map(move |&entity_id| (entity_id, row))
+        }));
+    frames.retain(|frame| registered.contains_key(&frame.entity_id));
     frames
 }
 
@@ -1558,16 +1557,20 @@ pub(super) fn stream_types_by_class_tag<'a>(
 }
 
 pub(crate) fn meta_scope_matches_bulk(scope: &str, bulk_entry_name: &str) -> bool {
-    let Some(prefix) = bulk_entry_name.strip_suffix("BulkStream.dat") else {
-        return false;
-    };
-    let Some(encoded) = scope
+    scope
         .strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX)
-        .and_then(|scope| scope.strip_suffix("MetaStream.dat"))
-    else {
-        return false;
-    };
-    cadmpeg_f3d_native::ids::encoded_identity_key_component_matches(encoded, prefix)
+        .is_some_and(|encoded| encoded_meta_matches_bulk(encoded, bulk_entry_name))
+}
+
+/// Whether `encoded`, the percent-encoded entry name of a `MetaStream.dat`,
+/// names the partner of `bulk_entry_name`.
+pub(crate) fn encoded_meta_matches_bulk(encoded: &str, bulk_entry_name: &str) -> bool {
+    encoded
+        .strip_suffix("MetaStream.dat")
+        .zip(bulk_entry_name.strip_suffix("BulkStream.dat"))
+        .is_some_and(|(encoded, prefix)| {
+            cadmpeg_f3d_native::ids::encoded_identity_key_component_matches(encoded, prefix)
+        })
 }
 
 pub(crate) fn local_reference(

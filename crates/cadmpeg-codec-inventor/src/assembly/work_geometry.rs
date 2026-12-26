@@ -56,20 +56,11 @@ pub(crate) fn nodes(
     design: &DesignInventory,
 ) -> Result<Vec<Node>, CodecError> {
     let records = &design.assembly;
-    let mut labels: HashMap<(&str, u32), &PmDcFeatureLabel> = HashMap::new();
-    let mut duplicate_owners: HashSet<(&str, u32)> = HashSet::new();
-    for label in &records.labels {
-        let Some(owner) = label.header.owner.record_ordinal() else {
-            continue;
-        };
-        let key = (label.identity.segment_token.as_str(), owner);
-        if labels.insert(key, label).is_some() {
-            duplicate_owners.insert(key);
-        }
-    }
-    for key in duplicate_owners {
-        labels.remove(&key);
-    }
+    let labels: HashMap<(&str, u32), &PmDcFeatureLabel> =
+        cadmpeg_core::decode::unique_entries(records.labels.iter().filter_map(|label| {
+            let owner = label.header.owner.record_ordinal()?;
+            Some(((label.identity.segment_token.as_str(), owner), label))
+        }));
     let mut planes: HashMap<(&str, u32), &PmDcWorkPlane> = HashMap::new();
     for plane in &records.work_planes {
         planes.insert(

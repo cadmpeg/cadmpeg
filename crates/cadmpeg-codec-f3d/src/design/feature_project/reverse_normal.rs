@@ -94,25 +94,15 @@ pub(super) fn linked_scopes_outside<'a>(
     linked
 }
 
-pub(super) fn shared_timeline_links<'a>(
+/// The timeline links that exactly one of `items` has.
+pub(super) fn unique_timeline_links<'a>(
     scopes_by_record: &std::collections::HashMap<u32, &'a DesignParameterScope>,
     items: &[u64],
 ) -> std::collections::HashSet<&'a str> {
-    let mut seen = std::collections::HashSet::new();
-    let mut shared = std::collections::HashSet::new();
-    for item in items {
-        let Some(link) = u32::try_from(*item)
-            .ok()
-            .and_then(|record| scopes_by_record.get(&record))
-            .and_then(|scope| timeline_link(scope))
-        else {
-            continue;
-        };
-        if !seen.insert(link) {
-            shared.insert(link);
-        }
-    }
-    shared
+    cadmpeg_core::decode::unique_keys(items.iter().filter_map(|item| {
+        let record = u32::try_from(*item).ok()?;
+        timeline_link(scopes_by_record.get(&record)?)
+    }))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

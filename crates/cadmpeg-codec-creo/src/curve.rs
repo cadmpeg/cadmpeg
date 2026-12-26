@@ -6886,7 +6886,7 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
                             .or_default() += 1;
                     }
                 }
-                cadmpeg_core::decode::extend_unique(&mut neighbors, [(topology.id, topology)]);
+                cadmpeg_core::decode::insert_unique(&mut neighbors, topology.id, topology);
             }
             for &(start, end, anchored) in &segments {
                 if !anchored || starts.contains(&start) {
@@ -8194,11 +8194,10 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
         }
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
-    let unique =
-        cadmpeg_core::decode::unique_index(result.iter().map(|record| (record.curve_id, ())));
-    result.retain(|record| unique.get(&record.curve_id) == Some(&Some(())));
-    angular_ids.retain(|id| unique.get(id) == Some(&Some(())));
-    legacy_compatible_ids.retain(|id| unique.get(id) == Some(&Some(())));
+    let unique = cadmpeg_core::decode::unique_keys(result.iter().map(|record| record.curve_id));
+    result.retain(|record| unique.contains(&record.curve_id));
+    angular_ids.retain(|id| unique.contains(id));
+    legacy_compatible_ids.retain(|id| unique.contains(id));
     Ok((result, angular_ids, legacy_compatible_ids))
 }
 

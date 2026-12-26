@@ -434,15 +434,15 @@ pub(in super::super) fn transfer_tabulated_cylinder_spline_extrusions(
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let parameters = UniqueById::new(&scan.surfaces.parameters, |record| record.surface_id);
     let rows = UniqueById::new(&scan.surfaces.rows, |row| row.id);
-    let unique_replays = cadmpeg_core::decode::unique_index(
+    let unique_replays = cadmpeg_core::decode::unique_keys(
         scan.curves
             .tabulated_cylinder_replays
             .iter()
-            .map(|replay| (replay.surface_id, ())),
+            .map(|replay| replay.surface_id),
     );
     let mut transferred = 0;
     for replay in &scan.curves.tabulated_cylinder_replays {
-        if unique_replays.get(&replay.surface_id) != Some(&Some(())) {
+        if !unique_replays.contains(&replay.surface_id) {
             continue;
         }
         let Some(row) = rows.get(replay.surface_id) else {

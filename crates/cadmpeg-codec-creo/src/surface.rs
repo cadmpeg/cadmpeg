@@ -7397,7 +7397,7 @@ fn counted_parameter_scalar_slots(
     let state_count = body.len() + 1;
     let mut states = Vec::new();
     states.resize_with(state_count, BTreeMap::new);
-    states[0].insert(0, CountedParameterParse::Unique(Vec::new()));
+    states[0].insert(0, Some(Vec::new()));
     for cursor in 0..body.len() {
         let current = std::mem::take(&mut states[cursor]);
         for (slots_used, parse) in current {
@@ -7416,34 +7416,38 @@ fn counted_parameter_scalar_slots(
                 {
                     let mut slots = counted_parameter_suffix(Some(0.0), &body[cursor..=cursor]);
                     slots.extend(std::iter::repeat_n((Some(0.0), Vec::new()), run - 1));
-                    add_counted_parameter_state(
+                    cadmpeg_core::decode::insert_unique_with(
                         &mut states[cursor + 1],
                         slots_used + run,
-                        advance_counted_parameter_parse(parse, slots),
+                        || advance_counted_parameter_parse(parse, slots),
                     );
                 }
                 continue;
             }
 
             if body[cursor] == 0x18 {
-                add_counted_parameter_state(
+                cadmpeg_core::decode::insert_unique_with(
                     &mut states[cursor + 1],
                     slots_used + 1,
-                    advance_counted_parameter_parse(
-                        clone_counted_parameter_parse(&parse),
-                        counted_parameter_suffix(Some(0.0), &[0x18]),
-                    ),
+                    || {
+                        advance_counted_parameter_parse(
+                            parse.clone(),
+                            counted_parameter_suffix(Some(0.0), &[0x18]),
+                        )
+                    },
                 );
                 if let Some((value, next)) = scalar::decode_in_lane(body, cursor, cache)
                     .filter(|(_, next)| *next > cursor + 1)
                 {
-                    add_counted_parameter_state(
+                    cadmpeg_core::decode::insert_unique_with(
                         &mut states[next],
                         slots_used + 1,
-                        advance_counted_parameter_parse(
-                            parse,
-                            counted_parameter_suffix(Some(value), &body[cursor..next]),
-                        ),
+                        || {
+                            advance_counted_parameter_parse(
+                                parse,
+                                counted_parameter_suffix(Some(value), &body[cursor..next]),
+                            )
+                        },
                     );
                 }
                 continue;
@@ -7456,71 +7460,31 @@ fn counted_parameter_scalar_slots(
                 cursor,
                 cache,
             ) {
-                add_counted_parameter_state(
-                    &mut states[next],
-                    slots_used + 1,
+                cadmpeg_core::decode::insert_unique_with(&mut states[next], slots_used + 1, || {
                     advance_counted_parameter_parse(
                         parse,
                         counted_parameter_suffix(value, &body[cursor..next]),
-                    ),
-                );
+                    )
+                });
             }
         }
     }
-    match states[body.len()].remove(&count) {
-        Some(CountedParameterParse::Unique(slots)) => Some(slots),
-        Some(CountedParameterParse::Ambiguous) | None => None,
-    }
-}
-
-enum CountedParameterParse {
-    Unique(Vec<ScalarTokenSlot>),
-    Ambiguous,
+    states[body.len()].remove(&count).flatten()
 }
 
 fn advance_counted_parameter_parse(
-    parse: CountedParameterParse,
+    parse: Option<Vec<ScalarTokenSlot>>,
     mut suffix: Vec<ScalarTokenSlot>,
-) -> CountedParameterParse {
-    match parse {
-        CountedParameterParse::Unique(mut slots) => {
-            slots.append(&mut suffix);
-            CountedParameterParse::Unique(slots)
-        }
-        CountedParameterParse::Ambiguous => CountedParameterParse::Ambiguous,
-    }
-}
-
-fn clone_counted_parameter_parse(parse: &CountedParameterParse) -> CountedParameterParse {
-    let CountedParameterParse::Unique(slots) = parse else {
-        return CountedParameterParse::Ambiguous;
-    };
-    let mut copy = Vec::new();
-    for (value, token) in slots {
-        copy.push((*value, token.clone()));
-    }
-    CountedParameterParse::Unique(copy)
+) -> Option<Vec<ScalarTokenSlot>> {
+    let mut slots = parse?;
+    slots.append(&mut suffix);
+    Some(slots)
 }
 
 fn counted_parameter_suffix(value: Option<f64>, token: &[u8]) -> Vec<ScalarTokenSlot> {
     let token = token.to_vec();
     let slots = vec![(value, token)];
     slots
-}
-
-fn add_counted_parameter_state(
-    states: &mut BTreeMap<usize, CountedParameterParse>,
-    slots_used: usize,
-    candidate: CountedParameterParse,
-) {
-    match states.entry(slots_used) {
-        std::collections::btree_map::Entry::Vacant(entry) => {
-            entry.insert(candidate);
-        }
-        std::collections::btree_map::Entry::Occupied(mut entry) => {
-            entry.insert(CountedParameterParse::Ambiguous);
-        }
-    }
 }
 
 fn named_spline_scalar_slot(

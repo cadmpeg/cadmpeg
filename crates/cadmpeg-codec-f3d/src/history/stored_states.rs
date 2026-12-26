@@ -4485,21 +4485,19 @@ struct Ambiguous(BTreeMap<i64, i64>);
 
 impl Ambiguous {
     fn undo(&mut self, state: &DeltaStateView<'_>) {
-        let mut updated = BTreeSet::new();
-        let mut twice = BTreeSet::new();
-        for &change in &state.changes {
-            if let EntityChange::Update { new, .. } = change {
-                if !updated.insert(new) {
-                    twice.insert(new);
+        let updated =
+            cadmpeg_core::decode::unique_index(state.changes.iter().filter_map(|change| {
+                match *change {
+                    EntityChange::Update { new, .. } => Some((new, ())),
+                    _ => None,
                 }
-            }
-        }
+            }));
         for &change in &state.changes {
             let slot = match change {
                 EntityChange::Insert { new } | EntityChange::Update { new, .. } => new,
                 EntityChange::Delete { old } => old,
             };
-            if twice.contains(&slot) {
+            if updated.get(&slot) == Some(&None) {
                 self.0.insert(slot, state.state_id);
             } else {
                 self.0.remove(&slot);

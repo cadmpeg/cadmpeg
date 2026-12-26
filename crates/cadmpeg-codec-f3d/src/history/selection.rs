@@ -601,13 +601,18 @@ impl HistoricalIdentityIndex {
         {
             return Self::default();
         }
-        let ambiguous_states = ambiguous_history_state_ids(histories);
+        let unique_states = cadmpeg_core::decode::unique_keys(
+            histories
+                .iter()
+                .flat_map(|history| history.states())
+                .map(|state| state.state_id),
+        );
         let mut identities = FastMap::<i64, HistoricalIdentityMembership>::default();
         let mut revisions = FastMap::<i64, HistoricalRevisionMembership>::default();
         for (history, query) in histories.iter().zip(memberships) {
             for (index, version) in &query.revisions {
                 let state = &history.states()[*index];
-                if ambiguous_states.contains(&state.state_id) {
+                if !unique_states.contains(&state.state_id) {
                     continue;
                 }
                 let membership = revisions.entry(version.record_ref).or_default();
@@ -657,8 +662,7 @@ impl HistoricalIdentityIndex {
         for (history, query) in histories.iter().zip(memberships) {
             for &(index, entity_ref, kind) in &query.entities {
                 let state = &history.states()[index];
-                if ambiguous_states.contains(&state.state_id) || !entity_refs.contains(&entity_ref)
-                {
+                if !unique_states.contains(&state.state_id) || !entity_refs.contains(&entity_ref) {
                     continue;
                 }
                 let membership = identities.entry(entity_ref).or_default();
@@ -684,7 +688,7 @@ impl HistoricalIdentityIndex {
         let mut state_positions = FastMap::default();
         if let [history] = histories {
             for (index, state) in history.states().iter().enumerate() {
-                if !ambiguous_states.contains(&state.state_id) {
+                if unique_states.contains(&state.state_id) {
                     state_positions.insert(state.state_id, index);
                 }
             }
@@ -750,17 +754,6 @@ pub(super) fn historical_selection_identity_kind(
     local_id: u64,
 ) -> Option<(AsmHistoricalEntityKind, i64, Vec<i64>)> {
     HistoricalIdentityIndex::build(histories, [local_id]).selection_identity_kind(local_id)
-}
-
-fn ambiguous_history_state_ids(histories: &[&AsmHistory]) -> HashSet<i64> {
-    let mut unique = HashSet::new();
-    let mut ambiguous = HashSet::new();
-    for state in histories.iter().flat_map(|history| history.states()) {
-        if !unique.insert(state.state_id) {
-            ambiguous.insert(state.state_id);
-        }
-    }
-    ambiguous
 }
 
 fn component_histories<'a>(

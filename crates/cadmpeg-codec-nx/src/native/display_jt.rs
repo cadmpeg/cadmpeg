@@ -5046,7 +5046,7 @@ fn element_coordinates<'a>(
         .collect()
 }
 
-fn unique_by_key<T: Copy, K: Eq + Hash>(
+pub(super) fn unique_by_key<T: Copy, K: Eq + Hash>(
     records: impl IntoIterator<Item = T>,
     key: impl Fn(T) -> K,
 ) -> HashMap<K, Option<T>> {

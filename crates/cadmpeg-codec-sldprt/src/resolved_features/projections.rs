@@ -153,13 +153,11 @@ pub(super) fn bind_circular_profile_by_dimension(
             }
         }
     }
-    let unique_features = cadmpeg_core::decode::unique_index(
-        proposals
-            .iter()
-            .map(|&(_, feature_index)| (feature_index, ())),
+    let unique_features = cadmpeg_core::decode::unique_keys(
+        proposals.iter().map(|&(_, feature_index)| feature_index),
     );
     for (sketch_index, feature_index) in proposals {
-        if unique_features.get(&feature_index) != Some(&Some(())) {
+        if !unique_features.contains(&feature_index) {
             continue;
         }
         let sketch_id = sketches[sketch_index].id.clone();

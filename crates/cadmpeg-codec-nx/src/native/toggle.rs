@@ -418,11 +418,10 @@ fn parse_saved_toggle_stream(bytes: &[u8], source_offset: u64) -> Option<ParsedT
 }
 
 fn assign_stable_toggle_identities(entries: &mut [SavedToggleEntry]) {
-    let unique = cadmpeg_core::decode::unique_btree_index(
-        entries.iter().map(|entry| (entry.toggle_id.clone(), ())),
-    );
+    let unique =
+        cadmpeg_core::decode::unique_keys(entries.iter().map(|entry| entry.toggle_id.clone()));
     for entry in entries.iter_mut() {
-        if unique.get(&entry.toggle_id) == Some(&Some(())) {
+        if unique.contains(&entry.toggle_id) {
             entry.stable_identity = Some(format!(
                 "nx:saved-toggle:identity#{}",
                 entry.toggle_id.as_str()

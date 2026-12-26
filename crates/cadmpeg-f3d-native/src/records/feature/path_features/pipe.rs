@@ -14,7 +14,7 @@ use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::parameters::DesignParameterOwner;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
-use cadmpeg_core::decode::{extend_unique, unique_index};
+use cadmpeg_core::decode::{insert_unique, unique_index};
 use std::collections::{HashMap, HashSet};
 
 pub const PIPE_GUID: &str = "73615646-8752-4EE6-AD02-0B90804B7CD7";
@@ -134,7 +134,7 @@ impl<'a> PipeIndex<'a> {
             }
             for entity in data.entities.values() {
                 if let Ok(entity) = u32::try_from(*entity) {
-                    extend_unique(&mut index.types, [((segment, entity), data)]);
+                    insert_unique(&mut index.types, (segment, entity), data);
                 }
             }
         }

@@ -489,11 +489,11 @@ fn resolve_document(ir: &CadIr) -> Result<Vec<ResolvedScope>, anyhow::Error> {
                 definition: parameter.record.definition.clone(),
             })
             .collect();
-        let names = cadmpeg_core::decode::unique_index(
+        let names = cadmpeg_core::decode::unique_keys(
             projection
                 .features
                 .iter()
-                .filter_map(|feature| Some((feature.name()?, ()))),
+                .filter_map(crate::design_projection::ProjectedFeature::name),
         );
         let features = projection
             .features
@@ -501,7 +501,7 @@ fn resolve_document(ir: &CadIr) -> Result<Vec<ResolvedScope>, anyhow::Error> {
             .map(|feature| ResolvedFeature {
                 key: feature
                     .name()
-                    .filter(|name| names.get(name) == Some(&Some(())))
+                    .filter(|name| names.contains(name))
                     .map(str::to_owned),
                 id: feature.feature.id.as_str().to_owned(),
                 family: family_label(feature.operation()),

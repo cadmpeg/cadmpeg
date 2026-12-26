@@ -79,9 +79,9 @@ pub(crate) fn source_object_id_checked(value: impl Display) -> Result<NonBlankSt
 }
 
 pub(crate) fn uniquely_identified_rows<T>(rows: &[T], id: impl Fn(&T) -> u32) -> Vec<&T> {
-    let unique = cadmpeg_core::decode::unique_index(rows.iter().map(|row| (id(row), ())));
+    let unique = cadmpeg_core::decode::unique_keys(rows.iter().map(&id));
     rows.iter()
-        .filter(|row| unique.get(&id(row)) == Some(&Some(())))
+        .filter(|row| unique.contains(&id(row)))
         .collect()
 }
 

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_asm::{nurbs::toks::SubtypeTable, sab::Record};
 use cadmpeg_core::{
-    decode::{unique_index, DecodeContext, View},
+    decode::{unique_entries, unique_index, DecodeContext, View},
     CodecError,
 };
 use cadmpeg_ir::ids::HistoricalEdgeId;
@@ -225,10 +225,7 @@ pub(in crate::feature) fn selected(
             },
         ));
     }
-    Ok(unique_index(edges)
-        .into_iter()
-        .filter_map(|(source, edge)| Some((source, edge?)))
-        .collect())
+    Ok(unique_entries(edges))
 }
 
 #[derive(Clone, Copy)]

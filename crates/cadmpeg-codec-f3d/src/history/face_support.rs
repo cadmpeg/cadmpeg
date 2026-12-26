@@ -4,8 +4,11 @@
 use super::body_closures::stable_ref;
 use super::face_boundaries::face_boundary_contexts_for_slots;
 use crate::history::topology_cache::TopologyQueryCache;
+use cadmpeg_core::decode::{extend_unique, insert_unique};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCarrierBinding, AsmHistoricalTopology, AsmHistory,
+};
 use std::collections::HashSet;
 
 fn surface_rows_for<T>(
@@ -67,16 +70,39 @@ fn historical_surface_geometry(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CarrierSummary {
-    Single(i64),
-    Multiple,
+/// Joins the carriers that one state gives the faces of `missing_faces` into
+/// `summary`. A face with two carriers in one state, or with different ones in
+/// two states, has `None`.
+fn join_state_carriers<'a>(
+    missing_faces: &FastSet<i64>,
+    bindings: impl IntoIterator<Item = &'a AsmHistoricalCarrierBinding>,
+    in_state: &mut FastMap<i64, Option<i64>>,
+    summary: &mut FastMap<i64, Option<i64>>,
+) {
+    in_state.clear();
+    extend_unique(
+        in_state,
+        bindings
+            .into_iter()
+            .filter(|binding| missing_faces.contains(&binding.entity))
+            .map(|binding| (binding.entity, binding.carrier)),
+    );
+    for (&entity, &carrier) in &*in_state {
+        summary
+            .entry(entity)
+            .and_modify(|held| {
+                if *held != carrier {
+                    *held = None;
+                }
+            })
+            .or_insert(carrier);
+    }
 }
 
 fn summarize_missing_carriers_from_history(
     missing_faces: &FastSet<i64>,
     history: &AsmHistory,
-) -> FastMap<i64, CarrierSummary> {
+) -> FastMap<i64, Option<i64>> {
     if missing_faces.is_empty() {
         return FastMap::default();
     }
@@ -106,22 +132,16 @@ fn summarize_missing_carriers_from_deltas(
     states: &[cadmpeg_f3d_native::history_records::AsmDeltaState],
     order: &[usize],
     head_topology: &AsmHistoricalTopology,
-) -> FastMap<i64, CarrierSummary> {
-    let mut summary = FastMap::<i64, CarrierSummary>::default();
+) -> FastMap<i64, Option<i64>> {
+    let mut summary = FastMap::default();
     summary.reserve(missing_faces.len());
-    let mut seen_in_state = FastMap::<i64, CarrierSummary>::default();
-    for binding in &head_topology.face_surfaces {
-        if !missing_faces.contains(&binding.entity) {
-            continue;
-        }
-        seen_in_state
-            .entry(binding.entity)
-            .and_modify(|entry| *entry = CarrierSummary::Multiple)
-            .or_insert(CarrierSummary::Single(binding.carrier));
-    }
-    for (&entity, &entry) in &seen_in_state {
-        summary.insert(entity, entry);
-    }
+    let mut in_state = FastMap::default();
+    join_state_carriers(
+        missing_faces,
+        &head_topology.face_surfaces,
+        &mut in_state,
+        &mut summary,
+    );
     for &index in &order[1..] {
         let Some(transition) = &states[index].transition else {
             continue;
@@ -131,26 +151,12 @@ fn summarize_missing_carriers_from_deltas(
         {
             continue;
         }
-        seen_in_state.clear();
-        for binding in &transition.rows.face_surfaces.set {
-            if !missing_faces.contains(&binding.entity) {
-                continue;
-            }
-            seen_in_state
-                .entry(binding.entity)
-                .and_modify(|entry| *entry = CarrierSummary::Multiple)
-                .or_insert(CarrierSummary::Single(binding.carrier));
-        }
-        for (&entity, &entry) in &seen_in_state {
-            summary
-                .entry(entity)
-                .and_modify(|existing| {
-                    if *existing != entry || entry == CarrierSummary::Multiple {
-                        *existing = CarrierSummary::Multiple;
-                    }
-                })
-                .or_insert(entry);
-        }
+        join_state_carriers(
+            missing_faces,
+            &transition.rows.face_surfaces.set,
+            &mut in_state,
+            &mut summary,
+        );
     }
     summary
 }
@@ -158,35 +164,21 @@ fn summarize_missing_carriers_from_deltas(
 fn summarize_missing_carriers_materialized(
     missing_faces: &FastSet<i64>,
     history: &AsmHistory,
-) -> FastMap<i64, CarrierSummary> {
-    let mut summary = FastMap::<i64, CarrierSummary>::default();
+) -> FastMap<i64, Option<i64>> {
+    let mut summary = FastMap::default();
     summary.reserve(missing_faces.len());
-    let mut per_state = FastMap::<i64, CarrierSummary>::default();
+    let mut in_state = FastMap::default();
     for topology in history
         .states()
         .iter()
         .filter_map(|state| history.topology(state))
     {
-        per_state.clear();
-        for binding in &topology.face_surfaces {
-            if !missing_faces.contains(&binding.entity) {
-                continue;
-            }
-            per_state
-                .entry(binding.entity)
-                .and_modify(|entry| *entry = CarrierSummary::Multiple)
-                .or_insert(CarrierSummary::Single(binding.carrier));
-        }
-        for (&entity, &entry) in &per_state {
-            summary
-                .entry(entity)
-                .and_modify(|existing| {
-                    if *existing != entry || entry == CarrierSummary::Multiple {
-                        *existing = CarrierSummary::Multiple;
-                    }
-                })
-                .or_insert(entry);
-        }
+        join_state_carriers(
+            missing_faces,
+            &topology.face_surfaces,
+            &mut in_state,
+            &mut summary,
+        );
     }
     summary
 }
@@ -206,14 +198,15 @@ pub(in crate::history) fn historical_face_support_contexts<'a>(
         preceding_faces.insert(*face);
     }
 
-    let mut preceding_face_carriers = FastMap::<i64, CarrierSummary>::default();
+    let mut preceding_face_carriers = FastMap::default();
     preceding_face_carriers.reserve(preceding_topology.face_surfaces.len());
     let mut carrier_preceding_faces = FastMap::<i64, Vec<i64>>::default();
     for binding in &preceding_topology.face_surfaces {
-        preceding_face_carriers
-            .entry(binding.entity)
-            .and_modify(|entry| *entry = CarrierSummary::Multiple)
-            .or_insert(CarrierSummary::Single(binding.carrier));
+        insert_unique(
+            &mut preceding_face_carriers,
+            binding.entity,
+            binding.carrier,
+        );
         if preceding_faces.contains(&binding.entity) {
             carrier_preceding_faces
                 .entry(binding.carrier)
@@ -247,13 +240,11 @@ pub(in crate::history) fn historical_face_support_contexts<'a>(
 
     let mut contexts = Vec::new();
     for active_face_slot in parsed_candidates {
-        let surface_slot = match preceding_face_carriers.get(&active_face_slot).copied() {
-            Some(CarrierSummary::Single(carrier)) => carrier,
-            Some(CarrierSummary::Multiple) => continue,
-            None => match fallback_carriers.get(&active_face_slot).copied() {
-                Some(CarrierSummary::Single(carrier)) => carrier,
-                Some(CarrierSummary::Multiple) | None => continue,
-            },
+        let Some(&Some(surface_slot)) = preceding_face_carriers
+            .get(&active_face_slot)
+            .or_else(|| fallback_carriers.get(&active_face_slot))
+        else {
+            continue;
         };
         let Some(slots) = carrier_preceding_faces.get_mut(&surface_slot) else {
             continue;

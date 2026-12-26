@@ -2138,12 +2138,13 @@ pub(super) fn parasolid_topology_attribute_list_references(
     parsed: &ParsedStreams,
     entity_records: &[ParasolidEntity51Record],
 ) -> Result<Vec<ParasolidTopologyAttributeListReference>, CodecError> {
-    let records_by_identity = unique_by_identity(entity_records.iter().map(|record| {
-        (
-            (record.stream_ordinal, u32::from(record.xmt)),
-            record.id.as_str(),
-        )
-    }));
+    let records_by_identity =
+        cadmpeg_core::decode::unique_index(entity_records.iter().map(|record| {
+            (
+                (record.stream_ordinal, u32::from(record.xmt)),
+                record.id.as_str(),
+            )
+        }));
     let mut references = Vec::new();
     for (stream_ordinal, stream) in parsed.iter() {
         let graph = &stream.graph;
@@ -2440,12 +2441,6 @@ pub(super) fn parasolid_entity_value_records_with_parsed(
     Ok(records)
 }
 
-fn unique_by_identity<T: Copy>(
-    entries: impl IntoIterator<Item = ((u32, u32), T)>,
-) -> BTreeMap<(u32, u32), Option<T>> {
-    cadmpeg_core::decode::unique_btree_index(entries)
-}
-
 struct Entity51ValueUse<'a, K> {
     id: String,
     entity: &'a ParasolidEntity51Record,
@@ -2460,9 +2455,10 @@ fn entity_51_value_uses<'a, K: Copy>(
     entities: &'a [ParasolidEntity51Record],
     values: impl Iterator<Item = (u32, NonNullXmt, K, &'a str)>,
 ) -> Vec<Entity51ValueUse<'a, K>> {
-    let values = unique_by_identity(values.map(|(stream_ordinal, xmt, kind, id)| {
-        ((stream_ordinal, u32::from(xmt)), (xmt, kind, id))
-    }));
+    let values =
+        cadmpeg_core::decode::unique_index(values.map(|(stream_ordinal, xmt, kind, id)| {
+            ((stream_ordinal, u32::from(xmt)), (xmt, kind, id))
+        }));
     let mut uses = Vec::new();
     for entity in entities {
         for (position, &referenced_xmt) in entity.trailing_references.fields() {
@@ -2613,7 +2609,7 @@ pub(super) fn parasolid_topology_attribute_class_uses(
     entity_records: &[ParasolidEntity51Record],
     class_uses: &[ParasolidAttributeClassUse],
 ) -> Vec<ParasolidTopologyAttributeClassUse> {
-    let records_by_identity = unique_by_identity(
+    let records_by_identity = cadmpeg_core::decode::unique_index(
         entity_records
             .iter()
             .map(|record| ((record.stream_ordinal, u32::from(record.xmt)), record)),
@@ -2698,12 +2694,13 @@ pub(super) fn parasolid_attribute_class_uses(
     entities: &[ParasolidEntity51Record],
     definitions: &[ParasolidAttributeDefinition],
 ) -> Vec<ParasolidAttributeClassUse> {
-    let definitions_by_identity = unique_by_identity(definitions.iter().map(|definition| {
-        (
-            (definition.stream_ordinal, u32::from(definition.xmt)),
-            definition,
-        )
-    }));
+    let definitions_by_identity =
+        cadmpeg_core::decode::unique_index(definitions.iter().map(|definition| {
+            (
+                (definition.stream_ordinal, u32::from(definition.xmt)),
+                definition,
+            )
+        }));
     let mut uses = Vec::new();
     for entity in entities {
         let Some(Some(definition)) =

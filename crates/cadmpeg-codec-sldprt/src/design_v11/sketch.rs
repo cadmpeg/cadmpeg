@@ -342,17 +342,16 @@ pub(super) fn project(
         }
         preceding.insert(feature.id.clone());
     }
-    let enclosed = cadmpeg_core::decode::unique_index(
+    let enclosed = cadmpeg_core::decode::unique_keys(
         features
             .iter()
-            .filter_map(|feature| Some((&enclosed_profile(feature, context.records)?.id, ()))),
+            .filter_map(|feature| Some(&enclosed_profile(feature, context.records)?.id)),
     );
     for feature in features.iter() {
         let Some(record) = enclosed_profile(feature, context.records) else {
             continue;
         };
-        if enclosed.get(&record.id) == Some(&Some(()))
-            && !out.records.iter().any(|sketch| sketch.id == record.id)
+        if enclosed.contains(&record.id) && !out.records.iter().any(|sketch| sketch.id == record.id)
         {
             restate(
                 &feature.id,

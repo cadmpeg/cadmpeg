@@ -5771,20 +5771,20 @@ pub(super) fn standard_native_support_edge_ids(
     supports: &[crate::families::standard::records::StandardCurveSupport],
     native_support_ids: &HashSet<u32>,
 ) -> Vec<Option<u32>> {
-    let exact_rows = cadmpeg_core::decode::unique_index(
+    let exact_rows = cadmpeg_core::decode::unique_keys(
         supports
             .iter()
-            .filter(|support| native_support_ids.contains(&support.tag))
-            .map(|support| (support.tag, ())),
+            .map(|support| support.tag)
+            .filter(|tag| native_support_ids.contains(tag)),
     );
 
     let mut ids = Vec::new();
 
-    ids.extend(supports.iter().map(|support| {
-        (native_support_ids.contains(&support.tag)
-            && exact_rows.get(&support.tag) == Some(&Some(())))
-        .then_some(support.tag)
-    }));
+    ids.extend(
+        supports
+            .iter()
+            .map(|support| exact_rows.contains(&support.tag).then_some(support.tag)),
+    );
     ids
 }
 

@@ -3,9 +3,9 @@
 
 use cadmpeg_ir::design::options::NativeOptions;
 use std::cell::LazyCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{insert_unique, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::PmiId;
@@ -22,12 +22,6 @@ use super::targets::{attached_face, TargetIndex, SURFACE_ATTACHMENT};
 const DIMENSION_LEADER: u32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DatumIndex {
-    Unique(usize),
-    Ambiguous,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DatumJoin {
     Existing(usize),
     New,
@@ -37,15 +31,15 @@ enum DatumJoin {
 fn datum_join(
     label_roster_complete: bool,
     tag_label_count: usize,
-    datum_indices: &BTreeMap<String, DatumIndex>,
+    datum_indices: &HashMap<String, Option<usize>>,
     identification: &str,
 ) -> DatumJoin {
     if !label_roster_complete || tag_label_count != 1 {
         return DatumJoin::Separate;
     }
     match datum_indices.get(identification) {
-        Some(DatumIndex::Unique(index)) => DatumJoin::Existing(*index),
-        Some(DatumIndex::Ambiguous) => DatumJoin::Separate,
+        Some(Some(index)) => DatumJoin::Existing(*index),
+        Some(None) => DatumJoin::Separate,
         None => DatumJoin::New,
     }
 }
@@ -84,16 +78,17 @@ pub(in crate::decode) fn transfer(
         }
     }
 
-    let mut datum_indices = BTreeMap::<String, DatumIndex>::new();
+    let mut datum_indices = HashMap::new();
     for (index, item) in ir.model.pmi.iter().enumerate() {
         if let PmiDefinition::Datum {
             identification: Some(identification),
         } = &item.definition
         {
-            datum_indices
-                .entry(identification.as_str().to_owned())
-                .and_modify(|value| *value = DatumIndex::Ambiguous)
-                .or_insert(DatumIndex::Unique(index));
+            insert_unique(
+                &mut datum_indices,
+                identification.as_str().to_owned(),
+                index,
+            );
         }
     }
 
@@ -156,10 +151,7 @@ pub(in crate::decode) fn transfer(
                         .map_err(|_| CodecError::malformed("invalid Creo datum-tag identity"))?;
                         ctx.charge_entities(1, "Creo datum tag")?;
                         let index = ir.model.pmi.len();
-                        datum_indices
-                            .entry(tag.identification.clone())
-                            .and_modify(|value| *value = DatumIndex::Ambiguous)
-                            .or_insert(DatumIndex::Unique(index));
+                        insert_unique(&mut datum_indices, tag.identification.clone(), index);
                         ir.model.pmi.push(PmiAnnotation {
                             unstated: None,
                             id: id.clone(),

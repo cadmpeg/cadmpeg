@@ -32,14 +32,6 @@ pub(crate) fn unwrapped(token: &TokenTree) -> TokenTree {
     }
 }
 
-fn names_serde(stream: &TokenStream) -> bool {
-    stream.clone().into_iter().any(|token| match token {
-        TokenTree::Ident(ident) => ident.to_string() == "serde",
-        TokenTree::Group(group) => names_serde(&group.stream()),
-        _ => false,
-    })
-}
-
 pub(crate) fn split(tokens: &[TokenTree], angles: bool) -> Vec<&[TokenTree]> {
     let mut parts = Vec::new();
     let mut depth = 0_usize;
@@ -88,9 +80,9 @@ pub(crate) fn items(stream: TokenStream, macro_name: &str) -> Result<Vec<Item>, 
     Ok(found)
 }
 
-/// Reads the outer attributes at `tokens[*at..]`, advancing `at` past them,
-/// refuses conditional `#[cfg]` and `#[cfg_attr(..., serde(...))]`, and
-/// returns each `#[serde(...)]` attribute with its parsed top-level items.
+/// Reads the outer attributes at `tokens[*at..]`, advancing `at` past them, and
+/// returns each `#[serde(...)]` attribute with its parsed top-level items. The
+/// compiler expands `cfg` and `cfg_attr` before it calls a derive macro.
 pub(crate) fn outer_serde_attrs(
     tokens: &[TokenTree],
     at: &mut usize,
@@ -107,30 +99,24 @@ pub(crate) fn outer_serde_attrs(
         *at += 2;
         let meta = transparent(group.stream());
         let mut parts = meta.clone().into_iter();
-        let head = parts.next().map(|token| unwrapped(&token).to_string());
-        match head.as_deref() {
-            Some("serde") => match (parts.next().map(|token| unwrapped(&token)), parts.next()) {
-                (Some(TokenTree::Group(arguments)), None)
-                    if arguments.delimiter() == Delimiter::Parenthesis =>
-                {
-                    serde.push(SerdeAttr {
-                        raw: format!("#[{meta}]"),
-                        items: items(arguments.stream(), macro_name)?,
-                    });
-                }
-                _ => return Err(format!("{macro_name} cannot read a serde attribute")),
-            },
-            Some("cfg_attr") if names_serde(&meta) => {
-                return Err(format!(
-                    "{macro_name} reads serde attributes stated without a condition"
-                ));
+        if parts
+            .next()
+            .map(|token| unwrapped(&token).to_string())
+            .as_deref()
+            != Some("serde")
+        {
+            continue;
+        }
+        match (parts.next().map(|token| unwrapped(&token)), parts.next()) {
+            (Some(TokenTree::Group(arguments)), None)
+                if arguments.delimiter() == Delimiter::Parenthesis =>
+            {
+                serde.push(SerdeAttr {
+                    raw: format!("#[{meta}]"),
+                    items: items(arguments.stream(), macro_name)?,
+                });
             }
-            Some("cfg") => {
-                return Err(format!(
-                    "{macro_name} reads items stated without a condition"
-                ));
-            }
-            _ => {}
+            _ => return Err(format!("{macro_name} cannot read a serde attribute")),
         }
     }
     Ok(serde)

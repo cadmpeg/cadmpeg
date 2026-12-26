@@ -621,9 +621,6 @@ impl<'a> ItemTypes<'a> {
         else {
             return Self(HashMap::new());
         };
-        let Some(entry_prefix) = entry.strip_suffix("BulkStream.dat") else {
-            return Self(HashMap::new());
-        };
         let mut guids = HashMap::new();
         for design_type in types.iter().filter(|design_type| {
             native_stream(design_type.id()).is_some_and(|scope| {
@@ -631,12 +628,8 @@ impl<'a> ItemTypes<'a> {
                     && scope
                         .strip_prefix("f3d:")
                         .and_then(|local| local.strip_prefix(prefix))
-                        .and_then(|local| local.strip_suffix("MetaStream.dat"))
                         .is_some_and(|encoded| {
-                            cadmpeg_f3d_native::ids::encoded_identity_key_component_matches(
-                                encoded,
-                                entry_prefix,
-                            )
+                            crate::design::decode::meta::encoded_meta_matches_bulk(encoded, &entry)
                         })
             })
         }) {

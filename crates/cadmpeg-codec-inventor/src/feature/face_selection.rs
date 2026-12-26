@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::{
-    decode::{unique_index, DecodeContext, View},
+    decode::{unique_entries, unique_index, DecodeContext, View},
     CodecError,
 };
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
@@ -499,10 +499,7 @@ pub(super) fn selected(
             },
         ));
     }
-    unique_index(faces)
-        .into_iter()
-        .filter_map(|(source, face)| Some((source, face?)))
-        .collect()
+    unique_entries(faces)
 }
 
 fn face_name_family(family: &str) -> bool {

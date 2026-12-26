@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::{extend_unique, index_from_u32, WorkBudget};
+use cadmpeg_core::decode::{index_from_u32, insert_unique, WorkBudget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::Point3;
@@ -258,5 +258,5 @@ impl Outline {
 }
 
 fn link(links: &mut HashMap<u32, Option<u32>>, from: u32, to: u32) {
-    extend_unique(links, [(from, to)]);
+    insert_unique(links, from, to);
 }

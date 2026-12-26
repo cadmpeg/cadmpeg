@@ -4208,10 +4208,9 @@ fn bound_chart_trims(
         .map(|(index, procedural)| (&procedural.id, index))
         .collect();
     let mut bounded_curves = Vec::new();
-    let stated =
-        cadmpeg_core::decode::unique_index(view.trimmed_curves.iter().map(|trim| (trim.xmt, ())));
+    let stated = cadmpeg_core::decode::unique_keys(view.trimmed_curves.iter().map(|trim| trim.xmt));
     for trim in &view.trimmed_curves {
-        if stated.get(&trim.xmt) != Some(&Some(())) {
+        if !stated.contains(&trim.xmt) {
             continue;
         }
         let Some(basis_id) = curves.get(&trim.state.basis()) else {

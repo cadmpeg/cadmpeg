@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -3569,16 +3569,15 @@ pub(super) fn object_records(
         }
     }
 
-    let unique_identities =
-        cadmpeg_core::decode::unique_index(output.iter().filter_map(|record| {
-            let identity = record.stable_identity.as_deref()?;
-            Some(((record.source_entry.as_str(), identity), ()))
-        }));
+    let unique_identities = cadmpeg_core::decode::unique_keys(output.iter().filter_map(|record| {
+        let identity = record.stable_identity.as_deref()?;
+        Some((record.source_entry.as_str(), identity))
+    }));
     let unique_flags = output
         .iter()
         .map(|record| {
             record.stable_identity.as_deref().is_some_and(|identity| {
-                unique_identities.get(&(record.source_entry.as_str(), identity)) == Some(&Some(()))
+                unique_identities.contains(&(record.source_entry.as_str(), identity))
             })
         })
         .collect::<Vec<_>>();
@@ -3606,7 +3605,7 @@ pub(super) fn rmfastload_object_id_table(
     let count = values.len();
     let count_u64 = u64::try_from(count)
         .map_err(|_| CodecError::NotImplemented("FastLoad object ID count exceeds u64".into()))?;
-    let unique = cadmpeg_core::decode::unique_index(values.iter().map(|&value| (value, ())));
+    let unique = cadmpeg_core::decode::unique_keys(values.iter().copied());
     ctx.charge_entities(count_u64 + 1, "admit NX FastLoad native entities")?;
     let table_id = "nx:rmfastload:object-id-table#0".to_owned();
     let mut object_ids = Vec::new();
@@ -3661,10 +3660,11 @@ pub(super) fn rmfastload_object_id_table(
 
 fn assign_rmfastload_object_id_identities(
     entries: &mut [RmFastLoadObjectId],
-    unique: &HashMap<u32, Option<()>>,
+    unique: &HashSet<u32>,
 ) {
     for entry in entries {
-        entry.stable_identity = (unique.get(&entry.value) == Some(&Some(())))
+        entry.stable_identity = unique
+            .contains(&entry.value)
             .then(|| format!("{}:value#{}", entry.table, entry.value));
     }
 }
@@ -3674,7 +3674,6 @@ pub(super) fn data_blocks(
 ) -> Result<Vec<DataBlock>, cadmpeg_core::CodecError> {
     let sections = container.indexed_om_sections();
     let mut digests = Vec::new();
-    let mut unique_identities = HashMap::<[u8; 32], Option<()>>::new();
     for (entry, section) in &sections {
         let Some((control, _, records)) = section.as_offset_only() else {
             continue;
@@ -3684,9 +3683,9 @@ pub(super) fn data_blocks(
         {
             let digest = data_block_digest(&entry.name, role, block.bytes);
             digests.push(digest);
-            cadmpeg_core::decode::insert_unique(&mut unique_identities, digest, ());
         }
     }
+    let unique_identities = cadmpeg_core::decode::unique_keys(digests.iter().copied());
 
     let mut output = Vec::new();
     for (section_ordinal, (entry, section)) in sections.iter().enumerate() {
@@ -3702,7 +3701,8 @@ pub(super) fn data_blocks(
             .enumerate()
         {
             let stable_digest = digests[output.len()];
-            let stable_identity = (unique_identities.get(&stable_digest) == Some(&Some(())))
+            let stable_identity = unique_identities
+                .contains(&stable_digest)
                 .then(|| data_block_hex(&stable_digest, "nx:om:data-block:"));
 
             let sha256 = cadmpeg_ir::hash::digest::Sha256Digest::digest(block.bytes);

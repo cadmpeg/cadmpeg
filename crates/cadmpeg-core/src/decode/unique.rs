@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One-table indexes that mark every repeated key.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{BuildHasher, Hash};
 
 /// Indexes `entries` by key, mapping a key that occurs more than once to `None`.
@@ -26,6 +26,26 @@ pub fn unique_btree_index<K: Ord, V>(
     let mut table = BTreeMap::new();
     extend_unique(&mut table, entries);
     table
+}
+
+/// The entries of `entries` whose key occurs exactly once.
+pub fn unique_entries<K: Eq + Hash, V, S: BuildHasher + Default>(
+    entries: impl IntoIterator<Item = (K, V)>,
+) -> HashMap<K, V, S> {
+    let mut table = HashMap::<K, Option<V>, S>::default();
+    extend_unique(&mut table, entries);
+    table
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, value?)))
+        .collect()
+}
+
+/// The keys that occur exactly once in `keys`.
+pub fn unique_keys<K: Eq + Hash>(keys: impl IntoIterator<Item = K>) -> HashSet<K> {
+    unique_index(keys.into_iter().map(|key| (key, ())))
+        .into_iter()
+        .filter_map(|(key, once)| once.map(|()| key))
+        .collect()
 }
 
 /// Adds `entries` to a table that [`unique_index`] describes.
@@ -77,9 +97,11 @@ impl<K: Ord, V> UniqueTable<K, V> for BTreeMap<K, Option<V>> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
-    use super::{insert_unique_with, unique_btree_index, unique_index};
+    use super::{
+        insert_unique_with, unique_btree_index, unique_entries, unique_index, unique_keys,
+    };
 
     #[test]
     fn unique_index_marks_every_repeated_key() {
@@ -95,6 +117,17 @@ mod tests {
         assert_eq!(
             table.into_iter().collect::<Vec<_>>(),
             vec![(1, None), (2, Some("b")), (3, Some("c"))]
+        );
+    }
+
+    #[test]
+    fn a_repeated_key_is_in_neither_the_unique_entries_nor_the_unique_keys() {
+        let entries = [(1_u32, 2), (2, 5), (1, 2), (3, 7), (1, 4)];
+        let unique: HashMap<_, _> = unique_entries(entries);
+        assert_eq!(unique, HashMap::from([(2, 5), (3, 7)]));
+        assert_eq!(
+            unique_keys(entries.map(|(key, _)| key)),
+            HashSet::from([2, 3])
         );
     }
 
