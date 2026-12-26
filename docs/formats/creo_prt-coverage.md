@@ -9,7 +9,7 @@ belong in [creo_prt.md](creo_prt.md); unresolved byte meanings belong in
 
 The reader admits complete ten-slot envelopes and twelve-slot rotations through
 one row grammar. It retains canonical envelope references and frame linkage,
-uses the frame origin for point boxes, and refuses conflicting complete charts.
+uses the frame origin for point boxes, and keeps the row's stated signs.
 Synthetic tests cover scalar widths, signed DICT values, constants, bounded
 repeats, field boundaries, the positional first-instance wrapper, point-box
 boundary types, and refused rows. Hidden and datum plane charts, fully named

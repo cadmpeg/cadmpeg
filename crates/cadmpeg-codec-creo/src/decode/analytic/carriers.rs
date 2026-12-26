@@ -109,13 +109,6 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
     for row in unique_rows
         .into_iter()
         .filter(|row| row.kind == crate::surface::SurfaceKind::Plane)
-        .filter(|row| {
-            !scan.planes.local_systems.iter().any(|frame| {
-                frame.surface_id == row.id
-                    && frame.classification
-                        == crate::surface::LocalSystemClassification::ConflictingRow
-            })
-        })
     {
         let id = crate::identity::compose_checked::<SurfaceId>(
             &crate::identity::VISIBGEOM_SURFACE,

@@ -266,19 +266,12 @@ fn complete_row_callers_keep_point_box_coordinates_and_frame_origin_separate() {
         ..crate::test_support::surface_row(7, super::super::SurfaceKind::Plane, 4, 0)
     };
     let mut notes = Vec::new();
-    let system = cadmpeg_core::decode::test_support::with_decode_context(
-        &bytes,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-        |ctx| {
-            super::super::complete_row_local_system(
-                ctx,
-                &row,
-                0,
-                &plane,
-                &scalar::ScalarCache::default(),
-                &mut notes,
-            )
-        },
+    let system = super::super::complete_row_local_system(
+        &row,
+        0,
+        &plane,
+        &scalar::ScalarCache::default(),
+        &mut notes,
     )
     .expect("complete row system");
     assert_eq!(system.frame().origin, Some([0.0, 0.0, 8.0]));
@@ -328,15 +321,52 @@ fn scalar_payload_control_bytes_do_not_end_the_envelope() {
 }
 
 #[test]
-fn charts_with_another_turn_or_side_lie_on_one_plane() {
-    let stored = ([1.0, 2.0, 8.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
-    for (other, coplanar) in [
-        (([4.0, 5.0, 8.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]), true),
-        (([1.0, 2.0, 8.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]), true),
-        (([1.0, 2.0, 7.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]), false),
-        (([1.0, 2.0, 8.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), false),
-    ] {
-        assert!(!super::super::plane_charts_agree(other, stored));
-        assert_eq!(super::super::plane_charts_coplanar(other, stored), coplanar);
+fn stated_signs_place_a_tilted_plane_with_a_symmetric_rectangle() {
+    let half = 3.0_f64.sqrt() / 2.0;
+    let envelope = literals(&[
+        -1.0,
+        0.0,
+        1.0,
+        2.0,
+        3.5,
+        0.0,
+        3.0 - half,
+        4.5,
+        2.0,
+        3.0 + half,
+    ]);
+    let payload = half.to_be_bytes();
+    let (_, tail) = payload.split_at(2);
+    let positive = [&[0x76][..], tail].concat();
+    let negative = [&[0xbe][..], tail].concat();
+    let minus_half = [0x43, 0xe0, 0x00];
+    let frame = [
+        minus_half.as_slice(),
+        &[0x18],
+        &positive,
+        &[0x18, 0x0f, 0x18],
+        &negative,
+        &[0x18],
+        &minus_half,
+        &literals(&[4.0, 0.0, 3.0]),
+    ]
+    .concat();
+    let bytes = body(&envelope, &frame);
+    let plane = read_body(&bytes).expect("tilted plane row");
+    let row = crate::test_support::surface_row(7, super::super::SurfaceKind::Plane, 4, 0);
+    let mut notes = Vec::new();
+    let system = super::super::complete_row_local_system(
+        &row,
+        0,
+        &plane,
+        &scalar::ScalarCache::default(),
+        &mut notes,
+    )
+    .expect("complete row system");
+    assert!(notes.is_empty());
+    assert_eq!(system.frame().origin, Some([4.0, 0.0, 3.0]));
+    let normal = system.frame().normal().expect("stored normal");
+    for (value, expected) in normal.into_iter().zip([half, 0.0, -0.5]) {
+        assert!((value - expected).abs() < 1.0e-9);
     }
 }

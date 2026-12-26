@@ -1423,8 +1423,7 @@ pub(super) fn plane_local_system_records<'a>(
             classification: match record.classification {
                 crate::surface::LocalSystemClassification::Simple => "simple",
                 crate::surface::LocalSystemClassification::Unclassified
-                | crate::surface::LocalSystemClassification::StoredRow
-                | crate::surface::LocalSystemClassification::ConflictingRow => "unclassified",
+                | crate::surface::LocalSystemClassification::StoredRow => "unclassified",
             },
             row_offset: record.row_offset,
             offset: record.offset,

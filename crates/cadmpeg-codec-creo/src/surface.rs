@@ -2402,7 +2402,6 @@ pub(crate) enum LocalSystemClassification {
     Simple,
     Unclassified,
     StoredRow,
-    ConflictingRow,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -8467,7 +8466,6 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters_cached(
         };
         if let Some(plane) = plane_rows::read_row(payload, row, envelope_start, row_end) {
             systems.push(complete_row_local_system(
-                ctx,
                 row,
                 envelope_start,
                 &plane,
@@ -8623,27 +8621,7 @@ fn plane_charts_agree(
         })
 }
 
-/// Whether two charts lie on one plane, whatever their turn and side.
-fn plane_charts_coplanar(
-    first: ([f64; 3], [f64; 3], [f64; 3]),
-    second: ([f64; 3], [f64; 3], [f64; 3]),
-) -> bool {
-    let (origin, _, normal) = first;
-    let (other_origin, _, other_normal) = second;
-    let scale = origin
-        .into_iter()
-        .chain(other_origin)
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    let offset = crate::vecmath::dot(crate::vecmath::sub(other_origin, origin), normal);
-    crate::vecmath::cross(normal, other_normal)
-        .into_iter()
-        .all(|component| component.abs() <= scalar::EPS_SUPPORT_FRAME_AGREEMENT)
-        && offset.abs() <= scalar::EPS_SUPPORT_FRAME_AGREEMENT * scale
-}
-
 fn complete_row_local_system(
-    ctx: &DecodeContext<'_>,
     row: &SurfaceRow,
     body_start: usize,
     plane: &plane_rows::PlaneRow<'_>,
@@ -8651,44 +8629,17 @@ fn complete_row_local_system(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<PlaneLocalSystem, CodecError> {
     let rotation = scalar::PlaneSupportFrameLayout::RotationColumns;
-    let stored_chart = plane_reading_chart(plane.frame, rotation);
-    let reading = plane_local_system_reading(ctx, plane.slots_body, cache, &mut Vec::new())?;
-    let support = reading.frame();
-    let mut competing = support
-        .and_then(|(slots, layout)| plane_reading_chart(slots, layout))
-        .filter(|chart| {
-            plane.point_box || plane_reading_reproduces_envelope(*chart, &plane.envelope)
-        })
-        .into_iter()
-        .collect::<Vec<_>>();
-    let angular_conflict = if plane.point_box {
-        false
-    } else {
-        match scalar::sheet_frames::plane_with_envelope(plane.slots_body, cache, &plane.envelope) {
-            Some(scalar::sheet_frames::EnvelopeRotation::Ambiguous) => true,
-            Some(scalar::sheet_frames::EnvelopeRotation::Unique(frame)) => {
-                competing.extend(plane_reading_chart(frame, rotation));
-                false
-            }
-            None => false,
-        }
-    };
-    let contradicts = |agree: fn(_, _) -> bool| {
-        stored_chart.is_some_and(|stored| competing.iter().any(|chart| !agree(*chart, stored)))
-    };
-    let other_chart = contradicts(plane_charts_agree);
-    let other_plane = contradicts(plane_charts_coplanar);
+    let ambiguous = !plane.point_box
+        && matches!(
+            scalar::sheet_frames::plane_with_envelope(plane.slots_body, cache, &plane.envelope),
+            Some(scalar::sheet_frames::EnvelopeRotation::Ambiguous)
+        );
     let offset = body_start
         .checked_add(plane.frame_start)
         .ok_or_else(|| CodecError::malformed("plane frame offset exceeds the address range"))?;
-    let chosen = if angular_conflict {
+    let chosen = if ambiguous {
         losses.push(crate::loss::CreoLossCode::PlaneAngularFrameUnresolved.note(format!(
             "Plane {} local system at payload byte {offset}: multiple angular rotation sign assignments reproduce the envelope extrema; no frame is chosen and its bytes remain native", row.id
-        )));
-        None
-    } else if other_chart {
-        losses.push(crate::loss::CreoLossCode::PlaneAngularFrameUnresolved.note(format!(
-            "Plane {} local system at payload byte {offset} has conflicting complete row readings; its frame remains native", row.id
         )));
         None
     } else {
@@ -8701,8 +8652,6 @@ fn complete_row_local_system(
         layout: chosen.map(|(_, layout)| layout),
         classification: if chosen.is_some() {
             LocalSystemClassification::StoredRow
-        } else if other_plane {
-            LocalSystemClassification::ConflictingRow
         } else {
             LocalSystemClassification::Unclassified
         },
