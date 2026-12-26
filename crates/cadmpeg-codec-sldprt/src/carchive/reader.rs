@@ -777,6 +777,9 @@ pub(crate) enum WalkedEntity {
     Axis(u32),
     /// A body, by the identity of the face that its component names, which has no list.
     BodyBy(Box<WalkedFaceHop>),
+    /// A body with no face reference, by the identifiers after its component: its own, and then
+    /// those that it had before, the oldest last. With none, the component names no body.
+    BodyIds(Vec<u32>),
     /// A point of the sketch whose feature has the number `sketch`, its position in the list of
     /// the sketch's points, and the model position, in metres, that the reference stores after its
     /// handle block.
@@ -969,6 +972,9 @@ pub(crate) struct WalkedProjection {
     pub(crate) entity: Option<WalkedEntity>,
 }
 
+/// The most identifiers of one body.
+const BODY_IDENTIFIERS: usize = 256;
+
 impl WalkedEntity {
     pub(crate) fn is_edge(&self) -> bool {
         match self {
@@ -1064,7 +1070,12 @@ pub(crate) struct GuideContour {
 impl WalkedEntity {
     /// Whether the entity is a body of this part.
     pub(crate) fn is_body(&self) -> bool {
-        matches!(self, Self::Body(Some(_)) | Self::BodyBy(_))
+        match self {
+            Self::Body(face) => face.is_some(),
+            Self::BodyBy(_) => true,
+            Self::BodyIds(ids) => !ids.is_empty(),
+            _ => false,
+        }
     }
 }
 
@@ -2884,7 +2895,7 @@ impl<'b> Reader<'b> {
             let entity = self.entity(&class, at, &value).or_else(|| {
                 BODY_CLASSES
                     .contains(&&*class)
-                    .then_some(WalkedEntity::Body(None))
+                    .then(|| self.numbered_body())
             });
             self.entities.insert(at, entity.clone());
             self.entity_reads.push((self.p, entity));
@@ -3313,6 +3324,20 @@ impl<'b> Reader<'b> {
     }
 
     /// Keep the number of the contour that the component profile being read takes.
+    /// The body of the component that ends here and has no face reference: a u32 count of
+    /// identifiers, the identifiers and i32 `-1` follow it.
+    fn numbered_body(&self) -> WalkedEntity {
+        let read = || {
+            let count = usize::try_from(self.pu32(self.p).ok()?).ok()?;
+            let first = self.p + size_of::<u32>();
+            let end = first.checked_add(count.checked_mul(size_of::<u32>())?)?;
+            let closed = count <= BODY_IDENTIFIERS && self.eq(end, &[0xff; 4]);
+            let ids = (0..count).map(|index| self.pu32(first + index * size_of::<u32>()).ok());
+            closed.then(|| ids.collect::<Option<Vec<_>>>())?
+        };
+        read().map_or(WalkedEntity::Body(None), WalkedEntity::BodyIds)
+    }
+
     pub(crate) fn note_contour(&mut self, contour: u32) {
         self.contours.push((self.p, contour));
     }
