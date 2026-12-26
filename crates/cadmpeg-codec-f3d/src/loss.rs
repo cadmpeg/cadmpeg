@@ -372,6 +372,7 @@ pub(crate) enum F3dLossCode {
     FeatureRectangularPatternDirectionRecordDisagrees,
     FeatureOutputStateChainUnbound,
     FeatureOutputBodyUnbound,
+    FeatureSweepPathUnresolved,
     FeatureSweepResultModeInferred,
     FeatureSweepRailTurnAssumed,
     FeaturePipePathParameterizationAssumed,
@@ -450,6 +451,7 @@ pub(crate) enum F3dLossCode {
     ParameterDrivenFlagAssumed,
     ParameterCompanionPayloadAssumed,
     DimensionFrameIntervalAssumed,
+    DimensionFrameUnread,
     DimensionAngleSectorUnread,
     DimensionAngleQuadrantAssumed,
     FeatureEdgeOperandIntervalAssumed,
@@ -1375,6 +1377,7 @@ impl F3dLossCode {
             }
             Self::FeatureOutputStateChainUnbound => "feature.output-state-chain-unbound",
             Self::FeatureOutputBodyUnbound => "feature.output-body-unbound",
+            Self::FeatureSweepPathUnresolved => "feature.sweep-path-unresolved",
             Self::FeatureSweepResultModeInferred => "feature.sweep-result-mode-inferred",
             Self::FeatureSweepRailTurnAssumed => "feature.sweep-rail-turn-assumed",
             Self::FeaturePipePathParameterizationAssumed => {
@@ -1479,6 +1482,7 @@ impl F3dLossCode {
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
             Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
             Self::DimensionFrameIntervalAssumed => "dimension.frame-interval-assumed",
+            Self::DimensionFrameUnread => "dimension.frame-unread",
             Self::DimensionAngleSectorUnread => "dimension.angle-sector-unread",
             Self::DimensionAngleQuadrantAssumed => "dimension.angle-quadrant-assumed",
             Self::FeatureEdgeOperandIntervalAssumed => "feature.edge-operand-interval-assumed",
@@ -2517,6 +2521,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureExtrudeWallBlockUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
+            | Self::FeatureSweepPathUnresolved
             | Self::FeatureSweepResultModeInferred
             | Self::FeatureSweepRailTurnAssumed
             | Self::FeaturePipePathParameterizationAssumed
@@ -2589,6 +2594,7 @@ impl F3dLossCode {
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
+            | Self::DimensionFrameUnread
             | Self::DimensionAngleSectorUnread
             | Self::DimensionAngleQuadrantAssumed
             | Self::FeatureEdgeOperandIntervalAssumed
@@ -3277,6 +3283,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureExtrudeWallBlockUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
+            | Self::FeatureSweepPathUnresolved
             | Self::FeatureSweepResultModeInferred
             | Self::FeatureSweepRailTurnAssumed
             | Self::FeaturePipePathParameterizationAssumed
@@ -3369,6 +3376,7 @@ impl F3dLossCode {
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
+            | Self::DimensionFrameUnread
             | Self::DimensionAngleSectorUnread
             | Self::DimensionAngleQuadrantAssumed
             | Self::FeatureEdgeOperandIntervalAssumed
@@ -4257,6 +4265,7 @@ mod tests {
                 "feature.rectangular-pattern-direction-record-disagrees",
                 "feature.output-state-chain-unbound",
                 "feature.output-body-unbound",
+                "feature.sweep-path-unresolved",
                 "feature.sweep-result-mode-inferred",
                 "feature.sweep-rail-turn-assumed",
                 "feature.pipe-path-parameterization-assumed",
@@ -4326,6 +4335,7 @@ mod tests {
                 "parameter.driven-flag-assumed",
                 "parameter.companion-payload-assumed",
                 "dimension.frame-interval-assumed",
+                "dimension.frame-unread",
                 "dimension.angle-sector-unread",
                 "dimension.angle-quadrant-assumed",
                 "feature.edge-operand-interval-assumed",

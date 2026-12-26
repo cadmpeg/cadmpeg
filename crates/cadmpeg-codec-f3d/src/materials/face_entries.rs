@@ -37,7 +37,7 @@ enum Selector {
 pub(super) struct FaceEntries {
     pub(super) settled: Vec<FaceAppearanceAssignment>,
     pub(super) assumed: Vec<FaceAppearanceAssignment>,
-    pub(super) assumed_default_colors: usize,
+    pub(super) assumed_default_colors: Vec<String>,
     pub(super) unread: Vec<String>,
 }
 
@@ -117,7 +117,10 @@ impl FaceEntry {
                 && assignment.color.is_none()
                 && version
                     .is_some_and(|version| !SETTLED_DEFAULT_COLOR_VERSIONS.contains(&version));
-            out.assumed_default_colors += usize::from(assumed_default);
+            if assumed_default {
+                out.assumed_default_colors
+                    .push(assignment.face_guid.clone());
+            }
             out.settled.push(assignment);
         } else {
             out.assumed.push(assignment);
