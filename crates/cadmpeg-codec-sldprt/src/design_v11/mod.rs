@@ -740,7 +740,7 @@ pub(crate) fn project(
             }
         };
         let (mut rollback, mut at) = Rollback::built_through(&id, &members, built);
-        if let Position::After(Member::Feature(feature)) = &at {
+        if let Some(feature) = at.feature() {
             if joins.as_ref().is_some_and(|joined| joined.earlier(feature)) {
                 (rollback, at) = Rollback::built_through(&id, &members, None);
             }

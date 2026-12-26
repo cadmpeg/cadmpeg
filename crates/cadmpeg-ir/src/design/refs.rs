@@ -198,6 +198,15 @@ impl Position {
         )
     }
 
+    /// The id of the feature or container that the position stands at.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        match self {
+            Self::After(Member::Feature(id)) => id.as_str(),
+            Self::After(Member::Container(id)) | Self::Start(id) => id.as_str(),
+        }
+    }
+
     /// The feature that the position follows.
     #[must_use]
     pub const fn feature(&self) -> Option<&FeatureId> {
@@ -228,6 +237,15 @@ pub enum Evaluated {
 }
 
 impl Evaluated {
+    /// The position of the state, `None` for a tool body.
+    #[must_use]
+    pub const fn state(&self) -> Option<&Position> {
+        match self {
+            Self::State(position) => Some(position),
+            Self::Tool(_) => None,
+        }
+    }
+
     /// The feature whose tool body or whose state after it this is.
     #[must_use]
     pub const fn feature(&self) -> Option<&FeatureId> {

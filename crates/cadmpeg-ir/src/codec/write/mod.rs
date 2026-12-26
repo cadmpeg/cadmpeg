@@ -956,7 +956,6 @@ pub fn required_edge_ends<'a>(writer: &str, edge: &'a Edge) -> Result<&'a EdgeEn
 #[must_use]
 pub fn stale_current_geometry(ir: &CadIr, format: &str) -> Option<LossNote> {
     use crate::design::evaluation::EvaluationStatus;
-    use crate::design::refs::{Member, Position};
     let states = ir.design.scopes.iter().flat_map(|scope| {
         scope.current.iter().filter_map(|state| {
             if state.status == EvaluationStatus::Current
@@ -964,11 +963,7 @@ pub fn stale_current_geometry(ir: &CadIr, format: &str) -> Option<LossNote> {
             {
                 return None;
             }
-            let id = match &state.at {
-                Position::Start(id) | Position::After(Member::Container(id)) => id.as_str(),
-                Position::After(Member::Feature(id)) => id.as_str(),
-            };
-            Some(id.to_owned())
+            Some(state.at.id().to_owned())
         })
     });
     evaluation_stale(

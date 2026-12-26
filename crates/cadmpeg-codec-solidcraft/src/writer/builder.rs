@@ -1594,9 +1594,7 @@ fn independent_bodies<'a>(
             return Err(ambiguous());
         }
         for state in &scope.current {
-            let (Position::After(Member::Feature(feature)), [body]) =
-                (&state.at, state.bodies.as_slice())
-            else {
+            let (Some(feature), [body]) = (state.at.feature(), state.bodies.as_slice()) else {
                 return Err(ambiguous());
             };
             if state.status != EvaluationStatus::Current

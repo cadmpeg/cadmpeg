@@ -11,7 +11,7 @@ use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::report::loss::LossNote;
@@ -303,7 +303,7 @@ impl<'a, 'c> ScopeBodies<'a, 'c> {
             if evaluation.scope != scope.definition || evaluation.content.is_none() {
                 continue;
             }
-            if let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of {
+            if let Some(feature) = evaluation.of.state().and_then(Position::feature) {
                 evaluations.entry(feature).or_default().push(index);
             }
         }

@@ -167,10 +167,7 @@ fn evaluation_state(
     let (id, scope, configuration, status, position) = {
         let chosen =
             select_evaluation(&loaded.ir, "--evaluation", request).map_err(anyhow::Error::msg)?;
-        let position = match &chosen.of {
-            Evaluated::State(at) => Some(position_text(at)),
-            Evaluated::Tool(_) => None,
-        };
+        let position = chosen.of.state().map(position_text);
         (
             chosen.id.clone(),
             chosen.scope.clone(),

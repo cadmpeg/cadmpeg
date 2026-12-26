@@ -350,7 +350,7 @@ fn name_stored(
         }
     }
     for state in current {
-        if let Position::After(Member::Feature(feature)) = &state.at {
+        if let Some(feature) = state.at.feature() {
             if let Some(bodies) = named.get_mut(feature) {
                 bodies.retain(|body| state.bodies.contains(body));
             }

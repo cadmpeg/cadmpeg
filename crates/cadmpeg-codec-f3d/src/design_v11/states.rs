@@ -1302,7 +1302,7 @@ fn current_base_deferred(
     scope: &Scope,
     items: &mut Vec<DeferredItem>,
 ) -> Result<(), CodecError> {
-    let Position::After(Member::Feature(feature)) = &scope.at else {
+    let Some(feature) = scope.at.feature() else {
         return Ok(());
     };
     let Ok(configuration) = configuration(ir, &scope.definition) else {
@@ -1349,7 +1349,7 @@ fn current_base(
     scope: &Scope,
     out: &mut Vec<Evaluation>,
 ) -> Result<(), CodecError> {
-    let Position::After(Member::Feature(feature)) = &scope.at else {
+    let Some(feature) = scope.at.feature() else {
         return Ok(());
     };
     let Ok(configuration) = configuration(ir, &scope.definition) else {
@@ -2787,10 +2787,7 @@ fn unstated(
 fn emitted_planned(planned: &[Planned], entries: &[Entry<'_>], out: &[Evaluation]) -> usize {
     let emitted: HashSet<&FeatureId> = out
         .iter()
-        .filter_map(|evaluation| match &evaluation.of {
-            Evaluated::State(position) => position.feature(),
-            Evaluated::Tool(_) => None,
-        })
+        .filter_map(|evaluation| evaluation.of.state()?.feature())
         .collect();
     planned
         .iter()
@@ -3125,7 +3122,7 @@ fn earlier_states<'a>(
             let inserted = content.delta.records.bodies.iter().map(|body| &body.id);
             held.extend(inserted.filter(counted));
         }
-        let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of else {
+        let Some(feature) = evaluation.of.state().and_then(Position::feature) else {
             continue;
         };
         if earlier.contains(feature) {
@@ -3181,7 +3178,7 @@ fn earlier_states_deferred<'a>(
     };
     let mut stated = false;
     let mut observe = |of: &'a Evaluated, held: &BTreeSet<&'a BodyId>| {
-        let Evaluated::State(Position::After(Member::Feature(feature))) = of else {
+        let Some(feature) = of.state().and_then(Position::feature) else {
             return;
         };
         if earlier.contains(feature) {
@@ -3236,21 +3233,11 @@ fn emitted_planned_deferred(
     for item in items {
         match item {
             DeferredItem::Stepped(step) => {
-                if let Evaluated::State(Position::After(Member::Feature(feature))) = &step.first.of
-                {
-                    emitted.insert(feature);
-                }
-                for header in &step.rest {
-                    if let Evaluated::State(Position::After(Member::Feature(feature))) = &header.of
-                    {
-                        emitted.insert(feature);
-                    }
-                }
+                let steps = std::iter::once(&step.first).chain(&step.rest);
+                emitted.extend(steps.filter_map(|header| header.of.state()?.feature()));
             }
             DeferredItem::Empty(header) => {
-                if let Evaluated::State(Position::After(Member::Feature(feature))) = &header.of {
-                    emitted.insert(feature);
-                }
+                emitted.extend(header.of.state().and_then(Position::feature));
             }
         }
     }
