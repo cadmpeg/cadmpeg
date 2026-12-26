@@ -134,8 +134,17 @@ fn earlier_features_loss(operand: &str, face: i64) -> cadmpeg_ir::report::loss::
     ))
 }
 
-/// Select `face`, the one that `names` of the recipe of `operand` give.
+/// Select `face`, the one that the first prefix operand of the recipe names.
 fn select_own_face(
+    operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    face: i64,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) {
+    select_named_face(operand, (face, FaceNames::FirstOperand), withdrawals);
+}
+
+/// Select `face`, the one that `names` of the recipe of `operand` give.
+fn select_named_face(
     operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     (face, names): (i64, FaceNames),
     withdrawals: &mut super::fallback_face::Withdrawals,
@@ -1404,7 +1413,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
                 let named = own_name_face(operand, topology, recipe_index, withdrawals)
                     .filter(|own| deleted.as_ref().is_some_and(|faces| faces.contains(own)));
                 if let Some(named) = named {
-                    select_own_face(operand, (named, FaceNames::FirstOperand), withdrawals);
+                    select_own_face(operand, named, withdrawals);
                 } else {
                     withdrawals.kept_readings.insert(operand.id.clone());
                 }
@@ -1445,7 +1454,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         if let Some(face) = recipe_face {
             select_recipe_face(operand, face, reading, withdrawals);
         } else if let Some(own) = own_face {
-            select_own_face(operand, own, withdrawals);
+            select_named_face(operand, own, withdrawals);
         }
         if scope.kind()
             == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
@@ -1847,7 +1856,7 @@ let mut groups=matching_groups();
     if let Some(face) = recipe_face {
         select_recipe_face(operand, face, reading, withdrawals);
     } else if let Some(own) = own_face.filter(|(face, _)| operand.resolved_face_slots != [*face]) {
-        select_own_face(operand, own, withdrawals);
+        select_named_face(operand, own, withdrawals);
     }
     if scope.kind()
         == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
