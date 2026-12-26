@@ -16,10 +16,10 @@ use cadmpeg_ir::design::ops::dressup::{
     DraftSet, Emboss, EmbossEffect, EmbossMapping, FaceSide, Fillet, FilletProfile, FilletSection,
     FilletSet, FilletSize, RoundSide, ShellFeature, StationAt, Stations, ValueStation,
 };
-use cadmpeg_ir::design::options::Thickness;
+use cadmpeg_ir::design::options::{Targets, Thickness};
 use cadmpeg_ir::design::selection::{
-    MemberOrder, Members, OrderedSelection, Picked, Picks, RuleTerm, Selection, SelectionRule,
-    SetSelection,
+    Anchor, MemberOrder, Members, OrderedSelection, Picked, Picks, RuleTerm, Selection,
+    SelectionRule, SetSelection,
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{
@@ -30,7 +30,7 @@ use super::super::break_corner;
 use super::super::read::selections::{Stored, StoredEdges};
 use super::sizes::{Value, ANGLE, LENGTH, REAL};
 use super::{picks, Reader};
-use crate::carchive::reader::{RadiusForm, WalkedEntity, WalkedRadius};
+use crate::carchive::reader::{RadiusForm, WalkedEntity, WalkedRadius, WalkedWrap};
 use crate::history::literals::parse_angle_rad;
 use crate::history::project::modify::variable_fillet;
 use crate::resolved_features::drafts::DraftAnchor;
@@ -138,15 +138,37 @@ fn walked_faces(reader: &mut Reader<'_>) -> Option<FilletSet> {
     })
 }
 
+/// The lists of a fillet of edges in most files: the edges, the faces, two others and the one that
+/// closes them.
+const FILLET_LISTS: usize = 5;
+
 fn walked_edges(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
     let lists = reader.context.read.fillet_lists(reader.record)?;
-    let [edges, faces, others @ .., _] = &lists[..] else {
+    // The last list with members closes the lists; empty ones can follow it.
+    let closing = lists.iter().rposition(|list| !list.is_empty());
+    let end = closing.filter(|_| lists.len() > FILLET_LISTS);
+    let end = end.map_or(lists.len(), |closing| (closing + 1).max(FILLET_LISTS));
+    let [edges, faces, others @ .., _] = &lists[..end] else {
         return None;
     };
-    if others.len() < 2 || others.iter().any(|list| !list.is_empty()) {
+    // Three lists and the last one can also be those of a face fillet, which name no edge.
+    let of_edges = edges.iter().flatten().any(WalkedEntity::is_edge);
+    let enough = others.len() + usize::from(of_edges) >= 2;
+    if !enough || others.iter().any(|list| !list.is_empty()) {
         return None;
     }
     listed_edges(reader, edges, faces)
+}
+
+/// The picks without repeats: a list can name one entity twice.
+fn distinct(picks: Vec<Picked>) -> Vec<Picked> {
+    let mut kept = Vec::new();
+    for pick in picks {
+        if !kept.contains(&pick) {
+            kept.push(pick);
+        }
+    }
+    kept
 }
 
 fn listed_edges<O: MemberOrder>(
@@ -162,8 +184,8 @@ fn listed_edges<O: MemberOrder>(
         Some(face) if face.names_face() => reader.entity(face),
         _ => None,
     });
-    let edges = edges.collect::<Option<Vec<_>>>()?;
-    let faces = faces.collect::<Option<Vec<_>>>()?;
+    let edges = distinct(edges.collect::<Option<Vec<_>>>()?);
+    let faces = distinct(faces.collect::<Option<Vec<_>>>()?);
     if faces.is_empty() {
         let edges = picks::named(edges.into_iter().map(Some))?;
         return Some(reader.selection(edges));
@@ -454,7 +476,7 @@ fn value_station(
     })
 }
 
-fn removed_faces(reader: &mut Reader<'_>) -> SetSelection {
+fn scanned_faces(reader: &mut Reader<'_>) -> SetSelection {
     let walked = match &reader.context.read.faces(reader.record)[..] {
         [face] if face.hops.len() != 1 => reader.context.read.object_face(reader.record),
         _ => None,
@@ -463,6 +485,23 @@ fn removed_faces(reader: &mut Reader<'_>) -> SetSelection {
     match named.and_then(|face| picks::named(std::iter::once(Some(face)))) {
         Some(face) => reader.selection(face),
         None => reader.stored_faces("the faces a shell removes"),
+    }
+}
+
+/// The faces that a shell removes: the members of the first object list of its
+/// object.
+fn removed_faces(reader: &mut Reader<'_>) -> SetSelection {
+    let lists = reader.context.read.fillet_lists(reader.record);
+    let faces = lists.as_ref().and_then(|lists| lists.first());
+    let faces = faces.filter(|faces| !faces.is_empty()).map(|faces| {
+        faces.iter().map(|member| match member {
+            Some(face @ WalkedEntity::Face(_)) => reader.entity(face),
+            _ => None,
+        })
+    });
+    match faces.and_then(picks::named) {
+        Some(faces) => reader.selection(faces),
+        None => scanned_faces(reader),
     }
 }
 
@@ -555,15 +594,59 @@ pub(super) fn dome(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// How a wrap maps its sketch onto the face, by the byte of its kind: `1` sinks
+/// it and `2` imprints it. The one other kind, `0`, raises it.
+fn wrap_effect(reader: &mut Reader<'_>, walked: &WalkedWrap) -> Option<EmbossEffect> {
+    if walked.kind == 2 {
+        return Some(EmbossEffect::Scribe);
+    }
+    // The record of a wrap can list the dimensions of its sketch in place of its own.
+    let depth = PositiveLength::new(walked.depth_m * 1000.0)?;
+    let own = reader.value("D1", &LENGTH, PositiveLength::new);
+    let own = own.and_then(|Value(own)| own);
+    let own = own.is_some_and(|own| (own.get() - depth.get()).abs() < EPS_WRAP_DEPTH);
+    let depth = if own {
+        reader.bind("D1", &LENGTH, Some(depth))
+    } else {
+        Some(Dimension::Literal(depth))
+    };
+    match walked.kind {
+        0 => {
+            reader.out.raised_wraps.push(reader.feature.id.clone());
+            Some(EmbossEffect::Emboss { depth })
+        }
+        1 => Some(EmbossEffect::Engrave { depth }),
+        _ => None,
+    }
+}
+
+/// How far the stored depth of a wrap can lie from that of its dimension, in
+/// millimetres.
+const EPS_WRAP_DEPTH: f64 = 1.0e-6;
+
 pub(super) fn wrap(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the effect and the depth of a wrap");
+    let walked = reader.context.read.wrap(reader.record);
+    let effect = walked.and_then(|walked| wrap_effect(&mut reader, walked));
+    if effect.is_none() {
+        reader.unread("the effect and the depth of a wrap");
+    }
+    let native = || EmbossEffect::Native(cadmpeg_core::nonblank_literal!("sldprt:wrap"));
+    let profile = match reader.context.read.children(reader.record)[..] {
+        [sketch] => reader.sketch(&sketch.id),
+        _ => None,
+    };
+    let face = walked.and_then(|walked| reader.entity(walked.face.as_ref()?));
+    let face = match picks::named(std::iter::once(face)) {
+        Some(face) => reader.selection(face),
+        None => reader.stored_faces("the face of a wrap"),
+    };
     FeatureOperation::Emboss(Box::new(Emboss {
-        profile: reader.unread_picks("the sketch of a wrap"),
-        effect: EmbossEffect::Native(cadmpeg_core::nonblank_literal!("sldprt:wrap")),
-        face: Some(reader.stored_faces("the face of a wrap")),
+        profile: profile.unwrap_or_else(|| reader.unread_picks("the sketch of a wrap")),
+        effect: effect.unwrap_or_else(native),
+        face: Some(face),
         mapping: Some(EmbossMapping::Wrap),
         direction: None,
-        targets: None,
+        targets: Some(Targets::unread(Anchor::Input)),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }))

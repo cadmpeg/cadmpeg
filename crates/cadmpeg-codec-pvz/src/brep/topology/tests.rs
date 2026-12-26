@@ -5,7 +5,7 @@ use cadmpeg_core::decode::WorkBudget;
 
 use super::{coincident_partners, domain_normal, resolve, work_limit, Topology};
 use crate::brep::eval::{dot, sub};
-use crate::brep::model::{Conic, CurveGeometry, EdgeCurve, ExactModel, Precision};
+use crate::brep::model::{Conic, CurveGeometry, EdgeCurve, ExactModel, Precision, SurfaceGeometry};
 use crate::brep::resolve::{domain_point, PcurveSlot};
 use crate::layout::token::EXACT_SINGULAR_USE;
 use crate::test_support::exact::{cube_stream, split_shared_edges, Stream, CUBE_SIZE};
@@ -20,9 +20,15 @@ fn parse(stream: Stream) -> ExactModel {
 }
 
 fn assert_outward(model: &ExactModel, topology: &Topology) {
-    let centre = [CUBE_SIZE / 2.0; 3];
     for (index, face) in topology.faces.iter().enumerate() {
         assert!(face.side_derived, "face {index}");
+    }
+    assert_normals_outward(model, topology);
+}
+
+fn assert_normals_outward(model: &ExactModel, topology: &Topology) {
+    let centre = [CUBE_SIZE / 2.0; 3];
+    for (index, face) in topology.faces.iter().enumerate() {
         let record = &model.faces[index];
         let point = domain_point(record, PcurveSlot::Native, [0.5, 0.5]).unwrap();
         let normal = domain_normal(model, index, PcurveSlot::Native, [0.5, 0.5]).unwrap();
@@ -132,6 +138,8 @@ fn single_use_edges(curves: Vec<CurveGeometry<3>>) -> (ExactModel, Vec<Vec<(usiz
             .collect(),
         pcurves: Vec::new(),
         opaque: Vec::new(),
+        unknown_bits: Vec::new(),
+        unread: Vec::new(),
     };
     (model, uses)
 }
@@ -192,4 +200,104 @@ fn an_edge_pairs_with_the_nearest_coincident_edge() {
     ]);
     assert_eq!(partners.get(&3), Some(&(0, false)));
     assert_eq!(partners.get(&2), Some(&(1, false)));
+}
+
+/// Swaps the domain axes of plane face `face` of a cube model, so that its
+/// stored loop runs clockwise in the domain.
+fn mirror_domain(model: &mut ExactModel, face: usize) {
+    let SurfaceGeometry::Plane {
+        u_axis,
+        v_axis,
+        normal,
+        ..
+    } = &mut model.faces[face].surface.geometry
+    else {
+        panic!("plane");
+    };
+    std::mem::swap(u_axis, v_axis);
+    *normal = normal.map(|value| -value);
+    for pcurve in &mut model.pcurves[4 * face..4 * face + 4] {
+        let CurveGeometry::Line { origin, direction } = &mut pcurve.geometry else {
+            panic!("line");
+        };
+        origin.swap(0, 1);
+        direction.swap(0, 1);
+    }
+}
+
+#[test]
+fn a_clockwise_face_with_an_unread_pcurve_keeps_its_side_as_a_gauge() {
+    for mirrored in [false, true] {
+        for position in 0..4 {
+            let face = 2;
+            let mut model = parse(cube_stream(true, [false; 6], [false; 6]));
+            if mirrored {
+                mirror_domain(&mut model, face);
+            }
+            let whole = resolve(&model, work_limit(&model)).unwrap();
+            assert_outward(&model, &whole);
+            assert_eq!(whole.faces[face].winding < 0.0, mirrored);
+
+            model.pcurves[4 * face + position].geometry =
+                CurveGeometry::Undefined { curve_type: 5 };
+            let topology = resolve(&model, work_limit(&model)).unwrap();
+            assert_normals_outward(&model, &topology);
+            assert_eq!(topology.faces[face].winding, whole.faces[face].winding);
+            for (index, resolved) in topology.faces.iter().enumerate() {
+                assert_eq!(resolved.side_derived, index != face, "face {index}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unread_surface_or_pcurve_keeps_the_edge_directions() {
+    let face = 3;
+    let clean = parse(cube_stream(true, [false; 6], [false; 6]));
+    let expected = resolve(&clean, work_limit(&clean)).unwrap();
+    let mut no_surface = clean.clone();
+    no_surface.faces[face].surface.geometry = SurfaceGeometry::Undefined { surface_type: 5 };
+    let mut no_pcurve = clean.clone();
+    no_pcurve.pcurves[4 * face + 1].geometry = CurveGeometry::Undefined { curve_type: 5 };
+    for mut model in [no_surface, no_pcurve] {
+        for coedge in &mut model.loops[face].coedges {
+            coedge.orientation = 1 - coedge.orientation;
+        }
+        let topology = resolve(&model, work_limit(&model)).unwrap();
+        assert_eq!(
+            topology.faces[face].loops[0].along,
+            expected.faces[face].loops[0].along
+        );
+        assert_eq!(topology.side_conflicts, 0);
+        assert_eq!(topology.vertices.len(), 8);
+    }
+}
+
+#[test]
+fn an_edge_without_a_curve_keeps_its_two_vertices() {
+    for edge in 0..12 {
+        for flipped in [None, Some(0), Some(1)] {
+            let mut model = parse(cube_stream(true, [false; 6], [false; 6]));
+            model.edges[edge].geometry = CurveGeometry::Undefined { curve_type: 5 };
+            let mut uses: Vec<_> = model
+                .loops
+                .iter_mut()
+                .flat_map(|record| record.coedges.iter_mut())
+                .filter(|coedge| coedge.edge == Some(edge))
+                .collect();
+            assert_eq!(uses.len(), 2);
+            if let Some(use_) = flipped {
+                uses[use_].orientation = 1 - uses[use_].orientation;
+            }
+            let topology = resolve(&model, work_limit(&model)).unwrap();
+            assert_eq!(topology.vertices.len(), 8, "edge {edge}");
+            assert_ne!(
+                topology.slot_vertex[2 * edge],
+                topology.slot_vertex[2 * edge + 1]
+            );
+            assert_eq!(topology.split_junctions, 0);
+            assert_eq!(topology.side_conflicts, 0);
+            assert_outward(&model, &topology);
+        }
+    }
 }
