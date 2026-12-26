@@ -14,6 +14,9 @@
 //! <!-- /generated: capability vwx -->
 
 mod container;
+// Retained for the shapes and sheets slices.
+#[cfg_attr(not(test), expect(dead_code))]
+mod curves;
 mod decode;
 mod dialect;
 mod loss;
