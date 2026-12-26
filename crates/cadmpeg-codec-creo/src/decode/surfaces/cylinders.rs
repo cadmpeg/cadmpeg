@@ -147,6 +147,7 @@ pub(in super::super) fn transfer_constrained_slot_fillet_cylinders(
     {
         round_feature_ids.insert(row.feature_id);
     }
+    let local_planes = placed_planes(scan)?;
     let mut transferred = 0;
     for feature_id in round_feature_ids {
         let Some(affected) = agreed_feature_geometry_ids(
@@ -162,7 +163,6 @@ pub(in super::super) fn transfer_constrained_slot_fillet_cylinders(
         if support_ids.len() < 4 {
             continue;
         }
-        let local_planes = placed_planes(scan)?;
         let mut planes = Vec::new();
         for id in affected {
             let Some(plane) = reconciled_model_plane(&local_planes, ir, source_carriers, *id)
