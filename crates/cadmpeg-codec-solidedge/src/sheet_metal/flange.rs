@@ -30,6 +30,7 @@ use super::{
 use crate::extents::ScalarSlot::{self, Double, JDim};
 use crate::extents::{
     is, named, named_of_class, nonnegative_length, positive_length, slot, FeatureSlots,
+    SIDE_AGAINST, SIDE_ALONG,
 };
 use crate::features::{project_part_functions, Listed};
 use crate::layout::{
@@ -59,8 +60,6 @@ const EXTENT_CENTRED: f64 = 135.0;
 const EXTENT_OFFSET_FROM_START: f64 = 138.0;
 const EXTENT_OFFSET_FROM_END: f64 = 139.0;
 const EXTENT_FROM_ENDS: f64 = 140.0;
-const SIDE_TOWARDS_NORMAL: f64 = 2.0;
-const SIDE_AGAINST_NORMAL: f64 = 1.0;
 const MATERIAL_INSIDE: f64 = 1.0;
 const MATERIAL_OUTSIDE: f64 = 2.0;
 const MATERIAL_BEND_OUTSIDE: f64 = 9.0;
@@ -560,8 +559,8 @@ fn flange(
         slots.scalar(flange_slots::SIDE, "side", Double),
     );
     match side {
-        Some(side) if is(side, SIDE_TOWARDS_NORMAL) => {}
-        Some(side) if is(side, SIDE_AGAINST_NORMAL) => unread(
+        Some(side) if is(side, SIDE_ALONG) => {}
+        Some(side) if is(side, SIDE_AGAINST) => unread(
             losses,
             object,
             "the side value 1 turns the flange against the base face normal, which the flange does not state",

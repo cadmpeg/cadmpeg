@@ -37,8 +37,9 @@ use cadmpeg_ir::units::UnitVector3;
 
 use crate::extents::ScalarSlot::{Double, JDim, Measure};
 use crate::extents::{
-    is, named, named_of_class, positive_length, real_at, simple_limit, slot, FeatureSlots,
-    DOUBLE_CLASS, KIND_AFTER_NAME_HOLE, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
+    is, named, named_of_class, nonnegative_length, positive_length, profile_side, real_at,
+    simple_limit, slot, FeatureSlots, DOUBLE_CLASS, KIND_AFTER_NAME_HOLE, SIDE_AFTER_NAME_HOLE,
+    SIDE_BOTH,
 };
 use crate::features::{project_part_functions, Listed};
 use crate::layout::{
@@ -53,7 +54,6 @@ use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{
     profile_members, profiles_selection, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT,
 };
-use crate::MM_PER_M;
 
 /// The native option of a hole that drills to both sides of its profile plane
 /// (§7.2).
@@ -339,7 +339,7 @@ fn variable_size(
         at.checked_add(SECTION_GAP)
             .ok_or_else(|| "a slot offset overflows".to_owned())
     })?;
-    let mut points: Vec<(f64, NonNegativeLength)> = Vec::new();
+    let mut points: Vec<(f64, Dimension<NonNegativeLength>)> = Vec::new();
     for j in 0..count {
         let vertex = proxy_at(
             cluster,
@@ -361,9 +361,7 @@ fn variable_size(
         let radius = FeatureSlots::new(cluster, types, object, end)
             .optional_nonzero_scalar(stride(radii_at, j, ROUND_STRIDE)?, "vertex radius", JDim)?
             .ok_or_else(|| format!("vertex {j} has no radius"))?;
-        let value = NonNegativeLength::new(radius * MM_PER_M)
-            .ok_or_else(|| format!("the vertex radius {radius} is not a length"))?;
-        points.push((fraction, value));
+        points.push((fraction, nonnegative_length(radius, "vertex radius")?));
     }
     points.sort_by(|a, b| a.0.total_cmp(&b.0));
     if points.windows(2).any(|pair| pair[0].0 == pair[1].0) {
@@ -380,7 +378,7 @@ fn variable_size(
                             .ok_or_else(|| "the fraction is invalid".to_owned())?,
                     )),
                 },
-                value: Some(Dimension::Literal(value)),
+                value: Some(value),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -451,13 +449,8 @@ fn positions(
 
 fn direction(frame: &FrameValue, side: f64) -> Result<Construction<kinds::Direction>, String> {
     let normal = Vector3::from(frame.z_axis);
-    let sign = if is(side, SIDE_ALONG) {
-        1.0
-    } else if is(side, SIDE_AGAINST) || is(side, SIDE_BOTH) {
-        -1.0
-    } else {
-        return Err(format!("the side value {side} is not 1, 2 or 3"));
-    };
+    let (against, both) = profile_side(side)?;
+    let sign = if against || both { -1.0 } else { 1.0 };
     let resolved = UnitVector3::normalized(Vector3::new(
         sign * normal.x,
         sign * normal.y,

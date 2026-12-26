@@ -31,7 +31,7 @@ use cadmpeg_ir::design::names::CodecName;
 use crate::extents::ScalarSlot::{Double, Measure};
 use crate::extents::{
     axis_at, axis_length_at, is, named, output, positive_length, profile_of_selection, real_at,
-    slot, FeatureSlots, Profile, KIND_FINITE,
+    slot, FeatureSlots, Profile, KIND_FINITE, KIND_FROM_TO,
 };
 use crate::features::{project_part_functions, Listed};
 use crate::layout::{helix_options, sweep_list_header};
@@ -163,7 +163,7 @@ fn helix(
 ) -> Result<(FeatureOperation, TaperSide, bool, Vec<&'static str>), HelixError> {
     let slots = FeatureSlots::new(cluster, types, object, end);
     let kind = slots.scalar(helix_options::EXTENT_KIND, "extent kind", Double)?;
-    if is(kind, 15.0) {
+    if is(kind, KIND_FROM_TO) {
         return Err(HelixError::FromTo("From/To limits remain native: the reverse-side parallel plane sets the extent; turns follow the extent at the stored pitch. The normal-side plane gives no body".to_owned()));
     }
     if !is(kind, KIND_FINITE) {
