@@ -628,7 +628,7 @@ pub(crate) fn project_with_states(
             ),
         losses,
     );
-    let sketch_records = sketch::Records::new(sketches, stated);
+    let sketch_records = sketch::Records::new(sketches, stated, losses);
     let mut sketches = sketch::Sketches::default();
     let placed = stored
         .iter()
