@@ -22,8 +22,8 @@ use super::decode;
 use crate::loss::PvzLossCode;
 use crate::test_support::exact::CUBE_SIZE;
 use crate::test_support::solids::{
-    cone_stream, cylinder_stream, holed_block, polyhedron_stream, PlanarCarrier, BLOCK_SIDE,
-    BLOCK_THICKNESS, HEIGHT, HOLE_SIDE, RADIUS,
+    cone_stream, cylinder_stream, holed_block, nested_cubes, polyhedron_stream, PlanarCarrier,
+    BLOCK_SIDE, BLOCK_THICKNESS, HEIGHT, HOLE_SIDE, RADIUS,
 };
 use crate::test_support::{cube_package, solid_package};
 use cadmpeg_test_support::losses::loss_kinds;
@@ -204,6 +204,52 @@ fn a_face_with_secondary_pcurves_keeps_its_plane_carrier() {
         .map(|coedge| coedge.pcurves.len())
         .collect::<Vec<_>>();
     assert_eq!(pcurves, [0; 4]);
+}
+
+#[test]
+fn a_closed_shell_inside_a_solid_is_a_void_of_it() {
+    let ir = decode_clean(
+        &solid_package(polyhedron_stream(&nested_cubes(&[1.0, 0.5]))),
+        &[PvzLossCode::ExactShellVoidAssumed],
+    );
+    let side = CUBE_SIZE * MM;
+    assert_solid(
+        &ir,
+        &[(SurfaceKind::Plane, 12)],
+        side.powi(3) * (1.0 - 0.125),
+        6.0 * side.powi(2) * (1.0 + 0.25),
+    );
+    let [region] = ir.geometry.regions.as_slice() else {
+        panic!("one region: {:?}", ir.geometry.regions);
+    };
+    let faces_of = |shell: &cadmpeg_ir::ids::ShellId| {
+        ir.geometry
+            .faces
+            .iter()
+            .enumerate()
+            .filter(|(_, face)| face.shell == *shell)
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        region.stated_shells().map(faces_of).collect::<Vec<_>>(),
+        [(0..6).collect::<Vec<_>>(), (6..12).collect()]
+    );
+}
+
+#[test]
+fn a_solid_inside_a_void_keeps_its_own_region() {
+    let ir = decode_clean(
+        &solid_package(polyhedron_stream(&nested_cubes(&[1.0, 0.5, 0.25]))),
+        &[PvzLossCode::ExactShellVoidAssumed],
+    );
+    let shells: Vec<usize> = ir
+        .geometry
+        .regions
+        .iter()
+        .map(|region| region.stated_shells().count())
+        .collect();
+    assert_eq!(shells, [2, 1]);
 }
 
 #[test]

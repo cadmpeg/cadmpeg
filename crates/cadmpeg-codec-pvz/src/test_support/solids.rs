@@ -144,6 +144,35 @@ pub(crate) fn cube(carrier: impl Fn(usize) -> PlanarCarrier) -> Polyhedron {
     Polyhedron { vertices, faces }
 }
 
+/// Cubes around one centre, each `sizes` part of the size of [`cube`]. The
+/// loops of each run counter-clockwise seen from outside the material that
+/// alternating nesting gives.
+pub(crate) fn nested_cubes(sizes: &[f64]) -> Polyhedron {
+    let mut nested = Polyhedron {
+        vertices: Vec::new(),
+        faces: Vec::new(),
+    };
+    let centre = [super::exact::CUBE_SIZE / 2.0; 3];
+    for (depth, size) in sizes.iter().enumerate() {
+        let cube = cube(|_| PlanarCarrier::Plane);
+        let first = nested.vertices.len();
+        let side = if depth % 2 == 0 { 1.0 } else { -1.0 };
+        nested.vertices.extend(
+            cube.vertices
+                .iter()
+                .map(|corner| add(centre, scale(sub(*corner, centre), *size))),
+        );
+        nested
+            .faces
+            .extend(cube.faces.into_iter().map(|face| PlanarFace {
+                outward: scale(face.outward, side),
+                outer: face.outer.iter().map(|corner| corner + first).collect(),
+                ..face
+            }));
+    }
+    nested
+}
+
 pub(crate) fn holed_block() -> Polyhedron {
     let (side, hole, thickness) = (BLOCK_SIDE, HOLE_SIDE, BLOCK_THICKNESS);
     let low = (side - hole) / 2.0;
