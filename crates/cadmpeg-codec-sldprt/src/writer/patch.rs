@@ -13,9 +13,6 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::edits::{
-    dropped_edits, replay_expressions, unwritten_edits, DesignEdit,
-};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::edit::EditError;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
@@ -30,6 +27,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_lower::edits::{dropped_edits, replay_expressions, unwritten_edits, DesignEdit};
 
 use super::RetainedImage;
 use crate::design_read::DesignRead;
