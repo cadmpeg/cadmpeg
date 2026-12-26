@@ -2387,6 +2387,12 @@ impl<'a> F3dDecodeSession<'a> {
             self.given_up
                 .extend(scan.give_up_entry(self.ctx, &stream, cause, error)?);
         }
+        self.given_up
+            .extend(crate::design::decode::record::give_up_frames(
+                self.ctx,
+                scan,
+                act.given_up,
+            )?);
         self.native.act_entities = act.entities;
         self.native.act_guids = act.guids;
         self.native.act_registry_channels = act.registry_channels;

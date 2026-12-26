@@ -2386,6 +2386,45 @@ mod tests {
         });
     }
 
+    #[test]
+    fn a_design_stream_with_an_unread_record_index_leaves_the_other_stream_bound() {
+        let carrier = &[(
+            crate::design::body::BODY_MAP_CARRIER_TYPE_GUID,
+            crate::design::body::BODY_MAP_CARRIER_BASE_TYPE_GUID,
+            crate::design::body::BODY_MAP_CARRIER_TYPE_VERSION,
+            DESIGN_MODULE_BODY,
+            &[900][..],
+        )];
+        let metastream = crate::test_support::streams_fixture::design_metastream_with_records;
+        let bulk = body_map_bytes(10, 1, &[(7, 42)]);
+        let readable = metastream(carrier, &[(900, 0)]);
+        let past_the_end = metastream(&[], &[(100, 4096)]);
+        let archive = crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets(
+            &[("BREP.synthetic.smbh", &[0])],
+            &bulk,
+            &readable,
+            &[
+                ("FusionAssetName[Active]/Design2/BulkStream.dat", &[0; 32]),
+                (
+                    "FusionAssetName[Active]/Design2/MetaStream.dat",
+                    &past_the_end,
+                ),
+            ],
+        );
+        with_scan(&archive, |scan| {
+            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+            let (selection, bindings) =
+                super::design_model_selection_and_bindings(&ctx, scan).unwrap();
+            assert_eq!(bindings.len(), 1);
+            assert_eq!(bindings[0].entity_suffix, 42);
+            let owners = selection
+                .losses
+                .iter()
+                .filter(|loss| loss.code == F3dLossCode::BodyOwnersUnread.kind());
+            assert_eq!(owners.count(), 1);
+        });
+    }
+
     fn bindings_with_consumer(
         pairs: &[(u64, u64, Option<bool>)],
         container: crate::test_support::component_body_fixture::HistoryOnlyContainer<'_>,
