@@ -34,10 +34,7 @@ impl<'a> OwnerTypes<'a> {
                         "validate Fusion component ownership type index",
                     )?;
                 }
-                registered
-                    .entry((segment, *entity))
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some(data));
+                cadmpeg_core::decode::insert_unique(&mut registered, (segment, *entity), data);
             }
         }
         let mut joined: BTreeMap<(&str, u64), Option<&SegmentTypeData>> = BTreeMap::new();
@@ -50,10 +47,7 @@ impl<'a> OwnerTypes<'a> {
                 continue;
             };
             for entity in data.entities.values() {
-                joined
-                    .entry((segment, *entity))
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some(data));
+                cadmpeg_core::decode::insert_unique(&mut joined, (segment, *entity), data);
             }
         }
         Ok(Self { registered, joined })

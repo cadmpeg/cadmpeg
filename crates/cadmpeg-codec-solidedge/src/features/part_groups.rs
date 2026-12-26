@@ -232,11 +232,8 @@ struct Chain<'a> {
 }
 
 fn drop_shared(lists: &mut BTreeMap<u32, Vec<u32>>) {
-    let mut uses: BTreeMap<u32, usize> = BTreeMap::new();
-    for part in lists.values().flatten() {
-        *uses.entry(*part).or_default() += 1;
-    }
-    lists.retain(|_, parts| parts.iter().all(|part| uses.get(part) == Some(&1)));
+    let unique = cadmpeg_core::decode::unique_keys(lists.values().flatten().copied());
+    lists.retain(|_, parts| parts.iter().all(|part| unique.contains(part)));
 }
 
 pub(super) fn placed(cluster: &Cluster<'_>, types: &TypeTable, order: &[u32]) -> Placed {

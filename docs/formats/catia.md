@@ -3684,7 +3684,7 @@ schema := <outer> <field>
 
 The first group holds the record that makes the entity of the node. An empty group is the letter `S` of a label. The second group holds the records of the child nodes. The entity record holds the key: each octet is one identity token, and the octets have the form of a `key` of the naming report. The two schema pairs are equal, and the first `<field>` of the entity record is the second selector of the pair. A node whose first group holds the null identity `FE` has no reading.
 
-A record of the class `Solid` or `SurfaceSolid` in the list stands for the feature that owns it. A record of the class `CATSHM_FeatForTopoStorage` stands for the unique feature whose `_FtrList` holds it. A node of a sketch is the element of that sketch whose last `ReportName` integer is equal to the key. A node of a sketch without a key and with one projected, intersected, silhouette, or offset set child is the unique decoded element of that set. A node of a feature is a face:
+A record of the class `Solid` or `SurfaceSolid` in the list stands for the feature that owns it. A record for a feature copy inside a `GenerativeTool` (or a `Solid` or `SurfaceSolid` owned by one) stands for the pattern that owns that `GenerativeTool` when the node has no key and at least one child. A record of the class `CATSHM_FeatForTopoStorage` stands for the unique feature whose `_FtrList` holds it. A node of a sketch is the element of that sketch whose last `ReportName` integer is equal to the key. A node of a sketch without a key and with one projected, intersected, silhouette, or offset set child is the unique decoded element of that set. A node of a feature is a face:
 
 | Class of the feature | Key | Children | Face |
 |---|---|---|---|
@@ -3728,7 +3728,7 @@ A key of `*` and an uppercase hexadecimal number without leading zeros is the in
 | a `Feature*` selection record, for a vertex, with two or more faces as children | the vertex where the faces meet |
 | a body with one stored `Solid`, without a key, and with one face as child | that face, which the solid takes |
 | a pattern with a number as key, and with faces as children | one face that the children merge into |
-| a feature that makes new entities, with children that the tables above do not have | the entity that the feature makes with the key from one child |
+| a feature that makes new entities (including a sheet-metal feature), with children that the tables above do not have | the entity that the feature makes with the key from one child |
 
 The kind of a child follows from its class: a wireframe feature makes edges, a point makes vertices, and a `Feature*` record has the kind of its selection. Another child has the kind of its parent. The children of a node that cuts elements or that selects an edge or a vertex by several children are faces.
 
