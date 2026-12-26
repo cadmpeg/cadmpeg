@@ -449,6 +449,7 @@ pub(crate) enum F3dLossCode {
     ParameterDrivenFlagAssumed,
     ParameterCompanionPayloadAssumed,
     DimensionFrameIntervalAssumed,
+    DimensionFrameUnread,
     DimensionAngleSectorUnread,
     DimensionAngleQuadrantAssumed,
     FeatureEdgeOperandIntervalAssumed,
@@ -1474,6 +1475,7 @@ impl F3dLossCode {
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
             Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
             Self::DimensionFrameIntervalAssumed => "dimension.frame-interval-assumed",
+            Self::DimensionFrameUnread => "dimension.frame-unread",
             Self::DimensionAngleSectorUnread => "dimension.angle-sector-unread",
             Self::DimensionAngleQuadrantAssumed => "dimension.angle-quadrant-assumed",
             Self::FeatureEdgeOperandIntervalAssumed => "feature.edge-operand-interval-assumed",
@@ -2582,6 +2584,7 @@ impl F3dLossCode {
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
+            | Self::DimensionFrameUnread
             | Self::DimensionAngleSectorUnread
             | Self::DimensionAngleQuadrantAssumed
             | Self::FeatureEdgeOperandIntervalAssumed
@@ -3360,6 +3363,7 @@ impl F3dLossCode {
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
+            | Self::DimensionFrameUnread
             | Self::DimensionAngleSectorUnread
             | Self::DimensionAngleQuadrantAssumed
             | Self::FeatureEdgeOperandIntervalAssumed
@@ -4315,6 +4319,7 @@ mod tests {
                 "parameter.driven-flag-assumed",
                 "parameter.companion-payload-assumed",
                 "dimension.frame-interval-assumed",
+                "dimension.frame-unread",
                 "dimension.angle-sector-unread",
                 "dimension.angle-quadrant-assumed",
                 "feature.edge-operand-interval-assumed",
