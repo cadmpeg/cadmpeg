@@ -2982,11 +2982,13 @@ pub(crate) struct ContainedPath {
     pub(crate) owner_record_indices: Vec<u64>,
 }
 
-/// The records that a component path of this document names, in order.
+/// The records of this document that a component path names, in order. The
+/// path of a whole linked design also names the root component of that design.
 pub(crate) fn local_component_path(body: &[u8]) -> Option<Vec<u64>> {
     let (members, _) = occurrence_path_members(body)?;
     members
         .iter()
+        .filter(|(member, _)| cross_document_target(member, ROOT_COMPONENT_TYPE_GUID).is_none())
         .map(|(member, _)| member.local().map(|(target, _)| target))
         .collect()
 }

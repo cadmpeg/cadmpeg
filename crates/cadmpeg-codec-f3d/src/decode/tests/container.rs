@@ -381,7 +381,11 @@ fn a_zero_pair_body_map_classifies_the_blob_it_names_and_selects_no_body() {
     );
     assert_eq!(
         selected(&blobs, "BREP.other.smb", &[("BREP.other.smb", other)]),
-        unclassified
+        (
+            vec!["BREP.model.smbh".to_string(), "BREP.other.smb".to_string()],
+            vec![F3dLossCode::BodyMapUnread.kind()]
+        ),
+        "a carrier that does not read may name the entry"
     );
     assert_eq!(
         selected(&[], "BREP.other.smbh", &[("BREP.other.smbh", other)]),

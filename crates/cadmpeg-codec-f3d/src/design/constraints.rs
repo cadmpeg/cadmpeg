@@ -707,7 +707,7 @@ fn exact_text_relation(
             }
             let mut glyphs = Vec::new();
             for source in glyph_transforms {
-                let Some(glyph) = super::components::neutral_affine(source.rows()) else {
+                let Some(glyph) = super::components::neutral_motion(source.rows()) else {
                     return Ok(None);
                 };
                 glyphs.push(glyph);

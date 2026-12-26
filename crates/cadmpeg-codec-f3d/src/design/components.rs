@@ -2635,14 +2635,22 @@ impl ComponentInserts {
     }
 }
 
+/// The millimetre transform of a stored motion, which no other pose follows.
+pub(crate) fn neutral_motion(
+    transform: impl Into<[[f64; 4]; 4]>,
+) -> Option<cadmpeg_ir::transform::Transform> {
+    cadmpeg_ir::transform::Transform::from_matrix(transform.into())?
+        .scaled_translation(PositiveReal::new(LEN_TO_MM)?)
+}
+
+/// The millimetre pose of a stored placement in a chain of placements.
 pub(crate) fn neutral_affine(
     transform: impl Into<[[f64; 4]; 4]>,
 ) -> Option<cadmpeg_ir::transform::Transform> {
     let rows = transform.into();
-    let in_range = |row: &[f64; 4]| row[3].abs() <= LARGEST_CHAINED_TRANSLATION;
-    cadmpeg_ir::transform::Transform::from_matrix(rows)
-        .filter(|_| rows.iter().all(in_range))?
-        .scaled_translation(PositiveReal::new(LEN_TO_MM)?)
+    rows.iter()
+        .all(|row| row[3].abs() <= LARGEST_CHAINED_TRANSLATION)
+        .then(|| neutral_motion(rows))?
 }
 
 pub(crate) fn neutral_transform(
