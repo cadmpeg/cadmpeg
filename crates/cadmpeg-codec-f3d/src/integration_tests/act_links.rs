@@ -70,6 +70,7 @@ fn a_damaged_act_segment_is_given_up_and_the_geometry_decodes() {
 
 #[test]
 fn a_contradictory_act_row_costs_only_that_row() {
+    type Damage<'a> = &'a dyn Fn(&mut [u8], usize, usize);
     let find = |bytes: &[u8], from: usize, needle: &[u8]| {
         let tail = &bytes[from..];
         from + tail
@@ -79,7 +80,7 @@ fn a_contradictory_act_row_costs_only_that_row() {
     };
     // The change group keeps its own key when its row is lost, so only a
     // contradiction about the group itself costs the entity.
-    let cases: [(&dyn Fn(&mut [u8], usize, usize), [usize; 3]); 4] = [
+    let cases: [(Damage<'_>, [usize; 3]); 4] = [
         // The reference to record 9 names record 99.
         (
             &|bytes, table, _| {
