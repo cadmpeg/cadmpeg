@@ -32,7 +32,7 @@ SHARED = ('.cargo/config.toml', '.gitattributes', 'Cargo.lock', 'Cargo.toml', 'c
           'scripts/ci_cargo.py', 'scripts/ci_codec_families.py',
           'scripts/ci_crate_reuse.py', 'scripts/ci_rustc_lock.py')
 CODECS = (
-    'alibre', 'catia', 'creo', 'edrawings', 'f3d', 'freecad', 'iges',
+    '3dxml', 'alibre', 'catia', 'creo', 'edrawings', 'f3d', 'freecad', 'iges',
     'inventor', 'ironcad', 'nx', 'onshape', 'pvz', 'rhino', 'sat',
     'shapr3d', 'sldprt', 'solidcraft', 'solidedge', 'vwx', 'xt',
 )

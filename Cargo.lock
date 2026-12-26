@@ -251,6 +251,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-3dxml"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+]
+
+[[package]]
 name = "cadmpeg-codec-alibre"
 version = "0.7.17"
 dependencies = [
@@ -756,6 +768,7 @@ name = "cadmpeg-registry"
 version = "0.7.17"
 dependencies = [
  "cadmpeg-asm",
+ "cadmpeg-codec-3dxml",
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-creo",

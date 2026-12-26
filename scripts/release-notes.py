@@ -98,6 +98,7 @@ AREAS = {
     "shapr": "Shapr3D",
     "vwx": "Vectorworks",
     "vectorworks": "Vectorworks",
+    "3dxml": "3DXML",
     "nx": "NX",
     "rhino": "Rhino",
     "catia": "CATIA",

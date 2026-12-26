@@ -149,3 +149,9 @@ id = "vwx"
 names = ["VwxCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls VwxCodec directly"
+
+[[crate]]
+id = "3dxml"
+names = ["ThreeDxmlCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls ThreeDxmlCodec directly"
