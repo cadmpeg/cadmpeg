@@ -161,7 +161,7 @@ pub(crate) fn project_local_components_with_types(
                     }),
                 )?;
                 if pose.is_some() {
-                    projector.current_poses.push(&root.id);
+                    projector.current_poses.insert(&root.id);
                     projector
                         .path_poses
                         .applied_instances
@@ -444,7 +444,7 @@ struct Projector<'a> {
     parents: BTreeMap<String, OccurrenceId>,
     unplaced: BTreeMap<Unplaced, NamedRecords>,
     rejected: BTreeSet<&'a str>,
-    current_poses: Vec<&'a str>,
+    current_poses: BTreeSet<&'a str>,
     operation_current_poses: usize,
     path_poses: PathPoseOutcome,
     chain_findings: paths::ChainFindings<'a>,
@@ -684,7 +684,7 @@ impl<'a> Projector<'a> {
             parents: BTreeMap::new(),
             unplaced: BTreeMap::new(),
             rejected: BTreeSet::new(),
-            current_poses: Vec::new(),
+            current_poses: BTreeSet::new(),
             operation_current_poses: 0,
             path_poses: PathPoseOutcome::default(),
             chain_findings: paths::chain_findings(
@@ -762,7 +762,7 @@ impl<'a> Projector<'a> {
             return;
         }
         occurrence.transform = Some(pose);
-        self.current_poses.push(&carrier.id);
+        self.current_poses.insert(&carrier.id);
         self.operation_current_poses += 1;
     }
 
@@ -963,7 +963,7 @@ impl<'a> Projector<'a> {
             let current_pose = self.current_pose(carrier);
             let transform = match current_pose {
                 Some(pose) => {
-                    self.current_poses.push(&carrier.id);
+                    self.current_poses.insert(&carrier.id);
                     pose.transform.map_or(
                         IDENTITY,
                         cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
@@ -1517,7 +1517,7 @@ impl<'a> Projector<'a> {
                     if let Some(local) = self.path_local_pose(key, rows)? {
                         self.set_path_pose(key, local);
                     } else {
-                        if let Some(path) = paths.first() {
+                        for path in paths {
                             self.path_poses.unresolved.push(&path.id);
                         }
                         self.path_poses
@@ -1902,24 +1902,11 @@ impl<'a> Projector<'a> {
             .iter()
             .filter(|carrier| {
                 paths::current_pose(carrier, &self.chain_findings.superseded).is_some()
-                    && !self.current_poses.contains(&carrier.id.as_str())
+                    && !self.current_poses.contains(carrier.id.as_str())
                     && !self.path_poses.applied_carriers.contains(&carrier.id)
             })
             .map(|carrier| carrier.id.as_str())
             .collect::<NamedRecords>();
-        let held_poses = || {
-            self.sources.occurrences.iter().filter(|carrier| {
-                paths::current_pose(carrier, &self.chain_findings.superseded).is_some()
-            })
-        };
-        let applied_poses = held_poses()
-            .filter(|carrier| self.path_poses.applied_carriers.contains(&carrier.id))
-            .count();
-        if self.current_poses.len() + applied_poses > held_poses().count() {
-            return Err(cadmpeg_core::CodecError::malformed(
-                "Fusion Design placed more current poses than its carriers hold",
-            ));
-        }
         let fallback_owners = self
             .sources
             .body_bindings
@@ -2027,7 +2014,7 @@ impl<'a> Projector<'a> {
         if !self.path_poses.unresolved.is_empty() {
             losses.push(F3dLossCode::LocalOccurrencePathPoseUnresolved.note_records(
                 &self.path_poses.unresolved,
-                "component-path carrier(s) name no unique expanded local occurrence; they are not applied.",
+                "component-path carrier(s) name no unique expanded local occurrence, or their pose gives no finite placement; they are not applied.",
             ));
         }
         for (supersession, carriers) in &self.path_poses.superseded {
