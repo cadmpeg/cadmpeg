@@ -30,7 +30,7 @@ fn cylinder_payload() -> Vec<u8> {
 }
 
 fn carrier_point(bytes: &[u8], index: usize, uv: [f64; 2]) -> Option<Point3> {
-    with_carrier(bytes, index, &BTreeMap::new(), |carrier, _| {
+    with_carrier(bytes, index, &BTreeMap::new(), |carrier, _, _| {
         let carrier = carrier?;
         carrier.evaluate(carrier.point(uv))
     })
@@ -40,7 +40,7 @@ fn with_carrier<T>(
     bytes: &[u8],
     index: usize,
     tensors: &BTreeMap<usize, NurbsSurface>,
-    check: impl FnOnce(Option<Carrier<'_>>, &mut LaneRefusals) -> T,
+    check: impl FnOnce(Option<Carrier<'_>>, &mut LaneRefusals, &BTreeSet<usize>) -> T,
 ) -> T {
     let records = consolidated_records(bytes);
     let source = Source {
@@ -63,7 +63,8 @@ fn with_carrier<T>(
     let carriers = BTreeMap::new();
     let mut refusal = LaneRefusals::new();
     let carrier = source.carrier(&ir, index, &carriers, &mut refusal);
-    check(carrier, &mut refusal)
+    let referenced = source.referenced_tensors.borrow();
+    check(carrier, &mut refusal, &referenced)
 }
 
 #[test]
@@ -94,7 +95,7 @@ fn a_copy_of_a_base_that_is_not_a_spline_is_reported() {
     ]));
     frame(&mut bytes, 0x3d, &copy);
 
-    let codes = with_carrier(&bytes, 1, &BTreeMap::new(), |carrier, refusal| {
+    let codes = with_carrier(&bytes, 1, &BTreeMap::new(), |carrier, refusal, _| {
         assert!(carrier.is_none());
         let notes = refusal.take_notes().into_iter();
         notes.map(|note| note.code).collect::<Vec<_>>()
@@ -136,8 +137,9 @@ fn a_directrix_along_a_spline_parameter_is_exact() {
     .expect("surface");
 
     let tensors = BTreeMap::from([(tensor_at, tensor.clone())]);
-    with_carrier(&bytes, 0, &tensors, |carrier, refusal| {
+    with_carrier(&bytes, 0, &tensors, |carrier, refusal, referenced| {
         let carrier = carrier.expect("sweep");
+        assert_eq!(*referenced, BTreeSet::from([tensor_at]));
         assert!(matches!(carrier, Carrier::OwnedTensor(_)));
         assert!(refusal.take_notes().is_empty());
         let point = carrier.evaluate(carrier.point([1.25, 0.5])).expect("point");

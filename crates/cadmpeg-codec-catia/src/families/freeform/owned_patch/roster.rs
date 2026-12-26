@@ -294,6 +294,22 @@ mod tests {
             assert!(members(ctx, &bad, &sources, &records, &mut refusal)
                 .expect("valid fixture roster")
                 .is_empty());
+        });
+    }
+
+    #[test]
+    fn a_body_whose_roster_does_not_resolve_is_reported() {
+        let bytes = [
+            0xb2, 0x03, 0x65, 4, 5, 0x81, 0x03, 0x05, 0x0d, 0xb2, 0x03, 0x60, 2, 5, 0x81, 0x03,
+            0xa5, 0x03, 0x61, 9, 0, 0, 0, 5, 0x18, 2, 0, 3, 0x06, 4, 0, 0x21, 3,
+        ];
+        let sources = [vec![SourceExtent::whole(&bytes)]];
+        let records = crate::wire::records::consolidated_records(&bytes);
+        crate::test_support::with_service_context(|ctx| {
+            let mut refusal = LaneRefusals::new();
+            let found =
+                members(ctx, &bytes, &sources, &records, &mut refusal).expect("a readable stream");
+            assert!(found.is_empty());
             let codes = refusal.take_notes().into_iter().map(|note| note.code);
             assert_eq!(
                 codes.collect::<Vec<_>>(),

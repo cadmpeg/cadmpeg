@@ -4655,9 +4655,15 @@ mod tests {
     fn a_pool_record_without_a_carrier_is_reported() {
         let mut overflowing_guide = crate::test_support::test_a5a8::a5_guide_curve_stream();
         let derivatives = overflowing_guide.len() - 48 - 2 * 96;
-        overflowing_guide[derivatives..derivatives + 8].copy_from_slice(&f64::MAX.to_le_bytes());
-        overflowing_guide[derivatives - 96..derivatives - 88]
-            .copy_from_slice(&f64::MAX.to_le_bytes());
+        let first_site = derivatives - 96;
+        for (at, value) in [
+            (first_site, f64::MAX),
+            (first_site + 24, f64::MAX),
+            (first_site + 32, 1.0),
+            (derivatives, f64::MAX),
+        ] {
+            overflowing_guide[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
         for (bytes, code) in [
             (
                 crate::test_support::test_b2::b2_offset_support_stream_for([0.0, 0.0, 1.0, 1.0]),

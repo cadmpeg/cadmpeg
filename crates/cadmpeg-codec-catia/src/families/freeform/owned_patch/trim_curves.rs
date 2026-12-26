@@ -281,6 +281,22 @@ mod tests {
     }
 
     #[test]
+    fn a_sphere_circle_trim_is_a_great_circle() {
+        let circle = sphere_circle(&sphere_trim(false, 0.75, 1.0), 2.0).expect("sphere trim");
+        let Some(PcurveGeometry::SphericalGreatCircle(great)) = circle.pcurve() else {
+            panic!("a great circle");
+        };
+        for (value, expected) in [
+            (great.azimuth_origin(), 0.0),
+            (great.azimuth_rate(), 0.5),
+            (great.plane_phase(), 0.55),
+            (great.plane_slope(), 0.75),
+        ] {
+            assert!((value.get() - expected).abs() < 1.0e-12, "{great:?}");
+        }
+    }
+
+    #[test]
     fn reversed_principal_sphere_circle_uses_the_affine_station_map() {
         let circle = sphere_circle(&sphere_trim(false, 0.75, -1.0), 2.0)
             .expect("reversed principal sphere expression");

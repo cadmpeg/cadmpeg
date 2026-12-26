@@ -217,20 +217,19 @@ fn a_revolved_circle_centered_on_the_axis_is_a_sphere() {
     let resolved =
         crate::families::b2::records::b2_resolved_revolutions_from_records(&bytes, &records);
     assert_eq!(resolved.len(), 1);
-    let mut ir = CadIr::empty();
     let bindings = with_admission(|admission| {
         super::super::append_consolidated_revolutions(
-            &mut ir,
+            &mut CadIr::empty(),
             &mut AnnotationBuilder::<()>::default(),
             &resolved,
             admission,
         )
     })
     .expect("append consolidated revolutions");
-    assert_eq!(bindings.len(), 1);
-    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)) =
-        &ir.geometry.surfaces[0].geometry
-    else {
+    let [binding] = bindings.as_slice() else {
+        panic!("the admitted revolution converts to one sphere");
+    };
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)) = &binding.geometry else {
         panic!("the revolution is a sphere");
     };
     assert_eq!(sphere.radius().get(), 3.0);
