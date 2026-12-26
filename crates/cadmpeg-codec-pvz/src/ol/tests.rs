@@ -404,8 +404,8 @@ fn a_line_group_in_the_surface_stream_is_counted_not_triangulated() {
     assert_eq!(
         losses(&geometry),
         [
-            PvzLossCode::TessellationPatchFields.kind(),
             PvzLossCode::TessellationRecordsUndecoded.kind(),
+            PvzLossCode::TessellationPatchFields.kind(),
         ]
     );
 }
