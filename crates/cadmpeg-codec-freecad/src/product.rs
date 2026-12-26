@@ -1069,14 +1069,22 @@ fn project(
             ),
         });
     }
-    let shape_owners = properties
+    let tessellation_ids = tessellations
+        .iter()
+        .map(|tessellation| tessellation.id.as_str())
+        .collect::<HashSet<_>>();
+    let mesh_owners = properties
         .iter()
         .filter(|property| {
-            ((property.name == "Shape" && property.type_name == "Part::PropertyPartShape")
-                || property.type_name == "Mesh::PropertyMeshKernel")
-                && !property.side_entries().is_empty()
+            property.type_name == "Mesh::PropertyMeshKernel"
+                && tessellation_ids.contains(format!("{}:mesh", property.id).as_str())
         })
         .map(|property| property.owner.as_str())
+        .collect::<HashSet<_>>();
+    let shape_owners = bodies_by_owner
+        .keys()
+        .chain(&mesh_owners)
+        .copied()
         .collect::<HashSet<_>>();
     let mut charged_links = HashSet::new();
     let mut transforms = HashMap::new();
@@ -1240,8 +1248,10 @@ fn project(
                     None => document,
                 };
                 external_definition(&mut externals, document)?
-            } else if let Some(prototype) =
-                resolved.object.as_deref().filter(|object| !dropped_link(object))
+            } else if let Some(prototype) = resolved
+                .object
+                .as_deref()
+                .filter(|object| !dropped_link(object))
             {
                 definition_id(prototype)?
             } else {
@@ -1358,18 +1368,6 @@ fn project(
         });
     }
 
-    let tessellation_ids = tessellations
-        .iter()
-        .map(|tessellation| tessellation.id.as_str())
-        .collect::<HashSet<_>>();
-    let mesh_owners = properties
-        .iter()
-        .filter(|property| {
-            property.type_name == "Mesh::PropertyMeshKernel"
-                && tessellation_ids.contains(format!("{}:mesh", property.id).as_str())
-        })
-        .map(|property| property.owner.as_str())
-        .collect::<HashSet<_>>();
     let with_geometry = definitions
         .iter()
         .filter(|d| !d.bodies.is_empty() || !d.instance_bodies.is_empty())
@@ -1613,10 +1611,12 @@ fn linked_prototype(
         }
     }
     if !links.active.insert(record.object.clone()) {
-        links.losses.push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
-            "link {} has a cyclic content chain; no content is selected",
-            record.object
-        )));
+        links
+            .losses
+            .push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
+                "link {} has a cyclic content chain; no content is selected",
+                record.object
+            )));
         return Ok(ResolvedPrototype {
             object: None,
             transform: Prototype::Unknown(record.object.clone()),
@@ -1664,40 +1664,53 @@ fn compose_prototype(
     }
 
     let target = records.get(prototype).copied();
+    let own_shape = placements.shape_owners.contains(prototype);
     let mut nested = Prototype::At(Transform::identity());
     let mut scale = [1.0; 3];
     if let Some(target) = target {
-        let array = copies::is_link_array(target);
-        if array {
-            links.losses.push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
-                "link {} targets array link {prototype}; its target definition is retained, \
-                 and the content chain does not state its copies",
-                record.object
-            )));
+        let unstated = if own_shape {
+            None
+        } else if copies::is_link_array(target) {
+            Some("array link")
+        } else if target.linked_subelements().is_empty() {
+            None
+        } else {
+            Some("subelement link")
+        };
+        if let Some(kind) = unstated {
+            links
+                .losses
+                .push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
+                    "link {} targets {kind} {prototype}; its target definition is retained, \
+                 and the content chain does not state its content",
+                    record.object
+                )));
         }
-        if matches!(target.node, ProductNode::Occurrence(_))
-            && !placements.shape_owners.contains(prototype)
-        {
+        if matches!(target.node, ProductNode::Occurrence(_)) && !own_shape {
             let content = linked_prototype(ctx, target, records, placements, links)?;
             links.depth += 1;
             nested = content.transform;
             resolved.cacheable = !follows || content.cacheable;
-            if !array {
+            if unstated.is_none() {
                 resolved.object = content.object;
                 scale = target.scale().unwrap_or([1.0; 3]);
             }
             if target.external_document().is_some() {
-                links.losses.push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
-                    "link {} targets external link {prototype}; no local content is selected",
-                    record.object
-                )));
+                links
+                    .losses
+                    .push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
+                        "link {} targets external link {prototype}; no local content is selected",
+                        record.object
+                    )));
             }
         }
     } else if !placements.objects.contains_key(prototype) {
-        links.losses.push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
-            "link {} targets missing object {prototype}; no content is selected",
-            record.object
-        )));
+        links
+            .losses
+            .push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
+                "link {} targets missing object {prototype}; no content is selected",
+                record.object
+            )));
     }
     if !follows {
         return Ok(resolved);
@@ -1717,7 +1730,9 @@ fn compose_prototype(
         resolved.transform = Prototype::Unknown(prototype.to_owned());
         return Ok(resolved);
     }
+    // The bodies of an own shape are in the frame of its root location, which `placed` holds.
     let placement = target
+        .filter(|_| !own_shape)
         .and_then(ProductNodeRecord::local_transform)
         .map(FiniteFrame::transform)
         .or_else(|| placements.placed.get(prototype).copied())

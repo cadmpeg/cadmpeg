@@ -67,18 +67,17 @@ fn definition<'a>(result: &'a DecodeResult, name: &str) -> &'a ProductDefinition
 fn assert_use(result: &DecodeResult, name: &str, prototype: &str, expected: [[f64; 4]; 3]) {
     let occurrence = occurrence(result, name);
     assert_eq!(occurrence.prototype, definition(result, prototype).id);
-    let actual = occurrence.transform.expect("stated transform").affine_rows();
+    let actual = occurrence
+        .transform
+        .expect("stated transform")
+        .affine_rows();
     for (actual, expected) in actual.iter().flatten().zip(expected.iter().flatten()) {
         assert!((actual - expected).abs() < EPS_TRANSFORM, "{name}");
     }
 }
 
 fn translation([x, y, z]: [f64; 3]) -> [[f64; 4]; 3] {
-    [
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, y],
-        [0.0, 0.0, 1.0, z],
-    ]
+    [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]]
 }
 
 fn has_loss(result: &DecodeResult, code: FreecadLossCode) -> bool {
@@ -97,7 +96,11 @@ fn two_links_select_the_shape_and_keep_the_middle_transform_policy() {
                         "App::Link",
                         linked("Shape", [distance, 0.0, 0.0], follows),
                     ),
-                    ("Outer", "App::Link", linked("Inner", [0.0, 20.0, 0.0], true)),
+                    (
+                        "Outer",
+                        "App::Link",
+                        linked("Inner", [0.0, 20.0, 0.0], true),
+                    ),
                     (
                         "Override",
                         "App::Link",
@@ -129,9 +132,21 @@ fn three_links_use_one_content_definition_and_each_placement_once() {
     for reverse in [false, true] {
         let mut objects = vec![
             ("Shape", "Part::Feature", source()),
-            ("Inner", "App::Link", linked("Shape", [10.0, 0.0, 0.0], true)),
-            ("Middle", "App::Link", linked("Inner", [0.0, 20.0, 0.0], true)),
-            ("Outer", "App::Link", linked("Middle", [0.0, 0.0, 30.0], true)),
+            (
+                "Inner",
+                "App::Link",
+                linked("Shape", [10.0, 0.0, 0.0], true),
+            ),
+            (
+                "Middle",
+                "App::Link",
+                linked("Inner", [0.0, 20.0, 0.0], true),
+            ),
+            (
+                "Outer",
+                "App::Link",
+                linked("Middle", [0.0, 0.0, 30.0], true),
+            ),
         ];
         if reverse {
             objects.reverse();
@@ -164,7 +179,11 @@ fn a_link_chain_keeps_a_parts_member_occurrences() {
                     ],
                 ),
                 ("Inner", "App::Link", linked("Part", [10.0, 0.0, 0.0], true)),
-                ("Outer", "App::Link", linked("Inner", [0.0, 20.0, 0.0], true)),
+                (
+                    "Outer",
+                    "App::Link",
+                    linked("Inner", [0.0, 20.0, 0.0], true),
+                ),
             ],
             &payloads(),
         );
@@ -192,7 +211,10 @@ fn a_middle_scale_composes_between_its_rotation_and_the_next_placement() {
     inner[1] = Frame::new([10.0, 0.0, 0.0], true).property("LinkPlacement");
     inner.push(r#"<Property name="ScaleVector" type="App::PropertyVector"><PropertyVector valueX="2" valueY="3" valueZ="4"/></Property>"#.to_owned());
     let mut outer = linked("Inner", [0.0, 20.0, 0.0], true);
-    outer.push(r#"<Property name="Scale" type="App::PropertyFloat"><Float value="2"/></Property>"#.to_owned());
+    outer.push(
+        r#"<Property name="Scale" type="App::PropertyFloat"><Float value="2"/></Property>"#
+            .to_owned(),
+    );
     let result = decode_result(
         &[
             ("Shape", "Part::Feature", source()),
@@ -235,7 +257,11 @@ fn a_link_to_an_array_keeps_the_empty_definition_and_reports_the_unresolved_copi
         let mut entries = payloads();
         let mut objects = vec![
             ("Shape", "Part::Feature", source()),
-            ("Outer", "App::Link", linked("Array", [0.0, 20.0, 0.0], true)),
+            (
+                "Outer",
+                "App::Link",
+                linked("Array", [0.0, 20.0, 0.0], true),
+            ),
         ];
         if expanded {
             array.push(link_list_property("ElementList", &["First", "Second"]));
@@ -297,8 +323,16 @@ fn a_link_cycle_has_no_transform_or_guessed_content() {
     let result = decode_result(
         &[
             ("Shape", "Part::Feature", source()),
-            ("First", "App::Link", linked("Second", [1.0, 0.0, 0.0], true)),
-            ("Second", "App::Link", linked("First", [0.0, 2.0, 0.0], true)),
+            (
+                "First",
+                "App::Link",
+                linked("Second", [1.0, 0.0, 0.0], true),
+            ),
+            (
+                "Second",
+                "App::Link",
+                linked("First", [0.0, 2.0, 0.0], true),
+            ),
             ("Entry", "App::Link", linked("First", [0.0, 0.0, 3.0], true)),
         ],
         &payloads(),
@@ -317,13 +351,11 @@ fn a_link_cycle_has_no_transform_or_guessed_content() {
         assert!(prototype.bodies.is_empty());
         assert!(prototype.occurrences.is_empty());
     }
-    assert!(
-        !charged_kind(
-            &result.report().losses,
-            &cadmpeg_ir::unknown::part::record_unreadable_kind()
-        )
-        .is_empty()
-    );
+    assert!(!charged_kind(
+        &result.report().losses,
+        &cadmpeg_ir::unknown::part::record_unreadable_kind()
+    )
+    .is_empty());
     assert_valid_document(result.ir());
 }
 
@@ -340,7 +372,11 @@ fn a_chain_to_a_missing_or_external_object_selects_no_local_shape() {
             &[
                 ("Shape", "Part::Feature", source()),
                 ("Inner", "App::Link", inner),
-                ("Outer", "App::Link", linked("Inner", [0.0, 20.0, 0.0], true)),
+                (
+                    "Outer",
+                    "App::Link",
+                    linked("Inner", [0.0, 20.0, 0.0], true),
+                ),
             ],
             &payloads(),
         );
@@ -360,7 +396,10 @@ fn a_chain_to_a_missing_or_external_object_selects_no_local_shape() {
         assert!(prototype.bodies.is_empty());
         assert!(prototype.occurrences.is_empty());
         assert_eq!(
-            outer.transform.expect("stored chain placement").affine_rows(),
+            outer
+                .transform
+                .expect("stored chain placement")
+                .affine_rows(),
             translation([10.0, 20.0, 0.0])
         );
         assert!(has_loss(
@@ -379,7 +418,11 @@ fn an_unknown_middle_placement_keeps_the_content_unplaced() {
         &[
             ("Shape", "Part::Feature", source()),
             ("Inner", "App::Link", inner),
-            ("Outer", "App::Link", linked("Inner", [0.0, 20.0, 0.0], true)),
+            (
+                "Outer",
+                "App::Link",
+                linked("Inner", [0.0, 20.0, 0.0], true),
+            ),
         ],
         &payloads(),
     );
@@ -388,25 +431,54 @@ fn an_unknown_middle_placement_keeps_the_content_unplaced() {
         assert_eq!(occurrence.prototype, definition(&result, "Shape").id);
         assert_eq!(occurrence.transform, None);
     }
-    assert!(
-        !charged_kind(
-            &result.report().losses,
-            &cadmpeg_ir::unknown::part::record_unreadable_kind()
-        )
-        .is_empty()
-    );
+    assert!(!charged_kind(
+        &result.report().losses,
+        &cadmpeg_ir::unknown::part::record_unreadable_kind()
+    )
+    .is_empty());
     assert_valid_document(result.ir());
 }
 
-#[test]
-fn a_link_chain_stops_at_a_links_own_shape() {
+fn own_shape_link(root: f64) -> (Vec<String>, Vec<(String, Vec<u8>)>) {
     let mut own = linked("Shape", [10.0, 0.0, 0.0], true);
     own.push(shape("Own"));
     let mut entries = payloads();
     entries.push((
         "Own.Shape.brp".to_owned(),
-        located_vertex(&Frame::new([10.0, 0.0, 0.0], false), [2.0, 0.0, 0.0]).into_bytes(),
+        located_vertex(&Frame::new([root, 0.0, 0.0], false), [2.0, 0.0, 0.0]).into_bytes(),
     ));
+    (own, entries)
+}
+
+#[test]
+fn a_link_chain_stops_at_a_links_own_shape_and_uses_its_root_location() {
+    for root in [10.0, 15.0] {
+        let (own, entries) = own_shape_link(root);
+        let result = decode_result(
+            &[
+                ("Shape", "Part::Feature", source()),
+                ("Own", "App::Link", own),
+                ("Outer", "App::Link", linked("Own", [0.0, 20.0, 0.0], true)),
+            ],
+            &entries,
+        );
+        assert_use(&result, "Outer", "Own", translation([root, 20.0, 0.0]));
+        assert_eq!(definition(&result, "Own").bodies.len(), 1);
+        assert_ne!(
+            definition(&result, "Own").bodies,
+            definition(&result, "Shape").bodies
+        );
+        assert_valid_document(result.ir());
+    }
+}
+
+#[test]
+fn a_link_to_an_array_with_its_own_shape_reports_no_unresolved_content() {
+    let (mut own, entries) = own_shape_link(15.0);
+    own.push(
+        r#"<Property name="ElementCount" type="App::PropertyIntegerConstraint"><Integer value="2"/></Property>"#
+            .to_owned(),
+    );
     let result = decode_result(
         &[
             ("Shape", "Part::Feature", source()),
@@ -415,12 +487,37 @@ fn a_link_chain_stops_at_a_links_own_shape() {
         ],
         &entries,
     );
-    assert_use(&result, "Outer", "Own", translation([10.0, 20.0, 0.0]));
+    assert_use(&result, "Outer", "Own", translation([15.0, 20.0, 0.0]));
     assert_eq!(definition(&result, "Own").bodies.len(), 1);
-    assert_ne!(
-        definition(&result, "Own").bodies,
-        definition(&result, "Shape").bodies
+    assert!(!has_loss(
+        &result,
+        FreecadLossCode::FeatureLinkContentUnresolved
+    ));
+    assert_valid_document(result.ir());
+}
+
+#[test]
+fn an_empty_shape_of_a_middle_link_does_not_hide_the_content() {
+    let mut inner = linked("Shape", [10.0, 0.0, 0.0], true);
+    inner.push(shape("Inner"));
+    let mut entries = payloads();
+    entries.push((
+        "Inner.Shape.brp".to_owned(),
+        b"CASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 0\n*".to_vec(),
+    ));
+    let result = decode_result(
+        &[
+            ("Shape", "Part::Feature", source()),
+            ("Inner", "App::Link", inner),
+            (
+                "Outer",
+                "App::Link",
+                linked("Inner", [0.0, 20.0, 0.0], true),
+            ),
+        ],
+        &entries,
     );
+    assert_use(&result, "Outer", "Shape", translation([15.0, 20.0, 0.0]));
     assert_valid_document(result.ir());
 }
 
@@ -429,9 +526,21 @@ fn a_content_cycle_with_transform_following_disabled_keeps_the_stored_transforms
     for reverse in [false, true] {
         let mut objects = vec![
             ("Shape", "Part::Feature", source()),
-            ("First", "App::Link", linked("Second", [1.0, 0.0, 0.0], true)),
-            ("Second", "App::Link", linked("Third", [0.0, 2.0, 0.0], true)),
-            ("Third", "App::Link", linked("First", [0.0, 0.0, 3.0], false)),
+            (
+                "First",
+                "App::Link",
+                linked("Second", [1.0, 0.0, 0.0], true),
+            ),
+            (
+                "Second",
+                "App::Link",
+                linked("Third", [0.0, 2.0, 0.0], true),
+            ),
+            (
+                "Third",
+                "App::Link",
+                linked("First", [0.0, 0.0, 3.0], false),
+            ),
         ];
         if reverse {
             objects.reverse();
@@ -445,7 +554,10 @@ fn a_content_cycle_with_transform_following_disabled_keeps_the_stored_transforms
             let occurrence = occurrence(&result, name);
             assert!(occurrence.prototype.as_str().ends_with(":unresolved"));
             assert_eq!(
-                occurrence.transform.expect("stored transform").affine_rows(),
+                occurrence
+                    .transform
+                    .expect("stored transform")
+                    .affine_rows(),
                 translation(position)
             );
         }
