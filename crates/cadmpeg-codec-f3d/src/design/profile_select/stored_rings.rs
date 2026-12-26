@@ -30,7 +30,7 @@ impl Entry {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Loop {
     pub(super) entries: Vec<Entry>,
     pub(super) outer: bool,
@@ -42,9 +42,17 @@ pub(super) struct StoredRegion {
 }
 
 impl StoredRegion {
+    /// Beside further regions, the first region can store its exterior loop
+    /// several times.
     pub(super) fn of_operand(region: &DesignSelectedRegion<'_>) -> Self {
+        let mut first = Vec::<Loop>::new();
+        for stored in operand_loops(&region.own) {
+            if region.atomic.is_empty() || !stored.outer || !first.contains(&stored) {
+                first.push(stored);
+            }
+        }
         Self {
-            first: operand_loops(&region.own),
+            first,
             further: region
                 .atomic
                 .iter()
