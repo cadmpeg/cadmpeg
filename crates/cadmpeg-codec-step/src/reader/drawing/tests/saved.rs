@@ -260,7 +260,7 @@ fn a_hidden_draughting_model_is_a_hidden_view() {
 fn a_default_view_is_a_source_setting_and_is_charged() {
     let result = saved(
         "#40=DRAUGHTING_MODEL('',(#14),#903);
-#41=DEFAULT_MODEL_GEOMETRIC_VIEW('View','',#14,#40,'','',#36,.F.);",
+#41=DEFAULT_MODEL_GEOMETRIC_VIEW('View',$,#14,#40,'View',$,#36,*);",
     );
     let view = only(&result);
     let settings = view.source_settings.iter();

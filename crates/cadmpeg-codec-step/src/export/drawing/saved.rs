@@ -143,7 +143,7 @@ impl<'a> Writer<'_, 'a> {
             }
             None => self.charges.reduced(drawing, NOT_LINKED),
         }
-        let base = format!("{},'',{camera},{model}", string(own));
+        let own = string(own);
         let shape = match definition {
             Some(definition) => {
                 let shapes = &self.b.definition_shapes;
@@ -155,9 +155,12 @@ impl<'a> Writer<'_, 'a> {
         match shape {
             Some(shape) => self.b.emitter.emit(
                 "DEFAULT_MODEL_GEOMETRIC_VIEW",
-                &format!("{base},'','',{shape},.F."),
+                &format!("{own},$,{camera},{model},{own},$,{shape},*"),
             ),
-            None => self.b.emitter.emit("MODEL_GEOMETRIC_VIEW", &base),
+            None => self.b.emitter.emit(
+                "MODEL_GEOMETRIC_VIEW",
+                &format!("{own},'',{camera},{model}"),
+            ),
         };
         let mut settings = drawing.source_settings.keys();
         let stated = settings.any(|key| key.as_str() == DEFAULT_VIEW);

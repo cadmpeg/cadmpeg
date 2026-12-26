@@ -155,6 +155,24 @@ fn a_default_and_a_hidden_view_read_back() {
         charged(&report, StepLossCode::DrawingReduced),
         Vec::<&str>::new()
     );
+    let (exchange, _) =
+        crate::test_support::with_service_context(text.as_bytes(), crate::parse::parse_inner)
+            .expect("exchange");
+    let defaults = exchange.entities("DEFAULT_MODEL_GEOMETRIC_VIEW");
+    let defaults = defaults.collect::<Vec<_>>();
+    let [(_, default)] = defaults.as_slice() else {
+        panic!("{defaults:#?}");
+    };
+    let values = &default.partials[0].parameters;
+    assert_eq!(values.len(), 8);
+    assert_eq!(values[4], values[0]);
+    for (index, value) in [
+        (1, crate::parse::Value::Omitted),
+        (5, crate::parse::Value::Omitted),
+        (7, crate::parse::Value::Derived),
+    ] {
+        assert_eq!(values[index], value, "attribute {index}");
+    }
     let back = read(&text);
     for (name, default, visible) in [("Default", true, None), ("Hidden", false, Some(false))] {
         let drawing = named(&back, name);
