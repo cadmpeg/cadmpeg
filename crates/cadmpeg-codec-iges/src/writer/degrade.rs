@@ -82,7 +82,7 @@ pub(super) fn synthesize_dropping(
     ir: &CadIr,
     version: crate::IgesVersion,
 ) -> Result<Synthesis, CodecError> {
-    let Parts {
+    let Dropped {
         parts,
         mut losses,
         split_bodies,
@@ -107,7 +107,7 @@ pub(super) fn synthesize_dropping(
     }
 }
 
-pub(super) struct Parts<'ir> {
+pub(super) struct Dropped<'ir> {
     documents: Vec<Cow<'ir, CadIr>>,
     pub(super) parts: Vec<super::WrittenPart>,
     pub(super) losses: Vec<LossNote>,
@@ -119,7 +119,7 @@ pub(super) fn parts_dropping<'ir>(
     token: NativeToken,
     ir: &'ir CadIr,
     version: crate::IgesVersion,
-) -> Result<Parts<'ir>, CodecError> {
+) -> Result<Dropped<'ir>, CodecError> {
     let (complete, mut dropped) = super::complete_topology(ctx, ir, version)?;
     let mut pending = vec![complete];
     let mut documents = Vec::new();
@@ -206,7 +206,7 @@ pub(super) fn parts_dropping<'ir>(
         );
         documents.push(Cow::Owned(empty));
     }
-    Ok(Parts {
+    Ok(Dropped {
         parts,
         losses: dropped,
         split_bodies,

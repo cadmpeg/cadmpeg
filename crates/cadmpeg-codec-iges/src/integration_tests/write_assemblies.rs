@@ -258,22 +258,24 @@ fn hidden_occurrences_are_blank_and_ascii_names_are_kept() {
                     .to_string()));
 }
 
+type Change = Box<dyn Fn(&mut CadIr)>;
+
 #[test]
 fn suppressed_occurrences_and_what_only_they_place_are_omitted() {
     // The occurrences that the file holds, and the definitions, where one
     // occurrence of the assembly is suppressed or one definition is inactive.
-    let suppress = |key: &'static str| {
-        move |ir: &mut CadIr| {
+    fn suppress(key: &'static str) -> Change {
+        Box::new(move |ir| {
             let id = occurrence_id(key);
             let mut occurrences = ir.model.occurrences.iter_mut();
             let occurrence = occurrences.find(|item| item.id == id).unwrap();
             occurrence.suppressed = Some(true);
-        }
-    };
-    let cases: [(Box<dyn Fn(&mut CadIr)>, usize, usize, usize); 4] = [
-        (Box::new(suppress("turned")), 2, 2, 1),
-        (Box::new(suppress("mirrored")), 3, 2, 1),
-        (Box::new(suppress("parent")), 0, 0, 1),
+        })
+    }
+    let cases: [(Change, usize, usize, usize); 4] = [
+        (suppress("turned"), 2, 2, 1),
+        (suppress("mirrored"), 3, 2, 1),
+        (suppress("parent"), 0, 0, 1),
         (
             Box::new(|ir| ir.model.product_definitions[2].active = Some(false)),
             1,

@@ -20,7 +20,6 @@ use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 
 struct Graph<'a> {
     definitions: BTreeMap<&'a ProductDefinitionId, &'a ProductDefinition>,
@@ -256,7 +255,8 @@ pub(super) fn synthesize(
         };
         let mut parameters = format!("{depth},{}H{name},{}", name.len(), members.len());
         for member in members {
-            write!(parameters, ",{}", reference_marker(member)).expect("String write");
+            parameters.push(',');
+            parameters.push_str(&reference_marker(member));
         }
         parameters.push(';');
         let index = writer.part.entities.len();
