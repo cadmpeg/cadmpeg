@@ -1,9 +1,60 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::collections::HashMap;
+use std::hash::Hash;
+
 use super::Builder;
 use crate::writer::{refs, string, Ref};
 
+/// The representations that hold what a usage names. ISO 10303-43
+/// `item_identified_representation_usage` UR1 and UR2 admit an item and a
+/// definition once in a representation, so a repeat goes to a further one.
+pub(super) struct Uses<K>(HashMap<K, usize>);
+
+impl<K> Default for Uses<K> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+impl<K: Eq + Hash> Uses<K> {
+    /// The number of the representation that takes a usage of `ends`.
+    pub(super) fn further<const N: usize>(&mut self, ends: [K; N]) -> usize {
+        let index = self.next(&ends);
+        self.0.extend(ends.map(|end| (end, index + 1)));
+        index
+    }
+
+    /// As [`Self::further`], or `None`, which uses nothing, where `most`
+    /// representations do not take it.
+    pub(super) fn place<const N: usize>(&mut self, ends: [K; N], most: usize) -> Option<usize> {
+        (self.next(&ends) < most).then(|| self.further(ends))
+    }
+
+    fn next(&self, ends: &[K]) -> usize {
+        let used = ends.iter().filter_map(|end| self.0.get(end).copied());
+        used.max().unwrap_or(0)
+    }
+}
+
 impl Builder<'_> {
+    /// Says which items of `representation` the shape aspect `aspect` is.
+    pub(super) fn emit_item_usage(&mut self, aspect: Ref, representation: Ref, items: &[Ref]) {
+        match items {
+            [item] => self.emitter.emit(
+                "GEOMETRIC_ITEM_SPECIFIC_USAGE",
+                &format!("'','',{aspect},{representation},{item}"),
+            ),
+            _ => self.emitter.emit(
+                "ITEM_IDENTIFIED_REPRESENTATION_USAGE",
+                &format!(
+                    "'','',{aspect},{representation},SET_REPRESENTATION_ITEM({})",
+                    refs(items)
+                ),
+            ),
+        };
+    }
+
     pub(super) fn emit_shape_representation(
         &mut self,
         name: &str,

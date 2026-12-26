@@ -648,7 +648,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         let mut group_bindings = BTreeMap::new();
         let mut occurrence_bindings = FastMap::default();
         for binding in &ir.model.appearance_bindings {
-            if binding.target.state.is_some() || binding.target.path.is_some() {
+            if binding.target.current().is_none() {
                 continue;
             }
             match &binding.target.entity {

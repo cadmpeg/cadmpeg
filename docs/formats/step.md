@@ -3924,7 +3924,9 @@ with no relationship and is reported.
 A value format is the one that the source states, or `NR2 x.y` with the digits
 of the written nominal as `x` and the decimals of the one presentation that
 depicts the dimension as `y`. The text of the source is not written where a
-presentation states other decimals.
+presentation states other decimals. An angle has no value format: its decimals
+are those of the shown degrees, and the nominal is in radians. The dimension
+reports the format.
 
 A presentation with one part is an annotation occurrence, and any other is a
 `DRAUGHTING_CALLOUT`. A leader with a path is a `LEADER_DIRECTED_CALLOUT`, and a

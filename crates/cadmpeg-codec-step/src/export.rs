@@ -88,6 +88,7 @@ impl<'a> StyleCacheKey<'a> {
     }
 }
 
+mod charges;
 mod closed_surfaces;
 mod drawing;
 mod edge_split;
@@ -764,6 +765,7 @@ pub(crate) struct Builder<'a> {
     length_unit: Option<Ref>,
     angle_unit: Option<Ref>,
     ratio_unit: Option<Ref>,
+    power_units: BTreeMap<u8, Ref>,
     geometry_emission_depth: usize,
     loose: LooseCarriers<'a>,
     construction_only: ownership::ConstructionOnly<'a>,
@@ -1553,6 +1555,7 @@ impl<'a> Builder<'a> {
             length_unit: None,
             angle_unit: None,
             ratio_unit: None,
+            power_units: BTreeMap::new(),
             geometry_emission_depth: 0,
             loose,
             construction_only,
@@ -1697,7 +1700,7 @@ impl<'a> Builder<'a> {
         self.emit_appearance_visibility();
         let drawings = drawing::Plan::of(self.ir, self.schema);
         let placements = self.emit_pmi(context, &drawings);
-        self.emit_drawings(drawings, &placements, context);
+        self.emit_drawings(drawings, &placements, &graph, context);
         for mesh in &self.ir.model.tessellations {
             if let cadmpeg_ir::tessellation::Meshed::Presentation { presentation } = &mesh.of {
                 if !self.pmi_step_refs.contains_key(presentation.as_str())
@@ -1913,7 +1916,7 @@ impl<'a> Builder<'a> {
                 continue;
             };
             let target = &binding.target;
-            if target.path.is_some() || target.state.is_some() {
+            if target.current().is_none() {
                 self.instance_appearance_bindings.insert(binding.id.clone());
                 continue;
             }
@@ -3136,6 +3139,20 @@ impl<'a> Builder<'a> {
                 "( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) )",
             )
         })
+    }
+
+    /// The unit of an area or a volume: the length unit to the power `exponent`.
+    fn emit_power_unit(&mut self, exponent: u8) -> Ref {
+        if let Some(unit) = self.power_units.get(&exponent) {
+            return *unit;
+        }
+        let length = self.emit_length_unit();
+        let element = self
+            .emitter
+            .emit("DERIVED_UNIT_ELEMENT", &format!("{length},{exponent}."));
+        let unit = self.emitter.emit("DERIVED_UNIT", &format!("({element})"));
+        self.power_units.insert(exponent, unit);
+        unit
     }
 
     fn emit_ratio_unit(&mut self) -> Ref {

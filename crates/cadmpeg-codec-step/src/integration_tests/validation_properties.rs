@@ -264,19 +264,21 @@ fn a_placed_body_or_an_ap203_edition_1_file_takes_no_measure() {
         named(&losses, StepLossCode::DeclaredMeasureNotWritten),
         ["declared measure 'synthetic:test:declared_measure#volume' is not written as a geometric validation property: AP203 edition 1 has no geometric validation property"]
     );
-    ir.geometry.bodies[0].transform = Some(
-        Transform::affine([
-            [1.0, 0.0, 0.0, 5.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ])
-        .expect("rigid translation"),
-    );
-    let (_, losses) = written_with_losses(&ir, StepSchema::Ap242Edition3);
-    assert_eq!(
-        named(&losses, StepLossCode::DeclaredMeasureNotWritten),
-        ["declared measure 'synthetic:test:declared_measure#volume' is not written as a geometric validation property: a target body is written in a placement"]
-    );
+    for side in [1.0, -1.0] {
+        ir.geometry.bodies[0].transform = Some(
+            Transform::affine([
+                [side, 0.0, 0.0, 5.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ])
+            .expect("a translation, or a mirror"),
+        );
+        let (_, losses) = written_with_losses(&ir, StepSchema::Ap242Edition3);
+        assert_eq!(
+            named(&losses, StepLossCode::DeclaredMeasureNotWritten),
+            ["declared measure 'synthetic:test:declared_measure#volume' is not written as a geometric validation property: a target body is written in a placement"]
+        );
+    }
 }
 
 #[test]

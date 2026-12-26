@@ -19,6 +19,7 @@ use cadmpeg_ir::CadIr;
 use super::dimensions::shows;
 use super::{DrawingPlacement, Plan, Writer};
 use crate::export::drawing::flat_placement;
+use crate::export::representations::Uses;
 use crate::geometry;
 use crate::loss::StepLossCode;
 use crate::options::StepSchema;
@@ -567,7 +568,7 @@ impl<'a> Writer<'_, 'a> {
         let mut targets = Vec::new();
         for target in &annotation.targets {
             let product = match &target.entity {
-                PmiTarget::Product { product } if target.path.is_none() => {
+                PmiTarget::Product { product } if target.current().is_some() => {
                     self.b.definition_shapes.get(product.as_str())
                 }
                 _ => None,
@@ -602,14 +603,10 @@ impl<'a> Writer<'_, 'a> {
             items: space.items,
             links: Vec::new(),
         }];
-        let mut by_item = HashMap::<Ref, usize>::new();
-        let mut by_definition = HashMap::<Ref, usize>::new();
+        let mut uses = Uses::default();
         for (item, definitions) in space.links {
             for definition in definitions {
-                let next = by_item.entry(item).or_default();
-                let of_definition = by_definition.entry(definition).or_default();
-                let index = (*next).max(*of_definition);
-                (*next, *of_definition) = (index + 1, index + 1);
+                let index = uses.further([item, definition]);
                 if index == models.len() {
                     models.push(Model::default());
                 }

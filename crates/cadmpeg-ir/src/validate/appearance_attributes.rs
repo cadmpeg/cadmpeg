@@ -142,7 +142,7 @@ pub(super) fn check_appearance_attributes_with<'ir>(
                     ),
                 );
             }
-            if binding.target.path.is_some() || binding.target.state.is_some() {
+            if binding.target.current().is_none() {
                 error(
                     findings,
                     owner,
