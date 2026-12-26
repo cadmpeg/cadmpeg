@@ -842,7 +842,7 @@ pub(crate) fn add_owned_states_pending(
         let empty_memo = FastSet::default();
         pending.arena.sweep(&winning_roots, &empty_memo);
         pending.outcome = PendingOutcome::Resident {
-            projection: read.projection,
+            projection: Box::new(read.projection),
             receipt,
         };
     } else {
