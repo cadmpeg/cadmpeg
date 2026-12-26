@@ -5,6 +5,7 @@ use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::math::Point3;
 
 use crate::curve::TwoChartPcurveSamples;
 use crate::decode::analytic::stored_samples::{chart_point, paired_points, EPS_STORED_SAMPLE};
@@ -16,6 +17,7 @@ const EPS_PARAMETER: f64 = 1.0e-10;
 const EPS_RESIDUAL: f64 = 1.0e-9;
 const EPS_CONE_RATIO: f64 = 1.0e-9;
 const EPS_TANGENT_RESIDUAL: f64 = 1.0e-6;
+const EPS_TANGENT_SLOPE: f64 = 1.0e-3;
 const EPS_VERTEX_STEP: f64 = 1.0e-12;
 const STEP_H: f64 = 1.0e-6;
 const EPS_SPLINE_AGREEMENT: f64 = 1.0e-7;
@@ -105,7 +107,26 @@ struct VariableSolve {
     parameter_axis: ParameterAxis,
     fixed: f64,
     guess: f64,
+    scale: f64,
     tangent: bool,
+}
+
+/// The point of `surface` at a chart position and its signed distance from `face`.
+fn residual_at(
+    ctx: &DecodeContext<'_>,
+    surface: &SurfaceGeometry,
+    face: &SolvedSurfaceGeometry,
+    parameter_axis: ParameterAxis,
+    [fixed, variable]: [f64; 2],
+) -> Result<Option<([f64; 3], f64)>, CodecError> {
+    let chart = match parameter_axis {
+        ParameterAxis::U => [fixed, variable],
+        ParameterAxis::V => [variable, fixed],
+    };
+    Ok(chart_point(ctx, surface, chart)?.and_then(|point| {
+        let residual = face.signed_distance(point.into())?;
+        Some((point, residual))
+    }))
 }
 
 fn solve_variable(
@@ -119,28 +140,15 @@ fn solve_variable(
         parameter_axis,
         fixed,
         guess,
+        scale,
         tangent,
     } = solve;
-    let scale = surface_scale(surface).max(1.0);
-    let coordinate = |variable: f64| -> (f64, f64) {
-        match parameter_axis {
-            ParameterAxis::U => (fixed, variable),
-            ParameterAxis::V => (variable, fixed),
-        }
-    };
     let [variable_min, variable_max] = match parameter_axis {
         ParameterAxis::U => bounds.v_bounds,
         ParameterAxis::V => bounds.u_bounds,
     };
-    let evaluate_residual = |variable: f64| -> Result<Option<([f64; 3], f64)>, CodecError> {
-        let (u, v) = coordinate(variable);
-        let Some(point) = chart_point(ctx, surface, [u, v])? else {
-            return Ok(None);
-        };
-        Ok(face
-            .signed_distance(point.into())
-            .map(|residual| (point, residual)))
-    };
+    let evaluate_residual =
+        |variable: f64| residual_at(ctx, surface, face, parameter_axis, [fixed, variable]);
     if tangent {
         let residual_tolerance = EPS_TANGENT_RESIDUAL * scale;
         let mut variable = guess.clamp(variable_min, variable_max);
@@ -149,9 +157,14 @@ fn solve_variable(
             let Some((_, residual)) = evaluate_residual(variable)? else {
                 return Ok(None);
             };
-            let near_lower = variable - variable_min < h;
-            let near_upper = variable_max - variable < h;
-            let (step, curvature) = if near_lower {
+            let inward = if variable - variable_min < h {
+                Some(h)
+            } else if variable_max - variable < h {
+                Some(-h)
+            } else {
+                None
+            };
+            let (step, curvature) = if let Some(h) = inward {
                 let one = (variable + h).clamp(variable_min, variable_max);
                 let two = (variable + 2.0 * h).clamp(variable_min, variable_max);
                 if (one - variable).abs() <= EPS_VERTEX_STEP || (two - one).abs() <= EPS_VERTEX_STEP
@@ -171,26 +184,6 @@ fn solve_variable(
                     break;
                 }
                 (-h * (4.0 * a - b) / denominator, b - 2.0 * a)
-            } else if near_upper {
-                let one = (variable - h).clamp(variable_min, variable_max);
-                let two = (variable - 2.0 * h).clamp(variable_min, variable_max);
-                if (variable - one).abs() <= EPS_VERTEX_STEP || (one - two).abs() <= EPS_VERTEX_STEP
-                {
-                    break;
-                }
-                let Some((_, r1)) = evaluate_residual(one)? else {
-                    return Ok(None);
-                };
-                let Some((_, r2)) = evaluate_residual(two)? else {
-                    return Ok(None);
-                };
-                let a = r1 - residual;
-                let b = r2 - residual;
-                let denominator = 2.0 * (b - 2.0 * a);
-                if !denominator.is_finite() || denominator.abs() <= 1.0e-18 {
-                    break;
-                }
-                (h * (4.0 * a - b) / denominator, b - 2.0 * a)
             } else {
                 let minus = (variable - h).clamp(variable_min, variable_max);
                 let plus = (variable + h).clamp(variable_min, variable_max);
@@ -295,18 +288,18 @@ fn solve_variable(
     Ok((residual.abs() <= tolerance).then_some((variable, point)))
 }
 
-fn surface_scale(surface: &SurfaceGeometry) -> f64 {
-    match surface {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => nurbs
-            .poles()
-            .into_iter()
-            .flat_map(|point| {
-                let point = point.get();
-                [point.x.abs(), point.y.abs(), point.z.abs()]
-            })
-            .fold(1.0, f64::max),
-        _ => 1.0,
-    }
+/// The largest coordinate of the sampled curve and of the poles of `surface`, at least 1.
+fn coordinate_scale(surface: &SurfaceGeometry, samples: &[Sample]) -> f64 {
+    let poles = match surface {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => Some(nurbs.poles()),
+        _ => None,
+    };
+    let poles = poles.into_iter().flatten().map(|pole| pole.get().into());
+    let points = samples.iter().map(|sample| sample.point);
+    poles
+        .chain(points)
+        .flat_map(|point: [f64; 3]| point.map(f64::abs))
+        .fold(1.0, f64::max)
 }
 
 fn carrier_with_domain(
@@ -435,26 +428,22 @@ fn carrier_with_domain(
     if !s_start.is_finite() || !s_end.is_finite() || (s_end - s_start).abs() <= EPS_PARAMETER {
         return Ok(None);
     }
-    let scale = surface_scale(domain_surface).max(1.0);
+    let scale = coordinate_scale(domain_surface, &samples);
     let mut tangent = true;
     for sample in &samples {
         let h = 1.0e-4;
         let fixed = sample.parameter(parameter_axis);
         let variable = sample.variable(parameter_axis);
-        let mut residuals = [None; 2];
-        for (residual, x) in residuals.iter_mut().zip([variable - h, variable + h]) {
-            let chart = match parameter_axis {
-                ParameterAxis::U => [fixed, x],
-                ParameterAxis::V => [x, fixed],
-            };
-            *residual = chart_point(ctx, domain_surface, chart)?
-                .and_then(|point| face.signed_distance(point.into()));
+        let mut sides = [None; 2];
+        for (side, x) in sides.iter_mut().zip([variable - h, variable + h]) {
+            *side = residual_at(ctx, domain_surface, face, parameter_axis, [fixed, x])?;
         }
-        let [Some(minus), Some(plus)] = residuals else {
+        let [Some((minus_point, minus)), Some((plus_point, plus))] = sides else {
             tangent = false;
             break;
         };
-        if ((plus - minus) / (2.0 * h)).abs() > 1.0e-3 * scale {
+        let step = Point3::from(plus_point).vector_from(minus_point.into());
+        if (plus - minus).abs() > EPS_TANGENT_SLOPE * step.norm() {
             tangent = false;
             break;
         }
@@ -471,6 +460,7 @@ fn carrier_with_domain(
                 parameter_axis,
                 fixed: s,
                 guess,
+                scale,
                 tangent,
             },
         )
@@ -577,7 +567,7 @@ pub(super) fn carrier(
 mod tests {
     use super::*;
     use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
-    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::math::Vector3;
 
     #[test]
     fn sampled_carrier_solves_a_plane_cylinder_circle_intersection() {
@@ -671,5 +661,142 @@ mod tests {
         ));
         assert!(analytic_face(&sphere).is_some());
         assert!(analytic_face(&torus).is_some());
+    }
+
+    fn arc_carrier(
+        plane: &SurfaceGeometry,
+        cylinder: &SurfaceGeometry,
+        [first, last]: [f64; 2],
+        point: impl Fn(f64) -> Point3,
+        chart: impl Fn(Point3) -> [f64; 2],
+    ) -> CurveGeometry {
+        let samples: Vec<_> = (0..=16)
+            .map(|index| {
+                let point = point(first + (last - first) * f64::from(index) / 16.0);
+                let wall = cadmpeg_ir::eval::analytic_surface_parameters(cylinder, point)
+                    .expect("cylinder parameters")
+                    .get();
+                [chart(point), [wall.u, wall.v]]
+            })
+            .collect();
+        let record = TwoChartPcurveSamples {
+            curve_id: 1,
+            faces: [1, 2],
+            samples,
+            offset: 0,
+        };
+        crate::decode::with_service_context(|ctx| {
+            carrier(
+                ctx,
+                &record,
+                [plane, cylinder],
+                [first, last].map(|angle| point(angle).into()),
+            )
+        })
+        .expect("carrier operation")
+        .expect("arc carrier")
+    }
+
+    fn assert_middle(geometry: &CurveGeometry, expected: Point3, tolerance: f64) {
+        crate::decode::with_service_context(|ctx| {
+            let middle = cadmpeg_ir::eval::decode::curve_point(ctx, geometry, 0.5)
+                .expect("curve point")
+                .get();
+            assert!(
+                middle.distance(expected) <= tolerance,
+                "{middle:?} {expected:?}"
+            );
+            Ok::<_, CodecError>(())
+        })
+        .expect("curve evaluation");
+    }
+
+    #[test]
+    fn intersection_far_from_the_origin_keeps_its_carrier() {
+        let axis = Vector3::new(1.0, 2.0, 3.0).unit().expect("axis");
+        let first = Vector3::new(2.0, -1.0, 0.0).unit().expect("reference");
+        let second = axis.cross(first);
+        let center = Point3::new(1.1e7, -2.3e7, 1.7e7);
+        let radius = 1.0e4;
+        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(center, axis, first).expect("plane"),
+        ));
+        let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(center, axis, first, radius).expect("cylinder"),
+        ));
+        let geometry = arc_carrier(
+            &plane,
+            &cylinder,
+            [
+                std::f64::consts::FRAC_PI_4,
+                3.0 * std::f64::consts::FRAC_PI_4,
+            ],
+            |angle| {
+                center
+                    .translated(first, radius * angle.cos())
+                    .translated(second, radius * angle.sin())
+            },
+            |point| {
+                let value = cadmpeg_ir::eval::analytic_surface_parameters(&plane, point)
+                    .expect("plane parameters")
+                    .get();
+                [value.u, value.v]
+            },
+        );
+        assert_middle(
+            &geometry,
+            center.translated(second, radius),
+            1.0e-6 * radius,
+        );
+    }
+
+    #[test]
+    fn crossing_far_from_the_origin_is_not_solved_as_a_tangency() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+        let corner = Point3::new(1990.0, -10.0, 0.0);
+        let pole = |x, y| Point3::new(corner.x + x, corner.y + y, 0.0);
+        let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 20.0, 20.0], false);
+        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            NurbsSurface::from_lanes(
+                axis(),
+                axis(),
+                NurbsSurfaceLanes::new(
+                    vec![
+                        vec![pole(0.0, 0.0), pole(0.0, 20.0)],
+                        vec![pole(20.0, 0.0), pole(20.0, 20.0)],
+                    ],
+                    None,
+                ),
+                false,
+            )
+            .expect("bilinear patch"),
+        ));
+        let center = Point3::new(2000.0, 0.0, 0.0);
+        let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                center,
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .expect("cylinder"),
+        ));
+        let geometry = arc_carrier(
+            &plane,
+            &cylinder,
+            [
+                std::f64::consts::FRAC_PI_4,
+                3.0 * std::f64::consts::FRAC_PI_4,
+            ],
+            |angle| {
+                Point3::new(
+                    center.x + 5.0 * angle.cos(),
+                    center.y + 5.0 * angle.sin(),
+                    0.0,
+                )
+            },
+            |point| [point.x - corner.x, point.y - corner.y],
+        );
+        assert_middle(&geometry, Point3::new(2000.0, 5.0, 0.0), 1.0e-6);
     }
 }
