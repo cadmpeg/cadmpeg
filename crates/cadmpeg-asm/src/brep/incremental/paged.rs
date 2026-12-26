@@ -632,6 +632,11 @@ impl<K: Ord + Copy> PagedSet<K> {
         self.map.first().map(|(k, ())| k)
     }
 
+    #[must_use]
+    pub(crate) fn last(&self) -> Option<K> {
+        self.map.last().map(|(k, ())| k)
+    }
+
     pub(crate) fn insert(&mut self, key: K) -> bool {
         self.map.insert(key, ()).is_none()
     }

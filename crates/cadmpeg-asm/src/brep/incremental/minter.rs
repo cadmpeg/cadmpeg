@@ -71,6 +71,41 @@ impl ScopeMinter {
         self.scope.as_ref().and_then(BrepIdScope::namespace)
     }
 
+    /// Return an unqualified [`ScopeMinter`] for the same [`IdFormat`].
+    #[inline]
+    pub(crate) fn unqualified(&self) -> Self {
+        Self::new(self.format, None)
+    }
+
+    /// Qualify all typed identities inside `brep` into this minter's explicit
+    /// namespace (no-op when unscoped), without consulting any thread-local scope.
+    pub(crate) fn qualify_brep(
+        &self,
+        brep: crate::brep::AsmBrep,
+    ) -> Result<crate::brep::AsmBrep, CodecError> {
+        let Some(ns) = self.namespace() else {
+            return Ok(brep);
+        };
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (qualify_ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
+        let qualifier = Qualifier::new(self.format, ns);
+        let mut qualified = qualifier.clone().qualify(&qualify_ctx, brep)?;
+        for regions in qualified.chain_order.body_regions.values_mut() {
+            for r in regions.iter_mut() {
+                let id = Identity::new(qualifier.id(r.as_str())).map_err(CodecError::malformed)?;
+                *r = RegionId::from(id);
+            }
+        }
+        for faces in qualified.chain_order.shell_faces.values_mut() {
+            for f in faces.iter_mut() {
+                let id = Identity::new(qualifier.id(f.as_str())).map_err(CodecError::malformed)?;
+                *f = FaceId::from(id);
+            }
+        }
+        Ok(qualified)
+    }
+
     #[inline]
     fn brep_ns(&self, kind: &IdentityComponent) -> cadmpeg_ir::ids::IdentityNamespace {
         self.scope.as_ref().map_or_else(

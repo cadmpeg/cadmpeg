@@ -2395,3 +2395,525 @@ fn additive_trace_totals_add_remove_merge_and_replay_parity() {
     let ctx_tight = limited_ctx(&arena2, &policy);
     assert!(!totals.apply_to(&ctx_tight));
 }
+
+#[test]
+fn regression_2000_face_shell_single_face_edit_is_o_delta() {
+    // Construct a 2,000-face shell sharing 1 body, 1 region, 1 shell, 1 plane,
+    // 1 straight curve, and 2 vertices/points — then flip ONE coedge's sense
+    // and assert `O(Δ)` dirty manifest + 0-diff parity against baseline!
+    const FACE_COUNT: usize = 2_000;
+    let bytes = vec![b'X'; 4096];
+
+    // Fixed slots: 0=body, 1=region, 2=shell, 3=plane, 4=straight, 5=v0, 6=v1, 7=p0, 8=p1
+    // Per face `i` in `0..FACE_COUNT`:
+    //   face  = 10 + 4*i
+    //   loop  = 11 + 4*i
+    //   coedge= 12 + 4*i
+    //   edge  = 13 + 4*i
+    let mut recs = Vec::with_capacity(10 + FACE_COUNT * 4);
+    recs.push(body_rec(0, -1, 1, -1, -1));
+    recs.push(region_rec(1, -1, 2, 0));
+    recs.push(shell_rec(2, -1, -1, 10, -1, 1));
+    recs.push(plane_rec(
+        3,
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+    ));
+    recs.push(straight_rec(4, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+    recs.push(vertex_rec(5, 7));
+    recs.push(vertex_rec(6, 8));
+    recs.push(point_rec(7, [0.0, 0.0, 0.0]));
+    recs.push(point_rec(8, [10.0, 0.0, 0.0]));
+    recs.push(rec_with_span(9, "text", vec![], 0, 4)); // filler so slot == vec idx
+
+    for i in 0..FACE_COUNT {
+        let f = 10 + 4 * i;
+        let lp = f + 1;
+        let ce = f + 2;
+        let e = f + 3;
+        let f_i64 = i64::try_from(f).expect("f fits");
+        let lp_i64 = i64::try_from(lp).expect("lp fits");
+        let ce_i64 = i64::try_from(ce).expect("ce fits");
+        let e_i64 = i64::try_from(e).expect("e fits");
+        let next_f = if i + 1 < FACE_COUNT { f_i64 + 4 } else { -1 };
+        recs.push(face_rec(f, -1, next_f, lp_i64, 2, 3, false));
+        recs.push(loop_rec(lp, -1, ce_i64, f_i64));
+        recs.push(coedge_rec(ce, ce_i64, ce_i64, -1, e_i64, false, lp_i64, -1));
+        recs.push(edge_rec(e, 5, 0.0, 6, 10.0, 4, false, -1));
+    }
+
+    let mut engine = AsmIncrementalEngine::new(FORMAT, None);
+    let arena = DecodeArena::new();
+    let ctx = default_ctx(&arena);
+    let table = SubtypeTable::from_records(&recs);
+    let step0 = engine
+        .apply_step(
+            &ctx,
+            &AsmStepInput {
+                changes: upserts(&recs),
+                bulletin_duplicates: Vec::new(),
+                bytes: &bytes,
+                header: None,
+                token_table: &table,
+                shared: None,
+                stream: "big-shell",
+                subtype_defs_mutated: false,
+                force_whole_decode: None,
+            },
+            4,
+        )
+        .expect("initial 2,000-face shell decode succeeds");
+    assert_eq!(step0.arenas().faces().len(), 2_000);
+
+    // Edit ONLY coedge of face #1000 (`ce = 10 + 4*1000 + 2 = 4012`): flip sense!
+    let target_f = 10 + 4 * 1000;
+    let target_lp = target_f + 1;
+    let target_ce = target_f + 2;
+    let target_e = target_f + 3;
+    let target_lp_i64 = i64::try_from(target_lp).expect("lp fits");
+    let target_ce_i64 = i64::try_from(target_ce).expect("ce fits");
+    let target_e_i64 = i64::try_from(target_e).expect("e fits");
+    let edited_ce = coedge_rec(
+        target_ce,
+        target_ce_i64,
+        target_ce_i64,
+        -1,
+        target_e_i64,
+        true,
+        target_lp_i64,
+        -1,
+    );
+    recs[target_ce] = edited_ce.clone();
+
+    let step1 = engine
+        .apply_step(
+            &ctx,
+            &AsmStepInput {
+                changes: vec![upsert(&edited_ce)],
+                bulletin_duplicates: Vec::new(),
+                bytes: &bytes,
+                header: None,
+                token_table: &table,
+                shared: None,
+                stream: "big-shell",
+                subtype_defs_mutated: false,
+                force_whole_decode: None,
+            },
+            4,
+        )
+        .expect("single-coedge edit on 2,000-face shell succeeds");
+
+    assert!(
+        matches!(step1.plan(), AsmStepPlan::Incremental { .. }),
+        "must take incremental plan"
+    );
+    let manifest = step1.dirty_manifest();
+    assert_eq!(
+        manifest
+            .arena(ArenaKind::Surfaces)
+            .map_or(0, |a| a.upserted().len()),
+        0,
+        "shared surface must NOT be re-decoded on coedge edit"
+    );
+    assert_eq!(
+        manifest
+            .arena(ArenaKind::Shells)
+            .map_or(0, |a| a.upserted().len()),
+        0,
+        "2,000-face shell must NOT be re-walked when face chain is unchanged"
+    );
+    assert!(
+        manifest
+            .arena(ArenaKind::Faces)
+            .map_or(0, |a| a.upserted().len())
+            <= 1,
+        "at most 1 face touched, got {:?}",
+        manifest.arena(ArenaKind::Faces)
+    );
+    assert_eq!(
+        manifest
+            .arena(ArenaKind::Coedges)
+            .map_or(0, |a| a.upserted().len()),
+        1,
+        "exactly 1 coedge updated"
+    );
+
+    // Verify 0-diff parity against baseline on the full 2,000-face model!
+    let arena_b = DecodeArena::new();
+    let ctx_b = default_ctx(&arena_b);
+    let baseline = baseline_unit(&ctx_b, &recs, &bytes, None, &table, "big-shell")
+        .expect("baseline 2,000-face decode");
+    let inc = step1.to_asm_brep_for_oracle();
+    assert_asm_brep_eq(&inc, &baseline, "2,000-face shell single-coedge edit");
+}
+
+#[test]
+fn regression_coedge_reparent_between_bodies_updates_both_body_kinds() {
+    let bytes = vec![b'B'; 2048];
+    // Body 0 (Solid): closed 2-face shell on shared edges 11/12 (coedges 7/8 fwd, 9/10 rev).
+    // Body 30 (Sheet): open 1-face shell on edge 36 (coedge 35 fwd).
+    let mut recs = two_face_records(true); // slots 0..=20
+    for s in 21..30 {
+        recs.push(rec_with_span(s, "text", vec![], 0, 4));
+    }
+    recs.push(body_rec(30, -1, 31, -1, -1));
+    recs.push(region_rec(31, -1, 32, 30));
+    recs.push(shell_rec(32, -1, -1, 33, -1, 31));
+    recs.push(face_rec(33, -1, -1, 34, 32, 15, false));
+    recs.push(loop_rec(34, -1, 35, 33));
+    recs.push(coedge_rec(35, 35, 35, -1, 36, false, 34, -1));
+    recs.push(edge_rec(36, 16, 0.0, 17, 10.0, 13, false, -1));
+
+    let mut engine = AsmIncrementalEngine::new(FORMAT, None);
+    let out0 = run_step_and_assert_oracle(
+        &mut engine,
+        &recs,
+        upserts(&recs),
+        &bytes,
+        None,
+        "reparent-b",
+        "two bodies initial (B0 Solid, B30 Sheet)",
+    );
+    let b0_init = out0
+        .to_asm_brep_for_oracle()
+        .bodies
+        .iter()
+        .find(|b| b.id.as_str().ends_with("#0"))
+        .map(|b| b.kind);
+    assert_eq!(b0_init, Some(BodyKind::Solid));
+
+    // Reparent coedge 10 from Loop 6 (Body 0) into Loop 34 (Body 30) AND unlink from Loop 6!
+    // Body 0 now has only coedge 9 (unbalanced -> Sheet)!
+    let new_lp6 = loop_rec(6, -1, -1, 4);
+    let new_ce35 = coedge_rec(35, 10, 10, -1, 36, false, 34, -1);
+    let new_ce10 = coedge_rec(10, 35, 35, -1, 11, true, 34, -1);
+    recs[6] = new_lp6.clone();
+    recs[35] = new_ce35.clone();
+    recs[10] = new_ce10.clone();
+
+    let out1 = run_step_and_assert_oracle(
+        &mut engine,
+        &recs,
+        vec![upsert(&new_lp6), upsert(&new_ce35), upsert(&new_ce10)],
+        &bytes,
+        None,
+        "reparent-b",
+        "coedge 10 reparented from Body 0 to Body 30",
+    );
+    let b0_after = out1
+        .to_asm_brep_for_oracle()
+        .bodies
+        .iter()
+        .find(|b| b.id.as_str().ends_with("#0"))
+        .map(|b| b.kind);
+    assert_eq!(
+        b0_after,
+        Some(BodyKind::Sheet),
+        "Body 0 must transition Solid -> Sheet after coedge 10 leaves"
+    );
+}
+
+#[test]
+fn regression_malformed_analytic_curve_sets_sticky_undecoded_and_unknown() {
+    let bytes = vec![b'M'; 1024];
+    let mut recs = two_face_records(true);
+    // Replace straight curve #13 with a malformed `straight` (zero direction vector -> `decode_curve` = None).
+    recs[13] = rec_with_span(
+        13,
+        "straight",
+        vec![
+            Token::Ref(-1),
+            Token::Position([0.0, 0.0, 0.0]),
+            Token::Vector3([0.0, 0.0, 0.0]),
+        ],
+        64,
+        24,
+    );
+
+    let mut engine = AsmIncrementalEngine::new(FORMAT, None);
+    let out = run_step_and_assert_oracle(
+        &mut engine,
+        &recs,
+        upserts(&recs),
+        &bytes,
+        None,
+        "malformed-analytic",
+        "malformed straight curve retains unknown + undecoded edge + stats",
+    );
+    let brep = out.to_asm_brep_for_oracle();
+    assert!(
+        brep.unknowns
+            .iter()
+            .any(|u| u.id().as_str().ends_with("#13")),
+        "malformed analytic curve must be retained in Pass::Unknowns"
+    );
+    assert!(
+        brep.undecoded_procedural_curve_edges
+            .iter()
+            .any(|e| e.edge.as_str().ends_with("#11")),
+        "edge on malformed analytic curve must emit UndecodedProceduralCurveEdge"
+    );
+    assert_eq!(
+        brep.stats.procedural_curve_kinds.get("straight").copied(),
+        Some(1)
+    );
+}
+
+#[test]
+fn regression_forward_walk_uses_with_broken_back_pointers() {
+    let bytes = vec![b'F'; 1024];
+    let mut recs = two_face_records(true); // slots 0..=20
+                                           // Add pcurve #21 referenced by coedge #9; break loop #5's face back-pointer (`ref 5 = -1`)
+                                           // while keeping forward walk `face 3 -> loop 5 -> coedge 9 -> edge 11` intact!
+    recs.push(inline_line_pcurve_rec(
+        21,
+        false,
+        0.0,
+        10.0,
+        [0.0, 0.0],
+        [10.0, 0.0],
+    ));
+    recs[5] = loop_rec(5, -1, 9, -1); // null face back-pointer!
+    recs[9] = coedge_rec(9, 9, 9, 10, 11, false, 5, 21);
+
+    let mut engine = AsmIncrementalEngine::new(FORMAT, None);
+    let _out0 = run_step_and_assert_oracle(
+        &mut engine,
+        &recs,
+        upserts(&recs),
+        &bytes,
+        None,
+        "broken-backptr",
+        "forward walk discovers pcurve/edge uses despite null loop.ref(5)",
+    );
+
+    // Incrementally edit loop #5 (unlink coedge #9):
+    // `walked_loop_faces_rev` must still find face #3 without `loop.ref(5)`!
+    let updated_lp5 = loop_rec(5, -1, -1, -1);
+    recs[5] = updated_lp5.clone();
+    let _out1 = run_step_and_assert_oracle(
+        &mut engine,
+        &recs,
+        vec![upsert(&updated_lp5)],
+        &bytes,
+        None,
+        "broken-backptr",
+        "walked_loop_faces_rev invalidates face #3 when loop #5 changes",
+    );
+}
+
+#[test]
+fn regression_layer_a_bulletin_slot_ambiguity_and_ctx_tx_rollback() {
+    // 1. Two distinct revision updates resolving to the SAME slot -> Ambiguous!
+    let mut tracker = SlotAdmissionTracker::new();
+    let table = SubtypeTable::from_records(&[]);
+    let base_rec = point_rec(7, [0.0, 0.0, 0.0]);
+    tracker.apply_record_changes(&[upsert(&base_rec)], &table);
+    tracker.record_bulletin_changes(
+        &[
+            crate::history::EntityChange::Update { old: 300, new: 301 },
+            crate::history::EntityChange::Update { old: 301, new: 302 },
+        ],
+        |rev| matches!(rev, 300..=302).then_some(7),
+    );
+    assert_eq!(
+        tracker.validate(),
+        Err(SlotAdmissionError::Ambiguous { slots: vec![7] })
+    );
+
+    // 2. Transactional rollback leaves BOTH engine AND `ctx` counters untouched
+    //    and surfaces `CodecError::ResourceLimit` (never `Malformed`)!
+    let bytes = vec![b'R'; 1024];
+    let mut recs = two_face_records(true); // slots 0..=20
+    recs.push(rec_with_span(
+        21,
+        "shell",
+        vec![
+            Token::Ref(-1),
+            Token::Ref(-1),
+            Token::Ref(-1),
+            Token::Ref(-1),
+            Token::Ref(-1),
+            Token::Ref(-1),
+            Token::Ref(-1),
+            Token::Ref(-1),
+        ],
+        64,
+        64,
+    ));
+
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_retained_bytes = 32; // too small for 64-byte shell unknown
+    let ctx = limited_ctx(&arena, &policy);
+    let avail_before = ctx.retained_bytes_available();
+    let mut engine = AsmIncrementalEngine::new(FORMAT, None);
+    let err = engine
+        .apply_step(
+            &ctx,
+            &AsmStepInput {
+                changes: upserts(&recs),
+                bulletin_duplicates: Vec::new(),
+                bytes: &bytes,
+                header: None,
+                token_table: &table,
+                shared: None,
+                stream: "tx-rollback",
+                subtype_defs_mutated: false,
+                force_whole_decode: None,
+            },
+            1,
+        )
+        .err()
+        .expect("must refuse on tight retained budget");
+    assert!(
+        matches!(err, AsmStepError::Codec(CodecError::ResourceLimit(_))),
+        "must surface exact CodecError::ResourceLimit, got {err:?}"
+    );
+    assert_eq!(
+        ctx.retained_bytes_available(),
+        avail_before,
+        "rolled-back step must NOT leak charges onto DecodeContext"
+    );
+
+    // 3. Withheld face with valid children succeeds identically to baseline (`given_up.rs:161-164`).
+    let mut withheld_recs = two_face_records(true); // slots 0..=20
+    withheld_recs[3] = face_rec(3, -1, 4, 5, -1, 15, false); // ownerless -> withheld!
+    withheld_recs.push(plane_rec(
+        21,
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+    ));
+    withheld_recs[4] = face_rec(4, -1, -1, 6, 2, 21, false);
+    let mut eng3 = AsmIncrementalEngine::new(FORMAT, None);
+    let _out3 = run_step_and_assert_oracle(
+        &mut eng3,
+        &withheld_recs,
+        upserts(&withheld_recs),
+        &bytes,
+        None,
+        "withheld-children",
+        "withheld face with un-emitted children matches baseline",
+    );
+}
+
+#[test]
+fn regression_parallel_wave_multi_worker_scoped_parity_and_full_provenance() {
+    let bytes = vec![b'W'; 2048];
+    let base = two_face_records(true);
+    let scope = BrepIdScope::try_new(FORMAT, Some("body-7")).expect("valid scope");
+    let table = SubtypeTable::from_records(&base);
+    let arena = DecodeArena::new();
+    let ctx = default_ctx(&arena);
+
+    let mut eng_1t = AsmIncrementalEngine::new(FORMAT, Some(scope.clone()));
+    let mut eng_4t = AsmIncrementalEngine::new(FORMAT, Some(scope.clone()));
+    let init_input = AsmStepInput {
+        changes: upserts(&base),
+        bulletin_duplicates: Vec::new(),
+        bytes: &bytes,
+        header: None,
+        token_table: &table,
+        shared: None,
+        stream: "wave-scoped",
+        subtype_defs_mutated: false,
+        force_whole_decode: None,
+    };
+    eng_1t.apply_step(&ctx, &init_input, 1).expect("init 1t");
+    eng_4t.apply_step(&ctx, &init_input, 4).expect("init 4t");
+
+    // Step 0: edit plane #15.
+    let s0_plane = plane_rec(15, [0.0, 0.0, 2.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    // Step 1: edit straight curve #13 + points #18/#19 (reads s0's plane #15!).
+    let s1_curve = straight_rec(13, [0.0, 0.0, 2.0], [1.0, 0.0, 0.0]);
+    let s1_p18 = point_rec(18, [0.0, 0.0, 2.0]);
+    let s1_p19 = point_rec(19, [10.0, 0.0, 2.0]);
+    // Step 2: edit coedge #10 sense (flips Solid -> Sheet).
+    let s2_ce10 = coedge_rec(10, 10, 10, 9, 11, false, 6, -1);
+
+    let wave_steps = vec![
+        WaveStepInput {
+            changes: vec![upsert(&s0_plane)],
+            bulletin_duplicates: Vec::new(),
+            bytes: &bytes,
+            header: None,
+            token_table: &table,
+            shared: None,
+            stream: "wave-scoped",
+            subtype_defs_mutated: false,
+            force_whole_decode: None,
+        },
+        WaveStepInput {
+            changes: vec![upsert(&s1_curve), upsert(&s1_p18), upsert(&s1_p19)],
+            bulletin_duplicates: Vec::new(),
+            bytes: &bytes,
+            header: None,
+            token_table: &table,
+            shared: None,
+            stream: "wave-scoped",
+            subtype_defs_mutated: false,
+            force_whole_decode: None,
+        },
+        WaveStepInput {
+            changes: vec![upsert(&s2_ce10)],
+            bulletin_duplicates: Vec::new(),
+            bytes: &bytes,
+            header: None,
+            token_table: &table,
+            shared: None,
+            stream: "wave-scoped",
+            subtype_defs_mutated: false,
+            force_whole_decode: None,
+        },
+    ];
+
+    let wave_1t = eng_1t.apply_wave(&ctx, &wave_steps, 1).expect("wave 1t");
+    let wave_4t = eng_4t.apply_wave(&ctx, &wave_steps, 4).expect("wave 4t");
+
+    assert_eq!(wave_1t.steps.len(), 3);
+    assert_eq!(wave_4t.steps.len(), 3);
+    // Step 1's Subphase 2 must observe plane #15 produced by Step 0's Subphase 1!
+    assert_eq!(
+        wave_4t.steps[1]
+            .output
+            .dirty_manifest()
+            .input_source(SubphaseId::Subphase2CurvesAndSavedEdges, 15),
+        Some(InputSource::PriorStepInWave {
+            step: 0,
+            subphase: SubphaseId::Subphase1LeavesAndRawCarriers,
+        })
+    );
+    // 1T wave == 4T wave bit-for-bit across all 3 steps!
+    for i in 0..3 {
+        assert_asm_brep_eq(
+            &wave_4t.steps[i].output.to_asm_brep_for_oracle(),
+            &wave_1t.steps[i].output.to_asm_brep_for_oracle(),
+            "1T vs 4T scoped wave step",
+        );
+    }
+
+    // Final step == `decode_whole_unit_scoped` bit-for-bit (and zero thread-local namespace)!
+    let mut final_recs = base;
+    final_recs[15] = s0_plane;
+    final_recs[13] = s1_curve;
+    final_recs[18] = s1_p18;
+    final_recs[19] = s1_p19;
+    final_recs[10] = s2_ce10;
+    let whole_scoped = decode_whole_unit_scoped(
+        &ctx,
+        &final_recs,
+        &bytes,
+        (None, &table),
+        None,
+        "wave-scoped",
+        &scope,
+    )
+    .expect("whole scoped decode");
+    assert_asm_brep_eq(
+        &wave_4t.steps[2].output.to_asm_brep_for_oracle(),
+        whole_scoped.as_brep(),
+        "4T scoped wave final vs decode_whole_unit_scoped",
+    );
+}

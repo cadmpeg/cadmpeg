@@ -419,7 +419,7 @@ impl ArenaDirtyKeys {
 }
 
 /// Manifest of every arena key mutated by one incremental step, plus wave
-/// input-source forwarding records for verification and downstream F3D consumers.
+/// input-source forwarding records for verification and downstream consumers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DirtyEditManifest {
     changed_slots: Vec<i64>,

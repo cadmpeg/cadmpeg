@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pure `cadmpeg-asm` crate-clean subphase-ordered incremental B-rep engine.
 //!
-//! Exposes opaque `pub` types with private fields (zero F3D-specific predicates):
+//! Exposes opaque `pub` types with private fields (zero host-codec predicates):
 //! - Layer A: [`SlotAdmissionTracker`], [`PassthroughUnknownTracker`],
 //!   [`AdditiveTraceTotals`]
 //! - Layer B: [`AsmIncrementalEngine`], [`AsmEngineSnapshot`],

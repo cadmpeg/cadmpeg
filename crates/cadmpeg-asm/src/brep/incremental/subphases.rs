@@ -39,6 +39,7 @@ use cadmpeg_ir::units::{binding_allowance, FinitePoint3, FiniteVector, COINCIDEN
 
 use super::graph::{chunk_at, double_at, ref_at, sense_at, LiveSlotGraph, PcurveUseSite};
 use super::minter::ScopeMinter;
+use super::paged::PagedSet;
 use super::types::{OrderKey, OrderPass};
 use crate::brep::attributes::{
     attribute_chain_color_carrier, attribute_chain_name_with, attribute_value_with,
@@ -70,7 +71,6 @@ use crate::brep::{
     count_kind, ApproximatedProceduralCurveEdge, AsmBrep, Carriers, FastMap, ProceduralCurveSource,
     Stats, UnboundedFace, UndecodedProceduralCurveEdge,
 };
-use crate::ids::with_brep_namespace;
 use crate::nurbs;
 use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::nurbs::toks::SubtypeTable;
@@ -307,6 +307,7 @@ fn compute_surface_unit_inner(
         }
     }
 
+    let unqualified = minter.unqualified();
     if !carriers.surface_geo.contains_key(&slot)
         && carriers.procedural_surface_defs.contains_key(&slot)
     {
@@ -320,12 +321,12 @@ fn compute_surface_unit_inner(
             slot,
             if construction_is_exact_carrier {
                 SurfaceGeometry::Procedural {
-                    construction: minter.procedural_surface(slot),
+                    construction: unqualified.procedural_surface(slot),
                     cache: None,
                 }
             } else {
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                    record: Some(minter.unknown_record_id(surf_rec)?),
+                    record: Some(unqualified.unknown_record_id(surf_rec)?),
                 })
             },
         );
@@ -335,7 +336,6 @@ fn compute_surface_unit_inner(
     }
 
     let raw_geometry = carriers.surface_geo.get(&slot).cloned();
-    let surface_id = minter.surface(slot);
     let mut scratch = AsmBrep {
         stats,
         ..AsmBrep::default()
@@ -343,24 +343,24 @@ fn compute_surface_unit_inner(
     let mut unknown_face_stat = None;
 
     if raw_geometry.is_some() {
-        let (_, emission) = with_brep_namespace(minter.namespace(), || {
-            emit_carrier_surface_dense(
-                &mut scratch,
-                surf_rec,
-                slot,
-                surface_id,
-                &mut carriers,
-                &mut cached_unknown,
-                minter.format(),
-            )
-        })?;
+        let unqualified_surface_id = unqualified.surface(slot);
+        let (_, emission) = emit_carrier_surface_dense(
+            &mut scratch,
+            surf_rec,
+            slot,
+            unqualified_surface_id,
+            &mut carriers,
+            &mut cached_unknown,
+            minter.format(),
+        )?;
         if emission == SurfaceEmission::Undecoded {
             undecoded_carrier = true;
         }
+        scratch = minter.qualify_brep(scratch)?;
     } else {
         undecoded_carrier = true;
         scratch.surfaces.push(Surface {
-            id: surface_id,
+            id: minter.surface(slot),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                 record: Some(minter.unknown_record_id(surf_rec)?),
             }),
@@ -818,7 +818,7 @@ fn compute_curve_unit_inner<'s>(
     // (c) wire-only edges ordered by first wire-shell encounter.
     let mut face_pool: Vec<((i64, u32), i64)> = Vec::new();
     let mut saved_edges: Vec<i64> = Vec::new();
-    let mut wire_only: Vec<((i64, usize), i64)> = Vec::new();
+    let mut wire_only: Vec<((i64, u32), i64)> = Vec::new();
     let mut has_reversed_use = false;
     let mut has_forward_use = false;
 
@@ -880,11 +880,14 @@ fn compute_curve_unit_inner<'s>(
     let mut sticky_undecoded = false;
     let mut approximated_residual: Option<f64> = None;
 
+    let unqualified = minter.unqualified();
+
     if kind.is_analytic_curve() {
         if let Some(g) = decode_curve(crec) {
             carriers.curve_geo.insert(cv_slot, g);
         }
-    } else {
+    }
+    if !carriers.curve_geo.contains_key(&cv_slot) {
         // (a) Grouped face-use pool attempt.
         if !face_pool.is_empty()
             && !try_decode_edge_curve(
@@ -893,7 +896,7 @@ fn compute_curve_unit_inner<'s>(
                 flags,
                 cv_slot,
                 decodes,
-                minter,
+                &unqualified,
                 &mut carriers,
                 &mut stats,
             )?
@@ -980,7 +983,7 @@ fn compute_curve_unit_inner<'s>(
                 flags,
                 cv_slot,
                 decodes,
-                minter,
+                &unqualified,
                 &mut carriers,
                 &mut stats,
             )? {
@@ -1044,18 +1047,17 @@ fn compute_curve_unit_inner<'s>(
     };
 
     if curve_decoded {
-        let curve_id = minter.curve(cv_slot);
-        with_brep_namespace(minter.namespace(), || {
-            emit_carrier_curve_dense(
-                &mut scratch,
-                cv_slot,
-                curve_id,
-                &mut carriers,
-                use_senses.has_reversed(),
-                use_senses.has_forward(),
-                minter.format(),
-            )
-        })?;
+        let unqualified_curve_id = unqualified.curve(cv_slot);
+        emit_carrier_curve_dense(
+            &mut scratch,
+            cv_slot,
+            unqualified_curve_id,
+            &mut carriers,
+            use_senses.has_reversed(),
+            use_senses.has_forward(),
+            minter.format(),
+        )?;
+        scratch = minter.qualify_brep(scratch)?;
     }
 
     let curves = scratch
@@ -1204,13 +1206,11 @@ fn try_decode_edge_curve(
     Ok(true)
 }
 
-fn first_wire_edge_order(graph: &LiveSlotGraph, edge_slot: i64) -> Option<(i64, usize)> {
-    for (shell_slot, wire) in graph.shell_wires.iter() {
-        if let Some(pos) = wire.wire_edges.iter().position(|&e| e == edge_slot) {
-            return Some((shell_slot, pos));
-        }
-    }
-    None
+fn first_wire_edge_order(graph: &LiveSlotGraph, edge_slot: i64) -> Option<(i64, u32)> {
+    graph
+        .wire_edge_shells_rev
+        .get(&edge_slot)
+        .and_then(PagedSet::first)
 }
 
 #[derive(Clone, Debug)]

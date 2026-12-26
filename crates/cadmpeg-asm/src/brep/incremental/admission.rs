@@ -153,15 +153,38 @@ impl SlotAdmissionTracker {
         self.ambiguous_slots.insert(slot);
     }
 
-    /// Inspect bulletin-board changes of one delta state and mark any slot
-    /// updated more than once as ambiguous.
-    pub fn record_bulletin_changes(&mut self, changes: &[EntityChange]) {
+    /// Inspect bulletin-board changes of one delta state, mapping each raw
+    /// revision reference to its resolved slot ID, and mark any slot touched
+    /// more than once as ambiguous.
+    pub fn record_bulletin_changes(
+        &mut self,
+        changes: &[EntityChange],
+        mut resolve_slot: impl FnMut(i64) -> Option<i64>,
+    ) {
         let mut seen = crate::brep::FastSet::default();
         for change in changes {
-            if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
+            let resolved = match *change {
+                EntityChange::Insert { new } => resolve_slot(new),
+                EntityChange::Delete { old } => resolve_slot(old),
+                EntityChange::Update { old, new } => {
+                    resolve_slot(new).or_else(|| resolve_slot(old))
+                }
+            };
+            if let Some(slot) = resolved {
                 if !seen.insert(slot) {
                     self.ambiguous_slots.insert(slot);
                 }
+            }
+        }
+    }
+
+    /// Mark any resolved slot ID appearing more than once in a delta bulletin
+    /// board as ambiguous.
+    pub fn record_bulletin_slots(&mut self, slots: impl IntoIterator<Item = i64>) {
+        let mut seen = crate::brep::FastSet::default();
+        for slot in slots {
+            if !seen.insert(slot) {
+                self.ambiguous_slots.insert(slot);
             }
         }
     }
