@@ -1124,7 +1124,7 @@ fn transition_group_faces(
             distance: cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0)?,
         },
         DesignScopePayload::MoveFace(Some(stored)) if stored.preserves_orientation() => {
-            crate::design_v11::move_faces::move_face_motion(stored.transform.as_ref())?
+            super::face_motion::move_face_motion(stored.transform.as_ref())?
         }
         _ => return None,
     };
