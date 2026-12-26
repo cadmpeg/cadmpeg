@@ -168,11 +168,10 @@ fn intersection_rejection_report_counts_kept_constructions_by_cause() {
                 .iter()
                 .find(|loss| loss.code.local_code() == "intersection.records-opaque")
                 .unwrap();
-            assert!(note.message.starts_with("1 surface-intersection record(s)"));
-            assert!(note.message.ends_with(
-                "Rejections: 1 missing support, 0 missing chart, 0 missing start term, \
-                 0 missing end term, 0 endpoint mismatch."
-            ));
+            assert_eq!(
+                note.message,
+                "1 surface-intersection construction(s) are not transferred: 1 with missing support"
+            );
         },
     );
 }

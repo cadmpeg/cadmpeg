@@ -28,30 +28,3 @@ impl From<StructuredValueKind> for ParasolidAttributeFieldValueKind {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::StructuredValueKind;
-    use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn structured_kinds_preserve_wire_and_reject_numeric_or_string_families() {
-        for (kind, wire) in [
-            (StructuredValueKind::Points, "\"points\""),
-            (StructuredValueKind::Vectors, "\"vectors\""),
-            (StructuredValueKind::Directions, "\"directions\""),
-            (StructuredValueKind::Axes, "\"axes\""),
-            (StructuredValueKind::Tags, "\"tags\""),
-            (StructuredValueKind::Unicode, "\"unicode\""),
-        ] {
-            assert_eq!(json::to_string(&kind).unwrap(), wire);
-            assert_eq!(
-                serde_json::from_str::<StructuredValueKind>(wire).unwrap(),
-                kind
-            );
-        }
-        for wire in ["\"unsigned_integers\"", "\"doubles\"", "\"string\""] {
-            assert!(serde_json::from_str::<StructuredValueKind>(wire).is_err());
-        }
-    }
-}

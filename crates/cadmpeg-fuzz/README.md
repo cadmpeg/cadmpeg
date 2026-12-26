@@ -72,7 +72,7 @@ These targets exercise format detection, container inspection, and full decoding
 | ACIS / ASM | `sat_container` |
 | Creo View | `pvz_container` |
 | OpenUSD | `usd_container`, `usd_crate`, `usd_package` |
-| Other codecs | `solidedge_codec`, `ironcad_codec`, `xt_codec` |
+| Other codecs | `solidedge_codec`, `ironcad_codec`, `xt_codec`, `jt_codec` |
 
 ### Native writing and round-trip
 
@@ -89,7 +89,7 @@ Focused parser harnesses invoke their crate's `::fuzz` entry points, except the 
 
 | Domain | Targets | Notes |
 | --- | --- | --- |
-| Kernel | `acis_header`, `asm_acis_interned`, `parasolid_native` | Shared ACIS/ASM and Parasolid parsers. |
+| Kernel | `acis_header`, `sab_solved_records`, `parasolid_native` | Shared ACIS/ASM and Parasolid parsers. |
 | F3D | `f3d_asm_header`, `f3d_sab_frame`, `f3d_nurbs_surfaces`, `f3d_nurbs_curves`, `f3d_nurbs_pcurves` | ASM header, SAB framing, and NURBS carriers. |
 | SolidWorks | `sldprt_parasolid`, `sldprt_container_scan`, `sldprt_entity`, `sldprt_xt_stream` | Container scan, entity records, and Parasolid/XT streams. |
 | CATIA V5 | `catia_geometry_vertices`, `catia_geometry_surfaces`, `catia_a8_surfaces`, `catia_a5_surfaces`, `catia_b5`, `catia_e5`, `catia_zero_entity`, `catia_container_dir`, `catia_e5_orientation`, `catia_value_block`, `catia_catalog`, `catia_object_graph`, `catia_topology`, `catia_naming_report`, `catia_legacy_run`, `catia_display_tables` | Directory, catalog, object graph, topology, surface records, naming reports, legacy runs, and display meshes. |

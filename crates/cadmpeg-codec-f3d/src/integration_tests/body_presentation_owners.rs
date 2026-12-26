@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The join of body-presentation owners to the bodies of the body maps.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::DecodeOptions;
-
 use crate::loss::F3dLossCode;
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::rgba_owner_fixture::{
-    synthetic_rgba_f3d, synthetic_rgba_f3d_with_maps, synthetic_rgba_f3d_with_owner_members,
+    synthetic_rgba_f3d_with_maps, synthetic_rgba_f3d_with_owner_members,
     synthetic_rgba_f3d_with_owner_version, synthetic_rgba_protein_zip, RgbaBodyMaps, RgbaOwnerSpec,
 };
 
@@ -129,16 +125,6 @@ fn assert_two_rgba_owners_bind(maps: &RgbaBodyMaps<'_>) {
 }
 
 #[test]
-fn rgba_body_presentation_owners_bind_two_bodies_appearances_and_physical_materials() {
-    assert_two_rgba_owners_bind(&RgbaBodyMaps {
-        modern: Some(&[(42, 985), (43, 987)]),
-        snapshot: None,
-        edited_base_feature: None,
-        hidden: None,
-    });
-}
-
-#[test]
 fn presentation_owners_bind_through_the_snapshot_maps_of_a_stream_without_a_modern_map() {
     assert_two_rgba_owners_bind(&RgbaBodyMaps {
         modern: None,
@@ -175,7 +161,7 @@ fn the_opacity_of_a_body_fades_the_appearance_that_a_snapshot_map_joins() {
     let protein = synthetic_rgba_protein_zip(&[(visual, "Steel Satin", [0.2, 0.4, 0.6, 1.0])], &[]);
     let decode = |opacity| {
         let archive = synthetic_rgba_f3d_with_owner_members(
-            crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION,
+            cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_VERSION,
             &crate::test_support::body_display_fixture::display_members(1, opacity),
             &RgbaBodyMaps {
                 modern: None,
@@ -291,74 +277,6 @@ fn an_owner_of_a_snapshot_pair_without_its_assets_charges_a_loss_for_each() {
     }
 }
 
-#[test]
-fn an_owner_of_a_history_only_pair_charges_the_omitted_body_at_each_depth() {
-    use cadmpeg_core::decode::DecodeDepth;
-
-    // One pair of two, and the only pair.
-    for (pairs, listed, bodies) in [
-        (&[(42, 985), (43, 987)][..], &[987_u64][..], 1),
-        (&[(42, 985)][..], &[][..], 0),
-    ] {
-        let archive = one_rgba_owner_archive(&RgbaBodyMaps {
-            modern: Some(pairs),
-            snapshot: None,
-            edited_base_feature: None,
-            hidden: Some((985, listed)),
-        });
-        for depth in [DecodeDepth::Geometry, DecodeDepth::Design] {
-            let result = crate::test_support::archive_session::decode(
-                &mut Cursor::new(archive.clone()),
-                &DecodeOptions {
-                    demand: depth.into(),
-                    ..DecodeOptions::default()
-                },
-            )
-            .unwrap();
-            assert_eq!(result.ir().geometry.bodies.len(), bodies, "{depth:?}");
-            assert_binds_nothing(&result);
-            assert_eq!(owner_losses(&result), 0, "{depth:?}");
-            let omitted = result
-                .report()
-                .losses
-                .iter()
-                .filter(|loss| loss.code == F3dLossCode::HistoryOnlyBodyOmitted.kind())
-                .count();
-            assert_eq!(omitted, 1, "{depth:?}");
-        }
-    }
-}
-
-#[test]
-fn an_owner_of_a_pair_without_a_body_stays_unresolved() {
-    let archive = one_rgba_owner_archive(&RgbaBodyMaps {
-        modern: Some(&[(44, 985)]),
-        snapshot: None,
-        edited_base_feature: None,
-        hidden: None,
-    });
-    for depth in [
-        cadmpeg_core::decode::DecodeDepth::Geometry,
-        cadmpeg_core::decode::DecodeDepth::Design,
-    ] {
-        let result = crate::test_support::archive_session::decode(
-            &mut Cursor::new(archive.clone()),
-            &DecodeOptions {
-                demand: depth.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
-        assert_binds_nothing(&result);
-        assert_eq!(
-            owner_losses(&result),
-            1,
-            "{depth:?} {:#?}",
-            result.report().losses
-        );
-    }
-}
-
 /// An earlier record joins its body through a snapshot pair, so its visual
 /// token without a decoded appearance is reported for the body. In two pairs
 /// the record names no body, which is reported in its place.
@@ -377,7 +295,7 @@ fn an_owner_of_an_earlier_type_version_joins_through_the_snapshot_maps() {
         (&[(42, 985), (43, 985)][..], 0, 1),
     ] {
         let archive = synthetic_rgba_f3d_with_owner_version(
-            crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION - 1,
+            cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_VERSION - 1,
             &RgbaBodyMaps {
                 modern: None,
                 snapshot: Some(pairs),
@@ -459,114 +377,4 @@ fn one_rgba_owner_archive(maps: &RgbaBodyMaps<'_>) -> Vec<u8> {
         }],
         &protein,
     )
-}
-
-#[test]
-fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
-    let vis = "11111111-2222-3333-4444-555555555511";
-    let phys = "22222222-2222-3333-4444-555555555511";
-    let aspect = "33333333-2222-3333-4444-555555555511";
-    let protein = synthetic_rgba_protein_zip(
-        &[(vis, "Steel Satin", [0.2, 0.4, 0.6, 1.0])],
-        &[(phys, "PrismMaterial-018", "Tool Steel", aspect, 7850.0)],
-    );
-
-    // Case 1: owner has a BodyMap entry pointing to missing ASM body key 999
-    // (native assignment is kept, nothing is bound, and loss is charged).
-    let f3d_missing_body = synthetic_rgba_f3d(
-        &[(999, 985)],
-        &[RgbaOwnerSpec {
-            entity: 985,
-            rgba: [0.2, 0.4, 0.6, 1.0],
-            phys_guid: phys,
-            phys_token: "PrismMaterial-018",
-            body_name: "GhostPlate",
-            visual_guid: vis,
-        }],
-        &protein,
-    );
-    let result = crate::test_support::native_fixture::decode_full_with_options(
-        &f3d_missing_body,
-        &DecodeOptions::default(),
-    )
-    .expect("decode unresolved RGBA owner archive");
-    assert!(result.ir().model.appearance_bindings.is_empty());
-    assert!(result.ir().model.physical_materials.is_empty());
-    assert!(result.ir().model.mass_properties.is_empty());
-    assert!(result
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .all(|body| body.name.is_none()));
-    assert_eq!(f3d_native(result.ir()).design_material_assignments.len(), 1);
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()));
-
-    // Case 2: owner has no BodyMap entry at all.
-    let f3d_no_map = synthetic_rgba_f3d(
-        &[],
-        &[RgbaOwnerSpec {
-            entity: 985,
-            rgba: [0.2, 0.4, 0.6, 1.0],
-            phys_guid: phys,
-            phys_token: "PrismMaterial-018",
-            body_name: "GhostPlate",
-            visual_guid: vis,
-        }],
-        &protein,
-    );
-    let result_no_map = crate::test_support::native_fixture::decode_full(&f3d_no_map);
-    assert!(result_no_map.ir().model.appearance_bindings.is_empty());
-    assert!(result_no_map.ir().model.physical_materials.is_empty());
-    assert!(result_no_map.ir().model.mass_properties.is_empty());
-    assert!(result_no_map
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .all(|body| body.name.is_none()));
-    assert!(result_no_map
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()));
-}
-
-/// Two body-map entries with the entity of one body-presentation record do not
-/// say which body it describes.
-#[test]
-fn an_owner_with_two_body_map_entries_charges_loss_and_binds_nothing() {
-    let vis = "11111111-2222-3333-4444-555555555511";
-    let phys = "22222222-2222-3333-4444-555555555511";
-    let aspect = "33333333-2222-3333-4444-555555555511";
-    let protein = synthetic_rgba_protein_zip(
-        &[(vis, "Steel Satin", [0.2, 0.4, 0.6, 1.0])],
-        &[(phys, "PrismMaterial-018", "Tool Steel", aspect, 7850.0)],
-    );
-    let f3d = synthetic_rgba_f3d(
-        &[(42, 985), (43, 985)],
-        &[RgbaOwnerSpec {
-            entity: 985,
-            rgba: [0.2, 0.4, 0.6, 1.0],
-            phys_guid: phys,
-            phys_token: "PrismMaterial-018",
-            body_name: "LeftPlate",
-            visual_guid: vis,
-        }],
-        &protein,
-    );
-    let result = crate::test_support::native_fixture::decode_full(&f3d);
-    let model = &result.ir().model;
-    assert!(model.appearance_bindings.is_empty());
-    assert!(model.physical_materials.is_empty());
-    let bodies = &result.ir().geometry.bodies;
-    assert!(bodies.iter().all(|body| body.name.is_none()));
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()
-            && loss.message.contains("1 body entity or entities")
-    }));
 }

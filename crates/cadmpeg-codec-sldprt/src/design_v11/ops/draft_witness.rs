@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What the solid shows of the sense of an extrude's draft.
+//!
+//! No field that states whether the draft narrows or widens the profile is
+//! known. The side faces that the solid holds of the extrude show it: the
+//! outward normal of each leans along the travel of the first direction where
+//! the material narrows, and against it where the material widens. The walls
+//! of a cut bound the removed volume from the other side.
+
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::{Face, Sense};
+use cadmpeg_ir::units::UnitVector3;
+
+use super::super::names::class;
+use super::Reader;
+use crate::sole;
+
+const EPS_LEAN: f64 = 1.0e-6;
+const EPS_SIDE: f64 = 1.0e-4;
+
+pub(super) fn narrows(
+    reader: &Reader<'_>,
+    travel: UnitVector3,
+    angle: f64,
+    adds: bool,
+) -> Option<bool> {
+    let leans = side_faces(reader)?
+        .into_iter()
+        .map(|face| face_lean(reader, face?, travel));
+    side(leans, angle.sin()).map(|along| along == adds)
+}
+
+fn side_faces<'a>(reader: &Reader<'a>) -> Option<Vec<Option<&'a Face>>> {
+    let context = reader.context;
+    let source = reader.record.source_value()?;
+    let faces = context.names.identities().iter().filter(|identity| {
+        matches!(
+            identity.values[..],
+            [class::FROM_SKETCH_ENTITY | class::FROM_SKETCH_ENTITY_3INT, producer, ..]
+                if producer == source
+        )
+    });
+    let faces = faces.map(|identity| context.faces.iter().find(|row| row.id == identity.target));
+    Some(faces.collect())
+}
+
+/// The lean of the outward normal of `face` along `travel`.
+fn face_lean(reader: &Reader<'_>, face: &Face, travel: UnitVector3) -> Option<f64> {
+    let mut surfaces = reader.context.surfaces.iter();
+    let surface = surfaces.find(|row| row.id == face.surface)?;
+    let lean = lean(&surface.geometry, travel)?;
+    Some(if face.sense == Sense::Reversed {
+        -lean
+    } else {
+        lean
+    })
+}
+
+pub(super) fn leans_by_side(
+    reader: &Reader<'_>,
+    origin: Point3,
+    travel: UnitVector3,
+) -> Option<[Vec<f64>; 2]> {
+    let mut sides = [Vec::new(), Vec::new()];
+    for face in side_faces(reader)? {
+        let face = face?;
+        let points = reader.context.solid.face_points(face)?;
+        let heights = points
+            .iter()
+            .map(|point| point.vector_from(origin).dot(*travel.as_raw()));
+        let (low, high) = heights.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), at| {
+            (low.min(at), high.max(at))
+        });
+        let lean = face_lean(reader, face, travel)?;
+        match (low >= -EPS_SIDE, high <= EPS_SIDE) {
+            (true, false) => sides[0].push(lean),
+            (false, true) => sides[1].push(-lean),
+            _ => return None,
+        }
+    }
+    Some(sides)
+}
+
+pub(super) fn narrow_sides(
+    leans: &[Vec<f64>; 2],
+    angles: [Option<f64>; 2],
+    adds: bool,
+) -> Option<[Option<bool>; 2]> {
+    let mut narrow = [None, None];
+    for ((leans, angle), narrow) in leans.iter().zip(angles).zip(&mut narrow) {
+        if let Some(angle) = angle {
+            let along = side(leans.iter().copied().map(Some), angle.sin())?;
+            *narrow = Some(along == adds);
+        } else if leans.iter().any(|lean| lean.abs() > EPS_LEAN) {
+            return None;
+        }
+    }
+    Some(narrow)
+}
+
+fn lean(geometry: &SurfaceGeometry, travel: UnitVector3) -> Option<f64> {
+    let travel = *travel.as_raw();
+    match geometry.solved()? {
+        SolvedSurfaceGeometry::Plane(plane) => Some(plane.frame().axis().as_raw().dot(travel)),
+        SolvedSurfaceGeometry::Cone(cone) => {
+            let axis = cone.frame().axis().as_raw().dot(travel);
+            ((axis.abs() - 1.0).abs() <= EPS_LEAN).then(|| -axis * cone.half_angle().get().sin())
+        }
+        _ => None,
+    }
+}
+
+fn side(leans: impl Iterator<Item = Option<f64>>, sine: f64) -> Option<bool> {
+    sole::unanimous(leans.map(|lean| {
+        let lean = lean.filter(|lean| (lean.abs() - sine).abs() <= EPS_LEAN && *lean != 0.0)?;
+        Some(lean > 0.0)
+    }))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::narrow_sides;
+
+    #[test]
+    fn each_side_of_two_directions_shows_its_own_draft() {
+        let sine = 0.1_f64.asin();
+        let drafts = |first: &[f64], second: &[f64], angles| {
+            narrow_sides(&[first.to_vec(), second.to_vec()], angles, true)
+        };
+        let both = [Some(sine), Some(sine)];
+        assert_eq!(
+            drafts(&[0.1, 0.1], &[-0.1], both),
+            Some([Some(true), Some(false)])
+        );
+        let second = [None, Some(sine)];
+        assert_eq!(drafts(&[], &[0.1], second), Some([None, Some(true)]));
+        assert_eq!(drafts(&[0.0], &[0.1], second), Some([None, Some(true)]));
+        assert_eq!(drafts(&[0.1], &[0.1], second), None);
+        assert_eq!(drafts(&[0.1], &[], second), None);
+        assert_eq!(drafts(&[0.1], &[], both), None);
+    }
+}

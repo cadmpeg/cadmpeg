@@ -37,7 +37,6 @@ pub(crate) mod test_swept;
 pub(crate) mod test_topology;
 pub(crate) mod test_zero_entity;
 
-/// Decodes a CATPart byte image with the default options.
 #[track_caller]
 pub(crate) fn decode_catpart(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
     cadmpeg_ir::codec::Codec::decode(
@@ -48,7 +47,6 @@ pub(crate) fn decode_catpart(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult 
     .expect("decode the CATPart")
 }
 
-/// Asserts the variant the scanner routes `bytes` to, then decodes them.
 #[track_caller]
 pub(crate) fn decode_catpart_as(
     bytes: Vec<u8>,
@@ -62,7 +60,6 @@ pub(crate) fn decode_catpart_as(
     decode_catpart(bytes)
 }
 
-/// Loads the CATIA native namespace that `decoded` stored.
 #[track_caller]
 pub(crate) fn load_native(decoded: &cadmpeg_ir::codec::DecodeResult) -> crate::native::CatiaNative {
     let namespace = decoded.ir().native.namespace_any("catia");
@@ -70,7 +67,6 @@ pub(crate) fn load_native(decoded: &cadmpeg_ir::codec::DecodeResult) -> crate::n
         .expect("load CATIA native records")
 }
 
-/// Store `native`, assert that loading gives it back, and return the namespace.
 #[track_caller]
 pub(crate) fn assert_native_round_trip(
     native: &crate::native::CatiaNative,
@@ -86,7 +82,6 @@ pub(crate) fn assert_native_round_trip(
     namespace
 }
 
-/// Store `native` and assert that loading refuses the stored namespace.
 #[track_caller]
 pub(crate) fn assert_native_load_refuses(native: &crate::native::CatiaNative) {
     let mut namespace = cadmpeg_ir::NativeNamespace::default();
@@ -104,37 +99,37 @@ pub(crate) struct IdentifiedRecord<'a, T> {
     pub(crate) value: &'a T,
 }
 
-/// Asserts that storing `record` into `arena_name` refuses a retained-byte
-/// limit one byte below `json_len`.
 #[track_caller]
-pub(crate) fn assert_retained_limit_refuses<T: serde::Serialize>(
+pub(crate) fn assert_retained_limit_is_json_length<T: serde::Serialize>(
+    arena_name: &str,
+    record: &T,
+) {
+    let json_len = cadmpeg_core::serde_erase::json::to_vec(record)
+        .expect("record JSON")
+        .len();
+    assert_retained_limit_is(arena_name, record, json_len);
+}
+
+#[track_caller]
+pub(crate) fn assert_retained_limit_is<T: serde::Serialize>(
     arena_name: &str,
     record: &T,
     json_len: usize,
 ) {
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(record))
-    });
+    let json_len = u64::try_from(json_len).expect("small JSON");
+    let store = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
+        cadmpeg_ir::NativeNamespace::default().set_arena(
+            ctx,
+            arena_name,
+            std::slice::from_ref(record),
+        )
+    };
+    let refused = with_retained_limit(json_len - 1, store);
     let error = refused.expect_err("record exceeds retained-byte limit");
     assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    with_retained_limit(json_len, store).expect("store the native arena");
 }
 
-/// Stores `record` as the only entry of `arena_name` under `ctx`.
-#[track_caller]
-pub(crate) fn store_record<T: serde::Serialize>(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    arena_name: &str,
-    record: &T,
-) {
-    cadmpeg_ir::NativeNamespace::default()
-        .set_arena(ctx, arena_name, std::slice::from_ref(record))
-        .expect("store the native arena");
-}
-
-/// Decodes a standard part with the main stream `stream` and checks that it
-/// keeps one record in `arena` and builds no neutral curve, surface or topology.
 #[track_caller]
 pub(crate) fn assert_decodes_without_neutral_geometry(stream: &[u8], arena: &str) {
     let decoded = decode_catpart(test_container::standard_catpart_from_streams(stream, &[]));
@@ -154,14 +149,12 @@ pub(crate) fn assert_decodes_without_neutral_geometry(stream: &[u8], arena: &str
     );
 }
 
-/// Asserts that the neutral model validates.
 #[track_caller]
 pub(crate) fn assert_neutral_valid(ir: &cadmpeg_ir::CadIr) {
     let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
-/// Whether a geometry or topology loss blocks the transfer.
 pub(crate) fn blocks_shape_transfer(report: &cadmpeg_ir::report::decode::DecodeReport) -> bool {
     use cadmpeg_ir::report::loss::LossCategory;
     report.losses.iter().any(|loss| {
@@ -173,7 +166,6 @@ pub(crate) fn blocks_shape_transfer(report: &cadmpeg_ir::report::decode::DecodeR
     })
 }
 
-/// Scan a `.CATPart` image under a service context.
 pub(crate) fn scan_service<'a>(
     data: impl Into<std::borrow::Cow<'a, [u8]>>,
 ) -> crate::container::ContainerScan<'a> {
@@ -190,9 +182,6 @@ pub(crate) fn with_service_context<T>(
     )
 }
 
-/// Three filler bytes, then two copies of `frame` that each have their own
-/// bounded source. Returns the bytes, the offset of the second copy, and the
-/// records.
 pub(crate) fn two_bounded_frame_sources(
     frame: &[u8],
 ) -> (
@@ -244,8 +233,6 @@ pub(crate) fn with_depth_limit<T>(
     )
 }
 
-/// Rename the first `MainDataStream` entry so the file holds no stream of that
-/// name.
 pub(crate) fn rename_main_data_stream(file: &mut [u8]) {
     let name = b"M\x00a\x00i\x00n\x00D\x00a\x00t\x00a\x00S\x00t\x00r\x00e\x00a\x00m\x00";
     let pos = file

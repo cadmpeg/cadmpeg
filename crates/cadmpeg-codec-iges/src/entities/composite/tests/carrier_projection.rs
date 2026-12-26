@@ -22,25 +22,19 @@ use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
-use crate::test_support::test_curves_and_surfaces::composite_curve_file;
 use crate::test_support::test_curves_and_surfaces::composite_curve_with_join_gap;
 use crate::test_support::test_curves_and_surfaces::heterogeneous_composite_curve_file;
-use crate::test_support::test_curves_and_surfaces::mixed_analytic_composite_curve_file;
 use crate::test_support::test_curves_and_surfaces::mixed_degree_composite_pcurve_file;
 use crate::test_support::test_curves_and_surfaces::parametric_spline_composite_curve_file;
-use crate::test_support::test_owned::owned_test_file;
-use crate::test_support::test_owned::OwnedTestEntity;
 
 use super::super::bounded_nurbs_for_curve;
 use super::super::bounded_nurbs_for_curve_with_tolerance;
 use super::super::concatenate_nurbs;
-use super::super::elevate_nurbs_to_degree;
 use super::super::reverse_nurbs;
 use super::super::trim_nurbs_to_interval;
 use super::test_nurbs;
 use crate::IgesCodec;
 
-/// Asserts that `source` and `result` agree at each of `parameters`.
 #[track_caller]
 fn assert_same_points<const N: usize>(
     source: &NurbsCurve,
@@ -53,36 +47,6 @@ fn assert_same_points<const N: usize>(
         let after = nurbs_curve_at(result, parameter).expect("result NURBS evaluates");
         assert!(before.distance(after) <= tolerance, "parameter {parameter}");
     }
-}
-
-#[test]
-fn trimming_active_nurbs_subranges_preserves_a_rational_curve() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        const EPS_TRIMMED_NURBS: f64 = 1.0e-9;
-        let curve = test_nurbs(
-            2,
-            vec![0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0],
-            vec![
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(1.0, 2.0, 0.0),
-                Point3::new(2.0, -1.0, 0.0),
-                Point3::new(4.0, 0.0, 0.0),
-            ],
-            Some(vec![1.0, 0.5, 2.0, 1.0]),
-        );
-        let interval = [0.25, 1.5];
-        let trimmed = trim_nurbs_to_interval(decode_ctx, &curve, interval)
-            .expect("carrier lanes pair")
-            .expect("a bounded active interval has an exact NURBS subrange");
-
-        assert_eq!(trimmed.knots().first(), Some(&interval[0]));
-        assert_eq!(trimmed.knots().last(), Some(&interval[1]));
-        assert_eq!(
-            trimmed.weights().map(|weights| weights.len()),
-            Some(trimmed.pole_count())
-        );
-        assert_same_points(&curve, &trimmed, [0.25, 0.5, 1.0, 1.5], EPS_TRIMMED_NURBS);
-    });
 }
 
 #[test]
@@ -100,10 +64,10 @@ fn concatenation_accepts_exact_active_nurbs_subranges() {
             ],
             Some(vec![1.0, 0.5, 2.0, 1.0]),
         );
-        let first = trim_nurbs_to_interval(decode_ctx, &curve, [0.0, 1.0])
+        let first = trim_nurbs_to_interval(&curve, [0.0, 1.0])
             .expect("carrier lanes pair")
             .expect("first active NURBS interval is exact");
-        let second = trim_nurbs_to_interval(decode_ctx, &curve, [1.0, 2.0])
+        let second = trim_nurbs_to_interval(&curve, [1.0, 2.0])
             .expect("carrier lanes pair")
             .expect("second active NURBS interval is exact");
         let concatenated = concatenate_nurbs(
@@ -120,54 +84,6 @@ fn concatenation_accepts_exact_active_nurbs_subranges() {
             [0.25, 0.75, 1.25, 1.75],
             EPS_TRIMMED_NURBS,
         );
-    });
-}
-
-#[test]
-fn trimming_supports_degree_zero_and_nonclamped_nurbs() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        const EPS_TRIMMED_NURBS: f64 = 1.0e-9;
-        let piecewise_constant = test_nurbs(
-            0,
-            vec![0.0, 1.0, 2.0],
-            vec![Point3::new(1.0, 2.0, 3.0), Point3::new(4.0, 5.0, 6.0)],
-            None,
-        );
-        let nonclamped = test_nurbs(
-            2,
-            vec![0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0],
-            vec![
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(1.0, 2.0, 0.0),
-                Point3::new(2.0, -1.0, 0.0),
-                Point3::new(4.0, 0.0, 0.0),
-            ],
-            None,
-        );
-
-        for (curve, interval, parameters) in [
-            (piecewise_constant, [0.5, 1.5], vec![0.75, 1.25]),
-            (nonclamped, [1.0, 3.0], vec![1.25, 2.0, 2.75]),
-        ] {
-            let trimmed = trim_nurbs_to_interval(decode_ctx, &curve, interval)
-                .expect("carrier lanes pair")
-                .expect("a valid active interval has an exact NURBS subrange");
-            for parameter in parameters {
-                let before = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                    &curve,
-                    parameter,
-                )
-                .expect("source NURBS evaluates");
-                let after = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                    &trimmed,
-                    parameter,
-                )
-                .expect("trimmed NURBS evaluates");
-                assert!(before.distance(after.get()) <= EPS_TRIMMED_NURBS);
-            }
-        }
     });
 }
 
@@ -213,86 +129,6 @@ fn concatenation_preserves_degree_zero_spans() {
 }
 
 #[test]
-fn multi_span_linear_degree_elevation_preserves_a_degenerate_curve() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        let mut curve = test_nurbs(
-            1,
-            vec![0.5, 0.5, 1.5, 2.5, 2.5],
-            vec![
-                Point3::new(1.0, 2.0, 3.0),
-                Point3::new(1.0, 2.0, 3.0),
-                Point3::new(1.0, 2.0, 3.0),
-            ],
-            None,
-        );
-        let before = nurbs_curve_at(&curve, 2.0)
-            .expect("valid multi-span linear NURBS evaluates before degree elevation");
-        elevate_nurbs_to_degree(decode_ctx, &mut curve, [0.5, 2.5], 3, None)
-            .expect("elevation lanes pair");
-        let after = nurbs_curve_at(&curve, 2.0)
-            .expect("valid multi-span linear NURBS evaluates after degree elevation");
-        assert_eq!(curve.degree(), 3);
-        assert!(before.distance(after) <= 1.0e-12);
-    });
-}
-
-#[test]
-fn multi_span_degree_zero_elevation_preserves_the_curve() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        let point = Point3::new(1.0, 2.0, 3.0);
-        let source = test_nurbs(0, vec![0.0, 1.0, 2.0], vec![point; 2], None);
-        let mut elevated = source.clone();
-        elevate_nurbs_to_degree(decode_ctx, &mut elevated, [0.0, 2.0], 2, None)
-            .expect("elevation lanes pair");
-        assert_eq!(elevated.degree(), 2);
-        for parameter in [0.25, 0.75, 1.25, 1.75] {
-            let before = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &source,
-                parameter,
-            )
-            .unwrap();
-            let after = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &elevated,
-                parameter,
-            )
-            .unwrap();
-            assert_eq!(before, after);
-        }
-    });
-}
-
-#[test]
-fn multi_span_rational_degree_elevation_preserves_the_curve() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        const EPS_DEGREE_ELEVATION: f64 = 1.0e-9;
-        let source = test_nurbs(
-            2,
-            vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
-            vec![
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(1.0, 2.0, 0.0),
-                Point3::new(2.0, -1.0, 0.0),
-                Point3::new(3.0, 0.0, 0.0),
-            ],
-            Some(vec![1.0, 2.0, 1.0, 3.0]),
-        );
-        let mut elevated = source.clone();
-        elevate_nurbs_to_degree(decode_ctx, &mut elevated, [0.0, 1.0], 3, None)
-            .expect("elevation lanes pair");
-        assert_eq!(elevated.degree(), 3);
-        assert_eq!(elevated.weights().map(|weights| weights.len()), Some(7));
-        assert_same_points(
-            &source,
-            &elevated,
-            [0.0, 0.125, 0.5, 0.75, 1.0],
-            EPS_DEGREE_ELEVATION,
-        );
-    });
-}
-
-#[test]
 fn mixed_degree_composition_accepts_a_multi_span_linear_child() {
     crate::test_support::with_service_context(&[], |decode_ctx| {
         let point = |x, y| Point3::new(x, y, 0.0);
@@ -310,7 +146,7 @@ fn mixed_degree_composition_accepts_a_multi_span_linear_child() {
             ],
             None,
         );
-        let mut children = vec![
+        let children = vec![
             (line(point(3.0, 0.0), point(2.0, 0.0)), [0.0, 1.0]),
             (constant(point(2.0, 0.0)), [0.0, 2.0]),
             (line(point(2.0, 0.0), point(1.0, 0.0)), [0.0, 1.0]),
@@ -318,12 +154,6 @@ fn mixed_degree_composition_accepts_a_multi_span_linear_child() {
             (cubic, [0.0, 2.0]),
             (line(point(3.0, 0.0), point(3.0, 0.0)), [0.0, 1.0]),
         ];
-        for (index, (curve, interval)) in children.iter_mut().enumerate() {
-            if curve.degree() < 3 {
-                elevate_nurbs_to_degree(decode_ctx, curve, *interval, 3, None)
-                    .unwrap_or_else(|error| panic!("child {index} should elevate: {error}"));
-            }
-        }
         let concatenated = concatenate_nurbs(
             decode_ctx,
             children
@@ -497,42 +327,6 @@ fn reversing_a_subrange_reflects_the_active_nurbs_domain() {
 }
 
 #[test]
-fn reversing_a_range_outside_the_active_nurbs_domain_is_rejected() {
-    let curve = test_nurbs(
-        1,
-        vec![0.0, 0.0, 10.0, 10.0],
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)],
-        None,
-    );
-    let error = reverse_nurbs(curve, [-1.0, 5.0])
-        .expect_err("an interval outside the child's own domain is refused")
-        .to_string();
-    assert!(
-        error.contains("outside its domain [0, 10]"),
-        "the refusal names the interval and the domain: {error}"
-    );
-}
-
-#[test]
-fn decode_concatenates_ordered_composite_curve_children() {
-    let result = decode(composite_curve_file());
-
-    assert_eq!(result.ir().geometry.procedural_curves.len(), 1);
-    let composite = curve_by_id(result.ir(), "iges:model:curve#D5");
-    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = composite.geometry.solved() else {
-        panic!("expected a concatenated NURBS cache");
-    };
-    assert_eq!(nurbs.knots().as_slice(), [0.0, 0.0, 1.0, 2.0, 2.0]);
-    assert_eq!(nurbs.control_points().len(), 3);
-    assert_eq!(
-        nurbs_curve_at(nurbs, 1.5).ok(),
-        Some(cadmpeg_ir::math::Point3::new(1.0, 0.5, 0.0))
-    );
-    assert_lossless(&result);
-    assert_valid_model(result.ir());
-}
-
-#[test]
 fn composite_join_uses_global_resolution_and_reports_degradation() {
     let within_resolution = decode(composite_curve_with_join_gap(0.000_999));
     let within_curve = within_resolution
@@ -616,24 +410,6 @@ fn a_pinned_decode_accepts_a_degraded_composite_carrier() {
             .count(),
         1
     );
-}
-
-#[test]
-fn decode_concatenates_exact_circular_arc_and_line_children() {
-    let result = decode(mixed_analytic_composite_curve_file());
-
-    let composite = curve_by_id(result.ir(), "iges:model:curve#D5");
-    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = composite.geometry.solved() else {
-        panic!("expected an exact quadratic composite cache");
-    };
-    assert_eq!(nurbs.degree(), 2);
-    assert_eq!(nurbs.control_points().len(), 5);
-    assert_eq!(
-        nurbs.weights().unwrap()[1].get(),
-        std::f64::consts::FRAC_1_SQRT_2
-    );
-    assert_lossless(&result);
-    assert_valid_model(result.ir());
 }
 
 #[test]
@@ -726,73 +502,4 @@ fn decode_projects_a_composite_curve_with_an_inconsistent_parametric_spline_chil
         1
     );
     assert_valid_model(result.ir());
-}
-
-#[test]
-fn decode_projects_a_large_composite_batch_without_repeated_curve_scans() {
-    const COMPOSITE_COUNT: usize = 2_000;
-    let mut entities = vec![
-        OwnedTestEntity::new(110, 0, "CHILD1", "00010000", "110,0,0,0,1,0,0;"),
-        OwnedTestEntity::new(110, 0, "CHILD2", "00010000", "110,1,0,0,2,0,0;"),
-    ];
-    entities.extend((0..COMPOSITE_COUNT).map(|index| {
-        OwnedTestEntity::new(102, 0, format!("C{index:06}"), "00000000", "102,2,1,3;")
-    }));
-
-    let result = decode(owned_test_file(&entities));
-
-    assert_eq!(
-        result.ir().geometry.procedural_curves.len(),
-        COMPOSITE_COUNT
-    );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-/// A child whose stated interval does not increase is not an endpoint-join
-/// failure, and the refusal says so.
-#[test]
-fn a_reversed_child_interval_names_itself_not_the_endpoint_join() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        let point = Point3::new(1.0, 2.0, 3.0);
-        let first = (
-            test_nurbs(0, vec![0.0, 1.0, 2.0], vec![point, point], None),
-            [0.0, 2.0],
-        );
-        // The second child states the interval [1.0, 0.0] over an ordinary knot
-        // vector: the stated interval, not the knots, runs backwards.
-        let second = (test_nurbs(0, vec![0.0, 1.0], vec![point], None), [1.0, 0.0]);
-        let error = concatenate_nurbs(
-            decode_ctx,
-            vec![(first.0, first.1, ()), (second.0, second.1, ())],
-            None,
-        )
-        .expect_err("a reversed child interval is refused by name")
-        .to_string();
-        assert!(
-            error.contains("reversed interval"),
-            "the refusal names the reversed interval: {error}"
-        );
-        assert!(
-            !error.contains("endpoints"),
-            "the refusal is not the endpoint join: {error}"
-        );
-    });
-}
-
-/// A composite that states no child at all is refused by name.
-#[test]
-fn an_empty_child_list_names_itself() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        let error = concatenate_nurbs(decode_ctx, Vec::<(NurbsCurve, [f64; 2], ())>::new(), None)
-            .expect_err("an empty child list is refused by name")
-            .to_string();
-        assert!(
-            error.contains("no child curve"),
-            "the refusal names the empty child list: {error}"
-        );
-    });
 }

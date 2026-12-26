@@ -5,11 +5,11 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
-use crate::test_support::design_facts::{operation, pick_records, rows, scalar, wire};
+use crate::test_support::design_facts::{
+    bodies_after, feature, operation, pick_records, rows, scalar, wire,
+};
 use crate::F3dCodec;
 
-/// The stored role and the expression of each parameter of the one
-/// `MeshTessellate`.
 fn tessellate_parameters(bytes: &'static [u8]) -> Vec<(String, String)> {
     let result = super::corpus_decode(bytes);
     let ir = wire(result.ir());
@@ -54,8 +54,6 @@ const ROLES: [&str; 4] = [
     "Aspect Ratio",
 ];
 
-/// The Fusion readback states the model parameter of each owner role, in
-/// `ROLES` order.
 #[test]
 fn a_tessellate_scope_states_the_parameter_of_each_role() {
     let default = ["0.005[mm]", "15", "34.641[mm]", "21.5"];
@@ -86,8 +84,67 @@ fn a_tessellate_scope_states_the_parameter_of_each_role() {
     }
 }
 
-/// A Convert Mesh of the one produced body leaves the collection listing no
-/// body, an empty `ParaMesh` registry.
+#[test]
+fn a_tessellated_solid_is_a_body_before_the_tessellate_only() {
+    for (bytes, sources, current) in [
+        (
+            &include_bytes!("../../../../corpus/f3d/tessellate_one_body.f3d")[..],
+            &["Extrude1"][..],
+            0,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/tessellate_two_bodies.f3d")[..],
+            &["Extrude1", "Extrude2"][..],
+            0,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/tessellate_convert.f3d")[..],
+            &["Extrude1"][..],
+            1,
+        ),
+    ] {
+        let result = super::corpus_decode(bytes);
+        let ir = wire(result.ir());
+        assert_eq!(rows(&ir["geometry"]["bodies"]).len(), current);
+        let codes = result
+            .report()
+            .losses
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>();
+        for inferred in [
+            "assembly.component-body-owner-fallback",
+            "history.state-owner-assumed",
+            "history.state-body-omitted",
+        ] {
+            assert!(!codes.contains(&inferred), "{codes:?}");
+        }
+        for untransferred in ["geometry.not-transferred", "topology.not-transferred"] {
+            assert!(!codes.contains(&untransferred), "{codes:?}");
+        }
+        assert_eq!(
+            codes.contains(&"mesh.vertex-precision-reduced"),
+            current == 0,
+            "{codes:?}"
+        );
+        assert!(!codes.contains(&"history.states-unread"), "{codes:?}");
+        for evaluation in rows(&ir["design"]["evaluations"]) {
+            let owners = &evaluation["content"]["delta"]["owners"];
+            assert!(
+                owners
+                    .as_object()
+                    .is_none_or(|owners| owners.values().all(serde_json::Value::is_null)),
+                "{owners}"
+            );
+        }
+        for (ordinal, source) in sources.iter().enumerate() {
+            let held = bodies_after(&ir, feature(&ir, source));
+            assert_eq!(held.len(), ordinal + 1, "{source}: {held:?}");
+        }
+        assert!(bodies_after(&ir, feature(&ir, "MeshTessellate1")).is_empty());
+    }
+}
+
 #[test]
 fn a_converted_produced_body_leaves_an_empty_collection() {
     let result = super::corpus_decode(include_bytes!(
@@ -111,14 +168,14 @@ fn a_converted_produced_body_leaves_an_empty_collection() {
 
 fn tessellation(
     bytes: &'static [u8],
-) -> crate::records::feature::mesh_tessellation::DesignMeshTessellation {
+) -> cadmpeg_f3d_native::records::feature::mesh_tessellation::DesignMeshTessellation {
     let result = super::corpus_decode(bytes);
     tessellation_record(result.ir())
 }
 
 fn tessellation_record(
     ir: &cadmpeg_ir::CadIr,
-) -> crate::records::feature::mesh_tessellation::DesignMeshTessellation {
+) -> cadmpeg_f3d_native::records::feature::mesh_tessellation::DesignMeshTessellation {
     let native = crate::test_support::native_fixture::f3d_native(ir);
     let mut scopes = native
         .design_parameter_scopes
@@ -129,9 +186,6 @@ fn tessellation_record(
     held
 }
 
-/// The Fusion readback states one input body per produced mesh body, the
-/// refinement selector, and the model parameter of each owner role, in
-/// `WIRE_ROLES` order.
 #[test]
 fn a_tessellate_scope_counts_one_operand_per_source_body() {
     for (bytes, bodies, refinement) in [
@@ -174,8 +228,6 @@ fn a_tessellate_scope_counts_one_operand_per_source_body() {
     }
 }
 
-/// The later Mesh Reduce and Convert Mesh take the mesh body that the
-/// Tessellate produces as their source.
 #[test]
 fn a_later_mesh_operation_takes_the_produced_body() {
     for (bytes, tag) in [
@@ -222,8 +274,8 @@ fn a_later_mesh_operation_takes_the_produced_body() {
             let later = candidates.next().expect("later mesh operation");
             assert!(candidates.next().is_none());
             assert_eq!(
-                crate::ids::native_stream(&producer.id),
-                crate::ids::native_stream(&later.id)
+                cadmpeg_f3d_native::ids::native_stream(&producer.id),
+                cadmpeg_f3d_native::ids::native_stream(&later.id)
             );
             let [source] = later.mesh_sources.as_slice() else {
                 panic!("one mesh source: {tag}");
@@ -261,13 +313,30 @@ fn conversion_controls_omitted_from_design_and_native_are_reported() {
         let result = super::corpus_decode(bytes);
         let note = result.report().losses.iter().find(|loss| {
             loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()
-                && loss.message.contains("conversion method selector")
+                && loss.message.contains("the output wrapper references")
         });
         assert_eq!(note.is_some(), expected);
     }
 }
 
-/// The save reduces the mesh to half its faces.
+#[test]
+fn a_conversion_states_its_method_and_the_body_that_the_tessellate_makes() {
+    let bytes = &include_bytes!("../../../../corpus/f3d/tessellate_convert.f3d")[..];
+    let ir = wire(super::corpus_decode(bytes).ir());
+    let mut conversions = rows(&ir["design"]["features"])
+        .iter()
+        .filter(|feature| feature["definition"]["operation"]["kind"] == "mesh");
+    let mesh = operation(conversions.next().expect("one mesh operation"), "mesh");
+    assert!(conversions.next().is_none());
+    assert_eq!(mesh["kind"]["kind"], "convert");
+    assert_eq!(mesh["kind"]["value"]["method"]["kind"], "faceted");
+    let produced = tessellation(bytes).operands[0]
+        .as_ref()
+        .and_then(|operand| operand.body)
+        .expect("produced mesh body");
+    assert_eq!(pick_records(&mesh["source"]), [[u64::from(produced)]]);
+}
+
 #[test]
 fn a_reduce_states_its_target_and_the_body_that_the_tessellate_makes() {
     let bytes = &include_bytes!("../../../../corpus/f3d/tessellate_reduce.f3d")[..];
@@ -288,8 +357,6 @@ fn a_reduce_states_its_target_and_the_body_that_the_tessellate_makes() {
     assert_eq!(pick_records(&mesh["source"]), [[u64::from(produced)]]);
 }
 
-/// The native operation states the refinement selector, the operand count and
-/// each operand of the tessellation.
 #[test]
 fn a_tessellate_operation_states_its_selector_and_operands() {
     for (bytes, bodies, refinement) in [
@@ -337,8 +404,6 @@ fn a_tessellate_operation_states_its_selector_and_operands() {
     }
 }
 
-/// Fusion states 596 triangles, 520 of them in 260 quads. The last triangle of
-/// the mesh is in no quad.
 #[test]
 fn a_mesh_with_quads_states_its_triangles_and_quad_numbers() {
     let bytes = &include_bytes!("../../../../corpus/f3d/tessellate_quads.f3d")[..];

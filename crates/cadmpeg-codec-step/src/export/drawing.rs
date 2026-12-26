@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ScaleFrom, Sheet, SheetSize,
+    Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ProjectionGroup, Sheet, SheetSize,
     Template, View,
 };
 use cadmpeg_ir::ids::BodyId;
@@ -32,14 +32,11 @@ mod extent;
 
 use extent::Extents;
 
-/// The drawings that are written and where each frame is in the file.
 #[derive(Default)]
 pub(super) struct Plan<'a> {
     sets: Vec<(&'a Drawing, &'a DrawingSet)>,
     sheets: Vec<PlannedSheet<'a>>,
     views: BTreeMap<&'a str, PlannedView<'a>>,
-    /// The frame of each sheet, view, group and clip. `None` is a frame that is
-    /// at more than one place or at none.
     frames: BTreeMap<&'a str, Option<Frame<'a>>>,
     charges: Charges<'a>,
 }
@@ -56,18 +53,15 @@ struct PlannedView<'a> {
     drawing: &'a Drawing,
     view: &'a View,
     scale: Option<PositiveReal>,
-    /// What the group that lists the view shows.
     group: &'a [InstanceTarget<PmiTarget>],
 }
 
-/// One place of a view on a sheet.
 struct Listing<'a> {
     view: &'a str,
     position: Option<[f64; 2]>,
     rotation: Option<f64>,
 }
 
-/// A frame in the coordinates of the items of a sheet or a view.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Frame<'a> {
     area: &'a str,
@@ -76,7 +70,6 @@ pub(super) struct Frame<'a> {
 }
 
 impl Frame<'_> {
-    /// The point `at` and the rotation `rotation` of the frame in the area.
     pub(super) fn place(&self, at: [f64; 2], rotation: Option<Angle>) -> ([f64; 2], Option<f64>) {
         let [x, y] = turned(at, self.turn);
         let rotation = match rotation {
@@ -87,7 +80,6 @@ impl Frame<'_> {
     }
 }
 
-/// A presentation that is written as an item of a sheet or a view.
 pub(super) struct Placement<'a> {
     pub(super) area: &'a str,
     pub(super) item: Ref,
@@ -100,28 +92,14 @@ fn turned([x, y]: [f64; 2], turn: f64) -> [f64; 2] {
     [cos * x - sin * y, sin * x + cos * y]
 }
 
-/// Where a list of placed items is on its sheet, and what a view in it takes
-/// from the group and the sheet that list it.
 #[derive(Clone, Copy)]
 struct Base<'a> {
     position: Option<[f64; 2]>,
     rotation: Option<f64>,
     sheet_scale: Option<PositiveReal>,
-    scale: Option<PositiveReal>,
-    scale_from: Option<ScaleFrom>,
-    shows: &'a [InstanceTarget<PmiTarget>],
+    group: Option<&'a ProjectionGroup>,
 }
 
-impl Base<'_> {
-    /// The scale in force for `view`.
-    fn scale_of(&self, view: &View) -> Option<PositiveReal> {
-        let from_sheet = [view.scale_from, self.scale_from].contains(&Some(ScaleFrom::Sheet));
-        let sheet = self.sheet_scale.filter(|_| from_sheet);
-        view.scale.or(self.scale).or(sheet)
-    }
-}
-
-/// The drawings that the writer drops or reduces, by what is lost.
 #[derive(Default)]
 struct Charges<'a> {
     by_code: BTreeMap<(StepLossCode, &'static str), BTreeSet<&'a str>>,
@@ -171,8 +149,6 @@ impl<'a> Plan<'a> {
     pub(super) fn of(ir: &'a CadIr, schema: StepSchema) -> Self {
         let mut plan = Self::default();
         let drawings = &ir.model.drawings;
-        // The flat texts and their links are PMI, and no camera can satisfy the
-        // rules of the older schemas.
         if !schema.supports_semantic_pmi() {
             for drawing in drawings {
                 plan.charges
@@ -220,9 +196,7 @@ impl<'a> Plan<'a> {
                 position: Some([0.0; 2]),
                 rotation: None,
                 sheet_scale: sheet.scale,
-                scale: None,
-                scale_from: None,
-                shows: &[],
+                group: None,
             };
             plan.flatten(
                 drawing,
@@ -246,8 +220,6 @@ impl<'a> Plan<'a> {
         plan
     }
 
-    /// The place of a point of `on` in the items of a sheet or a view that is
-    /// written.
     pub(super) fn place(
         &self,
         on: &DrawingId,
@@ -300,12 +272,12 @@ impl<'a> Plan<'a> {
             };
             let (items, base) = match &drawing.definition {
                 DrawingDefinition::View(view) => {
-                    let scale = base.scale_of(view);
+                    let scale = view.scale_in_force(base.group, base.sheet_scale);
                     let planned = self.views.entry(id).or_insert(PlannedView {
                         drawing,
                         view,
                         scale,
-                        group: base.shows,
+                        group: base.group.map_or(&[], |group| &group.shows),
                     });
                     if planned.scale != scale {
                         let what = "its scale where it is listed again";
@@ -329,9 +301,7 @@ impl<'a> Plan<'a> {
                 DrawingDefinition::ProjectionGroup(group) => (
                     &group.items,
                     Base {
-                        scale: group.scale,
-                        scale_from: group.scale_from,
-                        shows: &group.shows,
+                        group: Some(group),
                         ..inner
                     },
                 ),
@@ -442,27 +412,21 @@ fn states(ir: &CadIr) -> HashMap<&str, &[BodyId]> {
 
 struct Writer<'b, 'a> {
     b: &'b mut Builder<'a>,
-    /// The context of the model, and that of the sheets and the views.
     model: Ref,
     flat: Ref,
     charges: Charges<'a>,
     contexts: PmiContexts<'a>,
     by_id: BTreeMap<&'a str, &'a Drawing>,
     areas: HashMap<&'a str, Ref>,
-    /// The cameras of each shape representation.
     cameras: BTreeMap<u64, Vec<Ref>>,
     extents: Extents<'a>,
     root: Option<&'a ProductDefinition>,
-    /// The definition that lists each body, or `None` where an instance does.
     owners: HashMap<&'a str, Option<&'a str>>,
-    /// The bodies that result from each feature.
     states: HashMap<&'a str, &'a [BodyId]>,
-    /// The shape representations of some bodies of a product.
     parts: HashMap<Vec<u64>, Ref>,
     hidden: Vec<Ref>,
 }
 
-/// A written view, and the map by which a sheet places it.
 struct Mapped {
     origin: Ref,
     view: Ref,
@@ -470,7 +434,6 @@ struct Mapped {
 }
 
 impl<'a> Builder<'a> {
-    /// Writes the drawings that `plan` holds, with `placements` as items.
     pub(super) fn emit_drawings(
         &mut self,
         plan: Plan<'a>,
@@ -513,7 +476,7 @@ impl<'a> Builder<'a> {
                 .collect(),
             areas: HashMap::new(),
             cameras: BTreeMap::new(),
-            extents: Extents::new(&ir.model.product_definitions, &ir.model.occurrences),
+            extents: Extents::new(ir),
             root: ir
                 .model
                 .product_definitions
@@ -544,8 +507,6 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// The context of the sheets and the views: a plane in millimetres and
-    /// radians.
     fn emit_flat_context(&mut self) -> Ref {
         let length = self.emit_length_unit();
         let angle = self.emit_angle_unit();
@@ -698,7 +659,6 @@ impl<'a> Writer<'_, 'a> {
         self.area(drawing, reference);
     }
 
-    /// The curves and the texts of the template of a sheet.
     fn template(&mut self, planned: &PlannedSheet<'a>) -> Vec<Ref> {
         let Some(DrawingDefinition::Template(Template {
             geometry: Some(geometry),
@@ -786,7 +746,6 @@ impl<'a> Writer<'_, 'a> {
                 let own = stated(&sheet.number)
                     .filter(|number| numbers.get(*number) == Some(&false))
                     .map(str::to_owned);
-                // One sheet can have the identifier that states nothing.
                 let blank = (sheet.number.is_none() && !unnumbered).then(String::new);
                 unnumbered |= blank.is_some();
                 let number = own.or(blank).unwrap_or_else(|| {
@@ -885,7 +844,6 @@ impl<'a> Writer<'_, 'a> {
     }
 }
 
-/// An `AXIS2_PLACEMENT_2D`. A placement that states no rotation states no axis.
 pub(super) fn flat_placement(e: &mut Emitter, at: [f64; 2], rotation: Option<f64>) -> Ref {
     let x_axis = rotation.map(|rotation| {
         let [x, y] = turned([1.0, 0.0], rotation);

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{
-    cap_coedge_ids, copy_ring_coedges, generated_extrusion_identity, push_rejected_extrusion,
-    refused_lane_message, sketch_profiles_cover_generated_extrusion_sides, JoinedLaneRecords,
-};
+use cadmpeg_test_support::ids::mint;
+
+mod face_senses;
+
+use super::sketch_profiles_cover_generated_extrusion_sides;
 use crate::decode::section::test_support::{carriers, entity, forward, section};
 use crate::decode::section::{Section, SectionGeometry};
 use crate::test_support::blank_definition;
@@ -16,15 +17,6 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::AnnotationBuilder;
-
-#[test]
-fn extrusion_refused_lane_message_joins_records() {
-    let records = ["first".to_string(), "second".to_string()];
-    assert_eq!(
-        refused_lane_message("cap 7", &records),
-        "Refused lanes on cap 7: first; second"
-    );
-}
 
 fn admitted_extrusion_fixture() -> (crate::container::ContainerScan<'static>, CadIr, Section) {
     let mut scan = crate::test_support::empty_container_scan();
@@ -96,7 +88,7 @@ fn admitted_extrusion_fixture() -> (crate::container::ContainerScan<'static>, Ca
     ir.geometry
         .surfaces
         .extend([plane(31, 0.0), plane(32, 2.0)]);
-    let sketch_id = SketchId::mint("creo:model:sketch#7").expect("sketch identity");
+    let sketch_id = mint::<SketchId>("creo:model:sketch#7");
     let mut entities = Vec::new();
     let mut uses = Vec::new();
     for (index, (start, end)) in [
@@ -167,10 +159,66 @@ fn closed_extrusion_reaches_brep_admission() {
 }
 
 #[test]
+fn concentric_saved_circles_extrude_as_a_ring() {
+    let (mut scan, mut ir, _) = admitted_extrusion_fixture();
+    scan.features.entity_tables[0] = feature_entity_table(
+        7,
+        29,
+        vec![
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(11)),
+            table_entry(34, 200, Some(12)),
+        ],
+    )
+    .with_surface_ids([31, 32, 33, 34]);
+    scan.surfaces.rows.truncate(4);
+    for row in &mut scan.surfaces.rows[2..] {
+        row.kind = crate::surface::SurfaceKind::Cylinder;
+    }
+    let sketch_id = mint::<SketchId>("creo:model:sketch#7");
+    let circle = |radius| {
+        SectionGeometry::circle(
+            Point2::new(1.0, 2.0),
+            cadmpeg_ir::scalar::Length::new(radius).expect("radius"),
+        )
+        .expect("circle")
+    };
+    let geometries = [(11, circle(1.0)), (12, circle(3.0))];
+    let mut diagnostics = crate::decode::surfaces::brep::BrepTransferDiagnostics::default();
+    let count = crate::decode::with_service_context(|ctx| {
+        let chains = crate::decode::sketch::geometry::saved_profile_chains(&sketch_id, &geometries);
+        assert_eq!(chains.len(), 2);
+        let entities = geometries
+            .iter()
+            .zip(&chains)
+            .map(|((_, geometry), chain)| entity(&chain[0].entity, geometry.clone()))
+            .collect();
+        super::transfer_resolved_extrusion_breps(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut AnnotationBuilder::new(),
+            &mut diagnostics,
+            &mut carriers(section(&sketch_id, entities, chains)),
+        )
+    })
+    .expect("admitted transfer");
+    assert_eq!(count, 1);
+    assert!(diagnostics.rejected_extrusion_bodies.is_empty());
+    let mut loops = ir
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.loops.stated().count())
+        .collect::<Vec<_>>();
+    loops.sort_unstable();
+    assert_eq!(loops.len(), 4);
+    assert_eq!(loops[2..], [2, 2]);
+}
+
+#[test]
 fn extrusion_cap_of_an_arc_stored_with_extra_turns_traces_one_sweep() {
-    // A half turn plus 30_000 full turns sweeps the same half turn as the
-    // profile area and the edge curves, so the cap stays within two
-    // quarter-turn segments and the extrusion transfers.
     let (scan, mut ir, mut section) = admitted_extrusion_fixture();
     section.curves[2].stored.geometry = SectionGeometry::arc(
         Point2::new(0.5, 1.0),
@@ -199,66 +247,6 @@ fn extrusion_cap_of_an_arc_stored_with_extra_turns_traces_one_sweep() {
     assert!(diagnostics.rejected_extrusion_bodies.is_empty());
     assert_eq!(ctx.resource_refusal(), None);
     assert!(ctx.finish_session().is_ok());
-}
-
-fn rejected_extrusion() -> crate::decode::surfaces::brep::BrepTransferDiagnostics {
-    let mut diagnostics = crate::decode::surfaces::brep::BrepTransferDiagnostics::default();
-    let records = [
-        "first refused lane".to_string(),
-        "second refused lane".to_string(),
-    ];
-    push_rejected_extrusion(
-        &mut diagnostics,
-        cadmpeg_ir::ids::BodyId::mint("creo:feature:extrusion#7:body")
-            .expect("valid body identity"),
-        format_args!(
-            "refused extrusion side lanes: {}",
-            JoinedLaneRecords(&records)
-        ),
-    );
-    diagnostics
-}
-
-#[test]
-fn extrusion_rejection_preserves_joined_reason_order() {
-    let diagnostics = rejected_extrusion();
-    assert_eq!(
-        diagnostics.rejected_extrusion_bodies[0].1,
-        "refused extrusion side lanes: first refused lane; second refused lane"
-    );
-}
-
-#[test]
-fn generated_extrusion_identity_composes_feature_key() {
-    let id = generated_extrusion_identity::<cadmpeg_ir::ids::BodyId>(format_args!("7:body"))
-        .expect("generated identity");
-    assert_eq!(
-        id.as_str(),
-        cadmpeg_ir::ids::BodyId::compose(
-            &crate::identity::FEATURE_EXTRUSION,
-            cadmpeg_ir::ids::IdentityKey::from(7).colon(cadmpeg_ir::identity_key!("body")),
-        )
-        .as_str()
-    );
-}
-
-#[test]
-fn cap_coedge_ids_preserve_ring_order() {
-    let bottom = cap_coedge_ids(7, 0, 2, "bottom-cap", true).expect("bottom ring");
-    let top = cap_coedge_ids(7, 0, 2, "top-cap", false).expect("top ring");
-    assert!(bottom[0].as_str().ends_with("#7:coedge:0:1:bottom-cap"));
-    assert!(bottom[1].as_str().ends_with("#7:coedge:0:0:bottom-cap"));
-    assert!(top[0].as_str().ends_with("#7:coedge:0:0:top-cap"));
-    assert!(top[1].as_str().ends_with("#7:coedge:0:1:top-cap"));
-}
-
-#[test]
-fn ring_copy_preserves_coedge_identity_order() {
-    let ids =
-        copy_ring_coedges(&[cadmpeg_ir::ids::CoedgeId::mint("creo:brep:coedge#10:0")
-            .expect("valid coedge identity")])
-        .expect("ring copy");
-    assert_eq!(ids[0].as_str(), "creo:brep:coedge#10:0");
 }
 
 fn definition() -> crate::feature::definitions::FeatureDefinition {

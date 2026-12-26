@@ -3,17 +3,19 @@
 
 use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::RadialDimension;
 use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape};
-use cadmpeg_ir::design::options::{BodyForm, NativeOptions, Targets};
-use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::design::options::{BodyForm, NativeOption, NativeOptions};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::Exactness;
 
 use super::body::{input, output, Source, MM_PER_CM};
 use crate::design::datum::Frame;
 use crate::design::primitive::{self, Shape, Size};
+use cadmpeg_f3d_native::records::feature::primitives::DesignTorusPosition;
 
 pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let stored = primitive::read(
@@ -48,7 +50,7 @@ pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
             latitudes: None,
             longitude: None,
         },
-        Shape::Torus { major, minor } => PrimitiveShape::Torus {
+        Shape::Torus { major, minor, .. } => PrimitiveShape::Torus {
             radii: [
                 size(major, "the diameter").map(RadialDimension::Diameter),
                 size(minor, "the diameter of the tube").map(RadialDimension::Diameter),
@@ -57,9 +59,27 @@ pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
             longitude: None,
         },
     };
+    let [native_options, source_settings] = match stored.shape {
+        Shape::Torus { position, .. } => torus_position(position),
+        _ => [NativeOptions::new(), NativeOptions::new()],
+    };
+    if !source_settings.is_empty()
+        && matches!(
+            shape,
+            PrimitiveShape::Torus {
+                radii: [Some(_), _],
+                ..
+            }
+        )
+    {
+        source.mark("value.shape.value.radii.0", Exactness::Derived);
+    }
     let resolved = stored
         .frame
         .and_then(|frame| Frame::from(frame).coordinate_system(&source.read.tolerances));
+    if stored.placement.is_some() && stored.frame.is_some() && resolved.is_none() {
+        source.unstated("the placement frame");
+    }
     let reference = match (stored.placement, &resolved) {
         (Some(record), _) => Some(source.records([record], "the placement")),
         (None, Some(_)) => None,
@@ -73,17 +93,33 @@ pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
     // the primitive has no placement (§6.3).
     let placement = (!inputs.is_empty() || !resolved.as_ref().is_some_and(FrameValue::is_identity))
         .then(|| Construction::new(inputs, resolved));
+    let targets = super::extrude::targets(stored.operation, source);
     Some(FeatureOperation::Primitive(Box::new(Primitive {
         shape,
         placement,
-        output: output(
-            stored.operation,
-            Some(BodyForm::Solid),
-            Targets::unread(Anchor::Input),
-        ),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        output: output(stored.operation, Some(BodyForm::Solid), targets),
+        native_options,
+        source_settings,
     })))
+}
+
+fn torus_position(position: DesignTorusPosition) -> [NativeOptions; 2] {
+    let name = cadmpeg_ir::codec_name!("f3d:torus_position");
+    let text = |circle| {
+        [
+            NativeOptions::new(),
+            NativeOptions::from([(name.clone(), NativeOption::Text(Dimension::Literal(circle)))]),
+        ]
+    };
+    match position {
+        DesignTorusPosition::OnCenter => [NativeOptions::new(), NativeOptions::new()],
+        DesignTorusPosition::Outside => text(cadmpeg_core::nonblank_literal!("outside")),
+        DesignTorusPosition::Inside => text(cadmpeg_core::nonblank_literal!("inside")),
+        DesignTorusPosition::Unknown(code) => {
+            let code = NativeOption::Integer(Dimension::Literal(i64::from(code)));
+            [NativeOptions::from([(name, code)]), NativeOptions::new()]
+        }
+    }
 }
 
 #[cfg(test)]

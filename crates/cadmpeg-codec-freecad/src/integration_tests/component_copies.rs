@@ -18,15 +18,12 @@ use super::shape_placement::{
     assert_world, decode_result, located_vertex, shape, world_vertices, Frame,
 };
 use crate::loss::FreecadLossCode;
-use crate::test_support::link_list_property;
 use crate::test_support::test_archive::assert_valid_document;
+use crate::test_support::{cached_full_decode, link_list_property};
 
 const ARRAY: (&str, &str) = ("draftobjects.array", "Array");
 const POINT_ARRAY: (&str, &str) = ("draftobjects.pointarray", "PointArray");
 
-/// Two copies, at (0, 5, 0) and at (0, 10, 0) after a quarter turn, of a
-/// vertex whose object is at (1, 0, 0). Each copy first removes that
-/// placement.
 const LOCATED_COPIES: &str = "CASCADE Topology V1, (c) Matra-Datavision
 Locations 6
 1
@@ -83,7 +80,6 @@ fn vector(name: &str, [x, y, z]: [f64; 3]) -> String {
     )
 }
 
-/// The properties of an array of `count` copies of `base`, at `placement`.
 fn array(
     (module, class): (&str, &str),
     base: &str,
@@ -108,7 +104,6 @@ fn placement_list(object: &str) -> String {
     )
 }
 
-/// The side entry of a `PlacementList` of translations.
 fn translations(positions: &[[f64; 3]]) -> Vec<u8> {
     let stored = positions
         .iter()
@@ -121,7 +116,6 @@ fn object_id(name: &str) -> String {
     format!("fcstd:native:object#{name}")
 }
 
-/// The occurrences that the definition of object `name` places.
 fn copies<'a>(ir: &'a CadIr, name: &str) -> Vec<&'a Occurrence> {
     let object = object_id(name);
     let definition = ir
@@ -213,7 +207,6 @@ fn a_link_array_places_its_base_once_for_each_stored_placement() {
         panic!("an array of three copies is a PlaceSet");
     };
     assert_eq!(set.occurrences.len(), 3);
-    // Outer turns each point a quarter about z, then moves it by 10 along x.
     assert_world(
         &world_vertices(ir),
         "Base.Shape.brp",
@@ -255,7 +248,6 @@ fn an_array_of_an_array_places_the_inner_array() {
                 "Inner.PlacementList",
                 translations(&[[0.0, 0.0, 0.0], [0.0, 5.0, 0.0]]),
             ),
-            // The first placement is the inner array's own.
             (
                 "Outer.PlacementList",
                 translations(&[[0.0, 0.0, 7.0], [20.0, 0.0, 7.0]]),
@@ -278,7 +270,6 @@ fn an_array_of_an_array_places_the_inner_array() {
     assert_valid_document(result.ir());
 }
 
-/// A point array of two copies of a base at `base`, with the shape `stored`.
 fn point_array(base: [f64; 3], stored: &str) -> cadmpeg_ir::DecodeResult {
     let base = at(base);
     let mut properties = array(POINT_ARRAY, "Base", 2, &at([0.0, 0.0, 0.0]));
@@ -318,9 +309,50 @@ fn a_point_array_reads_its_copies_from_its_stored_compound() {
 }
 
 #[test]
+fn an_array_with_a_list_and_a_shape_places_the_copies_both_state() {
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    for (second, stated) in [(10.0, true), (9.0, false)] {
+        let base = at([1.0, 0.0, 0.0]);
+        let mut properties = array(ARRAY, "Base", 2, &at([0.0, 0.0, 0.0]));
+        properties.extend([placement_list("Array"), shape("Array")]);
+        let result = decode_result(
+            &[
+                (
+                    "Base",
+                    "Part::Feature",
+                    vec![shape("Base"), base.property("Placement")],
+                ),
+                ("Array", "Part::FeaturePython", properties),
+            ],
+            &[
+                (
+                    "Base.Shape.brp",
+                    located_vertex(&base, [1.0, 0.0, 0.0]).into_bytes(),
+                ),
+                ("Array.Shape.brp", LOCATED_COPIES.as_bytes().to_vec()),
+                (
+                    "Array.PlacementList",
+                    placements(&[
+                        [0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+                        [0.0, second, 0.0, 0.0, 0.0, half, half],
+                    ]),
+                ),
+            ],
+        );
+        let refusals = refusals(&result);
+        if stated {
+            assert_eq!(refusals, Vec::<String>::new());
+            assert_eq!(copies(result.ir(), "Array").len(), 2);
+            assert_valid_document(result.ir());
+        } else {
+            assert_eq!(refusals.len(), 1);
+            assert!(refusals[0].contains("place different copies"));
+        }
+    }
+}
+
+#[test]
 fn copies_of_a_base_at_the_identity_have_any_location_factors() {
-    // The first copy moves by (0, 5, 0) and then by (1, 0, 0): two factors that
-    // are not a placement and its inverse. The second moves by (0, 5, 0) alone.
     let stored = LOCATED_COPIES
         .replace("2 1 1 2 1 3 1 0", "2 3 1 1 1 0")
         .replace("2 1 1 2 1 4 1 0", "2 3 1 0");
@@ -531,7 +563,6 @@ fn expressions(bindings: &[(&str, &str)]) -> String {
     )
 }
 
-/// The side entry of a `PlacementList` of positions and quaternions.
 fn placements(stored: &[[f64; 7]]) -> Vec<u8> {
     let mut bytes = u32::try_from(stored.len())
         .expect("placement count")
@@ -543,7 +574,6 @@ fn placements(stored: &[[f64; 7]]) -> Vec<u8> {
     bytes
 }
 
-/// A document with an array of `count` copies, stored at `list`, of a vertex.
 fn patterned(count: usize, numbers: Vec<String>, list: Vec<u8>) -> cadmpeg_ir::DecodeResult {
     let origin = at([0.0, 0.0, 0.0]);
     let mut properties = array(ARRAY, "Base", count, &at([0.0, 0.0, 7.0]));
@@ -582,7 +612,6 @@ fn losses_of(result: &cadmpeg_ir::DecodeResult, code: FreecadLossCode) -> Vec<St
         .collect()
 }
 
-/// The seed is the first copy, and the instances are the others at `indices`.
 fn assert_instances(ir: &CadIr, indices: &[&[i32]]) {
     let placed = copies(ir, "Array");
     let pattern = pattern(ir);
@@ -736,10 +765,8 @@ fn the_numbers_of_an_array_follow_their_expressions() {
     let Spacing::Pitch { pitch, .. } = &second.run.spacing else {
         panic!("a pitch");
     };
-    // The direction points along the negative interval.
     assert!(matches!(pitch, Some(Dimension::Negated(_))));
     assert_eq!(bound(ir, pitch.as_ref()), "IntervalZ.z");
-    // The length of an oblique interval is no one number of the array.
     let unbound = losses_of(&result, FreecadLossCode::FeatureOperandNotTransferred);
     assert_eq!(unbound.len(), 1, "{unbound:?}");
     assert!(unbound[0].contains("IntervalX.x"));
@@ -759,7 +786,6 @@ fn polar_numbers(count: u32, degrees: f64) -> Vec<String> {
     ]
 }
 
-/// Copies turned about z through (0, 10, 0) by 0, 90, and 180 degrees.
 fn quarter_turns() -> Vec<u8> {
     let half = std::f64::consts::FRAC_1_SQRT_2;
     placements(&[
@@ -791,7 +817,6 @@ fn a_polar_array_is_a_component_pattern_about_its_axis() {
     };
     assert_eq!(bound(ir, count.as_ref()), "NumberPolar");
     assert!((span.get() - std::f64::consts::PI).abs() < 1.0e-12);
-    // The axis passes through a point whose coordinates the array binds.
     assert_eq!(layout.axis.inputs.len(), 2);
     let axis = layout.axis.resolved.as_ref().expect("axis");
     assert!((axis.origin.get().y - 10.0).abs() < 1.0e-12);
@@ -804,35 +829,54 @@ fn a_polar_array_is_a_component_pattern_about_its_axis() {
 }
 
 #[test]
-fn a_full_turn_is_read_as_equal_steps_and_names_the_assumption() {
-    let half = std::f64::consts::FRAC_1_SQRT_2;
-    let copies = [
-        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
-        [10.0, 10.0, 0.0, 0.0, 0.0, half, half],
-        [0.0, 20.0, 0.0, 0.0, 0.0, 1.0, 0.0],
-        [-10.0, 10.0, 0.0, 0.0, 0.0, half, -half],
-    ];
-    let result = patterned(4, polar_numbers(4, 360.0), placements(&copies));
+fn stored_polar_arrays_divide_their_angle_as_their_copies_stand() {
+    let result = cached_full_decode(include_bytes!(
+        "../../../../corpus/freecad_fcstd/fixtures/polar_arrays.FCStd"
+    ))
+    .expect("authored polar arrays");
     let ir = result.ir();
-    assert_instances(ir, &[&[1], &[2], &[3]]);
-    let PatternLayout::Circular(layout) = &pattern(ir).layout else {
-        panic!("a polar array is a circular layout");
-    };
-    let Spacing::Span {
-        count: Some(Dimension::Literal(4)),
-        span: Some(Dimension::Literal(span)),
-    } = &layout.angular.spacing
-    else {
-        panic!("a span of four copies: {:?}", layout.angular.spacing);
-    };
-    assert!((span.get() - std::f64::consts::TAU).abs() < 1.0e-12);
-    let assumed = losses_of(&result, FreecadLossCode::FeatureArrayFullTurnAssumed);
-    assert_eq!(assumed.len(), 1, "{assumed:?}");
-    assert!(assumed[0].contains("equal steps"));
-    assert_valid_document(ir);
+    assert_eq!(refusals(&result), Vec::<String>::new());
 
-    // The other reading, a step of 360 / 3 degrees, places the last copy on
-    // the first. These numbers do not give such copies.
+    let turn = std::f64::consts::TAU;
+    for (name, copies_of, angle) in [
+        ("Array", 4, turn),
+        ("Array001", 3, turn),
+        ("Array003", 4, turn / 2.0),
+    ] {
+        let placed = usize::try_from(copies_of).expect("copy count");
+        assert_eq!(copies(ir, name).len(), placed, "{name}");
+        let FeatureOperation::ComponentPattern(pattern) = operation(ir, name) else {
+            panic!("{name} is a pattern");
+        };
+        assert_eq!(pattern.instances.len(), placed - 1, "{name}");
+        let PatternLayout::Circular(layout) = &pattern.layout else {
+            panic!("{name} is a circular layout");
+        };
+        let Spacing::Span {
+            count: Some(Dimension::Literal(count)),
+            span: Some(Dimension::Literal(span)),
+        } = &layout.angular.spacing
+        else {
+            panic!("{name} has a span: {:?}", layout.angular.spacing);
+        };
+        assert_eq!(*count, copies_of, "{name}");
+        assert!((span.get() - angle).abs() < 1.0e-12, "{name}");
+    }
+
+    assert_eq!(copies(ir, "Array002").len(), 4);
+    assert!(matches!(
+        operation(ir, "Array002"),
+        FeatureOperation::PlaceSet(_)
+    ));
+    let unstated = losses_of(&result, FreecadLossCode::FeatureArrayLayoutUnstated);
+    assert_eq!(unstated.len(), 1, "{unstated:?}");
+    assert!(unstated[0].contains("Array002"), "{}", unstated[0]);
+    assert!(unstated[0].contains("-360 degrees"), "{}", unstated[0]);
+    assert_valid_document(ir);
+}
+
+#[test]
+fn a_full_turn_whose_copies_repeat_the_first_is_not_a_pattern() {
     let third = 3.0_f64.sqrt() / 2.0;
     let repeated = [
         [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
@@ -847,10 +891,7 @@ fn a_full_turn_is_read_as_equal_steps_and_names_the_assumption() {
     ));
     let unstated = losses_of(&result, FreecadLossCode::FeatureArrayLayoutUnstated);
     assert_eq!(unstated.len(), 1, "{unstated:?}");
-    assert_eq!(
-        losses_of(&result, FreecadLossCode::FeatureArrayFullTurnAssumed),
-        Vec::<String>::new()
-    );
+    assert!(unstated[0].contains("do not give"), "{}", unstated[0]);
 }
 
 #[test]
@@ -870,7 +911,6 @@ fn an_array_whose_numbers_do_not_give_its_copies_stays_a_place_set() {
             "neither ortho nor polar",
         ),
         (6, fewer, translations(&ORTHO_COPIES), "its 6 copies"),
-        // A left-handed quarter turn.
         (3, polar_numbers(3, -180.0), quarter_turns(), "copy 1"),
     ];
     for (count, numbers, list, reason) in cases {

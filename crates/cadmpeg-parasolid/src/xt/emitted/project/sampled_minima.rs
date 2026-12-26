@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sampled minima of a parameter objective over selected knot spans.
 
-use super::{f64_from_index, golden_section_minimum, INVERSE_SAMPLE_COUNT};
+use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 
-/// [`super::sampled_parameter_minima`] over the knot spans `keep_span` admits, by
-/// span index. A span it refuses is not sampled and states no candidate.
+use super::{f64_from_index, INVERSE_SAMPLE_COUNT, NEAREST_REFINEMENTS};
+
 pub(super) fn sampled_parameter_minima_in<F, K>(
     knots: &[f64],
     domain: [f64; 2],
@@ -50,15 +50,19 @@ where
         for index in 1..INVERSE_SAMPLE_COUNT {
             if samples[index].1 <= samples[index - 1].1 && samples[index].1 <= samples[index + 1].1
             {
-                let Some(minimum) = golden_section_minimum(
-                    samples[index - 1].0,
-                    samples[index + 1].0,
-                    &mut objective,
-                )?
-                else {
-                    return Ok(None);
-                };
-                candidates.push(minimum);
+                let (parameter, value) = samples[index];
+                let found = narrowed(
+                    [samples[index - 1].0, samples[index + 1].0],
+                    Minimum { parameter, value },
+                    NEAREST_REFINEMENTS,
+                    f64::NEG_INFINITY,
+                    |parameter| objective(parameter).map_err(Some)?.ok_or(None),
+                );
+                match found {
+                    Ok(found) => candidates.push((found.parameter, found.value)),
+                    Err(None) => return Ok(None),
+                    Err(Some(error)) => return Err(error),
+                }
             }
         }
     }

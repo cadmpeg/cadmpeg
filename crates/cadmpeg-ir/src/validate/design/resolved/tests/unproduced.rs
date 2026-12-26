@@ -23,7 +23,7 @@ fn an_evaluation_cannot_state_an_unproduced_body() {
     let content = ir.design.evaluations[0].content.as_mut().unwrap();
     content.base = StateBase::Empty;
     content.delta.records.bodies.push(body);
-    assert_finding(&ir, "evaluation states unproduced body");
+    assert_finding(&ir, "design.evaluation-states-unproduced-body");
 }
 
 #[test]
@@ -49,15 +49,9 @@ fn names_on_an_unproduced_extent_are_native() {
         },
     )])
     .into();
-    assert_finding(
-        &ir,
-        "an entity of an unproduced body must have no structured name",
-    );
+    assert_finding(&ir, "design.entity-unproduced-body-must-no-structured");
     ir.design.evaluations.clear();
-    assert_finding(
-        &ir,
-        "an entity of an unproduced body must have no structured name",
-    );
+    assert_finding(&ir, "design.entity-unproduced-body-must-no-structured");
 }
 
 #[test]
@@ -71,5 +65,5 @@ fn an_unproduced_extent_is_excluded_from_a_current_state_base() {
         .delta
         .owners
         .insert(body, Some(id("definition", "part")));
-    assert_finding(&ir, "which is no body of the resolved state");
+    assert_finding(&ir, "design.owner-entry-names-no-body-resolved");
 }

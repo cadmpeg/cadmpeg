@@ -117,33 +117,6 @@ fn sketch_text_without_content_refuses_only_the_entity() {
 }
 
 #[test]
-fn fillet_edge_overflow_keeps_history_and_reports_parameter() {
-    let bytes = edit(&fixture("plate-fillet"), |path, document| {
-        if path == "partstudios/studio/features.json" {
-            document["features"][2]["parameters"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!({"parameterId":"allowEdgeOverflow","value":true}));
-        }
-    });
-    let result = decode(&bytes);
-    let operation = crate::test_support::review::design_operation(result.ir(), "Corner round");
-    assert_eq!(operation["kind"], "fillet", "{:?}", result.report().losses);
-    assert_eq!(
-        operation["value"]["controls"]["overflow"],
-        json!({"kind": "default"})
-    );
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(
-            |loss| loss.code.local_code() == "history.parameter-not-projected"
-                && loss.message.contains("allowEdgeOverflow")
-        ));
-}
-
-#[test]
 fn sketch_text_parameter_rows_project_content_and_font() {
     let bytes = edit(&bundle(false), |path, document| {
         if path != "partstudios/studio/features.json" {

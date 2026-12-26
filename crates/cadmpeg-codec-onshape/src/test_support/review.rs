@@ -14,7 +14,6 @@ pub(crate) fn members(bytes: &[u8], edit: impl FnOnce(&mut BTreeMap<String, Vec<
         edit,
     )
 }
-/// The bundle `bytes` with its members edited and written with `options`.
 pub(crate) fn members_with(
     bytes: &[u8],
     options: zip::write::SimpleFileOptions,
@@ -48,8 +47,6 @@ pub(crate) fn edit(bytes: &[u8], mut edit: impl FnMut(&str, &mut Value)) -> Vec<
         }
     })
 }
-/// The `plate-fillet` bundle with its third feature replaced by `kind` and
-/// `parameters`.
 pub(crate) fn plate_bundle(kind: &str, parameters: &Value) -> Vec<u8> {
     edit(&super::fixture("plate-fillet"), |path, value| {
         if path.ends_with("/features.json") {
@@ -128,7 +125,6 @@ fn rename_geometry(value: &mut Value) {
         _ => {}
     }
 }
-/// The wire form of the design operation of the feature `native`.
 pub(crate) fn design_operation(ir: &cadmpeg_ir::CadIr, native: &str) -> Value {
     let id = crate::reader::id("feature", native);
     let feature = ir
@@ -139,14 +135,11 @@ pub(crate) fn design_operation(ir: &cadmpeg_ir::CadIr, native: &str) -> Value {
         .unwrap_or_else(|| panic!("{native} has no design feature"));
     json::to_value(&feature.definition.operation).unwrap()
 }
-/// The family of the `Unresolved` operation `operation`.
 pub(crate) fn family(operation: &Value) -> Option<&str> {
     (operation["kind"] == "unresolved")
         .then(|| operation["value"]["family"].as_str())
         .flatten()
 }
-/// The document a CADIR write of `result` writes, read back, and the write's
-/// losses.
 pub(crate) fn cadir_round_trip(
     result: &DecodeResult,
 ) -> (cadmpeg_ir::CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
@@ -160,7 +153,6 @@ pub(crate) fn cadir_round_trip(
     let written = cadmpeg_ir::CadIr::from_json(std::str::from_utf8(&bytes).unwrap()).unwrap();
     (written, losses)
 }
-/// The `arena.omitted` losses of a write that name `id`.
 pub(crate) fn omitted<'l>(
     losses: &'l [cadmpeg_ir::report::loss::LossNote],
     id: &str,

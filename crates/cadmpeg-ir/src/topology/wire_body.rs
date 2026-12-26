@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The body of loose edges and vertices, which no face uses.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use super::{Body, BodyKind, Region, Shell, ShellMember};
 use crate::document::Topology;
@@ -61,16 +61,14 @@ impl Topology {
             .filter(|body| body.kind == BodyKind::Wire)
             .map(|body| &body.id)
             .collect();
-        let bodies: HashMap<&RegionId, &BodyId, FastBuildHasher> = self
-            .regions
-            .iter()
-            .filter(|region| wires.contains(&region.body))
-            .map(|region| (&region.id, &region.body))
-            .collect();
+        let owners = self.body_owners();
         let mut points = HashSet::default();
         let mut others = HashSet::<_, FastBuildHasher>::default();
         for shell in &self.shells {
-            let Some(&body) = bodies.get(&shell.region) else {
+            let Some(body) = owners
+                .of_shell(&shell.id)
+                .filter(|body| wires.contains(body))
+            else {
                 continue;
             };
             for member in &shell.members {

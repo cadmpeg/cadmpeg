@@ -1,16 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Single-pass ZIP metadata snapshots with budgeted entry opening.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
 
-use cadmpeg_core::decode::{index_from_u32, ByteRange, DecodeContext, ExpandSpec, View};
+use cadmpeg_core::decode::{
+    u64_from_index, ByteRange, DecodeContext, ExpandSpec, ExpandWriter, View,
+};
 use cadmpeg_core::{CodecError, ContainerEntry};
+
+use crate::compression::{deflate_writer, zstd_writer, PROBE_BYTES};
+
+use locate::Sole;
+use records::{directory_signature_len, CentralHeader, EndRecord, LocalHeader, Zip64End};
+
 mod admission;
 mod entry;
+pub(crate) mod evidence;
 mod index;
 pub(crate) mod local;
+pub(crate) mod locate;
 mod probe;
+pub(crate) mod records;
+pub(crate) mod write;
 
 /// Compression methods supported by [`ArchiveSnapshot::open`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +38,33 @@ pub enum ZipCompression {
 }
 
 impl ZipCompression {
+    pub(crate) const fn of(method: u16) -> Self {
+        match method {
+            0 => Self::Stored,
+            8 => Self::Deflate,
+            20 | 93 => Self::Zstd,
+            method => Self::Unsupported(method),
+        }
+    }
+
+    /// The first expanded bytes of a member whose stored bytes start with
+    /// `stored`, at most `cap` of a DEFLATE stream. `None` for a stream that
+    /// does not inflate, and for a method that this probe does not read.
+    fn start<'bytes>(
+        self,
+        ctx: &DecodeContext<'_>,
+        stored: &'bytes [u8],
+        cap: usize,
+    ) -> Result<Option<Cow<'bytes, [u8]>>, CodecError> {
+        Ok(match self {
+            Self::Stored => Some(Cow::Borrowed(stored)),
+            Self::Deflate => ctx
+                .inflate_probe(View::over_retained(stored), cap, false)?
+                .map(Cow::Owned),
+            Self::Zstd | Self::Unsupported(_) => None,
+        })
+    }
+
     /// Returns the stable container-summary label.
     pub const fn label(self) -> &'static str {
         match self {
@@ -138,6 +177,51 @@ impl EntryRecord {
         }
     }
 
+    /// The stored bytes of this member in `archive`, the bytes that the record
+    /// was read from, at their offsets there.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the stored range is unbounded or lies outside
+    /// `archive`.
+    pub fn stored<'a>(&self, archive: View<'a>) -> Result<View<'a>, CodecError> {
+        slice(archive, self.stored_range()?).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "ZIP payload of {:?} escapes the archive",
+                self.name
+            ))
+        })
+    }
+
+    /// The bytes that stand for a member that does not open: its stored bytes,
+    /// or its declaration when the archive bounds no stored bytes for it.
+    pub fn evidence<'a>(&self, archive: View<'a>) -> Option<View<'a>> {
+        self.stored(archive)
+            .ok()
+            .or_else(|| slice(archive, self.declaration_range()))
+    }
+
+    /// Whether this entry is a folder: a folder name, and no content.
+    pub fn is_folder(&self) -> bool {
+        self.uncompressed_size == 0 && MemberPath::of(&self.name) == MemberPath::Folder
+    }
+
+    fn verify(&self, bytes: &[u8]) -> Result<(), CodecError> {
+        if u64_from_index(bytes.len()) != self.uncompressed_size {
+            return Err(CodecError::malformed(format_args!(
+                "stored size mismatch for {}",
+                self.name
+            )));
+        }
+        if crc32fast::hash(bytes) != self.crc32 {
+            return Err(CodecError::malformed(format_args!(
+                "CRC mismatch for {}",
+                self.name
+            )));
+        }
+        Ok(())
+    }
+
     /// Returns the exclusive compressed-payload boundary.
     pub fn data_end(&self) -> Result<u64, CodecError> {
         self.data_start
@@ -146,6 +230,42 @@ impl EntryRecord {
             .ok_or_else(|| {
                 CodecError::malformed(format_args!("ZIP data range overflows for {}", self.name))
             })
+    }
+}
+
+fn slice(archive: View<'_>, range: ByteRange) -> Option<View<'_>> {
+    let offset = |value: u64| usize::try_from(value).ok()?.checked_add(archive.start());
+    archive.child(offset(range.start)?, offset(range.end)?)
+}
+
+/// The place in a package that the name of a member states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberPath {
+    /// A relative path to a file.
+    File,
+    /// A relative path to a folder, with one trailing `/`.
+    Folder,
+    /// No path inside the package: an empty name, a NUL, a backslash, or a
+    /// path with an empty, `.` or `..` component.
+    Unsafe,
+}
+
+impl MemberPath {
+    /// The place that `name` states.
+    pub fn of(name: &str) -> Self {
+        let (path, place) = match name.strip_suffix('/') {
+            Some(path) => (path, Self::Folder),
+            None => (name, Self::File),
+        };
+        if path.contains(['\\', '\0'])
+            || path
+                .split('/')
+                .any(|component| matches!(component, "" | "." | ".."))
+        {
+            Self::Unsafe
+        } else {
+            place
+        }
     }
 }
 
@@ -159,7 +279,6 @@ pub struct ArchiveSnapshot<'a> {
     recovery: Option<Box<local::Recovery>>,
 }
 
-/// Dependency index over the admitted central directory.
 struct ZipIndex<'bytes> {
     archive: zip::ZipArchive<index::NamespaceReader<'bytes>>,
     admitted: DirectoryPreflight,
@@ -330,6 +449,18 @@ impl<'a> ArchiveSnapshot<'a> {
         Ok(false)
     }
 
+    /// Whether `bytes` start at the local header of a ZIP member.
+    pub fn starts_with_member(bytes: &[u8]) -> bool {
+        bytes.starts_with(&LocalHeader::SIGNATURE)
+    }
+
+    /// Whether `bytes`, a file of a format with a packaged and a bare form, are
+    /// the package: they start at a member, or they end in a directory and
+    /// `is_bare` does not recognize their start as the bare form.
+    pub fn is_archive(bytes: &[u8], is_bare: impl FnOnce(&[u8]) -> bool) -> bool {
+        Self::starts_with_member(bytes) || !is_bare(bytes) && Self::has_footer(bytes)
+    }
+
     /// Whether the bounded ZIP footer window contains an end-record signature.
     /// This is a probe hint; directory admission must still prove the archive.
     pub fn has_footer(bytes: &[u8]) -> bool {
@@ -348,7 +479,51 @@ impl<'a> ArchiveSnapshot<'a> {
         ctx: &DecodeContext<'_>,
         source: &mut dyn cadmpeg_core::ReadSeek,
     ) -> Result<Option<Vec<u8>>, CodecError> {
-        probe::read(ctx, source)
+        Ok(probe::read(ctx, source)?.map(|directory| directory.image))
+    }
+
+    /// Whether a member of the ZIP in `source` answers `matches`, which gets
+    /// the name of the member and its first expanded bytes, as
+    /// [`Self::member_start`] gives them. The search stops at the first match.
+    /// A source without a readable directory has no members.
+    ///
+    /// # Errors
+    ///
+    /// Returns the resource refusal or the failure of a read.
+    pub fn source_has_member(
+        ctx: &DecodeContext<'_>,
+        source: &mut dyn cadmpeg_core::ReadSeek,
+        matches: impl FnMut(&str, Option<&[u8]>) -> bool,
+    ) -> Result<bool, CodecError> {
+        probe::has_member(ctx, source, matches)
+    }
+
+    /// The first expanded bytes of a member, for a test of its content.
+    /// `None` for a member that is encrypted, that has no readable frame, or
+    /// that is neither stored nor a DEFLATE stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns the resource refusal of the expansion.
+    pub fn member_start(
+        &self,
+        ctx: &DecodeContext<'_>,
+        entry: &EntryRecord,
+    ) -> Result<Option<Cow<'a, [u8]>>, CodecError> {
+        let Some(stored) = self
+            .member_range(entry)
+            .ok()
+            .filter(|_| !entry.encrypted)
+            .and_then(|_| entry.stored(self.root).ok())
+        else {
+            return Ok(None);
+        };
+        let stored = stored.window();
+        entry.compression.start(
+            ctx,
+            stored.get(..PROBE_BYTES).unwrap_or(stored),
+            PROBE_BYTES,
+        )
     }
 
     /// Returns declarations in directory order, or physical order during recovery.
@@ -389,17 +564,9 @@ impl<'a> ArchiveSnapshot<'a> {
         root: View<'root>,
         name: &str,
     ) -> Result<View<'root>, CodecError> {
-        let entry = self
-            .entry(name)
-            .ok_or_else(|| CodecError::malformed(format_args!("no member named {name:?}")))?;
-        let range = entry.stored_range()?;
-        usize::try_from(range.start)
-            .ok()
-            .zip(usize::try_from(range.end).ok())
-            .and_then(|(start, end)| View::over_retained(root.window()).child(start, end))
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("member {name:?} escapes the package"))
-            })
+        self.entry(name)
+            .ok_or_else(|| CodecError::malformed(format_args!("no member named {name:?}")))?
+            .stored(View::over_retained(root.window()))
     }
 
     /// Finds an entry record by its exact archive name.
@@ -413,6 +580,16 @@ impl<'a> ArchiveSnapshot<'a> {
         self.recovery
             .as_ref()
             .map(|recovery| recovery.reason.as_str())
+    }
+
+    /// The text of the loss that reports a recovery from the local headers.
+    pub fn recovery_note(&self) -> Option<String> {
+        self.recovery_reason().map(|reason| {
+            format!(
+                "the ZIP central directory is unreadable ({reason}); members were recovered \
+                 from their local headers"
+            )
+        })
     }
 
     /// Unframed remainder after the bounded local walk. Offsets are relative to
@@ -437,7 +614,7 @@ impl<'a> ArchiveSnapshot<'a> {
             )));
         }
         let end = entry.data_end()?;
-        let archive_start = cadmpeg_core::decode::u64_from_index(self.root.start());
+        let archive_start = u64_from_index(self.root.start());
         let absolute_start = archive_start
             .checked_add(
                 entry
@@ -450,7 +627,7 @@ impl<'a> ArchiveSnapshot<'a> {
         let absolute_end = archive_start.checked_add(end).ok_or_else(|| {
             CodecError::malformed(format_args!("ZIP data range overflows for {}", entry.name))
         })?;
-        if absolute_end > cadmpeg_core::decode::u64_from_index(self.root.end()) {
+        if absolute_end > u64_from_index(self.root.end()) {
             return Err(CodecError::malformed(format_args!(
                 "ZIP data range escapes archive for {}",
                 entry.name
@@ -464,6 +641,32 @@ impl<'a> ArchiveSnapshot<'a> {
 
     /// Opens an exact entry name as a borrowed stored slice or budgeted expanded view.
     pub fn open(&self, ctx: &DecodeContext<'a>, name: &str) -> Result<View<'a>, CodecError> {
+        let (entry, range) = self.readable(name)?;
+        let view = if entry.compression == ZipCompression::Stored {
+            ctx.register_slice(self.root, range)?
+        } else {
+            self.expand(ctx, entry, range)?.finalize()?
+        };
+        entry.verify(view.window())?;
+        Ok(view)
+    }
+
+    /// Opens an exact entry name as bytes that do not stay in the arena of `ctx`.
+    pub fn open_owned<'ctx>(
+        &self,
+        ctx: &DecodeContext<'ctx>,
+        name: &str,
+    ) -> Result<Vec<u8>, CodecError>
+    where
+        'a: 'ctx,
+    {
+        let (entry, range) = self.readable(name)?;
+        let bytes = self.expand(ctx, entry, range)?.finalize_owned()?;
+        entry.verify(&bytes)?;
+        Ok(bytes)
+    }
+
+    fn readable(&self, name: &str) -> Result<(&EntryRecord, ByteRange), CodecError> {
         let entry = self
             .entry(name)
             .ok_or_else(|| CodecError::malformed(format_args!("ZIP entry {name} is absent")))?;
@@ -474,101 +677,54 @@ impl<'a> ArchiveSnapshot<'a> {
                 entry.name
             )));
         }
-        match entry.compression {
-            ZipCompression::Unsupported(method) => Err(CodecError::NotImplemented(format!(
+        if let ZipCompression::Unsupported(method) = entry.compression {
+            return Err(CodecError::NotImplemented(format!(
                 "ZIP compression {method:?} for {}",
                 entry.name
-            ))),
-            ZipCompression::Stored => self.open_stored(ctx, entry, range),
+            )));
+        }
+        Ok((entry, range))
+    }
+
+    fn expand<'session, 'ctx>(
+        &self,
+        ctx: &'session DecodeContext<'ctx>,
+        entry: &EntryRecord,
+        range: ByteRange,
+    ) -> Result<ExpandWriter<'session, 'ctx>, CodecError>
+    where
+        'a: 'ctx,
+    {
+        let source = usize::try_from(range.start)
+            .ok()
+            .zip(usize::try_from(range.end).ok())
+            .and_then(|(start, end)| self.root.child(start, end))
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "ZIP data range escapes archive for {}",
+                    entry.name
+                ))
+            })?;
+        let spec = ExpandSpec::Exact(entry.uncompressed_size);
+        match entry.compression {
+            ZipCompression::Zstd => zstd_writer(ctx, source, spec),
             ZipCompression::Deflate => {
-                let source = self.compressed_source(entry, range)?;
-                let mut decoder = flate2::read::DeflateDecoder::new(source.window());
-                let view = Self::open_expanded(ctx, entry, |chunk| {
-                    let read = decoder.read(chunk).map_err(|error| {
-                        CodecError::malformed(format_args!(
-                            "cannot inflate {}: {error}",
-                            entry.name
-                        ))
-                    })?;
-                    Ok(read)
+                let (writer, exhausted) = deflate_writer(ctx, source, spec, |error| {
+                    CodecError::malformed(format_args!("cannot inflate {}: {error}", entry.name))
                 })?;
-                if decoder.total_in() != cadmpeg_core::decode::u64_from_index(source.window().len())
-                {
-                    return Err(CodecError::Malformed(
-                        "raw-DEFLATE member does not exhaust its declared ZIP payload".into(),
+                if !exhausted {
+                    return Err(CodecError::malformed(
+                        "raw-DEFLATE member does not exhaust its declared ZIP payload",
                     ));
                 }
-                Ok(view)
+                Ok(writer)
             }
-            ZipCompression::Zstd => {
-                let source = self.compressed_source(entry, range)?;
-                let mut decoder = ctx.open_zstd(source)?;
-                Self::open_expanded(ctx, entry, |chunk| decoder.read_chunk(chunk))
+            ZipCompression::Stored | ZipCompression::Unsupported(_) => {
+                let mut writer = ctx.begin_expand(spec)?;
+                writer.write(source.window())?;
+                Ok(writer)
             }
         }
-    }
-
-    fn compressed_source(
-        &self,
-        entry: &EntryRecord,
-        range: ByteRange,
-    ) -> Result<View<'a>, CodecError> {
-        let start = usize::try_from(range.start)
-            .map_err(|_| CodecError::Malformed("ZIP data offset does not fit memory".into()))?;
-        let end = usize::try_from(range.end)
-            .map_err(|_| CodecError::Malformed("ZIP data offset does not fit memory".into()))?;
-        self.root.child(start, end).ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "ZIP data range escapes archive for {}",
-                entry.name
-            ))
-        })
-    }
-
-    fn open_stored(
-        &self,
-        ctx: &DecodeContext<'a>,
-        entry: &EntryRecord,
-        range: ByteRange,
-    ) -> Result<View<'a>, CodecError> {
-        let view = ctx.register_slice(self.root, range)?;
-        if cadmpeg_core::decode::u64_from_index(view.window().len()) != entry.uncompressed_size {
-            return Err(CodecError::malformed(format_args!(
-                "stored size mismatch for {}",
-                entry.name
-            )));
-        }
-        if crc32fast::hash(view.window()) != entry.crc32 {
-            return Err(CodecError::malformed(format_args!(
-                "CRC mismatch for {}",
-                entry.name
-            )));
-        }
-        Ok(view)
-    }
-
-    fn open_expanded(
-        ctx: &DecodeContext<'a>,
-        entry: &EntryRecord,
-        mut read_chunk: impl FnMut(&mut [u8]) -> Result<usize, CodecError>,
-    ) -> Result<View<'a>, CodecError> {
-        let mut writer = ctx.begin_expand(ExpandSpec::Exact(entry.uncompressed_size))?;
-        let mut chunk = [0_u8; 16 * 1024];
-        loop {
-            let read = read_chunk(&mut chunk)?;
-            if read == 0 {
-                break;
-            }
-            writer.write(&chunk[..read])?;
-        }
-        let view = writer.finalize()?;
-        if crc32fast::hash(view.window()) != entry.crc32 {
-            return Err(CodecError::malformed(format_args!(
-                "CRC mismatch for {}",
-                entry.name
-            )));
-        }
-        Ok(view)
     }
 
     /// Builds generic entry summaries using a codec-owned role classifier.
@@ -663,74 +819,39 @@ fn directory_admission(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Admission<DirectoryPreflight>, CodecError> {
-    let mut first_error = None;
-    let mut admitted = None;
-    // An end record occupies 22 bytes plus a u16-sized comment.
-    // Keep absolute offsets for ZIP64 locator and directory validation.
-    let start = bytes.len() - bytes.len().min(22 + usize::from(u16::MAX));
-    let candidates = bytes[start..]
-        .windows(4)
-        .enumerate()
-        .rev()
-        .map(|(offset, signature)| (start + offset, signature))
-        .filter(|(end, signature)| {
-            *signature == b"PK\x05\x06"
-                && View::u16_le_at(bytes, end + 20).is_some_and(|comment| {
-                    end.checked_add(22 + usize::from(comment)) == Some(bytes.len())
-                })
-        })
-        .map(|(end, _)| end)
-        .collect::<Vec<_>>();
+    let (start, tail) = locate::footer(bytes);
+    let (candidates, zip64_records) = locate::candidates(tail, start);
     let mut search = DirectorySearch {
-        zip64_records: probe::Zip64Records::new(
-            candidates
-                .iter()
-                .filter_map(|&end| zip64_locator_at(bytes, end))
-                .map(cadmpeg_core::decode::u64_from_index)
-                .collect(),
-        ),
+        zip64_records,
         central_headers: None,
     };
-    for end in candidates {
-        match central_directory_inventory(ctx, bytes, end, &mut search) {
-            Ok(directory) => {
-                if admitted.is_some() {
-                    return Err(CodecError::malformed(
-                        "ZIP has ambiguous terminal central-directory declarations",
-                    ));
-                }
-                admitted = Some(directory);
-            }
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(error) => {
-                if first_error.is_none() {
-                    first_error = Some(error);
-                }
-            }
+    let directory = locate::sole(&candidates, |candidate| {
+        match central_directory_inventory(ctx, bytes, candidate, &mut search) {
+            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            directory => Ok(directory),
         }
+    })?;
+    match directory {
+        Sole::One(directory) => Ok(Admission::Indexed(directory)),
+        Sole::Absent(error) => {
+            Ok(Admission::Unreadable(error.unwrap_or_else(|| {
+                CodecError::malformed("ZIP end record is absent")
+            })))
+        }
+        Sole::Ambiguous => Err(CodecError::malformed(
+            "ZIP has ambiguous terminal central-directory declarations",
+        )),
     }
-    Ok(match admitted {
-        Some(admitted) => Admission::Indexed(admitted),
-        None => Admission::Unreadable(
-            first_error.unwrap_or_else(|| CodecError::Malformed("ZIP end record is absent".into())),
-        ),
-    })
 }
 
-/// Lookups shared by the candidate end records of one archive, so each
-/// candidate searches the input in logarithmic or amortized constant time.
 struct DirectorySearch {
-    zip64_records: probe::Zip64Records,
-    /// Every central-header signature offset, in order, once a candidate's
-    /// directory is not at its canonical start.
+    zip64_records: locate::Zip64Records,
     central_headers: Option<Vec<usize>>,
 }
 
 impl DirectorySearch {
-    /// The first central-header signature that starts at or after `start`
-    /// and ends by `end`.
-    fn central_header(&mut self, bytes: &[u8], start: usize, end: usize) -> Option<usize> {
-        if end > bytes.len() {
+    fn central_header(&mut self, bytes: &[u8], start: u64, end: u64) -> Option<u64> {
+        if end > u64_from_index(bytes.len()) {
             return None;
         }
         let headers = self.central_headers.get_or_insert_with(|| {
@@ -742,125 +863,62 @@ impl DirectorySearch {
                 .collect()
         });
         headers
-            .get(headers.partition_point(|&offset| offset < start))
-            .copied()
-            .filter(|&offset| offset + 4 <= end)
+            .get(headers.partition_point(|&offset| u64_from_index(offset) < start))
+            .map(|&offset| u64_from_index(offset))
+            .filter(|offset| offset + 4 <= end)
     }
 }
 
-fn zip64_locator_at(bytes: &[u8], end: usize) -> Option<usize> {
-    end.checked_sub(20)
-        .filter(|&start| bytes.get(start..start + 4) == Some(b"PK\x06\x07".as_slice()))
+fn central_header_at(bytes: &[u8], offset: u64) -> Option<(CentralHeader, u64)> {
+    let header = CentralHeader::read(locate::bytes_at(bytes, offset))?;
+    Some((header, offset + u64_from_index(header.len())))
 }
 
 fn central_directory_inventory(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
-    end: usize,
+    candidate: &locate::Candidate,
     search: &mut DirectorySearch,
 ) -> Result<DirectoryPreflight, CodecError> {
-    let comment_len = View::u16_le_at(bytes, end + 20)
-        .ok_or_else(|| CodecError::Malformed("ZIP end record is truncated".into()))?;
-    if end
-        .checked_add(22 + usize::from(comment_len))
-        .is_none_or(|record_end| record_end > bytes.len())
-    {
-        return Err(CodecError::Malformed("ZIP end comment is truncated".into()));
-    }
-    let count = View::u16_le_at(bytes, end + 10)
-        .ok_or_else(|| CodecError::Malformed("ZIP end record is truncated".into()))?;
-    let locator_start = zip64_locator_at(bytes, end);
-    let (count, directory_size, directory_start_hint, directory_end) = if let Some(locator_start) =
-        locator_start
-    {
-        let hint = View::u64_le_at(bytes, locator_start + 8)
-            .ok_or_else(|| CodecError::malformed("ZIP64 end locator is truncated"))?;
-        let record_start = search
-            .zip64_records
-            .find(
+    let claim = candidate
+        .claim(
+            &mut probe::SeekBytes {
                 ctx,
-                &mut std::io::Cursor::new(bytes),
-                cadmpeg_core::decode::u64_from_index(locator_start),
-                hint,
-            )?
-            .and_then(|offset| usize::try_from(offset).ok())
-            .ok_or_else(|| CodecError::Malformed("ZIP64 end record is absent".into()))?;
-        let count = View::u64_le_at(bytes, record_start + 32)
-            .ok_or_else(|| CodecError::Malformed("ZIP64 entry count is truncated".into()))?;
-        let size = View::u64_le_at(bytes, record_start + 40)
-            .ok_or_else(|| CodecError::Malformed("ZIP64 directory size is truncated".into()))?;
-        let start = View::u64_le_at(bytes, record_start + 48)
-            .ok_or_else(|| CodecError::Malformed("ZIP64 directory offset is truncated".into()))?;
-        (count, size, start, record_start)
-    } else {
-        let size = View::u32_le_at(bytes, end + 12)
-            .ok_or_else(|| CodecError::Malformed("ZIP directory size is truncated".into()))?;
-        let start = View::u32_le_at(bytes, end + 16)
-            .ok_or_else(|| CodecError::Malformed("ZIP directory offset is truncated".into()))?;
-        (u64::from(count), u64::from(size), u64::from(start), end)
-    };
-    let directory_end = cadmpeg_core::decode::u64_from_index(directory_end);
-    let canonical_start = directory_end
-        .checked_sub(directory_size)
-        .ok_or_else(|| CodecError::Malformed("ZIP directory size exceeds archive".into()))?;
-    let mut offset = if count == 0 || signature_at(bytes, canonical_start) == Some(*b"PK\x01\x02") {
-        canonical_start
-    } else {
-        let search_start = usize::try_from(directory_start_hint).map_err(|_| {
-            CodecError::Malformed("ZIP directory offset does not fit memory".into())
-        })?;
-        let search_end = usize::try_from(directory_end)
-            .map_err(|_| CodecError::Malformed("ZIP directory end does not fit memory".into()))?;
-        search_end
-            .checked_sub(search_start)
-            .ok_or_else(|| CodecError::Malformed("ZIP directory search range is invalid".into()))?;
-        let start = search
-            .central_header(bytes, search_start, search_end)
-            .ok_or_else(|| CodecError::Malformed("ZIP central header is absent".into()))?;
-        cadmpeg_core::decode::u64_from_index(start)
-    };
-    let entries_start = offset;
-    for _ in 0..count {
-        if signature_at(bytes, offset) != Some(*b"PK\x01\x02") {
-            return Err(CodecError::Malformed("ZIP central header is absent".into()));
-        }
-        let name_len = u64::from(u16_at(bytes, offset + 28)?);
-        let extra_len = u64::from(u16_at(bytes, offset + 30)?);
-        let comment_len = u64::from(u16_at(bytes, offset + 32)?);
-        let name_start = offset
-            .checked_add(46)
-            .ok_or_else(|| CodecError::Malformed("ZIP central-header offset overflow".into()))?;
-        let name_end = name_start
-            .checked_add(name_len)
-            .ok_or_else(|| CodecError::Malformed("ZIP central-name offset overflow".into()))?;
-        offset = name_end
-            .checked_add(extra_len)
-            .and_then(|value| value.checked_add(comment_len))
-            .ok_or_else(|| CodecError::Malformed("ZIP central-record offset overflow".into()))?;
-        if offset > directory_end {
-            return Err(CodecError::Malformed(
-                "ZIP central record exceeds directory".into(),
+                source: &mut std::io::Cursor::new(bytes),
+            },
+            &mut search.zip64_records,
+        )?
+        .ok_or_else(|| CodecError::malformed("ZIP64 end record is absent"))?;
+    let canonical_start = claim
+        .end
+        .checked_sub(claim.size)
+        .ok_or_else(|| CodecError::malformed("ZIP directory size exceeds archive"))?;
+    let entries_start =
+        if claim.entries == 0 || signature_at(bytes, canonical_start) == Some(*b"PK\x01\x02") {
+            canonical_start
+        } else {
+            search
+                .central_header(bytes, claim.position, claim.end)
+                .ok_or_else(|| CodecError::malformed("ZIP central header is absent"))?
+        };
+    let mut offset = entries_start;
+    for _ in 0..claim.entries {
+        (_, offset) = central_header_at(bytes, offset)
+            .ok_or_else(|| CodecError::malformed("ZIP central header is absent"))?;
+        if offset > claim.end {
+            return Err(CodecError::malformed(
+                "ZIP central record exceeds directory",
             ));
         }
     }
     let entries_end = offset;
     let declared_end = entries_start
-        .checked_add(directory_size)
+        .checked_add(claim.size)
         .ok_or_else(|| CodecError::malformed("ZIP declared directory end overflows"))?;
-    if offset < declared_end && signature_at(bytes, offset) == Some(*b"PK\x05\x05") {
-        let size = u64::from(u16_at(
-            bytes,
-            offset
-                + cadmpeg_core::decode::u64_from_index(
-                    crate::layout::digital_signature::DATA_LENGTH,
-                ),
-        )?);
-        offset = offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(
-                crate::layout::digital_signature::LEN,
-            ))
-            .and_then(|end| end.checked_add(size))
-            .ok_or_else(|| CodecError::malformed("ZIP directory signature end overflows"))?;
+    if offset < declared_end {
+        if let Some(length) = directory_signature_len(locate::bytes_at(bytes, offset)) {
+            offset += u64_from_index(length);
+        }
     }
     if offset != declared_end {
         return Err(CodecError::malformed(
@@ -868,10 +926,11 @@ fn central_directory_inventory(
         ));
     }
     Ok(DirectoryPreflight {
-        end_record: end,
+        end_record: usize::try_from(candidate.end)
+            .map_err(|_| CodecError::malformed("ZIP end record offset does not fit memory"))?,
         central_start: entries_start,
-        archive_offset: entries_start.checked_sub(directory_start_hint),
-        entry_count: usize::try_from(count)
+        archive_offset: entries_start.checked_sub(claim.position),
+        entry_count: usize::try_from(claim.entries)
             .map_err(|_| CodecError::malformed("ZIP entry count exceeds memory"))?,
         entries_end,
     })
@@ -881,36 +940,15 @@ fn count_central_names(bytes: &[u8], central_start: u64) -> Result<usize, CodecE
     let mut offset = central_start;
     let mut names = BTreeSet::new();
     let mut entry_count = 0;
-    while signature_at(bytes, offset) == Some(*b"PK\x01\x02") {
+    while let Some((header, next)) = central_header_at(bytes, offset) {
         entry_count += 1;
-        let fixed_end = offset
-            .checked_add(46)
-            .ok_or_else(|| CodecError::Malformed("ZIP central-header offset overflow".into()))?;
-        let name_len = u64::from(u16_at(bytes, offset + 28)?);
-        let extra_len = u64::from(u16_at(bytes, offset + 30)?);
-        let comment_len = u64::from(u16_at(bytes, offset + 32)?);
-        let name_end = fixed_end
-            .checked_add(name_len)
-            .ok_or_else(|| CodecError::Malformed("ZIP central-name offset overflow".into()))?;
-        let record_end = name_end
-            .checked_add(extra_len)
-            .and_then(|end| end.checked_add(comment_len))
-            .ok_or_else(|| CodecError::Malformed("ZIP central-record offset overflow".into()))?;
-        let name_start = usize::try_from(fixed_end).map_err(|_| {
-            CodecError::Malformed("ZIP central-name offset does not fit memory".into())
-        })?;
-        let name_end = usize::try_from(name_end).map_err(|_| {
-            CodecError::Malformed("ZIP central-name end does not fit memory".into())
-        })?;
-        let name = bytes
-            .get(name_start..name_end)
-            .ok_or_else(|| CodecError::Malformed("truncated ZIP central name".into()))?;
+        let name = locate::bytes_at(bytes, offset)
+            .get(header.name())
+            .ok_or_else(|| CodecError::malformed("truncated ZIP central name"))?;
         if !names.insert(name) {
-            return Err(CodecError::Malformed(
-                "duplicate ZIP central entry name".into(),
-            ));
+            return Err(CodecError::malformed("duplicate ZIP central entry name"));
         }
-        offset = record_end;
+        offset = next;
     }
     Ok(entry_count)
 }
@@ -986,34 +1024,8 @@ pub struct PhysicalSpan {
     pub role: ZipSpanRole,
 }
 
-/// The integer that `read` takes from the ZIP source at `offset`.
-fn integer_at<T>(
-    bytes: &[u8],
-    offset: u64,
-    read: fn(&[u8], usize) -> Option<T>,
-) -> Result<T, CodecError> {
-    let start = usize::try_from(offset)
-        .map_err(|_| CodecError::Malformed("ZIP offset does not fit memory".into()))?;
-    read(bytes, start).ok_or_else(|| CodecError::Malformed("truncated ZIP integer".into()))
-}
-
-fn u16_at(bytes: &[u8], offset: u64) -> Result<u16, CodecError> {
-    integer_at(bytes, offset, View::u16_le_at)
-}
-
-fn u32_at(bytes: &[u8], offset: u64) -> Result<u32, CodecError> {
-    integer_at(bytes, offset, View::u32_le_at)
-}
-
-fn u64_at(bytes: &[u8], offset: u64) -> Result<u64, CodecError> {
-    integer_at(bytes, offset, View::u64_le_at)
-}
-
 fn signature_at(bytes: &[u8], offset: u64) -> Option<[u8; 4]> {
-    let start = usize::try_from(offset).ok()?;
-    bytes
-        .get(start..start + 4)
-        .map(|raw| [raw[0], raw[1], raw[2], raw[3]])
+    locate::bytes_at(bytes, offset).first_chunk().copied()
 }
 
 fn push_region(regions: &mut Vec<PhysicalSpan>, start: u64, end: u64, role: ZipSpanRole) {
@@ -1027,7 +1039,7 @@ fn physical_ledger(
     entries: &[EntryRecord],
     central_begin: u64,
 ) -> Result<Vec<PhysicalSpan>, CodecError> {
-    let len = cadmpeg_core::decode::u64_from_index(bytes.len());
+    let len = u64_from_index(bytes.len());
     let mut regions = Vec::new();
     let mut local_order: Vec<&EntryRecord> = entries.iter().collect();
     local_order.sort_by_key(|left| left.header_start);
@@ -1049,17 +1061,16 @@ fn physical_ledger(
             );
             continue;
         };
-        if signature_at(bytes, entry.header_start) != Some(*b"PK\x03\x04") {
-            return Err(CodecError::malformed(format_args!(
-                "invalid local header signature for {}",
-                entry.name
-            )));
-        }
-        let fixed_end = entry.header_start + 30;
-        let name_len = u64::from(u16_at(bytes, entry.header_start + 26)?);
-        let extra_len = u64::from(u16_at(bytes, entry.header_start + 28)?);
-        let name_end = fixed_end + name_len;
-        let extra_end = name_end + extra_len;
+        let header =
+            LocalHeader::read(locate::bytes_at(bytes, entry.header_start)).ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "invalid local header signature for {}",
+                    entry.name
+                ))
+            })?;
+        let fixed_end = entry.header_start + u64_from_index(header.name().start);
+        let name_end = entry.header_start + u64_from_index(header.name().end);
+        let extra_end = entry.header_start + u64_from_index(header.extra().end);
         if extra_end != data_start {
             return Err(CodecError::malformed(format_args!(
                 "local header lengths disagree for {}",
@@ -1107,9 +1118,8 @@ fn physical_ledger(
             )));
         }
         if entry.data_end()? < next {
-            let flags = u16_at(bytes, entry.header_start + 6)?;
-            if flags & 0x0008 != 0 {
-                let descriptor_end = parse_data_descriptor(bytes, entry, next)?;
+            if header.has_descriptor() {
+                let descriptor_end = parse_data_descriptor(bytes, entry, &header, next)?;
                 push_region(
                     &mut regions,
                     entry.data_end()?,
@@ -1144,19 +1154,16 @@ fn physical_ledger(
     central_order.sort_by_key(|left| left.central_start);
     let mut central_end = central_begin;
     for entry in central_order {
-        if signature_at(bytes, entry.central_start) != Some(*b"PK\x01\x02") {
-            return Err(CodecError::malformed(format_args!(
-                "invalid central header signature for {}",
-                entry.name
-            )));
-        }
-        let fixed_end = entry.central_start + 46;
-        let name_len = u64::from(u16_at(bytes, entry.central_start + 28)?);
-        let extra_len = u64::from(u16_at(bytes, entry.central_start + 30)?);
-        let comment_len = u64::from(u16_at(bytes, entry.central_start + 32)?);
-        let name_end = fixed_end + name_len;
-        let extra_end = name_end + extra_len;
-        let record_end = extra_end + comment_len;
+        let (header, record_end) =
+            central_header_at(bytes, entry.central_start).ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "invalid central header signature for {}",
+                    entry.name
+                ))
+            })?;
+        let fixed_end = entry.central_start + u64_from_index(header.name().start);
+        let name_end = entry.central_start + u64_from_index(header.name().end);
+        let extra_end = entry.central_start + u64_from_index(header.extra().end);
         if record_end > len {
             return Err(CodecError::malformed(format_args!(
                 "truncated central header for {}",
@@ -1203,38 +1210,28 @@ fn physical_ledger(
 fn parse_data_descriptor(
     bytes: &[u8],
     entry: &EntryRecord,
+    header: &LocalHeader,
     record_end: u64,
 ) -> Result<u64, CodecError> {
     let start = entry.data_end()?;
-    let has_signature = signature_at(bytes, start) == Some(*b"PK\x07\x08");
-    let local_zip64 = u32_at(bytes, entry.header_start + 18)? == u32::MAX
-        || u32_at(bytes, entry.header_start + 22)? == u32::MAX;
-    let widths = if local_zip64 { [8_u64, 4] } else { [4_u64, 8] };
-    for signed in [true, false] {
-        if signed && !has_signature {
-            continue;
-        }
-        let values_start = start + if signed { 4 } else { 0 };
+    let descriptor = locate::bytes_at(bytes, start);
+    let signature = descriptor.starts_with(b"PK\x07\x08").then_some(4);
+    let widths = if header.has_wide_sizes() {
+        [8_usize, 4]
+    } else {
+        [4, 8]
+    };
+    for values in signature.into_iter().chain([0]) {
         for width in widths {
-            let end = values_start + 4 + 2 * width;
-            if end > record_end {
-                continue;
-            }
-            let crc = u32_at(bytes, values_start)?;
-            let (compressed, uncompressed) = if width == 4 {
-                (
-                    u64::from(u32_at(bytes, values_start + 4)?),
-                    u64::from(u32_at(bytes, values_start + 8)?),
-                )
-            } else {
-                (
-                    u64_at(bytes, values_start + 4)?,
-                    u64_at(bytes, values_start + 12)?,
-                )
+            let end = start + u64_from_index(values + 4 + 2 * width);
+            let size_at = |at| match width {
+                4 => View::u32_le_at(descriptor, at).map(u64::from),
+                _ => View::u64_le_at(descriptor, at),
             };
-            if crc == entry.crc32
-                && compressed == entry.compressed_size
-                && uncompressed == entry.uncompressed_size
+            if end <= record_end
+                && View::u32_le_at(descriptor, values) == Some(entry.crc32)
+                && size_at(values + 4) == Some(entry.compressed_size)
+                && size_at(values + 4 + width) == Some(entry.uncompressed_size)
             {
                 return Ok(end);
             }
@@ -1253,38 +1250,23 @@ fn classify_end_records(
     regions: &mut Vec<PhysicalSpan>,
 ) -> Result<(), CodecError> {
     while offset < len {
-        let (role, size) = match signature_at(bytes, offset) {
-            Some(signature) if signature == *b"PK\x06\x06" => {
-                let start = usize::try_from(offset + 4)
-                    .map_err(|_| CodecError::Malformed("ZIP64 offset overflow".into()))?;
-                let raw = bytes
-                    .get(start..start + 8)
-                    .ok_or_else(|| CodecError::Malformed("truncated ZIP64 end record".into()))?;
-                let body = View::u64_le_at(raw, 0)
-                    .ok_or_else(|| CodecError::Malformed("truncated ZIP64 end record".into()))?;
-                (
-                    ZipSpanRole::Zip64EndRecord,
-                    12_u64
-                        .checked_add(body)
-                        .ok_or_else(|| CodecError::Malformed("ZIP64 end size overflow".into()))?,
-                )
-            }
-            Some(signature) if signature == *b"PK\x06\x07" => (ZipSpanRole::Zip64EndLocator, 20),
-            Some(signature) if signature == *b"PK\x05\x06" => {
-                let comment = u64::from(u16_at(bytes, offset + 20)?);
-                (ZipSpanRole::EndRecord, 22_u64 + comment)
-            }
-            _ => (ZipSpanRole::Padding { entry: None }, len - offset),
+        let record = locate::bytes_at(bytes, offset);
+        let (role, size) = match record {
+            [b'P', b'K', 6, 6, ..] => (ZipSpanRole::Zip64EndRecord, Zip64End::stated_len(record)),
+            [b'P', b'K', 6, 7, ..] => (
+                ZipSpanRole::Zip64EndLocator,
+                Some(u64_from_index(crate::layout::zip64_locator::LEN)),
+            ),
+            [b'P', b'K', 5, 6, ..] => (
+                ZipSpanRole::EndRecord,
+                EndRecord::read(record).map(|record| u64_from_index(record.len())),
+            ),
+            _ => (ZipSpanRole::Padding { entry: None }, Some(len - offset)),
         };
-        let end = offset
-            .checked_add(size)
-            .ok_or_else(|| CodecError::Malformed("ZIP end-record range overflow".into()))?;
-        if end > len {
-            return Err(CodecError::malformed(format_args!(
-                "truncated {}",
-                role.label()
-            )));
-        }
+        let end = size
+            .and_then(|size| offset.checked_add(size))
+            .filter(|end| *end <= len)
+            .ok_or_else(|| CodecError::malformed(format_args!("truncated {}", role.label())))?;
         push_region(regions, offset, end, role);
         offset = end;
     }
@@ -1333,10 +1315,6 @@ fn partition(len: u64, regions: &[PhysicalSpan]) -> Result<Vec<PhysicalSpan>, Co
     Ok(spans)
 }
 
-/// Storage for one member, recording a malformed declaration as an attribute.
-///
-/// A stored member declaring fewer compressed than uncompressed bytes has no
-/// usable stored span; the payload stands alone and the declaration is reported.
 fn declared_storage(
     compression: ZipCompression,
     compressed_size: u64,
@@ -1355,52 +1333,6 @@ fn declared_storage(
                 uncompressed_size,
             )
         }
-    }
-}
-
-/// The member that the local header at the start of a ZIP states.
-#[derive(Debug, Clone, Copy)]
-pub struct LeadingMember<'a> {
-    /// The stated member name.
-    pub name: &'a str,
-    /// The stated compression method.
-    pub method: u16,
-    /// The bytes after the header: the stated compressed size of them, or all
-    /// of them where the header states no size or more than the buffer holds.
-    /// `None` when the buffer ends before the data starts.
-    pub payload: Option<&'a [u8]>,
-}
-
-impl<'a> LeadingMember<'a> {
-    /// Reads the local header at the start of `bytes`, without a check of its
-    /// signature. `None` when the fixed fields or the name are not whole, or
-    /// the name is not UTF-8.
-    #[must_use]
-    pub fn read(bytes: &'a [u8]) -> Option<Self> {
-        /// Length of the fixed part of a local file header.
-        const HEADER_LEN: usize = 30;
-        const METHOD: usize = 8;
-        const COMPRESSED_SIZE: usize = 18;
-        const NAME_LEN: usize = 26;
-        const EXTRA_LEN: usize = 28;
-        let method = View::u16_le_at(bytes, METHOD)?;
-        let compressed = View::u32_le_at(bytes, COMPRESSED_SIZE)?;
-        let name_len = View::u16_le_at(bytes, NAME_LEN)?;
-        let extra_len = View::u16_le_at(bytes, EXTRA_LEN)?;
-        let name_end = HEADER_LEN.checked_add(usize::from(name_len))?;
-        let data_start = name_end.checked_add(usize::from(extra_len))?;
-        let name = std::str::from_utf8(bytes.get(HEADER_LEN..name_end)?).ok()?;
-        let payload = bytes
-            .get(data_start..)
-            .map(|rest| match index_from_u32(compressed) {
-                0 => rest,
-                declared => rest.get(..declared).unwrap_or(rest),
-            });
-        Some(Self {
-            name,
-            method,
-            payload,
-        })
     }
 }
 

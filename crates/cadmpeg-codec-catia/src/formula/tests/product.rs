@@ -13,7 +13,6 @@ use crate::test_support::test_product::{
     ProductRecord, DOCUMENT,
 };
 
-/// A formula that reads the entity token `input` and drives the length 5.
 fn relation(input: &[u8]) -> ProductRecord {
     let (mut record, head) = plain(3, "RelationExpFct", "RelationExpFct");
     record.payload = vec![
@@ -89,9 +88,6 @@ fn a_formula_of_the_product_graph_transfers() {
     );
 }
 
-/// The input has a descriptor. The number after it is zero, or equal to the
-/// identity of the user's value 6, which transfers without a formula that reads
-/// it.
 #[test]
 fn a_formula_that_reads_a_parameter_of_another_document_is_counted() {
     for number in [0, 6] {

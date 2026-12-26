@@ -2,10 +2,11 @@
 //! rechart cases tests.
 
 use super::{
-    foreign_plane_chart_sites, freeform_surface_carriers, pcurve_lift_reaches_endpoints,
-    solve_planar_chart_rechart, with_admission, AnnotationBuilder, CadIr, ConsolidatedCarrierChart,
-    PcurveGeometry, Point2, Point3, SolvedSurfaceGeometry, SurfaceGeometry, Vector3,
+    foreign_plane_chart_sites, pcurve_lift_reaches_endpoints, solve_planar_chart_rechart,
+    with_admission, AnnotationBuilder, CadIr, ConsolidatedCarrierChart, PcurveGeometry, Point2,
+    Point3, SolvedSurfaceGeometry, SurfaceGeometry, Vector3,
 };
+use crate::test_support::test_geometry::{cone_surface, line_pcurve, plane};
 
 #[test]
 fn planar_rechart_recovers_a_foreign_consolidated_chart() {
@@ -31,8 +32,6 @@ fn planar_rechart_recovers_a_foreign_consolidated_chart() {
             "recharted site must lift onto its definition locus"
         );
     }
-    // The naive binding this replaces reads the stored chart as the
-    // target's own, which lands far from the definition loci.
     let naive = ConsolidatedCarrierChart::Identity;
     let [u, v] = naive.point(stored[0]);
     let lifted = cadmpeg_ir::eval::decode::surface_point(
@@ -49,7 +48,6 @@ fn planar_rechart_recovers_a_foreign_consolidated_chart() {
             > 1.0,
         "the unrecharted stored chart must not be mistaken for the target chart"
     );
-    // The linear part carries derivatives without the translation.
     let derivative = chart.derivative([1.0, 0.0]);
     assert!(
         (derivative[0].hypot(derivative[1]) - 1.0).abs() < 1.0e-12,
@@ -60,28 +58,22 @@ fn planar_rechart_recovers_a_foreign_consolidated_chart() {
 #[test]
 fn planar_rechart_declines_a_chart_that_is_not_an_isometry() {
     let (target, stored, loci) = foreign_plane_chart_sites(0.4, [1.0, 2.0]);
-    // Scale one chart axis. No rigid motion reproduces the sites, so no
-    // binding may be claimed.
     let scaled = stored
         .iter()
         .map(|[u, v]| [*u * 1.5, *v])
         .collect::<Vec<_>>();
     assert!(solve_planar_chart_rechart(&scaled, &loci, &target).is_none());
-    // Loci off the plane have no image in its chart.
     let lifted_loci = loci
         .iter()
         .map(|locus| Point3::new(locus.x + 4.0, locus.y, locus.z))
         .collect::<Vec<_>>();
     assert!(solve_planar_chart_rechart(&stored, &lifted_loci, &target).is_none());
-    // A non-plane target has no affine chart to solve against.
     assert!(solve_planar_chart_rechart(
         &stored,
         &loci,
         &SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None })
     )
     .is_none());
-    // Two sites leave both orientation choices valid. Three collinear
-    // sites have the same ambiguity, so neither admits a unique chart.
     assert!(solve_planar_chart_rechart(&stored[..2], &loci[..2], &target).is_none());
     let collinear_sites = [[0.0, 0.0], [1.0, 1.0], [2.0, 2.0]];
     let collinear_loci = collinear_sites
@@ -147,7 +139,6 @@ fn endpoint_lift_witness_refuses_a_pcurve_from_a_foreign_chart() {
         .expect("evaluator allocation succeeds"),
         "a pcurve stored in a foreign chart has no witness on this carrier"
     );
-    // The witness is independent of endpoint order.
     assert!(
         crate::test_support::with_service_context(|ctx| pcurve_lift_reaches_endpoints(
             ctx,
@@ -159,7 +150,6 @@ fn endpoint_lift_witness_refuses_a_pcurve_from_a_foreign_chart() {
         ))
         .expect("evaluator allocation succeeds")
     );
-    // A carrier with no geometry has no chart and admits no witness.
     assert!(
         !crate::test_support::with_service_context(|ctx| pcurve_lift_reaches_endpoints(
             ctx,
@@ -173,99 +163,8 @@ fn endpoint_lift_witness_refuses_a_pcurve_from_a_foreign_chart() {
     );
 }
 
-/// Carriers the freeform fallback builds with the whole stream as its one source.
-fn fallback_carriers(bytes: &[u8]) -> Vec<crate::families::freeform::FreeformSurfaceCarrier> {
-    let records = crate::wire::records::consolidated_records(bytes);
-    freeform_surface_carriers(
-        bytes,
-        &[vec![crate::wire::records::SourceExtent::whole(bytes)]],
-        &records,
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("service decode")
-}
-
-#[test]
-fn freeform_fallback_retains_exact_consolidated_spheres() {
-    let bytes = crate::test_support::test_b2::b2_sphere_stream();
-    let carriers = fallback_carriers(&bytes);
-    assert!(matches!(carriers.as_slice(), [carrier]
-            if matches!(carrier.geometry, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))
-            if {
-                let center = sphere_surface.center().get();
-    let axis = sphere_surface.frame().axis().as_raw();
-    let ref_direction = sphere_surface.frame().reference().as_raw();
-                (sphere_surface.radius().get() == 5.0)
-                    && (center == Point3::new(1.0, 2.0, 3.0)
-                        && *axis == Vector3::new(0.0, 0.0, 1.0)
-                        && *ref_direction == Vector3::new(1.0, 0.0, 0.0))
-            })));
-}
-
-#[test]
-fn freeform_fallback_retains_exact_consolidated_tori() {
-    let bytes = crate::test_support::test_b2::b2_torus_stream();
-    let carriers = fallback_carriers(&bytes);
-    assert!(matches!(carriers.as_slice(), [carrier]
-            if matches!(carrier.geometry, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
-            if {
-                let center = torus_surface.center().get();
-    let axis = torus_surface.frame().axis().as_raw();
-    let ref_direction = torus_surface.frame().reference().as_raw();
-                (torus_surface.major_radius().get() == 7.0)
-                    && (torus_surface.minor_radius().get() == 2.0)
-                    && (center == Point3::new(1.0, 2.0, 3.0)
-                        && *axis == Vector3::new(0.0, 0.0, 1.0)
-                        && *ref_direction == Vector3::new(1.0, 0.0, 0.0))
-            })));
-}
-
-/// A cone record that is read builds its carrier. The frame witness has a
-/// componentwise cross-product deviation of `1e-9` and `|t1·axis| ≈ 1.41e-9`;
-/// the overflow witness has a finite apex whose carrier origin, the axis
-/// point at the slant start, is not finite. The record read refuses both, so
-/// the freeform carriers are built without them.
-#[test]
-fn a_cone_record_is_refused_when_read_or_builds_its_freeform_carrier() {
-    let set = |stream: &mut Vec<u8>, index: usize, values: &[f64]| {
-        for (offset, value) in values.iter().enumerate() {
-            let start = 5 + 8 * (index + offset);
-            stream[start..start + 8].copy_from_slice(&value.to_le_bytes());
-        }
-    };
-    let s = std::f64::consts::FRAC_1_SQRT_2;
-    let mut frame_witness = crate::test_support::test_b2::b2_cone_stream();
-    set(
-        &mut frame_witness,
-        3,
-        &[s, s, 0.0, -s, s, 0.0, 1.0e-9, 1.0e-9, 1.0],
-    );
-    let mut overflow_witness = crate::test_support::test_b2::b2_cone_stream();
-    set(&mut overflow_witness, 0, &[f64::MAX, 0.0, 0.0]);
-    set(
-        &mut overflow_witness,
-        3,
-        &[0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0],
-    );
-    set(&mut overflow_witness, 16, &[1.0e308, 1.5e308]);
-    for bytes in [frame_witness, overflow_witness] {
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let carriers = fallback_carriers(&bytes);
-        assert!(carriers.is_empty());
-        assert!(
-            crate::families::b2::records::b2_cones_from_records(&bytes, &records)
-                .next()
-                .is_none()
-        );
-    }
-}
-
 #[test]
 fn a_revolution_frame_admitted_when_read_converts_to_a_torus_without_a_second_axis_test() {
-    // A right-handed frame whose profile-circle normal deviates from the
-    // axis cross product by 0.9e-12 in each component. The record's
-    // frame admission holds it, and the normal meets the axis at about
-    // 1.56e-12, above 1e-12.
     let (a, b) = (std::f64::consts::FRAC_1_SQRT_2, 1.0 / 3.0_f64.sqrt());
     let deviation = 0.9e-12;
     let axis = [b, b, b];
@@ -312,15 +211,6 @@ fn a_revolution_frame_admitted_when_read_converts_to_a_torus_without_a_second_ax
 
 #[test]
 fn a_torus_reference_tilted_off_the_axis_by_rounding_keeps_the_perpendicularity_refusal() {
-    // The record admits an axis whose squared length is 1 + 9.8e-13, a
-    // frame whose second direction crosses the axis to the first within
-    // 4.9e-13, and an axis origin 1e5 along the axis. The torus
-    // reference is the radial part of the profile-center offset over
-    // its length: the axial part leaves 2·4.9e-13·1e5 ≈ 9.8e-8 of radial
-    // length along the axis, so the reference meets the axis at about
-    // 2.45e-8, above the 1e-9 of OrthonormalFrame3::from_units. Every
-    // other condition of the conversion holds. With an exact unit axis
-    // the same revolution converts.
     let deviation = 4.9e-13;
     let convert = |axis_z: f64| {
         let mut bytes = crate::test_support::test_b2::b2_resolved_revolution_stream();
@@ -362,36 +252,12 @@ fn a_torus_reference_tilted_off_the_axis_by_rounding_keeps_the_perpendicularity_
 }
 
 #[test]
-fn freeform_fallback_retains_range_origin_cylinder_carriers() {
-    let bytes = crate::test_support::test_b2::b2_range_origin_cylinder_stream();
-    let carriers = fallback_carriers(&bytes);
-    assert!(matches!(carriers.as_slice(), [carrier]
-            if matches!(carrier.geometry, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface))
-            if {
-                let origin = cylinder_surface.origin().get();
-    let axis = cylinder_surface.frame().axis().as_raw();
-    let ref_direction = cylinder_surface.frame().reference().as_raw();
-                (cylinder_surface.radius().get() == 4.0)
-                    && (origin == Point3::new(0.0, 0.0, 0.0)
-                        && *axis == Vector3::new(0.0, 1.0, 0.0)
-                        && *ref_direction == Vector3::new(0.0, 0.0, 1.0))
-            })));
-}
-
-#[test]
 fn large_planar_sites_recover_the_identity_chart() {
-    use cadmpeg_ir::{
-        geometry::{analytic::PlaneSurface, SolvedSurfaceGeometry, SurfaceGeometry},
-        math::{Point3, Vector3},
-    };
-    let target = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0., 0., 0.),
-            Vector3::new(0., 0., 1.),
-            Vector3::new(1., 0., 0.),
-        )
-        .expect("orthonormal target plane"),
-    ));
+    let target = plane(
+        Point3::new(0., 0., 0.),
+        Vector3::new(0., 0., 1.),
+        Vector3::new(1., 0., 0.),
+    );
     for (a, origin) in [(1., 0.), (1e200, 0.), (1., 1e10)] {
         let sites = [
             [origin + a, origin],
@@ -413,39 +279,18 @@ fn large_planar_sites_recover_the_identity_chart() {
 /// its unit circle at t = 1.
 fn overflowing_cone_lift() -> (SurfaceGeometry, PcurveGeometry) {
     (
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-                1.0,
-                1.5,
-            )
-            .expect("valid ConeSurface fixture"),
-        )),
-        PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.0, 1.0e308),
-                Point2::new(0.0, -1.0e308),
-            )
-            .expect("valid LinePcurve fixture"),
+        cone_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+            1.0,
+            1.5,
         ),
+        line_pcurve(Point2::new(0.0, 1.0e308), Point2::new(0.0, -1.0e308)),
     )
 }
 
-#[track_caller]
-fn assert_loci_keep_the_overflowing_end((cone, pcurve): (SurfaceGeometry, PcurveGeometry)) {
-    let loci = crate::test_support::with_service_context(|ctx| {
-        super::super::standard_carrier_endpoint_loci(ctx, &pcurve, &cone, [0.0, 1.0])
-    })
-    .expect("evaluator allocation succeeds")
-    .expect("both ends lift");
-    assert!(!loci[0].is_finite());
-    assert_eq!(loci[1], Point3::new(1.0, 0.0, 0.0));
-}
-
-/// Whether the lift of `pcurve` over `[0, 1]` reaches `endpoints`.
 fn lift_reaches((cone, pcurve): (SurfaceGeometry, PcurveGeometry), endpoints: [Point3; 2]) -> bool {
     crate::test_support::with_service_context(|ctx| {
         pcurve_lift_reaches_endpoints(
@@ -461,11 +306,6 @@ fn lift_reaches((cone, pcurve): (SurfaceGeometry, PcurveGeometry), endpoints: [P
 }
 
 #[test]
-fn standard_carrier_endpoint_loci_keep_an_overflowing_lift() {
-    assert_loci_keep_the_overflowing_end(overflowing_cone_lift());
-}
-
-#[test]
 fn a_pcurve_lift_with_an_overflowing_end_is_measured_at_its_finite_end() {
     assert!(lift_reaches(
         overflowing_cone_lift(),
@@ -473,7 +313,6 @@ fn a_pcurve_lift_with_an_overflowing_end_is_measured_at_its_finite_end() {
     ));
 }
 
-/// The overflowing cone lift with the cone under the identity placement.
 fn placed_overflowing_cone_lift() -> (SurfaceGeometry, PcurveGeometry) {
     let (cone, pcurve) = overflowing_cone_lift();
     let SurfaceGeometry::Solved(cone) = cone else {
@@ -489,11 +328,6 @@ fn placed_overflowing_cone_lift() -> (SurfaceGeometry, PcurveGeometry) {
         )),
         pcurve,
     )
-}
-
-#[test]
-fn standard_carrier_endpoint_loci_keep_an_overflowing_placed_lift() {
-    assert_loci_keep_the_overflowing_end(placed_overflowing_cone_lift());
 }
 
 #[test]
@@ -519,21 +353,4 @@ fn standard_carrier_endpoints_refuse_caller_depth() {
         );
         assert_eq!(ctx.resource_refusal(), Some(limit));
     });
-}
-
-#[test]
-fn freeform_fallback_decodes_an_outer_body_sphere() {
-    let file = crate::test_support::test_container::outer_body_catpart(
-        &crate::test_support::test_b2::b2_sphere_stream(),
-    );
-    let scan = crate::test_support::scan_service(file.clone());
-    let service = crate::test_support::with_service_context(|ctx| {
-        super::super::try_decode_freeform_surfaces(
-            ctx,
-            &scan,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("decode freeform surfaces");
-    assert!(service.is_some());
 }

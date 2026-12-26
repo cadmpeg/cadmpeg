@@ -8,8 +8,10 @@ use crate::writer::Held;
 
 const MEMBER: &str = "docProps/ISolidWorksInformation.xml";
 const XML:&[u8]=br#"<p:Properties xmlns:p="http://schemas.openxmlformats.org/officeDocument/2006/SolidworksInformation-properties" xmlns:v="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes" SW_UnitsLinear="0"><propertySection fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}"><property pid="2" name="bounding_envelope"><v:lpstr/></property><property pid="3" name="SavedName"><v:r8>-0.0</v:r8></property></propertySection></p:Properties>"#;
-/// The envelope fixture with the carrier `member` of block type `type_id`.
 fn carrier_fixture(type_id: u32, member: &str, xml: &[u8]) -> EditableDecodeResult {
+    members_fixture(&[(type_id, member, xml)])
+}
+fn members_fixture(members: &[(u32, &str, &[u8])]) -> EditableDecodeResult {
     let original = sldprt_with_body_and_envelope(&triangle_body());
     let scan = crate::test_support::container::scan(&original);
     let mut bytes = crate::test_support::container::outer_header();
@@ -20,7 +22,9 @@ fn carrier_fixture(type_id: u32, member: &str, xml: &[u8]) -> EditableDecodeResu
             &block.payload,
         ));
     }
-    bytes.extend(make_block(type_id, member, xml));
+    for (type_id, member, payload) in members {
+        bytes.extend(make_block(*type_id, member, payload));
+    }
     decode(crate::test_support::container::native_envelope_fixture(
         &bytes,
     ))
@@ -106,7 +110,6 @@ fn semantic_metadata_edit_retains_saved_default_bytes_and_aliases() {
         before
     );
 }
-/// The one saved-property carrier in `bytes`.
 fn carrier(bytes: &[u8]) -> Vec<u8> {
     let scan = crate::test_support::container::scan(bytes);
     let members = scan
@@ -117,9 +120,6 @@ fn carrier(bytes: &[u8]) -> Vec<u8> {
     members[0].payload().to_vec()
 }
 
-/// Every saved-property edit writes the part with the carrier as the source
-/// stored it. `export:edit.dropped` names an edited or removed property, and
-/// `WriterAttributesOmitted` an added one.
 #[test]
 fn inherited_writer_keeps_the_carrier_and_names_every_saved_property_edit() {
     for mutation in 0..7 {
@@ -200,8 +200,6 @@ fn saved_negative_zero_and_zero_are_one_property_value() {
     assert_eq!(members.len(), 1);
     assert_eq!(members[0].payload(), XML);
 }
-/// A unit mirror the default carrier owns is a saved property: the carrier
-/// keeps the stored code, and `export:edit.dropped` names the mirror.
 #[test]
 fn inherited_writer_keeps_the_saved_carrier_and_names_a_changed_unit_mirror() {
     let mut decoded = fixture();
@@ -240,8 +238,6 @@ fn inherited_writer_keeps_the_saved_carrier_and_names_a_changed_unit_mirror() {
     losses.assert_charged(Held::Source, "saved properties", &mirror);
 }
 
-/// A document with no source states saved properties no carrier holds: the
-/// part is written without them, and the loss names each.
 #[test]
 fn source_less_writer_writes_the_part_and_names_its_saved_properties() {
     let mut ir = cadmpeg_test_support::solids::source_less_cube();
@@ -267,8 +263,6 @@ fn source_less_writer_writes_the_part_and_names_its_saved_properties() {
     assert!(!bytes.is_empty());
 }
 
-/// A carrier whose retained bytes the fidelity does not hold is not written, and every saved
-/// property the document states is named.
 #[test]
 fn a_carrier_without_retained_bytes_writes_the_part_and_names_every_property() {
     let mut decoded = fixture();
@@ -310,9 +304,6 @@ fn a_carrier_without_retained_bytes_writes_the_part_and_names_every_property() {
     losses.assert_charged(Held::Nothing, "saved properties", &saved);
 }
 
-/// With a digest-only source image, the carrier's block record still holds
-/// its bytes: the write emits the carrier as stored, and an unedited
-/// property is written.
 #[test]
 fn imageless_write_emits_the_carrier_and_charges_no_unedited_property() {
     let mut decoded = fixture();
@@ -333,8 +324,6 @@ fn imageless_write_emits_the_carrier_and_charges_no_unedited_property() {
     }
 }
 
-/// With a digest-only source image, a property removed from the document is
-/// still in the emitted carrier, and `export:edit.dropped` names it.
 #[test]
 fn imageless_write_charges_a_removed_property_the_carrier_keeps() {
     let mut decoded = fixture();
@@ -363,7 +352,6 @@ const CONFIG_XML: &[u8] = br#"<ConfigProperties xmlns="http://www.solidworks.com
 const CONFIG_PROPERTY: &str = "sldprt:metadata:configuration_property#";
 const UNIT_MIRROR: &str = "sldprt:metadata:source_linear_unit_code#";
 
-/// The envelope fixture with a configuration carrier that holds a unit code.
 fn configuration_carrier_fixture() -> EditableDecodeResult {
     carrier_fixture(0x44, CONFIG_MEMBER, CONFIG_XML)
 }
@@ -393,8 +381,6 @@ fn set_last_value(decoded: &mut EditableDecodeResult, id: &str, value: Attribute
     }
 }
 
-/// A configuration carrier is written as stored. Its property and its unit
-/// mirror are charged only when edited, also with a digest-only image.
 #[test]
 fn a_configuration_carrier_charges_only_its_edited_property_and_unit_mirror() {
     let stored = |bytes: &[u8]| {
@@ -454,6 +440,52 @@ fn a_configuration_carrier_charges_only_its_edited_property_and_unit_mirror() {
     assert_eq!(stored(&bytes), 1);
     losses.assert_charged(Held::Source, "saved properties", &mirror);
     losses.assert_uncharged(&properties[0]);
+}
+
+#[test]
+fn a_property_on_its_configuration_is_charged_only_when_edited() {
+    let write = |decoded: &EditableDecodeResult| {
+        crate::test_support::write_with_unwritten_attributes(
+            decoded.ir(),
+            decoded.source_fidelity(),
+        )
+        .unwrap()
+        .1
+    };
+    let mut decoded = members_fixture(&[
+        (
+            0x42,
+            "swXmlContents/KeyWords",
+            br#"<Keywords><Configuration Name="Default" id="0"/></Keywords>"#,
+        ),
+        (0x44, CONFIG_MEMBER, CONFIG_XML),
+    ]);
+    let ids = attribute_ids(&decoded, CONFIG_PROPERTY);
+    let [id] = ids.as_slice() else {
+        panic!("one configuration property")
+    };
+    let property = decoded
+        .ir()
+        .model
+        .attributes
+        .iter()
+        .find(|row| row.id.as_str() == id)
+        .unwrap();
+    assert_eq!(property.name, "Finish");
+    assert_eq!(
+        property.target,
+        AttributeTarget::Configuration(decoded.ir().design.configurations[0].id.clone()).into()
+    );
+    crate::test_support::make_source_image_unavailable(decoded.source_fidelity_mut());
+    write(&decoded).assert_uncharged(id);
+    set_last_value(&mut decoded, id, AttributeValue::String("Painted".into()));
+    write(&decoded).assert_charged(Held::Source, "saved properties", id);
+    decoded
+        .ir_mut()
+        .model
+        .attributes
+        .retain(|row| row.id.as_str() != id);
+    write(&decoded).assert_charged(Held::Source, "saved properties", id);
 }
 
 #[test]

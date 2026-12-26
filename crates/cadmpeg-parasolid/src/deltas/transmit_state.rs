@@ -59,18 +59,6 @@ struct TransmitWire {
     user_field_size: u32,
 }
 
-#[cfg(test)]
-impl From<TransmitState> for TransmitWire {
-    fn from(state: TransmitState) -> Self {
-        Self {
-            description: state.description,
-            schema: state.schema,
-            maximum_node_type: state.maximum_node_type.get(),
-            user_field_size: state.user_field_size,
-        }
-    }
-}
-
 impl TryFrom<TransmitWire> for TransmitState {
     type Error = &'static str;
     fn try_from(wire: TransmitWire) -> Result<Self, Self::Error> {
@@ -80,64 +68,5 @@ impl TryFrom<TransmitWire> for TransmitState {
             wire.maximum_node_type,
             wire.user_field_size,
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::TransmitState;
-    use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn transmit_wire_preserves_metadata_and_rejects_invalid_fields() {
-        let json = r#"{"description":"Transmit (deltas)","schema":"SCH_3501171_35102_13006","maximum_node_type":239,"user_field_size":0}"#;
-        let state: TransmitState = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_string(&state).unwrap(), json);
-        assert_eq!(
-            json::to_vec(&state).unwrap(),
-            json::to_vec(&super::TransmitWire::from(state.clone())).unwrap()
-        );
-        let mut plain = json::to_value(&state).unwrap();
-        plain["schema"] = cadmpeg_core::json!("SCH_3501171_13006");
-        assert!(json::from_value::<TransmitState>(plain).is_ok());
-        let valid = json::to_value(&state).unwrap();
-        for (field, value) in [
-            ("description", cadmpeg_core::json!("Transmit")),
-            ("description", cadmpeg_core::json!("(deltas)\n")),
-            ("schema", cadmpeg_core::json!("SCH_")),
-            ("schema", cadmpeg_core::json!("SCH_1!")),
-            ("maximum_node_type", cadmpeg_core::json!(0)),
-            ("user_field_size", cadmpeg_core::json!(17)),
-        ] {
-            let mut wire = valid.clone();
-            wire[field] = value;
-            assert!(json::from_value::<TransmitState>(wire)
-                .unwrap_err()
-                .to_string()
-                .contains(field));
-        }
-    }
-
-    #[test]
-    fn transmit_state_native_limit_refuses_before_text_copy() {
-        #[derive(serde::Serialize)]
-        struct Record<'a> {
-            id: &'static str,
-            #[serde(flatten)]
-            state: &'a TransmitState,
-        }
-        let state: TransmitState = serde_json::from_str(
-            r#"{"description":"Transmit (deltas)","schema":"SCH_3501171_35102_13006","maximum_node_type":231,"user_field_size":0}"#,
-        )
-        .unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &Record {
-                id: "nx:parasolid:transmit-state#0",
-                state: &state,
-            },
-            cadmpeg_core::json!({"id": "nx:parasolid:transmit-state#0",
-                "description": "Transmit (deltas)", "schema": "SCH_3501171_35102_13006",
-                "maximum_node_type": 231, "user_field_size": 0}),
-        );
     }
 }

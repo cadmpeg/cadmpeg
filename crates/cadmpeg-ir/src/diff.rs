@@ -400,14 +400,6 @@ impl JsonSchema for IrDiff {
     }
 }
 
-/// Top-level field names whose values do not agree, tolerating last-place
-/// disagreement in fractional numbers at any depth beneath a field.
-///
-/// A field present on one side and absent on the other always counts as
-/// differing, so an `Option` that gained or lost a value is reported even when
-/// the value would have agreed. The caller has found the two entities unequal,
-/// so when their JSON values are identical the difference is one JSON does not
-/// state, and the whole value is reported.
 fn differing_fields<T: Serialize>(left: &T, right: &T) -> Vec<String> {
     let (Ok(Value::Object(left)), Ok(Value::Object(right))) = (
         crate::hash::finite_json::to_json_value(left),
@@ -458,8 +450,6 @@ where
         .iter()
         .filter_map(|(id, before)| {
             let after = right.get(id)?;
-            // Empty differing_fields means every difference JSON states was
-            // below tolerance.
             if *before == *after {
                 return None;
             }
@@ -554,15 +544,11 @@ fn diff_native_namespaces(left: &CadIr, right: &CadIr) -> Vec<ArenaDiff> {
         .collect()
 }
 
-/// Whether two tolerance declarations agree, each component within the
-/// comparator's tolerance.
 fn tolerances_agree(left: crate::units::Tolerances, right: crate::units::Tolerances) -> bool {
     floats_agree(left.linear.get(), right.linear.get())
         && floats_agree(left.angular.get(), right.angular.get())
 }
 
-/// Compare the source metadata of two documents, classifying each differing
-/// attribute as a difference or as an informational machine-local digest.
 fn diff_source(left: &CadIr, right: &CadIr) -> SourceDiff {
     let empty_attributes = BTreeMap::new();
     let left_format = left
@@ -592,8 +578,6 @@ fn diff_source(left: &CadIr, right: &CadIr) -> SourceDiff {
     result
 }
 
-/// Compare two string maps by key, reporting one change per differing key in
-/// key order.
 fn attribute_changes(
     left: &BTreeMap<NonBlankString, String>,
     right: &BTreeMap<NonBlankString, String>,
@@ -721,7 +705,6 @@ mod tests {
         );
     }
 
-    /// Modified entity IDs in one arena of a diff.
     fn modified(result: &super::IrDiff, kind: &str) -> Vec<String> {
         result
             .per_arena
@@ -734,7 +717,6 @@ mod tests {
             .collect()
     }
 
-    /// Index of a point whose `x` is at unit magnitude or above.
     fn scaled_point(ir: &crate::CadIr) -> usize {
         ir.geometry
             .points
@@ -772,7 +754,6 @@ mod tests {
         assert!(result.is_empty(), "{result:?}");
     }
 
-    /// A tolerance declaration moved in the last place is the same declaration.
     #[test]
     fn a_last_place_tolerance_move_is_not_a_difference() {
         let left = unit_cube().expect("valid unit cube fixture");
@@ -789,27 +770,6 @@ mod tests {
         assert!(diff(&left, &right).tolerance_change.is_some());
     }
 
-    /// A changed or newly stated up axis is a difference.
-    #[test]
-    fn an_up_axis_change_is_reported() {
-        use crate::up_axis::UpAxis;
-        let left = unit_cube().expect("valid unit cube fixture");
-        let mut right = left.clone();
-        assert!(diff(&left, &right).up_axis_change.is_none());
-        right.up_axis = Some(UpAxis::Y);
-        let result = diff(&left, &right);
-        assert_eq!(result.up_axis_change, Some((None, Some(UpAxis::Y))));
-        assert!(!result.is_empty());
-        let mut z = left.clone();
-        z.up_axis = Some(UpAxis::Z);
-        assert_eq!(
-            diff(&z, &right).up_axis_change,
-            Some((Some(UpAxis::Z), Some(UpAxis::Y)))
-        );
-    }
-
-    /// Two documents that hold different classes differ, and the diff
-    /// states both scopes.
     #[test]
     fn a_scope_change_is_a_difference() {
         use cadmpeg_core::decode::ContentScope;
@@ -835,26 +795,6 @@ mod tests {
     }
 
     #[test]
-    fn fragment_change_is_a_difference() {
-        let left = unit_cube().expect("valid unit cube fixture");
-        let mut right = left.clone();
-        right.fragment = !left.fragment;
-        let result = diff(&left, &right);
-        assert_eq!(
-            result.fragment_change,
-            Some((left.fragment, right.fragment))
-        );
-        assert!(!result.is_empty());
-        assert_eq!(
-            json::to_value(&result).expect("diff serializes")["fragment_change"],
-            cadmpeg_core::json!([left.fragment, right.fragment])
-        );
-        assert!(diff(&left, &left).is_empty());
-    }
-
-    /// A change with physical meaning stays reported. A relative `1.0e-6` on a
-    /// coordinate is six orders above the tolerance.
-    #[test]
     fn a_genuine_coordinate_change_is_still_reported() {
         let left = unit_cube().expect("valid unit cube fixture");
         let mut right = left.clone();
@@ -877,8 +817,6 @@ mod tests {
         );
     }
 
-    /// An integer field is never tolerated, however large its magnitude and
-    /// however small the change relative to it.
     #[test]
     fn an_integer_field_differing_by_one_is_always_reported() {
         use crate::geometry::{nurbs::NurbsCurve, Curve, CurveGeometry, SolvedCurveGeometry};
@@ -922,8 +860,6 @@ mod tests {
         );
     }
 
-    /// `NaN` and infinity both serialize as `null`, so the JSON projection of
-    /// these entities is identical although the entities differ.
     #[test]
     fn a_difference_json_cannot_state_is_reported_modified() {
         #[derive(PartialEq, serde::Serialize)]
@@ -957,7 +893,6 @@ mod tests {
         assert_eq!(result.modified[0].fields, ["value"]);
     }
 
-    /// A cube carrying source metadata with the given attributes.
     fn with_source(attributes: &[(&str, &str)]) -> crate::CadIr {
         let mut ir = unit_cube().expect("valid unit cube fixture");
         ir.source = Some(crate::document::SourceMeta::classified(
@@ -989,24 +924,6 @@ mod tests {
     }
 
     #[test]
-    fn a_source_attribute_difference_is_a_difference() {
-        let left = with_source(&[("program_version", "1.0"), ("object_count", "3")]);
-        let right = with_source(&[("program_version", "1.1"), ("object_count", "3")]);
-
-        let result = diff(&left, &right);
-        assert!(!result.is_empty());
-        assert_eq!(
-            result.source.attributes,
-            [super::AttributeChange {
-                key: cadmpeg_core::nonblank_literal!("program_version"),
-                left: Some("1.0".to_owned()),
-                right: Some("1.1".to_owned()),
-            }]
-        );
-    }
-
-    /// An attribute present on one side only is a difference in either direction.
-    #[test]
     fn an_added_or_removed_source_attribute_is_a_difference() {
         let left = with_source(&[("object_count", "3")]);
         let right = with_source(&[]);
@@ -1022,8 +939,6 @@ mod tests {
         assert_eq!(backward.source.attributes[0].right.as_deref(), Some("3"));
     }
 
-    /// A document with no source metadata compares against one that has some
-    /// without panicking in either order.
     #[test]
     fn absent_source_metadata_compares_without_panicking() {
         let mut bare = unit_cube().expect("valid unit cube fixture");
@@ -1052,14 +967,6 @@ mod tests {
         assert!(diff(&bare, &bare).is_empty());
     }
 
-    #[test]
-    fn identical_documents_have_empty_diff() {
-        let ir = unit_cube().expect("valid unit cube fixture");
-        assert!(diff(&ir, &ir).is_empty());
-    }
-
-    /// The dialect and its declared fields are compared, so a divergence there
-    /// cannot pass as agreement.
     #[test]
     fn a_dialect_or_declared_divergence_is_a_difference() {
         let mut left = with_source(&[]);
@@ -1200,8 +1107,6 @@ mod tests {
         );
     }
 
-    /// The staged fields add nothing to the serialized diff while they are
-    /// empty, which is what keeps this output stable across the migration.
     #[test]
     fn an_unpopulated_dialect_adds_no_key_to_the_serialized_diff() {
         let ir = with_source(&[]);

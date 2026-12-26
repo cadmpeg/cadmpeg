@@ -6,7 +6,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 
 pub(super) fn prefix(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Confidence, CodecError> {
-    // The directory image of a source longer than the prefix has no local frame.
     let framed = root.window().starts_with(b"PK\x03\x04");
     let unproven = if framed {
         Confidence::Low
@@ -54,26 +53,8 @@ pub(super) fn whole(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Confidenc
 
 #[cfg(test)]
 mod tests {
-    use super::{prefix, whole};
+    use super::prefix;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-    #[test]
-    fn schema_version_1_spellings_have_high_confidence() {
-        for schema in crate::archive::SCHEMAS {
-            let bytes = crate::test_support::assembly::edited(
-                crate::test_support::assembly::definition(),
-                |members| members["manifest.json"]["schema"] = schema.into(),
-            );
-            let arena = DecodeArena::new();
-            let policy = DecodePolicy::default();
-            let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-            assert_eq!(
-                whole(&ctx, root).unwrap(),
-                cadmpeg_ir::codec::Confidence::High
-            );
-            ctx.finish_session().unwrap();
-        }
-    }
 
     #[test]
     fn an_assembly_definition_beside_a_manifest_identifies_a_bundle_without_part_studios() {

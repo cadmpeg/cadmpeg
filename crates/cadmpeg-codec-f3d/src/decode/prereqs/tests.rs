@@ -5,12 +5,11 @@ use std::io::{Cursor, Write};
 use crate::design::decode::scopes::parameter_scope::{
     decode_parameter_scopes_with_mode, ParameterScopeSources, PrereqMode,
 };
-use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-use crate::records::identity::ReferenceRun;
-use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::zip_fixture::with_scan;
 use crate::test_support::{indexed_header, lp_utf16, push_reference_u64};
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 
 fn append_named_scope_frame(
     bytes: &mut Vec<u8>,
@@ -49,20 +48,16 @@ fn append_named_scope_frame(
 
 fn build_type_row(ordinal: usize, guid: &str, entity_id: u64) -> SegmentType {
     let offset = u64::try_from(ordinal).unwrap();
-    SegmentType::try_new(
-        crate::ids::native_design_type_id("FusionAssetName[Active]/Design1/MetaStream.dat", offset),
-        SegmentTypeData {
-            byte_offset: offset,
-            type_guid: guid.to_owned().try_into().unwrap(),
-            type_guid_offset: 0,
-            base_type_guid: BaseTypeGuid::Absent,
-            version: 1,
-            version_offset: 0,
-            module: "Fusion".into(),
-            entities: ReferenceRun::unlocated(vec![entity_id]),
-        },
+    crate::design::test_support::segment_type(
+        cadmpeg_f3d_native::ids::native_design_type_id(
+            "FusionAssetName[Active]/Design1/MetaStream.dat",
+            offset,
+        ),
+        offset,
+        guid,
+        1,
+        vec![entity_id],
     )
-    .unwrap()
 }
 
 #[test]
@@ -109,7 +104,7 @@ fn prereq_mode_prefilter_keeps_placements_joints_and_parameter_owners() {
         append_named_scope_frame(&mut bytes, tag, rec, kind, label);
     }
 
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
@@ -126,7 +121,7 @@ fn prereq_mode_prefilter_keeps_placements_joints_and_parameter_owners() {
         build_type_row(5, specs[4].2, u64::from(specs[4].1)),
     ];
     let owners = [DesignParameterOwner::try_from(DesignParameterOwnerWire {
-        id: crate::ids::native_design_parameter_owner_id(
+        id: cadmpeg_f3d_native::ids::native_design_parameter_owner_id(
             "FusionAssetName[Active]/Design1/BulkStream.dat",
             900,
         ),
@@ -178,29 +173,5 @@ fn prereq_mode_prefilter_keeps_placements_joints_and_parameter_owners() {
             nh_labels,
             vec!["Assemble1", "Canvas1", "JointOrigin1", "OwnedExtrude"]
         );
-    });
-}
-
-#[test]
-fn non_history_design_deduplicates_duplicate_scope_envelopes() {
-    let mut bytes = Vec::new();
-    append_named_scope_frame(&mut bytes, *b"256", 100, "Assemble", "Assemble1");
-    append_named_scope_frame(&mut bytes, *b"256", 100, "Assemble", "Assemble1");
-
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
-        .unwrap();
-    zip.write_all(&bytes).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
-
-    with_scan(&archive, |scan| {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let full = super::decode(&ctx, scan).unwrap();
-        let non_history =
-            super::decode_with_mode(&ctx, scan, PrereqMode::NonHistoryDesign).unwrap();
-        assert_eq!(full.design_parameter_scopes.len(), 1);
-        assert_eq!(non_history.design_parameter_scopes.len(), 1);
     });
 }

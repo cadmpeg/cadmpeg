@@ -19,8 +19,6 @@ fn shell(bytes: &[u8]) -> Value {
     operation(feature(&wire(result.ir()), "Shell1"), "shell").clone()
 }
 
-/// The faces that a removed-face selection names, through its stored set or
-/// its seeds.
 fn removed_faces(shell: &Value) -> usize {
     let picks = &shell["removed"]["picks"];
     match picks["kind"].as_str() {

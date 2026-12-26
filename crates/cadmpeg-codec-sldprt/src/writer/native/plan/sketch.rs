@@ -14,10 +14,12 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::regions::Arrangement;
+use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::super::sketch::{Curve, Dimension, DimensionClass, Operand, Point, Relation, Sketch};
@@ -27,34 +29,26 @@ use crate::design_v11::profile_check;
 use crate::records::SketchRelationKind;
 use crate::resolved_features::write_prepare::GENERATED_NAME;
 
-/// Largest departure of a sketch normal from a default plane's normal, as
-/// one minus the absolute cosine.
-const PLANE_NORMAL_TOLERANCE: f64 = 1.0e-9;
+/// Largest sine of the angle between a sketch normal and the normal of its
+/// default plane.
+const PLANE_NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
 
-/// Largest distance, in millimetres, of a sketch origin from a default plane.
+/// Largest departure of a sketch axis from an axis of its default plane, as
+const PLANE_AXIS_TOLERANCE: f64 = 1.0e-9;
+
 const PLANE_OFFSET_TOLERANCE_MM: f64 = 1.0e-6;
 
-/// The angle, in degrees from the sketch's first axis about its centre, at
-/// which native sketches hold a full circle's point.
 const CIRCLE_POINT_DEGREES: f64 = 17.0;
 
-/// A sketch the tree writes, with what it does not hold of it.
 pub(super) struct Written<'a> {
     pub(super) sketch: Sketch,
-    /// Whether its normal opposes its plane's.
     pub(super) flipped: bool,
-    /// The arrangement of its curves, where they are closed chains.
     pub(super) closed: Option<Arrangement>,
-    /// The constraints the sketch holds.
     pub(super) constraints: Vec<&'a SketchConstraint<Planar>>,
-    /// The constraints it leaves out, each with why.
     pub(super) dropped: Vec<(&'a SketchConstraint<Planar>, String)>,
-    /// The parameters its dimensions hold, with the names they take.
     pub(super) parameters: Vec<(&'a ParameterId, String)>,
 }
 
-/// `sketch` with object identifier `feature_id`, or why the tree has no form
-/// for it.
 pub(super) fn sketch<'a>(
     ir: &'a CadIr,
     sketch: &DesignSketch,
@@ -116,7 +110,6 @@ pub(super) fn sketch<'a>(
     Ok(written)
 }
 
-/// A sketch's frame on a default plane.
 struct Frame {
     plane: Plane,
     flipped: bool,
@@ -134,28 +127,21 @@ impl Frame {
             .resolved
             .as_ref()
             .ok_or_else(|| format!("sketch {} states no solved frame", sketch.id))?;
-        let (origin, normal) = (frame.origin.get(), *frame.z_axis.as_raw());
-        let (plane, flipped) = [Plane::Front, Plane::Top, Plane::Right]
-            .into_iter()
-            .find_map(|plane| {
-                let cosine = dot(normal, plane.axes()[2]);
-                (1.0 - cosine.abs() <= PLANE_NORMAL_TOLERANCE).then_some((plane, cosine < 0.0))
-            })
-            .filter(|(plane, _)| {
-                let offset = dot(Vector3::new(origin.x, origin.y, origin.z), plane.axes()[2]);
-                offset.abs() <= PLANE_OFFSET_TOLERANCE_MM
-            })
-            .ok_or_else(|| format!("sketch {} lies on no default plane", sketch.id))?;
+        let origin = frame.origin.get();
+        let (plane, sense) =
+            PrincipalEntity::parallel_plane(origin, frame.z_axis, PLANE_NORMAL_SINE)
+                .filter(|(_, _, offset)| offset.abs() <= PLANE_OFFSET_TOLERANCE_MM)
+                .and_then(|(plane, sense, _)| Some((Plane::of(plane)?, sense)))
+                .ok_or_else(|| format!("sketch {} lies on no default plane", sketch.id))?;
         Ok(Self {
             plane,
-            flipped,
+            flipped: sense == Sense::Reversed,
             origin,
             x: *frame.x_axis.as_raw(),
             y: *frame.y_axis.as_raw(),
         })
     }
 
-    /// `point` in metres in the plane's frame.
     fn place(&self, point: Point2) -> [f64; 2] {
         let model = Vector3::new(
             self.origin.x + point.u * self.x.x + point.v * self.y.x,
@@ -169,14 +155,12 @@ impl Frame {
         ]
     }
 
-    /// Whether the sketch axis `axis` is the plane's horizontal, and whether
-    /// it runs against the plane axis; `None` off the plane's axes.
     fn aligned(&self, axis: Vector3) -> Option<(bool, bool)> {
         let [u, v, _] = self.plane.axes();
         let (across, up) = (dot(axis, u), dot(axis, v));
-        if 1.0 - across.abs() <= PLANE_NORMAL_TOLERANCE {
+        if 1.0 - across.abs() <= PLANE_AXIS_TOLERANCE {
             Some((true, across < 0.0))
-        } else if 1.0 - up.abs() <= PLANE_NORMAL_TOLERANCE {
+        } else if 1.0 - up.abs() <= PLANE_AXIS_TOLERANCE {
             Some((false, up < 0.0))
         } else {
             None
@@ -184,21 +168,14 @@ impl Frame {
     }
 }
 
-/// The point and curve records of a sketch, and the handle of each entity.
 struct Geometry<'a> {
     points: Vec<Point>,
     lines: Vec<Curve>,
     arcs: Vec<Curve>,
     handles: BTreeMap<&'a SketchEntityId, Operand>,
-    /// The point entity that is each role of each curve; `None` where several
-    /// are.
     roles: BTreeMap<(&'a SketchEntityId, u8), Option<usize>>,
-    /// The sketch coordinates of each point entity, whose records come first.
     positions: Vec<Point2>,
-    /// The point entities that disagree with a curve they define, past the
-    /// document's linear tolerance.
     moved: BTreeSet<usize>,
-    /// That tolerance, in metres.
     tolerance: f64,
 }
 
@@ -277,8 +254,6 @@ impl<'a> Geometry<'a> {
         }
     }
 
-    /// The point record of the role `role` of `curve`, of kind `kind`: that of
-    /// its point entity, else a record of its own at `at`.
     fn point(
         &mut self,
         curve: &SketchEntityId,
@@ -327,8 +302,6 @@ impl<'a> Geometry<'a> {
                 Ok(Operand::Line(self.lines.len() - 1))
             }
             PlanarCurve::Circle { center, radius } => {
-                // The centre's record precedes the circle's point, as in
-                // native sketches.
                 let centre = self.point(id, CENTRE, frame.place(center.get()), 1)?;
                 let at = self.points[centre].at;
                 let radius = radius.get() * METRES_PER_MILLIMETRE;
@@ -337,21 +310,12 @@ impl<'a> Geometry<'a> {
                 self.arcs.push(Curve::Circle { on, centre });
                 Ok(Operand::Arc(self.arcs.len() - 1))
             }
-            PlanarCurve::Arc {
-                center,
-                radius,
-                start,
-                end,
-            } => {
-                let at = |angle: f64| {
-                    let (sin, cos) = angle.portable_sin_cos();
-                    frame.place(Point2::new(
-                        center.get().u + radius.get() * cos,
-                        center.get().v + radius.get() * sin,
-                    ))
-                };
-                // A native arc runs counterclockwise in its plane.
-                let mut ends = [(START, at(start.get())), (END, at(end.get()))];
+            PlanarCurve::Arc { center, .. } => {
+                let [start, end] = curve
+                    .ends()
+                    .ok_or_else(|| format!("sketch entity {id} ends outside the finite plane"))?
+                    .map(|end| frame.place(end.get()));
+                let mut ends = [(START, start), (END, end)];
                 if frame.flipped {
                     ends.reverse();
                 }
@@ -366,9 +330,6 @@ impl<'a> Geometry<'a> {
         }
     }
 
-    /// `curve` through its point records: as stated where no point entity
-    /// moves it, else through those that do. `None` where no such curve runs
-    /// through them.
     fn walked<'c>(
         &self,
         id: &SketchEntityId,
@@ -395,23 +356,12 @@ impl<'a> Geometry<'a> {
                 center: FinitePoint2::new(place(centre, center.get()))?,
                 radius: *radius,
             },
-            PlanarCurve::Arc {
-                center,
-                radius,
-                start: from,
-                end: to,
-            } => {
-                let stated = |angle: &Angle| {
-                    let (sin, cos) = angle.get().portable_sin_cos();
-                    Point2::new(
-                        center.get().u + radius.get() * cos,
-                        center.get().v + radius.get() * sin,
-                    )
-                };
+            PlanarCurve::Arc { center, .. } => {
+                let [from, to] = curve.ends()?;
                 let centre = place(centre, center.get());
                 let out = |point: Point2| [point.u - centre.u, point.v - centre.v];
-                let [across, up] = out(place(start, stated(from)));
-                let [to_across, to_up] = out(place(end, stated(to)));
+                let [across, up] = out(place(start, from.get()));
+                let [to_across, to_up] = out(place(end, to.get()));
                 PlanarCurve::Arc {
                     center: FinitePoint2::new(centre)?,
                     radius: PositiveLength::new(across.portable_hypot(up))?,
@@ -423,8 +373,6 @@ impl<'a> Geometry<'a> {
         }))
     }
 
-    /// The arrangement of the sketch's curves and their closed chains by the
-    /// positions of their curve records, where the curves are such chains.
     fn chains(&self, ir: &CadIr, sketch: &DesignSketch) -> Option<(Arrangement, Vec<Vec<usize>>)> {
         let position = |id: &SketchEntityId| match self.handles.get(id) {
             Some(Operand::Line(position)) => Some(*position),
@@ -465,16 +413,11 @@ impl<'a> Geometry<'a> {
     }
 }
 
-/// The records of one constraint.
 enum Rows<'a> {
-    /// Rows of the relation table. A coincidence that the shared point record
-    /// states has none.
     Relations(Vec<Relation>),
-    /// A dimension, with the parameter it holds.
     Dimension(Dimension, Option<&'a ParameterId>),
 }
 
-/// The records of `constraint`, or why the native sketch has none for it.
 fn rows<'a>(
     ir: &'a CadIr,
     constraint: &'a SketchConstraint<Planar>,
@@ -572,8 +515,6 @@ fn rows<'a>(
     }
 }
 
-/// The row of a horizontal or vertical relation along a sketch axis, which
-/// `aligned` places in the plane.
 fn alignment(
     aligned: Option<(bool, bool)>,
     a: &DesignOperand<Planar>,
@@ -598,7 +539,6 @@ fn alignment(
     }]))
 }
 
-/// The class and the operand order of a distance.
 fn distance(
     along: Option<&DistanceAxis<Planar>>,
     operands: [Operand; 2],
@@ -635,7 +575,6 @@ fn distance(
     }
 }
 
-/// The dimension of `constraint` whose measure is `kind`.
 fn dimension<'a>(
     ir: &'a CadIr,
     constraint: &'a SketchConstraint<Planar>,

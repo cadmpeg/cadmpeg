@@ -13,7 +13,7 @@
     {
       "attributes": {
         "entity_count": "7",
-        "unknown_entities": ""
+        "unknown_entities": "APPLIED_DOCUMENT_REFERENCE:1,DOCUMENT:1,DOCUMENT_TYPE:1,EXTERNALLY_DEFINED_ITEM:1,EXTERNAL_SOURCE:1"
       },
       "kind": "none",
       "name": "DATA[0]",
@@ -56,6 +56,30 @@
       "code": {
         "kind": "namespaced",
         "value": {
+          "code": "document.link-not-represented",
+          "kind": "metadata_not_transferred",
+          "namespace": "step"
+        }
+      },
+      "message": "document reference #3 to SPEC-42 (Interface control drawing) is not represented: no decoded product definition is PRODUCT_DEFINITION_CONTEXT #6",
+      "severity": "warning"
+    },
+    {
+      "code": {
+        "kind": "namespaced",
+        "value": {
+          "code": "document.link-not-represented",
+          "kind": "metadata_not_transferred",
+          "namespace": "step"
+        }
+      },
+      "message": "EXTERNALLY_DEFINED_ITEM #5 names item 'fastener-table' of external source 'https://example.invalid/library', which no model record carries",
+      "severity": "warning"
+    },
+    {
+      "code": {
+        "kind": "namespaced",
+        "value": {
           "code": "geometry.document-length-unit-assumed",
           "kind": "decode_diagnostic",
           "namespace": "step"
@@ -75,6 +99,96 @@
       },
       "message": "the document plane-angle unit did not resolve; angles are unscaled and reported as radians",
       "severity": "error"
+    },
+    {
+      "code": {
+        "kind": "namespaced",
+        "value": {
+          "code": "decode.opaque-record-preserved",
+          "kind": "record_not_typed",
+          "namespace": "step"
+        }
+      },
+      "count": 1,
+      "message": "preserved 1 APPLIED_DOCUMENT_REFERENCE instance(s) as named opaque STEP records",
+      "provenance": {
+        "format": "step",
+        "offset": 377,
+        "tag": "APPLIED_DOCUMENT_REFERENCE"
+      },
+      "severity": "warning"
+    },
+    {
+      "code": {
+        "kind": "namespaced",
+        "value": {
+          "code": "decode.opaque-record-preserved",
+          "kind": "record_not_typed",
+          "namespace": "step"
+        }
+      },
+      "count": 1,
+      "message": "preserved 1 DOCUMENT instance(s) as named opaque STEP records",
+      "provenance": {
+        "format": "step",
+        "offset": 319,
+        "tag": "DOCUMENT"
+      },
+      "severity": "warning"
+    },
+    {
+      "code": {
+        "kind": "namespaced",
+        "value": {
+          "code": "decode.opaque-record-preserved",
+          "kind": "record_not_typed",
+          "namespace": "step"
+        }
+      },
+      "count": 1,
+      "message": "preserved 1 DOCUMENT_TYPE instance(s) as named opaque STEP records",
+      "provenance": {
+        "format": "step",
+        "offset": 256,
+        "tag": "DOCUMENT_TYPE"
+      },
+      "severity": "warning"
+    },
+    {
+      "code": {
+        "kind": "namespaced",
+        "value": {
+          "code": "decode.opaque-record-preserved",
+          "kind": "record_not_typed",
+          "namespace": "step"
+        }
+      },
+      "count": 1,
+      "message": "preserved 1 EXTERNALLY_DEFINED_ITEM instance(s) as named opaque STEP records",
+      "provenance": {
+        "format": "step",
+        "offset": 489,
+        "tag": "EXTERNALLY_DEFINED_ITEM"
+      },
+      "severity": "warning"
+    },
+    {
+      "code": {
+        "kind": "namespaced",
+        "value": {
+          "code": "decode.opaque-record-preserved",
+          "kind": "record_not_typed",
+          "namespace": "step"
+        }
+      },
+      "count": 1,
+      "message": "preserved 1 EXTERNAL_SOURCE instance(s) as named opaque STEP records",
+      "provenance": {
+        "format": "step",
+        "offset": 434,
+        "tag": "EXTERNAL_SOURCE"
+      },
+      "severity": "warning"
     }
   ],
   "notes": [

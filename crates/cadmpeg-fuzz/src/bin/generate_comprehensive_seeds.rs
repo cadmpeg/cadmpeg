@@ -17,17 +17,9 @@ fn main() -> Result<(), SeedError> {
     Ok(())
 }
 
-// ============================================================================
-// F3D seeds
-// ============================================================================
-
 fn generate_f3d_seeds() {
     println!("f3d seeds already comprehensive, skipping regeneration");
 }
-
-// ============================================================================
-// SLDPRT seeds
-// ============================================================================
 
 fn generate_sldprt_seeds() -> Result<(), SeedError> {
     write_container_seeds("sldprt", || {
@@ -187,8 +179,6 @@ mod sldprt {
         b
     }
 
-    /// The loop, coedges, edge uses, and vertex uses of one triangle whose
-    /// record attributes start at `base`.
     fn triangle_ring(base: u16) -> Vec<u8> {
         let mut b = loop_head(base + 20, base + 30, base + 10);
         for (offset, next) in [(0, 1), (1, 2), (2, 0)] {
@@ -211,7 +201,6 @@ mod sldprt {
         b
     }
 
-    /// A unit right triangle at `x` on the XY plane, owned by `owner`.
     fn owned_triangle(plane: u16, base: u16, owner: u16, x: f64) -> Vec<u8> {
         let mut b = plane_carrier(plane, [x, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
         b.extend(bridge_owned(base + 10, base + 20, plane, owner));
@@ -323,8 +312,6 @@ mod sldprt {
         b.extend(f64_array(0x80, knot_attr, &[0.0, 1.0])?);
         body.extend(b);
 
-        // The body this function just built carries the edge tag, so the
-        // patch applies to every body reaching here.
         if let Some(edge) = body.windows(2).position(|w| w == [0x00, 0x10]) {
             body[edge + 24..edge + 26].copy_from_slice(&170u16.to_be_bytes());
         }
@@ -376,8 +363,6 @@ mod sldprt {
         b.extend(f64_array(0x80, v_knot_attr, &[0.0, 1.0])?);
         body.extend(b);
 
-        // The body this function just built carries the bridge tag, so the
-        // patch applies to every body reaching here.
         if let Some(bridge) = body.windows(2).position(|w| w == [0x00, 0x0e]) {
             body[bridge + 26..bridge + 28].copy_from_slice(&180u16.to_be_bytes());
         }
@@ -398,8 +383,6 @@ mod sldprt {
     pub(super) fn triangle_with_line_curve() -> Vec<u8> {
         let mut body = triangle_body();
         body.extend(line_carrier(70, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
-        // The body this function just built carries the edge tag, so the
-        // patch applies to every body reaching here.
         if let Some(edge) = body.windows(2).position(|w| w == [0x00, 0x10]) {
             body[edge + 24..edge + 26].copy_from_slice(&70u16.to_be_bytes());
         }
@@ -446,10 +429,6 @@ mod sldprt {
         }
     }
 }
-
-// ============================================================================
-// CATIA seeds - comprehensive
-// ============================================================================
 
 fn generate_catia_seeds() -> Result<(), SeedError> {
     write_container_seeds("catia", || {
@@ -583,10 +562,6 @@ mod catia {
     }
 }
 
-// ============================================================================
-// CREO seeds - comprehensive
-// ============================================================================
-
 fn generate_creo_seeds() -> Result<(), SeedError> {
     write_container_seeds("creo", || {
         Ok(vec![
@@ -628,10 +603,6 @@ mod creo {
     }
 }
 
-// ============================================================================
-// NX seeds - comprehensive
-// ============================================================================
-
 fn generate_nx_seeds() -> Result<(), SeedError> {
     write_container_seeds("nx", || {
         Ok(vec![
@@ -647,214 +618,16 @@ fn generate_nx_seeds() -> Result<(), SeedError> {
 
 mod nx {
     use cadmpeg_core::CodecError;
-    use cadmpeg_fuzz::seeds::nx::{
-        put_f64, put_ref, put_vec3, record, single_part_prt_with_partition,
+    use cadmpeg_fuzz::seeds::nx::single_part_prt_with_partition;
+    use cadmpeg_parasolid::test_support::fixed_streams::{
+        bspline_partition_stream, topology_partition_stream,
     };
 
-    /// A connected sheet: body, shell, one face on a plane, one loop with a
-    /// one-fin ring, one edge on a line, one vertex on a point, and the
-    /// shell's region. Face, edge and vertex carry their tolerances.
-    fn topology_partition_stream() -> Result<Vec<u8>, CodecError> {
-        let mut s = Vec::new();
-        s.extend_from_slice(
-            b"PS\x00\x00\x00/: TRANSMIT FILE (partition) created by modeller\x00\x00\x00\x0fSCH_TEST_1_9999\x00",
-        );
-
-        let mut body = record(12, 24)?;
-        put_ref(&mut body, 2, 2);
-        s.extend_from_slice(&body);
-
-        let mut shell = record(13, 24)?;
-        put_ref(&mut shell, 2, 3);
-        put_ref(&mut shell, 8, 1);
-        put_ref(&mut shell, 10, 2);
-        put_ref(&mut shell, 12, 1);
-        put_ref(&mut shell, 14, 4);
-        put_ref(&mut shell, 16, 1);
-        put_ref(&mut shell, 18, 1);
-        put_ref(&mut shell, 20, 12);
-        put_ref(&mut shell, 22, 1);
-        s.extend_from_slice(&shell);
-
-        let mut face = record(14, 39)?;
-        put_ref(&mut face, 2, 4);
-        put_f64(&mut face, 10, 0.000_2);
-        put_ref(&mut face, 18, 1);
-        put_ref(&mut face, 20, 1);
-        put_ref(&mut face, 22, 5);
-        put_ref(&mut face, 24, 3);
-        put_ref(&mut face, 26, 6);
-        face[28] = b'+';
-        s.extend_from_slice(&face);
-
-        let mut loop_ = record(15, 16)?;
-        put_ref(&mut loop_, 2, 5);
-        put_ref(&mut loop_, 10, 7);
-        put_ref(&mut loop_, 12, 4);
-        put_ref(&mut loop_, 14, 1);
-        s.extend_from_slice(&loop_);
-
-        let mut fin = record(17, 23)?;
-        put_ref(&mut fin, 2, 7);
-        put_ref(&mut fin, 6, 5);
-        put_ref(&mut fin, 8, 7);
-        put_ref(&mut fin, 10, 7);
-        put_ref(&mut fin, 12, 10);
-        put_ref(&mut fin, 14, 1);
-        put_ref(&mut fin, 16, 8);
-        put_ref(&mut fin, 18, 9);
-        fin[22] = b'+';
-        s.extend_from_slice(&fin);
-
-        let mut edge = record(16, 32)?;
-        put_ref(&mut edge, 2, 8);
-        put_f64(&mut edge, 10, 0.000_3);
-        put_ref(&mut edge, 18, 7);
-        put_ref(&mut edge, 24, 9);
-        s.extend_from_slice(&edge);
-
-        let mut plane = record(50, 91)?;
-        put_ref(&mut plane, 2, 6);
-        plane[18] = b'+';
-        put_vec3(&mut plane, 19, [0.0, 0.0, 0.0]);
-        put_vec3(&mut plane, 43, [0.0, 0.0, 1.0]);
-        put_vec3(&mut plane, 67, [1.0, 0.0, 0.0]);
-        s.extend_from_slice(&plane);
-
-        let mut line = record(30, 67)?;
-        put_ref(&mut line, 2, 9);
-        line[18] = b'+';
-        put_vec3(&mut line, 19, [0.0, 0.0, 0.0]);
-        put_vec3(&mut line, 43, [1.0, 0.0, 0.0]);
-        s.extend_from_slice(&line);
-
-        let mut vertex = record(18, 28)?;
-        put_ref(&mut vertex, 2, 10);
-        put_ref(&mut vertex, 16, 11);
-        put_f64(&mut vertex, 18, 0.000_1);
-        s.extend_from_slice(&vertex);
-
-        let mut region = record(19, 16)?;
-        put_ref(&mut region, 2, 12);
-        s.extend_from_slice(&region);
-
-        let mut point = record(29, 40)?;
-        put_ref(&mut point, 2, 11);
-        put_vec3(&mut point, 16, [0.01, 0.02, 0.03]);
-        s.extend_from_slice(&point);
-
-        Ok(s)
-    }
-
-    fn bspline_partition_stream() -> Result<Vec<u8>, CodecError> {
-        let mut s = Vec::new();
-        s.extend_from_slice(
-            b"PS\x00\x00\x00\x1b: TRANSMIT FILE (partition)\x00\x00\x00\x0fSCH_TEST_1_9999\x00",
-        );
-        let mut surface = record(124, 23)?;
-        put_ref(&mut surface, 2, 10);
-        surface[18] = b'+';
-        put_ref(&mut surface, 19, 20);
-        put_ref(&mut surface, 21, 21);
-        s.extend(surface);
-
-        let mut descriptor = record(126, 49)?;
-        put_ref(&mut descriptor, 2, 20);
-        put_ref(&mut descriptor, 6, 1);
-        put_ref(&mut descriptor, 8, 1);
-        put_ref(&mut descriptor, 12, 2);
-        put_ref(&mut descriptor, 16, 2);
-        descriptor[18] = 5;
-        descriptor[19] = 5;
-        descriptor[20..24].copy_from_slice(&2u32.to_be_bytes());
-        descriptor[24..28].copy_from_slice(&2u32.to_be_bytes());
-        put_ref(&mut descriptor, 32, 3);
-        for (index, reference) in [22, 30, 31, 32, 33].into_iter().enumerate() {
-            put_ref(&mut descriptor, 34 + index * 3, reference);
-        }
-        s.extend(descriptor);
-
-        let mut data = record(125, 97 + 12 * 8)?;
-        put_ref(&mut data, 2, 21);
-        data[90] = b'+';
-        data[91..95].copy_from_slice(&12u32.to_be_bytes());
-        put_ref(&mut data, 95, 22);
-        for (index, value) in [
-            0.0, 0.0, 0.0, 0.0, 0.02, 0.0, 0.01, 0.0, 0.0, 0.01, 0.02, 0.0,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            put_f64(&mut data, 97 + index * 8, value);
-        }
-        s.extend(data);
-
-        for (tag, reference, values) in [(127, 30, vec![2u16, 2]), (127, 31, vec![2, 2])] {
-            let mut array = record(tag, 8 + values.len() * 2)?;
-            let count = u16::try_from(values.len())
-                .map_err(|error| CodecError::InvalidInput(error.to_string()))?;
-            array[4..6].copy_from_slice(&count.to_be_bytes());
-            put_ref(&mut array, 6, reference);
-            for (index, value) in values.into_iter().enumerate() {
-                put_ref(&mut array, 8 + index * 2, value);
-            }
-            s.extend(array);
-        }
-        for reference in [32, 33] {
-            let mut array = record(128, 8 + 2 * 8)?;
-            array[4..6].copy_from_slice(&2u16.to_be_bytes());
-            put_ref(&mut array, 6, reference);
-            put_f64(&mut array, 8, 0.0);
-            put_f64(&mut array, 16, 1.0);
-            s.extend(array);
-        }
-
-        let mut curve = record(134, 23)?;
-        put_ref(&mut curve, 2, 50);
-        curve[18] = b'+';
-        put_ref(&mut curve, 19, 40);
-        put_ref(&mut curve, 21, 41);
-        s.extend(curve);
-        let mut curve_descriptor = record(136, 30)?;
-        put_ref(&mut curve_descriptor, 2, 40);
-        put_ref(&mut curve_descriptor, 4, 1);
-        put_ref(&mut curve_descriptor, 8, 2);
-        put_ref(&mut curve_descriptor, 10, 3);
-        put_ref(&mut curve_descriptor, 14, 2);
-        curve_descriptor[16] = 5;
-        for (index, reference) in [44, 42, 43].into_iter().enumerate() {
-            put_ref(&mut curve_descriptor, 21 + index * 3, reference);
-        }
-        s.extend(curve_descriptor);
-        let mut curve_data = record(135, 15 + 6 * 8)?;
-        put_ref(&mut curve_data, 2, 41);
-        curve_data[9..13].copy_from_slice(&6u32.to_be_bytes());
-        put_ref(&mut curve_data, 13, 44);
-        for (index, value) in [0.0, 0.0, 0.0, 0.02, 0.0, 0.0].into_iter().enumerate() {
-            put_f64(&mut curve_data, 15 + index * 8, value);
-        }
-        s.extend(curve_data);
-        for (tag, reference) in [(127, 42), (128, 43)] {
-            let mut array = record(tag, if tag == 127 { 12 } else { 24 })?;
-            array[4..6].copy_from_slice(&2u16.to_be_bytes());
-            put_ref(&mut array, 6, reference);
-            if tag == 127 {
-                put_ref(&mut array, 8, 2);
-                put_ref(&mut array, 10, 2);
-            } else {
-                put_f64(&mut array, 8, 0.0);
-                put_f64(&mut array, 16, 1.0);
-            }
-            s.extend(array);
-        }
-        Ok(s)
-    }
-
     pub(super) fn topology_part_prt() -> Result<Vec<u8>, CodecError> {
-        single_part_prt_with_partition(&topology_partition_stream()?)
+        single_part_prt_with_partition(&topology_partition_stream())
     }
     pub(super) fn bspline_part_prt() -> Result<Vec<u8>, CodecError> {
-        single_part_prt_with_partition(&bspline_partition_stream()?)
+        single_part_prt_with_partition(&bspline_partition_stream())
     }
 
     #[cfg(test)]
@@ -868,9 +641,6 @@ mod nx {
             CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
         };
 
-        /// Inspect and decode one seed. The container must catalogue the
-        /// `/Root/UG_PART/UG_PART` file entry and inflate exactly one
-        /// Parasolid partition stream from it.
         fn decode_single_partition(bytes: &[u8]) -> DecodeResult {
             let summary = NxCodec
                 .inspect(&mut Cursor::new(bytes), &InspectOptions::default())

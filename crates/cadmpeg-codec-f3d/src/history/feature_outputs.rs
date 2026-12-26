@@ -1,22 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature output binding, history states, and sweep result modes.
 
-use super::body_closures::{bodies_touching, changed_topology_family_refs, EntityBodyCache};
-use super::face_resolution::historical_brep_source;
+use super::brep_source::historical_brep_source;
 use super::historical_index::HistoricalBodyIndex;
 use crate::design::stored_results::Producer;
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::states::{
+use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::states::{
     bound_history_index, history_state_pair, scope_states, unique_history_state_pair,
     HistoryPlacement, PlacedState, PredecessorSource, PreviousState, ScopeStates, StateConflict,
 };
-use crate::history_records::AsmHistory;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::DesignStoredFlag;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignParameterScope, DesignScopePayload, DesignSweepScope,
+};
+use cadmpeg_ir::topology::BodyKind;
+use output_steps::output_bodies;
 use std::collections::{BTreeSet, HashMap};
 
-/// Whether a Combine transition deletes a solid body. None means its
-/// history, transition, or deleted body topology cannot be read.
+mod output_steps;
+
 pub(crate) fn combine_deletes_solid(
-    scope: &crate::records::feature::scope::DesignParameterScope,
+    scope: &DesignParameterScope,
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> Option<bool> {
@@ -49,18 +56,65 @@ pub(crate) fn combine_deletes_solid(
         .then_some(false)
 }
 
-/// The output bindings that the source histories state for timeline scopes.
+pub(crate) fn state_inserted_body_kinds(
+    scopes: &mut [DesignParameterScope],
+    histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
+) {
+    for scope in scopes {
+        scope.inserted_body_kind = makes_bodies_of_unstated_form(scope)
+            .then(|| inserted_body_kind(scope, histories, scope_histories))
+            .flatten();
+    }
+}
+
+fn makes_bodies_of_unstated_form(scope: &DesignParameterScope) -> bool {
+    let (operation, solid) = match scope.payload() {
+        DesignScopePayload::Loft(Some(loft)) => (loft.operation, loft.solid_flag),
+        DesignScopePayload::Sweep(Some(DesignSweepScope {
+            construction: Some(sweep),
+            ..
+        })) => (sweep.operation, sweep.solid_flag),
+        _ => return false,
+    };
+    operation == DesignExtrudeOperation::NewBody && solid.and_then(DesignStoredFlag::set).is_none()
+}
+
+fn inserted_body_kind(
+    scope: &DesignParameterScope,
+    histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
+) -> Option<BodyKind> {
+    let state = super::face_selections::extrude_selection_state(scope, scope_histories, histories)?;
+    let history = &histories[state.history];
+    let before = history.topology(&history.states()[state.previous])?;
+    let after = history.topology(&history.states()[state.state])?;
+    let bodies = HistoricalBodyIndex::new(&after);
+    let mut kinds = after
+        .bodies
+        .iter()
+        .filter(|body| !before.bodies.contains(body) && !bodies.is_faceless(**body))
+        .map(|body| {
+            bodies.has_complete_solid_topology(*body).then(|| {
+                if bodies.is_solid(*body) {
+                    BodyKind::Solid
+                } else {
+                    BodyKind::Sheet
+                }
+            })
+        });
+    let kind = kinds.next()??;
+    kinds.all(|other| other == Some(kind)).then_some(kind)
+}
+
 pub(crate) struct SourceOutputs {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) placements: Vec<Option<PlacedState>>,
     pub(crate) intervals: Vec<Vec<PlacedState>>,
     pub(crate) bodies: HashMap<String, Vec<cadmpeg_ir::ids::BodyId>>,
-    /// The scopes that make or change bodies of which none is active.
     pub(crate) inactive: BTreeSet<String>,
 }
 
-/// The bodies that each producer makes or changes and the state that places
-/// it, as the source histories state them.
 pub(crate) fn bind_source_outputs(
     producers: &[Producer<'_>],
     histories: &mut [AsmHistory],
@@ -84,11 +138,11 @@ pub(crate) fn bind_source_outputs(
                 HistoryPlacement::Unresolved => {
                     unique_history_state_pair(histories, state_id, previous_state_id).or_else(
                         || {
-                            super::output_blob::output_blob_history_pair(
+                            super::brep_source::output_state_pair(
                                 producer.results.as_deref()?,
-                                state_id,
-                                previous_state_id,
+                                (state_id, previous_state_id),
                                 histories,
+                                primary_brep,
                             )
                         },
                     )
@@ -168,353 +222,29 @@ pub(crate) fn bind_source_outputs(
     });
     let workers = cadmpeg_core::parallelism();
     let active_len = active.len();
-    let state_outputs = crate::scoped::ordered(active_len, |i| {
-        let (history_index, history, output_states) = &active[i];
-        let history_index = *history_index;
-        let mut history = history
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut state_outputs = HashMap::<(usize, i64), Option<Vec<i64>>>::new();
-        let by_node = history
-            .states()
-            .iter()
-            .enumerate()
-            .map(|(index, state)| (state.node_index, index))
-            .collect::<HashMap<_, _>>();
-        if by_node.len() != history.states().len() {
-            return state_outputs;
-        }
-        let order = history
-            .states_oldest_first()
-            .unwrap_or_else(|| (0..history.states().len()).collect());
-        if order.len() >= 64 && workers > 1 && active_len < workers {
-            let chunk_count = workers.min(8).min(order.len() / 16).max(1);
-            let chunk_len = order.len().div_ceil(chunk_count);
-            let history_ref: &AsmHistory = &history;
-            let last_rank = order.len() - 1;
-            let spacing =
-                crate::history_records::chain::checkpoint_spacing(history_ref.states().len());
-            let needs_warm = !history_ref.has_checkpoints_through(last_rank);
-            let ready = (
-                std::sync::Mutex::new(if needs_warm { None } else { Some(usize::MAX) }),
-                std::sync::Condvar::new(),
-            );
-            let chunks = crate::scoped::scope(|scope| {
-                let producer = needs_warm.then(|| {
-                    scope.spawn(|| {
-                        history_ref.warm_checkpoints_streaming(last_rank, |bucket| {
-                            let (lock, cvar) = &ready;
-                            let mut cur = lock
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            *cur = Some(cur.map_or(bucket, |prev| prev.max(bucket)));
-                            cvar.notify_all();
-                        });
-                    })
-                });
-                let results = crate::scoped::ordered(chunk_count, |chunk_idx| {
-                    let start = chunk_idx * chunk_len;
-                    let end = ((chunk_idx + 1) * chunk_len).min(order.len());
-                    let mut local_outputs = Vec::<(i64, Vec<i64>)>::new();
-                    if start >= end {
-                        return local_outputs;
-                    }
-                    let needed = start / spacing.max(1);
-                    if needed > 0 {
-                        let (lock, cvar) = &ready;
-                        let mut cur = lock
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        while cur.is_none_or(|b| b < needed) {
-                            cur = cvar
-                                .wait(cur)
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        }
-                    }
-                    let mut curr_topo: Option<(
-                        usize,
-                        crate::history_records::AsmHistoricalTopology,
-                    )> = None;
-                    let mut body_cache: Option<(usize, EntityBodyCache)> = None;
-                    let mut walked_deletions: Option<(usize, Option<Vec<i64>>)> = None;
-                    for position in start..end {
-                        let index = order[position];
-                        let state = &history_ref.states()[index];
-                        let is_output = output_states.contains(&state.state_id);
-                        let next_is_output = order.get(position + 1).is_some_and(|&next| {
-                            output_states.contains(&history_ref.states()[next].state_id)
-                        });
-                        let walked = walked_deletions.take();
-                        if !is_output && !next_is_output {
-                            if let (Some((cached_idx, ref mut topo)), Some(transition)) =
-                                (&mut curr_topo, state.transition.as_ref())
-                            {
-                                let previous = match state.next_ref {
-                                    Some(node) => by_node.get(&node).copied(),
-                                    None => None,
-                                };
-                                if previous == Some(*cached_idx)
-                                    && transition.previous_state_id
-                                        == previous.map(|p| history_ref.states()[p].state_id)
-                                    && transition.apply_topology_without_envelopes(topo).is_ok()
-                                {
-                                    *cached_idx = index;
-                                    match &mut body_cache {
-                                        Some((cached, cache)) if Some(*cached) == previous => {
-                                            cache.advance(transition, topo);
-                                            *cached = index;
-                                        }
-                                        _ => body_cache = None,
-                                    }
-                                    continue;
-                                }
-                            }
-                            curr_topo = None;
-                            body_cache = None;
-                            continue;
-                        }
-                        let deleted_bodies = match state.next_ref.map(|node| by_node.get(&node)) {
-                            Some(Some(&previous)) if is_output => {
-                                match walked.filter(|(walked, _)| *walked == previous) {
-                                    Some((_, bodies)) => bodies,
-                                    None => state.transition.as_ref().and_then(|transition| {
-                                        let deleted_refs = changed_topology_family_refs(
-                                            &transition.topology,
-                                            true,
-                                        );
-                                        body_cache
-                                            .as_ref()
-                                            .filter(|(cached, _)| *cached == previous)
-                                            .and_then(|(_, cache)| {
-                                                cache.bodies_touching(&[&deleted_refs])
-                                            })
-                                            .or_else(|| {
-                                                curr_topo
-                                                    .as_ref()
-                                                    .filter(|(c, _)| *c == previous)
-                                                    .and_then(|(_, t)| {
-                                                        bodies_touching(t, &[&deleted_refs])
-                                                    })
-                                            })
-                                            .or_else(|| {
-                                                bodies_touching(
-                                                    &*history_ref.topology(
-                                                        &history_ref.states()[previous],
-                                                    )?,
-                                                    &[&deleted_refs],
-                                                )
-                                            })
-                                            .and_then(|touched| touched.into_iter().next())
-                                    }),
-                                }
-                            }
-                            _ => None,
-                        };
-                        let mut next_deletions = None;
-                        let outputs = (|| {
-                            let previous = match state.next_ref {
-                                Some(node) => Some(*by_node.get(&node)?),
-                                None => None,
-                            };
-                            let transition = state.transition.as_ref()?;
-                            if transition.previous_state_id
-                                != previous.map(|p| history_ref.states()[p].state_id)
-                            {
-                                return None;
-                            }
-                            let advanced = match &mut curr_topo {
-                                Some((cached_idx, ref mut topo))
-                                    if previous == Some(*cached_idx) =>
-                                {
-                                    if transition.apply_topology_without_envelopes(topo).is_ok() {
-                                        *cached_idx = index;
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                }
-                                _ => false,
-                            };
-                            if !advanced {
-                                let arc = history_ref.topology(state)?;
-                                curr_topo = Some((index, (*arc).clone()));
-                            }
-                            let (_, ref topology) = curr_topo.as_ref()?;
-                            if history_ref.topology_scope
-                                == crate::history_records::AsmTopologyScope::Retained
-                                && !topology.has_retained_rows()
-                            {
-                                return None;
-                            }
-                            match &mut body_cache {
-                                Some((cached, cache)) if Some(*cached) == previous => {
-                                    cache.advance(transition, topology);
-                                    *cached = index;
-                                }
-                                _ => {
-                                    body_cache =
-                                        Some((index, EntityBodyCache::from_topology(topology)));
-                                }
-                            }
-                            if !is_output {
-                                return None;
-                            }
-                            let successor_deleted = order
-                                .get(position + 1)
-                                .map(|&next| &history_ref.states()[next])
-                                .filter(|next| {
-                                    next.next_ref.and_then(|node| by_node.get(&node).copied())
-                                        == Some(index)
-                                })
-                                .and_then(|next| next.transition.as_ref())
-                                .map(|next| changed_topology_family_refs(&next.topology, true))
-                                .unwrap_or_default();
-                            let changed_refs =
-                                changed_topology_family_refs(&transition.topology, false);
-                            let Some([mut affected, successor_bodies]) = body_cache
-                                .as_ref()
-                                .and_then(|(_, cache)| {
-                                    cache.bodies_touching(&[&changed_refs, &successor_deleted])
-                                })
-                                .or_else(|| {
-                                    bodies_touching(topology, &[&changed_refs, &successor_deleted])
-                                })
-                                .and_then(|touched| <[_; 2]>::try_from(touched).ok())
-                            else {
-                                next_deletions = Some((index, None));
-                                return None;
-                            };
-                            next_deletions = Some((index, Some(successor_bodies)));
-                            if previous.is_some() {
-                                affected.extend(deleted_bodies?);
-                                affected.sort_unstable();
-                                affected.dedup();
-                            }
-                            Some((state.state_id, affected))
-                        })();
-                        walked_deletions = next_deletions;
-                        if let Some(pair) = outputs {
-                            local_outputs.push(pair);
-                        }
-                    }
-                    local_outputs
-                });
-                if let Some(handle) = producer {
-                    drop(handle.join());
-                }
-                results
-            });
-            for (state_id, outputs) in chunks.into_iter().flatten() {
+    let state_outputs = Schedule::at_once(workers)
+        .map(active_len, |i| {
+            let (history_index, history, output_states) = &active[i];
+            let mut history = history
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let history_workers = if active_len < workers { workers } else { 1 };
+            let mut state_outputs =
+                FastMap::<(usize, i64), Option<Vec<i64>>>::with_capacity_and_hasher(
+                    output_states.len(),
+                    std::hash::BuildHasherDefault::default(),
+                );
+            for (state_id, outputs) in output_bodies(&mut history, output_states, history_workers) {
                 state_outputs
-                    .entry((history_index, state_id))
-                    .and_modify(|slot| *slot = None)
+                    .entry((*history_index, state_id))
+                    .and_modify(|outputs| *outputs = None)
                     .or_insert_with(|| Some(outputs));
             }
-            return state_outputs;
-        }
-        let keep_materialized =
-            history.states().len() <= crate::history_records::archive::KEEP_MATERIALIZED_MAX_STATES;
-        let mut walked_deletions: Option<(usize, Option<Vec<i64>>)> = None;
-        let mut body_cache: Option<(usize, EntityBodyCache)> = None;
-        for (position, &index) in order.iter().enumerate() {
-            let state = &history.states()[index];
-            let walked = walked_deletions.take();
-            let deleted_bodies = match state.next_ref.map(|node| by_node.get(&node)) {
-                Some(Some(&previous)) if output_states.contains(&state.state_id) => {
-                    match walked.filter(|(walked, _)| *walked == previous) {
-                        Some((_, bodies)) => bodies,
-                        None => state.transition.as_ref().and_then(|transition| {
-                            let deleted_refs =
-                                changed_topology_family_refs(&transition.topology, true);
-                            body_cache
-                                .as_ref()
-                                .filter(|(cached, _)| *cached == previous)
-                                .and_then(|(_, cache)| cache.bodies_touching(&[&deleted_refs]))
-                                .or_else(|| {
-                                    bodies_touching(
-                                        &*history.topology(&history.states()[previous])?,
-                                        &[&deleted_refs],
-                                    )
-                                })
-                                .and_then(|touched| touched.into_iter().next())
-                        }),
-                    }
-                }
-                _ => None,
-            };
-            history.advance_topology(index);
-            let mut next_deletions = None;
-            let outputs = (|| {
-                let state = &history.states()[index];
-                let previous = match state.next_ref {
-                    Some(node) => Some(*by_node.get(&node)?),
-                    None => None,
-                };
-                let transition = state.transition.as_ref()?;
-                if transition.previous_state_id
-                    != previous.map(|index| history.states()[index].state_id)
-                {
-                    return None;
-                }
-                let topology = history.topology(state)?;
-                match &mut body_cache {
-                    Some((cached, cache)) if Some(*cached) == previous => {
-                        cache.advance(transition, &topology);
-                        *cached = index;
-                    }
-                    _ => {
-                        body_cache = Some((index, EntityBodyCache::from_topology(&topology)));
-                    }
-                }
-                if !output_states.contains(&state.state_id) {
-                    return None;
-                }
-                let successor_deleted = order
-                    .get(position + 1)
-                    .map(|&next| &history.states()[next])
-                    .filter(|next| {
-                        next.next_ref.and_then(|node| by_node.get(&node).copied()) == Some(index)
-                    })
-                    .and_then(|next| next.transition.as_ref())
-                    .map(|next| changed_topology_family_refs(&next.topology, true))
-                    .unwrap_or_default();
-                let changed_refs = changed_topology_family_refs(&transition.topology, false);
-                let Some([mut affected, successor_bodies]) = body_cache
-                    .as_ref()
-                    .and_then(|(_, cache)| {
-                        cache.bodies_touching(&[&changed_refs, &successor_deleted])
-                    })
-                    .or_else(|| bodies_touching(&topology, &[&changed_refs, &successor_deleted]))
-                    .and_then(|touched| <[_; 2]>::try_from(touched).ok())
-                else {
-                    next_deletions = Some((index, None));
-                    return None;
-                };
-                next_deletions = Some((index, Some(successor_bodies)));
-                if previous.is_some() {
-                    affected.extend(deleted_bodies?);
-                    affected.sort_unstable();
-                    affected.dedup();
-                }
-                Some((state.state_id, affected))
-            })();
-            walked_deletions = next_deletions;
-            if !keep_materialized {
-                history.retain_topology_and_checkpoints(index, position);
-            }
-            let Some((state_id, outputs)) = outputs else {
-                continue;
-            };
             state_outputs
-                .entry((history_index, state_id))
-                .and_modify(|outputs| *outputs = None)
-                .or_insert_with(|| Some(outputs));
-        }
-        state_outputs
-    })
-    .into_iter()
-    .flatten()
-    .collect::<HashMap<_, _>>();
+        })
+        .into_iter()
+        .flatten()
+        .collect::<FastMap<_, _>>();
     let stored_active = super::stored_bodies::ActiveBodies::new(active_bodies, primary_brep);
     let mut losses = Vec::new();
     let mut bodies = HashMap::new();
@@ -535,7 +265,7 @@ pub(crate) fn bind_source_outputs(
                     }
                     let selected = crate::brep::resolve_map_selector(
                         body_keys.iter().filter(|key| {
-                            crate::ids::same_native_occurrence(
+                            cadmpeg_f3d_native::ids::same_native_occurrence(
                                 key.source_namespace.as_str(),
                                 binding.id(),
                             ) && key.source_brep.as_deref() == Some(binding.blob_name())
@@ -629,27 +359,21 @@ pub(crate) fn bind_source_outputs(
     })
 }
 
-/// Whether a stored snapshot of the body history states the result.
 fn holds_snapshot(producer: &Producer<'_>) -> bool {
     let source = producer.scope.derived_base_source.as_ref();
     source.is_some_and(|source| source.snapshot.is_some())
 }
 
-/// The bodies that a producer makes or changes.
 struct ProducerOutputs {
     bodies: cadmpeg_ir::members::DistinctMembers<cadmpeg_ir::ids::BodyId>,
-    /// Whether the producer makes or changes bodies of which none is active.
     inactive: bool,
 }
 
-/// The outputs of `producer` in the history and states of `chain`, where its
-/// records do not state its results. `held` is whether a history holds its
-/// state interval.
 fn producer_outputs(
     producer: &Producer<'_>,
     placement: FeaturePlacement<'_>,
     (held, chain): (bool, Option<(usize, Vec<i64>)>),
-    state_outputs: &HashMap<(usize, i64), Option<Vec<i64>>>,
+    state_outputs: &FastMap<(usize, i64), Option<Vec<i64>>>,
     (histories, active): (&[AsmHistory], &super::stored_bodies::ActiveBodies<'_>),
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<ProducerOutputs>, cadmpeg_core::CodecError> {
@@ -679,7 +403,7 @@ fn producer_outputs(
         return Ok(None);
     };
     if let Some(group) = &producer.group {
-        slots = crate::records::feature::derived_base::derived_base_output_order(
+        slots = cadmpeg_f3d_native::records::feature::derived_base::derived_base_output_order(
             group,
             history,
             state_outputs,
@@ -713,7 +437,6 @@ fn producer_outputs(
     }))
 }
 
-/// Where a feature's scopes place it in the body history.
 #[derive(Clone, Copy)]
 struct FeaturePlacement<'a> {
     state_id: i64,
@@ -741,9 +464,6 @@ impl FeaturePlacement<'_> {
     }
 }
 
-/// The history state a producer's scope produces and the states of the scope
-/// whose previous state it follows. A derived base group produces the state
-/// of its last scope from the previous state of its first.
 fn feature_placements<'a>(
     producers: &[Producer<'a>],
     histories: &[AsmHistory],
@@ -790,7 +510,6 @@ fn feature_placements<'a>(
         .collect()
 }
 
-/// Why the histories give a held scope state no previous state.
 fn unlinked_reason(previous: PreviousState) -> Option<String> {
     match previous {
         PreviousState::Linked(..) | PreviousState::Unheld => None,

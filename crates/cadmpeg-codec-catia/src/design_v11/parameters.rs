@@ -20,9 +20,6 @@ use cadmpeg_ir::CadIr;
 use crate::formula::record::{Parameter, Program, Table};
 use crate::ids::neutral_history_id;
 
-/// State every parameter the decoder admitted as a parameter of `scope`. Each
-/// takes its rank in the stored order as its position, where those ranks are
-/// distinct.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -64,7 +61,6 @@ pub(super) fn project(
     Ok(())
 }
 
-/// State each rule and law as a program of `scope`.
 pub(super) fn programs(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -86,9 +82,6 @@ pub(super) fn programs(
     Ok(())
 }
 
-/// State each row of `table` as a configuration of `scope`, and return the
-/// one in force. The stored parameters are the state of that row, so it states
-/// no override.
 pub(super) fn configurations(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -133,7 +126,6 @@ pub(super) fn configurations(
     Ok(in_force)
 }
 
-/// Give each parameter without an owner the feature whose record stores it.
 pub(super) fn own(design: &mut Design, admitted: &[Parameter]) {
     let features = design
         .features

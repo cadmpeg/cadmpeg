@@ -2,8 +2,7 @@
 //! Product graph and placement validation.
 
 use crate::index::identities::BorrowedIdentities;
-use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::CodecError;
+use cadmpeg_core::graph::keyed_cycles;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,21 +15,16 @@ use crate::report::check::{Check, Finding};
 use crate::report::Severity;
 
 #[cfg(test)]
-pub(super) fn check_products(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    findings: &mut Vec<Finding>,
-) -> Result<(), CodecError> {
+pub(super) fn check_products(ir: &CadIr, findings: &mut Vec<Finding>) {
     let records = crate::validate::design::records::DesignRecords::new(ir);
-    check_products_with(ctx, ir, &records, findings)
+    check_products_with(ir, &records, findings);
 }
 
 pub(super) fn check_products_with(
-    ctx: &DecodeContext<'_>,
     ir: &CadIr,
     records: &crate::validate::design::records::DesignRecords<'_>,
     findings: &mut Vec<Finding>,
-) -> Result<(), CodecError> {
+) {
     let definitions = BorrowedIdentities::build(|add| {
         for definition in &ir.model.product_definitions {
             add(definition.id.as_str(), ());
@@ -107,20 +101,8 @@ pub(super) fn check_products_with(
     }
     check_root_definition(ir, findings);
     check_body_owners(ir, findings);
-    if let Some(definition) = placement_cycle(ctx, ir)? {
-        record_finding(
-            findings,
-            Check::ReferentialIntegrity,
-            crate::report::Severity::Error,
-            Some(definition),
-            crate::rule!(
-                "products.product-definition-places-itself",
-                "product definition is the prototype of an occurrence it owns, directly or transitively"
-            ),
-        );
-    }
+    check_placement(ir, findings);
     definitions::check(records, findings);
-    Ok(())
 }
 
 /// Part 10: where `model` is in scope and the document is not a fragment, a
@@ -266,63 +248,30 @@ fn check_body_owners(ir: &CadIr, findings: &mut Vec<Finding>) {
     }
 }
 
-/// A definition that places itself through its occurrences, if any.
-///
-/// Definitions whose occurrences place only definitions already cleared are
-/// cleared in turn; whatever is left is on or behind a cycle, and walking
-/// that many placements through what is left ends on one.
-fn placement_cycle<'ir>(
-    ctx: &DecodeContext<'_>,
-    ir: &'ir CadIr,
-) -> Result<Option<&'ir str>, CodecError> {
-    let definitions = &ir.model.product_definitions;
-    let position = BorrowedIdentities::build(|add| {
-        for (index, definition) in definitions.iter().enumerate() {
-            add(definition.id.as_str(), index);
-        }
-    });
-    let prototype = BorrowedIdentities::build(|add| {
+fn check_placement(ir: &CadIr, findings: &mut Vec<Finding>) {
+    let prototypes = BorrowedIdentities::build(|add| {
         for occurrence in &ir.model.occurrences {
             add(occurrence.id.as_str(), occurrence.prototype.as_str());
         }
     });
-    let mut pending = ctx.alloc_filled(definitions.len(), 0_usize, "product placement order")?;
-    let mut placed_by: Vec<Vec<usize>> = definitions.iter().map(|_| Vec::new()).collect();
-    let mut places: Vec<Vec<usize>> = definitions.iter().map(|_| Vec::new()).collect();
-    for (owner, definition) in definitions.iter().enumerate() {
-        for occurrence in &definition.occurrences {
-            let Some(placed) = prototype
-                .get(occurrence.as_str())
-                .and_then(|prototype| position.get(prototype))
-            else {
-                continue;
-            };
-            pending[owner] += 1;
-            placed_by[*placed].push(owner);
-            places[owner].push(*placed);
-        }
+    let placements = ir.model.product_definitions.iter().map(|definition| {
+        let placed = definition.occurrences.iter();
+        let placed = placed.filter_map(|occurrence| prototypes.get(occurrence.as_str()).copied());
+        (definition.id.as_str(), placed)
+    });
+    for cycle in keyed_cycles(placements).sets {
+        record_related_finding(
+            findings,
+            Check::ReferentialIntegrity,
+            Severity::Error,
+            cycle[0],
+            &cycle[1..],
+            crate::rule!(
+                "products.product-definition-places-itself",
+                "product definition is the prototype of an occurrence it owns, directly or transitively"
+            ),
+        );
     }
-    let mut cleared: Vec<usize> = (0..definitions.len())
-        .filter(|&index| pending[index] == 0)
-        .collect();
-    while let Some(index) = cleared.pop() {
-        for &owner in &placed_by[index] {
-            pending[owner] -= 1;
-            if pending[owner] == 0 {
-                cleared.push(owner);
-            }
-        }
-    }
-    let Some(mut index) = pending.iter().position(|&count| count > 0) else {
-        return Ok(None);
-    };
-    for _ in 0..definitions.len() {
-        let Some(&next) = places[index].iter().find(|&&placed| pending[placed] > 0) else {
-            break;
-        };
-        index = next;
-    }
-    Ok(Some(definitions[index].id.as_str()))
 }
 
 #[cfg(test)]
@@ -334,13 +283,12 @@ mod tests {
     use crate::document::CadIr;
     use crate::report::Severity;
 
-    /// The severity and entity of each finding whose message holds `fragment`.
-    pub(super) fn found(ir: &CadIr, fragment: &str) -> Vec<(Severity, Option<String>)> {
+    pub(super) fn found(ir: &CadIr, rule: &str) -> Vec<(Severity, Option<String>)> {
         crate::validate::validate_neutral(ir)
             .unwrap()
             .findings
             .into_iter()
-            .filter(|finding| finding.message.contains(fragment))
+            .filter(|finding| finding.rule.as_str() == rule)
             .map(|finding| (finding.severity, finding.entity))
             .collect()
     }

@@ -27,6 +27,7 @@ const PAGE: [u8; 16] = [0x21; 16];
 const DETAIL: [u8; 16] = [0x22; 16];
 const DIMENSION: [u8; 16] = [0x23; 16];
 const DOT: [u8; 16] = [0x24; 16];
+const ARROW: [u8; 16] = [0x26; 16];
 const LINE_FAMILY: [f64; 4] = [30.0, 0.0, 15.0, 10.0];
 
 fn doubles(values: &[f64]) -> Vec<u8> {
@@ -48,7 +49,6 @@ const TOP: Camera = Camera {
     view_scale: [1.0, 1.0, 1.0],
 };
 
-/// A viewport whose x axis is the model's y axis, seen along the z axis.
 fn viewport(id: [u8; 16], camera: Camera) -> Vec<u8> {
     let mut bytes = vec![0x15];
     for value in [camera.valid, camera.valid, 1, camera.projection] {
@@ -133,7 +133,6 @@ fn object(
     )
 }
 
-/// A border from (20, 10) to (100, 50) of the page.
 fn border() -> Vec<u8> {
     segment_curve_payload(3, &[20.0, 10.0, 0.0, 100.0, 50.0, 0.0])
 }
@@ -146,7 +145,6 @@ fn detail(view: &[u8], ratio: Option<f64>, name: &str, page: Option<[u8; 16]>) -
     object(crate::detail::CLASS.to_wire(), &payload, DETAIL, page, name)
 }
 
-/// A linear dimension at (50, 40) of its page, of distance scale 2.
 fn dimension(x_axis: [f64; 2], measured: [u8; 16], page: Option<[u8; 16]>) -> Vec<u8> {
     let [x, y] = x_axis;
     let plane = crate::dimensions::tests::plane_bytes(
@@ -177,7 +175,6 @@ fn dimension(x_axis: [f64; 2], measured: [u8; 16], page: Option<[u8; 16]>) -> Ve
     )
 }
 
-/// A text at (50, 40) of its page, turned by 0.25 in its plane.
 fn text(x_axis: [f64; 2]) -> Vec<u8> {
     aligned_text(x_axis, "T", [0, 1], true)
 }
@@ -229,7 +226,19 @@ fn dot_of(text: &str) -> Vec<u8> {
     )
 }
 
-/// Decodes a file in metres whose pages are in `page_unit`.
+fn arrow(tail: [f64; 3], head: [f64; 3], page: Option<[u8; 16]>) -> Vec<u8> {
+    let mut payload = vec![0x10];
+    payload.extend(doubles(&tail));
+    payload.extend(doubles(&head));
+    object(
+        crate::annotations::V2_ANNOTATION_ARROW.to_wire(),
+        &payload,
+        ARROW,
+        page,
+        "north",
+    )
+}
+
 fn decode(objects: &[Vec<u8>], page_unit: StandardUnit) -> DecodeResult {
     let mut views = 1_i32.to_le_bytes().to_vec();
     views.extend(nested_crc_chunk(
@@ -362,7 +371,6 @@ fn a_page_is_a_sheet_that_lists_its_detail_views() {
     assert_eq!(stated.scale, PositiveReal::new(0.02));
     assert_eq!(stated.direction, NonzeroVector::new([0.0, 0.0, 1.0]));
     assert_eq!(stated.x_direction, NonzeroVector::new([0.0, 1.0, 0.0]));
-    // The frustum's centre lies 1 m along the camera's x axis.
     assert!(near(
         stated.origin.map(FinitePoint3::get),
         [10_000.0, 21_000.0, 30_000.0]
@@ -385,7 +393,6 @@ fn a_scale_that_no_ratio_states_follows_from_the_border() {
     );
     let (drawn, stated) = view(&result);
     assert_eq!(drawn.name.as_deref(), Some("Top"));
-    // 80 mm of the page show 4 m, and 40 mm show 2 m.
     assert_eq!(stated.scale, PositiveReal::new(0.02));
     assert!(derived(&result, drawn.id.as_str(), "definition.scale"));
     assert!(unstated(&result).is_empty());
@@ -513,8 +520,6 @@ fn a_skew_page_dimension_measures_along_a_model_direction() {
         StandardUnit::Meters,
     );
     let (annotation, stated) = crate::test_support::dimension(result.ir());
-    // The sheet's x axis shows the model's y axis, and its y axis the
-    // negative of the model's x axis.
     assert_eq!(
         stated.along,
         NonzeroVector::new([-0.8, 0.6, 0.0]).map(MeasuredAlong::Direction)
@@ -649,4 +654,102 @@ fn a_dot_on_a_page_is_a_note_on_its_sheet() {
         .as_ref()
         .map(Identity::as_str)
         .is_some_and(|record| record.starts_with("rhino:document:text_dot#")));
+}
+
+#[test]
+fn an_arrow_in_model_space_is_a_leader_that_draws_its_line() {
+    let result = decode(
+        &[arrow([1.0, 2.0, 3.0], [4.0, 6.0, 3.0], None)],
+        StandardUnit::Millimeters,
+    );
+    let (shown, presentation) = crate::test_support::presentation(result.ir());
+    assert_eq!(shown.name.as_deref(), Some("north"));
+    assert_eq!(
+        presentation.form,
+        Some(PresentationForm::Leader { path: Vec::new() })
+    );
+    assert_eq!(
+        presentation.placement,
+        FinitePoint3::new(Point3::new(4000.0, 6000.0, 3000.0)).map(Placement::Point)
+    );
+    assert_eq!(presentation.text, None);
+    let [stroke] = result.ir().geometry.curves.as_slice() else {
+        panic!("one stroke");
+    };
+    assert_eq!(presentation.curves, std::slice::from_ref(&stroke.id));
+    let Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(line)) = stroke.geometry.solved()
+    else {
+        panic!("a line of two poles");
+    };
+    assert_eq!(line.degree(), 1);
+    assert_eq!(line.knots().as_slice(), [0.0, 0.0, 5000.0, 5000.0]);
+    assert_eq!(
+        line.control_points(),
+        [
+            Point3::new(1000.0, 2000.0, 3000.0),
+            Point3::new(4000.0, 6000.0, 3000.0)
+        ]
+    );
+    assert!(shown
+        .native_ref
+        .as_ref()
+        .map(Identity::as_str)
+        .is_some_and(|record| record.starts_with("rhino:document:annotation_arrow#")));
+    assert!(unstated(&result).is_empty());
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == RhinoLossCode::ObjectFamilyNotTransferred.kind()));
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
+}
+
+#[test]
+fn an_arrow_on_a_page_is_a_leader_from_its_head_on_its_sheet() {
+    let result = decode(
+        &[arrow([1.0, 2.0, 0.0], [4.0, 6.0, 0.0], Some(PAGE))],
+        StandardUnit::Millimeters,
+    );
+    let (_, presentation) = crate::test_support::presentation(result.ir());
+    assert_eq!(
+        presentation.form,
+        Some(PresentationForm::Leader {
+            path: [[4.0, 6.0], [1.0, 2.0]]
+                .map(|point| FiniteVector::new(point).expect("finite"))
+                .to_vec()
+        })
+    );
+    assert_eq!(
+        presentation.placement,
+        Some(Placement::Drawing {
+            on: sheet(&result).0.id.clone(),
+            at: FiniteVector::new([4.0, 6.0]),
+            rotation: None,
+        })
+    );
+    assert!(presentation.curves.is_empty());
+    assert!(result.ir().geometry.curves.is_empty());
+}
+
+#[test]
+fn an_arrow_of_one_point_or_of_an_unknown_page_draws_nothing() {
+    for (head, page, missing) in [
+        ([1.0, 2.0, 3.0], None, "its direction"),
+        ([4.0, 6.0, 3.0], Some([0x7f; 16]), "its placement"),
+    ] {
+        let result = decode(
+            &[arrow([1.0, 2.0, 3.0], head, page)],
+            StandardUnit::Millimeters,
+        );
+        let (_, presentation) = crate::test_support::presentation(result.ir());
+        assert_eq!(
+            presentation.form,
+            Some(PresentationForm::Leader { path: Vec::new() })
+        );
+        assert!(presentation.curves.is_empty());
+        assert!(result.ir().geometry.curves.is_empty());
+        assert_eq!(unstated(&result), [missing]);
+    }
 }

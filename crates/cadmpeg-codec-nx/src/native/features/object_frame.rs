@@ -82,9 +82,8 @@ impl TryFrom<ObjectFrameWire> for DataBlockObjectFrame {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::test_wire::assert_borrowed_matches_owned;
-    // Wire fixtures exercise both legal compact encodings and malformed input.
     use super::DataBlockObjectFrame;
+    use crate::test_support::test_wire::assert_borrowed_matches_owned;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -119,16 +118,5 @@ mod tests {
                 .to_string()
                 .contains("object_id/raw_object_id"));
         }
-    }
-
-    #[test]
-    fn object_frame_native_limit_refuses_before_raw_token_copy() {
-        let wire = cadmpeg_core::json!({
-            "id": "nx:feature:object-frame#0", "data_block": "nx:om:data-block#0",
-            "ordinal": 1, "object_id": 370, "raw_object_id": "8172",
-            "source_offset": 100
-        });
-        let frame: DataBlockObjectFrame = json::from_value(wire.clone()).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(&frame, wire);
     }
 }

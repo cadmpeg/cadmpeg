@@ -32,8 +32,6 @@ fn dimension_four_rational_curve_stream(weights: [f64; 2]) -> Vec<u8> {
     stream
 }
 
-/// A scan hit cannot show that its bytes are the record, so the refusal of a
-/// scanned carrier is undecoded.
 #[test]
 fn a_scanned_curve_with_a_negative_weight_is_omitted_with_one_undecoded_loss() {
     let stream = dimension_four_rational_curve_stream([1.0, 2.0]);

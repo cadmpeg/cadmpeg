@@ -4,4 +4,5 @@
 pub(crate) mod losses;
 mod parametric;
 pub(crate) mod patching;
+mod shapes;
 pub(crate) mod targets;

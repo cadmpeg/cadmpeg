@@ -9,9 +9,7 @@ use std::convert::Infallible;
 /// loops that cross can both be next around a third.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Nesting {
-    /// The loops around each loop, in ascending order.
     around: Vec<Vec<usize>>,
-    /// The loops next inside each loop, in ascending order.
     inside: Vec<Vec<usize>>,
 }
 

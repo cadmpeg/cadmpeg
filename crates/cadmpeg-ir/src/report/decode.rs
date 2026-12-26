@@ -375,7 +375,6 @@ impl Coverage {
         Ok(())
     }
 
-    /// Returns all recorded counts by their wire names.
     #[must_use]
     fn as_map(&self) -> &BTreeMap<String, usize> {
         &self.entries
@@ -415,10 +414,6 @@ impl std::ops::Deref for Coverage {
 }
 
 impl DecodeReport {
-    /// Stamps a classification onto a report body.
-    ///
-    /// The sealed decode wrapper is the production caller: the classification
-    /// is the document's own source identity, authored once by the backend.
     #[must_use]
     pub(crate) fn from_body(
         classification: FormatIdentity<DialectLayers>,
@@ -434,7 +429,6 @@ impl DecodeReport {
         }
     }
 
-    /// Constructs a classified report whose format is its primary layer's format.
     #[must_use]
     #[cfg(test)]
     fn classified(
@@ -455,7 +449,6 @@ impl DecodeReport {
         }
     }
 
-    /// Constructs an unclassified report for a known source format.
     #[must_use]
     #[cfg(test)]
     pub(crate) fn unclassified(
@@ -522,7 +515,6 @@ impl DecodeReport {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_note, String, "note");
 
 #[cfg(test)]

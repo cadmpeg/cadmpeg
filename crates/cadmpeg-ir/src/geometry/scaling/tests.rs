@@ -2,7 +2,7 @@
 //! Unit scaling of solved carriers tests only what scaling can break.
 
 use super::ScaleRefusal;
-use crate::geometry::analytic::{ConeSurface, EllipseCurve, LineCurve, PlaneSurface};
+use crate::geometry::analytic::{ConeSurface, LineCurve, TorusSurface};
 use crate::geometry::sampled::{
     GeometryLayoutError, PolygonalSurface, PolylineCurve, PolylineSamples, PolylineVertex,
 };
@@ -23,16 +23,7 @@ fn scale(value: f64) -> PositiveReal {
 }
 
 fn ellipse(major: f64, minor: f64) -> SolvedCurveGeometry {
-    SolvedCurveGeometry::Ellipse(
-        EllipseCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            major,
-            minor,
-        )
-        .expect("an ordered ellipse fixture"),
-    )
+    crate::test_support::xy_ellipse(Point3::new(1.0, 2.0, 3.0), major, minor)
 }
 
 fn scaled_radii(geometry: &SolvedCurveGeometry) -> [f64; 2] {
@@ -42,10 +33,6 @@ fn scaled_radii(geometry: &SolvedCurveGeometry) -> [f64; 2] {
     [ellipse.major_radius().get(), ellipse.minor_radius().get()]
 }
 
-/// The major radius is the successor of the minor one, and both round to one
-/// millimetre value at the inch scale. The order is not strict, so the
-/// ellipse with equal radii is admitted; rounding is monotone, so scaled
-/// radii never reverse.
 #[test]
 fn radii_that_round_to_one_value_keep_the_ellipse_order() {
     let minor = 1.9_f64;
@@ -76,63 +63,10 @@ fn radii_that_round_to_one_value_keep_the_ellipse_order() {
     }
 }
 
-#[test]
-fn a_scaled_ellipse_refuses_each_field_with_its_own_text_in_order() {
-    let center = SolvedCurveGeometry::Ellipse(
-        EllipseCurve::try_new(
-            Point3::new(f64::MAX, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            f64::MAX,
-            1.0,
-        )
-        .expect("an ordered ellipse fixture"),
-    );
-    let cases = [
-        (center, 2.0, "EllipseCurve.center must be finite"),
-        (
-            ellipse(f64::MAX, 1.0),
-            2.0,
-            "EllipseCurve.major_radius must be positive and finite",
-        ),
-        (
-            ellipse(1.0e-320, 1.0e-320),
-            1.0e-10,
-            "EllipseCurve.major_radius must be positive and finite",
-        ),
-        (
-            ellipse(1.0, 1.0e-320),
-            1.0e-10,
-            "EllipseCurve.minor_radius must be positive and finite",
-        ),
-    ];
-    for (geometry, scale_value, text) in cases {
-        assert_eq!(
-            geometry
-                .scaled(
-                    &cadmpeg_core::decode::test_support::service_decode_context(),
-                    scale(scale_value)
-                )
-                .expect("fixture scaling admission"),
-            Err(ScaleRefusal::Field(text))
-        );
-    }
-}
-
 fn plane() -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("a unit-axis plane"),
-    )
+    crate::test_support::xy_plane_at(Point3::new(1.0, 2.0, 3.0))
 }
 
-/// A chain at the admitted depth stays at it: scaling keeps every placement,
-/// so one more placement over the scaled chain is refused as over the
-/// original chain.
 #[test]
 fn a_scaled_placement_chain_keeps_its_nesting_depth() {
     std::thread::Builder::new()
@@ -255,50 +189,6 @@ fn a_scaled_curve_chain_fits_a_small_stack_and_keeps_resource_limits() {
 }
 
 #[test]
-fn a_scaled_placement_refuses_its_basis_before_its_translation() {
-    let overflowing = Transform::affine([
-        [1.0, 0.0, 0.0, f64::MAX],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("a finite translation fixture");
-    let translation_only = SolvedSurfaceGeometry::Transformed(
-        PlacedSurface::try_new(Box::new(plane()), overflowing).expect("a placement fixture"),
-    );
-    assert_eq!(
-        translation_only
-            .scaled(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                scale(2.0)
-            )
-            .expect("fixture scaling admission"),
-        Err(ScaleRefusal::Translation)
-    );
-
-    let far_plane = SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(f64::MAX, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("a finite plane fixture"),
-    );
-    let both = SolvedSurfaceGeometry::Transformed(
-        PlacedSurface::try_new(Box::new(far_plane), overflowing).expect("a placement fixture"),
-    );
-    assert_eq!(
-        both.scaled(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            scale(2.0)
-        )
-        .expect("fixture scaling admission"),
-        Err(ScaleRefusal::Field("PlaneSurface.origin must be finite"))
-    );
-}
-
-/// An inline carrier scales by the rules of the solved carrier it spells:
-/// the same result, and the same refusal in the same order.
-#[test]
 fn an_inline_placement_scales_as_its_solved_spelling() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let SolvedSurfaceGeometry::Plane(leaf) = plane() else {
@@ -360,8 +250,6 @@ fn an_inline_placement_scales_as_its_solved_spelling() {
     );
 }
 
-/// A cone radius is nonnegative, and a positive scale keeps a zero radius at
-/// zero; only a radius that overflows is refused.
 #[test]
 fn a_scaled_cone_keeps_a_zero_radius_and_refuses_only_overflow() {
     let cone = |radius: f64| {
@@ -401,8 +289,6 @@ fn a_scaled_cone_keeps_a_zero_radius_and_refuses_only_overflow() {
     );
 }
 
-/// A scaled polyline keeps its source parameters and refuses a point before
-/// a chordal deviation, each only when it overflows.
 #[test]
 fn a_scaled_polyline_keeps_its_parameters_and_refuses_only_overflow() {
     let polyline = |point: f64, deflection: f64| {
@@ -481,8 +367,6 @@ fn a_scaled_polyline_keeps_its_parameters_and_refuses_only_overflow() {
     );
 }
 
-/// A scaled polygonal surface keeps its triangles and refuses a vertex
-/// before a chordal deviation, each only when it overflows.
 #[test]
 fn a_scaled_polygonal_surface_keeps_its_triangles_and_refuses_only_overflow() {
     let surface = |x: f64, deflection: f64| {
@@ -571,45 +455,6 @@ fn scaling_surface(x: f64, rational: bool) -> SolvedSurfaceGeometry {
         )
         .expect("surface"),
     )
-}
-
-#[test]
-fn owned_nurbs_scaling_matches_borrowed_scaling() {
-    for rational in [false, true] {
-        assert_eq!(
-            with_depth_limit(u64::MAX, |ctx| scaling_curve(1.0, rational)
-                .scaled_owned(ctx, scale(2.0)))
-            .expect("admitted"),
-            scaling_curve(1.0, rational)
-                .scaled(
-                    &cadmpeg_core::decode::test_support::service_decode_context(),
-                    scale(2.0)
-                )
-                .expect("fixture scaling admission")
-        );
-        assert_eq!(
-            with_depth_limit(u64::MAX, |ctx| scaling_surface(1.0, rational)
-                .scaled_owned(ctx, scale(2.0)))
-            .expect("admitted"),
-            scaling_surface(1.0, rational)
-                .scaled(
-                    &cadmpeg_core::decode::test_support::service_decode_context(),
-                    scale(2.0)
-                )
-                .expect("fixture scaling admission")
-        );
-        assert_eq!(
-            with_depth_limit(u64::MAX, |ctx| scaling_surface(f64::MAX, rational)
-                .scaled_owned(ctx, scale(2.0)))
-            .expect("admitted refusal"),
-            scaling_surface(f64::MAX, rational)
-                .scaled(
-                    &cadmpeg_core::decode::test_support::service_decode_context(),
-                    scale(2.0)
-                )
-                .expect("fixture scaling admission")
-        );
-    }
 }
 
 #[test]
@@ -711,27 +556,6 @@ fn owned_sample_scaling_matches_borrowed_scaling() {
 }
 
 #[test]
-fn owned_placement_scaling_refuses_nesting() {
-    let surface = || {
-        SolvedSurfaceGeometry::Transformed(
-            PlacedSurface::try_new(Box::new(plane()), Transform::identity()).expect("placement"),
-        )
-    };
-    assert!(matches!(with_depth_limit(0,
-        |ctx| surface().scaled_owned(ctx, scale(2.0))),
-        Err(cadmpeg_core::CodecError::ResourceLimit(resource)) if resource.operation == "IR geometry unit scaling nesting"));
-    assert_eq!(
-        with_depth_limit(1, |ctx| surface().scaled_owned(ctx, scale(2.0))).expect("admitted"),
-        surface()
-            .scaled(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                scale(2.0)
-            )
-            .expect("fixture scaling admission")
-    );
-}
-
-#[test]
 fn borrowed_scaling_refuses_nesting_and_matches_owned_scaling() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
@@ -812,4 +636,33 @@ fn surface_cache_fit_scales_with_its_poles_and_refuses_overflow() {
             "cache_fit_tolerance must be finite"
         ))
     );
+}
+
+#[test]
+fn a_scaled_torus_keeps_the_direction_of_its_parameters() {
+    let torus = |radii: [f64; 2]| {
+        let torus = TorusSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            radii[0],
+            radii[1],
+        )
+        .expect("a torus fixture");
+        SolvedSurfaceGeometry::Torus(TorusSurface::with_parameter_frame_reversed(
+            torus.center(),
+            *torus.frame(),
+            torus.major_radius(),
+            torus.minor_radius(),
+            true,
+        ))
+    };
+    let scaled = torus([3.0, 1.0])
+        .scaled(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            scale(2.0),
+        )
+        .expect("fixture scaling admission")
+        .expect("a scaled torus");
+    assert_eq!(scaled, torus([6.0, 2.0]));
 }

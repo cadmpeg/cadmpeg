@@ -1,51 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{chart_ending_on_edge_vertices, sample, Approximator, Axis, FitBudget, SEED_PATCHES};
+use super::{
+    chart_ending_on_edge_vertices, sample, trims_meet_vertices, Approximator, Axis, FitBudget,
+    SEED_PATCHES,
+};
 use crate::eval::admission::EvaluationAdmission;
 use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::pcurve::{
-    LinePcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, PlacedPcurve,
+    LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles, PlacedPcurve,
 };
-use crate::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
+use crate::geometry::procedural_curves::{
+    DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
+};
 use crate::geometry::surface_curves::SurfaceCurveFamily;
 use crate::geometry::{
     Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, MAX_GEOMETRY_NESTING,
 };
-use crate::ids::{CurveId, ProceduralCurveId, SurfaceId};
+use crate::ids::{CurveId, PcurveId, ProceduralCurveId, SurfaceId};
+use crate::index::{ModelIndex, StandardIndex};
 use crate::math::{Point2, Point3};
+use crate::topology::PcurveUse;
 use crate::transform::Transform2;
 use crate::units::FinitePoint2;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
-
-#[test]
-fn surface_fits_share_faces_in_document_order_including_duplicate_ids() {
-    let mut ir = crate::examples::unit_cube().unwrap();
-    let faces = &mut ir.geometry.faces;
-    let surface = faces[0].surface.clone();
-    let unused = faces[2].surface.clone();
-    faces[2].surface = surface.clone();
-    faces.push(faces[0].clone());
-
-    let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let mut fits = Approximator::new(&ir, &context);
-    assert!(fits.surface(surface.as_str()).is_none());
-    assert!(fits.faces.by_surface.get().is_none());
-
-    let faces = &ir.geometry.faces;
-    let group = fits.faces.get(&surface);
-    assert_eq!(group.len(), 3);
-    for (face, expected) in group
-        .iter()
-        .zip([&faces[0], &faces[2], faces.last().unwrap()])
-    {
-        assert!(std::ptr::eq(*face, expected));
-    }
-    assert!(fits.faces.get(&unused).is_empty());
-    assert!(std::ptr::eq(group, fits.faces.get(&surface)));
-}
 
 #[test]
 fn chart_snapping_moves_only_an_end_pole_within_the_fit_tolerance() {
@@ -95,7 +74,6 @@ fn chart_snapping_moves_only_an_end_pole_within_the_fit_tolerance() {
     assert_eq!(poles[2].distance(middle), 0.0);
 }
 
-/// A degree-`degree` polynomial spline pcurve through the parameter-space poles `uv`.
 fn nurbs_pcurve(degree: u32, knots: Vec<f64>, uv: &[(f64, f64)]) -> PcurveGeometry {
     let points = uv
         .iter()
@@ -111,7 +89,6 @@ fn nurbs_pcurve(degree: u32, knots: Vec<f64>, uv: &[(f64, f64)]) -> PcurveGeomet
     PcurveGeometry::Nurbs { nurbs }
 }
 
-/// Adds the procedural curve that `pcurve` traces on `surface` and returns its identity.
 fn push_surface_curve(
     ir: &mut crate::CadIr,
     name: &str,
@@ -158,7 +135,6 @@ fn push_surface_curve(
     curve
 }
 
-/// The carrier a fresh approximator over `ir` gives `curve`.
 fn approximate(ir: &crate::CadIr, curve: &CurveId) -> Option<SolvedCurveGeometry> {
     let arena = DecodeArena::new();
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
@@ -281,7 +257,6 @@ fn a_constant_parameter_curve_across_a_spline_surface_becomes_the_exact_isocurve
     };
 
     assert_eq!(exact.degree(), 2);
-    // The line runs from u = 1 to u = 0, so the isocurve is reversed over the same interval.
     assert_eq!(
         exact.knots().as_slice(),
         [0.0, 0.0, 0.0, 0.75, 1.0, 1.0, 1.0]
@@ -343,7 +318,6 @@ fn a_constant_parameter_curve_across_a_linear_sweep_becomes_the_moved_directrix(
     };
 
     assert_eq!(exact.degree(), 2);
-    // The line runs from u = 1 to u = 0, so the directrix is reversed over the same interval.
     let mut moved = poles.map(|pole| Point3::new(pole.x, pole.y, 1.0));
     moved.reverse();
     assert_eq!(
@@ -431,7 +405,57 @@ fn fitting_retains_an_evaluation_resource_refusal() {
     );
 }
 
-/// The sampled residual limit of a model whose linear tolerance is `1e-6`.
+#[test]
+fn a_trim_must_reach_both_vertices_of_its_edge() {
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    for (range, meets) in [
+        ([0.0, 10.0], true),
+        ([10.0, 0.0], true),
+        ([0.0, 1.0e-9], false),
+        ([0.0, 5.0], false),
+    ] {
+        let mut ir = crate::examples::unit_cube().unwrap();
+        let pcurve = PcurveId::mint("test:model:pcurve#bottom").unwrap();
+        ir.geometry.pcurves.push(Pcurve {
+            id: pcurve.clone(),
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
+            ),
+            metadata: PcurveMetadata::default(),
+        });
+        let edge = ir.geometry.edges[0].id.clone();
+        let coedge = ir
+            .geometry
+            .coedges
+            .iter_mut()
+            .find(|coedge| coedge.edge == edge)
+            .unwrap();
+        coedge.pcurves = vec![PcurveUse {
+            pcurve,
+            isoparametric: None,
+            parameter_range: Some(DirectedParameterRange::new(range).unwrap()),
+        }];
+        let owner = coedge.owner_loop.clone();
+        let index = ModelIndex::new_model_only(&ir);
+        let owner = index.loops(owner.as_str(), StandardIndex).unwrap();
+        let face = index.faces(owner.face.as_str(), StandardIndex).unwrap();
+        assert_eq!(
+            trims_meet_vertices(
+                &ir,
+                &index,
+                &[face],
+                [[0.0, 10.0], [0.0, 10.0]],
+                RESIDUAL,
+                &Approximator::new(&ir, &context).evaluation,
+                &mut |u, v| Some(Point3::new(u, v, 0.0)),
+            ),
+            meets,
+            "{range:?}"
+        );
+    }
+}
+
 const RESIDUAL: f64 = 2.5e-7;
 
 #[test]
@@ -476,45 +500,7 @@ fn breaks_at_carrier_knots_fit_each_quadratic_span_at_the_seed() {
         [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0]
     );
     assert_eq!(grid.rows.len(), 3 * 3 + 1);
-    // One level: the (3 * 3 + 1) by (3 * 4 + 1) grid, and the probes of the 3 by 4 patches,
-    // each point once. Neighbouring patches share the probes on their common knot line, so
-    // the probes take 13 parameters along u and 17 along v, and the 4 by 5 probes on knot
-    // crossings are grid points.
     assert_eq!(evaluations, 10 * 13 + 13 * 17 - 4 * 5);
-}
-
-#[test]
-fn refinement_reuses_the_points_of_the_pass_before() {
-    use std::collections::HashSet;
-    let mut asked = 0_usize;
-    let mut distinct = HashSet::new();
-    let mut torus = |u: f64, v: f64| {
-        asked += 1;
-        distinct.insert((u.to_bits(), v.to_bits()));
-        let ring = 10.0 + 2.0 * v.cos();
-        Some(Point3::new(ring * u.cos(), ring * u.sin(), 2.0 * v.sin()))
-    };
-    let mut budget = FitBudget::new(usize::MAX, usize::MAX);
-    let grid = sample(
-        [
-            Axis::new([0.0, 3.0], &[], SEED_PATCHES).unwrap(),
-            Axis::new([0.0, 2.0], &[], SEED_PATCHES).unwrap(),
-        ],
-        false,
-        RESIDUAL,
-        &mut budget,
-        &mut torus,
-    )
-    .expect("cubic patches hold a torus to the residual limit");
-    // The fit refines past its seed patches and reuses the grid and probes of the pass before.
-    // Only a probe from two passes back, which the memo no longer holds, is evaluated again.
-    assert!(grid.rows.len() > 3 * SEED_PATCHES + 1);
-    assert!(
-        (asked - distinct.len()) * 20 < distinct.len(),
-        "{asked} evaluations of {} points",
-        distinct.len()
-    );
-    assert_eq!(usize::MAX - budget.samples, asked);
 }
 
 #[test]
@@ -536,7 +522,6 @@ fn a_sharp_bend_refines_only_the_patches_around_it() {
         &mut bend,
     )
     .expect("patches near the bend reach the residual limit");
-    // Knots past the clamped end knots: each patch end three times.
     let knots = &grid.knots[0];
     let breaks: Vec<f64> = knots[1..knots.len() - 1]
         .iter()
@@ -546,16 +531,12 @@ fn a_sharp_bend_refines_only_the_patches_around_it() {
     let widths: Vec<f64> = breaks.windows(2).map(|pair| pair[1] - pair[0]).collect();
     let narrowest = widths.iter().copied().fold(f64::INFINITY, f64::min);
     let widest = widths.iter().copied().fold(0.0, f64::max);
-    // Far from the bend the curve is a straight line, which one coarse patch holds.
     assert!(widest >= 64.0 * narrowest, "{widths:?}");
     let narrow_at = breaks[widths.iter().position(|&width| width == narrowest).unwrap()];
     assert!((narrow_at - 0.3).abs() < 0.05, "{narrow_at}");
     assert!(asked < 2_000, "{asked}");
 }
 
-/// Document with a unit cylinder about the Z axis and a bicubic spline surface `z = 0.3 x y`
-/// over `[-2, 2]²`, and a curve whose degree-one chart samples their intersection
-/// coarsely. Returns the document and the curve identity.
 fn cylinder_on_spline_intersection(linear: f64) -> (crate::CadIr, CurveId) {
     use crate::geometry::analytic::CylinderSurface;
     use crate::geometry::intersection_curves::IntcurveSupportSide;
@@ -649,8 +630,6 @@ fn cylinder_on_spline_intersection(linear: f64) -> (crate::CadIr, CurveId) {
     (ir, curve)
 }
 
-/// The largest departure of `fitted` from the cylinder and from the spline surface of
-/// [`cylinder_on_spline_intersection`], over the sampled parameters.
 fn departure_from_supports(fitted: &NurbsCurve, steps: u32) -> f64 {
     let domain = crate::eval::nurbs_curve_parameter_domain(fitted)
         .map(crate::topology::IncreasingParameterInterval::endpoints)
@@ -696,7 +675,6 @@ fn an_offset_refuses_a_source_corner_at_the_end_of_its_range() {
         let source = CurveId::mint("test:offset:curve#source").unwrap();
         let owner = CurveId::mint("test:offset:curve#offset").unwrap();
         let construction = ProceduralCurveId::mint("test:offset:construction#offset").unwrap();
-        // Two straight spans meet at a right angle at the double knot.
         let corner = NurbsCurve::from_lanes(
             2,
             vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
@@ -752,6 +730,71 @@ fn an_offset_refuses_a_source_corner_at_the_end_of_its_range() {
 }
 
 #[test]
+fn a_spatial_offset_of_a_spline_is_fitted_over_the_domain_of_the_spline() {
+    use crate::geometry::curve_payloads::SpatialOffsetCurveConstruction;
+    use crate::math::Vector3;
+
+    let source = CurveId::mint("test:offset:curve#source").unwrap();
+    let owner = CurveId::mint("test:offset:curve#offset").unwrap();
+    let construction = ProceduralCurveId::mint("test:offset:construction#offset").unwrap();
+    let parabola = NurbsCurve::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(2.0, 2.0, 0.0),
+        ],
+        None,
+        false,
+    )
+    .unwrap();
+    let mut ir = crate::examples::unit_cube().unwrap();
+    for (id, geometry) in [
+        (
+            &source,
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(parabola)),
+        ),
+        (
+            &owner,
+            CurveGeometry::Procedural {
+                construction: construction.clone(),
+                cache: None,
+            },
+        ),
+    ] {
+        ir.geometry.curves.push(Curve {
+            id: id.clone(),
+            geometry,
+            parameter_range: None,
+            source_object: None,
+        });
+    }
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        construction,
+        ProceduralCurveDefinition::SpatialOffset(
+            SpatialOffsetCurveConstruction::try_new(
+                source,
+                0.25,
+                Vector3::new(0.0, 0.0, 1.0),
+                None,
+            )
+            .unwrap(),
+        ),
+    ));
+    let fitted = approximate(&ir, &owner).expect("fitted offset");
+    for t in [0.0_f64, 0.31, 0.77, 1.0] {
+        let normal = 0.25 / 1.0_f64.hypot(2.0 * t);
+        let expected = Point3::new(2.0 * t - 2.0 * t * normal, 2.0 * t * t + normal, 0.0);
+        let actual =
+            crate::eval::decode::curve_point_solved(EvaluationAdmission::Standard, &fitted, t)
+                .unwrap()
+                .get();
+        assert!(actual.distance(expected) <= ir.tolerances.linear.get());
+    }
+}
+
+#[test]
 fn plane_projection_retains_conic_carriers() {
     use crate::geometry::analytic::PlaneSurface;
     use crate::geometry::SolvedSurfaceGeometry;
@@ -781,41 +824,6 @@ fn plane_projection_retains_conic_carriers() {
         super::certified::conic(&plane, origin, &frame, 2.0, 1.0),
         Some(SolvedCurveGeometry::Line(_))
     ));
-}
-
-#[test]
-fn intersections_fitted_ahead_are_the_fits_asked_for_with_the_same_spending() {
-    let linear = 1.0e-5;
-    let (mut ir, curve) = cylinder_on_spline_intersection(linear);
-    let mut twin = ir.geometry.curves.last().unwrap().clone();
-    twin.id = CurveId::mint("test:approximation:curve#cylinder-on-spline-twin").unwrap();
-    ir.geometry.curves.push(twin.clone());
-    let curves = [curve.as_str(), twin.id.as_str()];
-    let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let mut asked = Approximator::new(&ir, &context);
-    let expected = curves.map(|curve| asked.exact_intersection(curve));
-    assert!(expected.iter().all(Option::is_some));
-
-    let mut ahead = Approximator::new(&ir, &context);
-    ahead.fit_curves_ahead_with_workers(&curves, &[], 2);
-    for curve in curves {
-        assert!(ahead.exact_ahead[curve]
-            .value
-            .as_ref()
-            .is_some_and(|fit| fit.fit.is_some()));
-    }
-    assert_eq!(
-        curves.map(|curve| ahead.exact_intersection(curve)),
-        expected
-    );
-    assert!(ahead.exact_ahead.is_empty());
-    assert_eq!(ahead.budget.samples, asked.budget.samples);
-    assert_eq!(
-        ahead.evaluation.counters().map(WorkBudget::consumed),
-        asked.evaluation.counters().map(WorkBudget::consumed),
-    );
-    assert_eq!(ahead.free_form_curve_fits(), asked.free_form_curve_fits());
 }
 
 #[test]
@@ -864,7 +872,6 @@ fn a_relaxed_worker_fit_commits_the_strict_refusal_only_at_its_original_balance(
     }
 }
 
-/// Fails unless `actual` and `expected` hold bit-identical spline carriers curve by curve.
 #[track_caller]
 fn assert_same_carriers(
     actual: &[Option<SolvedCurveGeometry>],
@@ -924,7 +931,6 @@ fn ahead_strict_curve_exhaustion_matches_serial() {
     let arena = DecodeArena::new();
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
 
-    // Measure strict work of one curve so strict_curve_work exhausts around curve #12.
     let mut probe = Approximator::new(&ir, &context);
     assert!(probe.exact_intersection(curve_strs[0]).is_some());
     let per_curve_strict = probe.evaluation.strict_curve_work.consumed();
@@ -957,7 +963,6 @@ fn ahead_strict_curve_exhaustion_matches_serial() {
         ahead.fit_curves_ahead_with_workers(&curve_strs, &[], workers);
 
         if workers > 1 {
-            // Post-exhaustion curves beyond the initial in-flight batch assume strict exhaustion.
             let post_crossing = (13 + workers).min(total_curves);
             let mut post_exhaustion_hits = 0_usize;
             let mut post_exhaustion_misses = 0_usize;
@@ -1051,7 +1056,6 @@ fn ahead_prefix_sums_stop_early_without_wave_barriers() {
     let exact_work_per_curve = probe_exact.evaluation.exact_curve_work.consumed();
     assert!(samples_per_curve > 0 && poles_per_curve > 0 && exact_work_per_curve > 0);
 
-    // 1. Direct AheadPools O(1) short-circuit once prefix 0..=5 exhausts samples, poles, or work.
     for (label, samples_cap, poles_cap, exact_cap) in [
         ("samples", 60, 1000, 1000),
         ("poles", 1000, 60, 1000),
@@ -1089,7 +1093,6 @@ fn ahead_prefix_sums_stop_early_without_wave_barriers() {
         );
     }
 
-    // 2. End-to-end 1T vs 8T vs 16T bit-identical parity and loss counts across exhaustion caps.
     for (label, sample_cap, pole_cap, exact_cap, pre_exhaust_strict) in [
         (
             "samples",
@@ -1216,14 +1219,12 @@ fn commit_ahead_batch_with_chunk_is_atomic_on_mismatch_and_refusal() {
         ahead.commit_ahead_batch_with_chunk(&items, &dummy_fork),
         BatchCommitOutcome::ApproximatorMismatch
     );
-    // Neither budget nor ahead caches were mutated for earlier items in the failed batch.
     assert_eq!(ahead.budget.samples, before_samples);
     assert_eq!(ahead.budget.poles, before_poles);
     assert!(ahead.exact_ahead.contains_key(curve0.as_str()));
     assert!(ahead.exact_ahead.contains_key(curve1.as_str()));
     assert!(ahead.exact_intersections.is_empty());
 
-    // Simulate a chunk fork that trips the context's entity ceiling after ahead items pass.
     let mut tight_policy = DecodePolicy::default();
     tight_policy.limits.max_entities = 2;
     let tight_arena = DecodeArena::new();

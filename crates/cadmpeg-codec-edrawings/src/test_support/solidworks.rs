@@ -12,100 +12,64 @@
 use super::hsf::{Item, Stream};
 use crate::dialect::Grammar;
 
-/// The library path of body `index`.
 pub(crate) fn body_path(index: usize) -> String {
     format!("/include library/shared/body{index}")
 }
 
-/// A shell of a body: a plain item, or an instance of a shell in another body.
 #[derive(Debug, Clone)]
 pub(crate) enum SwItem {
-    /// An item of the same kind as in the re-saved grammar.
     Local(Item),
-    /// An instance of a shell that lives in another body.
     Foreign {
-        /// Index of the body that holds the source shell. The body must be
-        /// defined earlier in the stream.
         body: usize,
-        /// Index of the source item within that body (over all sub-segments).
         source: usize,
-        /// The affine.
         matrix: [f32; 12],
     },
 }
 
-/// A sub-segment: a colour group of shells.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SwSub {
-    /// The shells.
     pub(crate) items: Vec<SwItem>,
-    /// The diffuse colour of the sub-segment material, `0..=1`.
     pub(crate) colour: Option<[f32; 3]>,
 }
 
-/// A library body.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SwBody {
-    /// The diffuse colour of the body material, `0..=1`.
     pub(crate) colour: Option<[f32; 3]>,
-    /// The sub-segments.
     pub(crate) subs: Vec<SwSub>,
 }
 
-/// A tree node.
 #[derive(Debug, Clone)]
 pub(crate) enum SwNode {
-    /// A part placed in the assembly.
     Leaf {
-        /// Segment name, such as `assempart7`.
         segment: String,
-        /// Display name.
         name: String,
-        /// Library bodies, in include order.
         bodies: Vec<usize>,
-        /// The absolute modelling matrix.
         matrix: [f32; 12],
-        /// A part-level colour override, `0..=1`.
         colour: Option<[f32; 3]>,
-        /// Whether the part sets `defaultvisibility=off`.
         hidden_by_default: bool,
     },
-    /// A sub-assembly.
     Sub {
-        /// Segment name, such as `subassem3`.
         segment: String,
-        /// Display name.
         name: String,
-        /// Children.
         children: Vec<SwNode>,
     },
 }
 
-/// A display state: its name and the `(segment, visible)` pairs it lists.
 #[derive(Debug, Clone)]
 pub(crate) struct SwState {
-    /// Segment name, such as `disp0`.
     pub(crate) name: String,
-    /// Listed nodes.
     pub(crate) components: Vec<(String, bool)>,
 }
 
-/// A whole `SolidWorks` model.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SolidWorksModel {
-    /// Document name.
     pub(crate) document: String,
-    /// Library bodies.
     pub(crate) bodies: Vec<SwBody>,
-    /// Top-level nodes.
     pub(crate) tree: Vec<SwNode>,
-    /// Display states.
     pub(crate) states: Vec<SwState>,
-    /// The name of the default display state.
     pub(crate) default_state: Option<String>,
 }
 
-/// The tree path prefix of the display state components.
 pub(crate) const TREE_PATH: &str = "config0/sheet0/view0/3dmodel/includes";
 
 fn rgb_text(rgb: [f32; 3]) -> String {
@@ -119,7 +83,6 @@ struct Writer<'a> {
     next_id: u32,
     store: Vec<(u32, Vec<u8>)>,
     defined: Vec<bool>,
-    /// Object ids of the items of each defined body.
     ids: Vec<Vec<u32>>,
 }
 
@@ -128,7 +91,7 @@ impl Writer<'_> {
         self.out.open(segment).v_text().close().slot();
         let id = self.next_id;
         self.next_id += 1;
-        let mut object = Stream::of(Grammar::SolidWorks);
+        let mut object = Stream::of(Grammar::new(18, 0));
         object.side_text(id, text);
         self.store.push((id, object.into_bytes()));
     }
@@ -152,7 +115,7 @@ impl Writer<'_> {
                 let id = self.next_id;
                 self.next_id += 1;
                 self.out.shell_placeholder().slot();
-                let mut object = Stream::of(Grammar::SolidWorks);
+                let mut object = Stream::of(Grammar::new(18, 0));
                 match item {
                     SwItem::Local(Item::Shell { points, strips }) => {
                         object.shell(id, points, strips);
@@ -271,11 +234,10 @@ impl Writer<'_> {
 }
 
 impl SolidWorksModel {
-    /// The inflated model stream.
     pub(crate) fn stream(&self) -> Vec<u8> {
         let mut writer = Writer {
             spec: self,
-            out: Stream::of(Grammar::SolidWorks),
+            out: Stream::of(Grammar::new(18, 0)),
             next_id: 0,
             store: Vec::new(),
             defined: vec![false; self.bodies.len()],

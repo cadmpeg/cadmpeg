@@ -10,9 +10,13 @@ use clap::Args;
 
 #[derive(Debug, Args)]
 pub(crate) struct ScrubArgs {
+    /// The `SolidWorks` file to read.
     file: PathBuf,
+    /// Write the copy to this new file.
     #[arg(short, long)]
     output: PathBuf,
+    /// Write a JSON report of the removed values and of the comparison of both
+    /// files to this new file.
     #[arg(long)]
     report: PathBuf,
 }

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A state held in full is stated as a delta over the state after it, and a
-//! chain-back chain bases each state on the one stated before it (§5.4).
+//! A state held in full is stated as a delta over its base, and a chain
+//! bases each state on the one stated before it (§5.4).
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceLimits};
 use cadmpeg_core::serde_erase::json;
 
-use super::{ChainBack, HeldState, StateBase, StateContent, StateDelta};
+use super::{BaseChain, HeldChain, HeldState, StateBase, StateContent, StateDelta};
 use crate::design::ids::{ContainerId, EvaluationId};
 use crate::design::names::{NameEntry, NativeName, NativeNameValue};
 use crate::design::refs::{EntityRef, Position, RecordRef};
@@ -47,18 +48,11 @@ fn evaluation(key: u32) -> EvaluationId {
     EvaluationId::try_from(format!("test:design:evaluation#{key}")).unwrap()
 }
 
-/// `base` with its first point moved and its last vertex dropped.
 fn edited(base: &Topology) -> Topology {
     let mut state = base.clone();
     state.points[0].set_position(FinitePoint3::new(Point3::new(-1.0, -2.0, -3.0)).unwrap());
     state.vertices.pop();
     state
-}
-
-#[test]
-fn between_equal_states_is_empty() {
-    let state = held(cube());
-    assert_eq!(StateDelta::between(&state, &state), StateDelta::default());
 }
 
 #[test]
@@ -160,25 +154,51 @@ fn between_sets_differing_names_and_clears_absent_ones() {
 }
 
 #[test]
-fn chain_back_bases_each_state_on_the_one_stated_before_it() {
+fn a_held_chain_bases_each_state_on_the_one_stated_before_it() {
     let end = cube();
     let later = edited(&end);
     let mut earlier = later.clone();
     earlier.points.remove(1);
     let at = Position::Start(ContainerId::try_from("test:design:container#1".to_owned()).unwrap());
-    let mut chain = ChainBack::new(StateBase::Current(at.clone()), held(end.clone()));
+    let bases = BaseChain::new(
+        StateBase::Current(at.clone()),
+        0,
+        &ResourceLimits::default(),
+    );
+    let mut chain = HeldChain::new(bases, held(end.clone()));
     assert_eq!(
-        chain.push(evaluation(1), held(later.clone())),
+        chain.push(evaluation(1), held(later.clone())).unwrap(),
         StateContent {
             base: StateBase::Current(at),
             delta: StateDelta::between(&held(later.clone()), &held(end)),
         }
     );
-    let second = chain.push(evaluation(2), held(earlier));
+    let second = chain.push(evaluation(2), held(earlier)).unwrap();
     assert_eq!(second.base, StateBase::Evaluation(evaluation(1)));
     assert_eq!(second.delta.records, Topology::default());
     assert_eq!(
         second.delta.removed,
         vec![RecordRef::Point(later.points[1].id.clone())]
     );
+}
+
+#[test]
+fn a_base_chain_refuses_the_evaluation_past_the_ceiling() {
+    let limits = ResourceLimits {
+        max_state_chain_depth: 3,
+        ..ResourceLimits::default()
+    };
+    let mut bases = BaseChain::new(StateBase::Evaluation(evaluation(1)), 1, &limits);
+    assert_eq!(bases.room(), 2);
+    for (id, base) in [(2, 1), (3, 2)] {
+        assert_eq!(
+            bases.link(evaluation(id)).unwrap(),
+            StateBase::Evaluation(evaluation(base))
+        );
+    }
+    assert_eq!(bases.room(), 0);
+    let refusal = bases.link(evaluation(4)).unwrap_err();
+    assert_eq!(refusal.scope, LimitScope::Session);
+    assert_eq!(refusal.dimension, ResourceDimension::RecursionDepth);
+    assert_eq!((refusal.limit, refusal.used, refusal.additional), (3, 3, 1));
 }

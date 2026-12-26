@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Referenced construction carriers cannot become independent export roots.
+//! Carriers that the written geometry stands without.
 
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::{
@@ -8,72 +8,14 @@ use cadmpeg_ir::{
 
 use super::{FastMap, FastSet};
 
-pub(super) fn construction_supports<'a>(
-    ir: &'a CadIr,
-    ctx: &DecodeContext<'_>,
-    resolve: impl Fn(&str) -> Option<&'a str>,
-) -> Result<FastSet<&'a str>, CodecError> {
-    let mut supports = FastSet::default();
-    let mut visit = |id: &str| {
-        if let Some(borrowed) = resolve(id) {
-            supports.insert(borrowed);
-        }
-        Ok(())
-    };
-    for curve in &ir.geometry.curves {
-        let Some(mut geometry) = curve.geometry.solved() else {
-            continue;
-        };
-        while let SolvedCurveGeometry::Transformed(placed) = geometry {
-            geometry = placed.basis();
-        }
-        if let SolvedCurveGeometry::Composite { segments, .. } = geometry {
-            for segment in segments {
-                visit(segment.curve.as_str())?;
-            }
-        }
-    }
-    for surface in &ir.geometry.procedural_surfaces {
-        surface.visit_references(ctx, &mut visit)?;
-    }
-    for curve in &ir.geometry.procedural_curves {
-        curve.visit_references(ctx, &mut visit)?;
-    }
-    for pcurve in &ir.geometry.pcurves {
-        pcurve.visit_references(ctx, &mut visit)?;
-    }
-    Ok(supports)
-}
-
 fn is_independent(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> bool {
     source.and_then(|source| source.geometry_role)
         == Some(cadmpeg_ir::SourceGeometryRole::Independent)
 }
 
-pub(super) fn is_support(
-    id: &str,
-    source: Option<&cadmpeg_ir::SourceObjectAssociation>,
-    construction_supports: &FastSet<&str>,
-) -> bool {
-    let role = source.and_then(|source| source.geometry_role);
-    role == Some(cadmpeg_ir::SourceGeometryRole::Support)
-        || (role != Some(cadmpeg_ir::SourceGeometryRole::Independent)
-            && construction_supports.contains(id))
-}
-
-/// Carriers that only a construction names, with the carriers that construction
-/// serves.
-///
-/// A carrier is construction-only when each construction naming it is a
-/// procedural curve or surface with one owning carrier, or a coedge that holds
-/// it as its local curve. A carrier that a pcurve, a composite curve, a face,
-/// an edge or a vertex names is not construction-only, and neither is one the
-/// source states as independent geometry.
 #[derive(Default)]
 pub(super) struct ConstructionOnly<'a> {
-    /// Owning carrier of each procedural curve or surface that names the key.
     procedural_owners: FastMap<&'a str, Vec<&'a str>>,
-    /// Edge of each coedge that holds the key as its local curve.
     coedge_edges: FastMap<&'a str, Vec<&'a str>>,
 }
 
@@ -96,13 +38,9 @@ impl<'a> ConstructionOnly<'a> {
             pcurve.visit_references(ctx, &mut name)?;
         }
         for curve in &ir.geometry.curves {
-            let Some(mut geometry) = curve.geometry.solved() else {
-                continue;
-            };
-            while let SolvedCurveGeometry::Transformed(placed) = geometry {
-                geometry = placed.basis();
-            }
-            if let SolvedCurveGeometry::Composite { segments, .. } = geometry {
+            if let Some(SolvedCurveGeometry::Composite { segments, .. }) =
+                curve.geometry.solved().map(SolvedCurveGeometry::unplaced)
+            {
                 for segment in segments {
                     name(segment.curve.as_str())?;
                 }
@@ -197,12 +135,6 @@ impl<'a> ConstructionOnly<'a> {
         })
     }
 
-    /// The carriers that are named by constructions only, and that the written
-    /// geometry stands without.
-    ///
-    /// Every coedge that holds such a carrier has its edge written on a
-    /// written curve. Every procedural owner that names it `stands` in the
-    /// file, or is not `emitted` and is itself such a carrier.
     pub(super) fn written_around(
         &self,
         stands: impl Fn(&str) -> bool,
@@ -215,10 +147,6 @@ impl<'a> ConstructionOnly<'a> {
                 .keys()
                 .filter(|id| !self.procedural_owners.contains_key(*id)),
         );
-        // A carrier waits on each owner that does not stand. An owner that was
-        // not emitted can still be a construction-only carrier of its own; an
-        // emitted one cannot, so its inputs never become ready. Neither does a
-        // cycle of owners that do not stand.
         let mut ready: Vec<&'a str> = Vec::new();
         let mut waiting: FastMap<&'a str, usize> = FastMap::default();
         let mut dependents: FastMap<&'a str, Vec<&'a str>> = FastMap::default();

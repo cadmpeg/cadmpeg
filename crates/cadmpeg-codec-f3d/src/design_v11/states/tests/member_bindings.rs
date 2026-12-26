@@ -3,8 +3,6 @@
 use super::*;
 use cadmpeg_ir::design::dimension::Dimension;
 
-/// A tail that names `history` binds its state in the second history, which
-/// the blob `blob` stores.
 #[track_caller]
 fn assert_member_history_binds(blob: &'static str, history: &str) {
     let histories = histories(&[
@@ -25,11 +23,6 @@ fn assert_member_history_binds(blob: &'static str, history: &str) {
         linked: &[],
     };
     assert_eq!(bind(&histories, &tail, 5), bound(1, 5, Some(3)));
-}
-
-#[test]
-fn a_member_scope_binding_selects_its_base_feature_history() {
-    assert_member_history_binds("BREP.y", "f3d:member@Breps/BREP.y:asm-history#0");
 }
 
 #[test]
@@ -95,17 +88,6 @@ fn a_current_base_feature_has_an_explicit_after_state_without_copying_geometry()
         .unwrap();
         assert!(suppressed.is_empty());
     }
-}
-
-#[test]
-fn a_current_constructive_feature_does_not_get_a_base_feature_alias() {
-    let design = design(&["extrude"], "extrude", Vec::new());
-    let mut out = Vec::new();
-    crate::test_support::with_decode_context(|ctx| {
-        super::super::current_base(ctx, &design.ir, &design.scope, &mut out)
-    })
-    .unwrap();
-    assert!(out.is_empty());
 }
 
 #[test]

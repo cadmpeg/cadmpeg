@@ -6,7 +6,6 @@ use crate::test_support::history::with_history;
 
 const SCENE_MARKER: [u8; 12] = [0, 0, 0, 0, 0, 0, 0x30, 0x40, 0, 0, 0, 0];
 
-/// A `DisplayLists` payload that declares `class` and binds `sources` to it.
 fn scene_payload(class: &str, sources: &[u32]) -> Vec<u8> {
     let mut payload = vec![0xff, 0xff, 0x01, 0x00];
     payload.extend(u16::try_from(class.len()).unwrap().to_le_bytes());

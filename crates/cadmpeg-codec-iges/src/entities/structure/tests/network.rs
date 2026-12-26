@@ -67,8 +67,6 @@ fn v4_subfigure_definitions_require_line_font_and_independence() {
 
 #[test]
 fn the_give_up_of_a_definition_names_each_instance_that_needs_it() {
-    // In V4 a physically dependent definition breaks its rules, so it is
-    // given up; the instance that places it is dropped with it.
     let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
     for (definition, instance) in [
         (

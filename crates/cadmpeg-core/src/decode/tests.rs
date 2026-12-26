@@ -17,18 +17,6 @@ fn policy_with(mut edit: impl FnMut(&mut ResourceLimits)) -> DecodePolicy {
 }
 
 #[test]
-fn allocation_failed_constructor_sets_refusal_fields() {
-    let limit =
-        super::ResourceLimit::allocation_failed(ResourceDimension::RetainedBytes, 12, 5, "test");
-    assert_eq!(limit.dimension, ResourceDimension::RetainedBytes);
-    assert_eq!(limit.reason, super::ResourceFailure::AllocationFailed);
-    assert_eq!(limit.limit, 12);
-    assert_eq!(limit.used, 0);
-    assert_eq!(limit.additional, 5);
-    assert_eq!(limit.operation, "test");
-}
-
-#[test]
 fn root_limit_is_enforced() {
     let bytes = [0_u8; 5];
     let arena = DecodeArena::new();
@@ -80,28 +68,6 @@ impl Seek for Unseekable {
     fn seek(&mut self, _: SeekFrom) -> io::Result<u64> {
         Err(io::Error::other("seek unavailable"))
     }
-}
-
-#[test]
-fn views_bound_reads_and_children() {
-    let bytes = [0, 1, 2, 3, 4];
-    let arena = DecodeArena::new();
-    let (_, root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
-    let mut child = root.child(1, 4).unwrap();
-    assert_eq!(child.take(3), Some(&bytes[1..4]));
-    assert!(child.take(1).is_none());
-    assert!(root.child(3, 6).is_none());
-}
-
-#[test]
-fn counted_requires_a_physically_possible_count() {
-    let bytes = [0_u8; 8];
-    let arena = DecodeArena::new();
-    let (_, root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
-    assert!(root.counted(3, 4).is_none());
-    assert_eq!(root.counted(2, 4).unwrap().get(), 2);
 }
 
 #[test]

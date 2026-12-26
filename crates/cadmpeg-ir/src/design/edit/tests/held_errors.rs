@@ -13,9 +13,6 @@ use crate::report::check::{Check, Finding, RuleName};
 use crate::report::Severity;
 use crate::CadIr;
 
-/// The timeline with its rollback before feature 2, so that its current
-/// state, after feature 3, is off the rollback: an Error that no edit below
-/// touches.
 fn off_its_rollback() -> CadIr {
     let mut document = timeline();
     let Container::Ordered { rollback, .. } = &mut document.design.containers[0] else {

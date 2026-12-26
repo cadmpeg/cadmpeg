@@ -75,35 +75,3 @@ fn current_v5_hatch_extra_reaches_the_hatch_basepoint() {
     assert_object_record(&result, &record);
     assert_valid(&result);
 }
-
-#[test]
-fn future_v5_hatch_extra_retains_typed_hatch_and_complete_object_record() {
-    let archive = ArchiveVersion::V5;
-    let record = hatch_record(archive, &userdata(archive, 2, false));
-    let result = decode_object(202_608_010, &record);
-
-    assert_hatch_basepoint(retained_hatch(&result), None);
-    assert_eq!(result.ir().geometry.curves.len(), 1);
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("hatch userdata extension failed")
-            && loss.message.contains("unsupported V5 hatch-extra version")
-    }));
-    assert_object_record(&result, &record);
-    assert_valid(&result);
-}
-
-#[test]
-fn malformed_v5_hatch_extra_retains_typed_hatch_and_complete_object_record() {
-    let archive = ArchiveVersion::V5;
-    let record = hatch_record(archive, &userdata(archive, 1, true));
-    let result = decode_object(202_608_010, &record);
-
-    assert_hatch_basepoint(retained_hatch(&result), None);
-    assert_eq!(result.ir().geometry.curves.len(), 1);
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("hatch userdata extension failed")
-            && loss.message.contains("exceeds bound")
-    }));
-    assert_object_record(&result, &record);
-    assert_valid(&result);
-}

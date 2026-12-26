@@ -42,9 +42,6 @@ fn piece(key: &str, index: u32, ends: [[f64; 2]; 2], reversed: bool) -> Boundary
     }
 }
 
-/// A 40 x 20 rectangle around a 20 x 10 rectangle that the divider `d`
-/// splits into two holes, and a square apart from both. The divider cuts
-/// the inner bottom `b` and top `t` into two pieces each.
 fn entities() -> Vec<SketchEntity<Planar>> {
     vec![
         line("o0", [0.0, 0.0], [40.0, 0.0]),
@@ -63,7 +60,6 @@ fn entities() -> Vec<SketchEntity<Planar>> {
     ]
 }
 
-/// The left hole, clockwise: it runs the divider downwards.
 fn left_hole() -> SketchLoop {
     SketchLoop::Boundary(vec![
         whole("l", true),
@@ -73,7 +69,6 @@ fn left_hole() -> SketchLoop {
     ])
 }
 
-/// The right hole, clockwise: it runs the divider upwards.
 fn right_hole() -> SketchLoop {
     SketchLoop::Boundary(vec![
         whole("d", false),
@@ -83,7 +78,6 @@ fn right_hole() -> SketchLoop {
     ])
 }
 
-/// The outer loop, the two holes, and the square that no operation selects.
 fn loops(holes: [SketchLoop; 2]) -> Vec<SketchLoop> {
     let [left, right] = holes;
     vec![
@@ -102,7 +96,6 @@ fn loop_region(outer: u32, holes: Vec<u32>) -> PickTarget {
     }
 }
 
-/// The sketch of `loops`, and an extrude whose profile picks `target`.
 fn extruding_region(loops: Vec<SketchLoop>, target: PickTarget) -> CadIr {
     let mut ir = sketched();
     ir.design.sketch_entities = entities();
@@ -114,8 +107,6 @@ fn extruding_region(loops: Vec<SketchLoop>, target: PickTarget) -> CadIr {
     ir
 }
 
-/// Writes `ir`, reads it back, and requires that the read repaired nothing
-/// and writes the same text.
 fn written_and_read(ir: &CadIr) -> CadIr {
     let text = ir.to_canonical_json().expect("the document writes");
     let (read, report, _) = CadIr::read(text.as_bytes(), &ReadOptions::default())
@@ -139,7 +130,10 @@ fn profile_target(ir: &CadIr) -> &PickTarget {
 fn loop_findings(ir: &CadIr) -> Vec<String> {
     design_findings(ir)
         .into_iter()
-        .filter(|finding| finding.message.contains("loop"))
+        .filter(|finding| {
+            finding.rule.as_str().starts_with(LOOP_REGION)
+                || finding.rule.as_str().starts_with("design.sketch-loop-")
+        })
         .map(|finding| finding.message)
         .collect()
 }
@@ -209,15 +203,12 @@ fn a_loop_that_no_operation_selects_stays_in_the_inventory() {
 #[test]
 fn a_loop_region_names_each_loop_of_the_inventory_once() {
     let past = extruding_region(loops([left_hole(), right_hole()]), loop_region(0, vec![4]));
-    assert_finding(
-        &past,
-        "names loop 4, which the sketch's loop inventory does not hold",
-    );
+    assert_finding(&past, "design.sketchloopregion-names-no-loop");
     let twice = extruding_region(
         loops([left_hole(), right_hole()]),
         loop_region(1, vec![2, 1]),
     );
-    assert_finding(&twice, "a SketchLoopRegion names loop 1 twice");
+    assert_finding(&twice, "design.sketchloopregion-names-loop-twice");
     let ruled = |ir: &CadIr| {
         design_findings(ir)
             .into_iter()
@@ -245,16 +236,7 @@ fn a_stated_loop_boundary_names_curves_of_its_sketch() {
         PlanarCurve::Point(point(0.0, 0.0)),
         Vec::new(),
     ));
-    assert_finding(
-        &ir,
-        "loop 1 of the sketch's loop inventory states an empty boundary",
-    );
-    assert_finding(
-        &ir,
-        "loop 2 of the sketch's loop inventory names test:design:sketch-entity#start, which is no non-construction curve",
-    );
-    assert_finding(
-        &ir,
-        "a boundary fragment of loop 2 of the sketch's loop inventory has an index that is not below its count",
-    );
+    assert_finding(&ir, "design.sketch-loop-boundary-empty");
+    assert_finding(&ir, "design.sketch-loop-boundary-use-names-no-non");
+    assert_finding(&ir, "design.sketch-loop-boundary-fragment-index-not-below");
 }

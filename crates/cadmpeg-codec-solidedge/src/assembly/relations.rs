@@ -2,22 +2,24 @@
 //! Assembly relations (`docs/formats/solidedge.md` §9.5 to §9.10): the ground,
 //! planar, axial, tangent, angular, point and gear relations between occurrences.
 //!
-//! The `Constraints Collection Object` lists the relation objects. Each ground
-//! relation becomes a grounded `Joint` whose connector frame is the
-//! placement of the grounded occurrence. A ground relation and the state word
-//! of the occurrence (§9.2) state the same fact: where they disagree the
-//! occurrence states no joint and the document adds
-//! `assembly.ground-disagrees`. A document without a relation list holds no
-//! ground relation.
+//! The `Constraints Collection Object` lists the relation objects. A ground
+//! relation and the state word of the occurrence (§9.2) state the same fact:
+//! where they disagree the state word holds and the document adds
+//! `assembly.ground-disagrees`. The relation grounds an occurrence whose state
+//! word is unknown, and places one whose placement does not read. A document
+//! without a relation list holds no ground relation.
 //!
 //! Every relation becomes a record of the native arena `assembly_relations`
 //! with its operand occurrences, the identifier of the pick object of each
-//! operand, its local plane point and normal, its offset or angle, its flag bits and its dimension object. The
-//! placement relations have no typed joint: a typed joint states a frame for
-//! each connector, and the full connector frame is not decoded. A document that
-//! holds such a relation adds `assembly.relation-not-typed` once. A relation
-//! that does not read, a relation list entry that does not read and a constant
-//! word with another value add `assembly.relation-unread`.
+//! operand, its local plane point and normal, its offset or angle, its flag
+//! bits and its dimension object. Active zero-offset planar and 56-byte or
+//! 64-byte axial relations whose placed picks pass geometric verification emit
+//! typed `Coincident` or `Concentric` joints alongside their native records.
+//! Relations that remain native-only add `assembly.relation-not-typed` once
+//! with the reason counts (suppressed, failed geometric verification, non-zero
+//! offset, reference-plane pick, unread controls, unknown state, or relation
+//! kind). A relation that does not read, a relation list entry that does not
+//! read and a constant word with another value add `assembly.relation-unread`.
 //!
 //! Stored lengths are metres and the native record states millimetres.
 
@@ -26,44 +28,45 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    kinds, Construction, ConstructionInput, FrameValue, InputReference, InputRole,
-    Relation as ConstructionRelation, Subject,
+    AxisValue, Construction, PlaneValue, PostStep, Relation as ConstructionRelation,
 };
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind, JointMotion, JointOffset};
-use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
+use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks,
-    PrincipalEntity, Selection, StepRef,
+    Anchor, OrderedSelection, PickContext, PickTarget, Picked, Witness,
 };
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::reference::ReferenceRule;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use serde::Serialize;
 
 use crate::extents::MM_PER_M;
 use crate::layout::{
-    assembly_angular, assembly_angular_operand, assembly_axial, assembly_center_plane,
-    assembly_coordinate_system, assembly_gear, assembly_ground, assembly_planar,
-    assembly_plane_pick, assembly_point, assembly_ratio_value, assembly_rigid_set,
-    assembly_tangent, constraint_entry, constraints_collection, old_constraint_entry,
-    old_constraints_collection,
+    assembly_angular, assembly_angular_operand, assembly_axial, assembly_axial_compact,
+    assembly_axis_pick, assembly_center_plane, assembly_coordinate_system, assembly_gear,
+    assembly_ground, assembly_planar, assembly_plane_pick, assembly_point, assembly_ratio_value,
+    assembly_rigid_set, assembly_tangent, constraint_entry, constraints_collection,
+    old_constraint_entry, old_constraints_collection,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// The class of the object that lists the relations.
-/// Operand slots of one relation group: the offset of its first occurrence
-/// reference, the offset of its first pick identifier, and the slot count.
 type OperandGroup = (usize, Option<usize>, usize);
 
 const COLLECTION_CLASS: &str = "Constraints Collection Object";
-/// The class of a pick object.
 const PICK_CLASS: &str = "CLSID_JMembassy";
+const REF_PLANE_CLASS: &str = "CLSID_JAsmRefPlane";
 const GROUND_CLASS: &str = "CLSID_JAsmGroundConstraint";
 const PLANAR_CLASS: &str = "CLSID_JAsmPlanarConstraint";
 const AXIAL_CLASS: &str = "CLSID_JAsmAxialConstraint";
@@ -98,30 +101,38 @@ fn same_class(class: Option<&str>, canonical: &str) -> bool {
     class.is_some_and(|class| class == canonical || Some(class) == canonical.strip_prefix("CLSID_"))
 }
 
-/// The `u32` words of a relation object that the specification states as `1`.
 const ONE: u32 = 1;
+/// Allowed values of the trailing word of the 56-byte axial relation (§9.7).
+const AXIAL_COMPACT_TAILS: [u32; 3] = [0, 1, 3];
 /// The `u32` word at offset 52 of a tangent relation (§9.7).
 const TANGENT_TAIL: u32 = 4;
 /// The byte of a relation list entry after the object identifier (§9.5).
 const ENTRY_MARK: u8 = 0;
 /// Bit of a planar relation's flags that marks opposed plane normals (§9.7).
 const OPPOSED_FLAG: u32 = 0x2;
+/// Bit of a planar relation's flags that marks a free (floating) offset (§9.7).
+const FREE_OFFSET_FLAG: u32 = 0x4;
 /// High byte of a point relation's flags, the byte a range limit changes (§9.9).
 const POINT_RANGE_BYTE: u32 = 0xFF00_0000;
-/// Largest deviation of a ground relation's placement from the occurrence's.
 const EPS_SAME_PLACEMENT: f64 = 1e-9;
+/// Axis-pick tag bytes that carry both a local point and unit direction (§9.7).
+const AXIS_TAGS: [u8; 2] = [3, 23];
+const EPS_UNIT_VEC: f64 = 1e-4;
+const EPS_PARALLEL_SINE: f64 = 1.414_178_206_592_083e-2;
+const EPS_COINCIDENT_MM: f64 = 1e-3;
+const EPS_ZERO_OFFSET_MM: f64 = 1e-6;
 
-/// The state of an occurrence the relations name.
 pub(super) struct Placed {
     pub(super) occurrence: OccurrenceId,
-    pub(super) transform: Option<Transform>,
+    /// The `CLSID_JSite` object identifier of the referenced document (§9.2).
+    pub(super) site: u32,
+    /// The placement of §9.2, or why it does not read.
+    pub(super) transform: Result<Transform, String>,
     /// Whether the state word of §9.2 says the occurrence is grounded, or
     /// `None` where it states neither value.
     pub(super) grounded: Option<bool>,
 }
 
-/// The occurrences of a document by the object identifier of their
-/// `CLSID_JAsmReference` object.
 pub(super) type Placements = BTreeMap<u32, Placed>;
 
 #[derive(Serialize)]
@@ -143,33 +154,380 @@ struct PlaneRecord {
     normal: [f64; 3],
 }
 
-fn plane_pick(bytes: &[u8]) -> Option<PlaneRecord> {
-    if bytes.len() < assembly_plane_pick::LEN
-        || View::u32_le_at(bytes, assembly_plane_pick::MARKER)? != assembly_plane_pick::MARKER_VALUE
-        || *bytes.get(assembly_plane_pick::TAG)? != assembly_plane_pick::TAG_VALUE
+fn vec3_at(bytes: &[u8], at: usize) -> Option<[f64; 3]> {
+    View::finite_f64s_le_at::<3>(bytes, at)
+}
+
+fn stored_unit(direction: [f64; 3]) -> Option<UnitVector3> {
+    let direction = Vector3::from(direction);
+    ((direction.norm() - 1.0).abs() <= EPS_UNIT_VEC)
+        .then(|| UnitVector3::normalized(direction))
+        .flatten()
+}
+
+/// Header tag and plane-geometry marker inside a `JAsmRefPlane` object (§9.7).
+const ASM_REF_PLANE_TAG: u32 = 0x4101;
+const ASM_REF_PLANE_NAME_UNITS_MAX: usize = 256;
+const ASM_REF_PLANE_HEADER: [u8; 8] = [0x01, 0x19, 0x00, 0x07, 0x00, 0x00, 0x00, 0x0E];
+/// Byte width of the point, normal, and x-axis block following [`ASM_REF_PLANE_HEADER`].
+const ASM_REF_PLANE_FRAME_LEN: usize = 72;
+
+fn asm_ref_plane_pick(bytes: &[u8]) -> Option<PlaneRecord> {
+    if View::u32_le_at(bytes, 8)? != ASM_REF_PLANE_TAG {
+        return None;
+    }
+    let name_units = usize::try_from(View::u32_le_at(bytes, 12)?).ok()?;
+    if name_units > ASM_REF_PLANE_NAME_UNITS_MAX {
+        return None;
+    }
+    let header_at = 16usize.checked_add(name_units.checked_mul(2)?)?;
+    if bytes.get(header_at..header_at.checked_add(ASM_REF_PLANE_HEADER.len())?)?
+        != ASM_REF_PLANE_HEADER
     {
         return None;
     }
-    let vector = |at| {
-        Some([
-            View::f64_le_at(bytes, at)?,
-            View::f64_le_at(bytes, at + 8)?,
-            View::f64_le_at(bytes, at + 16)?,
-        ])
-    };
-    let point: [f64; 3] = vector(assembly_plane_pick::POINT)?;
-    let normal: [f64; 3] = vector(assembly_plane_pick::NORMAL)?;
-    if !point
-        .iter()
-        .chain(normal.iter())
-        .all(|value| value.is_finite())
-    {
+    let frame_at = header_at.checked_add(ASM_REF_PLANE_HEADER.len())?;
+    if bytes.len() < frame_at.checked_add(ASM_REF_PLANE_FRAME_LEN)? {
+        return None;
+    }
+    let point = vec3_at(bytes, frame_at)?;
+    let normal = vec3_at(bytes, frame_at + 24)?;
+    let x_axis = vec3_at(bytes, frame_at + 48)?;
+    let n_unit = stored_unit(normal)?;
+    let x_unit = stored_unit(x_axis)?;
+    if n_unit.as_raw().dot(*x_unit.as_raw()).abs() > EPS_UNIT_VEC {
         return None;
     }
     Some(PlaneRecord {
         point: point.map(|value| value * MM_PER_M),
         normal,
     })
+}
+
+fn plane_pick(bytes: &[u8]) -> Option<PlaneRecord> {
+    if bytes.len() < assembly_plane_pick::LEN
+        || View::u16_le_at(bytes, assembly_plane_pick::MARKER)? != assembly_plane_pick::MARKER_VALUE
+        || *bytes.get(assembly_plane_pick::TAG)? != assembly_plane_pick::TAG_VALUE
+    {
+        return None;
+    }
+    let point = vec3_at(bytes, assembly_plane_pick::POINT)?;
+    let normal = vec3_at(bytes, assembly_plane_pick::NORMAL)?;
+    Some(PlaneRecord {
+        point: point.map(|value| value * MM_PER_M),
+        normal,
+    })
+}
+
+fn axis_pick(bytes: &[u8]) -> Option<LocalPick> {
+    if bytes.len() < assembly_axis_pick::LEN
+        || View::u16_le_at(bytes, assembly_axis_pick::MARKER)? != assembly_axis_pick::MARKER_VALUE
+        || !AXIS_TAGS.contains(bytes.get(assembly_axis_pick::TAG)?)
+    {
+        return None;
+    }
+    let point = vec3_at(bytes, assembly_axis_pick::POINT)?;
+    let direction = vec3_at(bytes, assembly_axis_pick::DIRECTION)?;
+    let point = FinitePoint3::new(Point3::from(point.map(|value| value * MM_PER_M)))?;
+    Some((point, stored_unit(direction)?))
+}
+
+type LocalPick = (FinitePoint3, UnitVector3);
+
+enum TypedRelation {
+    Planar {
+        opposed: bool,
+        offset_mm: Option<f64>,
+        occurrences: [Option<OccurrenceId>; 2],
+        planes: [LocalPick; 2],
+    },
+    Axial {
+        occurrences: [OccurrenceId; 2],
+        axes: [LocalPick; 2],
+    },
+    AxialDistance {
+        occurrences: [OccurrenceId; 2],
+        axes: [LocalPick; 2],
+        distance_mm: f64,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum UntypedReason {
+    Suppressed,
+    UnreadControls,
+    RefPlane,
+    FreeOffset,
+    NonZeroOffset,
+    UnknownState,
+    VerificationFailed(&'static str),
+    OtherKind(&'static str),
+}
+
+fn pick_selection(
+    occurrence: Option<OccurrenceId>,
+    origin: FinitePoint3,
+    direction: UnitVector3,
+) -> OrderedSelection {
+    let pick = Picked {
+        context: occurrence.map(|occ| PickContext::Occurrence([occ].into_iter().collect())),
+        witness: Some(Witness {
+            point: Some(origin),
+            direction: Some(direction),
+            ..Witness::default()
+        }),
+        ..Picked::new(PickTarget::Native { within: None })
+    };
+    OrderedSelection::one(Anchor::Current, pick)
+}
+
+fn plane_connector(
+    occurrence: Option<OccurrenceId>,
+    origin: FinitePoint3,
+    normal: UnitVector3,
+) -> JointConnector {
+    let resolved = PlaneValue {
+        origin,
+        normal,
+        x_axis: ReferenceRule::SOLID_EDGE_PLANE.direction(normal),
+    };
+    if occurrence.is_none() {
+        if let Some((entity, flipped)) = crate::reference_planes::principal_plane_of(&resolved) {
+            let mut construction = Construction::on_pick(
+                Some(ConstructionRelation::Coincident),
+                OrderedSelection::one(
+                    Anchor::Current,
+                    Picked::new(PickTarget::Principal {
+                        entity,
+                        container: None,
+                    }),
+                ),
+                Some(resolved),
+            );
+            if flipped {
+                construction
+                    .after
+                    .push(PostStep::Flip(Dimension::Literal(true)));
+            }
+            return JointConnector::Plane(construction);
+        }
+    }
+    JointConnector::Plane(Construction::on_pick(
+        Some(ConstructionRelation::Coincident),
+        pick_selection(occurrence, origin, normal),
+        Some(resolved),
+    ))
+}
+
+fn joint_id(object: u32) -> FeatureId {
+    FeatureId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "design", "joint"),
+        object,
+    )
+}
+
+fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
+    match typed {
+        TypedRelation::Planar {
+            opposed,
+            offset_mm,
+            occurrences,
+            planes,
+        } => {
+            let mut connectors = Vec::with_capacity(2);
+            for (occurrence, &(origin, normal)) in occurrences.iter().zip(planes) {
+                connectors.push(plane_connector(occurrence.clone(), origin, normal));
+            }
+            let [first, second] = connectors
+                .try_into()
+                .map_err(|_| CodecError::malformed("expected two planar connectors"))?;
+            let offset = match offset_mm {
+                Some(mm) => Some(Dimension::Literal(
+                    Length::new(*mm).ok_or_else(|| CodecError::malformed("non-finite offset"))?,
+                )),
+                None => None,
+            };
+            Ok(Joint {
+                connectors: [first, second],
+                kind: JointKind::Coincident { offset },
+                alignment: Some(if *opposed {
+                    Alignment::Opposed
+                } else {
+                    Alignment::Aligned
+                }),
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })
+        }
+        TypedRelation::Axial { occurrences, axes } => {
+            let mut connectors = Vec::with_capacity(2);
+            for (occurrence, &(origin, direction)) in occurrences.iter().zip(axes) {
+                connectors.push(JointConnector::Axis(Construction::on_pick(
+                    Some(ConstructionRelation::Coincident),
+                    pick_selection(Some(occurrence.clone()), origin, direction),
+                    Some(AxisValue { origin, direction }),
+                )));
+            }
+            let [first, second] = connectors
+                .try_into()
+                .map_err(|_| CodecError::malformed("expected two axial connectors"))?;
+            Ok(Joint {
+                connectors: [first, second],
+                kind: JointKind::Concentric,
+                alignment: None,
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })
+        }
+        TypedRelation::AxialDistance {
+            occurrences,
+            axes,
+            distance_mm,
+        } => {
+            let mut connectors = Vec::with_capacity(2);
+            for (occurrence, &(origin, direction)) in occurrences.iter().zip(axes) {
+                connectors.push(JointConnector::Axis(Construction::on_pick(
+                    Some(ConstructionRelation::Coincident),
+                    pick_selection(Some(occurrence.clone()), origin, direction),
+                    Some(AxisValue { origin, direction }),
+                )));
+            }
+            let [first, second] = connectors
+                .try_into()
+                .map_err(|_| CodecError::malformed("expected two axial connectors"))?;
+            let distance = Dimension::Literal(
+                Length::new(*distance_mm)
+                    .ok_or_else(|| CodecError::malformed("non-finite axial distance"))?,
+            );
+            Ok(Joint {
+                connectors: [first, second],
+                kind: JointKind::Distance {
+                    distance: Some(distance),
+                    limits: None,
+                },
+                alignment: None,
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })
+        }
+    }
+}
+
+fn placed_pick(
+    placements: &Placements,
+    operand: &OperandRecord,
+    (point, direction): LocalPick,
+) -> Result<(Point3, UnitVector3), &'static str> {
+    if operand.reference == 0 && operand.occurrence.is_none() {
+        return Ok((point.get(), direction));
+    }
+    let transform = placements
+        .get(&operand.reference)
+        .and_then(|placed| placed.transform.as_ref().ok().copied())
+        .ok_or("missing occurrence placement")?;
+    transform
+        .apply_point(point.get())
+        .zip(transform.apply_vector(*direction.as_raw()))
+        .and_then(|(point, direction)| {
+            Some((point.get(), UnitVector3::normalized(direction.get())?))
+        })
+        .ok_or("non-finite placed pick")
+}
+
+fn verify_planar(
+    placements: &Placements,
+    operands: &[OperandRecord],
+    opposed: bool,
+    offset_mm: f64,
+) -> Result<TypedRelation, &'static str> {
+    let [first, second] = operands else {
+        return Err("operand count is not two");
+    };
+    if first.occurrence.is_none() && second.occurrence.is_none() {
+        return Err("missing occurrence");
+    }
+    for op in [first, second] {
+        if op.occurrence.is_none() && op.reference != 0 {
+            return Err("missing occurrence");
+        }
+    }
+    let (Some(p1), Some(p2)) = (&first.plane, &second.plane) else {
+        return Err("unreadable plane pick");
+    };
+    let local = |plane: &PlaneRecord| {
+        let normal = stored_unit(plane.normal).ok_or("non-unit plane normal")?;
+        let point = FinitePoint3::new(Point3::from(plane.point)).ok_or("non-finite placed pick")?;
+        Ok::<_, &'static str>((point, normal))
+    };
+    let planes = [local(p1)?, local(p2)?];
+    let placed1 = placed_pick(placements, first, planes[0])?;
+    let placed2 = placed_pick(placements, second, planes[1])?;
+    let stated = if opposed {
+        Sense::Reversed
+    } else {
+        Sense::Forward
+    };
+    let (_, distance) = parallel::planes(placed1, placed2, EPS_PARALLEL_SINE)
+        .filter(|(sense, _)| *sense == stated)
+        .ok_or("plane normal sense mismatch")?;
+    if (distance - offset_mm).abs() > EPS_COINCIDENT_MM {
+        return Err(if offset_mm.abs() <= EPS_ZERO_OFFSET_MM {
+            "non-coplanar planes"
+        } else {
+            "plane offset mismatch"
+        });
+    }
+    let typed_offset = (offset_mm.abs() > EPS_ZERO_OFFSET_MM).then_some(offset_mm);
+    Ok(TypedRelation::Planar {
+        opposed,
+        offset_mm: typed_offset,
+        occurrences: [first.occurrence.clone(), second.occurrence.clone()],
+        planes,
+    })
+}
+
+fn verify_axial(
+    cluster: &Cluster<'_>,
+    placements: &Placements,
+    operands: &[OperandRecord],
+    offset_mm: f64,
+) -> Result<TypedRelation, &'static str> {
+    let [first, second] = operands else {
+        return Err("operand count is not two");
+    };
+    let (Some(occ1), Some(occ2)) = (&first.occurrence, &second.occurrence) else {
+        return Err("missing occurrence");
+    };
+    let local = |operand: &OperandRecord| {
+        operand
+            .pick
+            .and_then(|id| cluster.object(id))
+            .and_then(|object| axis_pick(object.bytes))
+            .ok_or("unreadable axis pick")
+    };
+    let axes = [local(first)?, local(second)?];
+    let placed1 = placed_pick(placements, first, axes[0])?;
+    let placed2 = placed_pick(placements, second, axes[1])?;
+    let (_, distance) =
+        parallel::lines(placed1, placed2, EPS_PARALLEL_SINE).ok_or("non-parallel axes")?;
+    if offset_mm.abs() <= EPS_ZERO_OFFSET_MM {
+        if distance > EPS_COINCIDENT_MM {
+            return Err("non-collinear axes");
+        }
+        Ok(TypedRelation::Axial {
+            occurrences: [occ1.clone(), occ2.clone()],
+            axes,
+        })
+    } else {
+        if (distance - offset_mm).abs() > EPS_COINCIDENT_MM {
+            return Err("axial offset mismatch");
+        }
+        Ok(TypedRelation::AxialDistance {
+            occurrences: [occ1.clone(), occ2.clone()],
+            axes,
+            distance_mm: offset_mm,
+        })
+    }
 }
 
 /// One relation as the native arena states it.
@@ -210,76 +568,18 @@ struct RelationRecord {
     range: Option<bool>,
 }
 
-/// A relation read from its object.
 struct Relation {
     record: RelationRecord,
-    /// The occurrence a ground relation grounds.
     grounded: Option<u32>,
-    /// The placement a ground relation states, where it is a rigid placement.
     frame: Option<Transform>,
-    /// Whether a ground relation states another placement than its occurrence.
+    typed: Option<TypedRelation>,
+    untyped_reason: Option<UntypedReason>,
     mismatch: bool,
-    /// Constant words that hold another value than the specification states.
     notes: Vec<String>,
 }
 
 fn relation_id(object: u32) -> String {
     format!("solidedge:assembly:relation#{object}")
-}
-
-fn ground_connector(
-    frame: Transform,
-    occurrence: Option<OccurrenceId>,
-) -> Result<JointConnector, CodecError> {
-    let resolved = FrameValue::from_transform(&frame);
-    let mut inputs = Vec::new();
-    if let Some(occurrence) = occurrence {
-        inputs.push(ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation: ConstructionRelation::Coincident,
-            }),
-            reference: Some(InputReference::Picks(Selection {
-                at: Anchor::Current,
-                picks: Picks::Named(
-                    Members::new(vec![Picked {
-                        target: PickTarget::Principal {
-                            entity: PrincipalEntity::Frame,
-                            container: None,
-                        },
-                        context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-                            occurrence: StepRef::Occurrence(occurrence),
-                            configuration: None,
-                        }]))),
-                        native: None,
-                        domain: None,
-                        witness: None,
-                        resolved: None,
-                        resolution: None,
-                    }])
-                    .map_err(CodecError::malformed)?,
-                ),
-                native: None,
-            })),
-            value: None,
-            reversed: None,
-        });
-    }
-    Ok(JointConnector::Frame(Construction::<kinds::Frame> {
-        inputs,
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved,
-        resolved_in: BTreeMap::new(),
-    }))
-}
-
-fn joint_id(object: u32) -> FeatureId {
-    FeatureId::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "design", "joint"),
-        object,
-    )
 }
 
 fn word(bytes: &[u8], at: usize) -> Result<u32, String> {
@@ -292,7 +592,6 @@ fn real(bytes: &[u8], at: usize) -> Result<f64, String> {
         .ok_or_else(|| format!("the real at offset {at} is not finite"))
 }
 
-/// Check a constant word. Another value is noted and the relation is kept.
 fn expect_word(bytes: &[u8], at: usize, want: u32, notes: &mut Vec<String>) -> Result<(), String> {
     let found = word(bytes, at)?;
     if found != want {
@@ -321,8 +620,6 @@ fn list_frame(bytes: &[u8], count: usize) -> (Option<usize>, usize, bool) {
     }
 }
 
-/// The identifiers the relation list names. An entry that does not read is
-/// skipped and noted; the entries have a fixed size.
 fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>) -> Vec<u32> {
     let Some(object) = cluster
         .objects()
@@ -410,23 +707,18 @@ fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>)
     ids
 }
 
-/// The occurrence an operand word names.
 fn operand(placements: &Placements, id: u32) -> Result<&Placed, String> {
     placements
         .get(&id)
         .ok_or_else(|| format!("the object {id:#x} is not an occurrence of the document"))
 }
 
-/// The pick object an operand word names.
 fn pick(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<u32, String> {
     let object = cluster
         .object(id)
         .ok_or_else(|| format!("the pick object {id:#x} is not in the cluster"))?;
     if same_class(types.class_name(object.form, object.flags), PICK_CLASS)
-        || same_class(
-            types.class_name(object.form, object.flags),
-            "CLSID_JAsmRefPlane",
-        )
+        || same_class(types.class_name(object.form, object.flags), REF_PLANE_CLASS)
     {
         Ok(id)
     } else {
@@ -476,7 +768,7 @@ fn ground(placements: &Placements, object: &Object<'_>) -> Result<Relation, Stri
         assembly_ground::TRANSLATION,
         assembly_ground::UNIT,
     )?);
-    let mismatch = placed.transform.is_some_and(|transform| {
+    let mismatch = placed.transform.as_ref().is_ok_and(|transform| {
         !frame.is_some_and(|frame| {
             transform.agrees_with(frame, EPS_SAME_PLACEMENT, EPS_SAME_PLACEMENT)
         })
@@ -496,12 +788,13 @@ fn ground(placements: &Placements, object: &Object<'_>) -> Result<Relation, Stri
         },
         grounded: Some(reference),
         frame,
+        typed: None,
+        untyped_reason: None,
         mismatch,
         notes: Vec::new(),
     })
 }
 
-/// The two operands of a planar, axial or tangent relation.
 fn pair(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -515,10 +808,7 @@ fn pair(
     let make_operand = |reference, id| {
         if reference == 0
             && cluster.object(id).is_some_and(|object| {
-                same_class(
-                    types.class_name(object.form, object.flags),
-                    "CLSID_JAsmRefPlane",
-                )
+                same_class(types.class_name(object.form, object.flags), REF_PLANE_CLASS)
             })
         {
             Ok(OperandRecord {
@@ -537,9 +827,13 @@ fn pair(
         make_operand(second, second_pick)?,
     ];
     for (operand, id) in operands.iter_mut().zip([first_pick, second_pick]) {
-        operand.plane = cluster
-            .object(id)
-            .and_then(|object| plane_pick(object.bytes));
+        operand.plane = cluster.object(id).and_then(|object| {
+            if same_class(types.class_name(object.form, object.flags), REF_PLANE_CLASS) {
+                asm_ref_plane_pick(object.bytes)
+            } else {
+                plane_pick(object.bytes)
+            }
+        });
     }
     Ok(operands)
 }
@@ -582,10 +876,14 @@ fn placement(
             record,
             grounded: None,
             frame: None,
+            typed: None,
+            untyped_reason: Some(UntypedReason::UnreadControls),
             mismatch: false,
             notes: Vec::new(),
         });
     }
+    let mut typed = None;
+    let mut untyped_reason = None;
     match class {
         RIGID_CLASS | COORDINATE_CLASS | CENTER_CLASS => {
             let (len, kind, state, groups): (usize, &str, Option<usize>, &[OperandGroup]) =
@@ -718,21 +1016,83 @@ fn placement(
             check_len(bytes, assembly_planar::LEN, "planar relation")?;
             record.operands = pair(cluster, types, placements, bytes)?;
             record.kind = "planar";
-            record.offset = Some(real(bytes, assembly_planar::OFFSET)? * MM_PER_M);
+            let offset_mm = real(bytes, assembly_planar::OFFSET)? * MM_PER_M;
+            record.offset = Some(offset_mm);
             record.suppressed = relation_suppressed(bytes, assembly_planar::ONE, &mut notes)?;
             let flags = word(bytes, assembly_planar::FLAGS)?;
-            record.opposed = Some(flags & OPPOSED_FLAG != 0);
+            let opposed = flags & OPPOSED_FLAG != 0;
+            record.opposed = Some(opposed);
             record.flags = Some(flags);
             record.dimension = Some(word(bytes, assembly_planar::DIMENSION)?);
+            if record.suppressed == Some(true) {
+                untyped_reason = Some(UntypedReason::Suppressed);
+            } else if record
+                .operands
+                .iter()
+                .any(|op| op.reference == 0 && op.plane.is_none())
+            {
+                untyped_reason = Some(UntypedReason::RefPlane);
+            } else if record.suppressed.is_none() {
+                untyped_reason = Some(UntypedReason::UnknownState);
+            } else if flags & FREE_OFFSET_FLAG != 0 {
+                untyped_reason = Some(UntypedReason::FreeOffset);
+            } else {
+                match verify_planar(placements, &record.operands, opposed, offset_mm) {
+                    Ok(verified) => typed = Some(verified),
+                    Err(reason) => untyped_reason = Some(UntypedReason::VerificationFailed(reason)),
+                }
+            }
         }
         AXIAL_CLASS => {
-            check_len(bytes, assembly_axial::LEN, "axial relation")?;
+            let compact = bytes.len() == assembly_axial_compact::LEN;
+            if !compact {
+                check_len(bytes, assembly_axial::LEN, "axial relation")?;
+            }
             record.operands = pair(cluster, types, placements, bytes)?;
             record.kind = "axial";
-            record.offset = Some(real(bytes, assembly_axial::OFFSET)? * MM_PER_M);
-            record.suppressed = relation_suppressed(bytes, assembly_axial::ONE, &mut notes)?;
-            record.flags = Some(word(bytes, assembly_axial::FLAGS)?);
-            expect_word(bytes, assembly_axial::TAIL, ONE, &mut notes)?;
+            let (offset_at, one_at, flags_at, tail_at) = if compact {
+                (
+                    assembly_axial_compact::OFFSET,
+                    assembly_axial_compact::ONE,
+                    assembly_axial_compact::FLAGS,
+                    assembly_axial_compact::TAIL,
+                )
+            } else {
+                (
+                    assembly_axial::OFFSET,
+                    assembly_axial::ONE,
+                    assembly_axial::FLAGS,
+                    assembly_axial::TAIL,
+                )
+            };
+            let offset_mm = real(bytes, offset_at)? * MM_PER_M;
+            record.offset = Some(offset_mm);
+            record.suppressed = relation_suppressed(bytes, one_at, &mut notes)?;
+            record.flags = Some(word(bytes, flags_at)?);
+            if compact {
+                let tail = word(bytes, tail_at)?;
+                if !AXIAL_COMPACT_TAILS.contains(&tail) {
+                    notes.push(format!(
+                        "the word at offset {tail_at} is {tail:#x}, not 0, 1 or 3"
+                    ));
+                }
+            } else {
+                expect_word(bytes, tail_at, ONE, &mut notes)?;
+            }
+            if record.suppressed == Some(true) {
+                untyped_reason = Some(UntypedReason::Suppressed);
+            } else if record.operands.iter().any(|op| op.reference == 0) {
+                untyped_reason = Some(UntypedReason::RefPlane);
+            } else if record.suppressed.is_none() {
+                untyped_reason = Some(UntypedReason::UnknownState);
+            } else if offset_mm < -EPS_ZERO_OFFSET_MM {
+                untyped_reason = Some(UntypedReason::NonZeroOffset);
+            } else {
+                match verify_axial(cluster, placements, &record.operands, offset_mm) {
+                    Ok(verified) => typed = Some(verified),
+                    Err(reason) => untyped_reason = Some(UntypedReason::VerificationFailed(reason)),
+                }
+            }
         }
         _ => {
             check_len(bytes, assembly_tangent::LEN, "tangent relation")?;
@@ -744,10 +1104,19 @@ fn placement(
             expect_word(bytes, assembly_tangent::TAIL, TANGENT_TAIL, &mut notes)?;
         }
     }
+    if typed.is_none() && untyped_reason.is_none() {
+        untyped_reason = Some(if record.suppressed == Some(true) {
+            UntypedReason::Suppressed
+        } else {
+            UntypedReason::OtherKind(record.kind)
+        });
+    }
     Ok(Relation {
         record,
         grounded: None,
         frame: None,
+        typed,
+        untyped_reason,
         mismatch: false,
         notes,
     })
@@ -768,7 +1137,6 @@ fn relation_suppressed(
     Ok(Some(state == 0x8000_0200))
 }
 
-/// One operand group of an angular relation at `at`.
 fn angular_group(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -838,6 +1206,12 @@ fn angular(
         },
         grounded: None,
         frame: None,
+        typed: None,
+        untyped_reason: Some(if suppressed == Some(true) {
+            UntypedReason::Suppressed
+        } else {
+            UntypedReason::OtherKind("angular")
+        }),
         mismatch: false,
         notes,
     })
@@ -867,13 +1241,11 @@ fn read_relation(
     }
 }
 
-/// State the relations of an assembly: a grounded joint per ground relation
-/// and a native record per relation.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     (cluster, types): (&Cluster<'_>, &TypeTable),
-    placements: &Placements,
+    (placements, mirrored_copies): (&Placements, &BTreeSet<u32>),
     root: &cadmpeg_ir::ids::ProductDefinitionId,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
@@ -891,14 +1263,16 @@ pub(super) fn project(
         match read_relation(cluster, types, placements, id) {
             Ok(relation) => {
                 for operand in &relation.record.operands {
-                    if let Some(object) = operand.pick.and_then(|id| cluster.object(id)) {
-                        if same_class(
-                            types.class_name(object.form, object.flags),
-                            "CLSID_JAsmRefPlane",
-                        ) {
-                            losses.push(SolidEdgeLossCode::AssemblyRefPlanePickAssumed.note(
-                                "JAsmRefPlane is read as a reference-plane pick; a zero occurrence reference selects the assembly frame; plane geometry is unread",
-                            ));
+                    if operand.plane.is_none() {
+                        if let Some(object) = operand.pick.and_then(|id| cluster.object(id)) {
+                            if same_class(
+                                types.class_name(object.form, object.flags),
+                                REF_PLANE_CLASS,
+                            ) {
+                                losses.push(SolidEdgeLossCode::AssemblyRefPlanePickAssumed.note(
+                                    "JAsmRefPlane is read as a reference-plane pick; a zero occurrence reference selects the assembly frame; plane geometry is unread",
+                                ));
+                            }
                         }
                     }
                 }
@@ -928,42 +1302,41 @@ pub(super) fn project(
             ))),
         }
     }
-    let grounds: BTreeSet<u32> = relations
-        .iter()
-        .filter_map(|relation| relation.grounded)
-        .collect();
-    let mut disagree = BTreeSet::new();
-    for (reference, placed) in placements {
-        let listed = grounds.contains(reference);
-        if placed.grounded.is_some_and(|grounded| grounded != listed) {
-            disagree.insert(*reference);
-            losses.push(SolidEdgeLossCode::AssemblyGroundDisagrees.note(format!(
-                "occurrence object {reference:#x} {} ground relation and its state word says it \
-                 is {}grounded; it states no grounded joint",
-                if listed { "has a" } else { "has no" },
-                if listed { "not " } else { "" },
-            )));
-        }
-    }
-    let mut roots = Vec::new();
-    let mut jointed = BTreeSet::new();
-    let mut untyped = 0_usize;
+    let mut frames = BTreeMap::new();
+    let mut joints = Vec::new();
+    let mut untyped: BTreeMap<UntypedReason, usize> = BTreeMap::new();
     for relation in &relations {
         ctx.charge_entities(1, "project Solid Edge assembly relation")?;
         let Some(reference) = relation.grounded else {
-            untyped += 1;
+            if let Some(typed) = &relation.typed {
+                joints.push(Feature {
+                    id: joint_id(relation.record.object),
+                    name: None,
+                    suppressed: relation.record.suppressed.map(Dimension::Literal),
+                    definition: FeatureDefinition {
+                        operation: FeatureOperation::Joint(Box::new(typed_joint(typed)?)),
+                        assembly: None,
+                        refine: None,
+                        fuzzy_tolerance: None,
+                    },
+                    placement: None,
+                    component: None,
+                    driven_by: None,
+                    unstated: None,
+                    native_ref: cadmpeg_ir::native::native_record_id(relation.record.id.clone()),
+                });
+                continue;
+            }
+            let reason = relation
+                .untyped_reason
+                .unwrap_or(UntypedReason::OtherKind(relation.record.kind));
+            *untyped.entry(reason).or_default() += 1;
             continue;
         };
-        let Some(placed) = placements.get(&reference) else {
-            continue;
-        };
-        if disagree.contains(&reference) {
-            continue;
-        }
-        if !jointed.insert(reference) {
+        if frames.contains_key(&reference) {
             losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
-                "relation object {:#x} grounds the occurrence object {reference:#x} again; it \
-                 states no second grounded joint",
+                "relation object {:#x} grounds the occurrence object {reference:#x} again; the \
+                 occurrence uses the first ground relation",
                 relation.record.object
             )));
             continue;
@@ -971,101 +1344,96 @@ pub(super) fn project(
         if relation.mismatch {
             losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
                 "the placement of relation object {:#x} differs from the placement of the \
-                 occurrence object {reference:#x}; it states no grounded joint",
+                 occurrence object {reference:#x}; the occurrence keeps its own placement",
                 relation.record.object
             )));
-            continue;
         }
-        let Some(frame) = placed.transform.or(relation.frame) else {
-            losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
-                "neither the occurrence object {reference:#x} nor its ground relation states a \
-                 placement; it states no grounded joint"
-            )));
-            continue;
-        };
-        let joint = Joint {
-            connectors: [
-                ground_connector(frame, None)?,
-                ground_connector(Transform::identity(), Some(placed.occurrence.clone()))?,
-            ],
-            kind: JointKind::Motion {
-                motion: JointMotion::Rigid,
-                axes: None,
-                offset: JointOffset {
-                    x: None,
-                    y: None,
-                    z: None,
-                    angle: None,
-                },
-                limits: Vec::new(),
-                drives: Vec::new(),
-            },
-            alignment: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        };
-        let id = joint_id(relation.record.object);
-        roots.push(cadmpeg_ir::design::refs::Member::Feature(id.clone()));
-        ir.design.features.push(Feature {
-            id,
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::Joint(Box::new(joint)),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
-            native_ref: cadmpeg_ir::native::native_record_id(relation.record.id.clone()),
-        });
+        frames.insert(reference, relation.frame);
     }
-    if !roots.is_empty() {
-        match cadmpeg_ir::design::ids::ContainerId::mint("solidedge:design:assembly-relations#0") {
-            Ok(container) => {
-                ir.design
-                    .containers
-                    .push(cadmpeg_ir::design::container::Container::Ordered {
-                        id: container.clone(),
-                        name: None,
-                        kind: cadmpeg_ir::design::container::OrderedKind::Timeline,
-                        members: roots,
-                        folders: Vec::new(),
-                        rollback: None,
-                        placement: None,
-                    });
-                if let Some(scope) = ir
+    for (reference, placed) in placements {
+        let frame = frames.get(reference);
+        match (placed.grounded, frame.is_some()) {
+            (Some(true), true) | (Some(false), false) => {}
+            (Some(true), false) if mirrored_copies.contains(reference) => {}
+            (Some(grounded), listed) => {
+                losses.push(SolidEdgeLossCode::AssemblyGroundDisagrees.note(format!(
+                    "occurrence object {reference:#x} {} ground relation and its state word says \
+                     it is {}grounded; the state word holds",
+                    if listed { "has a" } else { "has no" },
+                    if grounded { "" } else { "not " },
+                )));
+            }
+            (None, true) => {
+                if let Some(design) = ir
                     .design
                     .scopes
                     .iter_mut()
-                    .find(|scope| &scope.definition == root)
+                    .find(|scope| scope.definition == *root)
+                    .and_then(|scope| scope.occurrences.get_mut(&placed.occurrence))
                 {
-                    scope.roots.push(container);
-                } else {
-                    ir.design.scopes.push(DesignScope {
-                        definition: root.clone(),
-                        roots: vec![container],
-                        unstated: None,
-                        active_configuration: None,
-                        active_arrangements: BTreeSet::new(),
-                        occurrences: BTreeMap::new(),
-                        current: Vec::new(),
-                        unproduced: BTreeSet::new(),
-                    });
+                    design.grounded = Some(true);
                 }
+                losses.push(SolidEdgeLossCode::AssemblyGroundingUnread.note(format!(
+                    "occurrence object {reference:#x} has an unknown grounding state; its ground \
+                     relation grounds it"
+                )));
             }
-            Err(reason) => losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
-                "assembly relation container identity is invalid: {reason}"
-            ))),
+            (None, false) => {
+                losses.push(SolidEdgeLossCode::AssemblyGroundingUnread.note(format!(
+                    "occurrence object {reference:#x} has an unknown grounding state; grounding \
+                     is not transferred"
+                )));
+            }
         }
+        let Err(reason) = &placed.transform else {
+            continue;
+        };
+        let transform = frame.copied().flatten();
+        if let Some(occurrence) = ir
+            .model
+            .occurrences
+            .iter_mut()
+            .find(|occurrence| occurrence.id == placed.occurrence)
+        {
+            occurrence.transform = transform;
+        }
+        losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
+            "the placement of occurrence object {reference:#x} does not read: {reason}; {}",
+            if transform.is_some() {
+                "the occurrence takes the placement of its ground relation"
+            } else {
+                "the occurrence states no placement"
+            }
+        )));
     }
-    if untyped > 0 {
+    if !joints.is_empty() {
+        let group = ContainerId::from(cadmpeg_ir::ids::Identity::compose(
+            &cadmpeg_ir::identity_namespace!("solidedge", "design", "assembly-relations"),
+            0,
+        ));
+        ir.add_scope_group(root, group, joints);
+    }
+    let total_untyped: usize = untyped.values().sum();
+    if total_untyped > 0 {
+        let mut details = Vec::new();
+        for (reason, count) in untyped {
+            let label = match reason {
+                UntypedReason::Suppressed => format!("{count} suppressed"),
+                UntypedReason::UnreadControls => format!("{count} with unread control bytes"),
+                UntypedReason::RefPlane => format!("{count} using a reference plane"),
+                UntypedReason::FreeOffset => format!("{count} with free offset"),
+                UntypedReason::NonZeroOffset => format!("{count} with non-zero offset"),
+                UntypedReason::UnknownState => format!("{count} with unknown relation state"),
+                UntypedReason::VerificationFailed(check) => {
+                    format!("{count} failed geometric verification ({check})")
+                }
+                UntypedReason::OtherKind(kind) => format!("{count} {kind}"),
+            };
+            details.push(label);
+        }
         losses.push(SolidEdgeLossCode::AssemblyRelationNotTyped.note(format!(
-            "{untyped} placement relation(s) are kept as native records only: a typed joint \
-             needs a frame for each connector and the complete connector frame is not decoded"
+            "{total_untyped} placement relation(s) are kept as native records only: {}",
+            details.join("; ")
         )));
     }
     if relations.is_empty() {

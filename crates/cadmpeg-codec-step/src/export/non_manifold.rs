@@ -4,13 +4,6 @@
 use cadmpeg_ir::topology::{Coedge, Sense};
 use std::collections::{HashMap, VecDeque};
 
-/// Forward and reversed use pairs of the coedges of one edge.
-///
-/// The coedges are taken in `radial_next` ring order when that walk visits
-/// exactly them, else in the given order. From the first reversed coedge on,
-/// each coedge pairs with the oldest unpaired coedge of the opposite sense, so
-/// in an alternating ring each reversed coedge pairs with its successor.
-/// Returns `None` when the forward and reversed counts differ.
 pub(super) fn use_pairs<'a>(coedges: &[&'a Coedge]) -> Option<Vec<[&'a Coedge; 2]>> {
     let forward = coedges
         .iter()

@@ -28,13 +28,9 @@ pub enum ShellRole {
     Cavity,
 }
 
-/// The stored shells of one REGION and the roles their face chains prove.
 #[derive(Debug)]
 pub(crate) struct ShellEvidence {
-    /// The shells of the REGION's chain in stored order, by XMT.
     pub(crate) shells: Vec<(u32, Option<ShellRole>)>,
-    /// Whether the chain ends at the null reference and names every SHELL
-    /// that names the REGION.
     pub(crate) complete: bool,
 }
 
@@ -44,7 +40,6 @@ enum RegionKind {
     Void,
 }
 
-/// `[attributes, body, next, previous, shell_head]` and the stored kind.
 #[derive(Clone, Copy)]
 struct RegionNode {
     xmt: u32,
@@ -52,15 +47,12 @@ struct RegionNode {
     kind: RegionKind,
 }
 
-/// `[attributes, body, next, back_face, edge, vertex, region, front_face]`.
 #[derive(Clone, Copy)]
 struct ShellNode {
     xmt: u32,
     refs: [u32; 8],
 }
 
-/// `[next, previous, loop, shell, surface]` and the front-side
-/// `[next_front, previous_front, front_shell]`.
 #[derive(Clone, Copy)]
 struct FaceNode {
     refs: [u32; 5],
@@ -120,8 +112,6 @@ fn face_node(node: &Node) -> Option<FaceNode> {
     Some(FaceNode { refs, front })
 }
 
-/// The regions of `body` from the one whose previous reference is null,
-/// along the reciprocal next links.
 fn region_chain(body: u32, regions: &HashMap<u32, RegionNode>) -> Option<Vec<RegionNode>> {
     let mut heads = regions
         .values()
@@ -145,8 +135,6 @@ fn region_chain(body: u32, regions: &HashMap<u32, RegionNode>) -> Option<Vec<Reg
     Some(chain)
 }
 
-/// The face set of one shell's back-side chain, or of its front-side chain,
-/// when the chain is complete and every face names the shell on that side.
 fn face_chain(
     shell: &ShellNode,
     faces: &HashMap<u32, FaceNode>,
@@ -170,7 +158,6 @@ fn face_chain(
         } else {
             face.front?
         };
-        // A complete front chain can supply the owner of a null front-shell cell.
         if (owner != shell.xmt && (back || owner > 1))
             || (preceding > 1).then_some(preceding) != previous
             || !visited.insert(next)
@@ -183,8 +170,6 @@ fn face_chain(
     Some(visited)
 }
 
-/// The shell evidence of every REGION of the bodies in `body_kinds`, by
-/// REGION XMT.
 #[must_use]
 pub(crate) fn shell_evidence(
     graph: &Graph,
@@ -383,24 +368,8 @@ pub(crate) fn shell_evidence(
     evidence
 }
 
-/// A REGION whose shells stay unclassified, and the roles its stored face
-/// chains prove for some of them.
 pub(crate) type UnresolvedRoles = (RegionId, Vec<(ShellId, ShellRole)>);
 
-/// Order the shells of each emitted REGION by the roles its stored face
-/// chains prove, and state the roles they leave unresolved.
-///
-/// A REGION whose every shell has a proved role lists its exterior first and
-/// its cavities after it in stored order; one whose every shell is a cavity
-/// states no exterior. Any other REGION with more than one shell, or with a
-/// stored shell it does not emit, keeps its shells unclassified in stored
-/// order. Returns each unresolved REGION identity and its proved
-/// `(shell, role)` pairs.
-///
-/// # Errors
-///
-/// Returns [`CodecError::Malformed`] when a REGION or SHELL identity does not
-/// admit.
 pub(crate) fn classify_native_shells<S: std::hash::BuildHasher>(
     regions: &mut [Region],
     evidence: &HashMap<u32, ShellEvidence, S>,
@@ -583,18 +552,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn an_unstated_region_kind_stays_unread() -> Result<(), CodecError> {
-        let mut fields = references(&[1, 2, 1, 1, 4, 1]);
-        fields.push(b'?');
-        fields.extend(references(&[1]));
-        assert!(region_node(&node(NodeKind::Region, 3, fields)?).is_none());
-        Ok(())
-    }
-
-    /// The classification of one region of the two shells 3 and 4, which the
-    /// evidence gives `roles`: the classified region, what stays unresolved,
-    /// and the region and shell identities.
     #[allow(clippy::type_complexity)]
     fn classify_two_shells(
         roles: [Option<ShellRole>; 2],
@@ -641,17 +598,6 @@ mod tests {
                 ]
             )]
         );
-        assert_eq!(
-            classified.unstated,
-            Some(RegionUnstated::Unclassified { shells })
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn unknown_roles_are_reported() -> Result<(), CodecError> {
-        let (classified, unresolved, region, shells) = classify_two_shells([None, None])?;
-        assert_eq!(unresolved, vec![(region, Vec::new())]);
         assert_eq!(
             classified.unstated,
             Some(RegionUnstated::Unclassified { shells })

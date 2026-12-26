@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Round-trip coverage for reflected/similarity placements and occurrence INVISIBILITY.
+//! Round-trip coverage for reflected/similarity occurrence placements and occurrence INVISIBILITY.
 
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_test_support::assembly::{part_definition, translation};
@@ -74,12 +75,12 @@ fn writer_emits_and_roundtrips_reflected_assembly_occurrence() {
         "{:#?}",
         report.losses
     );
+    assert_eq!(losses(&report, StepLossCode::PlacementOperator), 1);
     assert!(
         text.contains("CARTESIAN_TRANSFORMATION_OPERATOR_3D"),
         "{text}"
     );
 
-    // Every emitted CARTESIAN_TRANSFORMATION_OPERATOR_3D must belong to a SHAPE_REPRESENTATION's items.
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let (exchange, _) = parse_step(text.as_bytes(), &ctx).expect("valid STEP exchange");
     let (cto_id, _) = exchange
@@ -120,34 +121,7 @@ fn writer_emits_and_roundtrips_reflected_assembly_occurrence() {
 }
 
 #[test]
-fn writer_emits_and_roundtrips_reflected_body_placement() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    ir.geometry.bodies[0].transform = Some(mirror_x_with_translation(12.0, 0.0, 0.0));
-
-    let (text, report) = written_step(&ir, StepSchema::Ap242Edition3);
-    assert_eq!(
-        losses(&report, StepLossCode::BodyNonRigidTransform),
-        0,
-        "{:#?}",
-        report.losses
-    );
-    assert!(text.contains("MAPPED_ITEM"), "{text}");
-    assert!(
-        text.contains("CARTESIAN_TRANSFORMATION_OPERATOR_3D"),
-        "{text}"
-    );
-
-    let decoded = decode_source(text);
-    let rows = decoded.ir().geometry.bodies[0]
-        .transform
-        .expect("reflected body transform")
-        .rows();
-    assert!((rows[0][0] + 1.0).abs() <= 1.0e-9);
-    assert!((rows[0][3] - 12.0).abs() <= 1.0e-9);
-}
-
-#[test]
-fn writer_emits_and_roundtrips_uniform_scaled_similarity_occurrence_and_body() {
+fn a_scaled_occurrence_keeps_its_placement_and_a_scaled_body_states_its_image() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.bodies[0].transform = Some(uniform_scale_with_translation(2.5, 3.0, 0.0, 0.0));
     let body = ir.geometry.bodies[0].id.clone();
@@ -193,16 +167,19 @@ fn writer_emits_and_roundtrips_uniform_scaled_similarity_occurrence_and_body() {
         .rows();
     assert!((occ_rows[0][0] - 2.0).abs() <= 1.0e-9);
     assert!((occ_rows[0][3] - 10.0).abs() <= 1.0e-9);
-    let body_rows = decoded.ir().geometry.bodies[0]
-        .transform
-        .expect("scaled body transform")
-        .rows();
-    assert!((body_rows[0][0] - 2.5).abs() <= 1.0e-9);
-    assert!((body_rows[0][3] - 3.0).abs() <= 1.0e-9);
+    let geometry = &decoded.ir().geometry;
+    assert_eq!(geometry.bodies[0].transform, None);
+    let reach = |axis: fn(Point3) -> f64| {
+        (geometry.points.iter())
+            .map(|point| axis(point.position().get()))
+            .fold(f64::NEG_INFINITY, f64::max)
+    };
+    assert!((reach(|point| point.x) - 28.0).abs() <= 1.0e-9);
+    assert!((reach(|point| point.y) - 25.0).abs() <= 1.0e-9);
 }
 
 #[test]
-fn writer_rejects_reflected_occurrence_and_body_on_ap203_edition_1() {
+fn ap203_edition_1_omits_a_reflected_occurrence_and_holds_a_reflected_body() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.bodies[0].transform = Some(mirror_x_with_translation(12.0, 0.0, 0.0));
     let body = ir.geometry.bodies[0].id.clone();
@@ -230,7 +207,7 @@ fn writer_rejects_reflected_occurrence_and_body_on_ap203_edition_1() {
         losses(&report, StepLossCode::OccurrencePlacementNotRigid),
         1
     );
-    assert_eq!(losses(&report, StepLossCode::BodyNonRigidTransform), 1);
+    assert_eq!(losses(&report, StepLossCode::BodyNonRigidTransform), 0);
 }
 
 #[test]

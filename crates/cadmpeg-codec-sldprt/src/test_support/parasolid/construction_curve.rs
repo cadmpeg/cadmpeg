@@ -9,8 +9,6 @@ pub(crate) fn stream(points_mm: &[[f64; 3]]) -> Vec<u8> {
     wrapped(&linear_spline_body(points_mm))
 }
 
-/// A construction curve of `degree` whose distinct knots are `knots`, each
-/// repeated as `multiplicities` states.
 pub(crate) fn stream_spline(
     points_mm: &[[f64; 3]],
     degree: u16,
@@ -21,5 +19,9 @@ pub(crate) fn stream_spline(
 }
 
 fn wrapped(body: &[u8]) -> Vec<u8> {
-    super::parasolid_with_body("construction curve", "SCH_3201255_32001_13006", body)
+    super::parasolid_with_body(
+        ": TRANSMIT FILE created by test",
+        "SCH_3201255_32001_13006",
+        body,
+    )
 }

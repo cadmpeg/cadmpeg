@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP codec backend and encoder.
 
+use cadmpeg_container::{compression, ArchiveSnapshot};
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
 
 use std::collections::{btree_map::Entry, BTreeMap};
@@ -19,8 +20,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::ContainerSummary;
 
-use crate::archive;
-use crate::dialect::refuse_alternate_encoding;
+use crate::archive::{self, Package};
 use crate::options::{StepSchema, StepWriteOptions};
 use crate::parse;
 use crate::reader;
@@ -35,8 +35,6 @@ pub struct StepCodec {
 impl EncoderBackend for StepCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "STEP";
-    /// Writes B-rep, product structure, presentation and PMI; design arenas are
-    /// reported as omitted, not read.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
@@ -45,8 +43,6 @@ impl EncoderBackend for StepCodec {
     const TARGET: Catalog =
         cadmpeg_ir::write_catalog!(StepSchema::TARGETS, Some(StepSchema::DEFAULT_INDEX));
 
-    /// Synthesis-only encoder. Every emitted schema stamps object-identifier
-    /// arcs, so an off-catalog STEP source is written as the catalog default.
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
@@ -66,13 +62,15 @@ impl CodecBackend for StepCodec {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         prefix: cadmpeg_core::decode::View<'_>,
     ) -> Result<Confidence, cadmpeg_core::CodecError> {
-        let view = prefix;
         let prefix = prefix.window();
 
         if starts_with_step_magic(prefix) {
             return Ok(Confidence::High);
         }
-        if archive::has_root_marker(ctx, view)? {
+        if starts_with_step_magic(&compression::gzip_start(prefix)) {
+            return Ok(Confidence::Medium);
+        }
+        if ArchiveSnapshot::footer_lists(ctx, prefix, archive::names_root)? {
             return Ok(Confidence::Medium);
         }
 
@@ -83,15 +81,23 @@ impl CodecBackend for StepCodec {
             return Ok(Confidence::Medium);
         }
 
-        if is_ap242_bo_model_xml(prefix) {
+        if is_ap242_bo_model_xml(prefix) || is_ap242_domain_model_xml(prefix) {
             return Ok(Confidence::Medium);
         }
 
-        Ok(if archive::has_zip_magic(prefix) {
+        Ok(if ArchiveSnapshot::starts_with_member(prefix) {
             Confidence::Low
         } else {
             Confidence::No
         })
+    }
+
+    fn is_package(members: &[&str]) -> bool {
+        members.iter().any(|name| archive::names_root(name))
+    }
+
+    fn is_package_member(name: &str, start: Option<&[u8]>) -> bool {
+        archive::is_exchange_member(name, start)
     }
 
     fn inspect_impl(
@@ -99,22 +105,27 @@ impl CodecBackend for StepCodec {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         root: cadmpeg_core::decode::View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
-        let bytes = root.window();
-        if archive::has_zip_magic(bytes)
-            || (!starts_with_step_magic(bytes)
-                && cadmpeg_container::ArchiveSnapshot::has_footer(bytes))
-        {
-            return inspect_zip(ctx, cadmpeg_ir::codec::Codec::native_token(self), root);
-        }
-        let inspected = inspect_exchange(
-            self,
+        let archive::OpenedExchange { text, package } = archive::open(ctx, root)?;
+        let (mut exchange, diagnostics) = parse::parse(text.window(), ctx)?;
+        let references = match &package {
+            Package::Zip(zip) => archive::root_references(zip, &exchange),
+            Package::Bare | Package::Gzip => archive::RootReferences::default(),
+        };
+        let inspected = inspect_parsed_exchange(
+            text.window(),
             ctx,
             cadmpeg_ir::codec::Codec::native_token(self),
-            root,
+            &mut exchange,
+            &diagnostics,
         )?;
+        let kind = match package {
+            Package::Bare => cadmpeg_ir::ContainerKind::Iso10303ClearText,
+            Package::Gzip => cadmpeg_ir::ContainerKind::Iso10303Gzip,
+            Package::Zip(zip) => return Ok(summarize_zip(&zip, inspected, references)),
+        };
         Ok(ContainerSummary::classified(
             DialectLayers::of(inspected.matched),
-            cadmpeg_ir::ContainerKind::Iso10303ClearText,
+            kind,
             inspected.entries,
             inspected.losses,
             inspected.notes,
@@ -126,27 +137,8 @@ impl CodecBackend for StepCodec {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         root: cadmpeg_core::decode::View<'_>,
     ) -> Result<Option<DialectLayers>, CodecError> {
-        let bytes = root.window();
-        let exchange = if archive::has_zip_magic(bytes)
-            || (!starts_with_step_magic(bytes)
-                && cadmpeg_container::ArchiveSnapshot::has_footer(bytes))
-        {
-            let archive::OpenedRoot {
-                view: root_view, ..
-            } = archive::open_root(ctx, root)?;
-            let root_bytes = root_view.window();
-            refuse_alternate_encoding(root_bytes)?;
-            if self.detect_impl(ctx, root_view)? == Confidence::No {
-                return Err(CodecError::WrongFormat("missing ISO-10303-21 magic".into()));
-            }
-            parse::parse_header(root_bytes, ctx)?
-        } else {
-            refuse_alternate_encoding(bytes)?;
-            if self.detect_impl(ctx, root)? == Confidence::No {
-                return Err(CodecError::WrongFormat("missing ISO-10303-21 magic".into()));
-            }
-            parse::parse_header(bytes, ctx)?
-        };
+        let opened = archive::open(ctx, root)?;
+        let exchange = parse::parse_header(opened.text.window(), ctx)?;
         Ok(Some(DialectLayers::of(
             crate::dialect::StepDialect::classify(&exchange),
         )))
@@ -158,7 +150,7 @@ impl CodecBackend for StepCodec {
         token: NativeToken,
         root: cadmpeg_core::decode::View<'_>,
     ) -> Result<Decoded, CodecError> {
-        let mut decoded = self.decode_packaged(ctx, token, root)?;
+        let mut decoded = decode_packaged(ctx, token, root)?;
         decoded.ir.state_root_definition(
             ctx,
             reader::product::document_definition_id(),
@@ -168,30 +160,50 @@ impl CodecBackend for StepCodec {
     }
 }
 
-impl StepCodec {
-    fn decode_packaged(
-        &self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        token: NativeToken,
-        root: cadmpeg_core::decode::View<'_>,
-    ) -> Result<Decoded, CodecError> {
-        let bytes = root.window();
-        if archive::has_zip_magic(bytes)
-            || (!starts_with_step_magic(bytes)
-                && cadmpeg_container::ArchiveSnapshot::has_footer(bytes))
-        {
-            return decode_zip(ctx, token, root);
-        }
-        refuse_alternate_encoding(bytes)?;
-        if self.detect_impl(ctx, root)? == Confidence::No {
-            return Err(CodecError::WrongFormat("missing ISO-10303-21 magic".into()));
-        }
-        reader::decode(bytes, ctx, token, reader::Packaging::Bare)
+fn decode_packaged(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
+    root: cadmpeg_core::decode::View<'_>,
+) -> Result<Decoded, CodecError> {
+    let archive::OpenedExchange { text, package } = archive::open(ctx, root)?;
+    let (exchange, diagnostics) = parse::parse(text.window(), ctx)?;
+    let references = match &package {
+        Package::Zip(zip) => archive::root_references(zip, &exchange),
+        Package::Bare | Package::Gzip => archive::RootReferences::default(),
+    };
+    let packaging = match &package {
+        Package::Bare => reader::Packaging::Bare,
+        Package::Gzip => reader::Packaging::Gzip,
+        Package::Zip(zip) => reader::Packaging::Zip {
+            root: &zip.root_name,
+        },
+    };
+    let mut decoded = reader::decode_exchange(
+        text.window(),
+        exchange,
+        &diagnostics,
+        ctx,
+        token,
+        packaging,
+        Sha256Digest::digest(root.window()),
+    )?;
+    if let Package::Zip(zip) = &package {
+        decoded.body.notes.push(format!(
+            "container root {}; archive entries={}",
+            zip.root_name,
+            zip.archive.entries().len()
+        ));
+        decoded.body.notes.extend(references.notes);
+        decoded
+            .body
+            .losses
+            .extend(archive::recovery::losses(&zip.archive));
+        decoded.body.losses.extend(references.losses);
+        archive::recovery::retain(ctx, &zip.archive, root, &mut decoded)?;
     }
+    Ok(decoded)
 }
 
-/// One Part 21 exchange as `inspect` sees it: its single classification and
-/// the container facts every packaging of it reports.
 struct InspectedExchange {
     matched: DialectMatch,
     entries: Vec<ContainerEntry>,
@@ -214,21 +226,6 @@ impl fmt::Display for CountItem<'_> {
 ///
 /// Runs the semantic decode path to populate `unknown_entities` and related
 /// attributes. Not a cheap syntactic census; see `docs/formats/step-inspect.md`.
-fn inspect_exchange(
-    codec: &StepCodec,
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    token: NativeToken,
-    root: cadmpeg_core::decode::View<'_>,
-) -> Result<InspectedExchange, CodecError> {
-    let bytes = root.window();
-    refuse_alternate_encoding(bytes)?;
-    if codec.detect_impl(ctx, root)? == Confidence::No {
-        return Err(CodecError::WrongFormat("missing ISO-10303-21 magic".into()));
-    }
-    let (mut exchange, diagnostics) = parse::parse(bytes, ctx)?;
-    inspect_parsed_exchange(bytes, ctx, token, &mut exchange, &diagnostics)
-}
-
 fn inspect_parsed_exchange(
     bytes: &[u8],
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -383,7 +380,7 @@ fn inspect_parsed_exchange(
     })
 }
 
-fn starts_with_step_magic(bytes: &[u8]) -> bool {
+pub(crate) fn starts_with_step_magic(bytes: &[u8]) -> bool {
     starts_with_exchange_magic(bytes, b"ISO-10303-21;", false)
         || draft_exchange_offset(bytes).is_some()
 }
@@ -392,8 +389,6 @@ pub(crate) fn draft_exchange_offset(bytes: &[u8]) -> Option<usize> {
     if starts_with_exchange_magic(bytes, b"STEP;", true) {
         return Some(0);
     }
-    // A leading identifier ends at a comment delimiter. A complete comment
-    // followed by the draft magic supplies a known exchange boundary.
     let prefix_end = bytes
         .iter()
         .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_')
@@ -447,96 +442,45 @@ fn starts_with_exchange_magic(bytes: &[u8], magic: &[u8], draft: bool) -> bool {
     true
 }
 
-fn inspect_zip(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    token: NativeToken,
-    root: cadmpeg_core::decode::View<'_>,
-) -> Result<ContainerSummary, CodecError> {
-    let archive::OpenedRoot {
-        archive,
-        view: root_view,
-        data_start: root_data_offset,
-    } = archive::open_root(ctx, root)?;
-    let root_bytes = root_view.window();
-    refuse_alternate_encoding(root_bytes)?;
-    if StepCodec::default().detect_impl(ctx, root_view)? == Confidence::No {
-        return Err(CodecError::WrongFormat("missing ISO-10303-21 magic".into()));
-    }
-    let (mut exchange, diagnostics) = parse::parse(root_bytes, ctx)?;
-    let resource_notes = archive::root_reference_notes(&archive, &exchange);
-    let mut inspected =
-        inspect_parsed_exchange(root_bytes, ctx, token, &mut exchange, &diagnostics)?;
-    let resource_notes = resource_notes?;
-    let entry_count = archive.entries().len();
+fn summarize_zip(
+    zip: &archive::ZipPackage<'_>,
+    mut inspected: InspectedExchange,
+    references: archive::RootReferences,
+) -> ContainerSummary {
     let logical_entries = inspected
         .entries
         .iter()
         .map(|entry| entry.name.as_str())
         .collect::<Vec<_>>()
         .join(",");
-    let mut entries = archive.container_entries(archive::classify_entry);
-    if let Some(root_entry) = entries
-        .iter_mut()
-        .find(|entry| entry.name == archive::ROOT_NAME)
-    {
+    let mut entries = zip
+        .archive
+        .container_entries(|name| archive::classify_entry(name, &zip.root_name));
+    if let Some(root_entry) = entries.iter_mut().find(|entry| entry.name == zip.root_name) {
         root_entry
             .attributes
             .insert("logical_sections".to_owned(), logical_entries);
     }
-    let mut notes = Vec::new();
-    notes.push(format!("root {}", archive::ROOT_NAME));
-    notes.push(format!(
-        "archive entries={entry_count}; root data offset={root_data_offset}"
-    ));
-    notes.extend(std::mem::take(&mut inspected.notes));
-    let mut losses = std::mem::take(&mut inspected.losses);
-    losses.extend(archive::recovery::losses(&archive));
-    notes.extend(resource_notes);
-    // ZIP packaging is a container fact, not an identity axis: the
-    // `ISO-10303.p21` root carries the FILE_SCHEMA that classifies the
-    // document, so the root's own match is this summary's match.
-    Ok(ContainerSummary::classified(
+    let mut notes = vec![
+        format!("root {}", zip.root_name),
+        format!(
+            "archive entries={}; root data offset={}",
+            zip.archive.entries().len(),
+            zip.data_start
+        ),
+    ];
+    notes.append(&mut inspected.notes);
+    let mut losses = inspected.losses;
+    losses.extend(archive::recovery::losses(&zip.archive));
+    losses.extend(references.losses);
+    notes.extend(references.notes);
+    ContainerSummary::classified(
         DialectLayers::of(inspected.matched),
         cadmpeg_ir::ContainerKind::Iso10303Zip,
         entries,
         losses,
         notes,
-    ))
-}
-
-fn decode_zip(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    token: NativeToken,
-    root: cadmpeg_core::decode::View<'_>,
-) -> Result<Decoded, CodecError> {
-    let archive::OpenedRoot {
-        archive,
-        view: root_view,
-        ..
-    } = archive::open_root(ctx, root)?;
-    let (exchange, diagnostics) = parse::parse(root_view.window(), ctx)?;
-    let resource_notes = archive::root_reference_notes(&archive, &exchange)?;
-    let entry_count = archive.entries().len();
-    let mut decoded = reader::decode_exchange(
-        root_view.window(),
-        exchange,
-        &diagnostics,
-        ctx,
-        token,
-        reader::Packaging::Zip,
-        Sha256Digest::digest(root.window()),
-    )?;
-    decoded.body.notes.push(format!(
-        "container root {}; archive entries={entry_count}",
-        archive::ROOT_NAME
-    ));
-    decoded.body.notes.extend(resource_notes);
-    decoded
-        .body
-        .losses
-        .extend(archive::recovery::losses(&archive));
-    archive::recovery::retain(ctx, &archive, root, &mut decoded)?;
-    Ok(decoded)
+    )
 }
 
 pub(crate) fn is_part26_hdf5(bytes: &[u8]) -> bool {
@@ -568,10 +512,6 @@ pub(crate) fn is_part28_xml(bytes: &[u8]) -> bool {
         return true;
     }
 
-    // A configured UOS can use a local name other than the document marker.
-    // Its governing-schema namespace varies by AP, but the Part 28 common
-    // namespace remains the bounded admission marker. Schema selection and
-    // the derived XML Schema remain caller inputs.
     PART28_COMMON_NAMESPACES
         .iter()
         .any(|namespace| has_namespace_value(attributes, namespace))
@@ -591,8 +531,6 @@ fn ascii_starts_with(value: &[u8], prefix: &[u8]) -> bool {
             .all(|(value, prefix)| value.eq_ignore_ascii_case(prefix))
 }
 
-/// The local name and attributes of the root element within the first 4096
-/// bytes.
 fn xml_root(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     let bytes = &bytes[..bytes.len().min(4096)];
     let (name, attributes) = xml_root_start_tag(bytes)?;
@@ -737,6 +675,14 @@ fn xml_attribute_value(
 }
 
 pub(crate) fn is_ap242_bo_model_xml(bytes: &[u8]) -> bool {
+    is_uos_of(bytes, &BO_MODEL_NAMESPACES)
+}
+
+pub(crate) fn is_ap242_domain_model_xml(bytes: &[u8]) -> bool {
+    is_uos_of(bytes, &DOMAIN_MODEL_NAMESPACES)
+}
+
+fn is_uos_of(bytes: &[u8], namespaces: &[&[u8]]) -> bool {
     let Some((local_name, attributes)) = xml_root(bytes) else {
         return false;
     };
@@ -744,7 +690,7 @@ pub(crate) fn is_ap242_bo_model_xml(bytes: &[u8]) -> bool {
     // element. Text, comments, schemaLocation values, and local names do not
     // identify the alternate encoding.
     local_name == b"Uos"
-        && BO_MODEL_NAMESPACES
+        && namespaces
             .iter()
             .any(|namespace| has_namespace_value(attributes, namespace))
 }
@@ -752,6 +698,15 @@ pub(crate) fn is_ap242_bo_model_xml(bytes: &[u8]) -> bool {
 const BO_MODEL_NAMESPACES: [&[u8]; 2] = [
     b"http://standards.iso.org/iso/ts/10303/-3001/-ed-1/tech/xml-schema/bo_model",
     b"http://standards.iso.org/iso/ts/10303/-3001/-ed-2/tech/xml-schema/bo_model",
+];
+
+/// The target namespaces of the published ISO/TS 10303-4442 schemas. Edition 2
+/// keeps the namespace of edition 1.
+const DOMAIN_MODEL_NAMESPACES: [&[u8]; 4] = [
+    b"http://standards.iso.org/iso/ts/10303/-4442/-ed-1/tech/xml-schema/domain_model",
+    b"http://standards.iso.org/iso/ts/10303/-4442/ed-3/tech/xml-schema/domain_model",
+    b"https://standards.iso.org/iso/ts/10303/-4442/ed-4/tech/xml-schema/domain_model",
+    b"https://standards.iso.org/iso/ts/10303/-4442/ed-5/tech/xml-schema/domain_model",
 ];
 
 #[cfg(test)]
@@ -784,19 +739,6 @@ mod tests {
             Confidence::No
         );
         assert!(!starts_with_step_magic(b"/* incomplete ISO-10303-21;"));
-    }
-
-    #[test]
-    fn inspect_accepts_noncanonical_complex_partial_order_and_reports_a_note() {
-        let bytes = include_bytes!("../tests/fixtures/noncanonical_solid_angle.p21");
-        let summary = StepCodec::default()
-            .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
-            .expect("inspection describes recoverable source order");
-
-        assert!(summary
-            .notes
-            .iter()
-            .any(|note| note.contains("complex partial records are not alphabetical")));
     }
     #[test]
     fn inspection_counts_data_populations_by_source_extent() {

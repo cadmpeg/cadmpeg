@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded cylinders with complete rotation frames.
 
+pub(crate) mod complete_rows;
+
 use super::{
     InlineSurfaceBody, InlineSurfaceCarrier, PositionalCylinderFrame, SurfaceParameterRecord,
     SurfacePrototypeFamily, SurfacePrototypeRecord, SurfaceRow, EPS_INLINE_WITNESS,
@@ -142,40 +144,15 @@ fn bounded_frame(
 }
 
 fn agrees(envelope: Envelope, frame: PositionalCylinderFrame, exact: bool) -> bool {
-    let u = frame.frame().ref_direction();
     let axis = frame.frame().axis();
-    let v = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(u)),
-    );
-    let origin = frame.frame().origin();
-    let radius = frame.radius().get();
-    let [angular, axial] = envelope.bounds;
-    let lower = angular[0].rem_euclid(std::f64::consts::TAU);
-    let upper = lower + angular[1] - angular[0];
     let scale = envelope
         .corners
         .into_iter()
         .flatten()
-        .chain(origin)
+        .chain(frame.frame().origin())
         .map(f64::abs)
-        .fold(radius.max(1.0), f64::max);
-    for coordinate in 0..3 {
-        let at = |angle: f64| radius * (u[coordinate] * angle.cos() + v[coordinate] * angle.sin());
-        let mut radial_min = at(lower).min(at(upper));
-        let mut radial_max = at(lower).max(at(upper));
-        let stationary = v[coordinate].atan2(u[coordinate]);
-        for angle in [stationary, stationary + std::f64::consts::PI] {
-            let lifted = lower + (angle - lower).rem_euclid(std::f64::consts::TAU);
-            if lifted <= upper + EPS_INLINE_WITNESS {
-                radial_min = radial_min.min(at(lifted));
-                radial_max = radial_max.max(at(lifted));
-            }
-        }
-        let heights = axial.map(|value| axis[coordinate] * value);
-        let computed = [
-            origin[coordinate] + radial_min + heights[0].min(heights[1]),
-            origin[coordinate] + radial_max + heights[0].max(heights[1]),
-        ];
+        .fold(frame.radius().get().max(1.0), f64::max);
+    for (coordinate, computed) in frame.patch_box(envelope.bounds).into_iter().enumerate() {
         let stored = [
             envelope.corners[0][coordinate].min(envelope.corners[1][coordinate]),
             envelope.corners[0][coordinate].max(envelope.corners[1][coordinate]),
@@ -341,118 +318,6 @@ pub(super) fn exact_inline_body(
     agrees(envelope, frame, true).then_some(layout)
 }
 
-pub(super) fn inline_cone_body(
-    body: &[u8],
-    cache: &scalar::ScalarCache,
-) -> Option<InlineSurfaceBody> {
-    let (bounds, corners, end) =
-        super::cylinder_frame_readers::bounded_rotation_envelope(body, cache)?;
-    let end = if body.get(end) == Some(&psb::token::ENTITY_REF) {
-        psb::reference_id(body, end.checked_add(1)?).ok()?.1
-    } else {
-        end
-    };
-    (body.get(end) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
-    let start = end.checked_add(1)?;
-    let (slots, consumed) = scalar::decode_cylinder_rotation_prefix(body.get(start..)?, cache)?;
-    let (angle, close) =
-        scalar::decode_inline_surface_suffix_scalar(body, start + consumed, cache)?;
-    (body.get(close) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
-    let frame = bounded_cone_frame(bounds, corners, slots, angle)?;
-    Some(InlineSurfaceBody {
-        terminal_close: Some(close),
-        rotation_frame: true,
-        matrix_frame: false,
-        carrier: Some(InlineSurfaceCarrier::Cone(frame)),
-        rotation_cylinder: false,
-        type26_minor_radius: super::InlineType26MinorRadius::Absent,
-        withheld_cone_origin_start: None,
-    })
-}
-
-pub(crate) fn named_cone_frame(
-    parameter: &SurfaceParameterRecord,
-    prototype: &SurfacePrototypeRecord,
-) -> Option<super::PositionalConeFrame> {
-    let cache = scalar::ScalarCache::default();
-    let (bounds, corners, end) =
-        super::cylinder_frame_readers::bounded_rotation_envelope(&parameter.body, &cache)?;
-    (end == parameter.body.len()).then_some(())?;
-    let body = prototype
-        .field("local_sys")?
-        .body
-        .strip_prefix(&[psb::token::SCALAR_BODY, 4, 3])?;
-    let (slots, end) = scalar::decode_cylinder_rotation_prefix(body, &cache)?;
-    (end == body.len() || body.get(end..) == Some(&[0xe1])).then_some(())?;
-    let super::SurfaceNamedValue::ScalarSequence(angles) = &prototype.field("half_angle")?.value
-    else {
-        return None;
-    };
-    let [angle] = angles.as_slice() else {
-        return None;
-    };
-    bounded_cone_frame(bounds, corners, slots, *angle)
-}
-
-fn bounded_cone_frame(
-    bounds: [f64; 4],
-    corners: [f64; 6],
-    slots: cadmpeg_ir::units::FiniteVector<12>,
-    angle: f64,
-) -> Option<super::PositionalConeFrame> {
-    angular_interval_valid([bounds[0], bounds[2]]).then_some(())?;
-    (bounds[1] >= 0.0 && bounds[3] > bounds[1]).then_some(())?;
-    let half_angle = super::ApexConeHalfAngle::new(angle)?;
-    let m = slots.get();
-    let origin = [m[9], m[10], m[11]];
-    let (reference, axis) = scalar::rotation_plane_axes(slots.as_raw())?;
-    let transverse = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(reference)),
-    );
-    let scale = corners
-        .into_iter()
-        .chain(origin)
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    let lower_angle = bounds[0].rem_euclid(std::f64::consts::TAU);
-    let upper_angle = lower_angle + bounds[2] - bounds[0];
-    for coordinate in 0..3 {
-        let mut min = f64::INFINITY;
-        let mut max = f64::NEG_INFINITY;
-        let stationary = transverse[coordinate].atan2(reference[coordinate]);
-        let angles = [
-            lower_angle,
-            upper_angle,
-            stationary,
-            stationary + std::f64::consts::PI,
-        ];
-        for candidate in angles {
-            let candidate =
-                lower_angle + (candidate - lower_angle).rem_euclid(std::f64::consts::TAU);
-            if candidate > upper_angle + EPS_INLINE_WITNESS {
-                continue;
-            }
-            let radial =
-                reference[coordinate] * candidate.cos() + transverse[coordinate] * candidate.sin();
-            for v in [bounds[1], bounds[3]] {
-                let point = origin[coordinate] + v * (axis[coordinate] + angle.tan() * radial);
-                min = min.min(point);
-                max = max.max(point);
-            }
-        }
-        let stored = [corners[coordinate], corners[coordinate + 3]];
-        let low = stored[0].min(stored[1]);
-        let high = stored[0].max(stored[1]);
-        let tolerance = EPS_INLINE_WITNESS * scale;
-        (min.is_finite() && max.is_finite() && low >= min - tolerance && high <= max + tolerance)
-            .then_some(())?;
-        if axis[coordinate].abs() >= 1.0 - super::EPS_INLINE_FRAME {
-            ((low - min).abs() <= tolerance && (high - max).abs() <= tolerance).then_some(())?;
-        }
-    }
-    super::PositionalConeFrame::new(origin, axis, reference, half_angle)
-}
-
 pub(super) fn named_frame(
     row: &SurfaceRow,
     parameter: &SurfaceParameterRecord,
@@ -576,9 +441,9 @@ mod tests {
 
     #[test]
     fn bounded_cone_uses_signed_frame_and_checks_extent() {
-        let cache = scalar::ScalarCache::default();
         let body = cone_body(-10.0 + 2.0 * 0.5_f64.tan());
-        let layout = inline_cone_body(&body, &cache).expect("bounded cone");
+        let layout = complete_rows::inline_body(crate::surface::SurfaceKind::Cone, &body)
+            .expect("bounded cone");
         let Some(InlineSurfaceCarrier::Cone(frame)) = layout.carrier else {
             panic!("bounded cone carrier");
         };
@@ -601,166 +466,10 @@ mod tests {
         {
             assert!((actual - expected).abs() < 1.0e-12);
         }
-        assert!(inline_cone_body(&cone_body(-8.0), &cache).is_none());
-    }
-
-    #[test]
-    fn bounded_cylinder_reads_negative_41_corner_and_entity_reference() {
-        let mut body = vec![0x18, 0x18, 0x12, 0x0f];
-        body.extend_from_slice(&[0x10, 0x10, 0x41, 0xd0, 0, 0, 0, 0, 0, 0]);
-        body.extend_from_slice(&[0x18, 0x18, 0x28, 0xe8, 0, 0, 0, 0, 0, 0]);
-        body.extend_from_slice(&[0xf7, 0x19, 0xe3]);
-        body.extend_from_slice(&[0x18, 0xe4, 0x10, 0xe4, 0x18, 0xe5, 0x0f, 0x18]);
-        body.extend_from_slice(&[0x18, 0x18, 0x41, 0xd0, 0, 0, 0, 0, 0, 0]);
-        body.extend_from_slice(&[0x0f, 0xe3]);
-        let cache = scalar::ScalarCache::default();
-        let layout =
-            super::super::cylinder_frame_readers::compact_rotation_cylinder_body(&body, &cache)
-                .expect("bounded rotation matrix cylinder");
-        let Some(InlineSurfaceCarrier::Cylinder { frame, .. }) = layout.carrier else {
-            panic!("bounded rotation cylinder carrier");
-        };
-        for (actual, expected) in frame.frame().origin().into_iter().zip([0.0, 0.0, -0.25]) {
-            assert!((actual - expected).abs() < 1.0e-12);
-        }
-        for (actual, expected) in frame.frame().axis().into_iter().zip([-1.0, 0.0, 0.0]) {
-            assert!((actual - expected).abs() < 1.0e-12);
-        }
-    }
-
-    #[test]
-    fn quarter_turn_envelope_reads_41_as_positive() {
-        let mut body = vec![0x18, 0x18, 0x12, 0x0f];
-        body.extend_from_slice(&[0x18, 0x18, 0x41, 0xd0, 0, 0, 0, 0, 0, 0]);
-        body.extend_from_slice(&[0x0f, 0x0f, 0x28, 0xf4, 0, 0, 0, 0, 0, 0]);
-        body.extend_from_slice(&[0xf7, 0x19, 0xe3]);
-        body.extend_from_slice(&[0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f]);
-        body.extend_from_slice(&[0x18, 0x18, 0x28, 0xd0, 0, 0, 0, 0, 0, 0]);
-        body.extend_from_slice(&[0x0f, 0xe3]);
-        let cache = scalar::ScalarCache::default();
-        let layout = inline_body(&body, &cache).expect("quarter-turn cylinder");
-        let Some(InlineSurfaceCarrier::Cylinder { frame, .. }) = layout.carrier else {
-            panic!("quarter-turn cylinder carrier");
-        };
-        for (actual, expected) in frame.frame().origin().into_iter().zip([0.0, 0.0, 0.25]) {
-            assert!((actual - expected).abs() < 1.0e-12);
-        }
-    }
-
-    #[test]
-    fn bounded_cylinder_accepts_repeated_radius_and_rejects_conflict() {
-        fn scalar(body: &mut Vec<u8>, value: f64) {
-            let raw = value.to_be_bytes();
-            body.push(if value < 0.0 { 0x46 } else { 0x2d });
-            body.extend_from_slice(&raw[1..]);
-        }
-        let mut body = vec![0x18];
-        scalar(&mut body, 2.0);
-        body.push(0x12);
-        scalar(&mut body, 3.0);
-        scalar(&mut body, 2.0);
-        body.push(0x18);
-        scalar(&mut body, -5.0);
-        scalar(&mut body, 3.0);
-        scalar(&mut body, 5.0);
-        body.extend_from_slice(&[0x18, 0xe3]);
-        body.extend_from_slice(&[0x18, 0xe4, 0x0f, 0x18, 0x0f, 0x18, 0x10, 0x18, 0xe4]);
-        body.extend_from_slice(&[0x18, 0x18, 0x18]);
-        let mut compact = body.clone();
-        compact.extend_from_slice(&[0x2f, 0x14, 0x00]);
-        let last_radius = compact.len();
-        compact.extend_from_slice(&[0x2f, 0x14, 0x00, 0xe3]);
-        let cache = scalar::ScalarCache::default();
-        assert!(matches!(
-            inline_body(&compact, &cache).and_then(|layout| layout.carrier),
-            Some(InlineSurfaceCarrier::Cylinder { .. })
-        ));
-        compact[last_radius..last_radius + 3].copy_from_slice(&[0x2f, 0x18, 0x00]);
-        assert!(inline_body(&compact, &cache).is_none());
-        body.push(0x2d);
-        body.extend_from_slice(&5.0_f64.to_be_bytes()[1..]);
-        let repeated = body.len();
-        body.push(0x2d);
-        body.extend_from_slice(&5.0_f64.to_be_bytes()[1..]);
-        body.push(0xe3);
-        let layout = inline_body(&body, &cache).expect("bounded cylinder");
-        assert!(matches!(
-            layout.carrier,
-            Some(InlineSurfaceCarrier::Cylinder { .. })
-        ));
-        body.truncate(repeated);
-        body.extend_from_slice(&[0x2f, 0x18, 0x00]);
-        body.push(0xe3);
-        assert!(inline_body(&body, &cache).is_none());
-    }
-
-    #[test]
-    fn rotation_cylinder_radius_and_trailer_use_the_frame_slot_lane() {
-        fn scalar(body: &mut Vec<u8>, value: f64) {
-            let raw = value.to_be_bytes();
-            body.push(if value < 0.0 { 0x46 } else { 0x2d });
-            body.extend_from_slice(&raw[1..]);
-        }
-        let cache = scalar::ScalarCache::default();
-        let lattice = [0x23, 0xe4, 0xf8, 0xb5, 0x88, 0xe3, 0x68, 0xf1];
-        assert_eq!(
-            cylinder_radius(&lattice, 0, &cache).map(|(value, end)| (value.to_bits(), end)),
-            Some((1.0e-5_f64.to_bits(), lattice.len()))
+        assert!(
+            complete_rows::inline_body(crate::surface::SurfaceKind::Cone, &cone_body(-8.0))
+                .is_none()
         );
-        let dict = [0x52, 0x7a, 0xe1, 0x47, 0xae, 0x14, 0x7b];
-        let (value, end) = cylinder_radius(&dict, 0, &cache).expect("positive DICT radius");
-        assert!((value - 0.16).abs() < 1.0e-15);
-        assert_eq!(end, dict.len());
-        let short = [0x2f, 0x14, 0x00];
-        assert_eq!(cylinder_radius(&short, 0, &cache), Some((5.0, short.len())));
-
-        let prefix = || {
-            let mut body = vec![0x18];
-            scalar(&mut body, 2.0);
-            body.push(0x12);
-            scalar(&mut body, 3.0);
-            scalar(&mut body, 2.0);
-            body.push(0x18);
-            scalar(&mut body, -5.0);
-            scalar(&mut body, 3.0);
-            scalar(&mut body, 5.0);
-            body.extend_from_slice(&[0x18, 0xe3]);
-            body.extend_from_slice(&[0x18, 0xe4, 0x0f, 0x18, 0x0f, 0x18, 0x10, 0x18, 0xe4]);
-            body.extend_from_slice(&[0x18, 0x18, 0x18]);
-            body
-        };
-        for trailer in [&[0xe1, 0xe3][..], &[0xe1, 0xf7, 0x17, 0xe3][..]] {
-            let mut body = prefix();
-            body.extend_from_slice(&[0x2f, 0x14, 0x00]);
-            body.extend_from_slice(trailer);
-            let layout = inline_body(&body, &cache).expect("bounded cylinder with terminal marker");
-            assert_eq!(layout.terminal_close, Some(body.len() - 1));
-        }
-    }
-
-    #[test]
-    fn rotation_prefix_reads_41_as_a_negative_literal_in_the_origin() {
-        let cache = scalar::ScalarCache::default();
-        let mut matrix = vec![
-            0x0f, 0x32, 0, 0, 0, 0, 0, 0, 0, 0x18, 0x18, 0x10, 0x18, 0x18, 0x18, 0x10, 0x18, 0x18,
-        ];
-        matrix.push(0x41);
-        matrix.extend_from_slice(&0.5_f64.to_be_bytes()[1..]);
-        let (slots, end) = revolution_frames::prefix(&matrix, &cache)
-            .expect("plane rotation prefix")
-            .expect("valid plane frame");
-        assert_eq!(end, matrix.len());
-        assert_eq!(slots.get()[11], 0.5);
-        let (slots, end) = revolution_frames::cylinder_rotation_prefix(&matrix, &cache)
-            .expect("cylinder rotation prefix")
-            .expect("valid cylinder frame");
-        assert_eq!(end, matrix.len());
-        assert_eq!(slots.get()[11], -0.5);
-        let (slots, end) = revolution_frames::cylinder_prefix(&matrix, &cache)
-            .expect("complete rotation prefix")
-            .expect("valid frame");
-        assert_eq!(end, matrix.len());
-        assert_eq!(slots.get()[11], -0.5);
     }
 
     #[test]

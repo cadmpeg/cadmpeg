@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use super::super::reader::{bad, ComponentPath, Ptr, Reader, Res, V};
-use super::feature::f64s;
 use super::feature::{isver, objat, ver_or, FFFEFF};
+use super::frame::{frame, frame_end};
 use crate::layout::context_form_a_tail as form_a_tail;
 use crate::layout::context_form_a_tail_middle as form_a_middle;
 use crate::layout::context_form_a_tail_short as form_a_short;
@@ -14,14 +14,10 @@ use crate::layout::context_form_a_tail_short as form_a_short;
 pub(crate) fn xform(r: &mut Reader<'_>) -> Res<V> {
     let a = r.u8()?;
     let b = r.u8()?;
-    let fl = r.u8()?;
-    if (a, b) != (1, 0) || fl > 1 {
+    if (a, b) != (1, 0) {
         return Err(bad("context transform head"));
     }
-    let m = f64s(r, if fl != 0 { 12 } else { 3 })?;
-    if r.f64()? != 1.0 {
-        return Err(bad("context transform scale"));
-    }
+    let m = frame(r, "context transform")?;
     r.expect_bytes(&[0], "context transform u8 0")?;
     Ok(V::List(m))
 }
@@ -35,7 +31,6 @@ mod context_old {
 
     pub(super) const WORD_VERSION: u32 = 11000;
 
-    /// Whether the lead and an object follow at the read position.
     pub(super) fn reference_follows(r: &Reader<'_>) -> bool {
         ver_or(r, 99999) < WORD_VERSION
             && r.zeros(r.p, lead::ONE)
@@ -54,14 +49,7 @@ mod context_old {
 /// and a translation) when it is `1` and three (a translation) when it is
 /// `0`, f64 `1` and a zero byte.
 pub(crate) fn placement(r: &mut Reader<'_>) -> Res<V> {
-    let flag = r.u8()?;
-    if flag > 1 {
-        return Err(bad("placement flag"));
-    }
-    let values = f64s(r, if flag == 1 { 12 } else { 3 })?;
-    if r.f64()? != 1.0 {
-        return Err(bad("placement scale"));
-    }
+    let values = frame(r, "placement")?;
     r.expect_bytes(&[0], "placement u8 0")?;
     Ok(V::List(values))
 }
@@ -92,7 +80,6 @@ pub(crate) fn faceted_tail(r: &mut Reader<'_>) -> Res<V> {
     Ok(name)
 }
 
-/// The bytes that end a faceted placement's tail.
 const FACETED_END: [u8; 8] = [0xff, 0xff, 0xff, 0xff, 0, 0x8d, 0x27, 0];
 
 /// `moFacetedData_c`: u16 `0`, or u16 `1`, a u32 count and that many points;
@@ -143,7 +130,6 @@ pub(crate) fn faceted(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// The most points a faceted record lists.
 const FACETED_POINTS: u32 = 4096;
 
 /// The largest word after a mate selection's u32 `1`.
@@ -151,7 +137,6 @@ pub(crate) const MATE_SELECTION_KIND_MAX: u32 = 8;
 
 /// The bytes of u16 `0` and two u32 after a selection's compressed body.
 const BODY_WORDS_END: usize = 10;
-/// The most bytes between a selection's marker and its compressed body.
 const SELECTION_BODY_GAP: usize = 40;
 
 /// A selected edge or face that writes a compressed body after its marker:
@@ -221,15 +206,12 @@ fn bodied_selection(
 /// The most bytes of values a selected plane can write after its frame before f64 `1`.
 const PLANE_SELECTION_EXTRA: usize = 40;
 
-/// The most zero bytes after a selected temporary axis's geometry.
 const TEMP_AXIS_SELECTION_TAIL: usize = 64;
 
 /// The bytes after the two f64 of a selected circle's short range: a zero
 /// byte, eight `ff` bytes and six zero bytes.
 const SHORT_RANGE_GAP: usize = 15;
 
-/// A mate's selected entity after its entry: the two component frames, the
-/// entity kind, the surface geometry and a direction.
 pub(crate) fn mateselection(
     r: &mut Reader<'_>,
     class: &str,
@@ -286,19 +268,7 @@ pub(crate) fn mateselection(
     } else {
         // A u32 `0` marker, where the direction or the plane frame follows it.
         let cylinder = |at: usize| r.eq(at + 8 * (4 + 7), &[1, 0]);
-        let plane = |at: usize| {
-            let flag = at + 8 * (4 + 6);
-            r.byte(flag).is_ok_and(|flag| flag <= 1)
-                && r.pf64(
-                    flag + 1
-                        + 8 * if r.byte(flag).is_ok_and(|f| f == 1) {
-                            12
-                        } else {
-                            3
-                        },
-                )
-                .is_ok_and(|scale| scale == 1.0)
-        };
+        let plane = |at: usize| frame_end(r, at + 8 * (4 + 6)).is_some();
         let shifted = |fits: &dyn Fn(usize) -> bool| !fits(r.p) && fits(r.p + 4);
         let zero_marker = match class {
             "moCylinderRef_w" => shifted(&cylinder),
@@ -395,16 +365,7 @@ pub(crate) fn mateselection(
         };
         r.skip(z);
     } else if class == "moPlaneRef_w" {
-        let flag = r.u8()?;
-        if flag > 1 {
-            return Err(bad("mate plane frame flag"));
-        }
-        for _ in 0..if flag == 1 { 12 } else { 3 } {
-            direction.push(V::from(r.f64()?));
-        }
-        if r.f64()? != 1.0 {
-            return Err(bad("mate plane frame scale"));
-        }
+        direction.extend(frame(r, "mate plane frame")?);
         r.expect_bytes(&[0], "mate plane u8 0")?;
         for _ in 0..3 {
             r.f64()?;
@@ -550,20 +511,14 @@ fn line_selection(
     ]))
 }
 
-/// The f64 values of a line selection's box and point and normal before its transforms.
 const LINE_SELECTION_FRAME_VALUES: usize = 10;
-/// The f64 values a line selection with its flag byte set writes after its direction.
 const LINE_SELECTION_FLAGGED_VALUES: usize = 6;
 
-/// The most bytes from a short context block's repeated identifier to the
-/// next object.
 const CONTEXT_SHORT_REACH: usize = 64;
 
 /// Where form A's sixteen `ff` bytes start after the component identifier.
 const CONTEXT_FF_AT: usize = 32;
 
-/// `moContextChainComponent_c`. Forms A and D hold the place of the referenced entity's component,
-/// forms B and C the place of the part itself.
 pub(crate) fn contextcomp(r: &mut Reader<'_>) -> Res<V> {
     let chain_at = r.p + 2;
     let value = contextcomp_body(r)?;
@@ -694,7 +649,6 @@ pub(crate) fn context_entity(r: &Reader<'_>, component: &Ptr) -> Option<Ptr> {
     (entity.is_obj() && follows).then(|| (**entity).clone())
 }
 
-/// `moChainComponent_c`.
 pub(crate) fn chaincomp(r: &mut Reader<'_>) -> Res<V> {
     if r.u16()? != 2 {
         return Err(bad("chain component u16 2"));
@@ -735,10 +689,8 @@ const CHAIN_COMPONENT_OLD_LEAD: usize = 40;
 /// The bytes from a chain component's identifier to the end of its short
 /// form: forty bytes, sixteen `ff` bytes and eight bytes.
 const CHAIN_COMPONENT_SHORT_TAIL: usize = 64;
-/// The u32 words that open those bytes.
 const CHAIN_COMPONENT_OLD_WORDS: usize = 12;
 
-/// `moReferenceChain_c`.
 pub(crate) fn refchain(r: &mut Reader<'_>) -> Res<V> {
     r.u16()?;
     let at = r.p;
@@ -749,7 +701,6 @@ pub(crate) fn refchain(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(list))
 }
 
-/// `moExtFeatureList_c`.
 pub(crate) fn extfeatlist(r: &mut Reader<'_>) -> Res<V> {
     let n = r.u32()?;
     let (mut fs, mut names) = (Vec::new(), Vec::new());
@@ -771,8 +722,6 @@ pub(crate) fn extfeatlist(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::map([("features", V::from(fs)), ("cfg", V::from(cfg))]))
 }
 
-/// The component path of a list of external features: the document of the first is the assembly,
-/// and each names one instance, from the assembly down. None where a name is unread.
 fn component_path(
     features: &[Option<[Option<String>; 2]>],
     configuration: &str,
@@ -791,7 +740,6 @@ fn component_path(
 /// The first `swVersion` whose `moExtFeature_c` always writes its second `CString`.
 const SECOND_STRING_VERSION: u32 = 9000;
 
-/// `moExtFeature_c`.
 pub(crate) fn extfeature(r: &mut Reader<'_>) -> Res<V> {
     let value = extfeature_body(r)?;
     if let V::Map(fields) = &value {
@@ -872,9 +820,7 @@ fn extfeature_body(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// The zero bytes before an assembly external feature's three words.
 const ASSEMBLY_EXT_LEAD_ZEROS: usize = 12;
-/// The zero bytes after an assembly external feature's three words.
 const ASSEMBLY_EXT_TAIL_ZEROS: usize = 12;
 
 /// The rest of an assembly component's `moExtFeature_c` after its instance name: a back-reference
@@ -915,7 +861,6 @@ fn assembly_extfeature(r: &mut Reader<'_>, path: Ptr, title: Ptr, ts: u32, inst:
     ]))
 }
 
-/// `moSegmentBackedUpData_c`: its two end points and an f64.
 pub(crate) fn segmentbackup(r: &mut Reader<'_>) -> Res<V> {
     let first = r.ptr(None)?;
     let second = r.ptr(None)?;
@@ -950,7 +895,6 @@ pub(crate) fn arcbackup(reader: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// `moEllipseBackedUpData_c`.
 pub(crate) fn ellipsebackup(r: &mut Reader<'_>) -> Res<V> {
     let a = r.ptr(None)?;
     let b = r.ptr(None)?;
@@ -992,7 +936,6 @@ pub(crate) fn parabolabackup(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// `moLineBackedUpData_c`.
 pub(crate) fn linebackup(r: &mut Reader<'_>) -> Res<V> {
     let a = r.ptr(None)?;
     let b = r.ptr(None)?;
@@ -1000,12 +943,7 @@ pub(crate) fn linebackup(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::List(vec![V::from(a), V::from(b), V::from(x)]))
 }
 
-#[cfg(test)]
-mod tests;
-
-/// The most zero bytes that open an in-place mate before its selections.
 pub(crate) const IN_PLACE_HEAD: usize = 24;
-/// The most bytes between an in-place mate's selections.
 const IN_PLACE_GAP: usize = 64;
 
 /// An in-place mate (`moMateInPlace`): zero bytes, then the selected entities
@@ -1035,8 +973,6 @@ pub(crate) fn in_place_mate(r: &mut Reader<'_>, mut n: V) -> Res<V> {
     Ok(n)
 }
 
-/// A selected plane of the assembly itself (a selection with no component
-/// frame) that no mated entity of the mate states.
 pub(crate) fn assembly_operand(selection: &Ptr, operands: &[V]) -> Option<V> {
     if selection.class() != Some("moPlaneRef_w") {
         return None;
@@ -1061,8 +997,6 @@ pub(crate) fn assembly_operand(selection: &Ptr, operands: &[V]) -> Option<V> {
     ]))
 }
 
-/// A selected point, line or plane of a component that the mate states only
-/// in its selection list: its geometry and the component's frame.
 pub(crate) fn placed_operand(selection: &Ptr) -> Option<V> {
     let kind = match selection.class()? {
         "moPointRef_w" => "point",

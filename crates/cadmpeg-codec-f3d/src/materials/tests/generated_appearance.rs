@@ -8,6 +8,41 @@ use crate::test_support::rgba_owner_fixture::{
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh_and_protein;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::codec::DecodeOptions;
+
+#[test]
+fn an_entity_that_only_the_act_table_names_gives_its_channels_to_the_binding() {
+    let f3d = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
+    let native = f3d_native(result.ir());
+    let mut entity = json::to_value(&native.act_entities[0]).unwrap();
+    entity
+        .as_object_mut()
+        .unwrap()
+        .remove("channel_entity_id_offset")
+        .unwrap();
+    let entity: cadmpeg_f3d_native::records::act::ActEntity = json::from_value(entity).unwrap();
+    crate::test_support::zip_fixture::with_scan(&f3d, |scan| {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let assets = crate::materials::decode_assets(&ctx, scan).unwrap();
+        let assignments = assets.design_assignments();
+        let materials = crate::materials::bind_with_body_bindings(
+            &ctx,
+            assets,
+            &[entity],
+            &assignments,
+            &native.design_body_bindings,
+        )
+        .unwrap();
+        assert_eq!(
+            materials.bindings[0]
+                .channels
+                .get("Appearance")
+                .map(String::as_str),
+            Some("aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb")
+        );
+    });
+}
 
 #[test]
 fn decode_transfers_generated_protein_appearance() {
@@ -88,7 +123,7 @@ fn decode_transfers_generated_protein_appearance() {
     );
     assert_eq!(
         f3d_native(result.ir()).act_component_links[0].registry_flag,
-        crate::records::act::ActRegistryFlag::On
+        cadmpeg_f3d_native::records::act::ActRegistryFlag::On
     );
     assert_eq!(
         Some(f3d_native(result.ir()).act_entities[0].channel_class_tag()),
@@ -118,7 +153,7 @@ fn decode_transfers_generated_protein_appearance() {
     assert_eq!(f3d_native(result.ir()).construction_recipes.len(), 1);
     assert_eq!(
         f3d_native(result.ir()).construction_recipes[0].kind,
-        crate::records::recipes::ConstructionRecipeKind::Body
+        cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Body
     );
     assert_eq!(
         f3d_native(result.ir()).construction_recipes[0]
@@ -144,7 +179,7 @@ fn decode_transfers_generated_protein_appearance() {
         .any(|reference| {
             reference.value == 440
                 && reference.kind
-                    == crate::records::references::PersistentReferenceKind::CurvePrimary
+                    == cadmpeg_f3d_native::records::references::PersistentReferenceKind::CurvePrimary
         }));
     assert_eq!(f3d_native(result.ir()).lost_edge_references.len(), 1);
     assert_eq!(
@@ -193,7 +228,7 @@ fn decode_transfers_generated_protein_appearance() {
     assert!(sketch_header.optional_slot_present);
     assert_eq!(
         sketch_header.module(),
-        Some(crate::records::entity_header::DESIGN_MODULE_SKETCH)
+        Some(cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH)
     );
     assert_eq!(
         sketch_header
@@ -232,7 +267,7 @@ fn decode_transfers_generated_protein_appearance() {
     );
     assert_eq!(
         f3d_native(result.ir()).sketch_relations[0].constraint_kinds(),
-        [crate::records::sketch_relations::SketchConstraintKind::Parallel]
+        [cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind::Parallel]
     );
     assert_eq!(
         f3d_native(result.ir()).sketch_relations[0].unknown_constraint_bits(),
@@ -281,12 +316,12 @@ fn decode_transfers_generated_protein_appearance() {
     );
     assert!(matches!(
         f3d_native(result.ir()).sketch_curve_identities[0].geometry,
-        Some(crate::records::sketch_geometry::SketchCurveGeometry::Arc { radius, .. })
+        Some(cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry::Arc { radius, .. })
             if radius.get() == 30.0
     ));
     assert!(matches!(
         &f3d_native(result.ir()).sketch_curve_identities[1].geometry,
-        Some(crate::records::sketch_geometry::SketchCurveGeometry::Nurbs {
+        Some(cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry::Nurbs {
             carrier_reference: Some(42),
             geometry,
             ..
@@ -313,9 +348,105 @@ fn decode_transfers_generated_protein_appearance() {
     .is_empty());
 }
 
-/// The report names a history-only body once, with its presentation.
 #[test]
-fn the_owner_of_a_history_only_pair_charges_no_unresolved_owner() {
+fn rgba_body_presentation_owners_bind_two_bodies_appearances_and_physical_materials() {
+    let vis1 = "11111111-2222-3333-4444-555555555501";
+    let vis2 = "11111111-2222-3333-4444-555555555502";
+    let phys1 = "22222222-2222-3333-4444-555555555501";
+    let phys2 = "22222222-2222-3333-4444-555555555502";
+    let aspect1 = "33333333-2222-3333-4444-555555555501";
+    let aspect2 = "33333333-2222-3333-4444-555555555502";
+
+    let protein = synthetic_rgba_protein_zip(
+        &[
+            (vis1, "Steel Satin", [0.2, 0.4, 0.6, 1.0]),
+            (vis2, "Aluminum Blue", [0.8, 0.3, 0.1, 1.0]),
+        ],
+        &[
+            (phys1, "PrismMaterial-018", "Tool Steel", aspect1, 7850.0),
+            (phys2, "PrismMaterial-033", "Aluminum 6061", aspect2, 2700.0),
+        ],
+    );
+    let f3d = synthetic_rgba_f3d(
+        &[(42, 985), (43, 987)],
+        &[
+            RgbaOwnerSpec {
+                entity: 985,
+                rgba: [0.2, 0.4, 0.6, 1.0],
+                phys_guid: phys1,
+                phys_token: "PrismMaterial-018",
+                body_name: "LeftPlate",
+                visual_guid: vis1,
+            },
+            RgbaOwnerSpec {
+                entity: 987,
+                rgba: [0.8, 0.3, 0.1, 1.0],
+                phys_guid: phys2,
+                phys_token: "PrismMaterial-033",
+                body_name: "RightPlate",
+                visual_guid: vis2,
+            },
+        ],
+        &protein,
+    );
+
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
+    let model = &result.ir().model;
+    assert_eq!(result.ir().geometry.bodies.len(), 2);
+    assert_eq!(model.appearance_bindings.len(), 2);
+    assert_eq!(model.physical_materials.len(), 2);
+    assert_eq!(model.mass_properties.len(), 2);
+
+    let mut body_names = result
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.name.as_deref())
+        .collect::<Vec<_>>();
+    body_names.sort();
+    assert_eq!(body_names, vec![Some("LeftPlate"), Some("RightPlate")]);
+
+    for body in &result.ir().geometry.bodies {
+        assert!(model.appearance_bindings.iter().any(|binding| {
+            matches!(
+                &binding.target.entity,
+                cadmpeg_ir::appearance::AppearanceTarget::Body(id) if id == &body.id
+            )
+        }));
+        let mass = model
+            .mass_properties
+            .iter()
+            .find(|mass| {
+                matches!(
+                    &mass.target.entity,
+                    cadmpeg_ir::physics::PhysicsTarget::Body { body: id } if id == &body.id
+                )
+            })
+            .expect("body mass properties");
+        let mat_id = mass.material.as_ref().expect("bound physical material");
+        let mat = model
+            .physical_materials
+            .iter()
+            .find(|m| &m.id == mat_id)
+            .expect("material record");
+        match body.name.as_deref() {
+            Some("LeftPlate") => {
+                assert_eq!(mat.name.as_deref(), Some("Tool Steel"));
+                assert!((mat.density.unwrap().get() - 7.85e-6).abs() < 1e-18);
+            }
+            Some("RightPlate") => {
+                assert_eq!(mat.name.as_deref(), Some("Aluminum 6061"));
+                assert!((mat.density.unwrap().get() - 2.7e-6).abs() < 1e-18);
+            }
+            other => panic!("unexpected body name: {other:?}"),
+        }
+    }
+    assert_eq!(f3d_native(result.ir()).design_material_assignments.len(), 2);
+}
+
+#[test]
+fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
     let vis = "11111111-2222-3333-4444-555555555511";
     let phys = "22222222-2222-3333-4444-555555555511";
     let aspect = "33333333-2222-3333-4444-555555555511";
@@ -323,7 +454,8 @@ fn the_owner_of_a_history_only_pair_charges_no_unresolved_owner() {
         &[(vis, "Steel Satin", [0.2, 0.4, 0.6, 1.0])],
         &[(phys, "PrismMaterial-018", "Tool Steel", aspect, 7850.0)],
     );
-    let f3d = synthetic_rgba_f3d(
+
+    let f3d_missing_body = synthetic_rgba_f3d(
         &[(999, 985)],
         &[RgbaOwnerSpec {
             entity: 985,
@@ -335,25 +467,81 @@ fn the_owner_of_a_history_only_pair_charges_no_unresolved_owner() {
         }],
         &protein,
     );
+    let result = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_missing_body,
+        &DecodeOptions::default(),
+    )
+    .expect("decode unresolved RGBA owner archive");
+    assert!(result.ir().model.appearance_bindings.is_empty());
+    assert!(result.ir().model.physical_materials.is_empty());
+    assert!(result.ir().model.mass_properties.is_empty());
+    assert!(result
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .all(|body| body.name.is_none()));
+    assert_eq!(f3d_native(result.ir()).design_material_assignments.len(), 1);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()));
+
+    let f3d_no_map = synthetic_rgba_f3d(
+        &[],
+        &[RgbaOwnerSpec {
+            entity: 985,
+            rgba: [0.2, 0.4, 0.6, 1.0],
+            phys_guid: phys,
+            phys_token: "PrismMaterial-018",
+            body_name: "GhostPlate",
+            visual_guid: vis,
+        }],
+        &protein,
+    );
+    let result_no_map = crate::test_support::native_fixture::decode_full(&f3d_no_map);
+    assert!(result_no_map.ir().model.appearance_bindings.is_empty());
+    assert!(result_no_map.ir().model.physical_materials.is_empty());
+    assert!(result_no_map.ir().model.mass_properties.is_empty());
+    assert!(result_no_map
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .all(|body| body.name.is_none()));
+    assert!(result_no_map
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()));
+}
+
+#[test]
+fn a_physical_material_that_no_library_states_charges_a_loss() {
+    let vis = "11111111-2222-3333-4444-555555555521";
+    let protein = synthetic_rgba_protein_zip(&[(vis, "Steel Satin", [0.2, 0.4, 0.6, 1.0])], &[]);
+    let f3d = synthetic_rgba_f3d(
+        &[(42, 985)],
+        &[RgbaOwnerSpec {
+            entity: 985,
+            rgba: [0.2, 0.4, 0.6, 1.0],
+            phys_guid: "22222222-2222-3333-4444-555555555521",
+            phys_token: "PrismMaterial-018",
+            body_name: "LeftPlate",
+            visual_guid: vis,
+        }],
+        &protein,
+    );
     let result = crate::test_support::native_fixture::decode_full(&f3d);
-    let mut bindings = f3d_native(result.ir()).design_body_bindings.clone();
-    let [binding] = bindings.as_slice() else {
-        panic!("one body-map pair")
-    };
-    assert_eq!(binding.body, None);
-    let unresolved = |bindings: &[crate::records::bodies::DesignBodyBinding]| {
-        crate::test_support::zip_fixture::with_scan(&f3d, |scan| {
-            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-            let materials =
-                crate::materials::decode_with_body_bindings(&ctx, scan, bindings).unwrap();
-            assert!(materials.bindings.is_empty());
-            assert!(materials.physical_materials.is_empty());
-            let code = F3dLossCode::BodyPresentationOwnerUnresolved.kind();
-            let losses = materials.losses.iter();
-            losses.filter(|loss| loss.code == code).count()
-        })
-    };
-    assert_eq!(unresolved(&bindings), 1);
-    bindings[0].history_only = true;
-    assert_eq!(unresolved(&bindings), 0);
+    assert_eq!(result.ir().model.appearance_bindings.len(), 1);
+    assert!(result.ir().model.mass_properties.is_empty());
+    let charges = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::BodyPhysicalMaterialUnresolved.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(charges.len(), 1);
+    assert!(charges[0].message.contains("PrismMaterial-018"));
 }

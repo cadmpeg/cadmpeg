@@ -7,7 +7,6 @@ use crate::test_support::dimension_table;
 use crate::test_support::feature_entity_table;
 use crate::test_support::feature_row;
 use crate::test_support::geometry_affected_ids;
-use crate::test_support::legacy_round_scan;
 use crate::test_support::model_surface;
 use crate::test_support::one_surface_feature_scan;
 use crate::test_support::plane_geometry;
@@ -23,6 +22,22 @@ use super::{unique_support_tangent_cylinder_frame, unique_tangent_axial_interval
 use crate::decode::analytic::equations::PlaneEquation;
 
 const EPS_TEST_GEOMETRY: f64 = 1.0e-12;
+
+fn run_positional(
+    scan: &crate::container::ContainerScan<'_>,
+    ir: &mut cadmpeg_ir::document::CadIr,
+) -> Result<super::PositionalCylinderTransferSummary, cadmpeg_core::CodecError> {
+    crate::decode::with_service_context(|ctx| {
+        super::transfer_positional_cylinders(
+            ctx,
+            scan,
+            ir,
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut Vec::new(),
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+}
 
 #[test]
 fn hole_cylinders_with_duplicate_feature_rows_transfer_nothing() {
@@ -178,7 +193,6 @@ fn model_cylinder(id: u32, radius: f64) -> cadmpeg_ir::geometry::Surface {
     )
 }
 
-/// A positional cylinder carrier with its reference direction on X.
 fn cylinder_carrier(
     origin: [f64; 3],
     axis: [f64; 3],
@@ -227,21 +241,6 @@ fn split_outline_scan() -> crate::container::ContainerScan<'static> {
         .positional_frames
         .push(z_outline_plane(1, -1.0, 1));
     scan
-}
-
-#[test]
-fn constant_round_radius_without_edges_transfers_nothing() {
-    let scan = legacy_round_scan(crate::surface::SurfaceKind::Cylinder);
-    assert_eq!(
-        run_transfer(
-            super::transfer_positional_cylinders,
-            &scan,
-            &mut cadmpeg_ir::document::CadIr::empty()
-        )
-        .expect("transfer the positional cylinders")
-        .transferred,
-        0
-    );
 }
 
 #[test]
@@ -352,7 +351,7 @@ fn section_feature_type24_frame_is_not_admitted_as_round_cylinder() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
 
     assert_eq!(
-        run_transfer(super::transfer_positional_cylinders, &scan, &mut ir)
+        run_positional(&scan, &mut ir)
             .expect("valid source object identity")
             .transferred,
         0
@@ -384,7 +383,7 @@ fn unresolved_round_type24_frame_is_not_admitted_as_constant_cylinder() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
 
     assert_eq!(
-        run_transfer(super::transfer_positional_cylinders, &scan, &mut ir)
+        run_positional(&scan, &mut ir)
             .expect("valid source object identity")
             .transferred,
         0
@@ -413,7 +412,7 @@ fn inline_type24_frame_is_admitted_in_a_round_feature() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
 
     assert_eq!(
-        run_transfer(super::transfer_positional_cylinders, &scan, &mut ir)
+        run_positional(&scan, &mut ir)
             .expect("valid source object identity")
             .transferred,
         1
@@ -449,7 +448,7 @@ fn bounded_positional_frame_is_admitted_in_a_round_feature() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
 
     assert_eq!(
-        run_transfer(super::transfer_positional_cylinders, &scan, &mut ir)
+        run_positional(&scan, &mut ir)
             .expect("valid source object identity")
             .transferred,
         1
@@ -477,7 +476,7 @@ fn positional_frame_reconciles_an_existing_model_cylinder() {
     ir.geometry.surfaces.push(model_cylinder(7, 0.75));
 
     assert_eq!(
-        run_transfer(super::transfer_positional_cylinders, &scan, &mut ir)
+        run_positional(&scan, &mut ir)
             .expect("valid source object identity")
             .transferred,
         0
@@ -641,7 +640,7 @@ fn counterbore_positional_radius_gate_rejects_unrelated_frame() {
     ir.geometry.surfaces.push(model_cylinder(1, 60.0));
 
     assert_eq!(
-        run_transfer(super::transfer_positional_cylinders, &scan, &mut ir)
+        run_positional(&scan, &mut ir)
             .expect("valid source object identity")
             .transferred,
         0
@@ -660,7 +659,7 @@ fn counterbore_positional_radius_gate_accepts_declared_source_radius() {
     ir.geometry.surfaces.push(model_cylinder(1, 60.0));
 
     assert_eq!(
-        run_transfer(super::transfer_positional_cylinders, &scan, &mut ir)
+        run_positional(&scan, &mut ir)
             .expect("valid source object identity")
             .transferred,
         1
@@ -856,6 +855,4 @@ fn split_outline_rejects_conflicting_model_plane_carrier() {
         0
     );
 }
-mod identities;
-
 mod sibling_refusal;

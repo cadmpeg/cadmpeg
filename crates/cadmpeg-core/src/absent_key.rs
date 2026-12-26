@@ -18,12 +18,6 @@
 
 use serde::Deserialize;
 
-/// Read a stated optional key. `null` is refused, or read as `None` and
-/// reported inside a [`crate::read_session`]; absence is `None` through the
-/// field's `default`.
-///
-/// Private: the refusal it states names no key, so every declaration reaches it
-/// through [`named_present`], which adds the key.
 fn present<'de, D, T>(deserializer: D, field: &str) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -85,7 +79,6 @@ where
     present(deserializer, field).map_err(|error| serde::de::Error::custom(named(field, &error)))
 }
 
-/// The refusal `error` with the key `field` before it.
 fn named(field: &str, error: &dyn std::fmt::Display) -> String {
     format!("{field}: {error}")
 }

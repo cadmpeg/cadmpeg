@@ -14,12 +14,10 @@ use std::collections::{BTreeMap, HashMap};
 
 const RETAIN_TREE: &str = "retain CATIA feature-tree membership";
 
-/// The field that lists the members of a container, a sketch, or a spline.
 pub(super) const FEATURE_LIST_FIELD: &str = "_FtrList";
 pub(crate) const UDF_SET_CLASS: &str = "UdfFeatureSet";
 const UDF_LIST_FIELD: &str = "UdfElts";
 
-/// The member-list field name for a container of `class`.
 pub(crate) fn member_list_field(class: &str) -> &'static str {
     if class == UDF_SET_CLASS {
         UDF_LIST_FIELD
@@ -28,9 +26,6 @@ pub(crate) fn member_list_field(class: &str) -> &'static str {
     }
 }
 
-/// Classes whose payload is read as a run of tagged segments: the part root,
-/// bodies, geometrical sets, user-feature sets, lists of results, and Boolean
-/// features.
 const SEGMENTED_CLASSES: [&str; 6] = [
     "MechanicalPart",
     "MechanicalTool",
@@ -51,8 +46,6 @@ pub(crate) enum CatiaFieldToken {
 }
 
 impl CatiaFieldToken {
-    /// Zero-based ordinal of the catalog entry the token selects: `tag − 34`
-    /// for a tag, `ordinal − 1` for a wide field.
     pub(crate) fn ordinal(self) -> Option<usize> {
         match self {
             Self::Tag(tag) => tag_entry(tag),
@@ -190,17 +183,19 @@ pub(crate) struct CatiaFeatureContainer {
     pub(crate) unsegmented_payload_offset: Option<u64>,
 }
 
-/// Classes of the containers that a body or a geometrical set stores.
 pub(crate) const BODY_CLASSES: [&str; 4] = ["MechanicalTool", "HybridBody", "GSMTool", "Open_body"];
 
+/// Globally unique id of the feature-container record for `entity_id` in the
+/// graph at `graph_offset`.
+pub(crate) fn feature_container_id(graph_offset: u64, entity_id: u32) -> String {
+    format!("catia:outer:feature-container#{graph_offset:010}-{entity_id:010}")
+}
+
 impl CatiaFeatureContainer {
-    /// Whether the record is a body or a geometrical set.
     pub(crate) fn is_body_or_set(&self) -> bool {
         BODY_CLASSES.contains(&self.class.name.as_str())
     }
 
-    /// The one member list. Empty where a complete walk holds no list, and
-    /// `None` where the list is unread.
     pub(crate) fn members(&self) -> Option<&[CatiaFeatureMember]> {
         let field = member_list_field(&self.class.name);
         let mut lists = self.segments.iter().filter(|segment| segment.name == field);
@@ -214,7 +209,6 @@ impl CatiaFeatureContainer {
         }
     }
 
-    /// The entity that the one field `name` selects.
     pub(crate) fn entity_field(&self, name: &str) -> Option<u32> {
         let mut fields = self.segments.iter().filter(|segment| segment.name == name);
         match (&fields.next()?.value, fields.next()) {
@@ -223,9 +217,6 @@ impl CatiaFeatureContainer {
         }
     }
 
-    /// Whether a complete walk holds one member list, one main body, and one
-    /// plane list. The root of a catalog that stores the part name in place of
-    /// `MechanicalPart` has these fields.
     fn has_root_fields(&self) -> bool {
         if self.unsegmented_payload_offset.is_some() {
             return false;
@@ -245,7 +236,6 @@ impl CatiaFeatureContainer {
     }
 }
 
-/// The one part root among `containers`.
 pub(crate) fn part_root<'a>(
     containers: impl Iterator<Item = &'a CatiaFeatureContainer>,
 ) -> Option<&'a CatiaFeatureContainer> {
@@ -262,13 +252,6 @@ pub(crate) fn part_root<'a>(
     }
 }
 
-/// Class of a definition prefix.
-///
-/// The second field ends the compact form
-/// ([`compact_prefix`]). [`compact_second_name`] reads the second field.
-///
-/// A prefix that is not that form names its class by its first token alone.
-/// The bytes after the token are not a second field.
 pub(crate) fn compact_class(
     ctx: &DecodeContext<'_>,
     definition_prefix: &[u8],
@@ -286,14 +269,12 @@ pub(crate) fn compact_class(
     class_from_entry(ctx, token, entry).map(Some)
 }
 
-/// The two fields of a compact definition prefix.
 struct CompactFields<'c> {
     token: CatiaFieldToken,
     class: &'c CatiaCatalogEntry,
     second: Option<&'c CatiaCatalogEntry>,
 }
 
-/// The fields of a prefix that is exactly the compact form.
 fn compact_fields<'c>(
     definition_prefix: &[u8],
     catalog: Option<&'c CatiaCatalog>,
@@ -309,7 +290,6 @@ fn compact_fields<'c>(
     })
 }
 
-/// The class entry and the second entry of a compact definition prefix.
 pub(crate) fn compact_entries<'c>(
     definition_prefix: &[u8],
     catalog: &'c CatiaCatalog,
@@ -333,11 +313,6 @@ fn class_from_entry(
     })
 }
 
-/// Catalog entry selected by the second field of a compact definition prefix.
-///
-/// The second field uses the same tag and wide-ordinal rules as the class
-/// field. `None` where the prefix is not the compact form or the second
-/// field selects no entry.
 pub(crate) fn compact_second_name(
     definition_prefix: &[u8],
     catalog: &CatiaCatalog,
@@ -357,7 +332,6 @@ pub(crate) fn field_token(bytes: &[u8]) -> Option<(CatiaFieldToken, &[u8])> {
     Some((token, bytes.get(end..)?))
 }
 
-/// The catalog entry a field token selects.
 pub(super) fn token_entry(
     catalog: &CatiaCatalog,
     token: CatiaFieldToken,
@@ -365,8 +339,6 @@ pub(super) fn token_entry(
     catalog.entries.get(token.ordinal()?)
 }
 
-/// The catalog entry that the field token at `at` of `bytes` selects, and the
-/// offset after the token.
 pub(crate) fn field_at<'c>(
     bytes: &[u8],
     at: usize,
@@ -384,38 +356,29 @@ fn field_name(catalog: &CatiaCatalog, token: CatiaFieldToken) -> Option<&str> {
     Some(token_entry(catalog, token)?.value.as_str())
 }
 
-/// Value of one named field of a compact payload.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum FieldValue<'b> {
-    /// The entity identities of a counted list, in stored order. Zero holds
-    /// the place of a null member and of an entity of another document.
     List(Vec<u32>),
-    /// The members of a counted list that holds a field of an entity, in
-    /// stored order. That member is `None`.
     Partial(Vec<Option<u32>>),
     /// The descriptor bytes of an entity token `E5 <length:u32le> <bytes> <identity>`.
     Identity(&'b [u8]),
-    /// The entity identity of one entity token.
     Entity(u32),
-    /// A field of an entity.
-    FieldOf { entity: u32, name: &'b str },
-    /// Any other value.
+    FieldOf {
+        entity: u32,
+        name: &'b str,
+    },
     Other,
 }
 
-/// The fields of one compact payload in stored order, by catalog name.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct NamedFields<'a> {
     fields: Vec<(&'a str, FieldValue<'a>)>,
-    /// The number of entities of another document that each field names, for
-    /// the fields that name one.
     links: BTreeMap<&'a str, usize>,
-    /// No byte before the final `FE` run is outside the fields.
+    identities: BTreeMap<&'a str, u32>,
     complete: bool,
 }
 
 impl<'a> NamedFields<'a> {
-    /// The fields of `object`. An inline record has none.
     pub(crate) fn read(
         source: &'a [u8],
         object: &super::CatiaObjectRecord,
@@ -426,10 +389,10 @@ impl<'a> NamedFields<'a> {
             .unwrap_or_default()
     }
 
-    /// The fields of `payload` before the first byte that belongs to none.
     pub(crate) fn of(payload: &'a [u8], catalog: &'a CatiaCatalog) -> Self {
         let mut stored = payload_fields(payload, catalog);
         let mut links = BTreeMap::new();
+        let mut identities = BTreeMap::new();
         let fields = stored
             .by_ref()
             .filter_map(|field| {
@@ -438,12 +401,19 @@ impl<'a> NamedFields<'a> {
                 if linked != 0 {
                     *links.entry(name).or_default() += linked;
                 }
+                if let Value::List(list) = &field.value {
+                    let only = list.members().next().filter(|_| list.len == 1);
+                    if let Some(member) = only.filter(|member| member.persistent_id != 0) {
+                        identities.insert(name, member.persistent_id);
+                    }
+                }
                 Some((name, field_value(field.value, catalog)))
             })
             .collect();
         Self {
             fields,
             links,
+            identities,
             complete: stored.uncovered().is_none(),
         }
     }
@@ -456,14 +426,12 @@ impl<'a> NamedFields<'a> {
         self.fields.iter().any(|(field, _)| *field == name)
     }
 
-    /// The value of the one field `name`.
     fn one(&self, name: &str) -> Option<&FieldValue<'a>> {
         let mut values = self.fields.iter().filter(|(field, _)| *field == name);
         let (_, value) = values.next()?;
         values.next().is_none().then_some(value)
     }
 
-    /// The entity that field `name` selects. Identity zero selects none.
     pub(crate) fn entity(&self, name: &str) -> Option<u32> {
         match self.one(name)? {
             FieldValue::Entity(id) if *id != 0 => Some(*id),
@@ -471,7 +439,6 @@ impl<'a> NamedFields<'a> {
         }
     }
 
-    /// Whether the one field `name` is read and selects no entity.
     pub(crate) fn selects_none(&self, name: &str) -> bool {
         match self.one(name) {
             Some(FieldValue::List(ids)) => ids.is_empty(),
@@ -480,7 +447,6 @@ impl<'a> NamedFields<'a> {
         }
     }
 
-    /// The members of the list that field `name` holds.
     pub(crate) fn list(&self, name: &str) -> Option<&[u32]> {
         match self.one(name)? {
             FieldValue::List(ids) => Some(ids),
@@ -488,7 +454,11 @@ impl<'a> NamedFields<'a> {
         }
     }
 
-    /// The entity whose field `of` the field `name` selects.
+    pub(crate) fn persistent_identity(&self, name: &str) -> Option<u32> {
+        self.one(name)?;
+        self.identities.get(name).copied()
+    }
+
     pub(crate) fn field_of(&self, name: &str, of: &str) -> Option<u32> {
         match self.one(name)? {
             FieldValue::FieldOf { entity, name } if *name == of && *entity != 0 => Some(*entity),
@@ -496,7 +466,6 @@ impl<'a> NamedFields<'a> {
         }
     }
 
-    /// The entity and the name of its field that the field `name` selects.
     pub(crate) fn selected_field(&self, name: &str) -> Option<(u32, &'a str)> {
         match self.one(name)? {
             FieldValue::FieldOf { entity, name } if *entity != 0 => Some((*entity, name)),
@@ -504,7 +473,6 @@ impl<'a> NamedFields<'a> {
         }
     }
 
-    /// The stored identity that field `name` holds.
     pub(crate) fn identity(&self, name: &str) -> Option<&'a [u8]> {
         match self.one(name)? {
             FieldValue::Identity(identity) => Some(identity),
@@ -512,13 +480,10 @@ impl<'a> NamedFields<'a> {
         }
     }
 
-    /// The names of the fields, in payload order.
     pub(crate) fn names(&self) -> impl Iterator<Item = &'a str> + '_ {
         self.fields.iter().map(|(name, _)| *name)
     }
 
-    /// The entities that field `name` selects: the members of its list, or
-    /// its one entity.
     pub(crate) fn entities(&self, name: &str) -> &[u32] {
         match self.one(name) {
             Some(FieldValue::List(ids)) => ids,
@@ -527,15 +492,11 @@ impl<'a> NamedFields<'a> {
         }
     }
 
-    /// The number of entities of another document that the one field `name`
-    /// names.
     pub(crate) fn links(&self, name: &str) -> usize {
         let links = self.one(name).and_then(|_| self.links.get(name));
         links.copied().unwrap_or_default()
     }
 
-    /// The members of the list that field `name` holds, or its one value, in
-    /// stored order. A member that selects no entity of the graph is `None`.
     pub(crate) fn members(&self, name: &str) -> Vec<Option<u32>> {
         let stated = |id: &u32| Some(*id).filter(|id| *id != 0);
         match self.one(name) {
@@ -552,7 +513,6 @@ impl<'a> NamedFields<'a> {
         }
     }
 
-    /// Every entity the fields select, in payload order.
     pub(crate) fn all(&self) -> impl Iterator<Item = u32> + '_ {
         self.fields
             .iter()
@@ -569,7 +529,6 @@ impl<'a> NamedFields<'a> {
     }
 }
 
-/// The number of entity tokens of `value` that have a descriptor.
 fn linked_tokens(value: &Value<'_>) -> usize {
     match value {
         Value::List(list) => {
@@ -603,8 +562,6 @@ fn field_value<'a>(value: Value<'a>, catalog: &'a CatiaCatalog) -> FieldValue<'a
     }
 }
 
-/// Derive every part root, body, geometrical set, and Boolean feature of the
-/// graphs.
 pub(crate) fn derive(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -645,9 +602,6 @@ pub(crate) fn derive(
             let Some(payload) = object_payload(bytes, object) else {
                 continue;
             };
-            // A catalog that opens with `catalogManager` stores the part name
-            // where a longer catalog stores `MechanicalPart`. The payload
-            // shape is the part root.
             let unnamed_root = catalog
                 .entries
                 .first()
@@ -671,7 +625,10 @@ pub(crate) fn derive(
                     Ok(Some(CatiaFeatureTarget {
                         entity_record: retain_text(ctx, &entity.id)?,
                         object_record: retain_text(ctx, &object.id)?,
-                        class: entity.compact_class.as_ref().map(design_class),
+                        class: match entity.compact_class.as_ref() {
+                            Some(class) => Some(design_class(class)),
+                            None => inline_class(ctx, entity, catalog)?,
+                        },
                     }))
                 };
             let reference = |token: &EntityToken<'_>| {
@@ -731,10 +688,7 @@ pub(crate) fn derive(
                 });
             }
             containers.push(CatiaFeatureContainer {
-                id: format!(
-                    "catia:outer:feature-container#{:010}-{entity_id:010}",
-                    graph.byte_offset
-                ),
+                id: feature_container_id(graph.byte_offset, entity_id),
                 object_graph: graph.id.clone(),
                 object_record: object.id.clone(),
                 entity_record: entity.id.clone(),
@@ -748,8 +702,6 @@ pub(crate) fn derive(
     Ok(containers)
 }
 
-/// One `_FtrList` list, one `MainTool` entity, and one `_ReferencePlanes`
-/// list, and no byte left outside the walk.
 fn part_root_shape(payload: &[u8], catalog: &CatiaCatalog) -> bool {
     let mut fields = payload_fields(payload, catalog);
     let mut lists = 0usize;
@@ -766,21 +718,13 @@ fn part_root_shape(payload: &[u8], catalog: &CatiaCatalog) -> bool {
     fields.uncovered().is_none() && lists == 1 && tools == 1 && planes == 1
 }
 
-/// Entity tokens of a formula relation payload, each with its payload offset.
 pub(super) struct RelationFields {
-    /// Entity of the `expression` field.
     pub(super) expression: (usize, u32),
-    /// Entities of the `paramin` list, in stored order.
     pub(super) inputs: Vec<(usize, u32)>,
-    /// Sole entity of the `paramout` list.
     pub(super) output: (usize, u32),
-    /// Entity of the `active` field.
     pub(super) active: Option<(usize, u32)>,
 }
 
-/// The relation fields of a payload that the field grammar covers and that
-/// holds one `expression` entity, one `paramout` entity, and at most one
-/// `paramin` list and `active` entity. `None` where a parameter is a field of a same-graph record.
 pub(super) fn relation_fields(
     bytes: &[u8],
     object: &super::CatiaObjectRecord,
@@ -823,15 +767,44 @@ pub(super) fn relation_fields(
     })
 }
 
-/// The identity of the entity of the graph that `token` selects, or whose
-/// field it selects. Zero is no entity.
 fn graph_identity(token: &EntityToken<'_>) -> u32 {
     token.entity().unwrap_or(token.identity)
 }
 
-/// The payload offset of `token` and the entity that it selects.
 fn located(token: &EntityToken<'_>) -> Option<(usize, u32)> {
     Some((token.offset, token.entity()?))
+}
+
+/// Class of an entity record with an inline body.
+///
+/// `03 <field> <class> EA <identity:u32le>` opens the body. The identity is the
+/// one of the record.
+fn inline_class(
+    ctx: &DecodeContext<'_>,
+    entity: &CatiaEntityRecord,
+    catalog: &CatiaCatalog,
+) -> Result<Option<CatiaDesignClass>, CodecError> {
+    let Some(entry) = entity
+        .inline_body()
+        .and_then(|body| inline_class_entry(body, entity.entity_id, catalog))
+    else {
+        return Ok(None);
+    };
+    Ok(Some(CatiaDesignClass {
+        entry: retain_text(ctx, &entry.id)?,
+        name: retain_text(ctx, &entry.value)?,
+    }))
+}
+
+fn inline_class_entry<'c>(
+    body: &[u8],
+    entity_id: u32,
+    catalog: &'c CatiaCatalog,
+) -> Option<&'c CatiaCatalogEntry> {
+    let (_, class) = (body.first() == Some(&0x03)).then(|| field_at(body, 1, catalog))??;
+    let (entry, end) = field_at(body, class, catalog)?;
+    let identity = (body.get(end) == Some(&0xea)).then(|| View::u32_le_at(body, end + 1))??;
+    (identity == entity_id).then_some(entry)
 }
 
 fn design_class(class: &CatiaCompactClass) -> CatiaDesignClass {
@@ -841,8 +814,6 @@ fn design_class(class: &CatiaCompactClass) -> CatiaDesignClass {
     }
 }
 
-/// The `7C0A` payload bytes of a nested object record: the record's last
-/// `payload.size` bytes.
 pub(crate) fn object_payload<'b>(
     bytes: &'b [u8],
     object: &super::CatiaObjectRecord,

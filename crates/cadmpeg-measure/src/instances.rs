@@ -9,40 +9,34 @@
 //! occurrence to `oⱼ`; where two occurrences above it state one, the outer
 //! one holds (`docs/cadir-v11.md` §8.1). Suppression resolves the same way,
 //! and a suppressed instance, or one of a definition whose `active` is
-//! `Some(false)`, places nothing. An instance shows the bodies of its
-//! prototype, or the bodies that a definition above it lists for its path
-//! in `instance_bodies`, the outermost such definition first. A root
-//! definition's bodies, and a body that no definition lists, are placed
-//! once at the identity.
+//! `Some(false)`, places nothing. Neither does an occurrence whose creating
+//! feature is after the rollback of its history (§6.7). An instance shows
+//! the bodies of its prototype, or the bodies that a definition above it
+//! lists for its path in `instance_bodies`, the outermost such definition
+//! first. A root definition's bodies, and a body that no definition lists,
+//! are placed once at the identity.
 
 use std::collections::BTreeSet;
 
-use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
-use cadmpeg_ir::products::{NestedOverride, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{
+    instance_bodies, InstanceState, Occurrence, Presence, ProductDefinition, Storage,
+};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 use crate::reason::UnavailableReason;
 use crate::{fast_map_with_capacity, FastMap};
 
-/// Largest number of instances one document's enumeration produces.
 // resource-cap: MAX_COMPARE_INSTANCES = N
 const MAX_COMPARE_INSTANCES: usize = 1 << 20;
 
-/// One placed instance of a body in the document.
 pub(crate) struct PlacedInstance<'ir> {
-    /// The placed body ID.
     pub(crate) body: &'ir BodyId,
-    /// Occurrence IDs from the root to the prototype, empty for a root-owned
-    /// or unlisted body.
     pub(crate) chain: Vec<&'ir OccurrenceId>,
-    /// The composed occurrence placement `T(o₁) ∘ … ∘ T(oₙ)`, identity when
-    /// `chain` is empty.
     pub(crate) placement: Transform,
 }
 
-/// Why instance enumeration could not complete.
 #[derive(Debug, Clone)]
 pub(crate) struct EnumerationFailure {
     pub(crate) reason: UnavailableReason,
@@ -50,8 +44,6 @@ pub(crate) struct EnumerationFailure {
     pub(crate) message: &'static str,
 }
 
-/// Enumerate every placed body instance of `ir` in root-assembly source
-/// order, or return why enumeration failed.
 pub(crate) fn enumerate_instances<'ir>(
     ir: &'ir CadIr,
 ) -> Result<Vec<PlacedInstance<'ir>>, EnumerationFailure> {
@@ -67,6 +59,7 @@ pub(crate) fn enumerate_instances<'ir>(
     }
     let mut occurrences: FastMap<&'ir str, &'ir Occurrence> =
         fast_map_with_capacity(model.occurrences.len());
+    let presence = Presence::new(ir);
     for occurrence in &model.occurrences {
         occurrences.insert(occurrence.id.as_str(), occurrence);
     }
@@ -82,7 +75,6 @@ pub(crate) fn enumerate_instances<'ir>(
                      placement: Transform,
                      cause_entity: Option<&str>|
      -> Result<(), EnumerationFailure> {
-        // A body the geometry does not hold places nothing.
         let Some(&key) = bodies.get(body) else {
             return Ok(());
         };
@@ -105,14 +97,7 @@ pub(crate) fn enumerate_instances<'ir>(
     let listed: BTreeSet<&str> = model
         .product_definitions
         .iter()
-        .flat_map(|definition| {
-            definition.bodies.iter().chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|instance| &instance.bodies),
-            )
-        })
+        .flat_map(ProductDefinition::listed_bodies)
         .map(BodyId::as_str)
         .collect();
     for body in &ir.geometry.bodies {
@@ -128,9 +113,6 @@ pub(crate) fn enumerate_instances<'ir>(
         for body in &root.bodies {
             place(body.as_str(), Vec::new(), Transform::identity(), None)?;
         }
-        // Each entry: the path of occurrences from `root`, and the composed
-        // placement above the last one. Push children in reverse order so
-        // `pop()` visits occurrences in source order.
         let mut pending: Vec<(Vec<&Occurrence>, Transform)> = owned(root, &occurrences)
             .into_iter()
             .rev()
@@ -148,11 +130,11 @@ pub(crate) fn enumerate_instances<'ir>(
                     message: "the occurrence chain cycles",
                 });
             }
-            if suppressed(&path) {
+            if presence.absence(&path).is_some() {
                 continue;
             }
             let placement = above
-                .compose(transform(&path))
+                .compose(InstanceState::of(&path).transform.unwrap_or_default())
                 .map_err(|_| EnumerationFailure {
                     reason: UnavailableReason::PlacementNonFinite,
                     entity: Some(last.id.as_str().to_owned()),
@@ -161,11 +143,9 @@ pub(crate) fn enumerate_instances<'ir>(
             let Some(prototype) = definitions.get(last.prototype.as_str()) else {
                 continue;
             };
-            if prototype.active == Some(false) {
-                continue;
-            }
             let chain: Vec<&OccurrenceId> = path.iter().map(|entry| &entry.id).collect();
-            let shown = shown_bodies(root, &path, &definitions).unwrap_or(&prototype.bodies);
+            let shown = instance_bodies(root, &path, |id| definitions.get(id.as_str()).copied())
+                .unwrap_or(&prototype.bodies);
             for body in shown {
                 place(
                     body.as_str(),
@@ -184,7 +164,6 @@ pub(crate) fn enumerate_instances<'ir>(
     Ok(placed)
 }
 
-/// The occurrences `definition` owns, in its order.
 fn owned<'ir>(
     definition: &'ir ProductDefinition,
     occurrences: &FastMap<&str, &'ir Occurrence>,
@@ -194,64 +173,6 @@ fn owned<'ir>(
         .iter()
         .filter_map(|id| occurrences.get(id.as_str()).copied())
         .collect()
-}
-
-/// Whether `path` names the occurrences `members`, in order.
-fn names(path: &OccurrencePath, members: &[&Occurrence]) -> bool {
-    path.0.len() == members.len()
-        && path.0.iter().zip(members).all(|(step, member)| {
-            matches!(&step.occurrence, StepRef::Occurrence(id) if id == &member.id)
-        })
-}
-
-/// What the outermost override above the last occurrence of `path` that
-/// names it states in `stated`.
-fn overridden<T>(path: &[&Occurrence], stated: impl Fn(&NestedOverride) -> Option<T>) -> Option<T> {
-    let last = path.len() - 1;
-    (0..last).find_map(|above| {
-        path[above]
-            .overrides
-            .iter()
-            .find(|entry| names(&entry.path, &path[above + 1..]))
-            .and_then(&stated)
-    })
-}
-
-/// The transform of the last occurrence of `path`, resolved through the
-/// nested overrides of the occurrences above it.
-fn transform(path: &[&Occurrence]) -> Transform {
-    overridden(path, |entry| entry.transform)
-        .or(path[path.len() - 1].transform)
-        .unwrap_or_default()
-}
-
-/// Whether the last occurrence of `path` is suppressed, resolved through
-/// the nested overrides of the occurrences above it.
-fn suppressed(path: &[&Occurrence]) -> bool {
-    overridden(path, |entry| entry.suppressed)
-        .or(path[path.len() - 1].suppressed)
-        .unwrap_or(false)
-}
-
-/// The bodies that `root` or a prototype above the last occurrence of
-/// `path` lists for that instance, the outermost first.
-fn shown_bodies<'ir>(
-    root: &'ir ProductDefinition,
-    path: &[&'ir Occurrence],
-    definitions: &FastMap<&str, &'ir ProductDefinition>,
-) -> Option<&'ir Vec<cadmpeg_ir::ids::BodyId>> {
-    let owners = std::iter::once(Some(root)).chain(
-        path[..path.len() - 1]
-            .iter()
-            .map(|occurrence| definitions.get(occurrence.prototype.as_str()).copied()),
-    );
-    owners.enumerate().find_map(|(depth, owner)| {
-        owner?
-            .instance_bodies
-            .iter()
-            .find(|instance| names(&instance.occurrence, &path[depth..]))
-            .map(|instance| &instance.bodies)
-    })
 }
 
 #[cfg(test)]

@@ -6,10 +6,8 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use cadmpeg_core::decode::{Companion, Companions};
+use cadmpeg_core::decode::{Companion, CompanionError, Companions};
 
-/// Opens the files that an input names, relative to the file that names
-/// them. A file's identity is its canonical path.
 #[derive(Debug)]
 pub(crate) struct Directory {
     input: PathBuf,
@@ -24,8 +22,7 @@ impl Directory {
 }
 
 impl Directory {
-    /// The canonical path of the file that `path` names from `anchor`.
-    fn resolve(&self, anchor: Option<&str>, path: &str) -> Result<PathBuf, String> {
+    fn resolve(&self, anchor: Option<&str>, path: &str) -> Result<PathBuf, CompanionError> {
         let anchor = anchor.map_or(self.input.as_path(), Path::new);
         let named = Path::new(path);
         let joined = if named.is_absolute() {
@@ -33,49 +30,47 @@ impl Directory {
         } else {
             anchor.parent().unwrap_or(Path::new("")).join(named)
         };
-        joined
-            .canonicalize()
-            .or_else(|error| {
-                // A path that names no file as written can be percent-encoded,
-                // as Omniverse and HTTP asset paths are.
-                percent_decoded(path)
-                    .filter(|decoded| decoded != path)
-                    .ok_or(error)
-                    .and_then(|decoded| {
-                        let named = Path::new(&decoded);
-                        if named.is_absolute() {
-                            named.canonicalize()
-                        } else {
-                            anchor
-                                .parent()
-                                .unwrap_or(Path::new(""))
-                                .join(named)
-                                .canonicalize()
-                        }
-                    })
-            })
-            .map_err(|error| format!("{}: {error}", joined.display()))
+        let resolved = joined.canonicalize().or_else(|error| {
+            percent_decoded(path)
+                .filter(|decoded| decoded != path)
+                .ok_or(error)
+                .and_then(|decoded| {
+                    let named = Path::new(&decoded);
+                    if named.is_absolute() {
+                        named.canonicalize()
+                    } else {
+                        anchor
+                            .parent()
+                            .unwrap_or(Path::new(""))
+                            .join(named)
+                            .canonicalize()
+                    }
+                })
+        })?;
+        Ok(resolved)
     }
 }
 
 impl Companions for Directory {
-    fn locate(&self, anchor: Option<&str>, path: &str) -> Result<String, String> {
+    fn locate(&self, anchor: Option<&str>, path: &str) -> Result<String, CompanionError> {
         Ok(self.resolve(anchor, path)?.to_string_lossy().into_owned())
     }
 
-    fn open(&self, anchor: Option<&str>, path: &str, max_bytes: u64) -> Result<Companion, String> {
+    fn open(
+        &self,
+        anchor: Option<&str>,
+        path: &str,
+        max_bytes: u64,
+    ) -> Result<Companion, CompanionError> {
         let resolved = self.resolve(anchor, path)?;
-        let file =
-            File::open(&resolved).map_err(|error| format!("{}: {error}", resolved.display()))?;
+        let file = File::open(&resolved)?;
         let mut bytes = Vec::new();
         file.take(max_bytes.checked_add(1).unwrap_or(max_bytes))
-            .read_to_end(&mut bytes)
-            .map_err(|error| format!("{}: {error}", resolved.display()))?;
+            .read_to_end(&mut bytes)?;
         if cadmpeg_core::decode::u64_from_index(bytes.len()) > max_bytes {
-            return Err(format!(
-                "{} exceeds the remaining input budget of {max_bytes} bytes",
-                resolved.display()
-            ));
+            return Err(CompanionError::Unread(format!(
+                "exceeds the remaining input budget of {max_bytes} bytes"
+            )));
         }
         Ok(Companion {
             id: resolved.to_string_lossy().into_owned(),

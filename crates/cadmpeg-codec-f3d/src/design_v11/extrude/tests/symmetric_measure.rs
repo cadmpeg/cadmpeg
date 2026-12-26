@@ -214,3 +214,69 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
     assert_eq!(marks[0].field, "value.span.measure");
     assert_eq!(marks[0].exactness, Exactness::Derived);
 }
+
+#[test]
+fn the_legacy_shifted_measurement_word_sets_the_measure_and_charges_an_opaque_word() {
+    use cadmpeg_f3d_native::records::feature::extrude::{
+        DesignExtrudeDistanceTail, DesignExtrudeMeasurement,
+    };
+
+    for (measurement, target_option, expected) in [
+        (
+            DesignExtrudeMeasurement::EachSide,
+            0,
+            SymmetricMeasure::PerSide,
+        ),
+        (
+            DesignExtrudeMeasurement::WholeTravel,
+            0,
+            SymmetricMeasure::Total,
+        ),
+        (
+            DesignExtrudeMeasurement::EachSide,
+            0x3b68_9d7b,
+            SymmetricMeasure::PerSide,
+        ),
+    ] {
+        let mut record = stored(to(DesignExtrudeExtent::SymmetricDistance));
+        record.extrude_prologue = Some(DesignExtrudePrologue::LegacyShifted {
+            operation_prefix_marker_offset: None,
+            operation: DesignExtrudeOperation::NewBody,
+            operation_offset: 27,
+            direction_face_extend_values: [3, 2],
+            side_extent_discriminators: [1, 0],
+            side_extent_discriminator_offsets: [116, 130],
+            extent: Some(DesignExtrudeExtent::SymmetricDistance),
+            distance_tail: Some(DesignExtrudeDistanceTail {
+                target_option,
+                target_option_offset: 125,
+                measurement,
+                measurement_offset: 151,
+            }),
+            direction_face_extend_offsets: [31, 35],
+            direction_reversed: false,
+            direction_reversed_offset: 39,
+            solid_operation: true,
+            solid_operation_offset: 40,
+            start: DesignExtrudeStart::ProfilePlane,
+            start_offset: 41,
+        });
+        let stated = length(with(extrusion(record)), "AlongDistance", 8.0).stated();
+        assert_eq!(
+            extrude(&stated).span,
+            Some(Span::Symmetric {
+                amount: Some(parameter(0)),
+                measure: Some(expected),
+                limit: None,
+            })
+        );
+        assert!(reading_of(&stated).is_none());
+        assert!(
+            !charged(
+                &stated,
+                F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssumed
+            ),
+            "{target_option}"
+        );
+    }
+}

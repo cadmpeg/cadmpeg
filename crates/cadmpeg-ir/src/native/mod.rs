@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
 use crate::codec::FormatId;
+use crate::report::check::{Check, Finding, RuleName};
+use crate::report::Severity;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::text::{CodecId, NonBlankString};
 use cadmpeg_core::CodecError;
 #[cfg(feature = "schema")]
@@ -55,15 +58,10 @@ pub(crate) fn test_ctx() -> DecodeContext<'static> {
 // resource-cap: MAX_NATIVE_NESTING_DEPTH = 1
 const MAX_NATIVE_NESTING_DEPTH: usize = 256;
 
-/// The text every refusal of [`MAX_NATIVE_NESTING_DEPTH`] carries.
-///
-/// The write path, the replay path and the constructor all answer to one
-/// number, so they say the same thing when they refuse.
 fn nests_too_deep_message() -> String {
     format!("native value nests deeper than {MAX_NATIVE_NESTING_DEPTH} containers")
 }
 
-/// Maximum container depth and value depth of a JSON record.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Nesting {
     pub(crate) containers: usize,
@@ -120,7 +118,6 @@ fn hold_one_zero(value: &mut Value) {
     }
 }
 
-/// Records `value` at `depth` when it is a container.
 fn push_container<'a>(pending: &mut Vec<(&'a Value, usize)>, value: &'a Value, depth: usize) {
     if matches!(value, Value::Array(_) | Value::Object(_)) {
         pending.push((value, depth));
@@ -226,7 +223,6 @@ pub enum NativeConvertError {
     NamespaceNotCodecId(String),
 }
 
-/// The codec id that names the native namespace `format`.
 pub(crate) fn namespace_codec(format: &str) -> Result<CodecId, NativeConvertError> {
     CodecId::new(format).ok_or_else(|| NativeConvertError::NamespaceNotCodecId(format.to_owned()))
 }
@@ -242,6 +238,31 @@ impl From<NativeConvertError> for cadmpeg_core::CodecError {
 }
 
 impl NativeConvertError {
+    /// The finding of a codec whose own namespace this error refuses.
+    /// `summary` names what the codec read.
+    ///
+    /// # Errors
+    ///
+    /// The resource limit that refused a read: it says nothing about the
+    /// records.
+    pub fn into_finding(
+        self,
+        rule: RuleName,
+        summary: &str,
+    ) -> Result<Finding, cadmpeg_core::CodecError> {
+        if let Some(limit) = self.resource_limit() {
+            return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
+        }
+        Ok(Finding {
+            check: Check::NativeLinks,
+            rule,
+            severity: Severity::Error,
+            message: format!("{summary}: {self}"),
+            entity: None,
+            related: Vec::new(),
+        })
+    }
+
     fn resource_limit(&self) -> Option<cadmpeg_core::decode::ResourceLimit> {
         match self {
             Self::Resource(cadmpeg_core::CodecError::ResourceLimit(limit)) => Some(*limit),
@@ -280,7 +301,6 @@ pub enum NativeField {
 }
 
 impl NativeField {
-    /// This field as the value a record stores.
     fn into_value(self) -> Value {
         match self {
             Self::Text(text) => Value::String(text),
@@ -306,15 +326,8 @@ impl NativeField {
 /// arrays, so a reader parses the members it needs on demand.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NativeRecord {
-    /// Globally unique record identity, serialized as the leading `id` member.
     id: crate::ids::Identity,
-    /// Canonical compact JSON object text of the codec-owned fields in key
-    /// order. The leading `id` member is left out when it is the identity
-    /// written without escapes, which [`Self::full_text`] writes back; an
-    /// identity that needs escapes stays in the text as stored.
     text: Box<str>,
-    /// The read depth and two measured depths fit in one word even on
-    /// 32-bit targets. Preformatted records supply their own read depth.
     depth: usize,
 }
 
@@ -323,8 +336,6 @@ impl NativeRecord {
     const DEPTH_MASK: usize = (1 << Self::DEPTH_BITS) - 1;
 
     fn stored(id: crate::ids::Identity, text: Box<str>, depth: usize, nesting: Nesting) -> Self {
-        // Only preformatted text outside its declared bound can exceed
-        // the cache. Keep its original read depth and walk it on demand.
         let depth = if nesting.levels <= Self::DEPTH_MASK {
             depth
                 | (nesting.containers << Self::DEPTH_BITS)
@@ -408,23 +419,15 @@ impl NativeRecord {
         Self::stored(id, text, 1 + usize::from(has_list), nesting)
     }
 
-    /// Build a record by serializing one codec-owned typed record.
-    ///
-    /// The canonical serializer admits what the plain value serializer does
-    /// not: a NaN or infinite number is refused by its member path, object
-    /// keys must be distinct, and a `RawValue` payload is read through
-    /// one-container replay rather than a recursion-limited parse.
     #[cfg(test)]
     pub(crate) fn from_typed<T: Serialize>(record: &T) -> Result<Self, NativeConvertError> {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let mut policy = cadmpeg_core::decode::DecodePolicy::default();
-        // Format-boundary fixtures admit the record root and every allowed field container.
         policy.limits.max_recursion_depth = u64_from_index(MAX_NATIVE_NESTING_DEPTH + 1);
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
         Self::from_typed_for_decode(&ctx, record)
     }
 
-    /// Build a record the decoded document keeps, retaining its text.
     fn from_typed_for_decode<T: Serialize>(
         ctx: &DecodeContext<'_>,
         record: &T,
@@ -434,7 +437,6 @@ impl NativeRecord {
         Ok(record)
     }
 
-    /// Build a record under the caller's depth account without retaining it.
     fn canonical<T: Serialize>(
         ctx: &DecodeContext<'_>,
         record: &T,
@@ -535,7 +537,6 @@ impl NativeRecord {
         self.id.as_str()
     }
 
-    /// Length of the canonical record text [`Self::full_text`] writes.
     pub(crate) fn text_len(&self) -> usize {
         match self.text.strip_prefix('{') {
             Some(fields) if !self.text.starts_with(ID_MEMBER) => {
@@ -549,9 +550,6 @@ impl NativeRecord {
         }
     }
 
-    /// The parts of [`Self::full_text`] without a copy: the identity where
-    /// the stored text leaves out the `id` member, and the stored text after
-    /// its opening brace; otherwise no identity and the whole stored text.
     pub(crate) fn format_parts(&self) -> (Option<&str>, &str) {
         match self.text.strip_prefix('{') {
             Some(fields) if !self.text.starts_with(ID_MEMBER) => (Some(self.id.as_str()), fields),
@@ -559,8 +557,6 @@ impl NativeRecord {
         }
     }
 
-    /// The canonical compact JSON object text: `id` first, then the
-    /// codec-owned fields in key order.
     pub(crate) fn full_text(&self) -> Cow<'_, str> {
         match self.text.strip_prefix('{') {
             Some(fields) if !self.text.starts_with(ID_MEMBER) => {
@@ -604,31 +600,6 @@ impl NativeRecord {
         Ok(copy::fields(ctx, &self.fields()?)?)
     }
 
-    /// Rewrite native identity fields through their typed owner's field walk.
-    pub fn rewrite_fields<T, F>(
-        &self,
-        ctx: &DecodeContext<'_>,
-        map: F,
-    ) -> Result<Map<String, Value>, NativeConvertError>
-    where
-        T: crate::schema::rewrite::typed::RewriteIdentities,
-        F: FnMut(&str) -> Result<String, cadmpeg_core::CodecError>,
-    {
-        let mut fields = self.fields()?;
-        fields.insert("id".to_owned(), Value::String(self.id.as_str().to_owned()));
-        let mut value = Value::Object(fields);
-        let mut identities = crate::schema::rewrite::typed::IdentityMap::new(map);
-        T::rewrite_native_value(ctx, &mut value, &mut identities)?;
-        identities.finish()?;
-        let Value::Object(mut fields) = value else {
-            return Err(
-                cadmpeg_core::CodecError::malformed("native record must be an object").into(),
-            );
-        };
-        fields.remove("id");
-        Ok(fields)
-    }
-
     /// Parse one codec-owned field.
     ///
     /// Only the named member is built; the other members are scanned past.
@@ -641,8 +612,6 @@ impl NativeRecord {
         replay::value(replay::member(&self.text, name)?).ok()
     }
 
-    /// Cheap text check before parsing `self.text` for `name`: canonical
-    /// compact JSON renders any unescaped ASCII key literally as `"name":`.
     fn may_hold_field(&self, name: &str) -> bool {
         let plain_ascii = name
             .bytes()
@@ -703,11 +672,6 @@ impl NativeRecord {
         Ok(Self::stored(id, json.into_boxed_str(), depth, nesting))
     }
 
-    /// Deserialize the codec-owned record straight from its stored text.
-    ///
-    /// The read holds one frame of the caller's depth account per container
-    /// level of the stored text, the record's own object included. A refused
-    /// field states the message without the text position the parser appends.
     fn to_typed<T: DeserializeOwned>(
         &self,
         ctx: &DecodeContext<'_>,
@@ -756,8 +720,6 @@ struct DigestUnknown<'a> {
     links: &'a [Value],
 }
 
-/// Enter and release `depth` nesting frames on `ctx` without heap allocation
-/// for common shallow records.
 #[inline]
 fn check_depth(ctx: &DecodeContext<'_>, depth: usize) -> Result<(), NativeConvertError> {
     match depth {
@@ -842,7 +804,6 @@ fn push_json_str_escaped(out: &mut String, text: &str) {
     out.push('"');
 }
 
-/// Names `arena` in the error of a record read, except a resource limit.
 fn in_arena<T>(arena: &str, read: Result<T, NativeConvertError>) -> Result<T, NativeConvertError> {
     read.map_err(|source| {
         if source.resource_limit().is_some() {
@@ -855,7 +816,6 @@ fn in_arena<T>(arena: &str, read: Result<T, NativeConvertError>) -> Result<T, Na
     })
 }
 
-/// Adds an arena name to a semantic typed-record refusal.
 fn read_record<T: DeserializeOwned>(
     ctx: &DecodeContext<'_>,
     arena: &str,
@@ -865,25 +825,17 @@ fn read_record<T: DeserializeOwned>(
 }
 
 impl Serialize for NativeRecord {
-    /// Writes the record member for member through `serializer`, so it honours
-    /// the caller's formatting: `to_string_pretty` must indent a native record
-    /// the same way it indents every other document entity. It writes the
-    /// constructors' order: `id` first, then the codec-owned fields by key.
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         replay::transcode(&self.full_text(), serializer)
     }
 }
 
-/// The leading `id` member of a canonical record text, up to its value.
 const ID_MEMBER: &str = "{\"id\":";
 
-/// Whether JSON writes `text` with escapes.
 fn needs_escape(text: &str) -> bool {
     text.bytes().any(|b| b < 0x20 || b == b'"' || b == b'\\')
 }
 
-/// The byte offset in canonical record text `json` just past its leading
-/// `id` member, when that member is `id` written without escapes.
 fn plain_id_end(id: &crate::ids::Identity, json: &str) -> Option<usize> {
     let id = id.as_str();
     if needs_escape(id) {
@@ -897,8 +849,6 @@ fn plain_id_end(id: &crate::ids::Identity, json: &str) -> Option<usize> {
     matches!(rest.as_bytes().first(), Some(b',' | b'}')).then(|| json.len() - rest.len())
 }
 
-/// Canonical record text `json` without its leading `id` member, which ends
-/// at byte `end`.
 fn fields_text(json: &str, end: usize) -> String {
     let rest = &json[end..];
     let rest = rest.strip_prefix(',').unwrap_or(rest);
@@ -908,9 +858,6 @@ fn fields_text(json: &str, end: usize) -> String {
     text
 }
 
-/// Stored text of one record: its fields by key, after an `id` member only
-/// when the identity needs escapes.
-/// JSON values render into strings without a fallible serializer or writer.
 fn render(id: &crate::ids::Identity, fields: &Map<String, Value>) -> Box<str> {
     let mut json = String::with_capacity(64 + fields.len() * 24);
     json.push('{');
@@ -992,15 +939,7 @@ where
     E: From<NativeConvertError>,
     I: IntoIterator<Item = Result<T, E>>,
 {
-    finish_arena(ctx, Vec::new(), records)
-}
-
-/// Serialize the remaining records after an admitted prefix.
-fn finish_arena<T: Serialize, E: From<NativeConvertError>>(
-    ctx: &DecodeContext<'_>,
-    mut converted: Vec<NativeRecord>,
-    records: impl IntoIterator<Item = Result<T, E>>,
-) -> Result<Vec<NativeRecord>, E> {
+    let mut converted = Vec::new();
     for record in records {
         let ordinal = converted.len();
         let record = record?;
@@ -1016,14 +955,22 @@ fn finish_arena<T: Serialize, E: From<NativeConvertError>>(
         };
         converted.push(record);
     }
-    // A stable sort keeps equal identities in input order.
     converted.sort_by(|left, right| left.id().cmp(right.id()));
     Ok(converted)
 }
 
-/// The arena key `name` spells, refused when it is blank.
 fn arena_name(name: &str) -> Result<NonBlankString, NativeConvertError> {
     NonBlankString::new(name).ok_or_else(|| NativeConvertError::BlankArena(name.to_owned()))
+}
+
+fn stopped_arena(name: &NonBlankString, source: NativeConvertError) -> NativeConvertError {
+    if source.resource_limit().is_some() {
+        return source;
+    }
+    NativeConvertError::Arena {
+        arena: name.as_str().to_owned(),
+        source: Box::new(source),
+    }
 }
 
 impl crate::document::records::RecordWeight for NativeRecord {
@@ -1048,7 +995,6 @@ impl Serialize for ParallelNativeRefArena<'_> {
     }
 }
 
-/// Serializes one arena, weighted by record size where its text is large.
 fn native_records<R, S>(arena: &[R], serializer: S) -> Result<S::Ok, S::Error>
 where
     R: std::borrow::Borrow<NativeRecord>
@@ -1127,99 +1073,45 @@ impl NativeNamespace {
         self.set_arena_from(ctx, name, records.iter())
     }
 
-    /// Serialize independent records on workers and admit their resource
-    /// operations in input order. Serialization must be repeatable.
-    pub fn set_arena_par<T: Serialize + Sync>(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        name: impl AsRef<str>,
-        records: &[T],
-    ) -> Result<(), NativeConvertError> {
-        self.set_arena_on(ctx, name.as_ref(), records, cadmpeg_core::parallelism())
-    }
-
-    fn set_arena_on<T: Serialize + Sync>(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        name: &str,
-        records: &[T],
-        workers: usize,
-    ) -> Result<(), NativeConvertError> {
-        let workers = workers.min(records.len());
-        if workers < 2 || cfg!(target_arch = "wasm32") {
-            return self.set_arena(ctx, name, records);
-        }
-        let name = arena_name(name)?;
-        let checkpoint = ctx.checkpoint();
-        let mut converted = Vec::with_capacity(records.len());
-        cadmpeg_core::parallelism::stream(
-            records.len(),
-            workers,
-            cadmpeg_core::parallelism::Window {
-                items: 2 * workers,
-                weight: 32 << 20,
-            },
-            |at| {
-                let arena = cadmpeg_core::decode::DecodeArena::new();
-                let local = checkpoint.resume(&arena);
-                let record = NativeRecord::from_typed_for_decode(&local, &records[at]).ok()?;
-                Some((record, local.take_trace()))
-            },
-            |result| result.as_ref().map_or(0, |(record, _)| record.text_len()),
-            |_, result| {
-                let Some((record, trace)) = result else {
-                    return false;
-                };
-                if !ctx.accept_trace(&trace) {
-                    return false;
-                }
-                converted.push(record);
-                true
-            },
-        );
-        let remaining = &records[converted.len()..];
-        self.finish_typed_arena(ctx, name, converted, remaining.iter())
-    }
-
-    /// [`Self::set_arena`] of `records`, with chunks of `chunk` records
-    /// serialized on forks of `ctx` ([`DecodeContext::map_ordered`]), so
-    /// charges and refusals are those of serializing them in order. Each chunk
-    /// is sorted stably by identity; a stable sort of the chunks joined in
-    /// order gives the order a stable sort of all records gives. A refused
-    /// record is reported at its ordinal among all `records`.
+    /// [`Self::set_arena`] of `records` under `schedule`, with chunks of
+    /// `chunk` records serialized on forks of `ctx`
+    /// ([`DecodeContext::try_map_ordered_with`]), so charges, refusals and the
+    /// record that a refusal names are those of serializing them in order.
+    /// Serialization must be repeatable. Few or large records take a chunk of
+    /// 1, many short ones some hundred.
     pub fn set_arena_forked<T: Serialize + Sync>(
         &mut self,
         ctx: &DecodeContext<'_>,
+        schedule: Schedule,
         name: &str,
         records: &[T],
         chunk: usize,
     ) -> Result<(), NativeConvertError> {
-        let chunks = records.chunks(chunk).collect::<Vec<_>>();
-        let converted = ctx.map_ordered(&chunks, |ctx, chunk| {
-            arena_from(ctx, chunk.iter().map(Ok::<_, NativeConvertError>))
-        });
-        let mut arena = Vec::with_capacity(records.len());
-        for (index, converted) in converted.into_iter().enumerate() {
-            let source = match converted {
-                Ok(converted) => {
-                    arena.extend(converted);
-                    continue;
-                }
-                Err(source) if source.resource_limit().is_some() => return Err(source),
-                Err(NativeConvertError::WriteRecord { ordinal, source }) => {
-                    NativeConvertError::WriteRecord {
-                        ordinal: index * chunk + ordinal,
-                        source,
-                    }
-                }
-                Err(source) => source,
-            };
-            return Err(NativeConvertError::Arena {
-                arena: name.to_owned(),
-                source: Box::new(source),
-            });
+        if schedule.runs_serially() || records.len() <= chunk {
+            return self.set_arena(ctx, name, records);
         }
-        self.set_arena_records(name, arena)
+        let name = arena_name(name)?;
+        let chunks = records.chunks(chunk).enumerate().collect::<Vec<_>>();
+        let converted = ctx
+            .try_map_ordered_with(schedule, &chunks, |ctx, (at, records)| {
+                arena_from(ctx, records.iter().map(Ok::<_, NativeConvertError>)).map_err(|error| {
+                    match error {
+                        NativeConvertError::WriteRecord { ordinal, source } => {
+                            NativeConvertError::WriteRecord {
+                                ordinal: at * chunk + ordinal,
+                                source,
+                            }
+                        }
+                        error => error,
+                    }
+                })
+            })
+            .map_err(|source| stopped_arena(&name, source))?;
+        let mut arena = Vec::with_capacity(records.len());
+        arena.extend(converted.into_iter().flatten());
+        sort_records(&mut arena);
+        self.arenas.insert(name, arena);
+        Ok(())
     }
 
     /// Replace an arena by serializing codec-owned typed records one at a time.
@@ -1233,31 +1125,9 @@ impl NativeNamespace {
         name: impl AsRef<str>,
         records: I,
     ) -> Result<(), NativeConvertError> {
-        self.finish_typed_arena(ctx, arena_name(name.as_ref())?, Vec::new(), records)
-    }
-
-    fn finish_typed_arena<T: Serialize>(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        name: NonBlankString,
-        prefix: Vec<NativeRecord>,
-        records: impl IntoIterator<Item = T>,
-    ) -> Result<(), NativeConvertError> {
-        let converted = match finish_arena(
-            ctx,
-            prefix,
-            records.into_iter().map(Ok::<T, NativeConvertError>),
-        ) {
-            Ok(converted) => converted,
-            Err(source) if source.resource_limit().is_some() => return Err(source),
-            Err(source) => {
-                return Err(NativeConvertError::Arena {
-                    arena: name.into_string(),
-                    source: Box::new(source),
-                });
-            }
-        };
-
+        let name = arena_name(name.as_ref())?;
+        let converted = arena_from(ctx, records.into_iter().map(Ok::<T, NativeConvertError>))
+            .map_err(|source| stopped_arena(&name, source))?;
         self.arenas.insert(name, converted);
         Ok(())
     }
@@ -1468,7 +1338,6 @@ impl NativeNamespace {
     }
 }
 
-/// Source-format native records borrowed in canonical identity order.
 pub(crate) struct SortedNative<'a>(
     BTreeMap<&'a CodecId, BTreeMap<&'a NonBlankString, Vec<&'a NativeRecord>>>,
 );
@@ -1589,7 +1458,6 @@ impl Native {
         self.0.is_empty()
     }
 
-    /// Whether every namespace arena is in increasing order of id.
     pub(crate) fn is_finalized(&self) -> bool {
         self.0.values().all(|namespace| {
             namespace
@@ -1599,7 +1467,6 @@ impl Native {
         })
     }
 
-    /// Borrow every namespace arena in canonical identity order.
     pub(crate) fn sorted(&self) -> SortedNative<'_> {
         SortedNative(
             self.0
@@ -1622,8 +1489,6 @@ impl Native {
         )
     }
 
-    /// The first arena, as `<codec>.<arena>`, whose records do not state
-    /// their ids in strictly increasing order.
     pub(crate) fn unordered_arena(&self) -> Option<String> {
         self.0.iter().find_map(|(format, namespace)| {
             namespace.arenas.iter().find_map(|(arena, records)| {
@@ -1633,9 +1498,6 @@ impl Native {
         })
     }
 
-    /// States one record of each id in each sorted namespace arena whose
-    /// copies hold one value, and returns each id whose copies differ, whose
-    /// copies `differing` keeps.
     pub(crate) fn repeated_ids(
         &mut self,
         differing: crate::document::DifferingCopies,
@@ -1658,14 +1520,11 @@ impl Native {
         repeated
     }
 
-    /// The id of the record at `index` of `codec`'s arena `arena`.
     pub(crate) fn id_at(&self, codec: &str, arena: &str, index: usize) -> Option<String> {
         let records = self.0.get(codec)?.arenas.get(arena)?;
         records.get(index).map(|record| record.id().to_owned())
     }
 
-    /// The canonical JSON text of the records of `id` in `codec`'s arena
-    /// `arena`, or `None` where the arena holds none.
     pub(crate) fn record_text(&self, codec: &str, arena: &str, id: &str) -> Option<String> {
         let records = self.0.get(codec)?.arenas.get(arena)?;
         let start = records.partition_point(|record| record.id() < id);
@@ -1676,8 +1535,6 @@ impl Native {
         (!copies.is_empty()).then(|| crate::give_up::record_text(&copies))
     }
 
-    /// Removes every record of `id` from `codec`'s arena `arena`, which is in
-    /// identity order, returning the number removed.
     pub(crate) fn remove_records(&mut self, codec: &str, arena: &str, id: &str) -> usize {
         let Some(records) = self
             .0
@@ -1695,7 +1552,6 @@ impl Native {
         count
     }
 
-    /// Counts each namespace record in `references`.
     pub(crate) fn hold_ids(&self, references: &mut crate::give_up::References) {
         for record in self
             .0
@@ -1725,8 +1581,6 @@ impl Native {
         }
     }
 
-    /// The records of `id` in the native arena `arena`, which is in identity
-    /// order.
     fn records(&self, arena: &crate::give_up::Arena, id: &str) -> &[NativeRecord] {
         let crate::give_up::Arena::Native { codec, arena } = arena else {
             return &[];
@@ -1746,8 +1600,6 @@ impl Native {
         &records[start..start + length]
     }
 
-    /// The holder the records of `id` in the native arena `arena` are, where
-    /// they name an id of `gone`.
     pub(crate) fn holder(
         &self,
         arena: &crate::give_up::Arena,
@@ -1771,8 +1623,6 @@ impl Native {
         })
     }
 
-    /// Removes every record of the native arena `arena` whose id is in
-    /// `ids`, returning the number removed of each id.
     pub(crate) fn remove_ids(
         &mut self,
         arena: &crate::give_up::Arena,
@@ -1800,7 +1650,6 @@ impl Native {
         removed
     }
 
-    /// Sort every arena into canonical identity order.
     pub(crate) fn finalize(&mut self) {
         for namespace in self.0.values_mut() {
             for records in namespace.arenas.values_mut() {
@@ -1929,15 +1778,17 @@ mod parallel_tests {
             cadmpeg_core::json!({"id": "test:model:item#z", "nested": [[[]]]}),
             cadmpeg_core::json!({"id": "test:model:item#a", "nested": [{"x":1}]}),
             cadmpeg_core::json!({"id": "test:model:item#a", "nested": []}),
+            cadmpeg_core::json!({"id": "test:model:item#m", "nested": 3}),
         ];
-        let run = |workers, depth, bytes, input: &[Value]| {
+        let run = |workers, chunk, depth, bytes, input: &[Value]| {
             let arena = DecodeArena::new();
             let mut policy = DecodePolicy::default();
             policy.limits.max_recursion_depth = depth;
             policy.limits.max_retained_bytes = bytes;
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
             let mut ns = NativeNamespace::default();
-            let result = ns.set_arena_on(&ctx, "items", input, workers);
+            let schedule = Schedule::at_once(workers);
+            let result = ns.set_arena_forked(&ctx, schedule, "items", input, chunk);
             (
                 ns,
                 result.map_err(|e| e.to_string()),
@@ -1946,12 +1797,14 @@ mod parallel_tests {
             )
         };
         for (depth, bytes) in [(256, 4096), (2, 4096), (256, 60)] {
-            let serial = run(1, depth, bytes, &values);
-            assert_eq!(serial, run(4, depth, bytes, &values));
+            let serial = run(1, 1, depth, bytes, &values);
+            for chunk in 1..=5 {
+                assert_eq!(serial, run(4, chunk, depth, bytes, &values));
+            }
             assert_eq!(serial.2.is_some(), depth == 2 || bytes == 60);
         }
-        let mut ns = NativeNamespace::default();
-        ns.set_arena_par(&test_ctx(), "items", &values).unwrap();
+        let (ns, stored, ..) = run(4, 1, 256, 4096, &values);
+        assert_eq!(stored, Ok(()));
         let records = &ns.arenas()["items"];
         assert_eq!(
             records[0].field("nested"),
@@ -1963,10 +1816,12 @@ mod parallel_tests {
                 crate::hash::compact_nesting(&record.full_text())
             );
         }
-        values[1] = Value::Null;
-        let serial = run(1, 256, 4096, &values);
+        values[3] = Value::Null;
+        let serial = run(1, 1, 256, 4096, &values);
         assert!(serial.1.is_err() && serial.2.is_none());
-        assert_eq!(serial, run(4, 256, 4096, &values));
+        for chunk in 1..=5 {
+            assert_eq!(serial, run(4, chunk, 256, 4096, &values));
+        }
     }
 
     #[test]
@@ -2043,5 +1898,125 @@ mod parallel_tests {
         let mut wrapped = BTreeMap::new();
         wrapped.insert(&codec_id, &ns);
         assert_eq!(sorted_json, serde_json::to_string(&wrapped).unwrap());
+    }
+
+    #[test]
+    fn native_arena_serializes_once_without_cloning_and_refuses_retained_limit() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use cadmpeg_core::decode::ResourceDimension;
+        use serde::ser::SerializeMap;
+
+        struct PanicOnClone<'a> {
+            id: &'static str,
+            visits: &'a AtomicUsize,
+        }
+
+        impl Clone for PanicOnClone<'_> {
+            fn clone(&self) -> Self {
+                panic!("native record serialization must not clone inputs");
+            }
+        }
+
+        impl Serialize for PanicOnClone<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                self.visits.fetch_add(1, Ordering::SeqCst);
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("id", self.id)?;
+                map.serialize_entry("payload", "retained")?;
+                map.end()
+            }
+        }
+
+        let make_ctx = |max_retained_bytes| {
+            let arena = DecodeArena::new();
+            let mut policy = DecodePolicy::service();
+            policy.limits.max_retained_bytes = max_retained_bytes;
+            (arena, policy)
+        };
+        let assert_refused = |err: NativeConvertError| {
+            let CodecError::ResourceLimit(limit) = CodecError::from(err) else {
+                panic!("expected ResourceLimit refusal");
+            };
+            assert_eq!(limit.dimension, ResourceDimension::RetainedBytes);
+            assert_eq!(limit.operation, "serialize native record");
+        };
+
+        let sample_len =
+            u64::try_from(br#"{"id":"test:native:record#00","payload":"retained"}"#.len())
+                .expect("fixture length fits in u64");
+        let ids = [
+            "test:native:record#00",
+            "test:native:record#01",
+            "test:native:record#02",
+            "test:native:record#03",
+            "test:native:record#04",
+        ];
+
+        // 1. arena_from: single pass, no clone, refuses 1 byte short.
+        let serial_visits: Vec<AtomicUsize> =
+            ids[..3].iter().map(|_| AtomicUsize::new(0)).collect();
+        let serial_records: Vec<PanicOnClone<'_>> = ids[..3]
+            .iter()
+            .zip(&serial_visits)
+            .map(|(&id, visits)| PanicOnClone { id, visits })
+            .collect();
+        let total_3 = sample_len * 3;
+        let (arena, policy) = make_ctx(total_3);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let built =
+            arena_from(&ctx, serial_records.iter().map(Ok::<_, NativeConvertError>)).unwrap();
+        assert_eq!(built.len(), 3);
+        assert!(serial_visits.iter().all(|v| v.load(Ordering::SeqCst) == 1));
+
+        let (arena, policy) = make_ctx(total_3 - 1);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        assert_refused(
+            arena_from(&ctx, serial_records.iter().map(Ok::<_, NativeConvertError>)).unwrap_err(),
+        );
+        assert!(serial_visits.iter().all(|v| v.load(Ordering::SeqCst) == 2));
+
+        // 2. NativeNamespace::set_arena: single pass, no clone, refuses 1 byte short.
+        let set_visits: Vec<AtomicUsize> = ids[..3].iter().map(|_| AtomicUsize::new(0)).collect();
+        let set_records: Vec<PanicOnClone<'_>> = ids[..3]
+            .iter()
+            .zip(&set_visits)
+            .map(|(&id, visits)| PanicOnClone { id, visits })
+            .collect();
+        let (arena, policy) = make_ctx(total_3);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut ns = NativeNamespace::default();
+        ns.set_arena(&ctx, "items", &set_records).unwrap();
+        assert_eq!(ns.arenas()["items"].len(), 3);
+        assert!(set_visits.iter().all(|v| v.load(Ordering::SeqCst) == 1));
+
+        let (arena, policy) = make_ctx(total_3 - 1);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        assert_refused(ns.set_arena(&ctx, "items", &set_records).unwrap_err());
+        assert!(set_visits.iter().all(|v| v.load(Ordering::SeqCst) == 2));
+
+        // 3. NativeNamespace::set_arena_forked (multi-record chunked): single pass, no clone,
+        //    refuses 1 byte short.
+        let forked_visits: Vec<AtomicUsize> = ids.iter().map(|_| AtomicUsize::new(0)).collect();
+        let forked_records: Vec<PanicOnClone<'_>> = ids
+            .iter()
+            .zip(&forked_visits)
+            .map(|(&id, visits)| PanicOnClone { id, visits })
+            .collect();
+        let total_5 = sample_len * 5;
+        let (arena, policy) = make_ctx(total_5);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut ns = NativeNamespace::default();
+        ns.set_arena_forked(&ctx, Schedule::at_once(4), "items", &forked_records, 2)
+            .unwrap();
+        assert_eq!(ns.arenas()["items"].len(), 5);
+        assert!(forked_visits.iter().all(|v| v.load(Ordering::SeqCst) == 1));
+
+        let (arena, policy) = make_ctx(total_5 - 1);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        assert_refused(
+            ns.set_arena_forked(&ctx, Schedule::at_once(4), "items", &forked_records, 2)
+                .unwrap_err(),
+        );
     }
 }

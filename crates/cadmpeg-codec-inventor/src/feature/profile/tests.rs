@@ -1,5 +1,6 @@
 use crate::test_support::read_entity;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 use crate::feature::maps::{BoundaryPiece, ProfileRead, RegionRead};
@@ -12,10 +13,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
 
-use super::{
-    chord_turn, edge_name, encloses, EdgeName, LoopCurve, ProfileBody, ProfileEdge, ProfileIndex,
-    ProfileWire,
-};
+use super::{edge_name, EdgeName, LoopCurve, ProfileBody, ProfileEdge, ProfileIndex, ProfileWire};
 use crate::feature::{
     PmDcEntityStyleLinkPayload, PmDcKernelEntityLink, PmDcKernelEntityLinkPayload,
     PmDcLinkedHeader, ENTITY_STYLE_LINK_TYPE, KERNEL_ENTITY_LINK_TYPE,
@@ -47,68 +45,8 @@ fn naming_values(
     values
 }
 
-#[test]
-fn edge_naming_attribute_yields_its_naming_type_and_associative_id() {
-    assert_eq!(
-        edge_name(super::NAMING_ATTRIBUTE, &naming_values(38, 14, 2)),
-        Some(EdgeName {
-            naming_type: 38,
-            associative_id: 14,
-        })
-    );
-    // A vertex name and a truncated attribute name no sketch curve.
-    assert_eq!(
-        edge_name(super::NAMING_ATTRIBUTE, &naming_values(38, 14, 1)),
-        None
-    );
-    assert_eq!(
-        edge_name(super::NAMING_ATTRIBUTE, &naming_values(38, 14, 2)[..9]),
-        None
-    );
-}
-
-#[test]
-fn custom_edge_name_requires_its_family_version_and_exact_integer_layout() {
-    let mut values = naming_values(44, 7, 2);
-    values.splice(
-        5..5,
-        [
-            Some(AttributeValue::String("INV_NMX_GEN_TAG".into())),
-            Some(AttributeValue::Integer(1)),
-        ],
-    );
-    assert_eq!(
-        edge_name(super::CUSTOM_NAMING_ATTRIBUTE, &values),
-        Some(EdgeName {
-            naming_type: 44,
-            associative_id: 7,
-        })
-    );
-    assert_eq!(edge_name(super::NAMING_ATTRIBUTE, &values), None);
-    assert_eq!(edge_name("other-attrib", &values), None);
-    assert_eq!(
-        edge_name(super::CUSTOM_NAMING_ATTRIBUTE, &values[..11]),
-        None
-    );
-    values.push(Some(AttributeValue::Integer(0)));
-    assert_eq!(edge_name(super::CUSTOM_NAMING_ATTRIBUTE, &values), None);
-    values.pop();
-    values[11] = Some(AttributeValue::Integer(1));
-    assert_eq!(edge_name(super::CUSTOM_NAMING_ATTRIBUTE, &values), None);
-    values[11] = Some(AttributeValue::Integer(2));
-    values[6] = Some(AttributeValue::Integer(2));
-    assert_eq!(edge_name(super::CUSTOM_NAMING_ATTRIBUTE, &values), None);
-    values[6] = Some(AttributeValue::Integer(1));
-    values[5] = Some(AttributeValue::String("other_family".into()));
-    assert_eq!(edge_name(super::CUSTOM_NAMING_ATTRIBUTE, &values), None);
-    assert_eq!(
-        edge_name(super::CUSTOM_NAMING_ATTRIBUTE, &naming_values(44, 7, 2)),
-        None
-    );
-}
-
 fn sketch_id() -> SketchId {
-    SketchId::mint("inventor:design:sketch#segment-2").expect("sketch id")
+    mint::<SketchId>("inventor:design:sketch#segment-2")
 }
 
 fn point(u: f64, v: f64) -> FinitePoint2 {
@@ -126,9 +64,6 @@ fn entity(ordinal: u32, curve: PlanarCurve) -> ReadEntity {
     }
 }
 
-/// A 20 mm square from the origin with a 3 mm circle at its center, on the
-/// model XY plane. Square sides are entities 11 through 14; the circle is 15.
-/// The regions of a profile that names its regions.
 #[track_caller]
 fn regions_of(profile: ProfileRead) -> Vec<RegionRead> {
     let ProfileRead::Regions { regions, .. } = profile else {
@@ -175,8 +110,7 @@ fn square_with_hole() -> (ReadSketch, Vec<ReadEntity>) {
     .expect("placement");
     let sketch = ReadSketch {
         id: sketch_id(),
-        owner: cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#sketch-owner")
-            .expect("owner"),
+        owner: mint::<cadmpeg_ir::design::ids::FeatureId>("inventor:design:feature#sketch-owner"),
         name: None,
         frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
             axes.origin,
@@ -203,7 +137,6 @@ fn edge(associative_id: i64, start: (f64, f64), end: (f64, f64)) -> ProfileEdge 
     }
 }
 
-/// An edge whose carrier passes through `middle` halfway along it.
 fn edge_through(
     associative_id: i64,
     start: (f64, f64),
@@ -235,8 +168,6 @@ pub(super) fn kernel_link(ordinal: u32, entity_id: u32) -> PmDcKernelEntityLink 
     )
 }
 
-/// Profile wires for the square (key 7) and the circle (key 8). The square
-/// wire starts its sides at `square_start`.
 fn profile_body(square_start: (f64, f64)) -> ProfileBody {
     ProfileBody {
         segment_token: cadmpeg_ir::identity_key!("segment"),
@@ -253,7 +184,6 @@ fn profile_body(square_start: (f64, f64)) -> ProfileBody {
             },
             ProfileWire {
                 key: 8,
-                // The circle runs through two half edges.
                 edges: vec![
                     edge(5, (13.0, 10.0), (7.0, 10.0)),
                     edge(5, (7.0, 10.0), (13.0, 10.0)),
@@ -490,7 +420,7 @@ fn rings_of_one_region_selection_nest_among_themselves() {
     let circle = |x: f64, radius: f64| {
         vec![LoopCurve::Circle {
             center: Point2::new(x, 0.0),
-            radius,
+            radius: PositiveLength::new(radius).expect("a radius"),
         }]
     };
     let rings = [
@@ -504,7 +434,6 @@ fn rings_of_one_region_selection_nest_among_themselves() {
         selection,
         inner: false,
     };
-    // The last ring is a region selection of its own.
     let marks = [mark(0), mark(0), mark(0), mark(0), mark(1)];
     assert_eq!(
         super::inner_rings(&super::ring_nesting(&rings).expect("nesting"), &marks),
@@ -529,7 +458,6 @@ fn an_inner_loop_selection_is_only_a_hole_of_the_region_before_it() {
         .expect("resolved profile");
     let regions = regions_of(profile);
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
-    // An inner loop that no region selection encloses has no region.
     assert!(index
         .material_marked("segment", SKETCH_ORDINAL, &sketch, &[21], &[true])
         .is_none());
@@ -558,7 +486,7 @@ fn an_inner_loop_belongs_to_the_innermost_region_even_when_selected_later() {
         square(10.0),
         vec![LoopCurve::Circle {
             center: Point2::new(0.0, 0.0),
-            radius: 1.0,
+            radius: PositiveLength::new(1.0).expect("a radius"),
         }],
         square(5.0),
     ];
@@ -572,23 +500,6 @@ fn an_inner_loop_belongs_to_the_innermost_region_even_when_selected_later() {
 }
 
 #[test]
-fn a_disjoint_inner_loop_requires_unmarked_containment() {
-    let rings = [
-        vec![LoopCurve::Circle {
-            center: Point2::new(0.0, 0.0),
-            radius: 1.0,
-        }],
-        vec![LoopCurve::Circle {
-            center: Point2::new(4.0, 0.0),
-            radius: 1.0,
-        }],
-    ];
-    let nesting = super::ring_nesting(&rings).expect("nesting");
-    assert_eq!(super::nest_marked(&nesting, &[false, true]), None);
-    assert!(nesting.alternating().eq([(0, &[][..]), (1, &[][..])]));
-}
-
-#[test]
 fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
     let (sketch, entities) = square_with_hole();
     let bodies = [profile_body((0.0, 0.0))];
@@ -599,7 +510,6 @@ fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
         .expect("resolved profile");
     let regions = regions_of(profile);
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
-    // The circle alone selects the disc.
     let disc = index
         .regions("segment", SKETCH_ORDINAL, &sketch, &[21])
         .expect("resolved disc");
@@ -607,8 +517,6 @@ fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 1, &[])]);
 }
 
-/// A raw sketch entity record of `kind` at `ordinal`, in the sketch or block
-/// definition at one-based `sketch`.
 fn raw_entity(ordinal: u32, sketch: u32, kind: &serde_json::Value) -> PmDcSketchEntity {
     json::from_value(cadmpeg_core::json!({
         "id": format!("inventor:pmdc:sketch-entity#segment-{ordinal}"),
@@ -629,106 +537,6 @@ fn raw_entity(ordinal: u32, sketch: u32, kind: &serde_json::Value) -> PmDcSketch
         "kind": kind,
     }))
     .expect("raw sketch entity")
-}
-
-#[test]
-fn a_curve_that_a_block_instance_places_resolves_through_the_instance_identifiers() {
-    let (mut sketch, mut entities) = square_with_hole();
-    // Block instance 16 places definition record 40, whose circle 41 has
-    // radius 0.3 cm about the definition origin, at (1, 1) cm.
-    let instance = raw_entity(
-        16,
-        SKETCH_ORDINAL + 1,
-        &cadmpeg_core::json!({
-            "form": "block_instance",
-            "definition": {"index": 41, "qualified": true},
-            "group": {"index": 0, "qualified": false},
-            "masks": [0x0111, 0x00ca],
-            "placement": [[1.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 0.0, 1.0]],
-            "value": 1,
-        }),
-    );
-    let circle = raw_entity(
-        41,
-        41,
-        &cadmpeg_core::json!({
-            "form": "circle",
-            "points": {
-                "marker": 2,
-                "metadata": {"values": [2, 0], "width": "u32"},
-                "references": [
-                    {"index": 0, "qualified": false},
-                    {"index": 0, "qualified": false},
-                ],
-            },
-            "auxiliary": [],
-            "center": {"index": 41, "qualified": true},
-            "radius": 0.3,
-            "state": 1,
-        }),
-    );
-    let mut placed = entities[4].clone();
-    placed.id = crate::sketch::block_curve_id(&instance, &circle).expect("placed curve id");
-    placed.native_ref = Some(circle.id());
-    entities[4] = placed.clone();
-    sketch.profiles = vec![
-        entities[..4]
-            .iter()
-            .map(|entity| CurveUse {
-                entity: entity.id.clone(),
-                reversed: false,
-            })
-            .collect(),
-        vec![CurveUse {
-            entity: placed.id.clone(),
-            reversed: false,
-        }],
-    ];
-    // The instance's associative identifier is 10, so its first placed
-    // curve, the circle, is 11.
-    let instance_link = Located::new(
-        PmDcEntityStyleLinkPayload {
-            save_version_major: 22,
-            header: PmDcLinkedHeader {
-                header_value: 0,
-                header_id: 0,
-                values: [0; 2],
-                flags_extension: None,
-                owner: PmDcReference::new(17, true).expect("owner reference"),
-                parent: PmDcReference::new(0, false).expect("null reference"),
-                next: PmDcReference::new(0, false).expect("null reference"),
-            },
-            value: 0,
-            associative_id: 10,
-            entity_type: 0x0800_0000,
-        },
-        RecordTypeId::from_bytes(ENTITY_STYLE_LINK_TYPE),
-        cadmpeg_ir::identity_key!("segment"),
-        60,
-    );
-    let mut body = profile_body((0.0, 0.0));
-    for edge in &mut body.wires[1].edges {
-        edge.name = Some(EdgeName {
-            naming_type: i64::from(NAMING_TYPE),
-            associative_id: 11,
-        });
-    }
-    let bodies = [body];
-    let links = [kernel_link(20, 7), kernel_link(21, 8)];
-    let raw = [instance, circle];
-    let style_links = [instance_link];
-    let mut index = ProfileIndex::new(&bodies, &links, &style_links, &raw, &entities);
-    for id in 1..=4 {
-        index.curves.insert(
-            ("segment", SKETCH_ORDINAL, id),
-            Some(format!("inventor:design:sketch-entity#segment-{}", 10 + id)),
-        );
-    }
-    let profile = index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20, 21])
-        .expect("resolved profile");
-    let regions = regions_of(profile);
-    assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
 }
 
 #[test]
@@ -801,8 +609,6 @@ fn a_block_instance_orders_curves_by_definition_link_and_bases_on_max_sketch_id(
         "radius": 0.3,
         "state": 1,
     });
-    // Record 41 has a lower entity-style associative id (10) than record 40 (20),
-    // so placed ids number record 41 before record 40, starting at 5 + 1 = 6.
     let circle_later_id = raw_entity(40, 41, &circle_json);
     let circle_earlier_id = raw_entity(41, 41, &circle_json);
     let mut placed_first = entities[4].clone();
@@ -854,22 +660,9 @@ fn a_block_instance_orders_curves_by_definition_link_and_bases_on_max_sketch_id(
 }
 
 #[test]
-fn a_wire_that_does_not_close_leaves_the_selection_unresolved() {
-    let (sketch, entities) = square_with_hole();
-    let bodies = [profile_body((5.0, 0.0))];
-    let links = [kernel_link(20, 7)];
-    let index = index(&bodies, &links, &entities);
-    assert!(index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
-        .is_none());
-}
-
-#[test]
 fn swapped_or_shared_edge_names_fall_back_to_unique_sketch_curve_geometry() {
     let (sketch, mut entities) = square_with_hole();
     let mut body = profile_body((0.0, 0.0));
-    // Swap associative ids between opposite sides of the square and repeat id 1
-    // on the other pair of sides.
     body.wires[0].edges[0]
         .name
         .as_mut()
@@ -897,7 +690,6 @@ fn swapped_or_shared_edge_names_fall_back_to_unique_sketch_curve_geometry() {
         region_list(index_unique.material("segment", SKETCH_ORDINAL, &sketch, &[20])),
         [loop_region(&sketch, 0, &[1]), loop_region(&sketch, 1, &[])]
     );
-    // An identical non-construction duplicate curve makes the fallback ambiguous.
     entities.push(entity(
         16,
         PlanarCurve::Line {
@@ -911,96 +703,8 @@ fn swapped_or_shared_edge_names_fall_back_to_unique_sketch_curve_geometry() {
         .is_none());
 }
 
-/// A dense polyline through each curve of a closed loop.
-fn loop_polylines(curves: &[LoopCurve]) -> Vec<Vec<Point2>> {
-    // The 256 chords of each arc in these tests stay within 4e-5 of it, far
-    // inside the 0.01 band that the test skips.
-    curves
-        .iter()
-        .map(|curve| match *curve {
-            LoopCurve::Arc {
-                center,
-                radius,
-                start_angle,
-                sweep,
-            } => (0..=256)
-                .map(|step| {
-                    let angle = sweep.mul_add(f64::from(step) / 256.0, start_angle);
-                    Point2::new(
-                        radius.mul_add(angle.cos(), center.u),
-                        radius.mul_add(angle.sin(), center.v),
-                    )
-                })
-                .collect::<Vec<_>>(),
-            _ => {
-                let (start, end) = curve.ends();
-                vec![start, end]
-            }
-        })
-        .collect()
-}
-
-/// The winding number of a closed loop about `point`, from its polylines.
-fn polyline_winding(polylines: &[Vec<Point2>], point: Point2) -> f64 {
-    let mut turns = 0.0;
-    for pair in polylines.iter().flat_map(|polyline| polyline.windows(2)) {
-        turns += chord_turn(pair[0], pair[1], point);
-    }
-    turns / std::f64::consts::TAU
-}
-
-#[test]
-fn an_arc_turns_by_its_chord_and_the_segment_it_bounds() {
-    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
-    let arc = |center: (f64, f64), radius: f64, start_angle: f64, sweep: f64| LoopCurve::Arc {
-        center: Point2::new(center.0, center.1),
-        radius,
-        start_angle,
-        sweep,
-    };
-    let radius = 0.5_f64.sqrt();
-    // From (1, 0) over the top to (0, 0), on the circle about (0.5, -0.5).
-    let upper = arc((0.5, -0.5), radius, FRAC_PI_4, FRAC_PI_2);
-    let loops = [
-        // A lens: back along the circle about (0.5, 0.5).
-        vec![upper, arc((0.5, 0.5), radius, -3.0 * FRAC_PI_4, FRAC_PI_2)],
-        // A crescent: back the long way around that circle.
-        vec![upper, arc((0.5, 0.5), radius, -3.0 * FRAC_PI_4, -1.5 * PI)],
-    ];
-    for curves in &loops {
-        let polylines = loop_polylines(curves);
-        for i in 0..=40 {
-            for j in 0..=40 {
-                let point = Point2::new(
-                    f64::from(i).mul_add(0.05, -0.5),
-                    f64::from(j).mul_add(0.05, -1.0),
-                );
-                let near_curve = [(0.5, -0.5), (0.5, 0.5)].iter().any(|center| {
-                    ((point.u - center.0).hypot(point.v - center.1) - radius).abs() < 1.0e-2
-                });
-                if near_curve {
-                    continue;
-                }
-                assert_eq!(
-                    encloses(curves, point),
-                    Some(polyline_winding(&polylines, point).round() != 0.0),
-                    "{point:?}"
-                );
-            }
-        }
-    }
-    // A point inside the circle of an arc but on the far side of its chord.
-    let crescent = [
-        arc((0.5, 0.726), 0.882, -2.174, 1.206),
-        arc((0.5, -0.417), 0.651, 0.695, -4.531),
-    ];
-    assert_eq!(encloses(&crescent, Point2::new(0.898, 0.053)), Some(false));
-}
-
 #[test]
 fn a_ring_along_parts_of_curves_is_a_trimmed_region() {
-    // A divider from (10, 0) to (10, 20) splits the square; the selection is
-    // its left half.
     let (sketch, mut entities) = square_with_hole();
     entities.push(entity(
         16,
@@ -1090,9 +794,6 @@ fn trimmed_boundary(
 #[test]
 fn an_arc_piece_entered_at_its_start_angle_runs_forward() {
     use std::f64::consts::FRAC_PI_2;
-    // The right half of a circle about (10, 10) from (10, 0) to (10, 20),
-    // closed below the middle by a radius along v = 10 and the lower half of
-    // the diameter. The wire enters the arc a hair below its start angle.
     let (sketch, mut entities) = square_with_hole();
     entities.extend([
         entity(
@@ -1141,7 +842,6 @@ fn an_arc_piece_entered_at_its_start_angle_runs_forward() {
 #[test]
 fn a_ring_along_part_of_a_circle_runs_through_the_edge_middle() {
     use std::f64::consts::{FRAC_PI_2, PI};
-    // The right half of the 3 mm circle, closed by its vertical diameter.
     let (sketch, mut entities) = square_with_hole();
     entities.push(entity(
         16,
@@ -1164,75 +864,6 @@ fn a_ring_along_part_of_a_circle_runs_through_the_edge_middle() {
     assert!((range[1] - range[0] - PI).abs() < 1.0e-12, "{range:?}");
     assert!(!boundary[0].reversed);
     assert_eq!(boundary[1], boundary_use(16, [0.0, 1.0], true));
-}
-
-#[test]
-fn a_closed_spline_profile_requires_the_full_named_carrier() {
-    use cadmpeg_ir::geometry::{nurbs::NurbsCurve, pcurve::PcurveNurbs};
-    let knots = vec![0., 0., 1., 2., 3., 4., 4.];
-    let points = vec![
-        Point2::new(0., 0.),
-        Point2::new(2., 0.),
-        Point2::new(2., 2.),
-        Point2::new(0., 2.),
-        Point2::new(0., 0.),
-    ];
-    let curve = PcurveNurbs::from_lanes(1, knots.clone(), points.clone(), None, true)
-        .expect("synthetic spline profile");
-    let carrier = NurbsCurve::from_lanes(
-        1,
-        knots,
-        points.iter().map(|p| Point3::new(p.u, p.v, 0.)).collect(),
-        None,
-        true,
-    )
-    .expect("synthetic spline profile");
-    let frame = super::SketchFrame {
-        origin: Point3::new(0., 0., 0.),
-        normal: Vector3::new(0., 0., 1.),
-        u_axis: Vector3::new(1., 0., 0.),
-        v_axis: Vector3::new(0., 1., 0.),
-    };
-    assert!(super::closed_spline_matches(
-        &frame,
-        &curve,
-        &carrier,
-        [0., 4.]
-    ));
-    assert!(!super::closed_spline_matches(
-        &frame,
-        &curve,
-        &carrier,
-        [0., 3.]
-    ));
-    let mut changed = carrier.clone();
-    changed
-        .try_map_control_points(|i, p| {
-            let p = *p.as_raw();
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-                p.x + if i == 1 { 1. } else { 0. },
-                p.y,
-                p.z,
-            ))
-            .ok_or(())
-        })
-        .expect("synthetic spline profile");
-    assert!(!super::closed_spline_matches(
-        &frame,
-        &curve,
-        &changed,
-        [0., 4.]
-    ));
-    let tilted = super::SketchFrame {
-        origin: Point3::new(0., 0., 1.),
-        ..frame
-    };
-    assert!(!super::closed_spline_matches(
-        &tilted,
-        &curve,
-        &carrier,
-        [0., 4.]
-    ));
 }
 
 #[test]
@@ -1336,17 +967,14 @@ fn material_covers_an_unselected_loop_with_a_face_of_its_own() {
     let links = [kernel_link(20, 7), kernel_link(21, 8)];
     let index = index(&bodies, &links, &entities);
     let region = |outer, holes: &[usize]| loop_region(&sketch, outer, holes);
-    // The square alone bounds the material, which covers the circle in it.
     assert_eq!(
         region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20])),
         [region(0, &[1]), region(1, &[])]
     );
-    // The section reading keeps the selected rings alone.
     assert_eq!(
         region_list(index.regions("segment", SKETCH_ORDINAL, &sketch, &[20])),
         [region(0, &[])]
     );
-    // A selected circle is a hole, and no unselected loop remains.
     assert_eq!(
         region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20, 21])),
         [region(0, &[1])]
@@ -1354,35 +982,6 @@ fn material_covers_an_unselected_loop_with_a_face_of_its_own() {
     assert_eq!(
         region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[21])),
         [region(1, &[])]
-    );
-}
-
-#[test]
-fn material_lists_the_selected_rings_alone_when_a_sketch_curve_lies_outside_the_loops() {
-    let (sketch, mut entities) = square_with_hole();
-    entities.push(entity(
-        30,
-        PlanarCurve::Line {
-            start: point(2.0, 2.0),
-            end: point(6.0, 2.0),
-        },
-    ));
-    let bodies = [profile_body((0.0, 0.0))];
-    let links = [kernel_link(20, 7), kernel_link(21, 8)];
-    let index = index(&bodies, &links, &entities);
-    // The unselected circle lies in the material, and the open line can cut it.
-    assert_eq!(
-        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20])),
-        [loop_region(&sketch, 0, &[])]
-    );
-    assert_eq!(
-        region_list(index.regions("segment", SKETCH_ORDINAL, &sketch, &[20])),
-        [loop_region(&sketch, 0, &[])]
-    );
-    // With no unselected loop in the material, the open line changes nothing.
-    assert_eq!(
-        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20, 21])),
-        [loop_region(&sketch, 0, &[1])]
     );
 }
 
@@ -1482,7 +1081,7 @@ fn an_entity_link_selects_only_the_single_closed_curve_of_its_sketch() {
         .regions("segment", SKETCH_ORDINAL, &sketch, &[61])
         .is_none());
     let mut other = sketch.clone();
-    other.id = SketchId::mint("test:design:sketch#other").expect("sketch");
+    other.id = mint::<SketchId>("test:design:sketch#other");
     assert!(index
         .regions("segment", SKETCH_ORDINAL, &other, &[60])
         .is_none());

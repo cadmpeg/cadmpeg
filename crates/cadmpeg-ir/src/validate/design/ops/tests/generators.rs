@@ -46,20 +46,17 @@ fn pattern_members_belong_to_its_container_and_to_one_generator() {
     ir.design
         .features
         .push(fixture::unresolved("copy", OperationFamily::Fillet));
-    assert_finding(
-        &ir,
-        "pattern member test:design:feature#copy is no member of the pattern's container",
-    );
+    assert_finding(&ir, "design.pattern-member-outside-pattern-container");
     let Container::Unordered { members, .. } = &mut ir.design.containers[0] else {
         panic!("unexpected branch")
     };
     members.insert(Member::Feature(feature("copy")));
-    assert!(!design_findings(&ir).iter().any(|f| f
-        .message
-        .contains("no member of the pattern's container")
-        || f.message.contains("several generators")));
+    assert!(!design_findings(&ir).iter().any(|f| {
+        f.rule.as_str() == "design.pattern-member-outside-pattern-container"
+            || f.rule.as_str() == "design.member-listed-several-generators"
+    }));
     ir.design.features[1].definition.operation = members_of("extrude");
-    assert_finding(&ir, "feature is a member of several generators");
+    assert_finding(&ir, "design.member-listed-several-generators");
 }
 
 #[test]
@@ -91,9 +88,9 @@ fn a_template_input_pick_names_an_input_of_its_instance() {
     ir.design.features[1].definition.operation = input(0);
     assert!(!design_findings(&ir)
         .iter()
-        .any(|f| f.message.contains("TemplateInput")));
+        .any(|f| f.rule.as_str() == "design.member-listed-several-generators"));
     ir.design.features[1].definition.operation = input(1);
-    assert_finding(&ir, "TemplateInput picks input 1");
+    assert_finding(&ir, "design.templateinput-picks-input-no-input-instance");
 
     let plane = |input| {
         SketchPlane::Placed(Box::new(Construction {
@@ -123,7 +120,7 @@ fn a_template_input_pick_names_an_input_of_its_instance() {
     });
     assert!(!design_findings(&ir)
         .iter()
-        .any(|f| f.message.contains("TemplateInput")));
+        .any(|f| f.rule.as_str() == "design.member-listed-several-generators"));
     ir.design.sketches[0].plane = plane(1);
-    assert_finding(&ir, "TemplateInput picks input 1");
+    assert_finding(&ir, "design.templateinput-picks-input-no-input-instance");
 }

@@ -25,7 +25,6 @@ impl Retention {
         self.given_up.extend(parts);
     }
 
-    /// The parts the decode gave up, in the order they were given up.
     pub(super) fn take_given_up(&mut self) -> Vec<GivenUpPart> {
         std::mem::take(&mut self.given_up)
     }
@@ -34,7 +33,6 @@ impl Retention {
         self.records.entry(id.to_owned()).or_default().insert(class);
     }
 
-    /// Marks retained streams that carry the feature tree or stored states.
     pub(super) fn undelivered_design(
         &mut self,
         records: &[UnknownRecord],
@@ -54,7 +52,6 @@ impl Retention {
         }
     }
 
-    /// Marks a partition member whose embedded Deltas transmit was not replayed.
     pub(super) fn unreplayed_states(&mut self, section: Section<'_>) {
         if section
             .ps_streams()
@@ -65,12 +62,10 @@ impl Retention {
         }
     }
 
-    /// Marks the source image for design records without a retained stream.
     pub(super) fn undelivered_embedded_design(&mut self) {
         self.record("sldprt:file:source-image#0", ArenaClass::Design);
     }
 
-    /// Mark every record no parser identified the content family of.
     pub(super) fn opaque_records(&mut self, records: &[UnknownRecord], annotations: &Annotations) {
         for record in records {
             if self.records.contains_key(record.id().as_str()) {
@@ -108,7 +103,6 @@ impl Retention {
             if typed_stream || typed_payload {
                 continue;
             }
-            // Either class may occur in a payload of unknown family.
             self.record(record.id().as_str(), ArenaClass::Model);
             self.record(record.id().as_str(), ArenaClass::Design);
         }

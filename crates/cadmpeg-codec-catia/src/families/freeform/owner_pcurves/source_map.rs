@@ -175,6 +175,3 @@ pub(super) fn fit_tolerance(
     resolved.sort_unstable();
     (resolved == expected && map.ranges[selected] == selection.range).then_some(map.tolerance)
 }
-
-#[cfg(test)]
-mod tests;

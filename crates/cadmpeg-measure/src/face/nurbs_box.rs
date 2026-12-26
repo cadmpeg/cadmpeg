@@ -432,8 +432,6 @@ fn refine(
             indicator == 1.0
         })
     };
-    // Whether the region holds the middle of `domain`, or `None` when the
-    // region does not reach into it.
     let reach = |domain: [[f64; 2]; 2]| -> Measure<Option<bool>> {
         if member(domain.map(|range| range[0].midpoint(range[1])))? {
             return Ok(Some(true));
@@ -475,7 +473,6 @@ fn refine(
         }
         whole = clipped;
     }
-    // Each patch that the region reaches into, with whether it holds the middle.
     let mut pending = Vec::new();
     for patch in whole {
         if let Some(middle_inside) = reach(patch.domain)? {

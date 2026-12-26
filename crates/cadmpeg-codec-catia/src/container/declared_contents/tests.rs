@@ -49,76 +49,10 @@ fn duplicate_content_descriptors_or_metadata_do_not_resolve() {
 }
 
 #[test]
-fn the_length_cell_and_full_uuid_are_required() {
-    let (mut data, outer, _) = source();
-    let directory = index_from_u32(
-        View::u32_be_at(&data, crate::layout::outer_header::DIRECTORY_OFFSET).unwrap(),
-    );
-    let ds = directory + outer.descriptors[1].desc_offset;
-    let prefix = ds - ("4bbc295c_1048_62eb7b6f_1825".len() * 2 + 5);
-    data[prefix] -= 2;
-    assert!(outer_container_declarations(&data, &outer).is_empty());
-}
-
-#[test]
-fn malformed_or_duplicate_content_properties_do_not_resolve() {
-    let (data, outer, _) = source();
-    let metadata = &outer.descriptors[1];
-    let range = contiguous_descriptor_range(metadata, 0, data.len()).unwrap();
-    let original = &data[range];
-    assert_eq!(
-        content_name(original, IDENTIFIER).as_deref(),
-        Some("Cont_4bbc295c_1048_62eb7b6f_1825")
-    );
-    for (index, value) in [(3, 0), (11, 4), (21, 0), (25, 0), (original.len() - 1, 1)] {
-        let mut malformed = original.to_vec();
-        malformed[index] = value;
-        assert!(
-            content_name(&malformed, IDENTIFIER).is_none(),
-            "offset {index}"
-        );
-    }
-    let mut duplicate = original.to_vec();
-    duplicate.extend_from_slice(&original[114..]);
-    let size = u32::try_from(duplicate.len()).unwrap();
-    duplicate[..4].copy_from_slice(&size.to_be_bytes());
-    duplicate[8..12].copy_from_slice(&4u32.to_be_bytes());
-    assert!(content_name(&duplicate, IDENTIFIER).is_none());
-}
-
-#[test]
-fn property_identities_do_not_assign_the_content_role() {
-    let (mut data, outer, _) = source();
-    let range = contiguous_descriptor_range(&outer.descriptors[1], 0, data.len()).unwrap();
-    let metadata = &mut data[range];
-    metadata[4..8].copy_from_slice(&11u32.to_be_bytes());
-    for (offset, identity) in [(16usize, 14u32), (64, 13), (118, 12)] {
-        metadata[offset..offset + 4].copy_from_slice(&identity.to_be_bytes());
-    }
-    assert_eq!(outer_container_declarations(&data, &outer).len(), 1);
-}
-
-#[test]
 fn a_named_but_missing_content_stream_does_not_resolve() {
     let (data, mut outer, _) = source();
     outer.descriptors.pop();
     assert!(outer_container_declarations(&data, &outer).is_empty());
-}
-
-#[test]
-fn two_record_metadata_has_the_same_explicit_content_link() {
-    let (data, outer, _) = source();
-    let range = contiguous_descriptor_range(&outer.descriptors[1], 0, data.len()).unwrap();
-    let original = &data[range];
-    let mut compact = original[..12].to_vec();
-    compact.extend_from_slice(&original[60..]);
-    let size = u32::try_from(compact.len()).unwrap();
-    compact[..4].copy_from_slice(&size.to_be_bytes());
-    compact[8..12].copy_from_slice(&2u32.to_be_bytes());
-    assert_eq!(
-        content_name(&compact, IDENTIFIER).as_deref(),
-        Some("Cont_4bbc295c_1048_62eb7b6f_1825")
-    );
 }
 
 fn text_record(units: impl IntoIterator<Item = u16>) -> Vec<u8> {

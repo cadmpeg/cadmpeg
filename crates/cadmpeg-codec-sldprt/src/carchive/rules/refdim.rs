@@ -2,24 +2,19 @@
 
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::{f64s, isclass, objat};
+use super::frame::frame_end;
 
-/// The zero bytes before a labelled reference dimension's first flag byte.
 const REF_DIM_LABEL_LEAD: usize = 20;
 
-/// How far a labelled reference dimension's values run before the next object.
 const REF_DIM_LABEL_REACH: usize = 512;
 
-/// The offset in a reference dimension's body of the flag byte before its
-/// frame values.
 const REF_DIM_FRAME_FLAG: usize = 16;
 
-/// The bytes of a reference dimension's tail after its direction.
 const REF_DIM_TAIL: usize = 11;
 
 /// The bytes of a reference dimension's direction: three f64.
 const REF_DIM_DIRECTION: usize = 24;
 
-/// How far the squared length of a stored unit direction can lie from `1`.
 const UNIT_TOLERANCE: f64 = 1e-9;
 
 /// Whether three f64 at `at` form a unit vector.
@@ -85,8 +80,7 @@ pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
         ]));
     }
     let body_len = |flag_at: usize| {
-        let frame = if r.eq(r.p + flag_at, &[1]) { 12 } else { 3 };
-        let direction_flag = flag_at + 1 + 8 * frame + 8 + 1;
+        let direction_flag = frame_end(r, r.p + flag_at)? - r.p + 1;
         let direction = if r.eq(r.p + direction_flag, &[1]) {
             3
         } else {
@@ -102,17 +96,21 @@ pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
         } else {
             0
         };
-        tail_at + second + REF_DIM_TAIL
+        Some(tail_at + second + REF_DIM_TAIL)
     };
+    let ends_at_object = |len: &usize| objat(r, r.p + len);
     // The frame flag stands after sixteen or seventeen bytes.
-    let shifted = body_len(REF_DIM_FRAME_FLAG + 1);
-    let len = if r.zeros(r.p + REF_DIM_FRAME_FLAG, 1)
-        && !objat(r, r.p + body_len(REF_DIM_FRAME_FLAG))
-        && objat(r, r.p + shifted)
+    let near = body_len(REF_DIM_FRAME_FLAG);
+    let len = if near.as_ref().is_some_and(ends_at_object) || !r.zeros(r.p + REF_DIM_FRAME_FLAG, 1)
     {
-        shifted
+        near
     } else {
-        body_len(REF_DIM_FRAME_FLAG)
+        body_len(REF_DIM_FRAME_FLAG + 1)
+            .filter(ends_at_object)
+            .or(near)
+    };
+    let Some(len) = len else {
+        return Err(bad(format!("reference dimension frame at +{}", r.p)));
     };
     let body = r.slice(r.p, len).to_vec();
     r.skip(len);

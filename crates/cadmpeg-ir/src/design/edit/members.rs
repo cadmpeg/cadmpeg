@@ -11,7 +11,7 @@ use serde_json::Value as Json;
 
 use super::history::{currents, Graph, History};
 use super::{malformed, EditError};
-use crate::design::container::{Container, Folder};
+use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
 use crate::design::ids::ContainerId;
 use crate::design::parameter::ParameterOwner;
@@ -19,7 +19,6 @@ use crate::design::refs::Member;
 use crate::document::Design;
 use crate::CadIr;
 
-/// The id of every record of a design's arenas.
 pub(super) fn design_ids(design: &Design) -> Result<BTreeSet<String>, EditError> {
     let json = crate::hash::finite_json::to_json_value(design).map_err(malformed)?;
     let mut found = BTreeSet::new();
@@ -37,9 +36,6 @@ pub(super) fn design_ids(design: &Design) -> Result<BTreeSet<String>, EditError>
     Ok(found)
 }
 
-/// The one member `records` adds: the feature or container that no
-/// container of `records` holds. Every other record is one of its members,
-/// or is owned by one of them.
 fn new_member(records: &Design) -> Result<Member, EditError> {
     let refuse = |reason: String| Err(EditError::NotOneMember(reason));
     let others = [
@@ -158,8 +154,6 @@ fn new_member(records: &Design) -> Result<Member, EditError> {
 }
 
 impl CadIr {
-    /// The features whose states change with an edit at a member's position:
-    /// the features at or after it and every feature that depends on one.
     pub(super) fn features_after_edit(
         &self,
         history: &History,
@@ -175,8 +169,6 @@ impl CadIr {
             .features)
     }
 
-    /// [`Editor::insert_member`](super::Editor::insert_member) on the
-    /// document itself.
     pub(super) fn insert_member(
         &mut self,
         container: &ContainerId,
@@ -207,9 +199,8 @@ impl CadIr {
                         index,
                     });
                 }
-                let at = u32::try_from(index).map_err(malformed)?;
                 for folder in folders.iter_mut() {
-                    shift_for_insert(folder, at)?;
+                    folder.insert_member(index);
                 }
                 members.insert(index, member.clone());
             }
@@ -241,40 +232,5 @@ impl CadIr {
         let features = self.features_after_edit(&history, &member)?;
         self.mark_states_stale(&history, &features);
         Ok(())
-    }
-}
-
-/// Moves a folder for a member inserted at index `at`: a folder that holds
-/// the index grows, and a later one moves.
-fn shift_for_insert(folder: &mut Folder, at: u32) -> Result<(), EditError> {
-    let next = |value: u32| {
-        value
-            .checked_add(1)
-            .ok_or_else(|| malformed("a folder index overflows"))
-    };
-    if folder.first >= at {
-        folder.first = next(folder.first)?;
-        folder.last = next(folder.last)?;
-    } else if folder.last >= at {
-        folder.last = next(folder.last)?;
-    }
-    Ok(())
-}
-
-/// Moves a folder for the member removed at index `at`, and reports whether
-/// it still holds a member.
-pub(super) fn shift_for_remove(folder: &mut Folder, at: u32) -> bool {
-    if folder.first > at {
-        folder.first -= 1;
-        folder.last -= 1;
-        true
-    } else if folder.last >= at {
-        if folder.first == folder.last {
-            return false;
-        }
-        folder.last -= 1;
-        true
-    } else {
-        true
     }
 }

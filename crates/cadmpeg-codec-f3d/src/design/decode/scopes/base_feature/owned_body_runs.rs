@@ -4,10 +4,10 @@ use super::{read_base_feature_entry_at, typed_body_run_entry, TimelineBodyOwner}
 use crate::layout::base_feature_result_body_entry as fixed_row;
 use crate::layout::base_feature_result_body_prefix as prefix;
 use crate::layout::timeline_owned_base_feature_typed_body_entry as typed_row;
-use crate::records::feature::base_feature::DesignBaseFeatureEntry;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureEntry;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 pub(super) struct OwnedBodyRuns {
     pub(super) parameter_bodies: Vec<DesignBaseFeatureEntry<u64>>,

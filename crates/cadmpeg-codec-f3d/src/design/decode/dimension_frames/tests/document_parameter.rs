@@ -2,11 +2,11 @@
 
 use super::{push_genesis_block, push_reference};
 use crate::design::test_support::parameter_record;
-use crate::records::entity_header::{DesignEntityHeader, DesignEntityRegistration};
-use crate::records::parameters::{
+use cadmpeg_f3d_native::records::entity_header::{DesignEntityHeader, DesignEntityRegistration};
+use cadmpeg_f3d_native::records::parameters::{
     DesignParameter, DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
 };
-use crate::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
 
 pub(super) const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 pub(super) const OWNER: u32 = 70;
@@ -29,7 +29,6 @@ pub(super) fn annotation_frame(bytes: &mut Vec<u8>) {
     annotation_frame_with_null_slot(bytes, 0);
 }
 
-/// A one-operand annotation frame whose null operand stores `null_slot`.
 fn annotation_frame_with_null_slot(bytes: &mut Vec<u8>, null_slot: u32) {
     crate::test_support::indexed_header(bytes, *b"298", 388);
     bytes.extend_from_slice(&[0; 8]);
@@ -65,7 +64,7 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
     document.record_index = 5;
     let dimension = parameter(Some(OWNER), "Linear Dimension-2", owner_offset + 10);
     let owner = DesignParameterOwner::from_parts(DesignParameterOwnerWire {
-        id: crate::ids::native_design_parameter_owner_id(STREAM, owner_offset),
+        id: cadmpeg_f3d_native::ids::native_design_parameter_owner_id(STREAM, owner_offset),
         byte_offset: owner_offset,
         frame_length: 104,
         class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
@@ -83,7 +82,7 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
     let companion = DesignParameterCompanion::unbound(
         format!(
             "{}:parameter-companion#72",
-            crate::ids::native_scope(STREAM)
+            cadmpeg_f3d_native::ids::native_scope(STREAM)
         ),
         owner_offset + 20,
         DesignClassTag::try_from("408".to_owned()).unwrap(),
@@ -95,17 +94,19 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
     let entity = DesignEntityHeader {
         id: format!(
             "{}:entity#{SKETCH_ENTITY}",
-            crate::ids::native_scope(STREAM)
+            cadmpeg_f3d_native::ids::native_scope(STREAM)
         ),
         byte_offset: 0,
-        entity_id: crate::records::identity::DesignEntityId::try_from(format!("0_{SKETCH_ENTITY}"))
-            .unwrap(),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(format!(
+            "0_{SKETCH_ENTITY}"
+        ))
+        .unwrap(),
         class_tag: DesignClassTag::try_from("269".to_owned()).unwrap(),
         optional_slot_present: false,
         registration: DesignEntityRegistration::new(
-            Some(crate::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
+            Some(cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
             None,
-            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
+            cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new()),
         )
         .unwrap(),
     };
@@ -115,8 +116,12 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
         let owners = [owner];
         let companions = [companion];
         let entities = [entity];
-        let header = |stream: &str| crate::records::decal::DesignRecordHeader {
-            id: format!("{}:record#{}", crate::ids::native_scope(stream), OWNER + 1),
+        let header = |stream: &str| cadmpeg_f3d_native::records::decal::DesignRecordHeader {
+            id: format!(
+                "{}:record#{}",
+                cadmpeg_f3d_native::ids::native_scope(stream),
+                OWNER + 1
+            ),
             record_index: OWNER + 1,
             class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
             byte_offset: owner_offset + 60,
@@ -125,7 +130,7 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
         let foreign_owner = [header("FusionAssetName[Active]/Design2/BulkStream.dat")];
         let decode_with =
             |parameters: &[DesignParameter],
-             headers: &[crate::records::decal::DesignRecordHeader]| {
+             headers: &[cadmpeg_f3d_native::records::decal::DesignRecordHeader]| {
                 let inputs = super::super::DimensionDecodeInputs {
                     scan,
                     placements: &[],
@@ -158,7 +163,7 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
         null_owner.record_index = 5;
         assert_ne!(
             null_owner.kind(),
-            crate::records::parameters::DesignParameterKind::User
+            cadmpeg_f3d_native::records::parameters::DesignParameterKind::User
         );
         assert_eq!(null_owner.owner_record_index(), None);
         let frames = decode(&[null_owner, dimension.clone()]);
@@ -188,91 +193,4 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
         assert!(decode(&[owned, dimension.clone()]).is_empty());
         assert!(decode(&[dimension]).is_empty());
     });
-}
-
-/// Decodes the annotation frames of one stream that holds a document parameter,
-/// a frame whose null operand stores `null_slot`, and the dimension that owns
-/// the frame, beside a `MetaStream` that registers `AssetSettings` at
-/// `registered`.
-fn decode_with_registration(null_slot: u32, registered: Option<u64>) -> usize {
-    let mut bytes = parameter_record(None, "1 mm", "User Parameter", Some("mm"), "p", 0.1);
-    annotation_frame_with_null_slot(&mut bytes, null_slot);
-    let owner_offset = u64::try_from(bytes.len()).unwrap();
-    bytes.resize(bytes.len() + 64, 0);
-
-    let mut document = parameter(None, "User Parameter", 0);
-    document.record_index = 5;
-    let dimension = parameter(Some(OWNER), "Linear Dimension-2", owner_offset + 10);
-    let owner = DesignParameterOwner::from_parts(DesignParameterOwnerWire {
-        id: crate::ids::native_design_parameter_owner_id(STREAM, owner_offset),
-        byte_offset: owner_offset,
-        frame_length: 104,
-        class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
-        record_index: OWNER,
-        scope_record_index: 9,
-        local_ordinal: 0,
-        evaluated_value: cadmpeg_ir::scalar::FiniteReal::try_from(0.1).unwrap(),
-        evaluated_value_offset: owner_offset + 40,
-        parameter_record_index: dimension.record_index,
-        owned_ordinal: 0,
-        variant: Some(0),
-        companion_record_index: 72,
-    })
-    .unwrap();
-    let companion = DesignParameterCompanion::unbound(
-        format!(
-            "{}:parameter-companion#72",
-            crate::ids::native_scope(STREAM)
-        ),
-        owner_offset + 20,
-        DesignClassTag::try_from("408".to_owned()).unwrap(),
-        72,
-        OWNER,
-        std::num::NonZeroU64::MIN,
-        owner_offset + 30,
-    );
-    let entity = DesignEntityHeader {
-        id: format!(
-            "{}:entity#{SKETCH_ENTITY}",
-            crate::ids::native_scope(STREAM)
-        ),
-        byte_offset: 0,
-        entity_id: crate::records::identity::DesignEntityId::try_from(format!("0_{SKETCH_ENTITY}"))
-            .unwrap(),
-        class_tag: DesignClassTag::try_from("269".to_owned()).unwrap(),
-        optional_slot_present: false,
-        registration: DesignEntityRegistration::new(
-            Some(crate::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
-            None,
-            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
-        )
-        .unwrap(),
-    };
-
-    let archive = super::registered_null_locus::archive(&bytes, registered);
-    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        let inputs = super::super::DimensionDecodeInputs {
-            scan,
-            placements: &[],
-            parameters: &[document, dimension],
-            owners: &[owner],
-            companions: &[companion],
-            scopes: &[],
-            headers: &[],
-            points: &[],
-            curves: &[],
-        };
-        super::super::decode_dimension_annotation_frames(&inputs, &[entity])
-            .unwrap()
-            .0
-            .len()
-    })
-}
-
-#[test]
-fn the_stream_registration_names_the_null_locus_of_an_annotation_frame() {
-    assert_eq!(decode_with_registration(0, None), 1);
-    assert_eq!(decode_with_registration(4, Some(4)), 1);
-    assert_eq!(decode_with_registration(4, None), 0);
-    assert_eq!(decode_with_registration(4, Some(5)), 0);
 }

@@ -5,8 +5,8 @@ use super::extrude::frame_layouts::{ScopeFrame, CLASS_397_SYMMETRIC};
 use super::prologue_fields::{reference_slots_end, unit_normal_at, zeros_in};
 use crate::design::decode::text::fixed_guid_end;
 use crate::layout::legacy_class_397_symmetric_extrude_frame as symmetric;
-use crate::records::feature::extrude::DesignExtrudePrologue;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudePrologue;
 
 pub(super) fn exact_symmetric_extrude_prologue(
     bytes: &[u8],

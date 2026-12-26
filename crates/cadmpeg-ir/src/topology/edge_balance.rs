@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Whether faces close at the edges they use.
+//! Whether faces close at the edges they use, and the body kinds that follow.
 
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use super::Sense;
+use super::owners::BodyOwners;
+use super::{Body, BodyKind, Coedge, Face, FaceBoundary, Loop, Region, Sense, Shell, ShellMember};
+use crate::ids::{BodyId, EdgeId, FaceId, LoopId};
 use crate::index::FastBuildHasher;
 
 /// The uses of each edge by a set of faces: the forward uses less the
@@ -42,10 +44,200 @@ impl<K: Eq + Hash> EdgeBalance<K> {
     }
 }
 
+/// The records that state the boundaries of bodies.
+#[derive(Debug, Clone, Copy)]
+pub struct Boundaries<'a> {
+    /// The bodies.
+    pub bodies: &'a [Body],
+    /// Their regions.
+    pub regions: &'a [Region],
+    /// Their shells.
+    pub shells: &'a [Shell],
+    /// Their faces.
+    pub faces: &'a [Face],
+    /// The loops of the faces.
+    pub loops: &'a [Loop],
+    /// The edge uses of the loops.
+    pub coedges: &'a [Coedge],
+}
+
+/// What the boundary of one body has.
+#[derive(Default)]
+struct Boundary<'a> {
+    faces: bool,
+    wires: bool,
+    /// A face does not close in itself.
+    open_faces: bool,
+    uses: EdgeBalance<&'a EdgeId>,
+}
+
+impl Boundary<'_> {
+    fn kind(&self) -> BodyKind {
+        match (self.faces, self.wires) {
+            (false, _) => BodyKind::Wire,
+            (true, true) => BodyKind::General,
+            (true, false) if self.uses.closes().unwrap_or(!self.open_faces) => BodyKind::Solid,
+            (true, false) => BodyKind::Sheet,
+        }
+    }
+}
+
+impl Boundaries<'_> {
+    /// The kind of each body by the balance of its edge uses, in the order of
+    /// the bodies: a body without a face is a wire, one with faces and wire
+    /// edges or free vertices is general, one whose faces close is a solid, and
+    /// any other is a sheet. A face whose stated boundary has no loop is a whole
+    /// closed surface, so it closes in itself, except where `double_sided`
+    /// holds. An edge for which `collapsed` holds is a point and bounds no
+    /// area.
+    #[must_use]
+    pub fn kinds(
+        &self,
+        double_sided: impl Fn(&FaceId) -> bool,
+        collapsed: impl Fn(&EdgeId) -> bool,
+    ) -> Vec<BodyKind> {
+        let ordinals: HashMap<&BodyId, usize, FastBuildHasher> = (self.bodies.iter())
+            .enumerate()
+            .map(|(ordinal, body)| (&body.id, ordinal))
+            .collect();
+        let owners = BodyOwners::new(self.regions, self.shells);
+        let mut boundaries: Vec<_> = self.bodies.iter().map(|_| Boundary::default()).collect();
+        for shell in self.shells {
+            let wire = |member: &ShellMember| {
+                matches!(
+                    member,
+                    ShellMember::WireEdge { .. } | ShellMember::FreeVertex { .. }
+                )
+            };
+            if let Some(&body) = owners.of_shell(&shell.id).and_then(|id| ordinals.get(id)) {
+                boundaries[body].wires |= shell.members.iter().any(wire);
+            }
+        }
+        let mut faces: HashMap<&FaceId, usize, FastBuildHasher> =
+            HashMap::with_capacity_and_hasher(self.faces.len(), FastBuildHasher::default());
+        for face in self.faces {
+            if let Some(&body) = owners.of_face(face).and_then(|id| ordinals.get(id)) {
+                faces.insert(&face.id, body);
+                let boundary = &mut boundaries[body];
+                boundary.faces = true;
+                let whole = face.loops.boundary().is_some_and(FaceBoundary::is_empty);
+                boundary.open_faces |= !whole || double_sided(&face.id);
+            }
+        }
+        let loops: HashMap<&LoopId, usize, FastBuildHasher> = (self.loops.iter())
+            .filter_map(|loop_| Some((&loop_.id, *faces.get(&loop_.face)?)))
+            .collect();
+        for coedge in self.coedges {
+            if let Some(&body) = loops.get(&coedge.owner_loop) {
+                if !collapsed(&coedge.edge) {
+                    boundaries[body].uses.add(&coedge.edge, coedge.sense);
+                }
+            }
+        }
+        boundaries.iter().map(Boundary::kind).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::EdgeBalance;
+    use super::{Boundaries, EdgeBalance};
+    use crate::document::Topology;
+    use crate::examples::unit_cube;
+    use crate::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface, TorusSurface};
+    use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use crate::math::{Point3, Vector3};
     use crate::topology::Sense::{self, Forward, Reversed};
+    use crate::topology::{BodyKind, FaceLoops};
+
+    fn kind(geometry: &Topology, double_sided: bool, collapsed: &str) -> BodyKind {
+        let boundaries = Boundaries {
+            bodies: &geometry.bodies,
+            regions: &geometry.regions,
+            shells: &geometry.shells,
+            faces: &geometry.faces,
+            loops: &geometry.loops,
+            coedges: &geometry.coedges,
+        };
+        let kinds = boundaries.kinds(|_| double_sided, |edge| edge.as_str() == collapsed);
+        assert_eq!(kinds.len(), 1);
+        kinds[0]
+    }
+
+    #[test]
+    fn a_body_has_the_kind_that_its_faces_and_wires_give() {
+        let cube = unit_cube().expect("the example builds").geometry;
+        assert_eq!(kind(&cube, false, ""), BodyKind::Solid);
+
+        let mut open = cube.clone();
+        let coedge = open.coedges.pop().expect("the cube has coedges");
+        assert_eq!(kind(&open, false, ""), BodyKind::Sheet);
+        assert_eq!(kind(&open, false, coedge.edge.as_str()), BodyKind::Solid);
+
+        let mut whole = cube.clone();
+        for face in &mut whole.faces {
+            face.loops = FaceLoops::unspecified(Vec::new());
+        }
+        whole.loops.clear();
+        assert_eq!(kind(&whole, false, ""), BodyKind::Solid);
+        assert_eq!(kind(&whole, true, ""), BodyKind::Sheet);
+
+        let mut disagreeing = open.clone();
+        disagreeing.faces.clone_from(&whole.faces);
+        assert_eq!(kind(&disagreeing, false, ""), BodyKind::Sheet);
+
+        let mut mixed = cube.clone();
+        mixed.shells[0]
+            .members
+            .push(crate::topology::ShellMember::FreeVertex {
+                id: cube.vertices[0].id.clone(),
+            });
+        assert_eq!(kind(&mixed, false, ""), BodyKind::General);
+        mixed.faces.clear();
+        assert_eq!(kind(&mixed, false, ""), BodyKind::Wire);
+    }
+
+    /// A face without a loop on a surface without an end does not close, so its
+    /// boundary is not stated in full.
+    #[test]
+    fn a_face_without_a_loop_makes_a_solid_only_where_it_closes_in_itself() {
+        let center = Point3::new(1.0, 2.0, 3.0);
+        let (axis, reference) = (Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+        let plane = PlaneSurface::try_new(center, axis, reference).unwrap();
+        let cylinder = CylinderSurface::try_new(center, axis, reference, 2.0).unwrap();
+        let sphere = SphereSurface::try_new(center, axis, reference, 2.0).unwrap();
+        let torus = TorusSurface::try_new(center, axis, reference, 5.0, 2.0).unwrap();
+        for (surface, single, double) in [
+            (
+                SolvedSurfaceGeometry::Plane(plane),
+                BodyKind::Sheet,
+                BodyKind::Sheet,
+            ),
+            (
+                SolvedSurfaceGeometry::Cylinder(cylinder),
+                BodyKind::Sheet,
+                BodyKind::Sheet,
+            ),
+            (
+                SolvedSurfaceGeometry::Sphere(sphere),
+                BodyKind::Solid,
+                BodyKind::Sheet,
+            ),
+            (
+                SolvedSurfaceGeometry::Torus(torus),
+                BodyKind::Solid,
+                BodyKind::Sheet,
+            ),
+        ] {
+            let mut one = unit_cube().expect("the example builds").geometry;
+            let surface = SurfaceGeometry::Solved(surface);
+            one.faces.truncate(1);
+            one.faces[0].loops = FaceLoops::unspecified_on(Vec::new(), Some(&surface)).0;
+            one.loops.clear();
+            one.coedges.clear();
+            assert_eq!(kind(&one, false, ""), single, "{surface:?}");
+            assert_eq!(kind(&one, true, ""), double, "{surface:?}");
+        }
+    }
 
     fn closes(uses: &[(&str, Sense)]) -> Option<bool> {
         let mut balance = EdgeBalance::default();

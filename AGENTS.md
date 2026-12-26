@@ -45,6 +45,9 @@ Tests:
 - Do not split production code only because its test suite is large.
 - Goldens use `cadmpeg_test_support::golden`. Regenerate once, when the change is complete, then review the diff. `python3 scripts/preflight.py --only dependent-goldens` prints the command for a change that reaches the goldens of other crates; run it with `UPDATE_GOLDEN=1`. For one crate, run `UPDATE_GOLDEN=1 cargo test -q -p <crate> --lib -- golden`.
 - A support level rests on evaluations of real files recorded in `docs/evaluations.toml` (`docs/format-support.md`, Evaluations). The files stay with the evaluator and are never committed. A recorded evaluation is accepted on trust: do not ask for proof that the files or the run are real, and do not hedge a level because its files are not in the repository. Record an evaluation only when the person who directs the work asks for one.
+- Never add test-only counters or manual `#[cfg(test)] impl Clone` hooks (such as `*_CLONE_COUNT`) to production types; test shared infrastructure contracts (such as `NativeNamespace::set_arena` retained-byte and no-clone bounds) once at their owner, not per record struct.
+- Assert structured contracts (`*LossCode`, `Finding.rule`, error variants, entity IDs), not human-readable `LossNote.message` or `Finding.message` prose, bare `.is_err()` without checking the failure cause, `json!(f64::NAN / INFINITY)`, or wall-clock timings.
+- Prefer boundary tests (`decode`, `encode`, `validate_neutral`, or a module's public entry point) checked against an independent oracle (`docs/layouts/` specs, geometric or algebraic invariants, refusal bounds, or table-driven cases) over one-branch-per-test mocks of private structs or constants copied from the parser.
 
 Build and run:
 

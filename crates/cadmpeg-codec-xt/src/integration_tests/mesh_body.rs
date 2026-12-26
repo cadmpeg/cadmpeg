@@ -39,7 +39,6 @@ fn read(bytes: &[u8]) -> DecodeResult {
         .expect("the written transmit file decodes")
 }
 
-/// The mesh-only model with one root occurrence that places its body.
 fn placed_mesh_body(transform: Transform) -> CadIr {
     let mut ir = mesh_only_body(BodyKind::General).expect("the mesh fixture");
     let definition = part_definition(

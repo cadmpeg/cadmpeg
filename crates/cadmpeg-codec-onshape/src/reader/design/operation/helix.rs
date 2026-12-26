@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use super::{picks, Assumption, Context};
+use super::{Assumption, Context};
 use crate::loss::OnshapeLossCode;
 use crate::reader::design::Source;
 use crate::reader::features;
@@ -12,12 +12,10 @@ use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, CurveFeature};
-use cadmpeg_ir::design::ops::swept::{
-    HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, HelixStart,
-};
-use cadmpeg_ir::design::options::Hand;
-use cadmpeg_ir::design::options::{BodyForm, NativeOptions, SolidOutput};
+use cadmpeg_ir::design::ops::swept::{Helix, HelixLaw, HelixShape, HelixStart};
+use cadmpeg_ir::design::options::{Hand, NativeOptions};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
@@ -254,10 +252,10 @@ fn on_face(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Helix> {
     })
 }
 
-pub(super) fn sweep(
+pub(super) fn swept_path(
     source: &Source<'_>,
     context: &Context<'_, '_>,
-) -> Reading<Option<(FeatureOperation, Option<Assumption>)>> {
+) -> Reading<Option<FeatureId>> {
     let Some(owners) = source.dependencies.get("path") else {
         return Ok(None);
     };
@@ -297,28 +295,9 @@ pub(super) fn sweep(
             }
         }
     }
-    if source.flag("pathOppositeDirection")?
-        || source.flag("hasTwist")?
-        || source.flag("hasScale")?
-        || source.flag("keepProfileOrientation")?
-        || !matches!(source.tag("profileControl"), None | Some("NONE"))
-    {
-        return Ok(None);
+    if source.flag("pathOppositeDirection")? {
+        return Err("pathOppositeDirection is not supported on a helix path".into());
     }
-    let (helix, assumed) = decode(helix, context)?;
-    let profile = features::profile(source.record, "profiles", context.topology)?;
-    source.usage.account(&["profiles", "path"]);
-    Ok(Some((
-        FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
-            section: HelicalSection::Profile(picks::profile(&profile, context)?),
-            helix,
-            output: SolidOutput {
-                body: Some(BodyForm::Solid),
-                boolean: Some(super::boolean(source)?),
-            },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
-        assumed,
-    )))
+    let helix = FeatureId::mint(helix.id.clone()).map_err(|_| "invalid helix feature")?;
+    Ok(Some(helix))
 }

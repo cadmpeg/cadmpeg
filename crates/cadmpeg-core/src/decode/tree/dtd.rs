@@ -14,20 +14,14 @@ use std::ops::Range;
 
 use super::{u64_from_index, xml_counts_checked, XmlCounts, XmlExpansion, XmlScope};
 
-/// What a parse leaves unread from a DOCTYPE.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Unread {
-    /// The DOCTYPE names an external subset.
     pub(super) external_subset: bool,
-    /// The internal subset declares attribute defaults.
     pub(super) attribute_defaults: bool,
-    /// References that expand an external entity to empty text.
     pub(super) external_references: u64,
 }
 
-/// What the references of a text expand to, summed over the references.
 pub(super) struct Expanded {
-    /// The expanded text, as the scan counts it.
     pub(super) counts: XmlCounts,
     pub(super) expansion: XmlExpansion,
     /// Nesting levels past the document's: the elements an expansion
@@ -36,25 +30,17 @@ pub(super) struct Expanded {
     pub(super) unread: Unread,
 }
 
-/// Why a DOCTYPE stops the parse before it is charged.
 pub(super) enum Stop<E> {
-    /// A check or admission refused.
     Refused(E),
-    /// A bound passes `u64`.
     Unbounded,
-    /// The DOCTYPE does not parse, or an entity refers to itself or holds
-    /// content that does not nest.
     Malformed(String),
 }
 
-/// One `<!ENTITY>` declaration.
 struct Declared<'text> {
     name: &'text [u8],
-    /// The value's range in the text; none for an external entity.
     value: Option<Range<usize>>,
 }
 
-/// The references to one entity from the document.
 #[derive(Clone, Copy, Default)]
 struct Roots {
     text: u64,
@@ -82,12 +68,9 @@ enum Visit {
     Done,
 }
 
-/// The expansion of one entity: its own text until the fold completes it,
-/// then its text with every nested expansion.
 #[derive(Clone, Copy)]
 struct Plan {
     counts: XmlCounts,
-    /// Its references in the shared reference list.
     references: (usize, usize),
     bytes: u64,
     nested: u64,
@@ -124,7 +107,6 @@ fn locate(bytes: &[u8]) -> Option<usize> {
     }
 }
 
-/// The end of the XML declaration at `at`: its first `?>` outside quotes.
 fn declaration_end(bytes: &[u8], at: usize) -> Option<usize> {
     let mut quote = None::<u8>;
     for (index, &byte) in bytes.iter().enumerate().skip(at) {
@@ -154,7 +136,6 @@ fn spaces(bytes: &[u8], mut at: usize) -> usize {
     at
 }
 
-/// The end of a name at `at`: the first space, quote, `%`, `[` or `>`.
 fn name_end(bytes: &[u8], mut at: usize) -> usize {
     while bytes.get(at).is_some_and(|byte| {
         !matches!(
@@ -167,7 +148,6 @@ fn name_end(bytes: &[u8], mut at: usize) -> usize {
     at
 }
 
-/// The end of a quoted literal at `at`.
 fn literal_end(bytes: &[u8], at: usize) -> Result<usize, &'static str> {
     const MISSING: &str = "a DOCTYPE literal does not close";
     let quote = *bytes
@@ -182,7 +162,6 @@ fn literal_end(bytes: &[u8], at: usize) -> Result<usize, &'static str> {
     Ok(at + 1 + close + 1)
 }
 
-/// The end of a `SYSTEM` or `PUBLIC` identifier at `at`.
 fn external_id_end(bytes: &[u8], at: usize) -> Result<usize, &'static str> {
     let tail = bytes.get(at..).unwrap_or_default();
     let public = tail.starts_with(b"PUBLIC");
@@ -287,8 +266,6 @@ fn walk<'text>(
     }
 }
 
-/// The entity name of a general reference at the start of `tail`, or none
-/// for a character reference, a predefined entity or no reference.
 pub(super) fn reference(tail: &[u8]) -> Option<&[u8]> {
     let rest = tail.strip_prefix(b"&")?;
     let length = rest.iter().position(|byte| {
@@ -314,8 +291,6 @@ pub(super) struct Prepared {
     pub(super) inserted: usize,
 }
 
-/// The closing delimiter of the subset in which the reader can append
-/// empty stand-ins. A standalone document requires its own declarations.
 pub(super) fn retry_insertion(text: &str) -> Option<RetryInsertion> {
     if matches!(
         xmlparser::Tokenizer::from(text).next(),
@@ -386,22 +361,16 @@ impl RetryInsertion {
     }
 }
 
-/// A text's DOCTYPE, its entities and the references to them.
 pub(super) struct Doctype<'text> {
-    /// The DOCTYPE's range in the text.
     pub(super) range: Range<usize>,
     unread: Unread,
     declared: Vec<Declared<'text>>,
-    /// Declarations sorted by name, the first of each name.
     names: Vec<usize>,
     roots: Vec<Roots>,
-    /// Bytes this analysis holds.
     analysis: u64,
 }
 
 impl<'text> Doctype<'text> {
-    /// Reads the DOCTYPE of `text`, if it has one, after `admit` accepts the
-    /// bytes the analysis holds.
     pub(super) fn read<E>(
         text: &'text str,
         admit: impl FnOnce(u64) -> Result<(), E>,
@@ -450,7 +419,6 @@ impl<'text> Doctype<'text> {
         }))
     }
 
-    /// Bytes this analysis holds.
     pub(super) fn analysis(&self) -> u64 {
         self.analysis
     }
@@ -462,7 +430,6 @@ impl<'text> Doctype<'text> {
             .and_then(|at| self.names.get(at).copied())
     }
 
-    /// Counts a reference of the document, in text or in a quoted value.
     pub(super) fn refer(&mut self, name: &[u8], in_text: bool) {
         if let Some(index) = self.find(name) {
             let roots = &mut self.roots[index];
@@ -474,9 +441,6 @@ impl<'text> Doctype<'text> {
         }
     }
 
-    /// What the document's references expand to. `check` and
-    /// `admit_prefix` run as the document scan runs them, over each entity
-    /// value, and the values' namespace prefixes join `prefixes`.
     pub(super) fn expand<E>(
         &self,
         text: &'text str,
@@ -615,8 +579,6 @@ impl<'text> Doctype<'text> {
         Ok(expanded)
     }
 
-    /// Completes the plan of `root` and of each entity it reaches, after
-    /// their references, in post-order.
     fn fold<E>(
         &self,
         root: usize,

@@ -2,14 +2,15 @@
 //! Setups, order, and programs (§7.1, §7.2, §7.3): every operation's setup,
 //! modifier inputs, program steps, and stock taken from a previous setup.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use cadmpeg_core::graph::keyed_cycles;
 
 use super::records::{program_targets, ProcessRecords, ProgramTarget};
 use crate::design::ids::OperationId;
 use crate::process::operation::OperationKind;
 use crate::process::stock::StockRule;
 use crate::report::check::Finding;
-use crate::validate::cycles::on_cycles;
 
 pub(super) fn check_order(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
     check_membership(records, findings);
@@ -74,7 +75,7 @@ fn check_membership(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
 
 /// Modifier inputs are nonempty, name operations, and form no cycle (§7.3).
 fn check_inputs(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
-    let mut graph: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut graph = Vec::new();
     for operation in &records.ir.process.operations {
         let OperationKind::Modifier { inputs, .. } = &operation.kind else {
             continue;
@@ -100,9 +101,9 @@ fn check_inputs(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
                 );
             }
         }
-        graph.insert(id, inputs.iter().map(OperationId::as_str).collect());
+        graph.push((id, inputs.iter().map(OperationId::as_str)));
     }
-    for id in on_cycles(&graph) {
+    for id in keyed_cycles(graph).members() {
         super::error(
             findings,
             id,
@@ -147,7 +148,7 @@ fn check_programs(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
 /// `PreviousSetup` names an existing setup other than its own, and those
 /// references form no cycle (§7.2).
 fn check_previous_setups(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
-    let mut graph: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut graph = Vec::new();
     for setup in &records.ir.process.setups {
         let id = setup.id.as_str();
         let Some(StockRule::PreviousSetup(previous)) =
@@ -177,9 +178,9 @@ fn check_previous_setups(records: &ProcessRecords<'_>, findings: &mut Vec<Findin
                 ),
             );
         }
-        graph.insert(id, BTreeSet::from([previous]));
+        graph.push((id, [previous]));
     }
-    for id in on_cycles(&graph) {
+    for id in keyed_cycles(graph).members() {
         super::error(
             findings,
             id,

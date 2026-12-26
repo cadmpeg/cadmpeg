@@ -4,7 +4,7 @@ use super::*;
 
 const SMALL_PARAMETER_DOMAIN: f64 = 1e-12;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 const EPS_DOMAIN_PAD: f64 = 1.0e-8;
 

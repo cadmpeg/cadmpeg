@@ -101,8 +101,6 @@ fn is_empty(ir: &CadIr) -> bool {
         && process.states.is_empty()
 }
 
-/// Runs a check of the design layer on a process record and reports its
-/// findings under [`Check::Process`].
 fn as_process<T>(findings: &mut Vec<Finding>, check: impl FnOnce(&mut Vec<Finding>) -> T) -> T {
     let mut design = Vec::new();
     let result = check(&mut design);

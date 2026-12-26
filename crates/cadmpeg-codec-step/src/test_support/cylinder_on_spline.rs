@@ -15,9 +15,6 @@ use cadmpeg_ir::topology::ParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
-/// Lays the first edge of `ir` on the intersection of a unit cylinder about the Z axis and the
-/// bicubic spline surface `z = 0.3 x y`. The curve's coarse degree-one chart samples the
-/// intersection. The linear tolerance is `1e-5`. `tag` names the added carriers.
 pub(crate) fn attach_cylinder_on_spline_edge(ir: &mut CadIr, tag: &str) {
     ir.tolerances.linear = cadmpeg_ir::scalar::PositiveLength::new(1.0e-5).unwrap();
     let grid = [-2.0, -2.0 / 3.0, 2.0 / 3.0, 2.0];

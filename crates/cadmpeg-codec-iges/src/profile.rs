@@ -52,9 +52,6 @@ pub(crate) fn envelope_a_admits(entity_type: i64, form: i64, global_table: Globa
         }
 }
 
-/// User-assigned Macro Instance Entity type numbers are reserved by IGES for
-/// the two ranges below. The macro definition supplies the instance schema,
-/// so the fixed envelope does not impose a form-number table on those types.
 pub(crate) const fn macro_instance_type(entity_type: i64) -> bool {
     matches!(entity_type, 600..=699 | 10_000..=99_999)
 }
@@ -81,9 +78,6 @@ fn envelope_a_v4_admits(entity_type: i64, form: i64) -> bool {
     }
 }
 
-/// IGES 5.0 keeps the 4.0 main entity table and adds the ECOs incorporated
-/// into the 5.0 release.  The gray-page application forms are not part of
-/// that release, and the B-rep entity family was held for 5.1.
 fn envelope_a_v5_0_admits(entity_type: i64, form: i64) -> bool {
     if v4_appendix_i_compatibility_form(entity_type, form) {
         return false;
@@ -111,7 +105,6 @@ fn envelope_a_v5_0_admits(entity_type: i64, form: i64) -> bool {
     }
 }
 
-/// IGES 4.0 Appendix I compatibility forms are obsolete in the V5.0 table.
 const fn v4_appendix_i_compatibility_form(entity_type: i64, form: i64) -> bool {
     matches!((entity_type, form), (402, 6 | 8 | 10 | 11) | (406, 4))
 }
@@ -120,7 +113,7 @@ fn property_form_admitted(form: i64) -> bool {
     matches!(form, 1..=36) || implementor_defined_form(form)
 }
 
-fn implementor_defined_form(form: i64) -> bool {
+pub(crate) fn implementor_defined_form(form: i64) -> bool {
     matches!(form, 5001..=9999)
 }
 

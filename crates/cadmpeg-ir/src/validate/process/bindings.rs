@@ -4,11 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::graph::keyed_cycles;
+
 use super::records::ProcessRecords;
 use super::walk::Walked;
 use crate::design::dimension::{ParamRef, ParameterRef, RefTarget};
 use crate::report::check::Finding;
-use crate::validate::cycles::on_cycles;
 
 pub(super) fn check_bindings(
     records: &ProcessRecords<'_>,
@@ -104,7 +105,7 @@ pub(super) fn check_bindings(
             }
         }
     }
-    for id in on_cycles(&graph) {
+    for id in keyed_cycles(graph).members() {
         super::warning(
             findings,
             id,

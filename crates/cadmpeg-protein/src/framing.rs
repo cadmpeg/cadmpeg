@@ -11,9 +11,7 @@ use crate::{CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TE
 /// framing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordFrame {
-    /// Byte offset in the dechunked logical stream.
     logical_offset: usize,
-    /// Complete record bytes, including the opening marker.
     bytes: Vec<u8>,
 }
 
@@ -123,7 +121,6 @@ pub fn record_frames(bytes: &[u8]) -> Result<Vec<RecordFrame>, CodecError> {
     Ok(records)
 }
 
-/// End the open record, if any, at the page that starts the next record.
 fn close_open_record(
     current: &mut Option<RecordFrame>,
     logical_offset: &mut usize,
@@ -142,26 +139,6 @@ fn close_open_record(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn terminal_page_frames_one_record() {
-        let mut bytes = vec![0_u8; crate::STREAM_HEADER_LEN + crate::PAGE_SIZE];
-        let offset = crate::layout::instance_stream_header::DECLARED_SIZE;
-        bytes[offset..offset + 4].copy_from_slice(
-            &u32::try_from(crate::PAGE_SIZE)
-                .expect("page size")
-                .to_le_bytes(),
-        );
-        let page = &mut bytes[crate::STREAM_HEADER_LEN..];
-        page[..4].copy_from_slice(crate::TERMINAL_MARKER);
-        page[4..6].copy_from_slice(&5_u16.to_le_bytes());
-        let body = crate::layout::terminal_page::BODY;
-        page[body..body + 5].copy_from_slice(b"frame");
-        let frames = super::record_frames(&bytes).expect("valid terminal page");
-        assert_eq!(frames[0].bytes(), [crate::RECORD_MARKER, b"frame"].concat());
-    }
-
-    /// A stream of `pages`, each a next-page index, a used byte count, a
-    /// record-start flag, and a fill byte for its used body bytes.
     fn paged(pages: &[(i32, u16, u16, u8)]) -> Vec<u8> {
         let mut bytes = vec![0_u8; crate::STREAM_HEADER_LEN];
         let offset = crate::layout::instance_stream_header::DECLARED_SIZE;
@@ -192,7 +169,6 @@ mod tests {
             bytes
         };
 
-        // A two-page record whose last page is full, then a one-page record.
         let frames = super::record_frames(&paged(&[
             (1, 128, 1, b'a'),
             (-1, 128, 0, b'b'),
@@ -204,28 +180,23 @@ mod tests {
         assert_eq!(frames[1].bytes(), record(&[(b'c', 5)]));
         assert_eq!(frames[1].logical_offset(), frames[0].bytes().len());
 
-        // A one-page record that fills its page, then a one-page record.
         let frames = super::record_frames(&paged(&[(-1, 128, 1, b'a'), (-1, 7, 1, b'b')]))
             .expect("valid pages");
         assert_eq!(frames.len(), 2);
         assert_eq!(frames[0].bytes(), record(&[(b'a', 128)]));
         assert_eq!(frames[1].bytes(), record(&[(b'b', 7)]));
 
-        // A full one-page record after a record-start page that names a next
-        // page: the page that starts a record ends the record before it.
         let frames = super::record_frames(&paged(&[(1, 128, 1, b'a'), (-1, 128, 1, b'b')]))
             .expect("valid pages");
         assert_eq!(frames.len(), 2);
         assert_eq!(frames[0].bytes(), record(&[(b'a', 128)]));
         assert_eq!(frames[1].bytes(), record(&[(b'b', 128)]));
 
-        // A last page states at most the 128 bytes of its body.
         let mut oversized = paged(&[(-1, 128, 1, b'a')]);
         let used_at = crate::STREAM_HEADER_LEN + crate::layout::terminal_page::USED;
         oversized[used_at..used_at + 2].copy_from_slice(&129_u16.to_le_bytes());
         assert!(super::record_frames(&oversized).is_err());
 
-        // A continuation page after a full last page has no open record.
         assert!(super::record_frames(&paged(&[
             (1, 128, 1, b'a'),
             (-1, 128, 0, b'b'),

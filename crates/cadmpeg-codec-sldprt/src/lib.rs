@@ -89,6 +89,7 @@ mod annotations;
 mod appearance;
 mod archive;
 mod assembly;
+mod axis_tail;
 mod brep;
 mod cam;
 mod carchive;
@@ -99,6 +100,7 @@ mod decode;
 mod design_read;
 mod design_v11;
 mod dialect;
+mod equation;
 mod framed_string;
 #[doc(hidden)]
 pub mod fuzz;
@@ -110,6 +112,7 @@ mod metadata;
 mod native;
 mod parasolid;
 mod pmi;
+mod property_sections;
 mod records;
 mod resolved_features;
 mod rollback;
@@ -129,6 +132,7 @@ use cadmpeg_ir::ContainerSummary;
 use std::io::Write;
 
 use cadmpeg_ir::codec::write::{
+    kept_source::{admitted, read_back, KeptSource},
     target::{Catalog, ResolvedWrite},
     ArenaCoverage, ArenaDispositions, Consumption, EditSupport, EncodeInput, EncoderBackend,
     ExportBody, NativeDisposition, NativeDispositions, PatchConsumption, WritePath,
@@ -136,13 +140,12 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::UnknownId;
+use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::{report::check::Finding, Annotations, SourceFidelity};
 
-/// Retained-record id of the whole source part, the byte-replay baseline.
 const SOURCE_IMAGE_ID: &str = "sldprt:file:source-image#0";
 
-/// The identity of the retained source image, composed from its literal parts.
 fn source_image_id() -> UnknownId {
     UnknownId::compose(
         &cadmpeg_ir::identity_namespace!("sldprt", "file", "source-image"),
@@ -154,25 +157,20 @@ fn source_image_id() -> UnknownId {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SldprtCodec;
 
-/// The retained source a semantic write patches: its records and the source
-/// image as input of the encode.
 #[derive(Clone, Copy)]
 struct RetainedRecords<'r, 'f, 'i> {
     records: &'r [SourceRecord<'f>],
     input: Option<&'r writer::SourceInput<'i>>,
 }
 
-/// A joined native-record reference whose retained payload stays owned by the
-/// source-fidelity sidecar throughout export.
 struct SourceRecord<'a> {
     id: UnknownId,
     data: Option<&'a [u8]>,
 }
 
 impl SldprtCodec {
-    /// Replay the retained source image when the document is the one the
-    /// decode returned (not `edited`, §3.1, Rule B), and write it
-    /// semantically otherwise.
+    /// Replay the retained source image where the document is the one its
+    /// decode returned (§3.1, Rule B), and write it semantically otherwise.
     ///
     /// The returned [`WritePath`] is the branch this function took, not a
     /// judgement made about its output afterwards. The semantic writer can
@@ -183,42 +181,25 @@ impl SldprtCodec {
     fn write_preserved_with_annotations(
         ir: &CadIr,
         fidelity: &SourceFidelity,
-        edited: bool,
+        kept: KeptSource<'_>,
         retained: RetainedRecords<'_, '_, '_>,
         ctx: &DecodeContext<'_>,
         token: NativeToken,
         writer: &mut dyn Write,
     ) -> Result<Written, CodecError> {
-        let image = retained
-            .records
-            .iter()
-            .find(|record| record.id.as_str() == SOURCE_IMAGE_ID)
-            .and_then(|record| record.data);
-        let skipped = if edited {
-            ReplaySkipped::DigestMismatch
-        } else if let Some(data) = image {
-            writer.write_all(data)?;
-            return Ok(Written::Replayed);
-        } else {
-            ReplaySkipped::ImageMissing
+        let consumed = match kept {
+            KeptSource::Unedited(image) => {
+                writer.write_all(image)?;
+                return Ok(Written::Replayed);
+            }
+            KeptSource::Edited(_) => SemanticFidelity::SourceEdited,
+            KeptSource::Unavailable => SemanticFidelity::SourceUnavailable,
         };
-        let (written, bytes) = Self::write_semantic(
-            ir,
-            fidelity,
-            retained,
-            SemanticFidelity::ReplaySkipped(skipped),
-            ctx,
-            token,
-        )?;
+        let (written, bytes) = Self::write_semantic(ir, fidelity, retained, consumed, ctx, token)?;
         writer.write_all(&bytes)?;
         Ok(written)
     }
 
-    /// Runs the semantic writer onto the retained source records, or
-    /// synthesizes the document where there are none. A part that does not
-    /// read back as the edits state it is refused. Where no stored record
-    /// carries the document's only edits, the part is the stored one. Returns
-    /// the path with the written bytes.
     fn write_semantic(
         ir: &CadIr,
         source: &SourceFidelity,
@@ -260,23 +241,16 @@ impl SldprtCodec {
             &mut bytes,
         )?;
         if let Some(expected) = &output.expected {
-            // The written part is no input of the caller, whose ceiling the
-            // retained source already counts against.
-            let mut limits = ctx.policy().limits;
-            limits.max_input_bytes = limits
-                .max_input_bytes
-                .max(cadmpeg_core::decode::u64_from_index(bytes.len()));
-            let read = match decode::decode_for_read_back(token, &bytes, limits) {
-                Ok(read) => read,
-                Err(cadmpeg_ir::codec::DecodeFailure::Codec(
-                    error @ CodecError::ResourceLimit(_),
-                )) => return Err(error),
-                Err(error) => {
-                    return Err(CodecError::malformed(format_args!(
-                        "the written part does not read back: {error}"
-                    )))
-                }
-            };
+            let read = read_back(&bytes, ctx.policy().limits, |ctx, root| {
+                let decoded = decode::decode_without_digests(ctx, token, root)?;
+                admitted(ctx, decoded, <Self as CodecBackend>::FORMAT)
+            })
+            .map_err(|error| match error {
+                CodecError::ResourceLimit(_) => error,
+                error => CodecError::malformed(format_args!(
+                    "the written part does not read back: {error}"
+                )),
+            })?;
             let unmet = expected.unmet(&read.ir().design)?;
             if !unmet.is_empty() {
                 return Err(CodecError::NotImplemented(format!(
@@ -293,11 +267,11 @@ impl SldprtCodec {
             history_dropped: None,
             unwritten: output.unwritten,
             losses: output.losses,
+            lowering: output.lowering,
         };
         Ok((written, bytes))
     }
 
-    /// Write the part `ir` states, with no record of a source part.
     fn synthesize(
         ir: &CadIr,
         fidelity: SemanticFidelity,
@@ -322,56 +296,32 @@ impl SldprtCodec {
             history_dropped: None,
             unwritten: output.unwritten,
             losses: output.losses,
+            lowering: output.lowering,
         };
         Ok((written, bytes))
     }
 }
 
-/// Why an eligible retained-image replay took the semantic path instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReplaySkipped {
-    DigestMismatch,
-    ImageMissing,
-}
-
-impl ReplaySkipped {
-    fn consumption(self) -> Consumption {
-        Consumption::Degraded {
-            reason: match self {
-                Self::DigestMismatch => {
-                    "decoded model no longer matches the preserved SLDPRT source digest"
-                }
-                Self::ImageMissing => "preserved SLDPRT source image is unavailable",
-            }
-            .into(),
-        }
-    }
-}
-
-/// How a semantic write consumed the fidelity it was given. A replay skip
-/// carries the sole typed reason from which both the consumption and any
-/// applicable loss are derived.
 enum SemanticFidelity {
     NotConsumed,
-    ReplaySkipped(ReplaySkipped),
+    SourceEdited,
+    SourceUnavailable,
 }
 
 impl SemanticFidelity {
-    fn consumption(&self) -> Consumption {
+    fn consumption(self) -> Consumption {
         match self {
             Self::NotConsumed => Consumption::NotConsumed,
-            Self::ReplaySkipped(reason) => reason.consumption(),
+            Self::SourceEdited => Consumption::source_edited("SLDPRT"),
+            Self::SourceUnavailable => Consumption::source_unavailable("SLDPRT"),
         }
     }
 }
 
-/// The two ways the semantic writer can produce a document. A verbatim replay
-/// is not one of them, so a replay can never carry a semantic skip reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SemanticPath {
-    /// Retained source records fed the write.
     Patched,
-    /// The document was built from the neutral IR alone.
     Synthesized,
 }
 
@@ -386,11 +336,7 @@ impl SemanticPath {
     }
 }
 
-/// A synthesis after the patch path declined the edited document. The
-/// report's synthesis cause states why the patch declined.
 struct HistoryDropped {
-    /// Whether the write was given the sidecar whose image the patch did not
-    /// write, so its path is degraded.
     sidecar: bool,
 }
 
@@ -404,10 +350,7 @@ impl HistoryDropped {
     }
 }
 
-/// One completed write.
 enum Written {
-    /// The retained source image, byte for byte. The dialect is the source's
-    /// own, which this write neither chooses nor needs to name.
     Replayed,
     /// The retained source image, byte for byte, written for an edited
     /// document that neither the patch nor the synthesis path writes in the
@@ -416,25 +359,19 @@ enum Written {
     Stored {
         losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     },
-    /// A semantic write, in the dialect the emitted `swSolidWorks` envelope
-    /// declares.
     Semantic {
         path: SemanticPath,
         dialect: DialectId,
         fidelity: SemanticFidelity,
         coverage: Box<ArenaDispositions>,
-        /// The declined patch that the write synthesizes the document after.
         history_dropped: Option<Box<HistoryDropped>>,
-        /// The metadata attributes the write did not write.
         unwritten: writer::UnwrittenAttributes,
-        /// The write's other losses.
         losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+        lowering: Option<LoweringReport>,
     },
 }
 
 impl Written {
-    /// Which branch ran. The semantic writer can reproduce its input byte for
-    /// byte, so the output cannot say and only this value can.
     fn path(&self) -> WritePath {
         match self {
             Self::Replayed | Self::Stored { .. } => WritePath::VerbatimReplay,
@@ -447,13 +384,9 @@ impl Written {
         }
     }
 
-    /// Which model arenas the output carries. A replay runs only while the
-    /// document digest matches its decode baseline, so it carries every arena.
     fn coverage(&self) -> ArenaCoverage {
         match self {
             Self::Replayed => ArenaCoverage::Complete,
-            // The stored part may represent a record of any arena; the loss
-            // names the edits it does not carry.
             Self::Stored { .. } => ArenaCoverage::Declared(writer::stored_part_coverage()),
             Self::Semantic { coverage, .. } => ArenaCoverage::Declared(**coverage),
         }
@@ -493,16 +426,15 @@ impl Written {
         native
     }
 
-    /// The semantic path that ran instead of an eligible replay, with why.
-    fn replay_skipped(&self) -> Option<(SemanticPath, ReplaySkipped)> {
-        match self {
+    fn patched_without_image(&self) -> bool {
+        matches!(
+            self,
             Self::Semantic {
-                path,
-                fidelity: SemanticFidelity::ReplaySkipped(reason),
+                path: SemanticPath::Patched,
+                fidelity: SemanticFidelity::SourceUnavailable,
                 ..
-            } => Some((*path, *reason)),
-            _ => None,
-        }
+            }
+        )
     }
 }
 
@@ -579,8 +511,6 @@ impl CodecBackend for SldprtCodec {
 impl EncoderBackend for SldprtCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "SLDPRT";
-    /// Patches the retained source, so it plans from the design records it
-    /// rewrites.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::UnverifiedHistory;

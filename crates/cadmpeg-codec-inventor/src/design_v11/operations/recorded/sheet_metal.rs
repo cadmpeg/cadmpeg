@@ -194,7 +194,6 @@ pub(super) fn kind(
     })
 }
 
-/// The corner of two resolved edges, or the native source kind.
 fn corner_seam(
     edges: &crate::feature::operation::operands::EdgeRead,
     seam: Option<&crate::feature::operation::operands::SeamRead>,
@@ -334,15 +333,8 @@ fn contour_extent(
         return Err("the contour direction differs from both senses of its sketch normal");
     };
     let amount = Length::new(distance.get()).ok_or("the contour span is invalid")?;
-    let (start, end) = if reversed {
-        (Limit::Amount(Dimension::Literal(amount)), Limit::AtOrigin)
-    } else {
-        (Limit::AtOrigin, Limit::Amount(Dimension::Literal(amount)))
-    };
-    Ok(Span::Between {
-        start: Box::new(start),
-        end: Box::new(end),
-    })
+    let span = Span::one_side(Limit::Amount(Dimension::Literal(amount)));
+    Ok(if reversed { span.turned() } else { span })
 }
 
 fn normal(side: PlateSide) -> sheet::NormalSide {

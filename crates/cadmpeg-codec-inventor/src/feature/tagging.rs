@@ -33,8 +33,6 @@ fn refusal<'a>(
     }
 }
 
-/// The ordinal of the one surface-body wrapper in a structurally read
-/// Tagging selection. `Err` is the first structural refusal.
 fn selected_body<'a>(
     feature: &PmDcFeature,
     mut property: impl FnMut(u32) -> Option<&'a PmDcFeatureProperty>,
@@ -146,9 +144,6 @@ fn derived_feature<'a>(inventory: &'a FeatureInventory, token: &str) -> Option<&
     found
 }
 
-/// The Tagging record is the next feature after the segment's single derived
-/// stored-body feature, and its only collection member is that feature's
-/// slot-1 result wrapper.
 fn selects_derived_result(feature: &PmDcFeature, inventory: &FeatureInventory) -> bool {
     let Some(label) = tagging_label(inventory, feature) else {
         return false;
@@ -185,11 +180,6 @@ fn selects_derived_result(feature: &PmDcFeature, inventory: &FeatureInventory) -
         })
 }
 
-/// Tagging records that select the segment's single derived result as the
-/// next feature and whose history step touches no part solid.
-///
-/// Each is one open operation-graph charge. The record stays native, and
-/// the topology-naming loss stays.
 pub(crate) fn non_solid_derived_result_count(
     inventory: &FeatureInventory,
     effects: &BTreeMap<String, super::step_effects::StepEffect>,

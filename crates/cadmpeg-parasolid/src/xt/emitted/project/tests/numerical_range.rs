@@ -116,7 +116,6 @@ fn sphere_fixture(center: Point3, axis: Vector3, reference: Vector3) -> Projecte
     out
 }
 
-/// The derived spherical pcurves of `out`, each with its chained range.
 fn derive_sphere(out: &ProjectedBrep) -> Vec<(Pcurve, Option<[f64; 2]>)> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(

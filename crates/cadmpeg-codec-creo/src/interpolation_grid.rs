@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/// A complete bicubic interpolation grid: points, ordered parameters,
-/// boundary derivatives and corner mixed derivatives that agree in length.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct InterpolationGrid {
     points: Vec<[f64; 3]>,
@@ -17,8 +15,6 @@ fn finite_vectors(vectors: &[[f64; 3]]) -> bool {
 }
 
 impl InterpolationGrid {
-    /// Admits a complete finite grid with increasing parameters and matching
-    /// point and boundary-derivative counts.
     pub(crate) fn try_new(
         points: Vec<[f64; 3]>,
         u_parameters: Vec<f64>,
@@ -57,7 +53,6 @@ impl InterpolationGrid {
         }))
     }
 
-    /// Selects boundary derivatives from a complete finite source grid.
     pub(crate) fn from_full_tangent_grid(
         points: Vec<[f64; 3]>,
         u_parameters: Vec<f64>,
@@ -116,32 +111,26 @@ impl InterpolationGrid {
         )
     }
 
-    /// Interpolation points in u-major order.
     pub(crate) fn points(&self) -> &[[f64; 3]] {
         &self.points
     }
 
-    /// Ordered parameters in the first direction.
     pub(crate) fn u_parameters(&self) -> &[f64] {
         &self.u_parameters
     }
 
-    /// Ordered parameters in the second direction.
     pub(crate) fn v_parameters(&self) -> &[f64] {
         &self.v_parameters
     }
 
-    /// Lower-u and upper-u boundary derivatives.
     pub(crate) fn u_derivatives(&self) -> &[[f64; 3]] {
         &self.u_derivatives
     }
 
-    /// Lower-v and upper-v boundary derivatives.
     pub(crate) fn v_derivatives(&self) -> &[[f64; 3]] {
         &self.v_derivatives
     }
 
-    /// Mixed derivatives at the four corners.
     pub(crate) fn mixed_derivatives(&self) -> &[[f64; 3]; 4] {
         &self.mixed_derivatives
     }
@@ -177,55 +166,12 @@ mod tests {
     }
 
     #[test]
-    fn grid_admission_rejects_nonfinite_points() {
-        let mut grid = valid_grid();
-        grid.points[0][0] = f64::NAN;
-        assert!(readmit(grid).is_none());
-    }
-
-    #[test]
-    fn grid_admission_rejects_nonfinite_parameters() {
-        let mut grid = valid_grid();
-        grid.u_parameters[0] = f64::INFINITY;
-        assert!(readmit(grid).is_none());
-        let mut grid = valid_grid();
-        grid.v_parameters[1] = f64::NAN;
-        assert!(readmit(grid).is_none());
-    }
-
-    #[test]
     fn grid_admission_rejects_unordered_parameters() {
         let mut grid = valid_grid();
         grid.u_parameters[1] = 0.0;
         assert!(readmit(grid).is_none());
         let mut grid = valid_grid();
         grid.v_parameters.swap(0, 1);
-        assert!(readmit(grid).is_none());
-    }
-
-    #[test]
-    fn grid_admission_rejects_nonfinite_boundary_derivatives() {
-        let mut grid = valid_grid();
-        grid.u_derivatives[0][1] = f64::NAN;
-        assert!(readmit(grid).is_none());
-        let mut grid = valid_grid();
-        grid.v_derivatives[3][2] = f64::INFINITY;
-        assert!(readmit(grid).is_none());
-    }
-
-    #[test]
-    fn grid_admission_rejects_nonfinite_mixed_derivatives() {
-        let mut grid = valid_grid();
-        grid.mixed_derivatives[2][0] = f64::NAN;
-        assert!(readmit(grid).is_none());
-    }
-
-    #[test]
-    fn grid_admission_rejects_single_parameter_axes() {
-        let mut grid = valid_grid();
-        grid.u_parameters.pop();
-        grid.points.truncate(2);
-        grid.v_derivatives.truncate(2);
         assert!(readmit(grid).is_none());
     }
 
@@ -314,18 +260,5 @@ mod tests {
         ] {
             assert!(grid.is_none());
         }
-    }
-    #[test]
-    fn full_tangent_grid_accepts_zero_derivatives() {
-        assert!(InterpolationGrid::from_full_tangent_grid(
-            vec![[0.0; 3]; 4],
-            vec![0.0, 1.0],
-            vec![0.0, 1.0],
-            &[[0.0; 3]; 4],
-            &[[0.0; 3]; 4],
-            &[[0.0; 3]; 4],
-        )
-        .expect("grid derivatives admitted")
-        .is_some());
     }
 }

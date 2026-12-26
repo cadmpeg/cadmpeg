@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::layout::pm_dc_sheet_metal_style_operand_prefix as wide;
 use crate::layout::pm_dc_sheet_metal_style_operand_prefix_legacy as legacy;
 use crate::layout::pm_dc_sheet_metal_style_operand_prefix_v19 as v19;
-use crate::pmdc::{Cursor, PmDcReference};
+use crate::pmdc::PmDcReference;
+use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
 
 pub(crate) const TYPE: [u8; 16] = [
@@ -42,7 +43,6 @@ impl RecordPayload for StylePayload {
     const KIND: &'static str = "sheet-metal-style";
 }
 
-/// The count of raw words between the option and the transition form.
 const fn values_len(version: u8) -> usize {
     match version {
         17..=19 => 8,
@@ -150,6 +150,3 @@ pub(crate) fn valid<'a>(style: &Style, type_at: impl Fn(u32) -> Option<&'a str>)
             })
         })
 }
-
-#[cfg(test)]
-mod tests;

@@ -1,11 +1,11 @@
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::primitives::DesignSphereLocalFrameAssumption;
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::primitives::DesignSphereLocalFrameAssumption;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::placement_construction::DesignPlacementConstruction;
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::LossNote;
 
 pub(crate) fn bind(
@@ -43,7 +43,7 @@ pub(crate) fn bind(
                         .fields
                         .identity
                         .filter(|identity| identity.value)
-                        .map(|identity| crate::records::identity::Located {
+                        .map(|identity| cadmpeg_f3d_native::records::identity::Located {
                             value: SketchPlacementMatrix::IDENTITY,
                             offset: identity.offset,
                         })

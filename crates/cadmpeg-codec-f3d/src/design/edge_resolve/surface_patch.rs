@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind grouped patch members to their serialized edge and supporting-face roles.
 
-use crate::records::topology::{
+use cadmpeg_f3d_native::records::topology::{
     edge_identity::DesignEdgeOperand, historical_context::AsmFaceBoundary,
 };
 use cadmpeg_ir::ids::EdgeId;
@@ -60,7 +60,8 @@ fn member_edge(
             &first.face_reference_ordinals,
             &second.face_reference_ordinals,
         )?;
-        let lanes = crate::records::dimensions::reference_lanes(&operand.recipe_references);
+        let lanes =
+            cadmpeg_f3d_native::records::dimensions::reference_lanes(&operand.recipe_references);
         let edge_lane = lanes.get(edge_ordinal)?;
         let boundary_edges = support_edges(operand, face_ordinal, boundaries)?;
         let mut candidates = edge_lane
@@ -77,29 +78,24 @@ fn member_edge(
     if usize::try_from(structure.root).ok()? != structure.sides.len() {
         return None;
     }
-    let lanes = crate::records::dimensions::reference_lanes(&operand.recipe_references);
-    let mut ordinals = HashSet::new();
-    for field in std::iter::once(first.header_value).chain(first.scalars.iter().copied()) {
-        if field == 0 {
-            continue;
-        }
-        let ordinal = usize::try_from(field.checked_sub(1)?).ok()?;
-        lanes.get(ordinal)?;
-        ordinals.insert(ordinal);
-    }
-    let mut targets = ordinals.into_iter().filter_map(|ordinal| {
-        let mut edges: Vec<&EdgeId> = lanes[ordinal]
+    let lanes =
+        cadmpeg_f3d_native::records::dimensions::reference_lanes(&operand.recipe_references);
+    let mut targets = Vec::new();
+    for ordinal in first.reference_ordinals()? {
+        let mut edges: Vec<&EdgeId> = lanes
+            .get(ordinal)?
             .iter()
             .flat_map(|reference| &reference.candidate_edges)
             .collect();
         edges.sort_by(|a, b| a.as_str().cmp(b.as_str()));
         edges.dedup();
-        (!edges.is_empty()).then_some(edges)
-    });
-    let target = targets.next()?;
-    if targets.next().is_some() {
-        return None;
+        if !edges.is_empty() {
+            targets.push(edges);
+        }
     }
+    let [target] = targets.as_slice() else {
+        return None;
+    };
     let [edge] = target.as_slice() else {
         return None;
     };
@@ -120,8 +116,9 @@ fn support_edges(
     face_ordinal: usize,
     boundaries: &HashMap<&str, Option<&AsmFaceBoundary>>,
 ) -> Option<HashSet<i64>> {
-    let lane = *crate::records::dimensions::reference_lanes(&operand.recipe_references)
-        .get(face_ordinal)?;
+    let lane =
+        *cadmpeg_f3d_native::records::dimensions::reference_lanes(&operand.recipe_references)
+            .get(face_ordinal)?;
     if lane
         .iter()
         .all(|reference| reference.candidate_faces.is_empty())

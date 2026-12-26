@@ -53,8 +53,6 @@ impl<'base> SparseAnnotationTransaction<'base> {
         &self.changes
     }
 
-    /// Copy one identity's annotations once, then edit them.
-    /// The callback may change or remove only entries at `id`.
     fn edit<T>(&mut self, id: &str, apply: impl FnOnce(&mut Annotations) -> T) -> T {
         if self.selected.insert(id.to_owned()) {
             copy_identity(self.base, &mut self.changes, id);

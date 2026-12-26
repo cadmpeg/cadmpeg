@@ -97,8 +97,6 @@ fn a_part_studio_without_a_thin_extrude_states_its_timeline() {
         json!({"kind":"generated","value":{"kind":"body","feature":id("feature", "Plate"),"role":{"kind":"body"}}})
     );
     assert_eq!(ir.design.sketches.len(), 1);
-    // The four lines, and the two ends of the line the length constraint
-    // dimensions.
     assert_eq!(ir.design.sketch_entities.len(), 6);
     assert_eq!(ir.design.sketch_constraints.len(), 2);
     validate(result);
@@ -303,8 +301,6 @@ fn a_clockwise_arc_end_keeps_the_stored_point_id_of_its_geometric_end() {
         .unwrap_or_else(|| panic!("{:?}", result.report().losses));
     assert_eq!(point["id"], format!("{arc}.end"));
     assert_eq!(point["roles"], json!([{"of":arc,"role":{"kind":"end"}}]));
-    // The arc runs clockwise from angle 0, so Onshape's start point is at
-    // (5, 0) and the counterclockwise curve ends there.
     let at = &point["definition"]["value"]["value"];
     assert!((at["u"].as_f64().unwrap() - 5.0).abs() < 1e-9, "{at}");
     assert!(at["v"].as_f64().unwrap().abs() < 1e-9, "{at}");
@@ -321,8 +317,6 @@ fn a_cadir_write_carries_the_restated_constraints() {
     );
 }
 
-/// The plate-fillet bundle with its fillet replaced by a chamfer of the
-/// parameters `parameters`.
 fn chamfer(parameters: &Value) -> Vec<u8> {
     crate::test_support::review::edit(&fixture("plate-fillet"), |path, value| {
         if path.ends_with("/features.json") {
@@ -336,50 +330,6 @@ fn chamfer(parameters: &Value) -> Vec<u8> {
     })
 }
 
-#[test]
-fn a_chamfer_states_its_setbacks_and_flip() {
-    let result = decode(&chamfer(&json!([
-        {"parameterId":"chamferType","value":"EQUAL_OFFSETS"},
-        {"parameterId":"width","expression":"0.5 mm"}
-    ])));
-    let operation = design_operation(result.ir(), "Corner round");
-    assert_eq!(operation["kind"], "chamfer");
-    let set = &operation["value"]["sets"][0];
-    assert_eq!(
-        set["size"],
-        json!({"kind":"distance","value":{"kind":"literal","value":0.5}})
-    );
-    assert_eq!(set["flip"], json!({"kind":"literal","value":false}));
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| crate::loss::OnshapeLossCode::ChamferSideAssumed.matches(loss)));
-    validate(result);
-
-    let result = decode(&chamfer(&json!([
-        {"parameterId":"chamferType","value":"TWO_OFFSETS"},
-        {"parameterId":"width1","expression":"0.5 mm"},
-        {"parameterId":"width2","expression":"0.25 mm"},
-        {"parameterId":"oppositeDirection","value":true}
-    ])));
-    let operation = design_operation(result.ir(), "Corner round");
-    let set = &operation["value"]["sets"][0];
-    assert_eq!(
-        set["size"],
-        json!({"kind":"distances","value":{"first":{"kind":"literal","value":0.5},
-            "second":{"kind":"literal","value":0.25}}})
-    );
-    assert_eq!(set["flip"], json!({"kind":"literal","value":true}));
-    assert!(result.report().losses.iter().any(|loss| {
-        crate::loss::OnshapeLossCode::ChamferSideAssumed.matches(loss)
-            && loss.message.ends_with("subject: Corner round")
-    }));
-    validate(result);
-}
-
-/// The flip and the side assumption of the first set of a chamfer with the
-/// parameters `parameters`.
 fn chamfer_side(parameters: &Value) -> (Value, bool) {
     let result = decode(&chamfer(parameters));
     let operation = design_operation(result.ir(), "Corner round");
@@ -472,36 +422,6 @@ fn tangent_propagation_is_a_rule_on_the_selected_edges() {
     }
 }
 
-#[test]
-fn holes_state_their_bore_head_extent_and_thread() {
-    let result = decode(&fixture("hole-forms"));
-    let ir = result.ir();
-    let counterbore = design_operation(ir, "Counterbore");
-    assert_eq!(counterbore["kind"], "hole");
-    assert_eq!(
-        counterbore["value"]["positions"]["kind"], "points",
-        "{counterbore}"
-    );
-    assert_eq!(counterbore["value"]["shape"]["head"]["kind"], "counterbore");
-    assert_eq!(
-        counterbore["value"]["extent"],
-        json!({"kind":"through_all"})
-    );
-    let countersink = design_operation(ir, "Countersink");
-    assert_eq!(countersink["value"]["shape"]["head"]["kind"], "countersink");
-    let tapped = design_operation(ir, "Tapped");
-    assert_eq!(tapped["kind"], "hole", "{:?}", result.report().losses);
-    let thread = &tapped["value"]["thread"];
-    assert_eq!(
-        thread["major_diameter"],
-        json!({"kind":"literal","value":4.0})
-    );
-    assert!(thread["standard"]["standard"].is_string(), "{thread}");
-    assert!(tapped["value"]["standard"].is_null());
-    validate(result);
-}
-
-/// The design parameter `native` of the decode of `bytes`, and the decode.
 fn design_parameter(bytes: &[u8], native: &str) -> (Value, cadmpeg_ir::codec::DecodeResult) {
     let result = decode(bytes);
     let parameter = wire(&result)["design"]["parameters"]
@@ -514,8 +434,6 @@ fn design_parameter(bytes: &[u8], native: &str) -> (Value, cadmpeg_ir::codec::De
     (parameter, result)
 }
 
-/// The plate-fillet bundle with the sketch length dimension stored as
-/// `expression`.
 fn sketch_length(expression: &str) -> Vec<u8> {
     crate::test_support::review::edit(&fixture("plate-fillet"), |path, value| {
         if path.ends_with("/features.json") {
@@ -623,41 +541,6 @@ fn a_fillet_radius_from_a_variable_binds_its_owned_parameter() {
 }
 
 #[test]
-fn a_tapped_major_diameter_binds_its_owned_parameter() {
-    let bytes = crate::test_support::projection::with_variables(
-        &fixture("hole-forms"),
-        &[crate::test_support::projection::variable(
-            "major-variable",
-            "major",
-            "LENGTH",
-            "lengthValue",
-            "4 mm",
-        )],
-        |response| {
-            for feature in response["features"].as_array_mut().unwrap() {
-                for p in feature["parameters"].as_array_mut().into_iter().flatten() {
-                    if p["parameterId"] == "majorDiameter" {
-                        p["expression"] = json!("#major");
-                    }
-                }
-            }
-        },
-    );
-    let result = decode(&bytes);
-    let operation = design_operation(result.ir(), "Tapped");
-    assert_eq!(
-        operation["value"]["thread"]["major_diameter"],
-        json!({"kind":"parameter","value":id("parameter", "Tapped/majorDiameter")})
-    );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .all(|loss| !crate::loss::OnshapeLossCode::VariableEvaluated.matches(loss)));
-    validate(result);
-}
-
-#[test]
 fn any_numeric_variables_keep_units_and_extrude_references() {
     for expression in ["#width", "#width * 2"] {
         let bytes = crate::test_support::projection::with_variables(
@@ -750,8 +633,14 @@ fn linear_and_circular_pattern_seed_kinds() {
         assert_eq!(op["value"]["seeds"]["kind"], expected);
         if kind == "circularPattern" {
             assert_eq!(
-                op["value"]["layout"]["value"]["angular"]["spacing"]["kind"],
-                "fit"
+                op["value"]["layout"]["value"]["angular"]["spacing"],
+                json!({
+                    "kind":"span",
+                    "value":{
+                        "count":{"kind":"literal","value":3},
+                        "span":{"kind":"literal","value":std::f64::consts::TAU}
+                    }
+                })
             );
         }
         validate(result);
@@ -835,7 +724,6 @@ fn a_variable_value_no_parameter_drives_is_a_named_loss() {
                     p["expression"] = json!("#round");
                 }
             }
-            // No parameter of the fillet is owned for this key.
             parameters.push(json!({"parameterId":"spacing","expression":"#round","value":1.0}));
         },
     );

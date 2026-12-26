@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::construction::{kinds, Construction};
 use super::ids::ContainerId;
-use super::refs::Member;
+use super::refs::{Member, Position};
 
 /// A container of features: an ordered history that builds one cumulative
 /// state, or an unordered set whose members each have their own result.
@@ -115,6 +115,28 @@ impl Container {
             }
         }
     }
+
+    /// The members that the stated rollback of an ordered container builds.
+    /// `None` for a container with no order, for an unstated rollback, and for
+    /// a rollback that names no member.
+    #[must_use]
+    pub fn built(&self) -> Option<&[Member]> {
+        match self {
+            Self::Ordered {
+                members,
+                rollback: Some(rollback),
+                ..
+            } => rollback.built(members),
+            _ => None,
+        }
+    }
+
+    /// The position at the rollback of an ordered container (§5.3), where
+    /// [`Self::built`] states its members.
+    #[must_use]
+    pub fn rollback_position(&self) -> Option<Position> {
+        Some(Position::after_members(self.id(), self.built()?))
+    }
 }
 
 /// What an ordered container is.
@@ -175,6 +197,101 @@ impl Folder {
         let other_holds = other.first <= self.first && self.last <= other.last;
         overlap && !self_holds && !other_holds
     }
+
+    /// The folder after its container's members move or leave. `new_index`
+    /// gives the new index of a member, or `None` for a member that leaves.
+    #[must_use]
+    pub fn remap(&self, new_index: impl Fn(u32) -> Option<u32>) -> Remapped {
+        let mut held = 0_u64;
+        let mut run = None;
+        for index in (self.first..=self.last).filter_map(new_index) {
+            held += 1;
+            run = Some(run.map_or((index, index), |(first, last): (u32, u32)| {
+                (first.min(index), last.max(index))
+            }));
+        }
+        match run {
+            None => Remapped::Empty,
+            Some((first, last)) if u64::from(last - first) + 1 == held => Remapped::Run(Self {
+                name: self.name.clone(),
+                first,
+                last,
+            }),
+            Some(_) => Remapped::Split,
+        }
+    }
+
+    /// Moves the run for a member inserted at index `at` of the container: a
+    /// run that holds the index grows, and a later run moves.
+    pub fn insert_member(&mut self, at: usize) {
+        let moved = |index: u32| match u32::try_from(at) {
+            Ok(at) if at <= index => index.checked_add(1).unwrap_or(index),
+            _ => index,
+        };
+        self.first = moved(self.first);
+        self.last = moved(self.last);
+    }
+
+    /// Moves the run for the member removed at index `at` of the container,
+    /// and reports whether it still holds a member.
+    pub(crate) fn remove_member(&mut self, at: u32) -> bool {
+        if self.first > at {
+            self.first -= 1;
+            self.last -= 1;
+            true
+        } else if self.last >= at {
+            if self.first == self.last {
+                return false;
+            }
+            self.last -= 1;
+            true
+        } else {
+            true
+        }
+    }
+
+    /// `folders` after the members that do not stay leave their container,
+    /// and the names of the folders that lose every member. `stays` states for
+    /// each member in order whether it stays.
+    #[must_use]
+    pub fn keep_members<'a>(
+        folders: impl IntoIterator<Item = &'a Self>,
+        stays: impl IntoIterator<Item = bool>,
+    ) -> (Vec<Self>, Vec<String>) {
+        let mut next = 0_u32;
+        let positions = stays
+            .into_iter()
+            .map(|stays| {
+                stays.then(|| {
+                    let position = next;
+                    next += 1;
+                    position
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut kept = Vec::new();
+        let mut emptied = Vec::new();
+        for folder in folders {
+            match folder.remap(|index| *positions.get(usize::try_from(index).ok()?)?) {
+                Remapped::Run(folder) => kept.push(folder),
+                Remapped::Split | Remapped::Empty => {
+                    emptied.push(folder.name.clone().unwrap_or_default());
+                }
+            }
+        }
+        (kept, emptied)
+    }
+}
+
+/// What a folder holds after its container's members move or leave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Remapped {
+    /// The members that stay form this run.
+    Run(Folder),
+    /// The members that stay form no run.
+    Split,
+    /// No member stays.
+    Empty,
 }
 
 /// An ordered container's rollback position.
@@ -195,6 +312,44 @@ pub enum Rollback {
     Before(Member),
 }
 
+impl Rollback {
+    /// The rollback of the ordered container `id` whose first `built` members
+    /// the source builds, and the position of the state there (§5.3). `None`
+    /// for `built` is a source rollback that is not read: the container states
+    /// none, and its state is after the container.
+    #[must_use]
+    pub fn built_through(
+        id: &ContainerId,
+        members: &[Member],
+        built: Option<usize>,
+    ) -> (Option<Self>, Position) {
+        let Some(built) = built else {
+            return (None, Position::After(Member::Container(id.clone())));
+        };
+        let (before, after) = members.split_at(built.min(members.len()));
+        let rollback = after
+            .first()
+            .map_or(Self::End, |next| Self::Before(next.clone()));
+        (Some(rollback), Position::after_members(id, before))
+    }
+
+    /// The members that the source builds, of the `members` of the rollback's
+    /// container. `None` where the rollback names none of them.
+    #[must_use]
+    pub fn built<'a>(&self, members: &'a [Member]) -> Option<&'a [Member]> {
+        match self {
+            Self::End => Some(members),
+            Self::Before(next) => {
+                let end = members.iter().position(|member| member == next)?;
+                Some(&members[..end])
+            }
+        }
+    }
+}
+
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_placement<T>, T, "placement");
 cadmpeg_core::named_optional_field!(deserialize_rollback<T>, T, "rollback");
+
+#[cfg(test)]
+mod tests;

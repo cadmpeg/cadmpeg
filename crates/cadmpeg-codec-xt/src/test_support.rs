@@ -8,26 +8,21 @@ use cadmpeg_parasolid::test_support::transmit::{
 };
 use cadmpeg_parasolid::xt::encode::write_transmit_stream;
 
-/// The neutral-binary transmit stream of the 10 mm example cube.
 pub(crate) fn cube_stream() -> Vec<u8> {
     let ir = cadmpeg_ir::examples::unit_cube().unwrap();
     write_transmit_stream(&ir, &profile()).unwrap()
 }
 
-/// A transmit file that declares `FORMAT=<format>` and holds `stream`.
 pub(crate) fn transmit_file(format: &str, newline: &str, stream: &[u8]) -> Vec<u8> {
     let mut bytes = transmit_file_preamble(format, newline);
     bytes.extend_from_slice(stream);
     bytes
 }
 
-/// A binary transmit file of the 10 mm example cube.
 pub(crate) fn cube_file() -> Vec<u8> {
     transmit_file("binary", "\n", &cube_stream())
 }
 
-/// A text transmit file of the wire body of [`wire_file`], its stream
-/// wrapped at 80 characters.
 pub(crate) fn text_file() -> Vec<u8> {
     transmit_file(
         "text",
@@ -36,7 +31,6 @@ pub(crate) fn text_file() -> Vec<u8> {
     )
 }
 
-/// A binary transmit file of the wire body that [`text_file`] states.
 pub(crate) fn wire_file() -> Vec<u8> {
     transmit_file(
         "binary",
@@ -45,8 +39,6 @@ pub(crate) fn wire_file() -> Vec<u8> {
     )
 }
 
-/// A binary transmit file whose ASSEMBLY 20 places wire BODY 2 twice: by
-/// INSTANCE 21 with TRANSFORM 22, and by INSTANCE 23 with no transform.
 pub(crate) fn assembly_file() -> Vec<u8> {
     let mut stream = transferable_wire_stream();
     push_assembly(&mut stream, true, 20, 21);
@@ -86,8 +78,6 @@ pub(crate) fn assembly_file() -> Vec<u8> {
     transmit_file("binary", "\n", &finish_transmit_stream(stream))
 }
 
-/// Adds `occurrence` to the occurrences of `owner`, the root definition of
-/// `ir` where `owner` is `None`, stating that root definition on its first use.
 pub(crate) fn place(
     ir: &mut cadmpeg_ir::document::CadIr,
     owner: Option<&cadmpeg_ir::ids::ProductDefinitionId>,
@@ -117,8 +107,6 @@ pub(crate) fn place(
     ir.model.occurrences.push(occurrence);
 }
 
-/// The definition that owns `occurrence` and its position among that
-/// definition's occurrences.
 pub(crate) fn owner<'a>(
     ir: &'a cadmpeg_ir::document::CadIr,
     occurrence: &cadmpeg_ir::ids::OccurrenceId,
@@ -136,8 +124,6 @@ pub(crate) fn owner<'a>(
         .unwrap()
 }
 
-/// The number of occurrences above `occurrence`: zero for an occurrence the
-/// root definition owns.
 pub(crate) fn depth(
     ir: &cadmpeg_ir::document::CadIr,
     occurrence: &cadmpeg_ir::ids::OccurrenceId,

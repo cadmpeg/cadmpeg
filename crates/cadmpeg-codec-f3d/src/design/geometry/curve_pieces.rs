@@ -12,17 +12,13 @@ use cadmpeg_ir::scalar::PositiveLength;
 
 use std::f64::consts::TAU;
 
-/// The pieces of one curve, in the order of their numbers.
 pub(super) struct CurvePieces {
     pub(super) ranges: Vec<[f64; 2]>,
     pub(super) parameter_tolerance: f64,
-    /// The parameter is an angle modulo a full turn.
     pub(super) periodic: bool,
 }
 
 impl CurvePieces {
-    /// The pieces into which `cuts` divide `entity`. Every cut counts on a
-    /// circle, and those within `tolerance` of any other curve.
     pub(super) fn of(entity: &SketchEntity, cuts: &[Point2], tolerance: f64) -> Option<Self> {
         if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
             let parameter_tolerance = tolerance / radius.get().max(tolerance);
@@ -48,7 +44,6 @@ impl CurvePieces {
     }
 }
 
-/// Piece `ordinal`, counted from 1, when there are `count` pieces.
 pub(super) fn numbered(pieces: &[[f64; 2]], ordinal: u32, count: u32) -> Option<[f64; 2]> {
     if usize::try_from(count).ok()? != pieces.len() {
         return None;
@@ -64,8 +59,6 @@ fn windows(parameters: &[f64]) -> Vec<[f64; 2]> {
         .collect()
 }
 
-/// The pieces into which nodes at the ascending `angles` divide a circle. The
-/// first piece holds angle zero, or starts there.
 pub(super) fn circle_pieces(angles: &[f64], tolerance: f64) -> Vec<[f64; 2]> {
     let (Some(&first), Some(&last)) = (angles.first(), angles.last()) else {
         return vec![[0.0, TAU]];
@@ -82,7 +75,6 @@ pub(super) fn circle_pieces(angles: &[f64], tolerance: f64) -> Vec<[f64; 2]> {
     pieces
 }
 
-/// The ascending angles, in `0..TAU`, of the nodes on a circle.
 pub(super) fn circle_angles(
     nodes: &[Point2],
     center: Point2,
@@ -118,8 +110,6 @@ fn node_angles<'a>(
     angles
 }
 
-/// The parameters at which the nodes on a curve divide the interval `range`,
-/// with the ends of the interval, in the direction of the interval.
 pub(super) fn split_parameters(
     geometry: &SketchGeometry,
     range: [f64; 2],

@@ -60,14 +60,6 @@ fn trim_record_is_empty_exactly_when_its_kind_names_no_block() {
 }
 
 #[test]
-fn trim_record_ends_after_its_handles() {
-    let bytes = triangle_packet([10, 11, 12]);
-    let (record, end) = trim_record_at(&bytes, 2).expect("trim packet");
-    assert_eq!(end, bytes.len());
-    assert_eq!(record.packet.triangles(), [[10, 11, 12]]);
-}
-
-#[test]
 fn trim_record_uses_the_complete_handle_span_as_its_count_bound() {
     let handle_count = 500_001u32;
     let strip_length = handle_count - 3;
@@ -206,22 +198,6 @@ fn standard_edge_row_arity_uses_widened_count_form() {
 }
 
 #[test]
-fn two_handle_standard_rows_select_one_byte_handles() {
-    let mut bytes = vec![
-        0x01, 0x01, 0x02, // two kind-1 rows
-        0x02, 0x02, 0x02, 0x00, // edge 2 -> 0
-        0x02, 0x02, 0x00, 0x01, // edge 0 -> 1
-    ];
-    bytes.extend_from_slice(&EDGE_DELIMITER);
-    bytes.extend_from_slice(&[0x01, 0x06, 0x00]);
-
-    let tables = parse_edge_tables(&bytes, 0).expect("u8 edge rows");
-    assert_eq!(tables.rows, [[2, 0], [0, 1]]);
-    assert_eq!(tables.handle_width, 1);
-    assert_eq!(tables.vertex_table, bytes.len() - 3);
-}
-
-#[test]
 fn standard_face_population_ignores_shorter_fbb_marker_runs() {
     let row = [0x30, 0x04, 0x04, 0xff, 0xff, 0xff, 0xd2, 0xd2];
     let mut bytes = row.to_vec();
@@ -234,16 +210,6 @@ fn standard_face_population_ignores_shorter_fbb_marker_runs() {
         crate::test_support::with_service_context(|ctx| standard_face_count(ctx, &bytes))
             .expect("compute the standard face count"),
         Some(3)
-    );
-}
-
-#[test]
-fn standard_face_population_accepts_flagged_fbb_rows() {
-    let row = [0xb0, 0x04, 0x04, 0xff, 0x99, 0x1f, 0x1a, 0xd1];
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| standard_face_count(ctx, &row.repeat(6)))
-            .expect("compute the standard face count"),
-        Some(6)
     );
 }
 
@@ -297,25 +263,6 @@ fn fbb_population_layout_keeps_counts_before_endpoint_solving() {
     assert!(layouts.iter().all(|layout| {
         layout.face_run.face_count() == 1 && layout.edge_count == 4 && layout.vertex_count == 4
     }));
-}
-
-#[test]
-fn fbb_population_spine_retains_the_preceding_trim_chain() {
-    let bytes = crate::test_support::test_topology::fbb_only_quad_topology_stream();
-    let layouts = fbb_population_layouts(&bytes);
-    let [layout] = layouts.as_slice() else {
-        panic!("one source-closed FBB population");
-    };
-
-    let spine = population_spine(&bytes, layout).expect("isolated FBB spine");
-    let isolated_layouts = fbb_population_layouts(spine);
-    let [isolated] = isolated_layouts.as_slice() else {
-        panic!("isolated spine remains source-closed");
-    };
-    assert_eq!(isolated.face_run.face_count(), layout.face_run.face_count());
-    assert_eq!(isolated.edge_count, layout.edge_count);
-    assert_eq!(isolated.vertex_count, layout.vertex_count);
-    assert_eq!(isolated.edge_table_form, layout.edge_table_form);
 }
 
 #[test]

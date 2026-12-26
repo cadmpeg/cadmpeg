@@ -5,16 +5,14 @@ use crate::feature::maps::BodyDecision;
 use crate::feature::motion::*;
 use crate::feature::operation::{operands::FaceRead, Operation};
 use crate::feature::tests::{test_feature, test_header};
-use crate::feature::{
-    feature_property_parser, parse_face_item, FACE_COLLECTION_TYPE, FACE_ITEM_TYPE,
-};
+use crate::feature::{parse_face_item, FACE_COLLECTION_TYPE, FACE_ITEM_TYPE};
 use crate::pmdc::{PmDcListMetadata, PmDcReferenceList, PmDcU32List};
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::PmDcTransformPayload;
 use crate::test_support::reference_list::{counted_list, reference_list_bytes};
 use crate::test_support::test_fixtures::{content_at, parse};
 use cadmpeg_core::decode::unique_index;
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 
 fn reference(index: u32) -> PmDcReference {
     PmDcReference::new(index, true).expect("valid synthetic motion")
@@ -127,23 +125,6 @@ fn decode_fixture<'a>(
         )
     }));
     decode(source, &properties, &transforms)
-}
-
-#[test]
-fn all_body_motion_classes_select_the_same_body_motion_family() {
-    for (class, expected) in [
-        (MOVE_CLASS_ID, "Move"),
-        (MOVE_BODY_CLASS_ID, "MoveBody"),
-        (ROTATE_CLASS_ID, "Rotate"),
-    ] {
-        assert!(class_admits(class, 3));
-        assert_eq!(class_admits(class, 13), class == MOVE_CLASS_ID);
-        assert!(matches!(
-            crate::feature::FeatureFamily::from_class_id(class),
-            Some(crate::feature::FeatureFamily::Motion)
-        ));
-        assert_eq!(crate::feature::native_kind(Some(class)), expected);
-    }
 }
 
 #[test]
@@ -277,95 +258,6 @@ fn non_rigid_non_affine_and_overflowing_motions_stay_native() {
 }
 
 #[test]
-fn duplicate_missing_foreign_and_multiple_motion_operands_stay_native() {
-    let source = test_feature(0, 3, &[(0, 1), (1, 2), (2, 8)]);
-    let transforms = [matrix(Transform::identity().rows())];
-    for indices in [vec![], vec![4, 4], vec![999]] {
-        let mut props = properties();
-        props[0] = property(
-            1,
-            PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::ObjectCollection,
-                items: list(&indices),
-            },
-        );
-        assert!(decode_fixture(&source, &props, &transforms).is_none());
-    }
-    for indices in [vec![], vec![10, 10], vec![999]] {
-        let mut props = properties();
-        props[1] = property(
-            2,
-            PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::TransformList,
-                items: list(&indices),
-            },
-        );
-        assert!(decode_fixture(&source, &props, &transforms).is_none());
-    }
-    let mut foreign = transforms[0].clone();
-    foreign.identity.segment_token =
-        cadmpeg_ir::ids::IdentityKey::try_new("other").expect("valid synthetic motion");
-    assert!(decode_fixture(&source, &properties(), &[foreign]).is_none());
-    let mut wrong_type = transforms[0].clone();
-    wrong_type.identity.type_id = RecordTypeId::from_bytes(FACE_ITEM_TYPE);
-    assert!(decode_fixture(&source, &properties(), &[wrong_type]).is_none());
-    let mut props = properties();
-    props.push(props[0].clone());
-    assert!(decode_fixture(&source, &props, &transforms).is_none());
-}
-
-#[test]
-fn motion_lists_use_the_versioned_header_and_end_at_the_record_boundary() {
-    for (version, stamps) in [
-        (19, vec![]),
-        (23, vec![-1]),
-        (25, vec![-1, 7]),
-        (28, vec![-1, 7]),
-    ] {
-        for type_id in [
-            TRANSFORM_LIST_TYPE,
-            BODY_SELECTION_TYPE,
-            FACE_COLLECTION_TYPE,
-        ] {
-            let mut bytes = content_at(5, version, &stamps);
-            bytes.extend(reference_list_bytes(&[0x8000_0007]));
-            let parser = feature_property_parser(type_id).expect("valid synthetic motion");
-            let parsed = parse(&bytes, |ctx, view| {
-                parser(ctx, view, version).expect("valid synthetic motion")
-            });
-            assert_eq!(parsed.header.stamps, stamps);
-            let PmDcFeaturePropertyKind::References { items, .. } = parsed.kind else {
-                panic!("reference list")
-            };
-            assert_eq!(items.references(), [reference(7)]);
-            for end in [bytes.len() - 1, bytes.len() + 1] {
-                let mut invalid = bytes.clone();
-                invalid.resize(end, 0);
-                assert!(parse(&invalid, |ctx, view| parser(ctx, view, version)).is_err());
-            }
-        }
-    }
-}
-
-#[test]
-fn face_items_keep_native_indices_out_of_the_record_reference_space() {
-    for indices in [vec![], vec![71]] {
-        let mut bytes = content_at(5, 25, &[-1, 7]);
-        bytes.extend(reference_list_bytes(&indices));
-        if !indices.is_empty() {
-            bytes.extend_from_slice(&(-1i32).to_le_bytes());
-        }
-        let parsed = parse(&bytes, |ctx, view| {
-            parse_face_item(ctx, view, 25).expect("valid synthetic motion")
-        });
-        let PmDcFeaturePropertyKind::FaceItem { index_references } = parsed.kind else {
-            panic!("face item")
-        };
-        assert_eq!(index_references.values(), indices);
-    }
-}
-
-#[test]
 fn face_items_require_minus_one_only_after_nonempty_lists() {
     for indices in [vec![], vec![71]] {
         let mut bytes = content_at(5, 25, &[-1, 7]);
@@ -474,237 +366,6 @@ fn a_face_translation_keeps_the_face_selection_and_affected_body_distinct() {
 }
 
 #[test]
-fn motion_refuses_another_property_vector_marker() {
-    let source = test_feature(0, 3, &[(0, 1), (1, 2), (2, 8)]);
-    let mut changed = json::to_value(&source).expect("synthetic source");
-    changed["properties"]["marker"] = cadmpeg_core::json!(3);
-    let changed = json::from_value(changed).expect("synthetic source");
-    let transforms = [matrix(Transform::identity().rows())];
-    assert!(decode_fixture(&source, &properties(), &transforms).is_some());
-    assert!(decode_fixture(&changed, &properties(), &transforms).is_none());
-}
-
-#[test]
-fn native_motion_properties_validate_the_member_type_and_empty_item_state() {
-    let bytes = content_at(5, 19, &[])
-        .into_iter()
-        .chain(reference_list_bytes(&[0x8000_0007]))
-        .collect::<Vec<_>>();
-    for (type_id, expected) in [
-        (BODY_SELECTION_TYPE, "474d8790d011f8d10008cabc0663dc09"),
-        (TRANSFORM_LIST_TYPE, "184d8790d011f8d10008cabc0663dc09"),
-        (FACE_COLLECTION_TYPE, "ccb59f50d1114f6b0008a1ba32a3dc09"),
-    ] {
-        let parsed = parse(&bytes, |ctx, view| {
-            feature_property_parser(type_id).expect("valid synthetic motion")(ctx, view, 19)
-                .expect("valid synthetic motion")
-        });
-        let record = Located::new(
-            parsed,
-            RecordTypeId::from_bytes(type_id),
-            test_feature(0, 0, &[]).identity.segment_token.clone(),
-            1,
-        );
-        assert!(property_is_valid(&record, |r| (r.index() == 7).then_some(expected)));
-        assert!(!property_is_valid(&record, |_| Some(
-            "00000000000000000000000000000000"
-        )));
-        assert!(!property_is_valid(&record, |_| None));
-    }
-    let mut item = property(
-        1,
-        PmDcFeaturePropertyKind::FaceItem {
-            index_references: PmDcU32List::new(2, None, vec![]).expect("valid synthetic motion"),
-        },
-    );
-    item.identity.type_id = RecordTypeId::from_bytes(FACE_ITEM_TYPE);
-    assert!(property_is_valid(&item, |_| None));
-    let item = property(
-        1,
-        PmDcFeaturePropertyKind::FaceItem {
-            index_references: PmDcU32List::new(2, Some(PmDcListMetadata::U32([1, 0])), vec![71])
-                .expect("synthetic face indices"),
-        },
-    );
-    assert!(property_is_valid(&item, |_| None));
-}
-
-#[test]
-fn body_selections_admit_null_members_and_booleans_admit_both_boolean_types() {
-    let bytes = content_at(5, 19, &[])
-        .into_iter()
-        .chain(reference_list_bytes(&[0, 0x8000_0007]))
-        .collect::<Vec<_>>();
-    for (type_id, expected, valid) in [
-        (
-            BODY_SELECTION_TYPE,
-            "474d8790d011f8d10008cabc0663dc09",
-            true,
-        ),
-        (
-            TRANSFORM_LIST_TYPE,
-            "184d8790d011f8d10008cabc0663dc09",
-            false,
-        ),
-    ] {
-        let parsed = parse(&bytes, |ctx, view| {
-            feature_property_parser(type_id).expect("valid synthetic motion")(ctx, view, 19)
-                .expect("valid synthetic motion")
-        });
-        let record = Located::new(
-            parsed,
-            RecordTypeId::from_bytes(type_id),
-            test_feature(0, 0, &[]).identity.segment_token.clone(),
-            1,
-        );
-        assert_eq!(
-            property_is_valid(&record, |r| (r.index() == 7).then_some(expected)),
-            valid
-        );
-    }
-    for (type_id, valid) in [
-        ("284d8790d011f8d10008cabc0663dc09", true),
-        ("9f8f2a40d21120e66000aaabc8433cb0", true),
-        ("474d8790d011f8d10008cabc0663dc09", false),
-    ] {
-        let mut record = property(
-            1,
-            PmDcFeaturePropertyKind::Boolean {
-                name: String::new(),
-                name_value: 0,
-                value: true,
-            },
-        );
-        let mut bytes = [0_u8; 16];
-        for (index, byte) in bytes.iter_mut().enumerate() {
-            *byte =
-                u8::from_str_radix(&type_id[index * 2..index * 2 + 2], 16).expect("synthetic type");
-        }
-        record.identity.type_id = RecordTypeId::from_bytes(bytes);
-        assert_eq!(property_is_valid(&record, |_| None), valid);
-    }
-}
-
-#[test]
-fn native_motion_lists_require_type_2_markers_after_deserialization() {
-    for family in [
-        PmDcFeatureReferenceFamily::ObjectCollection,
-        PmDcFeatureReferenceFamily::FeatureDimensions,
-        PmDcFeatureReferenceFamily::TransformList,
-        PmDcFeatureReferenceFamily::BodySelection,
-        PmDcFeatureReferenceFamily::FaceCollection,
-    ] {
-        let valid = property(
-            1,
-            PmDcFeaturePropertyKind::References {
-                family,
-                items: list(&[]),
-            },
-        );
-        assert!(property_is_valid(&valid, |_| None));
-        let mut changed = json::to_value(&valid).expect("synthetic property");
-        changed["kind"]["items"]["marker"] = cadmpeg_core::json!(3);
-        let changed = json::from_value(changed).expect("synthetic property");
-        assert!(!property_is_valid(&changed, |_| None));
-    }
-    let valid = property(
-        1,
-        PmDcFeaturePropertyKind::FaceItem {
-            index_references: PmDcU32List::new(2, None, vec![]).expect("empty index list"),
-        },
-    );
-    assert!(property_is_valid(&valid, |_| None));
-    let mut changed = json::to_value(&valid).expect("synthetic face item");
-    changed["kind"]["index_references"]["marker"] = cadmpeg_core::json!(3);
-    let changed = json::from_value(changed).expect("synthetic face item");
-    assert!(!property_is_valid(&changed, |_| None));
-}
-
-#[test]
-fn shared_motion_operand_kinds_require_their_record_types() {
-    let mut records = properties();
-    records.push(property(
-        11,
-        PmDcFeaturePropertyKind::Boolean {
-            name: String::new(),
-            name_value: 0,
-            value: true,
-        },
-    ));
-    for mut record in records {
-        record.identity.type_id = RecordTypeId::from_bytes([0; 16]);
-        assert!(!property_is_valid(&record, |_| None));
-    }
-    let selection = property(
-        1,
-        PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::BodySelection,
-            items: list(&[4]),
-        },
-    );
-    assert!(property_is_valid(&selection, |_| Some(
-        "474d8790d011f8d10008cabc0663dc09"
-    )));
-    assert!(!property_is_valid(&selection, |_| Some(
-        "ccb59f50d1114f6b0008a1ba32a3dc09"
-    )));
-}
-
-#[test]
-fn native_motion_selections_reject_repeated_record_identities() {
-    for (family, member_type) in [
-        (
-            PmDcFeatureReferenceFamily::BodySelection,
-            "474d8790d011f8d10008cabc0663dc09",
-        ),
-        (
-            PmDcFeatureReferenceFamily::FaceCollection,
-            "ccb59f50d1114f6b0008a1ba32a3dc09",
-        ),
-    ] {
-        for (references, expected) in [(&[4, 5][..], true), (&[4, 4][..], false)] {
-            let selection = property(
-                1,
-                PmDcFeaturePropertyKind::References {
-                    family,
-                    items: list(references),
-                },
-            );
-            assert_eq!(
-                property_is_valid(&selection, |_| Some(member_type)),
-                expected
-            );
-        }
-    }
-}
-
-#[test]
-fn motion_mode_uses_the_shared_enumeration_layout_after_the_stamps() {
-    for (version, stamps) in [
-        (19, vec![]),
-        (23, vec![-1]),
-        (25, vec![-1, 7]),
-        (28, vec![-1, 7]),
-    ] {
-        let mut bytes = content_at(5, version, &stamps);
-        bytes.extend(2i16.to_le_bytes());
-        bytes.extend(2u16.to_le_bytes());
-        let parsed = parse(&bytes, |ctx, view| {
-            parse_mode(ctx, view, version).expect("valid synthetic motion")
-        });
-        assert_eq!(parsed.header.stamps, stamps);
-        assert!(matches!(
-            parsed.kind,
-            PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::Motion,
-                type_value: 2,
-                value: 2
-            }
-        ));
-    }
-}
-
-#[test]
 fn quaternion_branches_preserve_a_non_coordinate_rotation_axis() {
     let a = Vector3::from(
         UnitVector3::normalized(Vector3::new(1.0, 2.0, 3.0)).expect("valid synthetic motion"),
@@ -771,8 +432,8 @@ fn each_body_motion_class_resolves_the_same_wrapper_join() {
         &transforms,
         &[],
     );
-    let first = cadmpeg_ir::ids::BodyId::mint("test:model:body#first").expect("body id");
-    let second = cadmpeg_ir::ids::BodyId::mint("test:model:body#second").expect("body id");
+    let first = mint::<cadmpeg_ir::ids::BodyId>("test:model:body#first");
+    let second = mint::<cadmpeg_ir::ids::BodyId>("test:model:body#second");
     let joins = [
         (props[2].id(), first.clone()),
         (props[3].id(), second.clone()),

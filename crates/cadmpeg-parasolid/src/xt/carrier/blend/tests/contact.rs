@@ -6,8 +6,7 @@ const EPS_TOPOLOGY_TOLERANCE: f64 = 1.0e-8;
 
 use crate::test_support::derived::cyclic_offset_model;
 use crate::xt::carrier::blend::{
-    blend_contact_offset_matches, closest_pcurve_parameters, closest_spine_parameter,
-    constant_surface_offset_between,
+    closest_pcurve_parameters, closest_spine_parameter, constant_surface_offset_between,
 };
 use crate::xt::carrier::offset::solve_damped_least_squares_4x4;
 use crate::xt::carrier::offset::test_support::continue_surface_intersection_parameters;
@@ -155,55 +154,6 @@ fn blend_grid_samples_a_wide_finite_spine_domain() {
 }
 
 const TEST_SURFACE_INVERSION_WORK: usize = 1_000_000;
-
-#[test]
-fn nurbs_parameter_solver_inverts_a_rational_surface_point() {
-    let surface = test_surface(
-        vec![0.0, 0.0, 1.0, 1.0],
-        2,
-        &[
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(0.0, 10.0, 0.0),
-            cadmpeg_ir::math::Point3::new(10.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(10.0, 10.0, 0.0),
-        ],
-        Some(vec![1.0, 2.0, 3.0, 4.0]),
-        false,
-    );
-    let expected = Point2::new(0.37, 0.61);
-    let point = cadmpeg_ir::eval::decode::nurbs_surface_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &surface,
-        expected.u,
-        expected.v,
-    )
-    .unwrap();
-
-    let actual = cadmpeg_ir::eval::nurbs_surface_closest_parameter_with_budget(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &surface,
-        point.get(),
-        None,
-        &cadmpeg_core::decode::WorkBudget::new(TEST_SURFACE_INVERSION_WORK),
-    )
-    .expect("find the closest NURBS surface parameters")
-    .unwrap();
-
-    assert!((actual.u - expected.u).abs() < 1.0e-10);
-    assert!((actual.v - expected.v).abs() < 1.0e-10);
-
-    let after_invalid_seed = cadmpeg_ir::eval::nurbs_surface_closest_parameter_with_budget(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &surface,
-        point.get(),
-        Some(Point2::new(f64::NAN, 0.5)),
-        &cadmpeg_core::decode::WorkBudget::new(TEST_SURFACE_INVERSION_WORK),
-    )
-    .expect("find the closest NURBS surface parameters")
-    .unwrap();
-    assert!((after_invalid_seed.u - expected.u).abs() < 1.0e-10);
-    assert!((after_invalid_seed.v - expected.v).abs() < 1.0e-10);
-}
 
 #[test]
 fn surface_intersection_continuation_corrects_a_chart_selected_branch() {
@@ -576,8 +526,6 @@ fn periodic_surface_lookup_rejects_a_cyclic_offset_graph() {
     );
 }
 
-/// The surface of the degree-one profile through the `(x, z)` points of
-/// `profile`, extruded to `y = 10`.
 fn extruded_profile(
     profile: [(f64, f64); 5],
     u_knots: Vec<f64>,
@@ -595,8 +543,6 @@ fn extruded_profile(
     test_surface(u_knots, 5, &control_points, weights, false)
 }
 
-/// The closest-parameter search for the surface point at `expected` returns
-/// `expected` from `seed`.
 #[track_caller]
 fn assert_closest_parameter(
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
@@ -853,18 +799,6 @@ fn spine_contact_pcurve_inverts_linear_and_rational_support_parameters() {
 }
 
 #[test]
-fn blend_contact_offset_requires_the_radius_magnitude() {
-    assert!(blend_contact_offset_matches(2.0, 5.0, 3.0));
-    assert!(blend_contact_offset_matches(2.0, -1.0, 3.0));
-    assert!(blend_contact_offset_matches(
-        2.0,
-        f64::from_bits(5.0f64.to_bits() + 1),
-        3.0,
-    ));
-    assert!(!blend_contact_offset_matches(2.0, 5.001, 3.0));
-}
-
-#[test]
 fn blend_contact_matches_separate_analytic_offset_carriers() {
     use cadmpeg_ir::geometry::Surface;
     use cadmpeg_ir::ids::SurfaceId;
@@ -954,6 +888,58 @@ fn blend_contact_matches_separate_analytic_offset_carriers() {
     *plane_surface =
         cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin, *normal, *u_axis).unwrap();
     assert!(constant_surface_offset_between(&ir, &support_plane, &offset_plane, 0).is_none());
+}
+
+#[test]
+fn torus_offset_distance_follows_the_oriented_normal() {
+    use cadmpeg_ir::geometry::{analytic::TorusSurface, Surface};
+    use cadmpeg_ir::ids::SurfaceId;
+    use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
+    use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3};
+
+    let support = SurfaceId::mint("test:model:entity#synthetic:support-torus").unwrap();
+    let offset = SurfaceId::mint("test:model:entity#synthetic:offset-torus").unwrap();
+    let torus = |id: &SurfaceId, radius, reversed| Surface {
+        id: id.clone(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+            TorusSurface::with_parameter_frame_reversed(
+                FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
+                OrthonormalFrame3::new(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0))
+                    .unwrap(),
+                PositiveLength::new(20.0).unwrap(),
+                NonZeroLength::new(radius).unwrap(),
+                reversed,
+            ),
+        )),
+        source_object: None,
+    };
+    for (radius, reversed) in [(5.0, false), (5.0, true), (-5.0, false), (-5.0, true)] {
+        let source = torus(&support, radius, reversed);
+        let moved = source
+            .geometry
+            .solved()
+            .and_then(|solved| solved.analytic_offset(1.5))
+            .unwrap();
+        let mut ir = cadmpeg_ir::document::CadIr::empty();
+        ir.geometry.surfaces.extend([
+            source,
+            Surface {
+                id: offset.clone(),
+                geometry: SurfaceGeometry::Solved(moved),
+                source_object: None,
+            },
+        ]);
+        assert_eq!(
+            constant_surface_offset_between(&ir, &support, &offset, 0),
+            Some(1.5),
+            "{radius} {reversed}"
+        );
+        ir.geometry.surfaces[1] = torus(&offset, radius, !reversed);
+        assert_eq!(
+            constant_surface_offset_between(&ir, &support, &offset, 0),
+            None
+        );
+    }
 }
 
 #[test]

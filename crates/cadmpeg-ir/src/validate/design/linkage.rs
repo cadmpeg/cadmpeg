@@ -6,10 +6,9 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::records::DesignRecords;
-use crate::design::feature::{FeatureOperation, StoredOrigin};
 use crate::document::{CadIr, ScopeViolation};
-use crate::ids::Identity;
 use crate::index::ModelIndex;
+use crate::native_refs;
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
 use crate::schema::ArenaRecord;
@@ -58,10 +57,9 @@ pub(super) fn check_linkage(
     let ir = index.ir;
     check_scope(ir, findings);
     check_identities(ir, ids, findings);
-    check_native_refs(index, ids, findings);
+    check_native_refs(ir, ids, findings);
 }
 
-/// The class home of a record whose identity [`check_identities`] visits.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Home {
     Model,
@@ -100,11 +98,6 @@ macro_rules! visit_identities {
     };
     (@arena $ir:ident, $visit:ident, $field:ident, $home:ident, [$($attribute:meta),*]) => {};
     ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
-        /// Visit the home, arena label, and identity of every record of the
-        /// arenas outside `Topology` that the CADIR wire carries: the model
-        /// arenas first, then the design and process arenas. A design
-        /// scope's identity is the definition whose design it is, so the
-        /// scopes are not visited.
         fn visit_identities<'a>(ir: &'a CadIr, mut visit: impl FnMut(Home, &'static str, &'a str)) {
             $(visit_identities!(@arena ir, visit, $field, $home, [$($attribute),*]);)*
         }
@@ -171,12 +164,8 @@ pub(super) fn check_identities(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut 
     });
 }
 
-/// Every `native_ref` of a design record names a native record of the
-/// document (part 10, Scope and linkage).
-fn check_native_refs(index: &DesignRecords<'_>, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
-    let ir = index.ir;
-    let mut check = |owner: &str, native_ref: Option<&Identity>| {
-        let Some(target) = native_ref else { return };
+fn check_native_refs(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
+    native_refs::of_design(&ir.design, &mut |owner, target| {
         if !ids.native_record_owns(target.as_str()) {
             super::error(
                 findings,
@@ -187,65 +176,7 @@ fn check_native_refs(index: &DesignRecords<'_>, ids: &ModelIndex<'_>, findings: 
                 ),
             );
         }
-    };
-    let design = &ir.design;
-    for scope in &design.scopes {
-        for current in &scope.current {
-            check(scope.definition.as_str(), current.native_ref.as_ref());
-        }
-    }
-    for feature in &design.features {
-        check(feature.id.as_str(), feature.native_ref.as_ref());
-    }
-    for (holder, _, definition) in index.feature_definitions() {
-        let link = match &definition.operation {
-            FeatureOperation::Stored {
-                origin: StoredOrigin::Linked(link),
-                ..
-            } => Some(&**link),
-            FeatureOperation::Datum(datum) => datum.link.as_ref(),
-            _ => None,
-        };
-        if let Some(link) = link {
-            check(holder, link.native_ref.as_ref());
-        }
-    }
-    for sketch in &design.sketches {
-        check(sketch.id.as_str(), sketch.native_ref.as_ref());
-    }
-    for entity in &design.sketch_entities {
-        check(entity.id.as_str(), entity.native_ref.as_ref());
-    }
-    for constraint in &design.sketch_constraints {
-        check(constraint.id.as_str(), constraint.native_ref.as_ref());
-    }
-    for sketch in &design.spatial_sketches {
-        check(sketch.id.as_str(), sketch.native_ref.as_ref());
-    }
-    for entity in &design.spatial_sketch_entities {
-        check(entity.id.as_str(), entity.native_ref.as_ref());
-    }
-    for constraint in &design.spatial_sketch_constraints {
-        check(constraint.id.as_str(), constraint.native_ref.as_ref());
-    }
-    for parameter in &design.parameters {
-        check(parameter.id.as_str(), parameter.native_ref.as_ref());
-    }
-    for spreadsheet in &design.spreadsheets {
-        check(spreadsheet.id.as_str(), spreadsheet.native_ref.as_ref());
-    }
-    for rule in &design.sheet_metal_rules {
-        check(rule.id.as_str(), rule.native_ref.as_ref());
-    }
-    for configuration in &design.configurations {
-        check(configuration.id.as_str(), configuration.native_ref.as_ref());
-    }
-    for arrangement in &design.arrangements {
-        check(arrangement.id.as_str(), arrangement.native_ref.as_ref());
-    }
-    for evaluation in &design.evaluations {
-        check(evaluation.id.as_str(), evaluation.native_ref.as_ref());
-    }
+    });
 }
 
 #[cfg(test)]

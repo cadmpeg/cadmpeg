@@ -28,8 +28,6 @@ pub struct BlendSupport {
 }
 
 /// One parameter station of a rolling-ball jet, with its complete value rows.
-// A source states raw values; `RollingBallJetStations` holds the admitted
-// station, whose scalars, vectors and points are checked.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -47,8 +45,6 @@ pub(super) const EPS_ROLLING_BALL_RADIUS: f64 = 1.0e-9;
 pub(super) const ROLLING_BALL_KNOTS: &str =
     "rolling-ball jet knots must be finite and strictly increasing";
 
-/// Refuse a site whose radii are not finite, whose first radius is not
-/// positive, or whose two radii disagree beyond the relative tolerance.
 pub(super) fn admit_rolling_ball_radii(
     site: &RollingBallJetSite<FiniteReal, FiniteVector3, FinitePoint3>,
 ) -> Result<(), &'static str> {
@@ -333,8 +329,6 @@ pub struct G2BlendFullSupport {
 }
 
 /// Full native G2 blend construction graph.
-// A source states raw values; a `G2BlendSurfacePayload` holds the admitted
-// construction, whose scalars and vectors are checked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -408,9 +402,6 @@ pub struct RollingBallSideExtension<P = PcurveGeometry> {
 }
 
 /// One complete native rolling-ball support side.
-// A source states raw values; a blend construction holds the admitted side,
-// whose endpoints are `FiniteReal` values and whose location is a
-// `FinitePoint3`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(bound(
@@ -559,8 +550,6 @@ impl<T: JsonSchema> JsonSchema for RollingBallRadiusSelector<T> {
 }
 
 /// Complete byte-backed rolling-ball or three-surface blend context.
-// A source states raw values; a `BlendSurfacePayload` holds the admitted
-// construction, whose scalars, vectors and points are checked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -831,7 +820,6 @@ pub enum BlendRadiusLaw {
     },
 }
 
-/// The refusal of a blend radius law with a non-finite radius.
 pub(super) const NON_FINITE_BLEND_RADIUS: ProceduralGeometryError =
     ProceduralGeometryError::Payload("blend radius law is not finite");
 

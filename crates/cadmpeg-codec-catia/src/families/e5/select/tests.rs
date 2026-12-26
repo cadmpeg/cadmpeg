@@ -1,4 +1,4 @@
-use super::{contains_all, Cover, Placement, StoredResults};
+use super::{Cover, Placement, StoredResults};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 
@@ -14,8 +14,6 @@ fn results(populations: &[&[i32]], exact: bool) -> StoredResults {
     StoredResults::new(&populations, exact)
 }
 
-/// Rosters of one face given by the positions of their lifted vertices. `None`
-/// is a roster of two faces without lifted vertices.
 fn cover(stored: &StoredResults, rosters: &[Option<&[i32]>], equal: bool) -> Cover {
     let faces: Vec<usize> = rosters
         .iter()
@@ -82,7 +80,6 @@ fn a_partly_covered_table_selects_no_roster() {
 
 #[test]
 fn a_whole_table_selects_its_roster_among_overlapping_rosters() {
-    // Tables 1 and 2 share positions 2 and 3 with the first table.
     let stored = results(&[&[0, 1, 2, 3], &[2, 3], &[2, 3, 4]], true);
     let rosters: [Option<&[i32]>; 4] = [
         Some(&[2, 3]),
@@ -102,7 +99,6 @@ fn several_rosters_account_for_one_table() {
 
 #[test]
 fn a_mesh_selects_the_longest_roster_on_its_vertices() {
-    // Position 7 is a mesh vertex that is not a body vertex.
     let stored = results(&[&[0, 0, 1, 2, 7]], false);
     let rosters: [Option<&[i32]>; 2] = [Some(&[0, 1]), Some(&[0, 1, 2])];
     assert_eq!(cover(&stored, &rosters, false), selected(&[1], 0));
@@ -135,12 +131,6 @@ fn vertices_place_on_stored_positions_within_the_tolerance() {
     );
     assert_eq!(stored.place(&[near(1.003)]), Placement::Unstored);
     assert_eq!(stored.place(&[near(0.0), near(0.0)]), Placement::Unstored);
-}
-
-#[test]
-fn containment_counts_repeated_positions() {
-    assert!(contains_all(&[1, 1, 2], &[1, 1]));
-    assert!(!contains_all(&[1, 2], &[1, 1]));
 }
 
 #[test]

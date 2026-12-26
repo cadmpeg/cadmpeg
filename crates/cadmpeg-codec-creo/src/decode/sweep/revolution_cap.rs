@@ -53,8 +53,6 @@ pub(in crate::decode) fn convex_polygon_contains_circles(
     circles_are_separate(circles, tolerance)
 }
 
-/// Whether every circle disk lies strictly inside a polygon of any shape:
-/// its center is inside and farther than its radius from each polygon edge.
 pub(in crate::decode) fn polygon_contains_circles(
     polygon: &[[f64; 2]],
     circles: &[([f64; 2], f64)],

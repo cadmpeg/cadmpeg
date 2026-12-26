@@ -165,8 +165,6 @@ fn a_face_whose_loop_ring_breaks_reports_its_boundary_unresolved() {
     }));
 }
 
-/// The triangle of [`triangle_body`] whose FIN 30 names FIN 31 as its
-/// previous FIN, so that the ring of LOOP 20 breaks.
 #[test]
 fn a_face_whose_loop_ring_breaks_keeps_a_partial_loop_list() {
     let mut nodes = XtNodes::new();
@@ -358,10 +356,6 @@ fn tolerant_edge_without_its_fin_curve_is_a_tolerant_edge_loss() {
     assert!(tolerant[0].message.starts_with("1 tolerant edge(s)"));
 }
 
-/// The one-face triangle sheet of the FIN link tests. FIN 30 states the
-/// `forward` and `backward` links and `partner`, EDGE 40 names `edge_fin`, and
-/// VERTEX 50, 51 and 52 name `vertex_fins`. `after_fins` writes what follows the
-/// FINs of the loop.
 fn linked_triangle(
     forward: u16,
     backward: u16,
@@ -407,9 +401,6 @@ fn linked_triangle(
     nodes.stream_body()
 }
 
-/// The triangle sheet of [`dummy_partner_recovers_sheet_boundary_edge`]: FIN 30
-/// links back to `backward`, and the dummy FIN 33, when `dummy_vertex` is
-/// set, ends at that vertex and is the partner and canonical FIN of EDGE 40.
 fn partnered_triangle(backward: u16, dummy_vertex: Option<u16>) -> Vec<u8> {
     let (partner, edge_fin) = if dummy_vertex.is_some() {
         (33, 33)
@@ -423,7 +414,6 @@ fn partnered_triangle(backward: u16, dummy_vertex: Option<u16>) -> Vec<u8> {
     })
 }
 
-/// The decode of `body` and the number of its losses that give a record up.
 fn give_ups(body: &[u8]) -> (cadmpeg_ir::codec::DecodeResult, usize) {
     let result = SldprtCodec
         .decode(
@@ -462,16 +452,10 @@ fn dummy_partner_null_nose_withholds_the_edge() {
     assert_eq!(given_up, 1);
 }
 
-/// The triangle of [`partnered_triangle`] with no dummy FIN, whose FIN 30
-/// states the forward link `forward`.
 fn relinked_triangle(forward: u16) -> Vec<u8> {
     linked_triangle(forward, 32, 1, 30, [30, 31, 32], |_| {})
 }
 
-/// The triangle of [`partnered_triangle`] whose dummy FIN 33 states a null
-/// vertex, with VERTEX `vertex` naming `first` as the first FIN of its fin
-/// ring for each entry of `rings`. With `through_ring`, VERTEX 52 names FIN 32
-/// and FIN 32 names FIN 33 as the next FIN at the vertex.
 fn ring_named_dummy(rings: &[(u16, u16)], through_ring: bool) -> Vec<u8> {
     let first = |vertex: u16, own: u16| {
         rings
@@ -490,9 +474,6 @@ fn ring_named_dummy(rings: &[(u16, u16)], through_ring: bool) -> Vec<u8> {
 
 #[test]
 fn dummy_partner_null_nose_takes_the_vertex_fin_ring() {
-    // FIN 30 runs from vertex 52, where FIN 32 ends, to vertex 50, so the
-    // dummy runs from 50 to 52. VERTEX 52 names the dummy, directly or
-    // through the next FIN at the vertex of FIN 32.
     for (rings, through_ring) in [(&[(52, 33)][..], false), (&[][..], true)] {
         let (result, given_up) = give_ups(&ring_named_dummy(rings, through_ring));
 
@@ -510,8 +491,6 @@ fn dummy_partner_null_nose_takes_the_vertex_fin_ring() {
 
 #[test]
 fn dummy_partner_null_nose_on_another_vertex_fin_ring_withholds_the_edge() {
-    // Naming the dummy at vertex 50, the partner's end, would end both FINs
-    // at one vertex. Two vertex fin rings naming it is ambiguous.
     for rings in [&[(50, 33)][..], &[(50, 33), (52, 33)][..]] {
         let (result, given_up) = give_ups(&ring_named_dummy(rings, false));
 
@@ -525,8 +504,6 @@ fn dummy_partner_null_nose_on_another_vertex_fin_ring_withholds_the_edge() {
 
 #[test]
 fn unpaired_forward_link_keeps_the_ring_and_charges_the_assumption() {
-    // FIN 30 names FIN 32, a FIN of the loop that does not name it back, or
-    // FIN 99, which no record states.
     for forward in [32, 99] {
         let (result, given_up) = give_ups(&relinked_triangle(forward));
         let [face] = &result.ir().geometry.faces[..] else {

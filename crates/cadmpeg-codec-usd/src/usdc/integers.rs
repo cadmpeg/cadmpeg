@@ -12,7 +12,6 @@ use cadmpeg_core::CodecError;
 
 use super::compression::{expand, Size};
 
-/// The width of the integers of a sequence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Width {
     Bits32,
@@ -32,8 +31,6 @@ fn overflow() -> CodecError {
     CodecError::malformed("a compressed integer sequence overflows its width")
 }
 
-/// `previous + delta` in the two's-complement arithmetic of `width`: the
-/// coder takes differences modulo 2^32 or 2^64.
 fn modular(previous: i64, delta: i64, width: Width) -> Option<i64> {
     let (modulus, half): (i128, i128) = match width {
         Width::Bits32 => (1 << 32, 1 << 31),
@@ -43,7 +40,6 @@ fn modular(previous: i64, delta: i64, width: Width) -> Option<i64> {
     i64::try_from((sum + half).rem_euclid(modulus) - half).ok()
 }
 
-/// The largest coded size of `count` integers.
 fn coded_size(count: usize, width: Width) -> Option<usize> {
     if count == 0 {
         return Some(0);
@@ -55,7 +51,6 @@ fn coded_size(count: usize, width: Width) -> Option<usize> {
         .checked_add(count.checked_mul(width.bytes())?)
 }
 
-/// Decodes `count` coded integers from `coded`, as signed values.
 pub(super) fn decode(
     ctx: &DecodeContext<'_>,
     coded: View<'_>,
@@ -75,7 +70,6 @@ pub(super) fn decode(
         .and_then(|bits| bits.checked_add(7))
         .ok_or_else(overflow)?
         / 8;
-    // The codes bound the count by the coded bytes.
     let codes = view.req_take(codes_length)?;
     let mut out = ctx.alloc_filled(count, 0_i64, "usdc_integers")?;
     let mut previous = 0_i64;
@@ -94,8 +88,6 @@ pub(super) fn decode(
     Ok(out)
 }
 
-/// Reads a compressed integer sequence of `count` integers at the view's
-/// cursor: its compressed size, then its LZ4-compressed coded bytes.
 pub(super) fn read<'a>(
     ctx: &DecodeContext<'a>,
     view: &mut View<'a>,

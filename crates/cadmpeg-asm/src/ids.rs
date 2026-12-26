@@ -3,6 +3,42 @@
 
 use cadmpeg_ir::codec::FormatId;
 use cadmpeg_ir::ids::{Identity, IdentityComponent, IdentityKey, IdentityNamespace};
+use std::cell::RefCell;
+
+thread_local! {
+    static ACTIVE_BREP_SCOPE: RefCell<Option<IdentityComponent>> = const { RefCell::new(None) };
+}
+
+/// Whether `namespace` forms a valid `brep/<namespace>/brep` identity scope.
+#[must_use]
+pub fn is_valid_brep_namespace(namespace: &str) -> bool {
+    IdentityComponent::try_new(format!("brep/{namespace}/brep")).is_ok()
+}
+
+/// Run `f` with ASM BREP identities minted directly under
+/// `<format>:brep/<namespace>/brep:<kind>#<key>`.
+pub fn with_brep_namespace<R>(namespace: Option<&str>, f: impl FnOnce() -> R) -> R {
+    struct Guard(Option<IdentityComponent>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            ACTIVE_BREP_SCOPE.with(|slot| {
+                slot.replace(self.0.take());
+            });
+        }
+    }
+    let Some(scope) =
+        namespace.and_then(|ns| IdentityComponent::try_new(format!("brep/{ns}/brep")).ok())
+    else {
+        return f();
+    };
+    let prev = ACTIVE_BREP_SCOPE.with(|slot| slot.replace(Some(scope)));
+    let _guard = Guard(prev);
+    f()
+}
+
+pub(crate) fn active_brep_scope() -> Option<IdentityComponent> {
+    ACTIVE_BREP_SCOPE.with(|slot| slot.borrow().clone())
+}
 
 /// A validated static format component of an ASM entity identity.
 ///
@@ -24,15 +60,34 @@ impl IdFormat {
         }
     }
 
-    /// Construct the namespace used by BREP identities.
     #[must_use]
     #[inline]
     pub(crate) fn brep_namespace(self, kind: &IdentityComponent) -> IdentityNamespace {
-        let scope = cadmpeg_ir::identity_component!("brep");
-        IdentityNamespace::from_components(self.format, &scope, kind)
+        ACTIVE_BREP_SCOPE.with(|slot| {
+            let borrowed = slot.borrow();
+            if let Some(scope) = borrowed.as_ref() {
+                IdentityNamespace::from_components(self.format, scope, kind)
+            } else {
+                let scope = cadmpeg_ir::identity_component!("brep");
+                IdentityNamespace::from_components(self.format, &scope, kind)
+            }
+        })
     }
 
-    /// Compose an identity under a static BREP namespace.
+    #[must_use]
+    pub(crate) fn qualified_brep_namespace(
+        self,
+        namespace: Option<&str>,
+        kind: &IdentityComponent,
+    ) -> IdentityNamespace {
+        if let Some(scope) =
+            namespace.and_then(|ns| IdentityComponent::try_new(format!("brep/{ns}/brep")).ok())
+        {
+            return IdentityNamespace::from_components(self.format, &scope, kind);
+        }
+        self.brep_namespace(kind)
+    }
+
     #[must_use]
     #[inline]
     pub(crate) fn brep_identity(
@@ -43,13 +98,20 @@ impl IdFormat {
         Identity::compose(&self.brep_namespace(kind), key)
     }
 
-    /// Compose an identity whose kind came from a source record.
     pub(crate) fn try_brep_identity(
         self,
         kind: &IdentityComponent,
         record_index: usize,
     ) -> Result<Identity, cadmpeg_core::CodecError> {
-        let text = format!("{}:brep:{}#{record_index}", self.format, kind.as_str());
+        let text = match active_brep_scope() {
+            Some(scope) => format!(
+                "{}:{}:{}#{record_index}",
+                self.format,
+                scope.as_str(),
+                kind.as_str()
+            ),
+            None => format!("{}:brep:{}#{record_index}", self.format, kind.as_str()),
+        };
         Identity::new(text).map_err(cadmpeg_core::CodecError::malformed)
     }
 }
@@ -57,6 +119,94 @@ impl IdFormat {
 impl std::fmt::Display for IdFormat {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.format.as_str())
+    }
+}
+
+/// The validated identity scope ASM BREP ids are minted under, passed
+/// explicitly to the threads that mint them.
+///
+/// A scope with a namespace mints `<format>:brep/<namespace>/brep:<kind>#<key>`,
+/// the ids [`with_brep_namespace`] mints on the calling thread; a scope
+/// without one mints `<format>:brep:<kind>#<key>`. Holding a scope is the
+/// proof that its namespace forms valid identities, so minting through it
+/// reads no thread-local state and cannot fail on the namespace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrepIdScope {
+    format: IdFormat,
+    namespace: Option<Box<str>>,
+    component: IdentityComponent,
+}
+
+impl BrepIdScope {
+    /// The scope of `format` and `namespace`, or `None` where `namespace`
+    /// does not form a valid BREP identity.
+    ///
+    /// `None` reports nothing: the caller keeps unqualified ids and lets the
+    /// qualification that would have used the namespace refuse it at its own
+    /// position, so an earlier error still takes precedence.
+    #[must_use]
+    pub fn try_new(format: IdFormat, namespace: Option<&str>) -> Option<Self> {
+        let Some(namespace) = namespace else {
+            return Some(Self {
+                format,
+                namespace: None,
+                component: cadmpeg_ir::identity_component!("brep"),
+            });
+        };
+        let component = IdentityComponent::try_new(format!("brep/{namespace}/brep")).ok()?;
+        let probe = format!("{format}:{}:body#0", component.as_str());
+        cadmpeg_ir::ids::BodyId::mint(probe).ok()?;
+        Some(Self {
+            format,
+            namespace: Some(namespace.into()),
+            component,
+        })
+    }
+
+    /// The format that owns the minted ids.
+    #[must_use]
+    pub fn format(&self) -> IdFormat {
+        self.format
+    }
+
+    /// The namespace the ids are qualified by, if any.
+    #[must_use]
+    pub fn namespace(&self) -> Option<&str> {
+        self.namespace.as_deref()
+    }
+
+    /// The namespace `<format>:<scope>:<kind>` of ids of `kind`.
+    #[must_use]
+    #[inline]
+    pub fn brep_namespace(&self, kind: &IdentityComponent) -> IdentityNamespace {
+        IdentityNamespace::from_components(self.format.format, &self.component, kind)
+    }
+
+    /// The id of `kind` and `key` in this scope.
+    #[must_use]
+    #[inline]
+    pub fn brep_identity(&self, kind: &IdentityComponent, key: impl Into<IdentityKey>) -> Identity {
+        Identity::compose(&self.brep_namespace(kind), key)
+    }
+
+    /// The id of `kind` for the record at `record_index` in this scope.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`cadmpeg_core::CodecError::Malformed`] where the composed
+    /// text is not an identity.
+    pub fn try_brep_identity(
+        &self,
+        kind: &IdentityComponent,
+        record_index: usize,
+    ) -> Result<Identity, cadmpeg_core::CodecError> {
+        Identity::new(format!(
+            "{}:{}:{}#{record_index}",
+            self.format,
+            self.component.as_str(),
+            kind.as_str()
+        ))
+        .map_err(cadmpeg_core::CodecError::malformed)
     }
 }
 
@@ -106,3 +256,95 @@ macro_rules! brep_key {
 }
 
 pub(crate) use brep_key;
+
+#[cfg(test)]
+mod scope_tests {
+    use super::{with_brep_namespace, BrepIdScope, IdFormat};
+    use cadmpeg_ir::identity_component;
+
+    const FORMAT: IdFormat = crate::asm_format!("f3d");
+
+    #[test]
+    fn a_scope_admits_exactly_the_namespaces_with_brep_namespace_qualifies() {
+        for namespace in ["blob-7", "Body1.smbh", "a_b"] {
+            let scope = BrepIdScope::try_new(FORMAT, Some(namespace)).expect("valid namespace");
+            assert_eq!(scope.format(), FORMAT);
+            assert_eq!(scope.namespace(), Some(namespace));
+            assert!(super::is_valid_brep_namespace(namespace));
+        }
+        for namespace in ["two words", "tab\there", "a:b", "x#y"] {
+            assert!(
+                BrepIdScope::try_new(FORMAT, Some(namespace)).is_none(),
+                "{namespace:?}"
+            );
+            assert!(!super::is_valid_brep_namespace(namespace));
+        }
+        let unscoped = BrepIdScope::try_new(FORMAT, None).expect("no namespace is valid");
+        assert_eq!(unscoped.namespace(), None);
+        let face = identity_component!("entity");
+        assert_eq!(
+            unscoped.brep_identity(&face, 3_u64).as_str(),
+            "f3d:brep:entity#3"
+        );
+    }
+
+    #[test]
+    fn worker_threads_mint_what_the_thread_local_namespace_mints() {
+        let namespace = "blob-7";
+        let scope = BrepIdScope::try_new(FORMAT, Some(namespace)).expect("valid namespace");
+        let kinds = ["entity", "body", "face"];
+        let expected = with_brep_namespace(Some(namespace), || {
+            kinds
+                .iter()
+                .flat_map(|kind| {
+                    let kind =
+                        cadmpeg_ir::ids::IdentityComponent::try_new(*kind).expect("kind component");
+                    [
+                        FORMAT.brep_identity(&kind, 10_u64).as_str().to_owned(),
+                        FORMAT
+                            .try_brep_identity(&kind, 99)
+                            .expect("identity")
+                            .as_str()
+                            .to_owned(),
+                    ]
+                })
+                .collect::<Vec<_>>()
+        });
+        let minted = std::thread::scope(|threads| {
+            threads
+                .spawn(|| {
+                    assert!(super::active_brep_scope().is_none());
+                    kinds
+                        .iter()
+                        .flat_map(|kind| {
+                            let kind = cadmpeg_ir::ids::IdentityComponent::try_new(*kind)
+                                .expect("kind component");
+                            [
+                                scope.brep_identity(&kind, 10_u64).as_str().to_owned(),
+                                scope
+                                    .try_brep_identity(&kind, 99)
+                                    .expect("identity")
+                                    .as_str()
+                                    .to_owned(),
+                            ]
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .join()
+                .expect("worker mints")
+        });
+        assert_eq!(minted, expected);
+        assert_eq!(minted[0], "f3d:brep/blob-7/brep:entity#10");
+        let scoped = crate::brep::ScopedAsmBrep::minted_in(&scope, crate::brep::AsmBrep::default());
+        assert_eq!(scoped.scope(), &scope);
+        assert!(scoped.as_brep().bodies.is_empty());
+        let local = crate::brep::LocalAsmBrep::from_unqualified(scoped.into_inner());
+        assert!(local.into_inner().faces.is_empty());
+        assert_eq!(
+            scope.brep_namespace(&identity_component!("entity")),
+            with_brep_namespace(Some(namespace), || {
+                FORMAT.brep_namespace(&identity_component!("entity"))
+            })
+        );
+    }
+}

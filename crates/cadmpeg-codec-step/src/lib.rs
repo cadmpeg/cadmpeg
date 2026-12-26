@@ -26,7 +26,6 @@ mod dialect;
 mod export;
 mod geometry;
 mod ids;
-mod lex;
 mod loss;
 mod native;
 mod options;
@@ -41,7 +40,7 @@ mod writer;
 pub mod fuzz;
 
 pub use codec::StepCodec;
-pub use options::{StepSchema, StepWriteOptions};
+pub use options::{RegionShells, ShellRoles, StepSchema, StepWriteOptions};
 
 #[cfg(test)]
 mod golden_tests;

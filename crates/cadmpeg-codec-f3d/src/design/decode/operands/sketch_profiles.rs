@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch profile frames, regions, and profile curve selections.
 
-use super::construction_groups::is_following_empty_extrude_record;
 use super::extrude_selections::utf16_decimal_u64;
 use super::face_sources::indexed_operand_headers;
-use super::operand_candidates::sketch_profile_text_picks;
-use crate::bytes::{lp_ascii_filtered_view, lp_utf16_bounded, take_reference};
+use super::operand_candidates::{sketch_profile_other_selection, sketch_profile_text_picks};
+use super::tail_marker::{
+    nested_record_delta, sketch_profile_selection_delta, NESTED_WITHOUT_MARKER,
+};
 use crate::container::ContainerScan;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::text::{design_record_id, relaxed_guid_end};
 use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::ids::native_stream;
 use crate::layout::{
     compact_reference_profile_chain_record as compact_profile_chain,
     compact_reference_profile_identity_record as compact_profile_identity,
     compact_reference_profile_selection_prefix as compact_profile_selection,
     indexed_design_record_header as indexed_header,
-    legacy_extrude_sketch_profile_tail as legacy_profile_tail,
+    legacy_extrude_sketch_profile_tail as compact_tail,
     sketch_profile_region_member as region_member,
     sketch_profile_region_selection_prefix as region_selection,
     typed_reference_profile_chain_record as typed_chain,
@@ -28,32 +28,59 @@ use crate::layout::{
 use crate::metastream::{
     indexed_record_header_at, next_indexed_record_offset, IndexedRecordOffsets,
 };
-use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::DesignEntityHeader;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignExtrudeOperandRole;
-use crate::records::topology::sketch_profile::{
-    DesignSketchProfileAtomicRegion, DesignSketchProfileOperand, DesignSketchProfileRegion,
-    DesignSketchProfileRegionMember, DesignSketchProfileRegionSelection,
-};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, lp_utf16_bounded, take_reference};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeOperandRole;
+use cadmpeg_f3d_native::records::topology::sketch_profile::{
+    valid_member_form, DesignSketchProfileAtomicRegion, DesignSketchProfileOperand,
+    DesignSketchProfileRegion, DesignSketchProfileRegionMember, DesignSketchProfileRegionSelection,
+    ASSUMED_MEMBER_KIND, MEMBER_LENS,
+};
 use cadmpeg_ir::report::loss::LossNote;
 use std::cell::OnceCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+
+pub(crate) fn profile_flags_assumption_loss(
+    operand: &DesignSketchProfileOperand,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let [first, second] = operand
+        .compact_tail_flags
+        .filter(|flags| flags.iter().any(|flag| *flag))?;
+    Some(crate::loss::F3dLossCode::FeatureSketchProfileFlagsAssumed.note(format!(
+        "Sketch-profile operand record {} has compact tail flags [{}, {}]; the flags are assumed not to change the profile interpretation.",
+        operand.record_index,
+        u8::from(first),
+        u8::from(second),
+    )))
+}
+
+pub(crate) fn profile_member_kind_assumption_loss(
+    operand: &DesignSketchProfileOperand,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    operand.has_assumed_member_kind().then(|| {
+        crate::loss::F3dLossCode::FeatureProfileEntryKindAssumed.note(format!(
+            "Sketch-profile operand record {} stores curve members of kind {ASSUMED_MEMBER_KIND}, which are read as members of kind 2 (DR-124).",
+            operand.record_index
+        ))
+    })
+}
 
 pub(crate) fn unresolved_profile_group_loss(
+    owner: &str,
     profile_count: usize,
 ) -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
-        "{profile_count} Sketch-profile operands remain native because their group composition is unresolved.",
+        "Feature {owner}: {profile_count} Sketch-profile operands remain native because their group composition is unresolved.",
     ))
 }
 
-/// Several Sketch-profile operands of one Extrude are one selection when they
-/// name the same Sketch and each carries a region selection.
 pub(crate) fn composable_sketch_profiles(profiles: &[DesignSketchProfileOperand]) -> bool {
     let Some(first) = profiles.first() else {
         return false;
@@ -64,8 +91,6 @@ pub(crate) fn composable_sketch_profiles(profiles: &[DesignSketchProfileOperand]
         })
 }
 
-/// Resolve the unique sketch-profile frame named by profile-based scopes, and
-/// record the Extrudes whose operands carry text selections.
 pub(crate) fn bind_sketch_profiles(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -83,7 +108,8 @@ pub(crate) fn bind_sketch_profiles(
         design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Sweep)
             || scope.emboss_operand_construction().is_some()
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::BaseFlange
+            || scope.kind()
+                == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::BaseFlange
     }) {
         let Some(stream) = native_stream(&scope.id) else {
             continue;
@@ -94,6 +120,7 @@ pub(crate) fn bind_sketch_profiles(
         };
         let bytes = scan.entry_bytes(&entry.name)?;
         let mut profiles = Vec::new();
+        let mut unread = false;
         for (ordinal, record_index) in scope.reference_members().values().copied().enumerate() {
             if scope.emboss_operand_construction().is_some() && ordinal != 1 {
                 continue;
@@ -110,43 +137,34 @@ pub(crate) fn bind_sketch_profiles(
                 header,
                 entities,
                 &entity_index,
-                None,
-            )
-            .or_else(|| {
-                if scope.legacy_class_330_profile_member_ordinal() != Some(ordinal) {
-                    return None;
-                }
-                parse_indexed_frame(
-                    bytes,
-                    stream,
-                    ordinal,
-                    header,
-                    entities,
-                    &entity_index,
-                    Some((
-                        scope.record_index,
-                        record_offsets.entry(entry.name.as_str()).or_default(),
-                    )),
-                )
-            });
+                record_offsets.entry(entry.name.as_str()).or_default(),
+            );
             let Some(profile) = profile else {
                 continue;
             };
+            if lacks_selection(bytes, &profile) {
+                unread = true;
+                break;
+            }
             profiles.push(profile);
+        }
+        if unread {
+            continue;
         }
         let is_extrude = design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude);
         if profiles.iter().any(|profile| profile.sketch_absent) {
             if is_extrude {
-                let scope_record_index = scope.record_index;
-                if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
-                    scope.payload_mut()
+                let feature = crate::record_ids::neutral_feature_id(scope);
+                if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Extrude(
+                    slot,
+                ) = scope.payload_mut()
                 {
                     let absent = profiles
                         .iter()
                         .filter(|profile| profile.sketch_absent)
                         .count();
                     losses.push(crate::loss::F3dLossCode::FeatureExtrudeProfileSketchAbsent.note(
-                        format!("{absent} Sketch-profile operand(s) of Extrude scope record {scope_record_index} name a Sketch that the Design stream does not register; the profile stays native."),
+                        format!("Feature {feature}: {absent} Sketch-profile operand(s) name a Sketch that the Design stream does not register; the profile stays native."),
                     ));
                     slot.get_or_insert_with(Default::default)
                         .extrude_native_profiles = Some(profiles);
@@ -158,10 +176,12 @@ pub(crate) fn bind_sketch_profiles(
         }
         if profiles.len() > 1 {
             let scope_id = scope.id.clone();
-            if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
-                scope.payload_mut()
+            let feature = crate::record_ids::neutral_feature_id(scope);
+            if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Extrude(
+                slot,
+            ) = scope.payload_mut()
             {
-                match sketch_profile_text_picks(bytes, &profiles) {
+                match sketch_profile_text_picks(&profiles) {
                     Some(picks) => text_extrude_candidates.push(
                         crate::design::sketch_text_extrude::SketchTextExtrudeCandidate {
                             scope_id,
@@ -169,9 +189,16 @@ pub(crate) fn bind_sketch_profiles(
                         },
                     ),
                     None if !composable_sketch_profiles(&profiles) => {
-                        losses.push(unresolved_profile_group_loss(profiles.len()));
+                        losses.push(unresolved_profile_group_loss(
+                            feature.as_str(),
+                            profiles.len(),
+                        ));
                     }
-                    None => {}
+                    None => losses.extend(
+                        profiles
+                            .iter()
+                            .filter_map(profile_member_kind_assumption_loss),
+                    ),
                 }
                 slot.get_or_insert_with(Default::default)
                     .extrude_native_profiles = Some(profiles);
@@ -182,7 +209,7 @@ pub(crate) fn bind_sketch_profiles(
             continue;
         };
         if is_extrude {
-            if let Some(picks) = sketch_profile_text_picks(bytes, std::slice::from_ref(&profile)) {
+            if let Some(picks) = sketch_profile_text_picks(std::slice::from_ref(&profile)) {
                 text_extrude_candidates.push(
                     crate::design::sketch_text_extrude::SketchTextExtrudeCandidate {
                         scope_id: scope.id.clone(),
@@ -191,31 +218,38 @@ pub(crate) fn bind_sketch_profiles(
                 );
             }
         }
-        losses.extend(profile.flags_assumption_loss());
-        if scope.kind() == crate::records::feature::scope::DesignFeatureKind::BaseFlange {
-            if let crate::records::feature::scope::DesignScopePayloadMut::BaseFlange(slot) =
-                scope.payload_mut()
+        losses.extend(profile_flags_assumption_loss(&profile));
+        losses.extend(profile_member_kind_assumption_loss(&profile));
+        if scope.kind()
+            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::BaseFlange
+        {
+            if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::BaseFlange(
+                slot,
+            ) = scope.payload_mut()
             {
                 slot.get_or_insert_with(Default::default)
                     .base_flange_profile = Some(profile);
             }
-        } else if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Emboss {
+        } else if scope.kind()
+            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Emboss
+        {
             if profile.scope_reference_ordinal == 1 {
-                if let crate::records::feature::scope::DesignScopePayloadMut::Emboss(Some(
-                    construction,
-                )) = scope.payload_mut()
+                if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Emboss(
+                    Some(construction),
+                ) = scope.payload_mut()
                 {
                     construction.sketch_profile = Some(profile);
                 }
             }
         } else if design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Sweep) {
-            if let crate::records::feature::scope::DesignScopePayloadMut::Sweep(slot) =
+            if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Sweep(slot) =
                 scope.payload_mut()
             {
                 slot.get_or_insert_with(Default::default).sweep_profile = Some(profile);
             }
-        } else if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
-            scope.payload_mut()
+        } else if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Extrude(
+            slot,
+        ) = scope.payload_mut()
         {
             slot.get_or_insert_with(Default::default).extrude_profile = Some(profile);
         }
@@ -230,24 +264,6 @@ pub(in crate::design) fn parse_sketch_profile(
     header: &DesignRecordHeader,
     entities: &[DesignEntityHeader],
 ) -> Option<DesignSketchProfileOperand> {
-    parse_sketch_profile_frame(
-        bytes,
-        stream,
-        scope_reference_ordinal,
-        header,
-        entities,
-        None,
-    )
-}
-
-pub(super) fn parse_sketch_profile_frame(
-    bytes: &[u8],
-    stream: &str,
-    scope_reference_ordinal: u32,
-    header: &DesignRecordHeader,
-    entities: &[DesignEntityHeader],
-    legacy: Option<(u32, &OnceCell<IndexedRecordOffsets>)>,
-) -> Option<DesignSketchProfileOperand> {
     parse_indexed_frame(
         bytes,
         stream,
@@ -255,9 +271,20 @@ pub(super) fn parse_sketch_profile_frame(
         header,
         entities,
         &OnceCell::new(),
-        legacy,
+        &OnceCell::new(),
     )
+    .filter(|profile| !lacks_selection(bytes, profile))
 }
+
+fn lacks_selection(bytes: &[u8], profile: &DesignSketchProfileOperand) -> bool {
+    profile.region_selection.is_none()
+        && usize::try_from(profile.byte_offset())
+            .ok()
+            .and_then(|start| sketch_profile_selection_delta(bytes, start, profile.record_index))
+            == Some(NESTED_WITHOUT_MARKER)
+        && profile.text_record_index.is_none()
+}
+
 type EntityIndex<'a> = (
     HashMap<(&'a str, u64), Option<&'a str>>,
     HashMap<&'a str, Option<&'a str>>,
@@ -269,20 +296,25 @@ fn parse_indexed_frame<'a>(
     header: &DesignRecordHeader,
     entities: &'a [DesignEntityHeader],
     index: &OnceCell<EntityIndex<'a>>,
-    legacy: Option<(u32, &OnceCell<IndexedRecordOffsets>)>,
+    offsets: &OnceCell<IndexedRecordOffsets>,
 ) -> Option<DesignSketchProfileOperand> {
-    if legacy.is_some() && header.class_tag.as_str() != "272" {
+    let start = usize::try_from(header.byte_offset).ok()?;
+    let selection_delta = sketch_profile_selection_delta(bytes, start, header.record_index)?;
+    let separate_marker = selection_delta == NESTED_WITHOUT_MARKER;
+    if separate_marker
+        && nested_record_delta(
+            bytes,
+            offsets.get_or_init(|| IndexedRecordOffsets::build(bytes)),
+            start,
+            header.record_index,
+        ) != NESTED_WITHOUT_MARKER
+    {
         return None;
     }
-    let start = usize::try_from(header.byte_offset).ok()?;
-    let prefix_record_delta = if legacy.is_some() { 2 } else { 3 };
-    if bytes.get(start + 11..start + 21)? != [0; 10]
-        || bytes.get(start + 21) != Some(&1)
-        || View::u32_le_at(bytes, start + 22)?
-            != header.record_index.checked_add(prefix_record_delta)?
-        || bytes.get(start + 26..start + 32)? != [0; 6]
-        || View::u32_le_at(bytes, start + 32)? != 1
-    {
+    let names_marker = |at| {
+        separate_marker || marked_record_reference(bytes, at) == header.record_index.checked_add(2)
+    };
+    if bytes.get(start + 11..start + 21)? != [0; 10] || View::u32_le_at(bytes, start + 32)? != 1 {
         return None;
     }
     relaxed_guid_end(bytes, start + 36)?;
@@ -294,8 +326,6 @@ fn parse_indexed_frame<'a>(
     let tail_length = paired_at.checked_sub(after_entity_suffix)?;
     if View::u32_le_at(bytes, after_paired_tag)? != header.record_index
         || !matches!(tail_length, 82 | 83 | 89 | 93 | 94)
-        || (legacy.is_some()
-            && (tail_length != legacy_profile_tail::LEN || paired_class_tag != "262"))
     {
         return None;
     }
@@ -308,7 +338,7 @@ fn parse_indexed_frame<'a>(
             || !matches!(View::u32_le_at(bytes, tail + 4)?, 0 | 1)
             || bytes.get(tail + 8..tail + 16)? != [0; 8]
             || View::u32_le_at(bytes, tail + 16)? != 0x41
-            || marked_record_reference(bytes, tail + 46) != header.record_index.checked_add(2)
+            || !names_marker(tail + 46)
             || marked_record_reference(bytes, tail + 60) != header.record_index.checked_add(1)
             || bytes.get(tail + 71) != Some(&0)
             || marked_record_reference(bytes, tail + 72).is_none()
@@ -325,7 +355,7 @@ fn parse_indexed_frame<'a>(
             || !matches!(View::u32_le_at(bytes, tail + 4)?, 0 | 1)
             || bytes.get(tail + 8..tail + 16)? != [0; 8]
             || View::u32_le_at(bytes, tail + 16)? != 0x41
-            || marked_record_reference(bytes, tail + 46) != header.record_index.checked_add(2)
+            || !names_marker(tail + 46)
             || !bytes
                 .get(tail + 57..tail + 59)?
                 .iter()
@@ -343,10 +373,9 @@ fn parse_indexed_frame<'a>(
         let (nested_two_at, nested_one_at, scope_at) = if tail_length == 89 {
             (53, 66, 78)
         } else {
-            (legacy_profile_tail::EMPTY_RECORD_REFERENCE, 70, 82)
+            (compact_tail::STATUS_RECORD_REFERENCE, 70, 82)
         };
-        let first_tail_target = marked_record_reference(bytes, tail + nested_two_at)?;
-        let scope_target = marked_record_reference(bytes, tail + scope_at)?;
+        marked_record_reference(bytes, tail + scope_at)?;
         if bytes.get(tail..tail + 8) != Some(&[1, 0, 0, 0, 0, 0, 0, 0])
             || View::u32_le_at(bytes, tail + 8) != Some(1)
             || !bytes
@@ -357,28 +386,10 @@ fn parse_indexed_frame<'a>(
                 != header.record_index.checked_add(1)
             || bytes.get(tail + scope_at - 1) != Some(&0)
             || View::u32_le_at(bytes, tail + 41) == Some(0)
+            || !names_marker(tail + nested_two_at)
             || (tail_length == 93
                 && View::u32_le_at(bytes, tail + 41) != View::u32_le_at(bytes, tail + 53))
         {
-            return None;
-        }
-        if let Some((owner, offsets)) = legacy {
-            if scope_target != owner
-                || first_tail_target <= header.record_index
-                || View::u32_le_at(bytes, tail + legacy_profile_tail::ROLE)
-                    != Some(legacy_profile_tail::ROLE_VALUE)
-                || bytes.get(tail + legacy_profile_tail::ZERO_FLAGS..tail + nested_one_at)
-                    != Some(&[0, 0])
-                || !is_following_empty_extrude_record(
-                    bytes,
-                    offsets,
-                    first_tail_target,
-                    after_paired_tag + size_of::<u32>(),
-                )
-            {
-                return None;
-            }
-        } else if Some(first_tail_target) != header.record_index.checked_add(2) {
             return None;
         }
         compact_tail_flags = Some([
@@ -421,13 +432,15 @@ fn parse_indexed_frame<'a>(
         bytes,
         header.record_index,
         paired_at,
-        prefix_record_delta,
+        selection_delta,
     );
-    if legacy.is_some() && region_selection.is_none() {
-        return None;
-    }
+    let (text_record_index, selection_unread) = if region_selection.is_some() {
+        (None, false)
+    } else {
+        sketch_profile_other_selection(bytes, header.record_index, paired_at, selection_delta)
+    };
     DesignSketchProfileOperand::try_new(
-        crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
+        cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent,
             scope_reference_ordinal,
             record_index: header.record_index,
@@ -435,10 +448,15 @@ fn parse_indexed_frame<'a>(
             class_tag: header.class_tag.clone(),
             asset_id: asset_id.try_into().ok()?,
             asset_id_offset: u64::try_from(start + 40).ok()?,
-            entity_id: crate::records::identity::DesignEntityId::try_from(entity_id_text).ok()?,
+            entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+                entity_id_text,
+            )
+            .ok()?,
             entity_reference_offset: u64::try_from(after_asset_id + 4).ok()?,
             compact_tail_flags,
             region_selection,
+            text_record_index,
+            selection_unread,
             paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
                 .ok()?,
             paired_byte_offset: u64::try_from(paired_at).ok()?,
@@ -462,8 +480,6 @@ pub(super) fn parse_sketch_profile_region_selection_frame(
     selection_delta: u32,
 ) -> Option<DesignSketchProfileRegionSelection> {
     const COUNT_LEN: usize = 4;
-    // Each counted region stores at least its four-byte loop count, so the
-    // bytes after a count bound it.
     let fits = |count: u32, after: usize| {
         usize::try_from(count)
             .ok()
@@ -510,34 +526,45 @@ pub(super) fn parse_sketch_profile_region_selection_frame(
         return None;
     }
     let region_count = View::u32_le_at(bytes, selection_at + region_selection::REGION_COUNT)?;
-    let mut cursor = selection_at.checked_add(region_selection::LOOP_COUNT)?;
-    if region_count == 0 || !fits(region_count, cursor) {
+    let region_count_end = selection_at.checked_add(region_selection::LOOP_COUNT)?;
+    if region_count == 0 || !fits(region_count, region_count_end) {
         return None;
     }
-    let mut regions = Vec::new();
-    let mut atomic_regions = Vec::new();
-    for region_ordinal in 0..region_count {
-        let (loops, next) = parse_sketch_profile_region_loops(bytes, cursor, region_ordinal)?;
-        regions.extend(loops);
-        let atomic_count = View::u32_le_at(bytes, next)?;
-        cursor = next.checked_add(COUNT_LEN)?;
-        if !fits(atomic_count, cursor) {
-            return None;
+    let read = |member_len: usize| {
+        let mut cursor = region_count_end;
+        let mut regions = Vec::new();
+        let mut atomic_regions = Vec::new();
+        for region_ordinal in 0..region_count {
+            let (loops, next) =
+                parse_sketch_profile_region_loops(bytes, cursor, region_ordinal, member_len)?;
+            regions.extend(loops);
+            let atomic_count = View::u32_le_at(bytes, next)?;
+            cursor = next.checked_add(COUNT_LEN)?;
+            if !fits(atomic_count, cursor) {
+                return None;
+            }
+            for _ in 0..atomic_count {
+                let (loops, next) =
+                    parse_sketch_profile_region_loops(bytes, cursor, region_ordinal, member_len)?;
+                atomic_regions.push(DesignSketchProfileAtomicRegion {
+                    region_ordinal,
+                    loop_count_offset: u64::try_from(cursor).ok()?,
+                    loops,
+                });
+                cursor = next;
+            }
         }
-        for _ in 0..atomic_count {
-            let (loops, next) = parse_sketch_profile_region_loops(bytes, cursor, region_ordinal)?;
-            atomic_regions.push(DesignSketchProfileAtomicRegion {
-                region_ordinal,
-                loop_count_offset: u64::try_from(cursor).ok()?,
-                loops,
-            });
-            cursor = next;
-        }
-    }
-    let companion_at = cursor;
-    if next_header(companion_at, selection_record_index)? != companion_at {
+        (next_header(cursor, selection_record_index)? == cursor).then_some((
+            regions,
+            atomic_regions,
+            cursor,
+        ))
+    };
+    let mut readings = MEMBER_LENS.into_iter().filter_map(read);
+    let (Some((regions, atomic_regions, companion_at)), None) = (readings.next(), readings.next())
+    else {
         return None;
-    }
+    };
     let (companion_class_tag, after_companion_class_tag) =
         lp_ascii_filtered_view(bytes, companion_at, 0..=2000, u8::is_ascii_graphic)?;
     if View::u32_le_at(bytes, after_companion_class_tag)? != selection_record_index {
@@ -557,20 +584,17 @@ pub(super) fn parse_sketch_profile_region_selection_frame(
     })
 }
 
-/// The boundary loops of one selected or atomic region, starting at its
-/// nonzero u32 loop count. Each loop ends with an exterior byte. Returns the
-/// loops and the offset after the last exterior byte.
 pub(super) fn parse_sketch_profile_region_loops(
     bytes: &[u8],
     at: usize,
     region_ordinal: u32,
+    member_len: usize,
 ) -> Option<(Vec<DesignSketchProfileRegion>, usize)> {
     const COUNT_LEN: usize = 4;
     const EXTERIOR_LEN: usize = 1;
     let loop_count = View::u32_le_at(bytes, at)?;
-    // Each loop holds at least a count, one member, and its exterior byte.
     let minimum_loop_len = COUNT_LEN
-        .checked_add(region_member::LEN)?
+        .checked_add(member_len)?
         .checked_add(EXTERIOR_LEN)?;
     let mut cursor = at.checked_add(COUNT_LEN)?;
     if loop_count == 0
@@ -584,7 +608,8 @@ pub(super) fn parse_sketch_profile_region_loops(
     }
     let mut loops = Vec::new();
     for _ in 0..loop_count {
-        let (mut ring, next) = parse_sketch_profile_region_members(bytes, cursor, EXTERIOR_LEN)?;
+        let (mut ring, next) =
+            parse_sketch_profile_region_members(bytes, cursor, EXTERIOR_LEN, member_len)?;
         let &exterior = bytes.get(next).filter(|byte| matches!(byte, 0 | 1))?;
         ring.region_ordinal = region_ordinal;
         ring.hole = exterior == 0;
@@ -594,13 +619,11 @@ pub(super) fn parse_sketch_profile_region_loops(
     Some((loops, cursor))
 }
 
-/// One counted member list of a nested sketch-profile selection, starting
-/// at its u32 member count. `trailing_minimum_len` bytes must follow the
-/// list. Returns the list and the offset after its last member.
 pub(super) fn parse_sketch_profile_region_members(
     bytes: &[u8],
     mut cursor: usize,
     trailing_minimum_len: usize,
+    member_len: usize,
 ) -> Option<(DesignSketchProfileRegion, usize)> {
     const REGION_COUNT_LEN: usize = 4;
     let member_count_offset = cursor;
@@ -609,7 +632,7 @@ pub(super) fn parse_sketch_profile_region_members(
     if member_count == 0 {
         return None;
     }
-    let member_run_len = member_count.checked_mul(region_member::LEN)?;
+    let member_run_len = member_count.checked_mul(member_len)?;
     if cursor
         .checked_add(member_run_len)?
         .checked_add(trailing_minimum_len)?
@@ -626,8 +649,9 @@ pub(super) fn parse_sketch_profile_region_members(
             cursor.checked_add(region_member::CURVE_PRIMARY_ID)?,
         )?)?;
         let incidence_words_offset = cursor.checked_add(region_member::ZERO_WORD_AFTER_PRIMARY)?;
+        let word_count = member_len.checked_sub(region_member::ZERO_WORD_AFTER_PRIMARY)? / 4;
         let mut incidence_words = [0; 8];
-        for (ordinal, word) in incidence_words.iter_mut().enumerate() {
+        for (ordinal, word) in incidence_words.iter_mut().take(word_count).enumerate() {
             *word = View::u32_le_at(
                 bytes,
                 incidence_words_offset.checked_add(ordinal.checked_mul(4)?)?,
@@ -641,7 +665,7 @@ pub(super) fn parse_sketch_profile_region_members(
             bytes,
             cursor.checked_add(region_member::ZERO_WORD_AFTER_SECONDARY)?,
         )?;
-        if !crate::records::topology::sketch_profile::valid_member_kind(kind)
+        if !valid_member_form(kind, member_len)
             || incidence_words[0] != 0
             || zero_after_secondary != 0
             || !matches!(incidence_words[3], 0 | 1)
@@ -660,18 +684,18 @@ pub(super) fn parse_sketch_profile_region_members(
             curve_secondary_id: std::num::NonZeroU32::new(curve_secondary_id),
             incidence_flag: incidence_words[3] == 1,
             incidence_values: [
-                crate::records::topology::sketch_profile::DesignRegionIncidence::try_from(
+                cadmpeg_f3d_native::records::topology::sketch_profile::DesignRegionIncidence::try_from(
                     incidence_words[4],
                 )
                 .ok()?,
-                crate::records::topology::sketch_profile::DesignRegionIncidence::try_from(
+                cadmpeg_f3d_native::records::topology::sketch_profile::DesignRegionIncidence::try_from(
                     incidence_words[5],
                 )
                 .ok()?,
             ],
             incidence_words_offset: u64::try_from(incidence_words_offset).ok()?,
         });
-        cursor = cursor.checked_add(region_member::LEN)?;
+        cursor = cursor.checked_add(member_len)?;
     }
     Some((
         DesignSketchProfileRegion {
@@ -684,8 +708,6 @@ pub(super) fn parse_sketch_profile_region_members(
     ))
 }
 
-/// Chain-record bytes after its fourteen zero bytes and before the typed
-/// Sketch scope reference.
 pub(super) const TYPED_PROFILE_CHAIN_MARKER: [u8; 6] = [1, 1, 1, 0, 0, 0];
 
 pub(crate) fn decode_profile_curve_selections(
@@ -693,8 +715,10 @@ pub(crate) fn decode_profile_curve_selections(
     scan: &ContainerScan,
     groups: &[DesignConstructionOperandGroup],
     headers: &[DesignRecordHeader],
-) -> Result<Vec<crate::records::topology::entity_selection::DesignProfileCurveSelection>, CodecError>
-{
+) -> Result<
+    Vec<cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection>,
+    CodecError,
+> {
     let headers = indexed_operand_headers(headers);
     let mut records_by_stream = HashMap::new();
     let mut out = Vec::new();
@@ -749,16 +773,12 @@ pub(crate) fn decode_profile_curve_selections(
     Ok(out)
 }
 
-/// The typed entry kind that is read as the kind `2`, by assumption.
 const ASSUMED_ENTRY_KIND: u32 = 0;
-/// Entry kinds of a typed-reference profile identity record.
 const TYPED_ENTRY_KINDS: &[u32] = &[ASSUMED_ENTRY_KIND, 2];
-/// Entry kinds of a compact-reference profile identity record.
 const COMPACT_ENTRY_KINDS: &[u32] = &[3];
 
-/// The loss of each selection with an entry whose kind is read by assumption.
 pub(crate) fn profile_entry_kind_losses(
-    selections: &[crate::records::topology::entity_selection::DesignProfileCurveSelection],
+    selections: &[cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection],
 ) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> + '_ {
     selections.iter().filter_map(|selection| {
         let kind = selection
@@ -780,12 +800,12 @@ pub(super) fn parse_profile_curve_selection_prefix(
     group_member_ordinal: u32,
     header: &DesignRecordHeader,
 ) -> Option<(
-    crate::records::topology::entity_selection::DesignProfileCurveSelection,
+    cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection,
     usize,
     usize,
     &'static [u32],
 )> {
-    use crate::records::topology::entity_selection::DesignProfileCurveSelection;
+    use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection;
     let Ok(start) = usize::try_from(header.byte_offset) else {
         return None;
     };
@@ -919,20 +939,15 @@ pub(super) fn parse_profile_curve_selection_prefix(
     ))
 }
 
-/// Type GUID of the typed references that a profile status record counts.
 const PROFILE_STATUS_REFERENCE_TYPE_GUID: &str = "1ABFB679-C79B-4F24-AD6C-215A7DCE1AC4";
-/// ASCII marker of a lost profile-reference record.
 const PROFILE_REFERENCE_LOST: &[u8] = b"PROFILE_REFERENCE_LOST";
 
-/// The lost profile-reference records that the typed profile status record at
-/// `status_at` references, in stored order. A status record whose fixed
-/// fields or counted references do not decode references none.
 fn lost_profile_references(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     status_at: usize,
 ) -> Vec<u32> {
-    use crate::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
+    use cadmpeg_f3d_native::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
     let mut lost = Vec::new();
     if bytes.get(status_at + typed_status::ZERO_RUN_9..status_at + typed_status::CONSTANT_ONE)
         != Some(&[0; 9][..])
@@ -972,8 +987,6 @@ fn lost_profile_references(
     lost
 }
 
-/// Whether the record at `record_at` is a lost profile-reference record:
-/// its indexed header, fourteen zero bytes, the marker length, and the marker.
 fn lost_profile_reference_record(bytes: &[u8], record_at: usize) -> bool {
     let zero_at = record_at + lost_record::ZERO_RUN_14;
     let length_at = record_at + lost_record::MARKER_LENGTH;
@@ -984,12 +997,8 @@ fn lost_profile_reference_record(bytes: &[u8], record_at: usize) -> bool {
         && bytes.get(marker_at..record_at + lost_record::LEN) == Some(PROFILE_REFERENCE_LOST)
 }
 
-/// The record indices that typed local references of type
-/// [`crate::design::decode::sketch::SKETCH_CONTAINER_TYPE_GUID`] name inside the frame of the record at
-/// `record_at`, in stored order without repeats. The frame ends at the next
-/// indexed record header.
 pub(super) fn typed_sketch_container_references(bytes: &[u8], record_at: usize) -> Vec<u32> {
-    use crate::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
+    use cadmpeg_f3d_native::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
     let mut containers = Vec::new();
     let Some(end) = next_indexed_record_offset(bytes, record_at + indexed_header::LEN) else {
         return containers;
@@ -1022,7 +1031,7 @@ pub(super) fn parse_profile_curve_selection(
     ordinal: u32,
     header: &DesignRecordHeader,
 ) -> Result<
-    Option<crate::records::topology::entity_selection::DesignProfileCurveSelection>,
+    Option<cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection>,
     CodecError,
 > {
     let Some((mut selection, end, groups_start, entry_kinds)) =
@@ -1038,8 +1047,6 @@ pub(super) fn parse_profile_curve_selection(
         else {
             return Ok(None);
         };
-        // A nested region selection whose members name curves without a
-        // secondary identity is the sketch-profile frame's own selection.
         if parse_sketch_profile_region_selection(bytes, header.record_index, paired_at)
             .is_some_and(|selection| !selection.has_secondary_identity())
         {
@@ -1054,8 +1061,6 @@ pub(super) fn parse_profile_curve_selection(
     Ok(selection.valid_layout().then_some(selection))
 }
 
-/// Smallest stored region: a loop count, an entry count, one entry and the
-/// exterior flag.
 pub(super) const MIN_PROFILE_REGION_BYTES: usize = 49;
 
 pub(super) fn parse_profile_region(
@@ -1063,10 +1068,10 @@ pub(super) fn parse_profile_region(
     view: &mut View<'_>,
     entry_kinds: &[u32],
 ) -> Result<
-    Option<Vec<crate::records::topology::entity_selection::DesignProfileCurveLoop>>,
+    Option<Vec<cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveLoop>>,
     CodecError,
 > {
-    use crate::records::topology::entity_selection::{
+    use cadmpeg_f3d_native::records::topology::entity_selection::{
         DesignProfileCurveEntry, DesignProfileCurveLoop,
     };
     macro_rules! field {
@@ -1135,10 +1140,10 @@ pub(super) fn parse_profile_region_groups(
     end: usize,
     entry_kinds: &[u32],
 ) -> Result<
-    Option<Vec<crate::records::topology::entity_selection::DesignProfileRegionGroup>>,
+    Option<Vec<cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileRegionGroup>>,
     CodecError,
 > {
-    use crate::records::topology::entity_selection::DesignProfileRegionGroup;
+    use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileRegionGroup;
     macro_rules! field {
         ($value:expr) => {
             match $value {
@@ -1149,7 +1154,6 @@ pub(super) fn parse_profile_region_groups(
     }
     let mut view = field!(View::over_retained(bytes).child(start, end));
     let count = field!(view.u32_le());
-    // A group is one region and the u32 count of its further regions.
     let count = field!(view.counted(u64::from(count), MIN_PROFILE_REGION_BYTES + 4)).get();
     if count == 0 {
         return Ok(None);
@@ -1171,12 +1175,8 @@ pub(super) fn parse_profile_region_groups(
     Ok((view.remaining() == 0).then_some(groups))
 }
 
-/// Chain-record bytes after its fourteen zero bytes and before the typed
-/// reference back to the selection record of a sketchless chain record.
 pub(super) const SKETCHLESS_PROFILE_CHAIN_MARKER: [u8; 6] = [1, 1, 0, 0, 0, 0];
 
-/// The asset GUID of the typed-reference or compact profile selection at
-/// `header` when its chain record is sketchless.
 pub(super) fn sketchless_profile_selection_asset(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -1241,11 +1241,9 @@ pub(super) fn sketchless_profile_selection_asset(
     Some(asset_guid)
 }
 
-/// The `feature.extrude-profile-sketch-absent` note for selection record
-/// `selection_record` of Extrude scope record `scope_record`.
 pub(super) fn sketchless_profile_selection_loss(
     selection_record: u32,
-    scope_record: u32,
+    feature: &str,
     asset_guid: &str,
     design_asset_guid: Option<&str>,
 ) -> LossNote {
@@ -1253,19 +1251,16 @@ pub(super) fn sketchless_profile_selection_loss(
         design_asset_guid.is_some_and(|design_guid| !design_guid.eq_ignore_ascii_case(asset_guid));
     let message = if foreign {
         format!(
-            "Profile selection record {selection_record} of Extrude scope record {scope_record} has a chain record that names no Sketch; its asset GUID {asset_guid} is not the Design's asset GUID, and the profile stays native."
+            "Feature {feature}: profile selection record {selection_record} has a chain record that names no Sketch; its asset GUID {asset_guid} is not the Design's asset GUID, and the profile stays native."
         )
     } else {
         format!(
-            "Profile selection record {selection_record} of Extrude scope record {scope_record} has a chain record that names no Sketch, and the profile stays native."
+            "Feature {feature}: profile selection record {selection_record} has a chain record that names no Sketch, and the profile stays native."
         )
     };
     crate::loss::F3dLossCode::FeatureExtrudeProfileSketchAbsent.note(message)
 }
 
-/// One `feature.extrude-profile-sketch-absent` note for each Extrude profile
-/// member that stays native and whose typed-reference or compact selection
-/// has a sketchless chain record.
 pub(crate) fn sketchless_profile_selection_losses(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
@@ -1284,27 +1279,28 @@ pub(crate) fn sketchless_profile_selection_losses(
                 ProfileRef::Planar(PlanarProfileRef::Native(_))
             )
         })
-        .map(|extrusion| extrusion.scope.id.as_str())
-        .collect::<HashSet<_>>();
+        .map(|extrusion| (extrusion.scope.id.as_str(), &extrusion.feature))
+        .collect::<HashMap<_, _>>();
     let extrude_scopes = scopes
         .iter()
-        .filter(|scope| {
-            design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude)
-                && native_profiles.contains(scope.id.as_str())
+        .filter(|scope| design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude))
+        .filter_map(|scope| {
+            let feature = *native_profiles.get(scope.id.as_str())?;
+            Some(((native_stream(&scope.id)?, scope.record_index), feature))
         })
-        .filter_map(|scope| Some((native_stream(&scope.id)?, scope.record_index)))
-        .collect::<HashSet<_>>();
+        .collect::<HashMap<_, _>>();
     let mut records_by_stream = HashMap::new();
     let mut losses = Vec::new();
     for group in groups {
         let Some(stream) = native_stream(&group.id) else {
             continue;
         };
-        if group.extrude_role() != Some(DesignExtrudeOperandRole::Profile)
-            || !extrude_scopes.contains(&(stream, group.scope_record_index))
-        {
+        let Some(feature) = extrude_scopes
+            .get(&(stream, group.scope_record_index))
+            .filter(|_| group.extrude_role() == Some(DesignExtrudeOperandRole::Profile))
+        else {
             continue;
-        }
+        };
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
             continue;
@@ -1323,7 +1319,7 @@ pub(crate) fn sketchless_profile_selection_losses(
             };
             losses.push(sketchless_profile_selection_loss(
                 header.record_index,
-                group.scope_record_index,
+                feature.as_str(),
                 &asset_guid,
                 scan.design_asset_guid(),
             ));
@@ -1331,3 +1327,6 @@ pub(crate) fn sketchless_profile_selection_losses(
     }
     Ok(losses)
 }
+
+#[cfg(test)]
+mod tests;

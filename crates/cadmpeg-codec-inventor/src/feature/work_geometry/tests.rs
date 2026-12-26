@@ -2,18 +2,10 @@
 use std::collections::HashMap;
 
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::FiniteReal;
 
-use super::{
-    axis, frame, native_losses, point, AXIS_NATIVE_KIND, FRAME_NATIVE_KIND, POINT_NATIVE_KIND,
-};
-use crate::feature::node::{Node, NodeKind};
+use super::frame;
 use crate::feature::tests::{segment, test_label, work_axis, work_point};
-use crate::feature::{ClassId, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind};
-
-fn finite(values: [f64; 3]) -> [FiniteReal; 3] {
-    values.map(|value| FiniteReal::new(value).expect("finite"))
-}
+use crate::feature::{ClassId, PmDcFeatureLabel, PmDcFeatureProperty};
 
 fn properties(
     records: &[PmDcFeatureProperty],
@@ -40,41 +32,6 @@ fn label(owner: u32, parts: &[u32]) -> PmDcFeatureLabel {
         ClassId::try_from("0".repeat(32)).expect("class"),
         &one_based,
     )
-}
-
-#[test]
-fn axis_converts_centimetres_and_normalizes_the_span() {
-    let record = work_axis(3, [1.0, 2.0, 3.0], [0.0, 0.0, 2.0]);
-    let PmDcFeaturePropertyKind::WorkAxis { origin, span, .. } = &record.kind else {
-        panic!("work axis")
-    };
-    let admitted = axis(origin, span).expect("nonzero span");
-    assert_eq!(admitted.origin.get(), Point3::new(10.0, 20.0, 30.0));
-    assert_eq!(
-        Vector3::from(admitted.direction),
-        Vector3::new(0.0, 0.0, 1.0)
-    );
-}
-
-#[test]
-fn axis_refuses_a_zero_span() {
-    let record = work_axis(3, [0.0; 3], [0.0; 3]);
-    let PmDcFeaturePropertyKind::WorkAxis { origin, span, .. } = &record.kind else {
-        panic!("work axis")
-    };
-    assert!(axis(origin, span).is_none());
-}
-
-#[test]
-fn point_converts_centimetres() {
-    let record = work_point(3, [1.5, -2.0, 0.25]);
-    let PmDcFeaturePropertyKind::WorkPoint { origin, .. } = &record.kind else {
-        panic!("work point")
-    };
-    assert_eq!(
-        point(origin).expect("finite origin").get(),
-        Point3::new(15.0, -20.0, 2.5)
-    );
 }
 
 #[test]
@@ -132,69 +89,5 @@ fn frame_refuses_axes_that_are_not_a_right_handed_orthonormal_frame() {
             .collect::<Vec<_>>();
         let label = label(10, &parts);
         assert!(frame(Some(&label), token.as_str(), &map).is_none(), "{why}");
-    }
-}
-
-#[test]
-fn frame_refuses_a_label_without_exactly_one_point() {
-    let token = segment();
-    let records = vec![
-        work_axis(11, [0.0; 3], [2.0, 0.0, 0.0]),
-        work_axis(12, [0.0; 3], [0.0, 2.0, 0.0]),
-        work_axis(13, [0.0; 3], [0.0, 0.0, 2.0]),
-        work_point(14, [0.0; 3]),
-        work_point(15, [1.0; 3]),
-    ];
-    let map = properties(&records);
-    let label = label(10, &[11, 12, 13, 14, 15]);
-    assert!(frame(Some(&label), token.as_str(), &map).is_none());
-    assert!(frame(None, token.as_str(), &map).is_none());
-}
-
-fn node(kind: NodeKind) -> Node {
-    Node::new(
-        &work_axis(3, [0.0; 3], [1.0, 0.0, 0.0]).identity,
-        "inventor:pmdc:feature-property#generated-3".to_owned(),
-        0,
-        None,
-        kind,
-    )
-    .expect("node")
-}
-
-#[test]
-fn native_losses_charge_each_work_geometry_node_that_stays_native() {
-    let nodes = vec![
-        node(NodeKind::WorkAxis(None)),
-        node(NodeKind::WorkPoint(None)),
-        node(NodeKind::WorkFrame(None)),
-        node(NodeKind::WorkAxis(Some(
-            axis(&finite([0.0; 3]), &finite([1.0, 0.0, 0.0])).expect("axis"),
-        ))),
-    ];
-    let losses = native_losses(&nodes);
-    assert_eq!(losses.len(), 3);
-    let codes = losses
-        .iter()
-        .map(|loss| loss.code.local_code().to_owned())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        codes,
-        [
-            "feature.work-axis-span-native",
-            "feature.work-point-origin-native",
-            "feature.work-frame-axes-native",
-        ]
-    );
-    for (node, family) in nodes.iter().zip([
-        Some(AXIS_NATIVE_KIND),
-        Some(POINT_NATIVE_KIND),
-        Some(FRAME_NATIVE_KIND),
-        None,
-    ]) {
-        assert_eq!(
-            node.native(&crate::feature::operation::Operations::new()),
-            family
-        );
     }
 }

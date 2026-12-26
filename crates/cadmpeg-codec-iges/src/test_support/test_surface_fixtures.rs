@@ -1,6 +1,8 @@
 use crate::test_support::test_owned::{
-    owned_test_file, owned_test_file_with_fields, owned_test_file_with_global,
-    owned_test_file_with_global_and_line_fonts, DirectoryFields, OwnedTestEntity, FIXTURE_GLOBAL,
+    owned_spec, owned_spec_with_fields, owned_spec_with_global, owned_test_file,
+    owned_test_file_with_fields, owned_test_file_with_global,
+    owned_test_file_with_global_and_line_fonts, parse_owned_entities, DirectoryFields,
+    OwnedTestEntity, FIXTURE_GLOBAL,
 };
 
 pub(crate) fn nurbs_surface_file() -> Vec<u8> {
@@ -31,69 +33,56 @@ pub(crate) fn ruled_surface_file() -> Vec<u8> {
 }
 
 pub(crate) fn ruled_surface_file_with_developable_flag(developable_flag: i64) -> Vec<u8> {
-    owned_test_file_with_global(
-        &[
-            OwnedTestEntity::new(110, 0, "RAIL1", "00010000", "110,0,0,0,1,0,0;"),
-            OwnedTestEntity::new(110, 0, "RAIL2", "00010000", "110,0,1,0,1,1,0;"),
-            OwnedTestEntity::new(
-                118,
-                1,
-                "RULED",
-                "00000000",
-                format!("118,1,3,0,{developable_flag};"),
-            ),
-        ],
+    owned_spec_with_global(
+        &format!(
+            "\
+RAIL1@00010000 110,0,0,0,1,0,0;
+RAIL2@00010000 110,0,1,0,1,1,0;
+RULED/1 118,1,3,0,{developable_flag};"
+        ),
         FIXTURE_GLOBAL,
     )
 }
 
 pub(crate) fn rational_ruled_surface_file() -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(
-            126,
-            0,
-            "RAT1",
-            "00000000",
-            "126,2,2,1,0,0,0,0,0,0,1,1,1,1,0.5,1,0,0,0,1,1,0,2,0,0,0,1,0,0,1;",
-        ),
-        OwnedTestEntity::new(
-            126,
-            0,
-            "RAT2",
-            "00000000",
-            "126,2,2,1,0,0,0,0,0,0,1,1,1,1,0.25,1,0,0,1,1,1,1,2,0,1,0,1,0,0,1;",
-        ),
-        OwnedTestEntity::new(118, 1, "RRULED", "00000000", "118,1,3,0,1;"),
-    ])
+    owned_spec(
+        "\
+RAT1 126,2,2,1,0,0,0,0,0,0,1,1,1,1,0.5,1,0,0,0,1,1,0,2,0,0,0,1,0,0,1;
+RAT2 126,2,2,1,0,0,0,0,0,0,1,1,1,1,0.25,1,0,0,1,1,1,1,2,0,1,0,1,0,0,1;
+RRULED/1 118,1,3,0,1;",
+    )
 }
 
 pub(crate) fn circular_ruled_surface_file() -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(100, 0, "CIRC1", "00000000", "100,0,0,0,1,0,1,0;"),
-        OwnedTestEntity::new(100, 0, "CIRC2", "00000000", "100,0,0,2,1,2,1,2;"),
-        OwnedTestEntity::new(118, 0, "CRULED", "00000000", "118,1,3,0,1;"),
-    ])
+    owned_spec(
+        "\
+CIRC1 100,0,0,0,1,0,1,0;
+CIRC2 100,0,0,2,1,2,1,2;
+CRULED 118,1,3,0,1;",
+    )
 }
 
 pub(crate) fn composite_ruled_surface_file() -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(110, 0, "RAIL1A", "00010000", "110,0,0,0,1,0,0;"),
-        OwnedTestEntity::new(110, 0, "RAIL1B", "00010000", "110,1,0,0,2,0,0;"),
-        OwnedTestEntity::new(102, 0, "RAIL1", "00000000", "102,2,1,3;"),
-        OwnedTestEntity::new(110, 0, "RAIL2A", "00010000", "110,0,1,0,1,1,0;"),
-        OwnedTestEntity::new(110, 0, "RAIL2B", "00010000", "110,1,1,0,2,1,0;"),
-        OwnedTestEntity::new(102, 0, "RAIL2", "00000000", "102,2,7,9;"),
-        OwnedTestEntity::new(118, 1, "RULED", "00000000", "118,5,11,0,1;"),
-    ])
+    owned_spec(
+        "\
+RAIL1A@00010000 110,0,0,0,1,0,0;
+RAIL1B@00010000 110,1,0,0,2,0,0;
+RAIL1 102,2,1,3;
+RAIL2A@00010000 110,0,1,0,1,1,0;
+RAIL2B@00010000 110,1,1,0,2,1,0;
+RAIL2 102,2,7,9;
+RULED/1 118,5,11,0,1;",
+    )
 }
 
 pub(crate) fn composite_tabulated_cylinder_file() -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(110, 0, "DIRECT1", "00010000", "110,0,0,0,1,0,0;"),
-        OwnedTestEntity::new(110, 0, "DIRECT2", "00010000", "110,1,0,0,2,0,0;"),
-        OwnedTestEntity::new(102, 0, "DIRECT", "00000000", "102,2,1,3;"),
-        OwnedTestEntity::new(122, 0, "TABULATE", "00000000", "122,5,0,0,2;"),
-    ])
+    owned_spec(
+        "\
+DIRECT1@00010000 110,0,0,0,1,0,0;
+DIRECT2@00010000 110,1,0,0,2,0,0;
+DIRECT 102,2,1,3;
+TABULATE 122,5,0,0,2;",
+    )
 }
 
 pub(crate) fn tabulated_cylinder_file() -> Vec<u8> {
@@ -108,14 +97,6 @@ pub(crate) fn tabulated_cylinder_file() -> Vec<u8> {
 
 pub(crate) fn tabulated_hyperbola_file() -> Vec<u8> {
     owned_test_file(&tabulated_hyperbola_entities())
-}
-
-pub(crate) fn tabulated_hyperbola_file_with_global(global: &[u8]) -> Vec<u8> {
-    owned_test_file_with_global_and_line_fonts(
-        &tabulated_hyperbola_entities(),
-        global,
-        &[(1, 1), (3, 1)],
-    )
 }
 
 fn tabulated_hyperbola_entities() -> Vec<OwnedTestEntity> {
@@ -138,40 +119,22 @@ fn tabulated_hyperbola_entities() -> Vec<OwnedTestEntity> {
 }
 
 pub(crate) fn surface_of_revolution_file() -> Vec<u8> {
-    owned_test_file_with_global(
-        &[
-            OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,0,2;"),
-            OwnedTestEntity::new(110, 0, "PROFILE", "00010000", "110,1,0,0,1,0,2;"),
-            OwnedTestEntity::new(
-                120,
-                0,
-                "REVOLVE",
-                "00000000",
-                "120,1,3,0,1.5707963267948966;",
-            ),
-        ],
+    owned_spec_with_global(
+        "\
+AXIS@00010000 110,0,0,0,0,0,2;
+PROFILE@00010000 110,1,0,0,1,0,2;
+REVOLVE 120,1,3,0,1.5707963267948966;",
         FIXTURE_GLOBAL,
     )
 }
 
 pub(crate) fn ellipse_surface_of_revolution_file() -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,0,1;"),
-        OwnedTestEntity::new(
-            104,
-            0,
-            "ELLIPSE",
-            "00010000",
-            "104,0.25,0,1,0,0,-1,0,2,0,0,1;",
-        ),
-        OwnedTestEntity::new(
-            120,
-            0,
-            "REVOLVE",
-            "00000000",
-            "120,1,3,0,1.5707963267948966;",
-        ),
-    ])
+    owned_spec(
+        "\
+AXIS@00010000 110,0,0,0,0,0,1;
+ELLIPSE@00010000 104,0.25,0,1,0,0,-1,0,2,0,0,1;
+REVOLVE 120,1,3,0,1.5707963267948966;",
+    )
 }
 
 pub(crate) fn line_surface_of_revolution_file() -> Vec<u8> {
@@ -183,23 +146,12 @@ pub(crate) fn line_surface_of_revolution_file_with_global(global: &[u8]) -> Vec<
 }
 
 fn line_surface_of_revolution_entities() -> Vec<OwnedTestEntity> {
-    vec![
-        OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,0,1;"),
-        OwnedTestEntity::new(
-            110,
-            0,
-            "PROFILE",
-            "00010000",
-            "110,-108.9812949,6.814348186,-2.592356749,-108.9812949,11.76210922,-6.969522429;",
-        ),
-        OwnedTestEntity::new(
-            120,
-            0,
-            "REVOLVE",
-            "00000000",
-            "120,1,3,0,1.5707963267948966;",
-        ),
-    ]
+    parse_owned_entities(
+        "\
+AXIS@00010000 110,0,0,0,0,0,1;
+PROFILE@00010000 110,-108.9812949,6.814348186,-2.592356749,-108.9812949,11.76210922,-6.969522429;
+REVOLVE 120,1,3,0,1.5707963267948966;",
+    )
 }
 
 pub(crate) fn hyperbola_surface_of_revolution_file() -> Vec<u8> {
@@ -215,23 +167,12 @@ pub(crate) fn hyperbola_surface_of_revolution_file_with_global(global: &[u8]) ->
 }
 
 fn hyperbola_surface_of_revolution_entities() -> Vec<OwnedTestEntity> {
-    vec![
-        OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,0,1;"),
-        OwnedTestEntity::new(
-            104,
-            2,
-            "HYPERBOL",
-            "00010000",
-            "104,0.25,0,-0.1111111111111111,0,0,-1,0,2,0,3.086161269630487,3.525603580931404;",
-        ),
-        OwnedTestEntity::new(
-            120,
-            0,
-            "REVOLVE",
-            "00000000",
-            "120,1,3,0,1.5707963267948966;",
-        ),
-    ]
+    parse_owned_entities(
+        "\
+AXIS@00010000 110,0,0,0,0,0,1;
+HYPERBOL/2@00010000 104,0.25,0,-0.1111111111111111,0,0,-1,0,2,0,3.086161269630487,3.525603580931404;
+REVOLVE 120,1,3,0,1.5707963267948966;",
+    )
 }
 
 pub(crate) fn trimmed_surface_of_revolution_file() -> Vec<u8> {
@@ -270,33 +211,17 @@ pub(crate) fn trimmed_surface_of_revolution_file() -> Vec<u8> {
 }
 
 pub(crate) fn placed_surface_of_revolution_file() -> Vec<u8> {
-    owned_test_file_with_fields(
-        &[
-            OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,0,2;"),
-            OwnedTestEntity::new(110, 0, "PROFILE", "00010000", "110,1,0,0,1,0,2;"),
-            OwnedTestEntity::new(124, 0, "PLACE", "00010000", "124,1,0,0,10,0,1,0,0,0,0,1,0;"),
-            OwnedTestEntity::new(
-                120,
-                0,
-                "REVOLVE",
-                "00000000",
-                "120,1,3,0,1.5707963267948966;",
-            ),
-        ],
+    owned_spec_with_fields(
+        "\
+AXIS@00010000 110,0,0,0,0,0,2;
+PROFILE@00010000 110,1,0,0,1,0,2;
+PLACE@00010000 124,1,0,0,10,0,1,0,0,0,0,1,0;
+REVOLVE 120,1,3,0,1.5707963267948966;",
         FIXTURE_GLOBAL,
         DirectoryFields {
             transforms: &[(7, 5)],
             ..DirectoryFields::default()
         },
-    )
-}
-
-pub(crate) fn placed_hyperbola_surface_of_revolution_file() -> Vec<u8> {
-    placed_exact_revolution_file(
-        104,
-        b"104,0.25,0,-0.1111111111111111,0,0,-1,0,2,0,3.086161269630487,3.525603580931404;",
-        b"124,1,0,0,10,0,1,0,20,0,0,1,30;",
-        b"120,1,3,0,1.5707963267948966;",
     )
 }
 
@@ -327,19 +252,6 @@ fn placed_exact_revolution_file(
             transforms: &[(7, 5)],
             ..DirectoryFields::default()
         },
-    )
-}
-
-pub(crate) fn plane_file() -> Vec<u8> {
-    owned_test_file_with_global(
-        &[OwnedTestEntity::new(
-            108,
-            0,
-            "PLANE",
-            "00000000",
-            "108,0,0,1,2,0,0,0,2,0;",
-        )],
-        FIXTURE_GLOBAL,
     )
 }
 
@@ -415,69 +327,13 @@ pub(crate) fn offset_plane_file_with_indicator(
 }
 
 pub(crate) fn offset_cylinder_file(indicator_x: f64) -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(116, 0, "ORIGIN", "00010000", "116,0,0,0,0;"),
-        OwnedTestEntity::new(123, 0, "AXIS", "00010000", "123,0,0,1;"),
-        OwnedTestEntity::new(192, 0, "CYLINDER", "00010000", "192,1,3,10;"),
-        OwnedTestEntity::new(
-            140,
-            0,
-            "OFFSET",
-            "00000000",
-            format!("140,{indicator_x},0,0,2,5;"),
-        ),
-    ])
-}
-
-pub(crate) fn pointer_defined_surface_file(entity_type: i64, form: i64) -> Vec<u8> {
-    let include_axis = !(entity_type == 196 && form == 0);
-    let include_reference = form == 1;
-    let mut entities = vec![OwnedTestEntity::new(
-        116,
-        0,
-        "LOCATION",
-        "00010000",
-        "116,1,2,3,0;",
-    )];
-    if include_axis {
-        entities.push(OwnedTestEntity::new(
-            123,
-            0,
-            "AXIS",
-            "00010000",
-            "123,0,0,1;",
-        ));
-    }
-    if include_reference {
-        entities.push(OwnedTestEntity::new(
-            123,
-            0,
-            "REFDIR",
-            "00010000",
-            "123,1,0,0;",
-        ));
-    }
-    let parameters = match (entity_type, form) {
-        (190, 0) => "190,1,3;",
-        (190, 1) => "190,1,3,5;",
-        (192, 0) => "192,1,3,2;",
-        (192, 1) => "192,1,3,2,5;",
-        (194, 0) => "194,1,3,2,30;",
-        (194, 1) => "194,1,3,2,30,5;",
-        (196, 0) => "196,1,2;",
-        (196, 1) => "196,1,2,3,5;",
-        (198, 0) => "198,1,3,4,1;",
-        (198, 1) => "198,1,3,4,1,5;",
-        _ => panic!("unexpected branch"),
-    };
-    entities.push(OwnedTestEntity::new(
-        entity_type,
-        form,
-        "SURFACE",
-        "00000000",
-        parameters,
-    ));
-    owned_test_file_with_global(&entities, FIXTURE_GLOBAL)
+    owned_spec(&format!(
+        "\
+ORIGIN@00010000 116,0,0,0,0;
+AXIS@00010000 123,0,0,1;
+CYLINDER@00010000 192,1,3,10;
+OFFSET 140,{indicator_x},0,0,2,5;"
+    ))
 }
 
 pub(crate) fn pointer_defined_surface_with_reference(
@@ -510,27 +366,26 @@ pub(crate) fn pointer_defined_surface_with_reference(
 }
 
 pub(crate) fn trimmed_plane_file() -> Vec<u8> {
-    let square = "106,1,5,0,0,0,1,0,1,1,0,1,0,0;";
-    owned_test_file_with_global(
-        &[
-            OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
-            OwnedTestEntity::new(106, 63, "MODEL", "00010000", square),
-            OwnedTestEntity::new(106, 63, "PCURVE", "00010500", square),
-            OwnedTestEntity::new(142, 0, "ON_SURF", "00010000", "142,0,1,5,3,3;"),
-            OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,1,1,0,7;"),
-        ],
+    owned_spec_with_global(
+        "\
+PLANE@00010000 108,0,0,1,0,0,0,0,0,0;
+MODEL/63@00010000 106,1,5,0,0,0,1,0,1,1,0,1,0,0;
+PCURVE/63@00010500 106,1,5,0,0,0,1,0,1,1,0,1,0,0;
+ON_SURF@00010000 142,0,1,5,3,3;
+TRIMMED 144,1,1,0,7;",
         FIXTURE_GLOBAL,
     )
 }
 
 pub(crate) fn trimmed_circle_pcurve_file() -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
-        OwnedTestEntity::new(100, 0, "MODEL", "00010000", "100,0,0,0,0.5,0.5,0.5,0.5;"),
-        OwnedTestEntity::new(100, 0, "PCURVE", "00010500", "100,0,0,0,0.5,0.5,0.5,0.5;"),
-        OwnedTestEntity::new(142, 0, "ON_SURF", "00010000", "142,0,1,5,3,3;"),
-        OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,1,1,0,7;"),
-    ])
+    owned_spec(
+        "\
+PLANE@00010000 108,0,0,1,0,0,0,0,0,0;
+MODEL@00010000 100,0,0,0,0.5,0.5,0.5,0.5;
+PCURVE@00010500 100,0,0,0,0.5,0.5,0.5,0.5;
+ON_SURF@00010000 142,0,1,5,3,3;
+TRIMMED 144,1,1,0,7;",
+    )
 }
 
 pub(crate) fn model_curve_only_trimmed_plane_file() -> Vec<u8> {
@@ -549,22 +404,15 @@ pub(crate) fn bounded_plane_file() -> Vec<u8> {
 }
 
 fn bounded_plane_file_with_global(global: &[u8]) -> Vec<u8> {
-    owned_test_file_with_global(
-        &[
-            OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
-            OwnedTestEntity::new(110, 0, "EDGE1", "00010000", "110,0,0,0,1,0,0;"),
-            OwnedTestEntity::new(110, 0, "EDGE2", "00010000", "110,1,1,0,1,0,0;"),
-            OwnedTestEntity::new(110, 0, "EDGE3", "00010000", "110,1,1,0,0,1,0;"),
-            OwnedTestEntity::new(110, 0, "EDGE4", "00010000", "110,0,1,0,0,0,0;"),
-            OwnedTestEntity::new(
-                141,
-                0,
-                "BOUNDARY",
-                "00010000",
-                "141,0,1,1,4,3,1,0,5,2,0,7,1,0,9,1,0;",
-            ),
-            OwnedTestEntity::new(143, 0, "BOUNDED", "00000000", "143,0,1,1,11;"),
-        ],
+    owned_spec_with_global(
+        "\
+PLANE@00010000 108,0,0,1,0,0,0,0,0,0;
+EDGE1@00010000 110,0,0,0,1,0,0;
+EDGE2@00010000 110,1,1,0,1,0,0;
+EDGE3@00010000 110,1,1,0,0,1,0;
+EDGE4@00010000 110,0,1,0,0,0,0;
+BOUNDARY@00010000 141,0,1,1,4,3,1,0,5,2,0,7,1,0,9,1,0;
+BOUNDED 143,0,1,1,11;",
         global,
     )
 }
@@ -599,25 +447,14 @@ pub(crate) fn centimetre_bounded_plane_with_resolution_gap_file() -> Vec<u8> {
 }
 
 pub(crate) fn bounded_plane_with_significance_gap_file() -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
-        OwnedTestEntity::new(110, 0, "EDGE1", "00010000", "110,1000,1000,0,1001,1000,0;"),
-        OwnedTestEntity::new(
-            110,
-            0,
-            "EDGE2",
-            "00010000",
-            "110,1001,1000.005,0,1001,1001,0;",
-        ),
-        OwnedTestEntity::new(110, 0, "EDGE3", "00010000", "110,1001,1001,0,1000,1001,0;"),
-        OwnedTestEntity::new(110, 0, "EDGE4", "00010000", "110,1000,1001,0,1000,1000,0;"),
-        OwnedTestEntity::new(
-            141,
-            0,
-            "BOUNDARY",
-            "00010000",
-            "141,0,1,1,4,3,1,0,5,1,0,7,1,0,9,1,0;",
-        ),
-        OwnedTestEntity::new(143, 0, "BOUNDED", "00000000", "143,0,1,1,11;"),
-    ])
+    owned_spec(
+        "\
+PLANE@00010000 108,0,0,1,0,0,0,0,0,0;
+EDGE1@00010000 110,1000,1000,0,1001,1000,0;
+EDGE2@00010000 110,1001,1000.005,0,1001,1001,0;
+EDGE3@00010000 110,1001,1001,0,1000,1001,0;
+EDGE4@00010000 110,1000,1001,0,1000,1000,0;
+BOUNDARY@00010000 141,0,1,1,4,3,1,0,5,1,0,7,1,0,9,1,0;
+BOUNDED 143,0,1,1,11;",
+    )
 }

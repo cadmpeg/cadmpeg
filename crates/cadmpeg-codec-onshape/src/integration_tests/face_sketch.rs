@@ -29,7 +29,6 @@ fn with_sketch_matrix(bytes: Vec<u8>, matrix: &Value) -> Vec<u8> {
     with_sketches_bytes(bytes, &json::to_vec(&response).unwrap())
 }
 
-// The face plane is z = 0.005 m. Matrix columns are the x axis, y axis, normal and origin.
 #[test]
 fn face_sketch_takes_its_frame_from_the_response_matrix() {
     for (matrix, expected) in [
@@ -101,21 +100,18 @@ fn assert_native(bytes: &[u8], detail: &str) {
 #[test]
 fn face_sketch_matrix_off_the_face_plane_or_malformed_keeps_the_sketch_native() {
     for (matrix, detail) in [
-        // Origin 1 mm above the face plane.
         (
             json!([
                 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.006, 0.0, 0.0, 0.0, 1.0
             ]),
             "contradicts its planar face",
         ),
-        // Normal along y, not collinear with the face normal.
         (
             json!([
                 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.005, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0
             ]),
             "contradicts its planar face",
         ),
-        // Left-handed rotation.
         (
             json!([
                 1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.005, 0.0, 0.0, 0.0, 1.0
@@ -180,7 +176,6 @@ fn face_sketch_plane_object_takes_precedence_over_the_response_matrix() {
     assert_eq!(frame["x_axis"], json!({"x":0.0,"y":1.0,"z":0.0}));
 }
 
-// Tolerance for a frame value in millimetres.
 const EPS_FRAME_MM: f64 = 1e-9;
 
 fn assert_frame(frame: &Value, origin: [f64; 3], normal: [f64; 3], u_axis: [f64; 3]) {
@@ -195,8 +190,6 @@ fn assert_frame(frame: &Value, origin: [f64; 3], normal: [f64; 3], u_axis: [f64;
     }
 }
 
-// Rewrites the sketch plane query of the face sketch to a CAP_FACE query. The
-// deterministic face id stays on the query, so the cap face resolves to the stored face.
 fn as_cap_face(bytes: &[u8]) -> Vec<u8> {
     crate::test_support::review::edit(bytes, |path, response| {
         if path.ends_with("features.json") {
@@ -213,8 +206,6 @@ fn as_cap_face(bytes: &[u8]) -> Vec<u8> {
     })
 }
 
-// A face plane through (0.01, -0.02, 0.005) m with normal (0.6, 0, 0.8). The matrix
-// columns are x = (0,1,0), y = normal x x = (-0.8,0,0.6), the normal and an origin on the plane.
 fn tilted_matrix() -> Value {
     json!([0.0, -0.8, 0.6, 0.034, 1.0, 0.0, 0.0, 0.07, 0.0, 0.6, 0.8, -0.013, 0.0, 0.0, 0.0, 1.0])
 }
@@ -251,8 +242,6 @@ fn face_sketch_places_cap_face_and_tilted_face_from_the_stored_matrix() {
     }
 }
 
-// The stored matrix normal is the attachment sense. The rollback face orientation does not
-// change it, and a normal opposite to the surface normal is kept.
 #[test]
 fn face_sketch_attachment_sense_is_the_stored_normal_for_each_face_orientation() {
     let up = json!([
@@ -289,7 +278,6 @@ fn face_sketch_matrix_with_missing_or_non_finite_entries_keeps_the_sketch_native
         matrix
     };
     for (matrix, detail) in [
-        // The x column has length 0.5.
         (element(0, json!(0.5)), "needs an orthonormal rotation"),
         (element(3, Value::Null), "needs finite numbers"),
         (element(3, json!("0.04")), "needs finite numbers"),
@@ -372,10 +360,182 @@ fn face_sketch_without_producer_keeps_the_snapshot_plane() {
     }
 }
 
-#[test]
-fn face_sketch_without_producer_or_stored_plane_stays_unresolved() {
-    assert_native(
-        &without_face_producer(),
-        "attachment translation and rotation unresolved",
+fn sketch_on_model(vertex: &str, edge: &str, corner_u: f64) -> Vec<u8> {
+    let bytes = crate::test_support::review::edit(
+        &face_sketch_bundle([0.0, 0.0, 1.0], true),
+        |path, response| {
+            if path.ends_with("features.json") {
+                let sketch = &mut response["features"][2];
+                sketch["entities"].as_array_mut().unwrap().extend([
+                    json!({"btType":"BTMSketchPoint-158","entityId":"corner","x":corner_u,"y":0.02}),
+                    json!({"btType":"BTMSketchPoint-158","entityId":"middle","x":0.03,"y":0.02}),
+                ]);
+                sketch["constraints"] = json!([
+                    {"constraintType":"COINCIDENT","entityId":"on-vertex","parameters":[
+                        {"parameterId":"localFirst","value":"corner"},
+                        {"parameterId":"externalSecond","queries":[
+                            {"queryString":"","deterministicIds":[vertex]}]}]},
+                    {"constraintType":"MIDPOINT","entityId":"on-middle","parameters":[
+                        {"parameterId":"localEntity1","value":"middle"},
+                        {"parameterId":"externalEntity2","queries":[
+                            {"queryString":"","deterministicIds":[edge]}]}]}
+                ]);
+            } else if path.ends_with("bodydetails/2.json") {
+                let at = |x: f64| json!({"x":x,"y":0.02,"z":0.0});
+                let body = &mut response["bodies"][0];
+                body["vertices"] =
+                    json!([{"id":"near","point":at(0.01)},{"id":"far","point":at(0.05)}]);
+                let edge = |id: &str, kind: &str| {
+                    json!({"id":id,"vertices":["near","far"],
+                        "curve":{"type":kind,"direction":{"x":1.0,"y":0.0,"z":0.0},
+                            "origin":at(0.03),"normal":{"x":0.0,"y":0.0,"z":1.0}},
+                        "geometry":{"startPoint":at(0.01),"midPoint":at(0.03),"endPoint":at(0.05)}})
+                };
+                let mut round = edge("round", "CIRCLE");
+                round["geometry"]["midPoint"] = json!({"x":0.03,"y":0.04,"z":0.0});
+                body["edges"] = json!([edge("straight", "LINE"), round]);
+            }
+        },
     );
+    with_sketch_matrix(bytes, &json!(IDENTITY))
+}
+
+#[test]
+fn sketch_points_tied_to_the_model_name_its_vertex_and_edge() {
+    let relations = |bytes: &[u8]| {
+        let result = crate::test_support::review::decode(bytes);
+        let wire = crate::test_support::review::wire(&result);
+        crate::test_support::review::validate(result);
+        let relation = |name: &str| {
+            wire["design"]["sketch_constraints"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"].as_str().unwrap().contains(name))
+                .unwrap()["relation"]
+                .clone()
+        };
+        [relation("on-vertex"), relation("on-middle")]
+    };
+    let [vertex, middle] = relations(&sketch_on_model("near", "straight", 0.01));
+    assert_eq!(vertex["kind"], "coincident");
+    assert_eq!(vertex["value"]["b"]["kind"], "model");
+    let pick = &vertex["value"]["b"]["value"]["picks"]["value"][0];
+    assert_eq!(pick["native"]["value"]["value"], "near");
+    let maker = json!({"kind":"feature","value":id("feature", "raised-plate")});
+    assert_eq!(pick["target"]["value"]["within"], maker);
+    assert_eq!(pick["witness"]["point"], json!({"x":10.0,"y":20.0,"z":0.0}));
+    assert_eq!(middle["kind"], "midpoint");
+    assert_eq!(middle["value"]["of"]["kind"], "model");
+    let pick = &middle["value"]["of"]["value"]["picks"]["value"][0];
+    assert_eq!(pick["native"]["value"]["value"], "straight");
+    assert_eq!(pick["target"]["value"]["within"], maker);
+    assert_eq!(pick["witness"]["point"], json!({"x":30.0,"y":20.0,"z":0.0}));
+    assert_eq!(pick["witness"]["endpoints"][1]["x"], 50.0);
+
+    let [vertex, middle] = relations(&sketch_on_model("gone", "round", 0.01));
+    assert_eq!(
+        (&vertex["kind"], &middle["kind"]),
+        (&json!("native"), &json!("native"))
+    );
+    let [vertex, _] = relations(&sketch_on_model("near", "straight", 0.011));
+    assert_eq!(vertex["kind"], "native");
+}
+
+#[test]
+fn a_snapshot_names_the_maker_of_a_vertex_or_edge_that_its_bodies_share() {
+    let bytes = crate::test_support::review::members(
+        &sketch_on_model("near", "straight", 0.01),
+        |members| {
+            members.remove("partstudios/studio/bodydetails/2.json");
+            members.insert(
+                "partstudios/studio/bodydetails/index.json".into(),
+                b"[0, 1]".to_vec(),
+            );
+        },
+    );
+    let at = |x: f64| json!({"x":x,"y":0.02,"z":0.0});
+    let within = |bodies: Value| {
+        let snapshot = json!({"schemaVersion":1,"entityIds":[],"variables":{},"sketchPlanes":{},
+        "featureCreations":{"raised-plate":["body", "twin"]},
+        "entities":[
+            {"entityType":"BODY","ids":bodies},
+            {"entityType":"FACE","ids":["side"],"orientation":true,
+             "surface":{"type":"PLANE","origin":{"x":0.01,"y":-0.02,"z":0.005},
+                "normal":{"x":0.0,"y":0.0,"z":1.0}}},
+            {"entityType":"VERTEX","ids":["near"],"point":at(0.01)},
+            {"entityType":"VERTEX","ids":["far"],"point":at(0.05)},
+            {"entityType":"EDGE","ids":["straight"],"vertices":["near","far"],
+             "curve":{"type":"LINE","direction":{"x":1.0,"y":0.0,"z":0.0},"origin":at(0.03)},
+             "geometry":{"startPoint":at(0.01),"midPoint":at(0.03),"endPoint":at(0.05)}}
+        ]});
+        let result =
+            crate::test_support::review::decode(&super::snapshot::with_snapshot(&bytes, snapshot));
+        let wire = crate::test_support::review::wire(&result);
+        crate::test_support::review::validate(result);
+        [("on-vertex", "b"), ("on-middle", "of")].map(|(name, operand)| {
+            let relation = &wire["design"]["sketch_constraints"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"].as_str().unwrap().contains(name))
+                .unwrap()["relation"];
+            assert_eq!(relation["value"][operand]["kind"], "model", "{relation}");
+            relation["value"][operand]["value"]["picks"]["value"][0]["target"]["value"]["within"]
+                .clone()
+        })
+    };
+    let maker = json!({"kind":"feature","value":id("feature", "raised-plate")});
+    let made = [maker.clone(), maker];
+    assert_eq!(within(json!(["body"])), made);
+    assert_eq!(within(json!(["body", "twin"])), made);
+    assert_eq!(within(json!(["body", "other"])), [Value::Null, Value::Null]);
+}
+
+#[test]
+fn a_midpoint_of_a_point_and_a_model_edge_stays_native() {
+    for (local, external) in [
+        ("localEntity2", "externalEntity1"),
+        ("localEntity1", "externalEntity2"),
+    ] {
+        let decoded = |midpoint: bool| {
+            let bytes = sketch_on_model("near", "straight", 0.01);
+            crate::test_support::review::decode(&crate::test_support::review::edit(
+                &bytes,
+                |path, response| {
+                    if path.ends_with("features.json") {
+                        let mut operands = vec![
+                            json!({"parameterId":local,"value":"middle"}),
+                            json!({"parameterId":external,"queries":[
+                                {"queryString":"","deterministicIds":["straight"]}]}),
+                        ];
+                        if midpoint {
+                            operands.push(json!({"parameterId":"localMidpoint","value":"corner"}));
+                        }
+                        response["features"][2]["constraints"] = json!([
+                            {"constraintType":"MIDPOINT","entityId":"on-middle","parameters":operands}
+                        ]);
+                    }
+                },
+            ))
+        };
+        for (midpoint, kind) in [(false, "midpoint"), (true, "native")] {
+            let result = decoded(midpoint);
+            let unsupported = result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code.to_string() == "onshape/sketch.constraint-not-supported");
+            assert_eq!(unsupported, midpoint, "{:?}", result.report().losses);
+            let wire = crate::test_support::review::wire(&result);
+            let relation = &wire["design"]["sketch_constraints"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"].as_str().unwrap().contains("on-middle"))
+                .unwrap()["relation"];
+            assert_eq!(relation["kind"], kind, "{external}: {relation}");
+            crate::test_support::review::validate(result);
+        }
+    }
 }

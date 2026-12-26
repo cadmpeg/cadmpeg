@@ -25,63 +25,52 @@
 //! Resolved members keep their faces at their member positions. The other
 //! faces fill the remaining positions in face-slot order.
 
-use crate::history_records::sole_relation_members;
 use std::collections::{HashMap, HashSet};
 
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
-
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::planar::segment::point_chord_distance;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::cap_regions::{
-    face_cap_indexed, face_outlines_cover_caps, oriented_loops, oriented_loops_indexed, Cap,
-    HistoricalTopologyIndex, PlaneFrame, AREA_AGREEMENT, CAP_EDGES, PARALLEL_CAP,
+    face_cap, face_outlines_cover_caps, oriented_loops, Cap, HistoricalTopologyIndex, PlaneFrame,
+    AREA_AGREEMENT, CAP_EDGES, PARALLEL_CAP,
 };
 use crate::design::extrude_travel::{TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{
     extrude_profile_group_operand_indices, extrude_profile_group_roots,
 };
-use crate::design::geometry::point_in_polygon;
-use crate::history_records::{AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory};
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::{DesignExtrudeOperation, DesignExtrudePrologue};
-use crate::records::topology::{
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
+use cadmpeg_f3d_native::history_records::keyed_rows::Several;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::extrude::{
+    DesignExtrudeOperation, DesignExtrudePrologue,
+};
+use cadmpeg_f3d_native::records::topology::{
     construction::DesignConstructionOperandGroup, extrude_selection::DesignExtrudeOperandRole,
     face::DesignFaceOperand,
 };
 
-/// Grid lines per axis searched for a point well inside a face.
 const FACE_SAMPLE_GRID: u32 = 24;
-/// How many linear tolerances a face's sample point keeps from its boundary.
 const FACE_CLEARANCE: f64 = 10.0;
 
-/// The scope offsets of the operation field in the prologues of a Join or Cut
-/// that state the side of a profile face.
 const STATED_SIDE_JOIN_CUT_OFFSETS: std::ops::RangeInclusive<u64> = 26..=28;
 
-/// The scope offset of the operation field in the prologue of a New Body that
-/// states the side of a profile face.
 const STATED_SIDE_NEW_BODY_OFFSET: u64 = 28;
 
-/// Why a selection that can be the profile states none.
 const FAILED_SELECTION: &str = "a selection that can be the profile fails the member count, resolved face, area or outline check";
 
-/// Local work caps of one cap search.
 #[derive(Clone, Copy)]
 struct SearchLimits {
-    /// Most preceding faces on one candidate plane.
     pool_faces: usize,
-    /// Most polyline points in the faces one candidate plane selects.
     outline_points: usize,
-    /// Most loop edges of one cap or preceding face.
     face_edges: usize,
-    /// Most inserted cap faces on one candidate plane.
     cap_faces: usize,
 }
 
@@ -92,7 +81,6 @@ const SEARCH_LIMITS: SearchLimits = SearchLimits {
     cap_faces: 256,
 };
 
-/// The arenas that infer Extrude face profiles.
 pub(crate) struct FaceProfileSetResolution<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) operands: &'a [DesignFaceOperand],
@@ -102,7 +90,6 @@ pub(crate) struct FaceProfileSetResolution<'a> {
     pub(crate) ctx: &'a DecodeContext<'a>,
 }
 
-/// The topologies and counts one end-cap search reads.
 struct CapSearch<'a> {
     preceding: &'a AsmHistoricalTopology,
     topology: &'a AsmHistoricalTopology,
@@ -110,51 +97,30 @@ struct CapSearch<'a> {
     length: f64,
     members: usize,
     resolved: &'a [i64],
-    /// The faces the transition deletes or updates.
     changed: &'a HashSet<i64>,
-    /// Whether every preceding face could be the profile.
     new_body: bool,
-    /// Whether the travel runs against the profile normal.
     reversed: bool,
     tolerance: f64,
     limits: SearchLimits,
 }
 
-/// What the inserted caps state about the profile faces.
 #[derive(Debug, PartialEq)]
 enum CapReading {
-    /// One face set, sorted by slot, and the candidates it passes over.
     Selected(Vec<i64>, PassedOver),
-    /// Why no face set holds: a face carrier cannot be read, an inserted
-    /// planar face has no unit normal, a selection that could be the profile
-    /// fails its checks, two such sets differ, or a cap over such faces or
-    /// such a face that reaches into a cap is unreadable.
     Disputed(&'static str),
-    /// No cap selects a preceding face set that could be the profile, and
-    /// the candidates the search passes over.
+    Different,
     Absent(PassedOver),
-    /// The search passed a local work cap.
     Capped,
 }
 
-/// The candidates that a cap search passes over.
 #[derive(Debug, Default, PartialEq)]
 struct PassedOver {
-    /// Readable faces at the blind length from a cap plane whose interior
-    /// lies outside the caps.
     outside: Vec<i64>,
-    /// Faces at the blind length from a cap plane that cannot be read and
-    /// stay clear of the caps.
     clear: Vec<i64>,
-    /// Faces inside the caps whose outward normal is not the profile normal.
     turned: Vec<i64>,
-    /// Planes and sides at the blind length whose faces or selection no
-    /// member resolves and the transition neither deletes nor updates.
     skipped: usize,
 }
 
-/// The faces that a transition deletes on the plane of the resolved faces,
-/// with the coplanar preceding faces that it updates and keeps.
 #[derive(Debug, PartialEq)]
 struct DeletedFaces {
     faces: Vec<i64>,
@@ -162,7 +128,6 @@ struct DeletedFaces {
     kept: Vec<i64>,
 }
 
-/// The rule that infers a face set.
 #[derive(Clone, Copy)]
 enum SetRule {
     EndCaps,
@@ -193,11 +158,10 @@ fn disputed(group: &str, reason: &str) -> LossNote {
     ))
 }
 
-/// Replace each native single-group Extrude face profile whose set its own
-/// transition infers with the inferred historical faces.
 pub(crate) fn bind_extrude_face_profile_sets(
     extrusions: &mut [Extrusion<'_>],
     resolution: &FaceProfileSetResolution<'_>,
+    contradicted: &mut HashSet<String>,
 ) -> Result<Vec<LossNote>, CodecError> {
     let FaceProfileSetResolution {
         groups,
@@ -220,35 +184,34 @@ pub(crate) fn bind_extrude_face_profile_sets(
         })
         .map(|(idx, _)| idx)
         .collect();
-    let mut losses = Vec::new();
-    let workers = cadmpeg_core::parallelism().min(eligible.len());
-    let mut done = 0usize;
-    if workers > 1 {
-        let results = ctx.fork_each(workers, &eligible, |local_ctx, &idx| {
+    let bound = ctx.try_map_ordered_with(
+        Schedule::at_once(cadmpeg_core::parallelism()),
+        &eligible,
+        |ctx, &idx| {
             let mut extrusion = extrusions[idx].clone();
-            let local_resolution = FaceProfileSetResolution {
+            let resolution = FaceProfileSetResolution {
                 groups,
                 operands,
                 histories,
                 scope_histories,
                 linear_tolerance,
-                ctx: local_ctx,
+                ctx,
             };
-            let notes = bind_one(&mut extrusion, &local_resolution, SEARCH_LIMITS).ok()?;
-            Some((extrusion, notes))
-        });
-        for (&idx, result) in eligible.iter().zip(results) {
-            if !ctx.commit_fork(&result) {
-                break;
-            }
-            let (extrusion, notes) = result.value;
-            extrusions[idx] = extrusion;
-            losses.extend(notes);
-            done += 1;
-        }
-    }
-    for &idx in &eligible[done..] {
-        losses.extend(bind_one(&mut extrusions[idx], resolution, SEARCH_LIMITS)?);
+            let mut contradicted = HashSet::new();
+            let notes = bind_one(
+                &mut extrusion,
+                &resolution,
+                SEARCH_LIMITS,
+                &mut contradicted,
+            )?;
+            Ok::<_, CodecError>((extrusion, notes, contradicted))
+        },
+    )?;
+    let mut losses = Vec::new();
+    for (idx, (extrusion, notes, groups)) in eligible.into_iter().zip(bound) {
+        extrusions[idx] = extrusion;
+        contradicted.extend(groups);
+        losses.extend(notes);
     }
     Ok(losses)
 }
@@ -257,6 +220,7 @@ fn bind_one(
     extrusion: &mut Extrusion<'_>,
     resolution: &FaceProfileSetResolution<'_>,
     limits: SearchLimits,
+    contradicted: &mut HashSet<String>,
 ) -> Result<Vec<LossNote>, CodecError> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
@@ -323,10 +287,13 @@ fn bind_one(
     else {
         return Ok(Vec::new());
     };
-    let histories =
-        super::histories_for_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let histories = cadmpeg_f3d_native::history_records::states::histories_of_scope(
+        &scope.id,
+        resolution.scope_histories,
+        resolution.histories,
+    );
     let Some((history, state, previous_state)) =
-        crate::history_records::states::unique_history_state_pair(
+        cadmpeg_f3d_native::history_records::states::unique_history_state_pair(
             histories,
             state_id,
             previous_state_id,
@@ -378,6 +345,7 @@ fn bind_one(
     }) {
         CapReading::Selected(faces, passed) => {
             if let Some(other) = deleted.filter(|other| other.faces != faces) {
+                contradicted.insert(group.clone());
                 return Ok(vec![disputed(
                     &group,
                     &format!(
@@ -404,6 +372,13 @@ fn bind_one(
             (SetRule::DeletedFaces, deleted.faces, note)
         }
         CapReading::Disputed(reason) => return Ok(vec![disputed(&group, reason)]),
+        CapReading::Different => {
+            contradicted.insert(group.clone());
+            return Ok(vec![disputed(
+                &group,
+                "two selections that can be the profile differ",
+            )]);
+        }
         CapReading::Capped => {
             return Ok(vec![F3dLossCode::FeatureExtrudeProfileFaceSearchCapped.note(
                 format!(
@@ -414,6 +389,7 @@ fn bind_one(
         }
     };
     let Some(ordered) = member_order(&members, &faces) else {
+        contradicted.insert(group.clone());
         return Ok(vec![disputed(
             &group,
             &format!("its inferred faces {faces:?} do not fill its members"),
@@ -446,9 +422,7 @@ fn bind_one(
     Ok(losses)
 }
 
-/// Whether the prologue of the scope at `scope` states that the profile normal
-/// of a face profile is the outward normal of the face.
-fn side_is_stated(prologue: Option<DesignExtrudePrologue>, scope: u64) -> bool {
+pub(crate) fn side_is_stated(prologue: Option<DesignExtrudePrologue>, scope: u64) -> bool {
     prologue.is_some_and(|prologue| {
         !prologue.direction_reversed()
             && prologue.solid_operation()
@@ -465,8 +439,6 @@ fn side_is_stated(prologue: Option<DesignExtrudePrologue>, scope: u64) -> bool {
     })
 }
 
-/// Resolved members' faces at their positions, then the other `faces` in
-/// slot order at the remaining positions. `None` when the counts disagree.
 fn member_order(members: &[Option<i64>], faces: &[i64]) -> Option<Vec<i64>> {
     let mut rest: Vec<i64> = faces
         .iter()
@@ -482,75 +454,44 @@ fn member_order(members: &[Option<i64>], faces: &[i64]) -> Option<Vec<i64>> {
     rest.next().is_none().then_some(ordered)
 }
 
-/// What one face's surface binding states about its plane.
 enum Carrier<'a> {
-    /// One binding to a surface with one plane row.
     Plane(&'a AsmHistoricalPlane),
-    /// One binding to a surface with a cylinder, axis or radius row and no
-    /// plane row.
     Curved,
-    /// One binding to a surface without any geometry row.
     Unknown,
-    /// Several bindings, no binding, or several plane rows.
     Unreadable,
 }
 
-/// The surface carrier of each face of one topology.
 pub(super) struct FacePlanes<'a> {
-    topology: &'a AsmHistoricalTopology,
-    surfaces: FastMap<i64, Option<i64>>,
-    planes: FastMap<i64, Option<&'a AsmHistoricalPlane>>,
+    index: HistoricalTopologyIndex<'a>,
     curved: FastSet<i64>,
-    /// The index of `topology`, once the loops of a face are read.
-    index: std::cell::OnceCell<HistoricalTopologyIndex<'a>>,
 }
 
 impl<'a> FacePlanes<'a> {
     pub(super) fn of(topology: &'a AsmHistoricalTopology) -> Self {
-        let mut planes: FastMap<i64, Option<&AsmHistoricalPlane>> = FastMap::default();
-        for plane in &topology.surface_planes {
-            planes
-                .entry(plane.surface)
-                .and_modify(|unique| *unique = None)
-                .or_insert(Some(plane));
-        }
-        let mut surfaces: FastMap<i64, Option<i64>> = FastMap::default();
-        for binding in &topology.face_surfaces {
-            surfaces
-                .entry(binding.entity)
-                .and_modify(|surface| *surface = None)
-                .or_insert(Some(binding.carrier));
-        }
-        let curved = topology
-            .surface_cylinders
-            .iter()
-            .map(|row| row.surface)
-            .chain(topology.surface_axes.iter().map(|row| row.surface))
-            .chain(topology.surface_radii.iter().map(|row| row.surface))
-            .collect();
         Self {
-            topology,
-            surfaces,
-            planes,
-            curved,
-            index: std::cell::OnceCell::new(),
+            index: HistoricalTopologyIndex::new(topology),
+            curved: topology
+                .surface_cylinders
+                .iter()
+                .map(|row| row.surface)
+                .chain(topology.surface_axes.iter().map(|row| row.surface))
+                .chain(topology.surface_radii.iter().map(|row| row.surface))
+                .collect(),
         }
     }
 
     fn carrier(&self, face: i64) -> Carrier<'a> {
-        let Some(Some(surface)) = self.surfaces.get(&face) else {
+        let Ok(Some(surface)) = self.index.face_surface(face) else {
             return Carrier::Unreadable;
         };
-        match self.planes.get(surface) {
-            Some(Some(plane)) => Carrier::Plane(plane),
-            Some(None) => Carrier::Unreadable,
-            None if self.curved.contains(surface) => Carrier::Curved,
-            None => Carrier::Unknown,
+        match self.index.surface_plane(surface) {
+            Ok(Some(plane)) => Carrier::Plane(plane),
+            Err(Several) => Carrier::Unreadable,
+            Ok(None) if self.curved.contains(&surface) => Carrier::Curved,
+            Ok(None) => Carrier::Unknown,
         }
     }
 
-    /// Whether the face's one surface binding has a cylinder, axis or radius
-    /// row and no plane row.
     pub(super) fn is_curved(&self, face: i64) -> bool {
         matches!(self.carrier(face), Carrier::Curved)
     }
@@ -562,20 +503,13 @@ impl<'a> FacePlanes<'a> {
         }
     }
 
-    /// Whether `face` lies at `height` from `frame`: its plane row does, or
-    /// its surface has no geometry row and every vertex it has does.
     fn at_height(&self, face: i64, frame: &PlaneFrame, height: f64, tolerance: f64) -> bool {
         match self.carrier(face) {
             Carrier::Plane(plane) => {
                 parallel(plane.normal, frame)
                     && (frame.height(plane.origin) - height).abs() <= tolerance
             }
-            Carrier::Unknown => oriented_loops_indexed(
-                self.index
-                    .get_or_init(|| HistoricalTopologyIndex::new(self.topology)),
-                face,
-            )
-            .is_none_or(|loops| {
+            Carrier::Unknown => oriented_loops(&self.index, face).is_none_or(|loops| {
                 loops
                     .iter()
                     .flatten()
@@ -592,8 +526,6 @@ fn parallel(normal: Vector3, frame: &PlaneFrame) -> bool {
         .is_some_and(|normal| (normal.dot(frame.normal()).abs() - 1.0).abs() <= PARALLEL_CAP)
 }
 
-/// What the inserted caps at the search length from a plane state about a
-/// set of preceding faces, one per member, that holds every resolved face.
 fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
     let &CapSearch {
         preceding,
@@ -614,8 +546,8 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
                 .iter()
                 .any(|face| resolved.contains(face) || changed.contains(face))
     };
-    let oversized = |topology: &AsmHistoricalTopology, face: i64| {
-        edge_count(topology, face).is_some_and(|edges| edges > limits.face_edges)
+    let oversized = |planes: &FacePlanes<'_>, face: i64| {
+        edge_count(&planes.index, face).is_some_and(|edges| edges > limits.face_edges)
     };
     let preceding_planes = FacePlanes::of(preceding);
     let current_planes = FacePlanes::of(topology);
@@ -674,22 +606,15 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
             }
             if pool.len() > limits.pool_faces
                 || cap_faces.len() > limits.cap_faces
-                || cap_faces.iter().any(|face| oversized(topology, *face))
+                || cap_faces
+                    .iter()
+                    .any(|face| oversized(&current_planes, *face))
             {
                 return CapReading::Capped;
             }
             let Some(caps) = cap_faces
                 .iter()
-                .map(|face| {
-                    face_cap_indexed(
-                        &frame,
-                        current_planes
-                            .index
-                            .get_or_init(|| HistoricalTopologyIndex::new(topology)),
-                        *face,
-                        tolerance,
-                    )
-                })
+                .map(|face| face_cap(&frame, &current_planes.index, *face, tolerance))
                 .collect::<Option<Vec<Cap>>>()
             else {
                 return CapReading::Disputed(
@@ -701,23 +626,16 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
             let mut unread_in_cap = false;
             let mut unread_oversized = false;
             for face in pool {
-                if oversized(preceding, face) {
+                if oversized(&preceding_planes, face) {
                     if could_be_profile(&[face]) {
                         return CapReading::Capped;
                     }
                     unread_oversized = true;
                     continue;
                 }
-                let outline = preceding_planes.get(face).and_then(|_| {
-                    face_cap_indexed(
-                        &frame,
-                        preceding_planes
-                            .index
-                            .get_or_init(|| HistoricalTopologyIndex::new(preceding)),
-                        face,
-                        tolerance,
-                    )
-                });
+                let outline = preceding_planes
+                    .get(face)
+                    .and_then(|_| face_cap(&frame, &preceding_planes.index, face, tolerance));
                 match outline
                     .as_ref()
                     .and_then(|outline| interior_point(outline, tolerance))
@@ -733,7 +651,7 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
                     None => {
                         let rings = match outline {
                             Some(outline) => Some(outline.loops),
-                            None => face_vertex_rings(&frame, preceding, face),
+                            None => face_vertex_rings(&frame, &preceding_planes.index, face),
                         };
                         if rings.is_none_or(|rings| reaches_a_cap(&rings, &caps, tolerance)) {
                             if could_be_profile(&[face]) {
@@ -780,8 +698,6 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
                     && face_outlines_cover_caps(&caps, outlines, tolerance)
             };
             if !repeats_caps(&selected, &outlines) {
-                // The caps lie on the other side of their plane from the
-                // height of the faces.
                 let along = if reversed { height } else { -height };
                 let Some(facing) = selected
                     .iter()
@@ -825,14 +741,10 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
     match (selections.next(), selections.next()) {
         (Some(faces), None) => CapReading::Selected(faces, passed),
         (None, _) => CapReading::Absent(passed),
-        (Some(_), Some(_)) => CapReading::Disputed("two selections that can be the profile differ"),
+        (Some(_), Some(_)) => CapReading::Different,
     }
 }
 
-/// The deleted faces, sorted by slot, when they are as many as the members,
-/// are preceding faces, hold every resolved face, and all lie on the
-/// resolved faces' plane, with the other preceding faces on that plane that
-/// the transition updates and keeps.
 fn deleted_profile_faces(
     preceding: &AsmHistoricalTopology,
     (deleted, updated): (&[i64], &[i64]),
@@ -874,14 +786,13 @@ fn deleted_profile_faces(
     })
 }
 
-/// The vertex positions of each loop of `face` in `frame`, in loop order.
 fn face_vertex_rings(
     frame: &PlaneFrame,
-    topology: &AsmHistoricalTopology,
+    index: &HistoricalTopologyIndex<'_>,
     face: i64,
 ) -> Option<Vec<Vec<Point2>>> {
     Some(
-        oriented_loops(topology, face)?
+        oriented_loops(index, face)?
             .into_iter()
             .map(|steps| {
                 steps
@@ -893,20 +804,16 @@ fn face_vertex_rings(
     )
 }
 
-/// The loop edges of `face`, when its loops are readable.
-fn edge_count(topology: &AsmHistoricalTopology, face: i64) -> Option<usize> {
-    sole_relation_members(&topology.face_loops, face)?
+fn edge_count(index: &HistoricalTopologyIndex<'_>, face: i64) -> Option<usize> {
+    index
+        .face_loops(face)
+        .ok()??
         .iter()
         .try_fold(0usize, |edges, loop_| {
-            edges.checked_add(sole_relation_members(&topology.loop_coedges, *loop_)?.len())
+            edges.checked_add(index.loop_coedges(*loop_).ok()??.len())
         })
 }
 
-/// Whether a face drawn by its rings reaches into a cap: a ring point is not
-/// finite, no ring has three points, a ring point lies inside a cap away from its boundary, a cap
-/// vertex lies inside the rings away from them, or the mean of the largest
-/// ring's points or a point of a grid over the rings' bounds lies inside
-/// both, away from their boundaries.
 fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
     if rings
         .iter()
@@ -938,7 +845,7 @@ fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
     let inside_the_face = |point: Point2| {
         let parity = rings
             .iter()
-            .filter(|ring| point_in_polygon(point, ring))
+            .filter(|ring| encloses(ring.iter().copied(), point))
             .count()
             % 2
             == 1;
@@ -968,7 +875,6 @@ fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
             .any(|corner| inside_the_face(*corner))
 }
 
-/// The lower and upper corners of the bounds of `points`.
 fn bounds<'a>(points: impl Iterator<Item = &'a Point2>) -> (Point2, Point2) {
     points.fold(
         (
@@ -984,8 +890,6 @@ fn bounds<'a>(points: impl Iterator<Item = &'a Point2>) -> (Point2, Point2) {
     )
 }
 
-/// A point inside `face`, outside its holes, farthest from its boundary on a
-/// grid over its loops' bounds.
 fn interior_point(face: &Cap, tolerance: f64) -> Option<Point2> {
     let (low, high) = bounds(face.loops.iter().flatten());
     let mut best: Option<(Point2, f64)> = None;

@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The materials of `ShapeAppearance` on bodies and faces.
+
+use std::collections::HashMap;
+
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::appearance::{Appearance, AppearanceTarget};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::AppearanceId;
+use cadmpeg_ir::report::loss::LossNote;
+
+use super::color::decode_color;
+use super::lists::GuiMaterial;
+use super::plan::{
+    binding_id, object_appearance_id, provider_identity_key, push_body_update,
+    shape_material_appearance_id, AppearancePlan, Assignment, Retired,
+};
+use super::shape_index::{bodies_under, displayed_shape_payload, GuiLookups};
+use super::subelements::{Spread, Subelement, Subelements};
+use super::{material, property_record_provenance, push_gui_appearance_loss, Graph};
+use crate::loss::FreecadLossCode;
+
+pub(super) fn transfer_shape_appearances(
+    ir: &CadIr,
+    plan: &mut AppearancePlan,
+    graph: &Graph,
+    material_lists: &HashMap<String, Vec<GuiMaterial>>,
+    lookups: &GuiLookups<'_, '_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let mut shape_appearances = HashMap::new();
+    for property in &graph.properties {
+        if property.name == "ShapeAppearance" && property.type_name == "App::PropertyMaterialList" {
+            shape_appearances
+                .entry(property.owner.as_str())
+                .or_insert(property);
+        }
+    }
+    let mut retired = Retired::of(plan);
+    for provider in &graph.providers {
+        let provider_key = provider_identity_key(&provider.name);
+        let Some(object_id) = provider
+            .object
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str)
+        else {
+            continue;
+        };
+        let Some(property) = shape_appearances.get(provider.id.as_str()).copied() else {
+            continue;
+        };
+        let Some(materials) = material_lists.get(&property.id) else {
+            continue;
+        };
+        material::charge_images(
+            losses,
+            &provider.name,
+            &property.name,
+            materials
+                .iter()
+                .filter(|material| !material.image.is_empty() || !material.image_path.is_empty())
+                .count(),
+            property_record_provenance(property),
+        );
+        let body_ids = match displayed_shape_payload(object_id, &lookups.shapes)? {
+            Some(payload) => bodies_under(
+                &lookups.topology.bodies,
+                ir,
+                std::iter::once(payload.id.as_str()),
+            ),
+            None => Vec::new(),
+        };
+        let faces = Subelements::of(object_id, Subelement::Face, lookups)?;
+        let spread = faces.spread(materials.len());
+        match spread {
+            Spread::Whole => retired.retire(object_appearance_id(&provider_key)?),
+            Spread::Each => {}
+            Spread::NoShape => continue,
+            Spread::Mismatch { mapped } => {
+                push_gui_appearance_loss(
+                    losses,
+                    FreecadLossCode::AppearanceTopologyColorCountMismatch,
+                    format_args!(
+                        "FCStd provider {} ShapeAppearance material count {} does not match {} mapped Face subelements; native material list retained and neutral face override withheld",
+                        provider.name,
+                        materials.len(),
+                        mapped
+                    ),
+                    property_record_provenance(property),
+                );
+                continue;
+            }
+        }
+        for (index, material) in materials.iter().enumerate() {
+            let appearance_id = shape_material_appearance_id(&provider_key, index)?;
+            plan.appearances.push(material_appearance(
+                appearance_id.clone(),
+                &provider.name,
+                index,
+                material,
+            )?);
+            if spread == Spread::Whole {
+                for (body_index, body) in body_ids.iter().enumerate() {
+                    push_body_update(
+                        plan,
+                        body,
+                        Assignment::Keep,
+                        decode_color(material.diffuse, Some(material.transparency.get())).map(Some),
+                    )?;
+                    let id = binding_id(format_args!(
+                        "fcstd:appearance:binding#shape-material:{provider_key}:{body_index}"
+                    ))?;
+                    let target = AppearanceTarget::Body(body.clone());
+                    plan.bind(id, target, &appearance_id, object_id);
+                }
+            } else {
+                faces.bind(
+                    ir,
+                    plan,
+                    faces.at(Spread::Each, index),
+                    &appearance_id,
+                    object_id,
+                    |plan, _| {
+                        let live = ir.model.appearance_bindings.len() + retired.live_bindings(plan);
+                        binding_id(format_args!(
+                            "fcstd:appearance:binding#shape-material:{provider_key}:{live}"
+                        ))
+                    },
+                )?;
+            }
+        }
+    }
+    retired.apply(plan);
+    Ok(())
+}
+
+pub(super) fn material_appearance(
+    id: AppearanceId,
+    provider_name: &str,
+    index: usize,
+    material: &GuiMaterial,
+) -> Result<Appearance, CodecError> {
+    let scalar = |name: &str, value: f64| {
+        cadmpeg_ir::scalar::FiniteReal::new(value)
+            .ok_or_else(|| CodecError::malformed(format_args!("GUI material {name} is non-finite")))
+    };
+    Ok(Appearance {
+        name: Some(format!("{provider_name} face {} material", index + 1)),
+        asset_guid: (!material.uuid.is_empty()).then(|| material.uuid.clone()),
+        properties: [
+            (
+                cadmpeg_core::nonblank_literal!("ambient_packed"),
+                scalar("ambient_packed", f64::from(material.ambient))?,
+            ),
+            (
+                cadmpeg_core::nonblank_literal!("specular_packed"),
+                scalar("specular_packed", f64::from(material.specular))?,
+            ),
+            (
+                cadmpeg_core::nonblank_literal!("emissive_packed"),
+                scalar("emissive_packed", f64::from(material.emissive))?,
+            ),
+            (
+                cadmpeg_core::nonblank_literal!("shininess"),
+                material.shininess.into(),
+            ),
+            (
+                cadmpeg_core::nonblank_literal!("transparency"),
+                material.transparency.into(),
+            ),
+        ]
+        .into(),
+        ..Appearance::of_color(
+            id,
+            "FCStd ShapeAppearance",
+            decode_color(material.diffuse, Some(material.transparency.get()))?,
+        )
+    })
+}

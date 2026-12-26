@@ -21,12 +21,8 @@ use crate::design::decode::external_derive::{decode_external_derives, DesignExte
 use crate::loss::F3dLossCode;
 use crate::xref::{document_definition_id, message_name, XrefTable};
 
-/// The name that a message gives the decoded document.
 const ROOT: &str = "the document";
 
-/// Resolves each derive record of the document `scan` to the source document
-/// that its reference table names. A record or a table that does not read
-/// leaves the derive without a source, which its feature reports.
 pub(in crate::f3z) fn resolve(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -51,8 +47,6 @@ pub(in crate::f3z) fn resolve(
     Ok(follow(derives, &table))
 }
 
-/// The path of the one source document whose derived references in `table` have
-/// the Design asset GUID `guid`.
 fn source_path<'a>(table: &'a XrefTable, guid: &str) -> Option<&'a str> {
     let mut paths = table
         .derived_references
@@ -68,7 +62,6 @@ fn source_path<'a>(table: &'a XrefTable, guid: &str) -> Option<&'a str> {
     paths.all(|other| other == path).then_some(path)
 }
 
-/// The definitions that the links of `features` name.
 fn linked_definitions(features: &[Feature]) -> BTreeSet<ProductDefinitionId> {
     let mut linked = BTreeSet::new();
     for feature in features {
@@ -120,10 +113,6 @@ fn follow(derives: Vec<DesignExternalDerive>, table: &XrefTable) -> Followed {
     followed
 }
 
-/// Links the derives of `decoded` to the external definitions of their source
-/// documents. A definition has the version that the reference table names. A
-/// loss reports that no stored field ties the results of the derive to it. A
-/// source document that no feature links gets neither.
 pub(in crate::f3z) fn apply(
     ctx: &DecodeContext<'_>,
     token: NativeToken,

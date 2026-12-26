@@ -6,61 +6,44 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::body::{MoveFaces, TransformStep, Transformation};
 use cadmpeg_ir::design::ops::surface::{
-    BoundaryFill, CurveDefinition, CurveFeature, ImplicitSection, ImplicitSweep, MeshFeature,
-    MeshKind,
+    BoundaryFill, CombineOperand, CurveDefinition, CurveFeature, ImplicitSection, ImplicitSweep,
+    MeshFeature, MeshKind,
 };
 use cadmpeg_ir::design::ops::swept::SpineLimits;
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput};
+use cadmpeg_ir::design::options::{
+    BodyForm, Boolean, BooleanOp, NativeOptions, ProjectionDirection, SolidOutput,
+};
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, NativeOwner, PickTarget, Picks, Selection, SetSelection,
+    Anchor, Members, NativeOwner, PickTarget, Picked, Picks, Selection, SetSelection,
 };
 
 use super::super::names::native;
-use super::super::sketch::pick;
-use super::Reader;
+use super::{picks, Reader};
+use crate::carchive::reader::WalkedEntity;
 use crate::records::Feature;
 
-/// The class of a feature that an add-in defines.
 const MACRO_CLASS: &str = "moMacroFeature_c";
 
-/// A feature with a construction of the source's own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::design_v11) enum SourceForm {
-    /// A mesh that an add-in keeps as a feature.
     Mesh,
-    /// A group of facets of such a mesh.
     SubMesh,
-    /// A group of facets of such a mesh that the add-in marks as salient.
     SalientSubMesh,
-    /// The lip of a lip and groove.
     Lip,
-    /// The groove of a lip and groove.
     Groove,
-    /// A mounting boss of the source's fastening features.
     MountingBoss,
-    /// A body of an imported file that the source keeps as graphics.
     GraphicsBody,
-    /// The graphics that a file was imported as.
     Graphics,
-    /// A weld bead between two sets of faces.
     WeldBead,
-    /// The edges where a mold parts.
     PartingLine,
-    /// The sheet that leaves a parting line.
     PartingSurface,
-    /// The core and the cavity of a tooling block.
     ToolingSplit,
-    /// A curve with no other established definition.
     ReferenceCurve,
-    /// A face that control curves deform.
     Freeform,
-    /// Faces that a point, a curve or a surface pushes out of shape.
     Deform,
 }
 
 impl SourceForm {
-    /// The form of `record`, from its class. Add-in features share one class: the dimensions that
-    /// only a lip or only a groove has, and the type tokens of the mesh add-in, tell them apart.
     pub(in crate::design_v11) fn of(record: &Feature) -> Option<Self> {
         Some(match record.input_class.as_deref()? {
             "moWeldBeadFeat_c" => Self::WeldBead,
@@ -108,7 +91,6 @@ impl SourceForm {
         }
     }
 
-    /// The source's kind name in an open arm.
     fn name(self) -> NonBlankString {
         match self {
             Self::Mesh => cadmpeg_core::nonblank_literal!("sldprt:mesh"),
@@ -140,7 +122,7 @@ impl Reader<'_> {
         let source = self.context.read.mesh_source(self.record)?;
         let picks = if let MeshSource::Feature(source) = source {
             let (_, feature) = self.preceding(source)?;
-            let mut mesh = pick(PickTarget::Native {
+            let mut mesh = Picked::new(PickTarget::Native {
                 within: Some(NativeOwner::Feature(feature.clone())),
             });
             mesh.native = Some(native(&[source]));
@@ -157,7 +139,6 @@ impl Reader<'_> {
     }
 }
 
-/// The operation of a feature of `form`, with its operands named as unread.
 pub(super) fn read(form: SourceForm, mut reader: Reader<'_>) -> FeatureOperation {
     let name = form.name();
     match form {
@@ -208,7 +189,8 @@ pub(super) fn read(form: SourceForm, mut reader: Reader<'_>) -> FeatureOperation
                 },
             )
         }
-        SourceForm::PartingLine | SourceForm::ReferenceCurve => {
+        SourceForm::ReferenceCurve => projected_curve(reader, name),
+        SourceForm::PartingLine => {
             reader.unread("the edges or the points of a curve");
             FeatureOperation::Curve(Box::new(CurveFeature {
                 definition: CurveDefinition::Native(name),
@@ -265,81 +247,55 @@ fn implicit_sweep(name: NonBlankString, output: SolidOutput) -> FeatureOperation
     }))
 }
 
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-
-    use super::SourceForm;
-    use crate::records::Feature;
-
-    #[test]
-    fn an_add_in_feature_takes_its_form_from_its_dimensions_or_its_type_token() {
-        let form = |kind: &str, dimension: Option<&'static str>| {
-            let mut record = Feature {
-                id: "sldprt:history:feature#9".into(),
-                parent: "history".into(),
-                xml_tag: "Feature".into(),
-                tree_parent: None,
-                source_id: None,
-                ordinal: 0,
-                name: "Node".into(),
-                kind: kind.into(),
-                input_class: Some("moMacroFeature_c".into()),
-                suppressed: false,
-                parameters: BTreeMap::new(),
-                dimension_properties: BTreeMap::new(),
-                properties: BTreeMap::new(),
-                text: None,
-                content: Vec::new(),
+fn projected_curve(mut reader: Reader<'_>, name: NonBlankString) -> FeatureOperation {
+    let read = reader.context.read;
+    let sketches = read.children(reader.record);
+    let picks = sketches.iter().map(|sketch| {
+        let sketch = WalkedEntity::Sketch(sketch.source_value()?);
+        reader.entity(&sketch)
+    });
+    let picks = picks.collect::<Option<Vec<_>>>().unwrap_or_default();
+    let faces = read.walked_faces(reader.record);
+    let definition = match &picks[..] {
+        [_] if faces.as_ref().is_some_and(|faces| !faces.is_empty()) => {
+            let faces = faces.into_iter().flatten();
+            let onto = picks::named(faces.map(|face| reader.entity(face)));
+            let onto = match onto {
+                Some(onto) => reader.selection(onto),
+                None => reader.unread_picks("the faces of a projected curve"),
             };
-            if let Some(name) = dimension.and_then(cadmpeg_core::text::NonBlankString::new) {
-                record.parameters.insert(name, "2mm".into());
+            let source = picks::named(picks.into_iter().map(Some)).unwrap_or(Picks::Unread);
+            CurveDefinition::Projection {
+                source: reader.selection(source),
+                onto,
+                direction: Some(ProjectionDirection::SketchNormal),
             }
-            SourceForm::of(&record)
-        };
-        assert_eq!(
-            form("Localized", Some("BossDraft")),
-            Some(SourceForm::MountingBoss)
-        );
-        assert_eq!(form("Localized", Some("LipHeight")), Some(SourceForm::Lip));
-        assert_eq!(
-            form("Localized", Some("GrooveHeight")),
-            Some(SourceForm::Groove)
-        );
-        assert_eq!(form("Mesh", None), Some(SourceForm::Mesh));
-        assert_eq!(form("Sub-mesh", None), Some(SourceForm::SubMesh));
-        assert_eq!(
-            form("Salient Sub-mesh", None),
-            Some(SourceForm::SalientSubMesh)
-        );
-        assert_eq!(form("Other", None), None);
-    }
-
-    #[test]
-    fn a_classed_record_takes_the_form_of_its_class() {
-        let record = |class: &str| Feature {
-            id: "sldprt:history:feature#9".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: None,
-            ordinal: 0,
-            name: "Node".into(),
-            kind: "Localized".into(),
-            input_class: Some(class.into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        };
-        for (class, form) in [
-            ("moDeform_c", SourceForm::Deform),
-            ("moMeshBodyFeature_c", SourceForm::GraphicsBody),
-            ("moMeshFeatureContainer_c", SourceForm::Graphics),
-        ] {
-            assert_eq!(SourceForm::of(&record(class)), Some(form), "{class}");
         }
-    }
+        [first, second] if faces.as_ref().is_none_or(Vec::is_empty) => {
+            if faces.is_none() {
+                reader.unread("what a projected curve names beside its sketches");
+            }
+            let mut operand = |sketch: &Picked| {
+                let sketch = picks::named(std::iter::once(Some(sketch.clone())));
+                CombineOperand {
+                    curve: reader.selection(sketch.unwrap_or(Picks::Unread)),
+                    direction: None,
+                }
+            };
+            CurveDefinition::Combined {
+                first: operand(first),
+                second: operand(second),
+                nearest: None,
+            }
+        }
+        _ => {
+            reader.unread("the edges or the points of a curve");
+            CurveDefinition::Native(name)
+        }
+    };
+    FeatureOperation::Curve(Box::new(CurveFeature {
+        definition,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
 }

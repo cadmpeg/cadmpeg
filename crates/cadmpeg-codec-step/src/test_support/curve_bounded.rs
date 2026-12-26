@@ -2,7 +2,7 @@
 //! A sheet face whose curve-bounded surface leaves its outer boundary
 //! implicit and states one square hole.
 
-use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -22,27 +22,19 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::model::{id, push_edge, push_vertex};
 
-/// Side length of the hole square.
 pub(crate) const HOLE_SIDE: f64 = 0.5;
 
-/// Corners of the hole, clockwise in `(u, v)` and in model `(x, y)`.
 const HOLE: [[f64; 2]; 4] = [[0.25, 0.25], [0.25, 0.75], [0.75, 0.75], [0.75, 0.25]];
 
-/// The plane `z = 0` with `(u, v) = (x, y)`.
 pub(crate) fn unbounded_plane() -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane"),
-    )
+    cadmpeg_test_support::model::xy_plane()
 }
 
-/// The bilinear patch on the unit square of `z = 0` with
-/// `(u, v) = (x, y)` on `[0, 1] x [0, 1]`.
 pub(crate) fn unit_square_patch() -> SolvedSurfaceGeometry {
+    unit_square_patch_declaring(false)
+}
+
+pub(crate) fn unit_square_patch_declaring(normal_reversed: bool) -> SolvedSurfaceGeometry {
     let rows = vec![
         vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
         vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
@@ -53,15 +45,60 @@ pub(crate) fn unit_square_patch() -> SolvedSurfaceGeometry {
             axis(),
             axis(),
             NurbsPoleGrid::from_lanes(rows, None).expect("pole grid"),
-            false,
+            normal_reversed,
         )
         .expect("bilinear patch"),
     )
 }
 
-/// A sheet with one face of `sense` on a curve-bounded surface over
-/// `support` whose outer boundary is implicit. Its one loop is the hole
-/// square of [`HOLE_SIDE`], wound so the face lies outside it.
+fn polyhedral_patch(rows: &[([[f64; 2]; 4], f64)]) -> SolvedSurfaceGeometry {
+    let count = rows.len();
+    let poles = (0..4)
+        .map(|along| {
+            rows.iter()
+                .map(|(points, height)| {
+                    let [x, y] = points[along];
+                    Point3::new(x, y, *height)
+                })
+                .collect()
+        })
+        .collect();
+    let axis = |count: usize| {
+        let inner = (0..count).map(index_value);
+        let last = index_value(count - 1);
+        let knots = std::iter::once(0.0)
+            .chain(inner)
+            .chain([last])
+            .collect::<Vec<_>>();
+        NurbsSurfaceAxis::new(1, knots, false)
+    };
+    SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::new(
+            axis(4),
+            axis(count),
+            NurbsPoleGrid::from_lanes(poles, None).expect("pole grid"),
+            false,
+        )
+        .expect("polyhedral patch"),
+    )
+}
+
+fn index_value(index: usize) -> f64 {
+    cadmpeg_core::convert::f64_from_index(index).expect("small index")
+}
+
+pub(crate) fn ruled_patch(low: [[f64; 2]; 4], high: [[f64; 2]; 4]) -> SolvedSurfaceGeometry {
+    polyhedral_patch(&[(low, 0.0), (high, 1.0)])
+}
+
+pub(crate) fn spindle_patch(middle: [[f64; 2]; 4], tip: [f64; 2]) -> SolvedSurfaceGeometry {
+    polyhedral_patch(&[([tip; 4], 0.0), (middle, 1.0), ([tip; 4], 2.0)])
+}
+
+pub(crate) fn pinched_ring_patch(middle: [[f64; 2]; 4], tip: [f64; 2]) -> SolvedSurfaceGeometry {
+    polyhedral_patch(&[([tip; 4], 0.0), (middle, 1.0), ([tip; 4], 0.0)])
+}
+
 pub(crate) fn implicit_outer_sheet(support: SolvedSurfaceGeometry, sense: Sense) -> CadIr {
     let mut ir = CadIr::empty();
     for (index, [x, y]) in HOLE.into_iter().enumerate() {

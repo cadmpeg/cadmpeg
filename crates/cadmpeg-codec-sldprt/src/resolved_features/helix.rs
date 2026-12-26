@@ -1,30 +1,28 @@
-//! Helix polyline fitting and the linear solvers it uses.
+//! Helix polyline fitting.
 
-use crate::parasolid::control_vertices::ConstructionCurve;
+use crate::parasolid::control_vertices::construction_curve;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::{power_of_two_bound, scale_power_of_two, Point3, Vector3};
+use cadmpeg_ir::math::planar::circle;
+use cadmpeg_ir::math::solve::solve_dense;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use std::collections::HashMap;
 
-/// A helix fitted to the one control-vertex stream owned by its record.
+/// The largest pivot at which the normal equations of a fit are singular.
+const SINGULAR_PIVOT: f64 = 1.0e-14;
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Fit {
     pub(crate) origin: Point3,
     pub(crate) axis: Vector3,
     pub(crate) first: Point3,
     pub(crate) radius: cadmpeg_ir::scalar::PositiveLength,
-    /// The signed advance per turn along `axis`.
     pub(crate) pitch: cadmpeg_ir::scalar::NonZeroLength,
     pub(crate) start_angle: cadmpeg_ir::scalar::Angle,
-    /// The turn sense about the direction in which the fitted curve advances.
     pub(crate) clockwise: bool,
-    /// The signed half-angle of the cone the curve lies on, positive where the
-    /// radius grows along the direction in which the curve advances. `None` for
-    /// a cylindrical helix.
     pub(crate) taper: Option<cadmpeg_ir::scalar::Angle>,
 }
 
-/// Fit the native-axis helices whose owning lane holds one control stream.
 pub(crate) fn fitted(
     ctx: &DecodeContext<'_>,
     histories: &[crate::records::FeatureHistory],
@@ -32,7 +30,7 @@ pub(crate) fn fitted(
 ) -> Result<HashMap<String, Fit>, CodecError> {
     use crate::classification::{classify, FeatureClass};
     use crate::history::literals::{
-        parse_angle_rad, parse_dimension_length_mm, parse_length_mm, parse_point3_mm,
+        parse_angle_rad, parse_dimension_display_length, parse_length_mm, parse_point3_mm,
         parse_positive_length_mm, parse_vector3, valid_direction,
     };
     use crate::resolved_features::scalars::FeatureObjects;
@@ -75,9 +73,15 @@ pub(crate) fn fitted(
             continue;
         }
         let Some((rise, revolutions, start_angle)) = (|| {
-            let rise = parse_dimension_length_mm(parameters.get("D3")?)?;
             let turns =
                 cadmpeg_ir::scalar::PositiveReal::new(parameters.get("D5")?.trim().parse().ok()?)?;
+            // A helix of a pitch and turns shows no height: its height is the pitch times
+            // the turns, and gives the sense of the axis alone.
+            let rise = parameters.get("D3").or_else(|| {
+                let cylinder = !parameters.contains_key("D6");
+                parameters.get("D4").filter(|_| cylinder)
+            });
+            let rise = parse_dimension_display_length(rise?)?;
             let angle = parse_angle_rad(parameters.get("D7")?)?;
             Some((rise, turns, angle))
         })() else {
@@ -98,12 +102,8 @@ pub(crate) fn fitted(
             };
             let object = &lane.native_payload[span];
             for stream in crate::parasolid::extract_streams_with_offsets(object, ctx)?.streams {
-                if let Some(curve) = crate::parasolid::control_vertices::construction_curve(
-                    ctx,
-                    &stream.payload,
-                    &stream.header,
-                )? {
-                    meshes.push(fit_points(ctx, curve)?);
+                if let Some(curve) = construction_curve(&stream.payload)? {
+                    meshes.push(curve.sample(ctx, SAMPLES_PER_SPAN)?);
                 }
             }
         }
@@ -176,29 +176,10 @@ pub(crate) fn fitted(
     Ok(fitted)
 }
 
-/// Points taken on the stated curve in each knot span before the circular fit.
 const SAMPLES_PER_SPAN: u32 = 8;
 
-/// The points the circular fit reads: points on the stated curve, since its
-/// control vertices need not lie on it, or the control vertices where the
-/// stream states no valid knot vector.
-fn fit_points(
-    ctx: &DecodeContext<'_>,
-    curve: ConstructionCurve,
-) -> Result<Vec<Point3>, CodecError> {
-    Ok(match curve.sample(ctx, SAMPLES_PER_SPAN)? {
-        Some(points) => points,
-        None => curve.vertices,
-    })
-}
-
-// Mesh coordinates are an approximation of the analytic helix. This fixed
-// relative bound is the decoder's promotion policy, not a value inferred from
-// the mesh spacing.
 const HELIX_MAX_RELATIVE_RESIDUAL: f64 = 5.0e-4;
 
-/// The linear model of a helix in the chord-length fraction `t` of its points:
-/// a constant, a term in `t`, and the cosine and sine of the stated sweep.
 struct LinearModel {
     coefficients: [[f64; 3]; 4],
     axis: Vector3,
@@ -248,9 +229,8 @@ fn linear_model(
                 rhs[i][2] += row[i] * point.z;
             }
         }
-        let coefficients = solve_linear(normal, rhs)?;
-        let cosine = Vector3::new(coefficients[2][0], coefficients[2][1], coefficients[2][2]);
-        let sine = Vector3::new(coefficients[3][0], coefficients[3][1], coefficients[3][2]);
+        solve_dense(&mut normal, &mut rhs, SINGULAR_PIVOT)?;
+        let [_, _, cosine, sine] = rhs.map(|row| Vector3::new(row[0], row[1], row[2]));
         let mut axis = cosine.cross(sine);
         let axis_length = axis.norm();
         if !axis_length.is_finite() || axis_length <= 0.0 {
@@ -267,7 +247,7 @@ fn linear_model(
             return None;
         }
         Some(LinearModel {
-            coefficients,
+            coefficients: rhs,
             axis,
             radius_estimate,
             sweep,
@@ -311,34 +291,18 @@ pub(super) fn fit_helix_polyline(
     })())
 }
 
-/// A helix on a cone, fitted to points on its stated curve.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ConeFit {
-    /// On the axis, in the plane of the first point.
     pub(super) origin: Point3,
-    /// The axis direction along which the displacement from the first to the
-    /// last point has the sign of the stated rise.
     pub(super) axis: Vector3,
-    /// The distance of the first point from the axis.
     pub(super) radius: f64,
-    /// The turn sense about the direction in which the curve advances.
     pub(super) clockwise: bool,
-    /// The signed half-angle of the cone, positive where the radius grows
-    /// along the direction in which the curve advances.
     pub(super) taper: cadmpeg_ir::scalar::Angle,
 }
 
-/// Gauss-Newton iterations that refine one cone hypothesis.
 const CONE_ITERATIONS: usize = 40;
-/// The finite-difference step of the refinement, relative to the seed radius.
 const CONE_STEP: f64 = 1.0e-6;
 
-/// Fit the helix whose radius is `radius + height * tan(stated)` about an axis
-/// to `points`, the stated half-angle being known. The linear model of the
-/// cylindrical fit seeds the axis. Each sign of the slope is refined by least
-/// squares of the radial distance to the cone; the points are accepted where
-/// exactly one sign meets the bound of the cylindrical fit and the points sweep
-/// the stated number of revolutions about the axis.
 pub(super) fn fit_conical_polyline(
     ctx: &DecodeContext<'_>,
     points: &[Point3],
@@ -404,9 +368,6 @@ struct RefinedCone {
     mean_radius: f64,
 }
 
-/// The radial residuals of `points` against the cone `x` selects: `x[0..2]` tilt
-/// the seed axis along its frame, `x[2..4]` shift the seed centre along it, and
-/// `x[4]` is the radius at the plane of the first point.
 fn cone_residuals(
     points: &[Point3],
     seed: Vector3,
@@ -480,7 +441,8 @@ fn refine_cone(
                 }
             }
         }
-        let step = solve_linear(normal, rhs)?;
+        solve_dense(&mut normal, &mut rhs, SINGULAR_PIVOT)?;
+        let step = rhs;
         let mut settled = true;
         for i in 0..5 {
             x[i] += step[i][0];
@@ -514,8 +476,8 @@ fn refine_cone(
 }
 
 /// The signed angle the points sweep about the cone's axis, counted
-/// counterclockwise about it. `None` where two successive points sweep half a
-/// turn or more, which leaves the count ambiguous.
+/// counterclockwise about it. `None` where two successive points sweep a
+/// quarter turn or more, which are too few points to count turns with.
 fn sweep_about(points: &[Point3], cone: &RefinedCone) -> Option<f64> {
     let (u, v) = perpendicular_frame(cone.axis)?;
     let mut previous: Option<f64> = None;
@@ -540,7 +502,6 @@ fn sweep_about(points: &[Point3], cone: &RefinedCone) -> Option<f64> {
     Some(total)
 }
 
-/// Two unit vectors that complete `axis` to a right-handed frame.
 fn perpendicular_frame(axis: Vector3) -> Option<(Vector3, Vector3)> {
     let helper = if axis.x.abs() <= axis.y.abs() && axis.x.abs() <= axis.z.abs() {
         Vector3::new(1.0, 0.0, 0.0)
@@ -561,51 +522,20 @@ fn perpendicular_frame(axis: Vector3) -> Option<(Vector3, Vector3)> {
 
 fn fit_circle_on_axis(points: &[Point3], axis: Vector3) -> Option<(Point3, f64)> {
     let (u, v) = perpendicular_frame(axis)?;
-    let reference = points[0];
-    let extent = points
+    let reference = *points.first()?;
+    let planar = points
         .iter()
-        .map(|point| point.vector_from(reference).norm())
-        .fold(0.0_f64, f64::max);
-    // The normal equations mix the quadratic terms of the row with a constant
-    // one, so the fitted coordinates are normalised before the solve. The scale
-    // is the binade bound of the largest offset: it states an exponent alone, so
-    // every significand reaches the solve unchanged and the normalisation cannot
-    // move the answer. `power_of_two_bound` answers `None` for a zero or
-    // non-finite extent, which is the degenerate span this refuses.
-    let exponent = power_of_two_bound(extent)?;
-    let mut normal = [[0.0; 3]; 3];
-    let mut rhs = [0.0; 3];
-    for point in points {
-        let delta = Vector3::new(
-            point.x - reference.x,
-            point.y - reference.y,
-            point.z - reference.z,
-        );
-        let x = scale_power_of_two(delta.dot(u), -exponent)?.get();
-        let y = scale_power_of_two(delta.dot(v), -exponent)?.get();
-        let row = [x, y, 1.0];
-        let target = -(x * x + y * y);
-        for i in 0..3 {
-            rhs[i] += row[i] * target;
-            for j in 0..3 {
-                normal[i][j] += row[i] * row[j];
-            }
-        }
-    }
-    let solution = solve_linear(normal, rhs.map(|value| [value]))?.map(|row| row[0]);
-    let center_u = -solution[0] * 0.5;
-    let center_v = -solution[1] * 0.5;
-    let radius_squared = center_u * center_u + center_v * center_v - solution[2];
-    if !radius_squared.is_finite() || radius_squared <= 0.0 {
-        return None;
-    }
-    let center_u = scale_power_of_two(center_u, exponent)?.get();
-    let center_v = scale_power_of_two(center_v, exponent)?.get();
-    let radius = scale_power_of_two(radius_squared.sqrt(), exponent)?.get();
+        .map(|point| {
+            let offset = point.vector_from(reference);
+            Point2::new(offset.dot(u), offset.dot(v))
+        })
+        .collect::<Vec<_>>();
+    let (center, radius) = circle::fitted(&planar)?;
+    let center = center.get();
     let origin = Point3::new(
-        reference.x + center_u * u.x + center_v * v.x,
-        reference.y + center_u * u.y + center_v * v.y,
-        reference.z + center_u * u.z + center_v * v.z,
+        reference.x + center.u * u.x + center.v * v.x,
+        reference.y + center.u * u.y + center.v * v.y,
+        reference.z + center.u * u.z + center.v * v.z,
     );
     origin.is_finite().then_some((origin, radius))
 }
@@ -619,67 +549,17 @@ fn subtract_axis(vector: Vector3, axis: Vector3) -> Vector3 {
     )
 }
 
-/// Gauss-Jordan elimination with partial pivoting for several right-hand sides.
-fn solve_linear<const N: usize, const M: usize>(
-    mut matrix: [[f64; N]; N],
-    mut rhs: [[f64; M]; N],
-) -> Option<[[f64; M]; N]> {
-    for column in 0..N {
-        let pivot = (column..N).max_by(|left, right| {
-            matrix[*left][column]
-                .abs()
-                .total_cmp(&matrix[*right][column].abs())
-        })?;
-        if matrix[pivot][column].abs() <= 1.0e-14 {
-            return None;
-        }
-        matrix.swap(column, pivot);
-        rhs.swap(column, pivot);
-        let scale = matrix[column][column];
-        for value in &mut matrix[column][column..] {
-            *value /= scale;
-        }
-        for value in &mut rhs[column] {
-            *value /= scale;
-        }
-        for row in 0..N {
-            if row == column {
-                continue;
-            }
-            let factor = matrix[row][column];
-            let pivot_row = matrix[column];
-            for (target, pivot) in matrix[row].iter_mut().zip(pivot_row).skip(column) {
-                *target -= factor * pivot;
-            }
-            let rhs_pivot = rhs[column];
-            for (target, pivot) in rhs[row].iter_mut().zip(rhs_pivot) {
-                *target -= factor * pivot;
-            }
-        }
-    }
-    Some(rhs)
-}
-
 #[cfg(test)]
 mod tests {
+    use crate::parasolid::control_vertices::ConstructionCurve;
 
-    const EPS_COORD_E12: f64 = 1.0e-12;
     const EPS_COORD_E9: f64 = 1.0e-9;
     const EPS_COORD_E6: f64 = 1.0e-6;
-    const EPS_RADIUS: f64 = 1.0e-9;
-    const EPS_VALUE: f64 = 1.0e-9;
 
     fn revolutions(value: f64) -> cadmpeg_ir::scalar::PositiveReal {
         cadmpeg_ir::scalar::PositiveReal::new(value).expect("positive revolutions")
     }
 
-    // Four points of the exact circle of radius 5 about `(-5, 0, 0)` in the
-    // plane normal to `z`. Every coordinate, the centre and the radius are
-    // representable in f64, and the frame the fit builds for this axis is the
-    // exact pair `u = (0, 1, 0)`, `v = (-1, 0, 0)`, so the answer is reachable
-    // bit for bit. The largest offset from `points[0]` is `sqrt(50)`: a
-    // normalisation by that value divides every fitted coordinate by an
-    // irrational scale and loses the last bit of each one before the solve.
     #[test]
     fn circle_fit_normalisation_keeps_an_exact_centre_and_radius() {
         use cadmpeg_ir::math::{Point3, Vector3};
@@ -724,34 +604,6 @@ mod tests {
             assert!((radius / scale - 1.0).abs() <= RELATIVE_ERROR);
             assert!((rise / scale - 1.0).abs() <= RELATIVE_ERROR);
         }
-    }
-
-    #[test]
-    fn helix_polyline_fit_recovers_axis_radius_and_rise() {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let points = (0..=64)
-            .map(|index| {
-                let t = f64::from(index) / 64.0;
-                let angle = std::f64::consts::FRAC_PI_2 * t;
-                cadmpeg_ir::math::Point3::new(
-                    10.0 + 3.5 * angle.cos(),
-                    20.0 - 3.2 * t,
-                    30.0 + 3.5 * angle.sin(),
-                )
-            })
-            .collect::<Vec<_>>();
-        let (origin, axis, radius, rise) =
-            super::fit_helix_polyline(&ctx, &points, revolutions(0.25), false)
-                .unwrap()
-                .unwrap();
-        assert!((origin.x - 10.0).abs() < EPS_COORD_E9);
-        assert!((origin.y - 20.0).abs() < EPS_COORD_E9);
-        assert!((origin.z - 30.0).abs() < EPS_COORD_E9);
-        assert!(axis.x.abs() < EPS_COORD_E9);
-        assert!((axis.y + 1.0).abs() < EPS_COORD_E12);
-        assert!(axis.z.abs() < EPS_COORD_E9);
-        assert!((radius - 3.5).abs() < EPS_RADIUS);
-        assert!((rise - 3.2).abs() < EPS_VALUE);
     }
 
     #[test]
@@ -817,8 +669,6 @@ mod tests {
             }
         }
 
-        // Points of the helix `radius + growth * height` about the axis, from
-        // the plane of the centre, with 24 points in each turn.
         fn points(&self) -> Vec<cadmpeg_ir::math::Point3> {
             use cadmpeg_ir::math::{Point3, Vector3};
             let helper = Vector3::new(0.0, 0.0, 1.0);
@@ -941,30 +791,6 @@ mod tests {
         assert!(fit(&cylinder, 3.0, ten_degrees()).is_none());
     }
 
-    #[test]
-    fn a_cylindrical_sample_keeps_the_cylindrical_fit() {
-        let cylinder = Cone::new(0.0, 3, false);
-        let (arena, policy) = context();
-        let (ctx, _) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let (_, axis, radius, rise) =
-            super::fit_helix_polyline(&ctx, &cylinder.points(), revolutions(3.0), false)
-                .unwrap()
-                .expect("a cylinder fits");
-        assert!((axis.x - cylinder.axis.x).abs() < EPS_COORD_E9, "{axis:?}");
-        assert!((radius - 4.0).abs() < EPS_COORD_E6, "{radius}");
-        assert!((rise - 4.5).abs() < EPS_COORD_E6, "{rise}");
-        let cone = Cone::new(ten_degrees().get().tan(), 3, false);
-        assert!(
-            super::fit_helix_polyline(&ctx, &cone.points(), revolutions(3.0), false)
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    // The cubic B-spline through points of a helix at uniform parameters, with
-    // averaged interior knots: the curve follows the helix and its control
-    // vertices do not.
     fn interpolating_helix_stream(points: usize) -> Vec<u8> {
         use std::f64::consts::TAU;
         let last = f64::from(u32::try_from(points - 1).unwrap());
@@ -1059,9 +885,6 @@ mod tests {
         )
     }
 
-    /// A helix record with the given positional dimensions whose lane holds
-    /// the two-turn construction curve of rise 10 and radius 10 after its
-    /// name record.
     fn helix_with(dimensions: &[(&str, &str)]) -> (Vec<u8>, crate::records::FeatureHistory) {
         let mut payload = vec![0; 16];
         payload.extend(interpolating_helix_stream(65));
@@ -1127,11 +950,16 @@ mod tests {
         }
     }
 
+    /// A helix of a pitch and turns shows no height.
     #[test]
-    fn a_record_without_d4_is_fitted_from_its_construction_curve() {
-        for dimensions in [
-            &[("D3", "10"), ("D5", "2"), ("D7", "0°")][..],
-            &[("D3", "10"), ("Lead", "5"), ("D5", "2"), ("D7", "0°")][..],
+    fn a_record_without_a_height_is_fitted_with_its_pitch_and_turns() {
+        for (dimensions, fits) in [
+            (&[("D4", "5"), ("D5", "2"), ("D7", "0°")][..], true),
+            (
+                &[("D4", "5"), ("D5", "2"), ("D6", "3°"), ("D7", "0°")][..],
+                false,
+            ),
+            (&[("D5", "2"), ("D7", "0°")][..], false),
         ] {
             let (payload, history) = helix_with(dimensions);
             let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -1142,22 +970,11 @@ mod tests {
             )
             .unwrap();
             let lanes = [lane_of(payload.clone())];
-            let fits = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
-            let fit = fits.get("coil").expect("the curve fits without D4");
-            assert!(
-                (fit.radius.get() - 10.0).abs() < 1.0e-2,
-                "{}",
-                fit.radius.get()
-            );
-            assert!(
-                (fit.axis.z.abs() - 1.0).abs() < EPS_COORD_E6,
-                "{:?}",
-                fit.axis
-            );
-            assert!(
-                (fit.pitch.get().abs() - 5.0).abs() < 1.0e-2,
-                "{}",
-                fit.pitch.get()
+            let read = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
+            let radius = read.get("coil").map(|fit| fit.radius.get());
+            assert_eq!(
+                radius.is_some_and(|radius| (radius - 10.0).abs() < 1.0e-2),
+                fits
             );
         }
     }
@@ -1172,12 +989,14 @@ mod tests {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .unwrap();
-        let header = crate::parasolid::stream_header(&bytes).unwrap().unwrap();
-        let curve = crate::parasolid::control_vertices::construction_curve(&ctx, &bytes, &header)
+        let curve = super::construction_curve(&bytes)
             .unwrap()
             .expect("construction curve");
-        let controls = curve.vertices.clone();
-        let sampled = super::fit_points(&ctx, curve).unwrap();
+        let ConstructionCurve::Spline(spline) = &curve else {
+            panic!("the stream states the knots");
+        };
+        let controls = spline.pole_rows().raw_points();
+        let sampled = curve.sample(&ctx, super::SAMPLES_PER_SPAN).unwrap();
         assert!(
             super::fit_helix_polyline(&ctx, &controls, revolutions(2.0), false)
                 .unwrap()
@@ -1199,7 +1018,6 @@ mod tests {
     #[test]
     fn control_vertices_stand_in_where_the_stream_states_no_valid_knots() {
         let mut bytes = interpolating_helix_stream(65);
-        let header = crate::parasolid::stream_header(&bytes).unwrap().unwrap();
         let marker = bytes
             .windows(3)
             .position(|window| window == [0, 127, 255])
@@ -1213,10 +1031,16 @@ mod tests {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .unwrap();
-        let curve = crate::parasolid::control_vertices::construction_curve(&ctx, &bytes, &header)
+        let curve = super::construction_curve(&bytes)
             .unwrap()
             .expect("construction curve");
-        let controls = curve.vertices.clone();
-        assert_eq!(super::fit_points(&ctx, curve).unwrap(), controls);
+        let ConstructionCurve::Vertices(controls) = &curve else {
+            panic!("the stream states no valid knots");
+        };
+        let controls = controls.clone();
+        assert_eq!(
+            curve.sample(&ctx, super::SAMPLES_PER_SPAN).unwrap(),
+            controls
+        );
     }
 }

@@ -197,10 +197,6 @@ fn read_prefix<'a>(
     found
 }
 
-/// The prefix values of each Split feature over the lanes that name it, and
-/// the features whose lanes read different prefixes. A lane whose span yields
-/// no prefix is no evidence about the feature: only lanes that read a prefix
-/// are compared, and a field two of them disagree on is not stated.
 fn merge_prefixes<'a>(
     readings: impl IntoIterator<Item = (String, Option<SurfacePrefix<'a>>)>,
 ) -> (

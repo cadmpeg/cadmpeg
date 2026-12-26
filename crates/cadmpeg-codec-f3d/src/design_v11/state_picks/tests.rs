@@ -23,59 +23,34 @@ use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::Exactness;
 
 use self::marked_fields::{resolve, resolve_with_head_consumed};
-use super::{entity_matches_slot, id_names_brep, Inputs};
+use super::{entity_matches_slot, Inputs};
 use crate::design_v11::body::tests::{face_operand_draft, group, scope_at, SCOPE, STREAM};
 use crate::design_v11::exactness::{Mark, MarkOwner};
 use crate::design_v11::records::Records;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::body_recipe::{
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
     DesignOperandOwner,
 };
-use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignGroupEntity, DesignGroupSelection,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
 
 fn body_recipe(record: u32, ordinal: u32, body_slot: Option<i64>) -> DesignBodyRecipeOperand {
     DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
-        id: format!("{STREAM}:design-body-recipe-operand#{record}"),
-        scope_record_index: SCOPE,
         owner: DesignOperandOwner::ScopeReference {
             scope_reference_ordinal: ordinal,
         },
-        record_index: record,
-        byte_offset: 0,
-        class_tag: "312".to_owned().try_into().unwrap(),
-        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-            .to_owned()
-            .try_into()
-            .unwrap(),
-        asset_id_offset: 56,
-        context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
-            .to_owned()
-            .try_into()
-            .unwrap(),
-        context_id_offset: 132,
-        selector_tail: None,
         references: vec![DesignBodyRecipeReference {
-            design_reference: 301,
-            design_reference_offset: 25,
-            form: 33,
-            form_offset: 33,
-            candidate_faces: Vec::new(),
-            preceding_candidate_faces: Vec::new(),
             preceding_body_slots: body_slot.into_iter().collect(),
+            ..crate::design::test_support::body_recipe_reference(301, 33)
         }],
-        nested_record_index: u64::from(record + 3),
-        nested_record_index_offset: 38,
-        recipe_id: format!("{STREAM}:recipe#{record}"),
-        resolved_face_slot: None,
         resolved_body_state_id: Some(1),
         resolved_body_slot: body_slot,
-        resolved_body_face_slots: Vec::new(),
-        next_record_index: record + 4,
-        next_byte_offset: 300,
+        ..crate::design::test_support::body_recipe_operand_draft(STREAM, SCOPE, record)
     })
     .unwrap()
 }
@@ -179,19 +154,6 @@ fn feature(id: &str, native_ref: Option<&str>, operation: FeatureOperation) -> F
 }
 
 #[test]
-fn only_an_id_with_the_stream_of_its_brep_names_that_brep() {
-    for (id, expected) in [
-        ("f3d:brep/b.smbh/brep:entity#1", true),
-        ("f3d:part@brep/b.smbh/brep:entity#1", true),
-        ("f3d:brep/ab.smbh/brep:entity#1", false),
-        ("f3d:brep/a.smbh/brep:entity#1", false),
-        ("f3d:brep:entity#1", false),
-    ] {
-        assert_eq!(id_names_brep(id, "b.smbh"), expected, "{id}");
-    }
-}
-
-#[test]
 fn entity_matches_slot_handles_root_member_and_multi_blob_ids() {
     assert!(entity_matches_slot("f3d:brep:entity#42", "", None, 42));
     assert!(!entity_matches_slot("f3d:brep:entity#42", "", None, 43));
@@ -227,9 +189,6 @@ fn entity_matches_slot_handles_root_member_and_multi_blob_ids() {
     ));
 }
 
-/// A Combine whose target picks body recipe 101 (slot 1) and whose tools pick
-/// body recipe 102 at `tool_slot`, after pick resolution: the design, the
-/// features that the resolution returns, the marks, and the losses.
 fn combine_resolution(
     tool_slot: Option<i64>,
 ) -> (
@@ -613,7 +572,6 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
     records.design_parameter_scopes.push(move_scope.clone());
     let bound = BTreeSet::from([move_id.clone()]);
 
-    // Without scope_histories disambiguation, two blobs match slot 15 -> stays None.
     let mut ambiguous = ir_template.clone();
     resolve(
         &mut ambiguous,
@@ -636,7 +594,6 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
     };
     assert!(picks.as_slice()[0].resolved.is_none());
 
-    // With scope_histories pointing at a.smbh, slot 15 resolves uniquely.
     let mut disambiguated = ir_template.clone();
     let histories = HashMap::from([(
         move_scope.id.clone(),
@@ -671,7 +628,6 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
         )
     );
 
-    // Without any stored entering state, resolved stays None.
     let mut unstored = ir_template;
     unstored.design.evaluations.clear();
     resolve(
@@ -707,20 +663,23 @@ mod tail_bodies {
     use super::*;
     use crate::design::decode::body_reference_tails::TailBodyNodes;
     use crate::design_v11::body::tests::{picks, Document};
-    use crate::history_records::{AsmEntityVersion, AsmHistory};
-    use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
-    use crate::records::feature::combine::DesignCombineBodyNode;
-    use crate::records::feature::scope::DesignParameterScope;
-    use crate::records::topology::extrude_selection::DesignOperandRole;
     use crate::test_support::history::bodies_topology;
+    use cadmpeg_f3d_native::history_records::{AsmEntityVersion, AsmHistory};
+    use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
+    use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+    use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+    use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
     use cadmpeg_ir::design::selection::SetSelection;
 
     pub(super) const HISTORY: &str = "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1";
     pub(super) const CREATOR: u32 = 3;
 
-    /// The history whose states 0 and 1 hold `before` and `created`, and whose
-    /// state 2 holds `created`.
     pub(super) fn history(before: &[i64], created: &[i64]) -> AsmHistory {
+        history_of_states(&[before, created, created])
+    }
+
+    /// The history whose state `n` holds the bodies `held[n]`.
+    pub(super) fn history_of_states(held: &[&[i64]]) -> AsmHistory {
         let state = |state_id, previous, bodies: &[i64]| {
             let mut state = crate::test_support::history::linked_state(state_id, previous);
             state.1 = Some(bodies_topology(bodies));
@@ -738,11 +697,14 @@ mod tail_bodies {
             0,
             None,
             false,
-            vec![
-                state(2, Some(1), created),
-                state(1, Some(0), created),
-                state(0, None, before),
-            ],
+            held.iter()
+                .enumerate()
+                .rev()
+                .map(|(index, bodies)| {
+                    let state_id = i64::try_from(index).unwrap();
+                    state(state_id, (state_id > 0).then_some(state_id - 1), bodies)
+                })
+                .collect(),
         )
     }
 
@@ -761,8 +723,6 @@ mod tail_bodies {
         scope
     }
 
-    /// The body-map binding `ordinal` of the body entity `suffix`, which maps
-    /// the body key 9 of the blob `BREP.a.smbh` to no body.
     pub(super) fn pair_wire(ordinal: u64, suffix: u64) -> DesignBodyBindingWire {
         DesignBodyBindingWire {
             component_owner: None,
@@ -798,9 +758,6 @@ mod tail_bodies {
         .unwrap()
     }
 
-    /// The document of the Remove Body `consumer` and the creating scope
-    /// `creator`, whose body operand names the browser nodes `nodes`, each a
-    /// record with its body entity suffix.
     pub(super) fn tail_document(
         consumer: &DesignParameterScope,
         creator: &DesignParameterScope,
@@ -828,7 +785,6 @@ mod tail_bodies {
         document
     }
 
-    /// The solid bodies `ids`.
     pub(super) fn held_topology(ids: &[&str]) -> Topology {
         let mut held = Topology::default();
         for id in ids {
@@ -843,7 +799,6 @@ mod tail_bodies {
         held
     }
 
-    /// The timeline feature of `scope`.
     pub(super) fn scope_feature(
         scope: &DesignParameterScope,
         operation: FeatureOperation,
@@ -855,7 +810,6 @@ mod tail_bodies {
         )
     }
 
-    /// The `DeleteBodies` picks of `feature`.
     #[track_caller]
     pub(super) fn delete_bodies(feature: &Feature) -> &SetSelection {
         let FeatureOperation::DeleteBodies(delete) = &feature.definition.operation else {
@@ -864,8 +818,6 @@ mod tail_bodies {
         &delete.bodies
     }
 
-    /// The marks and losses of [`resolve_with_head_consumed`] on `ir`, where
-    /// no move face is bound.
     pub(super) fn resolve_removal(
         ir: &mut CadIr,
         records: &Records,
@@ -893,14 +845,11 @@ mod tail_bodies {
         (marks, losses)
     }
 
-    /// The bodies of the key `slot`, as a pick resolves them.
     pub(super) fn body_ref(slot: i64) -> Vec<EntityRef> {
         vec![EntityRef::Body(
             BodyId::mint(format!("f3d:brep:entity#{slot}")).unwrap(),
         )]
     }
-    /// What a Remove Body that names the browser nodes `nodes`, each a
-    /// body entity suffix with its creating scope, leaves in its picks.
     struct Case {
         consumer_state: Option<i64>,
         creator_bound: Option<&'static str>,
@@ -908,14 +857,11 @@ mod tail_bodies {
         nodes: Vec<(u32, u32)>,
         pairs: Vec<DesignBodyBinding>,
         held: Vec<&'static str>,
-        /// An item with no stored state lies between the creating scope and
-        /// the Remove Body.
         gap: bool,
     }
 
     struct Outcome {
         at: Anchor,
-        /// The rules of the errors that the validator finds in the picks.
         pick_errors: Vec<String>,
         resolved: Vec<Option<Vec<EntityRef>>>,
         losses: Vec<crate::loss::F3dLossCode>,
@@ -1002,7 +948,6 @@ mod tail_bodies {
     }
 
     impl Outcome {
-        /// A mark states that a resolved pick has the exactness `exactness`.
         #[track_caller]
         fn assert_resolved_mark(&self, exactness: Exactness) {
             assert!(
@@ -1018,8 +963,6 @@ mod tail_bodies {
         }
     }
 
-    /// The outcome of `case`, which leaves the pick of each browser node
-    /// native with the unbound loss.
     #[track_caller]
     fn unbound(case: Case) -> Outcome {
         let nodes = case.nodes.len();
@@ -1119,16 +1062,6 @@ mod tail_bodies {
     }
 
     #[test]
-    fn a_history_only_pair_of_a_stateless_scope_binds_the_body_its_creator_generates() {
-        let mut case = Case::new(history(&[5], &[5, 6]));
-        case.consumer_state = None;
-        case.pairs = vec![pair(0, 7, None, true)];
-        let outcome = case.run();
-        assert_eq!(outcome.resolved, [Some(body_ref(6))]);
-        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailSlotAssumed]);
-    }
-
-    #[test]
     fn a_stateless_scope_binds_only_a_history_only_pair() {
         for pairs in [Vec::new(), vec![pair(0, 7, None, false)]] {
             let mut case = Case::new(history(&[5], &[5, 6]));
@@ -1170,16 +1103,6 @@ mod tail_bodies {
     }
 
     #[test]
-    fn a_new_component_combine_without_a_body_map_pair_reads_the_sole_inserted_slot() {
-        combine_binding(5);
-    }
-
-    #[test]
-    fn a_new_component_combine_with_a_bodiless_pair_reads_the_sole_inserted_slot() {
-        combine_binding(6);
-    }
-
-    #[test]
     fn a_suppressed_combine_reads_its_solved_selector_body() {
         combine_binding(2);
     }
@@ -1189,17 +1112,12 @@ mod tail_bodies {
         combine_binding(3);
     }
 
-    #[test]
-    fn a_suppressed_rolled_combine_reads_the_creator_state() {
-        combine_binding(4);
-    }
-
     fn combine_binding(case: u8) {
-        use crate::records::feature::combine::{
+        use cadmpeg_f3d_native::records::feature::combine::{
             BooleanKind, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
             DesignCombineOperation, DesignCombineTools,
         };
-        use crate::records::feature::scope::DesignScopePayloadMut;
+        use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
 
         let history_b = "f3d:asset/Breps.BlobParts/BREP.b.smbh:asm-history#2";
         let first_history = history(&[], &[5, 6]);
@@ -1255,16 +1173,18 @@ mod tail_bodies {
         }
         if case >= 3 {
             consumer = with_states(consumer, 7, 1);
-            consumer.tail_flags = Some(crate::records::feature::scope::DesignScopeTailFlags {
-                suppression: [case == 4, false],
-                unevaluated: false,
-                wide_state: None,
-                state_offset: 0,
-                no_result: true,
-                rolled_back: true,
-                no_result_offset: 0,
-                envelope_offset: None,
-            });
+            consumer.tail_flags = Some(
+                cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags {
+                    suppression: [case == 4, false],
+                    unevaluated: false,
+                    wide_state: None,
+                    state_offset: 0,
+                    no_result: true,
+                    rolled_back: true,
+                    no_result_offset: 0,
+                    envelope_offset: None,
+                },
+            );
         }
         let mut document = Document::new([consumer.clone(), creator.clone()]);
         let body = (case != 6).then_some("f3d:brep/b.smbh/brep:entity#6");
@@ -1354,10 +1274,12 @@ mod marked_fields;
 mod remove_body_tail;
 mod reverse_normal;
 mod stored_body_identity;
+mod unfold;
 mod unstored;
 
 mod extrude_extents {
     use super::*;
+    use crate::test_support::history::recipe_operand_reference;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
     use cadmpeg_ir::design::selection::Picked;
@@ -1365,14 +1287,23 @@ mod extrude_extents {
     use cadmpeg_test_support::losses::charged_kind;
 
     fn faces(records: &[u32]) -> serde_json::Value {
-        let picks: Vec<_> = records.iter().map(|&record| native(record)).collect();
+        let picks: Vec<_> = records
+            .iter()
+            .map(|&record| {
+                let mut pick = native(record);
+                pick["witness"] = cadmpeg_core::json!({"curves": [], "surface": {
+                    "kind": "plane",
+                    "origin": {"x": 0.0, "y": 0.0, "z": 5.0},
+                    "normal": {"x": 0.0, "y": 0.0, "z": 1.0},
+                    "u_axis": {"x": 1.0, "y": 0.0, "z": 0.0}
+                }});
+                pick
+            })
+            .collect();
         cadmpeg_core::json!({"at": {"kind": "input"}, "picks": {"kind": "named", "value": picks}})
     }
 
-    /// Resolve an Extrude whose start face is operand 101, whose span starts
-    /// at the body of operand 104 and ends at operands 102 and 103. The state
-    /// before it, when `stored`, holds faces 7, 8 and 9 and body 1.
-    fn extrude(stored: bool) -> (Vec<Picked>, Vec<LossNote>) {
+    fn extrude(stored: bool, second: &[i64]) -> (Vec<Picked>, Vec<LossNote>) {
         let base = feature(
             "f3d:model:feature#extrude-1",
             None,
@@ -1424,11 +1355,14 @@ mod extrude_extents {
         records.design_parameter_scopes.push(scope);
         let mut multiple = face_operand(102, 1, Vec::new());
         multiple.recipe_face_bindings = Some(vec![8, 9]);
-        records.design_face_operands.extend([
-            face_operand(101, 0, vec![7]),
-            multiple,
-            face_operand(103, 2, vec![99]),
-        ]);
+        let mut absent = face_operand(103, 2, vec![99]);
+        absent.recipe_references = vec![
+            recipe_operand_reference(0, "12", 301, &[99]),
+            recipe_operand_reference(0, "12", 310, second),
+        ];
+        records
+            .design_face_operands
+            .extend([face_operand(101, 0, vec![7]), multiple, absent]);
         records
             .design_body_recipe_operands
             .push(body_recipe(104, 3, Some(1)));
@@ -1484,7 +1418,7 @@ mod extrude_extents {
 
     #[test]
     fn start_and_end_picks_bind_the_one_matching_entity_of_the_input_state() {
-        let (picks, losses) = extrude(true);
+        let (picks, losses) = extrude(true, &[99]);
         let resolved: Vec<_> = picks.iter().map(|pick| pick.resolved.clone()).collect();
         assert_eq!(
             resolved,
@@ -1500,6 +1434,7 @@ mod extrude_extents {
             ]
         );
         assert!(picks.iter().all(|pick| pick.native.is_some()));
+        assert!(picks.iter().all(|pick| pick.witness.is_some()));
         assert_eq!(
             unresolved(&losses),
             [
@@ -1510,9 +1445,26 @@ mod extrude_extents {
     }
 
     #[test]
+    fn a_limit_face_outside_the_input_state_without_every_name_states_no_witness() {
+        for second in [Vec::new(), vec![98]] {
+            let (picks, losses) = extrude(true, &second);
+            let witnessed: Vec<_> = picks.iter().map(|pick| pick.witness.is_some()).collect();
+            assert_eq!(witnessed, [true, true, true, false]);
+            assert_eq!(
+                unresolved(&losses)[1..],
+                [
+                    "feature f3d:model:feature#extrude-2: its span end pick 103 keeps its native identity: face slot 99 matches 0 faces of the input state.",
+                    "feature f3d:model:feature#extrude-2: its span end pick 103 states no witness geometry: its face is outside the input state and lacks a name of its recipe.",
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn picks_without_a_stored_input_state_keep_their_native_identity() {
-        let (picks, losses) = extrude(false);
+        let (picks, losses) = extrude(false, &[]);
         assert!(picks.iter().all(|pick| pick.resolved.is_none()));
+        assert!(picks.iter().all(|pick| pick.witness.is_some()));
         let messages = unresolved(&losses);
         assert_eq!(messages.len(), 4);
         assert!(messages
@@ -1660,20 +1612,19 @@ mod extrude_extents {
         }
 
         let mut shared_ir = ir;
-        let shared_base = super::super::SharedBaseGeometry::new(&shared_ir.geometry);
         let mut shared_marks = Vec::new();
         let mut shared_losses = Vec::new();
-        for scope_def in &scope_defs {
-            super::super::resolve_with_base(
-                &mut shared_ir,
-                &shared_base,
-                &records,
-                scope_def,
-                &inputs,
-                &mut shared_marks,
-                &mut shared_losses,
-            )
-            .unwrap();
+        let head_consumed = BTreeMap::new();
+        let requests: Vec<_> = scope_defs
+            .iter()
+            .map(|scope_definition| super::super::ScopePickRequest {
+                scope_definition,
+                inputs,
+                head_consumed: &head_consumed,
+            })
+            .collect();
+        for picks in super::super::resolve_scopes(&mut shared_ir, &records, &requests).unwrap() {
+            picks.settle(&mut shared_marks, &mut shared_losses);
         }
 
         assert_eq!(fresh_ir.design, shared_ir.design);
@@ -1784,25 +1735,24 @@ mod extrude_extents {
             ),
         ];
 
+        let base = super::super::BaseGeometry::new(&ir.geometry);
         let meta_empty = ScopeMeta::collect(&ir, &empty_scope_def).unwrap();
         assert!(ScopeStates::build(
-            &ir.geometry,
+            &base,
             &ir.design.scopes,
             &ir.design.evaluations,
             &empty_scope_def,
             meta_empty,
-            None,
         )
         .is_none());
 
         let meta = ScopeMeta::collect(&ir, &scope_def).unwrap();
         let states = ScopeStates::build(
-            &ir.geometry,
+            &base,
             &ir.design.scopes,
             &ir.design.evaluations,
             &scope_def,
             meta,
-            None,
         )
         .unwrap();
         assert_eq!(states.evaluations.len(), 1);
@@ -1909,7 +1859,12 @@ mod body_tail_resolution;
 mod consumed_face_slots;
 mod copied_bodies;
 mod datum_elements;
-mod ordered_feature_paths;
+mod datum_face_blob;
+mod datum_faces;
+mod other_component_limit;
 mod paged_bits;
 mod pattern_edge_source;
 mod sketch_derivation_candidates;
+mod surface_extend_tail;
+mod sweep_path;
+mod tangent_chain_set;

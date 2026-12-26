@@ -52,7 +52,6 @@ impl fmt::Display for FixtureError {
 
 impl std::error::Error for FixtureError {}
 
-/// Turns a fixture lookup or construction step into a [`FixtureError`].
 pub(crate) trait Stated<T> {
     fn stated(self, expected: &str) -> Result<T, FixtureError>;
 }
@@ -77,7 +76,6 @@ pub fn encoded_xmt(value: u32) -> Vec<u8> {
     out
 }
 
-/// Run `f` with a decode context over an empty root.
 #[cfg(test)]
 pub(crate) fn with_decode_context<T>(
     f: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,

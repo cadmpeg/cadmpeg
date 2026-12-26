@@ -21,8 +21,6 @@ fn across() -> Vector3 {
     Vector3::new(1.0, 0.0, 0.0)
 }
 
-/// The number of findings with the bend face on `geometry` and the rib at
-/// (`x`, 5, 3).
 fn off(geometry: SolvedSurfaceGeometry, x: f64) -> usize {
     let mut ir = fixture::document();
     let face = bottom(&ir);
@@ -31,7 +29,6 @@ fn off(geometry: SolvedSurfaceGeometry, x: f64) -> usize {
     ruled(&ir, RULE).len()
 }
 
-/// `geometry` placed by the affine map of `rows`.
 fn placed(geometry: SolvedSurfaceGeometry, rows: [[f64; 4]; 3]) -> SolvedSurfaceGeometry {
     let placed = PlacedSurface::try_new(Box::new(geometry), Transform::affine(rows).unwrap());
     SolvedSurfaceGeometry::Transformed(placed.unwrap())
@@ -39,7 +36,6 @@ fn placed(geometry: SolvedSurfaceGeometry, rows: [[f64; 4]; 3]) -> SolvedSurface
 
 #[test]
 fn a_stiffening_rib_point_on_a_cone_lies_on_its_bend_face() {
-    // The section at height 3 has radius 4 + 3 / 3 = 5.
     let bend = || cone(0.0, 4.0, 1.0, (1.0_f64 / 3.0).atan());
     assert_eq!(off(bend(), 10.0), 0);
     assert_eq!(off(bend(), 5.0), 1);
@@ -47,7 +43,6 @@ fn a_stiffening_rib_point_on_a_cone_lies_on_its_bend_face() {
 
 #[test]
 fn a_stiffening_rib_point_on_a_sphere_lies_on_its_bend_face() {
-    // (10, 5, 3) lies 29^0.5 from (5, 5, 5).
     let bend = || {
         let center = Point3::new(5.0, 5.0, 5.0);
         let sphere = SphereSurface::try_new(center, up(), across(), 29.0_f64.sqrt()).unwrap();
@@ -59,8 +54,6 @@ fn a_stiffening_rib_point_on_a_sphere_lies_on_its_bend_face() {
 
 #[test]
 fn a_stiffening_rib_point_on_a_torus_lies_on_its_bend_face() {
-    // The tube of radius 1 about the circle of radius 4 at height 3 holds
-    // the points 5 from the axis at that height.
     let bend = || {
         let center = Point3::new(5.0, 5.0, 3.0);
         let torus = TorusSurface::try_new(center, up(), across(), 4.0, 1.0).unwrap();
@@ -78,7 +71,6 @@ fn a_stiffening_rib_point_on_a_nurbs_surface_lies_on_its_bend_face() {
 
 #[test]
 fn a_stiffening_rib_point_on_a_rigidly_placed_surface_lies_on_its_bend_face() {
-    // The shift of 5 along x carries the cylinder's axis to (10, 5).
     let shift = [
         [1.0, 0.0, 0.0, 5.0],
         [0.0, 1.0, 0.0, 0.0],

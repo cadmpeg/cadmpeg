@@ -8,9 +8,6 @@ use cadmpeg_core::serde_erase::ErasedSerialize;
 
 type Error = serde::de::value::Error;
 
-/// Calls `visit` with each string value of `value`: a string, a char, and
-/// the name of a unit variant. Object keys, struct field names and the
-/// names of variants that carry content are not values.
 pub(super) fn string_values(
     value: &dyn ErasedSerialize,
     visit: &mut dyn FnMut(&str),

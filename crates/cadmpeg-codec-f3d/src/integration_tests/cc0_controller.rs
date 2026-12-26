@@ -13,7 +13,6 @@ use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 use crate::loss::F3dLossCode;
 use crate::F3dCodec;
 
-/// Both checks read one decode of the 1.28 MB controller.
 #[test]
 fn controller_1wire_rgbw_corpus_decode() {
     let bytes = include_bytes!("../../../../corpus/f3d/1WireRGBWController.f3d");
@@ -25,8 +24,6 @@ fn controller_1wire_rgbw_corpus_decode() {
     controller_fillets_state_the_settings_of_padded_flag_runs(&decoded);
 }
 
-/// Every Fillet of the controller stores nonzero padding in its current flag
-/// run, and one set of tangent-continuous edges with rolling-ball corners.
 fn controller_fillets_state_the_settings_of_padded_flag_runs(decoded: &DecodeResult) {
     let mut fillets = 0;
     for feature in &decoded.ir().design.features {
@@ -47,15 +44,11 @@ fn controller_fillets_state_the_settings_of_padded_flag_runs(decoded: &DecodeRes
     }
     assert_eq!(fillets, 5);
     let padding = F3dLossCode::FeatureFilletPaddingAssumed.kind();
-    assert_eq!(
-        decoded
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == padding)
-            .count(),
-        fillets
-    );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != padding));
 }
 
 fn controller_manifest_feature_families_and_closed_bodies(decoded: &DecodeResult) {

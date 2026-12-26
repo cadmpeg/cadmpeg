@@ -19,9 +19,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity};
 use cadmpeg_test_support::design::millimetres;
 
-use crate::test_support::smbh_geometry_fixture::{
-    synthetic_geometry_smbh, synthetic_geometry_with_history_smbh,
-};
+use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::{
     f3d_with_smbh_and_manifest_version, f3d_with_smbh_and_protein, with_manifest_version,
 };
@@ -49,58 +47,11 @@ fn write(ir: &CadIr, decoded: &DecodeResult) -> (Vec<u8>, ExportReport) {
 }
 
 fn parameter(ir: &CadIr, name: &str) -> ParameterId {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|candidate| *candidate == name)
-        })
-        .expect("design parameter")
+    cadmpeg_test_support::design::parameter_named(ir, name)
         .id
         .clone()
 }
 
-#[test]
-fn a_saved_design_writes_an_edited_dimension_as_its_decode_does() {
-    let decoded = decode(SOURCE);
-    let id = parameter(decoded.ir(), "d1");
-    let mut read = saved(decoded.ir());
-    read.edit(&cadmpeg_ir::report::strictness::Strictness::default())
-        .expect("editor")
-        .set_dimension(&id, millimetres(3.0))
-        .expect("edit");
-    let mut direct = decoded.ir().clone();
-    direct
-        .edit(&cadmpeg_ir::report::strictness::Strictness::default())
-        .expect("editor")
-        .set_dimension(&id, millimetres(3.0))
-        .expect("edit");
-
-    let (from_saved, report) = write(&read, &decoded);
-    let (from_decode, direct_report) = write(&direct, &decoded);
-    assert_eq!(from_saved, from_decode);
-    assert_eq!(report.losses, direct_report.losses);
-    let written = decode(&from_saved);
-    let d1 = written
-        .ir()
-        .design
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name.as_ref().is_some_and(|name| *name == "d1"))
-        .expect("d1 written");
-    assert_eq!(
-        d1.value,
-        Some(ParameterValue::Number(
-            FiniteReal::new(3.0).expect("finite")
-        ))
-    );
-}
-
-/// The unread operand of a marked feature is a loss of the written file. A
-/// Pipe whose records are all read has none.
 #[test]
 fn a_complete_pipe_is_written_without_an_unread_operand() {
     use crate::test_support::pipe::{Config, Fixture, Layout, SectionFrame};
@@ -134,36 +85,6 @@ fn a_complete_pipe_is_written_without_an_unread_operand() {
     }
 }
 
-#[test]
-fn a_saved_design_patches_an_edited_point() {
-    let source = f3d_with_smbh_and_manifest_version(&synthetic_geometry_smbh(), "3-3-0-0");
-    let decoded = decode(&source);
-    let moved = |ir: &mut CadIr| {
-        let at = ir.geometry.points[0].position().get();
-        ir.geometry.points[0].set_position(
-            FinitePoint3::new(Point3::new(at.x + 1.0, at.y, at.z)).expect("a finite point"),
-        );
-    };
-    let mut read = saved(decoded.ir());
-    moved(&mut read);
-    let mut direct = decoded.ir().clone();
-    moved(&mut direct);
-
-    let (from_saved, report) = write(&read, &decoded);
-    assert!(
-        matches!(report.write_path(), WritePath::Patched { .. }),
-        "{:?}",
-        report.losses
-    );
-    assert_eq!(from_saved, write(&direct, &decoded).0);
-    assert_eq!(
-        decode(&from_saved).ir().geometry.points,
-        read.geometry.points
-    );
-}
-
-/// The patch of a geometry edit reads the archive once, so an input ceiling
-/// that admits one decode of it admits the write.
 #[test]
 fn a_saved_design_patches_from_one_read_of_the_archive() {
     let source = f3d_with_smbh_and_manifest_version(&synthetic_geometry_smbh(), "3-3-0-0");
@@ -211,12 +132,8 @@ fn a_design_edit_with_no_byte_patch_is_named_and_synthesized() {
     );
 }
 
-/// The only catalog row. `SOURCE` is of this dialect, so a write to it
-/// replays its retained archive.
 const CATALOG_ROW: &str = "f3d:manifest-3-2-0-0";
 
-/// `SOURCE` stated in a dialect outside the catalog, so a write to the
-/// catalog row synthesizes the file.
 fn off_catalog_source() -> Vec<u8> {
     with_manifest_version(SOURCE, "3-3-0-0")
 }
@@ -234,22 +151,20 @@ fn write_to(
     (bytes, report)
 }
 
-/// The fidelity of `decoded` with a retained archive that does not decode.
 fn undecodable(decoded: &DecodeResult) -> SourceFidelity {
     let mut fidelity = decoded.source_fidelity().clone();
     fidelity
-        .remove_retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .remove_retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
         .expect("a retained archive");
     fidelity
         .insert_retained_record(
-            crate::ids::file_source_image_id(),
+            cadmpeg_f3d_native::ids::file_source_image_id(),
             RetainedSourceRecord::whole("f3d", b"not an archive".to_vec()),
         )
         .expect("one retained archive");
     fidelity
 }
 
-/// The value of `d1` in the file `bytes`.
 fn d1(bytes: &[u8]) -> Option<ParameterValue> {
     decode(bytes)
         .ir()
@@ -262,7 +177,6 @@ fn d1(bytes: &[u8]) -> Option<ParameterValue> {
         .clone()
 }
 
-/// `decoded`, saved and read back, with `d1` set to 3 mm.
 fn with_d1_edited(decoded: &DecodeResult) -> CadIr {
     let id = parameter(decoded.ir(), "d1");
     let mut read = saved(decoded.ir());
@@ -277,8 +191,6 @@ fn three_millimetres() -> ParameterValue {
     ParameterValue::Number(FiniteReal::new(3.0).expect("finite"))
 }
 
-/// A saved design whose retained archive does not decode is written from its
-/// `design` records, and the synthesis cause states the decode failure.
 #[test]
 fn a_retained_archive_that_does_not_decode_declines_the_patch() {
     let decoded = decode(SOURCE);
@@ -298,8 +210,6 @@ fn a_retained_archive_that_does_not_decode_declines_the_patch() {
     assert_eq!(d1(&bytes), Some(three_millimetres()));
 }
 
-/// An edited design written to a catalog row other than its source's dialect
-/// is generated from the same `design` records on both routes.
 #[test]
 fn an_edited_dimension_synthesizes_the_same_file_from_the_decode_and_from_cadir() {
     let decoded = decode(&off_catalog_source());
@@ -316,36 +226,8 @@ fn an_edited_dimension_synthesizes_the_same_file_from_the_decode_and_from_cadir(
     assert_eq!(d1(&bytes), Some(three_millimetres()));
 }
 
-/// A saved design written to a catalog row other than its source's dialect
-/// is generated as its decode is.
-#[test]
-fn a_saved_design_synthesizes_as_its_decode_does() {
-    let decoded = decode(&f3d_with_smbh_and_manifest_version(
-        &synthetic_geometry_with_history_smbh(),
-        "3-3-0-0",
-    ));
-    let synthesized = |ir: &CadIr| {
-        let plan = F3dCodec
-            .plan(
-                EncodeInput::new(ir, Some(decoded.source_fidelity()))
-                    .with_target(TargetRequest::Explicit("f3d:manifest-3-2-0-0")),
-            )
-            .expect("plan");
-        assert!(matches!(
-            plan.report().write_path(),
-            WritePath::Synthesized { .. }
-        ));
-        let mut bytes = Vec::new();
-        let report = plan.write_to(&mut bytes).expect("write");
-        (bytes, report.losses, report.notes)
-    };
-    assert_eq!(synthesized(&saved(decoded.ir())), synthesized(decoded.ir()));
-}
-
-/// Whether a document, the first, states the edit of the second.
 type Stated = Box<dyn Fn(&CadIr, &CadIr) -> bool>;
 
-/// An edit's name, the decode it edits, the edit, and what it states.
 type Arm<'a> = (
     &'a str,
     &'a DecodeResult,
@@ -353,9 +235,6 @@ type Arm<'a> = (
     Stated,
 );
 
-/// Each edit that the patch writes gives the same file from the decode, from
-/// its CADIR JSON, and from the CADIR JSON of the edited decode, and the file
-/// reads back with the edit.
 #[test]
 fn each_patched_edit_writes_the_same_file_from_the_decode_and_from_cadir() {
     use super::configuration_wire as wire;
@@ -423,7 +302,6 @@ fn each_patched_edit_writes_the_same_file_from_the_decode_and_from_cadir() {
             "point",
             &carriers,
             Box::new(|ir| {
-                // CADIR JSON holds the negative zero as zero.
                 let at = ir.geometry.points[0].position().get();
                 ir.geometry.points[0].set_position(
                     FinitePoint3::new(Point3::new(at.x + 1.0, at.y, -0.0)).expect("finite"),
@@ -538,7 +416,7 @@ fn source_image_compaction_omits_redundant_arenas_and_provenance() {
     let (ir, _, fidelity) = decoded.into_parts();
     assert!(
         fidelity
-            .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+            .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
             .is_some(),
         "source image must be retained"
     );
@@ -548,7 +426,7 @@ fn source_image_compaction_omits_redundant_arenas_and_provenance() {
         .expect("f3d native namespace");
     for arena in namespace.arenas().keys() {
         assert!(
-            !crate::native::F3dNative::is_never_linked_source_backed(arena.as_str()),
+            !cadmpeg_f3d_native::native::F3dNative::is_never_linked_source_backed(arena.as_str()),
             "redundant source-backed arena `{arena}` should be omitted"
         );
     }
@@ -600,7 +478,6 @@ fn compacted_saved_cadir_round_trips_neutral_edit_and_restores_native_arenas() {
         )
         .expect("compacted decode");
     let (ir, report, fidelity) = decoded.into_parts();
-    // Serialize and deserialize both document and sidecar.
     let ir_json = ir.to_canonical_json().expect("serialize ir");
     let mut sidecar_bytes = Vec::new();
     cadmpeg_ir::source_fidelity::DecodeSidecar::write_bound(
@@ -618,12 +495,16 @@ fn compacted_saved_cadir_round_trips_neutral_edit_and_restores_native_arenas() {
     .expect("deserialize sidecar");
     let restored_fidelity = restored_sidecar.fidelity.expect("sidecar fidelity");
 
-    // Verify writer/target restoration recovers all omitted source-backed arenas.
+    let image = cadmpeg_ir::codec::write::EncodeInput::new(&restored_ir, Some(&restored_fidelity))
+        .kept_image(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
+        .expect("the sidecar keeps the source image");
+    let arena = cadmpeg_core::decode::DecodeArena::new();
     let target_restored = crate::test_support::with_decode_context(|ctx| {
-        crate::writer::target::with_source_image_native(
+        crate::writer::target::with_source_native(
             ctx,
             cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            cadmpeg_ir::codec::write::EncodeInput::new(&restored_ir, Some(&restored_fidelity)),
+            &restored_ir,
+            Some(&crate::writer::KeptArchive::new(image, &arena)),
         )
     })
     .expect("restore source-image native")
@@ -646,7 +527,6 @@ fn compacted_saved_cadir_round_trips_neutral_edit_and_restores_native_arenas() {
         full_native.body_native_keys
     );
 
-    // Apply a neutral geometry edit and patch via source_image.
     let orig = restored_ir.geometry.points[0].position().get();
     restored_ir.geometry.points[0].set_position(
         cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(

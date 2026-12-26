@@ -6,6 +6,7 @@
 
 use super::test_bytes::{shifted_f64_bytes, transmit_preamble, zlib_compress};
 use cadmpeg_core::bytes::find;
+use cadmpeg_test_support::bytes::push_fields;
 
 pub(crate) fn segment_index_payload() -> Vec<u8> {
     let mut payload = Vec::new();
@@ -16,8 +17,6 @@ pub(crate) fn segment_index_payload() -> Vec<u8> {
     payload
 }
 
-/// Append the zlib stream of a transmit preamble that carries `description`,
-/// and record the stream length in the four bytes at `length_at`.
 fn push_compressed_preamble(payload: &mut Vec<u8>, length_at: usize, description: &str) {
     let compressed = zlib_compress(&transmit_preamble(description, "SCH_test"));
     payload[length_at..length_at + 4]
@@ -42,8 +41,6 @@ fn grow_section_len(bytes: &mut [u8], start: usize, by: usize) {
     field.copy_from_slice(&(len + u32::try_from(by).expect("fixture length")).to_be_bytes());
 }
 
-/// Append an offset `store`, rebasing its first `offset_count` offsets from the
-/// store to `payload`.
 fn append_rebased_store(payload: &mut Vec<u8>, mut store: Vec<u8>, offset_count: usize) {
     let base = u32::try_from(payload.len()).expect("fixture value fits u32");
     let index_start = 8 + 1 + b"UGS::ModlFeature".len() + 1;
@@ -55,7 +52,6 @@ fn append_rebased_store(payload: &mut Vec<u8>, mut store: Vec<u8>, offset_count:
     payload.extend_from_slice(&store);
 }
 
-/// `header`, then `section`, then an offset store over `store_records`.
 fn composed_payload(header: &[u8], section: &[u8], store_records: &[&[u8]]) -> Vec<u8> {
     let mut payload = header.to_vec();
     payload.extend_from_slice(section);
@@ -162,9 +158,7 @@ pub(crate) fn segment_om_record_area_payload() -> Vec<u8> {
 
 pub(crate) fn segment_om_record_area_with_state_counter_map() -> Vec<u8> {
     let mut payload = segment_om_record_area_payload();
-    payload.extend_from_slice(&[
-        0x05, 0x01, 0x83, 0x20, 0x01, 0x02, 0x4e, 0x05, 0x02, 0x90, 0x12, 0x34, 0x03, 0x04, 0x4e,
-    ]);
+    push_fields(&mut payload, "05 01 83 20 01 02 4e 05 02 90 12 34 03 04 4e");
     grow_section_len(&mut payload, 32, 15);
     payload
 }
@@ -255,8 +249,6 @@ pub(crate) fn segment_om_record_area_with_input_store_payload() -> Vec<u8> {
     payload
 }
 
-/// Append one feature-history operation record (label header + object-index
-/// slots + typed payload) to a record area under construction.
 fn push_feature_operation(bytes: &mut Vec<u8>, object_indices: &[u8], label: &str, payload: &[u8]) {
     const HEADER: &[u8] = &[
         0x80, 0xcd, 0x01, 0x04, 0x01, 0x2f, 0xa4, 0x7a, 0xe1, 0x47, 0xae, 0x14, 0x7b, 0xff, 0xff,
@@ -270,9 +262,6 @@ fn push_feature_operation(bytes: &mut Vec<u8>, object_indices: &[u8], label: &st
     bytes.extend_from_slice(payload);
 }
 
-/// A feature-history (`UGS::FEATURE_RECORD`) size-framed OM section whose record
-/// area packs the supplied operations. `operations` is `(object_index_slots,
-/// label, typed_payload)`.
 pub(crate) fn composed_feature_history_section(operations: &[(&[u8], &str, Vec<u8>)]) -> Vec<u8> {
     composed_feature_history_section_with_classes(operations, &[])
 }
@@ -287,8 +276,6 @@ pub(crate) fn composed_feature_history_section_with_classes(
             .windows(4)
             .any(|bytes| bytes == [0x97, 0x75, 0x01, 0x02])
     }) {
-        // Synthetic body writes use one-based class index 16.
-        // Keep the two existing declarations first, then complete their owner registry.
         let member = find(&bytes, b"m_target").unwrap() - 1;
         let mut classes = Vec::new();
         for ordinal in 3..=16 {
@@ -358,9 +345,7 @@ pub(crate) fn composed_feature_history_section_with_classes(
         &(u32::try_from(record_area).expect("fixture value fits u32")).to_le_bytes(),
     );
     bytes.resize(record_area, 0);
-    bytes.extend_from_slice(&13u32.to_le_bytes());
-    bytes.extend_from_slice(&14u32.to_le_bytes());
-    bytes.extend_from_slice(&44u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:13 u32:14 u32:44");
     bytes.extend_from_slice(b"\x05\x01\x0eNX 2027.3102\0");
     for (slots, label, payload) in operations {
         push_feature_operation(&mut bytes, slots, label, payload);
@@ -370,9 +355,6 @@ pub(crate) fn composed_feature_history_section_with_classes(
     bytes
 }
 
-/// An offset-store indexed OM section carrying `records` as its object-id-less
-/// data blocks. The single product record lives in the control block (index 0)
-/// so the section validates; `records[i]` resolves to `block#{i + 1}`.
 fn composed_offset_store(records: &[&[u8]]) -> Vec<u8> {
     let mut bytes = vec![0xaa; 8];
     let class_name = b"UGS::ModlFeature";
@@ -401,8 +383,6 @@ fn composed_offset_store(records: &[&[u8]]) -> Vec<u8> {
     bytes
 }
 
-/// Compose a `UG_PART` payload: segment-index header, one feature-history section
-/// with `operations`, and one appended offset store carrying `store_records`.
 pub(crate) fn composed_feature_history_payload(
     operations: &[(&[u8], &str, Vec<u8>)],
     store_records: &[&[u8]],
@@ -410,8 +390,6 @@ pub(crate) fn composed_feature_history_payload(
     composed_feature_history_payload_with_classes(operations, &[], store_records)
 }
 
-/// Compose a `UG_PART` payload with additional class declarations in the
-/// feature-history OM section.
 pub(crate) fn composed_feature_history_payload_with_classes(
     operations: &[(&[u8], &str, Vec<u8>)],
     extra_classes: &[&str],
@@ -424,12 +402,6 @@ pub(crate) fn composed_feature_history_payload_with_classes(
     )
 }
 
-/// Compose the same payload under a segment index with twenty-one
-/// feature-history links, one more than the stable sort sorts without scratch.
-///
-/// The first link addresses the operation section. The other twenty address an
-/// operation-free feature-history section appended after the offset store, so
-/// every route yields the records it yields for the plain payload.
 pub(crate) fn composed_feature_history_payload_over_sort_scratch(
     operations: &[(&[u8], &str, Vec<u8>)],
     store_records: &[&[u8]],
@@ -443,8 +415,6 @@ pub(crate) fn composed_feature_history_payload_over_sort_scratch(
     payload
 }
 
-/// Wrap one feature-history `section` under the segment index of
-/// [`composed_feature_history_payload_over_sort_scratch`].
 pub(crate) fn feature_history_section_over_sort_scratch(section: &[u8]) -> Vec<u8> {
     let mut payload = over_sort_scratch_header(section.len());
     payload.extend_from_slice(section);
@@ -452,9 +422,6 @@ pub(crate) fn feature_history_section_over_sort_scratch(section: &[u8]) -> Vec<u
     payload
 }
 
-/// Segment index whose first link addresses the section that follows it and
-/// whose other twenty links address the operation-free section `body_len`
-/// bytes after that section starts.
 fn over_sort_scratch_header(body_len: usize) -> Vec<u8> {
     const ROWS: u32 = 8;
     let header_len = ROWS * 12;
@@ -474,7 +441,6 @@ fn over_sort_scratch_header(body_len: usize) -> Vec<u8> {
     header
 }
 
-/// Compose a feature-history payload with two anchored state-journal groups.
 pub(crate) fn composed_feature_history_payload_with_state_journal() -> Vec<u8> {
     let input_slots: &'static [u8] = &[1, 0xff, 0xff, 0xff];
     let mut section =
@@ -511,17 +477,6 @@ type ComposedInputs = (
 /// descriptor in `block5`, joining them through `datum_plane_csys_identity_uses`.
 const COMPOSED_DESCRIPTOR_IDENTITY: &[u8] = b"0123456789abcde0123456789abcde0";
 
-/// Build the operation list and six offset-store data blocks for the composed
-/// feature-history fixture.
-///
-/// - block1+block2 form a two-block offset-store named point `Point7`;
-/// - block3 carries the shared datum payload and descriptor identity;
-/// - block6+block4 carry rich sketch geometry (named points, scalar fields,
-///   coordinate and fixed pairs).
-///
-/// Operations: `SKETCH` referencing the named point (object indices 1,2),
-/// `SKETCH` referencing the geometry (6,4), `DATUM_CSYS` (eight refs to 3) and
-/// `DATUM_PLANE`.
 pub(super) fn composed_feature_history_inputs() -> ComposedInputs {
     let sketch_named = vec![
         0x01, 0x00, 0x01, 0x02, 0xf0, 0x01, 0x00, 0x00, 0xf0, 0x02, 0x01, 0x00, 0x00, 0x00,
@@ -536,14 +491,11 @@ pub(super) fn composed_feature_history_inputs() -> ComposedInputs {
         datum_csys.extend_from_slice(&[0xf0, 0x03]);
     }
     datum_csys.extend_from_slice(&[0x01, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00]);
-    // Single-reference datum-plane branch: descriptor index 5 (block5, a 40-byte
-    // descriptor) and object index 3 (block3, the object payload).
     let datum_plane = vec![
         0x22, 0x00, 0x00, 0x01, 0x00, 0x01, 0x02, 0x23, 0x01, 0x02, 0x05, 0x01, 0xf0, 0x03, 0x00,
         0x14, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00,
     ];
 
-    // Object indices do not resolve; only the leading reference/header arenas populate.
     let point = b"\x72\x00\x00\x01\x00\x00\x00\xf1\x1c\x8f\x00\xff\xff\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x0d\x01\x02\x01\x00\x00\x00\x89\x02\x01\x01\x01\x00\xa5\x57\x95\x01\x00\x00\xff\x02\xc0\x1f\xff\xfd\x01\x00\x00\x01\x01\x01\x03\x02\x01\x01\x01\x00\x00\x00\x00\x00\xaa".to_vec();
     let draft = {
         let prefix = b"\x67\x00\x00\x01\x00\x2f\xa4\x7a\xe1\x47\xae\x14\x7b\x03\xff\xff\xff\xff\xff\xff\xff\xff\x01\x03\x80\x94\x82\x49".as_slice();
@@ -566,14 +518,10 @@ pub(super) fn composed_feature_history_inputs() -> ComposedInputs {
         for value in 1..=18u8 {
             payload.extend([0xf0, value]);
         }
-        payload.extend([0x01, 0xf1, 0x01, 0x00]);
-        payload.extend([0xff; 11]);
-        payload.extend([0; 4]);
+        push_fields(&mut payload, "01 f1 01 00 ff*11 00*4");
         payload
     };
     let projected_curve = projected_curve_payload();
-    // SIMPLE HOLE: two identical scalar runs, each followed by two block-reference
-    // tokens, then a canonical `Hole_...` template string.
     let simple_hole = {
         let mut payload = Vec::new();
         payload.extend_from_slice(&shifted_f64_bytes(508.0));
@@ -610,78 +558,58 @@ pub(super) fn composed_feature_history_inputs() -> ComposedInputs {
         (&[3, 0xff, 0xff, 0xff], "SIMPLE HOLE", simple_hole),
     ];
 
-    // Two-block offset-store named point `Point7` (leading name + scalar in
-    // block1, the second scalar in block2).
     let mut block1: Vec<u8> = Vec::new();
     block1.extend_from_slice(&[0x03, 0x08]);
     block1.extend_from_slice(b"Point7");
-    block1.push(0x00);
-    block1.extend_from_slice(&[
-        0x50, 0x59, 0x66, 0x58, 0x00, 0x30, 0x4c, 0x93, 0x33, 0x33, 0x33, 0x33, 0x07,
-    ]);
+    push_fields(&mut block1, "00 50 59 66 58 00 30 4c 93 33 33 33 33 07");
     let block2: Vec<u8> = vec![
         0x50, 0x59, 0x66, 0x59, 0x00, 0x31, 0x4c, 0x93, 0x33, 0x33, 0x33, 0x33, 0x07,
     ];
 
-    // Shared compatibility payload across block3 and the datum feature lanes.
     let mut block3: Vec<u8> = Vec::new();
-    // Point1: payload-leading name plus two PYf scalar fields.
     block3.extend_from_slice(&[0x03, 0x08]);
     block3.extend_from_slice(b"Point1");
-    block3.push(0x00);
-    block3.extend_from_slice(&[
-        0x50, 0x59, 0x66, 0x58, 0x00, 0x30, 0x4c, 0x93, 0x33, 0x33, 0x33, 0x33, 0x07,
-    ]);
-    block3.extend_from_slice(&[
-        0x50, 0x59, 0x66, 0x59, 0x00, 0x31, 0x4c, 0x93, 0x33, 0x33, 0x33, 0x33, 0x07,
-    ]);
-    // Point2: 66-form name plus one legacy signed Q1.55 fixed pair (no scalars).
+    push_fields(
+        &mut block3,
+        "00 50 59 66 58 00 30 4c 93 33 33 33 33 07 50 59 66 59 00 31 4c 93 33 33 33 33 07",
+    );
     block3.extend_from_slice(&[0x66, 0x32, 0x03, 0x08]);
     block3.extend_from_slice(b"Point2");
     block3.push(0x00);
     let point2_discriminator = [0x04, 0xe0, 0x48, 0x0e, 0x02, 0x03, 0x80, 0x84];
     let point2_offset = block3.len();
     block3.extend_from_slice(&point2_discriminator);
-    block3.extend_from_slice(&[
-        0x30, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0xc0, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00,
-    ]);
-    // Point3: 66-form name closing Point2's named-record interval.
+    push_fields(
+        &mut block3,
+        "30 40 00 00 00 00 00 00 00 30 c0 00 00 00 00 00 00",
+    );
     block3.extend_from_slice(&[0x66, 0x32, 0x03, 0x08]);
     block3.extend_from_slice(b"Point3");
     block3.push(0x00);
-    // Coordinate pair (object_payload_scalar_pairs SHORT discriminator).
     block3.extend_from_slice(&[
         0x08, 0x02, 0x03, 0x01, 0x03, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86, 0x02, 0x00, 0x03,
         0x30, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0xc0, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00,
     ]);
-    // The 0b branch remains in its legacy form in block3. The sketch operation
-    // addresses block6, where the clone uses the sketch-specific shifted-f64 form.
     let sketch_branch_discriminator = [
         0x0b, 0x02, 0x03, 0x01, 0x03, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86, 0x02, 0x00, 0x03,
     ];
     let sketch_branch_offset = block3.len();
     block3.extend_from_slice(&sketch_branch_discriminator);
-    block3.extend_from_slice(&[
-        0x30, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0xc0, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00,
-    ]);
-    // datum_plane object scalar pair (6d 00 f0 + coordinate discriminator).
-    block3.extend_from_slice(&[0x6d, 0x00, 0xf0]);
-    block3.extend_from_slice(&[
-        0x08, 0x02, 0x03, 0x01, 0x03, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86, 0x02, 0x00, 0x03,
-        0x30, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0xc0, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00,
-    ]);
-    // datum_csys descriptor identity: a maximal 31-char hex run bounded by nulls.
+    push_fields(
+        &mut block3,
+        "30 40 00 00 00 00 00 00 00 30 c0 00 00 00 00 00 00",
+    );
+    push_fields(
+        &mut block3,
+        "6d 00 f0 08 02 03 01 03 01 c0 45 04 00 80 86 02 00 03 30 40 00 00 00 00 00 00 00 30 \
+             c0 00 00 00 00 00 00",
+    );
     block3.push(0x00);
     block3.extend_from_slice(COMPOSED_DESCRIPTOR_IDENTITY);
     block3.push(0x00);
     let block4: Vec<u8> = vec![0x00];
 
-    // The sketch operation addresses this independent clone. Patch only its
-    // two sketch fixed-pair branches; block3 remains the datum fixture.
     let mut block6 = block3.clone();
     for (offset, value) in [
         (
@@ -704,13 +632,12 @@ pub(super) fn composed_feature_history_inputs() -> ComposedInputs {
         block6[offset..offset + 8].copy_from_slice(&value);
     }
 
-    // block5: a 40-byte datum-plane descriptor block sharing the CSYS identity.
     let mut block5: Vec<u8> = Vec::new();
-    block5.extend_from_slice(COMPOSED_DESCRIPTOR_IDENTITY); // hex identity (31)
-    block5.extend_from_slice(b"?A"); // delimiter + form marker
-    block5.push(0x03); // compact schema index
-    block5.extend_from_slice(&[0xff, 0x02, 0x01]); // fixed separator
-    block5.extend_from_slice(b"DPd"); // graphic label; pads block to 40 bytes
+    block5.extend_from_slice(COMPOSED_DESCRIPTOR_IDENTITY);
+    block5.extend_from_slice(b"?A");
+    block5.push(0x03);
+    block5.extend_from_slice(&[0xff, 0x02, 0x01]);
+    block5.extend_from_slice(b"DPd");
     assert_eq!(block5.len(), 40);
 
     (operations, block1, block2, block3, block4, block5, block6)
@@ -720,8 +647,6 @@ pub(crate) fn indexed_om_section() -> Vec<u8> {
     indexed_om_section_with_expression_tail(&[])
 }
 
-/// [`indexed_om_section`] with `tail` appended to the expression record after
-/// its reference to the root record.
 pub(crate) fn indexed_om_section_with_expression_tail(tail: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0xaa; 32];
     let base = 8usize;
@@ -777,8 +702,6 @@ pub(crate) fn indexed_om_section_with_expression_tail(tail: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// An offset-store indexed OM section that declares `UGS::ModlFeature`: the
-/// index of the control block, two records and the end, then those bytes.
 fn offset_store_section(control: &[u8], first: &[u8], second: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0xaa; 8];
     let class_name = b"UGS::ModlFeature";
@@ -806,7 +729,6 @@ fn offset_store_section(control: &[u8], first: &[u8], second: &[u8]) -> Vec<u8> 
     bytes
 }
 
-/// A record that states the expression `length: 25` in millimeters.
 fn length_expression_record() -> Vec<u8> {
     let text = b"(Number [mm]) length: 25; ";
     let mut record = vec![0x04, 0x00, 0x2a, 0x02, 0x0b];
@@ -824,11 +746,6 @@ pub(crate) fn offset_only_indexed_om_section() -> Vec<u8> {
     offset_only_indexed_om_section_with_control(&[0, 0, 0, 0, 0, 1, 0, 0])
 }
 
-/// An offset-store indexed OM section whose control block is replaced by
-/// `control_block`. The first record remains the single supported product
-/// record (so the section validates), leaving the control block free to carry
-/// persistent-handle references or an index-value array for the
-/// `data_block_control_*` extractors.
 pub(crate) fn offset_only_indexed_om_section_with_control(control_block: &[u8]) -> Vec<u8> {
     offset_store_section(
         control_block,
@@ -837,45 +754,29 @@ pub(crate) fn offset_only_indexed_om_section_with_control(control_block: &[u8]) 
     )
 }
 
-/// An offset-store indexed OM section whose single product record lives inside
-/// the control block, preceded by a zero-prefixed aligned index-value array.
-/// The two column records carry no product marker, so the section still holds
-/// exactly one product record and `data_block_control_index_values` decodes the
-/// array.
 pub(crate) fn offset_only_indexed_om_section_with_index_values() -> Vec<u8> {
     let mut control = Vec::new();
-    control.extend_from_slice(&[0, 0]); // two-byte zero prefix
+    control.extend_from_slice(&[0, 0]);
     control.extend_from_slice(&7u32.to_le_bytes());
     control.extend_from_slice(&0x1020u32.to_le_bytes());
-    control.extend_from_slice(b"\x04\x01\x0eNX 2027.3102\0"); // the one product record
+    control.extend_from_slice(b"\x04\x01\x0eNX 2027.3102\0");
 
-    // Two column records, neither with a product marker.
     offset_store_section(&control, &[0xbb; 12], &[0xcc; 12])
 }
 
-/// An offset-store indexed OM section whose first (object-id-less) record is an
-/// offset-store named point (`Point7` with two `57.15` scalars). The single
-/// product record lives in the control block so the section validates while the
-/// column records carry the point payload.
 pub(crate) fn offset_only_indexed_om_section_with_named_point() -> Vec<u8> {
     let mut named_point = vec![
         0x03, 0x08, b'P', b'o', b'i', b'n', b't', b'7', 0x00, 0x50, 0x59, 0x66, 0x58, 0x00, 0x30,
         0x4c, 0x93, 0x33, 0x33, 0x33, 0x33, 0x07,
     ];
-    named_point.extend_from_slice(&[
-        0x45, 0x04, 0x00, 0x50, 0x59, 0x66, 0x58, 0x00, 0x30, 0x4c, 0x93, 0x33, 0x33, 0x33, 0x33,
-        0x07,
-    ]);
+    push_fields(
+        &mut named_point,
+        "45 04 00 50 59 66 58 00 30 4c 93 33 33 33 33 07",
+    );
 
-    offset_store_section(
-        b"\x04\x01\x0eNX 2027.3102\0", // product record in control block
-        &named_point,
-        &[0xbb; 8], // trailing column record, no point payload
-    )
+    offset_store_section(b"\x04\x01\x0eNX 2027.3102\0", &named_point, &[0xbb; 8])
 }
 
-/// The global-variable table marker, then one counted expression string for
-/// each of `texts`.
 pub(crate) fn global_variable_expressions(texts: &[&[u8]]) -> Vec<u8> {
     let mut bytes = b"hostglobalvariables".to_vec();
     for text in texts {
@@ -914,9 +815,7 @@ pub(crate) fn size_framed_om_section() -> Vec<u8> {
         bytes.extend_from_slice(name);
         bytes.push(code);
         if index == 0 {
-            bytes.extend_from_slice(&[
-                0x81, 0x21, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x06,
-            ]);
+            push_fields(&mut bytes, "81 21 01 23 45 67 89 ab cd ef 06");
         }
     }
     for (name, code, suffix) in [
@@ -950,9 +849,7 @@ pub(crate) fn size_framed_audit_trail_section_with_record_area() -> Vec<u8> {
         bytes.extend_from_slice(name);
         bytes.push(code);
         if index == 0 {
-            bytes.extend_from_slice(&[
-                0x81, 0x21, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x06,
-            ]);
+            push_fields(&mut bytes, "81 21 01 23 45 67 89 ab cd ef 06");
         }
     }
     for (name, code, suffix) in [
@@ -970,9 +867,7 @@ pub(crate) fn size_framed_audit_trail_section_with_record_area() -> Vec<u8> {
         &(u32::try_from(record_area).expect("fixture value fits u32")).to_le_bytes(),
     );
     bytes.resize(record_area, 0);
-    bytes.extend_from_slice(&13u32.to_le_bytes());
-    bytes.extend_from_slice(&14u32.to_le_bytes());
-    bytes.extend_from_slice(&44u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:13 u32:14 u32:44");
     bytes.extend_from_slice(b"\x05\x01\x0eNX 2027.3102\0");
     bytes.extend_from_slice(&[
         0x41, 0x00, 0x03, 0x05, 0x01, 0x04, 0x00, 0x04, 0x02, 0x13, 0xe0, 0x65, 0x53, 0x4d, 0x20,
@@ -991,9 +886,7 @@ pub(crate) fn size_framed_om_section_with_record_area() -> Vec<u8> {
         &(u32::try_from(record_area).expect("fixture value fits u32")).to_le_bytes(),
     );
     bytes.resize(record_area, 0);
-    bytes.extend_from_slice(&13u32.to_le_bytes());
-    bytes.extend_from_slice(&14u32.to_le_bytes());
-    bytes.extend_from_slice(&44u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:13 u32:14 u32:44");
     bytes.extend_from_slice(b"\x05\x01\x0eNX 2027.3102\0feature-records\x80\xcd\x01\x04\x01\x2f\xa4\x7a\xe1\x47\xae\x14\x7b\xff\xff\x01\x82\x40\x90\x17\xd3\xff\x03\x07UNITE\0\x31\x00\x00\x01\x00\x14\x2f\xa4\x7a\xe1\x47\xae\x14\x7b\x03\x00\x00\xe0\x7f\xff\xff\xff\x01\x01\x01\x02\x90\x19\x42\x00\x01\x03\x90\x19\x4c\x7f\x00\x01\x02\x10\x90\x19\x42\xff");
     let payload_len = u32::try_from(bytes.len() - 16).expect("fixture value fits u32");
     bytes[8..12].copy_from_slice(&payload_len.to_be_bytes());
@@ -1017,16 +910,13 @@ pub(crate) fn size_framed_om_section_with_repeated_operations(count: usize) -> V
     bytes
 }
 
-/// One complete N=2 projected storage lane from the byte contract.
 pub(crate) fn projected_curve_payload() -> Vec<u8> {
     let mut bytes = vec![4, 0, 0, 1, 0, 0, 0];
     bytes.extend_from_slice(&shifted_f64_bytes(4.0e-5));
-    bytes.extend([0, 0, 0, 1, 2, 0x80, 0x57, 0xff, 1, 2, 5]);
-    bytes.extend([
-        0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0, 0, 1, 1, 0xff, 0xff, 1, 1, 1, 0, 0,
-    ]);
-    bytes.extend([
-        1, 2, 0xf1, 2, 0xc8, 0xf1, 2, 0xc9, 0x80, 0x57, 0, 2, 1, 0xf1, 2, 0xca, 0xff, 1, 2, 2, 0x7d,
-    ]);
+    push_fields(
+        &mut bytes,
+        "00 00 00 01 02 80 57 ff 01 02 05 00 00 01 00 00 00 00 00 00 00 00 ff 00 00 01 01 ff \
+             ff 01 01 01 00 00 01 02 f1 02 c8 f1 02 c9 80 57 00 02 01 f1 02 ca ff 01 02 02 7d",
+    );
     bytes
 }

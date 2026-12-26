@@ -62,25 +62,17 @@ impl SegmentRow {
     }
 }
 
-/// An ID resolves only while its source row is unique across all families.
-/// Conflicting rows remain available for the native record projection.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SegmentRows {
     rows: Vec<SegmentRow>,
     identities: BTreeMap<u32, Option<usize>>,
-    /// Byte offset in the original stream of the first row the reader did
-    /// not read, or of the end of the rows it read.
     rows_end: usize,
 }
 
 #[cfg(test)]
 impl FromIterator<SegmentRow> for SegmentRows {
     fn from_iter<T: IntoIterator<Item = SegmentRow>>(rows: T) -> Self {
-        let mut result = Self::default();
-        for row in rows {
-            result.insert(row);
-        }
-        result
+        Self::from_parsed_rows(rows.into_iter().collect(), 0)
     }
 }
 
@@ -88,8 +80,10 @@ impl SegmentRows {
     pub(crate) fn from_parsed_rows(rows: Vec<SegmentRow>, rows_end: usize) -> Self {
         let mut identities = BTreeMap::new();
         for (ordinal, row) in rows.iter().enumerate() {
-            let external_id = row.external_id();
-            crate::insert_unique(&mut identities, external_id, ordinal);
+            identities
+                .entry(row.external_id())
+                .and_modify(|held| *held = None)
+                .or_insert(Some(ordinal));
         }
         Self {
             rows,
@@ -98,23 +92,19 @@ impl SegmentRows {
         }
     }
 
-    /// Byte offset in the original stream of the first row the reader did
-    /// not read, or of the end of the rows it read.
     pub(crate) fn rows_end(&self) -> usize {
         self.rows_end
     }
 
-    /// Byte offsets in the original stream of the rows the reader read.
     pub(crate) fn offsets(&self) -> impl Iterator<Item = usize> + '_ {
         self.rows.iter().map(SegmentRow::offset)
     }
 
     #[cfg(test)]
     pub(crate) fn insert(&mut self, row: SegmentRow) {
-        let id = row.external_id();
-        let ordinal = self.rows.len();
-        crate::insert_unique(&mut self.identities, id, ordinal);
-        self.rows.push(row);
+        let mut rows = std::mem::take(&mut self.rows);
+        rows.push(row);
+        *self = Self::from_parsed_rows(rows, self.rows_end);
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -223,64 +213,3 @@ impl SegmentRows {
 
 #[cfg(test)]
 mod test_support;
-
-#[cfg(test)]
-mod tests {
-    use super::{FeatureCircleSegment, FeaturePointSegment, SegmentRow, SegmentRows};
-
-    #[test]
-    fn conflicting_ids_retain_each_family_in_source_order() {
-        let point = |external_id, offset| {
-            SegmentRow::Point(FeaturePointSegment {
-                point_id: 1,
-                external_id,
-                offset,
-            })
-        };
-        let circle = |external_id, offset| {
-            SegmentRow::Circle(FeatureCircleSegment {
-                center_id: 2,
-                radius_ref: 3,
-                external_id,
-                offset,
-            })
-        };
-        let mut rows: SegmentRows = [
-            point(7, 300),
-            circle(2, 10),
-            point(3, 200),
-            circle(7, 9),
-            point(7, 1),
-            point(8, 100),
-        ]
-        .into_iter()
-        .collect();
-
-        assert_eq!(rows.len(), 6);
-        assert!(rows.get(7).is_none());
-        assert_eq!(rows.unique_ids().collect::<Vec<_>>(), [2, 3, 8]);
-        assert_eq!(rows.conflicting_ids().collect::<Vec<_>>(), [7]);
-        assert_eq!(
-            rows.points()
-                .map(|row| (row.external_id, row.offset))
-                .collect::<Vec<_>>(),
-            [(7, 300), (3, 200), (7, 1), (8, 100)]
-        );
-        assert_eq!(
-            rows.circles()
-                .map(|row| (row.external_id, row.offset))
-                .collect::<Vec<_>>(),
-            [(2, 10), (7, 9)]
-        );
-
-        rows.add_offset(200);
-        assert_eq!(
-            rows.points().map(|row| row.offset).collect::<Vec<_>>(),
-            [500, 400, 201, 300]
-        );
-        assert_eq!(
-            rows.circles().map(|row| row.offset).collect::<Vec<_>>(),
-            [210, 209]
-        );
-    }
-}

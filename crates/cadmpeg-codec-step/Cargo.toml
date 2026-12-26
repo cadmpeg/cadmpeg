@@ -20,7 +20,6 @@ cadmpeg-container.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-ir = { workspace = true }
 thiserror = { workspace = true }
-encoding_rs = { workspace = true }
 itoa = "1"
 zmij = "1"
 hashbrown = { version = "0.17.1", default-features = false }

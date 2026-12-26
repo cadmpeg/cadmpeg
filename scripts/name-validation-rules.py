@@ -183,11 +183,14 @@ def callee_before(toks: list[Tok], paren: int) -> tuple[str, int]:
 
 def finding_rule_position(toks: list[Tok], i: int) -> bool:
     """Whether the `rule_name!` at `i` states the rule of a finding: the
-    value of a `rule:` field, or paired with a `Check::` in a tuple."""
+    value of a `rule:` field or of a `RuleName` constant, the rule of an
+    `into_finding` call, or paired with a `Check::` in a tuple."""
     k = i - 1
     while k >= 2 and toks[k].text == ":" and toks[k - 1].text == ":" and toks[k - 2].kind == "ident":
         k -= 3
     if k >= 1 and toks[k].text == ":" and toks[k - 1].text == "rule":
+        return True
+    if k >= 1 and (toks[k - 1].text, toks[k].text) in (("RuleName", "="), ("into_finding", "(")):
         return True
     if toks[k].text == "," and k >= 1:
         return toks[k - 2].text == ":" and toks[k - 3].text == ":" \

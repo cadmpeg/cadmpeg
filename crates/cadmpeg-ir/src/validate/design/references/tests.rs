@@ -22,7 +22,6 @@ use crate::design::units::ValueKind;
 use crate::document::CadIr;
 use crate::report::Severity;
 
-/// Asserts that one Error of `record` names the missing `target`.
 #[track_caller]
 fn assert_dangling(change: impl FnOnce(&mut CadIr), record: &str, target: &str) {
     let mut ir = document();

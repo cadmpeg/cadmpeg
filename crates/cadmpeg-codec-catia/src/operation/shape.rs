@@ -10,34 +10,24 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::{Effect, Ends, ScalarKind, SketchPick, Target};
 
-/// The direction that a direction record states.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Heading {
-    /// The record names no element: the direction is that of the profile.
     Profile,
-    /// The direction of an element: a plane's normal, or a line's direction.
     Element(Target),
-    /// The tangent of a curve.
     Tangent(Target),
-    /// The stored components along x, y, and z of the part.
     Vector([FiniteReal; 3]),
     Components {
-        /// The components along x, y, and z.
         components: [ParameterId; 3],
-        /// The axis system that the components are measured in.
         frame: Option<Target>,
     },
 }
 
-/// The axis that a surface of revolution turns about.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Turning {
     Element(Target),
-    /// A line of the profile's sketch.
     Sketch(SketchPick),
 }
 
-/// The contact of a surface with the support of one of its boundary curves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Contact {
     Point,
@@ -45,7 +35,6 @@ pub(crate) enum Contact {
     Curvature,
 }
 
-/// A support, and the contact with it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Supported {
     pub(crate) support: Target,
@@ -53,18 +42,14 @@ pub(crate) struct Supported {
     pub(crate) tension: Option<ParameterId>,
 }
 
-/// A curve that bounds a surface.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Border {
     pub(crate) curve: Target,
-    /// The point that closes the curve.
     pub(crate) closing: Option<Target>,
     pub(crate) supported: Option<Supported>,
-    /// The curve runs against its own sense.
     pub(crate) reversed: Option<bool>,
 }
 
-/// The line that a swept line surface holds at each station.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SweptLine {
     TwoGuides([Target; 2]),
@@ -80,21 +65,18 @@ pub(crate) enum SweptLine {
     },
 }
 
-/// The section that a sweep builds from its guides.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SweptSection {
     Line {
         line: SweptLine,
         lengths: [Option<ParameterId>; 2],
     },
-    /// The circle of a radius about a center curve.
     Circle {
         center: Target,
         radius: Option<ParameterId>,
     },
 }
 
-/// The motion of a transform feature.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Motion {
     Translate {
@@ -109,12 +91,9 @@ pub(crate) enum Motion {
         axis: Target,
         angle: ParameterId,
     },
-    /// The reflection in a plane or a planar face.
     MirrorPlane(Target),
-    /// The half turn about a line.
     MirrorLine(Target),
     MirrorPoint(Target),
-    /// The scale along the normal of a plane.
     ScalePlane {
         plane: Target,
         ratio: ParameterId,
@@ -129,17 +108,12 @@ pub(crate) enum Motion {
     },
 }
 
-/// The pieces that a split keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeptPieces {
     Both,
-    /// The side of the tool that its normal points to, or the other side.
-    Side {
-        against: bool,
-    },
+    Side { against: bool },
 }
 
-/// One point of a spline.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FitPoint {
     pub(crate) point: Target,
@@ -147,19 +121,15 @@ pub(crate) struct FitPoint {
     pub(crate) tension: Option<ParameterId>,
 }
 
-/// One relation of a circle to its references.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum CircleInput {
     Center(Target),
-    /// The circle lies on the element, or passes through the point.
     On(Target),
     Tangent(Target),
-    /// The radius ends at the point.
     RadiusTo(Target),
     Radius(ParameterId),
 }
 
-/// One end of a connecting curve.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Connected {
     pub(crate) curve: Target,
@@ -168,15 +138,12 @@ pub(crate) struct Connected {
     pub(crate) tension: Option<ParameterId>,
 }
 
-/// The operands of a wireframe feature.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Wire {
-    /// The elements that each of the two fields selects.
     Intersection([Vec<Target>; 2]),
     Projection {
         source: Vec<Target>,
         onto: Vec<Target>,
-        /// The curve moves along the normal of the support.
         normal: bool,
         along: Option<Heading>,
     },
@@ -211,7 +178,6 @@ pub(crate) enum Wire {
     },
 }
 
-/// The gaps that a healing closes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Healed {
     pub(crate) objective: Option<ParameterId>,
@@ -219,17 +185,13 @@ pub(crate) struct Healed {
     pub(crate) tangency_objective: Option<ParameterId>,
 }
 
-/// What an extract or a boundary has beside the elements that it selects.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Spread {
-    /// The edges that bound the elements, and not the elements.
     Border,
-    /// The piece of the elements that is nearest to a reference element.
     Nearest,
     Propagated(Propagation),
 }
 
-/// The operation of a surface, wireframe, or transform feature.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Shape {
     Extrude {
@@ -260,12 +222,10 @@ pub(crate) enum Shape {
         guides: Vec<Target>,
         spine: Option<Target>,
         coupling: Option<u32>,
-        /// What a solid loft does with its material. `None` makes a sheet.
         solid: Option<Effect>,
     },
     Transform {
         element: Target,
-        /// The feature transforms the material that its body holds.
         in_place: bool,
         motion: Motion,
     },
@@ -279,7 +239,6 @@ pub(crate) enum Shape {
     Extract {
         elements: Vec<Target>,
         spread: Option<Spread>,
-        /// The copy has the opposite sense.
         inverse: bool,
     },
     Extrapolate {
@@ -298,8 +257,6 @@ pub(crate) enum Shape {
     },
     Trim {
         elements: Vec<Target>,
-        /// For each element, whether the pieces that meet it lie against its
-        /// normal. `None` where the record states no one side.
         sides: Option<Vec<Option<bool>>>,
     },
     Blend {
@@ -310,24 +267,18 @@ pub(crate) enum Shape {
     Template(Template),
 }
 
-/// An instance of a user feature.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Template {
     pub(crate) name: Option<NonBlankString>,
-    /// The role and the element of each input.
     pub(crate) inputs: Vec<(Option<NonBlankString>, Target)>,
-    /// The role and the parameter of each value.
     pub(crate) parameters: Vec<(Option<NonBlankString>, ParameterId)>,
 }
 
-/// The stored value of an operand that the operation has no field for.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum OptionValue {
     Integers(Vec<i32>),
-    /// A text that is not blank.
     Text(NonBlankString),
     Records(Vec<Target>),
-    /// Values that the feature owns.
     Values(Vec<(ParameterId, ScalarKind)>),
 }
 
@@ -340,13 +291,10 @@ impl OptionValue {
     }
 }
 
-/// The operands of one surface, wireframe, or transform feature.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ShapeOperands {
     pub(crate) shape: Option<Shape>,
-    /// By field or property name.
     pub(crate) options: Vec<(String, OptionValue)>,
-    /// The sketches that the feature needs before it.
     pub(crate) sketches: Vec<SketchId>,
 }
 
@@ -544,7 +492,6 @@ impl Shape {
 }
 
 impl ShapeOperands {
-    /// The records that the shape and its options select.
     pub(super) fn targets_mut<'s>(&'s mut self, targets: &mut Vec<&'s mut Target>) {
         if let Some(shape) = &mut self.shape {
             shape.targets_mut(targets);

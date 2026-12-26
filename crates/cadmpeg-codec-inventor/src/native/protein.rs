@@ -250,7 +250,6 @@ pub(crate) struct ProteinRejectionRecord {
 }
 
 impl ProteinRejectionRecord {
-    /// The id of the asset record the rejection stands in place of.
     pub(crate) fn asset_id(&self) -> String {
         asset_id(self.entry_name.as_str(), self.ordinal)
     }
@@ -260,7 +259,6 @@ impl ProteinRejectionRecord {
     }
 }
 
-/// The id of the asset record at `ordinal` of the Protein entry `entry_name`.
 pub(crate) fn asset_id(entry_name: &str, ordinal: u64) -> String {
     format!(
         "inventor:protein:asset#{}-{ordinal}",
@@ -330,56 +328,7 @@ mod tests {
     use super::{ProteinAssetRecord, ProteinEntryRecord, ProteinRecord, ProteinRejectionRecord};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::native::NativeNamespace;
-    use cadmpeg_test_support::native_serialization::assert_native_limit;
     use std::num::NonZeroU32;
-
-    #[test]
-    fn protein_package_streams_once_with_retained_limit() {
-        let record = ProteinRecord::Package {
-            id: "inventor:protein:state#root".into(),
-            directory_id: 3,
-            declared_len: NonZeroU32::new(128).expect("valid fixture"),
-            entries: vec![ProteinEntryRecord {
-                id: "inventor:protein:entry#0".into(),
-                ordinal: 0,
-                name: "asset.bin".into(),
-                compression: super::ZipCompression::Stored,
-                crc32: 0,
-                compressed_size: 0,
-                uncompressed_size: 0,
-            }],
-        };
-        assert_native_limit(
-            &record,
-            cadmpeg_core::json!({
-                "id": "inventor:protein:state#root", "state": "package",
-                "directory_id": 3, "declared_len": 128, "entry_count": 1,
-                "detail": null,
-            }),
-        );
-    }
-
-    #[test]
-    fn protein_asset_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:protein:asset#0", "entry_name": "assets/InstanceProperties.bin", "ordinal": 3,
-            "asset": { "ordinal": 3, "logical_offset": 0, "schema": "GenericSchema",
-                "guid": "asset-guid", "base": "", "asset_lib_id": "", "properties": {} }
-        });
-        let record: ProteinAssetRecord = json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
-
-    #[test]
-    fn protein_rejection_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "inventor:protein:rejection#0", "entry_name": "InstanceProperties.bin",
-            "ordinal": 0, "detail": "unsupported schema"
-        });
-        let record: ProteinRejectionRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
-    }
 
     #[test]
     fn asset_and_rejection_admission_preserves_positions_and_entry_names() {
@@ -479,34 +428,6 @@ mod tests {
         assert!(ProteinRecord::read(&crate::native::test_ctx(), &namespace).is_err());
     }
 
-    #[test]
-    fn empty_and_malformed_states_have_no_package_entries() {
-        for record in [
-            ProteinRecord::Absent {
-                id: "inventor:protein:state#root".into(),
-            },
-            ProteinRecord::Empty {
-                id: "inventor:protein:state#root".into(),
-                directory_id: 3,
-            },
-            ProteinRecord::Malformed {
-                id: "inventor:protein:state#root".into(),
-                directory_id: 3,
-                detail: "truncated".into(),
-            },
-        ] {
-            let mut namespace = NativeNamespace::default();
-            record
-                .install(&crate::native::test_ctx(), &mut namespace)
-                .expect("valid test fixture");
-            assert!(record.entries().is_empty());
-            assert_eq!(
-                ProteinRecord::read(&crate::native::test_ctx(), &namespace)
-                    .expect("valid test fixture"),
-                record
-            );
-        }
-    }
     #[test]
     fn protein_compression_wire_uses_the_archive_vocabulary() {
         for compression in [

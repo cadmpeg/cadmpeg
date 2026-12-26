@@ -88,7 +88,7 @@
           "bom_properties": {},
           "id": "step:product:product#3",
           "instance_bodies": [],
-          "kind": "part",
+          "kind": "assembly",
           "label": "Root assembly",
           "occurrences": [
             "step:product:occurrence#12"

@@ -46,8 +46,6 @@ fn a_late_native_conflict_discards_its_staged_carriers_and_keeps_the_accepted_pr
             notes: Vec::new(),
             helix_axes_assumed: 0,
             sequence: 0,
-            dirty: None,
-            prior: None,
         }
     };
     let staged_text = u64::try_from(
@@ -129,9 +127,6 @@ fn a_late_native_conflict_discards_its_staged_carriers_and_keeps_the_accepted_pr
     });
 }
 
-/// A history whose states 3 and 2 hold the native record `spline` with
-/// `bytes3` and `bytes2`, each referenced by a surface of its own, and
-/// whose state 1 holds no record.
 fn spline_states(bytes3: u8, bytes2: u8) -> (Design, Vec<Result<HistoryRead, String>>) {
     let design = design(&["a", "b", "c", "d"], "d", Vec::new());
     let spline = UnknownId::mint("f3d:brep:spline#5").expect("identity grammar");
@@ -152,8 +147,6 @@ fn spline_states(bytes3: u8, bytes2: u8) -> (Design, Vec<Result<HistoryRead, Str
         notes: Vec::new(),
         helix_axes_assumed: 0,
         sequence: 0,
-        dirty: None,
-        prior: None,
     };
     let reads = vec![Ok(read(
         4,
@@ -326,8 +319,6 @@ fn differing_inline_historical_native_records_are_content_qualified_and_deduplic
         notes: Vec::new(),
         helix_axes_assumed: 0,
         sequence: 0,
-        dirty: None,
-        prior: None,
     };
     let reads = vec![Ok(read(
         5,
@@ -389,9 +380,6 @@ fn differing_inline_historical_native_records_are_content_qualified_and_deduplic
     );
 }
 
-/// The walk of one step whose historical state holds a surface of the unknown
-/// spline record `spline`, which links to `links`, over a document that
-/// retains the records `retained`.
 fn carry_spline_surface(
     retained: Vec<UnknownRecord>,
     spline: UnknownId,
@@ -426,8 +414,6 @@ fn carry_spline_surface(
                 notes: Vec::new(),
                 helix_axes_assumed: 0,
                 sequence: 0,
-                dirty: None,
-                prior: None,
             }),
         )],
     ))];
@@ -616,7 +602,7 @@ fn rewrite_unknown_references_matches_identity_rewrite() {
     map.finish().unwrap();
 
     let mut actual = topo;
-    let mut rewrites = crate::history_records::fast_map::FastMap::default();
+    let mut rewrites = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
     rewrites.insert(old_a.as_str(), new_a.clone());
     rewrites.insert(old_b.as_str(), new_b.clone());
     super::super::rewrite_unknown_references(&mut actual, &rewrites).unwrap();

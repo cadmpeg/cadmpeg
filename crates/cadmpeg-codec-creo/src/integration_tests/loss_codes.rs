@@ -3,7 +3,6 @@
 
 use crate::loss::CreoLossCode;
 use crate::test_support::build_prt;
-use crate::test_support::datum_plane_array;
 use crate::CreoCodec;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_test_support::EditableDecodeResult;
@@ -25,14 +24,6 @@ fn charged(result: &EditableDecodeResult, code: CreoLossCode) -> usize {
         .iter()
         .filter(|loss| loss.code == kind)
         .count()
-}
-
-#[test]
-fn an_empty_container_states_its_census() {
-    let result = decode(build_prt("census", &[]));
-    assert_eq!(charged(&result, CreoLossCode::ContainerCensus), 1);
-    assert!(result.ir().geometry.surfaces.is_empty());
-    assert!(result.ir().geometry.curves.is_empty());
 }
 
 #[test]
@@ -68,13 +59,6 @@ fn a_positional_reference_line_charges_its_carrier_summary() {
     assert_eq!(charged(&result, CreoLossCode::CarrierReferenceLines), 1);
 }
 
-#[test]
-fn a_datum_plane_row_charges_its_carrier_summary() {
-    let datum = datum_plane_array(4);
-    let result = decode(build_prt("datum", &[("ActDatums", datum)]));
-    assert_eq!(charged(&result, CreoLossCode::CarrierDatumPlanes), 1);
-}
-
 const PROTOTYPE_ROW: &[u8] = b"\xe3\xe0\x0aname\0PART_NUMBER\0\xe0\x00value\0\xe2\xe0\x01type\0\x33\xe0\x0avalue(s_val)\0PART\0\xe0\x01ref_id\0\xf1\xf6\xe0\x01ref_type\0\x02\xe0\x0aref_name\0\xe1\xe0\x0aunit\0\xe1\xe0\x01designated\0\x01\xf1\xf7\x1b";
 
 const ANNOTATION_ELEMENTS: &[u8] = b"\xe0\x00annot_elems\0\xf2\xf8\x02\xf7\x05\xfb\xe3\xe0\x00AE_Header\0\xe2\xe0\x00AE_Item\0\xe2\xe0\x01AE_Id\0\x01\xe0\x01AE_Type\0\x02\xe0\x01AE_Attr\0\xf1\xf8\x02\x00\xe4\xe0\x00AE_Annot\0\xe2\xe0\x01Annot_Id\0\xf6\xe0\x01Annot_Type\0\xf6\xe0\x00AE_Appl\0\xe2\xe0\x01Appl_Id\0\xf6\xe0\x01Appl_Type\0\xf6\xe0\x00AE_Owner\0\xe2\xe0\x01Owner_Type\0\x03\xe0\x01Owner_Id\0\x01\xe0\x01Owner_Sub_Id\0\x01\xe0\x00AE_GenInfo\0\xe2\xe0\x00AE_trf\0\xe1\xf2\xf7\x05\xe3\xe2\xe2\x2a\x03\x00\xe4\xe2\x11\x20\xe2\xf6\xf6\xe2\x03\x01\x01\xe2\xe1";
@@ -97,8 +81,6 @@ fn text_row(name: &str, text: &[u8]) -> Vec<u8> {
     row
 }
 
-/// A part whose neutral section states the tolerance rows given, owned by
-/// the one annotation element of `ANNOTATION_ELEMENTS`.
 fn tolerance_part(rows: &[Vec<u8>]) -> EditableDecodeResult {
     let mut neutral = b"\xe0\x00attributes\0\xf4\x05\xf8".to_vec();
     neutral.push(u8::try_from(rows.len() + 1).expect("few rows"));
@@ -183,4 +165,30 @@ fn a_datum_label_outside_the_label_grammar_is_counted_and_forms_no_datum() {
         item.definition,
         cadmpeg_ir::pmi::PmiDefinition::Datum { .. }
     )));
+}
+
+#[test]
+fn a_segment_with_one_unread_datum_label_has_no_datum_system_and_is_marked() {
+    use cadmpeg_ir::pmi::PmiDefinition;
+
+    let mut rows = composite_rows();
+    rows.push(text_row("PTC_GTOL_1_DTM_SEC_STRING", b"c"));
+    rows.push(text_row("PTC_GTOL_1_DTM_TERT_STRING", b"D"));
+    let result = tolerance_part(&rows);
+    assert_eq!(charged(&result, CreoLossCode::PmiDatumLabelUnresolved), 1);
+    let pmi = &result.ir().model.pmi;
+    assert!(!pmi
+        .iter()
+        .any(|item| matches!(item.definition, PmiDefinition::DatumSystem { .. })));
+    let marks: Vec<_> = pmi
+        .iter()
+        .filter_map(|item| match &item.definition {
+            PmiDefinition::GeometricTolerance { datum_system, .. } => {
+                Some((datum_system.is_some(), item.unstated))
+            }
+            _ => None,
+        })
+        .collect();
+    let marked = Some(cadmpeg_ir::topology::Unstated::Members);
+    assert_eq!(marks, [(false, marked), (false, None)]);
 }

@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Square sheet bodies and their display meshes.
 
+use crate::test_support::test_geometry::xy_plane;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::tessellation::{
     Meshed, Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
 };
 
 const SQUARE: [[f64; 2]; 4] = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
 
-/// A one-face sheet body on the plane at height `z`, bounded by a square.
 pub(crate) fn add_sheet(ir: &mut CadIr, name: &str, z: f64) {
     let id = |kind: &str| format!("catia:test:{kind}#{name}");
     let corner = |kind: &str, index: usize| format!("catia:test:{kind}#{name}:{index}");
@@ -41,16 +41,7 @@ pub(crate) fn add_sheet(ir: &mut CadIr, name: &str, z: f64) {
         .push(cadmpeg_ir::topology::Shell::new(shell.clone(), region));
     ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
         id: surface.clone(),
-        geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-            cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, z),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("plane"),
-            ),
-        ),
+        geometry: xy_plane(Point3::new(0.0, 0.0, z)),
         source_object: None,
     });
     let vertex = |index| VertexId::mint(corner("vertex", index)).expect("vertex");
@@ -108,13 +99,10 @@ pub(crate) fn add_sheet(ir: &mut CadIr, name: &str, z: f64) {
     });
 }
 
-/// The square at height `z` with one inner point at height `inner`.
 pub(crate) fn add_mesh(ir: &mut CadIr, z: f64, inner: f64) {
     add_mesh_turned(ir, z, inner, false);
 }
 
-/// The mesh of [`add_mesh`], with its triangles turned over when `reversed` is
-/// set.
 pub(crate) fn add_mesh_turned(ir: &mut CadIr, z: f64, inner: f64, reversed: bool) {
     let mut positions = SQUARE
         .iter()

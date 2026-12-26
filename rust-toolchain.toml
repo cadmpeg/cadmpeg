@@ -4,5 +4,5 @@
 # that was green locally. Bump deliberately, fixing new lints in the
 # same commit.
 [toolchain]
-channel = "1.97.0"
+channel = "1.97.1"
 components = ["rustfmt", "clippy"]

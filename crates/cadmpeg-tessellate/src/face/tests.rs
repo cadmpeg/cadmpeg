@@ -9,8 +9,6 @@ use super::{finish, FaceMesh};
 use crate::refine::Mesh;
 use crate::surface::Carrier;
 
-/// [`finish`] on the carrier of the first face of the unit cube, for a mesh
-/// of unit scales in which every vertex is free.
 fn finish_on_cube_face(
     uv: Vec<[f64; 2]>,
     points: Vec<Point3>,
@@ -57,9 +55,6 @@ fn surface_normals_follow_the_winding_without_losing_their_direction() {
     }
 }
 
-/// Three corners on the parameter line `u = 1`, which the unit sphere maps
-/// onto its meridian: their triangle stands in the meridian plane, covers
-/// no part of the face, and is left out.
 #[test]
 fn a_triangle_on_one_parameter_line_is_left_out() {
     let meridian = |v: f64| Point3::new(v.cos(), 0.0, v.sin());
@@ -77,9 +72,6 @@ fn a_triangle_on_one_parameter_line_is_left_out() {
     assert_eq!(result.triangles, vec![[0, 2, 3]]);
 }
 
-/// Three corners on a diagonal parameter line: the chord between two
-/// boundary samples stands for a trace the surface bends, and their
-/// triangle keeps the area between that trace and the chord.
 #[test]
 fn a_triangle_on_a_diagonal_parameter_line_stays() {
     let result = finish_on_cube_face(

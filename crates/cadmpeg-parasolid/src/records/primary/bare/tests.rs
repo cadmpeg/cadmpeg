@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{neutral_from_bare, BareRead};
+use super::{binary_header, read, BareStream};
+use crate::records::transcode::{TransmitStop, TransmitStopReason};
 use crate::records::{PrimaryRead, PrimaryRecords};
 use crate::test_support::with_decode_context;
 
-/// One value of a constructed stream, written in either byte order.
 #[derive(Clone, Copy)]
 enum Cell {
     Bytes(&'static [u8]),
@@ -34,8 +34,6 @@ fn encode(cells: &[Cell], big_endian: bool) -> Vec<u8> {
 
 const DESCRIPTION: &[u8] = b": TRANSMIT FILE created by modeller version 1";
 
-/// The header cells after the signature: description, schema token, the
-/// embedded maximum, and a zero user-field size.
 fn header(token: &'static str, maximum: Option<u16>) -> Vec<Cell> {
     let mut cells = vec![
         Cell::U32(u32::try_from(DESCRIPTION.len()).unwrap()),
@@ -48,9 +46,6 @@ fn header(token: &'static str, maximum: Option<u16>) -> Vec<Cell> {
     cells
 }
 
-/// POINT fields after the index: `node_id`, the null `attributes_features`,
-/// `owner`, and `next` pointers, a `previous` pointer in the two-word form
-/// for encoded index 40001, and `pvec`.
 fn point_fields(node_id: u32) -> Vec<Cell> {
     vec![
         Cell::U32(node_id),
@@ -85,8 +80,11 @@ fn a_direct_bare_stream_is_the_neutral_stream_in_little_endian_order() {
         cells.push(Cell::Bytes(&[0x5a, 0xa5]));
         let (bare, neutral) = streams(&cells);
         assert_eq!(
-            neutral_from_bare(&bare).unwrap(),
-            BareRead::Neutral(neutral.clone())
+            read(&bare).unwrap(),
+            BareStream {
+                binary: neutral.clone(),
+                stop: None,
+            }
         );
         let PrimaryRead::Framed(records) = PrimaryRecords::read_source(&neutral).unwrap() else {
             panic!("the neutral stream frames");
@@ -120,8 +118,11 @@ fn an_embedded_bare_declaration_is_rewritten_with_its_node() {
         cells.extend(TERMINATOR);
         let (bare, neutral) = streams(&cells);
         assert_eq!(
-            neutral_from_bare(&bare).unwrap(),
-            BareRead::Neutral(neutral.clone())
+            read(&bare).unwrap(),
+            BareStream {
+                binary: neutral.clone(),
+                stop: None,
+            }
         );
         let PrimaryRead::Framed(records) = PrimaryRecords::read_source(&neutral).unwrap() else {
             panic!("the neutral stream frames");
@@ -132,34 +133,45 @@ fn an_embedded_bare_declaration_is_rewritten_with_its_node() {
 }
 
 #[test]
-fn a_bare_stream_without_its_terminator_is_unframed_at_the_cut_node() {
+fn a_bare_stream_without_its_terminator_keeps_the_nodes_before_the_cut_node() {
     with_decode_context(|_ctx| {
         let mut cells = header("SCH_1_13006", None);
         cells.extend([Cell::U16(29), Cell::I16(3)]);
         cells.extend(point_fields(7));
-        let (complete, _) = streams(&cells);
+        let (complete, neutral) = streams(&cells);
         cells.extend([Cell::U16(29), Cell::I16(4), Cell::U32(8)]);
         let (bare, _) = streams(&cells);
         assert_eq!(
-            neutral_from_bare(&bare).unwrap(),
-            BareRead::Unframed {
-                offset: complete.len()
+            read(&bare).unwrap(),
+            BareStream {
+                binary: neutral,
+                stop: Some(TransmitStop {
+                    offset: complete.len(),
+                    reason: TransmitStopReason::Truncated,
+                }),
             }
         );
     });
 }
 
 #[test]
-fn a_bare_stream_with_an_unestablished_base_is_unframed_at_its_body() {
+fn a_bare_stream_with_an_unestablished_base_stops_at_its_body() {
     with_decode_context(|_ctx| {
         let mut cells = header("SCH_1_99999", None);
-        let (body, _) = streams(&cells);
+        let (body, header) = streams(&cells);
         cells.extend(TERMINATOR);
         let (bare, _) = streams(&cells);
         assert_eq!(
-            neutral_from_bare(&bare).unwrap(),
-            BareRead::Unframed { offset: body.len() }
+            read(&bare).unwrap(),
+            BareStream {
+                binary: header.clone(),
+                stop: Some(TransmitStop {
+                    offset: body.len(),
+                    reason: TransmitStopReason::UnestablishedBase { base: 99999 },
+                }),
+            }
         );
+        assert_eq!(binary_header(&bare), Some(header));
     });
 }
 
@@ -169,6 +181,28 @@ fn a_neutral_stream_is_not_bare() {
         let mut cells = header("SCH_1_13006", None);
         cells.extend(TERMINATOR);
         let (_, neutral) = streams(&cells);
-        assert_eq!(neutral_from_bare(&neutral).unwrap(), BareRead::NotBare);
+        assert_eq!(binary_header(&neutral), None);
     });
+}
+
+#[test]
+fn a_bare_stream_with_user_fields_stops_at_its_body_with_their_size() {
+    let mut cells = header("SCH_1_13006", None);
+    cells.pop();
+    cells.push(Cell::U32(2));
+    let (body, header) = streams(&cells);
+    cells.extend([Cell::U16(29), Cell::I16(3)]);
+    cells.extend(point_fields(7));
+    cells.extend(TERMINATOR);
+    let (bare, _) = streams(&cells);
+    assert_eq!(
+        read(&bare).unwrap(),
+        BareStream {
+            binary: header,
+            stop: Some(TransmitStop {
+                offset: body.len(),
+                reason: TransmitStopReason::UserFields { size: 2 },
+            }),
+        }
+    );
 }

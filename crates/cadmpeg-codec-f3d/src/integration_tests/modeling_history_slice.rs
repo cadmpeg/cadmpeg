@@ -193,7 +193,7 @@ fn only_the_active_configuration_survives() {
     let (configured, _) = super::configuration_wire::fixture(true);
     let source = configured
         .source_fidelity()
-        .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
         .unwrap();
     compare(source.data().unwrap());
 }

@@ -3,6 +3,8 @@
 
 use cadmpeg_ir::math::portable::Portable;
 
+pub(crate) const UNSTATED: [f64; 3] = [0.5; 3];
+
 pub(crate) fn encode(value: f64) -> f64 {
     if value <= 0.003_130_8 {
         12.92 * value

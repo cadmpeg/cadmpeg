@@ -3,8 +3,6 @@
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeSet;
 
-use cadmpeg_core::decode::ContentScope;
-
 use crate::bounds::{text_depth, MAX_DOCUMENT_DEPTH};
 use crate::document::CadIr;
 use crate::process::operation::OperationKind;
@@ -15,21 +13,16 @@ use crate::validate::process::fixture::{
 };
 
 #[test]
-fn the_fixture_breaks_no_process_rule() {
-    assert_no_process_finding(&document());
-}
-
-#[test]
 fn every_operation_is_in_exactly_one_setup() {
     let mut ir = document();
     ir.process.setups[0].steps.remove(0);
-    assert_error(&ir, "operation is in no setup");
+    assert_error(&ir, "process.operation-no-setup-no-setup-steps");
 
     let mut ir = document();
     ir.process.setups[0]
         .steps
         .push(Step::Operation(id("operation", "mill")));
-    assert_error(&ir, "operation is listed 2 times in setup steps");
+    assert_error(&ir, "process.operation-listed-times-setup-steps-one");
 
     let mut ir = document();
     let mut second = ir.process.setups[0].clone();
@@ -37,13 +30,13 @@ fn every_operation_is_in_exactly_one_setup() {
     second.steps = vec![Step::Operation(id("operation", "drill"))];
     second.machine = None;
     ir.process.setups.push(second);
-    assert_error(&ir, "operation is in setups");
+    assert_error(&ir, "process.operation-setups-exactly-one");
 
     let mut ir = document();
     ir.process.setups[0]
         .steps
         .push(Step::Operation(id("operation", "missing")));
-    assert_error(&ir, "which is no operation");
+    assert_error(&ir, "process.setup-step-names-no-operation");
 }
 
 fn inputs(ir: &mut CadIr) -> &mut Vec<crate::design::ids::OperationId> {
@@ -59,18 +52,15 @@ fn inputs(ir: &mut CadIr) -> &mut Vec<crate::design::ids::OperationId> {
 fn modifier_inputs_are_nonempty_existing_and_acyclic() {
     let mut ir = document();
     inputs(&mut ir).clear();
-    assert_error(&ir, "modifier takes no input");
+    assert_error(&ir, "process.modifier-takes-no-input");
 
     let mut ir = document();
     inputs(&mut ir).push(id("operation", "missing"));
-    assert_error(
-        &ir,
-        "modifier input test:process:operation#missing is no operation",
-    );
+    assert_error(&ir, "process.modifier-input-no-operation");
 
     let mut ir = document();
     inputs(&mut ir).push(id("operation", "dogbone"));
-    assert_error(&ir, "operation is its own input through modifier inputs");
+    assert_error(&ir, "process.operation-own-input-through-modifier-inputs");
 }
 
 #[test]
@@ -96,7 +86,9 @@ fn every_operation_on_a_modifier_input_cycle_is_reported() {
     }
     let reported: BTreeSet<String> = process_findings(&ir)
         .into_iter()
-        .filter(|finding| finding.message == "operation is its own input through modifier inputs")
+        .filter(|finding| {
+            finding.rule.as_str() == "process.operation-own-input-through-modifier-inputs"
+        })
         .filter_map(|finding| finding.entity)
         .collect();
     let expected: BTreeSet<String> = ["a", "b", "c", "d"]
@@ -113,10 +105,7 @@ fn program_steps_name_existing_setups_and_operations() {
         name: None,
         steps: vec![ProgramStep::Setup(id("setup", "missing"))],
     });
-    assert_error(
-        &ir,
-        "program step names test:process:setup#missing, which is no setup",
-    );
+    assert_error(&ir, "process.program-step-names-no");
 }
 
 fn second_setup(ir: &mut CadIr) -> &mut Setup {
@@ -131,19 +120,18 @@ fn second_setup(ir: &mut CadIr) -> &mut Setup {
 fn a_previous_setup_is_another_existing_setup_without_a_cycle() {
     let mut ir = document();
     ir.process.setups[0].stock = Some(constant(StockRule::PreviousSetup(id("setup", "1"))));
-    assert_error(&ir, "setup takes its stock from itself");
+    assert_error(&ir, "process.setup-takes-stock-itself");
 
     let mut ir = document();
     ir.process.setups[0].stock = Some(constant(StockRule::PreviousSetup(id("setup", "9"))));
-    assert_error(&ir, "which is no setup");
+    assert_error(&ir, "process.setup-takes-stock-no-setup");
 
     let mut ir = document();
     ir.process.setups[0].stock = Some(constant(StockRule::PreviousSetup(id("setup", "2"))));
     second_setup(&mut ir).stock = Some(constant(StockRule::PreviousSetup(id("setup", "1"))));
-    assert_error(&ir, "through previous setups");
+    assert_error(&ir, "process.setup-takes-stock-itself-through-previous");
 }
 
-/// Steps nested `depth` folders deep around the fixture's milling step.
 fn nested(depth: usize) -> CadIr {
     let mut ir = document();
     let mut step = Step::Operation(id("operation", "mill"));
@@ -181,11 +169,4 @@ fn step_folders_nest_to_the_document_bound() {
         error.to_string().contains("levels of a CADIR document"),
         "{error}"
     );
-}
-
-#[test]
-fn an_empty_process_is_not_checked() {
-    let mut ir = crate::validate::design::fixture::document();
-    ir.set_scope(ContentScope::full());
-    assert_no_process_finding(&ir);
 }

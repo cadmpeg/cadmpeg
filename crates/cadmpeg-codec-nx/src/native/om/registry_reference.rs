@@ -40,7 +40,6 @@ pub(super) fn join_references(
     container: &Container,
     classes: &mut [ClassDefinition],
 ) -> Result<(), CodecError> {
-    // registry_definitions emits entries in physical offset order.
     let mut start = 0;
     while start < classes.len() {
         let first = &classes[start];

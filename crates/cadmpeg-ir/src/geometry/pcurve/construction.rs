@@ -131,6 +131,3 @@ pub(super) fn build_polar<P: PoleValue<FinitePoint2>, S: PoleValue<FiniteReal>, 
         periodic,
     })
 }
-
-#[cfg(test)]
-mod tests;

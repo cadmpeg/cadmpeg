@@ -8,16 +8,15 @@ use super::SketchRecords;
 use crate::design_feature::DesignFeatureTransfer;
 use crate::native::named_records::NamedRecord;
 
-/// Largest deviation of a placement's axes from two orthogonal units.
 const AXIS_EPS: f64 = 1e-6;
 
-/// Read the placement of each admitted sketch.
 pub(super) fn transfer(
     records: &SketchRecords<'_, '_>,
     feature_transfer: &mut DesignFeatureTransfer,
 ) {
     for sketch in feature_transfer.sketches_mut() {
         if let Some(record) = records.sketch(sketch) {
+            sketch.name = record.alias().map(str::to_owned);
             sketch.frame = records
                 .named
                 .target(record, "AbsoluteAxis")
@@ -26,14 +25,10 @@ pub(super) fn transfer(
     }
 }
 
-/// The `DataBloc` of a `SketchSupport`: the horizontal direction, the
-/// vertical direction, and the origin.
 fn placement(support: &NamedRecord<'_>) -> Option<SketchFrame> {
     frame_of(&support.properties().reals("DataBloc")?)
 }
 
-/// The frame of nine reals: the horizontal direction, the vertical
-/// direction, and the origin.
 pub(crate) fn frame_of(reals: &[f64]) -> Option<SketchFrame> {
     let &[hx, hy, hz, vx, vy, vz, x, y, z] = reals else {
         return None;

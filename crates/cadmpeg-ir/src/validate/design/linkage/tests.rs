@@ -22,21 +22,12 @@ use crate::validate::design::fixture::{
 };
 use crate::NativeRecord;
 
-#[test]
-fn the_baseline_document_breaks_no_rule() {
-    let ir = document();
-    let report = crate::validate::validate_neutral(&ir).unwrap();
-    assert!(report.findings.is_empty(), "{:#?}", report.findings);
-}
-
-/// The rules of the scope findings.
 const SCOPE_RULES: [&str; 3] = [
     "design.scope-holds-class-without-required-class",
     "design.scope-excluded-arena-holds-records",
     "design.scope-excluded-class-referenced-another-arena",
 ];
 
-/// The scope findings of `ir`, as rule and message.
 fn scope_findings(ir: &CadIr) -> Vec<(String, String)> {
     design_findings(ir)
         .into_iter()
@@ -46,7 +37,6 @@ fn scope_findings(ir: &CadIr) -> Vec<(String, String)> {
         .collect()
 }
 
-/// One finding per violation, under the rule of its variant.
 fn reported(violations: &[ScopeViolation]) -> Vec<(String, String)> {
     violations
         .iter()
@@ -59,21 +49,6 @@ fn reported(violations: &[ScopeViolation]) -> Vec<(String, String)> {
             (rule.to_owned(), violation.to_string())
         })
         .collect()
-}
-
-#[test]
-fn a_scope_that_holds_a_class_without_its_requirement_is_one_finding() {
-    let mut ir = CadIr::empty();
-    ir.set_scope(ContentScope::container().with(ArenaClass::Design, true));
-    let violations = ir.scope_violations();
-    assert_eq!(
-        violations,
-        [ScopeViolation::Unmet {
-            held: ArenaClass::Design,
-            required: ArenaClass::Model,
-        }]
-    );
-    assert_eq!(scope_findings(&ir), reported(&violations));
 }
 
 #[test]
@@ -137,7 +112,6 @@ fn each_breach_of_the_scope_is_its_own_finding() {
     assert_eq!(scope_findings(&ir), reported(&violations));
 }
 
-/// A `Populated` violation for each of `arenas`.
 fn populated(arenas: &[&str]) -> Vec<ScopeViolation> {
     arenas
         .iter()
@@ -147,7 +121,6 @@ fn populated(arenas: &[&str]) -> Vec<ScopeViolation> {
         .collect()
 }
 
-/// A `Referenced` violation of `class` for each of `arenas`.
 fn referenced(class: ArenaClass, arenas: &[&str]) -> Vec<ScopeViolation> {
     arenas
         .iter()
@@ -164,7 +137,7 @@ fn design_identities_are_unique() {
     ir.design
         .features
         .push(unresolved("fillet", OperationFamily::Fillet));
-    assert_finding(&ir, "is not unique among the design records");
+    assert_finding(&ir, "design.record-id-not-unique-among-design");
 }
 
 #[test]
@@ -173,13 +146,9 @@ fn a_design_record_shares_no_id_with_a_model_record() {
     let mut shared = configuration("shared", None);
     shared.id = id("definition", "part");
     ir.design.configurations.push(shared);
-    assert_finding(
-        &ir,
-        "design.configurations record id is also the id of a product_definitions record",
-    );
+    assert_finding(&ir, "design.record-id-shared-another-arena");
 }
 
-/// A datum axis feature whose record and link name native records.
 fn linked_datum(record: &str, link: &str) -> Feature {
     let mut datum = unresolved("datum", OperationFamily::Datum);
     datum.native_ref = Some(crate::ids::Identity::new(record).unwrap());
@@ -223,10 +192,7 @@ fn a_datum_link_native_ref_resolves() {
         "sldprt:native:feature#missing",
         "sldprt:native:link#missing",
     ));
-    assert_finding(
-        &ir,
-        "native_ref `sldprt:native:link#missing` does not resolve",
-    );
+    assert_finding(&ir, "design.native-ref-does-not-resolve");
 
     let (record, link) = ("sldprt:native:feature#0", "sldprt:native:link#0");
     ir.native

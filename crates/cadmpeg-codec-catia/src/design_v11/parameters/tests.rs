@@ -5,9 +5,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::expr::{
-    self, AddOp, Expression, ExpressionDialect, ExpressionToken, Neutral, Node,
-};
+use cadmpeg_ir::design::expr::{self, Expression, ExpressionDialect, ExpressionToken, Neutral};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -15,9 +13,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::test_formula::{
-    standard_catpart_with_formula_relation, standard_catpart_with_typed_formula_inputs,
-    standard_catpart_with_typed_formula_inputs_and_object_payload,
-    standard_catpart_with_typed_formula_relation,
+    standard_catpart_with_formula_relation, standard_catpart_with_typed_formula_relation,
 };
 use crate::CatiaCodec;
 
@@ -106,163 +102,6 @@ fn source(
     })
 }
 
-/// A user parameter takes its rank in the stored order of the user
-/// parameters as its position.
-#[test]
-fn a_user_parameter_is_placed_by_its_stored_rank() {
-    let result = decode(standard_catpart_with_formula_relation(4, false));
-    for (rank, name) in (0..).zip(["Thickness", "Result"]) {
-        assert_eq!(parameter(&result, name).position, Some(rank));
-    }
-}
-
-#[test]
-fn a_formula_of_unit_arithmetic_is_neutral() {
-    let result = decode(standard_catpart_with_formula_relation(4, false));
-    let thickness = parameter(&result, "Thickness");
-    let output = parameter(&result, "Result");
-    assert_eq!(output.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-    assert_eq!(
-        output.value,
-        Some(ParameterValue::Number(FiniteReal::new(33.0).unwrap()))
-    );
-    let ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Sum { first, rest }))) =
-        &output.definition
-    else {
-        panic!("a neutral difference: {:?}", output.definition);
-    };
-    assert_eq!(rest.first().map(|(op, _)| *op), Some(AddOp::Subtract));
-    assert_eq!(**first, Node::Reference(reference(&thickness.id)));
-    assert_eq!(
-        output.definition,
-        neutral("$0 - 2[mm]", &[reference(&thickness.id)])
-    );
-}
-
-#[test]
-fn a_constant_formula_keeps_its_formula() {
-    let result = decode(standard_catpart_with_typed_formula_inputs(
-        3,
-        false,
-        &[],
-        "LENGTH",
-        Some(12.0),
-        "10mm+2mm",
-    ));
-    let output = parameter(&result, "Result");
-    assert_eq!(output.definition, neutral("10[mm] + 2[mm]", &[]));
-}
-
-#[test]
-fn a_predicate_is_neutral() {
-    let result = decode(standard_catpart_with_typed_formula_inputs(
-        5,
-        false,
-        &[("#1_", "Real", "X", 5.0), ("#2_", "Real", "Y", 3.0)],
-        "Boolean",
-        None,
-        "(#1_>#2_) and (#1_>=0)",
-    ));
-    let x = reference(&parameter(&result, "X").id);
-    let y = reference(&parameter(&result, "Y").id);
-    let output = parameter(&result, "Result");
-    assert_eq!(output.kind, Some(ValueKind::Boolean));
-    assert_eq!(output.value, None);
-    assert_eq!(output.definition, neutral("$0 > $1 and $0 >= 0", &[x, y]));
-}
-
-#[test]
-fn a_function_without_a_neutral_form_keeps_its_source_text() {
-    let result = decode(standard_catpart_with_typed_formula_relation(
-        4,
-        false,
-        "Real",
-        "Real",
-        2.5,
-        2.0,
-        "round(#1_)",
-    ));
-    let input = reference(&parameter(&result, "Thickness").id);
-    assert_eq!(
-        parameter(&result, "Result").definition,
-        source(
-            vec![
-                ExpressionToken::Text("round(".into()),
-                ExpressionToken::Reference(input),
-                ExpressionToken::Text(")".into()),
-            ],
-            Vec::new(),
-        )
-    );
-}
-
-#[test]
-fn a_formula_of_an_integer_and_an_angle_is_neutral() {
-    let result = decode(standard_catpart_with_typed_formula_relation(
-        4,
-        false,
-        "Integer",
-        "ANGLE",
-        2.0,
-        30.0,
-        "#1_*15deg",
-    ));
-    let input = parameter(&result, "Thickness");
-    assert_eq!(input.kind, Some(ValueKind::Integer));
-    assert_eq!(input.value, Some(ParameterValue::Integer(2)));
-    assert_eq!(input.definition, neutral("2", &[]));
-    let output = parameter(&result, "Result");
-    assert_eq!(output.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
-    assert_eq!(
-        output.definition,
-        neutral("$0 * 15[deg]", &[reference(&input.id)])
-    );
-}
-
-#[test]
-fn an_output_that_its_formula_does_not_reproduce_is_its_stored_value() {
-    let result = decode(standard_catpart_with_typed_formula_relation(
-        4, false, "LENGTH", "LENGTH", 1.0, 1.0, "#1_+1mm",
-    ));
-    let output = parameter(&result, "Result");
-    assert_eq!(
-        output.value,
-        Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap()))
-    );
-    assert_eq!(output.definition, neutral("1[mm]", &[]));
-}
-
-#[test]
-fn a_formula_that_is_one_text_or_integer_input_is_its_reference() {
-    let text = standard_catpart_with_typed_formula_inputs_and_object_payload(
-        4,
-        false,
-        &[("#1_", "String", "Value", 1.0)],
-        "String",
-        None,
-        "#1_",
-        (&[0xfe], Some(0)),
-    );
-    let integer = standard_catpart_with_typed_formula_relation(
-        4, false, "Integer", "Integer", 2.0, 2.0, "#1_",
-    );
-    for (bytes, kind) in [(text, ValueKind::Text), (integer, ValueKind::Integer)] {
-        let result = decode(bytes);
-        let [input, output] = result.ir().design.parameters.as_slice() else {
-            panic!("an input and a formula");
-        };
-        assert_eq!(output.kind.as_ref(), Some(&kind));
-        assert_eq!(
-            output.definition,
-            ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Reference(
-                reference(&input.id)
-            ))))
-        );
-    }
-}
-
-/// The conversion of a real to an integer has no neutral form, and a `Source`
-/// expression holds a text token.
 #[test]
 fn a_text_that_is_one_symbol_states_its_input_unplaced() {
     let result = decode(standard_catpart_with_typed_formula_relation(

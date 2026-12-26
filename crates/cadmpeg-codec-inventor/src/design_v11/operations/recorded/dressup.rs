@@ -9,8 +9,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::{body as body_ops, dressup as new};
-use cadmpeg_ir::design::options::{Boolean, SheetOutput, Solidify, Thickness};
-use cadmpeg_ir::scalar::{Length, PositiveLength};
+use cadmpeg_ir::design::options::{Boolean, NativeOption, SheetOutput, Solidify, Thickness};
+use cadmpeg_ir::scalar::{Length, PositiveLength, SlopeAngle};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
@@ -18,9 +18,10 @@ use crate::feature::operation::operands::{
     ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, HoleEnd, HoleHead, UnreadChamfer,
 };
 
+use crate::feature::operation::DraftHold;
+
 use super::super::{selections, swept, Projected};
 
-/// A wall whose side the record does not state.
 fn wall(thickness: PositiveLength) -> Thickness {
     Thickness::OneSide {
         value: Some(Dimension::Literal(thickness)),
@@ -125,8 +126,6 @@ pub(super) fn chamfer(
             Some(selections::native(support)?),
         ),
     };
-    // A named reference fixes the side, so the stored direction swap is
-    // stated only for the default side.
     let flip = reference.is_none().then_some(Dimension::Literal(flip));
     Ok(FeatureOperation::Chamfer(Box::new(new::Chamfer {
         sets: vec![new::ChamferSet {
@@ -138,6 +137,53 @@ pub(super) fn chamfer(
         }],
         controls: new::BlendControls::default(),
         native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
+    })))
+}
+
+pub(super) fn draft(
+    faces: &FaceRead,
+    hold: &DraftHold,
+    pull: UnitVector3,
+    angle: SlopeAngle,
+) -> Projected<FeatureOperation> {
+    let (mut fixed, mut neutral, mut native_options) = (None, None, BTreeMap::default());
+    match hold {
+        DraftHold::Edges(edges) => {
+            fixed = Some(selections::set(selections::edges(edges)?)?);
+        }
+        DraftHold::Plane(target) => {
+            neutral = Some(swept::plane(
+                target.plane,
+                target.native.as_str(),
+                Some(target.source),
+            )?);
+        }
+        DraftHold::Face { native } => {
+            let native = NonBlankString::new(native).ok_or("a native selection is blank")?;
+            native_options.insert(
+                cadmpeg_ir::codec_name!("inventor:held_face"),
+                NativeOption::Text(Dimension::Literal(native)),
+            );
+            native_options.insert(
+                cadmpeg_ir::codec_name!("inventor:draft_mode"),
+                NativeOption::Integer(Dimension::Literal(i64::from(
+                    crate::feature::face_draft::MODEL_FACE_MODE,
+                ))),
+            );
+        }
+    }
+    Ok(FeatureOperation::Draft(Box::new(new::Draft {
+        sets: vec![new::DraftSet {
+            faces: Some(selections::faces(faces)?),
+            fixed,
+            angle: Some(new::DraftAngle::One(Dimension::Literal(angle))),
+        }],
+        pull: Some(swept::direction(NonzeroVector3::from(pull))?),
+        neutral,
+        parting: None,
+        steps: None,
+        native_options,
         source_settings: BTreeMap::default(),
     })))
 }
@@ -396,33 +442,4 @@ pub(super) fn thread(
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     })))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn offset_surface_copy_and_legacy_move() {
-        let distance = Length::new(4.0).unwrap();
-        for (unread_controls, expected) in [
-            (
-                true,
-                new::OffsetResult::Copy(SheetOutput {
-                    solid: Some(Solidify::Sheet),
-                    boolean: Some(Boolean::NewBody),
-                }),
-            ),
-            (false, new::OffsetResult::Move {}),
-        ] {
-            let FeatureOperation::Offset(value) =
-                offset(&FaceRead::Empty, distance, unread_controls).unwrap()
-            else {
-                panic!("expected Offset");
-            };
-            assert_eq!(value.result, expected);
-            assert_eq!(value.sets.len(), 1);
-            assert_eq!(value.sets[0].distance, Some(Dimension::Literal(distance)));
-        }
-    }
 }

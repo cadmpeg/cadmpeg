@@ -39,7 +39,9 @@ pub(crate) fn typed_scope_frame(previous_history: u32, kind: &str) -> Vec<u8> {
     bytes
 }
 
-pub(crate) fn parse(bytes: &[u8]) -> Option<crate::records::feature::scope::DesignParameterScope> {
+pub(crate) fn parse(
+    bytes: &[u8],
+) -> Option<cadmpeg_f3d_native::records::feature::scope::DesignParameterScope> {
     crate::design::test_support::parse_scope_record(bytes, 226, "336", 0)
 }
 
@@ -50,7 +52,7 @@ pub(crate) fn flagged_base_feature_scope(
     record_index: u32,
     bodies: [u32; 2],
 ) -> Vec<u8> {
-    use crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
+    use cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID;
 
     const METADATA: u32 = 342;
 

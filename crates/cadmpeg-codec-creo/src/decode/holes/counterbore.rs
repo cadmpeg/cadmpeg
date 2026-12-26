@@ -21,14 +21,17 @@ use super::super::feature_history::round::unique_surface_parameter_record;
 use super::super::sketch::equations_coordinate::approximately_equal;
 use super::super::uniqueness::exactly_one;
 use super::drilled::paired_corner_envelope_axis_spans;
+use super::patches::{envelope_scale, PatchRanges};
 use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
+use crate::decode::source_carriers::SourceUnitCarriers;
 
-/// General reconstructed counterbore geometry tolerance.
 const EPS_COUNTERBORE_GEOMETRY: f64 = 1.0e-9;
-/// Exact-geometry threshold for degenerate counterbore lengths.
 const EPS_COUNTERBORE_EXACT_GEOMETRY: f64 = 1.0e-12;
 
-fn unique_model_surface_geometries(ir: &CadIr) -> Option<BTreeMap<u32, SurfaceGeometry>> {
+fn unique_model_surface_geometries(
+    ir: &CadIr,
+    source_carriers: &SourceUnitCarriers,
+) -> Option<BTreeMap<u32, SurfaceGeometry>> {
     let mut geometries = BTreeMap::new();
     for surface in &ir.geometry.surfaces {
         let Some(surface_id) = surface
@@ -42,7 +45,7 @@ fn unique_model_surface_geometries(ir: &CadIr) -> Option<BTreeMap<u32, SurfaceGe
         if geometries.contains_key(&surface_id) {
             return None;
         }
-        let geometry = surface.geometry.clone();
+        let geometry = source_carriers.surface_geometry(surface).clone();
         geometries.insert(surface_id, geometry);
     }
     Some(geometries)
@@ -51,6 +54,7 @@ fn unique_model_surface_geometries(ir: &CadIr) -> Option<BTreeMap<u32, SurfaceGe
 pub(in crate::decode) fn counterbore_dimensions(
     scan: &ContainerScan,
     ir: &CadIr,
+    source_carriers: &SourceUnitCarriers,
     feature_id: u32,
 ) -> Option<(f64, f64, f64)> {
     let table = counterbore_entity_table(scan, feature_id)?;
@@ -62,7 +66,7 @@ pub(in crate::decode) fn counterbore_dimensions(
     }) {
         generated_cylinders.insert(surface_id);
     }
-    let existing_geometries = unique_model_surface_geometries(ir)?;
+    let existing_geometries = unique_model_surface_geometries(ir, source_carriers)?;
     let mut generated_radii = Vec::new();
     for radius in existing_geometries
         .into_iter()
@@ -111,8 +115,6 @@ pub(in crate::decode) fn counterbore_dimensions(
     }
 }
 
-/// Check whether a cylinder radius is one of the two radii declared by a
-/// complete counterbore dimension tuple.
 pub(in crate::decode) fn counterbore_dimension_tuple_matches_radius(
     (bore_diameter, counterbore_diameter, _): (f64, f64, f64),
     radius: f64,
@@ -333,6 +335,7 @@ fn counterbore_tuples_approximately_equal(
 pub(in crate::decode) fn counterbore_patch_geometries<'a>(
     scan: &'a ContainerScan<'_>,
     ir: &CadIr,
+    source_carriers: &SourceUnitCarriers,
     feature_id: u32,
 ) -> Result<Option<Vec<(&'a crate::surface::SurfaceRow, CylinderSurface)>>, CodecError> {
     let resolve_rows = |geometries: Vec<(u32, CylinderSurface)>| -> Result<_, CodecError> {
@@ -346,14 +349,14 @@ pub(in crate::decode) fn counterbore_patch_geometries<'a>(
         Ok(Some(rows))
     };
     let Some((bore_diameter, counterbore_diameter, counterbore_depth)) =
-        counterbore_dimensions(scan, ir, feature_id)
+        counterbore_dimensions(scan, ir, source_carriers, feature_id)
     else {
         return Ok(None);
     };
     let Some(cylinder_sources) = counterbore_cylinder_sources(scan, feature_id) else {
         return Ok(None);
     };
-    let Some(existing_geometries) = unique_model_surface_geometries(ir) else {
+    let Some(existing_geometries) = unique_model_surface_geometries(ir, source_carriers) else {
         return Ok(None);
     };
     if let Some(geometries) = counterbore_source_patch_geometries(
@@ -476,13 +479,14 @@ fn counterbore_entity_table<'a>(
 pub(in crate::decode) fn counterbore_axis_placement(
     scan: &ContainerScan,
     ir: &CadIr,
+    source_carriers: &SourceUnitCarriers,
     feature_id: u32,
 ) -> Option<crate::decode::operation::HolePlacement> {
     let cylinder_axis = if let Some((_, counterbore_diameter, _)) =
-        counterbore_dimensions(scan, ir, feature_id)
+        counterbore_dimensions(scan, ir, source_carriers, feature_id)
     {
         if let Some(sources) = counterbore_cylinder_sources(scan, feature_id) {
-            unique_model_surface_geometries(ir).and_then(|geometries| {
+            unique_model_surface_geometries(ir, source_carriers).and_then(|geometries| {
                 counterbore_axis_placement_from_sources(&sources, &geometries, counterbore_diameter)
             })
         } else {
@@ -547,11 +551,11 @@ pub(in crate::decode) struct CounterborePlacement {
 pub(in crate::decode) fn counterbore_directed_placement(
     scan: &ContainerScan,
     ir: &CadIr,
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    source_carriers: &SourceUnitCarriers,
     feature_id: u32,
 ) -> Result<Option<CounterborePlacement>, CodecError> {
     let Some((bore_diameter, counterbore_diameter, counterbore_depth)) =
-        counterbore_dimensions(scan, ir, feature_id)
+        counterbore_dimensions(scan, ir, source_carriers, feature_id)
     else {
         return Ok(None);
     };
@@ -629,37 +633,16 @@ struct CounterboreCornerAssignment {
 }
 
 fn counterbore_source_envelope_layout(
-    corners: [[[f64; 3]; 2]; 2],
+    corners: &[[[f64; 3]; 2]; 2],
     diameter: f64,
     axial_depth: Option<f64>,
-    scale: f64,
+    close: impl Fn(f64, f64) -> bool,
 ) -> Option<CounterboreEnvelopeLayout> {
-    let close = |left: f64, right: f64| (left - right).abs() <= EPS_COUNTERBORE_GEOMETRY * scale;
-    let intervals = corners.map(|patch| {
-        std::array::from_fn::<_, 3, _>(|axis| {
-            [
-                patch[0][axis].min(patch[1][axis]),
-                patch[0][axis].max(patch[1][axis]),
-            ]
-        })
-    });
-    let shared = |axis: Axis| {
-        close(intervals[0][axis.index()][0], intervals[1][axis.index()][0])
-            && close(intervals[0][axis.index()][1], intervals[1][axis.index()][1])
-    };
-    let adjacent = |axis: Axis| {
-        close(intervals[0][axis.index()][1], intervals[1][axis.index()][0])
-            || close(intervals[1][axis.index()][1], intervals[0][axis.index()][0])
-    };
-    let union = |axis: Axis| {
-        [
-            intervals[0][axis.index()][0].min(intervals[1][axis.index()][0]),
-            intervals[0][axis.index()][1].max(intervals[1][axis.index()][1]),
-        ]
-    };
+    let ranges = PatchRanges::of_corners(corners, &close)?;
+    let along = |axis: Axis| &ranges[axis.index()];
     let mut diameter_axes = Axis::ALL.into_iter().filter(|axis| {
-        let union = union(*axis);
-        (shared(*axis) || adjacent(*axis)) && close(union[1] - union[0], diameter)
+        let ranges = along(*axis);
+        (ranges.shared() || ranges.adjacent) && close(ranges.span(), diameter)
     });
     let (Some(first_radial), Some(second_radial), None) = (
         diameter_axes.next(),
@@ -671,14 +654,14 @@ fn counterbore_source_envelope_layout(
     let axis = Axis::ALL
         .into_iter()
         .find(|axis| *axis != first_radial && *axis != second_radial)?;
-    shared(axis).then_some(())?;
-    let axial_interval = intervals[0][axis.index()];
+    along(axis).shared().then_some(())?;
+    let axial_interval = along(axis).patches[0];
     let axial_span = axial_interval[1] - axial_interval[0];
     (axial_span > 0.0 && axial_depth.is_none_or(|depth| close(axial_span, depth))).then_some(())?;
     let mut center = [0.0; 3];
     for radial_axis in [first_radial, second_radial] {
-        let bounds = union(radial_axis);
-        center[radial_axis.index()] = f64::midpoint(bounds[0], bounds[1]);
+        let [low, high] = along(radial_axis).union();
+        center[radial_axis.index()] = f64::midpoint(low, high);
     }
     Some(CounterboreEnvelopeLayout {
         axis,
@@ -715,21 +698,6 @@ fn counterbore_corner_assignment(
     let [first_source, second_source] = source_corners else {
         return None;
     };
-    let scale = source_corners
-        .iter()
-        .flatten()
-        .flatten()
-        .flatten()
-        .chain([&bore_diameter, &counterbore_diameter, &counterbore_depth])
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
-    source_corners
-        .iter()
-        .flatten()
-        .flatten()
-        .flatten()
-        .all(|value| value.is_finite())
-        .then_some(())?;
     (bore_diameter.is_finite()
         && counterbore_diameter.is_finite()
         && counterbore_depth.is_finite()
@@ -737,27 +705,31 @@ fn counterbore_corner_assignment(
         && counterbore_diameter > bore_diameter
         && counterbore_depth > 0.0)
         .then_some(())?;
+    let scale = envelope_scale(
+        source_corners.as_flattened(),
+        &[bore_diameter, counterbore_diameter, counterbore_depth],
+    );
     let close = |left: f64, right: f64| (left - right).abs() <= EPS_COUNTERBORE_GEOMETRY * scale;
     let assignment = exactly_one(
         [
             (
                 0,
-                counterbore_source_envelope_layout(*first_source, bore_diameter, None, scale),
+                counterbore_source_envelope_layout(first_source, bore_diameter, None, close),
                 counterbore_source_envelope_layout(
-                    *second_source,
+                    second_source,
                     counterbore_diameter,
                     Some(counterbore_depth),
-                    scale,
+                    close,
                 ),
             ),
             (
                 1,
-                counterbore_source_envelope_layout(*second_source, bore_diameter, None, scale),
+                counterbore_source_envelope_layout(second_source, bore_diameter, None, close),
                 counterbore_source_envelope_layout(
-                    *first_source,
+                    first_source,
                     counterbore_diameter,
                     Some(counterbore_depth),
-                    scale,
+                    close,
                 ),
             ),
         ]
@@ -849,18 +821,12 @@ pub(in crate::decode) fn counterbore_directed_span(
     ))
 }
 
-/// A circular boundary of a source cylinder on an adjacent plane: the plane
-/// row id, the circle center, and the circle axis.
 pub(in crate::decode) type BoundaryCircle = (u32, Point3, [f64; 3]);
 
-/// Every circular boundary of the given radius that a patch of the source
-/// cylinder shares through a type-0 topology edge with a plane whose normal
-/// is the circle axis and which contains the circle center. All patches of
-/// the source must give the same circles, one per plane.
 pub(in crate::decode) fn cylinder_plane_boundary_circles(
     scan: &ContainerScan,
     ir: &CadIr,
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    source_carriers: &SourceUnitCarriers,
     feature_id: u32,
     cylinder_ids: &[u32],
     radius: f64,
@@ -969,11 +935,6 @@ pub(in crate::decode) fn cylinder_plane_boundary_circles(
     })())
 }
 
-/// The entry circle of the counterbore cylinder and the exit circle of the
-/// bore cylinder among their boundary circles. A cylinder with one boundary
-/// circle contributes it. A cylinder with two contributes the one that is not
-/// on the shoulder plane, which both cylinders meet; the counterbore
-/// cylinder's own two circles must lie the stored counterbore depth apart.
 fn counterbore_end_circles(
     counterbore: &[BoundaryCircle],
     bore: &[BoundaryCircle],

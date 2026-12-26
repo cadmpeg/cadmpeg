@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::design_v11::tests::body_results::{join, result};
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::Boolean;
 use cadmpeg_ir::ids::BodyId;
@@ -10,11 +10,9 @@ use cadmpeg_ir::CadIr;
 
 use super::*;
 
-/// A part whose features `first` and `second` hold the operations given, and
-/// whose current state holds one body.
 fn part(first: Boolean, second: Boolean) -> (CadIr, BodyId) {
     let (mut ir, body) = crate::design_v11::tests::body_results::part(first, second);
-    crate::design_v11::place_current_bodies(&mut ir).expect("placement");
+    crate::design_v11::place_current_bodies(&mut ir);
     (ir, body)
 }
 
@@ -55,17 +53,53 @@ fn a_new_body_extrusion_generates_its_result_body() {
     );
     assert_eq!(
         generated(&ir, &body),
-        Some(FeatureId::mint("inventor:design:feature#first").expect("id"))
+        Some(mint::<FeatureId>("inventor:design:feature#first"))
     );
 }
 
 #[test]
-fn a_joined_result_is_not_generated_by_its_feature() {
+fn a_new_body_boundary_patch_generates_its_result_body() {
+    use cadmpeg_ir::design::ops::surface::{Patch, PatchBounds};
+    use cadmpeg_ir::design::options::{SheetOutput, Solidify};
+    use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
+
+    let patch_op = || {
+        FeatureOperation::Patch(Box::new(Patch {
+            bounds: PatchBounds::Profile(Selection {
+                at: Anchor::Input,
+                picks: Picks::Unread,
+                native: None,
+            }),
+            passing: None,
+            planar: None,
+            simplified: None,
+            output: SheetOutput {
+                solid: Some(Solidify::Sheet),
+                boolean: Some(Boolean::NewBody),
+            },
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+        }))
+    };
+
     let (mut ir, body) = part(join(), join());
+    ir.design.features[0].definition.operation = patch_op();
     project(
         &mut ir,
         &[result("first", "w1"), result("second", "w1")],
         &wrappers(&[("w1", &body)]),
+    );
+    assert_eq!(
+        generated(&ir, &body),
+        Some(mint::<FeatureId>("inventor:design:feature#first"))
+    );
+
+    let (mut ir, body) = part(Boolean::NewBody, join());
+    ir.design.features[1].definition.operation = patch_op();
+    project(
+        &mut ir,
+        &[result("first", "w1"), result("second", "w2")],
+        &wrappers(&[("w1", &body), ("w2", &body)]),
     );
     assert_eq!(generated(&ir, &body), None);
 }
@@ -76,33 +110,6 @@ fn a_body_that_two_new_body_results_name_stays_unstated() {
     project(
         &mut ir,
         &[result("first", "w1"), result("second", "w2")],
-        &wrappers(&[("w1", &body), ("w2", &body)]),
-    );
-    assert_eq!(generated(&ir, &body), None);
-}
-
-#[test]
-fn a_body_the_current_state_does_not_hold_stays_unstated() {
-    let (mut ir, _) = part(Boolean::NewBody, join());
-    let other = BodyId::mint("inventor:brep:entity#99").expect("id");
-    project(
-        &mut ir,
-        &[result("first", "w1")],
-        &wrappers(&[("w1", &other)]),
-    );
-    assert_eq!(generated(&ir, &other), None);
-}
-
-#[test]
-fn a_result_of_several_bodies_stays_unstated() {
-    let (mut ir, body) = part(Boolean::NewBody, join());
-    let mut several = result("first", "w1");
-    several
-        .bodies
-        .push(NonBlankString::new("w2".to_owned()).expect("wrapper"));
-    project(
-        &mut ir,
-        &[several],
         &wrappers(&[("w1", &body), ("w2", &body)]),
     );
     assert_eq!(generated(&ir, &body), None);

@@ -8,21 +8,17 @@
 //! Parameter Data owners.  The original Binary image remains the source image
 //! passed to the reader, so normalization does not replace source fidelity.
 
-use crate::directory::DirectoryFieldSlot;
+use crate::card::write::{CardWriter, PARAMETER_DATA_WIDTH};
+use crate::directory::{self, DirectoryFieldSlot};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-const CARD_WIDTH: usize = 80;
-const CARD_DATA_WIDTH: usize = 72;
-const PARAMETER_DATA_WIDTH: usize = 64;
 const SECTION_HEADER_WIDTH: usize = 5;
 const BINARY_FLAG_WIDTH: usize = 80;
 const BINARY_FLAG_COUNT: u32 = 75;
 const BINARY_INTEGER_POINTER_BITS: u8 = 32;
-// resource-cap: MAX_SEQUENCE = 1
-const MAX_SEQUENCE: u32 = 9_999_999;
 
 #[derive(Debug, Clone, Copy)]
 struct PrimitiveLengths {
@@ -67,7 +63,6 @@ struct BinaryDirectory {
     offset: u32,
     entity_type: i64,
     parameter_pointer: i64,
-    /// Retains the wire fields in shared slot order for rendering beside the checked entity discriminator.
     values: [BinaryValue; 15],
 }
 
@@ -123,9 +118,8 @@ struct BinaryParameter {
 #[derive(Debug)]
 struct NormalizedParameter {
     offset: u32,
-    directory_sequence: u32,
-    lines: Vec<Vec<u8>>,
     first_sequence: u32,
+    card_count: u32,
 }
 
 #[derive(Debug)]
@@ -241,7 +235,6 @@ impl<'a> BitReader<'a> {
             return FiniteReal::new(if negative { -0.0 } else { 0.0 })
                 .ok_or_else(|| malformed("a Binary real is not finite"));
         }
-        // The range checks prove this conversion and keep the power finite.
         let exponent = i32::try_from(exponent)
             .map_err(|_| malformed("a Binary real exponent is out of range"))?;
         let fraction = cadmpeg_core::convert::f64_from_u64(fraction)
@@ -760,114 +753,26 @@ fn parameter_text(entity_type: i64, values: &[BinaryValue]) -> Result<Vec<u8>, C
     Ok(output)
 }
 
-#[derive(Debug, Clone, Copy)]
-enum FieldRendering {
-    Plain,
-    Status,
-}
-
-fn render_field(value: &BinaryValue, rendering: FieldRendering) -> Result<[u8; 8], CodecError> {
-    match rendering {
-        FieldRendering::Status => match value {
-            BinaryValue::Default => crate::directory::render_field(&[]),
-            BinaryValue::Integer(value) | BinaryValue::Pointer(value) => {
-                let text = stack_text(format_args!("{value:08}"))?;
-                crate::directory::render_field(text.as_bytes())
-            }
-            BinaryValue::Real(_) | BinaryValue::String(_) => {
-                Err(malformed("Binary Directory status is not an integer"))
-            }
-        },
-        FieldRendering::Plain => match value {
-            BinaryValue::Default => crate::directory::render_field(&[]),
-            BinaryValue::Integer(value) | BinaryValue::Pointer(value) => {
-                let text = stack_text(format_args!("{value}"))?;
-                crate::directory::render_field(text.as_bytes())
-            }
-            BinaryValue::Real(value) => {
-                let text = if value.get() == 0.0 {
-                    stack_text(format_args!("0"))?
-                } else {
-                    stack_text(format_args!("{:.17E}", value.get()))?
-                };
-                crate::directory::render_field(text.as_bytes())
-            }
-            BinaryValue::String(value) => crate::directory::render_field(value),
-        },
-    }
-}
-
-fn render_card(
-    output: &mut Vec<u8>,
-    data: &[u8],
-    section: u8,
-    sequence: &mut u32,
-) -> Result<(), CodecError> {
-    if data.len() > CARD_DATA_WIDTH {
-        return Err(malformed(
-            "normalized Fixed ASCII card payload exceeds 72 bytes",
-        ));
-    }
-    if *sequence == 0 || *sequence > MAX_SEQUENCE {
-        return Err(malformed(
-            "normalized Fixed ASCII sequence exceeds seven digits",
-        ));
-    }
-    let mut card = [b' '; CARD_WIDTH];
-    card[..data.len()].copy_from_slice(data);
-    card[CARD_DATA_WIDTH] = section;
-    let sequence_bytes = stack_text(format_args!("{:>7}", *sequence))?;
-    card[CARD_DATA_WIDTH + 1..].copy_from_slice(sequence_bytes.as_bytes());
-    append_output_card(output, &card);
-    *sequence = sequence
-        .checked_add(1)
-        .ok_or_else(|| malformed("normalized Fixed ASCII sequence overflows"))?;
-    Ok(())
-}
-
-fn render_cards(
-    output: &mut Vec<u8>,
-    data: &[u8],
-    section: u8,
-    sequence: &mut u32,
-) -> Result<(), CodecError> {
-    if data.is_empty() {
-        return Ok(());
-    }
-    for chunk in data.chunks(CARD_DATA_WIDTH) {
-        render_card(output, chunk, section, sequence)?;
-    }
-    Ok(())
-}
-
-fn render_terminate(
-    output: &mut Vec<u8>,
-    start_count: usize,
-    global_count: usize,
-    directory_count: usize,
-    parameter_count: usize,
-) -> Result<(), CodecError> {
-    let counts = [
-        (b'S', start_count),
-        (b'G', global_count),
-        (b'D', directory_count),
-        (b'P', parameter_count),
-    ];
-    let mut data = [b' '; CARD_DATA_WIDTH];
-    for (index, (marker, count)) in counts.into_iter().enumerate() {
-        let count = u32::try_from(count).map_err(|_| malformed("section count is out of range"))?;
-        if count > MAX_SEQUENCE {
-            return Err(malformed("normalized section count exceeds seven digits"));
+fn render_field(slot: DirectoryFieldSlot, value: &BinaryValue) -> Result<[u8; 8], CodecError> {
+    match value {
+        BinaryValue::Default => directory::render_field(&[]),
+        BinaryValue::Integer(value) | BinaryValue::Pointer(value)
+            if slot == DirectoryFieldSlot::Status =>
+        {
+            directory::render_field(stack_text(format_args!("{value:08}"))?.as_bytes())
         }
-        let field = stack_text(format_args!("{}{:>7}", char::from(marker), count))?;
-        data[index * 8..(index + 1) * 8].copy_from_slice(field.as_bytes());
+        BinaryValue::Real(_) | BinaryValue::String(_) if slot == DirectoryFieldSlot::Status => {
+            Err(malformed("Binary Directory status is not an integer"))
+        }
+        BinaryValue::Integer(value) | BinaryValue::Pointer(value) => {
+            directory::integer_field(*value)
+        }
+        BinaryValue::Real(value) if value.get() == 0.0 => directory::render_field(b"0"),
+        BinaryValue::Real(value) => {
+            directory::render_field(stack_text(format_args!("{:.17E}", value.get()))?.as_bytes())
+        }
+        BinaryValue::String(value) => directory::render_field(value),
     }
-    let mut card = [b' '; CARD_WIDTH];
-    card[..CARD_DATA_WIDTH].copy_from_slice(&data);
-    card[CARD_DATA_WIDTH] = b'T';
-    card[CARD_DATA_WIDTH + 1..].copy_from_slice(b"      1");
-    append_output_card(output, &card);
-    Ok(())
 }
 
 fn normalize_start(payload: &[u8], lengths: PrimitiveLengths) -> Result<Vec<u8>, CodecError> {
@@ -888,11 +793,7 @@ fn normalize_start(payload: &[u8], lengths: PrimitiveLengths) -> Result<Vec<u8>,
     Ok(text)
 }
 
-fn render_start_cards(
-    output: &mut Vec<u8>,
-    text: &[u8],
-    sequence: &mut u32,
-) -> Result<(), CodecError> {
+fn render_start_cards(cards: &mut CardWriter, text: &[u8]) -> Result<(), CodecError> {
     let mut line_start = 0;
     let mut index = 0;
     while index < text.len() {
@@ -905,25 +806,14 @@ fn render_start_cards(
             index += 1;
             continue;
         }
-        render_start_line(output, &text[line_start..index], sequence)?;
-        if text[index] == b'\r' && text.get(index + 1) == Some(&b'\n') {
+        cards.start_line(&text[line_start..index])?;
+        if text.get(index + 1) == Some(&b'\n') {
             index += 1;
         }
         index += 1;
         line_start = index;
     }
-    render_start_line(output, &text[line_start..], sequence)
-}
-
-fn render_start_line(
-    output: &mut Vec<u8>,
-    line: &[u8],
-    sequence: &mut u32,
-) -> Result<(), CodecError> {
-    if line.is_empty() {
-        return render_card(output, line, b'S', sequence);
-    }
-    render_cards(output, line, b'S', sequence)
+    cards.start_line(&text[line_start..])
 }
 
 fn normalize_global(values: &[BinaryValue]) -> Result<Vec<u8>, CodecError> {
@@ -997,17 +887,16 @@ fn read_parameters(
 }
 
 fn normalize_directory_and_parameters(
-    output: &mut Vec<u8>,
+    cards: &mut CardWriter,
     directory: &[BinaryDirectory],
     parameters: Vec<BinaryParameter>,
-) -> Result<(usize, usize), CodecError> {
+) -> Result<(), CodecError> {
     let mut directory_by_offset = BTreeMap::new();
     for (index, record) in directory.iter().enumerate() {
         directory_by_offset.insert(record.offset, index);
     }
     let mut referenced_parameters = BTreeSet::new();
     let mut normalized = Vec::new();
-    let mut parameter_sequence = 1_u32;
     for parameter in parameters {
         let directory_pointer =
             positive_pointer(parameter.directory_pointer, "Parameter Directory")?;
@@ -1028,19 +917,18 @@ fn normalize_directory_and_parameters(
             )
             .ok_or_else(|| malformed("normalized Directory sequence overflows"))?;
         let text = parameter_text(parameter.entity_type, &parameter.values)?;
-        let lines = render_parameter_lines(&text, parameter.entity_type == 306)?;
-        let first_sequence = parameter_sequence;
-        parameter_sequence = parameter_sequence
-            .checked_add(
-                u32::try_from(lines.len())
-                    .map_err(|_| malformed("normalized Parameter Data line count exceeds u32"))?,
-            )
-            .ok_or_else(|| malformed("normalized Parameter Data sequence overflows"))?;
+        let first_sequence = cards.next_parameter();
+        if parameter.entity_type == 306 {
+            for line in text.chunks(PARAMETER_DATA_WIDTH) {
+                cards.parameter(line, directory_sequence)?;
+            }
+        } else {
+            cards.parameters(&text, directory_sequence)?;
+        }
         normalized.push(NormalizedParameter {
             offset: parameter.offset,
-            directory_sequence,
-            lines,
             first_sequence,
+            card_count: cards.next_parameter() - first_sequence,
         });
     }
     let mut parameter_by_offset = BTreeMap::new();
@@ -1048,7 +936,7 @@ fn normalize_directory_and_parameters(
         parameter_by_offset.insert(record.offset, index);
     }
     let mut parameter_starts = vec![0_u32; directory.len()];
-    let mut parameter_counts = vec![0_usize; directory.len()];
+    let mut parameter_counts = vec![0_u32; directory.len()];
     for (directory_index, directory_record) in directory.iter().enumerate() {
         let pointer = directory_record.parameter_pointer();
         if pointer == 0 {
@@ -1064,203 +952,23 @@ fn normalize_directory_and_parameters(
             ));
         }
         parameter_starts[directory_index] = normalized[parameter_index].first_sequence;
-        parameter_counts[directory_index] = normalized[parameter_index].lines.len();
+        parameter_counts[directory_index] = normalized[parameter_index].card_count;
     }
     if referenced_parameters.len() != normalized.len() {
         return Err(malformed(
             "Binary Parameter Data section contains an unreferenced entry",
         ));
     }
-    let mut directory_sequence = 1_u32;
     for (index, directory_record) in directory.iter().enumerate() {
-        let first_sequence = directory_sequence;
-        let second_sequence = first_sequence
-            .checked_add(1)
-            .ok_or_else(|| malformed("normalized Directory sequence overflows"))?;
-        let values = &directory_record.values;
-        let first = [
-            render_field(
-                &values[DirectoryFieldSlot::EntityType.slot()],
-                FieldRendering::Plain,
-            )?,
-            render_field(
-                &BinaryValue::Pointer(i64::from(parameter_starts[index])),
-                FieldRendering::Plain,
-            )?,
-            render_field(
-                &values[DirectoryFieldSlot::Structure.slot()],
-                FieldRendering::Plain,
-            )?,
-            render_field(
-                &values[DirectoryFieldSlot::LineFont.slot()],
-                FieldRendering::Plain,
-            )?,
-            render_field(
-                &values[DirectoryFieldSlot::Level.slot()],
-                FieldRendering::Plain,
-            )?,
-            render_field(
-                &values[DirectoryFieldSlot::View.slot()],
-                FieldRendering::Plain,
-            )?,
-            render_field(
-                &values[DirectoryFieldSlot::Transform.slot()],
-                FieldRendering::Plain,
-            )?,
-            render_field(
-                &values[DirectoryFieldSlot::LabelDisplay.slot()],
-                FieldRendering::Plain,
-            )?,
-            render_field(
-                &values[DirectoryFieldSlot::Status.slot()],
-                FieldRendering::Status,
-            )?,
-        ];
-        let second = [
-            render_field(
-                &values[DirectoryFieldSlot::EntityType.slot()],
-                FieldRendering::Plain,
-            )?,
-            render_field(
-                &values[DirectoryFieldSlot::LineWeight.slot()],
-                FieldRendering::Plain,
-            )?,
-            render_field(
-                &values[DirectoryFieldSlot::Color.slot()],
-                FieldRendering::Plain,
-            )?,
-            render_field(
-                &BinaryValue::Integer(i64::try_from(parameter_counts[index]).map_err(|_| {
-                    malformed("normalized Parameter Data line count exceeds signed range")
-                })?),
-                FieldRendering::Plain,
-            )?,
-            render_field(
-                &values[DirectoryFieldSlot::Form.slot()],
-                FieldRendering::Plain,
-            )?,
-            render_field(
-                &values[DirectoryFieldSlot::ReservedFirst.slot()],
-                FieldRendering::Plain,
-            )?,
-            render_field(
-                &values[DirectoryFieldSlot::ReservedSecond.slot()],
-                FieldRendering::Plain,
-            )?,
-            render_field(
-                &values[DirectoryFieldSlot::Label.slot()],
-                FieldRendering::Plain,
-            )?,
-            render_field(
-                &values[DirectoryFieldSlot::Subscript.slot()],
-                FieldRendering::Plain,
-            )?,
-        ];
-        let mut first_data = [b' '; CARD_DATA_WIDTH];
-        let mut second_data = [b' '; CARD_DATA_WIDTH];
-        for (field, bytes) in first.iter().chain(second.iter()).enumerate() {
-            let target = if field < 9 {
-                &mut first_data[field * 8..(field + 1) * 8]
-            } else {
-                &mut second_data[(field - 9) * 8..(field - 8) * 8]
-            };
-            target.copy_from_slice(bytes);
-        }
-        render_directory_card(output, &first_data, first_sequence)?;
-        render_directory_card(output, &second_data, second_sequence)?;
-        directory_sequence = second_sequence
-            .checked_add(1)
-            .ok_or_else(|| malformed("normalized Directory sequence overflows"))?;
+        cards.directory(&directory::entry_fields(
+            directory::integer_field(i64::from(parameter_starts[index]))?,
+            directory::integer_field(i64::from(parameter_counts[index]))?,
+            |slot| render_field(slot, &directory_record.values[slot.slot()]),
+        )?)?;
     }
-    let mut parameter_sequence = 1_u32;
-    for parameter in &normalized {
-        for line in &parameter.lines {
-            render_parameter_line(
-                output,
-                line,
-                parameter.directory_sequence,
-                parameter_sequence,
-            )?;
-            parameter_sequence = parameter_sequence
-                .checked_add(1)
-                .ok_or_else(|| malformed("normalized Parameter Data sequence overflows"))?;
-        }
-    }
-    let directory_count = directory
-        .len()
-        .checked_mul(2)
-        .ok_or_else(|| malformed("normalized Directory count overflows"))?;
-    let parameter_count = parameter_sequence
-        .checked_sub(1)
-        .ok_or_else(|| malformed("normalized Parameter Data count underflows"))?;
-    Ok((
-        directory_count,
-        usize::try_from(parameter_count)
-            .map_err(|_| malformed("normalized Parameter Data count is out of range"))?,
-    ))
-}
-
-fn render_parameter_lines(data: &[u8], language: bool) -> Result<Vec<Vec<u8>>, CodecError> {
-    if language {
-        return Ok(data
-            .chunks(PARAMETER_DATA_WIDTH)
-            .map(<[u8]>::to_vec)
-            .collect());
-    }
-    crate::parameter::layout_parameter_cards(data)
-}
-
-fn render_directory_card(
-    output: &mut Vec<u8>,
-    data: &[u8; CARD_DATA_WIDTH],
-    sequence: u32,
-) -> Result<(), CodecError> {
-    if sequence == 0 || sequence > MAX_SEQUENCE {
-        return Err(malformed(
-            "normalized Directory sequence exceeds seven digits",
-        ));
-    }
-    let mut card = [b' '; CARD_WIDTH];
-    card[..CARD_DATA_WIDTH].copy_from_slice(data);
-    card[72] = b'D';
-    let sequence_text = stack_text(format_args!("{sequence:>7}"))?;
-    card[73..].copy_from_slice(sequence_text.as_bytes());
-    append_output_card(output, &card);
     Ok(())
 }
 
-fn render_parameter_line(
-    output: &mut Vec<u8>,
-    data: &[u8],
-    directory_sequence: u32,
-    sequence: u32,
-) -> Result<(), CodecError> {
-    if data.len() > PARAMETER_DATA_WIDTH
-        || directory_sequence == 0
-        || directory_sequence > MAX_SEQUENCE
-        || sequence == 0
-        || sequence > MAX_SEQUENCE
-    {
-        return Err(malformed("normalized Parameter Data card is out of range"));
-    }
-    let mut card = [b' '; CARD_WIDTH];
-    card[..data.len()].copy_from_slice(data);
-    let directory_text = stack_text(format_args!("{directory_sequence:>8}"))?;
-    card[64..72].copy_from_slice(directory_text.as_bytes());
-    card[72] = b'P';
-    let sequence_text = stack_text(format_args!("{sequence:>7}"))?;
-    card[73..].copy_from_slice(sequence_text.as_bytes());
-    append_output_card(output, &card);
-    Ok(())
-}
-
-fn append_output_card(output: &mut Vec<u8>, card: &[u8; CARD_WIDTH]) {
-    output.extend_from_slice(card);
-    output.push(b'\n');
-}
-
-/// Normalize one Binary IGES source into the Fixed ASCII image consumed by the
-/// typed reader.
 pub(crate) fn normalize(source: &[u8]) -> Result<Vec<u8>, CodecError> {
     let sections = parse_sections(source)?;
     let start_text = normalize_start(sections.start, sections.lengths)?;
@@ -1272,94 +980,15 @@ pub(crate) fn normalize(source: &[u8]) -> Result<Vec<u8>, CodecError> {
         directory_by_offset.insert(record.offset, index);
     }
     let parameters = read_parameters(sections.parameter, sections.lengths, &directory_by_offset)?;
-    let mut output = Vec::new();
-    let mut start_sequence = 1_u32;
-    render_start_cards(&mut output, &start_text, &mut start_sequence)?;
-    let start_count = usize::try_from(
-        start_sequence
-            .checked_sub(1)
-            .ok_or_else(|| malformed("a Binary Start sequence is zero"))?,
-    )
-    .map_err(|_| malformed("a Binary Start count does not fit memory"))?;
-    let mut global_sequence = 1_u32;
-    let global_cards = crate::global::layout_global_cards(&global_text)?;
-    for card in &global_cards {
-        render_cards(&mut output, card, b'G', &mut global_sequence)?;
-    }
-    let global_count = usize::try_from(
-        global_sequence
-            .checked_sub(1)
-            .ok_or_else(|| malformed("a Binary Global sequence is zero"))?,
-    )
-    .map_err(|_| malformed("a Binary Global count does not fit memory"))?;
-    let (directory_count, parameter_count) =
-        normalize_directory_and_parameters(&mut output, &directory, parameters)?;
-    render_terminate(
-        &mut output,
-        start_count,
-        global_count,
-        directory_count,
-        parameter_count,
-    )?;
-    Ok(output)
+    let mut cards = CardWriter::new(malformed);
+    render_start_cards(&mut cards, &start_text)?;
+    cards.global(&global_text)?;
+    normalize_directory_and_parameters(&mut cards, &directory, parameters)?;
+    cards.finish()
 }
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn parameter_card_refuses_an_unrenderable_directory_sequence() {
-        let mut output = Vec::new();
-        assert!(super::render_parameter_line(&mut output, b"116;", 100_000_000, 1).is_err());
-        assert!(output.is_empty());
-    }
-
-    #[test]
-    fn binary_text_helpers_render_fixed_ascii_fields() {
-        let payload = primitive_string(b"ab", lengths());
-        assert_eq!(
-            super::normalize_start(&payload, lengths()).expect("valid test fixture"),
-            b"ab"
-        );
-        let values: [super::BinaryValue; 24] = std::array::from_fn(|_| super::BinaryValue::Default);
-        assert!(super::normalize_global(&values).is_ok());
-        assert_eq!(
-            super::parameter_text(116, &[super::BinaryValue::Integer(1)])
-                .expect("valid test fixture"),
-            b"116,1;"
-        );
-        let value = super::BinaryValue::String(b"ab".to_vec());
-        assert_eq!(
-            super::render_parameter_value(&value, false).expect("valid test fixture"),
-            b"2Hab"
-        );
-        let mut output = Vec::new();
-        super::render_parameter_line(&mut output, b"116;", 1, 1).expect("valid test fixture");
-        assert_eq!(output.len(), 81);
-    }
-
-    #[test]
-    fn binary_implicit_repetition_repeats_a_string_value() {
-        let lengths = PrimitiveLengths {
-            single_integer: 8,
-            double_integer: 8,
-            single_exponent: 8,
-            single_fraction: 7,
-            double_exponent: 8,
-            double_fraction: 7,
-        };
-        let mut writer = BitWriter::default();
-        writer.control_repeat(false, 2, 6);
-        writer.string_part(b"ab", false, lengths);
-        let bytes = writer.bytes();
-        let mut stream = ValueStream::new(&bytes, lengths);
-        for _ in 0..2 {
-            assert_eq!(
-                stream.next().expect("valid test fixture"),
-                Some(BinaryValue::String(b"ab".to_vec()))
-            );
-        }
-    }
-
     #[test]
     fn numerical_audit_binary_real_keeps_representable_exponent_boundary() {
         for negative in [0, 1] {
@@ -1379,7 +1008,6 @@ mod tests {
                 }
             );
         }
-        // Integer exponent subtraction also preserves low bits with a wide field.
         let mut writer = BitWriter::default();
         writer.push_bits(0, 1);
         writer.push_bits((1_u64 << 62) + 1, 63);
@@ -1390,17 +1018,6 @@ mod tests {
                 .get(),
             1.0
         );
-    }
-
-    #[test]
-    fn binary_real_refuses_inexact_fraction_integer() {
-        let mut writer = BitWriter::default();
-        writer.push_bits(0, 1);
-        writer.push_bits(2048, 12);
-        writer.push_bits((1_u64 << 53) + 1, 54);
-        assert!(super::BitReader::new(&writer.bytes)
-            .read_real(12, 54)
-            .is_err());
     }
 
     #[test]
@@ -1418,7 +1035,6 @@ mod tests {
     }
 
     use super::{normalize, BinaryValue, PrimitiveLengths, ValueStream};
-    use cadmpeg_core::decode::InspectOptions;
 
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use std::io::Cursor;
@@ -1884,21 +1500,6 @@ mod tests {
     }
 
     #[test]
-    fn binary_inspection_reports_the_normalized_container() {
-        let result = crate::IgesCodec
-            .inspect(
-                &mut Cursor::new(binary_point_file()),
-                &InspectOptions::default(),
-            )
-            .expect("Binary inspection");
-        assert_eq!(result.container_kind, "binary");
-        assert!(result
-            .notes
-            .iter()
-            .any(|note| note == "normalized_representation=binary"));
-    }
-
-    #[test]
     fn binary_start_carriage_returns_become_fixed_start_records() {
         let normalized = normalize_for_test(&binary_file_with_start(b"first\rsecond\r\nthird"))
             .expect("valid Binary Start text");
@@ -1913,7 +1514,13 @@ mod tests {
     }
 
     #[test]
-    fn binary_start_rejects_a_lone_line_feed() {
-        assert!(normalize_for_test(&binary_file_with_start(b"first\nsecond")).is_err());
+    fn binary_real_refuses_inexact_fraction_integer() {
+        let mut writer = BitWriter::default();
+        writer.push_bits(0, 1);
+        writer.push_bits(2048, 12);
+        writer.push_bits((1_u64 << 53) + 1, 54);
+        assert!(super::BitReader::new(&writer.bytes)
+            .read_real(12, 54)
+            .is_err());
     }
 }

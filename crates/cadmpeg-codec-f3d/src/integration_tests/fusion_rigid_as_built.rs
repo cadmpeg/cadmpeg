@@ -10,9 +10,6 @@ use super::decode;
 use crate::loss::F3dLossCode;
 use crate::test_support::native_fixture::f3d_native;
 
-/// The joints and the rigid groups of a save whose scope in the rigid-group
-/// layout has the kind code `code`. The save charges no assumed kind, and its
-/// native records validate.
 fn operations(bytes: &[u8], code: u32) -> (Vec<Joint>, Vec<RigidGroup>) {
     let result = decode(bytes.to_vec());
     let ir = result.ir();

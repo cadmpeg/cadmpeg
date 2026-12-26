@@ -13,6 +13,8 @@ use std::sync::Arc;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
+use crate::design::anchored::AnchoredStates;
+use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
 use crate::design::ids::ConfigurationId;
 use crate::design::names::NameKind;
@@ -28,18 +30,15 @@ use crate::report::check::{Check, Finding};
 use crate::report::Severity;
 
 use super::configurations::check_configuration_ref;
-use super::evaluations::check_resulting_position;
+use super::evaluations::{check_resulting_position, is_stateless};
 use super::index::{DesignIndex, StateAt};
 use super::matching::Matchers;
-use super::names::derived_kinds;
 use super::ops::sketches::check_region_pick;
 use super::records::{DesignRecords, MemberKey, PositionKey};
 use super::states::{Extent, States};
 use super::walk::{with_limits, PicksView, SelectionView, TermView};
 use super::{error, record_finding, warning, Held, Holder};
 
-/// Where a pick sits: its holder, its selection's anchor, and the definition
-/// it resolves in without a context.
 #[derive(Clone, Copy)]
 pub(super) struct Site<'a> {
     pub(super) holder: Holder<'a>,
@@ -48,7 +47,6 @@ pub(super) struct Site<'a> {
 }
 
 impl<'a> Site<'a> {
-    /// The site of a selection that `record` holds, anchored at `anchor`.
     pub(super) fn of(index: &DesignIndex<'a>, record: &Held<'a>, anchor: &'a Anchor) -> Self {
         let owner = match record.holder {
             Holder::Definition(_) | Holder::Owned { .. } => record
@@ -65,7 +63,6 @@ impl<'a> Site<'a> {
     }
 }
 
-/// Checks every selection of the design, and every publication's target.
 pub(super) fn check<'a>(
     ctx: &DecodeContext<'_>,
     index: &DesignIndex<'a>,
@@ -205,9 +202,6 @@ fn check_anchor<'a>(
     }
 }
 
-/// Whether a position names existing members, and `Start` and
-/// `After(Container(c))` a container that is ordered or does not state
-/// whether it is.
 fn position_resolves(index: &DesignIndex<'_>, position: &Position) -> bool {
     match position {
         Position::Start(container) => matches!(
@@ -234,9 +228,6 @@ fn position_resolves(index: &DesignIndex<'_>, position: &Position) -> bool {
     }
 }
 
-/// The definition a pick resolves in: its context's, else the owner's.
-/// `None` where a path runs through an occurrence the document does not
-/// hold.
 pub(super) fn resolving_definition<'a>(
     index: &DesignIndex<'a>,
     owner: Option<&'a ProductDefinitionId>,
@@ -342,20 +333,17 @@ fn check_rules(selection: &SelectionView<'_>, site: Site<'_>, findings: &mut Vec
     }
 }
 
-/// Whether a boundary pick picks a curve rather than a face.
 fn picks_curve(pick: &Picked) -> bool {
     match &pick.target {
         PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_) => true,
         PickTarget::Entity(name) => {
-            let kinds = derived_kinds(name);
+            let kinds = name.kinds();
             kinds.contains(&NameKind::Curve) || kinds.contains(&NameKind::Edge)
         }
         _ => false,
     }
 }
 
-/// A pick's witness body is closed over its own references, and the rules of
-/// one topology hold on it (part 10, Coincidence).
 fn check_witness_body(
     ctx: &DecodeContext<'_>,
     document: NativeView<'_>,
@@ -389,7 +377,6 @@ fn check_witness_body(
     Ok(())
 }
 
-/// The rules on one pick: its target, its context, and its caches.
 fn check_pick<'a>(
     index: &DesignIndex<'a>,
     matchers: &Matchers<'a>,
@@ -529,10 +516,6 @@ pub(in crate::validate) struct ProcessPick<'a> {
     pub(in crate::validate) workpieces: Vec<(&'a str, &'a crate::design::selection::SetSelection)>,
 }
 
-/// The bodies `selection` names in `scope`, where every anchored state
-/// resolves it to one set of bodies. `None` where the selection is unread,
-/// anchored `input` or `native`, names anything other than bodies, or the
-/// states disagree: the caller then checks nothing about it.
 pub(in crate::validate) fn selected_bodies<'a>(
     index: &DesignIndex<'a>,
     matchers: &Matchers<'a>,
@@ -567,23 +550,7 @@ pub(in crate::validate) fn selected_bodies<'a>(
             selected
                 .iter()
                 .try_fold(BTreeSet::new(), |mut bodies: BTreeSet<&'a str>, pick| {
-                    if pick.context.is_some() {
-                        return None;
-                    }
-                    let ids: Vec<&str> = match &pick.resolved {
-                        Some(resolved) => resolved.iter().map(EntityRef::id).collect(),
-                        None => match &pick.target {
-                            PickTarget::Entity(name) => {
-                                let matches = matcher.matched(name);
-                                if matches.is_empty() {
-                                    return None;
-                                }
-                                matches.into_iter().collect()
-                            }
-                            _ => return None,
-                        },
-                    };
-                    for id in ids {
+                    for id in matcher.picked(pick)? {
                         let (key, _) = topology.bodies.get_key_value(id)?;
                         bodies.insert(*key);
                     }
@@ -597,8 +564,6 @@ pub(in crate::validate) fn selected_bodies<'a>(
     found
 }
 
-/// Whether `id` is a body in `bodies`, or a face, edge, vertex, surface, or
-/// curve of one. `None` where the state does not hold `id` as one of those.
 fn of_workpiece(
     topology: &super::matching::StateTopology<'_>,
     bodies: &BTreeSet<&str>,
@@ -678,14 +643,7 @@ pub(in crate::validate) fn check_process_picks<'a>(
                 if !bodies.iter().all(|id| topology.bodies.contains_key(id)) {
                     continue;
                 }
-                let candidates: Vec<&str> = match &pick.pick.resolved {
-                    Some(resolved) => resolved.iter().map(EntityRef::id).collect(),
-                    None => match &pick.pick.target {
-                        PickTarget::Entity(name) => matcher.matched(name).into_iter().collect(),
-                        _ => Vec::new(),
-                    },
-                };
-                for id in candidates {
+                for id in matcher.picked(pick.pick).unwrap_or_default() {
                     if of_workpiece(topology, &bodies, id) == Some(false) {
                         super::error(
                             findings,
@@ -702,7 +660,6 @@ pub(in crate::validate) fn check_process_picks<'a>(
     }
 }
 
-/// A pick with no context resolves in each stored state its anchor names.
 fn check_anchored<'a>(
     index: &DesignIndex<'a>,
     matchers: &Matchers<'a>,
@@ -717,7 +674,11 @@ fn check_anchored<'a>(
         Some(PickResolution::Unresolved(unresolved)) => unresolved.candidates.as_deref(),
         _ => None,
     };
-    if stored.is_empty() && pick.resolved.is_some() && names_unstored_state(index, site) {
+    let names_unstored = stored.is_empty()
+        && (pick.resolved.is_some() || candidates.is_some())
+        && SiteStates::new(index, states, site)
+            .is_some_and(|held| held.names_unstored(site.anchor));
+    if names_unstored && pick.resolved.is_some() {
         super::error(
             findings,
             at,
@@ -727,7 +688,7 @@ fn check_anchored<'a>(
             ),
         );
     }
-    if stored.is_empty() && candidates.is_some() && names_unstored_state(index, site) {
+    if names_unstored && candidates.is_some() {
         super::error(
             findings,
             at,
@@ -742,9 +703,6 @@ fn check_anchored<'a>(
     }
 }
 
-/// Every `Alias` pick sits directly in a selection member list with another
-/// non-alias pick that resolves to the same entities (earlier in an ordered
-/// selection). Non-member picks never carry `Alias`.
 fn check_selection_resolution<'a>(
     selection: &SelectionView<'a>,
     site: Site<'a>,
@@ -856,45 +814,12 @@ fn state_scope<'a>(index: &DesignIndex<'a>, site: Site<'_>) -> Option<&'a str> {
     index.records.state_scope(site.owner?.as_str())
 }
 
-/// Whether the anchor of a pick with no context names a state of its scope
-/// that the document does not store (§5.8): a position with no current
-/// state there and no evaluation with content of it, or `Current` in a scope
-/// with no current state and no unproduced body. `false` where the anchor
-/// is `Native` or names no position the document states.
-fn names_unstored_state(index: &DesignIndex<'_>, site: Site<'_>) -> bool {
-    let Some(scope) = state_scope(index, site) else {
-        return false;
-    };
-    let position = match site.anchor {
-        Anchor::Native(_) => return false,
-        Anchor::Current => {
-            return index
-                .records
-                .scopes
-                .get(scope)
-                .is_some_and(|scope| scope.current.is_empty() && scope.unproduced.is_empty());
-        }
-        Anchor::Pinned(position) => Some(PositionKey::of(position)),
-        Anchor::Input => site
-            .holder
-            .feature()
-            .and_then(|feature| index.entering(feature)),
-    };
-    position.is_some_and(|position| index.rollback_position(position).is_some())
-}
-
-/// A stored state a pick resolves in.
 pub(super) enum Stored<'a> {
-    /// The extents of current states.
     Extents(Vec<Arc<Extent<'a>>>),
-    /// A stored evaluation, by id.
     Evaluation(&'a str),
 }
 
 impl<'a> Stored<'a> {
-    /// The configuration the state is resolved in: the scope's active
-    /// configuration for current states, the evaluation's own for a stored
-    /// evaluation.
     pub(super) fn configuration(&self, records: &DesignRecords<'a>) -> Option<&'a str> {
         let configuration = match self {
             Self::Extents(extents) => extents.first().and_then(|extent| {
@@ -912,122 +837,140 @@ impl<'a> Stored<'a> {
     }
 }
 
-/// The stored states a pick without a context resolves in (§5.8): the
-/// current geometry of its scope for `Current`; for a position, the current
-/// state there, else each stored evaluation of it, the end of an ordered
-/// container being the position at its rollback and the state after a
-/// stateless feature being the state before it (§5.4). None where the anchor
-/// names no stored state, or is `Native`.
+struct SiteStates<'x, 'a> {
+    index: &'x DesignIndex<'a>,
+    states: &'x States<'a>,
+    site: Site<'x>,
+    scope: &'a str,
+}
+
+impl<'x, 'a> SiteStates<'x, 'a> {
+    fn new(index: &'x DesignIndex<'a>, states: &'x States<'a>, site: Site<'x>) -> Option<Self> {
+        Some(Self {
+            index,
+            states,
+            site,
+            scope: state_scope(index, site)?,
+        })
+    }
+}
+
+impl<'x, 'a: 'x> AnchoredStates<'x> for SiteStates<'x, 'a> {
+    type Position = PositionKey<'x>;
+    type Configuration = Option<&'a str>;
+    type State = Stored<'a>;
+
+    fn entering(&self) -> Option<PositionKey<'x>> {
+        self.index.entering(self.site.holder.feature()?)
+    }
+
+    fn rollback_position(&self, position: PositionKey<'x>) -> Option<PositionKey<'x>> {
+        let PositionKey::After(MemberKey::Container(id)) = position else {
+            return Some(position);
+        };
+        match self.index.records.containers.get(id).copied() {
+            Some(container @ Container::Ordered { .. }) => {
+                DesignRecords::rollback_position(container)
+            }
+            _ => Some(position),
+        }
+    }
+
+    fn before_stateless(
+        &self,
+        position: &PositionKey<'x>,
+        configuration: Option<&'a str>,
+    ) -> Option<PositionKey<'x>> {
+        let PositionKey::After(MemberKey::Feature(id)) = *position else {
+            return None;
+        };
+        let records = &self.index.records;
+        let feature = records.features.get(id)?;
+        is_stateless(records, feature, configuration)?.then(|| self.index.entering(id))?
+    }
+
+    fn configurations(&self) -> impl Iterator<Item = Option<&'a str>> {
+        let stated = self
+            .index
+            .records
+            .scope_configurations
+            .get(self.scope)
+            .map_or(&[][..], Vec::as_slice);
+        let base = stated.is_empty().then_some(None);
+        stated
+            .iter()
+            .map(|configuration| Some(configuration.id.as_str()))
+            .chain(base)
+    }
+
+    fn is_active(&self, configuration: Option<&'a str>) -> bool {
+        let active = self
+            .index
+            .records
+            .scopes
+            .get(self.scope)
+            .and_then(|scope| scope.active_configuration.as_ref());
+        active.map(ConfigurationId::as_str) == configuration
+    }
+
+    /// The unproduced bodies of a scope are current geometry (§5.5).
+    fn has_current_geometry(&self) -> bool {
+        self.index
+            .records
+            .scopes
+            .get(self.scope)
+            .is_none_or(|scope| !scope.current.is_empty() || !scope.unproduced.is_empty())
+    }
+
+    fn current_geometry(&self) -> Option<Stored<'a>> {
+        let extents = self.states.extents_for_scope(self.scope);
+        (!extents.is_empty()).then_some(Stored::Extents(extents))
+    }
+
+    fn current_at(&self, position: &PositionKey<'x>) -> Option<Stored<'a>> {
+        let extent = self.states.extent(self.scope, *position)?;
+        Some(Stored::Extents(vec![extent]))
+    }
+
+    fn current_states(&self) -> impl Iterator<Item = (PositionKey<'x>, Stored<'a>)> {
+        self.states
+            .extents_for_scope(self.scope)
+            .into_iter()
+            .map(|extent| {
+                (
+                    PositionKey::of(&extent.state.at),
+                    Stored::Extents(vec![extent]),
+                )
+            })
+    }
+
+    fn evaluations(
+        &self,
+        position: &PositionKey<'x>,
+        configuration: Option<&'a str>,
+    ) -> impl Iterator<Item = Stored<'a>> {
+        let records = &self.index.records;
+        records
+            .state_evaluations(self.scope, *position)
+            .iter()
+            .filter(move |id| {
+                configuration.is_none()
+                    || records.evaluations.get(**id).is_some_and(|record| {
+                        record.configuration.as_ref().map(ConfigurationId::as_str) == configuration
+                    })
+            })
+            .map(|id| Stored::Evaluation(id))
+    }
+}
+
+/// The stored states a pick without a context resolves in (§5.8). None where
+/// the anchor names no stored state, or is `Native`.
 pub(super) fn anchored_states<'a>(
     index: &DesignIndex<'a>,
     states: &States<'a>,
     site: Site<'_>,
 ) -> Vec<Stored<'a>> {
-    let Some(scope) = state_scope(index, site) else {
-        return Vec::new();
-    };
-    let position = match site.anchor {
-        Anchor::Current => {
-            let extents = states.extents_for_scope(scope);
-            return if extents.is_empty() {
-                Vec::new()
-            } else {
-                vec![Stored::Extents(extents)]
-            };
-        }
-        Anchor::Native(_) => return Vec::new(),
-        Anchor::Pinned(position) => PositionKey::of(position),
-        Anchor::Input => match site
-            .holder
-            .feature()
-            .and_then(|feature| index.entering(feature))
-        {
-            Some(position) => position,
-            None => return Vec::new(),
-        },
-    };
-    let Some(position) = index.rollback_position(position) else {
-        return Vec::new();
-    };
-    if let Some(extent) = states.extent(scope, position) {
-        return vec![Stored::Extents(vec![extent])];
-    }
-    let records = &index.records;
-    let active = records
-        .scopes
-        .get(scope)
-        .and_then(|scope| scope.active_configuration.as_ref())
-        .map(ConfigurationId::as_str);
-    let configurations: Vec<Option<&str>> = match records.scope_configurations.get(scope) {
-        Some(configurations) if !configurations.is_empty() => configurations
-            .iter()
-            .map(|configuration| Some(configuration.id.as_str()))
-            .collect(),
-        _ => vec![None],
-    };
-    let mut stored = Vec::new();
-    let mut seen_extent = false;
-    let mut seen_evaluations = BTreeSet::new();
-    for configuration in configurations {
-        let Some(effective) = effective_position(index, position, configuration) else {
-            continue;
-        };
-        if configuration == active {
-            if let Some(extent) = states.extent(scope, effective).or_else(|| {
-                states.extents_for_scope(scope).into_iter().find(|extent| {
-                    effective_position(index, PositionKey::of(&extent.state.at), configuration)
-                        == Some(effective)
-                })
-            }) {
-                if !seen_extent {
-                    seen_extent = true;
-                    stored.push(Stored::Extents(vec![extent]));
-                }
-                continue;
-            }
-        }
-        for &evaluation in records.state_evaluations(scope, effective) {
-            let matches = configuration.is_none()
-                || records.evaluations.get(evaluation).is_some_and(|record| {
-                    record.configuration.as_ref().map(ConfigurationId::as_str) == configuration
-                });
-            if matches && seen_evaluations.insert(evaluation) {
-                stored.push(Stored::Evaluation(evaluation));
-            }
-        }
-    }
-    stored
-}
-
-/// The position whose state `position` holds in `configuration` (§5.3, §5.4):
-/// stepping past stateless features in ordered containers to the state before
-/// them, and through ordered-container rollbacks.
-fn effective_position<'a, 'p>(
-    index: &DesignIndex<'a>,
-    mut position: PositionKey<'p>,
-    configuration: Option<&str>,
-) -> Option<PositionKey<'p>>
-where
-    'a: 'p,
-{
-    let records = &index.records;
-    for _ in 0..=records.features.len() {
-        position = index.rollback_position(position)?;
-        let PositionKey::After(MemberKey::Feature(feature)) = position else {
-            return Some(position);
-        };
-        let Some(record) = records.features.get(feature) else {
-            return Some(position);
-        };
-        if super::evaluations::is_stateless(records, record, configuration) != Some(true) {
-            return Some(position);
-        }
-        let Some(entering) = index.entering(feature) else {
-            return Some(position);
-        };
-        position = entering;
-    }
-    Some(position)
+    SiteStates::new(index, states, site).map_or_else(Vec::new, |held| held.anchored(site.anchor))
 }
 
 /// An `Entity` pick matches an entity of its stored anchored state by the
@@ -1121,7 +1064,6 @@ fn target_kind(target: &PickTarget) -> &'static str {
     }
 }
 
-/// Whether the record a target names exists.
 fn target_exists(index: &DesignIndex<'_>, target: &PickTarget) -> bool {
     use crate::design::selection::NativeOwner;
     match target {
@@ -1261,7 +1203,6 @@ fn stateless_everywhere(index: &DesignIndex<'_>, feature: &str) -> bool {
     }
 }
 
-/// A datum part names a part the datum has.
 fn check_datum_part(index: &DesignIndex<'_>, pick: &Picked, at: &str, findings: &mut Vec<Finding>) {
     let PickTarget::Datum {
         feature,
@@ -1381,11 +1322,6 @@ pub(in crate::validate) fn check_unconfigured(
     }
 }
 
-/// An occurrence path resolves step by step from its root definition: each
-/// `Occurrence` step names an occurrence placed in the previous step's
-/// prototype, or in the root for the first step; every step after a
-/// `Native` step is `Native`. A step's `configuration` follows the
-/// `ConfigurationRef` rule for that step's prototype.
 pub(in crate::validate) fn check_path(
     records: &DesignRecords<'_>,
     root: Option<&str>,
@@ -1455,9 +1391,6 @@ pub(in crate::validate) fn check_path(
     }
 }
 
-/// Every `TemplateInput` pick names an input of an instance that lists the
-/// picking feature as a member: the feature whose definition holds the pick,
-/// or that owns the sketch, sketch record, or parameter that holds it.
 pub(super) fn check_template_inputs(
     index: &DesignRecords<'_>,
     held: &[Held<'_>],

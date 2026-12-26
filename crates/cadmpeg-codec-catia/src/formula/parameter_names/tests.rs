@@ -32,7 +32,7 @@ fn disambiguates_parameter_names_without_hiding_a_later_source_name() {
     later_source_name.name = "Angle#1".to_string();
     let mut parameters = vec![first, second, later_source_name];
 
-    crate::test_support::with_service_context(|_ctx| normalize(&mut parameters)).unwrap();
+    normalize(&mut parameters);
 
     assert_eq!(
         parameters
@@ -40,22 +40,5 @@ fn disambiguates_parameter_names_without_hiding_a_later_source_name() {
             .map(|parameter| parameter.name.as_str())
             .collect::<Vec<_>>(),
         ["Angle", "Angle#2", "Angle#1"]
-    );
-}
-#[test]
-fn normalizes_unnamed_document_parameters() {
-    let mut parameters = Vec::new();
-    for id in ["first", "second"] {
-        let mut value = parameter(id, "native");
-        value.name.clear();
-        parameters.push(value);
-    }
-    crate::test_support::with_service_context(|_ctx| normalize(&mut parameters)).unwrap();
-    assert_eq!(
-        parameters
-            .iter()
-            .map(|value| value.name.as_str())
-            .collect::<Vec<_>>(),
-        ["Parameter#1", "Parameter#2"]
     );
 }

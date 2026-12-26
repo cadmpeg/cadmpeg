@@ -36,8 +36,6 @@ fn sketch_point_groups_follow_first_witness_order_over_many_names() {
     let mut points = (0..4096)
         .map(|ordinal| point(ordinal, "sketch", format!("Point{ordinal}"), [1.0, 2.0]))
         .collect::<Vec<_>>();
-    // A repeated bit-identical name joins its first witness; a repeated name
-    // whose coordinates differ in sign bit drops the whole name.
     points.push(point(4096, "sketch", "Point7".into(), [1.0, 2.0]));
     points.push(point(4097, "sketch", "Point9".into(), [1.0, -0.0]));
     points[9].coordinates = cadmpeg_ir::units::FiniteVector::new([1.0, 0.0]).expect("finite");

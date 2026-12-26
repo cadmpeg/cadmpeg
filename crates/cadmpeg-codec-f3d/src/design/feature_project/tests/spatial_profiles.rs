@@ -5,7 +5,7 @@ use crate::design::sketches::{SpatialSketchEntity, SpatialSketchGeometry, Spatia
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
 const EPS_PROFILE_CLOSE: f64 = 1.0e-6;
 
@@ -71,7 +71,55 @@ fn spatial_profile_search_skips_the_sketch_when_its_cap_runs_out() {
     assert!(budget.exhausted());
 }
 
-/// The profiles of `curves`, which are named in order.
+#[test]
+fn an_elliptical_arc_closes_a_spatial_profile_loop() {
+    let sketch = SpatialSketchId::mint("synthetic:test:spatial-profile#sketch").unwrap();
+    let entity = |key: &str, geometry: Option<SpatialSketchGeometry>| {
+        SpatialSketchEntity::new(
+            SpatialSketchEntityId::mint(format!("synthetic:test:spatial-profile#{key}")).unwrap(),
+            sketch.clone(),
+            geometry.unwrap(),
+        )
+    };
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let major_end = Point3::new(2.0, 0.0, 0.0);
+    let minor_end = Point3::new(0.0, 1.0, 0.0);
+    let entities = [
+        entity(
+            "arc",
+            SpatialSketchGeometry::ellipse(
+                origin,
+                [Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0)],
+                [
+                    PositiveLength::new(2.0).unwrap(),
+                    PositiveLength::new(1.0).unwrap(),
+                ],
+                Some([
+                    Angle::new(0.0).unwrap(),
+                    Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+                ]),
+            ),
+        ),
+        entity("minor", SpatialSketchGeometry::line(minor_end, origin)),
+        entity("major", SpatialSketchGeometry::line(origin, major_end)),
+    ];
+    let entities: Vec<_> = entities.iter().collect();
+    let profiles = crate::test_support::with_decode_context(|decode_ctx| {
+        closed_spatial_sketch_profiles(
+            decode_ctx,
+            &entities,
+            EPS_PROFILE_CLOSE,
+            &WorkBudget::new(SPATIAL_PROFILE_SEARCH_WORK),
+        )
+    })
+    .unwrap()
+    .expect("the search stays within its cap");
+    let [profile] = profiles.as_slice() else {
+        panic!("one profile, got {profiles:?}");
+    };
+    assert_eq!(profile.boundary.len(), 3);
+}
+
 fn profiles_of(curves: &[SpatialSketchGeometry]) -> Vec<SpatialSketchProfile> {
     let sketch = SpatialSketchId::mint("synthetic:test:spatial-profile#sketch").unwrap();
     let entities = curves

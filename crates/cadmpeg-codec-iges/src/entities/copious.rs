@@ -42,8 +42,6 @@ fn copious_note(entry: &DirectoryEntry, reason: fmt::Arguments<'_>) -> LossNote 
     )
 }
 
-/// Pushes the loss of a copious entity that the projection gives up for
-/// `cause`.
 fn push_copious_loss(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -93,8 +91,6 @@ fn presentation_form(form: i64) -> bool {
     matches!(form, 20 | 21 | 31..=38 | 40)
 }
 
-/// Whether a Type 106 entity of `form` carries model geometry: points or a
-/// path.
 pub(crate) fn geometry_form(form: i64) -> bool {
     expected_interpretation(form).is_some() && !presentation_form(form)
 }
@@ -329,36 +325,32 @@ pub(super) fn project(
             || (matches!(entry.form, 11..=13)
                 && tuple_count == 1
                 && matches!(global.global_table(), GlobalTable::V4_0));
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                let stem = crate::ids::Stem::directory(entry.sequence);
-                let record: Option<cadmpeg_ir::ids::Identity> = if presentation_form(entry.form) {
-                    None
-                } else if projects_as_points {
-                    (tuple_count == 1).then(|| crate::ids::point(&stem.tail_index(1_usize)).into())
-                } else {
-                    Some(crate::ids::curve(&stem).into())
-                };
-                super::give_up_needing(
-                    &mut losses,
-                    entry,
-                    record,
-                    message.needs(),
-                    message.cause(),
-                    copious_note(entry, format_args!("{message}")),
-                );
-                continue;
-            }
-        };
+        let transform =
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    let stem = crate::ids::Stem::directory(entry.sequence);
+                    let record: Option<cadmpeg_ir::ids::Identity> = if presentation_form(entry.form)
+                    {
+                        None
+                    } else if projects_as_points {
+                        (tuple_count == 1)
+                            .then(|| crate::ids::point(&stem.tail_index(1_usize)).into())
+                    } else {
+                        Some(crate::ids::curve(&stem).into())
+                    };
+                    super::give_up_needing(
+                        &mut losses,
+                        entry,
+                        record,
+                        message.needs(),
+                        message.cause(),
+                        copious_note(entry, format_args!("{message}")),
+                    );
+                    continue;
+                }
+            };
         let (tuple_start, tuple_width, common_z) = match interpretation {
             1 => {
                 let Some(z) = record.number(3).and_then(FiniteReal::new) else {
@@ -484,8 +476,6 @@ pub(super) fn project(
         let points: Vec<_> = positions.iter().map(|position| position.get()).collect();
         let resolution = global.minimum_resolution_mm();
         if entry.form == 63 && !points_coincident(points[0], points[points.len() - 1], resolution) {
-            // The Global coincidence rule tests the closure against a
-            // positive field 19; a zero resolution states no tolerance.
             let cause = if resolution > 0.0 {
                 Cause::Unreadable
             } else {

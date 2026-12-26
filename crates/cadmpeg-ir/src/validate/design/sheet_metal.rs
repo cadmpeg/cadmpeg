@@ -10,7 +10,7 @@ use crate::report::check::Finding;
 use super::index::{DesignIndex, StateAt};
 
 pub(super) fn check(index: &DesignIndex<'_>, findings: &mut Vec<Finding>) {
-    for (holder, _, definition) in index.records.feature_definitions() {
+    for (holder, _, definition) in index.records.ir.design.feature_definitions() {
         let FeatureOperation::SheetMetal(sheet) = &definition.operation else {
             continue;
         };
@@ -124,9 +124,7 @@ fn attachment_selection(holder: &str, value: &OrderedSelection, findings: &mut V
     if let Picks::Named(items) = &value.picks {
         for pick in items.as_slice() {
             let edge = match &pick.target {
-                PickTarget::Entity(name) => {
-                    super::names::derived_kinds(name).contains(&NameKind::Edge)
-                }
+                PickTarget::Entity(name) => name.kinds().contains(&NameKind::Edge),
                 PickTarget::Native { .. } => pick.native.is_some(),
                 _ => false,
             };

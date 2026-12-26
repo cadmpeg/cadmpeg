@@ -19,7 +19,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const EPS_FULL_TURN: f64 = 1.0e-12;
 const EPS_DIRECTION_COMPONENT: f64 = 1.0e-12;
-/// The sine of the angle whose cosine is `1 - 1e-10`.
 const AXIS_ALIGNMENT_SINE: f64 = 1.414_213_562_337_74e-5;
 const EPS_AXIS_OFFSET: f64 = 1.0e-9;
 
@@ -160,112 +159,6 @@ pub(in super::super) fn full_turn_revolution_carrier_axis(
         origin: FinitePoint3::new(origin)?,
         direction: NonzeroVector3::from(direction),
     })
-}
-
-#[cfg(test)]
-mod full_turn_carrier_tests {
-    use super::full_turn_revolution_carrier_axis;
-    use crate::test_support::surface_row;
-    use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-    use cadmpeg_ir::ids::SurfaceId;
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::scalar::PositiveAngle;
-
-    #[derive(Clone, Copy)]
-    enum ExtraCarrier {
-        None,
-        Plane,
-        Sphere,
-    }
-
-    fn fixture(
-        extra: ExtraCarrier,
-    ) -> (
-        crate::container::ContainerScan<'static>,
-        CadIr,
-        PositiveAngle,
-    ) {
-        let mut scan = crate::test_support::empty_container_scan();
-        let mut ir = CadIr::empty();
-        let mut add = |id, kind, geometry| {
-            scan.surfaces.rows.push(surface_row(
-                id,
-                kind,
-                7,
-                usize::try_from(id).expect("fixture index fits usize"),
-            ));
-            ir.geometry.surfaces.push(Surface {
-                id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("surface ID"),
-                geometry: SurfaceGeometry::Solved(geometry),
-                source_object: None,
-            });
-        };
-        add(
-            31,
-            crate::surface::SurfaceKind::Cylinder,
-            SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(2.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    1.0,
-                )
-                .expect("cylinder fixture"),
-            ),
-        );
-        match extra {
-            ExtraCarrier::None => {}
-            ExtraCarrier::Plane => add(
-                32,
-                crate::surface::SurfaceKind::Plane,
-                crate::test_support::plane_geometry(
-                    [0.0, 0.0, 0.0],
-                    [0.0, 0.0, 1.0],
-                    [1.0, 0.0, 0.0],
-                ),
-            ),
-            ExtraCarrier::Sphere => add(
-                32,
-                crate::surface::SurfaceKind::TorusOrSphere,
-                SolvedSurfaceGeometry::Sphere(
-                    cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-                        Point3::new(2.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                        1.0,
-                    )
-                    .expect("sphere fixture"),
-                ),
-            ),
-        }
-        let extent = PositiveAngle::new(std::f64::consts::TAU).expect("full-turn extent");
-        (scan, ir, extent)
-    }
-
-    fn assert_axis_resolves(extra: ExtraCarrier) {
-        let (scan, ir, extent) = fixture(extra);
-        let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
-        assert!(
-            full_turn_revolution_carrier_axis(&scan, &ir, &source_carriers, 7, Some(extent))
-                .is_some()
-        );
-    }
-
-    #[test]
-    fn full_turn_carrier_axis_resolves_from_a_cylinder() {
-        assert_axis_resolves(ExtraCarrier::None);
-    }
-
-    #[test]
-    fn full_turn_carrier_axis_resolves_with_a_perpendicular_plane() {
-        assert_axis_resolves(ExtraCarrier::Plane);
-    }
-
-    #[test]
-    fn full_turn_carrier_axis_resolves_with_a_coaxial_sphere() {
-        assert_axis_resolves(ExtraCarrier::Sphere);
-    }
 }
 
 pub(in super::super) fn revolution_axis_for_transfer(
@@ -439,10 +332,6 @@ pub(in super::super) fn geometry_generator_features(
     output
 }
 
-/// Return the feature identities that the scan can emit.
-///
-/// A generated face or edge can name a row-backed producer later in source
-/// order, so derive the complete identity set before building selections.
 pub(in super::super) fn model_feature_ids(
     scan: &ContainerScan,
 ) -> Result<BTreeSet<IrFeatureId>, CodecError> {

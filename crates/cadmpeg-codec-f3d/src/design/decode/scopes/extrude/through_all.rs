@@ -3,22 +3,19 @@
 use cadmpeg_core::decode::{u64_from_index, View};
 
 use super::frame_layouts::stream_offsets;
-use crate::bytes::lp_utf16_bounded;
 use crate::design::decode::scopes::prologue_fields::{unit_normal_at, Fields};
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::layout::class_349_two_sided_through_all_extrude_frame as layout;
-use crate::records::feature::extrude::{
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
 };
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
-/// The fixed content of one two-sided through-all frame, as frame offsets with
-/// the value that each holds.
 pub(super) struct FixedFrame<'a> {
     pub(super) words: &'a [(usize, u32)],
     pub(super) flags: &'a [(usize, u8)],
     pub(super) runs: &'a [(usize, &'a [u8])],
-    /// Each marked reference with the ordinal of the member that it names.
     pub(super) references: &'a [(usize, usize)],
     pub(super) profile_normal: usize,
 }
@@ -52,8 +49,6 @@ impl FixedFrame<'_> {
     }
 }
 
-/// The prologue that an admitted through-all frame states: a solid Cut from the
-/// profile plane whose direction is not reversed.
 pub(super) fn fixed_prologue(
     start: usize,
     operation: usize,
@@ -77,8 +72,6 @@ pub(super) fn fixed_prologue(
     ))
 }
 
-/// Whether `scope` holds a through-all prologue with its operation at
-/// `operation` in a frame that `matches_frame` admits.
 pub(super) fn states_fixed_prologue(
     scope: &DesignParameterScope,
     operation: usize,
@@ -218,7 +211,7 @@ fn prologue(start: usize) -> Option<DesignExtrudePrologue> {
 
 pub(crate) fn taper_parameters_match<'a>(
     scope: &DesignParameterScope,
-    parameters: impl IntoIterator<Item = &'a crate::records::parameters::DesignParameter>,
+    parameters: impl IntoIterator<Item = &'a cadmpeg_f3d_native::records::parameters::DesignParameter>,
 ) -> bool {
     let compact = super::compact_through_all::matches_scope(scope);
     let mut seen = [false; 2];
@@ -236,6 +229,3 @@ pub(crate) fn taper_parameters_match<'a>(
     }
     seen == [true, true]
 }
-
-#[cfg(test)]
-mod tests;

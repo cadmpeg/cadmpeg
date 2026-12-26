@@ -7,36 +7,17 @@ use std::collections::{BTreeMap, HashSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Planar, RadialMeasure};
+use cadmpeg_ir::design::stated_relation::{Place, SketchLocus, StatedRelation, StoredOperand};
 use cadmpeg_ir::scalar::PositiveAngle;
 
-/// A relation or a dimension of a planar sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchConstraint {
     pub(crate) id: SketchConstraintId,
     pub(crate) sketch: SketchId,
     pub(crate) definition: SketchConstraintDefinition,
-    /// Whether a dimension drives the geometry it measures.
     pub(crate) driving: Option<bool>,
-    /// The id of the record that states the relation.
     pub(crate) native_ref: Option<String>,
-}
-
-/// An entity, or a point of one.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) enum SketchLocus {
-    Entity(SketchEntityId),
-    Start(SketchEntityId),
-    End(SketchEntityId),
-    Center(SketchEntityId),
-}
-
-impl SketchLocus {
-    /// The entity, or the entity whose point the locus is.
-    pub(crate) fn entity(&self) -> &SketchEntityId {
-        match self {
-            Self::Entity(id) | Self::Start(id) | Self::End(id) | Self::Center(id) => id,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,16 +26,25 @@ pub(crate) enum SketchCoordinateAxis {
     V,
 }
 
-/// An operand of a relation that states its native kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SketchNativeOperand {
     pub(crate) native_kind: NonBlankString,
     pub(crate) object_index: Option<u32>,
-    /// The id of the record the operand names.
     pub(crate) native_ref: Option<String>,
 }
 
-/// Two distinct loci with one coordinate in common.
+impl<'a> From<&'a SketchNativeOperand> for StoredOperand<'a> {
+    fn from(operand: &'a SketchNativeOperand) -> Self {
+        Self {
+            kind: &operand.native_kind,
+            field: None,
+            role: None,
+            index: operand.object_index,
+            record: operand.native_ref.as_deref(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchSameCoordinate {
     first: SketchLocus,
@@ -91,7 +81,6 @@ impl SketchSameCoordinate {
     }
 }
 
-/// What a relation says of its operands.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SketchConstraintDefinitionInput {
     CoincidentLoci {
@@ -203,7 +192,6 @@ pub(crate) enum SketchConstraintDefinitionInput {
         entities: Vec<SketchEntityId>,
         parameter: ParameterId,
     },
-    /// A relation whose record kind, or whose operands, have no other form.
     Native {
         native_kind: NonBlankString,
         native_flags: Option<u64>,
@@ -214,61 +202,153 @@ pub(crate) enum SketchConstraintDefinitionInput {
     },
 }
 
-/// What a relation names.
-pub(crate) enum Named<'k> {
-    Entity(&'k SketchEntityId),
-    Locus(&'k SketchLocus),
-}
-
 impl SketchConstraintDefinitionInput {
-    /// The entities and the loci that the relation names.
-    pub(crate) fn named(&self) -> Vec<Named<'_>> {
-        use Named::{Entity, Locus};
+    pub(crate) fn stated(&self) -> (&str, StatedRelation<'_, Planar>) {
+        use StatedRelation as Stated;
+        fn entities(ids: &[SketchEntityId]) -> Vec<Place<'_, SketchEntityId>> {
+            ids.iter().map(|id| (id, None)).collect()
+        }
+        fn pair<'a>(
+            first: &'a SketchEntityId,
+            second: &'a SketchEntityId,
+        ) -> [Place<'a, SketchEntityId>; 2] {
+            [(first, None), (second, None)]
+        }
+        fn distance(
+            between: [Place<'_, SketchEntityId>; 2],
+            along: DistanceAxis<Planar>,
+        ) -> StatedRelation<'_, Planar> {
+            StatedRelation::Distance {
+                between,
+                along,
+                doubled: false,
+                signed: false,
+            }
+        }
+        fn radial<'a>(
+            of: impl IntoIterator<Item = &'a SketchEntityId>,
+            measure: RadialMeasure,
+        ) -> StatedRelation<'a, Planar> {
+            StatedRelation::Radial {
+                of: of.into_iter().collect(),
+                measure,
+            }
+        }
         match self {
-            Self::CoincidentLoci { loci } => loci.iter().map(Locus).collect(),
+            Self::CoincidentLoci { loci } => (
+                "coincident_loci",
+                Stated::Coincident(loci.iter().map(SketchLocus::place).collect()),
+            ),
             Self::SameCoordinate { relation } => {
-                vec![Locus(relation.first()), Locus(relation.second())]
+                let (first, second) = (relation.first().place(), Some(relation.second().place()));
+                match relation.axis() {
+                    SketchCoordinateAxis::U => ("vertical", Stated::Vertical(first, second)),
+                    SketchCoordinateAxis::V => ("horizontal", Stated::Horizontal(first, second)),
+                }
             }
-            Self::PointOnObject { point, entity } | Self::Midpoint { point, entity } => {
-                vec![Locus(point), Entity(entity)]
-            }
+            Self::PointOnObject { point, entity } => (
+                "point_on_object",
+                Stated::Coincident(vec![point.place(), (entity, None)]),
+            ),
+            Self::Midpoint { point, entity: of } => (
+                "midpoint",
+                Stated::Midpoint {
+                    point: point.place(),
+                    of,
+                },
+            ),
             Self::AtIntersection {
                 point,
                 first,
                 second,
-            } => vec![Locus(point), Entity(first), Entity(second)],
+            } => (
+                "at_intersection",
+                Stated::Coincident(vec![point.place(), (first, None), (second, None)]),
+            ),
+            Self::Concentric { first, second } => {
+                ("concentric", Stated::Concentric(pair(first, second)))
+            }
+            Self::Coradial { first, second } => ("coradial", Stated::Coradial(pair(first, second))),
+            Self::Collinear { first, second } => {
+                ("collinear", Stated::Collinear(pair(first, second)))
+            }
             Self::Symmetric {
                 first,
                 second,
                 axis,
-            } => vec![Locus(first), Locus(second), Entity(axis)],
-            Self::DistanceLoci { first, second, .. }
-            | Self::HorizontalDistance { first, second, .. }
-            | Self::VerticalDistance { first, second, .. } => vec![Locus(first), Locus(second)],
-            Self::Concentric { first, second }
-            | Self::Coradial { first, second }
-            | Self::Collinear { first, second }
-            | Self::Parallel { first, second }
-            | Self::Perpendicular { first, second }
-            | Self::Tangent { first, second }
-            | Self::Equal { first, second }
-            | Self::Angle { first, second, .. } => vec![Entity(first), Entity(second)],
-            Self::Horizontal { entity }
-            | Self::Vertical { entity }
-            | Self::Fixed { entity }
-            | Self::ArcAngle { entity, .. }
-            | Self::EllipseAngle { entity, .. }
-            | Self::Radius { entity, .. }
-            | Self::Diameter { entity, .. } => vec![Entity(entity)],
-            Self::Native { entities, .. }
-            | Self::Distance { entities, .. }
-            | Self::RepeatedRadius { entities, .. }
-            | Self::RepeatedDiameter { entities, .. } => entities.iter().map(Entity).collect(),
+            } => (
+                "symmetric",
+                Stated::Symmetric {
+                    members: [first.place(), second.place()],
+                    about: (axis, None),
+                },
+            ),
+            Self::Horizontal { entity } => ("horizontal", Stated::Horizontal((entity, None), None)),
+            Self::Vertical { entity } => ("vertical", Stated::Vertical((entity, None), None)),
+            Self::Parallel { first, second } => ("parallel", Stated::Parallel(pair(first, second))),
+            Self::Perpendicular { first, second } => {
+                ("perpendicular", Stated::Perpendicular(pair(first, second)))
+            }
+            Self::Tangent { first, second } => ("tangent", Stated::Tangent(pair(first, second))),
+            Self::Equal { first, second } => ("equal", Stated::Equal(pair(first, second))),
+            Self::Fixed { entity } => ("fixed", Stated::Fixed((entity, None))),
+            Self::ArcAngle { entity, .. } => ("arc_angle", Stated::Sweep(entity)),
+            Self::EllipseAngle { entity, .. } => ("ellipse_angle", Stated::Sweep(entity)),
+            Self::Distance { entities: ids, .. } => (
+                "distance",
+                match ids.as_slice() {
+                    [first, second] => distance(pair(first, second), DistanceAxis::Aligned),
+                    ids => Stated::Other(entities(ids)),
+                },
+            ),
+            Self::DistanceLoci { first, second, .. } => (
+                "distance_loci",
+                distance([first.place(), second.place()], DistanceAxis::Aligned),
+            ),
+            Self::HorizontalDistance { first, second, .. } => (
+                "horizontal_distance",
+                distance([first.place(), second.place()], DistanceAxis::Horizontal),
+            ),
+            Self::VerticalDistance { first, second, .. } => (
+                "vertical_distance",
+                distance([first.place(), second.place()], DistanceAxis::Vertical),
+            ),
+            Self::Angle { first, second, .. } => ("angle", Stated::Angle(pair(first, second))),
+            Self::Radius { entity, .. } => ("radius", radial([entity], RadialMeasure::Radius)),
+            Self::RepeatedRadius { entities: ids, .. } => {
+                ("repeated_radius", radial(ids, RadialMeasure::Radius))
+            }
+            Self::Diameter { entity, .. } => {
+                ("diameter", radial([entity], RadialMeasure::Diameter))
+            }
+            Self::RepeatedDiameter { entities: ids, .. } => {
+                ("repeated_diameter", radial(ids, RadialMeasure::Diameter))
+            }
+            Self::Native {
+                native_kind,
+                entities: ids,
+                ..
+            } => (native_kind.as_str(), Stated::Other(entities(ids))),
+        }
+    }
+
+    pub(crate) fn parameter(&self) -> Option<&ParameterId> {
+        match self {
+            Self::Distance { parameter, .. }
+            | Self::DistanceLoci { parameter, .. }
+            | Self::HorizontalDistance { parameter, .. }
+            | Self::VerticalDistance { parameter, .. }
+            | Self::Angle { parameter, .. }
+            | Self::Radius { parameter, .. }
+            | Self::RepeatedRadius { parameter, .. }
+            | Self::Diameter { parameter, .. }
+            | Self::RepeatedDiameter { parameter, .. } => Some(parameter),
+            Self::Native { parameter, .. } => parameter.as_ref(),
+            _ => None,
         }
     }
 }
 
-/// A definition that names as many distinct operands as its form needs.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchConstraintDefinition(SketchConstraintDefinitionInput);
 

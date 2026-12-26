@@ -140,57 +140,33 @@ fn named_constraint_recipe_bindings() {
 
 #[test]
 fn named_constraint_path_grammar_and_ambiguity() {
-    for (names, paths, bound, loss) in [
-        (
-            [" Name=\"width\"", ""],
-            vec![".Constraints.width"],
-            true,
-            None,
-        ),
-        ([" Name=\"width\"", ""], vec!["Constraints[1]"], true, None),
-        (["", " Name=\"\""], vec![".Constraints."], false, None),
-        ([" Name=\"\"", ""], vec![".Constraints."], false, None),
+    for (names, paths, bound) in [
+        ([" Name=\"width\"", ""], vec![".Constraints.width"], true),
+        ([" Name=\"width\"", ""], vec!["Constraints[1]"], true),
+        (["", " Name=\"\""], vec![".Constraints."], false),
+        ([" Name=\"\"", ""], vec![".Constraints."], false),
         (
             [" Name=\"width\"", " Name=\"width\""],
             vec!["Constraints[1]"],
             true,
-            None,
         ),
-        (
-            [" Name=\"width\"", ""],
-            vec!["Constraints.width"],
-            false,
-            None,
-        ),
-        (
-            [" Name=\"width\"", ""],
-            vec!["..Constraints.width"],
-            false,
-            None,
-        ),
-        (
-            [" Name=\"width\"", ""],
-            vec![".Constraints[1]"],
-            false,
-            None,
-        ),
+        ([" Name=\"width\"", ""], vec!["Constraints.width"], false),
+        ([" Name=\"width\"", ""], vec!["..Constraints.width"], false),
+        ([" Name=\"width\"", ""], vec![".Constraints[1]"], false),
         (
             [" Name=\"width\"", ""],
             vec!["Sketch.Constraints.width"],
             false,
-            None,
         ),
         (
             [" Name=\"width\"", " Name=\"width\""],
             vec![".Constraints.width"],
             false,
-            None,
         ),
         (
             [" Name=\"width\"", ""],
             vec!["Constraints[1]", ".Constraints.width"],
-            false,
-            Some(crate::loss::FreecadLossCode::SketchConstraintBindingConflict),
+            true,
         ),
     ] {
         let expressions = paths.iter().fold(String::new(), |mut out, path| {
@@ -243,13 +219,6 @@ fn named_constraint_path_grammar_and_ambiguity() {
             usize::from(bound),
             "{paths:?}"
         );
-        if let Some(loss) = loss {
-            assert!(result
-                .report()
-                .losses
-                .iter()
-                .any(|note| note.code == loss.note("").code));
-        }
         let unheld = crate::loss::FreecadLossCode::ParameterBindingUnheld
             .note("")
             .code;
@@ -269,13 +238,11 @@ fn named_constraint_path_grammar_and_ambiguity() {
                 assert!(note.message.contains(&format!("{path} = Sheet.w")));
             }
         }
-        if loss.is_none() {
-            assert_eq!(
-                crate::test_support::non_component_losses(result.report()).len(),
-                usize::from(!bound),
-                "{paths:?}"
-            );
-        }
+        assert_eq!(
+            crate::test_support::non_component_losses(result.report()).len(),
+            usize::from(!bound),
+            "{paths:?}"
+        );
         assert_valid_document(result.ir());
         assert!(crate::test_support::validate_native(result.ir()).is_empty());
     }
@@ -612,7 +579,6 @@ fn a_binding_that_no_parameter_holds_or_reads_is_named() {
             .map(|note| note.message.clone())
             .collect::<Vec<_>>()
     };
-    // Two objects have the label `Twins`, so the label names neither.
     let dropped = messages(crate::loss::FreecadLossCode::ParameterDependencyDropped);
     assert!(
         matches!(dropped.as_slice(), [message] if message.contains("Box:Width")
@@ -625,4 +591,105 @@ fn a_binding_that_no_parameter_holds_or_reads_is_named() {
             && message.contains(".Placement.Base.x = <<Sizes>>.depth")),
         "{unheld:?}"
     );
+}
+
+#[test]
+fn a_binding_reads_a_parameter_by_label_through_a_link_and_as_a_number() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="5"><Object name="Vars" type="App::VarSet"/><Object name="Box" type="Part::Box"/><Object name="Rod" type="Part::Box"/><Object name="Pattern" type="PartDesign::LinearPattern"/><Object name="Sheet" type="Spreadsheet::Sheet"/></Objects>
+<ObjectData Count="5">
+<Object name="Vars"><Properties Count="1"><Property name="Next" type="App::PropertyLink"><Link value="Box"/></Property></Properties></Object>
+<Object name="Box"><Properties Count="5">
+<Property name="Label" type="App::PropertyString"><String value="Block"/></Property>
+<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="1" Py="2" Pz="8" Q0="0" Q1="0" Q2="0" Q3="1" A="0" Ox="0" Oy="0" Oz="1"/></Property>
+<Property name="Length" type="App::PropertyLength"><Float value="12"/></Property>
+<Property name="Width" type="App::PropertyLength"><Float value="3"/></Property>
+<Property name="Height" type="App::PropertyLength"><Float value="4"/></Property>
+</Properties></Object>
+<Object name="Rod"><Properties Count="4">
+<Property name="Length" type="App::PropertyLength"><Float value="24"/></Property>
+<Property name="Width" type="App::PropertyLength"><Float value="8"/></Property>
+<Property name="Height" type="App::PropertyLength"><Float value="4"/></Property>
+<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="3"><Expression path="Length" expression="Vars.Next.Length * 2"/><Expression path="Width" expression="&lt;&lt;Block&gt;&gt;.Placement.Base.z"/><Expression path="Height" expression="Block.Height"/></ExpressionEngine></Property>
+</Properties></Object>
+<Object name="Pattern"><Properties Count="2">
+<Property name="Occurrences" type="App::PropertyInteger"><Integer value="4"/></Property>
+<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Occurrences" expression="Box.Length / 3 mm"/></ExpressionEngine></Property>
+</Properties></Object>
+<Object name="Sheet"><Properties Count="1"><Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="1"><Cell address="A1" content="=Box.Length.Value"/></Cells></Property></Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("synthetic document");
+    assert_valid_document(result.ir());
+    for (id, text, operand) in [
+        ("Rod:Length", "$0 * 2", "Box:Length"),
+        ("Rod:Width", "$0", "Box:Placement.Base.z"),
+        ("Rod:Height", "$0", "Box:Height"),
+        ("Pattern:Occurrences", "round($0 / 3[mm])", "Box:Length"),
+        ("Sheet:cell:A1", "$0 / 1[mm]", "Box:Length"),
+    ] {
+        let name = |id: &str| format!("fcstd:design:parameter#{id}");
+        let parameter = result
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| parameter.id.as_str() == name(id))
+            .unwrap_or_else(|| panic!("{id}"));
+        let definition = cadmpeg_core::serde_erase::json::to_value(&parameter.definition).unwrap();
+        let tree = &definition["value"]["value"];
+        assert_eq!(definition["value"]["kind"], "neutral", "{id}: {definition}");
+        assert_eq!(tree["text"], text, "{id}");
+        assert_eq!(tree["refs"][0]["target"]["value"], name(operand), "{id}");
+    }
+}
+
+#[test]
+fn index_and_name_bindings_of_one_constraint_agree_or_conflict() {
+    for (indexed, named, text) in [("6 mm * 2", "6 mm * 2", "6"), ("6 mm * 2", "7 mm", "12")] {
+        let document = format!(
+            r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object name="Sketch" type="Sketcher::SketchObject"/></Objects>
+<ObjectData Count="1"><Object name="Sketch"><Properties Count="3">
+<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="1"><Geometry type="Part::GeomLineSegment"><LineSegment StartX="0" StartY="0" EndX="12" EndY="0"/></Geometry></GeometryList></Property>
+<Property name="Constraints" type="Sketcher::PropertyConstraintList"><ConstraintList count="1">
+<Constrain Name="width" Type="6" First="0" FirstPos="0" Value="12"/>
+</ConstraintList></Property>
+<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="2"><Expression path="Constraints[0]" expression="{indexed}"/><Expression path=".Constraints.width" expression="{named}"/></ExpressionEngine></Property>
+</Properties></Object></ObjectData></Document>"#
+        );
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&document)),
+                &DecodeOptions::default(),
+            )
+            .expect("synthetic document");
+        let conflict = crate::loss::FreecadLossCode::SketchConstraintBindingConflict
+            .note("")
+            .code;
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|note| note.code == conflict),
+            indexed != named
+        );
+        let parameter = result
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| parameter.id.as_str() == "fcstd:design:parameter#Sketch:constraint:1")
+            .expect("dimension parameter");
+        let definition = cadmpeg_core::serde_erase::json::to_value(&parameter.definition).unwrap();
+        let stated = definition["value"]["value"]["text"]
+            .as_str()
+            .expect("a neutral expression");
+        assert!(stated.starts_with(text), "{stated}");
+    }
 }

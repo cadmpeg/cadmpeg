@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The display resolvers on small assemblies.
 
+mod parameters;
+
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
@@ -10,12 +12,18 @@ use crate::design::configuration::{
     Arrangement, ArrangementKind, ArrangementRef, DesignConfiguration, NestedArrangement,
     OccurrenceOverride, Overrides,
 };
+use crate::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
+use crate::design::dimension::Dimension;
 use crate::design::evaluation::{CurrentState, EvaluationStatus};
+use crate::design::feature::{FeatureOperation, OperationFamily};
 use crate::design::ids::ConfigurationId;
+use crate::design::ops::assembly::{Place, PlaceSet};
+use crate::design::ops::body::{Combine, NewComponent};
+use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::refs::ConfigurationRef;
-use crate::design::refs::{Member, Position};
+use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::design::scope::{DesignScope, OccurrenceDesign};
-use crate::design::selection::{OccurrencePath, PathStep, StepRef};
+use crate::design::selection::{Anchor, OccurrencePath, PathStep, Picks, Selection, StepRef};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::presentation::{PresentationItem, PresentationLayer};
 use crate::products::{NestedOverride, Occurrence, ProductDefinition, Storage};
@@ -101,10 +109,6 @@ fn placement(owner: usize, key: u32, prototype: u32, at: Transform) -> (usize, O
     )
 }
 
-/// Definitions 1 (the root), 2, 3, and 4, each placed once below the one
-/// before it: occurrence 1 of 2 in 1 at x 10, occurrence 2 of 3 in 2 at
-/// y 1, and occurrence 3 of 4 in 3 at z 100. Definitions 1 and 2 have
-/// scopes; 1's active configuration is 11, 2's is 21, and 2 also holds 22.
 fn assembly() -> CadIr {
     let mut document = CadIr::empty();
     for key in 1..=4 {
@@ -226,9 +230,6 @@ fn a_child_resolves_through_the_configuration_its_parent_selects() {
     );
 }
 
-/// A requested configuration applies to each occurrence whose scope holds
-/// it, in place of the active one and of the one its parent selects; the
-/// occurrences of other scopes keep theirs.
 #[test]
 fn a_requested_configuration_applies_in_the_scope_that_holds_it() {
     let mut document = assembly();
@@ -321,10 +322,6 @@ fn a_configuration_nested_entry_stands_before_the_base_list() {
     assert_eq!(transform_at(&document, &[1, 2]), Some([10.0, 6.0, 0.0]));
 }
 
-/// `assembly()` with a replacement for definition 2: definition 5, whose
-/// occurrence 5 of definition 6 sits at y 7. 5's active configuration 51
-/// places occurrence 5 at y 8, and its configuration 52 places it at y 9
-/// and hides it. The root also holds configuration 12, which is not active.
 fn with_replacement() -> CadIr {
     let mut document = assembly();
     for key in [5, 6] {
@@ -358,7 +355,6 @@ fn with_replacement() -> CadIr {
     document
 }
 
-/// Whether the body at `keys` is shown in the current geometry.
 fn shown_at(document: &CadIr, keys: &[u32]) -> bool {
     document
         .effective_visibility(&InstanceTarget {
@@ -369,8 +365,6 @@ fn shown_at(document: &CadIr, keys: &[u32]) -> bool {
         .unwrap()
 }
 
-/// The override of configuration `key` that replaces occurrence 1's
-/// prototype with definition 5, selecting `selects` of it where stated.
 fn replace_in(document: &mut CadIr, key: u32, selects: Option<u32>) {
     configured(document, key).occurrences.insert(
         occurrence(1),
@@ -941,7 +935,6 @@ fn visibility_is_every_stated_gate_combined_with_and() {
     assert!(shown(&document));
 }
 
-/// A hidden layer hides the items of the layers below it through `parent`.
 #[test]
 fn a_hidden_parent_layer_hides_its_sublayers_items() {
     let mut document = cube();
@@ -1200,6 +1193,178 @@ fn suppression_resolves_configuration_arrangement_and_nested_overrides() {
     assert!(document.effective_suppression(&target).unwrap());
 }
 
+fn place(key: u32) -> FeatureOperation {
+    FeatureOperation::Place(Box::new(Place {
+        occurrence: occurrence(key),
+        placement: None,
+        scale: None,
+        base: None,
+        constraints: Vec::new(),
+        packaged: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+fn combine_into(key: u32) -> FeatureOperation {
+    FeatureOperation::Combine(Box::new(Combine {
+        target: None,
+        tools: Selection {
+            at: Anchor::Input,
+            picks: Picks::Unread,
+            native: None,
+        },
+        op: None,
+        tools_after: None,
+        new_component: Some(NewComponent {
+            occurrence: occurrence(key),
+        }),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+fn member(key: u32) -> Member {
+    Member::Feature(id("feature", key))
+}
+
+fn ordered(key: u32, members: Vec<Member>, rollback: Option<Rollback>) -> Container {
+    Container::Ordered {
+        id: id("container", key),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members,
+        folders: Vec::new(),
+        rollback,
+        placement: None,
+    }
+}
+
+fn with_history(operations: Vec<FeatureOperation>, containers: Vec<Container>) -> CadIr {
+    let mut document = assembly();
+    document.design.features = (1..)
+        .zip(operations)
+        .map(|(key, operation)| crate::test_support::bare_feature(id("feature", key), operation))
+        .collect();
+    document.design.scopes[0].roots = containers[..1]
+        .iter()
+        .map(|container| container.id().clone())
+        .collect();
+    document.design.containers = containers;
+    document
+}
+
+fn absent(document: &CadIr) -> Vec<OccurrenceId> {
+    document
+        .rolled_back_occurrences()
+        .into_iter()
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn an_occurrence_exists_from_its_creating_feature_on() {
+    let before = |key| Some(Rollback::Before(member(key)));
+    for (rollback, expected) in [
+        (None, vec![]),
+        (Some(Rollback::End), vec![]),
+        (before(2), vec![occurrence(2)]),
+        (before(1), vec![occurrence(1), occurrence(2)]),
+        (before(9), vec![]),
+    ] {
+        let containers = vec![ordered(1, vec![member(1), member(2)], rollback.clone())];
+        let document = with_history(vec![place(1), place(2)], containers);
+        assert_eq!(absent(&document), expected, "{rollback:?}");
+    }
+}
+
+#[test]
+fn a_later_placement_creates_nothing() {
+    let containers = || {
+        vec![ordered(
+            1,
+            vec![member(1), member(2)],
+            Some(Rollback::Before(member(2))),
+        )]
+    };
+    let document = with_history(vec![place(1), place(1)], containers());
+    assert!(absent(&document).is_empty());
+    let document = with_history(vec![combine_into(1), place(1)], containers());
+    assert!(absent(&document).is_empty());
+    let document = with_history(vec![place(1), combine_into(1)], containers());
+    assert_eq!(absent(&document), [occurrence(1)]);
+    let set = FeatureOperation::PlaceSet(Box::new(PlaceSet {
+        occurrences: vec![occurrence(2), occurrence(3)],
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }));
+    let document = with_history(vec![place(1), set], containers());
+    assert_eq!(absent(&document), [occurrence(2), occurrence(3)]);
+}
+
+#[test]
+fn a_cut_and_paste_creates_nothing() {
+    let cut = |key| {
+        let FeatureOperation::Place(mut cut) = place(key) else {
+            panic!("expected a placement")
+        };
+        cut.source_settings.insert(
+            crate::codec_name!("f3d:item_kind"),
+            NativeOption::Text(Dimension::Literal(NonBlankString::new("CutPaste").unwrap())),
+        );
+        FeatureOperation::Place(cut)
+    };
+    let absent_before = |operations, key| {
+        let containers = vec![ordered(
+            1,
+            vec![member(1), member(2)],
+            Some(Rollback::Before(member(key))),
+        )];
+        absent(&with_history(operations, containers))
+    };
+    let native = || FeatureOperation::unresolved(OperationFamily::Place);
+    assert!(absent_before(vec![native(), cut(1)], 2).is_empty());
+    assert!(absent_before(vec![native(), cut(1)], 1).is_empty());
+    assert!(absent_before(vec![place(1), cut(1)], 2).is_empty());
+    assert_eq!(absent_before(vec![place(1), cut(1)], 1), [occurrence(1)]);
+}
+
+#[test]
+fn the_rollback_of_an_outer_container_excludes_an_ordered_inner_one() {
+    let inner = || Member::Container(id("container", 2));
+    let outer = || ordered(1, vec![member(2), inner()], Some(Rollback::Before(inner())));
+    let nested = ordered(2, vec![member(1)], Some(Rollback::End));
+    let document = with_history(vec![place(1), place(2)], vec![outer(), nested]);
+    assert_eq!(absent(&document), [occurrence(1)]);
+    let unordered = Container::Unordered {
+        id: id("container", 2),
+        name: None,
+        kind: UnorderedKind::Group,
+        members: BTreeSet::from([member(1)]),
+    };
+    let document = with_history(vec![place(1), place(2)], vec![outer(), unordered]);
+    assert!(absent(&document).is_empty());
+}
+
+#[test]
+fn an_instance_after_the_rollback_is_suppressed_in_the_current_state() {
+    let containers = |rollback| vec![ordered(1, vec![member(1)], Some(rollback))];
+    let mut target = InstanceTarget {
+        entity: AppearanceTarget::Definition(definition(3)),
+        path: Some(path(&[1, 2])),
+        state: None,
+    };
+    let document = with_history(vec![place(1)], containers(Rollback::End));
+    assert!(!document.effective_suppression(&target).unwrap());
+    let document = with_history(vec![place(1)], containers(Rollback::Before(member(1))));
+    assert!(document.effective_suppression(&target).unwrap());
+    target.state = Some(StateRef {
+        configuration: None,
+        of: Evaluated::State(Position::After(member(1))),
+    });
+    assert!(!document.effective_suppression(&target).unwrap());
+}
+
 #[test]
 fn suppression_uses_the_configuration_selected_by_the_parent() {
     let mut document = assembly();
@@ -1308,9 +1473,6 @@ fn an_arrangement_nested_override_resolves_before_configuration_and_base() {
     assert!(!document.effective_visibility(&target).unwrap());
 }
 
-/// An arrangement in force in definition 1 chooses, by a `nested` entry, the
-/// arrangement of definition 2 that occurrence 1 shows, in place of the one
-/// occurrence 1's own design names; a named entry chooses none.
 #[test]
 fn a_nested_arrangement_is_in_force_for_the_instance_it_names() {
     let mut document = assembly();

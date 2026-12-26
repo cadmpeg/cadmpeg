@@ -14,6 +14,7 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::ops::Range;
 
 pub(crate) const CARD_WIDTH: usize = 80;
 
@@ -50,7 +51,6 @@ impl Section {
     }
 }
 
-/// A section a file can end in when it has no Terminate card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OpenSection {
     Start,
@@ -84,7 +84,6 @@ impl OpenSection {
     }
 }
 
-/// How the Fixed ASCII scan ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SourceEnd {
     Terminated,
@@ -166,7 +165,6 @@ pub(crate) struct CardScan<'a> {
     pub(crate) source_end: SourceEnd,
 }
 
-/// One class of card-framing declaration the decoder took from the census.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum FramingDefect {
     CardBoundary,
@@ -198,14 +196,12 @@ impl FramingDefect {
     }
 }
 
-/// The final physical line omitted from section framing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DroppedFinalCard {
     pub(crate) offset: u64,
     pub(crate) byte_length: u64,
 }
 
-/// The one framing record for a file that has no Terminate card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AbsentTerminate {
     pub(crate) section: OpenSection,
@@ -263,7 +259,6 @@ struct FramingRecovery {
     count: usize,
 }
 
-/// Recovered framing declarations, at most one per section and defect class.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct FramingRecoveries {
     records: BTreeMap<(Section, FramingDefect), FramingRecovery>,
@@ -405,22 +400,52 @@ fn take_line(input: &[u8]) -> Option<(&[u8], &[u8])> {
     Some((&input[..ending_at], &input[ending_at + ending_len..]))
 }
 
-/// Index of the `H` that ends the Hollerith count starting at `start`.
-pub(crate) fn hollerith_marker(bytes: &[u8], start: usize) -> Option<usize> {
-    let digit_count = bytes
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CountedString {
+    pub(crate) header_end: usize,
+    pub(crate) payload: Result<Range<usize>, CountedStringFault>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CountedStringFault {
+    Count,
+    Truncated,
+}
+
+pub(crate) fn counted_string(bytes: &[u8], start: usize) -> Option<CountedString> {
+    let digits = bytes
         .get(start..)?
         .iter()
         .take_while(|byte| byte.is_ascii_digit())
         .count();
-    let marker = start + digit_count;
-    (digit_count > 0 && matches!(bytes.get(marker), Some(b'H' | b'h'))).then_some(marker)
+    let marker = start + digits;
+    if digits == 0 || !matches!(bytes.get(marker), Some(b'H' | b'h')) {
+        return None;
+    }
+    let header_end = marker + 1;
+    let end = bytes[start..marker]
+        .iter()
+        .try_fold(0_usize, |count, digit| {
+            count
+                .checked_mul(10)?
+                .checked_add(usize::from(digit - b'0'))
+        })
+        .and_then(|count| header_end.checked_add(count));
+    let payload = match end {
+        None => Err(CountedStringFault::Count),
+        Some(end) if end > bytes.len() => Err(CountedStringFault::Truncated),
+        Some(end) => Ok(header_end..end),
+    };
+    Some(CountedString {
+        header_end,
+        payload,
+    })
 }
 
 fn sequence(card: &[u8]) -> Option<u32> {
     right_justified_number(card.get(73..80)?)
 }
 
-/// Positive value of a space-padded, right-justified decimal card field.
 pub(crate) fn right_justified_number(field: &[u8]) -> Option<u32> {
     let first_digit = field.iter().position(|byte| *byte != b' ')?;
     let digits = &field[first_digit..];
@@ -496,10 +521,6 @@ fn exactly_one_start_card(bytes: &[u8]) -> bool {
     payload.len() == CARD_WIDTH && matches!(header(payload), Some((b'S', 1..)))
 }
 
-/// Whole-file Fixed ASCII for a read that reached end of file.
-///
-/// One Start card, or that card plus one final physical line shorter than 80
-/// bytes. A second physical line of 80 bytes stays with the two-card rule.
 pub(crate) fn whole_file_fixed_ascii(bytes: &[u8]) -> bool {
     if exactly_one_start_card(bytes) {
         return true;
@@ -541,7 +562,6 @@ pub(crate) fn detect_fixed_ascii(prefix: &[u8]) -> Confidence {
     }
 }
 
-/// The card count of a pre-Terminate line whose payload divides into cards.
 fn fused_card_count(payload: &[u8]) -> Option<usize> {
     let count = payload
         .len()
@@ -657,8 +677,6 @@ fn dropped_final_card(line: &UnframedLine<'_>) -> Result<DroppedFinalCard, Codec
     })
 }
 
-/// Order the sections and make each card's position inside its section its
-/// sequence, recording every declaration the position replaced.
 fn frame_sections<'a>(
     mut lines: Vec<UnframedLine<'a>>,
     recoveries: &mut FramingRecoveries,
@@ -770,7 +788,6 @@ fn frame_sections<'a>(
     Ok((scanned, SourceEnd::EndsIn(open)))
 }
 
-/// Replace each Terminate count that disagrees with the card census.
 fn terminate_counts(
     lines: &[ScannedLine<'_>],
     recoveries: &mut FramingRecoveries,
@@ -976,6 +993,8 @@ impl<'a> CardScan<'a> {
             .map_or(0, |index| self.lines.len() - (index + 1))
     }
 }
+
+pub(crate) mod write;
 
 #[cfg(test)]
 mod quarantine_tests;

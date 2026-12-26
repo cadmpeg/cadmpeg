@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed prefixes of binary geometric-tolerance rows.
 
-use crate::psb::{compact, framing, optional};
+use crate::psb::{annotation_array, array_header, compact, expect, framing, optional};
 use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -29,7 +29,6 @@ const ATT_OFFSETS_FIELD: &[u8] = b"\xe0\x00att_offsets\0";
 const REF_TYPE_FIELD: &[u8] = b"\xe0\x01ref_type\0";
 const REF_ID_FIELD: &[u8] = b"\xe0\x01ref_id\0";
 
-/// The typed prefix of one geometric-tolerance row.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct GeometricTolerancePrefix<'a> {
     pub(crate) owner_id: u32,
@@ -38,7 +37,6 @@ pub(crate) struct GeometricTolerancePrefix<'a> {
     pub(crate) placement: Option<PlacementPrefix>,
 }
 
-/// The fields available at the beginning of a geometric-tolerance placement.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PlacementPrefix {
     pub(crate) placement_type: u32,
@@ -46,18 +44,10 @@ pub(crate) struct PlacementPrefix {
     pub(crate) attachment: Option<AttachmentPrefix>,
 }
 
-/// The first typed fields of an optional placement attachment.
-///
-/// The first attachment of a section names its `type`, `attach_id`, and
-/// `att_offsets` fields; later attachments replay the same fields positionally.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AttachmentPrefix {
     Other,
     Inline { reference_type: u32, id: u32 },
-}
-
-struct ArrayHeader {
-    count: usize,
 }
 
 struct NamedPrefix<'a> {
@@ -65,7 +55,6 @@ struct NamedPrefix<'a> {
     record_offset: usize,
 }
 
-/// Find the unique typed row whose nested text owner equals an annotation slot.
 pub(crate) fn prefixes_for_annotation_slots<'a>(
     ctx: &DecodeContext<'_>,
     section: View<'a>,
@@ -123,8 +112,7 @@ pub(crate) fn prefixes_for_annotation_slots<'a>(
         }
         let mut array = section.child(array_offset, sibling_offset)?;
         array.seek(array_offset.checked_add(GEOM_TOL_ARRAY.len())?)?;
-        let header = array_header(&mut array)?;
-        let leading_nulls = skip_leading_nulls(&mut array, header.count)?;
+        let (header, leading_nulls) = annotation_array(&mut array)?;
         let named = named_prefix(section.child(array.position(), sibling_offset)?)?;
         let array_count = u32::try_from(header.count).ok()?;
         if named.prefix.owner_id >= array_count {
@@ -187,12 +175,6 @@ fn retain_prefix<'a>(
     }
 }
 
-/// The typed attachments of the `dim_array` element `span` whose `p_sld_info`
-/// reference is the annotation owner `(ref_id, ref_type)`.
-///
-/// The `attach_ptr` chain follows `p_sld_info`; each link stores the
-/// attachment fields of a tolerance placement. `None` means the owner
-/// reference is absent or repeated.
 pub(crate) fn dimension_attachments(
     section: View<'_>,
     span: crate::feature::dimensions::ElementSpan,
@@ -213,7 +195,6 @@ pub(crate) fn dimension_attachments(
     Some(attachments)
 }
 
-/// The end of the unique `p_sld_info` compound prefix that names `owner`.
 fn owner_reference_end(element: View<'_>, (owner, owner_type): (u32, u32)) -> Option<usize> {
     let mut ends = find_iter(element.window(), &[COMPOUND_OPEN]).filter_map(|offset| {
         let mut view = element.child(element.start().checked_add(offset)?, element.end())?;
@@ -239,7 +220,6 @@ fn owner_reference_end(element: View<'_>, (owner, owner_type): (u32, u32)) -> Op
     Some(end)
 }
 
-/// Read one positional row from its `e3` element opener.
 pub(crate) fn positional_prefix(mut row: View<'_>) -> Option<GeometricTolerancePrefix<'_>> {
     expect(&mut row, &[COMPOUND_OPEN])?;
     if row.unread().first() == Some(&CLASS_REFERENCE) {
@@ -315,10 +295,6 @@ fn item_name(row: &mut View<'_>) -> Option<()> {
     }
 }
 
-/// Read the first segment string of a `value_string` array.
-///
-/// Without the `f8 <count>` header, the strings continue to the `tol_text`
-/// array header.
 fn positional_value_strings<'a>(row: &mut View<'a>) -> Option<&'a [u8]> {
     if row.unread().first() == Some(&ARRAY_OPEN) {
         row.skip(1)?;
@@ -337,7 +313,6 @@ fn positional_value_strings<'a>(row: &mut View<'a>) -> Option<&'a [u8]> {
     Some(first)
 }
 
-/// Read a displayed magnitude: printable UTF-8 after an optional `e8` byte.
 fn value_text<'a>(row: &mut View<'a>) -> Option<&'a [u8]> {
     let value = nul_terminated(row)?;
     let text = value.strip_prefix(&[TEXT_PREFIX]).unwrap_or(value);
@@ -348,13 +323,8 @@ fn value_text<'a>(row: &mut View<'a>) -> Option<&'a [u8]> {
         .then_some(value)
 }
 
-/// Read the positional `tol_text` elements and return their common owner slot.
 fn positional_texts(row: &mut View<'_>) -> Option<u32> {
-    expect(row, &[ARRAY_OPEN])?;
-    let count = compact(row)?;
-    let count = row.counted(u64::from(count), 1)?.get();
-    class_reference(row)?;
-    expect(row, &[ARRAY_CLOSE])?;
+    let count = array_header(row, compact)?.count;
     let mut owner = None;
     for index in 0..count {
         if index > 0 && row.unread().first() == Some(&0xf1) {
@@ -446,32 +416,6 @@ fn text_attributes(view: &mut View<'_>) -> Option<()> {
     Some(())
 }
 
-fn array_header(view: &mut View<'_>) -> Option<ArrayHeader> {
-    match view.unread() {
-        [0xf1..=0xf3, ..] => view.skip(1)?,
-        [0xf4, 0x04, ..] => view.skip(2)?,
-        _ => {}
-    }
-    expect(view, &[ARRAY_OPEN])?;
-    let encoded_count = compact(view)?;
-    let count = view.counted(u64::from(encoded_count), 1)?.get();
-    class_reference(view)?;
-    expect(view, &[ARRAY_CLOSE])?;
-    Some(ArrayHeader { count })
-}
-
-fn skip_leading_nulls(view: &mut View<'_>, count: usize) -> Option<usize> {
-    let mut slots = 0_usize;
-    while view.unread().first() == Some(&NULL_ELEMENT) {
-        view.skip(1)?;
-        slots = slots.checked_add(1)?;
-        if slots >= count {
-            return None;
-        }
-    }
-    Some(slots)
-}
-
 fn placement_prefix(mut view: View<'_>) -> Option<PlacementPrefix> {
     if matches!(view.unread().first(), Some(0xf1..=0xf3)) {
         view.skip(1)?;
@@ -517,8 +461,6 @@ fn placement_prefix(mut view: View<'_>) -> Option<PlacementPrefix> {
     })
 }
 
-/// Skip a three-coordinate point whose `e4` to `e6` tokens repeat the
-/// preceding coordinate one to three times.
 fn point(mut view: View<'_>) -> Option<View<'_>> {
     let mut coordinates = 0_u8;
     while coordinates < 3 {
@@ -573,10 +515,6 @@ fn nul_terminated<'a>(view: &mut View<'a>) -> Option<&'a [u8]> {
 fn class_reference(view: &mut View<'_>) -> Option<u32> {
     expect(view, &[CLASS_REFERENCE])?;
     compact(view)
-}
-
-fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
-    (view.take(bytes.len())? == bytes).then_some(())
 }
 
 pub(super) fn unique_field(view: View<'_>, needle: &[u8]) -> Option<usize> {

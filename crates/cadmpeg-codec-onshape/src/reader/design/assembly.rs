@@ -9,14 +9,10 @@
 //! moved by the solved frame. Onshape mates move along and about the
 //! connector's z axis.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::construction::{
-    kinds, Construction, ConstructionInput, FrameValue, InputReference, InputRole, PostStep,
-    Relation, Subject,
-};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
@@ -24,20 +20,15 @@ use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind, JointOff
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks, Selection,
-    StepRef,
-};
+use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::OnshapeLossCode;
 use crate::reader::assembly::mates::Mate;
 
-/// A mate whose occurrence paths every placement of the assembly resolves.
 #[derive(Debug)]
 pub(in crate::reader) struct StatedMate {
     pub(in crate::reader) mate: Mate,
@@ -45,15 +36,6 @@ pub(in crate::reader) struct StatedMate {
     pub(in crate::reader) component: Option<ProductDefinitionId>,
 }
 
-/// Project the design scope of the root assembly `root` of `ir` from its
-/// mate records and the occurrences the assembly marks fixed. An assembly
-/// with no mate and no fixed occurrence states no scope. A connector whose
-/// frame the design check refuses states no resolved frame, and `notes` takes
-/// the loss.
-///
-/// # Errors
-///
-/// A resource refusal, or a design record the IR refuses.
 pub(in crate::reader) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -64,19 +46,23 @@ pub(in crate::reader) fn project(
 ) -> Result<(), CodecError> {
     let mut features = Vec::new();
     for stated in mates {
-        let connector = |index: usize| -> Result<JointConnector, CodecError> {
-            let frame = &stated.mate.frames[index];
-            let resolved = Some(
-                FrameValue::from_transform(frame)
-                    .ok_or_else(|| CodecError::malformed("the mate frame axis is degenerate"))?,
+        let mut connectors = [0, 1].map(|index| {
+            JointConnector::on_component(
+                Some(stated.connectors[index].iter().cloned().collect()),
+                Anchor::Input,
+                stated.mate.frames[index],
             )
-            .filter(|resolved| resolved.is_orthonormal(&ir.tolerances));
-            frame_connector(frame, resolved, &stated.connectors[index])
-        };
-        let connectors = [connector(0)?, connector(1)?];
-        if connectors.iter().any(|connector| {
-            matches!(connector, JointConnector::Frame(frame) if frame.resolved.is_none())
-        }) {
+        });
+        let mut skewed = false;
+        for connector in &mut connectors {
+            if let JointConnector::Frame(frame) = connector {
+                skewed |= frame
+                    .resolved
+                    .take_if(|resolved| !resolved.is_orthonormal(&ir.tolerances))
+                    .is_some();
+            }
+        }
+        if skewed {
             notes.push(OnshapeLossCode::MateFrameUnresolved.note(format!(
                 "the axes of a mate frame are not orthonormal within the document tolerance; the connector states no resolved frame; subject: {}",
                 stated.mate.id
@@ -153,103 +139,29 @@ pub(in crate::reader) fn project(
         });
         vec![container_id]
     };
-    let assembly_features_start = ir.design.features.len();
-    ir.design.features.extend(features);
-    let spanned = ir.spanned_definitions(root);
-    let spans_several = spanned.len() > 1;
-    let unproduced = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| spanned.contains(definition.id.as_str()))
-        .flat_map(|definition| definition.bodies.iter().cloned())
-        .collect();
-    if spans_several {
-        for feature in &mut ir.design.features[assembly_features_start..] {
-            if feature.component.is_none() {
-                feature.component = Some(root.clone());
-            }
+    if ir.spanned_definitions(root).len() > 1 {
+        for feature in &mut features {
+            feature.component.get_or_insert_with(|| root.clone());
         }
     }
     let occurrences = grounded
         .iter()
-        .map(|occurrence| {
-            (
-                occurrence.clone(),
-                OccurrenceDesign {
-                    configuration: None,
-                    arrangements: Vec::new(),
-                    grounded: Some(true),
-                    flexible: None,
-                    parameters: BTreeMap::new(),
-                },
-            )
-        })
+        .map(|occurrence| (occurrence.clone(), OccurrenceDesign::grounded()))
         .collect();
-    ir.design.scopes.push(DesignScope {
-        definition: root.clone(),
+    let mut scope = DesignScope {
         roots,
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
         occurrences,
-        current: Vec::new(),
-        unproduced,
-        unstated: None,
-    });
+        ..DesignScope::new(root.clone())
+    };
+    scope.unproduced = ir.unproduced_bodies(&scope);
+    ir.design.features.extend(features);
+    ir.design.scopes.push(scope);
     Ok(())
 }
 
-/// The design feature id of the mate `joint`: the joint's own key.
 fn joint_feature(
     joint: &cadmpeg_ir::products::JointId,
 ) -> Result<cadmpeg_ir::design::ids::FeatureId, CodecError> {
     cadmpeg_ir::design::ids::FeatureId::mint(joint.as_str())
         .map_err(|_| CodecError::malformed("the mate id is not a feature id"))
-}
-
-/// The frame connector at `frame` in the prototype at the end of `path`.
-fn frame_connector(
-    frame: &Transform,
-    resolved: Option<FrameValue>,
-    path: &[OccurrenceId],
-) -> Result<JointConnector, CodecError> {
-    let component = Picked {
-        target: PickTarget::Component,
-        context: Some(PickContext::Occurrence(OccurrencePath(
-            path.iter()
-                .map(|occurrence| PathStep {
-                    occurrence: StepRef::Occurrence(occurrence.clone()),
-                    configuration: None,
-                })
-                .collect(),
-        ))),
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    };
-    Ok(JointConnector::Frame(Construction::<kinds::Frame> {
-        inputs: vec![ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation: Relation::Coincident,
-            }),
-            reference: Some(InputReference::Picks(Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(
-                    Members::new(vec![component])
-                        .map_err(|reason| CodecError::malformed(reason.to_owned()))?,
-                ),
-                native: None,
-            })),
-            value: None,
-            reversed: None,
-        }],
-        after: vec![PostStep::Fixed(*frame)],
-        solution: None,
-        mode: None,
-        resolved,
-        resolved_in: BTreeMap::new(),
-    }))
 }

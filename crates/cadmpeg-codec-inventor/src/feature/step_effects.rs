@@ -10,41 +10,29 @@
 //! as an option; a step the reader cannot read states no option.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::ops::ControlFlow;
 
-use cadmpeg_asm::history::{walk_entity_versions_until, EntityChange};
+use cadmpeg_asm::history::content::{changes_attributes_only, same_content};
+use cadmpeg_asm::history::EntityChange;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 
-use super::history_states::{Binding, Closed, FeatureHistoryState};
+use super::history_states::{Binding, Closed, Cut, FeatureHistoryState};
 use super::PmDcKernelEntityLink;
 use crate::kernel::ActiveCarrier;
 
-/// Cap of work units the reach sets of one part's step effects inspect.
 // resource-cap: MAX_STEP_EFFECT_WORK = 4
 pub(crate) const MAX_STEP_EFFECT_WORK: usize = 1 << 22;
 
-/// The classified effect of a feature's step on the part solids.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StepEffect {
-    /// Every record the step inserted or deleted is an attribute record, and
-    /// every record it updated equals its earlier revision in all payload
-    /// fields but the first (the attribute reference).
     AttributesOnly,
-    /// The step inserted or deleted the `body` record of a part solid.
     MakesOrRemovesPartSolid,
-    /// No record the step made, changed, or deleted belongs to the records a
-    /// part solid reaches.
     NoPartSolidTouched,
-    /// The step touched the records of a part solid in any other way. The
-    /// reader does not separate a step that only divides faces from a step
-    /// that changes the shape.
     ChangesSolid,
 }
 
 impl StepEffect {
-    /// The option value that states the class on a native feature.
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::AttributesOnly => "attributes-only",
@@ -76,8 +64,6 @@ pub(crate) fn part_solid_keys(
     keys
 }
 
-/// The body key of a `body` record: the nonnegative integer at payload
-/// position 1.
 fn body_key(record: &Record) -> Option<i64> {
     match record.chunk(1) {
         Some(Token::Long(key)) if *key >= 0 => Some(*key),
@@ -85,7 +71,6 @@ fn body_key(record: &Record) -> Option<i64> {
     }
 }
 
-/// One change of a step with the records it reads.
 struct StepChange<'a> {
     change: EntityChange,
     slot: i64,
@@ -94,33 +79,24 @@ struct StepChange<'a> {
 }
 
 impl StepChange<'_> {
-    /// Whether an update changes any payload field but the first.
     fn changes_payload(&self) -> bool {
-        match (self.before, self.after) {
-            (Some(before), Some(after)) => !before.chunks().skip(1).eq(after.chunks().skip(1)),
-            _ => true,
-        }
+        self.before
+            .zip(self.after)
+            .is_none_or(|(before, after)| !same_content(before, after))
+    }
+
+    fn changes_attributes_only(&self) -> bool {
+        self.before.is_some() == self.change.old_ref().is_some()
+            && self.after.is_some() == self.change.new_ref().is_some()
+            && changes_attributes_only(self.before, self.after)
     }
 }
 
-/// The record-level classes: attribute-only steps and steps that make or
-/// remove the body record of a part solid. `None` where the step needs the
-/// reach sets of the part solids.
 fn decide_record_level(steps: &[StepChange], part_keys: &HashSet<i64>) -> Option<StepEffect> {
     if steps.is_empty() {
         return None;
     }
-    let attributes_only = steps
-        .iter()
-        .all(|step| match (&step.change, step.before, step.after) {
-            (EntityChange::Insert { .. }, _, Some(after)) => after.name.ends_with("attrib"),
-            (EntityChange::Delete { .. }, Some(before), _) => before.name.ends_with("attrib"),
-            (EntityChange::Update { .. }, Some(before), Some(after)) => {
-                before.chunks().skip(1).eq(after.chunks().skip(1))
-            }
-            _ => false,
-        });
-    if attributes_only {
+    if steps.iter().all(StepChange::changes_attributes_only) {
         return Some(StepEffect::AttributesOnly);
     }
     for step in steps {
@@ -140,9 +116,6 @@ fn decide_record_level(steps: &[StepChange], part_keys: &HashSet<i64>) -> Option
     None
 }
 
-/// The reach of the part solids in one state: every slot a part-solid `body`
-/// record leads to through references other than the first field. `None`
-/// where the state holds no part-solid body record.
 fn part_solid_reach(
     versions: &BTreeMap<i64, i64>,
     archive: &HashMap<i64, Record>,
@@ -182,8 +155,6 @@ fn part_solid_reach(
     Some(seen)
 }
 
-/// The class of a step whose record-level classes did not apply, from the
-/// reach sets of the part solids before and after the step.
 fn decide_with_reach(
     steps: &[StepChange],
     reach_after: &HashSet<i64>,
@@ -204,10 +175,6 @@ fn decide_with_reach(
     }
 }
 
-/// Classify the step of every joined feature. The map holds one entry per
-/// feature whose step is read and classified, keyed by the feature's native
-/// record id; a feature whose step is not read has no entry.
-/// `work_cap` bounds the work units each walk charges.
 pub(crate) fn classify(
     ctx: &DecodeContext<'_>,
     closed: &Closed<'_>,
@@ -229,73 +196,42 @@ pub(crate) fn classify(
             },
         )
         .collect();
-    if candidates.is_empty() {
+    let Some(oldest) = candidates.iter().map(|&(_, ordinal)| ordinal).min() else {
         return Ok(out);
-    }
+    };
     let Some(archive) = closed.archive() else {
         return Ok(out);
     };
-    let state_count = closed.views.len();
     let wanted: HashSet<u32> = candidates.iter().map(|&(_, ordinal)| ordinal).collect();
 
-    // First walk: the stream index of each candidate state and the revision
-    // each slot its own changes touch holds in that state.
     let work = WorkBudget::new(work_cap);
-    let mut stream_of: HashMap<u32, usize> = HashMap::new();
-    let mut after_revs: HashMap<u32, Vec<Option<i64>>> = HashMap::new();
-    let mut visited = 0_usize;
-    let mut bounded = false;
-    let walk = walk_entity_versions_until(
-        &closed.views,
-        closed.active_count,
-        &closed.archived_ids,
-        |stream, versions| {
-            let visit = visited;
-            visited += 1;
-            if bounded {
-                return false;
-            }
-            let Some(ordinal) = state_count
-                .checked_sub(visit + 1)
-                .and_then(|ordinal| u32::try_from(ordinal).ok())
-            else {
-                return true;
-            };
-            if !wanted.contains(&ordinal) {
-                return true;
-            }
-            let changes = &closed.views[stream].changes;
-            if !work.charge_by(work_units(changes.len().max(1))) {
-                bounded = true;
-                return false;
-            }
-            stream_of.insert(ordinal, stream);
-            after_revs.insert(
-                ordinal,
-                changes
-                    .iter()
-                    .map(|change| match change {
-                        EntityChange::Delete { .. } => None,
-                        _ => change
-                            .new_ref()
-                            .and_then(|slot| versions.get(&slot).copied()),
-                    })
-                    .collect(),
-            );
-            true
-        },
-    );
-    if walk == ControlFlow::Continue(false) {
-        return Ok(out);
-    }
+    let mut stepped: HashMap<u32, (&[EntityChange], Vec<Option<i64>>)> = HashMap::new();
+    closed.walk_back_to(oldest, |state| {
+        if !wanted.contains(&state.ordinal) {
+            return Ok(());
+        }
+        let changes = &state.view.changes;
+        if !work.charge_by(work_units(changes.len().max(1))) {
+            return Err(Cut::Bounded);
+        }
+        let after = changes
+            .iter()
+            .map(|change| match change {
+                EntityChange::Delete { .. } => None,
+                _ => change
+                    .new_ref()
+                    .and_then(|slot| state.versions.get(&slot).copied()),
+            })
+            .collect();
+        stepped.insert(state.ordinal, (changes, after));
+        Ok(())
+    })?;
 
-    // Record-level classes, then the reach sets of the remaining steps.
     let mut residual: Vec<(usize, u32, Vec<StepChange>)> = Vec::new();
     for (index, ordinal) in &candidates {
-        let (Some(&stream), Some(revs)) = (stream_of.get(ordinal), after_revs.get(ordinal)) else {
+        let Some((changes, revs)) = stepped.get(ordinal) else {
             continue;
         };
-        let changes = &closed.views[stream].changes;
         let steps: Vec<StepChange> = changes
             .iter()
             .zip(revs.iter())
@@ -320,12 +256,10 @@ pub(crate) fn classify(
             residual.push((*index, *ordinal, steps));
         }
     }
-    if residual.is_empty() {
+    let Some(oldest) = residual.iter().map(|&(_, ordinal, _)| ordinal - 1).min() else {
         return Ok(out);
-    }
+    };
 
-    // Second walk: the reach of the part solids in the states the remaining
-    // steps read.
     let mut needed: HashSet<u32> = HashSet::new();
     for &(_, ordinal, _) in &residual {
         needed.insert(ordinal);
@@ -333,44 +267,21 @@ pub(crate) fn classify(
     }
     let work = WorkBudget::new(work_cap);
     let mut reach: HashMap<u32, HashSet<i64>> = HashMap::new();
-    let mut visited = 0_usize;
-    let mut bounded = false;
-    let walk = walk_entity_versions_until(
-        &closed.views,
-        closed.active_count,
-        &closed.archived_ids,
-        |_stream, versions| {
-            let visit = visited;
-            visited += 1;
-            if bounded {
-                return false;
+    closed.walk_back_to(oldest, |state| {
+        if !needed.contains(&state.ordinal) {
+            return Ok(());
+        }
+        if !work.charge_by(work_units(state.versions.len())) {
+            return Err(Cut::Bounded);
+        }
+        if let Some(reached) = part_solid_reach(state.versions, archive, part_keys) {
+            if !work.charge_by(work_units(reached.len())) {
+                return Err(Cut::Bounded);
             }
-            let Some(ordinal) = state_count
-                .checked_sub(visit + 1)
-                .and_then(|ordinal| u32::try_from(ordinal).ok())
-            else {
-                return true;
-            };
-            if !needed.contains(&ordinal) || reach.contains_key(&ordinal) {
-                return true;
-            }
-            if !work.charge_by(work_units(versions.len())) {
-                bounded = true;
-                return false;
-            }
-            if let Some(reach_set) = part_solid_reach(versions, archive, part_keys) {
-                if !work.charge_by(work_units(reach_set.len())) {
-                    bounded = true;
-                    return false;
-                }
-                reach.insert(ordinal, reach_set);
-            }
-            true
-        },
-    );
-    if walk == ControlFlow::Continue(false) {
-        return Ok(out);
-    }
+            reach.insert(state.ordinal, reached);
+        }
+        Ok(())
+    })?;
 
     for (index, ordinal, steps) in residual {
         let (Some(reach_after), Some(reach_before)) =

@@ -382,9 +382,6 @@ fn a_law_at_its_domain_boundary_keeps_its_value_without_a_derivative() {
 
 #[test]
 fn an_inverse_hyperbolic_cotangent_whose_derivative_overflows_keeps_its_value() {
-    // Next to x = 1 the chain factor 1 / (1 - x^2) is about -2^51, so the
-    // derivative 1e300 / (1 - x^2) leaves the finite range; the value is
-    // atanh(1 / x).
     let x = 1.0 + f64::EPSILON;
     let result = scalar_unary_sweep_law_differential("ARCOTH", law_operand(x, 1.0e300))
         .expect("the value is finite");

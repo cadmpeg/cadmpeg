@@ -22,10 +22,8 @@ use crate::design::parameter::{ParameterDefinition, ParameterValue};
 use crate::design::units::ValueKind;
 use crate::report::check::Finding;
 
-/// One parameter a dimension binds, with the record that holds it.
 struct Binding<'a> {
     holder: &'a str,
-    /// The scope of the dimension's owner, where it is known.
     scope: Option<&'a str>,
     parameter: String,
 }
@@ -102,9 +100,6 @@ pub(super) fn check_dimensions(index: &DesignRecords<'_>, findings: &mut Vec<Fin
     );
 }
 
-/// The parameters bound by the dimensions of the design records whose owner
-/// scope is known: features and the feature states of overrides, sketches
-/// and their entities and constraints, containers, and sheet-metal rules.
 fn design_bindings<'a>(index: &DesignRecords<'a>) -> Vec<Binding<'a>> {
     let design = &index.ir.design;
     let mut found = Vec::new();
@@ -212,8 +207,6 @@ fn design_bindings<'a>(index: &DesignRecords<'a>) -> Vec<Binding<'a>> {
     found
 }
 
-/// The parameters the dimensions of planar and spatial sketch constraints
-/// bind.
 pub(super) fn sketch_constraint_bindings(index: &DesignRecords<'_>) -> BTreeSet<String> {
     let design = &index.ir.design;
     let mut scratch = Vec::new();
@@ -231,8 +224,6 @@ pub(super) fn sketch_constraint_bindings(index: &DesignRecords<'_>) -> BTreeSet<
     found
 }
 
-/// The design parameters a PMI annotation or a process record binds, which
-/// count as dimensions that bind a driven parameter.
 fn other_bindings(index: &DesignRecords<'_>) -> Vec<String> {
     let ir = index.ir;
     let mut found = Vec::new();
@@ -253,9 +244,6 @@ fn other_bindings(index: &DesignRecords<'_>) -> Vec<String> {
     found
 }
 
-/// Parses `record`'s JSON representation only when its text mentions a
-/// `"parameter"` or `"negated"` tag, skipping `serde_json::Value` allocation
-/// for records that hold only literal dimensions.
 fn wire_if_bound<T: Serialize>(scratch: &mut Vec<u8>, record: &T) -> Option<Json> {
     scratch.clear();
     crate::hash::finite_json::write_json_value_bytes(scratch, record).ok()?;
@@ -266,8 +254,6 @@ fn wire_if_bound<T: Serialize>(scratch: &mut Vec<u8>, record: &T) -> Option<Json
     crate::native::replay::value(text).ok()
 }
 
-/// The ids a wire value binds as `{"kind": "parameter" | "negated",
-/// "value": <id>}` outside a parameter reference's `target`.
 fn bound_parameters(wire: &Json) -> Vec<String> {
     let mut found = Vec::new();
     let mut pending = vec![(wire, false)];
@@ -294,8 +280,6 @@ fn bound_parameters(wire: &Json) -> Vec<String> {
     found
 }
 
-/// The design parameter ids a wire value names as a parameter reference's
-/// `target`.
 fn design_targets(wire: &Json) -> Vec<String> {
     let mut found = Vec::new();
     let mut pending = vec![wire];
@@ -318,7 +302,6 @@ fn design_targets(wire: &Json) -> Vec<String> {
     found
 }
 
-/// A dimension's value type, with the dimension's type parameter erased.
 pub(super) struct ValueType {
     name: &'static str,
     negatable: bool,
@@ -326,7 +309,6 @@ pub(super) struct ValueType {
     admits: fn(&ParameterValue, bool) -> bool,
 }
 
-/// The value type of a `Dimension<T>`.
 pub(super) fn value_type<T: Bound>() -> ValueType {
     ValueType {
         name: T::NAME,
@@ -336,8 +318,6 @@ pub(super) fn value_type<T: Bound>() -> ValueType {
     }
 }
 
-/// Whether `T` admits `value`, with the opposite sign or the complement where
-/// `negated`.
 fn admits<T: Bound>(value: &ParameterValue, negated: bool) -> bool {
     from_cache::<T>(value, negated).is_some()
 }
@@ -358,10 +338,6 @@ pub(super) fn from_cache<T: Bound>(value: &ParameterValue, negated: bool) -> Opt
     cadmpeg_core::serde_erase::from_json_value::<T>(&wire).ok()
 }
 
-/// A bound dimension's parameter has the kind its value type takes, a cached
-/// value it admits with the sign of the binding (Warning), and `Negated` binds
-/// only a quantity, a Boolean, or an integer. A parameter of a `Native` kind
-/// states no kind to compare.
 pub(super) fn check_bound_dimensions(
     index: &DesignRecords<'_>,
     held: &[Held<'_>],
@@ -429,8 +405,6 @@ fn check_bound(
     }
 }
 
-/// A parameter that a sketch constraint's diameter dimension binds has no
-/// `display`.
 fn check_sketch_constraints<S: SketchSpace>(
     index: &DesignRecords<'_>,
     constraints: &[SketchConstraint<S>],

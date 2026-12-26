@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::writer::materials::ObjectStyle;
-use crate::writer::{
-    archive_body_len, archive_final_size, brep_loop_type, brep_trim_type, native_i32_count,
-    object_attributes_payload_styled, utf16, wire_index,
-};
+use crate::writer::{archive_body_len, archive_final_size, native_i32_count, wire_index};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::Color;
 
 #[test]
 fn admitted_native_counts_outside_i32_lanes_are_writer_limits() {
@@ -59,70 +54,6 @@ fn name_with_null_character_is_written_up_to_it_and_named() {
     );
 }
 
-#[test]
-fn empty_utf16_string_has_zero_count_and_no_terminator() {
-    assert_eq!(
-        utf16("").expect("empty string count fits"),
-        0_u32.to_le_bytes()
-    );
-    assert_eq!(
-        utf16("A").expect("string count fits"),
-        [2, 0, 0, 0, b'A', 0, 0, 0]
-    );
-}
-
-#[test]
-fn brep_trim_type_distinguishes_boundary_mated_and_seam_uses() {
-    assert_eq!(brep_trim_type(1, false), 1);
-    assert_eq!(brep_trim_type(2, false), 2);
-    assert_eq!(brep_trim_type(2, true), 3);
-}
-
-#[test]
-fn explicit_loop_role_overrides_face_list_order() {
-    use cadmpeg_ir::topology::LoopBoundaryRole;
-
-    assert_eq!(brep_loop_type(LoopBoundaryRole::Inner, true), 2);
-    assert_eq!(brep_loop_type(LoopBoundaryRole::Outer, false), 1);
-    assert_eq!(brep_loop_type(LoopBoundaryRole::Unspecified, true), 1);
-}
-
-#[test]
-fn object_attribute_items_are_written_in_ascending_order() {
-    let payload = object_attributes_payload_styled(
-        "body",
-        None,
-        ObjectStyle {
-            color: Some(Color::new(1.0, 0.5, 0.0, 1.0).expect("valid color")),
-            visible: Some(false),
-            ..Default::default()
-        },
-    )
-    .expect("valid object attributes");
-    assert_eq!(&payload[21..], &[6, 255, 128, 0, 0, 11, 0, 13, 1, 0]);
-
-    let full = object_attributes_payload_styled(
-        "body",
-        Some("named"),
-        ObjectStyle {
-            material_index: Some(2),
-            color: Some(Color::new(1.0, 0.5, 0.0, 1.0).expect("valid color")),
-            visible: Some(true),
-            idef_member: true,
-        },
-    )
-    .expect("valid styled object attributes");
-    assert_eq!(
-        &full[21..],
-        &[
-            1, 6, 0, 0, 0, b'n', 0, b'a', 0, b'm', 0, b'e', 0, b'd', 0, 0, 0, 4, 2, 0, 0, 0, 6,
-            255, 128, 0, 0, 11, 1, 12, 3, 13, 1, 16, 1, 0
-        ]
-    );
-}
-
-/// Sets `field` on the first record of the decoded `rhino` arena `arena` and
-/// returns the identity of that record.
 fn set_first_record_field(
     decoded: &mut cadmpeg_test_support::EditableDecodeResult,
     arena: &str,

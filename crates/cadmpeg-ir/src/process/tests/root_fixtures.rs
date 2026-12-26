@@ -11,7 +11,6 @@ use crate::design::evaluation::{EvaluationStatus, StateBase, StateDelta};
 use crate::design::ids::FeatureId;
 use crate::design::ids::{ProcessStateId, ToolpathId};
 use crate::design::parameter::ParameterValue;
-use crate::design::refs::{Member, Position};
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::Process;
 use crate::process::groups::{ProcessDefinition, ProcessOwner, ProcessParameter};
@@ -80,17 +79,6 @@ pub(super) fn state_id(key: u32) -> ProcessStateId {
     id("process-state", key)
 }
 
-pub(super) fn process_bases() -> Vec<ProcessBase> {
-    vec![
-        ProcessBase::Design(StateBase::Empty),
-        ProcessBase::Design(StateBase::Current(Position::After(Member::Feature(id(
-            "feature", 3,
-        ))))),
-        ProcessBase::Design(StateBase::Evaluation(id("evaluation", 1))),
-        ProcessBase::State(state_id(2)),
-    ]
-}
-
 fn state_delta() -> StateDelta {
     StateDelta {
         owners: BTreeMap::from([
@@ -145,8 +133,7 @@ pub(super) fn process_states() -> Vec<ProcessState> {
     ]
 }
 
-/// An empty process root, and one with a populated record in every arena.
-pub(super) fn processes() -> Vec<Process> {
+pub(crate) fn processes() -> Vec<Process> {
     vec![
         Process::default(),
         Process {

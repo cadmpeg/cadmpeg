@@ -40,10 +40,6 @@ use super::super::records::{
 };
 use super::super::surfaces::brep::BrepTransferDiagnostics;
 
-/// Emit the `MdlRefInfo` reference-geometry arenas.
-///
-/// Reference lines, circles, conics, and ellipse carriers, each annotated
-/// against the `MdlRefInfo` stream at the record offset.
 pub(super) fn emit_reference_arenas(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -136,11 +132,6 @@ fn first_surface_rows<'a>(
         .collect()
 }
 
-/// Emit the surface, curve, topology, plane, and feature arenas.
-///
-/// Each arena is built from the scan and stored under its native key in the
-/// order the source streams are read; that order fixes the annotation stream
-/// numbering, so the emissions must not be reordered.
 pub(super) fn emit_geometry_arenas(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -171,8 +162,6 @@ pub(super) fn emit_geometry_arenas(
         ),
         losses,
     );
-    // The arenas are design-depth output; a geometry decode keeps only the
-    // repeated-row losses above, which describe the source.
     if ctx.depth() < DecodeDepth::Design {
         return Ok(());
     }
@@ -743,8 +732,6 @@ pub(super) fn emit_geometry_arenas(
         CreoArena::FeaturePlacementInstructions,
         &feature_placement_instructions,
     )?;
-    // Bespoke annotation: the arena payload drops the per-record source offset the
-    // annotation needs, so the offset travels alongside each record in a tuple.
     let pcurve_endpoints = pcurve_endpoint_records(scan);
     for (record, offset) in &pcurve_endpoints {
         annotate(
@@ -1047,8 +1034,6 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::Derived,
         },
     )?;
-    // Bespoke annotation: the source offset comes from the parallel scan rows, not
-    // the record, so annotation zips the two before the arena is stored.
     let curve_expressions = curve_expression_records(scan);
     for (expression, source) in curve_expressions.iter().zip(&scan.curves.expressions) {
         let source_section = source_section_ref(scan, source.expression_offset);

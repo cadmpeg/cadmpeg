@@ -46,7 +46,6 @@ use crate::operation::shape::{
 };
 use crate::operation::{Effect, ScalarKind, Target};
 
-/// State `stated` in `operation`, whose class establishes its kind.
 pub(super) fn bind(
     operation: &mut FeatureOperation,
     stated: &ShapeOperands,
@@ -60,14 +59,12 @@ pub(super) fn bind(
     Ok(())
 }
 
-/// Add `options` to those of `operation`.
 pub(super) fn hold(operation: &mut FeatureOperation, options: NativeOptions) {
     if let Some(held) = operation.native_options_mut() {
         held.extend(options);
     }
 }
 
-/// The options `stated`, by name. A blank name states no option.
 pub(super) fn options(
     stated: &[(String, OptionValue)],
     reach: Reach<'_>,
@@ -134,10 +131,10 @@ fn state(
                 extrude.direction = Some(course(direction, *reversed, reach)?);
             }
             if let Some(ends) = ends {
-                extrude.span = Some(Span::Between {
-                    start: Box::new(limit(&ends.start, reach)?),
-                    end: Box::new(limit(&ends.end, reach)?),
-                });
+                extrude.span = Some(Span::between(
+                    limit(&ends.start, reach)?,
+                    limit(&ends.end, reach)?,
+                ));
             }
         }
         (Shape::Patch(borders), FeatureOperation::Patch(patch)) => {
@@ -242,7 +239,6 @@ fn state(
                     *stated = SplitTool::Plane(Box::new(on(plane, reach)?));
                 }
                 tools => {
-                    // A datum alone is no geometry that cuts.
                     let field = match tools {
                         [_] => Field::Geometry,
                         _ => Field::Any,
@@ -280,7 +276,6 @@ fn state(
     Ok(())
 }
 
-/// The operation of a class whose operands state its kind.
 fn build(
     shape: &Shape,
     options: &mut NativeOptions,
@@ -459,8 +454,6 @@ fn parameter<T>(id: Option<&ParameterId>) -> Option<Dimension<T>> {
     id.cloned().map(Dimension::Parameter)
 }
 
-/// The selection of `targets` for a feature that joins or trims two or more
-/// elements. One stored element is the seed of a rule that adds no other.
 fn several<O: MemberOrder>(
     targets: &[Target],
     reach: Reach<'_>,
@@ -502,7 +495,6 @@ const fn whole(relation: Relation) -> InputRole {
     }
 }
 
-/// The element that lies on `target`.
 pub(super) fn on<K: ConstructionKind>(
     target: &Target,
     reach: Reach<'_>,
@@ -517,7 +509,6 @@ fn on_each<K: ConstructionKind>(
     target.map(|target| on(target, reach)).transpose()
 }
 
-/// The direction of an extrude.
 pub(super) fn course(
     direction: &Heading,
     reversed: Option<bool>,
@@ -534,7 +525,6 @@ pub(super) fn course(
     })
 }
 
-/// The constructed direction. `None` along the normal of the profile.
 fn heading(
     heading: &Heading,
     reversed: Option<bool>,
@@ -752,8 +742,6 @@ fn loft(
     })
 }
 
-/// A transform copies its element, or moves the body that lists it where it
-/// selects that body's solid.
 fn transform(
     element: &Target,
     in_place: bool,
@@ -1031,8 +1019,6 @@ fn curve(wire: &Wire, reach: Reach<'_>) -> Result<CurveDefinition, CodecError> {
     })
 }
 
-/// The selection of the elements `targets`, which stays unread where there are
-/// none.
 fn each<O: MemberOrder>(targets: &[Target], reach: Reach<'_>) -> Result<Selection<O>, CodecError> {
     if targets.is_empty() {
         return Ok(selections::unread(reach.place.anchor()));

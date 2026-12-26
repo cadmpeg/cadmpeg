@@ -4,17 +4,25 @@
 //!
 //! - [`ArchiveSnapshot`] and [`EntryRecord`] inspect and inflate ZIP archives
 //!   against a [`cadmpeg_core::decode::DecodeContext`] budget.
+//! - [`member_options`] gives a written ZIP member the same header on each
+//!   machine.
+//! - [`MemberPath`] states the place in a package that a member name gives.
+//! - [`PackageEvidence`] tells a ZIP-based format from the first bytes of a file.
 //! - [`compound`] reads Microsoft Compound File Binary (CFB v3/v4) containers.
 //! - [`compression`] inflates zlib, raw-DEFLATE, GZIP, and related streams,
 //!   and explodes PKWARE DCL implode members, under decode caps.
+//! - [`property_set`] reads OLE property-set streams.
 //! - [`scan`] provides bounded container scanning helpers.
 
 mod archive;
 pub mod compound;
 pub mod compression;
 mod layout;
+pub mod property_set;
 pub mod scan;
 
+pub use archive::evidence::PackageEvidence;
+pub use archive::write::member_options;
 pub use archive::{
-    ArchiveSnapshot, EntryRecord, LeadingMember, PhysicalSpan, ZipCompression, ZipSpanRole,
+    ArchiveSnapshot, EntryRecord, MemberPath, PhysicalSpan, ZipCompression, ZipSpanRole,
 };

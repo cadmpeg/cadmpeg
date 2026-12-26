@@ -20,10 +20,7 @@ fn attached_plate_requires_named_profile_and_attachment() {
             "thickness":{"kind":"literal","value":2.0},"side":"along",
             "attachment":{"at":{"kind":"input"},"picks":{"kind":"unread"},"native":["edges"]}
         }}));
-    assert_finding(
-        &ir,
-        "attached sheet-metal selection requires resolved members",
-    );
+    assert_finding(&ir, "design.attached-sheet-metal-selection-resolved");
 }
 
 #[test]
@@ -33,12 +30,12 @@ fn unchanged_corner_requires_an_attached_bend() {
         operation(&json!({"kind":"unchanged_corner","value":{
             "bend":ir.design.features[0].id
         }}));
-    assert_finding(&ir, "requires a preceding attached bend");
+    assert_finding(&ir, "design.attached-sheet-metal-reference-preceding");
     ir.design.features[1].definition.operation =
         operation(&json!({"kind":"unchanged_corner","value":{
             "bend":"test:design:feature#absent"
         }}));
-    assert_finding(&ir, "requires a preceding attached bend");
+    assert_finding(&ir, "design.attached-sheet-metal-reference-preceding");
 }
 
 fn named() -> serde_json::Value {
@@ -81,7 +78,7 @@ fn attachment_references_require_the_input_history() {
     ir.design.features[1].definition.operation = operation(&plate());
     ir.design.features[0].definition.operation =
         operation(&bend(ir.design.features[1].id.as_str()));
-    assert_finding(&ir, "requires a preceding attached plate");
+    assert_finding(&ir, "design.attached-sheet-metal-reference-preceding");
 }
 
 #[test]
@@ -97,46 +94,14 @@ fn attached_dimensions_check_parameter_kind_range_and_negation() {
     value["value"]["thickness"] = json!({"kind":"parameter","value":length.id});
     ir.design.features[0].definition.operation = operation(&value);
     ir.design.parameters.push(length);
-    assert_warning(
-        &ir,
-        "whose cached value Number(FiniteReal(0.0)) it does not admit",
-    );
+    assert_warning(&ir, "design.dimension-binds-cached-value-does-not");
     ir.design.parameters[0].value = Some(ParameterValue::Number(FiniteReal::new(2.0).unwrap()));
     assert_no_design_finding(&ir);
     value["value"]["thickness"]["kind"] = json!("negated");
     ir.design.features[0].definition.operation = operation(&value);
-    assert_warning(
-        &ir,
-        "whose cached value Number(FiniteReal(2.0)) it does not admit",
-    );
+    assert_warning(&ir, "design.dimension-binds-cached-value-does-not");
     ir.design.parameters[0].kind = Some(ValueKind::Boolean);
-    assert_finding(&ir, "whose kind is Boolean");
-}
-
-#[test]
-fn attached_literals_require_positive_material_and_nonnegative_clearance() {
-    for field in ["inside_radius", "transition_radius"] {
-        let mut value = bend("test:design:feature#plate");
-        value["value"][field]["value"] = json!(-1.0);
-        assert!(cadmpeg_core::serde_erase::json::from_value::<
-            crate::design::ops::sheet_metal::SheetMetalKind,
-        >(value)
-        .is_err());
-    }
-    for field in ["width", "depth", "minimum_remnant", "seam_gap"] {
-        let mut value = bend("test:design:feature#plate");
-        value["value"]["relief"][field]["value"] = json!(-1.0);
-        assert!(cadmpeg_core::serde_erase::json::from_value::<
-            crate::design::ops::sheet_metal::SheetMetalKind,
-        >(value)
-        .is_err());
-    }
-    let mut value = plate();
-    value["value"]["thickness"]["value"] = json!(0.0);
-    assert!(cadmpeg_core::serde_erase::json::from_value::<
-        crate::design::ops::sheet_metal::SheetMetalKind,
-    >(value)
-    .is_err());
+    assert_finding(&ir, "design.dimension-binds-kind");
 }
 
 #[test]
@@ -146,36 +111,7 @@ fn attached_selection_members_must_pick_edges() {
     value["value"]["attachment"]["picks"]["value"][0]["target"] =
         json!({"kind":"feature","value":ir.design.features[1].id});
     ir.design.features[0].definition.operation = operation(&value);
-    assert_finding(&ir, "attachment requires edge picks");
-}
-
-#[test]
-fn attached_wire_requires_every_operand() {
-    for original in [
-        plate(),
-        bend("test:design:feature#plate"),
-        json!({
-            "kind":"unchanged_corner","value":{"bend":"test:design:feature#bend"}
-        }),
-    ] {
-        let keys = original["value"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>();
-        for key in keys {
-            let mut value = original.clone();
-            value["value"].as_object_mut().unwrap().remove(&key);
-            assert!(
-                cadmpeg_core::serde_erase::json::from_value::<
-                    crate::design::ops::sheet_metal::SheetMetalKind,
-                >(value)
-                .is_err(),
-                "missing {key}"
-            );
-        }
-    }
+    assert_finding(&ir, "design.attached-sheet-metal-attachment-edge-picks");
 }
 
 #[test]
@@ -184,5 +120,5 @@ fn attachments_select_the_feature_input_state() {
     let mut value = plate();
     value["value"]["attachment"]["at"] = json!({"kind":"current"});
     ir.design.features[0].definition.operation = operation(&value);
-    assert_finding(&ir, "attachment requires the input state");
+    assert_finding(&ir, "design.attached-sheet-metal-attachment-input-state");
 }

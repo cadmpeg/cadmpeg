@@ -7,7 +7,6 @@ use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLa
 use cadmpeg_ir::math::Point3;
 
 #[cfg(test)]
-/// A cubic over seven poles that wind about the x axis, with `weights`.
 pub(crate) fn wavy_curve(weights: Option<Vec<f64>>) -> NurbsCurve {
     let poles = (0..7_u32)
         .map(|index| {

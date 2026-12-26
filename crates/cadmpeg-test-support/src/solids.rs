@@ -115,9 +115,6 @@ pub fn cylinder_with_curve_sources(
         source_object: None,
     });
 
-    // (coedge, loop, edge, sense, radial partner). The side ring runs
-    // counterclockwise about the outward normal; each cap traverses its
-    // circle opposite to the side's use of it.
     let coedges = [
         ("side-bottom", "side", "bottom", Sense::Forward, "bottom"),
         (

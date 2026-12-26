@@ -21,7 +21,6 @@ const PART: [u8; 16] = [
     0x09, 0xdc, 0x64, 0x11, 0, 0, 1, 0x1e, 0x35, 0xdc, 0x47, 0xa1, 0, 0, 0, 0x01,
 ];
 
-/// One object record with a name, an owner, and entity fields.
 fn object(run: &mut Run, name: &str, owner: u32, fields: &[(&str, &[u32], bool)]) {
     run.raw(&[0x04, 0xfe, 0xfe])
         .name(name)
@@ -40,7 +39,6 @@ fn object(run: &mut Run, name: &str, owner: u32, fields: &[(&str, &[u32], bool)]
     run.raw(&[0xfe]);
 }
 
-/// A part whose body has the user's name `Block` and lists one pad.
 fn part_with_a_pad() -> Run {
     let mut run = Run::new(&[]);
     run.identity(1).head("MechanicalPart", 7);
@@ -190,7 +188,6 @@ fn a_legacy_part_states_its_body_and_the_operands_of_its_features() {
     assert!(graph.byte_offset >= length);
 }
 
-/// No container of the file declares the stream of the run.
 #[test]
 fn a_run_with_the_root_of_a_part_is_the_part_without_a_container() {
     let stream = part_with_a_pad().bytes;

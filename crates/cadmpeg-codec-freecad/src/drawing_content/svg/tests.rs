@@ -43,6 +43,33 @@ fn normalizes_lines_rectangles_paths_and_resolved_text() {
     assert_eq!(geometry.texts[0].text, "Resolved title");
     assert_eq!(geometry.texts[0].position, [115.0, 19.0]);
     assert_eq!(geometry.texts[0].height.unwrap().get(), 4.0);
+    assert_eq!(field(&geometry.texts[0]), Some("Title"));
+}
+
+fn field(text: &TemplateText) -> Option<&str> {
+    text.field.as_ref().map(NonBlankString::as_str)
+}
+
+#[test]
+fn each_text_of_a_field_names_the_field_and_an_unplaced_one_is_named_in_the_loss() {
+    let (geometry, losses) = parse_svg(
+        r#"<text x="1" y="2" freecad:editable="Title">Old</text><text x="3" y="4" freecad:editable="Title">Old</text><text x="5" y="6">Resolved title</text><text x="7" y="8" transform="rotate(90)" freecad:editable="Title">Old</text><text x="9" y="10" freecad:editable="Author">Nobody</text>"#,
+    );
+    assert_eq!(
+        geometry.texts.iter().map(field).collect::<Vec<_>>(),
+        [Some("Title"), Some("Title"), None]
+    );
+    for key in ["Title", "Author"] {
+        let named = format!("SVG text subtree of the editable text {key:?}");
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.message.contains(&named))
+                .count(),
+            1,
+            "{key}"
+        );
+    }
 }
 
 #[test]
@@ -52,6 +79,7 @@ fn text_without_font_size_keeps_content_and_position() {
         panic!("one text")
     };
     assert_eq!(text.text, "cadmpeg CC0");
+    assert_eq!(field(text), None);
     for (actual, expected) in text.position.get().into_iter().zip([10.0, 9.0]) {
         assert!((actual - expected).abs() < EPS_COORDINATE);
     }
@@ -126,7 +154,12 @@ fn stylesheet_effects_refuse_the_whole_template() {
         width: PositiveLength::new(210.0).unwrap(),
         height: PositiveLength::new(297.0).unwrap(),
     };
-    assert!(parse(&xml, &size, &BTreeMap::new(), "Template", &mut Vec::new()).is_err());
+    let error = parse(&xml, &size, &BTreeMap::new(), "Template", &mut Vec::new())
+        .expect_err("stylesheet must refuse the template");
+    assert!(
+        matches!(&error, CodecError::Malformed(message) if message.contains("SVG stylesheet or script")),
+        "{error}"
+    );
 }
 
 #[test]

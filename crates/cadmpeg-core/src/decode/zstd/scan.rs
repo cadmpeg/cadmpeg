@@ -3,7 +3,10 @@
 
 use std::io::Read;
 
-use super::{frame_header, ActiveFrame, FrameDecoder, BLOCK_BYTES, MAX_DECODER_WINDOW};
+use super::{
+    frame_header, skip_body, ActiveFrame, FrameDecoder, FrameFacts, FrameFault, BLOCK_BYTES,
+    MAX_DECODER_WINDOW,
+};
 use crate::decode::{u64_from_index, View};
 use crate::scan::{ScanBudget, StopReason};
 use crate::CodecError;
@@ -14,6 +17,28 @@ const CHUNK: usize = 4096;
 
 fn failure(error: &CodecError) -> StopReason {
     StopReason::Malformed(error.to_string())
+}
+
+impl From<FrameFault> for StopReason {
+    fn from(fault: FrameFault) -> Self {
+        match fault {
+            FrameFault::Truncated => Self::Truncated("Zstandard frame".into()),
+            FrameFault::ReservedBlock => Self::Malformed("Zstandard reserved block type".into()),
+        }
+    }
+}
+
+fn admit_window(facts: &FrameFacts, budget: &ScanBudget<'_>) -> Result<(), StopReason> {
+    if facts.window > MAX_DECODER_WINDOW {
+        return Err(StopReason::Unsupported("Zstandard window".into()));
+    }
+    if facts
+        .content_size
+        .is_some_and(|size| size > budget.expansion_available())
+    {
+        return Err(budget.refuse(StopReason::ExpandedBytes));
+    }
+    Ok(())
 }
 
 pub(crate) fn decode(source: View<'_>, budget: &ScanBudget<'_>) -> Result<Vec<u8>, StopReason> {
@@ -30,47 +55,15 @@ pub(crate) fn decode(source: View<'_>, budget: &ScanBudget<'_>) -> Result<Vec<u8
         let whole = input
             .child(start, input.end())
             .ok_or_else(|| StopReason::Truncated("Zstandard frame".into()))?;
-        let (mut body, facts) = frame_header(whole).map_err(|error| failure(&error))?;
+        let (body, facts) = frame_header(whole).map_err(|error| failure(&error))?;
+        if let Some(facts) = facts {
+            admit_window(&facts, budget)?;
+        }
+        let end = skip_body(body, facts.as_ref(), || budget.check())?;
+        let frame = input.req_take_child(end.position() - start)?;
         let Some(facts) = facts else {
-            let size = usize::try_from(body.req_u32_le()?).map_err(|_| StopReason::SourceBytes)?;
-            body.req_take(size)?;
-            input.req_take(body.position() - start)?;
             continue;
         };
-        if facts.window > MAX_DECODER_WINDOW {
-            return Err(StopReason::Unsupported("Zstandard window".into()));
-        }
-        if facts
-            .content_size
-            .is_some_and(|size| size > budget.expansion_available())
-        {
-            return Err(budget.refuse(StopReason::ExpandedBytes));
-        }
-        let checksum = whole.window().get(4).is_some_and(|flags| flags & 4 != 0);
-        loop {
-            budget.check()?;
-            let bytes = body.req_take(3)?;
-            let header = View::u24_le_at(bytes, 0)
-                .ok_or_else(|| StopReason::Truncated("Zstandard block header".into()))?;
-            let kind = (header >> 1) & 3;
-            let stored = match kind {
-                1 => 1,
-                3 => {
-                    return Err(StopReason::Malformed(
-                        "Zstandard reserved block type".into(),
-                    ))
-                }
-                _ => usize::try_from(header >> 3).map_err(|_| StopReason::SourceBytes)?,
-            };
-            body.req_take(stored)?;
-            if header & 1 != 0 {
-                break;
-            }
-        }
-        if checksum {
-            body.req_take(4)?;
-        }
-        let frame = input.req_take_child(body.position() - start)?;
         let storage = facts
             .window
             .checked_mul(4)
@@ -142,10 +135,6 @@ pub(crate) fn decode(source: View<'_>, budget: &ScanBudget<'_>) -> Result<Vec<u8
                     return Err(StopReason::Malformed("Zstandard content size".into()));
                 }
             }
-            // The decoder holds back at most one window of decoded output, so the
-            // bytes decoded so far are at most `produced + window`. Return the
-            // remainder of the block allowances now rather than at the end of the
-            // frame.
             let decoded_bound = active
                 .produced
                 .checked_add(active.window)

@@ -7,6 +7,7 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::geometry::{pcurve::PcurveGeometry, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::topology::Sense;
 
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_source;
@@ -15,25 +16,6 @@ use crate::test_support::has_loss;
 use crate::test_support::{assert_carrier_reachable, assert_valid, reports_loss, retains_record};
 
 const EPS_PCURVE_PARAMETERS: f64 = 1.0e-12;
-
-#[test]
-fn invalid_single_pcurve_is_omitted_instead_of_invalidating_topology() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("#52=DIRECTION('',(1.,0.));", "#52=DIRECTION('',(0.,1.));");
-    let decoded = decode_source(source);
-    assert!(decoded
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.pcurves.is_empty()));
-    assert!(has_loss(
-        &decoded.report().losses,
-        StepLossCode::PcurveEndpointsDiscontinuous.kind(),
-        &["one optional pcurve", "not continuous"]
-    ));
-    assert_valid(decoded.ir());
-}
 
 #[test]
 fn pcurve_requires_one_two_dimensional_definition_and_rejects_replica_cycles() {
@@ -167,36 +149,276 @@ fn pcurve_trimmed_opposed_sense_has_an_ordered_parameter_range() {
         matches!(&pcurve.geometry, cadmpeg_ir::geometry::pcurve::PcurveGeometry::Trimmed(trimmed_pcurve)
         if {
             let [start, end] = &trimmed_pcurve.parameter_range().endpoints();
-            *start == 0.0 && *end == 1.0
+            *start == 0.0 && *end == 1.0 && !trimmed_pcurve.same_sense()
         })
     );
     assert_valid(decoded.ir());
 }
 
 #[test]
-fn pcurve_trimmed_stale_range_recovers_the_edge_use_interval() {
+fn an_offset_pcurve_follows_the_direction_of_its_trimmed_basis() {
+    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+
     let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#51=CARTESIAN_POINT('',(0.,0.));", "#51=CARTESIAN_POINT('',(0.,0.5));")
         .replace("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);")
         .replace(
             "#54=LINE('',#51,#53);",
-            "#54=TRIMMED_CURVE('',#71,(PARAMETER_VALUE(-1.)),(PARAMETER_VALUE(2.)),.T.,.PARAMETER.);\n#71=LINE('',#51,#53);",
+            "#54=OFFSET_CURVE_2D('',#72,0.5,.F.);\n#72=TRIMMED_CURVE('',#71,(PARAMETER_VALUE(1.)),(PARAMETER_VALUE(0.)),.F.,.PARAMETER.);\n#71=LINE('',#51,#53);",
         );
     let decoded = decode_source(source);
-    let pcurve = cadmpeg_ir::ids::PcurveId::mint("step:data:pcurve#56").expect("identity grammar");
+    let pcurve = decoded
+        .ir()
+        .geometry
+        .pcurves
+        .iter()
+        .find(|pcurve| pcurve.id.as_str() == "step:data:pcurve#56")
+        .expect("the offset lies on the edge");
+    let PcurveGeometry::Offset(offset) = &pcurve.geometry else {
+        panic!("the pcurve is an offset");
+    };
+    assert_eq!(offset.distance().get(), -0.5);
+    assert_valid(decoded.ir());
+}
+
+#[track_caller]
+fn assert_interval_of_the_first_edge(decoded: &DecodeResult, expected: Option<[f64; 2]>) {
     let use_ = decoded
         .ir()
         .geometry
         .coedges
         .iter()
         .flat_map(|coedge| &coedge.pcurves)
-        .find(|use_| use_.pcurve == pcurve)
-        .expect("stale trimmed pcurve use");
-    assert_eq!(
-        use_.parameter_range
-            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints),
-        Some([0.0, 1.0])
+        .find(|use_| use_.pcurve.as_str() == "step:data:pcurve#56")
+        .expect("spline pcurve use");
+    let range = use_
+        .parameter_range
+        .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints);
+    match (range, expected) {
+        (Some(range), Some(expected)) => {
+            for (actual, expected) in range.into_iter().zip(expected) {
+                assert!(
+                    (actual - expected).abs() < EPS_PCURVE_PARAMETERS,
+                    "{range:?}"
+                );
+            }
+        }
+        (range, expected) => assert_eq!(range, expected),
+    }
+}
+
+#[track_caller]
+fn assert_intervals_run_with_their_uses(decoded: &DecodeResult, id: &str, uses: usize) {
+    let topology = &decoded.ir().geometry;
+    let position = |vertex: &cadmpeg_ir::ids::VertexId| {
+        let vertex = topology
+            .vertices
+            .iter()
+            .find(|candidate| candidate.id == *vertex)
+            .expect("edge vertex");
+        topology
+            .points
+            .iter()
+            .find(|point| point.id == vertex.point)
+            .expect("vertex point")
+            .position()
+            .get()
+    };
+    let pcurve = topology
+        .pcurves
+        .iter()
+        .find(|pcurve| pcurve.id.as_str() == id)
+        .expect("pcurve of the edge");
+    let mut stated = 0;
+    for coedge in &topology.coedges {
+        let Some(range) = coedge
+            .pcurves
+            .iter()
+            .find(|use_| use_.pcurve == pcurve.id)
+            .and_then(|use_| use_.parameter_range)
+        else {
+            continue;
+        };
+        stated += 1;
+        let ends = topology
+            .edges
+            .iter()
+            .find(|edge| edge.id == coedge.edge)
+            .and_then(|edge| edge.ends.as_ref())
+            .expect("edge with vertices");
+        let traversed = match coedge.sense {
+            Sense::Forward => [&ends.start, &ends.end],
+            Sense::Reversed => [&ends.end, &ends.start],
+        };
+        for (parameter, vertex) in range.endpoints().into_iter().zip(traversed) {
+            let uv = cadmpeg_ir::eval::decode::pcurve_uv(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                &pcurve.geometry,
+                parameter,
+            )
+            .expect("pcurve point")
+            .get();
+            let vertex = position(vertex);
+            assert!(
+                (uv.u - vertex.x).hypot(uv.v - vertex.y) < 1.0e-9,
+                "{:?} use over {range:?} is at {uv:?}, not at {vertex:?}",
+                coedge.sense
+            );
+        }
+    }
+    assert_eq!(stated, uses);
+}
+
+#[test]
+fn a_stated_pcurve_interval_runs_in_the_direction_of_its_use() {
+    let sheet = include_str!("../../../../tests/fixtures/ap214_sheet.p21");
+    let carriers = [
+        "#54=B_SPLINE_CURVE_WITH_KNOTS('',1,(#71,#72),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,3.),.UNSPECIFIED.);\n#71=CARTESIAN_POINT('',(-10.,0.));\n#72=CARTESIAN_POINT('',(20.,0.));",
+        "#54=TRIMMED_CURVE('',#71,(PARAMETER_VALUE(-1.)),(PARAMETER_VALUE(2.)),.T.,.PARAMETER.);\n#71=LINE('',#51,#53);",
+    ];
+    let bounds = [
+        "#26=FACE_OUTER_BOUND('',#25,.T.);",
+        "#26=FACE_OUTER_BOUND('',#25,.F.);",
+    ];
+    let edges = [
+        "#19=EDGE_CURVE('',#6,#7,#57,.T.);",
+        "#19=EDGE_CURVE('',#7,#6,#57,.F.);",
+    ];
+    for carrier in carriers {
+        for bound in bounds {
+            for (edge, oriented) in edges.into_iter().zip([
+                "#22=ORIENTED_EDGE('',*,*,#19,.T.);",
+                "#22=ORIENTED_EDGE('',*,*,#19,.F.);",
+            ]) {
+                let decoded = decode_source(
+                    sheet
+                        .replace("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);")
+                        .replace("#54=LINE('',#51,#53);", carrier)
+                        .replace(bounds[0], bound)
+                        .replace(edges[0], edge)
+                        .replace("#22=ORIENTED_EDGE('',*,*,#19,.T.);", oriented),
+                );
+                assert_intervals_run_with_their_uses(&decoded, "step:data:pcurve#56", 1);
+                assert_valid(decoded.ir());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pcurve_interval_on_an_edge_against_its_curve_runs_in_the_direction_of_its_use() {
+    for bound in [".T.", ".F."] {
+        let decoded = decode_source(
+            include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+                .replace(
+                    "#16=LINE('',#3,#13);",
+                    "#16=LINE('',#4,#73);\n#73=VECTOR('',#74,10.);\n#74=DIRECTION('',(-1.,0.,0.));",
+                )
+                .replace(
+                    "#54=LINE('',#51,#53);",
+                    "#54=B_SPLINE_CURVE_WITH_KNOTS('',1,(#71,#72),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,3.),.UNSPECIFIED.);\n#71=CARTESIAN_POINT('',(20.,0.));\n#72=CARTESIAN_POINT('',(-10.,0.));",
+                )
+                .replace(
+                    "#19=EDGE_CURVE('',#6,#7,#57,.T.);",
+                    "#19=EDGE_CURVE('',#6,#7,#57,.F.);",
+                )
+                .replace(
+                    "#26=FACE_OUTER_BOUND('',#25,.T.);",
+                    &format!("#26=FACE_OUTER_BOUND('',#25,{bound});"),
+                ),
+        );
+        assert_intervals_run_with_their_uses(&decoded, "step:data:pcurve#56", 1);
+        assert_valid(decoded.ir());
+    }
+}
+
+#[test]
+fn both_uses_of_a_seam_state_the_interval_in_their_own_direction() {
+    let decoded = decode_source(
+        include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+            .replace(
+                "#25=EDGE_LOOP('',(#22,#23,#24));",
+                "#25=EDGE_LOOP('',(#22,#23,#24,#92,#93));",
+            )
+            .replace(
+                "ENDSEC;\nEND-ISO-10303-21;",
+                "#80=CARTESIAN_POINT('',(2.,2.,0.));\n#81=VERTEX_POINT('',#80);\n#82=DIRECTION('',(1.,1.,0.));\n#83=VECTOR('',#82,2.);\n#84=LINE('',#3,#83);\n#85=EDGE_CURVE('',#6,#81,#86,.T.);\n#86=SURFACE_CURVE('',#84,(#87),.PCURVE_S1.);\n#87=PCURVE('',#28,#88);\n#88=DEFINITIONAL_REPRESENTATION('',(#89),#50);\n#89=B_SPLINE_CURVE_WITH_KNOTS('',1,(#90,#91),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,3.),.UNSPECIFIED.);\n#90=CARTESIAN_POINT('',(-2.,-2.));\n#91=CARTESIAN_POINT('',(4.,4.));\n#92=ORIENTED_EDGE('',*,*,#85,.T.);\n#93=ORIENTED_EDGE('',*,*,#85,.F.);\nENDSEC;\nEND-ISO-10303-21;",
+            ),
     );
+    assert_intervals_run_with_their_uses(&decoded, "step:data:pcurve#87", 2);
     assert_valid(decoded.ir());
+}
+
+#[test]
+fn a_spline_pcurve_past_its_edge_states_the_interval_of_the_edge() {
+    let sheet = include_str!("../../../../tests/fixtures/ap214_sheet.p21");
+    for (poles, expected) in [
+        (
+            "#71=CARTESIAN_POINT('',(-10.,0.));\n#72=CARTESIAN_POINT('',(20.,0.));",
+            Some([2.0, 1.0]),
+        ),
+        (
+            "#71=CARTESIAN_POINT('',(0.,0.));\n#72=CARTESIAN_POINT('',(10.,0.));",
+            None,
+        ),
+    ] {
+        let decoded = decode_source(sheet.replace(
+            "#54=LINE('',#51,#53);",
+            &format!(
+                "#54=B_SPLINE_CURVE_WITH_KNOTS('',1,(#71,#72),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,3.),.UNSPECIFIED.);\n{poles}"
+            ),
+        ));
+        assert_interval_of_the_first_edge(&decoded, expected);
+        assert_valid(decoded.ir());
+    }
+}
+
+#[test]
+fn a_closed_spline_pcurve_states_the_half_that_the_edge_uses() {
+    const AROUND: [[f64; 2]; 8] = [
+        [1.0, 0.0],
+        [1.0, 1.0],
+        [0.0, 1.0],
+        [-1.0, 1.0],
+        [-1.0, 0.0],
+        [-1.0, -1.0],
+        [0.0, -1.0],
+        [1.0, -1.0],
+    ];
+    for (first, step, expected) in [
+        (0, 1, Some([4.0, 2.0])),
+        (4, 1, Some([2.0, 0.0])),
+        (2, 1, Some([3.0, 1.0])),
+        (6, 1, None),
+        (0, 7, Some([0.0, 2.0])),
+        (4, 7, Some([2.0, 4.0])),
+    ] {
+        let poles = (0..9)
+            .map(|pole| {
+                let [x, y] = AROUND[(first + pole * step) % AROUND.len()];
+                let id = 81 + pole;
+                format!(
+                    "#{id}=CARTESIAN_POINT('',({:?},{:?}));\n",
+                    5.0 + 5.0 * x,
+                    5.0 * y
+                )
+            })
+            .collect::<Vec<_>>()
+            .concat();
+        let decoded = decode_source(
+            include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+                .replace("#16=LINE('',#3,#13);", "#71=CARTESIAN_POINT('',(5.,0.,0.));\n#72=AXIS2_PLACEMENT_3D('',#71,#9,#10);\n#16=CIRCLE('',#72,5.);")
+                .replace(
+                    "#54=LINE('',#51,#53);",
+                    &format!(
+                        "{poles}#54=(BOUNDED_CURVE() B_SPLINE_CURVE(2,(#81,#82,#83,#84,#85,#86,#87,#88,#89),.UNSPECIFIED.,.F.,.F.) B_SPLINE_CURVE_WITH_KNOTS((3,2,2,2,3),(0.,1.,2.,3.,4.),.UNSPECIFIED.) CURVE() GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE((1.,{corner},1.,{corner},1.,{corner},1.,{corner},1.)) REPRESENTATION_ITEM(''));",
+                        corner = std::f64::consts::FRAC_1_SQRT_2
+                    ),
+                ),
+        );
+        assert_interval_of_the_first_edge(&decoded, expected);
+        assert_valid(decoded.ir());
+    }
 }
 
 #[test]
@@ -262,32 +484,6 @@ fn periodic_surface_pcurve_selection_seeds_line_parameter_branches() {
         StepLossCode::PcurveAssociationAmbiguous.kind(),
         &["curve #57", "no pcurve"]
     ));
-}
-
-#[test]
-fn unsupported_optional_pcurve_does_not_discard_valid_topology() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("#54=LINE('',#51,#53);", "#54=UNSUPPORTED_CURVE('',#51);");
-    let decoded = decode_source(source);
-
-    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert_eq!(decoded.ir().geometry.faces.len(), 1);
-    assert_eq!(decoded.ir().geometry.edges.len(), 3);
-    assert!(decoded
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.pcurves.is_empty()));
-    assert!(reports_loss(
-        decoded.report(),
-        "PCURVE #56 has no decoded surface or 2D curve"
-    ));
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .all(|loss| !loss.message.contains("conflicts with decoded topology")));
 }
 
 #[test]
@@ -421,47 +617,6 @@ fn planar_pcurve_coordinates_follow_the_document_length_unit() {
 }
 
 #[test]
-fn degree_valued_cylindrical_pcurve_is_not_reinterpreted() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "#3=CARTESIAN_POINT('',(0.,0.,0.));",
-            "#3=CARTESIAN_POINT('',(-1.,0.,0.));",
-        )
-        .replace(
-            "#4=CARTESIAN_POINT('',(10.,0.,0.));",
-            "#4=CARTESIAN_POINT('',(-1.,10.,0.));",
-        )
-        .replace(
-            "#10=DIRECTION('',(1.,0.,0.));",
-            "#10=DIRECTION('',(0.,1.,0.));",
-        )
-        .replace(
-            "#27=AXIS2_PLACEMENT_3D('',#3,#9,#10);",
-            "#70=CARTESIAN_POINT('',(0.,0.,0.));\n#71=DIRECTION('',(0.,1.,0.));\n#72=DIRECTION('',(1.,0.,0.));\n#27=AXIS2_PLACEMENT_3D('',#70,#71,#72);",
-        )
-        .replace("#28=PLANE('',#27);", "#28=CYLINDRICAL_SURFACE('',#27,1.);")
-        .replace(
-            "#51=CARTESIAN_POINT('',(0.,0.));",
-            "#51=CARTESIAN_POINT('',(180.,0.));",
-        )
-        .replace("#52=DIRECTION('',(1.,0.));", "#52=DIRECTION('',(0.,1.));")
-        .replace("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);");
-    let decoded = decode_source(source);
-
-    assert!(decoded
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.pcurves.is_empty()));
-    assert!(has_loss(
-        &decoded.report().losses,
-        StepLossCode::PcurveEndpointsDiscontinuous.kind(),
-        &["curve #57", "pcurve is omitted"]
-    ));
-}
-
-#[test]
 fn cylindrical_pcurve_uses_surface_parameter_without_degree_repair() {
     let source = include_bytes!("data/pc01_surface_parameter.p21");
     let valid = decode_source(source);
@@ -547,8 +702,6 @@ fn seam_source_with_one_endpoint_continuous_candidate() -> String {
     )
 }
 
-/// Assert that no coedge has a pcurve and that two candidates are reported as
-/// ambiguous.
 #[track_caller]
 fn assert_two_candidates_detached(decoded: &DecodeResult) {
     assert!(decoded
@@ -675,7 +828,7 @@ fn distinct_tied_seam_pcurve_candidates_are_reported_not_guessed() {
     assert_eq!(losses[0].severity, cadmpeg_ir::report::Severity::Warning);
     assert_eq!(
         losses[0].message,
-        "curve #57 associates 2 pcurves with surface #28; Part 42 provides no non-seam selector, so the coedge has no pcurve"
+        "curve #57 associates 2 pcurves with surface #28 and the loop does not select one; the coedge has no pcurve"
     );
 }
 
@@ -686,18 +839,6 @@ fn endpoint_continuity_does_not_break_a_multiple_candidate_tie() {
     assert_two_candidates_detached(&decoded);
 
     assert_valid(decoded.ir());
-}
-
-#[test]
-fn an_unambiguous_pcurve_still_binds() {
-    let decoded = decode_source(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21"));
-
-    assert!(decoded.ir().geometry.coedges.iter().any(|coedge| {
-        coedge
-            .pcurves
-            .iter()
-            .any(|use_| use_.pcurve.as_str() == "step:data:pcurve#56")
-    }));
 }
 
 #[test]
@@ -911,4 +1052,151 @@ fn free_surface_curve_keeps_its_three_dimensional_basis_reachable() {
         Some("#84")
     );
     assert_carrier_reachable(result.ir(), "step:data:curve#83");
+}
+
+/// ISO 10303-42 gives the point `C + F(u²x + 2uy)` of a parabola at `u`, in the
+/// plane and in space. The edge and its parameter curve share that `u`.
+#[test]
+fn a_parabola_pcurve_keeps_the_parameter_of_the_file() {
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#16=LINE('',#3,#13);", "#16=PARABOLA('',#70,2.5);")
+        .replace("#54=LINE('',#51,#53);", "#54=PARABOLA('',#72,2.5);")
+        .replace(
+            "ENDSEC;\nEND-ISO-10303-21;",
+            "#70=AXIS2_PLACEMENT_3D('',#71,#9,#12);\n#71=CARTESIAN_POINT('',(5.,2.5,0.));\n#72=AXIS2_PLACEMENT_2D('',#73,#74);\n#73=CARTESIAN_POINT('',(5.,2.5));\n#74=DIRECTION('',(0.,-1.));\nENDSEC;\nEND-ISO-10303-21;",
+        );
+    let decoded = decode_source(source);
+
+    let pcurve = decoded
+        .ir()
+        .geometry
+        .pcurves
+        .iter()
+        .find(|pcurve| pcurve.id.as_str() == "step:data:pcurve#56")
+        .expect("the parabola");
+    for (u, [x, y]) in [
+        (-1.0, [0.0, 0.0]),
+        (0.0, [5.0, 2.5]),
+        (0.5, [7.5, 1.875]),
+        (1.0, [10.0, 0.0]),
+    ] {
+        let point = cadmpeg_ir::eval::decode::pcurve_uv(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &pcurve.geometry,
+            u,
+        )
+        .expect("a point of the parabola");
+        assert!(
+            (point.u - x).abs() < EPS_PCURVE_PARAMETERS
+                && (point.v - y).abs() < EPS_PCURVE_PARAMETERS,
+            "{point:?} at {u}, not {x}, {y}"
+        );
+    }
+    assert_valid(decoded.ir());
+}
+
+fn half_circle_sheet_in_degrees(carrier: &str) -> DecodeResult {
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "GLOBAL_UNIT_ASSIGNED_CONTEXT((#1))",
+            "GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#83))",
+        )
+        .replace("#16=LINE('',#3,#13);", "#16=CIRCLE('',#70,5.);")
+        .replace("#54=LINE('',#51,#53);", carrier)
+        .replace(
+            "ENDSEC;\nEND-ISO-10303-21;",
+            "#70=AXIS2_PLACEMENT_3D('',#71,#9,#10);
+#71=CARTESIAN_POINT('',(5.,0.,0.));
+#72=AXIS2_PLACEMENT_2D('',#73,#52);
+#73=CARTESIAN_POINT('',(5.,0.));
+#80=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));
+#81=DIMENSIONAL_EXPONENTS(0.,0.,0.,0.,0.,0.,0.);
+#82=PLANE_ANGLE_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(0.0174532925199433),#80);
+#83=(CONVERSION_BASED_UNIT('DEGREE',#82) NAMED_UNIT(#81) PLANE_ANGLE_UNIT());
+ENDSEC;\nEND-ISO-10303-21;",
+        );
+    decode_source(source)
+}
+
+#[track_caller]
+fn assert_kept_trim(decoded: &DecodeResult, range: [f64; 2], same_sense: bool) {
+    let pcurve = decoded
+        .ir()
+        .geometry
+        .pcurves
+        .iter()
+        .find(|pcurve| pcurve.id.as_str() == "step:data:pcurve#56")
+        .expect("the parameter curve of the edge");
+    let PcurveGeometry::Trimmed(trimmed) = &pcurve.geometry else {
+        panic!("the parameter curve is a trim");
+    };
+    for (kept, expected) in trimmed.parameter_range().endpoints().iter().zip(range) {
+        assert!(
+            (kept - expected).abs() < EPS_PCURVE_PARAMETERS,
+            "{trimmed:?} keeps {kept}, not {expected}"
+        );
+    }
+    assert_eq!(trimmed.same_sense(), same_sense, "{trimmed:?}");
+}
+
+#[test]
+fn a_trim_of_a_curve_on_a_circle_reads_its_selects_as_angles() {
+    use std::f64::consts::{PI, TAU};
+
+    for basis in [
+        "#75=CIRCLE('',#72,5.);",
+        "#75=CURVE_REPLICA('',#76,#77);
+#76=CIRCLE('',#78,5.);
+#77=CARTESIAN_TRANSFORMATION_OPERATOR_2D('',#52,$,#73,1.);
+#78=AXIS2_PLACEMENT_2D('',#51,#52);",
+        "#75=TRIMMED_CURVE('',#76,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(360.)),.T.,.PARAMETER.);
+#76=CIRCLE('',#72,5.);",
+        "#75=OFFSET_CURVE_2D('',#76,1.,.F.);
+#76=CIRCLE('',#72,6.);",
+    ] {
+        let decoded = half_circle_sheet_in_degrees(&format!(
+            "#54=TRIMMED_CURVE('',#75,(PARAMETER_VALUE(180.)),(PARAMETER_VALUE(360.)),.T.,.PARAMETER.);
+{basis}"
+        ));
+        assert_kept_trim(&decoded, [PI, TAU], true);
+        assert_valid(decoded.ir());
+    }
+}
+
+/// ISO 10303-42 measures the parameter of a trim from its first select, so the
+/// outer trim of these names the lower half of the circle in each case.
+#[test]
+fn a_trim_of_a_trim_reads_its_selects_from_the_first_select_of_its_basis() {
+    use std::f64::consts::{PI, TAU};
+
+    for (inner, outer, same_sense) in [
+        (
+            "(90.)),(PARAMETER_VALUE(360.)),.T.",
+            "(90.)),(PARAMETER_VALUE(270.)),.T.",
+            true,
+        ),
+        (
+            "(90.)),(PARAMETER_VALUE(360.)),.T.",
+            "(270.)),(PARAMETER_VALUE(90.)),.F.",
+            false,
+        ),
+        (
+            "(400.)),(PARAMETER_VALUE(90.)),.F.",
+            "(40.)),(PARAMETER_VALUE(220.)),.T.",
+            false,
+        ),
+        (
+            "(400.)),(PARAMETER_VALUE(90.)),.F.",
+            "(220.)),(PARAMETER_VALUE(40.)),.F.",
+            true,
+        ),
+    ] {
+        let decoded = half_circle_sheet_in_degrees(&format!(
+            "#54=TRIMMED_CURVE('',#75,(PARAMETER_VALUE{outer},.PARAMETER.);
+#75=TRIMMED_CURVE('',#76,(PARAMETER_VALUE{inner},.PARAMETER.);
+#76=CIRCLE('',#72,5.);"
+        ));
+        assert_kept_trim(&decoded, [PI, TAU], same_sense);
+        assert_valid(decoded.ir());
+    }
 }

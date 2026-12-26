@@ -2,16 +2,14 @@
 //! Dense slot/part identifiers, reusable generation-stamped mark sets, and
 //! compact inline lists for incremental history planning.
 
-use crate::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use std::collections::hash_map::Entry;
 
-/// Dense zero-based index for [`MarkSet`] membership.
 pub(super) trait DenseId: Copy + Eq {
     fn idx(self) -> usize;
     fn from_idx(index: usize) -> Option<Self>;
 }
 
-/// Compact identifier for a slot in one history's [`SlotInterner`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct SlotId(pub(super) u32);
 
@@ -28,7 +26,6 @@ impl DenseId for SlotId {
     }
 }
 
-/// Compact identifier for an active `(face, anchor)` unit part in [`super::Units`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct PartId(pub(super) u32);
 
@@ -49,6 +46,7 @@ impl DenseId for PartId {
 ///
 /// Slots in `0..direct_cap` map directly with zero hash lookups; sparse or
 /// negative synthetic slots fall back to an overflow table.
+#[derive(Default)]
 pub(super) struct SlotInterner {
     direct_cap: usize,
     overflow: FastMap<i64, SlotId>,
@@ -118,10 +116,6 @@ impl SlotInterner {
     }
 }
 
-/// Reusable generation-stamped dense set.
-///
-/// `clear` bumps the generation counter without zeroing `marks` unless the
-/// `u32` counter wraps.
 pub(super) struct MarkSet<Id: DenseId> {
     marks: Vec<u32>,
     gen: u32,
@@ -215,7 +209,6 @@ impl<Id: DenseId> MarkSet<Id> {
     }
 }
 
-/// Two-element inline list that spills to a heap `Vec` only at 3+ items.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub(super) enum SmallList<T> {
     #[default]
@@ -332,7 +325,6 @@ impl<T: Copy> Iterator for SmallListIter<'_, T> {
     }
 }
 
-/// Set with O(1) lookup/update, zero empty allocation, and contiguous iteration.
 #[derive(Default)]
 pub(super) struct CompactSet {
     index: FastMap<SlotId, u32>,

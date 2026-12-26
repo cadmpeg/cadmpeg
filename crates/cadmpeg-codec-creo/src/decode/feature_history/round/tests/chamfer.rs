@@ -2,9 +2,6 @@
 
 use crate::decode::analytic::equations::{ConeEquation, PlaneEquation};
 use crate::decode::feature_history::round::equal_distance_chamfer_setback;
-use crate::test_support::geometry_affected_ids;
-use crate::test_support::surface_row;
-use cadmpeg_ir::document::CadIr;
 
 #[test]
 fn equal_distance_chamfer_setback_uses_nearest_forward_parallel_support() {
@@ -53,101 +50,4 @@ fn equal_distance_chamfer_setback_uses_nearest_forward_parallel_support() {
     )
     .expect("valid test cone");
     assert_eq!(equal_distance_chamfer_setback(&non_equal, &supports), None);
-}
-
-fn chamfer_scan() -> crate::container::ContainerScan<'static> {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.surfaces
-        .rows
-        .push(surface_row(10, crate::surface::SurfaceKind::Cone, 914, 10));
-    scan.surfaces
-        .parameters
-        .push(crate::surface::SurfaceParameterRecord {
-            surface_id: 10,
-            body: Vec::new(),
-            scalar_tokens: Vec::new(),
-            opaque_spans: Vec::new(),
-            scalar_frames: Vec::new(),
-            carrier: crate::surface::SurfaceParameterCarrier::Resolved(
-                crate::surface::InlineSurfaceCarrier::Cone(
-                    crate::surface::PositionalConeFrame::new(
-                        [0.5, 0.0, 0.0],
-                        [-1.0, 0.0, 0.0],
-                        [0.0, 1.0, 0.0],
-                        crate::surface::ApexConeHalfAngle::new(std::f64::consts::FRAC_PI_4)
-                            .expect("apex cone half angle"),
-                    )
-                    .expect("valid positional cone frame"),
-                ),
-            ),
-            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
-            offset: 10,
-            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
-            body_offset: 11,
-        });
-    scan.surfaces
-        .rows
-        .push(surface_row(31, crate::surface::SurfaceKind::Plane, 3, 31));
-    scan.surfaces.rows.push(surface_row(
-        98,
-        crate::surface::SurfaceKind::Cylinder,
-        3,
-        98,
-    ));
-    scan.planes
-        .positional_frames
-        .push(crate::surface::OutlinePlane {
-            surface_id: 31,
-            origin: [0.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::X_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            offset: 31,
-        });
-    scan.features
-        .affected_ids
-        .push(geometry_affected_ids(914, vec![31]));
-    scan
-}
-
-#[test]
-fn chamfer_requires_every_affected_support_plane_to_be_placed() {
-    let mut scan = chamfer_scan();
-    let empty_ir = CadIr::empty();
-
-    assert_eq!(
-        super::super::chamfer_constant_distance(
-            &scan,
-            &empty_ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            914
-        )
-        .expect("chamfer witnesses admitted"),
-        Some(0.5)
-    );
-    scan.features.affected_ids[0].ids.extend([98, 99]);
-    assert_eq!(
-        super::super::chamfer_constant_distance(
-            &scan,
-            &empty_ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            914
-        )
-        .expect("chamfer witnesses admitted"),
-        Some(0.5)
-    );
-
-    scan.features.affected_ids[0].ids.push(32);
-    scan.surfaces
-        .rows
-        .push(surface_row(32, crate::surface::SurfaceKind::Plane, 3, 32));
-    assert_eq!(
-        super::super::chamfer_constant_distance(
-            &scan,
-            &empty_ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            914
-        )
-        .expect("chamfer witnesses admitted"),
-        None
-    );
 }

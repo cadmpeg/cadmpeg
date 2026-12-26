@@ -11,21 +11,20 @@
 //! incomplete selection adds one `feature.selection-unread` note for the
 //! document. The stations of a variable-radius round read from the
 //! proxies of its vertices. Stored lengths are metres and stored angles are
-//! radians; the design states millimetres, except the thread diameters, which
-//! are stored in millimetres.
+//! radians; the design states millimetres, except the inline thread diameters
+//! and thread depth, which use the unit of the thread standard.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Bore, CenterSource, Chamfer, ChamferSet, ChamferSize, Cone, Fillet,
     FilletSection, FilletSet, FilletSize, Hole, HoleHead, HolePositions, HoleShape, ShellFeature,
-    StandardSize, StationAt, Stations, ThreadLength, ThreadSpec, ValueStation,
+    StationAt, Stations, ThreadLength, ThreadSpec, ValueStation,
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::SketchPlane;
@@ -38,26 +37,28 @@ use cadmpeg_ir::scalar::{Fraction, InteriorAngle, Length, NonNegativeLength, Pos
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::extents::{
-    dimension_slot, double_slot, is, measure_slot, named, named_of_class, profile_selection,
-    real_at, slot, DOUBLE_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL,
-    KIND_THROUGH_NEXT, MM_PER_M, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
+    dimension_slot, double_slot, is, measure_slot, named, named_of_class, real_at, slot,
+    DOUBLE_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL, KIND_THROUGH_NEXT, MM_PER_M,
+    SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
 };
-use crate::features::{feature_id, part_functions, Listed};
+use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::{
-    chamfer_slots, hole_2d, hole_prop_data, hole_slots, hole_thread, thin_wall_slots,
+    chamfer_slots, hole_2d, hole_prop_data, hole_slots, hole_thread, round_slots, thin_wall_slots,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{
-    edge_line, edge_selection, face_selection, selects_several_edges, vertex_point, PROXY_CLASS,
+    counted_name_ends, dressup_edge_selection, edge_line, face_selection, selects_several_edges,
+    vertex_point, PROXY_CLASS,
 };
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::sketches::{profile_members, sketch_id, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT};
+use crate::sketches::{
+    profile_members, profiles_selection, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT,
+};
 
 /// The native option of a hole that drills to both sides of its profile plane
 /// (§7.2).
 const HOLE_SIDE_KEY: &str = "solidedge:hole-side";
 
-/// The class of the hole parameters.
 const PROP_DATA_CLASS: &str = "CLSID_JMHolePropData";
 
 /// Bytes from the end of a function name to each hole slot (§7.2).
@@ -67,17 +68,14 @@ const HOLE_SINK_ANGLE_AFTER_NAME: usize = hole_slots::SINK_ANGLE;
 const HOLE_DEPTH_AFTER_NAME: usize = hole_slots::DEPTH;
 
 /// Bytes from the end of a function name to the slots of a round (§7.3).
-const ROUND_PROXY_AFTER_NAME: usize = 72;
-const ROUND_KIND_AFTER_NAME: usize = 84;
-const ROUND_RADIUS_AFTER_NAME: usize = 96;
-/// Bytes between the slots of one kind in a round.
-const ROUND_STRIDE: usize = 20;
+const ROUND_PROXY_AFTER_NAME: usize = round_slots::PROXY;
+const ROUND_KIND_AFTER_NAME: usize = round_slots::KIND;
+const ROUND_RADIUS_AFTER_NAME: usize = round_slots::RADIUS;
+pub(crate) const ROUND_STRIDE: usize = 20;
 /// Bytes from the end of a function name to the vertex proxies of a round with
 /// `n` sets: `ROUND_VERTICES_BASE + ROUND_VERTICES_PER_SET * n` (§7.3).
 const ROUND_VERTICES_BASE: usize = 108;
 const ROUND_VERTICES_PER_SET: usize = 60;
-/// Bytes between the last slot of a section of a variable-radius set and the
-/// first slot of the next section.
 const SECTION_GAP: usize = 12;
 
 /// Bytes from the end of a function name to each chamfer slot (§7.4).
@@ -95,26 +93,22 @@ const THINWALL_FACES_AFTER_NAME: usize = thin_wall_slots::FACES;
 /// The thin-wall type that hollows the body inward (§7.5).
 const THINWALL_INWARD: f64 = 4.0;
 
-/// Object offset of the first UTF-16 code unit of the thread designation,
-/// after its length word (§7.2).
-const DESIGNATION_AT: usize = hole_thread::LEN;
-/// Bytes of one UTF-16 code unit.
-const UNIT_BYTES: usize = 2;
-/// The printable ASCII code units of a thread designation.
-const DESIGNATION_UNITS: std::ops::RangeInclusive<u16> = 0x20..=0x7e;
-
 /// The hole types of `CLSID_JMHolePropData` (§7.2).
 const HOLE_SIMPLE: u32 = 0;
 const HOLE_COUNTERSINK: u32 = 1;
 const HOLE_COUNTERBORE: u32 = 2;
 const HOLE_TAPPED: u32 = 3;
+/// Counted update function names preceding the inline thread block (§7.2).
+const HOLE_UPDATE_NAMES: [&[u8]; 2] = [
+    b"JMHoleDataToHole2dUpdateFunc\0",
+    b"JMDimToHoleDataUpdateFunc\0",
+];
 
 /// The set kinds of a round (§7.3).
 const SET_CONSTANT_RADIUS: f64 = 1.0;
 const SET_VARIABLE_RADIUS: f64 = 2.0;
 
-/// The distance in millimetres within which a vertex coincides with an edge
-/// end.
+const EPS_SAME_BORE_M: f64 = 1e-9;
 const EPS_SAME_VERTEX_MM: f64 = 1e-3;
 
 /// The chamfer types (§7.4).
@@ -122,17 +116,17 @@ const CHAMFER_EQUAL: f64 = 41.0;
 const CHAMFER_DISTANCE_ANGLE: f64 = 42.0;
 const CHAMFER_TWO_DISTANCES: f64 = 43.0;
 
-/// What one feature reads as.
+#[derive(Default)]
+struct ThreadNotes {
+    unread: bool,
+    standard_absent: bool,
+    depth_assumed: bool,
+}
+
 struct Read {
     operation: FeatureOperation,
-    /// The operation states an unread selection.
     selection_unread: bool,
-    /// The feature is tapped and its thread is not stated.
-    thread_unread: bool,
-    /// The feature states its stored thread depth as a blind length.
-    thread_depth_assumed: bool,
-    /// The sets of the round that state the value of a `Double Value Object` as
-    /// their radius.
+    thread: ThreadNotes,
     radii_assumed: usize,
 }
 
@@ -144,22 +138,18 @@ fn unread<O: MemberOrder>() -> Selection<O> {
     }
 }
 
-/// A positive stored length in metres, as a literal in millimetres.
 fn length(metres: f64, what: &str) -> Result<Dimension<PositiveLength>, String> {
     PositiveLength::new(metres * MM_PER_M)
         .map(Dimension::Literal)
         .ok_or_else(|| format!("the {what} {metres} is not a positive length"))
 }
 
-/// A stored angle in radians that lies strictly between zero and a half turn.
 fn angle(radians: f64, what: &str) -> Result<Dimension<InteriorAngle>, String> {
     InteriorAngle::new(radians)
         .map(Dimension::Literal)
         .ok_or_else(|| format!("the {what} {radians} is not between 0 and pi"))
 }
 
-/// The value of the `CLSID_JDim` a slot names; `None` where the slot holds
-/// `0`.
 fn optional_dimension_slot(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -175,7 +165,21 @@ fn optional_dimension_slot(
     dimension_slot(cluster, types, object, end, after, what).map(Some)
 }
 
-/// Whether the slot names a topology proxy.
+fn optional_measure_slot(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    after: usize,
+    what: &str,
+) -> Result<Option<f64>, String> {
+    let id = slot(object, end, after)?;
+    if id == 0 {
+        return Ok(None);
+    }
+    measure_slot(cluster, types, object, end, after, what).map(Some)
+}
+
 fn is_proxy(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -190,8 +194,6 @@ fn is_proxy(
     })
 }
 
-/// The selection of the edges the proxy a slot names stores, and whether each
-/// of them reads.
 fn edges_of<O: MemberOrder>(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -200,7 +202,7 @@ fn edges_of<O: MemberOrder>(
     after: usize,
 ) -> Result<(Selection<O>, bool), String> {
     let (proxy, _) = named(cluster, types, slot(object, end, after)?, "edge proxy")?;
-    Ok(edge_selection(&proxy))
+    Ok(dressup_edge_selection(&proxy))
 }
 
 /// The thread a tapped hole's properties object stores (§7.2): the diameters
@@ -208,37 +210,19 @@ fn edges_of<O: MemberOrder>(
 /// `None` where a value does not read.
 fn thread_spec(prop: &Object<'_>) -> Option<ThreadSpec> {
     let bytes = prop.bytes;
-    let diameter = |at: usize| {
-        View::f64_le_at(bytes, at)
-            .and_then(PositiveLength::new)
-            .map(Dimension::Literal)
-    };
-    let minor = diameter(hole_thread::MINOR_DIAMETER)?;
-    let major = diameter(hole_thread::MAJOR_DIAMETER)?;
-    let depth = diameter(hole_prop_data::THREAD_DEPTH);
-    let units = usize::try_from(View::u32_le_at(bytes, hole_thread::DESIGNATION_LENGTH)?).ok()?;
-    let size = units.checked_mul(UNIT_BYTES)?;
-    if size > bytes.len().checked_sub(DESIGNATION_AT)? {
+    let length = |at: usize| View::f64_le_at(bytes, at).and_then(PositiveLength::new);
+    let minor = length(hole_thread::MINOR_DIAMETER)?;
+    let major = length(hole_thread::MAJOR_DIAMETER)?;
+    if major <= minor {
         return None;
     }
-    let mut designation = String::new();
-    for index in 0..units {
-        let at = index.checked_mul(UNIT_BYTES)?.checked_add(DESIGNATION_AT)?;
-        let unit = View::u16_le_at(bytes, at)?;
-        if !DESIGNATION_UNITS.contains(&unit) {
-            return None;
-        }
-        designation.push(char::from(u8::try_from(unit).ok()?));
-    }
+    let depth = length(hole_prop_data::THREAD_DEPTH).map(Dimension::Literal);
+    let (designation, _) =
+        crate::thread::read_utf16_counted(bytes, hole_thread::DESIGNATION_LENGTH)?;
     Some(ThreadSpec {
-        standard: Some(StandardSize {
-            standard: NonBlankString::new(designation)?,
-            kind: None,
-            size: None,
-            class: None,
-        }),
-        major_diameter: Some(major),
-        minor_diameter: Some(minor),
+        standard: Some(crate::thread::standard_size(designation, None)?),
+        major_diameter: Some(Dimension::Literal(major)),
+        minor_diameter: Some(Dimension::Literal(minor)),
         pitch_diameter: None,
         pitch: None,
         hand: None,
@@ -247,7 +231,89 @@ fn thread_spec(prop: &Object<'_>) -> Option<ThreadSpec> {
     })
 }
 
-/// `base + step * count`, checked.
+fn last_update_name_end(bytes: &[u8]) -> Option<usize> {
+    HOLE_UPDATE_NAMES
+        .into_iter()
+        .flat_map(|name| counted_name_ends(bytes, name))
+        .max()
+}
+
+/// The thread block stored after the update slots of a threaded
+/// `CLSID_JMHolePropData` object whose offset-80 flag is `1` (§7.2). Returns
+/// the spec and whether the thread standard name was absent.
+fn threaded_hole_spec(prop: &Object<'_>) -> Option<(ThreadSpec, bool)> {
+    let bytes = prop.bytes;
+    let last_end = last_update_name_end(bytes)?;
+    let parsed = crate::thread::parse_inline_thread(bytes, last_end)?;
+    if parsed.kind != crate::thread::ThreadKind::Internal {
+        return None;
+    }
+    let standard_absent = parsed.standard.is_none();
+    let standard = crate::thread::standard_size(parsed.designation, parsed.standard)?;
+    let major_mm = PositiveLength::new(parsed.major_mm).map(Dimension::Literal)?;
+    let minor_mm = PositiveLength::new(parsed.minor_mm).map(Dimension::Literal)?;
+    let depth = View::f64_le_at(bytes, hole_prop_data::THREAD_DEPTH)
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .and_then(|value| PositiveLength::new(value * parsed.unit_scale))
+        .map(Dimension::Literal);
+    Some((
+        ThreadSpec {
+            standard: Some(standard),
+            major_diameter: Some(major_mm),
+            minor_diameter: Some(minor_mm),
+            pitch_diameter: None,
+            pitch: None,
+            hand: None,
+            length: depth.map(ThreadLength::Blind),
+            modeled: None,
+        },
+        standard_absent,
+    ))
+}
+
+/// The common positive finite bore diameter at offset 40 of every
+/// `CLSID_JHole2d` member in the hole's profile, in metres (§7.2). Returns
+/// `Ok(None)` when the profile has no `CLSID_JHole2d` member, and `Err` when a
+/// member bore does not read or members disagree.
+fn profile_bore_diameter(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> Result<Option<f64>, String> {
+    let profile = slot(object, end, PROFILE_AFTER_NAME_SHORT)?;
+    let members = profile_members(cluster, types, profile)
+        .ok_or_else(|| "its profile member list does not read".to_owned())?;
+    let mut found: Option<f64> = None;
+    for id in members {
+        let Some(member) = cluster.object(id) else {
+            continue;
+        };
+        if types.class_name(member.form, member.flags) != Some(HOLE_2D_CLASS) {
+            continue;
+        }
+        if member.bytes.len() <= hole_2d::BORE_DIAMETER {
+            continue;
+        }
+        let bore = View::f64_le_at(member.bytes, hole_2d::BORE_DIAMETER)
+            .filter(|value| value.is_finite() && *value >= 0.0)
+            .ok_or_else(|| {
+                format!("hole-2d member {id:#x} has an unreadable or negative bore diameter")
+            })?;
+        if bore == 0.0 {
+            continue;
+        }
+        if let Some(prev) = found {
+            if (bore - prev).abs() > EPS_SAME_BORE_M {
+                return Err("profile hole-2d members disagree on bore diameter".to_owned());
+            }
+        } else {
+            found = Some(bore);
+        }
+    }
+    Ok(found)
+}
+
 fn stride(base: usize, count: usize, step: usize) -> Result<usize, String> {
     count
         .checked_mul(step)
@@ -259,7 +325,6 @@ fn distance(a: Vector3, b: Vector3) -> f64 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()
 }
 
-/// The topology proxy object a slot names.
 fn proxy_at<'a>(
     cluster: &Cluster<'a>,
     types: &'a TypeTable,
@@ -365,22 +430,25 @@ fn variable_size(
     }))
 }
 
-/// The frame of the sketch `owner` owns.
 /// The frame of the sketch that the hole's profile slot names, owned by the
 /// hole or standalone (§5).
-fn frame_of(ir: &CadIr, owner: &FeatureId, object: &Object<'_>, end: usize) -> Option<FrameValue> {
+fn frame_of(
+    ir: &CadIr,
+    sketch_frames: &BTreeMap<SketchId, FrameValue>,
+    owner: &FeatureId,
+    object: &Object<'_>,
+    end: usize,
+) -> Option<FrameValue> {
     let profile = slot(object, end, PROFILE_AFTER_NAME_SHORT).ok()?;
     let id = crate::sketches::stated_sketch(ir, owner, profile, "hole").ok()?;
-    let sketch = ir.design.sketches.iter().find(|s| s.id == id)?;
-    let SketchPlane::Placed(plane) = &sketch.plane else {
-        return None;
-    };
-    plane.resolved.clone()
+    sketch_frames.get(&id).cloned()
 }
 
 /// The hole positions of the profile the feature names: the points of its
 /// sketch, which states one point per stored hole position (§7.2).
 fn positions(
+    ir: &CadIr,
+    owner: &FeatureId,
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
@@ -408,15 +476,21 @@ fn positions(
     if count == 0 {
         return Err("its profile holds no hole position".to_owned());
     }
+    let points = profiles_selection(ir, cluster, types, owner, &[profile], true, "hole")?;
+    let whole_sketch = matches!(
+        &points.picks,
+        Picks::Named(members)
+            if members
+                .as_slice()
+                .iter()
+                .any(|pick| matches!(pick.target, cadmpeg_ir::design::selection::PickTarget::Sketch(_)))
+    );
     Ok(HolePositions::Points {
-        points: profile_selection(&sketch_id(profile))?,
-        centers: Some(BTreeSet::from([CenterSource::Points])),
+        points,
+        centers: whole_sketch.then(|| BTreeSet::from([CenterSource::Points])),
     })
 }
 
-/// The drilling direction of the side value: along the profile normal for
-/// side 2, and against it for side 1 and for side 3, which drills to both
-/// sides.
 fn direction(frame: &FrameValue, side: f64) -> Result<Construction<kinds::Direction>, String> {
     let normal = Vector3::from(frame.z_axis);
     let sign = if is(side, SIDE_ALONG) {
@@ -438,7 +512,6 @@ fn direction(frame: &FrameValue, side: f64) -> Result<Construction<kinds::Direct
     })
 }
 
-/// The native options of a hole with this side value.
 fn side_options(side: f64) -> NativeOptions {
     if is(side, SIDE_BOTH) {
         BTreeMap::from([(
@@ -452,13 +525,15 @@ fn side_options(side: f64) -> NativeOptions {
 
 /// The hole of a `JMHoleFunction` feature (§7.2).
 fn hole(
+    ir: &CadIr,
+    owner: &FeatureId,
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
     frame: &FrameValue,
 ) -> Result<Read, String> {
-    let positions = positions(cluster, types, object, end)?;
+    let positions = positions(ir, owner, cluster, types, object, end)?;
     let prop = named_of_class(
         cluster,
         types,
@@ -468,31 +543,38 @@ fn hole(
     )?;
     let code = View::u32_le_at(prop.bytes, hole_prop_data::HOLE_TYPE)
         .ok_or_else(|| "the hole properties object is too short".to_owned())?;
-    let diameter = real_at(&prop, hole_prop_data::DIAMETER, "hole diameter")?;
-    let head_diameter = real_at(&prop, hole_prop_data::HEAD_DIAMETER, "head diameter")?;
-    let head_depth = match optional_dimension_slot(
-        cluster,
-        types,
-        object,
-        end,
-        HOLE_COUNTERBORE_DEPTH_AFTER_NAME,
-        "counterbore depth",
-    )? {
-        Some(depth) => depth,
-        None => real_at(&prop, hole_prop_data::HEAD_DEPTH, "counterbore depth")?,
+    let prop_diameter = real_at(&prop, hole_prop_data::DIAMETER, "hole diameter")?;
+    let diameter = match profile_bore_diameter(cluster, types, object, end)? {
+        Some(bore) => bore,
+        None => prop_diameter,
     };
-    let counterbore = || -> Result<HoleHead, String> {
+    let threaded = View::u32_le_at(prop.bytes, hole_prop_data::THREADED) == Some(1);
+    let read_head_diameter = || real_at(&prop, hole_prop_data::HEAD_DIAMETER, "head diameter");
+    let read_head_depth = || -> Result<f64, String> {
+        match optional_measure_slot(
+            cluster,
+            types,
+            object,
+            end,
+            HOLE_COUNTERBORE_DEPTH_AFTER_NAME,
+            "counterbore depth",
+        )? {
+            Some(depth) => Ok(depth),
+            None => real_at(&prop, hole_prop_data::HEAD_DEPTH, "counterbore depth"),
+        }
+    };
+    let counterbore = |head_diameter: f64, head_depth: f64| -> Result<HoleHead, String> {
         Ok(HoleHead::Counterbore {
             diameter: Some(length(head_diameter, "counterbore diameter")?),
             depth: Some(length(head_depth, "counterbore depth")?),
         })
     };
     let mut thread = None;
-    let mut thread_unread = false;
-    let mut thread_depth_assumed = false;
+    let mut thread_notes = ThreadNotes::default();
     let head = match code {
         HOLE_SIMPLE => HoleHead::Plain,
         HOLE_COUNTERSINK => {
+            let head_diameter = read_head_diameter()?;
             let radians = match optional_dimension_slot(
                 cluster,
                 types,
@@ -512,21 +594,40 @@ fn hole(
                 angle: Some(angle(radians, "countersink angle")?),
             })
         }
-        HOLE_COUNTERBORE => counterbore()?,
+        HOLE_COUNTERBORE => {
+            let head_diameter = read_head_diameter()?;
+            let head_depth = read_head_depth()?;
+            counterbore(head_diameter, head_depth)?
+        }
         HOLE_TAPPED => {
+            let head_diameter = read_head_diameter()?;
+            let head_depth = read_head_depth()?;
             thread = thread_spec(&prop);
-            thread_unread = thread.is_none();
-            thread_depth_assumed = thread
+            thread_notes.unread = thread.is_none();
+            thread_notes.standard_absent = thread.is_some();
+            thread_notes.depth_assumed = thread
                 .as_ref()
                 .is_some_and(|thread| thread.length.is_some());
             if head_diameter > 0.0 && head_depth > 0.0 {
-                counterbore()?
+                counterbore(head_diameter, head_depth)?
             } else {
                 HoleHead::Plain
             }
         }
         other => return Err(format!("the hole type {other} is not 0, 1, 2 or 3")),
     };
+    if code != HOLE_TAPPED && threaded {
+        match threaded_hole_spec(&prop) {
+            Some((spec, absent)) => {
+                thread_notes.depth_assumed = spec.length.is_some();
+                thread_notes.standard_absent = absent;
+                thread = Some(spec);
+            }
+            None => {
+                thread_notes.unread = true;
+            }
+        }
+    }
     let kind = double_slot(
         cluster,
         types,
@@ -539,7 +640,7 @@ fn hole(
     let extent = if is(kind, KIND_THROUGH_ALL) {
         Limit::ThroughAll
     } else if is(kind, KIND_FINITE) {
-        let depth = match optional_dimension_slot(
+        let depth = match optional_measure_slot(
             cluster,
             types,
             object,
@@ -589,8 +690,7 @@ fn hole(
             source_settings: BTreeMap::new(),
         })),
         selection_unread: false,
-        thread_unread,
-        thread_depth_assumed,
+        thread: thread_notes,
         radii_assumed: 0,
     })
 }
@@ -615,6 +715,33 @@ fn set_radius(
     Ok(Some((value, assumed)))
 }
 
+/// Number of consecutive edge-set proxy slots starting at `round_slots::PROXY`
+/// after the function name ending at `end` (§7.3).
+pub(crate) fn round_set_count(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> usize {
+    let mut count = 0_usize;
+    while stride(ROUND_PROXY_AFTER_NAME, count, ROUND_STRIDE)
+        .is_ok_and(|after| is_proxy(cluster, types, object, end, after))
+    {
+        let Some(next) = count.checked_add(1) else {
+            break;
+        };
+        count = next;
+    }
+    count
+}
+
+/// Byte offset after the function name for the radius slot of edge set
+/// `set_index` in a round with `count` sets (§7.3).
+pub(crate) fn round_radius_offset(count: usize, set_index: usize) -> Option<usize> {
+    let slot_index = count.checked_mul(2)?.checked_add(set_index)?;
+    stride(ROUND_RADIUS_AFTER_NAME, slot_index, ROUND_STRIDE).ok()
+}
+
 /// The round of a `JMRoundFunction` feature (§7.3).
 fn round(
     cluster: &Cluster<'_>,
@@ -622,18 +749,7 @@ fn round(
     object: &Object<'_>,
     end: usize,
 ) -> Result<Read, String> {
-    let mut count = 0_usize;
-    while is_proxy(
-        cluster,
-        types,
-        object,
-        end,
-        stride(ROUND_PROXY_AFTER_NAME, count, ROUND_STRIDE)?,
-    ) {
-        count = count
-            .checked_add(1)
-            .ok_or_else(|| "the set count overflows".to_owned())?;
-    }
+    let count = round_set_count(cluster, types, object, end);
     if count == 0 {
         return Err("it names no edge set".to_owned());
     }
@@ -656,14 +772,8 @@ fn round(
                 .ok_or_else(|| "a slot offset overflows".to_owned())?,
             ROUND_STRIDE,
         )?;
-        let radius_at = stride(
-            ROUND_RADIUS_AFTER_NAME,
-            count
-                .checked_mul(2)
-                .and_then(|twice| twice.checked_add(k))
-                .ok_or_else(|| "a slot offset overflows".to_owned())?,
-            ROUND_STRIDE,
-        )?;
+        let radius_at =
+            round_radius_offset(count, k).ok_or_else(|| "a slot offset overflows".to_owned())?;
         let kind = double_slot(cluster, types, object, end, kind_at, "set kind")?;
         let size = if is(kind, SET_CONSTANT_RADIUS) {
             let (radius, assumed) = set_radius(cluster, types, object, end, radius_at)?
@@ -695,8 +805,7 @@ fn round(
             source_settings: BTreeMap::new(),
         })),
         selection_unread,
-        thread_unread: false,
-        thread_depth_assumed: false,
+        thread: ThreadNotes::default(),
         radii_assumed,
     })
 }
@@ -762,8 +871,7 @@ fn chamfer(
             source_settings: BTreeMap::new(),
         })),
         selection_unread: !stated || has_reference,
-        thread_unread: false,
-        thread_depth_assumed: false,
+        thread: ThreadNotes::default(),
         radii_assumed: 0,
     })
 }
@@ -819,18 +927,11 @@ fn thinwall(
             source_settings: BTreeMap::new(),
         })),
         selection_unread: !stated,
-        thread_unread: false,
-        thread_depth_assumed: false,
+        thread: ThreadNotes::default(),
         radii_assumed: 0,
     })
 }
 
-/// State the operation of each hole, round, chamfer and thin-wall feature
-/// that reads. A
-/// feature that does not read keeps its unresolved operation and adds
-/// `feature.dressup-unread`. Unread selections add one
-/// `feature.selection-unread` note and tapped holes one
-/// `feature.thread-unread` note, each naming the count of features.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -838,6 +939,16 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let feature_indices = feature_indices(&ir.design.features);
+    let sketch_frames: BTreeMap<SketchId, FrameValue> = ir
+        .design
+        .sketches
+        .iter()
+        .filter_map(|sketch| match &sketch.plane {
+            SketchPlane::Placed(plane) => Some((sketch.id.clone(), plane.resolved.clone()?)),
+            SketchPlane::Block => None,
+        })
+        .collect();
     let mut selections = 0_usize;
     let mut threads = 0_usize;
     let mut depths = 0_usize;
@@ -853,9 +964,9 @@ pub(crate) fn project(
     }) {
         let id = feature_id(object_id);
         let read = match function {
-            "JMHoleFunction" => frame_of(ir, &id, &object, end)
+            "JMHoleFunction" => frame_of(ir, &sketch_frames, &id, &object, end)
                 .ok_or_else(|| "its profile is not a stated sketch".to_owned())
-                .and_then(|frame| hole(cluster, types, &object, end, &frame)),
+                .and_then(|frame| hole(ir, &id, cluster, types, &object, end, &frame)),
             "JMRoundFunction" => round(cluster, types, &object, end),
             "JMChamferFunction" => chamfer(cluster, types, &object, end),
             _ => thinwall(cluster, types, &object, end),
@@ -871,26 +982,30 @@ pub(crate) fn project(
                         "feature object {object_id:#x}: hole side 3 is assumed to drill to both sides of the profile plane; the hole states the stored extent against the profile normal only, and the native option {HOLE_SIDE_KEY} states both sides"
                     )));
                 }
-                let next_face = match &read.operation {
-                    FeatureOperation::Hole(hole) => matches!(hole.extent, Some(Limit::Next)),
-                    _ => false,
-                };
-                if next_face {
-                    losses.push(SolidEdgeLossCode::FeatureHoleExtentAssumed.note(format!(
-                        "feature object {object_id:#x}: hole extent kind 14 is assumed to end at the next \
-                         face"
+                if read.thread.standard_absent {
+                    losses.push(SolidEdgeLossCode::FeatureThreadAssumed.note(format!(
+                        "feature object {object_id:#x}: no thread standard name is stored; the \
+                         designation is placed in standard with size omitted"
                     )));
                 }
-                if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
-                    let face_unread = read.selection_unread
-                        && matches!(read.operation, FeatureOperation::Shell(_));
+                if let Some(feature) = feature_indices
+                    .get(&id)
+                    .and_then(|&index| ir.design.features.get_mut(index))
+                {
+                    let selection_unstated = read.selection_unread
+                        && matches!(
+                            read.operation,
+                            FeatureOperation::Fillet(_)
+                                | FeatureOperation::Chamfer(_)
+                                | FeatureOperation::Shell(_)
+                        );
                     feature.definition.operation = read.operation;
-                    if read.thread_unread || second_side_unstated || face_unread {
+                    if read.thread.unread || second_side_unstated || selection_unstated {
                         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                     }
                     selections += usize::from(read.selection_unread);
-                    threads += usize::from(read.thread_unread);
-                    depths += usize::from(read.thread_depth_assumed);
+                    threads += usize::from(read.thread.unread);
+                    depths += usize::from(read.thread.depth_assumed);
                     radii += read.radii_assumed;
                 }
             }
@@ -908,14 +1023,15 @@ pub(crate) fn project(
     }
     if threads > 0 {
         losses.push(SolidEdgeLossCode::FeatureThreadUnread.note(format!(
-            "{threads} tapped hole feature(s) store a thread that is not read; each states its \
-             tap drill bore without a thread"
+            "{threads} threaded hole feature(s) store a thread that is not read; each states its \
+             bore without a thread"
         )));
     }
     if depths > 0 {
         losses.push(SolidEdgeLossCode::FeatureThreadDepthAssumed.note(format!(
-            "{depths} tapped hole feature(s) store a thread depth and no known thread depth \
-             method; each states the depth as a blind thread length"
+            "{depths} threaded hole feature(s) store a thread depth and no known thread depth \
+             method; each states the depth as a blind thread length, and inline threaded holes \
+             infer the unit from the thread standard name"
         )));
     }
     if radii > 0 {

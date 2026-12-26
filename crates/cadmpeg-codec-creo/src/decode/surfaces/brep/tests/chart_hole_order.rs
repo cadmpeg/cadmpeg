@@ -52,8 +52,6 @@ fn half_circle_curve(id: u32, center: [f64; 2], radius: f64, reference: f64) -> 
     }
 }
 
-/// Orders an L-shaped cap with one circular hole per case and returns the
-/// first loop's first curve.
 fn first_loop_curve(holes: &[([f64; 2], f64)]) -> Option<u32> {
     let face = std::num::NonZeroU32::new(5);
     let outer_points = [

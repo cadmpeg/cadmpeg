@@ -45,6 +45,7 @@ pub(crate) mod resolved;
 pub(super) mod selections;
 mod sheet_metal;
 mod sheets;
+mod sketch_shape;
 pub(super) mod states;
 mod target_states;
 pub(in crate::validate) mod tolerances;
@@ -76,16 +77,13 @@ use walk::{BoundDimension, Collect, SelectionView};
 use crate::design::construction::ConstructionView;
 use crate::design::walk::{Reference, Walk};
 
-/// The record that holds a walked selection or construction.
 #[derive(Debug, Clone, Copy)]
 enum Holder<'a> {
-    /// A feature's definition and placement.
     Definition(&'a Feature),
-    /// A sketch, sketch entity, sketch constraint, or parameter that a feature
-    /// owns, by its identity, or a configuration or arrangement that holds a
-    /// definition of the feature.
-    Owned { feature: &'a str, record: &'a str },
-    /// Any other design record, with the scope it names where it names one.
+    Owned {
+        feature: &'a str,
+        record: &'a str,
+    },
     Record {
         record: &'a str,
         scope: Option<&'a ProductDefinitionId>,
@@ -93,7 +91,6 @@ enum Holder<'a> {
 }
 
 impl<'a> Holder<'a> {
-    /// The holding record's identity.
     fn record(self) -> &'a str {
         match self {
             Self::Definition(feature) => feature.id.as_str(),
@@ -101,7 +98,6 @@ impl<'a> Holder<'a> {
         }
     }
 
-    /// The feature whose definition holds the record, where one does.
     fn feature(self) -> Option<&'a str> {
         match self {
             Self::Definition(feature) => Some(feature.id.as_str()),
@@ -111,8 +107,6 @@ impl<'a> Holder<'a> {
     }
 }
 
-/// The selections, constructions, and bound dimensions one design record
-/// holds.
 struct Held<'a> {
     holder: Holder<'a>,
     selections: Vec<SelectionView<'a>>,
@@ -123,10 +117,6 @@ struct Held<'a> {
     repeated_keys: Vec<&'a str>,
 }
 
-/// Check the design layer of `ir` against part 10's scope-and-linkage,
-/// container, position, evaluation, current-geometry, configuration,
-/// parameter, expression, program, dimension, cache, name, selection, and
-/// construction rules, and the rules of the feature vocabulary.
 pub(super) fn check_design<'a>(
     ctx: &DecodeContext<'_>,
     records: std::sync::Arc<records::DesignRecords<'a>>,
@@ -169,6 +159,7 @@ pub(super) fn check_design<'a>(
     sheet_metal::check(&index, findings);
     selections::check_dependency_cycles(&index, findings);
     let states = matchers.states();
+    states.check_read()?;
     membership::check(&index, states, findings);
     joins::check(&index, states, findings);
     names::check(ctx, &index, states, &held, findings)?;
@@ -185,23 +176,16 @@ pub(super) fn check_design<'a>(
     Ok(index)
 }
 
-/// What each record holds, and each reference that names no record, with the
-/// record that holds it.
 type Walked<'a> = (Vec<Held<'a>>, Vec<(&'a str, Reference<'a>)>);
 
-/// The walk of the design records.
 struct Gather<'a, 'v> {
     ctx: &'v DecodeContext<'v>,
     resolver: references::Resolver<'a, 'v>,
-    /// What each record holds.
     held: Vec<Held<'a>>,
-    /// Each reference that names no record, with the record that holds it.
     dangling: Vec<(&'a str, Reference<'a>)>,
 }
 
 impl<'a> Gather<'a, '_> {
-    /// Walks `record`, and notes each reference of it that names no record
-    /// under `id`.
     fn walk(&mut self, id: &'a str, record: &'a impl Walk) -> Result<Collect<'a>, CodecError> {
         let mut into = Collect::default();
         record.walk(self.ctx, &mut into)?;
@@ -211,7 +195,6 @@ impl<'a> Gather<'a, '_> {
         Ok(into)
     }
 
-    /// Walks `record`, and keeps what it holds under `holder`.
     fn add(&mut self, holder: Holder<'a>, record: &'a impl Walk) -> Result<(), CodecError> {
         let into = self.walk(holder.record(), record)?;
         if !into.selections.is_empty()
@@ -235,8 +218,6 @@ impl<'a> Gather<'a, '_> {
     }
 }
 
-/// Walks every design record that can hold a selection, a construction, a
-/// dimension, or a reference.
 fn collect<'a>(
     ctx: &DecodeContext<'_>,
     ir: &'a CadIr,
@@ -382,7 +363,6 @@ fn collect<'a>(
     Ok((gather.held, gather.dangling))
 }
 
-/// The definition of each feature that `overrides` state one of.
 fn definitions(overrides: &Overrides) -> impl Iterator<Item = (&str, &FeatureDefinition)> {
     let states = overrides.features.iter();
     states.filter_map(|(feature, state)| Some((feature.as_str(), state.definition.as_ref()?)))

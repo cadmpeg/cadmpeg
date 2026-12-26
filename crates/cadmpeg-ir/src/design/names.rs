@@ -432,6 +432,89 @@ pub enum TopoName {
     },
 }
 
+impl TopoName {
+    /// This name and every name nested in it, this name first.
+    pub fn nested(&self) -> impl Iterator<Item = &Self> {
+        let mut next = Some(self);
+        let mut open = Vec::new();
+        std::iter::from_fn(move || {
+            let name = next.take().or_else(|| open.pop())?;
+            match name {
+                Self::Generated {
+                    generator: Some(Generator::Entity(inner)),
+                    ..
+                }
+                | Self::Instance { of: inner, .. }
+                | Self::Modified { from: inner, .. }
+                | Self::Split { from: inner, .. } => next = Some(&**inner),
+                Self::Blend { between, .. } => open.extend(between.iter().rev()),
+                Self::Bounded { faces, ends, .. } => {
+                    open.extend(ends.iter().rev());
+                    open.extend(faces.iter().rev());
+                }
+                Self::Meeting { faces: parts, .. } | Self::Merged { from: parts, .. } => {
+                    open.extend(parts.iter().rev());
+                }
+                Self::Generated { .. } | Self::Root { .. } => {}
+            }
+            Some(name)
+        })
+    }
+
+    /// The feature that makes the entity, where the name states one.
+    #[must_use]
+    pub const fn feature(&self) -> Option<&FeatureId> {
+        match self {
+            Self::Generated { feature, .. }
+            | Self::Instance { feature, .. }
+            | Self::Blend { feature, .. }
+            | Self::Modified { feature, .. } => Some(feature),
+            Self::Split { feature, .. } | Self::Merged { feature, .. } => feature.as_ref(),
+            Self::Bounded { .. } | Self::Meeting { .. } | Self::Root { .. } => None,
+        }
+    }
+
+    /// Every feature that this name and the names nested in it state.
+    pub fn features(&self) -> impl Iterator<Item = &FeatureId> {
+        self.nested().filter_map(Self::feature)
+    }
+
+    /// The kinds the name derives (§5.7): one kind, or several where the
+    /// members of a `Merged` name disagree, or none for a `Merged` name of no
+    /// members.
+    #[must_use]
+    pub fn kinds(&self) -> BTreeSet<NameKind> {
+        self.stated_kinds().collect()
+    }
+
+    /// The one kind the name derives. `None` where it derives none or several.
+    #[must_use]
+    pub fn kind(&self) -> Option<NameKind> {
+        let mut kinds = self.stated_kinds();
+        kinds
+            .next()
+            .filter(|first| kinds.all(|kind| kind == *first))
+    }
+
+    fn stated_kinds(&self) -> impl Iterator<Item = NameKind> + '_ {
+        let mut next = Some(self);
+        let mut open = Vec::new();
+        std::iter::from_fn(move || loop {
+            match next.take().or_else(|| open.pop())? {
+                Self::Generated { kind, .. } => return Some(*kind),
+                Self::Blend { .. } => return Some(NameKind::Face),
+                Self::Bounded { .. } => return Some(NameKind::Edge),
+                Self::Meeting { .. } => return Some(NameKind::Vertex),
+                Self::Root { .. } => return Some(NameKind::Body),
+                Self::Instance { of: inner, .. }
+                | Self::Modified { from: inner, .. }
+                | Self::Split { from: inner, .. } => next = Some(&**inner),
+                Self::Merged { from, .. } => open.extend(from.iter().rev()),
+            }
+        })
+    }
+}
+
 /// The wire form of [`TopoName`].
 #[derive(cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -771,3 +854,6 @@ cadmpeg_core::named_optional_field!(deserialize_native, NativeName, "native");
 cadmpeg_core::named_optional_field!(deserialize_piece, u32, "piece");
 cadmpeg_core::named_optional_field!(deserialize_side, SplitSide, "side");
 cadmpeg_core::named_optional_field!(deserialize_role, GenerationRole, "role");
+
+#[cfg(test)]
+mod tests;

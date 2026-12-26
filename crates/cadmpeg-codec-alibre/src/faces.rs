@@ -17,14 +17,20 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::topology::Sense;
 
 use crate::assembly::{Datum, DatumKind, Datums};
-use crate::autograph::{Autograph, FaceRecord};
+use crate::autograph::Autograph;
+use crate::operands::{Elements, NoConnector, NoConnectors};
 
-/// The datum of each named face of `ir`, by the inline signature of its face
-/// record, in the frame of the part. A face whose record is not one of
-/// `autograph`, or whose surface is neither a plane nor a cylinder, has none. A
-/// face record that a later feature split names no single face: it has no
-/// datum, and its signature is in the second result.
-pub(crate) fn datums(ir: &CadIr, autograph: &Autograph) -> (Datums, BTreeSet<String>) {
+fn word(geometry: Option<&SolvedSurfaceGeometry>) -> &'static str {
+    match geometry {
+        Some(SolvedSurfaceGeometry::Cone(_)) => "cone",
+        Some(SolvedSurfaceGeometry::Sphere(_)) => "sphere",
+        Some(SolvedSurfaceGeometry::Torus(_)) => "torus",
+        Some(SolvedSurfaceGeometry::Nurbs(_)) => "spline surface",
+        _ => "surface of another kind",
+    }
+}
+
+pub(crate) fn elements(ir: &CadIr, autograph: &Autograph) -> Elements {
     let split = crate::selections::split_records(ir);
     let surfaces: BTreeMap<_, _> = ir
         .geometry
@@ -39,6 +45,8 @@ pub(crate) fn datums(ir: &CadIr, autograph: &Autograph) -> (Datums, BTreeSet<Str
         .map(|face| (&face.id, face))
         .collect();
     let mut out = Datums::new();
+    let mut refused = NoConnectors::new();
+    let mut stated = BTreeSet::new();
     let mut repeated = BTreeSet::new();
     for (entity, entry) in ir.design.names.entries() {
         let (EntityRef::Face(id), Some(native)) = (entity, &entry.native) else {
@@ -61,14 +69,16 @@ pub(crate) fn datums(ir: &CadIr, autograph: &Autograph) -> (Datums, BTreeSet<Str
         let Some(face) = faces.get(id) else {
             continue;
         };
-        let Some(geometry) = surfaces
-            .get(&face.surface)
-            .and_then(|surface| surface.solved())
-        else {
+        let signature = record.signature();
+        if !stated.insert(signature.clone()) {
+            repeated.insert(signature);
             continue;
-        };
+        }
+        let geometry = surfaces
+            .get(&face.surface)
+            .and_then(|surface| surface.solved());
         let datum = match geometry {
-            SolvedSurfaceGeometry::Plane(plane) => {
+            Some(SolvedSurfaceGeometry::Plane(plane)) => {
                 let origin = plane.origin().get();
                 let normal = plane.frame().axis().as_raw();
                 let sign = match face.sense {
@@ -83,7 +93,7 @@ pub(crate) fn datums(ir: &CadIr, autograph: &Autograph) -> (Datums, BTreeSet<Str
                     name: entry.name.clone(),
                 }
             }
-            SolvedSurfaceGeometry::Cylinder(cylinder) => {
+            Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
                 let origin = cylinder.origin().get();
                 let axis = cylinder.frame().axis().as_raw();
                 Datum {
@@ -94,21 +104,22 @@ pub(crate) fn datums(ir: &CadIr, autograph: &Autograph) -> (Datums, BTreeSet<Str
                     name: entry.name.clone(),
                 }
             }
-            _ => continue,
+            other => {
+                refused.insert(signature, NoConnector::Surface(word(other)));
+                continue;
+            }
         };
-        // Two faces that one signature names are named by neither.
-        let signature = record.signature();
-        if out.insert(signature.clone(), datum).is_some() {
-            repeated.insert(signature);
-        }
+        out.insert(signature, datum);
     }
     for signature in repeated {
         out.remove(&signature);
+        refused.remove(&signature);
     }
-    let split = split
-        .iter()
-        .filter_map(|number| autograph.face(*number))
-        .map(FaceRecord::signature)
-        .collect();
-    (out, split)
+    for record in split.iter().filter_map(|number| autograph.face(*number)) {
+        refused.insert(record.signature(), NoConnector::Split);
+    }
+    Elements {
+        datums: out,
+        refused,
+    }
 }

@@ -48,4 +48,4 @@ rewrite_enum!(DrawingCurveGeometry, []; {
 rewrite_enum!(super::CurveVisibility, []; {Visible, Hidden});
 rewrite_enum!(super::CurveSource, []; {Cosmetic, CenterLine});
 rewrite_record!(TemplateGeometry, []; {curves, texts});
-rewrite_record!(TemplateText, []; {text, position, height});
+rewrite_record!(TemplateText, []; {text, position, height, field});

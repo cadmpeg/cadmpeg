@@ -26,7 +26,6 @@ use cadmpeg_parasolid::test_support::parasolid::framed_topology_vertex;
 use cadmpeg_parasolid::test_support::parasolid::tripled_coedge;
 use cadmpeg_parasolid::test_support::parasolid::tripled_world_point;
 
-/// Decodes the triangle partition with `deltas` as its history.
 fn decode_history(deltas: &[u8]) -> DecodeResult {
     SldprtCodec
         .decode(
@@ -45,7 +44,6 @@ fn assert_no_loss(result: &DecodeResult, code: &str) {
         .any(|loss| loss.code.local_code() == code));
 }
 
-/// A container whose configurations 0 and 1 hold the partitions `first` and `second`.
 fn two_partitions(first: &[u8], second: &[u8]) -> Vec<u8> {
     let mut source = outer_header();
     source.extend(make_block(

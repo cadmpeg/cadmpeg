@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Count-bounded neutral attribute rows.
 
-use crate::psb::framing;
+use crate::psb::{expect, framing};
 use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -38,11 +38,9 @@ pub(super) struct Attribute<'a> {
     pub(super) owner_type: Option<u32>,
     pub(super) unit: &'a [u8],
     pub(super) offset: usize,
-    /// Byte offset after the row's last byte.
     pub(super) end: usize,
 }
 
-/// Why the `attributes` field of a neutral section forms no rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct TableUnread {
     pub(super) cause: Cause,
@@ -58,12 +56,6 @@ impl TableUnread {
     }
 }
 
-/// The rows of the unique `attributes` object array in `section`.
-///
-/// A declared row count past the end of the section breaks the array
-/// framing. A field that is absent or repeated, a header of another form,
-/// and a row that the prototype or positional grammar does not match are
-/// forms the reader has no reading for.
 pub(super) fn attributes<'a>(
     ctx: &DecodeContext<'_>,
     mut section: View<'a>,
@@ -206,7 +198,6 @@ fn typed_value<'a>(view: &mut View<'a>, kind: u32, labeled: bool) -> Option<Valu
     })
 }
 
-/// One scalar of the attribute real lane.
 pub(crate) fn real(view: &mut View<'_>) -> Option<Value<'static>> {
     let mut probe = *view;
     let head = probe.u8()?;
@@ -280,10 +271,6 @@ pub(super) fn integer(view: &mut View<'_>) -> Option<Integer> {
     let (value, end) = crate::psb::packed_compact_int(view.unread(), 0)?;
     view.skip(end)?;
     Some(Integer::Value(value))
-}
-
-pub(crate) fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
-    (view.take(bytes.len())? == bytes).then_some(())
 }
 
 fn class_ref(view: &mut View<'_>) -> Option<()> {

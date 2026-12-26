@@ -4,10 +4,10 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::{Identity, IdentityNamespace};
+use cadmpeg_ir::ids::{AdmittedPrefix, Identity};
 use cadmpeg_ir::topology::Sense;
 
-use super::geometry::is_asm_stream_delimiter;
+use super::geometry::is_stream_delimiter;
 use super::FastMap;
 use crate::ids::IdFormat;
 use crate::sab::{Record, Token, TokenSlice};
@@ -22,7 +22,6 @@ pub(super) fn u32_to_usize(value: u32) -> usize {
     }
 }
 
-/// Compact record-head classification assigned during the single pre-scan.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RecordKind {
@@ -132,13 +131,9 @@ pub(super) const FLAG_EMPTY_HEAD: u8 = 1 << 5;
 const TOKEN_MASK: u8 = FLAG_HAS_SUBTYPE_OPEN | FLAG_HAS_BSPLINE_MARKER | FLAG_HAS_PAYLOAD_IDENT;
 const SMALL_SORTED_LEN: usize = 32;
 
-/// O(1) / O(log n) adaptive record-index lookup table.
 pub(super) enum RecordLookup {
-    /// Sorted small vector `(index, pos)` for short slices (`len <= 32`).
     SmallSorted(Vec<(i64, u32)>),
-    /// Direct slot array indexed by non-negative `record.index`.
     Dense(Vec<u32>),
-    /// Fallback hash map for sparse high-index slices.
     Sparse(FastMap<i64, u32>),
 }
 
@@ -160,7 +155,6 @@ impl RecordLookup {
     }
 }
 
-/// Pre-scanned per-record classification, flags, index lookup, and kind buckets.
 pub(super) struct RecordTableView {
     pub(super) indices: Vec<i64>,
     pub(super) kinds: Vec<RecordKind>,
@@ -178,8 +172,6 @@ pub(super) struct RecordTableView {
 }
 
 impl RecordTableView {
-    /// Scan `records` once to populate classifications, flags, buckets, and the
-    /// adaptive index lookup table.
     pub(super) fn new(
         ctx: Option<&DecodeContext<'_>>,
         records: &[impl AsRef<Record>],
@@ -220,11 +212,11 @@ impl RecordTableView {
             let head = record.head();
             let kind = RecordKind::from_head(head);
             let mut flag = record.tokens.flags() & TOKEN_MASK;
-            if record.name.ends_with("-attrib") {
+            if record.is_attribute() {
                 flag |= FLAG_ENDS_WITH_ATTRIB;
                 attribs.push(pos);
             }
-            if is_asm_stream_delimiter(&record.name) {
+            if is_stream_delimiter(&record.name) {
                 flag |= FLAG_IS_DELIMITER;
             }
             if head.is_empty() {
@@ -425,7 +417,6 @@ pub(super) const R_KEPT_TRANSFORM: u32 = 1 << 21;
 pub(super) const R_PCURVE_INTCURVE: u32 = 1 << 22;
 pub(super) const R_RANGED_EDGE: u32 = 1 << 23;
 
-/// Exact per-arena entity counts tracked on `0 -> 1` reachability transitions.
 #[derive(Default)]
 pub(super) struct ReachCounts {
     pub(super) faces: usize,
@@ -439,9 +430,9 @@ pub(super) struct ReachCounts {
     pub(super) pcurves: usize,
 }
 
-/// Dense per-record bitset replacing per-arena `FastSet<i64>` tables inside `decode_graph`.
 pub(super) struct ReachableBits {
     pub(super) neutral: bool,
+    pub(super) unit: bool,
     bits: Vec<u32>,
     pub(super) counts: ReachCounts,
     pub(super) cached_unknown_procedural_surfaces: FastMap<i64, Option<f64>>,
@@ -454,6 +445,7 @@ impl ReachableBits {
     pub(super) fn new(view: &RecordTableView, neutral: bool) -> Self {
         Self {
             neutral,
+            unit: false,
             bits: vec![0_u32; view.indices.len()],
             counts: ReachCounts::default(),
             cached_unknown_procedural_surfaces: FastMap::default(),
@@ -463,6 +455,7 @@ impl ReachableBits {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn from_reachable(view: &RecordTableView, reach: &super::Reachable) -> Self {
         let mut out = Self::new(view, reach.neutral);
         let mark_set = |out: &mut Self, set: &super::FastSet<i64>, flag: u32| {
@@ -487,27 +480,22 @@ impl ReachableBits {
             .clone_from(&reach.cached_unknown_procedural_surfaces);
         out.approximated_procedural_curves
             .clone_from(&reach.approximated_procedural_curves);
-        #[cfg(test)]
-        {
-            out.extra_reach = Some(super::Reachable {
-                neutral: reach.neutral,
-                faces: reach.faces.clone(),
-                loops: reach.loops.clone(),
-                coedges: reach.coedges.clone(),
-                edges: reach.edges.clone(),
-                vertices: reach.vertices.clone(),
-                points: reach.points.clone(),
-                surfaces: reach.surfaces.clone(),
-                curves: reach.curves.clone(),
-                pcurves: reach.pcurves.clone(),
-                unknown_surface_records: reach.unknown_surface_records.clone(),
-                cached_unknown_procedural_surfaces: reach
-                    .cached_unknown_procedural_surfaces
-                    .clone(),
-                undecoded_carriers: reach.undecoded_carriers.clone(),
-                approximated_procedural_curves: reach.approximated_procedural_curves.clone(),
-            });
-        }
+        out.extra_reach = Some(super::Reachable {
+            neutral: reach.neutral,
+            faces: reach.faces.clone(),
+            loops: reach.loops.clone(),
+            coedges: reach.coedges.clone(),
+            edges: reach.edges.clone(),
+            vertices: reach.vertices.clone(),
+            points: reach.points.clone(),
+            surfaces: reach.surfaces.clone(),
+            curves: reach.curves.clone(),
+            pcurves: reach.pcurves.clone(),
+            unknown_surface_records: reach.unknown_surface_records.clone(),
+            cached_unknown_procedural_surfaces: reach.cached_unknown_procedural_surfaces.clone(),
+            undecoded_carriers: reach.undecoded_carriers.clone(),
+            approximated_procedural_curves: reach.approximated_procedural_curves.clone(),
+        });
         out
     }
 
@@ -672,7 +660,6 @@ impl ReachableBits {
     }
 }
 
-/// Generation-stamped O(1) cycle-detection table shared across chain walks.
 pub(super) struct VisitedMarks {
     marks: Vec<u32>,
     gen: u32,
@@ -703,25 +690,26 @@ impl VisitedMarks {
     }
 }
 
-/// Per-`decode_graph` identity cache sharing a single `Arc<str>` per entity.
 pub(super) struct IdCache {
-    namespace: IdentityNamespace,
-    prefix: String,
+    prefix: AdmittedPrefix,
     by_pos: Vec<Option<Identity>>,
     overflow: FastMap<i64, Identity>,
 }
 
 impl IdCache {
     pub(super) fn new(format: IdFormat, view: &RecordTableView) -> Self {
-        let namespace = format.brep_namespace(&cadmpeg_ir::identity_component!("entity"));
-        let prefix = format!(
-            "{}:{}:{}#",
-            namespace.format(),
-            namespace.scope(),
-            namespace.kind()
-        );
+        Self::new_qualified(format, None, view)
+    }
+
+    pub(super) fn new_qualified(
+        format: IdFormat,
+        namespace: Option<&str>,
+        view: &RecordTableView,
+    ) -> Self {
+        let ns =
+            format.qualified_brep_namespace(namespace, &cadmpeg_ir::identity_component!("entity"));
+        let prefix = AdmittedPrefix::from_namespace(&ns);
         Self {
-            namespace,
             prefix,
             by_pos: vec![None; view.indices.len()],
             overflow: FastMap::default(),
@@ -730,37 +718,7 @@ impl IdCache {
 
     #[inline]
     fn mint(&self, index: i64) -> Identity {
-        let mut buf = [0_u8; 128];
-        let prefix_bytes = self.prefix.as_bytes();
-        let mut digits = [0_u8; 20];
-        let mut d_pos = digits.len();
-        let neg = index < 0;
-        let mut abs = index.unsigned_abs();
-        loop {
-            d_pos -= 1;
-            let rem = u8::try_from(abs % 10).unwrap_or(0);
-            digits[d_pos] = b'0' + rem;
-            abs /= 10;
-            if abs == 0 {
-                break;
-            }
-        }
-        if neg {
-            d_pos -= 1;
-            digits[d_pos] = b'-';
-        }
-        let digit_bytes = &digits[d_pos..];
-        let total = prefix_bytes.len() + digit_bytes.len();
-        if total <= buf.len() {
-            buf[..prefix_bytes.len()].copy_from_slice(prefix_bytes);
-            buf[prefix_bytes.len()..total].copy_from_slice(digit_bytes);
-            if let Ok(text) = std::str::from_utf8(&buf[..total]) {
-                if let Ok(id) = Identity::from_shared(std::sync::Arc::from(text)) {
-                    return id;
-                }
-            }
-        }
-        Identity::compose(&self.namespace, index)
+        Identity::compose_admitted_i64(&self.prefix, index)
     }
 
     #[inline]
@@ -806,7 +764,6 @@ mod tests {
 
     #[test]
     fn record_lookup_dense_sparse_and_duplicate_indices_match_fastmap() {
-        // SmallSorted + duplicate index + payload-ident slow path vs O(1) fast path.
         let small_records = vec![
             record(2, "face", vec![Token::Ref(1), Token::Long(7)]),
             record(
@@ -827,7 +784,6 @@ mod tests {
         assert_eq!(small_view.pos_of(2), Some(2));
         assert_eq!(small_view.pos_of(99), None);
 
-        // Dense (> 32 records) + duplicate index + payload-ident slow path vs O(1) fast path.
         let mut dense_records = vec![
             record(2, "face", vec![Token::Ref(1), Token::Long(7)]),
             record(
@@ -863,14 +819,12 @@ mod tests {
             assert_eq!(view.chunk(exp_pos, exp_rec, 1), exp_rec.chunk(1));
         }
 
-        // Fast-path vs slow-path equivalence on a non-ident record.
         assert_eq!(view.flags[0] & FLAG_HAS_PAYLOAD_IDENT, 0);
         assert_ne!(view.flags[1] & FLAG_HAS_PAYLOAD_IDENT, 0);
         assert_eq!(view.ref_at(0, &dense_records[0], 0), Some(1));
         assert_eq!(view.ref_at(1, &dense_records[1], 0), Some(2));
         assert_eq!(view.ref_at(1, &dense_records[1], 1), None);
 
-        // Sparse index space (> 32 records, index > 4 * len and > 1024).
         let mut sparse_records: Vec<Record> = (0..35_usize)
             .map(|i| record(i * 1000, "body", vec![Token::Ref(100_000)]))
             .collect();
@@ -885,49 +839,22 @@ mod tests {
     }
 
     #[test]
-    fn small_sorted_lookup_and_zero_scan_flags_preserve_last_duplicate() {
-        let records = vec![
-            record(
-                40,
-                "edge",
-                vec![
-                    Token::SubtypeOpen,
-                    Token::Ident("nurbs".into()),
-                    Token::SubtypeClose,
-                ],
-            ),
-            record(10, "face", vec![Token::Ref(5)]),
-            record(40, "edge", vec![Token::Ref(7)]),
-        ];
-        let view = RecordTableView::new(None, &records).expect("small sorted view builds");
-        assert!(matches!(view.lookup, RecordLookup::SmallSorted(_)));
-        assert!(view.has_duplicates);
-        assert_eq!(view.pos_of(10), Some(1));
-        assert_eq!(view.pos_of(40), Some(2));
-        assert_eq!(view.pos_of(-1), None);
-        assert_ne!(view.flags[0] & FLAG_HAS_SUBTYPE_OPEN, 0);
-        assert_ne!(view.flags[0] & FLAG_HAS_BSPLINE_MARKER, 0);
-        assert_ne!(view.flags[0] & FLAG_HAS_PAYLOAD_IDENT, 0);
-        assert_eq!(view.flags[1] & TOKEN_MASK, 0);
-    }
-
-    #[test]
-    fn id_cache_shares_arc_ptr_and_matches_brep_id() {
+    fn id_cache_new_qualified_matches_qualifier() {
         let format = crate::asm_format!("f3d");
         let records = vec![record(10, "face", vec![]), record(20, "edge", vec![])];
         let view = RecordTableView::new(None, &records).expect("view builds");
-        let mut cache = IdCache::new(format, &view);
-
-        let a = cache.for_pos(0, 10);
-        let b = cache.for_index(&view.lookup, 10);
-        let c = cache.for_raw_index(999);
-        let d = cache.for_index(&view.lookup, 999);
-
-        let expected_10 = crate::ids::brep_id!(format, cadmpeg_ir::ids::FaceId, "entity", 10);
-        let expected_999 = crate::ids::brep_id!(format, cadmpeg_ir::ids::FaceId, "entity", 999);
-        assert_eq!(a.as_str(), expected_10.as_str());
-        assert_eq!(a.as_str().as_ptr(), b.as_str().as_ptr());
-        assert_eq!(c.as_str(), expected_999.as_str());
-        assert_eq!(c.as_str().as_ptr(), d.as_str().as_ptr());
+        let mut cache = IdCache::new_qualified(format, Some("blob-7"), &view);
+        assert_eq!(
+            cache.for_pos(0, 10).as_str(),
+            "f3d:brep/blob-7/brep:entity#10"
+        );
+        assert_eq!(
+            cache.for_raw_index(99).as_str(),
+            "f3d:brep/blob-7/brep:entity#99"
+        );
+        crate::ids::with_brep_namespace(Some("blob-7"), || {
+            let scoped = crate::ids::brep_id!(format, cadmpeg_ir::ids::FaceId, "entity", 10);
+            assert_eq!(scoped.as_str(), "f3d:brep/blob-7/brep:entity#10");
+        });
     }
 }

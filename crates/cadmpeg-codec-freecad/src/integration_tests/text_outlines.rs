@@ -23,16 +23,10 @@ use crate::loss::FreecadLossCode;
 use crate::test_support::test_archive::{archive_entries, assert_valid_document};
 use crate::FcstdCodec;
 
-/// One curve of a loop, from its start to the start of the next one. A curve
-/// with a middle pole is a spline of degree 2.
 type Side = ([f64; 2], Option<[f64; 2]>);
 
-/// The text of a shape of flat faces, each a group of loops. The outer loop of
-/// a face is not necessarily the first. The faces are at `height` over the
-/// plane of the text.
 fn brep(faces: &[&[&[Side]]], height: f64) -> String {
     let mut curves = Vec::new();
-    // Each shape, and the shapes it uses by their position from one.
     let mut shapes = Vec::<(String, Vec<usize>)>::new();
     let mut made_faces = Vec::new();
     for face in faces {
@@ -84,7 +78,6 @@ fn brep(faces: &[&[&[Side]]], height: f64) -> String {
     }
     shapes.push(("Co\n\n1100000\n".to_owned(), made_faces));
     let total = shapes.len();
-    // The root has the location of the object's placement.
     let mut out = format!(
         "\nCASCADE Topology V1, (c) Matra-Datavision\nLocations 1\n1\n1 0 0 3\n0 1 0 4\n0 0 1 5\nCurve2ds 0\nCurves {}\n{}\n\
          Polygon3D 0\nPolygonOnTriangulations 0\nSurfaces 1\n1 0 0 {height} 0 0 1 1 0 0 0 1 0\n\
@@ -117,8 +110,6 @@ fn square(x: f64, y: f64, size: f64) -> [Side; 4] {
     ]
 }
 
-/// Two letters: a square with one spline side and a square hole, whose hole is
-/// stored first, and a plain square.
 fn letters() -> String {
     let hole = square(3.0, 3.0, 2.0);
     let mut outer = square(0.0, 0.0, 10.0);
@@ -127,8 +118,6 @@ fn letters() -> String {
     brep(&[&[&hole, &outer], &[&second]], 0.0)
 }
 
-/// A Body that holds the text `Label` and the pad `Raised` of it. The members
-/// are in the order `members`.
 fn body_document(members: [&str; 2]) -> String {
     let [first, second] = members;
     format!(
@@ -154,16 +143,8 @@ fn decode(document: &str, shape: &str) -> cadmpeg_ir::DecodeResult {
         .expect("a document with a text profile decodes")
 }
 
-/// The messages of the losses of `code`.
 fn messages(result: &cadmpeg_ir::DecodeResult, code: FreecadLossCode) -> Vec<&str> {
-    let code = code.note("").code;
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.note("").code)
 }
 
 fn operation<'a>(ir: &'a CadIr, name: &str) -> &'a FeatureOperation {
@@ -213,7 +194,6 @@ fn a_text_profile_is_a_sketch_with_one_region_per_face() {
         .count();
     assert_eq!(splines, 1);
 
-    // Each loop states the square it is, by the lowest corner of its lines.
     let corner = |index: usize| {
         let SketchLoop::Boundary(uses) = &sketch.loops[index] else {
             panic!("the loop is stated");
@@ -304,7 +284,6 @@ fn an_attachment_mode_of_a_text_with_no_support_is_stated_once() {
         Some(&NativeOption::Text(Dimension::Literal(mode)))
     );
     assert!(!sketch.native_options.contains_key(&key));
-    // The other values of the text are still native options.
     assert!(sketch
         .native_options
         .contains_key(&cadmpeg_ir::codec_name!("fcstd:String")));
@@ -386,7 +365,6 @@ fn a_recorded_text_profile_is_a_sketch_for_each_step_that_takes_it() {
             "{text}"
         );
     }
-    // The sketch keeps each stored scalar of the text.
     let text = &ir.design.sketches[0];
     assert_eq!(text.id.as_str(), "fcstd:design:sketch#ShapeString");
     let options = &text.native_options;
@@ -431,7 +409,6 @@ fn a_recorded_text_profile_is_a_sketch_for_each_step_that_takes_it() {
             if id.as_str() == "fcstd:design:parameter#ShapeString:Size"),
         "{size:?}"
     );
-    // A value that an option cannot hold is named.
     for note in messages(&result, FreecadLossCode::FeatureNativeValueOmitted) {
         for name in ["String", "FontFile", "Size", "Tracking"] {
             assert!(!note.contains(&format!(" {name}")), "{note}");
@@ -444,7 +421,6 @@ fn a_recorded_text_profile_is_a_sketch_for_each_step_that_takes_it() {
     let Picks::Named(picks) = &pad.profile.picks else {
         panic!("the profile is stated");
     };
-    // One region for each of the glyph `O`, the stem of `i`, and its dot.
     assert_eq!(picks.as_slice().len(), 3);
     for name in ["AboutV", "AboutH"] {
         let FeatureOperation::Revolve(turn) = operation(ir, name) else {

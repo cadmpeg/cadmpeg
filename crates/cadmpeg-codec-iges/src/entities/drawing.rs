@@ -2,6 +2,9 @@
 //! Views, drawings, and view-dependent presentation relationships.
 
 use super::geometry::{entry_transform, ProjectionOutcome};
+use super::properties::{
+    attached_properties, attached_property, property_value, PropertyRead, PropertyValue,
+};
 
 use crate::directory::{DirectoryEntry, Subordinate, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
@@ -61,22 +64,48 @@ fn standard_color_valid(value: i64) -> bool {
     matches!(value, 0..=8)
 }
 
-fn drawing_directory_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bool {
-    entry.entity_type == 404
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DirectoryMetadataValidity {
+    Canonical,
+    Noncanonical,
+    Invalid,
+}
+
+fn drawing_directory_validity(
+    entry: &DirectoryEntry,
+    global_table: GlobalTable,
+) -> DirectoryMetadataValidity {
+    if !(entry.entity_type == 404
         && matches!(entry.form, 0 | 1)
-        && entry.status.subordinate() == Some(Subordinate::Independent)
-        && match global_table {
-            GlobalTable::V4_0 | GlobalTable::Legacy => {
-                entry.status.use_flag(global_table) != Some(UseFlag::Geometry)
-            }
-            GlobalTable::V5_0 | GlobalTable::V5Later => {
-                entry.status.use_flag(global_table) == Some(UseFlag::Annotation)
-                    && entry.structure == 0
-                    && entry.line_font.is_none_or(|value| value == 0)
-                    && entry.line_weight.is_none_or(|value| value == 0)
-                    && entry.color.is_none_or(|value| value == 0)
+        && entry.status.subordinate() == Some(Subordinate::Independent))
+    {
+        return DirectoryMetadataValidity::Invalid;
+    }
+    match global_table {
+        GlobalTable::V4_0 | GlobalTable::Legacy => {
+            if entry.status.use_flag(global_table) == Some(UseFlag::Geometry) {
+                DirectoryMetadataValidity::Invalid
+            } else {
+                DirectoryMetadataValidity::Canonical
             }
         }
+        GlobalTable::V5_0 | GlobalTable::V5Later => {
+            let canonical_use = entry.status.use_flag(global_table) == Some(UseFlag::Annotation);
+            let noncanonical_use = entry.status.use_flag(global_table) == Some(UseFlag::Definition);
+            if !(canonical_use || noncanonical_use) {
+                return DirectoryMetadataValidity::Invalid;
+            }
+            let canonical_fields = entry.structure == 0
+                && entry.line_font.is_none_or(|value| value == 0)
+                && entry.line_weight.is_none_or(|value| value == 0)
+                && entry.color.is_none_or(|value| value == 0);
+            if canonical_use && canonical_fields {
+                DirectoryMetadataValidity::Canonical
+            } else {
+                DirectoryMetadataValidity::Noncanonical
+            }
+        }
+    }
 }
 
 fn view_directory_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bool {
@@ -103,10 +132,16 @@ fn views_visible_directory_valid(entry: &DirectoryEntry, global_table: GlobalTab
             || entry.status.use_flag(global_table) == Some(UseFlag::Annotation))
 }
 
-fn clipping_plane_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bool {
-    entry.entity_type == 108
-        && match global_table {
-            GlobalTable::V4_0 => matches!(
+fn clipping_plane_validity(
+    entry: &DirectoryEntry,
+    global_table: GlobalTable,
+) -> DirectoryMetadataValidity {
+    if entry.entity_type != 108 {
+        return DirectoryMetadataValidity::Invalid;
+    }
+    match global_table {
+        GlobalTable::V4_0 => {
+            if matches!(
                 entry.status.use_flag(global_table),
                 Some(
                     UseFlag::Geometry
@@ -114,78 +149,20 @@ fn clipping_plane_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bo
                         | UseFlag::Definition
                         | UseFlag::Parametric
                 )
-            ),
-            _ => entry.status.use_flag(global_table) == Some(UseFlag::Annotation),
-        }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum DrawingPropertyValue<'a> {
-    Name(&'a [u8]),
-    Size(FiniteVector<2>),
-    Units(i64, &'a [u8]),
-}
-
-pub(crate) fn drawing_property_value(
-    form: i64,
-    record: &ParameterRecord,
-) -> Option<DrawingPropertyValue<'_>> {
-    match form {
-        15 => (record.integer(1) == Some(1))
-            .then(|| record.string(2).filter(|value| !value.is_empty()))
-            .flatten()
-            .map(DrawingPropertyValue::Name),
-        16 => {
-            if record.integer(1) != Some(2) {
-                return None;
+            ) {
+                DirectoryMetadataValidity::Canonical
+            } else {
+                DirectoryMetadataValidity::Invalid
             }
-            let size = [record.number(2)?, record.number(3)?];
-            FiniteVector::new(size).map(DrawingPropertyValue::Size)
         }
-        17 => {
-            let units = record.integer(2).filter(|value| (1..=11).contains(value))?;
-            let name = record.string(3).filter(|value| !value.is_empty())?;
-            (record.integer(1) == Some(2)).then_some(DrawingPropertyValue::Units(units, name))
-        }
-        _ => None,
+        _ => match entry.status.use_flag(global_table) {
+            Some(UseFlag::Annotation) => DirectoryMetadataValidity::Canonical,
+            Some(UseFlag::Definition) => DirectoryMetadataValidity::Noncanonical,
+            _ => DirectoryMetadataValidity::Invalid,
+        },
     }
 }
 
-fn conflicting_drawing_property_forms(
-    record: &ParameterRecord,
-    form: i64,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &ParameterRecord>,
-    trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
-) -> bool {
-    let Some(groups) = trailing_pointer_analysis
-        .get(&record.directory_sequence)
-        .and_then(|analysis| match analysis {
-            TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-            _ => None,
-        })
-    else {
-        return false;
-    };
-    let mut values = groups
-        .properties()
-        .iter()
-        .copied()
-        .filter(|sequence| {
-            directory
-                .get(sequence)
-                .is_some_and(|entry| entry.entity_type == 406 && entry.form == form)
-        })
-        .filter_map(|sequence| records.get(&sequence))
-        .filter_map(|record| drawing_property_value(form, record));
-    let Some(first) = values.next() else {
-        return false;
-    };
-    values.any(|value| value != first)
-}
-
-/// Checks each view, drawing, and view relationship, and returns in
-/// `pending` the view and sheet records of those that it admits.
 pub(super) fn project(
     directory: &[DirectoryEntry],
     parameters: &[ParameterRecord],
@@ -212,16 +189,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let valid = if entry.form == 16 {
-            record.integer(1) == Some(2) && (2..=3).all(|index| record.number(index).is_some())
-        } else {
-            record.integer(1) == Some(2)
-                && record
-                    .integer(2)
-                    .is_some_and(|value| matches!(value, 1..=11))
-                && record.string(3).is_some_and(|value| !value.is_empty())
-        };
-        if valid {
+        if property_value(entry.form, record).is_some() {
             decoded.insert(entry.sequence);
         } else {
             super::push_entity_finding(
@@ -244,13 +212,11 @@ pub(super) fn project(
             );
             continue;
         };
+        let properties = attached_properties(trailing_pointer_analysis, record.directory_sequence);
         for form in [15, 16, 17] {
-            if conflicting_drawing_property_forms(
-                record,
-                form,
-                &entries,
-                &records,
-                trailing_pointer_analysis,
+            if matches!(
+                attached_property(properties, form, &entries, &records),
+                PropertyRead::Conflicting
             ) {
                 super::push_attributed_loss(
                     &mut losses,
@@ -297,8 +263,23 @@ pub(super) fn project(
                     })
             })
         });
-        if drawing_directory_valid(entry, global.global_table()) && views_valid && annotations_valid
+        let directory_validity = drawing_directory_validity(entry, global.global_table());
+        if directory_validity != DirectoryMetadataValidity::Invalid
+            && views_valid
+            && annotations_valid
         {
+            if directory_validity == DirectoryMetadataValidity::Noncanonical {
+                super::push_attributed_loss(
+                    &mut losses,
+                    entry,
+                    IgesLossCode::DirectoryMetadataNoncanonical,
+                    format_args!(
+                        "Directory D{} Type 404 uses noncanonical entity-use flag or display \
+                         fields; drawing retained",
+                        entry.sequence
+                    ),
+                );
+            }
             decoded.insert(entry.sequence);
         } else {
             super::push_entity_finding(
@@ -325,6 +306,7 @@ pub(super) fn project(
         let scale_valid = record
             .number_or(2, if entry.form == 0 { 1.0 } else { 0.0 })
             .is_some_and(|value| value.is_finite() && value > 0.0);
+        let mut noncanonical_clipping_planes = Vec::new();
         let form_valid = if entry.form == 0 {
             let transform_valid = if entry.transform == 0 {
                 true
@@ -335,14 +317,7 @@ pub(super) fn project(
                         .is_some_and(|target| target.entity_type == 124 && target.form == 0)
                 });
                 if target_valid {
-                    match entry_transform(
-                        entry,
-                        &entries,
-                        &records,
-                        global.length_factor_mm(),
-                        global.real_precision(),
-                        ctx,
-                    ) {
+                    match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
                         Ok(transform) => {
                             view_transforms.insert(entry.sequence, transform);
                             true
@@ -361,7 +336,14 @@ pub(super) fn project(
                     value == 0
                         || u32::try_from(value).ok().is_some_and(|sequence| {
                             entries.get(&sequence).is_some_and(|target| {
-                                clipping_plane_valid(target, global.global_table())
+                                match clipping_plane_validity(target, global.global_table()) {
+                                    DirectoryMetadataValidity::Canonical => true,
+                                    DirectoryMetadataValidity::Noncanonical => {
+                                        noncanonical_clipping_planes.push(sequence);
+                                        true
+                                    }
+                                    DirectoryMetadataValidity::Invalid => false,
+                                }
                             })
                         })
                 })
@@ -406,6 +388,18 @@ pub(super) fn project(
             && scale_valid
             && form_valid
         {
+            for plane_sequence in noncanonical_clipping_planes {
+                super::push_attributed_loss(
+                    &mut losses,
+                    entry,
+                    IgesLossCode::DirectoryMetadataNoncanonical,
+                    format_args!(
+                        "Directory D{} Type 410 clipping plane D{plane_sequence} entity-use flag \
+                         is not annotation; view retained",
+                        entry.sequence
+                    ),
+                );
+            }
             decoded.insert(entry.sequence);
         } else {
             super::push_entity_finding(
@@ -653,25 +647,16 @@ pub(super) fn project(
     Ok(ProjectionOutcome { decoded, losses })
 }
 
-/// The id of the neutral drawing record of the entity of Directory sequence
-/// `sequence`.
 fn drawing_id(sequence: u32) -> DrawingId {
     crate::ids::drawing(&crate::ids::Stem::directory(sequence))
 }
 
-/// The view frame of a Type 410 Form 0 view in model space.
 struct ViewFrame {
-    /// The view frame's z axis.
     direction: NonzeroVector<3>,
-    /// The view frame's x axis.
     x_direction: NonzeroVector<3>,
-    /// The model point at the view frame's origin, millimetres.
     origin: FinitePoint3,
 }
 
-/// The view frame of the model-to-view transformation `model_to_view`. The
-/// rows of its rotation are the view frame's x, y, and z axes in model space,
-/// and the z axis points toward the viewer.
 fn view_frame(model_to_view: Transform) -> Result<ViewFrame, &'static str> {
     const NO_FRAME: &str = "the model-to-view transformation gives no view frame";
     let [x_row, y_row, z_row] = model_to_view.affine_rows();
@@ -695,18 +680,11 @@ fn view_frame(model_to_view: Transform) -> Result<ViewFrame, &'static str> {
     })
 }
 
-/// A view or sheet record that waits for the entity budget that every other
-/// record leaves.
 pub(crate) struct PendingDrawing {
     drawing: Drawing,
-    /// Where the source states the record.
     provenance: cadmpeg_ir::SourceProvenance,
 }
 
-/// States each record of `pending` that the entity budget left by every other
-/// record admits, in order. Each record takes one entity and a refused one
-/// takes none, so once a view is refused every later record is refused too,
-/// and no stated sheet places a view whose record is not stated.
 pub(crate) fn admit(
     ir: &mut CadIr,
     pending: Vec<PendingDrawing>,
@@ -739,8 +717,6 @@ pub(crate) fn admit(
     }
 }
 
-/// The millimetre length of the drawing-space unit of each decoded Type 404
-/// drawing, by Directory sequence, or `None` where it does not resolve.
 fn drawing_units(
     directory: &[DirectoryEntry],
     drawings: &Drawings<'_>,
@@ -761,8 +737,6 @@ fn drawing_units(
         .collect()
 }
 
-/// The drawing unit of a view: the millimetre length of the one unit of the
-/// decoded drawings that place it.
 #[derive(Clone, Copy)]
 enum ViewUnit {
     Placed(f64),
@@ -770,8 +744,6 @@ enum ViewUnit {
     Unresolved,
 }
 
-/// The drawing unit of each decoded Type 410 view, from the decoded Type 404
-/// drawings that place it and their units `units`.
 fn view_units(
     directory: &[DirectoryEntry],
     records: &BTreeMap<u32, &ParameterRecord>,
@@ -813,7 +785,6 @@ fn view_units(
         .collect()
 }
 
-/// What a Type 410 view reads besides its own record.
 struct Views<'a> {
     decoded: &'a BTreeSet<u32>,
     transforms: &'a BTreeMap<u32, Transform>,
@@ -912,8 +883,6 @@ fn project_views(
     views
 }
 
-/// The scale of the view `entry`, whose stored scale is `stored` drawing
-/// units over model units, as sheet millimetres over view-frame millimetres.
 fn view_scale(
     entry: &DirectoryEntry,
     stored: f64,
@@ -965,16 +934,6 @@ fn view_scale(
     scale
 }
 
-/// What the drawing properties of one form that a drawing names state.
-enum PropertyRead<'r> {
-    Absent,
-    Value(DrawingPropertyValue<'r>),
-    Conflicting,
-    Unreadable,
-    PointersUnread,
-}
-
-/// What a Type 404 drawing reads besides its own record.
 struct Drawings<'a> {
     records: &'a BTreeMap<u32, &'a ParameterRecord>,
     entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
@@ -982,8 +941,6 @@ struct Drawings<'a> {
 }
 
 impl Drawings<'_> {
-    /// The property sequences that `record` names, or `None` where its
-    /// property pointers do not read.
     fn properties(&self, record: &ParameterRecord) -> Option<&[u32]> {
         match self
             .trailing_pointer_analysis
@@ -1003,42 +960,16 @@ impl Drawings<'_> {
         }
     }
 
-    /// What the drawing properties of form `form` that `record` names state.
-    /// A property that does not read is not a candidate, as in the native
-    /// drawing arena.
-    fn property<'r>(&'r self, record: &ParameterRecord, form: i64) -> PropertyRead<'r> {
-        let Some(properties) = self.properties(record) else {
-            return PropertyRead::PointersUnread;
-        };
-        let values = properties
-            .iter()
-            .filter(|sequence| {
-                self.entries
-                    .get(sequence)
-                    .is_some_and(|entry| entry.entity_type == 406 && entry.form == form)
-            })
-            .map(|sequence| {
-                self.records
-                    .get(sequence)
-                    .and_then(|record| drawing_property_value(form, record))
-            })
-            .collect::<Vec<_>>();
-        let mut valid = values.iter().flatten();
-        match (values.is_empty(), valid.next()) {
-            (true, _) => PropertyRead::Absent,
-            (false, None) => PropertyRead::Unreadable,
-            (false, Some(first)) => {
-                if valid.all(|value| value == first) {
-                    PropertyRead::Value(*first)
-                } else {
-                    PropertyRead::Conflicting
-                }
-            }
-        }
+    fn property(&self, record: &ParameterRecord, form: i64) -> Option<PropertyRead<'_>> {
+        let properties = self.properties(record)?;
+        Some(attached_property(
+            properties,
+            form,
+            self.entries,
+            self.records,
+        ))
     }
 
-    /// The millimetre length of the drawing-space unit of `record`: that of
-    /// its drawing-units property, or the model unit when it names none.
     fn unit_mm(
         &self,
         entry: &DirectoryEntry,
@@ -1047,8 +978,11 @@ impl Drawings<'_> {
         losses: &mut Vec<LossNote>,
     ) -> Option<f64> {
         let reason = match self.property(record, 17) {
-            PropertyRead::Absent => return Some(global.unit_mm()),
-            PropertyRead::Value(DrawingPropertyValue::Units(flag, name)) => {
+            Some(PropertyRead::Absent) => return Some(global.unit_mm()),
+            Some(PropertyRead::Value {
+                value: PropertyValue::Units(flag, name),
+                ..
+            }) => {
                 let factor = crate::global::drawing_unit_factor_mm(flag, name);
                 if factor.is_some() {
                     return factor;
@@ -1056,15 +990,15 @@ impl Drawings<'_> {
                 "the drawing-units property names no known unit; the view placements and the \
                  size are not stated"
             }
-            PropertyRead::Value(_) | PropertyRead::Unreadable => {
+            Some(PropertyRead::Value { .. } | PropertyRead::Unreadable) => {
                 "the drawing names no drawing-units property that reads; the view placements \
                  and the size are not stated"
             }
-            PropertyRead::Conflicting => {
+            Some(PropertyRead::Conflicting) => {
                 "the drawing names drawing-units properties that do not state one unit; the view \
                  placements and the size are not stated"
             }
-            PropertyRead::PointersUnread => {
+            None => {
                 "the property pointers of the drawing do not read; the view placements, the size, \
                  and the name are not stated"
             }
@@ -1079,8 +1013,6 @@ impl Drawings<'_> {
     }
 }
 
-/// Builds the sheet record of each decoded Type 404 drawing, whose drawing
-/// unit `units` gives, into `pending`.
 fn project_sheets(
     directory: &[DirectoryEntry],
     drawings: &Drawings<'_>,
@@ -1164,7 +1096,10 @@ fn project_sheets(
             );
         }
         let size = match drawings.property(record, 16) {
-            PropertyRead::Value(DrawingPropertyValue::Size(size)) => unit.and_then(|factor| {
+            Some(PropertyRead::Value {
+                value: PropertyValue::Size(size),
+                ..
+            }) => unit.and_then(|factor| {
                 let [width, height] = size.get();
                 let (width, height) = (width * factor, height * factor);
                 let size = PositiveLength::new(width)
@@ -1199,9 +1134,10 @@ fn project_sheets(
             }),
         );
         drawing.name = match drawings.property(record, 15) {
-            PropertyRead::Value(DrawingPropertyValue::Name(name)) => {
-                Some(String::from_utf8_lossy(name).into_owned())
-            }
+            Some(PropertyRead::Value {
+                value: PropertyValue::Name(name),
+                ..
+            }) => Some(String::from_utf8_lossy(name).into_owned()),
             _ => None,
         };
         drawing.native_ref = Some(super::entity_record(entry.sequence));

@@ -49,7 +49,7 @@ pub(crate) fn synthetic_rgba_protein_zip(
     appearances: &[(&str, &str, [f64; 4])],
     materials: &[(&str, &str, &str, &str, f64)],
 ) -> Vec<u8> {
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut records: Vec<Vec<u8>> = Vec::new();
     for (guid, name, rgba) in appearances {
         let mut rec = Vec::new();
@@ -159,7 +159,7 @@ pub(crate) fn synthetic_rgba_f3d_with_maps(
     owners: &[RgbaOwnerSpec<'_>],
     protein_zip: &[u8],
 ) -> Vec<u8> {
-    let version = crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION;
+    let version = cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_VERSION;
     synthetic_rgba_f3d_with_owner_version(version, maps, owners, protein_zip)
 }
 
@@ -185,13 +185,13 @@ pub(crate) fn synthetic_rgba_f3d_with_owner_members(
         GENERATED_BODY_MAP_ZERO_PREFIX_LEN, SNAPSHOT_BODY_LIST_TYPE_GUID,
         SNAPSHOT_BODY_MAP_CARRIER_TYPE_GUID,
     };
-    use crate::records::entity_header::DESIGN_MODULE_BODY;
-    use crate::records::presentation::{
+    use crate::test_support::{indexed_header, lp_ascii, lp_utf16, push_reference_u64};
+    use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_BODY;
+    use cadmpeg_f3d_native::records::presentation::{
         APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_TYPE_GUID,
         BODY_SCENE_NODE_TYPE_GUID, BODY_SCENE_NODE_TYPE_VERSION, BREP_CONTAINER_TYPE_GUID,
         BREP_CONTAINER_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
     };
-    use crate::test_support::{indexed_header, lp_ascii, lp_utf16, push_reference_u64};
 
     let mut bulk = Vec::new();
     let mut records = Vec::new();
@@ -303,7 +303,10 @@ pub(crate) fn synthetic_rgba_f3d_with_owner_members(
         for (target, guid) in listed
             .iter()
             .map(|body| (*body, BODY_PRESENTATION_TYPE_GUID))
-            .chain([(40, crate::records::body_ownership::COMPONENT_GUID)])
+            .chain([(
+                40,
+                cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
+            )])
         {
             bulk.push(1);
             bulk.extend_from_slice(&target.to_le_bytes());
@@ -368,15 +371,15 @@ pub(crate) fn synthetic_rgba_f3d_with_owner_members(
                 &scope_entities,
             ),
             (
-                crate::records::presentation::BROWSER_NODE_TYPE_GUID,
-                crate::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
-                crate::records::presentation::BROWSER_NODE_TYPE_VERSION,
+                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
+                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
                 "Fusion",
                 &node_entities,
             ),
             (
-                crate::records::body_ownership::COMPONENT_GUID,
-                crate::records::body_ownership::CONTAINER_BASE_GUID,
+                cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
+                cadmpeg_f3d_native::records::body_ownership::CONTAINER_BASE_GUID,
                 1,
                 DESIGN_MODULE_BODY,
                 &component_entities,
@@ -392,7 +395,7 @@ pub(crate) fn synthetic_rgba_f3d_with_owner_members(
         &records,
     );
 
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let smbh = crate::test_support::smbh_geometry_fixture::synthetic_two_body_smbh([42, 43]);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);

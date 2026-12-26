@@ -7,11 +7,6 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-/// Desktop salvage ceilings for fuzz wrappers.
-///
-/// `DecodePolicy::service()` lowers the input, decompression, retained-byte
-/// and entity ceilings 8–16× and halves the recursion depth, which would
-/// silently shrink coverage. Wrappers must not copy that profile.
 fn fuzz_policy() -> DecodePolicy {
     DecodePolicy::default()
 }
@@ -56,12 +51,6 @@ pub fn record_tables(data: &[u8]) {
         let Some(bulk_source) = source.child(source.start() + split, source.end()) else {
             return;
         };
-        // The bulk framing reads the version from the input's first byte. Nothing
-        // stands in for an input that states no byte: it leaves the way every
-        // other input this wrapper cannot carry further leaves. `parse_meta_tables`
-        // above refuses a body shorter than its prefix, so no input reaches this
-        // guard without a first byte -- which is what the substituted version
-        // stood in for.
         let Some(&version) = data.first() else {
             return;
         };

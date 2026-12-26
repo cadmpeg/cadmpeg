@@ -36,7 +36,6 @@ fn wire(text: String) -> String {
     .unwrap()
 }
 
-/// Requires the read of `text` to be refused for an expression past its bound.
 fn refused_past_the_expression_bound(text: &str) {
     let read = read_expression(text);
     assert!(
@@ -45,7 +44,6 @@ fn refused_past_the_expression_bound(text: &str) {
     );
 }
 
-/// `depth - 1` negations of a leaf: a tree `depth` levels deep.
 fn negations(depth: usize) -> String {
     wire(format!("{}1", "-".repeat(depth - 1)))
 }
@@ -57,7 +55,6 @@ fn an_expression_reads_to_its_bound() {
     refused_past_the_expression_bound(&negations(MAX_EXPRESSION_DEPTH + 1));
 }
 
-/// Flat text of `operands` operands joined by `mark`.
 fn chained(operand: &str, mark: &str, operands: usize) -> String {
     wire(vec![operand; operands].join(&format!(" {mark} ")))
 }
@@ -71,7 +68,6 @@ const CHAINS: [(&str, &str); 6] = [
     ("true", "or"),
 ];
 
-/// Runs `test` on a thread whose stack is 256 KiB.
 fn on_a_small_stack(test: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
         .stack_size(256 << 10)
@@ -81,9 +77,6 @@ fn on_a_small_stack(test: impl FnOnce() + Send + 'static) {
         .unwrap();
 }
 
-/// A chain is one node, so a chain of any length is two levels deep; a long
-/// one reads, prints the same text, clones, compares, and drops on a small
-/// stack.
 #[test]
 fn a_long_chain_is_two_levels_deep() {
     on_a_small_stack(|| {
@@ -98,8 +91,6 @@ fn a_long_chain_is_two_levels_deep() {
     });
 }
 
-/// `calls` calls nested down to `1`, each holding one operator of every
-/// precedence: each call adds six levels to the tree.
 fn mixed(calls: usize) -> String {
     let mut text = "1".to_owned();
     for _ in 0..calls {
@@ -108,8 +99,6 @@ fn mixed(calls: usize) -> String {
     wire(text)
 }
 
-/// The deepest mixed form reads, prints, clones, compares, and drops on a
-/// small stack, and one call more is refused.
 #[test]
 fn a_mixed_expression_reads_to_the_bound_on_a_small_stack() {
     on_a_small_stack(|| {
@@ -125,7 +114,6 @@ fn a_mixed_expression_reads_to_the_bound_on_a_small_stack() {
     });
 }
 
-/// The binary operators by precedence, from the tightest to the loosest.
 const LADDER: [&[Operator]; 6] = [
     &[Operator::Binary(BinaryOp::Power)],
     &[Operator::Mul(MulOp::Multiply), Operator::Mul(MulOp::Divide)],
@@ -142,10 +130,6 @@ const LADDER: [&[Operator]; 6] = [
     &[Operator::Or],
 ];
 
-/// Nests `inner` one level in a call or an `if`, at a random argument, then
-/// applies, each with odds of three in four, one operator of every
-/// precedence, from the tightest to the loosest, with the nested tree on a
-/// random side and a leaf on the other.
 fn wrapped(
     choices: &mut Choices,
     leaves: &[Node<ParameterRef>],
@@ -180,8 +164,6 @@ fn wrapped(
     node
 }
 
-/// Generated trees of mixed precedence read back to the same tree up to the
-/// bound on a small stack. A deeper tree writes, and its text is refused.
 #[test]
 fn mixed_trees_read_back_to_the_bound_on_a_small_stack() {
     on_a_small_stack(|| {
@@ -210,8 +192,6 @@ fn mixed_trees_read_back_to_the_bound_on_a_small_stack() {
     });
 }
 
-/// The deepest of `nested` that the document's depth bound admits reads,
-/// writes back its bytes, clones, and compares, and the next one is refused.
 fn nests_to_the_document_bound<T>(nested: impl Fn(usize) -> String)
 where
     T: Serialize + DeserializeOwned + Clone + PartialEq + Debug,

@@ -1,81 +1,110 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The radius of a blend along one straight edge between two planes, from the
-//! rails of the blend. Each rail lies in one of the planes, and its distance
-//! from the edge is the radius times a factor that the angle between the planes
-//! gives. The radius is thus linear along the edge exactly where the distance
-//! is.
+//! The radius of a blend along the edge that it replaced, from the rails of the
+//! blend: its borders with the two faces beside the edge.
+//!
+//! The faces beside the edge have the same section everywhere along it: two
+//! planes, a plane and a cylinder, or two cylinders along a straight edge, and
+//! two faces about one axis along an arc. Each point of a rail then gives the
+//! radius there by itself, and the proof compares that radius with the position
+//! along the edge.
 
 #[cfg(test)]
 mod tests;
+
+mod edge;
+mod law;
+mod profile;
+mod replaced;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::ResourceLimit;
 
+pub use self::edge::BlendEdge;
+use self::edge::Section;
+use self::law::Fit;
+use self::profile::{Measured, Profile, Rail, Rails};
 use super::admission::EvaluationAdmission;
 use super::decode::curve_point_solved;
 use super::finite_or_refusal;
+use crate::design::ops::shared::Interpolation;
 use crate::document::Topology;
-use crate::geometry::analytic::PlaneSurface;
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::ids::{CurveId, EdgeId, FaceId};
-use crate::math::{Point3, Vector3};
+use crate::math::{interpolate, Point3};
 use crate::topology::EdgeCarrier;
 
-/// The steps between the samples of a rail.
 const STEPS: u8 = 16;
 
-/// The least change of a rail's distance from its edge that tells a linear law
-/// from a smooth one, in multiples of the resolution.
-const LEAST_CHANGE: f64 = 100.0;
-
-/// How far from one the absolute cosine of the normals of two planes that meet
-/// in an edge is at the least.
-const ACROSS: f64 = 1.0e-8;
-
-/// A straight edge by its two ends.
-#[derive(Debug, Clone, Copy)]
-pub struct StraightEdge {
-    start: Point3,
-    end: Point3,
+/// The radius that a blend proves along its edge or chain.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProvenRadius {
+    /// How the radius runs over the length from the start to the end.
+    pub law: Interpolation,
+    /// The radius at the start and at the end, where the rails tell the sides
+    /// of the two faces that the blend lies on.
+    pub ends: Option<[f64; 2]>,
 }
 
-impl StraightEdge {
-    /// The straight edge from `start` to `end`, where it has a length.
+/// Why a blend proves no law.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unproven {
+    /// The edge or chain is closed.
+    ClosedEdge,
+    /// The edge is not a line or an arc between two points.
+    EdgeUnread,
+    /// An edge of the chain does not begin where the edge before it ends.
+    BrokenChain,
+    /// The blend does not end at one planar face at each end of the edge.
+    EndUnread,
+    /// No blend face has a bounded curve on each of two faces that hold the
+    /// edge and have one section along it.
+    NoRails,
+    /// The blend has rails along both arcs that join the ends of the edge on
+    /// its circle.
+    BothArcs,
+    /// The rails do not tell a ball that touches both faces.
+    NoBall,
+    /// The rails do not reach both ends of the edge.
+    RailsStopShort,
+    /// The radius does not change along the edge.
+    OneRadius,
+    /// The radius fits no law that the design layer states.
+    OtherLaw,
+    /// The radii of two edges of a chain differ where the edges meet, or the
+    /// radius does not follow one law over the whole chain.
+    ChainLaw,
+}
+
+impl Unproven {
+    /// The reason in words.
     #[must_use]
-    pub fn new(start: Point3, end: Point3) -> Option<Self> {
-        let length = start.distance(end);
-        (length.is_finite() && length > 0.0).then_some(Self { start, end })
-    }
-
-    fn length(self) -> f64 {
-        self.start.distance(self.end)
-    }
-
-    /// How far along the edge `point` lies, and how far from its line.
-    fn place(self, point: Point3) -> (f64, f64) {
-        let along = self.end.vector_from(self.start);
-        let along = along.scale(self.length().recip());
-        let offset = point.vector_from(self.start);
-        let station = offset.dot(along);
-        (station, (offset - along.scale(station)).norm())
-    }
-
-    fn lies_in(self, plane: &PlaneSurface, resolution: f64) -> bool {
-        let normal = *plane.frame().axis().as_raw();
-        let origin = plane.origin().get();
-        [self.start, self.end]
-            .into_iter()
-            .all(|point| point.vector_from(origin).dot(normal).abs() <= resolution)
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::ClosedEdge => "the edge is closed and has no end",
+            Self::EdgeUnread => "the edge is not a line or an arc between two points",
+            Self::BrokenChain => "the edges do not follow each other",
+            Self::EndUnread => "the blend does not end at one planar face at each end of the edge",
+            Self::NoRails => "the blend has no border on two faces of one section along the edge",
+            Self::BothArcs => "the blend runs along both arcs between the ends of the edge",
+            Self::NoBall => "no ball touches both faces at the borders of the blend",
+            Self::RailsStopShort => "the borders of the blend do not reach both ends of the edge",
+            Self::OneRadius => "the radius of the blend does not change",
+            Self::OtherLaw => "the radius of the blend is neither linear nor smooth",
+            Self::ChainLaw => "the radius of the blend does not follow one law over the chain",
+        }
     }
 }
+
+/// What the rails of a blend show: a radius, or why there is none.
+pub type Proof = Result<ProvenRadius, Unproven>;
 
 /// The boundaries of the faces of a geometry.
 #[derive(Debug)]
 pub struct BlendRails<'a> {
     edges: HashMap<&'a FaceId, Vec<&'a EdgeId>>,
     beside: HashMap<&'a EdgeId, HashSet<&'a FaceId>>,
-    planes: HashMap<&'a FaceId, PlaneSurface>,
+    surfaces: HashMap<&'a FaceId, &'a SolvedSurfaceGeometry>,
     carriers: HashMap<&'a EdgeId, &'a EdgeCarrier>,
     curves: HashMap<&'a CurveId, &'a SolvedCurveGeometry>,
 }
@@ -100,15 +129,12 @@ impl<'a> BlendRails<'a> {
         let surfaces = geometry
             .surfaces
             .iter()
-            .filter_map(|surface| match surface.geometry.solved()? {
-                SolvedSurfaceGeometry::Plane(plane) => Some((&surface.id, *plane)),
-                _ => None,
-            })
+            .filter_map(|surface| Some((&surface.id, surface.geometry.solved()?)))
             .collect::<HashMap<_, _>>();
         Self {
             edges,
             beside,
-            planes: geometry
+            surfaces: geometry
                 .faces
                 .iter()
                 .filter_map(|face| Some((&face.id, *surfaces.get(&face.surface)?)))
@@ -138,74 +164,178 @@ impl<'a> BlendRails<'a> {
             .collect()
     }
 
-    /// The plane of `face`, where it is planar.
-    #[must_use]
-    pub fn plane(&self, face: &FaceId) -> Option<&PlaneSurface> {
-        self.planes.get(face)
-    }
-
-    /// Whether the rails of `blends` prove that the radius along the whole of
-    /// `edge` is linear and not even. Two lengths within `resolution` of each
-    /// other are equal.
+    /// The radius that the rails of `blends` prove along the whole of `edge`.
+    /// Two lengths within `resolution` of each other are equal.
     ///
     /// # Errors
     ///
     /// Returns the resource limit that the evaluation of a rail reaches.
-    pub fn prove_linear_radius<'f>(
+    pub fn prove<'f>(
         &self,
-        blends: impl Iterator<Item = &'f FaceId>,
-        edge: StraightEdge,
+        blends: impl IntoIterator<Item = &'f FaceId>,
+        edge: BlendEdge,
         resolution: f64,
-    ) -> Result<bool, ResourceLimit> {
-        let places = self.distances(blends, edge, resolution)?;
-        Ok(is_linear(&places, edge.length(), resolution))
+    ) -> Result<Proof, ResourceLimit> {
+        let shown = self.show(blends, edge, resolution)?;
+        Ok(shown.map(|shown| shown.radius))
     }
 
-    /// The places of the samples of the rails of those of `blends` that lie
-    /// between two planes that meet in `edge`. Empty where a rail has no
-    /// bounded curve.
-    fn distances<'f>(
+    /// The linear radius that the rails of `blends` prove over the whole length
+    /// of the chain of `edges`. Each edge proves a linear radius by itself, the
+    /// radii agree where two edges meet, and all lie on one line. A smooth
+    /// radius over several edges is not smooth over each, so a chain of more
+    /// than one edge proves none.
+    ///
+    /// # Errors
+    ///
+    /// Returns the resource limit that the evaluation of a rail reaches.
+    pub fn prove_chain(
         &self,
-        blends: impl Iterator<Item = &'f FaceId>,
-        edge: StraightEdge,
+        blends: &[&FaceId],
+        edges: &[BlendEdge],
         resolution: f64,
-    ) -> Result<Vec<(f64, f64)>, ResourceLimit> {
+    ) -> Result<Proof, ResourceLimit> {
+        if let [edge] = edges {
+            return self.prove(blends.iter().copied(), *edge, resolution);
+        }
+        let chain = match run(edges, resolution) {
+            Ok(chain) => chain,
+            Err(unproven) => return Ok(Err(unproven)),
+        };
         let mut places = Vec::new();
+        let mut length = 0.0;
+        let mut before: Option<f64> = None;
+        for edge in chain {
+            let shown = match self.show(blends.iter().copied(), edge, resolution)? {
+                Ok(shown) => shown,
+                Err(unproven) => return Ok(Err(unproven)),
+            };
+            let (Some([start, end]), Some(to_radius)) =
+                (shown.radius.ends, shown.measured.to_radius)
+            else {
+                return Ok(Err(Unproven::NoBall));
+            };
+            let joined = before.is_none_or(|before| (before - start).abs() <= resolution);
+            if shown.radius.law != Interpolation::Linear || !joined {
+                return Ok(Err(Unproven::ChainLaw));
+            }
+            let measured = shown.measured.places.into_iter();
+            places.extend(measured.map(|(at, measure)| (length + at, measure * to_radius)));
+            length += shown.length;
+            before = Some(end);
+        }
+        let law = Fit::new(&places, length, resolution).and_then(|fit| fit.law(resolution));
+        Ok(match law {
+            Ok((Interpolation::Linear, ends)) => Ok(ProvenRadius {
+                law: Interpolation::Linear,
+                ends: Some(ends),
+            }),
+            _ => Err(Unproven::ChainLaw),
+        })
+    }
+
+    fn show<'f>(
+        &self,
+        blends: impl IntoIterator<Item = &'f FaceId>,
+        edge: BlendEdge,
+        resolution: f64,
+    ) -> Result<Result<Shown, Unproven>, ResourceLimit> {
+        let (section, rails) = match self.sampled(blends, edge, resolution)? {
+            Ok(sampled) => sampled,
+            Err(unproven) => return Ok(Err(unproven)),
+        };
+        let Some(measured) = rails.measure(resolution) else {
+            return Ok(Err(Unproven::NoBall));
+        };
+        let length = section.length();
+        let law =
+            Fit::new(&measured.places, length, resolution).and_then(|fit| fit.law(resolution));
+        Ok(law.map(|(law, ends)| Shown {
+            radius: ProvenRadius {
+                law,
+                ends: measured
+                    .to_radius
+                    .map(|factor| ends.map(|measure| measure * factor)),
+            },
+            measured,
+            length,
+        }))
+    }
+
+    fn sampled<'f>(
+        &self,
+        blends: impl IntoIterator<Item = &'f FaceId>,
+        edge: BlendEdge,
+        resolution: f64,
+    ) -> Result<Result<(Section, Rails), Unproven>, ResourceLimit> {
+        let Some(section) = edge.section(None) else {
+            return Ok(Err(Unproven::EdgeUnread));
+        };
+        let mut found = Vec::new();
         for blend in blends {
-            let rails = self.rails(blend, edge, resolution);
-            let across = rails.iter().any(|(_, one)| {
+            let rails = self.rails(blend, &section, resolution);
+            let across = rails.iter().any(|(_, _, one)| {
                 rails
                     .iter()
-                    .any(|(_, other)| one.dot(*other).abs() < 1.0 - ACROSS)
+                    .any(|(_, _, other)| one.crosses(*other, section.edge()))
             });
             if !across {
                 continue;
             }
-            for (rail, _) in rails {
+            for (rail, surface, _) in rails {
                 let Some(points) = self.samples(rail)? else {
-                    return Ok(Vec::new());
+                    return Ok(Err(Unproven::NoRails));
                 };
-                places.extend(points.into_iter().map(|point| edge.place(point)));
+                found.push((surface, points));
             }
         }
-        Ok(places)
+        if found.is_empty() {
+            return Ok(Err(Unproven::NoRails));
+        }
+        let points = found.iter().map(|(_, points)| points.as_slice());
+        let section = match edge.section_beside(&points.collect::<Vec<_>>()) {
+            Ok(section) => section,
+            Err(unproven) => return Ok(Err(unproven)),
+        };
+        let along = |rail: &Rail| {
+            let inside = resolution..section.length() - resolution;
+            rail.samples
+                .iter()
+                .any(|sample| inside.contains(&sample.station))
+        };
+        let rails = found
+            .into_iter()
+            .map(|(surface, points)| {
+                Some(Rail {
+                    profile: section.profile_through_edge(surface, resolution)?,
+                    samples: points
+                        .into_iter()
+                        .map(|point| section.sample(point))
+                        .collect(),
+                })
+            })
+            .filter(|rail| rail.as_ref().is_none_or(along))
+            .collect::<Option<Vec<_>>>();
+        let rails = rails.and_then(|rails| Rails::new(rails, section.edge()));
+        Ok(rails.map(|rails| (section, rails)).ok_or(Unproven::NoRails))
     }
 
-    /// The edges between `blend` and a plane through `edge`, each with the
-    /// normal of that plane.
     fn rails(
         &self,
         blend: &FaceId,
-        edge: StraightEdge,
+        section: &Section,
         resolution: f64,
-    ) -> Vec<(&'a EdgeId, Vector3)> {
+    ) -> Vec<(&'a EdgeId, &'a SolvedSurfaceGeometry, Profile)> {
         let edges = self.edges.get(blend).into_iter().flatten();
         edges
             .filter_map(|&rail| {
                 let mut others = self.beside.get(rail)?.iter().filter(|face| **face != blend);
-                let plane = self.planes.get(others.next()?)?;
-                (others.next().is_none() && edge.lies_in(plane, resolution))
-                    .then(|| (rail, *plane.frame().axis().as_raw()))
+                let surface = *self.surfaces.get(others.next()?)?;
+                if others.next().is_some() {
+                    return None;
+                }
+                let profile = section.profile_through_edge(surface, resolution)?;
+                Some((rail, surface, profile))
             })
             .collect()
     }
@@ -221,10 +351,13 @@ impl<'a> BlendRails<'a> {
         let mut points = Vec::new();
         for step in 0..=STEPS {
             let fraction = f64::from(step) / f64::from(STEPS);
+            let Some(parameter) = interpolate(start, end, fraction) else {
+                return Ok(None);
+            };
             let point = finite_or_refusal(curve_point_solved(
                 EvaluationAdmission::Standard,
                 curve,
-                start + (end - start) * fraction,
+                parameter.get(),
             ))?;
             let Some(point) = point else {
                 return Ok(None);
@@ -235,23 +368,37 @@ impl<'a> BlendRails<'a> {
     }
 }
 
-/// Whether the distances of `places` run linearly, and not evenly, along the
-/// whole of an edge of `length`.
-fn is_linear(places: &[(f64, f64)], length: f64, resolution: f64) -> bool {
-    let by_station = |one: &&(f64, f64), other: &&(f64, f64)| one.0.total_cmp(&other.0);
-    let (Some(&first), Some(&last)) = (
-        places.iter().min_by(by_station),
-        places.iter().max_by(by_station),
-    ) else {
-        return false;
+struct Shown {
+    radius: ProvenRadius,
+    measured: Measured,
+    length: f64,
+}
+
+fn middle(points: &[Point3]) -> Option<Point3> {
+    points.get(points.len() / 2).copied()
+}
+
+fn run(edges: &[BlendEdge], resolution: f64) -> Result<Vec<BlendEdge>, Unproven> {
+    let touch = |one: Point3, other: Point3| one.distance(other) <= resolution;
+    let [first, second, rest @ ..] = edges else {
+        return Err(Unproven::EdgeUnread);
     };
-    if first.0 > resolution || last.0 < length - resolution {
-        return false;
+    let onward = touch(first.end(), second.start()) || touch(first.end(), second.end());
+    let mut last = if onward { *first } else { first.reversed() };
+    let start = last.start();
+    let mut chain = vec![last];
+    for edge in std::iter::once(second).chain(rest) {
+        last = if touch(last.end(), edge.start()) {
+            *edge
+        } else if touch(last.end(), edge.end()) {
+            edge.reversed()
+        } else {
+            return Err(Unproven::BrokenChain);
+        };
+        chain.push(last);
     }
-    let slope = (last.1 - first.1) / (last.0 - first.0);
-    (last.1 - first.1).abs() >= LEAST_CHANGE * resolution
-        && places.iter().all(|(station, distance)| {
-            let linear = first.1 + slope * (station - first.0);
-            (distance - linear).abs() <= resolution
-        })
+    if touch(last.end(), start) {
+        return Err(Unproven::ClosedEdge);
+    }
+    Ok(chain)
 }

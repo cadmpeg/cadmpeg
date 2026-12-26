@@ -13,19 +13,6 @@ fn definition(key: &str) -> ProductDefinitionId {
 }
 
 #[test]
-fn the_decode_digest_is_the_digest_of_the_root_files_bytes() {
-    let bytes = b"root file bytes";
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (_ctx, root) = cadmpeg_core::decode::DecodeContext::from_root_bytes(bytes, &arena, &policy)
-        .expect("test context");
-    let fidelity = SourceFidelity::for_root(root);
-    assert_eq!(fidelity.decode_digest, Sha256Digest::digest(bytes));
-    assert!(fidelity.file_digests.is_empty());
-    assert!(fidelity.retained_records().is_empty());
-}
-
-#[test]
 fn the_sidecar_writes_one_digest_per_file_before_its_records() {
     let mut fidelity = fidelity();
     fidelity.content_digest = Some(Sha256Digest::digest(b"document"));

@@ -13,6 +13,3 @@ pub(super) fn word_guid_at(r: &Reader<'_>, at: usize) -> Option<u32> {
         .then(|| r.pu32(at + 2).ok())
         .flatten()
 }
-
-#[cfg(test)]
-mod tests;

@@ -9,8 +9,6 @@ use crate::StepSchema;
 use super::round_trips::wire_body_ir;
 use crate::test_support::exchange::written_step;
 
-/// One coloured wire body per cube edge, in arena order, with red channels
-/// 0.1, 0.2, ... so each style's `COLOUR_RGB` names its body.
 fn coloured_wire_bodies_ir(count: usize) -> CadIr {
     use cadmpeg_ir::ids::{BodyId, RegionId, ShellId};
 

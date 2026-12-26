@@ -29,7 +29,7 @@ fn a_parameter_fit_and_its_mate_state_the_other_zone() {
         assert!(
             !findings
                 .iter()
-                .any(|finding| finding.message.contains("the same zone")),
+                .any(|finding| finding.rule.as_str() == "design.parameter-fit-mate-state-same-zone"),
             "{findings:#?}"
         );
     }
@@ -38,6 +38,6 @@ fn a_parameter_fit_and_its_mate_state_the_other_zone() {
         let mut bore = parameter("bore", ValueKind::Quantity(Quantity::LENGTH));
         bore.tolerance = Some(fit(zone, Some(zone)));
         ir.design.parameters.push(bore);
-        assert_finding(&ir, "parameter's fit and its mate state the same zone");
+        assert_finding(&ir, "design.parameter-fit-mate-state-same-zone");
     }
 }

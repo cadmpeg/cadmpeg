@@ -22,8 +22,6 @@ pub fn surface_record(head: &str, tokens: Vec<Token>) -> Record {
     record(1, &format!("{head}-surface"), tokens)
 }
 
-/// Runs one framing function over `bytes` with the service decode policy and
-/// reports its failure as a stream error.
 fn framed(
     bytes: &[u8],
     start: usize,
@@ -81,6 +79,33 @@ pub fn frame_history(
     framed(bytes, start, |ctx| {
         crate::sab::frame_history(ctx, bytes, start, limit, width, None)
     })
+}
+
+fn name_chain(bytes: &mut Vec<u8>, chain: &[&str]) {
+    for (index, part) in chain.iter().enumerate() {
+        let tag = if index + 1 == chain.len() { 0x0d } else { 0x0e };
+        bytes.extend_from_slice(&[tag, u8::try_from(part.len()).expect("a short name")]);
+        bytes.extend_from_slice(part.as_bytes());
+    }
+}
+
+/// The framed history record with name `chain` and entity `references`,
+/// wrapped by the `End-of-ASM-History-Section` chain when `wrapped`.
+pub fn framed_history_record(wrapped: bool, chain: &[&str], references: &[i64]) -> Record {
+    let mut bytes = Vec::new();
+    if wrapped {
+        name_chain(&mut bytes, &["End", "of", "ASM", "History", "Section"]);
+    }
+    name_chain(&mut bytes, chain);
+    for reference in references {
+        bytes.push(0x0c);
+        bytes.extend_from_slice(&reference.to_le_bytes());
+    }
+    bytes.push(0x11);
+    let mut records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight)
+        .expect("a generated history record frames");
+    assert_eq!(records.len(), 1);
+    records.remove(0)
 }
 
 /// Byte offsets of payload tokens with `tag` inside one framed record.

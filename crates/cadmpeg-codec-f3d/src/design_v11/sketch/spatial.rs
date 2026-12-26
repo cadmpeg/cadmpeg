@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The spatial sketches (§6.1), in the coordinates of their definition.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::construction::ScalarDimension;
@@ -11,33 +11,31 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
 use cadmpeg_ir::design::ids::SpatialSketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{
-    BoundedCurve, DistanceAxis, EntityDefinition, EntityForm, Operand, SketchConstraint,
-    SketchEntity, SketchRelation, SketchSolve, Spatial, SpatialCurve, SpatialSketch,
+    BoundedCurve, DistanceAxis, EntityDefinition, EntityForm, Operand, SketchEntity, SketchSolve,
+    Spatial, SpatialCurve, SpatialSketch,
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
+use cadmpeg_ir::design::stated_relation::{
+    CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement, StoredOperand,
+};
+use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve};
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 
-use super::relations::{native_operands, qualified, stored_options, Value};
-use super::{Records, Scope, Sketches, SpatialRecords as Stored};
+use super::relations::{qualified, stored_options};
+use super::{dimension, Scope, Sketches, SpatialRecords as Stored};
 use crate::design::sketches::{
-    SpatialSketchConstraintDefinition as Kind, SpatialSketchEntity,
-    SpatialSketchGeometry as Geometry,
+    SpatialSketchConstraintDefinition as Kind, SpatialSketchGeometry as Geometry,
 };
 use crate::loss::F3dLossCode;
-use cadmpeg_core::collections::unique_values;
+use cadmpeg_core::decode::unique_index;
 
-/// State `stored` as the sketch of `owner`, a selection of its records
-/// anchored at `at`. A dimension binds the design parameter of the scope that
-/// has its id and quantity.
 pub(super) fn restate(
     owner: &FeatureId,
     stored: &Stored<'_>,
@@ -104,60 +102,79 @@ pub(super) fn restate(
         });
     }
     derived.charge(&record.id.to_string(), losses);
-    let states = unique_values(
-        stored
+    let mut places = Places {
+        classes: stored
             .entities
             .iter()
-            .filter_map(|entity| Some((entity.native_ref.as_deref()?, *entity))),
-    );
+            .filter_map(|entity| Some((entity.id(), class(&entity.geometry)?)))
+            .collect(),
+        records: unique_index(
+            stored
+                .entities
+                .iter()
+                .filter_map(|entity| Some((entity.native_ref.as_deref()?, entity.id()))),
+        ),
+        line_ends: line_ends(stored, scope),
+    };
     for constraint in &stored.constraints {
         let kind = &constraint.definition;
-        let typed = SpatialSketchConstraintId::mint(constraint.id.as_str())
-            .ok()
-            .map(|id| {
-                let measured = measure(kind, scope.records);
-                let value = measured.and_then(|(parameter, quantity)| {
-                    let bound = scope.parameters.iter().any(|candidate| {
-                        &candidate.id == parameter
-                            && candidate.kind == Some(ValueKind::Quantity(quantity))
-                    });
-                    if bound {
-                        return Some((quantity, Value::Parameter(parameter.clone())));
-                    }
-                    losses.push(F3dLossCode::DesignSketchDimensionUnbound.note(format!(
-                        "spatial sketch dimension {} binds no design parameter of its scope; it states the value its parameter record stores, or no value",
-                        constraint.id
-                    )));
-                    let stored = scope.records.stored_value(parameter, quantity)?;
-                    Some((quantity, Value::Stored(stored)))
-                });
-                (id, value)
-            });
-        let relation = typed
+        let (name, stated) = stated(kind);
+        let id = SpatialSketchConstraintId::mint(constraint.id.as_str()).ok();
+        let measured = id.as_ref().and_then(|_| {
+            let parameter = kind.parameter()?;
+            let quantity = match kind {
+                Kind::Native { .. } => scope.records.stored_quantity(parameter)?,
+                _ => stated.quantity().unwrap_or(Quantity::LENGTH),
+            };
+            Some((parameter, quantity))
+        });
+        let reference = constraint.driving == Some(false);
+        let value = measured.and_then(|(parameter, quantity)| {
+            let (bound, value) = dimension(parameter, quantity, reference, owner, scope, out);
+            if !bound {
+                losses.push(F3dLossCode::DesignSketchDimensionUnbound.note(format!(
+                    "spatial sketch dimension {} binds no design parameter of its scope; it states the value its parameter record stores, or no value",
+                    constraint.id
+                )));
+            }
+            value
+        });
+        let typed = id
             .as_ref()
-            .and_then(|(_, value)| relation(kind, value.as_ref().map(|(_, value)| value)));
-        if relation.is_none() {
+            .and_then(|_| stated.typed(&mut places, value.as_ref(), reference));
+        if typed.is_none() {
             losses.push(F3dLossCode::DesignSketchRelationNative.note(format!(
                 "spatial sketch relation {} has no typed relation of its operands and value; it states its native kind",
                 constraint.id
             )));
         }
-        let Some((id, value)) = typed else {
+        if typed == Some(Statement::OnePoint) {
+            losses.push(F3dLossCode::DesignSketchRelationSinglePoint.note(format!(
+                "spatial sketch relation {} names one point for all operands; the point states the coincidence, and the design holds no relation record for it",
+                constraint.id
+            )));
+        }
+        let Some(id) = id else {
             continue;
         };
-        out.spatial_constraints.push(SketchConstraint {
-            id,
-            sketch: record.id.clone(),
-            relation: relation.unwrap_or_else(|| {
-                let value = value.and_then(|(quantity, value)| value.scalar(quantity));
-                native(kind, value, &states, at)
-            }),
-            name: None,
-            active: None,
-            native_options: options(kind),
-            source_settings: NativeOptions::new(),
-            native_ref: constraint.native_ref.clone().and_then(native_record_id),
+        let statement = typed.unwrap_or_else(|| {
+            let operands = places.stored(kind, at);
+            let values = values(kind, value);
+            let native = stated.native(qualified(name), operands, &mut places, values);
+            Statement::Relations(native, Vec::new())
         });
+        out.spatial_constraints.extend(
+            statement.constraints(
+                id,
+                &record.id,
+                options(kind),
+                constraint
+                    .native_ref
+                    .clone()
+                    .and_then(native_record_id)
+                    .as_ref(),
+            ),
+        );
     }
     out.spatial.push(SpatialSketch {
         id: record.id.clone(),
@@ -173,8 +190,6 @@ pub(super) fn restate(
     });
 }
 
-/// The curve of `geometry`, else the name of a geometry that has no spatial
-/// curve.
 fn curve(geometry: &Geometry) -> Result<SpatialCurve, &'static str> {
     let bounded = |carrier, range| SpatialCurve::Bounded(BoundedCurve { carrier, range });
     let circle = |center: FinitePoint3,
@@ -186,17 +201,9 @@ fn curve(geometry: &Geometry) -> Result<SpatialCurve, &'static str> {
     };
     match geometry {
         Geometry::Point { position } => Ok(SpatialCurve::Point(*position)),
-        Geometry::Line { start, end } => {
-            let along = end.get().vector_from(start.get());
-            FiniteVector3::new(along)
-                .and_then(UnitVector3::normalized_nonzero)
-                .zip(IncreasingParameterInterval::new([0.0, along.norm()]))
-                .map(|(direction, range)| {
-                    let line = InlineCurve::Line(LineCurve::new(*start, direction));
-                    bounded(line, Some(range))
-                })
-                .ok_or("line")
-        }
+        Geometry::Line { start, end } => BoundedCurve::segment(*start, *end)
+            .map(SpatialCurve::Bounded)
+            .ok_or("line"),
         Geometry::Circle {
             center,
             normal,
@@ -220,104 +227,232 @@ fn curve(geometry: &Geometry) -> Result<SpatialCurve, &'static str> {
                 .map(|(circle, range)| bounded(circle, Some(range)))
                 .ok_or("arc")
         }
+        Geometry::Ellipse {
+            center,
+            normal,
+            reference_direction,
+            radii,
+            range,
+        } => {
+            let ellipse = OrthonormalFrame3::from_units(*normal, *reference_direction)
+                .map(|frame| InlineCurve::Ellipse(EllipseCurve::new(*center, frame, *radii)))
+                .ok_or("ellipse")?;
+            let Some([start, end]) = range else {
+                return Ok(bounded(ellipse, None));
+            };
+            let (start, end) = (start.get(), end.get());
+            let end = if end <= start { end + TAU } else { end };
+            IncreasingParameterInterval::new([start, end])
+                .map(|range| bounded(ellipse, Some(range)))
+                .ok_or("ellipse")
+        }
         Geometry::Nurbs { curve } => Ok(bounded(InlineCurve::Nurbs(curve.clone()), None)),
         Geometry::NurbsSurface { .. } => Err("nurbs_surface"),
+        Geometry::Native { kind } => Err(*kind),
     }
 }
 
-/// The parameter that the dimension `kind` binds and the quantity that it
-/// measures. A native dimension measures the quantity of the value that its
-/// parameter record stores.
-fn measure<'k>(
-    kind: &'k Kind,
-    records: &Records<'_>,
-) -> Option<(&'k cadmpeg_ir::design::ids::ParameterId, Quantity)> {
-    let parameter = kind.parameter()?;
-    let quantity = match kind {
-        Kind::Native { .. } => records.stored_quantity(parameter)?,
-        _ => Quantity::LENGTH,
-    };
-    Some((parameter, quantity))
+const fn class(geometry: &Geometry) -> Option<EntityClass> {
+    match geometry {
+        Geometry::Point { .. } => Some(EntityClass::Point),
+        Geometry::Line { .. } => Some(EntityClass::Line),
+        Geometry::Circle { .. } | Geometry::Arc { .. } => Some(EntityClass::Circle),
+        Geometry::Ellipse { .. } => Some(EntityClass::Ellipse),
+        Geometry::Nurbs { .. } => Some(EntityClass::Curve),
+        Geometry::NurbsSurface { .. } | Geometry::Native { .. } => None,
+    }
 }
 
-/// The typed relation that states `kind` with `value`.
-fn relation(kind: &Kind, value: Option<&Value>) -> Option<SketchRelation<Spatial>> {
-    let entity = |id: &SpatialSketchEntityId| Operand::Entity(id.clone());
-    let distance = |a, b| {
-        Some(SketchRelation::Distance {
-            a: entity(a),
-            b: entity(b),
-            along: Some(DistanceAxis::Aligned),
-            doubled: None,
-            value: value?.length()?,
+fn line_ends<'a>(
+    stored: &Stored<'a>,
+    scope: &Scope<'_>,
+) -> HashMap<(&'a SpatialSketchEntityId, CurvePoint), &'a SpatialSketchEntityId> {
+    let mut points = HashMap::<_, Vec<_>>::new();
+    for entity in &stored.entities {
+        let Geometry::Point { position } = &entity.geometry else {
+            continue;
+        };
+        let curves = entity
+            .native_ref
+            .as_ref()
+            .and_then(|record| scope.incidence.curves.get(record));
+        for curve in curves.into_iter().flatten() {
+            points
+                .entry(curve.as_str())
+                .or_default()
+                .push((entity.id(), position.get()));
+        }
+    }
+    let mut ends = HashMap::new();
+    for line in &stored.entities {
+        let Geometry::Line { start, end } = &line.geometry else {
+            continue;
+        };
+        let Some(points) = line.native_ref.as_deref().and_then(|line| points.get(line)) else {
+            continue;
+        };
+        for (end, at) in [(CurvePoint::Start, start), (CurvePoint::End, end)] {
+            let mut standing = points
+                .iter()
+                .filter(|(_, position)| position.vector_from(at.get()).norm() <= scope.linear);
+            if let (Some((point, _)), None) = (standing.next(), standing.next()) {
+                ends.insert((line.id(), end), *point);
+            }
+        }
+    }
+    ends
+}
+
+struct Places<'a> {
+    classes: HashMap<&'a SpatialSketchEntityId, EntityClass>,
+    line_ends: HashMap<(&'a SpatialSketchEntityId, CurvePoint), &'a SpatialSketchEntityId>,
+    records: HashMap<&'a str, Option<&'a SpatialSketchEntityId>>,
+}
+
+impl Places<'_> {
+    fn stored(&self, kind: &Kind, at: &Anchor) -> Vec<Operand<Spatial>> {
+        let Kind::Native { operands, .. } = kind else {
+            return Vec::new();
+        };
+        let operands = operands.iter().map(StoredOperand::from);
+        StoredOperand::operands(&cadmpeg_ir::codec_id!("f3d"), at, operands, |operand| {
+            let entity = self.records.get(operand.record?).copied().flatten()?;
+            Some(Operand::Entity(entity.clone()))
         })
+    }
+}
+
+impl SketchPlaces<Spatial> for Places<'_> {
+    fn entity(&self, entity: &SpatialSketchEntityId) -> Operand<Spatial> {
+        Operand::Entity(entity.clone())
+    }
+
+    fn point(
+        &mut self,
+        curve: &SpatialSketchEntityId,
+        point: CurvePoint,
+    ) -> Option<Operand<Spatial>> {
+        let entity = self.line_ends.get(&(curve, point))?;
+        Some(Operand::Entity((*entity).clone()))
+    }
+
+    fn position(&mut self, _: Place<'_, SpatialSketchEntityId>) -> Option<[f64; 2]> {
+        None
+    }
+
+    fn class(&self, entity: &SpatialSketchEntityId) -> Option<EntityClass> {
+        self.classes.get(entity).copied()
+    }
+}
+
+fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Spatial>) {
+    use StatedRelation as Stated;
+    let distance = |first, second| Stated::Distance {
+        between: [(first, None), (second, None)],
+        along: DistanceAxis::Aligned,
+        doubled: false,
+        signed: false,
+    };
+    let other = |entities: Vec<_>| {
+        Stated::Other(entities.into_iter().map(|entity| (entity, None)).collect())
     };
     match kind {
-        Kind::Coincident {
-            first: a,
-            second: b,
-        }
-        | Kind::PointOnSurface {
-            point: a,
-            surface: b,
-        } => Some(SketchRelation::Coincident {
-            a: entity(a),
-            b: entity(b),
-        }),
-        Kind::Concentric {
-            first: a,
-            second: b,
-        } => Some(SketchRelation::Concentric {
-            a: entity(a),
-            b: entity(b),
-        }),
+        Kind::Native { native_kind, .. } => (native_kind.as_str(), other(Vec::new())),
+        Kind::Fixed { entity } => ("fixed", Stated::Fixed((entity, None))),
+        Kind::Coincident { first, second } => (
+            "coincident",
+            Stated::Coincident(vec![(first, None), (second, None)]),
+        ),
+        Kind::PointOnSurface { point, surface } => (
+            "point_on_surface",
+            Stated::Coincident(vec![(point, None), (surface, None)]),
+        ),
+        Kind::Concentric { first, second } => (
+            "concentric",
+            Stated::Concentric([(first, None), (second, None)]),
+        ),
         Kind::Symmetric {
             first,
             second,
             axis,
-        } => Some(SketchRelation::Symmetric {
-            a: entity(first),
-            b: entity(second),
-            about: entity(axis),
-        }),
-        Kind::Fixed { entity: of } => Some(SketchRelation::Fixed { of: entity(of) }),
-        Kind::Midpoint { point, entity: of } => Some(SketchRelation::Midpoint {
-            point: point.clone(),
-            of: entity(of),
-        }),
-        Kind::Tangent { first, second } => Some(SketchRelation::Tangent {
-            a: entity(first),
-            b: entity(second),
-            contact: None,
-        }),
-        Kind::PointDistance {
-            first: a,
-            second: b,
-            ..
+        } => (
+            "symmetric",
+            Stated::Symmetric {
+                members: [(first, None), (second, None)],
+                about: (axis, None),
+            },
+        ),
+        Kind::Midpoint { point, entity } => (
+            "midpoint",
+            Stated::Midpoint {
+                point: (point, None),
+                of: entity,
+            },
+        ),
+        Kind::Tangent { first, second } => {
+            ("tangent", Stated::Tangent([(first, None), (second, None)]))
         }
-        | Kind::ParallelLineDistance {
-            first: a,
-            second: b,
-            ..
+        Kind::PointDistance { first, second, .. } => ("point_distance", distance(first, second)),
+        Kind::PointLineDistance { point, line, .. } => {
+            ("point_line_distance", distance(point, line))
         }
-        | Kind::PointLineDistance {
-            point: a, line: b, ..
-        } => distance(a, b),
-        Kind::LineLength { entity: of, .. } => Some(SketchRelation::Length {
-            of: vec![of.clone()],
-            value: value?.length()?,
-        }),
+        Kind::ParallelLineDistance { first, second, .. } => {
+            ("parallel_line_distance", distance(first, second))
+        }
+        Kind::LineLength { entity, .. } => ("line_length", Stated::Length(entity)),
+        Kind::RepeatedLineLength { entities, .. } => {
+            ("repeated_line_length", other(entities.iter().collect()))
+        }
         Kind::Radial {
-            entity: of,
-            measure,
-            ..
-        } => Some(SketchRelation::Radial {
-            of: of.clone(),
-            measure: *measure,
-            value: value?.length()?,
-        }),
-        _ => None,
+            entity, measure, ..
+        } => (
+            "radial",
+            Stated::Radial {
+                of: vec![entity],
+                measure: *measure,
+            },
+        ),
+        Kind::RepeatedParallelLineDistance { pairs, .. } => (
+            "repeated_parallel_line_distance",
+            other(
+                pairs
+                    .iter()
+                    .flat_map(|pair| [&pair.first, &pair.second])
+                    .collect(),
+            ),
+        ),
+        Kind::ParallelLineSetDistance { first, second, .. } => (
+            "parallel_line_set_distance",
+            other(first.iter().chain(second).collect()),
+        ),
+        Kind::Offset {
+            sources, results, ..
+        } => ("offset", other(sources.iter().chain(results).collect())),
+        Kind::ParallelToDirection { entity, .. } => ("parallel_to_direction", other(vec![entity])),
+        Kind::SplineGroup { entities } => ("spline_group", other(entities.iter().collect())),
     }
+}
+
+fn values(kind: &Kind, value: Option<ScalarDimension>) -> Vec<ScalarDimension> {
+    let mut values = value.into_iter().collect::<Vec<_>>();
+    match kind {
+        Kind::Offset {
+            normal,
+            distance,
+            parameter,
+            ..
+        } => {
+            if parameter.is_none() {
+                values.push(ScalarDimension::Length(Dimension::Literal(Length::from(
+                    *distance,
+                ))));
+            }
+            values.extend(components(normal));
+        }
+        Kind::ParallelToDirection { direction, .. } => values.extend(components(direction)),
+        _ => {}
+    }
+    values
 }
 
 fn options(kind: &Kind) -> NativeOptions {
@@ -333,97 +468,6 @@ fn options(kind: &Kind) -> NativeOptions {
     options
 }
 
-/// The relation that states `kind` by its name, on the entities that it names
-/// and with `value` and the values that it stores. `states` gives the one
-/// entity that each record states.
-fn native(
-    kind: &Kind,
-    value: Option<ScalarDimension>,
-    states: &HashMap<&str, Option<&SpatialSketchEntity>>,
-    at: &Anchor,
-) -> SketchRelation<Spatial> {
-    let mut values = value.into_iter().collect::<Vec<_>>();
-    let (name, entities): (&str, Vec<&SpatialSketchEntityId>) = match kind {
-        Kind::Native {
-            native_kind,
-            operands,
-            ..
-        } => {
-            return SketchRelation::Native {
-                kind: qualified(native_kind.as_str()),
-                operands: native_operands(operands, at, |native| {
-                    let entity = states.get(native).copied().flatten()?;
-                    Some(Operand::Entity(entity.id().clone()))
-                }),
-                values,
-            }
-        }
-        Kind::Fixed { entity } => ("fixed", vec![entity]),
-        Kind::Coincident { first, second } => ("coincident", vec![first, second]),
-        Kind::Concentric { first, second } => ("concentric", vec![first, second]),
-        Kind::Symmetric {
-            first,
-            second,
-            axis,
-        } => ("symmetric", vec![first, second, axis]),
-        Kind::PointOnSurface { point, surface } => ("point_on_surface", vec![point, surface]),
-        Kind::Midpoint { point, entity } => ("midpoint", vec![point, entity]),
-        Kind::Tangent { first, second } => ("tangent", vec![first, second]),
-        Kind::PointDistance { first, second, .. } => ("point_distance", vec![first, second]),
-        Kind::PointLineDistance { point, line, .. } => ("point_line_distance", vec![point, line]),
-        Kind::LineLength { entity, .. } => ("line_length", vec![entity]),
-        Kind::Radial { entity, .. } => ("radial", vec![entity]),
-        Kind::RepeatedLineLength { entities, .. } => {
-            ("repeated_line_length", entities.iter().collect())
-        }
-        Kind::ParallelLineDistance { first, second, .. } => {
-            ("parallel_line_distance", vec![first, second])
-        }
-        Kind::RepeatedParallelLineDistance { pairs, .. } => (
-            "repeated_parallel_line_distance",
-            pairs
-                .iter()
-                .flat_map(|pair| [&pair.first, &pair.second])
-                .collect(),
-        ),
-        Kind::ParallelLineSetDistance { first, second, .. } => (
-            "parallel_line_set_distance",
-            first.iter().chain(second).collect(),
-        ),
-        Kind::Offset {
-            sources,
-            results,
-            normal,
-            distance,
-            parameter,
-        } => {
-            if parameter.is_none() {
-                values.push(ScalarDimension::Length(Dimension::Literal(Length::from(
-                    *distance,
-                ))));
-            }
-            values.extend(components(normal));
-            ("offset", sources.iter().chain(results).collect())
-        }
-        Kind::ParallelToDirection { entity, direction } => {
-            values.extend(components(direction));
-            ("parallel_to_direction", vec![entity])
-        }
-        Kind::SplineGroup { entities } => ("spline_group", entities.iter().collect()),
-    };
-    let mut named = BTreeSet::new();
-    SketchRelation::Native {
-        kind: qualified(name),
-        operands: entities
-            .into_iter()
-            .filter(|entity| named.insert(*entity))
-            .map(|entity| Operand::Entity(entity.clone()))
-            .collect(),
-        values,
-    }
-}
-
-/// The components of `direction`.
 fn components(direction: &UnitVector3) -> Option<ScalarDimension> {
     let raw = direction.as_raw();
     let literal = |value| FiniteReal::new(value).map(Dimension::Literal);

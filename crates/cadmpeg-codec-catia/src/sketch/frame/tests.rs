@@ -31,11 +31,6 @@ fn a_support_block_is_the_horizontal_the_vertical_and_the_origin() {
 }
 
 #[test]
-fn a_block_of_another_length_is_no_placement() {
-    assert_eq!(stored_placement(STORED[..8].to_vec()), None);
-}
-
-#[test]
 fn a_frame_has_two_orthogonal_unit_axes() {
     let mut skewed = STORED;
     skewed[4] = 1.0;

@@ -5,8 +5,8 @@ use cadmpeg_core::decode::{u64_from_index, View};
 use super::through_all::{fixed_prologue, states_fixed_prologue, FixedFrame};
 use crate::layout::class_323_two_sided_through_all_extrude_frame as frame;
 use crate::layout::class_323_two_sided_through_all_extrude_prefix as layout;
-use crate::records::feature::extrude::DesignExtrudePrologue;
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudePrologue;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 pub(super) fn matches_frame(
     length: u64,
@@ -106,6 +106,3 @@ fn prologue(start: usize) -> Option<DesignExtrudePrologue> {
         ],
     )
 }
-
-#[cfg(test)]
-mod tests;

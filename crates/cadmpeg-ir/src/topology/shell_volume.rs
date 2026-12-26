@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The signed volume inside a closed shell of sampled faces.
+
+use cadmpeg_core::convert::f64_from_index;
+
+use crate::math::{Point2, Point3};
+
+/// A volume of at most this part of the largest volumes that its triangles can
+/// have is rounding.
+const FLAT_PART: f64 = 1.0e-9;
+
+/// The faces of one closed shell, for the sign and the size of the volume
+/// they enclose. A face counts as the triangles between a point of its
+/// surface and the segments of its sampled rings.
+#[derive(Debug, Clone, Default)]
+pub struct ShellVolume {
+    origin: Option<Point3>,
+    six_volume: f64,
+    /// The sum that `six_volume` would have if every triangle stood at a right
+    /// angle to the line to its inside point. The volumes themselves give no
+    /// scale: on a flat ring each of them is rounding.
+    six_volume_bound: f64,
+}
+
+impl ShellVolume {
+    /// Adds a face from its rings, each sampled in the direction in which the
+    /// shell runs it, and a point of its surface `inside` them. Two faces on
+    /// one ring, as the two sides of a lens, enclose a volume only between
+    /// their inside points, so a point of the ring does not serve. A face
+    /// without `inside` takes the mean of its first ring. `None` where a ring
+    /// has fewer than three points or the face has no ring.
+    pub fn add_face<Ring: AsRef<[Point3]>>(
+        &mut self,
+        rings: &[Ring],
+        inside: Option<Point3>,
+    ) -> Option<()> {
+        if rings.iter().any(|ring| ring.as_ref().len() < 3) {
+            return None;
+        }
+        let first = rings.first()?.as_ref();
+        let origin = *self.origin.get_or_insert(first[0]);
+        let apex = match inside {
+            Some(point) => point,
+            None => mean_point(first)?,
+        }
+        .vector_from(origin);
+        for ring in rings.iter().map(Ring::as_ref) {
+            for (index, point) in ring.iter().enumerate() {
+                let next = ring[(index + 1) % ring.len()];
+                let turn = point.vector_from(origin).cross(next.vector_from(origin));
+                self.six_volume += apex.dot(turn);
+                self.six_volume_bound += apex.norm() * turn.norm();
+            }
+        }
+        Some(())
+    }
+
+    /// Whether the faces enclose nothing beyond the rounding of the sum, as two
+    /// faces on one ring do that have no inside points.
+    #[must_use]
+    pub fn is_flat(&self) -> bool {
+        self.six_volume.abs() <= FLAT_PART * self.six_volume_bound
+    }
+
+    /// The enclosed volume: positive where the rings run counterclockwise
+    /// seen from outside the shell. `None` where the sum is not finite.
+    #[must_use]
+    pub fn signed(&self) -> Option<f64> {
+        self.six_volume.is_finite().then_some(self.six_volume / 6.0)
+    }
+}
+
+/// The mean of chart points on the sides of a face. The surface point there
+/// is an inside point of the face for [`ShellVolume::add_face`].
+#[must_use]
+pub fn mean_chart_point(points: &[Point2]) -> Option<Point2> {
+    let count = f64_from_index(points.len()).filter(|count| *count > 0.0)?;
+    let sum = |axis: fn(&Point2) -> f64| points.iter().map(axis).sum::<f64>();
+    Some(Point2::new(
+        sum(|point| point.u) / count,
+        sum(|point| point.v) / count,
+    ))
+}
+
+fn mean_point(points: &[Point3]) -> Option<Point3> {
+    let share = f64_from_index(points.len())?.recip();
+    let sum = |axis: fn(&Point3) -> f64| points.iter().map(axis).sum::<f64>();
+    Some(Point3::new(
+        sum(|point| point.x) * share,
+        sum(|point| point.y) * share,
+        sum(|point| point.z) * share,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{mean_chart_point, ShellVolume};
+    use crate::math::{Point2, Point3};
+
+    fn square() -> Vec<Point3> {
+        [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]
+            .map(|[x, y]| Point3::new(x, y, 0.0))
+            .to_vec()
+    }
+
+    fn turned(mut ring: Vec<Point3>) -> Vec<Point3> {
+        ring.reverse();
+        ring
+    }
+
+    fn between(top: Option<f64>, bottom: Option<f64>) -> f64 {
+        let above = |height: Option<f64>| height.map(|z| Point3::new(0.0, 0.0, z));
+        let mut volume = ShellVolume::default();
+        volume.add_face(&[square()], above(top)).unwrap();
+        volume.add_face(&[turned(square())], above(bottom)).unwrap();
+        volume.signed().unwrap()
+    }
+
+    #[test]
+    fn two_faces_on_one_ring_enclose_the_space_between_their_inside_points() {
+        assert!((between(Some(3.0), Some(-3.0)) - 8.0).abs() < 1.0e-12);
+        assert!((between(Some(-3.0), Some(3.0)) + 8.0).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn a_face_without_an_inside_point_is_flat_at_the_mean_of_its_ring() {
+        assert!((between(Some(3.0), None) - 4.0).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn two_faces_on_one_ring_are_flat_without_inside_points() {
+        let corners = [[0.1, 0.2], [7.7, 0.4], [9.1, 8.3], [4.3, 9.7], [0.6, 6.1]];
+        let warped = [0.3, 5.5, 2.9, 4.1, 1.7];
+        let slanted = corners.map(|[x, y]| 0.3 * x - 0.7 * y + 0.1);
+        for heights in [warped, slanted] {
+            let ring: Vec<_> = corners
+                .iter()
+                .zip(heights)
+                .map(|(&[x, y], z)| Point3::new(x, y, z))
+                .collect();
+            let mut volume = ShellVolume::default();
+            volume.add_face(std::slice::from_ref(&ring), None).unwrap();
+            volume.add_face(&[turned(ring)], None).unwrap();
+            assert!(volume.is_flat(), "{volume:?}");
+        }
+        let mut volume = ShellVolume::default();
+        let above = |z| Some(Point3::new(0.0, 0.0, z));
+        volume.add_face(&[square()], above(1.0e-3)).unwrap();
+        volume.add_face(&[turned(square())], above(0.0)).unwrap();
+        assert!(!volume.is_flat());
+    }
+
+    #[test]
+    fn a_hole_ring_takes_its_area_from_the_face() {
+        let hole = turned(square())
+            .into_iter()
+            .map(|point| Point3::new(point.x / 2.0, point.y / 2.0, 0.0))
+            .collect();
+        let apex = Some(Point3::new(0.0, 0.0, 3.0));
+        let mut volume = ShellVolume::default();
+        volume.add_face(&[square(), hole], apex).unwrap();
+        assert!((volume.signed().unwrap() - 3.0).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn a_ring_of_two_points_states_no_volume() {
+        let mut volume = ShellVolume::default();
+        let ring = square().into_iter().take(2).collect::<Vec<_>>();
+        assert_eq!(volume.add_face(&[square(), ring], None), None);
+        assert_eq!(volume.add_face::<Vec<Point3>>(&[], None), None);
+    }
+
+    #[test]
+    fn the_mean_of_no_chart_points_is_absent() {
+        assert_eq!(mean_chart_point(&[]), None);
+        assert_eq!(
+            mean_chart_point(&[Point2::new(0.0, 2.0), Point2::new(4.0, 0.0)]),
+            Some(Point2::new(2.0, 1.0))
+        );
+    }
+}

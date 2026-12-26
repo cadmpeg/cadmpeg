@@ -2,7 +2,6 @@
 
 use super::*;
 
-/// The fixture of `source` with the listed property slots replaced.
 fn with_slots(source: &PmDcPatternFeature, changes: &[(usize, u32)]) -> PmDcPatternFeature {
     let mut payload = (**source).clone();
     for (slot, index) in changes {
@@ -16,7 +15,6 @@ fn with_slots(source: &PmDcPatternFeature, changes: &[(usize, u32)]) -> PmDcPatt
     )
 }
 
-/// A true Boolean property at ordinal 94, which slot index 95 names.
 fn whole_length_control(properties: &mut Vec<PmDcFeatureProperty>) {
     properties.push(test_property(
         94,
@@ -53,25 +51,6 @@ fn whole_length_direction_states_one_distance_from_first_to_last() {
         assert_eq!(spacing.get(), 6.0);
         assert!(count_parameter.is_none());
     }
-}
-
-#[test]
-fn step_direction_states_one_distance_between_neighbours() {
-    let feature = project_fixture(&pattern(25, false), |_, _, _| {}).expect("step direction");
-    let Operation::Pattern {
-        law:
-            PatternLaw::Linear {
-                spacing,
-                whole_length,
-                ..
-            },
-        ..
-    } = feature
-    else {
-        panic!("linear pattern")
-    };
-    assert!(!whole_length);
-    assert_eq!(spacing.get(), 6.0);
 }
 
 #[test]

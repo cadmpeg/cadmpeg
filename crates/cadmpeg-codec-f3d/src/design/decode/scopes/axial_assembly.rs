@@ -1,34 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind axial assembly operand targets and joint-origin frames from assemblies.
 
-use super::combine::take_external_reference_identity;
+use super::combine::{take_external_reference_identity, take_external_selector_head};
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_same_segment_record_reference;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
 use super::work_geometry::ScopePlacementFrame;
-use crate::bytes::take_reference;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::assembly_axial_construction_carrier as axial_carrier;
 use crate::layout::assembly_axial_role_prefix as axial_role;
 use crate::layout::assembly_axial_selector_prefix as axial_selector;
 use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::assembly;
-use crate::records::feature::assembly::DesignAssemblyAxialOperandTarget;
-use crate::records::feature::assembly::DesignAssemblyAxialSelectorIdentity;
-use crate::records::feature::assembly::DesignAssemblyOperandFrame;
-use crate::records::feature::assembly::DesignAssemblyOperandQualifier;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::assembly;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAxialOperandTarget;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAxialSelectorIdentity;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandFrame;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandQualifier;
+use cadmpeg_f3d_native::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{HashMap, HashSet};
-
-#[cfg(test)]
-mod tests;
 
 pub(super) fn bind_joint_origin_frames_from_assemblies(
     bytes: &[u8],
@@ -145,9 +141,6 @@ pub(super) fn bind_joint_origin_frames_from_assemblies(
     }
 }
 
-/// Give the frame of its identity carrier to each origin that has no frame,
-/// unless a joint scope that names the origin stores another matrix. A
-/// discarded identity frame has a loss.
 pub(super) fn fill_identity_joint_origins(
     bytes: &[u8],
     scopes: &mut [DesignParameterScope],
@@ -200,8 +193,6 @@ pub(super) fn fill_identity_joint_origins(
     }
 }
 
-/// Bind the pathless axial assembly selectors after every scope in the Design
-/// stream has decoded its own construction.
 pub(super) fn bind_axial_assembly_operand_targets(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -508,42 +499,8 @@ fn exact_assembly_axial_selector(
         }
         let mut cursor = selector_at.checked_add(axial_selector::NESTED_RECORD_REFERENCE)?;
         let nested_record_index_offset = cursor.checked_add(1)?;
-        let (nested_record_index, _) = exact_same_segment_record_reference(bytes, cursor)?;
-        cursor = cursor.checked_add(11)?;
-        if nested_record_index != selector_record_index.checked_add(3)?
-            || View::u32_le_at(bytes, cursor)? != 1
-        {
-            return None;
-        }
-        cursor = cursor.checked_add(4)?;
-        let selector_asset_at = cursor;
-        let (selector_asset_id, after_selector_asset_id) =
-            match fixed_relaxed_guid_text(bytes, selector_asset_at) {
-                Ok(Some(value)) => value,
-                Ok(None) => return None,
-                Err(error) => return Some(Err(error)),
-            };
-        let selector_context_at = after_selector_asset_id;
-        let (selector_context_id, after_selector_context_id) =
-            match fixed_relaxed_guid_text(bytes, selector_context_at) {
-                Ok(Some(value)) => value,
-                Ok(None) => return None,
-                Err(error) => return Some(Err(error)),
-            };
-        if View::u32_le_at(bytes, after_selector_context_id)? != 2
-            || View::u32_le_at(bytes, after_selector_context_id.checked_add(4)?)? != 0
-            || View::u32_le_at(bytes, after_selector_context_id.checked_add(8)?)? != 1
-        {
-            return None;
-        }
-        cursor = after_selector_context_id.checked_add(12)?;
-        let occurrence_reference_offset = cursor.checked_add(1)?;
-        let occurrence = take_reference(bytes, &mut cursor)?;
-        let (occurrence_reference, _) = occurrence.local()?;
-        if View::u32_le_at(bytes, cursor)? != 1 {
-            return None;
-        }
-        cursor = cursor.checked_add(4)?;
+        let nested_record_index = selector_record_index.checked_add(3)?;
+        let head = take_external_selector_head(bytes, &mut cursor, nested_record_index)?;
         let external = match take_external_reference_identity(bytes, &mut cursor) {
             Ok(Some(value)) => value,
             Ok(None) => return None,
@@ -552,7 +509,7 @@ fn exact_assembly_axial_selector(
         if !external
             .asset_id
             .as_str()
-            .eq_ignore_ascii_case(selector_asset_id.as_str())
+            .eq_ignore_ascii_case(head.asset_id.value.as_str())
             || cursor > selector_paired_at
         {
             return None;
@@ -600,12 +557,12 @@ fn exact_assembly_axial_selector(
             selector_paired_byte_offset: u64::try_from(selector_paired_at).ok()?,
             nested_record_index,
             nested_record_index_offset: u64::try_from(nested_record_index_offset).ok()?,
-            selector_asset_id,
-            selector_asset_id_offset: u64::try_from(selector_asset_at.checked_add(4)?).ok()?,
-            selector_context_id,
-            selector_context_id_offset: u64::try_from(selector_context_at.checked_add(4)?).ok()?,
-            occurrence_reference,
-            occurrence_reference_offset: u64::try_from(occurrence_reference_offset).ok()?,
+            selector_asset_id: head.asset_id.value,
+            selector_asset_id_offset: head.asset_id.offset,
+            selector_context_id: head.context_id.value,
+            selector_context_id_offset: head.context_id.offset,
+            occurrence_reference: head.occurrence.value,
+            occurrence_reference_offset: head.occurrence.offset,
             external_object_reference: external.target,
             external_object_reference_offset: external.target_offset,
             external_segment: external.segment,
