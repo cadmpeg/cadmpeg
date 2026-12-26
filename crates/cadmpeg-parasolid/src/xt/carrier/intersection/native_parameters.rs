@@ -20,6 +20,7 @@ use std::sync::Arc;
 use cadmpeg_core::decode::{u64_from_index, ResourceLimit};
 use cadmpeg_ir::eval::foot::FootJet;
 use cadmpeg_ir::eval::normal_pair::NormalPair;
+use cadmpeg_ir::eval::swept::offset_base;
 use cadmpeg_ir::eval::{analytic_surface_parameters_solved, finite_or_refusal};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
 use cadmpeg_ir::geometry::nurbs::NurbsPoles3;
@@ -59,9 +60,6 @@ const DIFFERENCE_SHARE: f64 = 1.0e-4;
 /// Blends that one support may nest.
 // resource-cap: MAX_NESTED_BLENDS = 4
 const MAX_NESTED_BLENDS: usize = 4;
-/// Offsets that one support may nest.
-// resource-cap: MAX_NESTED_OFFSETS = 4
-const MAX_NESTED_OFFSETS: usize = 8;
 /// Searches allowed for one foot, each from the foot before.
 // resource-cap: MAX_FOOT_SEARCHES = 4
 const MAX_FOOT_SEARCHES: usize = 8;
@@ -936,7 +934,7 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
         let domain = self.domain(surface)?;
         let mut last = None::<Foot>;
         for _ in 0..MAX_FOOT_SEARCHES {
-            let (parameters, _) = some!(model_surface_foot_by(
+            let foot = some!(model_surface_foot_by(
                 target,
                 at,
                 domain,
@@ -944,7 +942,7 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
                 self.budget,
                 |at| self.jet(surface, at, domain),
             )?);
-            at = parameters;
+            at = Point2::new(foot.parameters[0].get(), foot.parameters[1].get());
             let (point, partials, normal) = some!(self.frame(surface, at)?);
             let settled = last
                 .as_ref()
@@ -992,16 +990,8 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
     /// Where a search for the foot of `target` on `surface`, about `distance`
     /// away, starts. An offset has the feet of its support.
     fn start(&self, surface: &SurfaceId, target: Point3, distance: f64) -> Found<Point2> {
-        let mut base = surface;
-        let mut reach = distance;
-        for _ in 0..MAX_NESTED_OFFSETS {
-            let Some(ProceduralSurfaceDefinition::Offset(offset)) = self.definition(base) else {
-                break;
-            };
-            reach += offset.distance().get().abs();
-            base = offset.support();
-        }
-        let carrier = some!(self.index.surfaces(base.as_str(), StandardIndex));
+        let (carrier, offset) = some!(offset_base(self.index, surface));
+        let (base, reach) = (&carrier.id, distance + offset.abs());
         let start = match &carrier.geometry {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) => {
                 let domain = some!(surface_parameter_domain_with_index(

@@ -3410,7 +3410,7 @@ impl<'a> RollingIndex<'a> {
         &self,
         surface: &cadmpeg_ir::ids::SurfaceId,
     ) -> Option<(&'a cadmpeg_ir::geometry::SurfaceGeometry, f64)> {
-        use crate::xt::carrier::blend::{walk_offset_lineage, OffsetStep};
+        use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep};
         use cadmpeg_ir::geometry::SurfaceGeometry;
         let Ok(result) = walk_offset_lineage(
             surface,

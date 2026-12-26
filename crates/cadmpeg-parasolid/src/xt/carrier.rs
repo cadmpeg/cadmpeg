@@ -14,8 +14,8 @@
 //! curves in [`nurbs`], and bounded surface-intersection constructions in
 //! [`intersection`]. Blend-surface evaluation and inversion live in [`blend`],
 //! model-wide adaptive geometry accounting in [`geometry_work`], and certified
-//! local NURBS fits in the `nurbs_fit` submodule. Axis-revolution inversion
-//! lives in the `revolution` submodule. Embedded mesh surfaces live in
+//! local NURBS fits in the `nurbs_fit` submodule. The inversion of sweeps and
+//! revolutions lives in the `swept` submodule. Embedded mesh surfaces live in
 //! `mesh` and polyline curves in `polyline`. NURBS descriptor offsets and payload tags
 //! come from the host `NurbsLayout`.
 //! Intersection chart preamble lengths come from the host
@@ -31,18 +31,13 @@ pub(crate) mod nurbs_fit;
 pub mod offset;
 pub mod pcurves;
 pub(crate) mod polyline;
-mod revolution;
 pub mod support_uv;
-mod sweep;
+mod swept;
 
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::geometry::{
-    procedural_surfaces::ProceduralSurfaceDefinition, CurveGeometry, SurfaceGeometry,
-};
-use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
 
 use crate::geometry::{Analytic, Refusal};
 use crate::records::primary::Node;
@@ -60,29 +55,6 @@ fn linked<'a>(
     (node.kind() == kind)
         .then_some(node)
         .ok_or("names a node of another kind")
-}
-
-fn offset_basis<'a>(
-    index: &'a ModelIndex<'_>,
-    surface: &SurfaceId,
-    depth: usize,
-) -> Option<(&'a ProceduralSurfaceDefinition, bool)> {
-    let mut current = index.surfaces(surface.as_str(), StandardIndex)?;
-    let mut offset = false;
-    for _ in 0..depth {
-        let SurfaceGeometry::Procedural { construction, .. } = &current.geometry else {
-            return None;
-        };
-        let procedural = index.procedural_surfaces(construction.as_str(), StandardIndex)?;
-        match procedural.definition() {
-            ProceduralSurfaceDefinition::Offset(definition) => {
-                offset = true;
-                current = index.surfaces(definition.support().as_str(), StandardIndex)?;
-            }
-            definition => return Some((definition, offset)),
-        }
-    }
-    None
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

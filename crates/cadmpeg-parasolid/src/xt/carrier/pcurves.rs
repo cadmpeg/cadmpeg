@@ -4428,28 +4428,14 @@ pub(super) fn surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
                 .map(|parameter| parameter.map(FinitePoint2::get))
         }
         None => {
-            if let Some(parameters) =
-                super::revolution::axis_revolution_surface_parameters_with_index_and_budget(
-                    index,
-                    surface,
-                    point,
-                    seed,
-                    tolerance,
-                    geometry_budget,
-                )?
-            {
-                return Ok(Some(parameters));
-            }
-            if let Some(parameters) =
-                super::sweep::linear_sweep_surface_parameters_with_index_and_budget(
-                    index,
-                    surface,
-                    point,
-                    seed,
-                    tolerance,
-                    geometry_budget,
-                )?
-            {
+            if let Some(parameters) = super::swept::swept_surface_parameters_with_index_and_budget(
+                index,
+                surface,
+                point,
+                seed,
+                tolerance,
+                geometry_budget,
+            )? {
                 return Ok(Some(parameters));
             }
             let offset = match seed {

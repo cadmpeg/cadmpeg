@@ -10,10 +10,11 @@ use crate::xt::topology::{Graph, Node};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationRefusal;
-use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::foot::{surface_foot, Foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::eval::nurbs_domain_knots;
+use cadmpeg_ir::eval::swept::{offset_base, offset_keeps_sides, MAX_OFFSET_DEPTH};
 use cadmpeg_ir::eval::{
     analytic_surface_parameters, finite_or_refusal, nurbs_surface_closest_parameter_with_budget,
     nurbs_surface_partials,
@@ -1171,11 +1172,10 @@ pub(super) fn offset_surface_parameters_with_tolerance_with_index_and_budget(
     }
     add_start(
         &mut starts,
-        initial_surface_parameters_with_index_and_budget(
+        support_seed_with_index_and_budget(
             index,
             support,
             point,
-            None,
             support_fit_tolerance,
             geometry_budget,
         )?,
@@ -1257,9 +1257,23 @@ pub(super) fn model_surface_foot(
     reach: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<(Point2, f64)>, cadmpeg_core::decode::ResourceLimit> {
-    model_surface_foot_by(target, seed, domain, reach, geometry_budget, |at| {
+    let foot = model_surface_foot_by(target, seed, domain, reach, geometry_budget, |at| {
         model_surface_jet(index, surface, at, domain, geometry_budget)
-    })
+    })?;
+    let Some((foot, (base, _))) = foot.zip(offset_base(index, surface)) else {
+        return Ok(None);
+    };
+    let at = Point2::new(foot.parameters[0].get(), foot.parameters[1].get());
+    if base.id != *surface {
+        let below = model_surface_jet(index, &base.id, at, domain, geometry_budget)?;
+        let partials = below.and_then(|below| below.partials).zip(foot.partials);
+        if partials.is_some_and(|(base, offset)| {
+            !offset_keeps_sides(base.map(FiniteVector3::get), offset.map(FiniteVector3::get))
+        }) {
+            return Ok(None);
+        }
+    }
+    Ok(Some((at, foot.distance)))
 }
 
 /// [`model_surface_foot`] on the surface that `jet` evaluates.
@@ -1270,7 +1284,7 @@ pub(super) fn model_surface_foot_by(
     reach: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
     mut jet: impl FnMut(Point2) -> Result<Option<FootJet<2>>, cadmpeg_core::decode::ResourceLimit>,
-) -> Result<Option<(Point2, f64)>, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<Option<Foot<2>>, cadmpeg_core::decode::ResourceLimit> {
     let Some(seed) = FinitePoint2::new(seed) else {
         return Ok(None);
     };
@@ -1286,12 +1300,6 @@ pub(super) fn model_surface_foot_by(
         }
         Ok(jet(Point2::new(u.get(), v.get()))?)
     })
-    .map(|foot| {
-        foot.map(|foot| {
-            let [u, v] = foot.parameters;
-            (Point2::new(u.get(), v.get()), foot.distance)
-        })
-    })
     .or_else(EvaluationRefusal::absent)
 }
 
@@ -1303,8 +1311,7 @@ pub(super) fn coarse_model_surface_parameters(
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
     let [u_domain, v_domain] = domain;
-    let [u_samples, v_samples] =
-        coarse_surface_sample_counts(index, surface, 0, geometry_budget.ctx)?;
+    let [u_samples, v_samples] = coarse_surface_sample_counts(index, surface);
     let mut best = None;
     let mut best_distance = f64::INFINITY;
     for ui in 0..u_samples.get() {
@@ -1374,99 +1381,49 @@ pub(super) fn coarse_model_surface_parameters(
 fn coarse_surface_sample_counts(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
-    depth: usize,
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-) -> Result<[CoarseSampleCount; 2], cadmpeg_core::decode::ResourceLimit> {
-    let _depth = ctx.enter_nested_limit("coarse surface sample depth")?;
-    if depth >= 32 {
-        return Ok([CoarseSampleCount::unknown(); 2]);
-    }
-    let Some(carrier) = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex) else {
-        return Ok([CoarseSampleCount::unknown(); 2]);
-    };
-    Ok(match &carrier.geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => [
+) -> [CoarseSampleCount; 2] {
+    match offset_base(index, surface).map(|(base, _)| &base.geometry) {
+        Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))) => [
             CoarseSampleCount::for_control_points(nurbs.u_count()),
             CoarseSampleCount::for_control_points(nurbs.v_count()),
         ],
-        SurfaceGeometry::Procedural { construction, .. } => {
-            let Some(procedural) =
-                index.procedural_surfaces(construction.as_str(), cadmpeg_ir::index::StandardIndex)
-            else {
-                return Ok([CoarseSampleCount::unknown(); 2]);
-            };
-            match procedural.definition() {
-                ProceduralSurfaceDefinition::Offset(definition_payload) => {
-                    coarse_surface_sample_counts(
-                        index,
-                        definition_payload.support(),
-                        depth + 1,
-                        ctx,
-                    )?
-                }
-                _ => [CoarseSampleCount::unknown(); 2],
-            }
-        }
-        SurfaceGeometry::Solved(_) => [CoarseSampleCount::unknown(); 2],
-    })
+        _ => [CoarseSampleCount::unknown(); 2],
+    }
 }
 
-fn initial_surface_parameters_with_index_and_budget(
+fn support_seed_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surface: &SurfaceId,
+    support: &SurfaceId,
     point: Point3,
-    seed: Option<Point2>,
-    fit_tolerance: Option<f64>,
+    reach: Option<f64>,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    let Some(carrier) = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex) else {
+    let Some((base, distance)) = offset_base(index, support) else {
         return Ok(None);
     };
-    match &carrier.geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => fit_tolerance.map_or_else(
-            || {
-                nurbs_surface_closest_parameter_with_budget(
-                    geometry_budget.ctx,
-                    nurbs,
-                    point,
-                    seed,
-                    geometry_budget,
-                )
-                .map(|parameter| parameter.map(FinitePoint2::get))
-            },
-            |tolerance| {
-                fit_nurbs_surface_parameter(surface, nurbs, point, seed, tolerance, geometry_budget)
-                    .map(|parameter| parameter.map(FinitePoint2::get))
-            },
-        ),
-        SurfaceGeometry::Procedural { construction, .. } => {
-            let Some(procedural) =
-                index.procedural_surfaces(construction.as_str(), cadmpeg_ir::index::StandardIndex)
-            else {
-                return Ok(None);
-            };
-            let ProceduralSurfaceDefinition::Offset(definition_payload) = procedural.definition()
-            else {
-                return Ok(None);
-            };
-            let support = definition_payload.support();
-            let distance = definition_payload.distance().get();
-            let support_fit_tolerance = fit_tolerance.and_then(|tolerance| {
-                let tolerance = tolerance + distance.abs();
-                tolerance.is_finite().then_some(tolerance)
-            });
-            initial_surface_parameters_with_index_and_budget(
-                index,
-                support,
+    match &base.geometry {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => match reach {
+            None => nurbs_surface_closest_parameter_with_budget(
+                geometry_budget.ctx,
+                nurbs,
                 point,
-                seed,
-                support_fit_tolerance,
+                None,
                 geometry_budget,
-            )
+            ),
+            Some(reach) => fit_nurbs_surface_parameter(
+                &base.id,
+                nurbs,
+                point,
+                None,
+                reach + distance.abs(),
+                geometry_budget,
+            ),
         }
+        .map(|parameter| parameter.map(FinitePoint2::get)),
         geometry @ SurfaceGeometry::Solved(_) => {
             Ok(analytic_surface_parameters(geometry, point).map(Point2::from))
         }
+        SurfaceGeometry::Procedural { .. } => Ok(None),
     }
 }
 
@@ -2441,9 +2398,6 @@ const fn line_geometry(geometry: &cadmpeg_ir::geometry::CurveGeometry) -> bool {
     )
 }
 
-// resource-cap: MAX_OFFSET_SUPPORT_DEPTH = 2
-const MAX_OFFSET_SUPPORT_DEPTH: usize = 8;
-
 /// The factor from the serialized `OFFSET_SURF` distance over `support` to
 /// the model offset distance along `∂u × ∂v` of the model parameters.
 ///
@@ -2497,7 +2451,7 @@ pub fn offset_distance_factor(ir: &CadIr, support: &SurfaceId, reversed: bool) -
 
 pub(crate) fn spun_offset_lineage(graph: &Graph, offset: &Node) -> bool {
     let mut current = offset;
-    for _ in 0..=MAX_OFFSET_SUPPORT_DEPTH {
+    for _ in 0..=MAX_OFFSET_DEPTH {
         let Some(support) = current.offset_support() else {
             return false;
         };
@@ -2639,7 +2593,7 @@ pub(crate) fn parameterization_support<'a>(
     surface_of: &dyn Fn(&SurfaceId) -> Option<&'a SurfaceGeometry>,
 ) -> Option<&'a SurfaceGeometry> {
     let mut current = surface;
-    for _ in 0..=MAX_OFFSET_SUPPORT_DEPTH {
+    for _ in 0..=MAX_OFFSET_DEPTH {
         let SurfaceGeometry::Procedural { construction, .. } = current else {
             return Some(current);
         };
@@ -2735,7 +2689,7 @@ impl SupportParameterMaps {
         let surface_of = |id: &SurfaceId| surfaces.get(id.as_str()).copied();
         let periods_of = |surface: &SurfaceGeometry| {
             let mut current = surface;
-            for _ in 0..=MAX_OFFSET_SUPPORT_DEPTH {
+            for _ in 0..=MAX_OFFSET_DEPTH {
                 match period_step(current, definition) {
                     PeriodStep::Periods(periods) => return periods,
                     PeriodStep::Support(support) => match surface_of(support) {

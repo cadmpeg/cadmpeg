@@ -2921,16 +2921,7 @@ fn attempt_support_uv_lane(
                                 BlendSectionDomain::Canonical
                             };
                             let mut parameters =
-                            super::revolution::axis_revolution_surface_parameters_with_index_and_budget(
-                                model_index,
-                                surface_id,
-                                *point,
-                                seed,
-                                solve_tolerance,
-                                geometry_budget,
-                            )?;
-                            if parameters.is_none() {
-                                parameters = super::sweep::linear_sweep_surface_parameters_with_index_and_budget(
+                                super::swept::swept_surface_parameters_with_index_and_budget(
                                     model_index,
                                     surface_id,
                                     *point,
@@ -2938,7 +2929,6 @@ fn attempt_support_uv_lane(
                                     solve_tolerance,
                                     geometry_budget,
                                 )?;
-                            }
                             if parameters.is_none() && source_chart_available {
                                 if let Some((source_pcurve, source_surface)) =
                                     source_pcurve.zip(other_surface_id)
