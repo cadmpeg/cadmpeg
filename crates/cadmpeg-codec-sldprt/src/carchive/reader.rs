@@ -1503,6 +1503,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) reused_profiles: Vec<(String, String)>,
     /// The curves of sketches that components name, by where each component starts.
     sketch_curves: LayeredMap<usize, WalkedEntity>,
+    /// The end and the members of each group of entities, without members where one is unread.
+    pub(crate) group_reads: Vec<(usize, Vec<WalkedEntity>)>,
     pub(crate) fillet_lists: Vec<WalkedList>,
     pub(crate) edge_radii: Vec<WalkedRadius>,
     pub(crate) starts: Vec<WalkedStart>,
@@ -1733,6 +1735,7 @@ snapshot_fields! {
         checkpoints: Vec<Checkpoint>,
     ],
     vec: [
+        group_reads,
         reused_profiles,
         profile_names,
         member_parts,
@@ -1898,6 +1901,7 @@ impl<'b> Reader<'b> {
             profile_names: Vec::new(),
             reused_profiles: Vec::new(),
             sketch_curves: LayeredMap::default(),
+            group_reads: Vec::new(),
             fillet_lists: Vec::new(),
             edge_radii: Vec::new(),
             starts: Vec::new(),
@@ -2865,6 +2869,11 @@ impl<'b> Reader<'b> {
         }
         if &*class == GROUP_CLASS {
             let group = self.group(at);
+            let members = match &group {
+                Some(WalkedEntity::Group(members)) => members.clone(),
+                _ => Vec::new(),
+            };
+            self.group_reads.push((self.p, members));
             self.entities.insert(at, group);
         }
         let retained = retained_value_bytes(&value)?;

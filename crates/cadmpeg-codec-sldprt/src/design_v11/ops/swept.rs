@@ -31,7 +31,7 @@ use super::picks::{named, text};
 use super::sizes::LENGTH;
 use super::{sketch_chain, Out, Reader};
 use crate::axis_tail::AxisTail;
-use crate::carchive::reader::{MemberPart, WalkedSweepCurve};
+use crate::carchive::reader::{MemberPart, WalkedEntity, WalkedSweepCurve};
 use crate::classification::FeatureClass;
 use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
@@ -373,6 +373,20 @@ impl Reader<'_> {
 
 const EPS_SECTION_DIAMETER_MM: f64 = 1.0e-6;
 
+/// The path of a sweep along edges of the model: the second of the two groups of its object. The
+/// first one is the section.
+fn edge_path(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
+    let groups = reader.context.read.walked_groups(reader.record);
+    let [_, path] = groups[..] else {
+        return None;
+    };
+    if path.is_empty() || !path.iter().all(WalkedEntity::is_edge) {
+        return None;
+    }
+    let edges = named(path.iter().map(|edge| reader.entity(edge)))?;
+    Some(reader.selection(edges))
+}
+
 pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
     let objects = &context.read.objects;
@@ -518,6 +532,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
                 Some(reader.selection(picks))
             }),
     }
+    .or_else(|| edge_path(&mut reader))
     .unwrap_or_else(|| reader.unread_picks("the path of a sweep"));
     let helix = if path_mismatch {
         None

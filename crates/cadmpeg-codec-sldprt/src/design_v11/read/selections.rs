@@ -443,6 +443,18 @@ impl Read<'_> {
         })
     }
 
+    /// The groups of entities that the object of `record` names.
+    pub(in crate::design_v11) fn walked_groups(
+        &self,
+        record: &records::Feature,
+    ) -> Vec<&[crate::carchive::reader::WalkedEntity]> {
+        let Some((lane, span)) = self.object_span(record) else {
+            return Vec::new();
+        };
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.groups_in(&lane.id, &span)
+    }
+
     pub(in crate::design_v11) fn walked_children(&self, record: &records::Feature) -> Vec<u32> {
         let exact = self.objects.witnessed.exact_profiles;
         let Some(number) = record.source_value() else {
