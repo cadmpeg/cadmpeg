@@ -316,16 +316,21 @@ impl StepBatch {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+struct BindContext<'a> {
+    bytes: &'a [u8],
+    source: BindSource<'a>,
+    active_count: i64,
+    archived_ids: &'a [i64],
+    source_subtypes: &'a cadmpeg_asm::nurbs::toks::SubtypeTable,
+}
+
 pub(super) fn bind_with_archive(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     states: &mut [AsmDeltaState],
     views: &[DeltaStateView<'_>],
     lease: &ArchiveLease<'_>,
-    ledger: &MemoryLedger,
-    authority: ExecutionAuthority,
-    work: &WorkBudget,
-    workers: usize,
+    (ledger, authority): (&MemoryLedger, ExecutionAuthority),
+    (work, workers): (&WorkBudget, usize),
 ) -> Result<Statistics, cadmpeg_core::CodecError> {
     let archive = lease.archive();
     let Ok(active_count) = i64::try_from(archive.active_count()) else {
@@ -341,15 +346,17 @@ pub(super) fn bind_with_archive(
         ctx,
         states,
         views,
-        lease.bytes(),
-        BindSource::Lease {
-            lease: *lease,
-            ledger,
-            authority,
+        &BindContext {
+            bytes: lease.bytes(),
+            source: BindSource::Lease {
+                lease: *lease,
+                ledger,
+                authority,
+            },
+            active_count,
+            archived_ids: &archived_ids,
+            source_subtypes: &source_subtypes,
         },
-        active_count,
-        &archived_ids,
-        &source_subtypes,
         work,
         workers,
     )
@@ -368,29 +375,33 @@ pub(super) fn bind_with_views(
         ctx,
         states,
         views,
-        bytes,
-        BindSource::Legacy(&cached.archive),
-        cached.active_count,
-        cached.archived_ids.as_slice(),
-        &cached.subtypes,
+        &BindContext {
+            bytes,
+            source: BindSource::Legacy(&cached.archive),
+            active_count: cached.active_count,
+            archived_ids: cached.archived_ids.as_slice(),
+            source_subtypes: &cached.subtypes,
+        },
         work,
         workers,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn bind_with_source(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     states: &mut [AsmDeltaState],
     views: &[DeltaStateView<'_>],
-    bytes: &[u8],
-    source: BindSource<'_>,
-    active_count: i64,
-    archived_ids: &[i64],
-    source_subtypes: &cadmpeg_asm::nurbs::toks::SubtypeTable,
+    bind: &BindContext<'_>,
     work: &WorkBudget,
     workers: usize,
 ) -> Result<Statistics, cadmpeg_core::CodecError> {
+    let &BindContext {
+        bytes,
+        source,
+        active_count,
+        archived_ids,
+        source_subtypes,
+    } = bind;
     let started = Instant::now();
     let mut stats = Statistics::default();
     let parsed_header = cadmpeg_asm::asm_header::parse(bytes).map(|header| header.metadata);
@@ -3755,8 +3766,9 @@ impl<'a, 'w> Binder<'a, 'w> {
                 let new_defs = versions
                     .revision_of(slot)
                     .and_then(|revision| {
-                        let _ = self.source.get(revision)?;
-                        Some((revision, self.revision_subtypes.get(&revision)?))
+                        self.source
+                            .get(revision)
+                            .and_then(|_| Some((revision, self.revision_subtypes.get(&revision)?)))
                     })
                     .filter(|(_, meta)| !meta.definitions.is_empty())
                     .map(|(revision, meta)| {

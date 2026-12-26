@@ -15,6 +15,7 @@ use crate::design::feature_project::extrude::extrude_profile;
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
@@ -29,6 +30,9 @@ pub(crate) struct Extrusion<'a> {
     pub(crate) inferred: bool,
     pub(crate) travel: ExtrudeTravel,
     pub(crate) absent_curves: Option<AbsentProfileCurves>,
+    /// The places of its component and of the component that holds its profile,
+    /// when its sole profile group stores them.
+    pub(crate) profile_places: Option<DesignProfilePlaces>,
     pub(crate) properties: BTreeMap<NonBlankString, String>,
 }
 
@@ -100,6 +104,7 @@ pub(crate) fn read<'a>(
                 inferred: false,
                 travel,
                 absent_curves: None,
+                profile_places: None,
                 properties: BTreeMap::new(),
             });
         }

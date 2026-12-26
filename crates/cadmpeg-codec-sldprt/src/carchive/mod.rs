@@ -78,6 +78,8 @@ pub(crate) struct Walk {
     pub(crate) lines: Vec<reader::WalkedLine>,
     pub(crate) thread_values: Vec<reader::ThreadValues>,
     pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// The motions of the moves and copies of bodies.
+    pub(crate) body_moves: Vec<reader::WalkedBodyMove>,
     pub(crate) turn_ends: Vec<(usize, u32)>,
     pub(crate) surface_turns: Vec<(usize, u32)>,
     pub(crate) reference_lists: Vec<references::ReferenceList>,
@@ -415,6 +417,7 @@ fn read<'b>(
         thread_values: r.thread_values,
         reference_lists,
         thin_walls: r.thin_walls,
+        body_moves: r.body_moves,
         turn_ends: r.turn_ends,
         surface_turns: r.surface_turns,
         chamfers: r.chamfers,

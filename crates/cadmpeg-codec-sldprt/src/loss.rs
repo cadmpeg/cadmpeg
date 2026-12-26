@@ -470,6 +470,8 @@ pub(crate) enum SldprtLossCode {
     DesignParameterOwnerAssumed,
     DesignInContextConfigurationAssumed,
     DesignSplitPiecesAssumed,
+    /// The angles of a body move do not make its stored transform.
+    DesignBodyMoveAnglesDiffer,
     DesignFilletRadiusFromRemaining,
     /// Hole starts that no stored result confirms as the start face: the datum
     /// plane that the placement sketch names, and a face reference of that
@@ -957,6 +959,7 @@ impl SldprtLossCode {
             Self::DesignParameterOwnerAssumed => "design.parameter-owner-assumed",
             Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
             Self::DesignSplitPiecesAssumed => "design.split-pieces-assumed",
+            Self::DesignBodyMoveAnglesDiffer => "design.body-move-angles-differ",
             Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
@@ -1345,6 +1348,7 @@ impl SldprtLossCode {
             | Self::DesignParameterOwnerAssumed
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
+            | Self::DesignBodyMoveAnglesDiffer
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -1586,6 +1590,7 @@ impl SldprtLossCode {
             | Self::DesignParameterOwnerAssumed
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
+            | Self::DesignBodyMoveAnglesDiffer
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -2254,6 +2259,7 @@ mod tests {
                 "design.parameter-owner-assumed",
                 "design.in-context-configuration-assumed",
                 "design.split-pieces-assumed",
+                "design.body-move-angles-differ",
                 "design.fillet-radius-from-remaining",
                 "design.hole-start-assumed",
                 "design.hole-start-least-face",

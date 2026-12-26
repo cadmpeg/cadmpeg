@@ -153,7 +153,7 @@ pub(crate) fn support_notes(curve: &cadmpeg_ir::geometry::ProceduralCurve, notes
     }
 }
 
-fn check_spring_candidate(
+pub(crate) fn check_spring_candidate(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,
     slot: usize,
@@ -305,7 +305,7 @@ pub(crate) type End<'a> = Option<(
 /// not the vertex, misses (CADIR §2.3).
 const OFF_RANGE_FACTOR: f64 = 2.0;
 
-fn compute_edge_projection(
+pub(crate) fn compute_edge_projection(
     edge: &cadmpeg_ir::topology::Edge,
     linear: f64,
     line: Option<&cadmpeg_ir::geometry::analytic::LineCurve>,

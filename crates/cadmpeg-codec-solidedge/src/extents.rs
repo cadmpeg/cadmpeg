@@ -1278,14 +1278,6 @@ pub(crate) fn project(
                         object.id
                     )));
                 }
-                if matches!(&operation, FeatureOperation::Extrude(extrude)
-                    if matches!(&extrude.span, Some(Span::Between { start, end })
-                        if matches!(start.as_ref(), Limit::ToPlane(_)) || matches!(end.as_ref(), Limit::ToPlane(_))))
-                {
-                    losses.push(SolidEdgeLossCode::FeatureLimitPlanesAssumed.note(format!(
-                        "feature object {object_id:#x}: the start reference plane and end reference plane or topology proxy are assumed to limit the extent; an end face uses the proxy identifier and an end body its body identifier as a native pick"
-                    )));
-                }
                 let (key_point, both) = match &operation {
                     FeatureOperation::Extrude(extrude) => match &extrude.span {
                         Some(Span::Between { end, .. }) => {

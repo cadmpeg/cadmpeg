@@ -2972,6 +2972,40 @@
           "additionalProperties": false
         },
         {
+          "description": "A number with a dimension.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "quantity"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "description": "The number, in the canonical unit of `quantity`.",
+                  "type": "number",
+                  "format": "double"
+                },
+                "quantity": {
+                  "description": "The exponents of the number's dimension.",
+                  "$ref": "#/$defs/Quantity"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "value",
+                "quantity"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
           "description": "A text value.",
           "type": "object",
           "properties": {
