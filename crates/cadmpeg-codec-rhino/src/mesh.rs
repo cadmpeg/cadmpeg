@@ -987,14 +987,8 @@ fn read_buffer<'a>(
                 ));
             }
 
-            let (view, compressed) = inflate(expand, source, declared)?;
+            let view = inflate(expand, source, declared)?;
             document_budget.used = admitted_document_bytes;
-            if compressed != chunk.body().len() {
-                return Err(error(
-                    chunk.body().start + compressed,
-                    "zlib chunk has trailing bytes",
-                ));
-            }
             if matches!(
                 verify_checksum(reader.backing_bytes(), &chunk)?,
                 ChecksumStatus::Mismatch { .. }
@@ -1067,14 +1061,24 @@ fn inflate<'a>(
     expand: MeshExpand<'a>,
     source: View<'_>,
     expected: usize,
-) -> Result<(View<'a>, usize), GeometryError> {
+) -> Result<View<'a>, GeometryError> {
+    use cadmpeg_container::compression::ExactZlibError;
+
     let base = source.start();
-    cadmpeg_container::compression::inflate_zlib_member(
+    cadmpeg_container::compression::inflate_zlib_exact_checked(
         expand.ctx(),
         source,
         ExpandSpec::Exact(cadmpeg_core::decode::u64_from_index(expected)),
     )
-    .map_err(|refusal| expansion_refused(base, refusal))
+    .map_err(|failure| match failure {
+        ExactZlibError::ResourceLimit(limit) => {
+            expansion_refused(base, CodecError::ResourceLimit(limit))
+        }
+        ExactZlibError::Invalid(refusal) => expansion_refused(base, refusal),
+        ExactZlibError::Trailing { actual, .. } => {
+            error(base + actual, "zlib chunk has trailing bytes")
+        }
+    })
 }
 
 fn read_sidecar_chunk<T>(

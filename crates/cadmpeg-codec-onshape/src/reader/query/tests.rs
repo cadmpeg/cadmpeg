@@ -190,3 +190,33 @@ fn a_boolean_takes_no_slot_of_the_value_table() {
     let value = query::resolved(&compressed("%M2S1$aTS1$bR1")).unwrap();
     assert_eq!(value, json!({"a": true, "b": "b"}));
 }
+
+#[test]
+fn compressed_query_refuses_trailing_bytes_after_zlib_member() {
+    use base64::Engine as _;
+    use std::io::Write as _;
+
+    let payload = b"%M1S1$aT";
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(payload).unwrap();
+    let valid = encoder.finish().unwrap();
+
+    let encode = |zlib_bytes: &[u8]| {
+        format!(
+            "&{:x}${}",
+            payload.len(),
+            base64::engine::general_purpose::STANDARD.encode(zlib_bytes)
+        )
+    };
+    assert_eq!(
+        query::resolved(&compressed(&encode(&valid))).unwrap(),
+        json!({"a": true})
+    );
+
+    let mut trailing = valid;
+    trailing.extend_from_slice(b"trailing");
+    assert!(
+        query::resolved(&compressed(&encode(&trailing))).is_err(),
+        "trailing garbage bytes after the zlib member must be refused"
+    );
+}

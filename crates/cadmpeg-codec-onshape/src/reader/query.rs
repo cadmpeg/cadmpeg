@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+use cadmpeg_container::compression::{inflate_zlib_exact_capped, ExactZlibError};
 use cadmpeg_core::serde_erase::json;
-use std::io::Read;
 
 use base64::Engine;
 use serde_json::{Map, Value};
@@ -155,15 +155,14 @@ pub(crate) fn resolved(query: &Value) -> Reading<Value> {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(data)
             .map_err(|_| refused())?;
-        let mut expanded = String::new();
-        flate2::read::ZlibDecoder::new(bytes.as_slice())
-            .take(cadmpeg_core::decode::u64_from_index(BYTES + 1))
-            .read_to_string(&mut expanded)
-            .map_err(|_| refused())?;
-        if expanded.len() != size {
-            return Err("the compressed query length does not match its data".into());
-        }
-        expanded
+        let expanded =
+            inflate_zlib_exact_capped(&bytes, Some(size), BYTES).map_err(|error| match error {
+                ExactZlibError::ResourceLimit(_) => {
+                    "the compressed query exceeds the size limit".into()
+                }
+                ExactZlibError::Invalid(_) | ExactZlibError::Trailing { .. } => refused(),
+            })?;
+        String::from_utf8(expanded).map_err(|_| refused())?
     } else {
         literal
     };

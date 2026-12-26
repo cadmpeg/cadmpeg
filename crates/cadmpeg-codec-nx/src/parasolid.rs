@@ -13,7 +13,9 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use cadmpeg_container::compression::inflate_zlib_member_owned;
+use cadmpeg_container::compression::{
+    inflate_zlib_exact_owned_checked, inflate_zlib_member_owned, ExactZlibError,
+};
 use cadmpeg_core::bytes::{contains, find};
 use cadmpeg_core::decode::{u64_from_index, ByteRange, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
@@ -257,18 +259,26 @@ pub(crate) fn extract_streams<'a>(
             let source = part_view.child(offset, compressed_end).ok_or_else(|| {
                 CodecError::Malformed("indexed NX member exceeds its part payload".into())
             })?;
-            let Some((inflated, consumed)) = inflate_stream(ctx, source)? else {
-                return Err(CodecError::malformed(format_args!(
-                    "invalid indexed zlib member at file offset {}",
-                    start + offset
-                )));
+            let inflated = match inflate_zlib_exact_owned_checked(ctx, source, ExpandSpec::Unknown)
+            {
+                Ok(inflated) => inflated,
+                Err(ExactZlibError::ResourceLimit(limit)) => {
+                    return Err(CodecError::ResourceLimit(limit));
+                }
+                Err(ExactZlibError::Invalid(_)) => {
+                    return Err(CodecError::malformed(format_args!(
+                        "invalid indexed zlib member at file offset {}",
+                        start + offset
+                    )));
+                }
+                Err(ExactZlibError::Trailing { .. }) => {
+                    return Err(CodecError::malformed(format_args!(
+                        "indexed zlib member length at file offset {} differs from its wrapper",
+                        start + offset
+                    )));
+                }
             };
-            if consumed != cadmpeg_core::decode::u64_from_index(wrapper.compressed_byte_len) {
-                return Err(CodecError::malformed(format_args!(
-                    "indexed zlib member length at file offset {} differs from its wrapper",
-                    start + offset
-                )));
-            }
+            let consumed = cadmpeg_core::decode::u64_from_index(wrapper.compressed_byte_len);
             let body = classify(&inflated);
             ctx.charge_entities(1, "admit NX streams")?;
             streams.push(Stream {
