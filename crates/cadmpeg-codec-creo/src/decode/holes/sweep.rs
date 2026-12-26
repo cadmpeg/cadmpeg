@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact hole and circular-sweep geometry.
 
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::operation::{Effect, Extrude, ExtrudeExtent, Operation, Profile, Travel};
+use crate::plane::PlaneEquation;
 use crate::vecmath::normalize;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::scalar::NonZeroLength;
@@ -12,11 +12,11 @@ use crate::container::ContainerScan;
 use super::super::sweep::planes::{
     feature_outline_plane, feature_outline_planes, plane_travel, FeatureOutlinePlane,
 };
-use super::super::uniqueness::exactly_one;
 use super::placement::{
     axis_aligned_with, cap_square_center_radius, cylinder_from_cap_circles, plane_envelope_corners,
     ExtrusionSpan, SimpleHoleGeometry,
 };
+use crate::uniqueness::exactly_one;
 
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
 const HOLE_PARALLEL_SINE: f64 = 4.472_135_953_881_546e-5;

@@ -123,7 +123,7 @@ fn first_loop_curve(holes: &[([f64; 2], f64)]) -> Option<u32> {
             &NativePcurveCandidates::new(),
             NativeCurveEvidence {
                 model_curves: &curves,
-                curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
                     curves.iter().map(|curve| curve.id.as_str()),
                     "creo:visibgeom:curve#",
                 ),

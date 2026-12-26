@@ -7,37 +7,37 @@ fn slot_fillet_cylinder_skips_parallel_midplane_candidates() {
     let cylinder = {
         super::slot_fillet_cylinder(
             [
-                crate::decode::analytic::equations::PlaneEquation {
+                crate::plane::PlaneEquation {
                     origin: [0.0, -2.0, 0.0],
                     normal: [0.0, 1.0, 0.0],
                 },
-                crate::decode::analytic::equations::PlaneEquation {
+                crate::plane::PlaneEquation {
                     origin: [0.0, 3.0, 0.0],
                     normal: [0.0, 1.0, 0.0],
                 },
             ],
             &[
-                crate::decode::analytic::equations::PlaneEquation {
+                crate::plane::PlaneEquation {
                     origin: [-9.0, 0.0, 0.0],
                     normal: [1.0, 0.0, 0.0],
                 },
-                crate::decode::analytic::equations::PlaneEquation {
+                crate::plane::PlaneEquation {
                     origin: [-8.0, 0.0, 0.0],
                     normal: [1.0, 0.0, 0.0],
                 },
-                crate::decode::analytic::equations::PlaneEquation {
+                crate::plane::PlaneEquation {
                     origin: [-9.0, 0.0, 0.0],
                     normal: [1.0, 0.0, 0.0],
                 },
-                crate::decode::analytic::equations::PlaneEquation {
+                crate::plane::PlaneEquation {
                     origin: [-8.0, 0.0, 0.0],
                     normal: [1.0, 0.0, 0.0],
                 },
-                crate::decode::analytic::equations::PlaneEquation {
+                crate::plane::PlaneEquation {
                     origin: [0.0, 0.0, -7.0],
                     normal: [0.0, 0.0, 1.0],
                 },
-                crate::decode::analytic::equations::PlaneEquation {
+                crate::plane::PlaneEquation {
                     origin: [0.0, 0.0, -6.0],
                     normal: [0.0, 0.0, 1.0],
                 },
@@ -52,7 +52,7 @@ fn slot_fillet_cylinder_skips_parallel_midplane_candidates() {
 
 #[test]
 fn supports_closer_than_their_coordinates_resolve_are_one_plane() {
-    use crate::decode::analytic::equations::PlaneEquation;
+    use crate::plane::PlaneEquation;
     let plane = |origin, normal| PlaneEquation { origin, normal };
     let caps = [
         plane([0., 0., 0.], [0., 0., 1.]),
@@ -72,7 +72,7 @@ fn supports_closer_than_their_coordinates_resolve_are_one_plane() {
 
 #[test]
 fn numerical_followup_slot_requires_one_tangent_radius() {
-    use crate::decode::analytic::equations::PlaneEquation;
+    use crate::plane::PlaneEquation;
     let plane = |origin, normal| PlaneEquation { origin, normal };
     let caps = [
         plane([0., 0., 0.], [0., 0., 1.]),

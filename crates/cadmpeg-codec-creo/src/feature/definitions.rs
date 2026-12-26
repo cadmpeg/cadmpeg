@@ -9,9 +9,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
-use crate::decode::uniqueness::exactly_one;
 use crate::psb;
 use crate::scalar;
+use crate::uniqueness::exactly_one;
 
 use super::corner::{corner, Carrier};
 use super::entity::{generated_class_200_source_entity_ids, FeatureEntityTable};

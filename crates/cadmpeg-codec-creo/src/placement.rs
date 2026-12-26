@@ -4,7 +4,6 @@
 pub(crate) mod stored;
 
 use crate::datum::DatumPlaneRecord;
-use crate::decode::uniqueness::exactly_one;
 use crate::feature::definitions::ReferencePlanes;
 use crate::feature::definitions::{
     placement_instructions, BinaryFlag, FeatureDefinition, FeatureParameterFrameKind,
@@ -16,6 +15,7 @@ use crate::surface::{
     sole_held_axis, unique_surface_row, OutlinePlane, PlaneEnvelopeRecord, PlaneLocalSystem,
     SurfaceKind, SurfaceParameterRecord, SurfaceRow,
 };
+use crate::uniqueness::exactly_one;
 use crate::vecmath::{add, dot, local_system_lanes, normalize, scale, unit_length};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::UnitVector3;

@@ -26,7 +26,6 @@ use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
 use crate::assembly::changed_solids::{participant_body, SegmentRecords, PARTICIPANT_BODY_TYPE};
-use crate::design::DesignInventory;
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::reader::Cursor;
 use crate::record_identity::{RecordIdentity, RecordPayload};
@@ -102,7 +101,7 @@ impl FeatureKind {
             if has(&crate::sketch::DIRECTION_TYPE) {
                 return Some(Self::Extrusion);
             }
-            if has(&crate::feature::WORK_AXIS_TYPE) {
+            if has(&crate::sketch::spatial::WORK_AXIS_TYPE) {
                 return Some(Self::Revolution);
             }
             return None;
@@ -143,10 +142,10 @@ pub(crate) struct FeatureJoins {
 pub(crate) fn joins(
     ctx: &DecodeContext<'_>,
     document: &RseInventory<'_>,
-    design: &DesignInventory,
+    design: &super::AssemblyDesignRecords,
 ) -> FeatureJoins {
     let mut result = FeatureJoins {
-        items: design.assembly.feature_item_records,
+        items: design.feature_item_records,
         ..FeatureJoins::default()
     };
     for segment in &document.segments {
@@ -221,7 +220,7 @@ pub(crate) fn joins(
                 }
             }
         }
-        for item in &design.assembly.feature_items {
+        for item in &design.feature_items {
             if item.identity.segment_token.as_str() != token {
                 continue;
             }
