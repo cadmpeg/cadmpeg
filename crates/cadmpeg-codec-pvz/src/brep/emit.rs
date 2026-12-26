@@ -1001,23 +1001,46 @@ impl Writer<'_, '_, '_, '_> {
         } else {
             self.ids.body()
         };
+        let is_closed = |shell: usize| closed[shell] == Some(true);
+        let shell_of = |face: usize| face_shells.get(&self.ids.face(Ids::pair(face, 0))).copied();
+        let exteriors: BTreeMap<usize, usize> = self
+            .topology
+            .voids
+            .iter()
+            .filter_map(|(face, exterior)| Some((shell_of(*face)?, shell_of(*exterior)?)))
+            .filter(|(void, exterior)| void != exterior && is_closed(*void) && is_closed(*exterior))
+            .collect();
+        self.tally
+            .add(PvzLossCode::ExactShellVoidAssumed, exteriors.len());
+        let mut void_shells: BTreeMap<RegionId, Vec<ShellId>> = BTreeMap::new();
+        for (void, exterior) in &exteriors {
+            void_shells
+                .entry(self.ids.region(*exterior))
+                .or_default()
+                .push(self.ids.shell(*void));
+        }
         let mut regions: [Vec<RegionId>; 2] = [Vec::new(), Vec::new()];
         for (shell, closed) in closed.into_iter().enumerate() {
             let closed = closed == Some(true);
             let body = if closed { &solid } else { &sheet };
             let shell_id = self.ids.shell(shell);
-            let region_id = self.ids.region(shell);
-            self.ctx.charge_entities(2, "pvz exact shell")?;
+            let region_id = self.ids.region(*exteriors.get(&shell).unwrap_or(&shell));
+            self.ctx.charge_entities(1, "pvz exact shell")?;
             self.sink
                 .geometry
                 .shells
                 .push(Shell::new(shell_id.clone(), region_id.clone()));
             self.derived(&shell_id);
-            self.sink.geometry.regions.push(Region::new(
-                region_id.clone(),
-                body.clone(),
-                vec![shell_id],
-            ));
+            if exteriors.contains_key(&shell) {
+                continue;
+            }
+            self.ctx.charge_entities(1, "pvz exact region")?;
+            let mut shells = vec![shell_id];
+            shells.extend(void_shells.remove(&region_id).unwrap_or_default());
+            self.sink
+                .geometry
+                .regions
+                .push(Region::new(region_id.clone(), body.clone(), shells));
             self.derived(&region_id);
             regions[usize::from(!closed)].push(region_id);
         }

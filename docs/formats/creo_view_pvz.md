@@ -718,6 +718,8 @@ A stream can also store a model edge as one edge record per coedge use. The two 
 
 A shell is a set of face regions connected through shared edges and coincident edge pairs. A shell is closed when it has at least one edge and each non-singular edge in it has exactly two coedge uses, counting both records of a coincident pair as one edge; otherwise it is open.
 
+A closed shell that lies inside another closed shell bounds a void of the solid when an odd number of closed shells is around it. It belongs to the region of the next shell around it, and its faces turn into the void. The stream does not state this, so the decoder reports each such shell in `pvz/exact.shell-void-assumed`. With an even number of closed shells around it, the shell bounds a solid of its own.
+
 The stream stores no face side. In an oriented shell the two coedges of a shared edge, or of a coincident pair, traverse it in opposite directions, so the stored loop directions give the side of each face relative to its neighbours. The winding of an outer loop in the parameter domain relates the loop direction to the surface normal. When the outer loops wrap around the one periodic direction of the domain, the signed area between all loops of the face gives the winding. When neither an outer loop that closes in the domain nor such a band gives it, the decoder assumes counter-clockwise loops and reports the face side in `pvz/exact.face-side-gauge`. When a pcurve of the only outer loop does not evaluate, the decoder assumes the winding from the other pcurves of the loop and reports the face side in `pvz/exact.face-side-gauge`.
 
 ### 8.21 Units and tolerances
