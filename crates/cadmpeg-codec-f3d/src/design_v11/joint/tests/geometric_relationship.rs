@@ -505,7 +505,10 @@ fn a_zero_angle_that_moves_neither_operand_projects_opposed_in_pick_order() {
     for (losses, faces) in [(&losses, true), (&turned, false)] {
         assert_eq!(
             crate::test_support::loss_codes(losses),
-            [F3dLossCode::AssemblyGeometricAngleSenseAssumed.kind()]
+            [
+                F3dLossCode::AssemblyGeometricAngleSenseAssumed.kind(),
+                F3dLossCode::FeatureDesignOperandNative.kind()
+            ]
         );
         assert_eq!(losses[0].message.contains("cylindrical"), faces);
     }
@@ -522,7 +525,10 @@ fn a_zero_angle_that_moves_neither_operand_projects_opposed_in_pick_order() {
     let (operation, losses) = unmoved(angular(1), 0.0, "deg", paths());
     assert_eq!(
         crate::test_support::loss_codes(&losses),
-        [F3dLossCode::AssemblyGeometricAlignmentNative.kind()]
+        [
+            F3dLossCode::AssemblyGeometricAlignmentNative.kind(),
+            F3dLossCode::FeatureDesignOperandNative.kind()
+        ]
     );
     let FeatureOperation::Joint(joint) = &operation else {
         panic!("expected Joint");
@@ -561,7 +567,8 @@ fn an_operand_whose_table_names_no_occurrence_is_charged() {
         crate::test_support::loss_codes(&losses),
         [
             F3dLossCode::AssemblyGeometricAlignmentNative.kind(),
-            F3dLossCode::AssemblyOperandDescentUnresolved.kind()
+            F3dLossCode::AssemblyOperandDescentUnresolved.kind(),
+            F3dLossCode::FeatureDesignOperandNative.kind(),
         ]
     );
 }
