@@ -382,11 +382,16 @@ impl GroupFit {
         self.members.checked_sub(self.carried.len())
     }
 
+    fn candidates(&self) -> impl Iterator<Item = &BTreeSet<i64>> {
+        [&self.cones, &self.slid, &self.resting, &self.vanished].into_iter()
+    }
+
     /// Whether a cone and another face can take the same member.
     fn is_open(&self) -> bool {
         let unchanged = !(self.slid.is_empty() && self.resting.is_empty());
         self.missing().is_some_and(|missing| {
             missing > 0
+                && self.candidates().map(BTreeSet::len).sum::<usize>() > missing
                 && !self.carried.is_empty()
                 && !self.cones.is_empty()
                 && (unchanged || self.cones.len() == missing && self.vanished.len() == missing)
@@ -417,18 +422,30 @@ impl GroupFit {
             .or_else(|| with(&[&self.cones]))
     }
 
-    /// Whether `faces` can be the selection that the transitions show.
+    /// Whether `face` moves or is a candidate for a member.
+    fn has(&self, face: i64) -> bool {
+        if self.carried.is_empty() {
+            return self.cones.contains(&face);
+        }
+        self.carried.contains(&face) || self.candidates().any(|part| part.contains(&face))
+    }
+
+    /// Whether `faces` can be the selection that the transitions show. Beside
+    /// a cone, another moved face can be a tangent neighbour of a member too.
     fn admits(&self, faces: &[i64]) -> bool {
-        let extra = if self.carried.is_empty() {
-            vec![&self.cones]
+        let carried = if self.cones.is_empty() {
+            self.carried.iter().all(|face| faces.contains(face))
         } else {
-            vec![&self.cones, &self.slid, &self.resting, &self.vanished]
+            let moves = |face: &i64| self.carried.contains(face) || self.cones.contains(face);
+            faces.iter().any(moves)
         };
-        faces.len() == self.members
-            && self.carried.iter().all(|face| faces.contains(face))
-            && faces.iter().all(|face| {
-                self.carried.contains(face) || extra.iter().any(|part| part.contains(face))
-            })
+        carried && faces.len() == self.members && faces.iter().all(|&face| self.has(face))
+    }
+
+    /// Whether the count leaves the selection open and `face` is in no
+    /// selection that the transitions show.
+    fn excludes(&self, face: i64) -> bool {
+        self.is_open() && !self.has(face)
     }
 }
 
@@ -582,18 +599,42 @@ pub(crate) fn selected(
     )
 }
 
-pub(crate) fn selected_in_topologies(
-    members: &[u32],
-    motion: &FaceMotion,
+fn kept_changes(
     history: &AsmHistory,
     (state, previous): (&AsmDeltaState, &AsmDeltaState),
     (input, output): (&AsmHistoricalTopology, &AsmHistoricalTopology),
-    operands: &[&DesignFaceOperand],
-) -> Option<Vec<i64>> {
+) -> Option<FaceChanges> {
     let mut changes = face_changes(history, state, previous.state_id)?;
     changes
         .updated
         .retain(|face| input.faces.contains(face) && output.faces.contains(face));
+    Some(changes)
+}
+
+/// Whether the transitions leave the selection of the group open and `face` is
+/// none of its moved faces and candidates.
+pub(crate) fn open_group_excludes(
+    face: i64,
+    members: &[u32],
+    motion: &FaceMotion,
+    history: &AsmHistory,
+    states: (&AsmDeltaState, &AsmDeltaState),
+    (input, output): (&AsmHistoricalTopology, &AsmHistoricalTopology),
+) -> bool {
+    kept_changes(history, states, (input, output))
+        .and_then(|changes| GroupFit::read(members, motion, &changes, input, output))
+        .is_some_and(|fit| fit.excludes(face))
+}
+
+pub(crate) fn selected_in_topologies(
+    members: &[u32],
+    motion: &FaceMotion,
+    history: &AsmHistory,
+    states: (&AsmDeltaState, &AsmDeltaState),
+    (input, output): (&AsmHistoricalTopology, &AsmHistoricalTopology),
+    operands: &[&DesignFaceOperand],
+) -> Option<Vec<i64>> {
+    let changes = kept_changes(history, states, (input, output))?;
     let fit = GroupFit::read(members, motion, &changes, input, output);
     let recipes = recipe_face_selection(members, operands, input);
     group_selection(fit.as_ref(), recipes, || {

@@ -370,6 +370,60 @@ fn a_deleted_face_that_nothing_replaces_is_a_candidate_too() {
         assert_eq!(read, [None, Some(slots.to_vec())]);
     }
 }
+#[test]
+fn the_members_can_leave_out_a_moved_face_beside_a_moved_cone() {
+    let (before, after) = tangent_shaft();
+    let cone = changes(&[10, 50, 70], &[], &[]);
+    for slots in [[10, 50], [50, 70], [10, 70]] {
+        let read = grouped(&slots, &cone, &before, &after);
+        assert_eq!(read, [Some(vec![10, 70]), Some(slots.to_vec())]);
+    }
+    let no_cone = changes(&[10, 30, 70], &[], &[]);
+    assert_eq!(
+        grouped(&[10, 30], &no_cone, &before, &after),
+        [Some(vec![10, 70]), None]
+    );
+    let cylinder = changes(&[10, 30, 50], &[], &[]);
+    assert_eq!(
+        grouped(&[30], &cylinder, &before, &after),
+        [Some(vec![10]), None]
+    );
+}
+#[test]
+fn the_members_state_a_selection_that_the_candidates_cannot_complete() {
+    let (before, after) = tangent_shaft();
+    let few = changes(&[10, 30, 50], &[], &[]);
+    assert_eq!(
+        grouped(&[10, 30, 70], &few, &before, &after),
+        [None, Some(vec![10, 30, 70])]
+    );
+}
+#[test]
+fn an_open_group_excludes_a_face_that_no_member_can_select() {
+    let (before, after) = tangent_shaft();
+    let motion = translate(0.0, 0.0, 2.0);
+    let excluded = |members: &[u32], updated: &[i64]| {
+        let changes = changes(updated, &[], &[]);
+        let fit = GroupFit::read(members, &motion, &changes, &before, &after).unwrap();
+        [10, 30, 50, 60, 70].map(|face| fit.excludes(face))
+    };
+    assert_eq!(
+        excluded(&[1, 2], &[10, 30, 50]),
+        [false, false, false, true, true]
+    );
+    assert_eq!(excluded(&[1, 2], &[10, 50]), [false; 5]);
+    assert_eq!(excluded(&[1], &[10, 30, 50]), [false; 5]);
+}
+/// [`stepped_shaft`] with a second plane, face 70, that rises with the first.
+fn tangent_shaft() -> (AsmHistoricalTopology, AsmHistoricalTopology) {
+    let (mut before, mut after) = stepped_shaft();
+    for (state, surface, height) in [(&mut before, 700, 6.0), (&mut after, 710, 8.0)] {
+        state.faces.push(70);
+        state.face_surfaces.push(binding(70, surface));
+        state.surface_planes.push(plane(surface, height));
+    }
+    (before, after)
+}
 fn changes(updated: &[i64], deleted: &[i64], inserted: &[i64]) -> FaceChanges {
     let set = |faces: &[i64]| faces.iter().copied().collect::<BTreeSet<i64>>();
     FaceChanges {

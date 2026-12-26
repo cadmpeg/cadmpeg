@@ -1129,7 +1129,6 @@ fn transition_group_faces(
     transition: &FaceOperandTransition<'_>,
     operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
 ) -> Option<Vec<i64>> {
-    use super::face_motion::FaceMotion;
     use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
     let FaceOperandTransition {
         scope,
@@ -1139,32 +1138,19 @@ fn transition_group_faces(
         topology,
         held,
     } = *transition;
-    let members = exact_face_selection_group(operand, scope, operand_groups)?
-        .members()
-        .iter()
-        .map(|member| member.value)
-        .collect::<Vec<_>>();
-    let motion = match scope.payload() {
-        DesignScopePayload::Shell(Some(stored)) => {
-            return super::shell_walls::removed_faces(
-                stored,
-                &members,
-                state.transition.as_ref()?,
-                topology,
-                held.topology(history, state)?,
-            );
-        }
-        DesignScopePayload::OffsetFaces(Some(stored)) => FaceMotion::Offset {
-            distance: cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0)?,
-        },
-        DesignScopePayload::MoveFace(Some(stored)) if stored.preserves_orientation() => {
-            super::face_motion::move_face_motion(stored.transform.as_ref())?
-        }
-        _ => return None,
-    };
+    let members = transition_group_members(operand, scope, operand_groups)?;
+    if let DesignScopePayload::Shell(Some(stored)) = scope.payload() {
+        return super::shell_walls::removed_faces(
+            stored,
+            &members,
+            state.transition.as_ref()?,
+            topology,
+            held.topology(history, state)?,
+        );
+    }
     super::face_motion::binding::selected_in_topologies(
         &members,
-        &motion,
+        &scope_face_motion(scope)?,
         history,
         (state, previous),
         (topology, held.topology(history, state)?),
@@ -1172,9 +1158,63 @@ fn transition_group_faces(
     )
 }
 
+fn transition_group_members(
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+) -> Option<Vec<u32>> {
+    let group = exact_face_selection_group(operand, scope, operand_groups)?;
+    Some(group.members().iter().map(|member| member.value).collect())
+}
+
+fn scope_face_motion(
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+) -> Option<super::face_motion::FaceMotion> {
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
+    match scope.payload() {
+        DesignScopePayload::OffsetFaces(Some(stored)) => {
+            Some(super::face_motion::FaceMotion::Offset {
+                distance: cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0)?,
+            })
+        }
+        DesignScopePayload::MoveFace(Some(stored)) if stored.preserves_orientation() => {
+            super::face_motion::move_face_motion(stored.transform.as_ref())
+        }
+        _ => None,
+    }
+}
+
+/// Whether the motion of the group of `operand` leaves its selection open and
+/// `face` is none of the faces that can be in it.
+fn open_group_excludes(
+    face: i64,
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    transition: &FaceOperandTransition<'_>,
+    operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+) -> bool {
+    let (Some(members), Some(motion), Some(output)) = (
+        transition_group_members(operand, transition.scope, operand_groups),
+        scope_face_motion(transition.scope),
+        transition
+            .held
+            .topology(transition.history, transition.state),
+    ) else {
+        return false;
+    };
+    super::face_motion::binding::open_group_excludes(
+        face,
+        &members,
+        &motion,
+        transition.history,
+        (transition.state, transition.previous),
+        (transition.topology, output),
+    )
+}
+
 /// Select the face with every name for a member of a `MoveFace`, `OffsetFaces`
 /// or `Shell` group that no other reading resolves. The member stays open where
-/// the transitions state the faces of the group or leave its face unchanged.
+/// the transitions state the faces of the group, leave its face unchanged, or
+/// show that its face is in no selection of the group.
 fn bind_every_name_face<'a>(
     operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     transition: &FaceOperandTransition<'a>,
@@ -1204,7 +1244,10 @@ fn bind_every_name_face<'a>(
         &mut caches.topology_queries,
         face,
     );
-    if !unchanged && transition_group_faces(operand, transition, operand_groups).is_none() {
+    if !unchanged
+        && transition_group_faces(operand, transition, operand_groups).is_none()
+        && !open_group_excludes(face, operand, transition, operand_groups)
+    {
         select_recipe_face(operand, face, RecipeReading::EveryName, withdrawals);
     }
 }
