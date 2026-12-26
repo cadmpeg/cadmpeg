@@ -14,10 +14,10 @@ use cadmpeg_ir::ContainerKind;
 use crate::loss::VwxLossCode;
 use crate::records::{kind, RecordHeaderLayout};
 use crate::test_support::{
-    build_class_record, build_dcdn_palette, build_doc_header, build_layer_record,
-    build_name_list_v195, build_name_list_v200, build_record, build_ref_table, build_vwx,
-    build_vwx_legacy84, frame_snappy_blocks, snappy_block_from_literal, snappy_rle_block,
-    VwxFixtureSpec,
+    build_class_record, build_class_record_for_version, build_dcdn_palette, build_doc_header,
+    build_layer_record, build_legacy_doc_header, build_name_list_legacy, build_name_list_v195,
+    build_name_list_v200, build_record, build_ref_table, build_vwx, build_vwx_legacy84,
+    frame_snappy_blocks, snappy_block_from_literal, snappy_rle_block, VwxFixtureSpec,
 };
 use crate::VwxCodec;
 
@@ -321,6 +321,80 @@ fn decodes_nested_containers_tables_and_both_compressions() {
             .iter()
             .any(|loss| VwxLossCode::RecordTruncated.matches(loss)
                 || VwxLossCode::RecordTreeAnomaly.matches(loss)));
+    }
+}
+
+#[test]
+fn decodes_legacy_format_versions_146_and_186() {
+    for (ver, layout, doc_len, pri_off, sec_off) in [
+        (146, RecordHeaderLayout::V146, 0x858, 0xf2, 0x624),
+        (186, RecordHeaderLayout::V182, 0x8a8, 0x116, 0x658),
+    ] {
+        let doc = build_legacy_doc_header(doc_len, pri_off, sec_off, 25.4, "Millimeters", 0);
+        let mut records = Vec::new();
+        records.extend_from_slice(&build_ref_table(layout, ver, &[(0, 0), (0x2000, 0)]));
+        records.extend_from_slice(&build_name_list_legacy(
+            layout,
+            ver,
+            &[(0, ""), (2, "None"), (9, "OldGroup")],
+        ));
+        records.extend_from_slice(&build_class_record_for_version(
+            layout, ver, 2, 0x1000, 0x80, 0,
+        ));
+        records.extend_from_slice(&build_layer_record(
+            layout, ver, 1, 0x1000, 1, 0, 100.0, 50.0, "Design-1", "", "",
+        ));
+        records.extend_from_slice(&build_record(
+            layout,
+            kind::GROUP,
+            9,
+            2,
+            0x2000,
+            [0; 16],
+            b"grp",
+        ));
+        records.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x2000, [0; 16], &[]));
+        records.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x1000, [0; 16], &[]));
+
+        let vwx = build_vwx(&VwxFixtureSpec {
+            version_banner: if ver == 146 {
+                "VectorWorks 146"
+            } else {
+                "VectorWorks 186"
+            },
+            format_version: ver,
+            compression: 0,
+            doc_header_override: Some(&doc),
+            body_bytes: &records,
+            ..VwxFixtureSpec::default()
+        });
+        let decoded = VwxCodec
+            .decode(&mut Cursor::new(&vwx), &DecodeOptions::default())
+            .unwrap();
+        let ir = decoded.ir();
+        assert_eq!(
+            ir.model.product_definitions[0]
+                .units
+                .as_ref()
+                .map(|u| u.length),
+            Some(UnitSymbol::Mm)
+        );
+        let attrs = &ir.source.as_ref().unwrap().attributes;
+        assert_eq!(attrs.get("vwx.record_count").map(String::as_str), Some("7"));
+        assert_eq!(attrs.get("vwx.name_count").map(String::as_str), Some("3"));
+        assert_eq!(
+            attrs.get("vwx.ref_table_slots").map(String::as_str),
+            Some("2")
+        );
+        assert_eq!(attrs.get("vwx.class_count").map(String::as_str), Some("1"));
+        assert_eq!(attrs.get("vwx.layer_count").map(String::as_str), Some("1"));
+        assert!(!decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| VwxLossCode::RecordTruncated.matches(loss)
+                || VwxLossCode::RecordTreeAnomaly.matches(loss)
+                || VwxLossCode::LayoutUnsupported.matches(loss)));
     }
 }
 

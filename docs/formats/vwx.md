@@ -40,7 +40,7 @@ A byte stream matches `vwx:document` when all of the following hold:
 
 The document header record spans `[hdr_len, hdr_len + doc_len)`. In 148-byte header documents, its first 4 bytes store `doc_len` again as a little-endian `u32`. A mismatch between the outer header `doc_len` and this little-endian length prefix, or between the declared file length at `0x54` and the actual input length, is noncanonical.
 
-Verified document header lengths shift internal offsets relative to the `0x9e0`-byte baseline:
+Verified document header lengths shift internal offsets relative to the `0x9e0`-byte baseline (UTF-16LE strings, versions `195` through `232`):
 
 | Document header length | Format versions | Shift |
 | --- | --- | --- |
@@ -48,6 +48,16 @@ Verified document header lengths shift internal offsets relative to the `0x9e0`-
 | `0x9d4` | `199` | `-12` bytes |
 | `0x9dc` | `203` | `-4` bytes |
 | `0x9e0` | `210` through `232` | `0` bytes |
+
+Legacy document headers (versions `146` through `186`) store Pascal strings (1-byte length prefix followed by ASCII/system-codepage bytes):
+
+| Document header length | Format versions | Primary name | Secondary name |
+| --- | --- | --- | --- |
+| `0x858`, `0x874` | `146`, `153`, `162` | `0xf2` | `0x624` |
+| `0x880` | `176` | `0xfe` | `0x630` |
+| `0x8a8` | `182`, `186` | `0x116` | `0x658` |
+
+In legacy document headers, the angle unit `u16` LE lies at `primary_name - 0x1c`, primary `units_per_inch` `f64` LE at `primary_name - 0x1a`, secondary `units_per_inch` `f64` LE at `secondary_name - 0x1a`, and printable page fields at `primary_upi - 0x22` (columns `u16`), `-0x20` (rows `u16`), `-0x1c` (width `f64` inches), and `-0x14` (height `f64` inches).
 
 All offsets below are before applying the shift for `doc_len`:
 
@@ -91,10 +101,12 @@ The body stream spans `[hdr_len + doc_len, EOF)`.
 
 ### 3.2 Record framing and header
 
-The unpacked body stream is a sequence of contiguous 64-bit little-endian length-prefixed records running to EOF with zero remaining bytes:
+The unpacked body stream is a sequence of contiguous little-endian length-prefixed records running to EOF with zero remaining bytes:
 
-- `record_len`: `u64` LE total record length in bytes, including the 8-byte length field (`record_len >= header_len`).
-- Format versions `195` and `199` use a 72-byte (`0x48`) record header. Format versions `200` through `232` use an 80-byte (`0x50`) record header with 8 trailing reserved zero bytes at `0x48..0x50`.
+- Format versions `146`, `153`, `162`, and `176` use a `u32` LE length prefix, 32-bit addresses, and a 40-byte (`0x28`) header without a UUID (`+0x00` `u32` len, `+0x04` `u32` marker, `+0x08` `u32` optional address, `+0x0d` `u8` type, `+0x0e` `u32` ref_num, `+0x13` `u8` flags, `+0x14` `u32` class_num, `+0x18` `u16` class_attr_flags, `+0x1a` `u32` parent_addr, `+0x1e` `u16` kind).
+- Format versions `182` and `186` use a `u64` LE length prefix, 64-bit addresses, and a 56-byte (`0x38`) header without a UUID (offsets `0x00..0x38` below).
+- Format versions `195` and `199` use a `u64` LE length prefix and a 72-byte (`0x48`) header (offsets `0x00..0x48` below).
+- Format versions `200` through `232` use a `u64` LE length prefix and an 80-byte (`0x50`) header with 8 trailing reserved zero bytes at `0x48..0x50`.
 
 | Offset | Size | Type | Meaning |
 | --- | --- | --- | --- |
@@ -123,28 +135,31 @@ Records appear in depth-first pre-order. The parent address at `0x26` encodes tr
 
 Payload offsets below are measured from the start of the record payload (`header_len`).
 
-- **Reference table (type `33`):** `u32` LE count at `+0x00`, followed by 12-byte slots `(u64 LE address, u32 LE extra)` from `+0x04`. Format versions `195` and `199` store `count + 1` slots; format versions `200` through `232` store `count` slots.
-- **Name list (type `55`):** 12-byte head with `u32` LE `count` at `+0x08`.
-  - Format versions `200` through `232`: `count` interleaved entries of `(u32 LE ref_num, u32 LE byte_len, UTF-16LE[byte_len])` from `+0x0c`.
-  - Format versions `195` and `199`: `count + 1` entries in split arrays, starting with `count + 1` 12-byte structs `(u32 LE ref_num, u32 LE reserved0, u32 LE reserved1)` at `+0x0c`, followed immediately by `count + 1` length-prefixed UTF-16LE strings `(u32 LE byte_len, UTF-16LE[byte_len])`.
-- **Classes (type `94`):** fixed 108-byte payload across format versions `195` through `232`:
-  - `+0x00`: `u8` class flags (bit `0x80` = apply class attributes at creation).
-  - `+0x04`: `u16` LE fill palette index; `+0x06`: `u16` LE pen palette index.
-  - `+0x0a`: `i32` LE pen style; `+0x0e`: `u16` LE line weight; `+0x10`: `i32` LE fill style.
-  - `+0x15`: `u8` fill opacity percent; `+0x16`: `u8` pen opacity percent.
-  - `+0x4e..+0x66`: six `u32` LE texture reference numbers (`0` when unset).
-  - `+0x66`: `u8` visibility (`0` visible, `2` greyed, `0xff` invisible).
+- **Reference table (type `33`):** `u32` LE count at `+0x00`, followed by fixed-width slots from `+0x04`:
+  - Format version `146`: `count + 1` 4-byte slots `(u32 LE address)`.
+  - Format versions `153`, `162`, and `176`: `count + 1` 8-byte slots `(u32 LE address, u32 LE extra)`.
+  - Format versions `182`, `186`, `195`, and `199`: `count + 1` 12-byte slots `(u64 LE address, u32 LE extra)`.
+  - Format versions `200` through `232`: `count` 12-byte slots `(u64 LE address, u32 LE extra)`.
+- **Name list (type `55`):**
+  - Format version `146`: `u32` LE `count` at `+0x00`, followed from `+0x48` by `count` fixed 68-byte slots `(u32 LE ref_num, Pascal Str63)`.
+  - Format versions `153` through `186`: `u32` LE `count` at `+0x08`, followed from `+0x50` by `count` fixed 68-byte slots `(u32 LE ref_num, Pascal Str63)`.
+  - Format versions `195` and `199`: `u32` LE `count` at `+0x08`, followed by `count + 1` entries in split arrays (`count + 1` 12-byte structs `(u32 LE ref_num, u32 LE reserved0, u32 LE reserved1)` at `+0x0c`, then `count + 1` `(u32 LE byte_len, UTF-16LE[byte_len])` strings).
+  - Format versions `200` through `232`: `u32` LE `count` at `+0x08`, followed from `+0x0c` by `count` interleaved entries `(u32 LE ref_num, u32 LE byte_len, UTF-16LE[byte_len])`.
+- **Classes (type `94`):** fixed payload sizes by version:
+  - Format versions `146`, `153`, `162`: 68-byte payload (`+0x00` flags, `+0x04` fill palette `u16`, `+0x06` pen palette `u16`, `+0x0a` pen `u8`, `+0x0b` line weight `u8`, `+0x0c` fill `u8`; version `146` visibility `i16` LE at `+0x42`).
+  - Format versions `176`, `182`, `186`: 72-byte (`176`) or 76-byte (`182`, `186`) payload (`+0x00` flags, `+0x04` fill palette `u16`, `+0x06` pen palette `u16`, `+0x0a` pen `i32`, `+0x0e` line weight `u16`, `+0x10` fill `i32`).
+  - Format versions `195` through `232`: 108-byte payload (same attribute offsets as `176` through `186`, plus `+0x15` `u8` fill opacity percent, `+0x16` `u8` pen opacity percent, `+0x4e..+0x66` six `u32` LE texture reference numbers, and `+0x66` `u8` visibility: `0` visible, `2` greyed, `0xff` invisible).
   - Class names resolve by `ref_num` in the name list.
 - **Layers (type `31`):** payload offsets depend on format version:
 
-| Field | Format versions `195`, `199`, `203` | Format versions `210` through `220` | Format version `223` | Format versions `228` through `232` |
-| --- | --- | --- | --- | --- |
-| Visibility (`i16` LE: `0` visible, `-1` invisible, `2` greyed) | `+0x84` | `+0x88` | `+0x88` | `+0x88` |
-| Layer scale (`f64` LE) | `+0xa4` | `+0xa8` | `+0xa8` | `+0xa8` |
-| Elevation in mm (`f64` LE) | `+0x1a8` | `+0x1ac` | `+0x1be` | `+0x1be` |
-| Default delta Z in mm (`f64` LE) | `+0x1ba` | `+0x1be` | `+0x1d0` | `+0x1ce` |
-| Layer type (`u8`: `1` design, `2` sheet) | `+0x1e8` | `+0x1ec` | `+0x1fe` | `+0x1fc` |
-| Length-prefixed UTF-16LE texts (name, title, level) | `+0x23e` | `+0x242` | `+0x254` | `+0x252` |
+| Field | `146` | `153`, `162` | `176` | `182`, `186` | `195`, `199`, `203` | `210`–`220` | `223` | `228`–`232` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Name | Str63 `+0x6c` | Str63 `+0x6c` | Str63 `+0x74` | Str63 `+0x7c` | UTF-16 `+0x23e` | UTF-16 `+0x242` | UTF-16 `+0x254` | UTF-16 `+0x252` |
+| Visibility (`i16` LE) | `+0xac` | `+0xac` | `+0xb4` | `+0xbc` | `+0x84` | `+0x88` | `+0x88` | `+0x88` |
+| Layer scale (`f64` LE) | `+0xcc` | `+0xcc` | `+0xd4` | `+0xdc` | `+0xa4` | `+0xa8` | `+0xa8` | `+0xa8` |
+| Elevation mm (`f64` LE) | `+0x1d0` | — | — | — | `+0x1a8` | `+0x1ac` | `+0x1be` | `+0x1be` |
+| Default delta Z mm (`f64` LE) | — | — | — | — | `+0x1ba` | `+0x1be` | `+0x1d0` | `+0x1ce` |
+| Layer type (`u8`: `1` design, `2` sheet) | `+0x206` | `+0x206` | `+0x20e` | `+0x216` | `+0x1e8` | `+0x1ec` | `+0x1fe` | `+0x1fc` |
 
 - **User data (type `76`):** payloads beginning with `TDMD` contain a 16-byte header (`"TDMD"`, `u16` LE version, 4-byte key stored in reverse byte order, `u16` LE field count, `u32` LE body size), followed by a field directory of `(u16 LE field_number, u32 LE offset)` entries relative to the start of the body and typed field payloads `(u16 LE kind, u32 LE count, bytes)`. Other user-data records begin with a 4-byte tag.
 - **Colour palette (`TDMD:DCDN`):** document-level `TDMD` record with logical key `DCDN`. Field `1` holds the `u32` LE count in use. Fields `2`, `3`, `4`, and `5` hold cyan, magenta, yellow, and black channels as `f32` LE arrays in `[0, 1]`. Conversion to sRGB uses `(1 - ink) * (1 - black)`. Palette contents vary per document.

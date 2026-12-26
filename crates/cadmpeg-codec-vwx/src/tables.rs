@@ -15,12 +15,23 @@ use crate::records::{kind, Record, RecordHeaderLayout, RecordTree};
 const INCH_IN_METRES: f64 = 0.0254;
 const UNIT_MATCH_REL_TOL: f64 = 1.0e-6;
 const SECONDARY_UNIT_STRIDE: usize = 0x5c6;
+const DOC_HEADER_LEN_V146: usize = 0x858;
+const DOC_HEADER_LEN_V162: usize = 0x874;
+const DOC_HEADER_LEN_V176: usize = 0x880;
+const DOC_HEADER_LEN_V182: usize = 0x8a8;
 const DOC_HEADER_LEN_V195: usize = 0x9c0;
 const DOC_HEADER_LEN_V199: usize = 0x9d4;
 const DOC_HEADER_LEN_V203: usize = 0x9dc;
 const DOC_HEADER_LEN_V210: usize = 0x9e0;
 const CLASS_PAYLOAD_LEN: usize = 108;
+const CLASS_PAYLOAD_LEN_V146: usize = 68;
+const CLASS_PAYLOAD_LEN_V176: usize = 72;
+const CLASS_PAYLOAD_LEN_V182: usize = 76;
 const REF_ENTRY_LEN: usize = 12;
+const REF_ENTRY_LEN_V146: usize = 4;
+const REF_ENTRY_LEN_V153: usize = 8;
+const NAME_STR63_SLOT_LEN: usize = 68;
+const NAME_STR63_LEN: usize = 64;
 const TDMD_HEADER_LEN: usize = 16;
 const TDMD_DIR_ENTRY_LEN: usize = 6;
 
@@ -152,6 +163,9 @@ pub(crate) fn parse_doc_header(
     doc_view: View<'_>,
 ) -> Result<Result<DocHeader, LossNote>, CodecError> {
     let bytes = doc_view.window();
+    if let Some((pri_name_off, sec_name_off)) = legacy_doc_header_offsets(bytes.len()) {
+        return Ok(parse_legacy_doc_header(bytes, pri_name_off, sec_name_off).map_err(|note| *note));
+    }
     let Some(shift) = doc_header_shift(bytes.len()) else {
         return Ok(Err(VwxLossCode::LayoutUnsupported.note(format!(
             "document header length 0x{:x} does not match a verified layout",
@@ -290,6 +304,121 @@ fn parse_unit_system(
     }))
 }
 
+fn legacy_doc_header_offsets(doc_len: usize) -> Option<(usize, usize)> {
+    match doc_len {
+        DOC_HEADER_LEN_V146 | DOC_HEADER_LEN_V162 => Some((0xf2, 0x624)),
+        DOC_HEADER_LEN_V176 => Some((0xfe, 0x630)),
+        DOC_HEADER_LEN_V182 => Some((0x116, 0x658)),
+        _ => None,
+    }
+}
+
+fn decode_pascal_str(bytes: &[u8], offset: usize, room: usize) -> String {
+    let Some(end) = offset.checked_add(room) else {
+        return String::new();
+    };
+    let Some(slice) = bytes.get(offset..end) else {
+        return String::new();
+    };
+    let Some(&raw_len) = slice.first() else {
+        return String::new();
+    };
+    let Some(max_len) = slice.len().checked_sub(1) else {
+        return String::new();
+    };
+    let text_len = usize::from(raw_len).min(max_len);
+    let Some(text_slice) = slice.get(1..1 + text_len) else {
+        return String::new();
+    };
+    text_slice.iter().map(|&byte| char::from(byte)).collect()
+}
+
+fn parse_legacy_doc_header(
+    bytes: &[u8],
+    pri_name_off: usize,
+    sec_name_off: usize,
+) -> Result<DocHeader, Box<LossNote>> {
+    let Some(pri_upi_off) = pri_name_off.checked_sub(0x1a) else {
+        return Err(Box::new(
+            VwxLossCode::LayoutUnsupported.note("legacy document header unit offset underflow"),
+        ));
+    };
+    let Some(sec_upi_off) = sec_name_off.checked_sub(0x1a) else {
+        return Err(Box::new(
+            VwxLossCode::LayoutUnsupported
+                .note("legacy document header secondary offset underflow"),
+        ));
+    };
+    let angle_unit = match pri_name_off
+        .checked_sub(0x1c)
+        .and_then(|off| View::u16_le_at(bytes, off))
+    {
+        Some(0) => AngleUnit::Degrees,
+        Some(1) => AngleUnit::Radians,
+        Some(2) => AngleUnit::Gradians,
+        other => AngleUnit::Unknown(other),
+    };
+    let parse_legacy_unit = |name_off: usize, upi_off: usize| -> Option<UnitSystemInfo> {
+        let units_per_inch =
+            View::f64_le_at(bytes, upi_off).filter(|val| val.is_finite() && *val > 0.0)?;
+        Some(UnitSystemInfo {
+            name: decode_pascal_str(bytes, name_off, NAME_STR63_LEN),
+            mark: String::new(),
+            format: UnitFormat::Unknown(None),
+            units_per_inch,
+            metres_per_unit: INCH_IN_METRES / units_per_inch,
+            display_precision: 0,
+            flags: 0,
+            dimension_precision: 0,
+            area_name: String::new(),
+            area_mark: String::new(),
+            area_units_per_sq_in: 0.0,
+            area_precision: 0,
+            volume_name: String::new(),
+            volume_mark: String::new(),
+            volume_units_per_cu_in: 0.0,
+            volume_precision: 0,
+        })
+    };
+    let Some(primary_units) = parse_legacy_unit(pri_name_off, pri_upi_off) else {
+        return Err(Box::new(VwxLossCode::ContainerNoncanonical.note(
+            "legacy document header primary unit system is missing or invalid",
+        )));
+    };
+    let Some(secondary_units) = parse_legacy_unit(sec_name_off, sec_upi_off) else {
+        return Err(Box::new(VwxLossCode::ContainerNoncanonical.note(
+            "legacy document header secondary unit system is missing or invalid",
+        )));
+    };
+    let page = PageInfo {
+        columns: pri_upi_off
+            .checked_sub(0x22)
+            .and_then(|off| View::u16_le_at(bytes, off))
+            .unwrap_or(0),
+        rows: pri_upi_off
+            .checked_sub(0x20)
+            .and_then(|off| View::u16_le_at(bytes, off))
+            .unwrap_or(0),
+        width_inches: pri_upi_off
+            .checked_sub(0x1c)
+            .and_then(|off| View::f64_le_at(bytes, off))
+            .filter(|val| val.is_finite() && *val > 0.0)
+            .unwrap_or(0.0),
+        height_inches: pri_upi_off
+            .checked_sub(0x14)
+            .and_then(|off| View::f64_le_at(bytes, off))
+            .filter(|val| val.is_finite() && *val > 0.0)
+            .unwrap_or(0.0),
+    };
+    Ok(DocHeader {
+        primary_units,
+        secondary_units,
+        angle_unit,
+        page,
+        user_origin_mm: [0.0, 0.0],
+    })
+}
+
 fn read_fixed_utf16(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -404,43 +533,80 @@ pub(crate) struct LayerEntry {
 /// Verified payload-relative offsets for type 31 layer records.
 #[derive(Debug, Clone, Copy)]
 struct LayerLayout {
+    pascal_name: Option<usize>,
     visibility: usize,
     scale: usize,
-    elevation: usize,
+    elevation: Option<usize>,
     layer_type: usize,
-    texts: usize,
+    texts: Option<usize>,
 }
 
 impl LayerLayout {
     const fn for_format_version(format_version: u32) -> Option<Self> {
         match format_version {
+            146 => Some(Self {
+                pascal_name: Some(0x6c),
+                visibility: 0xac,
+                scale: 0xcc,
+                elevation: Some(0x1d0),
+                layer_type: 0x206,
+                texts: None,
+            }),
+            153 | 162 => Some(Self {
+                pascal_name: Some(0x6c),
+                visibility: 0xac,
+                scale: 0xcc,
+                elevation: None,
+                layer_type: 0x206,
+                texts: None,
+            }),
+            176 => Some(Self {
+                pascal_name: Some(0x74),
+                visibility: 0xb4,
+                scale: 0xd4,
+                elevation: None,
+                layer_type: 0x20e,
+                texts: None,
+            }),
+            182 | 186 => Some(Self {
+                pascal_name: Some(0x7c),
+                visibility: 0xbc,
+                scale: 0xdc,
+                elevation: None,
+                layer_type: 0x216,
+                texts: None,
+            }),
             195 | 199 | 203 => Some(Self {
+                pascal_name: None,
                 visibility: 0x84,
                 scale: 0xa4,
-                elevation: 0x1a8,
+                elevation: Some(0x1a8),
                 layer_type: 0x1e8,
-                texts: 0x23e,
+                texts: Some(0x23e),
             }),
             210..=220 => Some(Self {
+                pascal_name: None,
                 visibility: 0x88,
                 scale: 0xa8,
-                elevation: 0x1ac,
+                elevation: Some(0x1ac),
                 layer_type: 0x1ec,
-                texts: 0x242,
+                texts: Some(0x242),
             }),
             223 => Some(Self {
+                pascal_name: None,
                 visibility: 0x88,
                 scale: 0xa8,
-                elevation: 0x1be,
+                elevation: Some(0x1be),
                 layer_type: 0x1fe,
-                texts: 0x254,
+                texts: Some(0x254),
             }),
             228..=232 => Some(Self {
+                pascal_name: None,
                 visibility: 0x88,
                 scale: 0xa8,
-                elevation: 0x1be,
+                elevation: Some(0x1be),
                 layer_type: 0x1fc,
-                texts: 0x252,
+                texts: Some(0x252),
             }),
             _ => None,
         }
@@ -627,10 +793,10 @@ impl DocumentTables {
             }
             match rec.rec_type() {
                 kind::NAME_LIST => {
-                    parse_name_list(ctx, rec, tree.layout(), work, &mut tables)?;
+                    parse_name_list(ctx, rec, tree.layout(), format_version, work, &mut tables)?;
                 }
                 kind::REF_TABLE => {
-                    parse_ref_table(ctx, rec, tree.layout(), work, &mut tables)?;
+                    parse_ref_table(ctx, rec, format_version, work, &mut tables)?;
                 }
                 kind::USER_DATA => {
                     tables.user_data_count =
@@ -648,11 +814,11 @@ impl DocumentTables {
                     }
                 }
                 kind::CLASS => {
-                    if let Some(entry) = parse_class(rec) {
+                    if let Some(entry) = parse_class(rec, format_version) {
                         tables.classes.push(entry);
                     } else {
                         tables.losses.push(VwxLossCode::LayoutUnsupported.note(format!(
-                            "class record {} has unexpected payload length {} (expected {CLASS_PAYLOAD_LEN})",
+                            "class record {} has unexpected payload length {} for format version {format_version}",
                             rec.index(),
                             rec.payload().len()
                         )));
@@ -702,10 +868,56 @@ fn parse_name_list(
     ctx: &DecodeContext<'_>,
     rec: Record<'_>,
     layout: RecordHeaderLayout,
+    format_version: u32,
     work: &WorkBudget,
     tables: &mut DocumentTables,
 ) -> Result<(), CodecError> {
     let payload = rec.payload();
+    if matches!(layout, RecordHeaderLayout::V146 | RecordHeaderLayout::V182) {
+        let (count_off, table_off) = if format_version == 146 {
+            (0_usize, 0x48_usize)
+        } else {
+            (8_usize, 0x50_usize)
+        };
+        let Some(raw_count) = View::u32_le_at(payload, count_off) else {
+            tables.losses.push(
+                VwxLossCode::ContainerNoncanonical
+                    .note("legacy name list record is shorter than its header"),
+            );
+            return Ok(());
+        };
+        let mut cursor = rec.payload_view();
+        if cursor.skip(table_off).is_none() {
+            tables.losses.push(
+                VwxLossCode::ContainerNoncanonical
+                    .note("legacy name list record is shorter than its slot table offset"),
+            );
+            return Ok(());
+        }
+        let count = index_from_u32(raw_count);
+        for _ in 0..count {
+            if !work.charge() {
+                tables.losses.push(
+                    VwxLossCode::BodyScanCapped.note("name list decoding reached its work bound"),
+                );
+                return Ok(());
+            }
+            let Some(slot) = cursor.take(NAME_STR63_SLOT_LEN) else {
+                tables.losses.push(
+                    VwxLossCode::ContainerNoncanonical
+                        .note("legacy name list slot truncated before declared count"),
+                );
+                return Ok(());
+            };
+            let Some(ref_num) = View::u32_le_at(slot, 0) else {
+                return Ok(());
+            };
+            let text = decode_pascal_str(slot, 4, NAME_STR63_LEN);
+            retain_name_entry(ctx, text.len())?;
+            tables.names.names.insert(ref_num, text);
+        }
+        return Ok(());
+    }
     let Some(raw_count) = View::u32_le_at(payload, 8) else {
         tables.losses.push(
             VwxLossCode::ContainerNoncanonical
@@ -820,6 +1032,9 @@ fn parse_name_list(
                 tables.names.names.insert(ref_num, text);
             }
         }
+        RecordHeaderLayout::V146 | RecordHeaderLayout::V182 => {
+            return Ok(());
+        }
     }
 
     Ok(())
@@ -828,7 +1043,7 @@ fn parse_name_list(
 fn parse_ref_table(
     ctx: &DecodeContext<'_>,
     rec: Record<'_>,
-    layout: RecordHeaderLayout,
+    format_version: u32,
     work: &WorkBudget,
     tables: &mut DocumentTables,
 ) -> Result<(), CodecError> {
@@ -840,13 +1055,18 @@ fn parse_ref_table(
         );
         return Ok(());
     };
-    let available_slots = cursor.remaining() / REF_ENTRY_LEN;
-    let expected_slots = match layout {
-        RecordHeaderLayout::V195 => index_from_u32(declared_count).checked_add(1),
-        RecordHeaderLayout::V200 => Some(index_from_u32(declared_count)),
+    let entry_len = match format_version {
+        146 => REF_ENTRY_LEN_V146,
+        153 | 162 | 176 => REF_ENTRY_LEN_V153,
+        _ => REF_ENTRY_LEN,
     };
-    if expected_slots != Some(available_slots) || !cursor.remaining().is_multiple_of(REF_ENTRY_LEN)
-    {
+    let available_slots = cursor.remaining() / entry_len;
+    let expected_slots = if format_version < 200 {
+        index_from_u32(declared_count).checked_add(1)
+    } else {
+        Some(index_from_u32(declared_count))
+    };
+    if expected_slots != Some(available_slots) || !cursor.remaining().is_multiple_of(entry_len) {
         tables
             .losses
             .push(VwxLossCode::ContainerNoncanonical.note(format!(
@@ -867,10 +1087,27 @@ fn parse_ref_table(
             );
             break;
         }
-        let (Some(addr), Some(extra)) = (cursor.u64_le(), cursor.u32_le()) else {
+        let entry = match entry_len {
+            REF_ENTRY_LEN_V146 => cursor.u32_le().map(|addr| RefTableEntry {
+                addr: u64::from(addr),
+                extra: 0,
+            }),
+            REF_ENTRY_LEN_V153 => match (cursor.u32_le(), cursor.u32_le()) {
+                (Some(addr), Some(extra)) => Some(RefTableEntry {
+                    addr: u64::from(addr),
+                    extra,
+                }),
+                _ => None,
+            },
+            _ => match (cursor.u64_le(), cursor.u32_le()) {
+                (Some(addr), Some(extra)) => Some(RefTableEntry { addr, extra }),
+                _ => None,
+            },
+        };
+        let Some(entry) = entry else {
             break;
         };
-        entries.push(RefTableEntry { addr, extra });
+        entries.push(entry);
     }
     tables.ref_table = RefTable {
         declared_count,
@@ -879,36 +1116,90 @@ fn parse_ref_table(
     Ok(())
 }
 
-fn parse_class(rec: Record<'_>) -> Option<ClassEntry> {
+fn parse_class(rec: Record<'_>, format_version: u32) -> Option<ClassEntry> {
     let p = rec.payload();
-    if p.len() != CLASS_PAYLOAD_LEN {
-        return None;
+    match (format_version, p.len()) {
+        (195..=232, CLASS_PAYLOAD_LEN) => {
+            let flags_50 = p[0];
+            let fill_palette_idx = View::u16_le_at(p, 0x04)?;
+            let pen_palette_idx = View::u16_le_at(p, 0x06)?;
+            let pen = View::i32_le_at(p, 0x0a)?;
+            let line_weight = View::u16_le_at(p, 0x0e)?;
+            let fill = View::i32_le_at(p, 0x10)?;
+            let visibility = match p[0x66] {
+                0 => Visibility::Visible,
+                0xff => Visibility::Invisible,
+                2 => Visibility::Greyed,
+                other => Visibility::Unknown(i16::from(other)),
+            };
+            Some(ClassEntry {
+                record_index: rec.index(),
+                ref_num: rec.ref_num(),
+                name: None,
+                flags_50,
+                use_class_attrs: (flags_50 & 0x80) != 0,
+                fill_palette_idx,
+                pen_palette_idx,
+                pen,
+                line_weight,
+                fill,
+                visibility,
+            })
+        }
+        (146 | 153 | 162, CLASS_PAYLOAD_LEN_V146) => {
+            let flags_50 = p[0];
+            let fill_palette_idx = View::u16_le_at(p, 0x04)?;
+            let pen_palette_idx = View::u16_le_at(p, 0x06)?;
+            let pen = i32::from(p[0x0a]);
+            let line_weight = u16::from(p[0x0b]);
+            let fill = i32::from(p[0x0c]);
+            let visibility = if format_version == 146 {
+                match View::i16_le_at(p, 0x42)? {
+                    0 => Visibility::Visible,
+                    -1 => Visibility::Invisible,
+                    2 => Visibility::Greyed,
+                    other => Visibility::Unknown(other),
+                }
+            } else {
+                Visibility::Unknown(0)
+            };
+            Some(ClassEntry {
+                record_index: rec.index(),
+                ref_num: rec.ref_num(),
+                name: None,
+                flags_50,
+                use_class_attrs: (flags_50 & 0x80) != 0,
+                fill_palette_idx,
+                pen_palette_idx,
+                pen,
+                line_weight,
+                fill,
+                visibility,
+            })
+        }
+        (176, CLASS_PAYLOAD_LEN_V176) | (182 | 186, CLASS_PAYLOAD_LEN_V182) => {
+            let flags_50 = p[0];
+            let fill_palette_idx = View::u16_le_at(p, 0x04)?;
+            let pen_palette_idx = View::u16_le_at(p, 0x06)?;
+            let pen = View::i32_le_at(p, 0x0a)?;
+            let line_weight = View::u16_le_at(p, 0x0e)?;
+            let fill = View::i32_le_at(p, 0x10)?;
+            Some(ClassEntry {
+                record_index: rec.index(),
+                ref_num: rec.ref_num(),
+                name: None,
+                flags_50,
+                use_class_attrs: (flags_50 & 0x80) != 0,
+                fill_palette_idx,
+                pen_palette_idx,
+                pen,
+                line_weight,
+                fill,
+                visibility: Visibility::Unknown(0),
+            })
+        }
+        _ => None,
     }
-    let flags_50 = p[0];
-    let fill_palette_idx = View::u16_le_at(p, 0x04)?;
-    let pen_palette_idx = View::u16_le_at(p, 0x06)?;
-    let pen = View::i32_le_at(p, 0x0a)?;
-    let line_weight = View::u16_le_at(p, 0x0e)?;
-    let fill = View::i32_le_at(p, 0x10)?;
-    let visibility = match p[0x66] {
-        0 => Visibility::Visible,
-        0xff => Visibility::Invisible,
-        2 => Visibility::Greyed,
-        other => Visibility::Unknown(i16::from(other)),
-    };
-    Some(ClassEntry {
-        record_index: rec.index(),
-        ref_num: rec.ref_num(),
-        name: None,
-        flags_50,
-        use_class_attrs: (flags_50 & 0x80) != 0,
-        fill_palette_idx,
-        pen_palette_idx,
-        pen,
-        line_weight,
-        fill,
-        visibility,
-    })
 }
 
 fn parse_layer(
@@ -918,7 +1209,14 @@ fn parse_layer(
     order: usize,
 ) -> Result<Option<LayerEntry>, CodecError> {
     let p = rec.payload();
-    if p.len() < layout.texts {
+    let min_len = match layout.texts {
+        Some(texts_off) => texts_off,
+        None => layout
+            .layer_type
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("layer record type offset overflow".into()))?,
+    };
+    if p.len() < min_len {
         return Ok(None);
     }
     let vis_raw = View::i16_le_at(p, layout.visibility).unwrap_or(0);
@@ -931,7 +1229,9 @@ fn parse_layer(
     let scale = View::f64_le_at(p, layout.scale)
         .filter(|v| v.is_finite() && *v > 0.0)
         .unwrap_or(1.0);
-    let elevation_mm = View::f64_le_at(p, layout.elevation)
+    let elevation_mm = layout
+        .elevation
+        .and_then(|off| View::f64_le_at(p, off))
         .filter(|v| v.is_finite())
         .unwrap_or(0.0);
     let ltype_raw = p.get(layout.layer_type).copied().unwrap_or(0);
@@ -941,22 +1241,33 @@ fn parse_layer(
         other => LayerKind::Unknown(other),
     };
 
-    let mut texts = [String::new(), String::new(), String::new()];
-    let mut cursor = View::over_retained(p.get(layout.texts..).unwrap_or(&[]));
-    for slot in &mut texts {
-        let Some(byte_len) = cursor.u32_le() else {
-            break;
-        };
-        let len = index_from_u32(byte_len);
-        if !len.is_multiple_of(2) || cursor.remaining() < len {
-            break;
+    let (name, title, level) = if let Some(pascal_off) = layout.pascal_name {
+        (
+            decode_pascal_str(p, pascal_off, NAME_STR63_LEN),
+            String::new(),
+            String::new(),
+        )
+    } else if let Some(texts_off) = layout.texts {
+        let mut texts = [String::new(), String::new(), String::new()];
+        let mut cursor = View::over_retained(p.get(texts_off..).unwrap_or(&[]));
+        for slot in &mut texts {
+            let Some(byte_len) = cursor.u32_le() else {
+                break;
+            };
+            let len = index_from_u32(byte_len);
+            if !len.is_multiple_of(2) || cursor.remaining() < len {
+                break;
+            }
+            let Some(text_bytes) = cursor.take(len) else {
+                break;
+            };
+            *slot = ctx.utf16le_lossy_text(text_bytes, len / 2, false, "vwx.layer-text")?;
         }
-        let Some(text_bytes) = cursor.take(len) else {
-            break;
-        };
-        *slot = ctx.utf16le_lossy_text(text_bytes, len / 2, false, "vwx.layer-text")?;
-    }
-    let [name, title, level] = texts;
+        let [first, second, third] = texts;
+        (first, second, third)
+    } else {
+        (String::new(), String::new(), String::new())
+    };
     let is_private = name.starts_with("__NNA_");
 
     Ok(Some(LayerEntry {
@@ -1042,8 +1353,9 @@ mod tests {
     };
     use crate::records::{kind, RecordHeaderLayout, RecordTree};
     use crate::test_support::{
-        build_class_record, build_dcdn_palette, build_doc_header, build_layer_record,
-        build_name_list_v195, build_name_list_v200, build_record, build_ref_table,
+        build_class_record, build_class_record_for_version, build_dcdn_palette, build_doc_header,
+        build_layer_record, build_legacy_doc_header, build_name_list_legacy, build_name_list_v195,
+        build_name_list_v200, build_record, build_ref_table,
     };
 
     #[test]
@@ -1123,6 +1435,98 @@ mod tests {
             assert_eq!(tables.palette.color(0), Some([255, 255, 255]));
             assert_eq!(tables.palette.color(1), Some([0, 0, 0]));
             assert_eq!(tables.palette.color(2), Some([255, 0, 0]));
+            ctx.finish_session().unwrap();
+        }
+    }
+
+    #[test]
+    fn parses_legacy_doc_headers_and_tables_146_to_186() {
+        for (doc_len, pri_off, sec_off) in [
+            (0x858, 0xf2, 0x624),
+            (0x874, 0xf2, 0x624),
+            (0x880, 0xfe, 0x630),
+            (0x8a8, 0x116, 0x658),
+        ] {
+            let doc = build_legacy_doc_header(doc_len, pri_off, sec_off, 25.4, "Millimeters", 1);
+            let arena = DecodeArena::new();
+            let (ctx, view) =
+                DecodeContext::from_root_bytes(&doc, &arena, &DecodePolicy::default()).unwrap();
+            let parsed = parse_doc_header(&ctx, view).unwrap().unwrap();
+            assert_eq!(parsed.primary_units.name, "Millimeters");
+            assert_eq!(
+                parsed.primary_units.to_length_symbol(),
+                Some(UnitSymbol::Mm)
+            );
+            assert_eq!(parsed.angle_unit, AngleUnit::Radians);
+            assert_eq!(parsed.user_origin_mm, [0.0, 0.0]);
+            ctx.finish_session().unwrap();
+        }
+
+        for (ver, layout) in [
+            (146, RecordHeaderLayout::V146),
+            (153, RecordHeaderLayout::V146),
+            (162, RecordHeaderLayout::V146),
+            (176, RecordHeaderLayout::V146),
+            (182, RecordHeaderLayout::V182),
+            (186, RecordHeaderLayout::V182),
+        ] {
+            let mut body = Vec::new();
+            body.extend_from_slice(&build_ref_table(
+                layout,
+                ver,
+                &[(0, 0), (0x2000, 0), (0x3000, 1)],
+            ));
+            body.extend_from_slice(&build_name_list_legacy(
+                layout,
+                ver,
+                &[(0, ""), (2, "None"), (3, "LegacyClass")],
+            ));
+            body.extend_from_slice(&build_class_record_for_version(
+                layout, ver, 2, 0x1000, 0x80, 0,
+            ));
+            body.extend_from_slice(&build_class_record_for_version(
+                layout, ver, 3, 0x1000, 0x00, -1,
+            ));
+            let elev = if ver == 146 { 500.0 } else { 0.0 };
+            body.extend_from_slice(&build_layer_record(
+                layout,
+                ver,
+                1,
+                0x1000,
+                1,
+                0,
+                elev,
+                50.0,
+                "Layer-Old",
+                "",
+                "",
+            ));
+            body.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x1000, [0; 16], &[]));
+
+            let arena = DecodeArena::new();
+            let (ctx, view) =
+                DecodeContext::from_root_bytes(&body, &arena, &DecodePolicy::default()).unwrap();
+            let work = WorkBudget::new(1024);
+            let tree = RecordTree::parse(&ctx, view, layout, &work).unwrap();
+            let tables = DocumentTables::parse(&ctx, &tree, ver, &work).unwrap();
+            assert!(tables.losses.is_empty(), "ver={ver}: {:?}", tables.losses);
+            assert_eq!(tables.names.get(2), Some("None"));
+            assert_eq!(tables.names.get(3), Some("LegacyClass"));
+            assert_eq!(tables.ref_table.slot_count(), 3);
+            assert_eq!(tables.ref_table.get(1).unwrap().addr, 0x2000);
+            assert_eq!(tables.classes.len(), 2);
+            assert_eq!(tables.classes[0].name.as_deref(), Some("None"));
+            assert!(tables.classes[0].use_class_attrs);
+            if ver == 146 {
+                assert_eq!(tables.classes[1].visibility, Visibility::Invisible);
+                assert!((tables.layers[0].elevation_mm - 500.0).abs() < 1e-6);
+            } else {
+                assert_eq!(tables.classes[1].visibility, Visibility::Unknown(0));
+            }
+            assert_eq!(tables.layers.len(), 1);
+            assert_eq!(tables.layers[0].kind, LayerKind::Design);
+            assert_eq!(tables.layers[0].name, "Layer-Old");
+            assert!((tables.layers[0].scale - 50.0).abs() < 1e-6);
             ctx.finish_session().unwrap();
         }
     }
