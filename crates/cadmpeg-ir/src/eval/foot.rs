@@ -87,7 +87,7 @@ pub struct FootSearch<const N: usize> {
 }
 
 /// A carrier at one parameter place.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, cadmpeg_derive::New)]
 pub struct FootJet<const N: usize> {
     /// The point.
     pub point: FinitePoint3,

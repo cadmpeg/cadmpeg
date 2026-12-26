@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 /// };
 /// record.links.push(String::from("malformed"));
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NativeUnknownRecord {
