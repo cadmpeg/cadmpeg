@@ -1036,20 +1036,16 @@ pub(in super::super) fn transfer_positional_cylinders(
             .positional_cylinder_frame()
             .filter(|frame| frame.parameter_bounds().is_some());
         let bounded_positional_rotation = bounded_rotation.is_some();
-        if row.kind == crate::surface::SurfaceKind::Cylinder
-            && !inline_non_plane
-            && !selector_corner_interval
-            && !bounded_positional_rotation
-            && (matches!(feature_class, Some(SchemaClass::Cut))
-                || matches!(feature_class, Some(SchemaClass::Round))
-                    && !constant_round_radii.contains_key(&row.feature_id)
-                    && round_support_frame.is_none()
-                    && round_edge_frame.is_none()
-                    && support_tangent_frame.is_none()
-                    && axial_interval_corner_frame.is_none())
-        {
+        let row_local_frame_is_stated = row.kind != crate::surface::SurfaceKind::Cylinder
+            || inline_non_plane
+            || selector_corner_interval
+            || bounded_positional_rotation;
+        if feature_class == Some(SchemaClass::Cut) && !row_local_frame_is_stated {
             continue;
         }
+        let stored_frame_is_model_frame = row_local_frame_is_stated
+            || feature_class != Some(SchemaClass::Round)
+            || constant_round_radii.contains_key(&row.feature_id);
         let reference_bound_frame = || -> Result<
             Option<(crate::surface::PositionalCylinderFrame, CylinderFrameMechanism)>,
             cadmpeg_core::CodecError,
@@ -1113,7 +1109,10 @@ pub(in super::super) fn transfer_positional_cylinders(
             (frame, CylinderFrameMechanism::RoundSupportEnvelope)
         } else if let Some(frame) = axial_interval_corner_frame {
             (frame, CylinderFrameMechanism::AxialIntervalCorner)
-        } else if let Some(frame) = record.positional_cylinder_frame() {
+        } else if let Some(frame) = record
+            .positional_cylinder_frame()
+            .filter(|_| stored_frame_is_model_frame)
+        {
             (frame, CylinderFrameMechanism::PositionalCylinderFrame)
         } else {
             let Some(frame) = reference_bound_frame()? else {
