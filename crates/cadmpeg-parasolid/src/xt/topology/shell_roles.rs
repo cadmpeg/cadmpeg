@@ -239,10 +239,7 @@ pub(crate) fn shell_evidence(
     {
         if let Some(members) = face_chain(shell, &faces, false) {
             for &face in &members {
-                front_claims
-                    .entry(face)
-                    .and_modify(|claim| *claim = None)
-                    .or_insert(Some(shell.xmt));
+                cadmpeg_core::decode::insert_unique(&mut front_claims, face, shell.xmt);
             }
             fronts.insert(shell.xmt, members);
         }
@@ -303,10 +300,7 @@ pub(crate) fn shell_evidence(
             if let Some(&opposite) = partners.get(shell) {
                 let region = shells[&opposite].refs[6];
                 if members.contains(&region) {
-                    direct
-                        .entry(region)
-                        .and_modify(|slot| *slot = None)
-                        .or_insert(Some(opposite));
+                    cadmpeg_core::decode::insert_unique(&mut direct, region, opposite);
                 }
             }
         }

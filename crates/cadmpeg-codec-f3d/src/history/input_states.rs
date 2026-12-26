@@ -22,7 +22,7 @@ use plain_edges::PlainEdges;
 
 use super::binding_histories::history_state_indexes;
 #[cfg(test)]
-use super::binding_histories::{visit_histories_with_topology, BindingHistories};
+use super::binding_histories::visit_histories_with_topology;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, histories_of_scope, unique_history_state,
@@ -72,7 +72,7 @@ pub(crate) fn bind(
     let _ = direct_jobs;
     let placement_jobs = prepare_placement_faces(scopes, histories, scope_histories);
     let placement_batches = visit_histories_with_topology(
-        BindingHistories::Shared(histories),
+        histories,
         placement_jobs,
         true,
         |all, h, _s, topology, group, out: &mut Vec<(usize, DesignPlacementFace)>| {
@@ -89,7 +89,7 @@ pub(crate) fn bind(
         scope.input_states.clear();
     }
     let collected = visit_histories_with_topology(
-        BindingHistories::Shared(histories),
+        histories,
         jobs,
         true,
         |_all, _history_idx, _state_idx, topology, group, out: &mut Vec<StagedInputState>| {

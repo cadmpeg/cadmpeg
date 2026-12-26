@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Edges that the two endpoint clauses of a `Fillet`, `Chamfer`, `EdgeFlange` or
-//! `Hem` recipe bind.
+//! Edges that the two endpoint clauses of a `Fillet`, `Chamfer`, `EdgeFlange`,
+//! `Hem`, `Sweep`, `Pipe` or `Loft` recipe bind.
 
 use super::one_side_recipes::{bind_recipe, bind_recipe_updating, Names};
 use cadmpeg_f3d_native::history_records::{
@@ -380,6 +380,60 @@ fn a_flange_or_hem_whose_clauses_bind_two_edges_takes_none_of_them() {
                 &[LEFT, RIGHT],
             ),
             (Vec::new(), None, Vec::new()),
+            "{kind:?}"
+        );
+    }
+}
+
+const PATHS: [DesignFeatureKind; 3] = [
+    DesignFeatureKind::Sweep,
+    DesignFeatureKind::Pipe,
+    DesignFeatureKind::Loft,
+];
+
+fn read_path(
+    kind: &DesignFeatureKind,
+    clauses: [&[i32]; 2],
+    references: &[Names<'_>],
+    names: &[(i64, &str, &[i64])],
+) -> (Option<i64>, Vec<String>) {
+    let (operand, notes) = bind_recipe(
+        kind.clone(),
+        &program(&PLAIN, clauses),
+        references,
+        block(names, &[]),
+        block(names, &[]),
+    );
+    (operand.resolved_edge_slot, notes)
+}
+
+#[test]
+fn a_path_recipe_takes_the_kept_edge_that_its_clauses_bind() {
+    for kind in &PATHS {
+        for (clauses, edge) in [
+            ([[0, 2, 1], [1, 3, 0]], LEFT),
+            ([[1, 2, 0], [0, 3, 1]], RIGHT),
+        ] {
+            assert_eq!(
+                read_path(kind, [&clauses[0], &clauses[1]], &REFERENCES, &NAMES),
+                (Some(edge), Vec::new()),
+                "{kind:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_path_recipe_whose_clauses_bind_two_edges_takes_none_of_them() {
+    let names = NAMES.map(|(face, token, references)| match token {
+        "end" | "wall" => (face, "side", references),
+        _ => (face, token, references),
+    });
+    let references: [Names<'_>; 3] = [&[("top", &[50])], &[("front", &[50])], &[("side", &[50])]];
+    for kind in &PATHS {
+        assert_eq!(
+            read_path(kind, [&[0, 2, 1], &[1, 2, 0]], &references, &names),
+            (None, Vec::new()),
             "{kind:?}"
         );
     }

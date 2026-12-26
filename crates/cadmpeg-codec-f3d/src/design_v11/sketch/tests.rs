@@ -298,6 +298,7 @@ fn scope_with<'a>(
         records: Box::leak(Box::new(super::Records::new(
             model,
             Box::leak(Box::new(stated())),
+            &mut Vec::new(),
         ))),
         incidence,
         linear: 1.0e-6,

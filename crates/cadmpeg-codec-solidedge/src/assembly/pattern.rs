@@ -16,15 +16,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::names::{CodecName, InstanceIndex};
 use cadmpeg_ir::design::ops::assembly::{ComponentInstance, ComponentPattern};
 use cadmpeg_ir::design::ops::shared::{PatternLayout, Spacing};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget, Picked,
     Picks, Selection, StepRef,
@@ -163,8 +160,7 @@ fn pattern_layout(
 ) -> Result<PatternLayout, String> {
     let parameters = word(object, asm_pattern::LAYOUT, "layout")?;
     let parameters = cluster
-        .object(parameters)
-        .filter(|found| types.class_name(found.form, found.flags) == Some(PATTERN_2D_CLASS))
+        .object_of_class(types, parameters, PATTERN_2D_CLASS)
         .ok_or_else(|| format!("the layout object {parameters:#x} is not a {PATTERN_2D_CLASS}"))?;
     let profile = layout_profile(cluster, types, parameters.id)
         .ok_or_else(|| "no layout profile holds the pattern parameters".to_owned())?;
@@ -209,8 +205,7 @@ fn read_copy(
     circular: bool,
 ) -> Result<(u32, [u32; 2]), String> {
     let copy = cluster
-        .object(id)
-        .filter(|found| types.class_name(found.form, found.flags) == Some(COPY_CLASS))
+        .object_of_class(types, id, COPY_CLASS)
         .ok_or_else(|| format!("the copy {id:#x} is not a {COPY_CLASS}"))?;
     let reference = word(&copy, asm_pattern_occurrence::REFERENCE, "reference")?;
     let first = word(&copy, asm_pattern_occurrence::FIRST_INDEX, "first index")?;
@@ -359,24 +354,12 @@ pub(super) fn project(
     if features.is_empty() {
         return;
     }
-    let id = ContainerId::from(cadmpeg_ir::ids::Identity::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
+    super::push_timeline_container(
+        ir,
+        root,
         cadmpeg_ir::identity_key!("assembly-patterns"),
-    ));
-    ir.design.containers.push(Container::Ordered {
-        id: id.clone(),
-        name: None,
-        kind: OrderedKind::Timeline,
-        members: features
-            .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
-            .collect(),
-        folders: Vec::new(),
-        rollback: None,
-        placement: None,
-    });
-    ir.scope_entry(root).roots.push(id);
-    ir.design.features.extend(features);
+        features,
+    );
 }
 
 #[cfg(test)]

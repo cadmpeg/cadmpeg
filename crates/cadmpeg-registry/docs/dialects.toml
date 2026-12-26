@@ -2034,3 +2034,182 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the SketchUp classic and VFF model identities"
 discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-skp/src/container.rs"
+
+# --------------------------------------------------------------------------
+# PRC and 3D PDF (.prc, .pdf)
+# --------------------------------------------------------------------------
+# ISO 14739-1 Product Representation Compact streams appear either standalone
+# (opening with `PRC`) or embedded inside a PDF container (`%PDF-`) as a
+# `/Subtype /PRC` 3D stream or embedded-file PRC payload.
+[format.prc]
+complete = false
+aliases = ["3dpdf"]
+
+[[dialect]]
+id = "prc:stream"
+title = "Standalone ISO 14739-1 PRC binary stream"
+discriminants = { magic = "PRC", header = "valid FileHeader with minimal_version_for_read <= authoring_version and >= 1 FileStructure" }
+witness = "spec:docs/formats/prc.md"
+
+[[dialect]]
+id = "prc:pdf-3d"
+title = "3D PDF container carrying embedded PRC stream(s)"
+discriminants = { container = "PDF (%PDF-)", stream = "/Subtype /PRC or embedded stream opening with a valid PRC FileHeader" }
+seam = "PDF object and stream framing (raw or FlateDecode) wrapping one or more ISO 14739-1 PRC streams"
+witness = "spec:docs/formats/prc.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` (including for
+# ordinary 2D PDFs and U3D-only 3D PDFs) and a forced decode or inspect returns
+# `CodecError::WrongFormat` for every input outside `prc:stream` and `prc:pdf-3d`.
+id = "prc:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the PRC stream and 3D PDF PRC identities"
+discriminants = { container = "any other input, including 2D PDFs and non-PRC 3D PDFs" }
+witness = "code:crates/cadmpeg-codec-prc/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Autodesk Revit (.rvt, .rfa)
+# --------------------------------------------------------------------------
+# An Autodesk Revit file is a Microsoft Compound File Binary (CFB) container
+# holding `BasicFileInfo` alongside Revit storages (`Global`, `Formats`,
+# `Partitions`) and streams (`Contents`, `RevitPreview4.0`,
+# `TransmissionData`), with `ProjectInformation` for projects (`.rvt`) and
+# `PartAtom` for families (`.rfa`).
+[format.rvt]
+complete = false
+aliases = ["revit", "rfa"]
+
+[[dialect]]
+id = "rvt:project"
+title = "Autodesk Revit project compound file (.rvt)"
+discriminants = { container = "CFB", streams = "BasicFileInfo and Revit root streams with ProjectInformation or without PartAtom" }
+witness = "spec:docs/formats/rvt.md"
+
+[[dialect]]
+id = "rvt:family"
+title = "Autodesk Revit family compound file (.rfa)"
+discriminants = { container = "CFB", streams = "BasicFileInfo and Revit root streams with PartAtom" }
+witness = "spec:docs/formats/rvt.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `rvt:project` and `rvt:family`.
+id = "rvt:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the Autodesk Revit compound file identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-rvt/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Siemens JT (.jt, ISO 14306)
+# --------------------------------------------------------------------------
+# A JT file opens with an 80-byte ASCII version banner (`Version <major>.<minor>`),
+# byte-order flag (`0` little-endian or `1` big-endian), zero reserved word,
+# TOC offset (u32 below major 10, u64 at major 10 and later), and 16-byte LSG
+# segment GUID (`jt.md` §1). `dialect::classify`
+# (crates/cadmpeg-codec-jt/src/dialect.rs) is the codec's single construction
+# path for a `DialectMatch`.
+[format.jt]
+complete = false
+
+[[dialect]]
+id = "jt:v8"
+title = "Siemens JT 8.x file"
+discriminants = { header_major = "8", header_bytes = "105", toc_entry_bytes = "28" }
+seam = "32-bit TOC offsets and pre-versioned LSG elements without per-class version fields"
+witness = "spec:docs/formats/jt.md §1"
+
+[[dialect]]
+id = "jt:v9"
+title = "Siemens JT 9.x (ISO 14306:2012) file"
+discriminants = { header_major = "9", header_bytes = "105", toc_entry_bytes = "28" }
+seam = "32-bit TOC offsets, u16-versioned LSG elements, and Int32CDP2 topological dual-mesh shape LODs"
+witness = "spec:docs/formats/jt.md §1"
+
+[[dialect]]
+id = "jt:v10"
+title = "Siemens JT 10.x (ISO 14306:2017+) file"
+discriminants = { header_major = "10", header_bytes = "109", toc_entry_bytes = "32" }
+seam = "64-bit TOC offsets, u8-versioned LSG elements, and optional LZMA segment compression"
+witness = "spec:docs/formats/jt.md §1"
+
+[[dialect]]
+# Mandatory `unknown` row. A valid JT file header whose major version is
+# outside {8, 9, 10}; decode returns UnsupportedDialect.
+id = "jt:unknown"
+unknown_kind = "refused-residual"
+title = "JT file with an unsupported major version"
+discriminants = { header_major = "other than 8, 9, or 10" }
+witness = "code:crates/cadmpeg-codec-jt/src/dialect.rs"
+
+# --------------------------------------------------------------------------
+# AutoCAD DWG (.dwg)
+# --------------------------------------------------------------------------
+# An AutoCAD DWG drawing opens with a 6-byte ASCII version signature at offset
+# 0x00. R13-R15 (AC1012, AC1014, AC1015) use a flat section-locator table
+# protected by CRC-16 and a 16-byte sentinel. R2004, R2010, R2013, and R2018+
+# (AC1018, AC1024, AC1027, AC1032) use the AcFssFcAJMB paged container with
+# R2004 LZ77 system pages. R2007 (AC1021) uses Reed-Solomon(255,239)/(255,251)
+# paged storage and R2007 LZ77 compression.
+[format.dwg]
+complete = false
+
+[[dialect]]
+id = "dwg:ac1012"
+title = "AutoCAD R13 DWG (AC1012)"
+discriminants = { version_tag = "AC1012", container = "R13-R15 flat section-locator table" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1014"
+title = "AutoCAD R14 DWG (AC1014)"
+discriminants = { version_tag = "AC1014", container = "R13-R15 flat section-locator table" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1015"
+title = "AutoCAD 2000-2002 DWG (AC1015)"
+discriminants = { version_tag = "AC1015", container = "R13-R15 flat section-locator table" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1018"
+title = "AutoCAD 2004-2006 DWG (AC1018)"
+discriminants = { version_tag = "AC1018", container = "AcFssFcAJMB paged container with single-byte metadata strings" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1021"
+title = "AutoCAD 2007-2009 DWG (AC1021)"
+discriminants = { version_tag = "AC1021", container = "Reed-Solomon(255,239) paged container with UTF-16LE metadata strings" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1024"
+title = "AutoCAD 2010-2012 DWG (AC1024)"
+discriminants = { version_tag = "AC1024", container = "AcFssFcAJMB paged container with UTF-16LE metadata and R2010 object types" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1027"
+title = "AutoCAD 2013-2017 DWG (AC1027)"
+discriminants = { version_tag = "AC1027", container = "AcFssFcAJMB paged container with AcDb:AcDsPrototype_1b storage" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1032"
+title = "AutoCAD 2018+ DWG (AC1032)"
+discriminants = { version_tag = "AC1032", container = "AcFssFcAJMB paged container with R2018 schema updates" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `dwg:ac1012` through `dwg:ac1032`.
+id = "dwg:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the AutoCAD R13-R2018+ DWG identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-dwg/src/container.rs"

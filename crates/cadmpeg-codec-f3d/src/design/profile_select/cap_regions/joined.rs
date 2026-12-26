@@ -123,7 +123,7 @@ fn rectangle(cap: &Cap, span: (f64, f64), tolerance: f64) -> Option<(Box3, Vec<P
     .then_some((Box3 { low, high }, sides))
 }
 
-fn body_faces(topology: &AsmHistoricalTopology, body: i64) -> Option<Vec<i64>> {
+pub(super) fn body_faces(topology: &AsmHistoricalTopology, body: i64) -> Option<Vec<i64>> {
     for rows in [
         &topology.body_regions,
         &topology.region_shells,

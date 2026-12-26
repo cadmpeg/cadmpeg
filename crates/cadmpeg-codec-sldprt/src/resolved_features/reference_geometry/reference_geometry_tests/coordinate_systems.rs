@@ -241,3 +241,203 @@ fn solved_coordinate_system_rejects_cross_lane_disagreement() {
     .unwrap();
     assert!(frames.is_empty());
 }
+
+fn numerical_coordinate_system_lane(
+    lane_id: &str,
+    origin: [f64; 3],
+    repeated_origin: [f64; 3],
+    translation_flag: u32,
+    rotation_flag: u32,
+    angles: [f64; 3],
+    truncate_bytes: usize,
+) -> FeatureInputLane {
+    let name = "CS1";
+    let mut payload = name_record(name);
+    let name_end = payload.len();
+    payload.resize(name_end + 366, 0);
+    payload[name_end + 7] = 0x40;
+    payload[name_end + 8..name_end + 12].copy_from_slice(&500_u32.to_le_bytes());
+    for (i, v) in origin.into_iter().enumerate() {
+        let at = name_end + 259 + 8 * i;
+        payload[at..at + 8].copy_from_slice(&v.to_le_bytes());
+    }
+    payload[name_end + 283..name_end + 287].copy_from_slice(&4_u32.to_le_bytes());
+    payload[name_end + 299..name_end + 301].copy_from_slice(&1_u16.to_le_bytes());
+    payload[name_end + 301..name_end + 303].copy_from_slice(&2_u16.to_le_bytes());
+    for (i, v) in repeated_origin.into_iter().enumerate() {
+        let at = name_end + 310 + 8 * i;
+        payload[at..at + 8].copy_from_slice(&v.to_le_bytes());
+    }
+    payload[name_end + 334..name_end + 338].copy_from_slice(&translation_flag.to_le_bytes());
+    payload[name_end + 338..name_end + 342].copy_from_slice(&rotation_flag.to_le_bytes());
+    for (i, v) in angles.into_iter().enumerate() {
+        let at = name_end + 342 + 8 * i;
+        payload[at..at + 8].copy_from_slice(&v.to_le_bytes());
+    }
+    if truncate_bytes > 0 {
+        payload.truncate(payload.len() - truncate_bytes);
+    }
+    FeatureInputLane {
+        id: lane_id.into(),
+        configuration: None,
+        native_payload: payload.into(),
+        classes: Vec::new(),
+        names: vec![FeatureInputName {
+            id: format!("{lane_id}-name"),
+            parent: lane_id.into(),
+            ordinal: 0,
+            offset: 0,
+            object_id: ObjectId::from_value(500),
+            value: name.into(),
+        }],
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    }
+}
+
+#[test]
+fn numerical_coordinate_system_resolves_translation_and_z_rotation() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let histories = vec![coordinate_system_history()];
+
+    let translated = numerical_coordinate_system_lane(
+        "lane",
+        [0.018, -0.006, 0.012],
+        [0.018, -0.006, 0.012],
+        1,
+        0,
+        [0.0, 0.0, 0.0],
+        0,
+    );
+    let frames = coordinate_systems(&ctx, &histories, &[translated]).unwrap();
+    assert_eq!(
+        frames["coordinate-system"],
+        (
+            Point3::new(18.0, -6.0, 12.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        )
+    );
+
+    let angle = std::f64::consts::FRAC_PI_6;
+    let rotated = numerical_coordinate_system_lane(
+        "lane",
+        [0.025, 0.015, 0.010],
+        [0.025, 0.015, 0.010],
+        1,
+        1,
+        [0.0, 0.0, angle],
+        0,
+    );
+    let frames = coordinate_systems(&ctx, &histories, &[rotated]).unwrap();
+    let (origin, x, y, z) = frames["coordinate-system"];
+    assert!((origin.x - 25.0).abs() < 1e-9);
+    assert!((origin.y - 15.0).abs() < 1e-9);
+    assert!((origin.z - 10.0).abs() < 1e-9);
+    assert!((x.x - angle.cos()).abs() < 1e-12 && (x.y - angle.sin()).abs() < 1e-12 && x.z == 0.0);
+    assert!((y.x + angle.sin()).abs() < 1e-12 && (y.y - angle.cos()).abs() < 1e-12 && y.z == 0.0);
+    assert_eq!(z, Vector3::new(0.0, 0.0, 1.0));
+}
+
+#[test]
+fn numerical_coordinate_system_leaves_unsupported_or_malformed_frames_unresolved() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let histories = vec![coordinate_system_history()];
+
+    // Nonzero rx or ry must stay unresolved rather than guessing Euler order.
+    let rx_nonzero =
+        numerical_coordinate_system_lane("lane", [0.0; 3], [0.0; 3], 1, 1, [0.25, 0.0, 0.0], 0);
+    assert!(coordinate_systems(&ctx, &histories, &[rx_nonzero])
+        .unwrap()
+        .is_empty());
+
+    // Zero rotation flag with nonzero angle stays unresolved.
+    let flag_mismatch =
+        numerical_coordinate_system_lane("lane", [0.0; 3], [0.0; 3], 1, 0, [0.0, 0.0, 0.25], 0);
+    assert!(coordinate_systems(&ctx, &histories, &[flag_mismatch])
+        .unwrap()
+        .is_empty());
+
+    // Mismatched repeated origin stays unresolved.
+    let bad_origin = numerical_coordinate_system_lane(
+        "lane",
+        [0.01, 0.0, 0.0],
+        [0.02, 0.0, 0.0],
+        1,
+        0,
+        [0.0; 3],
+        0,
+    );
+    assert!(coordinate_systems(&ctx, &histories, &[bad_origin])
+        .unwrap()
+        .is_empty());
+
+    // Truncated record stays unresolved.
+    let truncated = numerical_coordinate_system_lane("lane", [0.0; 3], [0.0; 3], 1, 0, [0.0; 3], 8);
+    assert!(coordinate_systems(&ctx, &histories, &[truncated])
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn numerical_coordinate_system_unsupported_lane_blocks_combined_frame() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let histories = vec![coordinate_system_history()];
+
+    let supported = numerical_coordinate_system_lane(
+        "lane-1",
+        [0.01, 0.02, 0.0],
+        [0.01, 0.02, 0.0],
+        1,
+        1,
+        [0.0, 0.0, std::f64::consts::FRAC_PI_6],
+        0,
+    );
+    let unsupported = numerical_coordinate_system_lane(
+        "lane-2",
+        [0.01, 0.02, 0.0],
+        [0.01, 0.02, 0.0],
+        1,
+        1,
+        [0.25, 0.0, 0.0],
+        0,
+    );
+    assert!(
+        coordinate_systems(&ctx, &histories, &[supported.clone(), unsupported.clone()])
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        coordinate_systems(&ctx, &histories, &[unsupported, supported.clone()])
+            .unwrap()
+            .is_empty()
+    );
+
+    // A lane whose record does not carry a numerical coordinate system does not block a supported lane.
+    let absent = FeatureInputLane {
+        id: "lane-empty".into(),
+        configuration: None,
+        native_payload: Vec::new().into(),
+        classes: Vec::new(),
+        names: Vec::new(),
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    };
+    let combined = coordinate_systems(&ctx, &histories, &[supported, absent]).unwrap();
+    assert!(combined.contains_key("coordinate-system"));
+}

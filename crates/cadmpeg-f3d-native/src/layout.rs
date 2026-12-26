@@ -992,6 +992,40 @@ pub(crate) mod surface_patch_v7_normal_flip_prefix {
 pub(crate) mod local_component_occurrence_prefix {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 209;
+    /// Offset of `component_reference_repeat` (`bytes[9]`). Spec §3.1.
+    pub(crate) const COMPONENT_REFERENCE_REPEAT: usize = 197;
+}
+
+/// Byte offsets for the `local_component_occurrence_sourced_prefix` record.
+///
+/// Spec §3.1. Record length 219 B.
+///
+/// ```text
+/// The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 219.
+/// ```
+pub(crate) mod local_component_occurrence_sourced_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 219;
+    /// Offset of `source_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SOURCE_REFERENCE: usize = 196;
+    /// Offset of `component_reference_repeat` (`bytes[9]`). Spec §3.1.
+    pub(crate) const COMPONENT_REFERENCE_REPEAT: usize = 207;
+}
+
+/// Byte offsets for the `local_component_occurrence_empty_attributes_sourced_prefix` record.
+///
+/// Spec §3.1. Record length 223 B.
+///
+/// ```text
+/// The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 223.
+/// ```
+pub(crate) mod local_component_occurrence_empty_attributes_sourced_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 223;
+    /// Offset of `source_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SOURCE_REFERENCE: usize = 200;
+    /// Offset of `component_reference_repeat` (`bytes[9]`). Spec §3.1.
+    pub(crate) const COMPONENT_REFERENCE_REPEAT: usize = 211;
 }
 
 /// Byte offsets for the `local_component_occurrence_identity_tail` record.

@@ -166,23 +166,13 @@ pub(crate) fn build_records(
             root.identity.record_ordinal,
         )
     });
-    let mut labels = HashMap::new();
-    let mut duplicate_owners = HashSet::new();
-    for label in records
-        .labels
-        .iter()
-        .filter(|label| label.identity.segment_token.as_str() == token)
-    {
-        let Some(owner) = label.header.owner.record_ordinal() else {
-            continue;
-        };
-        if labels.insert(owner, label).is_some() {
-            duplicate_owners.insert(owner);
-        }
-    }
-    for owner in &duplicate_owners {
-        labels.remove(owner);
-    }
+    let labels = cadmpeg_core::decode::unique_entries(
+        records
+            .labels
+            .iter()
+            .filter(|label| label.identity.segment_token.as_str() == token)
+            .filter_map(|label| Some((label.header.owner.record_ordinal()?, label))),
+    );
     let mut kinds = HashMap::new();
     let mut add_kind = |ordinal: u32, kind: Kind| {
         kinds.insert(ordinal, kind);

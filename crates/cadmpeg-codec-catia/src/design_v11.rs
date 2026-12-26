@@ -454,7 +454,7 @@ pub(crate) fn state_unproduced(
 ) -> Result<Vec<LossNote>, CodecError> {
     let assigned = current::assign(ir, token, origins, stale);
     let mut losses = Vec::from_iter(unbuilt::settle(ctx, ir, stale)?);
-    losses.extend(names::settle(ir)?);
+    losses.extend(names::settle(ctx, ir)?);
     losses.extend(stored_losses(ir, &assigned.by_count));
     losses.extend(stale_loss(ir, stale));
     let Some(scope) = ir.design.scopes.first() else {
