@@ -11,13 +11,13 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Context, Result};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_ir::hash::finite_json::CanonicalJsonError;
-use cadmpeg_ir::{ArenaHome, ArenaName, CadIr, CensusKey, DecodeOptions};
+use cadmpeg_ir::{CadIr, DecodeOptions};
 use cadmpeg_registry::{
     ForcedInput, InputCatalog, ResolveSourceError, ResolvedSource, DETECTION_PREFIX_LEN,
 };
 
 use crate::application::document::LoadedDocument;
-use crate::application::refusal::ApplicationError;
+use crate::application::refusal::{prefer_resource_limit, ApplicationError};
 
 use super::document::reject_non_cadir;
 use super::read_input;
@@ -43,29 +43,24 @@ pub(super) struct QueryDecodeArgs {
     /// is off.
     #[arg(long)]
     pub(super) no_salvage: bool,
-    /// Resource-limit profile for a native decode: `desktop` (generous, the
-    /// default) or `service` (tight ceilings for unattended use).
-    #[arg(long, value_enum, default_value_t = crate::LimitProfile::Desktop)]
-    pub(super) limits: crate::LimitProfile,
-    /// Override the profile's maximum number of physical input bytes for a
-    /// native decode.
-    #[arg(long)]
-    pub(super) max_input_bytes: Option<u64>,
+    #[command(flatten)]
+    pub(super) limits: crate::LimitArgs,
 }
 
 impl QueryDecodeArgs {
     pub(super) const DESKTOP: Self = Self {
         input_format: None,
         no_salvage: false,
-        limits: crate::LimitProfile::Desktop,
-        max_input_bytes: None,
+        limits: crate::LimitArgs {
+            profile: crate::LimitProfile::Desktop,
+            max_input_bytes: None,
+        },
     };
 
     fn options(self) -> DecodeOptions {
         crate::DecodePolicyArgs {
             no_salvage: self.no_salvage,
             limits: self.limits,
-            max_input_bytes: self.max_input_bytes,
         }
         .options_for(cadmpeg_core::decode::DecodeDemand::at(
             cadmpeg_core::decode::DecodeDepth::Design,
@@ -110,7 +105,7 @@ pub(super) fn load_query_input(
 
 fn detection_policy(decode: &QueryDecodeArgs) -> DecodePolicy {
     let mut policy = decode.options().policy;
-    policy.limits.max_input_bytes = decode.limits.limits(None).max_input_bytes;
+    policy.limits.max_input_bytes = decode.limits.profile.limits(None).max_input_bytes;
     policy
 }
 
@@ -121,10 +116,11 @@ pub(super) fn is_json_artifact(
 ) -> Result<bool, ApplicationError> {
     match peek_source(inputs, path, decode) {
         Ok(source) => Ok(matches!(source, ResolvedSource::Cadir)),
-        Err(ClassifyError::Ambiguous(error)) => Err(ApplicationError::from(
-            crate::loader::detection_failure(&error),
-        )),
-        Err(ClassifyError::Application(error)) => Err(error),
+        Err(error) => Err(match error.downcast_ref::<ResolveSourceError>() {
+            Some(unresolved) => crate::loader::detection_failure(unresolved),
+            None => error,
+        }
+        .into()),
     }
 }
 
@@ -132,47 +128,29 @@ fn peek_source<'a>(
     inputs: &'a InputCatalog,
     path: &Path,
     decode: &QueryDecodeArgs,
-) -> Result<ResolvedSource<'a>, ClassifyError> {
+) -> Result<ResolvedSource<'a>> {
     let arena = DecodeArena::new();
     let policy = detection_policy(decode);
     let companions = crate::loader::companions::Directory::beside(path);
     let ctx =
         DecodeContext::new(&arena, &policy, decode.options().demand).with_companions(&companions);
     let resolved = classify(&ctx, inputs, path);
-    let finished = ctx.finish_session();
-    match (resolved, finished) {
-        (Ok(source), Ok(())) => Ok(source),
-        (Err(error), _) => Err(error),
-        (Ok(_), Err(error)) => Err(ClassifyError::Application(ApplicationError::from(error))),
-    }
-}
-
-enum ClassifyError {
-    Ambiguous(ResolveSourceError),
-    Application(ApplicationError),
+    prefer_resource_limit(resolved, ctx.finish_session())
 }
 
 fn classify<'a>(
     ctx: &DecodeContext<'_>,
     inputs: &'a InputCatalog,
     path: &Path,
-) -> Result<ResolvedSource<'a>, ClassifyError> {
-    let mut file = File::open(path)
-        .with_context(|| format!("opening {}", path.display()))
-        .map_err(|error| ClassifyError::Application(ApplicationError::from(error)))?;
+) -> Result<ResolvedSource<'a>> {
+    let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let prefix =
-        cadmpeg_container::compound::read_detection_prefix(ctx, &mut file, DETECTION_PREFIX_LEN)
-            .map_err(|error| ClassifyError::Application(ApplicationError::from(error)))?;
+        cadmpeg_container::compound::read_detection_prefix(ctx, &mut file, DETECTION_PREFIX_LEN)?;
     inputs
         .resolve_seekable_source(ctx, View::over_retained(&prefix), &mut file, None)
         .map_err(|error| match error {
-            ResolveSourceError::Codec(error) => {
-                ClassifyError::Application(ApplicationError::from(error))
-            }
-            ResolveSourceError::Ambiguous(_) => ClassifyError::Ambiguous(error),
-            error => ClassifyError::Application(ApplicationError::from(
-                crate::loader::detection_failure(&error),
-            )),
+            ResolveSourceError::Codec(error) => error.into(),
+            unresolved => unresolved.into(),
         })
 }
 
@@ -203,8 +181,8 @@ pub(super) fn refuse_native(
     }
     let is_json = match peek_source(inputs, path, &QueryDecodeArgs::DESKTOP) {
         Ok(source) => matches!(source, ResolvedSource::Cadir),
-        Err(ClassifyError::Ambiguous(_)) => false,
-        Err(ClassifyError::Application(error)) => return Err(anyhow::anyhow!("{error:#}")),
+        Err(error) if error.is::<ResolveSourceError>() => false,
+        Err(error) => return Err(error),
     };
     if is_json {
         return Ok(());
@@ -225,52 +203,13 @@ fn canonical_json(ir: &CadIr) -> Result<Vec<u8>, ApplicationError> {
     }
 }
 
-pub(super) fn arena_counts(ir: &CadIr) -> Vec<(String, String, u64)> {
-    let census = ir.census();
-    let mut rows = Vec::new();
-    for home in ArenaHome::ALL {
-        let mut arenas: Vec<(&str, u64)> = ArenaName::ALL
-            .iter()
-            .copied()
-            .filter(|name| name.home() == home)
-            .map(|name| {
-                let entries = census
-                    .get(&CensusKey::arena(name))
-                    .copied()
-                    .map_or(0, cadmpeg_core::decode::u64_from_index);
-                (name.key(), entries)
-            })
-            .collect();
-        if home == ArenaHome::Design {
-            arenas.push((
-                "names",
-                cadmpeg_core::decode::u64_from_index(ir.design.names.entries().len()),
-            ));
-        }
-        arenas.sort_by(|left, right| left.0.cmp(right.0));
-        for (arena, entries) in arenas {
-            rows.push((home.as_str().to_owned(), arena.to_owned(), entries));
-        }
-    }
-    for (codec, namespace) in ir.native.iter_any() {
-        for (arena, records) in namespace.arenas() {
-            rows.push((
-                format!("native.{codec}"),
-                arena.as_str().to_owned(),
-                cadmpeg_core::decode::u64_from_index(records.len()),
-            ));
-        }
-    }
-    rows
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        arena_counts, is_json_artifact, load_query_input, QueryDecodeArgs, QueryInput,
-        DETECTION_PREFIX_LEN,
+        is_json_artifact, load_query_input, QueryDecodeArgs, QueryInput, DETECTION_PREFIX_LEN,
     };
-    use crate::query::{detect, Artifact};
+    use crate::application::document::LoadedDocument;
+    use crate::query::{detect, probe_rows, Artifact, CadirProbe};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::ids::Identity;
     use cadmpeg_ir::native::NativeRecord;
@@ -338,8 +277,8 @@ mod tests {
         else {
             panic!("a serialized document is CADIR");
         };
-        let probed = super::super::probe_rows(&probe);
-        let counted = arena_counts(&ir);
+        let probed = probe_rows(&probe);
+        let counted = probe_rows(&CadirProbe::of(&LoadedDocument::neutral(ir, 0)).unwrap());
         assert_eq!(probed, counted);
         assert_eq!(design_entities(&probed), design_entities(&counted));
         assert_eq!(

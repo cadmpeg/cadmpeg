@@ -117,6 +117,26 @@ impl From<anyhow::Error> for ApplicationError {
     }
 }
 
+/// The result of a decode session. A resource limit that the session holds
+/// outranks every other failure of the work that it carried.
+pub(crate) fn prefer_resource_limit<T>(
+    result: anyhow::Result<T>,
+    finished: Result<(), cadmpeg_core::CodecError>,
+) -> anyhow::Result<T> {
+    use cadmpeg_core::CodecError;
+
+    let is_limit = |error: &anyhow::Error| {
+        matches!(
+            error.downcast_ref::<CodecError>(),
+            Some(CodecError::ResourceLimit(_))
+        )
+    };
+    match finished {
+        Err(limit) if !result.as_ref().is_err_and(is_limit) => Err(limit.into()),
+        _ => result,
+    }
+}
+
 impl From<std::io::Error> for ApplicationError {
     fn from(error: std::io::Error) -> Self {
         Self::Operational(error.into())
@@ -816,6 +836,40 @@ mod tests {
         assert_eq!(classified.exit_code(), 2);
         assert_eq!(classified.to_string(), "decoding part.step as step");
         assert!(format!("{classified:#}").contains("short read"));
+    }
+
+    #[test]
+    fn a_session_limit_outranks_every_other_failure() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+        use cadmpeg_core::CodecError;
+
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::default();
+        policy.limits.max_entities = 0;
+        let finished = || {
+            let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+            assert!(ctx.charge_entities(1, "test").is_err());
+            ctx.finish_session()
+        };
+        let is_limit = |error: &anyhow::Error| {
+            matches!(
+                error.downcast_ref::<CodecError>(),
+                Some(CodecError::ResourceLimit(_))
+            )
+        };
+        let other = || Err::<(), _>(anyhow::anyhow!("other"));
+        let limit = super::prefer_resource_limit(other(), finished()).unwrap_err();
+        assert!(is_limit(&limit), "{limit:#}");
+        assert!(is_limit(
+            &super::prefer_resource_limit(Ok(()), finished()).unwrap_err()
+        ));
+        let named = finished().map_err(|error| anyhow::Error::from(error).context("member"));
+        let named = super::prefer_resource_limit(named, finished()).unwrap_err();
+        assert!(is_limit(&named));
+        assert_eq!(named.to_string(), "member");
+        let kept = super::prefer_resource_limit(other(), Ok(())).unwrap_err();
+        assert_eq!(kept.to_string(), "other");
+        super::prefer_resource_limit(Ok(()), Ok(())).unwrap();
     }
 
     #[test]
