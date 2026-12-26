@@ -159,8 +159,7 @@ pub(crate) fn derived_base_snapshots(
     let decoded = read_kinds(
         ctx,
         scan.history_pool(),
-        &sources,
-        &availability,
+        (&sources, &availability),
         |source| {
             scan.with_entry_bytes(entries[source], |bytes| {
                 Ok(cadmpeg_asm::asm_header::parse(bytes)
@@ -168,8 +167,7 @@ pub(crate) fn derived_base_snapshots(
             })
         },
         |source| scan.load_entry_arc(entries[source]),
-        &wants,
-        &WorkBudget::new(MAX_HISTORY_BODY_WORK),
+        (&wants, &WorkBudget::new(MAX_HISTORY_BODY_WORK)),
         losses,
     )?;
     for (want, _) in decoded {
@@ -188,8 +186,8 @@ struct HeldStateTable {
     _reservation: MemoryReservation,
 }
 
-fn state_table_bytes(len: usize) -> u64 {
-    u64_from_index(len.saturating_mul(std::mem::size_of::<(i64, i64)>() * 2))
+fn state_table_bytes(len: usize) -> Option<u64> {
+    u64_from_index(len).checked_mul(u64_from_index(std::mem::size_of::<(i64, i64)>() * 2))
 }
 
 struct StateTables {
@@ -239,7 +237,11 @@ impl StateTables {
             return false;
         };
         if let Some(removed) = self.held.remove(&victim) {
-            self.rows = self.rows.saturating_sub(work_units(removed.versions.len()));
+            if let Some(next) = self.rows.checked_sub(work_units(removed.versions.len())) {
+                self.rows = next;
+            } else {
+                self.rows = 0;
+            }
             return true;
         }
         false
@@ -273,7 +275,9 @@ impl StateTables {
             if visited != key && self.rows + added > MAX_HISTORY_BODY_WORK {
                 continue;
             }
-            let bytes = state_table_bytes(versions.len());
+            let Some(bytes) = state_table_bytes(versions.len()) else {
+                continue;
+            };
             let reservation = if visited == key {
                 let mut res = self.ledger.try_reserve(bytes);
                 while res.is_none() && self.evict_non_target(key) {
@@ -307,16 +311,13 @@ impl StateTables {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn read_kinds(
     ctx: &DecodeContext<'_>,
     pool: &Arc<HistoryArchivePool>,
-    sources: &[&AsmHistory],
-    availability: &[ArchiveAvailability<'_>],
+    (sources, availability): (&[&AsmHistory], &[ArchiveAvailability<'_>]),
     mut open_header: impl FnMut(usize) -> Result<Option<(KernelHeader, usize)>, CodecError>,
     mut load_bytes: impl FnMut(usize) -> Result<Arc<[u8]>, CodecError>,
-    wants: &[Want],
-    work: &WorkBudget,
+    (wants, work): (&[Want], &WorkBudget),
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<(usize, BodyKind)>, CodecError> {
     let mut kinds = Vec::new();

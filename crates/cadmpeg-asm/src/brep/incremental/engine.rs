@@ -821,7 +821,9 @@ impl AsmIncrementalEngine {
 
         let mut step_traces = Vec::with_capacity(steps.len());
         for (idx, (step_input, pre_s1)) in steps.iter().zip(precomputed_s1).enumerate() {
-            let step_u32 = u32::try_from(idx).unwrap_or(u32::MAX);
+            let step_u32 = u32::try_from(idx).map_err(|_| {
+                AsmStepError::Codec(CodecError::malformed("ASM wave step index exceeds u32"))
+            })?;
             match self.execute_single_step(
                 ctx,
                 step_input,
@@ -2226,13 +2228,18 @@ impl AsmIncrementalEngine {
             }
         }
         if face_name_delta_bytes > 0 {
-            self.state
-                .unit_trace_totals
-                .add_retained_bytes(u64::try_from(face_name_delta_bytes).unwrap_or(u64::MAX));
+            let delta_bytes = u64::try_from(face_name_delta_bytes).map_err(|_| {
+                CodecError::malformed("face name retained byte delta overflows u64")
+            })?;
+            self.state.unit_trace_totals.add_retained_bytes(delta_bytes);
         } else if face_name_delta_bytes < 0 {
+            let delta_bytes =
+                u64::try_from(face_name_delta_bytes.unsigned_abs()).map_err(|_| {
+                    CodecError::malformed("face name retained byte delta overflows u64")
+                })?;
             self.state
                 .unit_trace_totals
-                .remove_retained_bytes(u64::try_from(-face_name_delta_bytes).unwrap_or(u64::MAX));
+                .remove_retained_bytes(delta_bytes);
         }
 
         // -------------------------------------------------------------------
@@ -2546,13 +2553,18 @@ impl AsmIncrementalEngine {
             }
         }
         if body_name_delta_bytes > 0 {
-            self.state
-                .unit_trace_totals
-                .add_retained_bytes(u64::try_from(body_name_delta_bytes).unwrap_or(u64::MAX));
+            let delta_bytes = u64::try_from(body_name_delta_bytes).map_err(|_| {
+                CodecError::malformed("body name retained byte delta overflows u64")
+            })?;
+            self.state.unit_trace_totals.add_retained_bytes(delta_bytes);
         } else if body_name_delta_bytes < 0 {
+            let delta_bytes =
+                u64::try_from(body_name_delta_bytes.unsigned_abs()).map_err(|_| {
+                    CodecError::malformed("body name retained byte delta overflows u64")
+                })?;
             self.state
                 .unit_trace_totals
-                .remove_retained_bytes(u64::try_from(-body_name_delta_bytes).unwrap_or(u64::MAX));
+                .remove_retained_bytes(delta_bytes);
         }
 
         // Subphase 3b sequential fold: update global `body_native_keys` ordinals
@@ -2687,36 +2699,38 @@ impl AsmIncrementalEngine {
                         raw_pcurve,
                         &ref_coedges,
                         resabs,
-                        |id| {
-                            parse_entity_slot(id.as_str())
-                                .and_then(|s| loop_units.get(&s))
-                                .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
-                        },
-                        |id| {
-                            parse_entity_slot(id.as_str())
-                                .and_then(|s| face_units.get(&s))
-                                .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
-                        },
-                        |id| {
-                            parse_entity_slot(id.as_str())
-                                .and_then(|s| surface_units.get(&s))
-                                .and_then(|u| u.primary_surface.as_deref())
-                        },
-                        |id| {
-                            parse_entity_slot(id.as_str())
-                                .and_then(|s| edge_units.get(&s))
-                                .and_then(|u| u.raw_edge.as_ref().map(|(_, v)| v.as_ref()))
-                        },
-                        |id| {
-                            parse_entity_slot(id.as_str())
-                                .and_then(|s| vertex_units.get(&s))
-                                .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
-                        },
-                        |id| {
-                            parse_entity_slot(id.as_str())
-                                .and_then(|s| point_units.get(&s))
-                                .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
-                        },
+                        (
+                            |id| {
+                                parse_entity_slot(id.as_str())
+                                    .and_then(|s| loop_units.get(&s))
+                                    .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
+                            },
+                            |id| {
+                                parse_entity_slot(id.as_str())
+                                    .and_then(|s| face_units.get(&s))
+                                    .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
+                            },
+                            |id| {
+                                parse_entity_slot(id.as_str())
+                                    .and_then(|s| surface_units.get(&s))
+                                    .and_then(|u| u.primary_surface.as_deref())
+                            },
+                            |id| {
+                                parse_entity_slot(id.as_str())
+                                    .and_then(|s| edge_units.get(&s))
+                                    .and_then(|u| u.raw_edge.as_ref().map(|(_, v)| v.as_ref()))
+                            },
+                            |id| {
+                                parse_entity_slot(id.as_str())
+                                    .and_then(|s| vertex_units.get(&s))
+                                    .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
+                            },
+                            |id| {
+                                parse_entity_slot(id.as_str())
+                                    .and_then(|s| point_units.get(&s))
+                                    .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
+                            },
+                        ),
                     )?;
                     Ok(Some((pc_slot, *pc_order_key, restate)))
                 },
@@ -2765,9 +2779,7 @@ impl AsmIncrementalEngine {
             &minter,
             effective_workers,
             &checkpoint,
-            wave_step,
-            wave_tracker,
-            &mut manifest,
+            (wave_step, wave_tracker, &mut manifest),
         )?;
 
         // -------------------------------------------------------------------
@@ -2966,16 +2978,17 @@ impl AsmIncrementalEngine {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn run_subphase4b_attributes(
         &mut self,
         delta: &Subphase0Delta,
         minter: &ScopeMinter,
         workers: usize,
         checkpoint: &DecodeCheckpoint,
-        wave_step: Option<u32>,
-        wave_tracker: &mut WaveProvenanceTracker,
-        manifest: &mut DirtyEditManifest,
+        (wave_step, wave_tracker, manifest): (
+            Option<u32>,
+            &mut WaveProvenanceTracker,
+            &mut DirtyEditManifest,
+        ),
     ) -> Result<(), CodecError> {
         // Identify dirty eligible hosts (`Face` with `R_FACE`, `Edge|TEdge` with `R_EDGE`)
         // and dirty attributes.
@@ -3015,7 +3028,9 @@ impl AsmIncrementalEngine {
             }
             if let Some(old_chain) = self.state.host_attr_chains.remove(&host_slot) {
                 for (ord, &attr_slot) in old_chain.iter().enumerate() {
-                    let ord_u32 = u32::try_from(ord).unwrap_or(u32::MAX);
+                    let ord_u32 = u32::try_from(ord).map_err(|_| {
+                        CodecError::malformed("ASM attribute chain ordinal exceeds u32")
+                    })?;
                     Self::remove_from_pair_set(
                         &mut self.state.attr_claimants,
                         attr_slot,
@@ -3031,7 +3046,9 @@ impl AsmIncrementalEngine {
                             .map(|(idx, _)| idx)
                             .collect();
                     for (ord, &attr_slot) in chain.iter().enumerate() {
-                        let ord_u32 = u32::try_from(ord).unwrap_or(u32::MAX);
+                        let ord_u32 = u32::try_from(ord).map_err(|_| {
+                            CodecError::malformed("ASM attribute chain ordinal exceeds u32")
+                        })?;
                         Self::insert_into_pair_set(
                             &mut self.state.attr_claimants,
                             attr_slot,
@@ -3225,7 +3242,9 @@ impl AsmIncrementalEngine {
         let (old_body, had_wires) = self.state.shell_body_contrib.remove(&shell_slot)?;
         if had_wires {
             self.update_body_acc(old_body, |acc| {
-                acc.wire_member_shells = acc.wire_member_shells.saturating_sub(1);
+                if let Some(next) = acc.wire_member_shells.checked_sub(1) {
+                    acc.wire_member_shells = next;
+                }
             });
         }
         dirty_bodies.insert(old_body);
@@ -3269,9 +3288,13 @@ impl AsmIncrementalEngine {
     ) -> Option<i64> {
         let (old_body, was_open) = self.state.face_body_contrib.remove(&face_slot)?;
         self.update_body_acc(old_body, |acc| {
-            acc.face_count = acc.face_count.saturating_sub(1);
+            if let Some(next) = acc.face_count.checked_sub(1) {
+                acc.face_count = next;
+            }
             if was_open {
-                acc.open_face_count = acc.open_face_count.saturating_sub(1);
+                if let Some(next) = acc.open_face_count.checked_sub(1) {
+                    acc.open_face_count = next;
+                }
             }
         });
         dirty_bodies.insert(old_body);
@@ -3476,8 +3499,12 @@ impl AsmIncrementalEngine {
             }
 
             // Validate `bytes_in(bytes)?` EVEN WHEN `keep == false` (`given_up.rs:175`, `T5`)!
+            // discarded-value: bytes_in validates record bounds against the input slice.
             let _ = rec.bytes_in(bytes)?;
-            let end_offset = rec.offset.saturating_add(rec.len);
+            let end_offset = rec
+                .offset
+                .checked_add(rec.len)
+                .ok_or_else(|| CodecError::malformed("ASM withheld record span overflows usize"))?;
             self.state.withheld_end_offsets.insert(slot, end_offset);
             self.state.withheld_ends_ordered.insert((end_offset, slot));
 
@@ -3502,6 +3529,7 @@ impl AsmIncrementalEngine {
                 // `given_up.rs:161-164` (`face_children_dense`).
                 for (child_slot, child_rec) in face_children_in_graph(&self.state.graph, slot) {
                     if !self.is_entity_emitted(child_slot) {
+                        // discarded-value: unknown_record_id validates the child record identifier shape.
                         let _ = minter.unknown_record_id(child_rec)?;
                     }
                 }
@@ -3514,6 +3542,7 @@ impl AsmIncrementalEngine {
         if let Some((max_end, failing_slot)) = self.state.withheld_ends_ordered.last() {
             if max_end > bytes.len() {
                 if let Some(rec) = self.state.graph.record(failing_slot) {
+                    // discarded-value: bytes_in produces the malformed-bounds error for out-of-range records.
                     let _ = rec.bytes_in(bytes)?;
                 }
             }
@@ -3755,6 +3784,7 @@ fn commit_traces_on_ctx(
                         probe_recursion_depth(&probe_ctx, peak)?;
                     }
                     if decompressed > 0 {
+                        // discarded-value: begin_expand checks expansion policy limits on the probe context.
                         let _ = probe_ctx.begin_expand(ExpandSpec::Exact(decompressed))?;
                     }
                     if retained > 0 {
@@ -3897,8 +3927,10 @@ fn apply_unknown_face_stat(
         UnknownSurfaceFaceStat::MeshSentinel => {
             if add {
                 stats.mesh_surface_faces += count;
+            } else if let Some(next) = stats.mesh_surface_faces.checked_sub(count) {
+                stats.mesh_surface_faces = next;
             } else {
-                stats.mesh_surface_faces = stats.mesh_surface_faces.saturating_sub(count);
+                stats.mesh_surface_faces = 0;
             }
         }
         UnknownSurfaceFaceStat::Kind(kind) => {

@@ -1244,8 +1244,7 @@ fn t4_binder_archive_revisions_waves_and_binder_subtype_meta_parity_at_work_boun
             &lease,
             &ledger,
             ExecutionAuthority::GlobalCoordinator,
-            &work,
-            workers,
+            (&work, workers),
         )
         .unwrap();
         (

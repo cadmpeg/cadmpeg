@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 use super::types::OrderKey;
 
-/// Minimum degree of the internal persistent B-tree (`MAX_KEYS = 2 * B - 1 = 31`).
+/// Minimum degree of the internal persistent B-tree (`NODE_KEY_CAP = 2 * B - 1 = 31`).
 const B: usize = 16;
-const MAX_KEYS: usize = 2 * B - 1;
+const NODE_KEY_CAP: usize = 2 * B - 1;
 const MIN_KEYS: usize = B - 1;
 
 #[derive(Debug, Clone)]
@@ -83,7 +83,7 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
                 Err(idx) => {
                     keys.insert(idx, key);
                     values.insert(idx, value);
-                    if keys.len() <= MAX_KEYS {
+                    if keys.len() <= NODE_KEY_CAP {
                         InsertOutcome::Inserted
                     } else {
                         let mid = keys.len() / 2;
@@ -124,7 +124,7 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
                         keys.insert(idx, median_key);
                         values.insert(idx, median_val);
                         children.insert(idx + 1, right);
-                        if keys.len() <= MAX_KEYS {
+                        if keys.len() <= NODE_KEY_CAP {
                             InsertOutcome::Inserted
                         } else {
                             let mid = keys.len() / 2;
@@ -343,29 +343,6 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
         }
     }
 
-    fn collect_into<'a>(&'a self, out: &mut Vec<(K, &'a V)>) {
-        match self {
-            Self::Leaf { keys, values } => {
-                for (&k, v) in keys.iter().zip(values.iter()) {
-                    out.push((k, v));
-                }
-            }
-            Self::Internal {
-                keys,
-                values,
-                children,
-            } => {
-                for i in 0..keys.len() {
-                    children[i].collect_into(out);
-                    out.push((keys[i], &values[i]));
-                }
-                if let Some(last) = children.last() {
-                    last.collect_into(out);
-                }
-            }
-        }
-    }
-
     fn visit(&self, f: &mut impl FnMut(K, &V)) {
         match self {
             Self::Leaf { keys, values } => {
@@ -449,7 +426,6 @@ impl<K: Ord + Copy, V: Clone> PagedMap<K, V> {
     }
 
     #[must_use]
-    #[allow(dead_code)]
     pub(crate) fn last(&self) -> Option<(K, &V)> {
         self.root.as_deref()?.last()
     }
@@ -497,11 +473,6 @@ impl<K: Ord + Copy, V: Clone> PagedMap<K, V> {
         Some(removed)
     }
 
-    pub(crate) fn clear(&mut self) {
-        self.root = None;
-        self.len = 0;
-    }
-
     pub(crate) fn iter(&self) -> PagedMapIter<'_, K, V> {
         let mut stack = Vec::new();
         if let Some(root) = self.root.as_deref() {
@@ -530,15 +501,6 @@ impl<K: Ord + Copy, V: Clone> PagedMap<K, V> {
         if let Some(root) = self.root.as_deref() {
             root.visit(&mut f);
         }
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn to_entries(&self) -> Vec<(K, &V)> {
-        let mut out = Vec::with_capacity(self.len);
-        if let Some(root) = self.root.as_deref() {
-            root.collect_into(&mut out);
-        }
-        out
     }
 }
 
@@ -719,11 +681,6 @@ impl<T> PagedArena<T> {
 
     pub(crate) fn remove(&mut self, key: OrderKey) -> Option<Arc<T>> {
         self.map.remove(&key)
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn clear(&mut self) {
-        self.map.clear();
     }
 }
 

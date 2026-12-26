@@ -316,7 +316,6 @@ impl StepBatch {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn bind_with_archive(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     states: &mut [AsmDeltaState],
@@ -324,8 +323,7 @@ pub(super) fn bind_with_archive(
     lease: &ArchiveLease<'_>,
     ledger: &MemoryLedger,
     authority: ExecutionAuthority,
-    work: &WorkBudget,
-    workers: usize,
+    work: (&WorkBudget, usize),
 ) -> Result<Statistics, cadmpeg_core::CodecError> {
     let archive = lease.archive();
     let Ok(active_count) = i64::try_from(archive.active_count()) else {
@@ -347,11 +345,8 @@ pub(super) fn bind_with_archive(
             ledger,
             authority,
         },
-        active_count,
-        &archived_ids,
-        &source_subtypes,
+        (active_count, &archived_ids, &source_subtypes),
         work,
-        workers,
     )
 }
 
@@ -370,26 +365,27 @@ pub(super) fn bind_with_views(
         views,
         bytes,
         BindSource::Legacy(&cached.archive),
-        cached.active_count,
-        cached.archived_ids.as_slice(),
-        &cached.subtypes,
-        work,
-        workers,
+        (
+            cached.active_count,
+            cached.archived_ids.as_slice(),
+            &cached.subtypes,
+        ),
+        (work, workers),
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn bind_with_source(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     states: &mut [AsmDeltaState],
     views: &[DeltaStateView<'_>],
     bytes: &[u8],
     source: BindSource<'_>,
-    active_count: i64,
-    archived_ids: &[i64],
-    source_subtypes: &cadmpeg_asm::nurbs::toks::SubtypeTable,
-    work: &WorkBudget,
-    workers: usize,
+    (active_count, archived_ids, source_subtypes): (
+        i64,
+        &[i64],
+        &cadmpeg_asm::nurbs::toks::SubtypeTable,
+    ),
+    (work, workers): (&WorkBudget, usize),
 ) -> Result<Statistics, cadmpeg_core::CodecError> {
     let started = Instant::now();
     let mut stats = Statistics::default();
@@ -3755,7 +3751,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                 let new_defs = versions
                     .revision_of(slot)
                     .and_then(|revision| {
-                        let _ = self.source.get(revision)?;
+                        self.source.get(revision)?;
                         Some((revision, self.revision_subtypes.get(&revision)?))
                     })
                     .filter(|(_, meta)| !meta.definitions.is_empty())

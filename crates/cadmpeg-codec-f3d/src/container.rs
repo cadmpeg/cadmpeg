@@ -881,9 +881,7 @@ pub(crate) fn scan_member_in_pool<'a>(
         Some(&stream),
         ScanScope::Full,
         None,
-        None,
-        1,
-        Some(pool),
+        (None, 1, Some(pool)),
     )
 }
 
@@ -913,9 +911,7 @@ pub(crate) fn scan_member_history_breps<'a>(
         Some(&stream),
         ScanScope::HistoryBreps,
         None,
-        Some(expand_arena),
-        workers,
-        None,
+        (Some(expand_arena), workers, None),
     )
 }
 
@@ -935,9 +931,7 @@ pub(crate) fn scan_member_history_breps_in_pool<'a>(
         Some(&stream),
         ScanScope::HistoryBreps,
         None,
-        Some(expand_arena),
-        workers,
-        Some(pool),
+        (Some(expand_arena), workers, Some(pool)),
     )
 }
 
@@ -1311,19 +1305,20 @@ fn scan_in<'a, 'h: 'a>(
     buffers: Option<&mut ProjectionBuffers<'a, 'h>>,
     workers: usize,
 ) -> Result<ContainerScan<'a>, CodecError> {
-    scan_in_with_arena_and_pool(ctx, root, stream, scope, buffers, None, workers, None)
+    scan_in_with_arena_and_pool(ctx, root, stream, scope, buffers, (None, workers, None))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
     ctx: &DecodeContext<'h>,
     root: View<'h>,
     stream: Option<&StreamName>,
     scope: ScanScope,
     mut buffers: Option<&mut ProjectionBuffers<'a, 'h>>,
-    expand_arena: Option<&'a DecodeArena>,
-    workers: usize,
-    pooled: Option<Arc<crate::history::archive_pool::HistoryArchivePool>>,
+    (expand_arena, workers, pooled): (
+        Option<&'a DecodeArena>,
+        usize,
+        Option<Arc<crate::history::archive_pool::HistoryArchivePool>>,
+    ),
 ) -> Result<ContainerScan<'a>, CodecError> {
     const WAVE_BYTES: u64 = 128 * 1024 * 1024;
     const WAVE_ENTRIES: usize = 128;

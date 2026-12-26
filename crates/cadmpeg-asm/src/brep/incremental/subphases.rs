@@ -85,7 +85,7 @@ pub(crate) struct PointUnitResult {
     pub(crate) emitted: Option<(OrderKey, Arc<Point>)>,
 }
 
-pub(crate) fn compute_point_unit(
+pub(super) fn compute_point_unit(
     graph: &LiveSlotGraph,
     slot: i64,
     minter: &ScopeMinter,
@@ -114,7 +114,7 @@ pub(crate) struct VertexUnitResult {
     pub(crate) emitted: Option<(OrderKey, Arc<Vertex>)>,
 }
 
-pub(crate) fn compute_vertex_unit(
+pub(super) fn compute_vertex_unit(
     graph: &LiveSlotGraph,
     slot: i64,
     minter: &ScopeMinter,
@@ -184,7 +184,7 @@ pub(crate) struct SurfaceUnitResult {
     pub(crate) trace: DecodeTrace,
 }
 
-pub(crate) fn compute_surface_unit(
+pub(super) fn compute_surface_unit(
     ctx: &DecodeContext<'_>,
     graph: &LiveSlotGraph,
     slot: i64,
@@ -385,62 +385,42 @@ fn compute_surface_unit_inner(
         .into_iter()
         .enumerate()
         .map(|(idx, s)| {
-            (
-                OrderKey::new(
-                    OrderPass::Carriers,
-                    slot,
-                    u32::try_from(idx).unwrap_or(u32::MAX),
-                ),
-                Arc::new(s),
-            )
+            let ord = u32::try_from(idx)
+                .map_err(|_| CodecError::malformed("ASM carrier ordinal exceeds u32"))?;
+            Ok((OrderKey::new(OrderPass::Carriers, slot, ord), Arc::new(s)))
         })
-        .collect();
+        .collect::<Result<Vec<_>, CodecError>>()?;
     let primary_surface = surfaces.first().map(|(_, s)| Arc::clone(s));
     let curves = scratch
         .curves
         .into_iter()
         .enumerate()
         .map(|(idx, c)| {
-            (
-                OrderKey::new(
-                    OrderPass::Carriers,
-                    slot,
-                    u32::try_from(idx).unwrap_or(u32::MAX),
-                ),
-                Arc::new(c),
-            )
+            let ord = u32::try_from(idx)
+                .map_err(|_| CodecError::malformed("ASM carrier ordinal exceeds u32"))?;
+            Ok((OrderKey::new(OrderPass::Carriers, slot, ord), Arc::new(c)))
         })
-        .collect();
+        .collect::<Result<Vec<_>, CodecError>>()?;
     let procedural_surfaces = scratch
         .procedural_surfaces
         .into_iter()
         .enumerate()
         .map(|(idx, ps)| {
-            (
-                OrderKey::new(
-                    OrderPass::Carriers,
-                    slot,
-                    u32::try_from(idx).unwrap_or(u32::MAX),
-                ),
-                Arc::new(ps),
-            )
+            let ord = u32::try_from(idx)
+                .map_err(|_| CodecError::malformed("ASM carrier ordinal exceeds u32"))?;
+            Ok((OrderKey::new(OrderPass::Carriers, slot, ord), Arc::new(ps)))
         })
-        .collect();
+        .collect::<Result<Vec<_>, CodecError>>()?;
     let procedural_curves = scratch
         .procedural_curves
         .into_iter()
         .enumerate()
         .map(|(idx, pc)| {
-            (
-                OrderKey::new(
-                    OrderPass::Carriers,
-                    slot,
-                    u32::try_from(idx).unwrap_or(u32::MAX),
-                ),
-                Arc::new(pc),
-            )
+            let ord = u32::try_from(idx)
+                .map_err(|_| CodecError::malformed("ASM carrier ordinal exceeds u32"))?;
+            Ok((OrderKey::new(OrderPass::Carriers, slot, ord), Arc::new(pc)))
         })
-        .collect();
+        .collect::<Result<Vec<_>, CodecError>>()?;
 
     Ok(SurfaceUnitResult {
         raw_geometry,
@@ -475,7 +455,7 @@ pub(crate) struct RawPcurveUnitResult {
     pub(crate) trace: DecodeTrace,
 }
 
-pub(crate) fn compute_raw_pcurve_unit(
+pub(super) fn compute_raw_pcurve_unit(
     ctx: &DecodeContext<'_>,
     graph: &LiveSlotGraph,
     pc_slot: i64,
@@ -757,7 +737,7 @@ pub(crate) struct CurveUnitResult {
     pub(crate) trace: DecodeTrace,
 }
 
-pub(crate) fn compute_curve_unit<'s>(
+pub(super) fn compute_curve_unit<'s>(
     ctx: &DecodeContext<'_>,
     graph: &LiveSlotGraph,
     cv_slot: i64,
@@ -765,16 +745,13 @@ pub(crate) fn compute_curve_unit<'s>(
     surface_lookup: impl Fn(i64) -> Option<&'s SurfaceGeometry>,
     pcurve_lookup: impl Fn(i64) -> Option<&'s PcurveNurbs>,
 ) -> Result<CurveUnitResult, CodecError> {
-    let (token_table, shared, minter) = decodes;
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let local = ctx.checkpoint().resume(&arena);
     let res = compute_curve_unit_inner(
         &local,
         graph,
         cv_slot,
-        token_table,
-        shared,
-        minter,
+        decodes,
         surface_lookup,
         pcurve_lookup,
     )?;
@@ -782,14 +759,11 @@ pub(crate) fn compute_curve_unit<'s>(
     Ok(CurveUnitResult { trace, ..res })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn compute_curve_unit_inner<'s>(
     ctx: &DecodeContext<'_>,
     graph: &LiveSlotGraph,
     cv_slot: i64,
-    token_table: &SubtypeTable,
-    shared: Option<&StreamCarriers<'_>>,
-    minter: &ScopeMinter,
+    (token_table, shared, minter): (&SubtypeTable, Option<&StreamCarriers<'_>>, &ScopeMinter),
     surface_lookup: impl Fn(i64) -> Option<&'s SurfaceGeometry>,
     pcurve_lookup: impl Fn(i64) -> Option<&'s PcurveNurbs>,
 ) -> Result<CurveUnitResult, CodecError> {
@@ -818,7 +792,7 @@ fn compute_curve_unit_inner<'s>(
     // (c) wire-only edges ordered by first wire-shell encounter.
     let mut face_pool: Vec<((i64, u32), i64)> = Vec::new();
     let mut saved_edges: Vec<i64> = Vec::new();
-    let mut wire_only: Vec<((i64, u32), i64)> = Vec::new();
+    let mut wire_only: Vec<((i64, usize), i64)> = Vec::new();
     let mut has_reversed_use = false;
     let mut has_forward_use = false;
 
@@ -892,9 +866,7 @@ fn compute_curve_unit_inner<'s>(
         if !face_pool.is_empty()
             && !try_decode_edge_curve(
                 ctx,
-                crec,
-                flags,
-                cv_slot,
+                (crec, flags, cv_slot),
                 decodes,
                 &unqualified,
                 &mut carriers,
@@ -979,9 +951,7 @@ fn compute_curve_unit_inner<'s>(
             }
             if try_decode_edge_curve(
                 ctx,
-                crec,
-                flags,
-                cv_slot,
+                (crec, flags, cv_slot),
                 decodes,
                 &unqualified,
                 &mut carriers,
@@ -1065,61 +1035,53 @@ fn compute_curve_unit_inner<'s>(
         .into_iter()
         .enumerate()
         .map(|(idx, c)| {
-            (
-                OrderKey::new(
-                    OrderPass::Carriers,
-                    cv_slot,
-                    u32::try_from(idx).unwrap_or(u32::MAX),
-                ),
+            let ord = u32::try_from(idx)
+                .map_err(|_| CodecError::malformed("ASM carrier ordinal exceeds u32"))?;
+            Ok((
+                OrderKey::new(OrderPass::Carriers, cv_slot, ord),
                 Arc::new(c),
-            )
+            ))
         })
-        .collect();
+        .collect::<Result<Vec<_>, CodecError>>()?;
     let surfaces = scratch
         .surfaces
         .into_iter()
         .enumerate()
         .map(|(idx, s)| {
-            (
-                OrderKey::new(
-                    OrderPass::Carriers,
-                    cv_slot,
-                    u32::try_from(idx).unwrap_or(u32::MAX),
-                ),
+            let ord = u32::try_from(idx)
+                .map_err(|_| CodecError::malformed("ASM carrier ordinal exceeds u32"))?;
+            Ok((
+                OrderKey::new(OrderPass::Carriers, cv_slot, ord),
                 Arc::new(s),
-            )
+            ))
         })
-        .collect();
+        .collect::<Result<Vec<_>, CodecError>>()?;
     let procedural_surfaces = scratch
         .procedural_surfaces
         .into_iter()
         .enumerate()
         .map(|(idx, ps)| {
-            (
-                OrderKey::new(
-                    OrderPass::Carriers,
-                    cv_slot,
-                    u32::try_from(idx).unwrap_or(u32::MAX),
-                ),
+            let ord = u32::try_from(idx)
+                .map_err(|_| CodecError::malformed("ASM carrier ordinal exceeds u32"))?;
+            Ok((
+                OrderKey::new(OrderPass::Carriers, cv_slot, ord),
                 Arc::new(ps),
-            )
+            ))
         })
-        .collect();
+        .collect::<Result<Vec<_>, CodecError>>()?;
     let procedural_curves = scratch
         .procedural_curves
         .into_iter()
         .enumerate()
         .map(|(idx, pc)| {
-            (
-                OrderKey::new(
-                    OrderPass::Carriers,
-                    cv_slot,
-                    u32::try_from(idx).unwrap_or(u32::MAX),
-                ),
+            let ord = u32::try_from(idx)
+                .map_err(|_| CodecError::malformed("ASM carrier ordinal exceeds u32"))?;
+            Ok((
+                OrderKey::new(OrderPass::Carriers, cv_slot, ord),
                 Arc::new(pc),
-            )
+            ))
         })
-        .collect();
+        .collect::<Result<Vec<_>, CodecError>>()?;
 
     Ok(CurveUnitResult {
         curve_decoded,
@@ -1135,12 +1097,9 @@ fn compute_curve_unit_inner<'s>(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn try_decode_edge_curve(
     ctx: &DecodeContext<'_>,
-    record: &Record,
-    flags: u8,
-    index: i64,
+    (record, flags, index): (&Record, u8, i64),
     decodes: CarrierDecodes<'_>,
     minter: &ScopeMinter,
     carriers: &mut Carriers,
@@ -1206,7 +1165,7 @@ fn try_decode_edge_curve(
     Ok(true)
 }
 
-fn first_wire_edge_order(graph: &LiveSlotGraph, edge_slot: i64) -> Option<(i64, u32)> {
+fn first_wire_edge_order(graph: &LiveSlotGraph, edge_slot: i64) -> Option<(i64, usize)> {
     graph
         .wire_edge_shells_rev
         .get(&edge_slot)
@@ -1220,7 +1179,7 @@ pub(crate) struct SavedEdgeUnitResult {
     pub(crate) shell: Option<(OrderKey, Arc<Shell>)>,
 }
 
-pub(crate) fn compute_saved_edge_unit(
+pub(super) fn compute_saved_edge_unit(
     graph: &LiveSlotGraph,
     edge_slot: i64,
     minter: &ScopeMinter,
@@ -1278,7 +1237,7 @@ pub(crate) struct EdgeUnitResult {
     pub(crate) tedge_tol_unresolved: bool,
 }
 
-pub(crate) fn compute_edge_unit(
+pub(super) fn compute_edge_unit(
     graph: &LiveSlotGraph,
     edge_slot: i64,
     curve_unit: Option<&CurveUnitResult>,
@@ -1411,7 +1370,7 @@ pub(crate) struct CoedgeUnitResult {
     pub(crate) stats: Stats,
 }
 
-pub(crate) fn compute_coedge_unit(
+pub(super) fn compute_coedge_unit(
     graph: &LiveSlotGraph,
     ce_slot: i64,
     pcurve_unit: Option<&RawPcurveUnitResult>,
@@ -1609,7 +1568,7 @@ pub(crate) struct LoopUnitResult {
     pub(crate) emitted: Option<(OrderKey, Arc<Loop>)>,
 }
 
-pub(crate) fn compute_loop_unit(
+pub(super) fn compute_loop_unit(
     graph: &LiveSlotGraph,
     lp_slot: i64,
     minter: &ScopeMinter,
@@ -1645,7 +1604,7 @@ pub(crate) struct FaceUnitResult {
     pub(crate) name_retained_bytes: u64,
 }
 
-pub(crate) fn compute_face_unit(
+pub(super) fn compute_face_unit(
     ctx: &DecodeContext<'_>,
     graph: &LiveSlotGraph,
     face_slot: i64,
@@ -1762,7 +1721,7 @@ pub(crate) enum ShellUnitOutcome {
     },
 }
 
-pub(crate) fn compute_shell_unit(
+pub(super) fn compute_shell_unit(
     graph: &LiveSlotGraph,
     shell_slot: i64,
     minter: &ScopeMinter,
@@ -1816,7 +1775,7 @@ pub(crate) struct RegionUnitResult {
     pub(crate) owner_body: Option<i64>,
 }
 
-pub(crate) fn compute_region_unit(
+pub(super) fn compute_region_unit(
     graph: &LiveSlotGraph,
     region_slot: i64,
     is_shell_emitted: impl Fn(i64) -> bool,
@@ -1862,7 +1821,7 @@ pub(crate) struct BodyUnitResult {
     pub(crate) name_retained_bytes: u64,
 }
 
-pub(crate) fn compute_body_unit(
+pub(super) fn compute_body_unit(
     ctx: &DecodeContext<'_>,
     graph: &LiveSlotGraph,
     body_slot: i64,
@@ -1962,19 +1921,20 @@ pub(crate) struct PcurveRestateOutput {
 /// Evaluate restatement for ONE raw pcurve `pc_slot` across all emitted coedges
 /// referencing it, strictly from pre-restatement raw pcurves and raw coedges.
 /// Matches `line_pcurves::restate_line_pcurves` (`line_pcurves.rs:47-277`) bit-for-bit.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn compute_pcurve_restate<'a>(
+pub(super) fn compute_pcurve_restate<'a>(
     ctx: &DecodeContext<'_>,
     pc_slot: i64,
     raw_pcurve: &Arc<Pcurve>,
     referencing_coedges: &[(i64, &CoedgeUnitResult)],
     resabs: Option<f64>,
-    loop_lookup: impl Fn(&LoopId) -> Option<&'a Loop>,
-    face_lookup: impl Fn(&FaceId) -> Option<&'a Face>,
-    surface_lookup: impl Fn(&SurfaceId) -> Option<&'a Surface>,
-    edge_lookup: impl Fn(&EdgeId) -> Option<&'a Edge>,
-    vertex_lookup: impl Fn(&VertexId) -> Option<&'a Vertex>,
-    point_lookup: impl Fn(&PointId) -> Option<&'a Point>,
+    lookups: (
+        impl Fn(&LoopId) -> Option<&'a Loop>,
+        impl Fn(&FaceId) -> Option<&'a Face>,
+        impl Fn(&SurfaceId) -> Option<&'a Surface>,
+        impl Fn(&EdgeId) -> Option<&'a Edge>,
+        impl Fn(&VertexId) -> Option<&'a Vertex>,
+        impl Fn(&PointId) -> Option<&'a Point>,
+    ),
 ) -> Result<PcurveRestateOutput, CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let local = ctx.checkpoint().resume(&arena);
@@ -1984,30 +1944,26 @@ pub(crate) fn compute_pcurve_restate<'a>(
         raw_pcurve,
         referencing_coedges,
         resabs,
-        loop_lookup,
-        face_lookup,
-        surface_lookup,
-        edge_lookup,
-        vertex_lookup,
-        point_lookup,
+        lookups,
     )?;
     let trace = local.take_trace();
     Ok(PcurveRestateOutput { trace, ..out })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn compute_pcurve_restate_inner<'a>(
     ctx: &DecodeContext<'_>,
     _pc_slot: i64,
     raw_pcurve: &Arc<Pcurve>,
     referencing_coedges: &[(i64, &CoedgeUnitResult)],
     resabs: Option<f64>,
-    loop_lookup: impl Fn(&LoopId) -> Option<&'a Loop>,
-    face_lookup: impl Fn(&FaceId) -> Option<&'a Face>,
-    surface_lookup: impl Fn(&SurfaceId) -> Option<&'a Surface>,
-    edge_lookup: impl Fn(&EdgeId) -> Option<&'a Edge>,
-    vertex_lookup: impl Fn(&VertexId) -> Option<&'a Vertex>,
-    point_lookup: impl Fn(&PointId) -> Option<&'a Point>,
+    (loop_lookup, face_lookup, surface_lookup, edge_lookup, vertex_lookup, point_lookup): (
+        impl Fn(&LoopId) -> Option<&'a Loop>,
+        impl Fn(&FaceId) -> Option<&'a Face>,
+        impl Fn(&SurfaceId) -> Option<&'a Surface>,
+        impl Fn(&EdgeId) -> Option<&'a Edge>,
+        impl Fn(&VertexId) -> Option<&'a Vertex>,
+        impl Fn(&PointId) -> Option<&'a Point>,
+    ),
 ) -> Result<PcurveRestateOutput, CodecError> {
     let empty_trace = ctx
         .checkpoint()
@@ -2222,7 +2178,7 @@ fn compute_pcurve_restate_inner<'a>(
 // Subphase 4b: SourceAttribute construction (local AttributeValue::Reference!)
 // ---------------------------------------------------------------------------
 
-pub(crate) fn build_source_attribute(
+pub(super) fn build_source_attribute(
     record: &Record,
     target: AttributeTarget,
     minter: &ScopeMinter,
@@ -2253,7 +2209,7 @@ pub(crate) fn build_source_attribute(
 // ---------------------------------------------------------------------------
 
 /// Complete collapsed-edge predicate matching `collapsed_edges_dense` (`geometry.rs:1001-1028`).
-pub(crate) fn is_edge_collapsed(graph: &LiveSlotGraph, edge_slot: i64) -> bool {
+pub(super) fn is_edge_collapsed(graph: &LiveSlotGraph, edge_slot: i64) -> bool {
     if !graph.kind(edge_slot).is_some_and(RecordKind::is_edge)
         || !graph.has_reach(edge_slot, R_EDGE)
     {
@@ -2287,7 +2243,7 @@ pub(crate) fn is_edge_collapsed(graph: &LiveSlotGraph, edge_slot: i64) -> bool {
 /// - emitted `ends.start == ends.end`,
 /// - `edge.curve().is_none()`,
 /// - resolvable emitted vertex -> emitted point position.
-pub(crate) fn compute_point_edge_carrier(
+pub(super) fn compute_point_edge_carrier(
     graph: &LiveSlotGraph,
     edge_slot: i64,
     raw_edge: &Edge,
@@ -2327,7 +2283,7 @@ const EPS_EDGE_CLAMP: f64 = 1.0e-9;
 
 /// Clamp one edge's parameter range to its NURBS curve domain identically to
 /// `clamp_edge_ranges_to_carrier_domains` (`geometry.rs:963-999`).
-pub(crate) fn clamp_single_edge_to_curve(
+pub(super) fn clamp_single_edge_to_curve(
     edge: &Edge,
     curve: Option<&Curve>,
 ) -> Result<Option<Edge>, CodecError> {
