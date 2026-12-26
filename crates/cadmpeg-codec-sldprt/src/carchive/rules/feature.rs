@@ -19,6 +19,7 @@ mod cut_list_material;
 mod detail_folder;
 pub(crate) mod dimension;
 mod direction_face;
+pub(crate) mod draft;
 pub(crate) mod extrusion_block;
 mod fillet_tail;
 mod framed_end;
