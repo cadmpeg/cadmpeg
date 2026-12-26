@@ -151,7 +151,7 @@ pub(super) struct DesignNative {
     pub(super) design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs,
     design_body_bounds: Vec<DesignBodyBounds>,
     pub(super) design_configurations: Vec<NativeDesignConfiguration>,
-    pub(super) configuration_roots_unbound: usize,
+    pub(super) configuration_roots_unbound: NamedRecords,
     design_parameter_scopes: Vec<DesignParameterScope>,
     design_record_headers: Vec<DesignRecordHeader>,
     design_surface_trim_operations: Vec<DesignSurfaceTrimOperation>,
@@ -1312,6 +1312,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.design_dimension_locus_groups = groups;
     design.design_dimension_null_locus_pairs = null_pairs;
     losses.extend(dim_losses);
+    charge_unread_dimension_frames(scan, &design, &mut losses)?;
     settle_companion_payloads(prereqs, &mut design, &mut losses);
     crate::design::dimensions::remove_dimension_frame_relations(
         &mut design.sketch_relations,
@@ -1913,6 +1914,26 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_construction_operand_groups,
         &group_places.limits,
     );
+    let other_components = crate::history::extrude_target::other_component::Inputs {
+        sketches: &sketches.planar,
+        groups: &design.design_construction_operand_groups,
+        places: &group_places.limits,
+        withdrawn: &withdrawn,
+        naming_spaces: &prereqs.design_component_naming_spaces,
+        scopes: &design.design_parameter_scopes,
+        timelines,
+        histories: &design.asm_histories,
+        scope_histories: &scope_histories,
+        linear_tolerance: geometry.tolerances.linear.get(),
+        angular_tolerance: geometry.tolerances.angular.get(),
+    };
+    let profile_faces = crate::history::extrude_target::other_component::profile::bind(
+        &mut extrusions,
+        &mut design.design_face_operands,
+        &group_places.recipe_profiles,
+        &other_components,
+        &mut losses,
+    )?;
     let mut limits = crate::history::extrude_target::Inputs {
         groups: &design.design_construction_operand_groups,
         places: &group_places.limits,
@@ -1978,19 +1999,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let limit_faces = crate::history::extrude_target::other_component::bind(
         &extrusions,
         &mut design.design_face_operands,
-        &crate::history::extrude_target::other_component::Inputs {
-            sketches: &sketches.planar,
-            groups: &design.design_construction_operand_groups,
-            places: &group_places.limits,
-            withdrawn: &withdrawn,
-            naming_spaces: &prereqs.design_component_naming_spaces,
-            scopes: &design.design_parameter_scopes,
-            timelines,
-            histories: &design.asm_histories,
-            scope_histories: &scope_histories,
-            linear_tolerance: geometry.tolerances.linear.get(),
-            angular_tolerance: geometry.tolerances.angular.get(),
-        },
+        &other_components,
     )?;
     let opposed_normals = crate::history::extrude_target::opposed_normal::read(
         scan,
@@ -2044,7 +2053,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         placements: &design.design_sketch_placements,
     };
     crate::design::decode::operands::native_profiles::charge_native_profiles(
-        &extrusions,
+        extrusions.iter().filter(|extrusion| {
+            !profile_faces
+                .iter()
+                .any(|(id, _)| *id == extrusion.scope.id)
+        }),
         &member_records,
         &mut losses,
     );
@@ -2075,6 +2088,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     crate::history::extrude_target::other_component::state(
         &mut design.design_parameter_scopes,
         limit_faces,
+    );
+    crate::history::extrude_target::other_component::profile::state(
+        &mut design.design_parameter_scopes,
+        profile_faces,
     );
     crate::history::extrude_target::opposed_normal::state(
         &mut design.design_parameter_scopes,
@@ -2273,6 +2290,48 @@ struct RelatedDesignOutcome {
     shell_wall_selections: Vec<crate::history::shell_walls::ShellWallSelection>,
 }
 
+fn charge_unread_dimension_frames(
+    scan: &ContainerScan,
+    design: &DesignNative,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let read = design
+        .design_dimension_annotation_frames
+        .iter()
+        .map(|frame| (frame.id.as_str(), frame.byte_offset()))
+        .chain(
+            design
+                .design_dimension_presentation_frames
+                .iter()
+                .map(|frame| (frame.id.as_str(), frame.byte_offset)),
+        )
+        .chain(
+            design
+                .design_dimension_locus_pairs
+                .iter()
+                .chain(design.design_dimension_null_locus_pairs.iter())
+                .map(|pair| (pair.id.as_str(), pair.byte_offset())),
+        )
+        .chain(
+            design
+                .design_dimension_locus_groups
+                .iter()
+                .map(|group| (group.id.as_str(), group.byte_offset)),
+        )
+        .filter_map(|(id, offset)| Some((cadmpeg_f3d_native::ids::native_stream(id)?, offset)))
+        .collect();
+    for (stream, offsets) in frames::unread_dimension_frames(scan, &read)? {
+        let Some(first) = offsets.first() else {
+            continue;
+        };
+        losses.push(F3dLossCode::DimensionFrameUnread.note(format!(
+            "{} sketch dimension frame(s) in {stream}, the first at byte offset {first}, have no dimension record; what they measure is not stated.",
+            offsets.len()
+        )));
+    }
+    Ok(())
+}
+
 fn settle_companion_payloads(
     prereqs: &ProductPrereqs,
     design: &mut DesignNative,
@@ -2302,19 +2361,21 @@ fn settle_companion_payloads(
         &bounds,
         followers,
     );
-    for (stream, count) in
+    for (stream, passing) in
         companions::companions_past_a_parameter(&design.design_parameter_companions, &bounds)
     {
-        losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note(format!(
-            "{count} parameter companion(s) in {stream} keep the records after a parameter with the null owner in their payload (f3d-open-items.md DR-4322)."
-        )));
+        losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note_records(
+            &passing,
+            &format!("parameter companion(s) in {stream} keep the records after a parameter with the null owner in their payload (f3d-open-items.md DR-4322)."),
+        ));
     }
-    for (stream, count) in
+    for (stream, passing) in
         companions::companions_past_a_position(&design.design_parameter_companions, &bounds)
     {
-        losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note(format!(
-            "{count} parameter companion(s) in {stream} keep a Position scope without ordered references and the records after it in their payload (f3d-open-items.md DR-4471)."
-        )));
+        losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note_records(
+            &passing,
+            &format!("parameter companion(s) in {stream} keep a Position scope without ordered references and the records after it in their payload (f3d-open-items.md DR-4471)."),
+        ));
     }
 }
 

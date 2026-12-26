@@ -8,7 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchId;
 
 use super::Owned;
-use crate::design::datum::work_point_input_history_state_id;
+use crate::design::datum::{entity_scopes::EntityScopes, work_point_input_history_state_id};
 use crate::design::sketches::Sketches;
 use crate::history::scope_graph::{ScopeHistoryGraph, ScopeHistoryPredecessor};
 use crate::record_ids::{neutral_sketch_id, neutral_spatial_sketch_id};
@@ -26,6 +26,7 @@ struct Index<'a> {
     placements: HashMap<(&'a str, u64), usize>,
     sketches: HashMap<&'a SketchId, usize>,
     points: HashMap<&'a str, usize>,
+    entity_scopes: EntityScopes,
 }
 
 impl<'a> Index<'a> {
@@ -79,6 +80,7 @@ impl<'a> Index<'a> {
             placements,
             sketches,
             points,
+            entity_scopes: EntityScopes::new(&native.design_parameter_scopes),
         }
     }
 
@@ -98,17 +100,12 @@ impl<'a> Index<'a> {
                 .get(&(stream, selection.primary_identity))
                 .copied();
         };
-        let identity = u32::try_from(identity).ok()?;
-        let seed = self
-            .scopes
-            .get(&(stream, identity))
-            .filter(|(_, seed)| pattern(kind) && seed.history_state_id().is_some());
-        let plane = || {
-            self.scopes
-                .get(&(stream, identity.checked_add(1)?))
-                .filter(|(_, plane)| plane.kind() == DesignFeatureKind::WorkPlane)
-        };
-        Some(seed.or_else(plane)?.0)
+        let seed = u32::try_from(identity)
+            .ok()
+            .and_then(|identity| self.scopes.get(&(stream, identity)))
+            .filter(|(_, seed)| pattern(kind) && seed.history_state_id().is_some())
+            .map(|(position, _)| *position);
+        seed.or_else(|| self.scope(stream, self.entity_scopes.work_plane(stream, identity)?))
     }
 
     fn carried(&self, stream: &str, input: &DesignWorkPointInput) -> Option<usize> {
@@ -279,6 +276,7 @@ pub(super) fn read(
                 .collect(),
             Some(
                 DesignSelectedProfile::SpatialEntities(_)
+                | DesignSelectedProfile::SpatialPieces(_)
                 | DesignSelectedProfile::WithinSpatialSketch(_),
             )
             | None => Vec::new(),
