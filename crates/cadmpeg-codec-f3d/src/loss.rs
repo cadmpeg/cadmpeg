@@ -368,6 +368,8 @@ pub(crate) enum F3dLossCode {
     FeatureOutputBodyUnbound,
     FeatureSweepResultModeInferred,
     FeatureSweepRailTurnAssumed,
+    /// A Sweep whose lead flag is zero is read as one whose lead flag is one.
+    FeatureSweepLeadFlagAssumed,
     FeaturePipePathParameterizationAssumed,
     SurfacePatchInteriorConstraintAssumed,
     SurfacePatchUnnamedGroupsAssumedInactive,
@@ -594,6 +596,10 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeSameSideShapeAssumed,
     FeatureExtrudeZeroSideTaperIgnored,
     FeatureExtrudeToolTaperAssumed,
+    /// A member of an Extrude profile group beside a Sketch-profile operand is
+    /// read as a source of the profile, or a wall location is read as a side of
+    /// the Sketch regions or curves where the profile has further members.
+    FeatureExtrudeProfileMemberAssumed,
     FeatureExtrudeProfileFaceOrderAssumed,
     FeatureExtrudeProfileFaceSearchCapped,
     FeatureExtrudeProfileCapFacesInferred,
@@ -1355,6 +1361,7 @@ impl F3dLossCode {
             Self::FeatureOutputBodyUnbound => "feature.output-body-unbound",
             Self::FeatureSweepResultModeInferred => "feature.sweep-result-mode-inferred",
             Self::FeatureSweepRailTurnAssumed => "feature.sweep-rail-turn-assumed",
+            Self::FeatureSweepLeadFlagAssumed => "feature.sweep-lead-flag-assumed",
             Self::FeaturePipePathParameterizationAssumed => {
                 "feature.pipe-path-parameterization-assumed"
             }
@@ -1651,6 +1658,7 @@ impl F3dLossCode {
             Self::FeatureExtrudeSameSideShapeAssumed => "feature.extrude-same-side-shape-assumed",
             Self::FeatureExtrudeZeroSideTaperIgnored => "feature.extrude-zero-side-taper-ignored",
             Self::FeatureExtrudeToolTaperAssumed => "feature.extrude-tool-taper-assumed",
+            Self::FeatureExtrudeProfileMemberAssumed => "feature.extrude-profile-member-assumed",
             Self::FeatureExtrudeProfileFaceOrderAssumed => {
                 "feature.extrude-profile-face-order-assumed"
             }
@@ -2489,6 +2497,7 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureSweepResultModeInferred
             | Self::FeatureSweepRailTurnAssumed
+            | Self::FeatureSweepLeadFlagAssumed
             | Self::FeaturePipePathParameterizationAssumed
             | Self::SurfacePatchInteriorConstraintAssumed
             | Self::SurfacePatchUnnamedGroupsAssumedInactive
@@ -2685,6 +2694,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeSameSideShapeAssumed
             | Self::FeatureExtrudeZeroSideTaperIgnored
             | Self::FeatureExtrudeToolTaperAssumed
+            | Self::FeatureExtrudeProfileMemberAssumed
             | Self::FeatureExtrudeProfileFaceOrderAssumed
             | Self::FeatureExtrudeProfileFaceSearchCapped
             | Self::FeatureExtrudeProfileCapFacesInferred
@@ -3241,6 +3251,7 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureSweepResultModeInferred
             | Self::FeatureSweepRailTurnAssumed
+            | Self::FeatureSweepLeadFlagAssumed
             | Self::FeaturePipePathParameterizationAssumed
             | Self::SurfacePatchInteriorConstraintAssumed
             | Self::SurfacePatchUnnamedGroupsAssumedInactive
@@ -3437,6 +3448,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeSameSideShapeAssumed
             | Self::FeatureExtrudeZeroSideTaperIgnored
             | Self::FeatureExtrudeToolTaperAssumed
+            | Self::FeatureExtrudeProfileMemberAssumed
             | Self::FeatureExtrudeProfileFaceOrderAssumed
             | Self::FeatureExtrudeProfileFaceSearchCapped
             | Self::FeatureExtrudeProfileCapFacesInferred
@@ -4213,6 +4225,7 @@ mod tests {
                 "feature.output-body-unbound",
                 "feature.sweep-result-mode-inferred",
                 "feature.sweep-rail-turn-assumed",
+                "feature.sweep-lead-flag-assumed",
                 "feature.pipe-path-parameterization-assumed",
                 "feature.surface-patch-interior-constraint-assumed",
                 "feature.surface-patch-unnamed-groups-assumed-inactive",
@@ -4415,6 +4428,7 @@ mod tests {
                 "feature.extrude-same-side-shape-assumed",
                 "feature.extrude-zero-side-taper-ignored",
                 "feature.extrude-tool-taper-assumed",
+                "feature.extrude-profile-member-assumed",
                 "feature.extrude-profile-face-order-assumed",
                 "feature.extrude-profile-face-search-capped",
                 "feature.extrude-profile-cap-faces-inferred",

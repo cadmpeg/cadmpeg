@@ -48,19 +48,59 @@ use cadmpeg_ir::units::UnitVector3;
 use serde_json::{Map, Value};
 
 use super::make;
-use super::sketch::{self, V3};
+use super::sketch::{self, AxisLine, V3};
 use crate::document::list;
 use crate::loss::SolidcraftLossCode;
 
 const AXIS_EPSILON: f64 = 1.0e-12;
 const AFFINE_EPSILON: f64 = 1.0e-9;
 
+#[derive(Default)]
+pub(super) struct ResolvedAxes {
+    by_id: BTreeMap<u64, (u64, AxisLine)>,
+    by_name: BTreeMap<(u64, String), Option<AxisLine>>,
+}
+
+impl ResolvedAxes {
+    pub(super) fn insert(
+        &mut self,
+        feature_id: u64,
+        component: u64,
+        name: Option<&str>,
+        line: AxisLine,
+    ) {
+        self.by_id.insert(feature_id, (component, line));
+        if let Some(name) = name.filter(|name| !name.is_empty()) {
+            self.by_name
+                .entry((component, name.to_owned()))
+                .and_modify(|existing| *existing = None)
+                .or_insert(Some(line));
+        }
+    }
+
+    fn by_id(&self, feature_id: u64, component: u64) -> Option<AxisLine> {
+        self.by_id
+            .get(&feature_id)
+            .filter(|(owner, _)| *owner == component)
+            .map(|(_, line)| *line)
+    }
+
+    fn by_name(&self, component: u64, name: &str) -> Option<AxisLine> {
+        *self.by_name.get(&(component, name.to_owned()))?
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct StructureOutcome {
+    pub(super) losses: Vec<LossNote>,
+    /// Whether an occurrence record is not stated in full.
+    pub(super) unread_occurrences: bool,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Outcome {
     pub(super) losses: Vec<LossNote>,
     pub(super) joints: Vec<Feature>,
-    /// Whether an occurrence record is not stated in full.
-    pub(super) unread_occurrences: bool,
     /// Whether the `assembly` section is not stated in full.
     pub(super) unread_joints: bool,
     pub(super) grounded: BTreeSet<OccurrenceId>,
@@ -103,7 +143,7 @@ fn frame(origin: V3, z: V3, x: Option<V3>) -> Option<FrameValue> {
     FrameValue::from_axes(make::point3(origin)?, z, x)
 }
 
-fn snap_frame(origin: &Value) -> Option<FrameValue> {
+fn snap_frame(origin: &Value, component: u64, axes: &ResolvedAxes) -> Option<FrameValue> {
     let snap = origin.get("snap")?;
     match snap.get("type")?.as_str()? {
         "frame" => frame(
@@ -116,8 +156,33 @@ fn snap_frame(origin: &Value) -> Option<FrameValue> {
             sketch::numbers3(snap.get("z")).unwrap_or([0.0, 0.0, 1.0]),
             sketch::numbers3(snap.get("x")),
         ),
+        "axis" => {
+            let axis = snap.get("axis")?;
+            let line = match axis.get("type")?.as_str()? {
+                "construction" => {
+                    if let Some(feature) = axis.get("feature").and_then(Value::as_u64) {
+                        axes.by_id(feature, component)?
+                    } else {
+                        let name = axis.get("name").and_then(Value::as_str)?;
+                        axes.by_name(component, name)?
+                    }
+                }
+                _ => return None,
+            };
+            frame(line.origin, line.direction, sketch::numbers3(snap.get("x")))
+        }
         _ => None,
     }
+}
+
+fn is_datum_snap(origin: &Value) -> bool {
+    matches!(
+        origin
+            .get("snap")
+            .and_then(|snap| snap.get("type"))
+            .and_then(Value::as_str),
+        Some("axis" | "plane")
+    )
 }
 
 struct Relation {
@@ -256,12 +321,12 @@ pub(super) struct Assembly<'w, 'c> {
 }
 
 impl Assembly<'_, '_> {
-    pub(super) fn decode(
+    pub(super) fn decode_structure(
         &mut self,
         document: &Map<String, Value>,
         bodies: &BTreeMap<u64, Vec<BodyId>>,
-    ) -> Result<Outcome, CodecError> {
-        let mut outcome = Outcome::default();
+    ) -> Result<StructureOutcome, CodecError> {
+        let mut outcome = StructureOutcome::default();
         let components = list(document, "components");
         let occurrences = list(document, "occurrences");
         let mut known = BTreeSet::from([0_u64]);
@@ -272,7 +337,16 @@ impl Assembly<'_, '_> {
         )?;
         self.definitions(document, components, &known, bodies);
         self.occurrences(document, occurrences, &known, &mut outcome)?;
-        self.joints(document, &mut outcome)?;
+        Ok(outcome)
+    }
+
+    pub(super) fn decode_joints(
+        &mut self,
+        document: &Map<String, Value>,
+        axes: &ResolvedAxes,
+    ) -> Result<Outcome, CodecError> {
+        let mut outcome = Outcome::default();
+        self.joints(document, axes, &mut outcome)?;
         Ok(outcome)
     }
 
@@ -356,7 +430,7 @@ impl Assembly<'_, '_> {
         document: &Map<String, Value>,
         occurrences: &[Value],
         known: &BTreeSet<u64>,
-        outcome: &mut Outcome,
+        outcome: &mut StructureOutcome,
     ) -> Result<(), CodecError> {
         let hidden: Vec<Vec<u64>> = document
             .get("visibility")
@@ -506,6 +580,7 @@ impl Assembly<'_, '_> {
     fn joints(
         &mut self,
         document: &Map<String, Value>,
+        axes: &ResolvedAxes,
         outcome: &mut Outcome,
     ) -> Result<(), CodecError> {
         let assembly = document.get("assembly");
@@ -522,9 +597,19 @@ impl Assembly<'_, '_> {
             .iter()
             .map(|occurrence| (&occurrence.id, occurrence))
             .collect();
+        let components: BTreeMap<u64, u64> = list(document, "occurrences")
+            .iter()
+            .filter_map(|occurrence| {
+                Some((
+                    occurrence.get("id")?.as_u64()?,
+                    occurrence.get("component")?.as_u64()?,
+                ))
+            })
+            .collect();
         let operand = |origin: &Value| -> Option<(JointConnector, bool)> {
-            let occurrence = origin.get("occurrence")?.as_u64()?;
-            let occurrence = placed.get(&make::occurrence_id(&occurrence.to_string()))?;
+            let occurrence_id = origin.get("occurrence")?.as_u64()?;
+            let component = *components.get(&occurrence_id)?;
+            let occurrence = placed.get(&make::occurrence_id(&occurrence_id.to_string()))?;
             let mut repeated = false;
             let path =
                 placements.path_to(occurrence, ProductDefinition::is_root, |placements| {
@@ -534,7 +619,7 @@ impl Assembly<'_, '_> {
             let connector = JointConnector::on_component(
                 Some(path.into_iter().map(|step| step.id.clone()).collect()),
                 Anchor::Current,
-                snap_frame(origin)?.to_transform(),
+                snap_frame(origin, component, axes)?.to_transform(),
             );
             Some((connector, repeated))
         };
@@ -567,10 +652,13 @@ impl Assembly<'_, '_> {
             };
             copies_assumed += usize::from(a_repeated || b_repeated);
             limits_unread += usize::from(relation.limits_unread);
-            let alignment = if joint.get("flip").and_then(Value::as_bool) == Some(true) {
-                Alignment::Aligned
-            } else {
+            let both_datum = joint.get("a").is_some_and(is_datum_snap)
+                && joint.get("b").is_some_and(is_datum_snap);
+            let flip = joint.get("flip").and_then(Value::as_bool) == Some(true);
+            let alignment = if flip == both_datum {
                 Alignment::Opposed
+            } else {
+                Alignment::Aligned
             };
             outcome.joints.push(Feature {
                 id: make::feature_id(&format!("joint:{joint_id}")),

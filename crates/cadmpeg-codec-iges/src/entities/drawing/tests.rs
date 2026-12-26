@@ -71,15 +71,46 @@ fn decode_drawing_directory_contract_follows_the_declared_dialect() {
     ));
 
     let v5_use = decode_drawing_directory_case(GLOBAL_V5_0, "00000200", false);
+    assert_eq!(
+        v5_use.ir().native.namespace_any("iges").unwrap().arenas()["drawings"].len(),
+        1
+    );
     assert!(code_has_tag(
+        v5_use.report(),
+        IgesLossCode::DirectoryMetadataNoncanonical,
+        "directory_entry:D5"
+    ));
+    assert!(!code_has_tag(
         v5_use.report(),
         IgesLossCode::EntityNotProjected,
         "directory_entry:D5"
     ));
 
     let v5_fields = decode_drawing_directory_case(GLOBAL_V5_0, "00000100", true);
+    assert_eq!(
+        v5_fields
+            .ir()
+            .native
+            .namespace_any("iges")
+            .unwrap()
+            .arenas()["drawings"]
+            .len(),
+        1
+    );
     assert!(code_has_tag(
         v5_fields.report(),
+        IgesLossCode::DirectoryMetadataNoncanonical,
+        "directory_entry:D5"
+    ));
+    assert!(!code_has_tag(
+        v5_fields.report(),
+        IgesLossCode::EntityNotProjected,
+        "directory_entry:D5"
+    ));
+
+    let v5_geometry_use = decode_drawing_directory_case(GLOBAL_V5_0, "00000000", false);
+    assert!(code_has_tag(
+        v5_geometry_use.report(),
         IgesLossCode::EntityNotProjected,
         "directory_entry:D5"
     ));
@@ -93,6 +124,57 @@ fn decode_drawing_directory_contract_follows_the_declared_dialect() {
         v5_valid.report(),
         IgesLossCode::EntityNotProjected,
         "directory_entry:D5"
+    ));
+}
+
+#[test]
+fn v5_view_retains_definition_use_flag_clipping_plane_with_noncanonical_warning() {
+    const GLOBAL_V5_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
+    let retained = decode(owned_test_file_with_global(
+        &[
+            OwnedTestEntity::new(
+                108,
+                0,
+                "CLIP",
+                "00010200",
+                "108,1.0,0.0,0.0,10.0,0,0,0,0,0;",
+            ),
+            OwnedTestEntity::new(410, 0, "VIEW", "00020100", "410,1,1.0,1,0,0,0,0,0;"),
+        ],
+        GLOBAL_V5_0,
+    ));
+    assert_eq!(
+        retained.ir().native.namespace_any("iges").unwrap().arenas()["views"].len(),
+        1
+    );
+    assert!(code_has_tag(
+        retained.report(),
+        IgesLossCode::DirectoryMetadataNoncanonical,
+        "directory_entry:D3"
+    ));
+    assert!(!code_has_tag(
+        retained.report(),
+        IgesLossCode::EntityNotProjected,
+        "directory_entry:D3"
+    ));
+
+    let refused = decode(owned_test_file_with_global(
+        &[
+            OwnedTestEntity::new(
+                108,
+                0,
+                "CLIP",
+                "00010000",
+                "108,1.0,0.0,0.0,10.0,0,0,0,0,0;",
+            ),
+            OwnedTestEntity::new(410, 0, "VIEW", "00020100", "410,1,1.0,1,0,0,0,0,0;"),
+        ],
+        GLOBAL_V5_0,
+    ));
+    assert!(code_has_tag(
+        refused.report(),
+        IgesLossCode::EntityNotProjected,
+        "directory_entry:D3"
     ));
 }
 

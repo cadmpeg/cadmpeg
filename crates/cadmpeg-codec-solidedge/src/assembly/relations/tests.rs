@@ -791,3 +791,182 @@ fn fixed_offset_planar_relations_emit_typed_coincident_joints_and_refuse_free_or
     assert!(joints(&wrong_off).is_empty());
     assert_eq!(count(&wrong_off, "assembly.relation-not-typed"), 1);
 }
+
+fn asm_ref_plane_body(name: &str, point: [f64; 3], normal: [f64; 3], x_axis: [f64; 3]) -> Vec<u8> {
+    let units: Vec<u16> = name.encode_utf16().collect();
+    let mut body = Vec::new();
+    body.extend_from_slice(&0x4101_u32.to_le_bytes());
+    body.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
+    for u in units {
+        body.extend_from_slice(&u.to_le_bytes());
+    }
+    body.extend_from_slice(&[0x01, 0x19, 0x00, 0x07, 0x00, 0x00, 0x00, 0x0E]);
+    for v in point.into_iter().chain(normal).chain(x_axis) {
+        body.extend_from_slice(&v.to_le_bytes());
+    }
+    body.extend_from_slice(&[0_u8; 32]);
+    body
+}
+
+#[test]
+fn jasm_ref_plane_planar_relation_emits_typed_joint_and_refuses_bad_header() {
+    let pick = |id, point, normal| RelationSpec::Raw {
+        id,
+        form: 9,
+        bytes: crate::test_support::plane_pick_bytes(point, normal)[8..].to_vec(),
+    };
+    let ref_plane = RelationSpec::Raw {
+        id: PICKS[1],
+        form: 16,
+        bytes: asm_ref_plane_body(
+            "Front (xz)",
+            [0.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [1.0, 0.0, 0.0],
+        ),
+    };
+    let ok = decode_with_picks(
+        &occurrences(),
+        &[30, 31],
+        &[
+            ground_first(),
+            RelationSpec::Planar {
+                id: 31,
+                operands: [FIRST, 0],
+                picks: PICKS,
+                offset: 0.0,
+                flags: 0x3000,
+                dimension: 50,
+            },
+            pick(PICKS[0], [0.0, 0.0, 0.0], [0.0, -1.0, 0.0]),
+            ref_plane,
+        ],
+    );
+    assert_eq!(count(&ok, "assembly.ref-plane-pick-assumed"), 0);
+    assert_eq!(count(&ok, "assembly.relation-not-typed"), 0);
+    let found = joints(&ok);
+    assert_eq!(found.len(), 1);
+    assert!(matches!(
+        found[0].kind,
+        JointKind::Coincident { offset: None }
+    ));
+    let JointConnector::Plane(ref p2) = found[0].connectors[1] else {
+        panic!("expected plane connector");
+    };
+    assert_eq!(
+        p2.after,
+        vec![cadmpeg_ir::design::construction::PostStep::Flip(
+            Dimension::Literal(true)
+        )]
+    );
+    let report = cadmpeg_ir::validate::validate_neutral(ok.ir()).unwrap();
+    assert!(
+        !report
+            .findings
+            .iter()
+            .any(|f| f.severity >= cadmpeg_ir::report::Severity::Error),
+        "{:?}",
+        report.findings
+    );
+
+    // Corrupted header falls back to ref-plane-pick-assumed and native-only.
+    let mut bad_bytes = asm_ref_plane_body(
+        "Front (xz)",
+        [0.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0],
+        [1.0, 0.0, 0.0],
+    );
+    bad_bytes[0] = 0xFF;
+    let bad = decode_with_picks(
+        &occurrences(),
+        &[30, 31],
+        &[
+            ground_first(),
+            RelationSpec::Planar {
+                id: 31,
+                operands: [FIRST, 0],
+                picks: PICKS,
+                offset: 0.0,
+                flags: 0x3000,
+                dimension: 50,
+            },
+            pick(PICKS[0], [0.0, 0.0, 0.0], [0.0, -1.0, 0.0]),
+            RelationSpec::Raw {
+                id: PICKS[1],
+                form: 16,
+                bytes: bad_bytes,
+            },
+        ],
+    );
+    assert_eq!(count(&bad, "assembly.ref-plane-pick-assumed"), 1);
+    assert_eq!(count(&bad, "assembly.relation-not-typed"), 1);
+    assert!(joints(&bad).is_empty());
+}
+
+#[test]
+fn parallel_offset_axial_relation_emits_distance_joint_and_refuses_mismatched_or_negative() {
+    let axis = |id| RelationSpec::Raw {
+        id,
+        form: 9,
+        bytes: axis_pick_bytes(0, 3, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0])[8..].to_vec(),
+    };
+    // FIRST at (0,0,0), SECOND at (10 mm, 0, 0): parallel Z axes separated by 10 mm.
+    let ok = decode_with_picks(
+        &occurrences(),
+        &[30, 32],
+        &[
+            ground_first(),
+            RelationSpec::Axial {
+                id: 32,
+                operands: [SECOND, FIRST],
+                picks: PICKS,
+                flags: 0x8020_3000,
+                offset: 0.01,
+            },
+            axis(PICKS[0]),
+            axis(PICKS[1]),
+        ],
+    );
+    assert_eq!(count(&ok, "assembly.relation-not-typed"), 0);
+    let found = joints(&ok);
+    assert_eq!(found.len(), 1);
+    let JointKind::Distance {
+        distance: Some(Dimension::Literal(dist)),
+        limits: None,
+    } = &found[0].kind
+    else {
+        panic!("expected Distance joint: {:?}", found[0].kind);
+    };
+    assert!((dist.get() - 10.0).abs() <= EPS_VALUE);
+    let report = cadmpeg_ir::validate::validate_neutral(ok.ir()).unwrap();
+    assert!(
+        !report
+            .findings
+            .iter()
+            .any(|f| f.severity >= cadmpeg_ir::report::Severity::Error),
+        "{:?}",
+        report.findings
+    );
+
+    // Wrong offset and negative offset stay native.
+    for bad_offset in [0.025, -0.01] {
+        let bad = decode_with_picks(
+            &occurrences(),
+            &[30, 32],
+            &[
+                ground_first(),
+                RelationSpec::Axial {
+                    id: 32,
+                    operands: [SECOND, FIRST],
+                    picks: PICKS,
+                    flags: 0x8020_3000,
+                    offset: bad_offset,
+                },
+                axis(PICKS[0]),
+                axis(PICKS[1]),
+            ],
+        );
+        assert!(joints(&bad).is_empty());
+        assert_eq!(count(&bad, "assembly.relation-not-typed"), 1);
+    }
+}
