@@ -5971,8 +5971,9 @@ section coordinates into the model. When a definition contains exactly one
 complete section-location `local_sys`, its local z axis and origin define the
 section-plane equation. A `transf` field in the enclosing feature's placement
 array does not compete with the section-location field when the complete array
-states no type-20 copy row. An unread array or a type-20 row keeps the copy
-placement unresolved. A placement record nested inside the same
+states no type-20 copy row. A type-20 row in any of the definition's transform
+arrays, or an array that cannot be read, keeps the copy placement unresolved,
+also when the array has no `transf` field. A placement record nested inside the same
 schema record has its own owner and does not veto that section field.
 A placement-record frame or a frame of another owner
 does not define the section location, and it is not a substitute when the
@@ -6001,9 +6002,14 @@ section and the missing or contradictory frame fields.
 
 An enclosing positional feature record stores its identifier, model fields
 `f6 02`, a null or member-type-49 group record, and a placement body closed
-by `f6 00`. A transform-array row beginning `e3 14 f6 00` marks a copy.
+by `f6 00`. The transform array follows it. It is the first array whose opening
+row states a type, a key, an index, and a transform. A row of type 20 (`14`) in
+that array marks a copy; the same bytes outside the array do not. The section
+replays that follow a feature share its placement until the next feature record
+or the next `feat_id` with `ref_model_info`.
 The copy's section frame requires the enclosing feature transform. A section
-with no placement header also requires that transform. These forms retain the
+with neither a placement header nor a labelled section location also requires that
+transform. These forms retain the
 feature placement body separately and leave its section placement unresolved.
 
 A rank-two local system supplies an in-plane reference equation through

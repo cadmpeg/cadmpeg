@@ -3275,8 +3275,11 @@ pub(crate) fn scan_bytes<'a>(
         &section_owner_rows,
         &mut local_work_cap_losses,
     );
-    let feature_definitions =
-        feature::definitions::bind_definition_owners(feature_definitions, &feature_geometry_tables);
+    let feature_definitions = feature::definitions::bind_definition_owners(
+        feature_definitions,
+        &feature_geometry_tables,
+        &BTreeSet::new(),
+    );
     let mut feature_definitions = feature::definitions::bind_trimmed_definition_owners(
         feature_definitions,
         &feature_entity_tables,
@@ -3294,8 +3297,11 @@ pub(crate) fn scan_bytes<'a>(
         &feature_entity_tables,
         &claimed_definition_owners,
     );
-    let replay_definitions =
-        feature::definitions::bind_definition_owners(replay_definitions, &feature_geometry_tables);
+    let replay_definitions = feature::definitions::bind_definition_owners(
+        replay_definitions,
+        &feature_geometry_tables,
+        &feature::definitions::section_claims(&feature_definitions, &feature_geometry_tables),
+    );
     append_feature_definitions(&mut feature_definitions, replay_definitions);
     feature_definitions
         .as_mut_slice()

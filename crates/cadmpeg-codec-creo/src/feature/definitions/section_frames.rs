@@ -49,12 +49,18 @@ fn after_group(bytes: &[u8]) -> Option<&[u8]> {
     tail.get(end..)?.strip_prefix(&[0xe1])
 }
 
+/// The placement frame of a feature record and whether the record states a copy.
+pub(super) type FeaturePlacement = (FeatureParameterFrame, bool);
+
+/// The placement of the last feature record that opens between `previous` and
+/// `start`. The outer option is empty when no feature record opens there, and
+/// the inner one when the record states no readable placement.
 pub(super) fn enclosing_placement(
     payload: &[u8],
     previous: usize,
     start: usize,
     cache: &scalar::ScalarCache,
-) -> Option<(FeatureParameterFrame, bool)> {
+) -> Option<Option<FeaturePlacement>> {
     let region = payload.get(..start)?;
     (previous..start).rev().find_map(|offset| {
         let feature = match region.get(offset)? {
@@ -65,38 +71,56 @@ pub(super) fn enclosing_placement(
         let (id, model) = plane_id(region, feature);
         id?;
         let fields = region.get(model..)?.strip_prefix(&[0xf6, 2])?;
-        let tail = after_group(fields)?;
-        let mut cursor = 0usize;
-        if matches!(tail.get(cursor), Some(0xf0 | 0xf1)) {
-            cursor = cursor.checked_add(1)?;
-        }
-        if tail.get(cursor) == Some(&psb::token::ENTITY_REF) {
-            cursor = psb::reference_id(tail, cursor.checked_add(1)?).ok()?.1;
-        }
-        (tail.get(cursor) == Some(&0xe3)).then_some(())?;
-        let body = tail.get(cursor.checked_add(1)?..)?;
-        let length = scalar::decode_compact_plane_rotation_prefix(body, cache)
-            .map(|(_, length)| length)
-            .or_else(|| {
-                let length = cadmpeg_core::bytes::find_in(body, &[0xf6, 0], 0, body.len())?;
-                scalar::decode_compact_plane_rotation(body.get(..length)?, cache)?.err()?;
-                Some(length)
-            })?;
-        let after = body.get(length..)?;
-        after.strip_prefix(&[0xf6, 0])?;
-        let copied =
-            cadmpeg_core::bytes::find_in(after, &[0xe3, 20, 0xf6, 0], 0, after.len()).is_some();
-        Some((
-            FeatureParameterFrame {
-                kind: FeatureParameterFrameKind::Transform,
-                owner: FeatureParameterFrameOwner::PlacementRecord,
-                decoded_values: None,
-                body: body.get(..length)?.to_vec(),
-                offset,
-            },
-            copied,
-        ))
+        Some(feature_placement(offset, after_group(fields)?, cache))
     })
+}
+
+fn feature_placement(
+    offset: usize,
+    tail: &[u8],
+    cache: &scalar::ScalarCache,
+) -> Option<FeaturePlacement> {
+    let mut cursor = 0usize;
+    if matches!(tail.get(cursor), Some(0xf0 | 0xf1)) {
+        cursor = cursor.checked_add(1)?;
+    }
+    if tail.get(cursor) == Some(&psb::token::ENTITY_REF) {
+        cursor = psb::reference_id(tail, cursor.checked_add(1)?).ok()?.1;
+    }
+    (tail.get(cursor) == Some(&0xe3)).then_some(())?;
+    let body = tail.get(cursor.checked_add(1)?..)?;
+    let length = scalar::decode_compact_plane_rotation_prefix(body, cache)
+        .map(|(_, length)| length)
+        .or_else(|| {
+            let length = cadmpeg_core::bytes::find_in(body, &[0xf6, 0], 0, body.len())?;
+            scalar::decode_compact_plane_rotation(body.get(..length)?, cache)?.err()?;
+            Some(length)
+        })?;
+    let after = body.get(length..)?.strip_prefix(&[0xf6, 0])?;
+    Some((
+        FeatureParameterFrame {
+            kind: FeatureParameterFrameKind::Transform,
+            owner: FeatureParameterFrameOwner::PlacementRecord,
+            decoded_values: None,
+            body: body.get(..length)?.to_vec(),
+            offset,
+        },
+        positional_copy(after, cache),
+    ))
+}
+
+/// Whether the transform array after a placement body states a copy. The first
+/// array whose opening row holds a type, a key, an index, and a transform is
+/// that array.
+fn positional_copy(bytes: &[u8], cache: &scalar::ScalarCache) -> bool {
+    cadmpeg_core::bytes::find_iter(bytes, &[psb::token::ARRAY_OPEN])
+        .filter_map(|offset| bytes.get(offset..))
+        .find_map(|array| match transform_array(array, cache) {
+            TransformArray::Absent => None,
+            TransformArray::WithoutCopy => Some(false),
+            TransformArray::CopyOrUnread => Some(true),
+        })
+        .unwrap_or(false)
 }
 
 pub(super) fn labelled_successors(bytes: &[u8], offset: usize) -> bool {
@@ -189,40 +213,45 @@ pub(super) fn unlabelled(
         .collect()
 }
 
-pub(super) fn named_copy(
-    payload: &[u8],
-    start: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> bool {
-    let Some(array) = find_bytes(payload, b"trf_arr\0", start, end) else {
-        return false;
-    };
-    let read = || {
-        let bytes = payload.get(array.checked_add(b"trf_arr\0".len())?..end)?;
+/// What the rows of one transform array state about a copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TransformArray {
+    /// The bytes hold no array, an empty array, or no opening transform row.
+    Absent,
+    /// Every row type is read and none is a copy.
+    WithoutCopy,
+    /// A row is a copy, or a row type cannot be read.
+    CopyOrUnread,
+}
+
+fn transform_array(bytes: &[u8], cache: &scalar::ScalarCache) -> TransformArray {
+    const COPY_ROW: u32 = 20;
+    let mut opened = false;
+    let mut read = || {
         let mut view = cadmpeg_core::decode::View::over_retained(bytes);
         if matches!(view.unread().first(), Some(0xf1..=0xf3)) {
             view.skip(1)?;
         }
         let header = psb::array_header(&mut view, psb::complete_compact)?;
         if header.count == 0 {
-            return Some(false);
+            return Some(TransformArray::Absent);
         }
         psb::expect(&mut view, &[0xe3])?;
         for index in 0..header.count {
             let named = view.unread().starts_with(b"\xe0\x01type\0");
             if named {
                 psb::expect(&mut view, b"\xe0\x01type\0")?;
+                opened = true;
             } else if index == 0 {
                 psb::expect(&mut view, &[psb::token::ENTITY_REF])?;
                 psb::complete_compact(&mut view)?;
             }
             let kind = psb::complete_compact(&mut view)?;
-            if kind == 20 {
-                return Some(true);
+            if kind == COPY_ROW && opened {
+                return Some(TransformArray::CopyOrUnread);
             }
-            if index.checked_add(1)? == header.count {
-                return Some(false);
+            if opened && index.checked_add(1)? == header.count {
+                return Some(TransformArray::WithoutCopy);
             }
             for label in [b"\xe0\x01key\0".as_slice(), b"\xe0\x01idx\0"] {
                 if named {
@@ -241,6 +270,13 @@ pub(super) fn named_copy(
                 .or_else(|| scalar::decode_cylinder_rotation_prefix(view.unread(), cache))?
                 .1;
             view.skip(length)?;
+            opened = true;
+            if kind == COPY_ROW {
+                return Some(TransformArray::CopyOrUnread);
+            }
+            if index.checked_add(1)? == header.count {
+                return Some(TransformArray::WithoutCopy);
+            }
             if index == 0 {
                 psb::expect(&mut view, &[0xf1, psb::token::ENTITY_REF])?;
                 psb::complete_compact(&mut view)?;
@@ -249,7 +285,47 @@ pub(super) fn named_copy(
         }
         None
     };
-    read().unwrap_or(true)
+    let state = read();
+    state.unwrap_or(if opened {
+        TransformArray::CopyOrUnread
+    } else {
+        TransformArray::Absent
+    })
+}
+
+/// The first named transform array between `start` and `end` that states a copy
+/// or that cannot be read.
+pub(super) fn named_copy(
+    payload: &[u8],
+    start: usize,
+    end: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<usize> {
+    const LABEL: &[u8] = b"trf_arr\0";
+    let mut from = start;
+    while let Some(array) = find_bytes(payload, LABEL, from, end) {
+        let rows = array.checked_add(LABEL.len())?;
+        let bytes = payload.get(rows..end)?;
+        let empty = || {
+            let mut view = cadmpeg_core::decode::View::over_retained(bytes);
+            if matches!(view.unread().first(), Some(0xf1..=0xf3)) {
+                view.skip(1)?;
+            }
+            match view.unread().first()? {
+                0xe1 | 0xf6 => Some(()),
+                _ => {
+                    (psb::array_header(&mut view, psb::complete_compact)?.count == 0).then_some(())
+                }
+            }
+        };
+        match transform_array(bytes, cache) {
+            TransformArray::WithoutCopy => {}
+            TransformArray::Absent if empty().is_some() => {}
+            TransformArray::Absent | TransformArray::CopyOrUnread => return Some(array),
+        }
+        from = rows;
+    }
+    None
 }
 
 #[cfg(test)]

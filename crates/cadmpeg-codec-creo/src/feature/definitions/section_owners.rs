@@ -124,13 +124,18 @@ pub(crate) fn reconcile(
             && claims
                 .iter()
                 .any(|(other, claimed)| *other != index && *claimed == owner);
-        definition.identity = DefinitionIdentity::Parsed {
-            schema_id: if wrapper {
-                definition.identity.schema_id()
-            } else {
-                None
-            },
-            owner_feature_id: (!taken).then_some(owner),
+        definition.identity = if wrapper {
+            DefinitionIdentity::Parsed {
+                schema_id: definition.identity.schema_id(),
+                owner_feature_id: (!taken).then_some(owner),
+            }
+        } else {
+            // The stated number named the wrong feature, so the corrected owner
+            // identifies the record from here on.
+            DefinitionIdentity::BoundOwner {
+                schema_id: None,
+                owner_feature_id: owner,
+            }
         };
         let consequence = if taken {
             "; that feature already has its own section, so this record keeps no owner"

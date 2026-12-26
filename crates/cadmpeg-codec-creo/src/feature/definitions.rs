@@ -6173,8 +6173,10 @@ fn definitions_in_ranges(
             .map_or(payload.len(), |entry| entry.offset);
         let schema_end = next_schema_start[index];
         enclosing_placement = if positional {
+            // A labelled feature opens its own record. Only the section replays
+            // that follow a feature share its placement.
             section_frames::enclosing_placement(payload, previous_start, start, &cache)
-                .or(enclosing_placement)
+                .unwrap_or(enclosing_placement.filter(|_| owner_override.is_none()))
         } else {
             None
         };
@@ -6202,7 +6204,8 @@ fn definitions_in_ranges(
                 )
                 .unwrap_or(end);
                 let body = payload[body_start..body_end].to_vec();
-                let owner = if named_copy && kind == FeatureParameterFrameKind::Transform {
+                let owner = if named_copy.is_some() && kind == FeatureParameterFrameKind::Transform
+                {
                     FeatureParameterFrameOwner::PlacementRecord
                 } else {
                     parameter_frame_owner(payload, field_offset, body_end)
@@ -6227,13 +6230,30 @@ fn definitions_in_ranges(
                 from = body_start;
             }
         }
-        if !parameter_frames
+        if let Some(array) = named_copy.filter(|_| {
+            parameter_frames
+                .iter()
+                .all(|frame| frame.kind != FeatureParameterFrameKind::Transform)
+        }) {
+            let body_end =
+                cadmpeg_core::bytes::find_byte_in(payload, psb::token::NAMED_RECORD, array, end)
+                    .unwrap_or(end);
+            parameter_frames.push(FeatureParameterFrame {
+                kind: FeatureParameterFrameKind::Transform,
+                owner: FeatureParameterFrameOwner::PlacementRecord,
+                decoded_values: None,
+                body: payload[array..body_end].to_vec(),
+                offset: array,
+            });
+        }
+        let labelled_location = parameter_frames
             .iter()
-            .any(|frame| frame.owner == FeatureParameterFrameOwner::SectionLocation)
-        {
+            .any(|frame| frame.owner == FeatureParameterFrameOwner::SectionLocation);
+        if !labelled_location {
             parameter_frames.extend(section_frames::unlabelled(payload, start, end, &cache));
         }
-        let own_placement = find_bytes(payload, NAMELESS_PLACEMENT_HEADER, start, end).is_some()
+        let own_placement = labelled_location
+            || find_bytes(payload, NAMELESS_PLACEMENT_HEADER, start, end).is_some()
             || find_bytes(payload, b"\x07S2D", start, end).is_some();
         if let Some((frame, copied)) = &enclosing_placement {
             if *copied || !own_placement {
@@ -6772,39 +6792,74 @@ pub(crate) fn depdb_section_definition(
     .pop())
 }
 
+/// The feature whose datum table alone names the plane of a section without an
+/// owner.
+fn datum_table_owner(
+    definition: &FeatureDefinition,
+    geometry_tables: &[FeatureGeometryTable],
+) -> Option<u32> {
+    if definition.identity.owner_feature_id().is_some() {
+        return None;
+    }
+    let sketch_plane = definition.section_3d.as_ref()?.sketch_plane_entity_id?;
+    let mut owners = geometry_tables
+        .iter()
+        .filter(|table| {
+            table
+                .kind
+                .datum_ids()
+                .is_some_and(|ids| ids.contains(&sketch_plane))
+        })
+        .map(|table| table.feature_id);
+    let owner = owners.next()?;
+    owners.all(|candidate| candidate == owner).then_some(owner)
+}
+
+/// The features that a repeated section cannot take: those that own a section
+/// here, and those that a section without an owner still points to.
+pub(crate) fn section_claims(
+    definitions: &[FeatureDefinition],
+    geometry_tables: &[FeatureGeometryTable],
+) -> BTreeSet<u32> {
+    definitions
+        .iter()
+        .filter(|definition| definition.section_3d.is_some())
+        .filter_map(|definition| {
+            definition
+                .identity
+                .owner_feature_id()
+                .or_else(|| datum_table_owner(definition, geometry_tables))
+        })
+        .collect()
+}
+
+/// Bind each section without an owner to the feature whose datum table names its
+/// plane. A feature that already has a section, here or in `claimed_owner_ids`,
+/// takes no other one. Two sections that name the same feature leave it unbound.
 pub(crate) fn bind_definition_owners(
     mut definitions: Vec<FeatureDefinition>,
     geometry_tables: &[FeatureGeometryTable],
+    claimed_owner_ids: &BTreeSet<u32>,
 ) -> Vec<FeatureDefinition> {
-    let claimed = definitions
+    let mut claimed = definitions
         .iter()
         .filter(|definition| definition.section_3d.is_some())
         .filter_map(|definition| definition.identity.owner_feature_id())
         .collect::<BTreeSet<_>>();
-    for definition in &mut definitions {
-        if definition.identity.owner_feature_id().is_some() {
-            continue;
-        }
-        let Some(sketch_plane) = definition
-            .section_3d
-            .as_ref()
-            .and_then(|section| section.sketch_plane_entity_id)
-        else {
-            continue;
-        };
-        let mut owners = geometry_tables
-            .iter()
-            .filter(|table| {
-                table
-                    .kind
-                    .datum_ids()
-                    .is_some_and(|ids| ids.contains(&sketch_plane))
-            })
-            .map(|table| table.feature_id);
-        let Some(owner) = owners.next() else {
+    claimed.extend(claimed_owner_ids);
+    let targets = definitions
+        .iter()
+        .map(|definition| datum_table_owner(definition, geometry_tables))
+        .collect::<Vec<_>>();
+    let mut uses = BTreeMap::new();
+    for owner in targets.iter().flatten() {
+        *uses.entry(*owner).or_insert(0usize) += 1;
+    }
+    for (definition, target) in definitions.iter_mut().zip(targets) {
+        let Some(owner) = target else {
             continue;
         };
-        if claimed.contains(&owner) || owners.any(|candidate| candidate != owner) {
+        if claimed.contains(&owner) || uses.get(&owner) != Some(&1) {
             continue;
         }
         definition.identity = DefinitionIdentity::Parsed {

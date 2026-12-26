@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::feature::definitions::{
-    bind_definition_owners, definitions, FeatureSection3d, ReferencePlanes,
+    bind_definition_owners, definitions, section_claims, FeatureSection3d, ReferencePlanes,
 };
 use crate::feature::rows::{section_owner_rows, FeatureGeometryTableKind};
 
@@ -52,6 +52,13 @@ fn datum_references_correct_crossed_labels_but_conflicting_tables_do_not_choose(
             .map(|record| record.identity.owner_feature_id())
             .collect::<Vec<_>>(),
         [Some(50), Some(40)]
+    );
+    assert_eq!(
+        corrected
+            .iter()
+            .map(|record| record.identity.id())
+            .collect::<Vec<_>>(),
+        [50, 40]
     );
     assert_eq!(
         losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
@@ -159,13 +166,34 @@ fn a_repeated_section_does_not_take_a_feature_that_has_its_own() {
         owner_feature_id: None,
     };
     let owners = |records| {
-        bind_definition_owners(records, std::slice::from_ref(&table))
+        bind_definition_owners(records, std::slice::from_ref(&table), &BTreeSet::new())
             .iter()
             .map(|record| record.identity.owner_feature_id())
             .collect::<Vec<_>>()
     };
     assert_eq!(owners(vec![copy.clone()]), [Some(50)]);
-    assert_eq!(owners(vec![definition(50, 51, 10), copy]), [Some(50), None]);
+    assert_eq!(
+        owners(vec![definition(50, 51, 10), copy.clone()]),
+        [Some(50), None]
+    );
+    // Two sections that name one feature do not choose between themselves.
+    assert_eq!(owners(vec![copy.clone(), copy.clone()]), [None, None]);
+    // A section of another batch that owns the feature, or that points to it
+    // without an owner, also keeps the copy from taking it.
+    for other in [definition(50, 51, 10), copy.clone()] {
+        let claims = section_claims(&[other], std::slice::from_ref(&table));
+        assert_eq!(claims, BTreeSet::from([50]));
+        let bound =
+            bind_definition_owners(vec![copy.clone()], std::slice::from_ref(&table), &claims);
+        assert_eq!(
+            bound
+                .first()
+                .expect("repeated section")
+                .identity
+                .owner_feature_id(),
+            None
+        );
+    }
 }
 
 #[test]

@@ -77,11 +77,10 @@ fn enclosing_feature_records_keep_their_placement_out_of_section_coordinates() {
                 b"\xf6\0",
             ]
             .concat();
-            if copied {
-                bytes.extend_from_slice(b"\xe3\x14\xf6\0");
-            }
+            bytes.extend_from_slice(&positional_array(if copied { 0x14 } else { 0x0c }));
             let (frame, has_copy) =
                 enclosing_placement(&bytes, 0, bytes.len(), &scalar::ScalarCache::default())
+                    .expect("feature record")
                     .expect("complete placement record");
             assert_eq!(frame.owner, FeatureParameterFrameOwner::PlacementRecord);
             assert_eq!(frame.decoded_values, None);
@@ -94,9 +93,119 @@ fn enclosing_feature_records_keep_their_placement_out_of_section_coordinates() {
                     truncated.len(),
                     &scalar::ScalarCache::default()
                 ),
-                None
+                Some(None)
             );
         }
+    }
+}
+
+const IDENTITY: &[u8] = b"\x0f\x18\xe5\x0f\x18\xe5\x0f\x18\xe5";
+
+/// A positional transform array with a base row of type 1 and a row of `kind`.
+fn positional_array(kind: u8) -> Vec<u8> {
+    [
+        b"\xf8\x02\xf7\x0b\xfb\xe3\xf7\x0c\x01\xf6\x00".as_slice(),
+        IDENTITY,
+        b"\xf1\xf7\x0b\xe3",
+        &[kind],
+        b"\xf6\x00",
+        IDENTITY,
+        b"\xf2",
+    ]
+    .concat()
+}
+
+#[test]
+fn only_a_row_of_the_transform_array_marks_a_copied_feature() {
+    let cache = scalar::ScalarCache::default();
+    assert!(positional_copy(&positional_array(0x14), &cache));
+    assert!(!positional_copy(&positional_array(0x0c), &cache));
+    // The same bytes behind the array belong to another record.
+    let behind = [positional_array(0x0c).as_slice(), b"\xe3\x14\xf6\x00"].concat();
+    assert!(!positional_copy(&behind, &cache));
+    assert!(!positional_copy(b"\xe3\x14\xf6\x00", &cache));
+    // An array that opens but cannot be read to its end may hold a copy.
+    let array = positional_array(0x0c);
+    let last_row = [0x0c, 0xf6, 0x00].len() + IDENTITY.len() + 1;
+    let cut = array.len().checked_sub(last_row).expect("array bytes");
+    assert!(positional_copy(array.get(..cut).expect("prefix"), &cache));
+}
+
+fn frames_of(payload: &[u8]) -> Vec<Vec<(FeatureParameterFrameKind, FeatureParameterFrameOwner)>> {
+    super::super::definitions(payload)
+        .expect("definitions")
+        .into_iter()
+        .map(|definition| {
+            definition
+                .parameter_frames
+                .iter()
+                .map(|frame| (frame.kind, frame.owner))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_labelled_feature_does_not_inherit_the_placement_of_the_one_before_it() {
+    let first = b"\xe0\x01feat_id\0\x01\xe0\x00ref_model_info\0\xe1";
+    let second = b"\xe0\x01feat_id\0\x02\xe0\x00ref_model_info\0\xe1";
+    let location =
+        b"\xe0\x02local_sys\0\xf9\x04\x03\x0f\x18\xe5\x0f\x18\xe5\x0f\x18\xe5\xe0\x00rigid_data\0";
+    let record = [
+        b"\xe3\x05\xf6\x02\xe1\xe3".as_slice(),
+        IDENTITY,
+        b"\xf6\x00",
+        &positional_array(0x14),
+    ]
+    .concat();
+    let placement = (
+        FeatureParameterFrameKind::Transform,
+        FeatureParameterFrameOwner::PlacementRecord,
+    );
+    let payload = [
+        b"feat_defs_917\0".as_slice(),
+        &record,
+        first,
+        b"\xe0\x00gsec3d_ptr\0",
+        second,
+        location,
+    ]
+    .concat();
+    let frames = frames_of(&payload);
+    let [.., copied, own] = frames.as_slice() else {
+        panic!("two labelled features")
+    };
+    assert!(copied.contains(&placement));
+    assert_eq!(
+        own.as_slice(),
+        [(
+            FeatureParameterFrameKind::LocalSystem,
+            FeatureParameterFrameOwner::SectionLocation
+        )]
+    );
+}
+
+#[test]
+fn an_unlabelled_copy_array_leaves_its_refusal_on_the_definition() {
+    let placement = (
+        FeatureParameterFrameKind::Transform,
+        FeatureParameterFrameOwner::PlacementRecord,
+    );
+    let empty = b"\xe0\x00trf_arr\0\xe1".as_slice();
+    let copy = b"\xe0\x00trf_arr\0\xf2\xf8\x01\xf7\x0b\xfb\xe3\xe0\x01type\0\x14".as_slice();
+    let truncated = b"\xe0\x00trf_arr\0\xf2\xf8\x01\xf7\x0b\xfb\xe3".as_slice();
+    for (arrays, refused) in [
+        (vec![empty], false),
+        (vec![copy], true),
+        (vec![truncated], true),
+        (vec![empty, copy], true),
+    ] {
+        let payload = [b"feat_defs_917\0".as_slice(), &arrays.concat()].concat();
+        let frames = frames_of(&payload);
+        let [frames] = frames.as_slice() else {
+            panic!("one definition")
+        };
+        assert_eq!(frames.contains(&placement), refused);
     }
 }
 
@@ -108,15 +217,10 @@ fn named_placement_array_types_exclude_copies_only_when_all_row_types_are_read()
         let mut bytes = [head.as_slice(), identity, b"\xf1\xf7\x20\xe3"].concat();
         bytes.push(kind);
         assert_eq!(
-            named_copy(&bytes, 0, bytes.len(), &scalar::ScalarCache::default()),
+            named_copy(&bytes, 0, bytes.len(), &scalar::ScalarCache::default()).is_some(),
             copied
         );
         bytes.pop();
-        assert!(named_copy(
-            &bytes,
-            0,
-            bytes.len(),
-            &scalar::ScalarCache::default()
-        ));
+        assert!(named_copy(&bytes, 0, bytes.len(), &scalar::ScalarCache::default()).is_some());
     }
 }
