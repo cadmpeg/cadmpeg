@@ -156,7 +156,7 @@ fn a_hole_reads_its_start_face_and_the_tip_below_its_recess() {
         let start = &hole["start"]["picks"]["value"][0];
         assert_eq!(start["target"]["value"]["value"]["role"]["kind"], "end");
         assert_eq!(
-            hole["targets"]["value"]["picks"]["value"][0]["target"]["value"],
+            hole["targets"]["picks"]["value"][0]["target"]["value"],
             "solidcraft:design:feature#2"
         );
     }
