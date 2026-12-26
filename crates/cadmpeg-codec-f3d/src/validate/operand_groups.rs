@@ -121,7 +121,7 @@ pub(super) fn validate_body_recipe_operands<'a>(
         &native.construction_recipes,
         &native.design_parameter_scopes,
         history::binding_histories::BindingHistories::Shared(&native.asm_histories),
-    )?;
+    );
     history::combine_tools::bind_combine_tools(
         &mut expected_operands,
         &native.construction_recipes,

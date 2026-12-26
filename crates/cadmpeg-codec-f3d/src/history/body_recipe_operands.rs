@@ -32,10 +32,10 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
     recipes: &[cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     mut histories: BindingHistories<'_>,
-) -> Result<Vec<(usize, LossNote)>, cadmpeg_core::CodecError> {
+) -> Vec<(usize, LossNote)> {
     let mut losses = Vec::new();
     if projection_was_finalized(histories.get()) {
-        return Ok(losses);
+        return losses;
     }
     let finalized = finalized_documents(histories.get());
     let is_finalized = |id: &str| finalized.contains(cadmpeg_f3d_native::ids::document_prefix(id));
@@ -351,7 +351,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             losses.push((position, body_link_length_assumed(&operand.id)));
         }
     }
-    Ok(losses)
+    losses
 }
 
 /// What two operands that select one body by one recipe have in common.

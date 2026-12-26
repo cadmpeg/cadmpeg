@@ -31,14 +31,14 @@ pub(crate) fn bind_body_operands(
     scopes: &[DesignParameterScope],
     naming_spaces: &[DesignComponentNamingSpace],
     histories: &[AsmHistory],
-) -> Result<Vec<(usize, LossNote)>, cadmpeg_core::CodecError> {
+) -> Vec<(usize, LossNote)> {
     let mut losses = inferred_history_losses(operands, recipes, scopes, histories);
     losses.extend(bind_body_recipe_operand_history_candidates(
         operands,
         recipes,
         scopes,
         BindingHistories::Shared(histories),
-    )?);
+    ));
     bind_combine_tools(
         operands,
         recipes,
@@ -47,7 +47,7 @@ pub(crate) fn bind_body_operands(
         histories,
         &mut losses,
     );
-    Ok(losses)
+    losses
 }
 
 pub(crate) fn bind_combine_tools(
@@ -174,8 +174,8 @@ pub(crate) fn bind_combine_tools(
 
 /// The operands that hold no state and took their body from one of `tools` by its
 /// recipe. The tools are bodies of another component than the history that gave
-/// these operands their body. An operand with that recipe which reads its body in a
-/// state of its own keeps its copies.
+/// these operands their body. An operand of that recipe that holds a state keeps its
+/// body, and so do the operands that share it.
 fn copies_of_tools(
     operands: &[DesignBodyRecipeOperand],
     tools: &[usize],
