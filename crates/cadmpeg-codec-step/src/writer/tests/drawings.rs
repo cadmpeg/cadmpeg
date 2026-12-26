@@ -693,7 +693,8 @@ fn the_planes_of_a_detail_are_measured_from_its_own_origin() {
             "edge_classes": {}, "curves": []}),
     );
     let mut drawings = ir.model.drawings.iter_mut();
-    *drawings.find(|row| row.id == detail.id).expect("a view") = detail;
+    let id = detail.id.clone();
+    *drawings.find(|row| row.id == id).expect("a view") = detail;
     let (text, _) = write_loose(&ir);
     let mut volumes = text.lines().filter(|line| line.contains("= VIEW_VOLUME("));
     assert!(

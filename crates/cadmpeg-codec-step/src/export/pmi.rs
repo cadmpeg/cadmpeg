@@ -425,7 +425,8 @@ impl<'a> Writer<'_, 'a> {
             );
         }
         let region = self.side_of_shape(basis, shape);
-        if !basis.is_empty() && !(region.complete && matches!(region.parts[..], [Part::Items(_)])) {
+        if !basis.is_empty() && (!region.complete || !matches!(region.parts[..], [Part::Items(_)]))
+        {
             self.charges
                 .reduced(annotation, "the geometry that gives its region");
         }
