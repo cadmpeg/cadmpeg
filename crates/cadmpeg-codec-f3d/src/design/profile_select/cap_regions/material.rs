@@ -281,6 +281,22 @@ impl<'a> State<'a> {
         Some(Reading::Cover(self.unread(face)))
     }
 
+    /// The faces of a body that are no side walls. `None` when one has no
+    /// surface.
+    fn covers(&self, body: i64) -> Option<Vec<CoverFace>> {
+        let mut covers = Vec::new();
+        for face in body_faces(self.topology, body)? {
+            if let Reading::Cover(cover) = self.face(face)? {
+                covers.push(CoverFace {
+                    face,
+                    cover,
+                    up: None,
+                });
+            }
+        }
+        Some(covers)
+    }
+
     fn unread(&self, face: i64) -> Cover {
         let Some(envelope) = self.envelopes.get(&face).copied().flatten() else {
             return Cover::Unread(EVERYWHERE);
@@ -838,6 +854,40 @@ fn fits_travel(travel: &ExtrudeTravel, columns: &[Span], reach: Span, tolerance:
     }
 }
 
+/// A region over which the step changes material, with the changed heights over
+/// its points.
+struct Picked {
+    region: usize,
+    columns: Vec<(Point2, Vec<Span>)>,
+}
+
+/// Whether all heights that the step changes over one of the regions are
+/// material of a body before it. A Join copies the faces of each target body
+/// into its result, and the state after it can keep the target body.
+fn copies_another_body(before: &State<'_>, regions: &[Picked], tolerance: f64) -> bool {
+    let bodies = before
+        .topology
+        .bodies
+        .iter()
+        .filter_map(|body| before.covers(*body))
+        .map(|covers| Solids {
+            faces: covers.len(),
+            bodies: vec![covers],
+        })
+        .collect::<Vec<_>>();
+    regions.iter().any(|region| {
+        region.columns.iter().all(|(point, spans)| {
+            // The copy of a face that is not read hides the point in the result.
+            let held = bodies
+                .iter()
+                .filter_map(|body| body.over(*point, tolerance))
+                .flatten()
+                .collect();
+            without(spans, &joined_spans(held, tolerance), tolerance).is_empty()
+        })
+    })
+}
+
 fn picked(
     change: &Change,
     travel: &ExtrudeTravel,
@@ -845,7 +895,7 @@ fn picked(
     entities: &[SketchEntity],
     work: &ProfileGeometryWork,
     tolerance: f64,
-) -> Option<Vec<usize>> {
+) -> Option<Vec<Picked>> {
     let outlines = outlines(sampled, entities, work)?;
     let mut uses = HashMap::new();
     for (key, _) in outlines.iter().flat_map(|outline| &outline.pieces) {
@@ -866,14 +916,19 @@ fn picked(
         }
         let mut read = Vec::with_capacity(inside.len());
         for point in inside {
-            read.extend(change.over(point, tolerance).ok()?);
+            read.extend(
+                change
+                    .over(point, tolerance)
+                    .ok()?
+                    .map(|over| (point, over)),
+            );
         }
         readings.push(read);
     }
     let columns = readings
         .iter()
         .flatten()
-        .filter_map(|over| match over {
+        .filter_map(|(_, over)| match over {
             Over::Changed(spans) => Some([spans.first()?[0], spans.last()?[1]]),
             Over::Same(_) | Over::Beside(_) => None,
         })
@@ -886,19 +941,28 @@ fn picked(
         return None;
     }
     let mut selected = Vec::new();
-    for (index, read) in readings.iter().enumerate() {
-        let changed = read.iter().any(|over| matches!(over, Over::Changed(_)));
+    for (region, read) in readings.into_iter().enumerate() {
         let left = read
             .iter()
-            .any(|over| change.leaves(over, reach, tolerance));
-        match (changed, left) {
-            (true, false) => selected.push(index),
+            .any(|(_, over)| change.leaves(over, reach, tolerance));
+        let columns = read
+            .into_iter()
+            .filter_map(|(point, over)| match over {
+                Over::Changed(spans) => Some((point, spans)),
+                Over::Same(_) | Over::Beside(_) => None,
+            })
+            .collect::<Vec<_>>();
+        match (!columns.is_empty(), left) {
+            (true, false) => selected.push(Picked { region, columns }),
             (false, true) => {}
             _ => return None,
         }
     }
     let mut outline = HashMap::new();
-    for (key, piece) in selected.iter().flat_map(|index| &outlines[*index].pieces) {
+    for (key, piece) in selected
+        .iter()
+        .flat_map(|picked| &outlines[picked.region].pieces)
+    {
         outline.entry(*key).or_insert((piece, 0_usize)).1 += 1;
     }
     change
@@ -988,7 +1052,7 @@ pub(in crate::design::profile_select) fn changed_regions(
     let Some(sampled) = refined_samples(sketch, resolution, &regions) else {
         return Ok(None);
     };
-    let Some(selected) = picked(
+    let Some(shown) = picked(
         &change,
         travel,
         &sampled,
@@ -998,6 +1062,12 @@ pub(in crate::design::profile_select) fn changed_regions(
     ) else {
         return Ok(None);
     };
+    if travel.operation == DesignExtrudeOperation::Join
+        && copies_another_body(&State::new(&frame, &before, tolerance), &shown, tolerance)
+    {
+        return Ok(None);
+    }
+    let selected = shown.iter().map(|picked| picked.region).collect::<Vec<_>>();
     let Some(ResolvedProfileSelection::Regions(regions)) =
         chosen_regions(&sampled, &selected, tolerance, work)
     else {
