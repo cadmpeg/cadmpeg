@@ -184,7 +184,6 @@ pub(super) fn linked_axis_loss(
     use crate::layout::circular_pattern_linked_axis_record as linked_axis;
     use crate::layout::circular_pattern_typed_linked_axis_record as typed_axis;
     use crate::layout::rectangular_pattern_linked_extent_direction_record as linked_extent;
-    use crate::layout::rectangular_pattern_linked_spacing_direction_record as linked;
     if !matches!(
         construction.axis,
         patterns::DesignCircularPatternAxis::Inline { .. }
@@ -202,7 +201,10 @@ pub(super) fn linked_axis_loss(
                 false,
             ),
             linked_extent::LEN => (
-                [linked::SELECTION_LINK_ONE, linked::SELECTION_LINK_TWO],
+                [
+                    linked_extent::SELECTION_LINK_ONE,
+                    linked_extent::SELECTION_LINK_TWO,
+                ],
                 false,
             ),
             typed_axis::LEN => (
