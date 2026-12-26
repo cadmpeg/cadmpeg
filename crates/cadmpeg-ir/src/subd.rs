@@ -13,7 +13,15 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// A subdivision surface represented by its control cage.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SubdSurface {
@@ -470,7 +478,15 @@ pub enum SubdSymmetryKind {
 }
 
 /// Radial controls and the native radial maps that the source stores.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SubdRadialSymmetry {
@@ -514,7 +530,15 @@ pub enum SubdRadialMapSelector {
 }
 
 /// One selector-preserving native radial-symmetry map.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SubdRadialSymmetryMap {
@@ -1226,7 +1250,16 @@ impl SubdFace {
 
 /// One side of a subdivision face: its directed edge uses in boundary order.
 /// Each joint between two uses of one side is a T-junction.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SubdFaceSide {

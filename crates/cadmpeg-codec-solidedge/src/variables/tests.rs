@@ -506,7 +506,7 @@ fn full_decode_links_extrude_depth_to_owned_parameter() {
         .iter()
         .position(|f| matches!(f.definition.operation, FeatureOperation::Extrude(_)))
         .expect("decoded extrude feature");
-    let fid = crate::features::feature_id(10);
+    let fid = crate::feature_list::feature_id(10);
     assert_eq!(ir.design.features[extrude_pos].id, fid);
     let def = ir
         .design
@@ -639,7 +639,7 @@ fn unread_sel<O: cadmpeg_ir::design::selection::MemberOrder>() -> Selection<O> {
 }
 
 fn feature_stub(oid: u32, operation: FeatureOperation) -> Feature {
-    cadmpeg_test_support::design::bare_feature(crate::features::feature_id(oid), operation)
+    cadmpeg_test_support::design::bare_feature(crate::feature_list::feature_id(oid), operation)
 }
 
 fn run_link_scenario(

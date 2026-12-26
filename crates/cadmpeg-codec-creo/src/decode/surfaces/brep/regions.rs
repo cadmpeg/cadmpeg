@@ -15,8 +15,8 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
 
 use crate::decode::analytic::pcurves::{unique_oriented_native_pcurve, NativePcurveCandidates};
-use crate::decode::uniqueness::exactly_one;
 use crate::topology::HalfEdgeId;
+use crate::uniqueness::exactly_one;
 
 use super::{
     bounded_planar_circle_loop_parameters, parameter_points_agree, vectors_are_parallel,

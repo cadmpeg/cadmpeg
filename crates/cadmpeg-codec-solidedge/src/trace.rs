@@ -14,8 +14,9 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint3;
 
+use crate::carrier;
+use crate::carrier::Nodes;
 use crate::chart::Chart;
-use crate::geometry::{self, Nodes};
 
 // resource-cap: MAX_SNAP_ITERATIONS = 4
 const MAX_SNAP_ITERATIONS: usize = 64;
@@ -278,7 +279,7 @@ pub(crate) fn conform(
         nodes
             .get(&index)
             .copied()
-            .and_then(|node| geometry::surface(nodes, node))
+            .and_then(|node| carrier::surface(nodes, node))
     });
     let [Some(SurfaceGeometry::Solved(first)), Some(SurfaceGeometry::Solved(second))] = surfaces
     else {

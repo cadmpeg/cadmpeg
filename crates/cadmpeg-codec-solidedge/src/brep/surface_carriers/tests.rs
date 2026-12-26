@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::CarrierSource;
 use crate::brep::Emitted;
-use crate::geometry::Nodes;
+use crate::carrier::Nodes;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_ir::math::Point3;

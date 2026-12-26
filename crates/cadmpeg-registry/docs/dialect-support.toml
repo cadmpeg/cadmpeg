@@ -1855,3 +1855,46 @@ refusal = "no-framing-grammar"
 reason = """
 `zw3d:unknown` means no ZW3D or legacy VX container preamble matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# plasticity
+# --------------------------------------------------------------------------
+
+[format.plasticity]
+level = 0
+scored = [
+  "plasticity:v1-manifest-2",
+  "plasticity:v1-manifest-2.1",
+  "plasticity:v1-manifest-2.5",
+  "plasticity:v1-manifest-2.8",
+]
+
+[[support]]
+dialect = "plasticity:v1-manifest-2"
+read = "detected"
+write = "none"
+reason = "Content detection, chunked container framing (JSON, BIN, optional THMB), manifest metadata, units, hierarchy, and embedded Parasolid transmit stream decoding via cadmpeg-parasolid. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "plasticity:v1-manifest-2.1"
+read = "detected"
+write = "none"
+reason = "Content detection, chunked container framing (JSON, BIN, THMB), manifest metadata, units, hierarchy, PBR material bindings, and embedded Parasolid transmit stream decoding via cadmpeg-parasolid. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "plasticity:v1-manifest-2.5"
+read = "detected"
+write = "none"
+reason = "Content detection, chunked container framing (JSON, BIN, THMB), manifest metadata including document UUID and revision timestamps, units, hierarchy, PBR material bindings, and embedded Parasolid transmit stream decoding via cadmpeg-parasolid. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "plasticity:v1-manifest-2.8"
+read = "detected"
+write = "none"
+reason = "Content detection, chunked container framing (JSON, BIN, THMB), manifest metadata including mass units, node IDs, and material density, hierarchy, PBR material bindings, and embedded Parasolid transmit stream decoding via cadmpeg-parasolid. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "plasticity:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "Residual Plasticity container or manifest versions are framed and decoded best-effort with explicit losses when required chunks or fields are missing."
