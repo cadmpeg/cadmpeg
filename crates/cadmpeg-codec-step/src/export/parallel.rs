@@ -20,7 +20,7 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::ShellId;
 use cadmpeg_ir::index::FastBuildHasher;
-use cadmpeg_ir::topology::{BodyKind, Region};
+use cadmpeg_ir::topology::{BodyKind, Face, Region};
 
 use super::closed_surfaces::ClosedBound;
 use super::face_emit::{self, EmitStore, ModelTables, WrittenShells};
@@ -50,7 +50,7 @@ impl<'a> Builder<'a> {
         } else {
             regions
                 .iter()
-                .map(|item| RegionPlan::of(&self.tables, *item))
+                .map(|item| RegionPlan::of(&self.tables, *item).with_set_faces(self))
                 .collect()
         };
         let eligible_count = plan.iter().filter(|m| m.eligible).count();
@@ -227,8 +227,10 @@ impl<'a> Builder<'a> {
             self.emit_region_fallback_geometry(region, shells, context, wire_written, items);
             return;
         }
-        if plan.may_be_surface_set() && self.emit_region_set(region, shells, context, items) {
-            return;
+        if let Some(faces) = &plan.set_faces {
+            if self.emit_region_set(region, faces, context, items) {
+                return;
+            }
         }
         let Some((outer_id, void_ids)) = shells.split_first() else {
             self.empty_regions.insert(region.id.as_str().to_owned());
@@ -501,6 +503,8 @@ pub(super) struct RegionPlan<'a> {
     stated: Vec<ShellId>,
     face_count: usize,
     eligible: bool,
+    /// The faces of a sheet that can be written as one geometric set.
+    set_faces: Option<Vec<&'a Face>>,
 }
 
 impl<'a> RegionPlan<'a> {
@@ -513,6 +517,7 @@ impl<'a> RegionPlan<'a> {
                 stated: Vec::new(),
                 face_count: 0,
                 eligible: false,
+                set_faces: None,
             };
         }
         // §3.4: a region that is marked, or that holds a marked shell or
@@ -553,7 +558,15 @@ impl<'a> RegionPlan<'a> {
             stated,
             face_count,
             eligible,
+            set_faces: None,
         }
+    }
+
+    fn with_set_faces(mut self, builder: &Builder<'a>) -> Self {
+        if matches!(self.flavor, RegionFlavor::Sheet { mixed_wire: false }) {
+            self.set_faces = builder.qualifying_surface_set_faces(self.shells());
+        }
+        self
     }
 
     pub(super) fn shells(&self) -> &[ShellId] {
@@ -566,10 +579,6 @@ impl<'a> RegionPlan<'a> {
 
     fn is_wire(&self) -> bool {
         matches!(self.flavor, RegionFlavor::Wire)
-    }
-
-    fn may_be_surface_set(&self) -> bool {
-        matches!(self.flavor, RegionFlavor::Sheet { mixed_wire: false })
     }
 
     pub(super) fn is_closed(&self) -> bool {
@@ -979,15 +988,10 @@ fn classify_regions<'a>(builder: &Builder<'a>, regions: &[RegionItem<'a>]) -> Ve
     let mut self_contained = vec![true; regions.len()];
     let mut plans = Vec::with_capacity(regions.len());
 
-    for (reg_idx, (mut plan, touches)) in entries.into_iter().enumerate() {
+    for (reg_idx, (plan, touches)) in entries.into_iter().enumerate() {
         let reg_u32 = u32::try_from(reg_idx).unwrap_or(u32::MAX - 2);
-        if plan.may_be_surface_set()
-            && builder
-                .qualifying_surface_set_faces(plan.shells())
-                .is_some()
-        {
-            plan.eligible = false;
-        }
+        let mut plan = plan.with_set_faces(builder);
+        plan.eligible &= plan.set_faces.is_none();
         plans.push(plan);
         for idx in touches.shells {
             mark_dense_owner(&mut shell_owners, idx, reg_u32, &mut self_contained);

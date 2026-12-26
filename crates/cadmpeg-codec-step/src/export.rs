@@ -918,8 +918,8 @@ fn neutral_product_ids(
     products: &[&ProductDefinition],
     root_product: Option<&ProductDefinitionId>,
     shared_products: &HashMap<ProductDefinitionId, ProductDefinitionId>,
+    used: &mut TakenNames,
 ) -> Vec<String> {
-    let mut used = TakenNames::default();
     let mut base_ids = HashMap::<&ProductDefinitionId, String>::new();
 
     if let Some(root_id) = root_product {
@@ -1659,11 +1659,11 @@ impl<'a> Builder<'a> {
         let standalone_items = self.emit_standalone_geometry();
         emitted_items.extend(standalone_items.iter().copied());
         self.model_items.clone_from(&emitted_items);
-        self.emit_tessellations(&graph);
         self.states_structure =
             cadmpeg_ir::products::stated_definitions(&self.ir.model.product_definitions)
                 .next()
                 .is_some();
+        self.emit_tessellations(&graph);
         if self.states_structure {
             self.emit_product_graph(context, &graph);
             if !standalone_items.is_empty() {
@@ -1675,13 +1675,8 @@ impl<'a> Builder<'a> {
                 );
             }
         } else {
-            let origin = geometry::placement(
-                &mut self.emitter,
-                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                cadmpeg_ir::units::UnitVector3::Z_AXIS,
-                cadmpeg_ir::units::UnitVector3::X_AXIS,
-            );
-            let product_def_shape = self.emit_product_structure();
+            let origin = self.emit_origin();
+            let product_def_shape = self.emit_model_product(self.model_name);
             self.default_product_definition_shape = Some(product_def_shape);
             let representation =
                 self.emit_shape_representation("", emitted_items, vec![origin], context);
@@ -1691,14 +1686,7 @@ impl<'a> Builder<'a> {
             );
             self.shape_representations
                 .insert(product_def_shape, representation);
-            let meshes = self
-                .ir
-                .model
-                .tessellations
-                .iter()
-                .filter(|mesh| !self.drawn.meshes.contains(mesh.id.as_str()))
-                .filter_map(|mesh| self.tessellation_step_refs.get(mesh.id.as_str()).copied())
-                .collect::<Vec<_>>();
+            let meshes = self.written_meshes(|mesh| !self.drawn.meshes.contains(mesh.id.as_str()));
             self.attach_tessellations(representation, &meshes, context);
         }
 
@@ -1929,28 +1917,36 @@ impl<'a> Builder<'a> {
                 self.instance_appearance_bindings.insert(binding.id.clone());
                 continue;
             }
-            let (kind, id): (_, &Identity) = match &target.entity {
-                AppearanceTarget::Body(id) => ("body", id.as_ref()),
-                AppearanceTarget::Face(id) => ("face", id.as_ref()),
-                AppearanceTarget::Definition(id) => ("definition", id.as_ref()),
-                AppearanceTarget::Tessellation(id)
-                    if display
-                        .stated(id)
-                        .is_some_and(|look| look.color != Some(color)) =>
-                {
-                    ("tessellation", id.as_ref())
+            let (kind, id, own_item): (_, &Identity, _) = match &target.entity {
+                AppearanceTarget::Body(id) => ("body", id.as_ref(), None),
+                AppearanceTarget::Face(id) => ("face", id.as_ref(), None),
+                AppearanceTarget::Definition(id) => ("definition", id.as_ref(), None),
+                AppearanceTarget::Tessellation(id) => {
+                    ("tessellation", id.as_ref(), Some(StyleKind::Surface))
                 }
-                _ => {
-                    direct.push((binding, appearance, color));
-                    continue;
-                }
+                AppearanceTarget::Surface(id) => ("surface", id.as_ref(), Some(StyleKind::Surface)),
+                AppearanceTarget::Curve(id) => ("curve", id.as_ref(), Some(StyleKind::Curve)),
+                AppearanceTarget::Edge(id) => ("edge", id.as_ref(), Some(StyleKind::Curve)),
+                AppearanceTarget::Point(id) => ("point", id.as_ref(), Some(StyleKind::Point)),
+                AppearanceTarget::Vertex(id) => ("vertex", id.as_ref(), Some(StyleKind::Point)),
+                AppearanceTarget::TriangleGroup { .. }
+                | AppearanceTarget::Occurrence(_)
+                | AppearanceTarget::Record { .. }
+                | AppearanceTarget::Unresolved => continue,
             };
-            let shown = display.stated(id).and_then(|look| look.appearance);
-            if !shown.is_some_and(|shown| same_style(shown, appearance)) {
+            let shown = display.stated(id).filter(|look| {
+                look.appearance
+                    .is_some_and(|shown| same_style(shown, appearance))
+            });
+            let Some(shown) = shown else {
                 self.appearance_binding_target_conflicts
                     .entry((kind, id.as_str().to_owned()))
                     .or_default()
                     .insert(binding.id.clone());
+                continue;
+            };
+            if let Some(style) = own_item {
+                direct.push((binding, id, shown, color, style));
             }
         }
 
@@ -2003,78 +1999,47 @@ impl<'a> Builder<'a> {
             styled.push(self.emit_styled_item(style, *face, hidden));
         }
         let mut direct_unstyled = BTreeSet::new();
-        for (binding, appearance, color) in direct {
+        for (binding, id, shown, color, style_kind) in direct {
             if self.written_appearance_bindings.contains(&binding.id) {
                 continue;
             }
-            let hidden = binding.visible == Some(false);
-            let (target, style_kind) = match &binding.target.entity {
-                AppearanceTarget::Surface(id) => (
-                    self.surface_refs
-                        .get(id.as_str())
-                        .map(|surface| surface.reference),
-                    StyleKind::Surface,
-                ),
-                AppearanceTarget::Curve(id) => {
-                    (self.curve_refs.get(id.as_str()).copied(), StyleKind::Curve)
+            let key = id.as_str();
+            let targets = match &binding.target.entity {
+                AppearanceTarget::Surface(_) => self
+                    .surface_refs
+                    .get(key)
+                    .map(|surface| surface.reference)
+                    .into_iter()
+                    .collect(),
+                AppearanceTarget::Edge(_) => self.edge_refs.get(key).cloned().unwrap_or_default(),
+                AppearanceTarget::Curve(_) => {
+                    self.curve_refs.get(key).copied().into_iter().collect()
                 }
-                AppearanceTarget::Edge(id) => (
-                    self.edge_refs
-                        .get(id.as_str())
-                        .and_then(|edges| edges.first())
-                        .copied(),
-                    StyleKind::Curve,
-                ),
-                AppearanceTarget::Point(id) => {
-                    (self.point_refs.get(id.as_str()).copied(), StyleKind::Point)
+                AppearanceTarget::Point(_) => {
+                    self.point_refs.get(key).copied().into_iter().collect()
                 }
-                AppearanceTarget::Vertex(id) => {
-                    (self.vertex_refs.get(id.as_str()).copied(), StyleKind::Point)
+                AppearanceTarget::Vertex(_) => {
+                    self.vertex_refs.get(key).copied().into_iter().collect()
                 }
-                AppearanceTarget::Tessellation(id) => (
-                    self.tessellation_step_refs.get(id.as_str()).copied(),
-                    StyleKind::Surface,
-                ),
-                AppearanceTarget::Body(_)
-                | AppearanceTarget::Face(_)
-                | AppearanceTarget::TriangleGroup { .. }
-                | AppearanceTarget::Occurrence(_)
-                | AppearanceTarget::Definition(_)
-                | AppearanceTarget::Record { .. }
-                | AppearanceTarget::Unresolved => continue,
+                _ => self
+                    .tessellation_step_refs
+                    .get(key)
+                    .copied()
+                    .into_iter()
+                    .collect::<Vec<_>>(),
             };
-            let Some(target) = target else {
-                let target_id = match &binding.target.entity {
-                    AppearanceTarget::Surface(id) => id.as_str().to_owned(),
-                    AppearanceTarget::Curve(id) => id.as_str().to_owned(),
-                    AppearanceTarget::Edge(id) => id.as_str().to_owned(),
-                    AppearanceTarget::Point(id) => id.as_str().to_owned(),
-                    AppearanceTarget::Vertex(id) => id.as_str().to_owned(),
-                    AppearanceTarget::Tessellation(id) => id.as_str().to_owned(),
-                    AppearanceTarget::Body(_)
-                    | AppearanceTarget::Face(_)
-                    | AppearanceTarget::TriangleGroup { .. }
-                    | AppearanceTarget::Occurrence(_)
-                    | AppearanceTarget::Definition(_)
-                    | AppearanceTarget::Record { .. }
-                    | AppearanceTarget::Unresolved => continue,
-                };
-                direct_unstyled.insert(target_id);
+            if targets.is_empty() {
+                direct_unstyled.insert(key);
                 continue;
-            };
-            let name = appearance.name.as_deref().unwrap_or("");
+            }
+            let name = style_name(shown);
             let style = match style_kind {
                 StyleKind::Surface => self.surface_style(color, name, &mut style_refs),
                 StyleKind::Curve => self.curve_style(color, name, &mut style_refs),
                 StyleKind::Point => self.point_style(color, name, &mut style_refs),
             };
-            self.written_appearance_bindings.insert(binding.id.clone());
-            let targets = match &binding.target.entity {
-                AppearanceTarget::Edge(id) => {
-                    self.edge_refs.get(id.as_str()).cloned().unwrap_or_default()
-                }
-                _ => vec![target],
-            };
+            self.note_written_look(&display, shown);
+            let hidden = hides(id);
             for target in targets {
                 styled.push(self.emit_styled_item(style, target, hidden));
             }
@@ -2429,46 +2394,106 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn emit_product_structure(&mut self) -> Ref {
-        let name = self.model_name;
-
+    fn emit_application_context(&mut self) -> Ref {
         let (application, protocol, year) = self.schema.application_protocol();
-        let app_ctx = self
+        let context = self
             .emitter
-            .emit("APPLICATION_CONTEXT", &string(application));
-        self.emitter.emit(
+            .emit_interned("APPLICATION_CONTEXT", &string(application));
+        self.emitter.emit_interned(
             "APPLICATION_PROTOCOL_DEFINITION",
             &format!(
-                "{},{},{year},{app_ctx}",
+                "{},{},{year},{context}",
                 string("international standard"),
                 string(protocol)
             ),
         );
-        let prod_ctx = self.emitter.emit(
+        context
+    }
+
+    fn emit_product_context(&mut self) -> Ref {
+        let context = self.emit_application_context();
+        self.emitter.emit_interned(
             "PRODUCT_CONTEXT",
-            &format!("'',{app_ctx},{}", string("mechanical")),
-        );
+            &format!("'',{context},{}", string("mechanical")),
+        )
+    }
+
+    fn emit_definition_context(&mut self) -> Ref {
+        let context = self.emit_application_context();
+        self.emitter.emit_interned(
+            "PRODUCT_DEFINITION_CONTEXT",
+            &format!(
+                "{},{context},{}",
+                string("part definition"),
+                string("design")
+            ),
+        )
+    }
+
+    /// Writes a product and its one formation.
+    fn emit_product(&mut self, id: &str, name: &str, description: &str) -> (Ref, Ref) {
+        let context = self.emit_product_context();
         let product = self.emitter.emit(
             "PRODUCT",
-            &format!("{},{},'',({prod_ctx})", string(name), string(name)),
+            &format!(
+                "{},{},{},({context})",
+                string(id),
+                string(name),
+                string(description)
+            ),
         );
         let formation = self
             .emitter
             .emit("PRODUCT_DEFINITION_FORMATION", &format!("'','',{product}"));
-        let pd_ctx = self.emitter.emit(
-            "PRODUCT_DEFINITION_CONTEXT",
+        (product, formation)
+    }
+
+    /// Writes a definition of a formation and the shape of the definition.
+    fn emit_product_definition(
+        &mut self,
+        formation: Ref,
+        id: &str,
+        description: &str,
+    ) -> (Ref, Ref) {
+        let context = self.emit_definition_context();
+        let definition = self.emitter.emit(
+            "PRODUCT_DEFINITION",
             &format!(
-                "{},{app_ctx},{}",
-                string("part definition"),
-                string("design")
+                "{},{},{formation},{context}",
+                string(id),
+                string(description)
             ),
         );
-        let product_def = self.emitter.emit(
-            "PRODUCT_DEFINITION",
-            &format!("{},'',{formation},{pd_ctx}", string("design")),
-        );
-        self.emitter
-            .emit("PRODUCT_DEFINITION_SHAPE", &format!("'','',{product_def}"))
+        let shape = self
+            .emitter
+            .emit("PRODUCT_DEFINITION_SHAPE", &format!("'','',{definition}"));
+        (definition, shape)
+    }
+
+    /// Writes the product that the model as a whole is, and gives its shape.
+    fn emit_model_product(&mut self, id: &str) -> Ref {
+        let (_, formation) = self.emit_product(id, self.model_name, "");
+        self.emit_product_definition(formation, "design", "").1
+    }
+
+    fn emit_origin(&mut self) -> Ref {
+        geometry::placement(
+            &mut self.emitter,
+            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+            cadmpeg_ir::units::UnitVector3::Z_AXIS,
+            cadmpeg_ir::units::UnitVector3::X_AXIS,
+        )
+    }
+
+    /// The written items of the meshes that `chosen` names.
+    fn written_meshes(&self, chosen: impl Fn(&Tessellation) -> bool) -> Vec<Ref> {
+        self.ir
+            .model
+            .tessellations
+            .iter()
+            .filter(|mesh| chosen(mesh))
+            .filter_map(|mesh| self.tessellation_step_refs.get(mesh.id.as_str()).copied())
+            .collect()
     }
 
     fn emit_product_graph(&mut self, context: Ref, graph: &instances::ProductGraph<'_>) {
@@ -2477,30 +2502,8 @@ impl<'a> Builder<'a> {
             Reflected { operator: Ref },
         }
 
-        let (application, protocol, year) = self.schema.application_protocol();
-        let app_context = self
-            .emitter
-            .emit("APPLICATION_CONTEXT", &string(application));
-        self.emitter.emit(
-            "APPLICATION_PROTOCOL_DEFINITION",
-            &format!(
-                "{},{},{year},{app_context}",
-                string("international standard"),
-                string(protocol)
-            ),
-        );
-        let product_context = self.emitter.emit(
-            "PRODUCT_CONTEXT",
-            &format!("'',{app_context},{}", string("mechanical")),
-        );
-        let definition_context = self.emitter.emit(
-            "PRODUCT_DEFINITION_CONTEXT",
-            &format!(
-                "{},{app_context},{}",
-                string("part definition"),
-                string("design")
-            ),
-        );
+        self.emit_product_context();
+        self.emit_definition_context();
 
         for occurrence in &graph.suppressed {
             self.loss(
@@ -2612,6 +2615,15 @@ impl<'a> Builder<'a> {
             1 => root_products.pop_first(),
             _ => None,
         };
+        // The product that holds what no definition of the document claims.
+        let host = root_product.or(match products.as_slice() {
+            [product]
+                if occurrences.is_empty() && !matches!(product.storage, Storage::External(_)) =>
+            {
+                Some(&product.id)
+            }
+            _ => None,
+        });
         let product_names = distinct_names(
             &products
                 .iter()
@@ -2634,15 +2646,7 @@ impl<'a> Builder<'a> {
         );
         let mut product_origins = HashMap::<ProductDefinitionId, Ref>::new();
         for product in &products {
-            product_origins.insert(
-                product.id.clone(),
-                geometry::placement(
-                    &mut self.emitter,
-                    cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                    cadmpeg_ir::units::UnitVector3::Z_AXIS,
-                    cadmpeg_ir::units::UnitVector3::X_AXIS,
-                ),
-            );
+            product_origins.insert(product.id.clone(), self.emit_origin());
         }
         let mut representation_placements = HashMap::<ProductDefinitionId, Vec<Ref>>::new();
         let mut occurrence_placements = HashMap::<OccurrenceId, OccurrencePlacement>::new();
@@ -2693,8 +2697,15 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        let neutral_ids = (!self.preserve_source_product_ids)
-            .then(|| neutral_product_ids(&products, root_product, &graph.shared_products));
+        let mut taken_ids = TakenNames::default();
+        let neutral_ids = (!self.preserve_source_product_ids).then(|| {
+            neutral_product_ids(
+                &products,
+                root_product,
+                &graph.shared_products,
+                &mut taken_ids,
+            )
+        });
         let mut definitions = HashMap::<ProductDefinitionId, Ref>::new();
         let mut representations = HashMap::<ProductDefinitionId, Ref>::new();
         let mut formations = HashMap::<ProductDefinitionId, Ref>::new();
@@ -2722,37 +2733,17 @@ impl<'a> Builder<'a> {
                 };
                 (formation, split_id)
             } else {
-                let product_ref = self.emitter.emit(
-                    "PRODUCT",
-                    &format!(
-                        "{},{},{},({product_context})",
-                        string(product_id),
-                        string(name),
-                        string(description)
-                    ),
-                );
+                let (product_ref, formation) = self.emit_product(product_id, name, description);
+                taken_ids.take(product_id);
                 self.product_step_refs
                     .insert(product.id.as_str().to_owned(), product_ref);
                 self.product_step_refs
                     .insert(base.as_str().to_owned(), product_ref);
-                let formation = self.emitter.emit(
-                    "PRODUCT_DEFINITION_FORMATION",
-                    &format!("'','',{product_ref}"),
-                );
                 formations.insert(base.clone(), formation);
                 (formation, product_id)
             };
-            let definition = self.emitter.emit(
-                "PRODUCT_DEFINITION",
-                &format!(
-                    "{},{},{formation},{definition_context}",
-                    string(definition_id),
-                    string(description)
-                ),
-            );
-            let shape = self
-                .emitter
-                .emit("PRODUCT_DEFINITION_SHAPE", &format!("'','',{definition}"));
+            let (definition, shape) =
+                self.emit_product_definition(formation, definition_id, description);
             self.default_product_definition_shape.get_or_insert(shape);
             self.definition_shapes
                 .insert(product.id.as_str().to_owned(), shape);
@@ -2790,7 +2781,7 @@ impl<'a> Builder<'a> {
                 .of_product(
                     product,
                     graph.shared_products.get(&product.id),
-                    root_product == Some(&product.id),
+                    host == Some(&product.id),
                     shows_bodies,
                 )
                 .into_iter()
@@ -2806,60 +2797,20 @@ impl<'a> Builder<'a> {
             self.shape_representations.insert(shape, representation);
         }
 
-        let root_representation = root_product
-            .or(match products.as_slice() {
-                [product]
-                    if occurrences.is_empty()
-                        && !matches!(product.storage, Storage::External(_)) =>
-                {
-                    Some(&product.id)
-                }
-                _ => None,
-            })
-            .and_then(|product| representations.get(product))
-            .copied();
-        if root_product.is_none() {
-            let meshes = self
-                .ir
-                .model
-                .tessellations
-                .iter()
-                .filter(|mesh| matches!(mesh.of, Meshed::Unresolved))
-                .filter_map(|mesh| self.tessellation_step_refs.get(mesh.id.as_str()).copied())
-                .collect::<Vec<_>>();
-            if !meshes.is_empty() {
-                let shape = self.emit_product_structure();
-                let origin = geometry::placement(
-                    &mut self.emitter,
-                    cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                    cadmpeg_ir::units::UnitVector3::Z_AXIS,
-                    cadmpeg_ir::units::UnitVector3::X_AXIS,
-                );
-                let representation = self.emit_shape_representation(
-                    "unresolved meshes",
-                    Vec::new(),
-                    vec![origin],
-                    context,
-                );
-                self.emitter.emit(
-                    "SHAPE_DEFINITION_REPRESENTATION",
-                    &format!("{shape},{representation}"),
-                );
-                self.attach_tessellations(representation, &meshes, context);
-            }
-        }
         let owned = graph
             .definitions
             .iter()
-            .flat_map(|product| product.bodies.iter().cloned())
-            .chain(
-                graph
-                    .omitted
-                    .iter()
-                    .flat_map(|(_, bodies)| bodies.iter().cloned()),
-            )
+            .flat_map(|product| product.bodies.iter())
+            .chain(graph.omitted.iter().flat_map(|(_, bodies)| bodies.iter()))
             .collect::<BTreeSet<_>>();
-        self.emit_unclaimed_body_representation(context, root_representation, &owned);
+        let extra_id = taken_ids.unique(self.model_name, "-", 2);
+        self.emit_unclaimed(
+            context,
+            host.and_then(|product| representations.get(product))
+                .copied(),
+            &owned,
+            &extra_id,
+        );
 
         let mut emission_order = occurrences
             .iter()
@@ -3080,67 +3031,66 @@ impl<'a> Builder<'a> {
         );
     }
 
-    fn emit_unclaimed_body_representation(
+    /// Writes the bodies that no definition owns, with their meshes. They go to
+    /// the representation `host`, or, where the document has no such one, to
+    /// the product `extra_id` together with the meshes of unresolved role.
+    fn emit_unclaimed(
         &mut self,
         context: Ref,
-        root: Option<Ref>,
-        owned: &BTreeSet<cadmpeg_ir::ids::BodyId>,
+        host: Option<Ref>,
+        owned: &BTreeSet<&BodyId>,
+        extra_id: &str,
     ) {
-        let bodies = self
+        let written = self
             .ir
             .geometry
             .bodies
             .iter()
             .filter(|body| !owned.contains(&body.id))
-            .filter(|body| self.body_item_refs.contains_key(body.id.as_str()))
+            .filter_map(|body| self.body_item_refs.get(body.id.as_str()))
             .collect::<Vec<_>>();
-        if bodies.is_empty() {
+        let bodies = written.len();
+        let items = written.into_iter().flatten().copied().collect::<Vec<_>>();
+        let meshes = self.written_meshes(|mesh| match &mesh.of {
+            Meshed::Body { body, .. } => !owned.contains(body),
+            Meshed::Unresolved => host.is_none(),
+            _ => false,
+        });
+        if items.is_empty() && meshes.is_empty() {
             return;
         }
-        let items = bodies
-            .iter()
-            .flat_map(|body| &self.body_item_refs[body.id.as_str()])
-            .copied()
-            .collect::<Vec<_>>();
-        let origin = geometry::placement(
-            &mut self.emitter,
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            cadmpeg_ir::units::UnitVector3::X_AXIS,
-        );
-        let representation = self.emit_shape_representation("", items, vec![origin], context);
-        let meshes = self
-            .ir
-            .model
-            .tessellations
-            .iter()
-            .filter(|mesh| {
-                mesh.of
-                    .body()
-                    .is_some_and(|id| bodies.iter().any(|body| &body.id == id))
-            })
-            .filter_map(|mesh| self.tessellation_step_refs.get(mesh.id.as_str()).copied())
-            .collect::<Vec<_>>();
+        let origin = self.emit_origin();
+        let name = if items.is_empty() {
+            "unresolved meshes"
+        } else {
+            ""
+        };
+        let representation = self.emit_shape_representation(name, items, vec![origin], context);
         self.attach_tessellations(representation, &meshes, context);
-        if let Some(root) = root {
+        if let Some(host) = host {
             self.emitter.emit(
                 "SHAPE_REPRESENTATION_RELATIONSHIP",
-                &format!("'','',{root},{representation}"),
+                &format!("'','',{host},{representation}"),
             );
         } else {
-            let shape = self.emit_product_structure();
+            let shape = self.emit_model_product(extra_id);
             self.emitter.emit(
                 "SHAPE_DEFINITION_REPRESENTATION",
                 &format!("{shape},{representation}"),
             );
         }
-        self.loss(
-            StepLossCode::BodyWithoutProductRepresentation,
-            format!(
-                "{} body record(s) not assigned to a component were written in the root product in model coordinates",
-                bodies.len()
-            ),
-        );
+        if bodies > 0 {
+            let product = match host {
+                Some(_) => "the root product".to_owned(),
+                None => format!("the added product '{extra_id}'"),
+            };
+            self.loss(
+                StepLossCode::BodyWithoutProductRepresentation,
+                format!(
+                    "{bodies} body record(s) not assigned to a component were written in {product} in model coordinates"
+                ),
+            );
+        }
     }
 
     fn emit_context(&mut self) -> Ref {
@@ -3347,11 +3297,11 @@ impl<'a> Builder<'a> {
     pub(super) fn emit_region_set(
         &mut self,
         region: &'a cadmpeg_ir::topology::Region,
-        shells: &[ShellId],
+        faces: &[&'a Face],
         context: Ref,
         items: &mut Vec<Ref>,
     ) -> bool {
-        let Some(item) = self.emit_surface_set_region(shells) else {
+        let Some(item) = self.emit_surface_set(faces) else {
             return false;
         };
         self.surface_set_items.insert(item);
@@ -3504,18 +3454,9 @@ impl<'a> Builder<'a> {
                     edges.len()
                 ),
             );
-            let mut components = Vec::new();
-            for component in wire::connected_components(&edges) {
-                components.push(
-                    self.emitter
-                        .emit("CONNECTED_EDGE_SET", &format!("'',{}", refs(&component))),
-                );
+            if let Some(item) = wire::wireframe_model(&mut self.emitter, &[edges]) {
+                self.push_region_recovery_item(region, context, item, items);
             }
-            let item = self.emitter.emit(
-                "EDGE_BASED_WIREFRAME_MODEL",
-                &format!("'',{}", refs(&components)),
-            );
-            self.push_region_recovery_item(region, context, item, items);
         }
         let mut points = Vec::new();
         let mut point_set = std::collections::HashSet::new();
@@ -3568,7 +3509,7 @@ impl<'a> Builder<'a> {
         self.region_recovery_items.insert(shape_item);
     }
 
-    fn qualifying_surface_set_faces(&self, shells: &[ShellId]) -> Option<Vec<&'a Face>> {
+    pub(super) fn qualifying_surface_set_faces(&self, shells: &[ShellId]) -> Option<Vec<&'a Face>> {
         let children = &self.children;
         let faces = shells
             .iter()
@@ -3610,9 +3551,18 @@ impl<'a> Builder<'a> {
         Some(faces)
     }
 
-    fn emit_surface_set_region(&mut self, shells: &[ShellId]) -> Option<Ref> {
-        let faces = self.qualifying_surface_set_faces(shells)?;
-        for face in &faces {
+    fn emit_surface_set(&mut self, faces: &[&'a Face]) -> Option<Ref> {
+        let members = faces
+            .iter()
+            .map(|face| {
+                if face.loops.boundary().is_some_and(FaceBoundary::is_empty) {
+                    self.emit_surface(face.surface.as_str())
+                } else {
+                    self.emit_curve_bounded_member(face)
+                }
+            })
+            .collect::<Option<Vec<_>>>()?;
+        for face in faces {
             if !self.tables.set_member_has_normal_of(face) {
                 self.topology_relation_loss(
                     format!("face:{}:normal", face.id),
@@ -3624,16 +3574,6 @@ impl<'a> Builder<'a> {
                 );
             }
         }
-        let members = faces
-            .iter()
-            .map(|face| {
-                if face.loops.boundary().is_some_and(FaceBoundary::is_empty) {
-                    self.emit_surface(face.surface.as_str())
-                } else {
-                    self.emit_curve_bounded_member(face)
-                }
-            })
-            .collect::<Option<Vec<_>>>()?;
         self.referenced_surfaces
             .extend(faces.iter().map(|face| face.surface.as_str()));
         Some(
@@ -4125,7 +4065,7 @@ impl<'a> Builder<'a> {
                     .insert((region.id.as_str().to_owned(), shell_id.as_str().to_owned()));
             }
         }
-        let mut connected_sets = Vec::new();
+        let mut wires = Vec::new();
         for shell in shells {
             if shell.free_vertices().next().is_some() {
                 self.loss(
@@ -4147,20 +4087,9 @@ impl<'a> Builder<'a> {
                         .filter_map(move |reference| edge.map(|edge| (reference, edge)))
                 })
                 .collect::<Vec<_>>();
-            for component in wire::connected_components(&edges) {
-                connected_sets.push(
-                    self.emitter
-                        .emit("CONNECTED_EDGE_SET", &format!("'',{}", refs(&component))),
-                );
-            }
+            wires.push(edges);
         }
-        if connected_sets.is_empty() {
-            return None;
-        }
-        Some(self.emitter.emit(
-            "EDGE_BASED_WIREFRAME_MODEL",
-            &format!("'',{}", refs(&connected_sets)),
-        ))
+        wire::wireframe_model(&mut self.emitter, &wires)
     }
 
     fn emit_standalone_geometry(&mut self) -> Vec<Ref> {
@@ -4328,12 +4257,12 @@ impl<'a> Builder<'a> {
         }
 
         let ir = self.ir;
-        let has_structure = cadmpeg_ir::products::stated_definitions(&ir.model.product_definitions)
-            .next()
-            .is_some();
-        let mut displayable = std::collections::HashSet::new();
-        if has_structure {
+        let mut placed = HashSet::new();
+        let mut displayable = HashSet::new();
+        if self.states_structure {
             for product in &graph.definitions {
+                placed.insert(&product.id);
+                placed.extend(graph.shared_products.get(&product.id));
                 if !matches!(product.storage, Storage::External(_))
                     && product.bodies.iter().any(|body| {
                         self.body_item_refs
@@ -4358,6 +4287,13 @@ impl<'a> Builder<'a> {
                     format!("display mesh '{}' was not written", mesh.id),
                 );
                 continue;
+            }
+            if let Meshed::Definition { definition, .. } = &mesh.of {
+                // Like its bodies, the mesh of a definition that has no
+                // written occurrence goes with the occurrences left out.
+                if self.states_structure && !placed.contains(definition) {
+                    continue;
+                }
             }
             self.emitter.write_for(Some(mesh.id.as_str()));
             let mut reduced_fields = Vec::new();
@@ -4476,7 +4412,9 @@ impl<'a> Builder<'a> {
                             mesh.id, body
                         ),
                     );
-                    continue;
+                    if self.tables.omitted_prototype_bodies.contains(body) {
+                        continue;
+                    }
                 }
             }
             if !reduced_fields.is_empty() {
@@ -4495,19 +4433,19 @@ impl<'a> Builder<'a> {
                 } => name.as_str(),
                 _ => mesh.id.as_str(),
             };
+            let triangles = mesh_triangles
+                .iter()
+                .map(|triangle| {
+                    format!(
+                        "({},{},{})",
+                        step_triangle_index(triangle[0]),
+                        step_triangle_index(triangle[1]),
+                        step_triangle_index(triangle[2])
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
             let item = if let Some((kind, link)) = linked_body {
-                let triangles = mesh_triangles
-                    .iter()
-                    .map(|triangle| {
-                        format!(
-                            "({},{},{})",
-                            step_triangle_index(triangle[0]),
-                            step_triangle_index(triangle[1]),
-                            step_triangle_index(triangle[2])
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(",");
                 let face = self.emitter.emit(
                     "TRIANGULATED_FACE",
                     &format!(
@@ -4526,18 +4464,6 @@ impl<'a> Builder<'a> {
                     &format!("{},({face}),{link}", string(mesh_name)),
                 )
             } else {
-                let triangles = mesh_triangles
-                    .iter()
-                    .map(|triangle| {
-                        format!(
-                            "({},{},{})",
-                            step_triangle_index(triangle[0]),
-                            step_triangle_index(triangle[1]),
-                            step_triangle_index(triangle[2])
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(",");
                 self.emitter.emit(
                     "TRIANGULATED_SURFACE_SET",
                     &format!(
@@ -5448,11 +5374,8 @@ impl Builder<'_> {
             .written_analytic_surfaces
             .iter()
             .filter(|written| {
-                matches!(written, WrittenAnalyticSurface::Carrier(SolvedSurfaceGeometry::Cone(cone_surface))
-                if {
-                    let ratio = cone_surface.ratio().get();
-                    ratio != 1.0 && cone_surface.principal_half_angle() != 0.0
-                })
+                matches!(written, WrittenAnalyticSurface::Carrier(SolvedSurfaceGeometry::Cone(cone))
+                    if geometry::is_elliptical_cone(cone))
             })
             .count();
         if elliptical_cones > 0 {

@@ -119,6 +119,66 @@ fn a_whole_patch_keeps_its_side() {
     }
 }
 
+#[test]
+fn a_sheet_that_ends_as_a_shell_reports_no_opposite_normal() {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
+    use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry};
+    let loss = crate::loss::StepLossCode::FaceNormalNotWritten.kind();
+    let bow = [[0.0, 0.0], [1.0, -1.0], [2.0, -1.0], [3.0, 0.0]];
+    let mut ir = whole_patch_sheet();
+    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(
+        crate::test_support::curve_bounded::spindle_patch(bow, [0.0, 0.0]),
+    );
+    ir.geometry.faces[0].sense = cadmpeg_ir::topology::Sense::Reversed;
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
+    assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 1, "{text}");
+    assert!(report.losses.iter().any(|note| note.code == loss));
+
+    let part = ProceduralSurface::new(
+        "test:model:procedural_surface#part".try_into().unwrap(),
+        ProceduralSurfaceDefinition::Subset(
+            SubsetSurfaceConstruction::try_new(
+                SurfaceId::mint("test:model:surface#support").unwrap(),
+                [[0.0, 1.0], [0.0, 1.0]],
+                Some(true),
+                Some(true),
+                None,
+            )
+            .unwrap(),
+        ),
+        None,
+    );
+    for (id, geometry) in [
+        (
+            "test:model:surface#support",
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ),
+        (
+            "test:model:surface#part",
+            SurfaceGeometry::Procedural {
+                construction: part.id.clone(),
+                cache: None,
+            },
+        ),
+    ] {
+        ir.geometry.surfaces.push(Surface {
+            id: SurfaceId::mint(id).unwrap(),
+            geometry,
+            source_object: None,
+        });
+    }
+    ir.geometry.procedural_surfaces.push(part);
+    let mut face = ir.geometry.faces[0].clone();
+    face.id = cadmpeg_ir::ids::FaceId::mint("test:model:face#part").unwrap();
+    face.surface = SurfaceId::mint("test:model:surface#part").unwrap();
+    ir.geometry.faces.push(face);
+    ir.finalize();
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
+    assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 0, "{text}");
+    assert!(report.losses.iter().all(|note| note.code != loss));
+}
+
 fn records(text: &str) -> std::collections::HashMap<u64, (&str, &str)> {
     text.lines()
         .filter_map(|line| {
