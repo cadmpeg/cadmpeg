@@ -186,9 +186,11 @@ fn contested(
     let faces = [first.0, last.0].into_iter();
     let read = selection_hops(&lane, declared.iter().copied(), faces);
     assert!(read.contradicted.is_empty());
-    TAGS.iter()
-        .map(|tag| read.classes.get(tag).copied())
-        .collect()
+    let named = |tag| {
+        let found = read.classes.get(tag)?;
+        Some(*declared.iter().find(|name| *name == found).unwrap())
+    };
+    TAGS.iter().map(named).collect()
 }
 
 #[test]
