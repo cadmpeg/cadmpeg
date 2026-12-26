@@ -3236,7 +3236,9 @@ A `Thread` selects its cylinder with `FaceSupport` and its start face with `Face
 
 The property `SplitType` zero of a `Split` keeps the side that the normal of the tool points to, and one keeps the other side. The part reports `design.surface-side-assumed` (DI-4565G).
 
-The side of a wall thickness and of an offset is assumed, and the part reports `design.thickness-side-assumed` (DI-4565A). The sense of a draft angle is assumed, and the part reports `design.operand-sense-assumed` (DI-4565A).
+`IntOffset` of a `Shell` lies inside the boundary of the solid. The inner face that the name key `1` states (§7.7) is its source face moved by `IntOffset` against the outward normal of that face, and it faces the opposite way. The side of another wall thickness and of an offset is assumed, and the part reports `design.thickness-side-assumed` (DI-4565A). A `Shell` reports it only where `ExtOffset` is not zero.
+
+A positive `Angle` of a `Draft` tilts the outward normal of each drafted face toward `PullDir`, and a negative one tilts it away. Thus a positive angle removes material on the pull side of the neutral element. The property `Orientation` of the `PullDir` record does not change this: the three stored components already have the sense of the pull. A `Draft` without a read `PullDir`, or with a nonzero `BothSidesType`, `Mode`, `Mode2`, or `Variation`, has an assumed sense, and the part reports `design.operand-sense-assumed` (DI-4565A).
 
 **Patterns.** `ListSpec` and `Item` select the features that a pattern repeats. A pattern without them repeats the body that lists it.
 
@@ -3247,7 +3249,11 @@ The side of a wall thickness and of an offset is assumed, and the part reports `
 | `Mirror` | the plane `SymPlane` |
 | `UserPattern` | the feature `Item`; the points `VertexList`, one for each instance but the seed; the point `AnchorPoint` of the seed that lies on each point |
 
-A `RectPattern` has a run only for a direction that it selects. A stored seed position starts at one. When the property `CompleteCrown` of a `CircPattern` is one, the count divides a full turn, and the stored step is not used. The `ListSpec` of a `UserPattern` selects no feature: it selects the sketch or the points that `VertexList` names. A record without `VertexList` has an instance at each point of `ListSpec`, and the part reports `design.surface-reading-assumed` (DI-4565H). The properties `Sens1` and `Sens2` transfer as options, because their sense is not settled, and the part reports `design.operand-sense-assumed` (DI-4565A).
+A `RectPattern` has a run only for a direction that it selects. A stored seed position starts at one. When the property `CompleteCrown` of a `CircPattern` is one, the count divides a full turn, and the stored step is not used. The `ListSpec` of a `UserPattern` selects no feature: it selects the sketch or the points that `VertexList` names. A record without `VertexList` has an instance at each point of `ListSpec`, and the part reports `design.surface-reading-assumed` (DI-4565H). The properties `Sens1` and `Sens2` transfer as options, because their relation to the element that `Line1` or `Line2` selects is not settled (DI-4565A).
+
+The copies in the current body state the direction of a `RectPattern` run. The name of a copied face holds its steps from the seed (§7.7). Two faces that copy one face, and that differ by `n` steps along one run only, are one translation apart: `n` times the stored step along the direction of the run. Two parallel planes give the component of that translation along their normal, and two parallel cylinders give the two components across their axis. The direction is stated where at least two independent components fix a unit vector and all the pairs agree with it. A pattern with a run that no copy fixes reports `design.operand-sense-assumed` (DI-4565A).
+
+A `CircPattern` whose `AngularNumber` times `AngularStep` is a full turn has the same copies in both senses. Any other `CircPattern` without a `CompleteCrown` of one has an assumed sense, and the part reports `design.operand-sense-assumed` (DI-4565A).
 
 **Sheet-metal features.** The bend radius of each feature is the radius of the inner face of its bend, and the outer face has that radius plus the thickness.
 
