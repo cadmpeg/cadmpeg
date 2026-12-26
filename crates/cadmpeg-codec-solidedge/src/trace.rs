@@ -185,7 +185,7 @@ fn midpoint(from: Point3, to: Point3) -> Point3 {
 /// `Model` pair keeps the stored end points, and with a rolling ball all stored
 /// points; a chord that ends on a point off the supports is as close to them as
 /// that point.
-pub(crate) fn refine<'s, 'ctx, 'arena>(
+pub(crate) fn refine<'s, 'ctx, 'arena: 'ctx>(
     ctx: &DecodeContext<'_>,
     supports: impl Into<Supports<'s, 'ctx, 'arena>>,
     chart: &NurbsCurve,
