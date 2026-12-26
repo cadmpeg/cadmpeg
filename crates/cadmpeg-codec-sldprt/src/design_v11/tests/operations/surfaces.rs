@@ -1,0 +1,401 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The surface features whose objects list their operands.
+
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+use cadmpeg_ir::design::ops::body::{Heal, Kept, SplitMode, SplitTool, TransformStep};
+use cadmpeg_ir::design::ops::dressup::OffsetResult;
+use cadmpeg_ir::design::ops::surface::Knit;
+use cadmpeg_ir::design::ops::swept::SectionForm;
+use cadmpeg_ir::design::options::Solidify;
+use cadmpeg_ir::design::selection::{Members, PickDomain, Picks};
+
+use super::super::{objects, part_with_history, timeline_feature, typed_timeline_with};
+use crate::carchive::face_moves::{FaceMotion, FaceMove};
+use crate::carchive::reader::WalkedEntity;
+use crate::carchive::references::ReferenceList;
+use crate::carchive::surface_words::{PieceBox, SurfaceWords, WalkedSurfaces};
+use crate::loss::SldprtLossCode;
+use crate::resolved_features::profiles::ExactProfiles;
+
+fn body(source: u32) -> WalkedEntity {
+    WalkedEntity::Body(Some(vec![0, source, 1, 1]))
+}
+
+/// The operation of a feature of `class` whose object holds `lists`, `words`
+/// and `boxes`, and the codes of its losses.
+fn surface(
+    class: &str,
+    lists: Vec<Vec<WalkedEntity>>,
+    words: Option<SurfaceWords>,
+    boxes: &[([f64; 3], u32)],
+    check: impl FnOnce(&Operation, &dyn Fn(SldprtLossCode) -> bool, &str),
+) {
+    let pieces = u16::try_from(boxes.len()).unwrap();
+    surface_of(class, lists, words, (boxes, pieces), check);
+}
+
+/// [`surface`], with a list that counts `pieces` pieces.
+fn surface_of(
+    class: &str,
+    lists: Vec<Vec<WalkedEntity>>,
+    words: Option<SurfaceWords>,
+    (boxes, pieces): (&[([f64; 3], u32)], u16),
+    check: impl FnOnce(&Operation, &dyn Fn(SldprtLossCode) -> bool, &str),
+) {
+    surface_with(class, lists, words, (boxes, pieces), None, check);
+}
+
+/// [`surface`] for an object that also moves faces by `motion`.
+fn surface_with(
+    class: &str,
+    lists: Vec<Vec<WalkedEntity>>,
+    words: Option<SurfaceWords>,
+    (boxes, pieces): (&[([f64; 3], u32)], u16),
+    motion: Option<FaceMotion>,
+    check: impl FnOnce(&Operation, &dyn Fn(SldprtLossCode) -> bool, &str),
+) {
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Plane1" id="3"/><Feature Name="Sheet1" id="5"/><Feature Name="Sheet2" id="7"/><Feature Name="Last" id="9"><Dimension Name="D1">4mm</Dimension></Feature></Keywords>"#,
+        &[
+            ("moRefPlane_c", "Plane1", 3),
+            ("moExtruRefSurface_c", "Sheet1", 5),
+            ("moExtruRefSurface_c", "Sheet2", 7),
+            (class, "Last", 9),
+        ],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Last");
+    let at = usize::try_from(name.unwrap().offset).unwrap();
+    // The object ends the lane.
+    let end = lane.native_payload.len();
+    let mut exact = ExactProfiles::default();
+    let after = at + lists.len();
+    let lists = lists.into_iter().enumerate();
+    let lists = lists.map(|(index, items)| ReferenceList {
+        at: at + index,
+        items: Some(items.into_iter().map(Some).collect()),
+    });
+    exact.insert_reference_lists(&lane.id, lists.collect());
+    let boxes = boxes.iter().enumerate();
+    let boxes = boxes.map(|(index, (center_m, body))| PieceBox {
+        at: after + index,
+        center_m: *center_m,
+        faces: Vec::new(),
+        number: *body,
+        count: (index == 0).then_some(pieces),
+    });
+    let moves = motion.into_iter().map(|motion| FaceMove {
+        end,
+        motion: Some(motion),
+        faces: vec![Some(body(5))],
+    });
+    let surfaces = WalkedSurfaces {
+        words: words.into_iter().map(|words| (end, words)).collect(),
+        boxes: boxes.collect(),
+        moves: moves.collect(),
+    };
+    exact.insert_surfaces(&lane.id, surfaces);
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.witnessed.exact_profiles = &exact;
+    let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+    let feature = timeline_feature(&timeline, "Last");
+    let unread = typed.operations.iter();
+    let unread = unread.filter(|note| note.code == SldprtLossCode::DesignOperandUnread.kind());
+    let unread: String = unread.map(|note| note.message.as_str()).collect();
+    check(
+        &feature.definition.operation,
+        &|code| typed.operations.iter().any(|note| note.code == code.kind()),
+        &unread,
+    );
+}
+
+fn count<O: cadmpeg_ir::design::selection::MemberOrder>(picks: &Picks<O>) -> usize {
+    match picks {
+        Picks::Named(members) => Members::as_slice(members).len(),
+        _ => 0,
+    }
+}
+
+/// A list that counts more pieces than the walk read keeps those that it read,
+/// and the loss names the others.
+#[test]
+fn a_trim_whose_list_counts_more_pieces_reports_them() {
+    let boxes = [([0.001, 0.0, 0.0], 1)];
+    for (pieces, missing) in [(1, false), (3, true)] {
+        surface_of(
+            "moTrimRefSurface_c",
+            vec![vec![body(5)], vec![body(7)]],
+            None,
+            (&boxes, pieces),
+            |operation, _, unread| {
+                let Operation::Split(split) = operation else {
+                    panic!("expected split")
+                };
+                let SplitMode::ByTools {
+                    kept:
+                        Some(Kept::Pieces {
+                            keep: Some(keep), ..
+                        }),
+                    ..
+                } = &split.mode
+                else {
+                    panic!("expected kept pieces")
+                };
+                assert_eq!(count(&keep.picks), 1);
+                let clause = "some of the pieces that a trim keeps";
+                assert_eq!(unread.contains(clause), missing);
+            },
+        );
+    }
+}
+
+#[test]
+fn a_trim_names_its_tools_its_surfaces_and_the_kept_pieces() {
+    let lists = || vec![vec![body(5)], vec![body(7), body(5)]];
+    for (number, kept) in [(2, true), (3, false)] {
+        let boxes = [([0.001, 0.0, 0.0], 1), ([0.002, 0.0, 0.0], number)];
+        surface(
+            "moTrimRefSurface_c",
+            lists(),
+            None,
+            &boxes,
+            |operation, noted, unread| {
+                let Operation::Split(split) = operation else {
+                    panic!("expected split")
+                };
+                let SplitMode::ByTools {
+                    targets: Some(targets),
+                    tools: SplitTool::Geometry { tools, .. },
+                    kept: pieces,
+                    ..
+                } = &split.mode
+                else {
+                    panic!("expected a split by tools")
+                };
+                assert_eq!((count(&tools.picks), count(&targets.picks)), (1, 2));
+                assert_eq!(noted(SldprtLossCode::DesignSurfaceWordsAssumed), kept);
+                assert_eq!(unread.contains("the kept side of a trim"), !kept);
+                let Some(Kept::Pieces {
+                    keep: Some(keep), ..
+                }) = pieces
+                else {
+                    assert!(!kept);
+                    return;
+                };
+                let Picks::Named(keep) = &keep.picks else {
+                    panic!("expected named pieces")
+                };
+                let centers = keep.as_slice().iter().map(|piece| match &piece.domain {
+                    Some(PickDomain::Containing(point)) => point.x,
+                    _ => panic!("expected a point"),
+                });
+                let mut centers: Vec<_> = centers.collect();
+                centers.sort_by(f64::total_cmp);
+                assert_eq!(centers, [1.0, 2.0]);
+            },
+        );
+    }
+}
+
+#[test]
+fn a_trim_by_one_reference_plane_has_a_plane_as_its_tool() {
+    let lists = vec![vec![WalkedEntity::Datum(3)], vec![body(7)]];
+    surface("moTrimRefSurface_c", lists, None, &[], |operation, _, _| {
+        assert!(matches!(operation, Operation::Split(split) if matches!(
+            &split.mode,
+            SplitMode::ByTools { tools: SplitTool::Plane(_), .. }
+        )));
+    });
+}
+
+#[test]
+fn a_trim_with_one_list_trims_its_members_with_each_other() {
+    let lists = vec![vec![body(5), body(7)]];
+    surface(
+        "moTrimRefSurface_c",
+        lists,
+        None,
+        &[],
+        |operation, _, unread| {
+            assert!(matches!(operation, Operation::Split(split) if matches!(
+                &split.mode,
+                SplitMode::Mutual { elements, kept: None } if count(&elements.picks) == 2
+            )));
+            assert!(unread.contains("the kept side of a trim"));
+        },
+    );
+}
+
+#[test]
+fn a_knit_states_its_elements_and_its_closing_words() {
+    let words = SurfaceWords::Knit {
+        solid: true,
+        merge: false,
+        tolerance_m: 2.5e-6,
+    };
+    for words in [Some(words), None] {
+        let lists = vec![vec![body(5), body(7)]];
+        surface(
+            "moSewRefSurface_c",
+            lists,
+            words,
+            &[],
+            |operation, noted, unread| {
+                let Operation::Knit(knit) = operation else {
+                    panic!("expected knit")
+                };
+                let Knit {
+                    elements,
+                    tolerance,
+                    simplify,
+                    output,
+                    ..
+                } = &**knit;
+                assert_eq!(count(&elements.picks), 2);
+                let read = words.is_some();
+                assert_eq!(noted(SldprtLossCode::DesignSurfaceWordsAssumed), read);
+                assert_eq!(unread.contains("the merge, the solid"), !read);
+                assert_eq!(output.solid, words.map(|_| Solidify::IfClosed));
+                assert_eq!(*simplify, words.map(|_| Dimension::Literal(false)));
+                let gap = tolerance.as_ref().map(|tolerance| match tolerance {
+                    Dimension::Literal(gap) => (gap.get() - 0.0025).abs() < 1.0e-12,
+                    _ => false,
+                });
+                assert_eq!(gap, words.map(|_| true));
+            },
+        );
+    }
+}
+
+#[test]
+fn a_reversed_surface_offset_negates_its_distance() {
+    for reversed in [true, false] {
+        let words = Some(SurfaceWords::Offset { reversed });
+        surface(
+            "moOffsetRefSurface_c",
+            Vec::new(),
+            words,
+            &[],
+            |operation, noted, unread| {
+                let Operation::Offset(offset) = operation else {
+                    panic!("expected offset")
+                };
+                let distance = offset.sets[0].distance.as_ref();
+                assert_eq!(matches!(distance, Some(Dimension::Negated(_))), reversed);
+                assert_eq!(matches!(distance, Some(Dimension::Parameter(_))), !reversed);
+                assert!(noted(SldprtLossCode::DesignOffsetSideAssumed));
+                assert!(!unread.contains("the side of a surface offset"));
+            },
+        );
+    }
+}
+
+#[test]
+fn a_face_deletion_closes_or_leaves_its_gap() {
+    for (closes, heal) in [(true, Heal::Extend), (false, Heal::Open)] {
+        let words = Some(SurfaceWords::Deletion { closes });
+        surface(
+            "moDelFace_c",
+            Vec::new(),
+            words,
+            &[],
+            |operation, noted, unread| {
+                assert!(matches!(
+                    operation,
+                    Operation::DeleteFaces(deletion) if deletion.heal.as_ref() == Some(&heal)
+                ));
+                assert!(noted(SldprtLossCode::DesignSurfaceWordsAssumed));
+                assert!(!unread.contains("closes the gap"));
+            },
+        );
+    }
+}
+
+#[test]
+fn a_face_move_offsets_or_translates_its_faces() {
+    for reversed in [false, true] {
+        let motion = Some(FaceMotion::Offset { reversed });
+        surface_with(
+            "moMoveFace_c",
+            Vec::new(),
+            None,
+            (&[], 0),
+            motion,
+            |operation, noted, unread| {
+                let Operation::Offset(offset) = operation else {
+                    panic!("expected offset")
+                };
+                assert!(matches!(offset.result, OffsetResult::Move {}));
+                assert_eq!(count(&offset.sets[0].faces.picks), 1);
+                let distance = offset.sets[0].distance.as_ref();
+                assert_eq!(matches!(distance, Some(Dimension::Negated(_))), reversed);
+                assert_eq!(matches!(distance, Some(Dimension::Parameter(_))), !reversed);
+                assert!(noted(SldprtLossCode::DesignOffsetSideAssumed));
+                assert!(!unread.contains("a face move") && !unread.contains("the moved faces"));
+            },
+        );
+    }
+    for (x, bound) in [(-0.004, true), (0.003, false)] {
+        let motion = Some(FaceMotion::Translation {
+            delta_m: [x, 0.0, 0.0],
+        });
+        surface_with(
+            "moMoveFace_c",
+            Vec::new(),
+            None,
+            (&[], 0),
+            motion,
+            |operation, _, unread| {
+                let Operation::MoveFaces(moved) = operation else {
+                    panic!("expected a face move")
+                };
+                let [TransformStep::Components {
+                    frame: None,
+                    delta: [along, ..],
+                }] = moved.transformation.steps.as_slice()
+                else {
+                    panic!("expected components")
+                };
+                assert_eq!(matches!(along, Some(Dimension::Negated(_))), bound);
+                assert_eq!(matches!(along, Some(Dimension::Literal(_))), !bound);
+                assert_eq!(unread.contains("a dimension that no operand holds"), !bound);
+            },
+        );
+    }
+}
+
+#[test]
+fn a_loft_takes_the_sections_that_its_object_lists() {
+    let group = WalkedEntity::Group(vec![body(5), body(7)]);
+    for (sections, read) in [
+        (vec![group.clone(), body(7)], true),
+        (vec![group], false),
+        (vec![body(7), body(8)], false),
+    ] {
+        surface(
+            "moBlend_c",
+            vec![sections],
+            None,
+            &[],
+            |operation, _, unread| {
+                let Operation::Loft(loft) = operation else {
+                    panic!("expected loft")
+                };
+                let picks = loft.sections.iter().map(|section| match &section.form {
+                    SectionForm::Profile(profile) => count(&profile.picks),
+                    SectionForm::Placed { .. } => panic!("expected a profile"),
+                });
+                let picks: Vec<_> = picks.collect();
+                assert_eq!(picks, if read { [2, 1] } else { [0, 0] });
+                assert_eq!(unread.contains("the sections of a loft"), !read);
+            },
+        );
+    }
+}
