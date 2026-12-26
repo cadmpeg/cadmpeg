@@ -1336,7 +1336,7 @@ impl<'a> Read<'a> {
         )?;
         let motion = match scope.payload() {
             DesignScopePayload::MoveFace(Some(stored)) if stored.preserves_orientation() => {
-                super::move_faces::move_face_motion(stored.transform.as_ref())?
+                crate::history::face_motion::move_face_motion(stored.transform.as_ref())?
             }
             DesignScopePayload::OffsetFaces(Some(stored)) => FaceMotion::Offset {
                 distance: cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0)?,
