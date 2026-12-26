@@ -12626,6 +12626,64 @@ pub(crate) mod sketch_conic_curve_members_head {
     pub(crate) const ZERO_RUN: usize = 11;
 }
 
+/// Byte offsets for the `sketch_spline_carrier_head` record.
+///
+/// Spec §3.1. Record length 27 B.
+///
+/// ```text
+/// Offsets are relative to the start of the class payload. The first reference follows at offset 27.
+/// ```
+pub(crate) mod sketch_spline_carrier_head {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 27;
+    /// Offset of `class_tag_length` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const CLASS_TAG_LENGTH: usize = 8;
+    /// Offset of `class_tag` (`bytes[3]`). Spec §3.1.
+    pub(crate) const CLASS_TAG: usize = 12;
+    /// Offset of `record_index` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const RECORD_INDEX: usize = 15;
+    /// Offset of `zero_run` (`bytes[8]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 19;
+    /// Stated value of `zero_run` (`bytes[8]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+}
+
+/// Byte offsets for the `sketch_spline_tolerance_run` record.
+///
+/// Spec §3.1. Record length 12 B.
+///
+/// ```text
+/// Offsets are relative to the end of the first reference of the carrier sequence. The u32 or the Boolean byte follows at offset 12.
+/// ```
+pub(crate) mod sketch_spline_tolerance_run {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 12;
+    /// Stated value of `zero_run` (`bytes[4]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
+    /// Offset of `fit_tolerance` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const FIT_TOLERANCE: usize = 4;
+}
+
+/// Byte offsets for the `sketch_spline_degree_run` record.
+///
+/// Spec §3.1. Record length 14 B.
+///
+/// ```text
+/// Offsets are relative to the end of the last reference of the carrier sequence. The knot array header follows at offset 14.
+/// ```
+pub(crate) mod sketch_spline_degree_run {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 14;
+    /// Offset of `second_flag` (`u8`). Spec §3.1.
+    pub(crate) const SECOND_FLAG: usize = 1;
+    /// Offset of `degree` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const DEGREE: usize = 2;
+    /// Offset of `token` (`bytes[8]`). Spec §3.1.
+    pub(crate) const TOKEN: usize = 6;
+    /// Stated value of `token` (`bytes[8]`). Spec §3.1.
+    pub(crate) const TOKEN_VALUE: [u8; 8] = [0x95, 0xd6, 0x26, 0xe8, 0x0b, 0x2e, 0x11, 0x3e];
+}
+
 /// Byte offsets for the `sketch_item_dimension_frame_linear` record.
 ///
 /// Spec §Records of a Sketch item. Record length 129 B.

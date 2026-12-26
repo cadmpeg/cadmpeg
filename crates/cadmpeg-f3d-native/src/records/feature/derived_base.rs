@@ -77,6 +77,15 @@ pub fn named_owner(scope: &super::scope::DesignParameterScope) -> Option<u32> {
     u32::try_from(source.owner_record.value).ok()
 }
 
+pub fn derived_base_owners<'a>(
+    scopes: impl IntoIterator<Item = &'a super::scope::DesignParameterScope>,
+) -> std::collections::HashSet<(&'a str, u32)> {
+    scopes
+        .into_iter()
+        .filter_map(|scope| crate::ids::native_stream(&scope.id).zip(named_owner(scope)))
+        .collect()
+}
+
 fn current_source_pair(scope: &super::scope::DesignParameterScope) -> bool {
     scope.derived_base_owner.is_none()
         && scope

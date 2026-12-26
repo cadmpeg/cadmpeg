@@ -84,6 +84,8 @@ fn a_stored_scope_renames_its_nested_identities_and_keeps_its_tokens() {
     );
     scope.form_cages = vec![cadmpeg_ir::ids::SubdId::mint("f3d:model:subd#one").unwrap()];
     scope.output_bodies = vec![cadmpeg_ir::ids::BodyId::mint("f3d:model:body#one").unwrap()];
+    scope.unbound_outputs = vec![cadmpeg_ir::ids::BodyId::mint("f3d:model:body#two").unwrap()];
+    scope.history_inferred = true;
     let regions = cadmpeg_core::json!({
         "sketch": "f3d:model:sketch#one",
         "regions": [{
@@ -140,6 +142,7 @@ fn a_stored_scope_renames_its_nested_identities_and_keeps_its_tokens() {
             "form_cages",
             "input_states",
             "output_bodies",
+            "unbound_outputs",
             "profile_regions",
         ] {
             let expected = json::to_string(&stored[name])

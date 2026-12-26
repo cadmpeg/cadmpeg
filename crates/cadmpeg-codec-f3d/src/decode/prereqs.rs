@@ -77,6 +77,8 @@ pub(super) struct ProductPrereqs {
     pub(super) design_feature_timelines: Result<Vec<DesignFeatureTimeline>, CodecError>,
     pub(super) design_new_components:
         Vec<cadmpeg_f3d_native::records::feature::new_component::DesignNewComponent>,
+    pub(super) design_derived_contexts:
+        Vec<cadmpeg_f3d_native::records::feature::derived_context::DesignDerivedContext>,
     pub(super) design_timeline_groups:
         Vec<cadmpeg_f3d_native::records::feature::timeline_group::DesignTimelineGroup>,
     pub(super) design_record_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -165,6 +167,7 @@ impl ProductPrereqs {
             design_hidden_occurrences,
             design_feature_timelines,
             design_new_components,
+            design_derived_contexts,
             design_timeline_groups,
             design_record_losses: _,
             design_component_naming_spaces,
@@ -178,6 +181,7 @@ impl ProductPrereqs {
             native.design_feature_timelines = timelines;
         }
         native.design_new_components = design_new_components;
+        native.design_derived_contexts = design_derived_contexts;
         native.design_timeline_groups = design_timeline_groups;
         native.construction_recipes = construction_recipes;
         native.design_material_assignments = design_material_assignments;
@@ -506,6 +510,11 @@ fn read(
     } else {
         Vec::new()
     };
+    let design_derived_contexts = if full_design {
+        crate::design::decode::derived_context::decode(ctx, scan)?
+    } else {
+        Vec::new()
+    };
     let design_timeline_groups = if full_design {
         crate::design::decode::timeline_group::decode(ctx, scan, &mut design_record_losses)?
     } else {
@@ -591,6 +600,7 @@ fn read(
         design_hidden_occurrences,
         design_feature_timelines,
         design_new_components,
+        design_derived_contexts,
         design_timeline_groups,
         design_record_losses,
         design_component_naming_spaces,

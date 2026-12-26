@@ -16,6 +16,7 @@ const ENTITIES: &[(&str, usize, &[&str])] = &[
     ("ANNOTATION_OCCURRENCE", 0, &["STYLED_ITEM"]),
     ("ANNOTATION_PLANE", 1, &["ANNOTATION_OCCURRENCE", "GEOMETRIC_REPRESENTATION_ITEM"]),
     ("ANNOTATION_TEXT_OCCURRENCE", 0, &["ANNOTATION_OCCURRENCE"]),
+    ("ASSEMBLY_COMPONENT_USAGE", 1, &["PRODUCT_DEFINITION_USAGE"]),
     ("BOUNDED_CURVE", 0, &["CURVE"]),
     ("CIRCULAR_RUNOUT_TOLERANCE", 0, &["GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE"]),
     ("COAXIALITY_TOLERANCE", 0, &["GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE"]),
@@ -70,6 +71,7 @@ const ENTITIES: &[(&str, usize, &[&str])] = &[
     ("MEASURE_REPRESENTATION_ITEM", 0, &["REPRESENTATION_ITEM", "MEASURE_WITH_UNIT"]),
     ("MEASURE_WITH_UNIT", 2, &[]),
     ("MECHANICAL_DESIGN_AND_DRAUGHTING_RELATIONSHIP", 0, &["DEFINITIONAL_REPRESENTATION_RELATIONSHIP_WITH_SAME_CONTEXT"]),
+    ("MULTI_LEVEL_REFERENCE_DESIGNATOR", 1, &["ASSEMBLY_COMPONENT_USAGE"]),
     ("PARALLELISM_TOLERANCE", 0, &["GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE"]),
     ("PERPENDICULARITY_TOLERANCE", 0, &["GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE"]),
     ("PLACED_DATUM_TARGET_FEATURE", 0, &["DATUM_TARGET"]),
@@ -77,6 +79,8 @@ const ENTITIES: &[(&str, usize, &[&str])] = &[
     ("PLUS_MINUS_TOLERANCE", 2, &[]),
     ("POLYLINE", 1, &["BOUNDED_CURVE"]),
     ("POSITION_TOLERANCE", 0, &["GEOMETRIC_TOLERANCE"]),
+    ("PRODUCT_DEFINITION_RELATIONSHIP", 5, &[]),
+    ("PRODUCT_DEFINITION_USAGE", 0, &["PRODUCT_DEFINITION_RELATIONSHIP"]),
     ("PROJECTED_ZONE_DEFINITION", 2, &["TOLERANCE_ZONE_DEFINITION"]),
     ("PROJECTED_ZONE_DEFINITION_WITH_OFFSET", 1, &["PROJECTED_ZONE_DEFINITION"]),
     ("PROPERTY_DEFINITION_REPRESENTATION", 2, &[]),
@@ -208,6 +212,16 @@ pub(super) fn hold(exchange: &Exchange, text: &str) {
             | "DIMENSIONAL_LOCATION_WITH_PATH" => {
                 let shapes = [of(2), of(3)].map(|of| shape(exchange, of[0]));
                 assert_eq!(shapes[0], shapes[1], "#{id}\n{text}");
+            }
+            // The usages connect the relating definition to the related one.
+            "MULTI_LEVEL_REFERENCE_DESIGNATOR" => {
+                let mut end = of(3);
+                for usage in of(6) {
+                    let usage = &exchange.records()[&usage].partials.first().parameters;
+                    assert_eq!(references(&usage[3]), end, "#{id}\n{text}");
+                    end = references(&usage[4]);
+                }
+                assert_eq!(of(4), end, "#{id}\n{text}");
             }
             "TOLERANCE_VALUE" => {
                 let bounds = [of(0), of(1)].map(|of| value(exchange, of[0]));
