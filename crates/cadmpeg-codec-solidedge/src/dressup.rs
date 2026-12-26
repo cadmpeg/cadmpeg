@@ -899,7 +899,9 @@ fn chamfer(
             "the slots of a chamfer of type {kind} with several edge sets are not known"
         ));
     }
-    edge_run::stop_at_edges(&mut selections.iter_mut().collect::<Vec<_>>());
+    if stated {
+        edge_run::stop_at_edges(&mut selections.iter_mut().collect::<Vec<_>>());
+    }
     let first = measure_slot(cluster, types, object, end, first_at, "first setback")?;
     let second =
         |what: &str| measure_slot(cluster, types, object, end, CHAMFER_SECOND_AFTER_NAME, what);

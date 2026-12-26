@@ -541,10 +541,13 @@ fn a_chamfer_of_four_edges_states_four_picks() {
             ],
         ));
         let edges = &chamfer(&result).sets[0].edges;
-        let found = match &edges.picks {
-            // An unread edge does not prove where the feature stops.
-            Picks::Named(named) if unread => named.as_slice(),
-            _ => listed_edges(edges).unwrap(),
+        let found = if unread {
+            let Picks::Named(named) = &edges.picks else {
+                panic!("expected named picks, found {:?}", edges.picks);
+            };
+            named.as_slice()
+        } else {
+            listed_edges(edges).unwrap()
         };
         assert_eq!(found.len(), picks);
         assert_eq!(

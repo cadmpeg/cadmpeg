@@ -1970,8 +1970,11 @@ several edge sets stays unresolved (DR-5237).
 The face of a chamfer continues past the end of a stored edge, but a chamfer
 does not change a tangent edge that is not stored. Solid Edge refuses a chamfer
 of only an arc of a convex corner between straight edges, and also a chamfer of
-the arc and one of the two straight edges. The decoder states the edges of a
-chamfer as a selection with propagation off.
+the arc and one of the two straight edges. When every stored edge of a chamfer
+reads, the decoder states its edges as a selection with propagation off, except
+that the edges of a `SEGetSmoothEdgeSeq` selector keep the tangent-connected
+selection of §7.6. When a stored edge does not read, the selection states no
+propagation.
 
 Chamfer type `41` has one setback on both faces. Type `43` has two setbacks;
 the first setback is on the reference face. Type `42` has a setback on the
