@@ -874,3 +874,22 @@ fn document_length_unit_resolution_distinguishes_declared_assumed_unresolved_and
         .as_deref()
         .is_some_and(|reason| reason.contains("cyclic")));
 }
+
+#[test]
+fn presentation_only_context_does_not_conflict_with_geometry_units_or_uncertainty() {
+    let source = b"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('presentation context'),'2;1');\nFILE_NAME('pres-ctx','2026-08-18T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.CENTI.,.METRE.));\n#2=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(2.54),#1);\n#3=(CONVERSION_BASED_UNIT('INCH',#2) LENGTH_UNIT() NAMED_UNIT(*));\n#4=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n#5=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.001),#3,'DISTANCE_ACCURACY_VALUE','');\n#6=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#5)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#3,#4)) REPRESENTATION_CONTEXT('geom','3D'));\n#7=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n#8=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-6),#7,'DISTANCE_ACCURACY_VALUE','');\n#9=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#8)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#7,#4)) REPRESENTATION_CONTEXT('pres','3D'));\n#10=CARTESIAN_POINT('one inch',(1.,0.,0.));\n#11=SHAPE_REPRESENTATION('geom',(#10),#6);\n#12=COLOUR_RGB('',1.,0.,0.);\n#13=PRESENTATION_STYLE_ASSIGNMENT((#12));\n#14=STYLED_ITEM('',(#13),#10);\n#15=MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#14),#9);\nENDSEC;\nEND-ISO-10303-21;\n";
+    let result = decode_source(source);
+    let point = result
+        .ir()
+        .geometry
+        .points
+        .iter()
+        .find(|p| p.id.as_str() == "step:data:point#10")
+        .expect("decoded inch point");
+    assert!((point.position().get().x - 25.4).abs() < EPS_LINEAR_UNCERTAINTY);
+    assert!((result.ir().tolerances.linear.get() - 0.0254).abs() < EPS_LINEAR_UNCERTAINTY);
+    assert!(result.report().losses.iter().all(|loss| {
+        loss.code != StepLossCode::DocumentLengthUnitUnresolved.kind()
+            && loss.code != StepLossCode::UncertaintyLengthAmbiguous.kind()
+    }));
+}

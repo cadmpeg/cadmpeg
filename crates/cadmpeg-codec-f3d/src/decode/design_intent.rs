@@ -1528,6 +1528,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 boundaries_ref,
                 &mut pre_group_losses,
             );
+            crate::history::tied_members::complete(
+                &mut edge_groups.treatments,
+                edge_operands_ref,
+                edge_identities_ref,
+                &fillet_bindings.replaced_edges,
+                &mut pre_group_losses,
+            );
             let edge_groups = edge_groups.into_groups();
             let mut ordinals = crate::design::features::ordinals(scopes_ref, timelines);
             crate::design::feature_project::linked_items::release_parts(
@@ -1913,6 +1920,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         angular_tolerance: geometry.tolerances.angular.get(),
     };
     let bound_faces = crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits);
+    losses.extend(crate::history::start_face::bind(
+        &extrusions,
+        &sketches.planar,
+        &mut limits,
+    ));
     let (targets, target_losses) = crate::history::extrude_target::bind(
         &extrusions,
         &sketches.planar,

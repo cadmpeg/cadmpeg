@@ -7,11 +7,13 @@
 )]
 
 mod derived_instance;
+mod draft_flags;
 mod flange;
 mod full_rounds;
 mod history_admission;
 mod labeled_tail;
 mod marked_symmetric_revolve;
+mod move_scope_matrix;
 mod surfaces;
 
 fn parse_revolve_scope(

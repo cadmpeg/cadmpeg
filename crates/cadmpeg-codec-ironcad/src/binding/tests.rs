@@ -10,6 +10,7 @@ fn record(name: &str, role: Role, id: Option<u32>) -> SceneRecord {
         name: name.to_owned(),
         role,
         id,
+        tree_path: None,
         copy: false,
         paths: Vec::new(),
         transform: None,
@@ -143,6 +144,48 @@ fn assemblies_that_end_together_take_their_nodes_in_closing_order() {
             Some(Place::Assembly(0)),
             Some(Place::Assembly(0)),
             Some(Place::Assembly(1))
+        ]
+    );
+    assert!(!binding.structural);
+}
+
+#[test]
+fn tree_path_binding_resolves_duplicate_part_names_in_distinct_assemblies_structurally() {
+    let objects = [
+        object(10, "Bolt", 100, ObjectKind::Body),
+        object(20, "Left", 100, ObjectKind::Assembly),
+        object(10, "Bolt", 200, ObjectKind::Body),
+        object(30, "Right", 200, ObjectKind::Assembly),
+    ];
+    let mut left_bolt = record("Bolt", Role::Part, Some(10));
+    left_bolt.tree_path = Some(vec![20, 10]);
+    let mut left_asm = record("Left", Role::Assembly, Some(20));
+    left_asm.tree_path = Some(vec![20]);
+    let mut right_bolt = record("Bolt", Role::Part, Some(10));
+    right_bolt.tree_path = Some(vec![30, 10]);
+    let mut right_asm = record("Right", Role::Assembly, Some(30));
+    right_asm.tree_path = Some(vec![30]);
+    let records = [left_bolt, left_asm, right_bolt, right_asm];
+    let results = [span(10, 100, Some(0)), span(110, 200, Some(1))];
+    let assemblies = [
+        Assembly {
+            parent: None,
+            end: 100,
+        },
+        Assembly {
+            parent: None,
+            end: 200,
+        },
+    ];
+    let binding = bind(&records, &objects, &results, &assemblies);
+    assert!(binding.structural);
+    assert_eq!(
+        binding.places,
+        [
+            Some(Place::Part(0)),
+            Some(Place::Assembly(0)),
+            Some(Place::Part(1)),
+            Some(Place::Assembly(1)),
         ]
     );
 }

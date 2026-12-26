@@ -166,8 +166,13 @@ pub(crate) fn project_sketch_constraints(
                 None
             };
             if definition.is_none() {
-                definition =
-                    exact_rectangular_pattern(relation, scope, parameters, &semantic_entities)?;
+                definition = exact_rectangular_pattern(
+                    relation,
+                    scope,
+                    parameters,
+                    &semantic_entities,
+                    linear_tolerance,
+                )?;
             }
             if definition.is_none() {
                 definition = exact_circular_pattern(
@@ -176,6 +181,7 @@ pub(crate) fn project_sketch_constraints(
                     parameters,
                     &input_entities,
                     &semantic_entities,
+                    linear_tolerance,
                 );
             }
             let definition = if definition.is_some() {
@@ -326,16 +332,21 @@ fn exact_rectangular_pattern(
     scope: &str,
     parameters: &[DesignParameter],
     entities: &[&crate::design::sketches::SketchEntity],
+    linear_tolerance: f64,
 ) -> Result<Option<crate::design::sketches::SketchConstraintDefinition>, CodecError> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
     use cadmpeg_f3d_native::records::sketch_relations::SketchPatternDefinition;
 
     if crate::design::relation_kinds::sole_constraint_kind(relation).is_none()
-        || crate::design::decode::sketch::sketch_pattern_neutral_state(relation) != Some(true)
         || entities.len() != relation.return_members().len()
     {
         return Ok(None);
     }
+    let Some(suppressed) =
+        crate::design::decode::sketch::sketch_pattern_suppressed_ordinals(relation)
+    else {
+        return Ok(None);
+    };
     let distance_form =
         match crate::design::decode::sketch::rectangular_pattern_flags(relation.raw_bytes()) {
             Some([0, 0, 0]) => RectangularPatternDistanceForm::AdjacentSpacing,
@@ -409,7 +420,13 @@ fn exact_rectangular_pattern(
         return Ok(None);
     };
     let counts = source.each_ref().map(|direction| direction.count);
-    let Some(rows) = exact_rectangular_pattern_instances(&directions, counts, entities) else {
+    let Some(rows) = exact_rectangular_pattern_instances(
+        &directions,
+        counts,
+        entities,
+        &suppressed,
+        linear_tolerance,
+    ) else {
         return Ok(None);
     };
     Ok(Definition::RectangularPattern {
@@ -470,30 +487,64 @@ fn rectangular_pattern_directions(
     Ok(Some([first, second]))
 }
 
+/// The members of each full-pattern instance of a pattern of `count`
+/// instances, the seed first, where `entities` holds the instances whose
+/// ordinals `suppressed` does not name. A suppressed instance has no members.
+fn pattern_instances<'a, T>(
+    entities: &'a [T],
+    count: usize,
+    suppressed: &[u32],
+) -> Option<Vec<Option<&'a [T]>>> {
+    let mut ordinals = HashSet::new();
+    for ordinal in suppressed {
+        let ordinal = usize::try_from(*ordinal).ok()?;
+        if ordinal == 0 || ordinal >= count || !ordinals.insert(ordinal) {
+            return None;
+        }
+    }
+    let active = count - ordinals.len();
+    if entities.is_empty()
+        || active == 0
+        || active == 1 && !ordinals.is_empty()
+        || !entities.len().is_multiple_of(active)
+    {
+        return None;
+    }
+    let mut groups = entities.chunks_exact(entities.len() / active);
+    (0..count)
+        .map(|ordinal| {
+            if ordinals.contains(&ordinal) {
+                Some(None)
+            } else {
+                groups.next().map(Some)
+            }
+        })
+        .collect()
+}
+
 fn exact_rectangular_pattern_instances(
     directions: &[crate::design::sketches::SketchPatternDirection; 2],
     counts: [u32; 2],
     entities: &[&crate::design::sketches::SketchEntity],
+    suppressed: &[u32],
+    linear_tolerance: f64,
 ) -> Option<Vec<Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>>> {
     let instance_count = usize::try_from(counts[0]).ok().and_then(|first| {
         usize::try_from(counts[1])
             .ok()
             .and_then(|second| first.checked_mul(second))
     });
-    let instance_count = instance_count?;
-    if instance_count == 0 || !entities.len().is_multiple_of(instance_count) {
-        return None;
-    }
-    let entity_count = entities.len() / instance_count;
-    let seed = entities.get(..entity_count)?;
-    if seed.is_empty() {
-        return None;
-    }
+    let slots = pattern_instances(entities, instance_count?, suppressed)?;
+    let seed = (*slots.first()?)?;
     let Ok(first_count) = usize::try_from(counts[0]) else {
         return None;
     };
     let mut instances = Vec::new();
-    for (position, instance) in entities.chunks_exact(entity_count).enumerate() {
+    for (position, instance) in slots.into_iter().enumerate() {
+        let Some(instance) = instance else {
+            instances.push(Vec::new());
+            continue;
+        };
         let expected = [
             match u32::try_from(position % first_count) {
                 Ok(value) => value,
@@ -527,6 +578,7 @@ fn exact_rectangular_pattern_instances(
                         &source.geometry,
                         &result.geometry,
                         translation,
+                        linear_tolerance,
                     )
                 }) {
                     if matched || indices != expected {
@@ -675,17 +727,18 @@ fn exact_circular_pattern(
     parameters: &[DesignParameter],
     members: &[&crate::design::sketches::SketchEntity],
     returned: &[&crate::design::sketches::SketchEntity],
+    linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
     use cadmpeg_f3d_native::records::sketch_relations::SketchPatternDefinition;
 
     if crate::design::relation_kinds::sole_constraint_kind(relation).is_none()
-        || crate::design::decode::sketch::sketch_pattern_neutral_state(relation) != Some(true)
         || members.len() != relation.members().len()
         || returned.len() != relation.return_members().len()
     {
         return None;
     }
+    let suppressed = crate::design::decode::sketch::sketch_pattern_suppressed_ordinals(relation)?;
     let pattern = relation.definition.pattern();
     let Some(SketchPatternDefinition::Circular {
         angle_parameter,
@@ -746,14 +799,12 @@ fn exact_circular_pattern(
         let Ok(count) = usize::try_from(evaluated_count.get()) else {
             return None;
         };
-        if patterned.is_empty() || !patterned.len().is_multiple_of(count) {
+        let Some(slots) = pattern_instances(&patterned, count, &suppressed) else {
             continue;
-        }
-        let arity = patterned.len() / count;
-        let seed = &patterned[..arity];
-        if seed.is_empty() {
+        };
+        let Some(Some(seed)) = slots.first().copied() else {
             continue;
-        }
+        };
         let first_divisor = f64::from(evaluated_count.get());
         let second_divisor = (evaluated_count.get() > 1)
             .then(|| f64::from(evaluated_count.get() - 1))
@@ -761,7 +812,8 @@ fn exact_circular_pattern(
         for divisor in [Some(first_divisor), second_divisor].into_iter().flatten() {
             let mut instances = Vec::new();
             let mut valid = true;
-            for (index, instance) in patterned.chunks_exact(arity).enumerate().skip(1) {
+            for (index, instance) in slots.iter().copied().enumerate().skip(1) {
+                let instance = instance.unwrap_or_default();
                 let index = f64_from_index(index)?;
                 let rotation = evaluated_angle.get() * index / divisor;
                 if !seed.iter().zip(instance).all(|(source, result)| {
@@ -770,6 +822,7 @@ fn exact_circular_pattern(
                         &result.geometry,
                         center_position,
                         rotation,
+                        linear_tolerance,
                     )
                 }) {
                     valid = false;
@@ -816,6 +869,7 @@ fn rotated_sketch_geometry_matches(
     result: &crate::design::sketches::SketchGeometry,
     center: Point2,
     angle: f64,
+    linear_tolerance: f64,
 ) -> bool {
     let rotate = |point: Point2| {
         let (sin, cos) = angle.sin_cos();
@@ -825,13 +879,25 @@ fn rotated_sketch_geometry_matches(
     };
     let point_matches = |first: Point2, second: Point2| {
         let first = rotate(first);
-        scalar_close(first.u, second.u) && scalar_close(first.v, second.v)
+        scalar_within(first.u, second.u, linear_tolerance)
+            && scalar_within(first.v, second.v, linear_tolerance)
     };
-    let angle_matches = |first: f64, second: f64| {
+    let angle_matches = |first: f64, second: f64, tolerance: f64| {
         let delta = (first + angle - second).rem_euclid(std::f64::consts::TAU);
-        scalar_close(delta, 0.0) || scalar_close(delta, std::f64::consts::TAU)
+        scalar_within(delta, 0.0, tolerance)
+            || scalar_within(delta, std::f64::consts::TAU, tolerance)
     };
-    mapped_sketch_geometry_matches(source, result, point_matches, angle_matches)
+    mapped_sketch_geometry_matches(
+        source,
+        result,
+        point_matches,
+        angle_matches,
+        linear_tolerance,
+    )
+}
+
+fn scalar_within(first: f64, second: f64, tolerance: f64) -> bool {
+    scalar_close(first, second) || (first - second).abs() <= tolerance
 }
 
 pub(crate) fn scalar_close(first: f64, second: f64) -> bool {
@@ -845,19 +911,31 @@ fn translated_sketch_geometry_matches(
     source: &crate::design::sketches::SketchGeometry,
     result: &crate::design::sketches::SketchGeometry,
     translation: Point2,
+    linear_tolerance: f64,
 ) -> bool {
     let point_matches = |first: Point2, second: Point2| {
-        scalar_close(first.u + translation.u, second.u)
-            && scalar_close(first.v + translation.v, second.v)
+        scalar_within(first.u + translation.u, second.u, linear_tolerance)
+            && scalar_within(first.v + translation.v, second.v, linear_tolerance)
     };
-    mapped_sketch_geometry_matches(source, result, point_matches, scalar_close)
+    mapped_sketch_geometry_matches(
+        source,
+        result,
+        point_matches,
+        scalar_within,
+        linear_tolerance,
+    )
 }
 
+/// Whether `result` is `source` under a map that `point_matches` and
+/// `angle_matches` recognize. The last argument of `angle_matches` is the
+/// angle that `linear_tolerance` subtends on the arc. Radii agree within
+/// `linear_tolerance`; NURBS knots and weights do not change.
 fn mapped_sketch_geometry_matches(
     source: &crate::design::sketches::SketchGeometry,
     result: &crate::design::sketches::SketchGeometry,
     point_matches: impl Fn(Point2, Point2) -> bool,
-    angle_matches: impl Fn(f64, f64) -> bool,
+    angle_matches: impl Fn(f64, f64, f64) -> bool,
+    linear_tolerance: f64,
 ) -> bool {
     match (source, result) {
         (
@@ -877,7 +955,7 @@ fn mapped_sketch_geometry_matches(
                 center: b,
                 radius: br,
             }),
-        ) => point_matches(a.get(), b.get()) && scalar_close(ar.get(), br.get()),
+        ) => point_matches(a.get(), b.get()) && scalar_within(ar.get(), br.get(), linear_tolerance),
         (
             SketchGeometry::Curve(PlanarCurve::Arc {
                 center: a,
@@ -892,10 +970,11 @@ fn mapped_sketch_geometry_matches(
                 end: be,
             }),
         ) => {
+            let angular_tolerance = linear_tolerance / ar.get().abs().min(br.get().abs());
             point_matches(a.get(), b.get())
-                && scalar_close(ar.get(), br.get())
-                && angle_matches(as_.get(), bs.get())
-                && angle_matches(ae.get(), be.get())
+                && scalar_within(ar.get(), br.get(), linear_tolerance)
+                && angle_matches(as_.get(), bs.get(), angular_tolerance)
+                && angle_matches(ae.get(), be.get(), angular_tolerance)
         }
         (
             SketchGeometry::Curve(PlanarCurve::Nurbs(first)),

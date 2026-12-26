@@ -2698,25 +2698,37 @@ fn attach_closed_two_edge_face(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct FreeformSurfacePoolSource<'a> {
+    pub(super) data: &'a [u8],
+    pub(super) sources: &'a [Vec<crate::wire::records::SourceExtent>],
+    pub(super) edge_blocks: &'a crate::families::consolidated::records::EdgeBlockCache,
+    pub(super) predecoded_a5: Option<&'a [crate::families::a5a8::records::FreeformSurface]>,
+}
+
 pub(super) fn append_freeform_surface_pools(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
-    source: (
-        &[u8],
-        &[Vec<crate::wire::records::SourceExtent>],
-        &crate::families::consolidated::records::EdgeBlockCache,
-    ),
+    source: FreeformSurfacePoolSource<'_>,
     records: &[crate::wire::records::ConsolidatedRecord],
     surface_alias_tags: &HashMap<u32, Option<u32>>,
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<ConsolidatedCurveBindingCounts, cadmpeg_core::CodecError> {
-    let (data, sources, edge_blocks) = source;
+    let FreeformSurfacePoolSource {
+        data,
+        sources,
+        edge_blocks,
+        predecoded_a5,
+    } = source;
     let mut surfaces =
         crate::families::a5a8::records::a8_surfaces_in_sources(data, sources, refusal)?;
-    let a5 = crate::families::a5a8::records::a5_surfaces_from_records(data, records, refusal)?;
-
-    surfaces.extend(a5);
+    if let Some(a5) = predecoded_a5 {
+        surfaces.extend(a5.iter().cloned());
+    } else {
+        let a5 = crate::families::a5a8::records::a5_surfaces_from_records(data, records, refusal)?;
+        surfaces.extend(a5);
+    }
     let mut carrier_ids = Vec::new();
     for surface in &surfaces {
         let (source_object, source_tag) = freeform_surface_source(surface)?;
@@ -4549,11 +4561,12 @@ mod tests {
             let Err(error) = append_freeform_surface_pools(
                 &mut ir,
                 &mut AnnotationBuilder::new(),
-                (
-                    &bytes,
-                    &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
-                    &crate::families::consolidated::records::EdgeBlockCache::default(),
-                ),
+                super::FreeformSurfacePoolSource {
+                    data: &bytes,
+                    sources: &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
+                    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache::default(),
+                    predecoded_a5: None,
+                },
                 &crate::wire::records::consolidated_records(&bytes),
                 &HashMap::new(),
                 &mut crate::nurbs::LaneRefusals::new(),

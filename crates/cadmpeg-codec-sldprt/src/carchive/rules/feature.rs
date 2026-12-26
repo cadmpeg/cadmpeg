@@ -33,6 +33,7 @@ pub(crate) mod ref_plane;
 mod revolve_head;
 mod short_head;
 mod sketched_bend;
+pub(crate) mod split_line;
 pub(crate) mod surface_extension;
 mod sweep_options;
 mod thread;
