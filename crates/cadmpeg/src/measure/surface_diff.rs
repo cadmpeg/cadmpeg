@@ -30,6 +30,7 @@ struct BodySurface<'a> {
     diagonal: Option<f64>,
 }
 
+#[derive(Debug)]
 struct FaceFault {
     face: String,
     status: &'static str,

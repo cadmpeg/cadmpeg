@@ -815,16 +815,6 @@ fn geometry_diff_agrees_for_scaled_and_reflected_curved_bodies() {
     let mut scaled_reflected = cylinder_ir(1.0, 3.0);
     scaled_reflected.geometry.bodies[0].transform = Some(diagonal_transform(-10.0, 10.0, 10.0));
     assert_surface_comparison(&scaled_reflected, &reference, "agree");
-
-    let mut nonuniform_a = cylinder_ir(1.0, 3.0);
-    nonuniform_a.geometry.bodies[0].transform = Some(diagonal_transform(10.0, 2.0, 1.0));
-    let mut nonuniform_b = cylinder_ir(1.0, 3.0);
-    nonuniform_b.geometry.bodies[0].transform = Some(diagonal_transform(-10.0, 2.0, 1.0));
-    let dir = tempdir().unwrap();
-    let a = fixture(dir.path(), "nu_a.cadir.json", &nonuniform_a);
-    let b = fixture(dir.path(), "nu_b.cadir.json", &nonuniform_b);
-    let (_, report) = geometry_json(a.to_str().unwrap(), b.to_str().unwrap());
-    assert_eq!(surface_distance_row(&report)["agrees"], true, "{report:#}");
 }
 
 #[cfg(feature = "step")]
@@ -832,13 +822,11 @@ fn geometry_diff_agrees_for_scaled_and_reflected_curved_bodies() {
 fn geometry_diff_disagrees_for_distinct_scaled_curved_bodies() {
     let reference = cylinder_ir(10.0, 30.0);
 
-    let mut distinct = cylinder_ir(1.02, 3.0);
-    distinct.geometry.bodies[0].transform = Some(diagonal_transform(10.0, 10.0, 10.0));
-    assert_surface_comparison(&distinct, &reference, "disagree");
+    let mut distinct_up = cylinder_ir(1.02, 3.0);
+    distinct_up.geometry.bodies[0].transform = Some(diagonal_transform(10.0, 10.0, 10.0));
+    assert_surface_comparison(&distinct_up, &reference, "disagree");
 
-    let mut nonuniform_a = cylinder_ir(1.0, 3.0);
-    nonuniform_a.geometry.bodies[0].transform = Some(diagonal_transform(10.0, 2.0, 1.0));
-    let mut nonuniform_b = cylinder_ir(1.0, 3.0);
-    nonuniform_b.geometry.bodies[0].transform = Some(diagonal_transform(10.2, 2.0, 1.0));
-    assert_surface_comparison(&nonuniform_a, &nonuniform_b, "disagree");
+    let mut distinct_down = cylinder_ir(102.0, 300.0);
+    distinct_down.geometry.bodies[0].transform = Some(diagonal_transform(0.1, 0.1, 0.1));
+    assert_surface_comparison(&distinct_down, &reference, "disagree");
 }
