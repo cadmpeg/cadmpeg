@@ -1217,3 +1217,179 @@ fn rolling_ball_contact_on_a_flat_cone_lies_on_the_generator_of_the_centre() {
         assert!((Point3::distance(contact, center) - RADIUS).abs() <= CONTACT_TOLERANCE);
     });
 }
+
+fn periodic_nurbs_ring(radius: f64, z: f64) -> (Vec<f64>, Vec<Point3>, Vec<f64>) {
+    let q = std::f64::consts::FRAC_PI_2;
+    let tau = std::f64::consts::TAU;
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let knots = vec![
+        0.0,
+        0.0,
+        0.0,
+        q,
+        q,
+        2.0 * q,
+        2.0 * q,
+        3.0 * q,
+        3.0 * q,
+        tau,
+        tau,
+        tau,
+    ];
+    let ring = [
+        (radius, 0.0, 1.0),
+        (radius, radius, w),
+        (0.0, radius, 1.0),
+        (-radius, radius, w),
+        (-radius, 0.0, 1.0),
+        (-radius, -radius, w),
+        (0.0, -radius, 1.0),
+        (radius, -radius, w),
+        (radius, 0.0, 1.0),
+    ];
+    let points = ring.iter().map(|&(x, y, _)| Point3::new(x, y, z)).collect();
+    let weights = ring.iter().map(|&(_, _, wt)| wt).collect();
+    (knots, points, weights)
+}
+
+#[test]
+fn exact_rolling_ball_contact_wraps_periodic_nurbs_seam_and_slides_on_corner() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+
+    const RADIUS: f64 = 2.0;
+    crate::test_support::with_decode_context(|ctx| {
+        let (knots, ring, weights) = periodic_nurbs_ring(4.0, 0.0);
+        let rows = ring
+            .iter()
+            .map(|p| vec![Point3::new(p.x, p.y, 0.0), Point3::new(p.x, p.y, 10.0)])
+            .collect();
+        let w_rows = weights.iter().map(|&w| vec![w, w]).collect();
+        let periodic = NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(2, knots, true),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 10.0, 10.0], false),
+            NurbsSurfaceLanes::new(rows, Some(w_rows)),
+            false,
+        )
+        .unwrap();
+        let (ir, support) = support_ir(SolvedSurfaceGeometry::Nurbs(periodic));
+        let angle = -0.15_f64;
+        let center = Point3::new(6.0 * angle.cos(), 6.0 * angle.sin(), 5.0);
+        let expected = Point3::new(4.0 * angle.cos(), 4.0 * angle.sin(), 5.0);
+        let contact =
+            exact_contact_from_seed(ctx, &ir, &support, center, RADIUS, Point2::new(0.1, 5.0))
+                .expect("contact should wrap across periodic seam");
+        assert!(
+            Point3::distance(contact, expected) <= 1.0e-6,
+            "contact={contact:?} expected={expected:?}"
+        );
+    });
+}
+
+#[test]
+fn refine_blend_surface_parameters_wraps_periodic_nurbs_spine_seam() {
+    use cadmpeg_ir::geometry::blends::BlendSupport;
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::{Curve, ProceduralSurface, Surface};
+    use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
+
+    crate::test_support::with_decode_context(|ctx| {
+        let mut ir = cadmpeg_ir::document::CadIr::empty();
+        let first =
+            SurfaceId::mint("test:model:entity#synthetic:seam-plane").expect("identity grammar");
+        let second =
+            SurfaceId::mint("test:model:entity#synthetic:seam-cyl").expect("identity grammar");
+        ir.geometry.surfaces.extend([
+            Surface {
+                id: first.clone(),
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                        Point3::new(0.0, 0.0, 0.0),
+                        Vector3::new(0.0, 0.0, 1.0),
+                        Vector3::new(1.0, 0.0, 0.0),
+                    )
+                    .unwrap(),
+                )),
+                source_object: None,
+            },
+            Surface {
+                id: second.clone(),
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                    cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                        Point3::new(0.0, 0.0, 0.0),
+                        Vector3::new(0.0, 0.0, 1.0),
+                        Vector3::new(1.0, 0.0, 0.0),
+                        10.0,
+                    )
+                    .unwrap(),
+                )),
+                source_object: None,
+            },
+        ]);
+        let (knots, points, weights) = periodic_nurbs_ring(8.0, 2.0);
+        let spine =
+            CurveId::mint("test:model:entity#synthetic:seam-spine").expect("identity grammar");
+        ir.geometry.curves.push(Curve {
+            parameter_range: None,
+            id: spine.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+                NurbsCurve::from_lanes(2, knots, points, Some(weights), true).unwrap(),
+            )),
+            source_object: None,
+        });
+        let surface =
+            SurfaceId::mint("test:model:entity#synthetic:seam-blend").expect("identity grammar");
+        let construction = ProceduralSurfaceId::mint("test:model:entity#synthetic:seam-blend-proc")
+            .expect("identity grammar");
+        ir.geometry.surfaces.push(Surface {
+            id: surface.clone(),
+            geometry: SurfaceGeometry::Procedural {
+                construction: construction.clone(),
+                cache: None,
+            },
+            source_object: None,
+        });
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            construction,
+            ProceduralSurfaceDefinition::Blend(
+                cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload::try_new(
+                    [
+                        Some(BlendSupport {
+                            surface: first,
+                            reversed: false,
+                        }),
+                        Some(BlendSupport {
+                            surface: second,
+                            reversed: false,
+                        }),
+                    ],
+                    Some(spine),
+                    BlendRadiusLaw::constant(2.0).unwrap(),
+                    BlendCrossSection::Circular,
+                    None,
+                )
+                .unwrap(),
+            ),
+            None,
+        ));
+        let target_u = std::f64::consts::TAU - 0.1;
+        let target = blend_surface_point(ctx, &ir, &surface, target_u, 0.5)
+            .unwrap()
+            .unwrap();
+        let refined =
+            refine_blend_surface_parameters(ctx, &ir, &surface, target, Point2::new(0.05, 0.5), 0)
+                .unwrap()
+                .expect("refined parameters across periodic spine seam");
+        let reached = blend_surface_point(ctx, &ir, &surface, refined.u, refined.v)
+            .unwrap()
+            .unwrap();
+        assert!(
+            Point3::distance(reached, target) < 1.0e-7,
+            "refined={refined:?} reached={reached:?} target={target:?}"
+        );
+        assert!(
+            refined.u > std::f64::consts::PI,
+            "expected wrapped spine u near TAU - 0.1, got {}",
+            refined.u
+        );
+    });
+}

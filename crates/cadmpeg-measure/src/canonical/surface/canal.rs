@@ -513,10 +513,15 @@ impl<'ir> CanalChart<'ir> {
                     Some(start) => start,
                     None => self.grid_start(eval, index, chart, x)?,
                 };
-                let resolution =
-                    start.map(|value| INVERSION_PARAMETER_RESOLUTION * value.abs().max(1.0));
-                let Some((uv, reached)) =
-                    refine_with_cache(chart, eval, x, start, |uv| uv, (resolution, None), cache)?
+                let Some((uv, reached)) = refine_with_cache(
+                    chart,
+                    eval,
+                    x,
+                    start,
+                    [cadmpeg_ir::eval::foot::FootAxis::Free; 2],
+                    None,
+                    cache,
+                )?
                 else {
                     return Err(no_value("a blend support has no foot point"));
                 };
@@ -1162,20 +1167,21 @@ impl<'ir> CanalChart<'ir> {
         let spine = self.spine()?;
         let period = spine.closed_period();
         let domain = spine.domain();
-        let normalize = |[t, s]: [f64; 2]| match (period, domain) {
+        let u_axis = match (period, domain) {
             (Some(period), _) => {
                 let low = domain.map_or(0.0, |[low, _]| low);
-                [low + (t - low).rem_euclid(period), s]
+                cadmpeg_ir::topology::ParameterInterval::new([low, low + period]).map_or(
+                    cadmpeg_ir::eval::foot::FootAxis::Free,
+                    cadmpeg_ir::eval::foot::FootAxis::Around,
+                )
             }
-            (None, Some([low, high])) => [t.clamp(low, high), s],
-            (None, None) => [t, s],
+            (None, Some(bounds)) => cadmpeg_ir::eval::foot::FootAxis::between(bounds),
+            (None, None) => cadmpeg_ir::eval::foot::FootAxis::Free,
         };
-        let resolution = Self::resolution(&spine);
+        let axes = [u_axis, cadmpeg_ir::eval::foot::FootAxis::Free];
         let slack = Some(self.point_resolution(point));
         let attempt = |start: [f64; 2]| -> Measure<Option<[f64; 2]>> {
-            let Some((mut uv, reached)) =
-                refine(chart, eval, point, start, normalize, resolution, slack)?
-            else {
+            let Some((mut uv, reached)) = refine(chart, eval, point, start, axes, slack)? else {
                 return Ok(None);
             };
             if reached.distance(point) > tolerance {

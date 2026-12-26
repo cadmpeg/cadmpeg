@@ -161,3 +161,75 @@ fn the_foot_on_a_sphere_with_a_negative_radius_is_the_nearest_point() {
         "{foot:?}"
     );
 }
+
+#[test]
+fn local_nurbs_surface_foot_settles_far_from_origin_and_at_skew_corner() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use cadmpeg_ir::math::Point2;
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+
+    // Part 1: curved NURBS patch translated far from origin (1 ULP >> 1e-13 mm).
+    let shift = 1.0e7;
+    let p = |x: f64, y: f64, z: f64| Point3::new(shift + x, shift + y, shift + z);
+    let far_parabola = NurbsSurface::new(
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsPoleGrid::Polynomial {
+            rows: vec![
+                vec![p(-1.0, -1.0, 0.1), p(-1.0, 1.0, 0.1)],
+                vec![p(0.0, -1.0, -0.1), p(0.0, 1.0, -0.1)],
+                vec![p(1.0, -1.0, 0.1), p(1.0, 1.0, 0.1)],
+            ],
+        },
+        false,
+    )
+    .unwrap();
+    let mut span_hint = None;
+    let target = p(0.25, 0.3, 0.35);
+    let (far_foot, _, far_uv) = super::local_nurbs_surface_foot(
+        &ctx,
+        &far_parabola,
+        target,
+        Point2::new(0.7, 0.2),
+        &mut span_hint,
+        true,
+    )
+    .unwrap()
+    .expect("far-from-origin foot should settle in float rounding");
+    assert!(
+        (far_uv.v - 0.65).abs() < 1.0e-5,
+        "far_foot={far_foot:?} far_uv={far_uv:?}"
+    );
+
+    // Part 2: skew patch seeded at a corner where unconstrained Newton violates both U and V.
+    let skew = NurbsSurface::new(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsPoleGrid::Polynomial {
+            rows: vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.8, 0.6, 0.0)],
+                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.8, 0.6, 0.0)],
+            ],
+        },
+        false,
+    )
+    .unwrap();
+    let mut skew_hint = None;
+    let (_, _, skew_uv) = super::local_nurbs_surface_foot(
+        &ctx,
+        &skew,
+        Point3::new(1.9, -0.3, 0.0),
+        Point2::new(1.0, 0.0),
+        &mut skew_hint,
+        false,
+    )
+    .unwrap()
+    .expect("corner foot should project along free edge");
+    assert!(
+        (skew_uv.u - 1.0).abs() < 1.0e-9 && (skew_uv.v - 0.54).abs() < 1.0e-9,
+        "expected (1.0, 0.54), got {skew_uv:?}"
+    );
+}

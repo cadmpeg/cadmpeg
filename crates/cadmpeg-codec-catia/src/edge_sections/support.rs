@@ -6,16 +6,19 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::eval::foot::{surface_step, FootAxis};
 use cadmpeg_ir::eval::jet_section::rolling_ball_jet_section;
 use cadmpeg_ir::eval::{finite_or_refusal, ModelSurfaceEvaluator, SurfacePartials};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
-use cadmpeg_ir::geometry::pcurve::trace::parameter_rate;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
 };
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::ParameterInterval;
+use cadmpeg_ir::units::FiniteVector3;
 
 const FOOT_STEPS: usize = 24;
 const FOOT_SETTLED_MM: f64 = 1.0e-9;
@@ -378,9 +381,49 @@ impl<'index, 'ir> Support<'index, 'ir> {
         }
     }
 
+    fn axes(&self) -> [FootAxis; 2] {
+        let turn = || ParameterInterval::new([0.0, TAU]).map_or(FootAxis::Free, FootAxis::Around);
+        match &self.carrier {
+            Carrier::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
+                let [u_bounds, v_bounds] = nurbs_domain(nurbs);
+                let axis = |bounds: Option<[f64; 2]>, periodic: bool| {
+                    bounds
+                        .and_then(|ends| ParameterInterval::new(ends).ok())
+                        .map_or(FootAxis::Free, |domain| FootAxis::over(domain, periodic))
+                };
+                [
+                    axis(u_bounds, nurbs.u_periodic()),
+                    axis(v_bounds, nurbs.v_periodic()),
+                ]
+            }
+            Carrier::Solved(
+                SolvedSurfaceGeometry::Cylinder(_)
+                | SolvedSurfaceGeometry::Cone(_)
+                | SolvedSurfaceGeometry::Sphere(_),
+            ) => [turn(), FootAxis::Free],
+            Carrier::Solved(SolvedSurfaceGeometry::Torus(_)) => [turn(), turn()],
+            Carrier::Solved(_) => [FootAxis::Free; 2],
+            Carrier::Construction { lanes, .. } => lanes.map(|lane| match lane {
+                Lane::Interval(ends, _) => FootAxis::between(ends),
+                Lane::Turn => turn(),
+                Lane::Ruling => FootAxis::Free,
+            }),
+        }
+    }
+
     pub(super) fn periods(&self) -> [Option<f64>; 2] {
         const TURN: Option<f64> = Some(TAU);
         match &self.carrier {
+            Carrier::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
+                let [u_bounds, v_bounds] = nurbs_domain(nurbs);
+                let span = |bounds: Option<[f64; 2]>, periodic: bool| {
+                    bounds.filter(|_| periodic).map(|[low, high]| high - low)
+                };
+                [
+                    span(u_bounds, nurbs.u_periodic()),
+                    span(v_bounds, nurbs.v_periodic()),
+                ]
+            }
             Carrier::Solved(
                 SolvedSurfaceGeometry::Cylinder(_)
                 | SolvedSurfaceGeometry::Cone(_)
@@ -457,13 +500,14 @@ impl<'index, 'ir> Support<'index, 'ir> {
         point: Point3,
         (mut uv, mut at): (Point2, SurfacePartials),
     ) -> Result<Option<Foot>, ResourceLimit> {
-        let bounds = self.bounds();
+        let axes = self.axes();
         for _ in 0..FOOT_STEPS {
-            let Some(next) = bounded_step(uv, [at.du, at.dv], point.vector_from(at.point), bounds)
+            let Some((next, delta)) =
+                bounded_step(uv, [at.du, at.dv], at.point.vector_from(point), axes)
             else {
                 return Ok(None);
             };
-            let moved = at.du.scale(next.u - uv.u) + at.dv.scale(next.v - uv.v);
+            let moved = at.du.scale(delta[0]) + at.dv.scale(delta[1]);
             uv = next;
             if moved.norm() <= FOOT_SETTLED_MM {
                 let point = at.point.translated(moved, 1.0);
@@ -481,33 +525,38 @@ impl<'index, 'ir> Support<'index, 'ir> {
 fn bounded_step(
     uv: Point2,
     [du, dv]: [Vector3; 2],
-    arm: Vector3,
-    bounds: [Option<[f64; 2]>; 2],
-) -> Option<Point2> {
-    let [step_u, step_v] = match parameter_rate([du, dv], arm) {
-        Some(step) => [step.u, step.v],
-        None if du.norm() > dv.norm() => [along(arm, du)?, 0.0],
-        None => [0.0, along(arm, dv)?],
-    };
-    let free = Point2::new(uv.u + step_u, uv.v + step_v);
-    let u = clamped(free.u, bounds[0]);
-    if u != free.u {
-        let rest = arm - du.scale(u - uv.u);
-        let v = uv.v + along(rest, dv).unwrap_or(0.0);
-        return Some(Point2::new(u, clamped(v, bounds[1])));
-    }
-    let v = clamped(free.v, bounds[1]);
-    if v != free.v {
-        let rest = arm - dv.scale(v - uv.v);
-        let u = uv.u + along(rest, du).unwrap_or(0.0);
-        return Some(Point2::new(clamped(u, bounds[0]), v));
-    }
-    Some(free)
-}
-
-fn along(arm: Vector3, partial: Vector3) -> Option<f64> {
-    let squared = partial.dot(partial);
-    (squared > 0.0).then(|| arm.dot(partial) / squared)
+    residual: Vector3,
+    axes: [FootAxis; 2],
+) -> Option<(Point2, [f64; 2])> {
+    let params = [FiniteReal::new(uv.u)?, FiniteReal::new(uv.v)?];
+    let step = FiniteVector3::new(du)
+        .zip(FiniteVector3::new(dv))
+        .and_then(|(du, dv)| surface_step(axes, params, [du, dv], residual))
+        .or_else(|| {
+            let fallback = |axis: usize, partial: Vector3| {
+                let raw = cadmpeg_ir::math::solve::projection_step(partial, residual)?;
+                let mut pair = [FiniteReal::ZERO; 2];
+                pair[axis] = match axes[axis] {
+                    FootAxis::Within(_) => {
+                        let reached = axes[axis].step(params[axis], raw)?;
+                        FiniteReal::new(params[axis].get() - reached.get())?
+                    }
+                    FootAxis::Free | FootAxis::Around(_) => raw,
+                };
+                Some(pair)
+            };
+            if du.norm() > dv.norm() {
+                fallback(0, du)
+            } else {
+                fallback(1, dv)
+            }
+        })?;
+    let next_u = axes[0].step(params[0], step[0])?;
+    let next_v = axes[1].step(params[1], step[1])?;
+    Some((
+        Point2::new(next_u.get(), next_v.get()),
+        [-step[0].get(), -step[1].get()],
+    ))
 }
 
 fn nurbs_domain(nurbs: &NurbsSurface) -> [Option<[f64; 2]>; 2] {
@@ -654,10 +703,6 @@ fn difference_steps(bounds: [Option<[f64; 2]>; 2], uv: Point2) -> Option<[[f64; 
     };
     let [along, across] = [interval(uv.u, bounds[0]?), interval(uv.v, bounds[1]?)];
     (along[0] < along[1] && across[0] < across[1]).then_some([along, across])
-}
-
-fn clamped(value: f64, bounds: Option<[f64; 2]>) -> f64 {
-    bounds.map_or(value, |[low, high]| value.clamp(low, high))
 }
 
 fn grid([low, high]: [f64; 2], step: usize, steps: usize) -> f64 {

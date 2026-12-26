@@ -1442,3 +1442,135 @@ fn edge_with_more_than_sixteen_surfaces_still_resolves_early_pair_without_cap_no
     let (curve, _) = curve(&ir);
     assert!(matches!(curve, SolvedCurveGeometry::Line(_)));
 }
+
+#[test]
+fn support_descend_wraps_periodic_seam_and_picks_better_corner_edge() {
+    // Part 1: skew corner where clamping V gives smaller residual than clamping U.
+    let skew = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                vec![Point3::new(0.6, 0.8, 0.0), Point3::new(0.6, 1.8, 0.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("skew surface");
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(Surface {
+        id: SurfaceId::mint("catia:test:surface#skew").expect("surface"),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(skew)),
+        source_object: None,
+    });
+    let index = ModelIndex::new_model_only(&ir);
+    let support = Support::new(
+        &index,
+        &ir.geometry.surfaces[0],
+        |_| None,
+        |_| None,
+        |_| None,
+    )
+    .expect("support");
+    crate::test_support::with_service_context(|ctx| {
+        let seed = support
+            .foot_at(ctx, Point2::new(0.0, 1.0))
+            .expect("work")
+            .expect("seed");
+        let foot = support
+            .foot(ctx, Point3::new(-0.015, 1.045, 0.0), Some(seed))
+            .expect("work")
+            .expect("foot");
+        assert!(
+            (foot.uv.u - 0.027).abs() < 1.0e-6 && (foot.uv.v - 1.0).abs() < 1.0e-6,
+            "expected (0.027, 1.0), got {:?}",
+            foot.uv
+        );
+    });
+
+    // Part 2: periodic NURBS seam wrapping.
+    let q = FRAC_PI_2;
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let ring = [
+        (1.0, 0.0, 1.0),
+        (1.0, 1.0, w),
+        (0.0, 1.0, 1.0),
+        (-1.0, 1.0, w),
+        (-1.0, 0.0, 1.0),
+        (-1.0, -1.0, w),
+        (0.0, -1.0, 1.0),
+        (1.0, -1.0, w),
+        (1.0, 0.0, 1.0),
+    ];
+    let periodic = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(
+            2,
+            vec![
+                0.0,
+                0.0,
+                0.0,
+                q,
+                q,
+                2.0 * q,
+                2.0 * q,
+                3.0 * q,
+                3.0 * q,
+                TAU,
+                TAU,
+                TAU,
+            ],
+            true,
+        ),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            ring.iter()
+                .map(|&(x, y, _)| vec![Point3::new(x, y, 0.0), Point3::new(x, y, 1.0)])
+                .collect(),
+            Some(ring.iter().map(|&(_, _, wt)| vec![wt, wt]).collect()),
+        ),
+        false,
+    )
+    .expect("periodic cylinder");
+    let mut periodic_ir = CadIr::empty();
+    periodic_ir.geometry.surfaces.push(Surface {
+        id: SurfaceId::mint("catia:test:surface#periodic").expect("surface"),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(periodic)),
+        source_object: None,
+    });
+    let periodic_index = ModelIndex::new_model_only(&periodic_ir);
+    let periodic_support = Support::new(
+        &periodic_index,
+        &periodic_ir.geometry.surfaces[0],
+        |_| None,
+        |_| None,
+        |_| None,
+    )
+    .expect("periodic support");
+    crate::test_support::with_service_context(|ctx| {
+        let seed = periodic_support
+            .foot_at(ctx, Point2::new(0.02, 0.5))
+            .expect("work")
+            .expect("seed");
+        let target = periodic_support
+            .point(ctx, Point2::new(TAU - 0.02, 0.5))
+            .expect("work")
+            .expect("target");
+        let foot = periodic_support
+            .foot(ctx, target, Some(seed))
+            .expect("work")
+            .expect("foot");
+        assert!(
+            foot.point.distance(target) < 1.0e-6,
+            "foot={:?} target={target:?} uv={:?}",
+            foot.point,
+            foot.uv
+        );
+        assert!(
+            foot.uv.u > std::f64::consts::PI,
+            "expected wrapped u near TAU - 0.02, got {}",
+            foot.uv.u
+        );
+    });
+}

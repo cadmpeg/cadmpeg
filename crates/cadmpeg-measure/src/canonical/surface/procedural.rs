@@ -3,17 +3,18 @@
 //! first partials at `(u, v)` in the construction's own coordinates, mapped
 //! by the body placement.
 
+use cadmpeg_ir::eval::foot::{surface_foot_with, FootAxis, FootMode, FootSearch, SurfaceFootJet};
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::math::solve::fast_gauss_newton_step;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::ParameterInterval;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::{Chart, Partials};
 use crate::canonical::placement::Placement;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
-use crate::tolerance::INVERSION_PARAMETER_RESOLUTION;
 
 // resource-cap: MAX_PROCEDURAL_INVERSION_STEPS = 4
 const MAX_PROCEDURAL_INVERSION_STEPS: usize = 24;
@@ -57,23 +58,16 @@ impl ProceduralChart<'_> {
         Ok(self.placement.partials(local.point, local.du, local.dv))
     }
 
-    fn normalized(&self, uv: [f64; 2]) -> [f64; 2] {
+    fn axes(&self) -> [FootAxis; 2] {
         std::array::from_fn(|axis| {
             if let Some(period) = self.periods[axis] {
                 let low = self.seeds[axis][0];
-                low + (uv[axis] - low).rem_euclid(period)
-            } else if let Some([low, high]) = self.clamps[axis] {
-                uv[axis].clamp(low, high)
+                ParameterInterval::new([low, low + period]).map_or(FootAxis::Free, FootAxis::Around)
+            } else if let Some(bounds) = self.clamps[axis] {
+                FootAxis::between(bounds)
             } else {
-                uv[axis]
+                FootAxis::Free
             }
-        })
-    }
-
-    fn resolution(&self) -> [f64; 2] {
-        std::array::from_fn(|axis| {
-            let width = self.periods[axis].unwrap_or(self.seeds[axis][1] - self.seeds[axis][0]);
-            INVERSION_PARAMETER_RESOLUTION * if width > 0.0 { width } else { 1.0 }
         })
     }
 
@@ -85,15 +79,7 @@ impl ProceduralChart<'_> {
         start: [f64; 2],
         tolerance: f64,
     ) -> Measure<Option<[f64; 2]>> {
-        let found = refine(
-            chart,
-            eval,
-            point,
-            start,
-            |uv| self.normalized(uv),
-            self.resolution(),
-            None,
-        )?;
+        let found = refine(chart, eval, point, start, self.axes(), None)?;
         Ok(found.and_then(|(uv, reached)| (reached.distance(point) <= tolerance).then_some(uv)))
     }
 
@@ -143,13 +129,7 @@ impl ProceduralChart<'_> {
 }
 
 /// Gauss–Newton steps on `chart` from `start` toward the foot point of
-/// `point`, each step's parameters passed through `normalize`, until a step
-/// moves less than `resolution` on both axes or stops reducing the
-/// distance. With `slack`, a step that does not reduce the distance stops
-/// the refinement only where it raises the distance by more than `slack` or
-/// moves the surface point no less than the step before it. The parameters
-/// reached and their surface point; `None` when the chart has no value at
-/// `start`.
+/// `point` via the shared IR surface foot search.
 #[derive(Default)]
 pub(super) struct RefineCache {
     pub(super) span_hint: Option<(usize, usize)>,
@@ -161,20 +141,11 @@ pub(super) fn refine(
     eval: &Eval<'_, '_>,
     point: Point3,
     start: [f64; 2],
-    normalize: impl Fn([f64; 2]) -> [f64; 2],
-    resolution: [f64; 2],
+    axes: [FootAxis; 2],
     slack: Option<f64>,
 ) -> Measure<Option<([f64; 2], Point3)>> {
     let mut cache = RefineCache::default();
-    refine_with_cache(
-        chart,
-        eval,
-        point,
-        start,
-        normalize,
-        (resolution, slack),
-        &mut cache,
-    )
+    refine_with_cache(chart, eval, point, start, axes, slack, &mut cache)
 }
 
 pub(super) fn refine_with_cache(
@@ -182,122 +153,77 @@ pub(super) fn refine_with_cache(
     eval: &Eval<'_, '_>,
     point: Point3,
     start: [f64; 2],
-    normalize: impl Fn([f64; 2]) -> [f64; 2],
-    (resolution, slack): ([f64; 2], Option<f64>),
+    axes: [FootAxis; 2],
+    slack: Option<f64>,
     cache: &mut RefineCache,
 ) -> Measure<Option<([f64; 2], Point3)>> {
+    let (Some(seed_u), Some(seed_v)) = (FiniteReal::new(start[0]), FiniteReal::new(start[1]))
+    else {
+        return Ok(None);
+    };
+    let search = FootSearch {
+        axes,
+        steps: MAX_PROCEDURAL_INVERSION_STEPS,
+        trials: 8,
+        reach: 0.0,
+    };
     let span_hint = &mut cache.span_hint;
     let patch = &mut cache.patch;
-    let mut uv = normalize(start);
-    let mut partials = match chart {
-        Chart::Nurbs(nurbs) => {
-            match nurbs.partials_with_patch(eval, uv[0], uv[1], span_hint, patch) {
-                Ok(partials) => partials,
-                Err(failure) if skipped(&failure) => return Ok(None),
-                Err(failure) => return Err(failure),
-            }
-        }
-        _ => match chart.partials_with_hint(eval, uv[0], uv[1], span_hint) {
-            Ok(partials) => partials,
-            Err(failure) if skipped(&failure) => return Ok(None),
-            Err(failure) => return Err(failure),
-        },
-    };
-    let mut distance = partials.point.distance(point);
-    let mut previous = f64::INFINITY;
-    for _ in 0..MAX_PROCEDURAL_INVERSION_STEPS {
-        let (Some(du), Some(dv)) = (
-            FiniteVector3::new(partials.du),
-            FiniteVector3::new(partials.dv),
-        ) else {
-            break;
-        };
-        let Some((step_u, step_v)) =
-            fast_gauss_newton_step(du, dv, point.vector_from(partials.point))
-        else {
-            break;
-        };
-        let su = step_u.get();
-        let sv = step_v.get();
-        let next = normalize([uv[0] + su, uv[1] + sv]);
-        if next[0].to_bits() == uv[0].to_bits() && next[1].to_bits() == uv[1].to_bits() {
-            break;
-        }
-        let small_move = su.abs() <= resolution[0] && sv.abs() <= resolution[1];
-        let (d_u, d_v) = (partials.du, partials.dv);
-        let step_length = |cached: &mut Option<f64>| {
-            *cached.get_or_insert_with(|| {
-                cadmpeg_ir::math::Vector3::new(
-                    d_u.x * su + d_v.x * sv,
-                    d_u.y * su + d_v.y * sv,
-                    d_u.z * su + d_v.z * sv,
-                )
-                .norm()
-            })
-        };
-        let mut cached_length: Option<f64> = None;
-        let mut next_distance = 0.0;
-        let mut check_reject = |reached: Point3| {
-            let d = reached.distance(point);
-            next_distance = d;
-            let rise = d - distance;
-            match slack {
-                None => rise > 0.0,
-                Some(slack) => {
-                    rise > slack || (rise >= 0.0 && step_length(&mut cached_length) >= previous)
-                }
-            }
-        };
-        if small_move && matches!(chart, Chart::Nurbs(_)) {
-            let reached_point = match chart.point_with_hint(eval, next[0], next[1], span_hint) {
-                Ok(p) => p,
-                Err(failure) if skipped(&failure) => break,
-                Err(failure) => return Err(failure),
-            };
-            if check_reject(reached_point) {
-                break;
-            }
-            uv = next;
-            partials.point = reached_point;
-            break;
-        }
-        let reached = match chart {
-            Chart::Nurbs(nurbs) => {
-                match nurbs.partials_with_patch(eval, next[0], next[1], span_hint, patch) {
-                    Ok(reached) => {
-                        if check_reject(reached.point) {
-                            break;
+    let foot = surface_foot_with(
+        &search,
+        point,
+        [seed_u, seed_v],
+        FootMode::GaussNewton,
+        slack.unwrap_or(0.0),
+        |[u, v], _, accept_point| {
+            let partials = match (chart, accept_point) {
+                (Chart::Nurbs(nurbs), accept) => {
+                    match nurbs.partials_with_patch(eval, u.get(), v.get(), span_hint, patch) {
+                        Ok(partials) => {
+                            let Some(fp) = FinitePoint3::new(partials.point) else {
+                                return Ok(None);
+                            };
+                            if accept.is_some_and(|pred| !pred(fp)) {
+                                return Ok(None);
+                            }
+                            partials
                         }
-                        reached
+                        Err(failure) if skipped(&failure) => return Ok(None),
+                        Err(failure) => return Err(failure),
                     }
-                    Err(failure) if skipped(&failure) => break,
-                    Err(failure) => return Err(failure),
                 }
-            }
-            _ => match chart.partials_unless_with_hint(
-                eval,
-                next[0],
-                next[1],
-                span_hint,
-                &mut check_reject,
-            ) {
-                Ok(Some(reached)) => reached,
-                Ok(None) => break,
-                Err(failure) if skipped(&failure) => break,
-                Err(failure) => return Err(failure),
-            },
-        };
-        uv = next;
-        partials = reached;
-        distance = next_distance;
-        if small_move {
-            break;
-        }
-        if slack.is_some() {
-            previous = step_length(&mut cached_length);
-        }
-    }
-    Ok(Some((uv, partials.point)))
+                (_, Some(accept)) => match chart.partials_unless_with_hint(
+                    eval,
+                    u.get(),
+                    v.get(),
+                    span_hint,
+                    &mut |reached| FinitePoint3::new(reached).is_none_or(|fp| !accept(fp)),
+                ) {
+                    Ok(Some(partials)) => partials,
+                    Ok(None) => return Ok(None),
+                    Err(failure) if skipped(&failure) => return Ok(None),
+                    Err(failure) => return Err(failure),
+                },
+                (_, None) => match chart.partials_with_hint(eval, u.get(), v.get(), span_hint) {
+                    Ok(partials) => partials,
+                    Err(failure) if skipped(&failure) => return Ok(None),
+                    Err(failure) => return Err(failure),
+                },
+            };
+            let Some(fp) = FinitePoint3::new(partials.point) else {
+                return Ok(None);
+            };
+            let derivs = FiniteVector3::new(partials.du)
+                .zip(FiniteVector3::new(partials.dv))
+                .map(|(du, dv)| [du, dv]);
+            Ok(Some(SurfaceFootJet {
+                point: fp,
+                partials: derivs,
+                second: None,
+            }))
+        },
+    )?;
+    Ok(foot.map(|foot| (foot.parameters.map(FiniteReal::get), foot.point.get())))
 }
 
 #[cfg(test)]
@@ -308,6 +234,7 @@ mod tests {
     use crate::context::Eval;
     use crate::owners::Owners;
     use crate::test_support::builders::{service_context, Builder};
+    use cadmpeg_ir::eval::foot::FootAxis;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::topology::{BodyKind, Sense};
 
@@ -333,22 +260,13 @@ mod tests {
             h: 1.0,
         });
         let target = Point3::new(-5.0, 0.5, 1.0);
-        let clamp = |[u, v]: [f64; 2]| [u.clamp(0.0, 1.0), v.clamp(0.0, 1.0)];
-        let (uv_no_slack, pt_no_slack) =
-            refine(&chart, &eval, target, [0.0, 0.5], clamp, [1.0e-12; 2], None)
-                .unwrap()
-                .unwrap();
-        let (uv_slack, pt_slack) = refine(
-            &chart,
-            &eval,
-            target,
-            [0.0, 0.5],
-            clamp,
-            [1.0e-12; 2],
-            Some(1.0e-9),
-        )
-        .unwrap()
-        .unwrap();
+        let axes = [FootAxis::between([0.0, 1.0]); 2];
+        let (uv_no_slack, pt_no_slack) = refine(&chart, &eval, target, [0.0, 0.5], axes, None)
+            .unwrap()
+            .unwrap();
+        let (uv_slack, pt_slack) = refine(&chart, &eval, target, [0.0, 0.5], axes, Some(1.0e-9))
+            .unwrap()
+            .unwrap();
         assert_eq!(uv_no_slack[0].to_bits(), 0.0_f64.to_bits());
         assert_eq!(uv_no_slack[1].to_bits(), 0.5_f64.to_bits());
         assert_eq!(pt_no_slack.x.to_bits(), 0.0_f64.to_bits());
