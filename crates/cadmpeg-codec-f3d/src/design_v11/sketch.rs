@@ -520,6 +520,19 @@ pub(super) struct Scope<'a> {
     pub(super) parameters: &'a [&'a DesignParameter],
 }
 
+impl Scope<'_> {
+    fn native_quantity(&self, parameter: &ParameterId) -> Option<Quantity> {
+        self.parameters
+            .iter()
+            .find(|candidate| &candidate.id == parameter)
+            .and_then(|candidate| match candidate.kind {
+                Some(ValueKind::Quantity(quantity)) => Some(quantity),
+                _ => None,
+            })
+            .or_else(|| self.records.stored_quantity(parameter))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Incidence {
     curves: HashMap<String, Vec<String>>,
@@ -1092,15 +1105,7 @@ fn relation(
     }
     let parameter = relations::parameter(kind);
     let quantity = parameter.and_then(|parameter| match kind {
-        sketches::SketchConstraintDefinition::Native { .. } => scope
-            .parameters
-            .iter()
-            .find(|candidate| &candidate.id == parameter)
-            .and_then(|candidate| match candidate.kind {
-                Some(ValueKind::Quantity(quantity)) => Some(quantity),
-                _ => None,
-            })
-            .or_else(|| scope.records.stored_quantity(parameter)),
+        sketches::SketchConstraintDefinition::Native { .. } => scope.native_quantity(parameter),
         _ => Some(stated.quantity().unwrap_or(Quantity::LENGTH)),
     });
     let reference = constraint.driving == Some(false);
@@ -1142,7 +1147,12 @@ fn dimension(
         let stored = scope.records.stored_value(parameter, quantity);
         stored.and_then(|stored| ScalarDimension::literal(stored, quantity))
     };
-    (bound, value)
+    let valueless = reference
+        && out
+            .parameters
+            .iter()
+            .any(|minted| &minted.id == parameter && minted.value.is_none());
+    (bound && !valueless, value)
 }
 
 fn mint(
