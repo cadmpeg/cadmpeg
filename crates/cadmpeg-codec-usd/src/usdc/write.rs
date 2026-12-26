@@ -14,7 +14,7 @@ type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuil
 
 use cadmpeg_core::CodecError;
 
-use crate::stage::under_prim;
+use crate::stage::resolve_relative;
 use crate::text::grammar::DOCUMENTATION_KEY;
 use crate::text::syntax::{
     AttributeField, AttributeSpec, AttributeValue, Dictionary, DictionaryValue, Layer, ListOp,
@@ -23,17 +23,11 @@ use crate::text::syntax::{
 };
 use values::{rep, ty, ListItem};
 
-/// The crate version this writer writes.
 pub(crate) const VERSION: [u8; 3] = [0, 8, 0];
-/// The bootstrap header identifier.
 const IDENTIFIER: &[u8; 8] = b"PXR-USDC";
-/// The length of the bootstrap header.
 const HEADER_LEN: usize = 88;
-/// The offset of the table-of-contents offset in the header.
 const TOC_OFFSET: usize = 16;
-/// The path index that no path tree item names: the empty path.
 const EMPTY_PATH: u32 = 1;
-/// The end of a field-set run.
 const RUN_END: u32 = u32::MAX;
 
 /// Spec types (spec §9.5).
@@ -48,19 +42,16 @@ pub(super) fn unsupported(what: &str) -> CodecError {
     CodecError::NotImplemented(format!("{what} has no USDC 0.8.0 form in this writer"))
 }
 
-/// One node of the path tree.
 struct PathNode {
     element: u32,
     property: bool,
     children: Vec<usize>,
 }
 
-/// The tables and value bytes of a layer being written.
 pub(super) struct Crate {
     out: Vec<u8>,
     tokens: Vec<String>,
     token_index: FastMap<String, u32>,
-    /// The token index of each string.
     strings: Vec<u32>,
     string_index: FastMap<String, u32>,
     paths: Vec<PathNode>,
@@ -70,25 +61,18 @@ pub(super) struct Crate {
     field_sets: Vec<u32>,
     field_set_index: FastMap<Vec<u32>, u32>,
     specs: Vec<(u32, u32, u32)>,
-    /// A token or string table outgrew 32-bit indices.
     overflowed: bool,
-    /// The fields left out because their value has no USDC 0.8.0 form in
-    /// this writer, each as its spec path and field.
     left_out: Vec<String>,
 }
 
-/// The path index, signed element token, and jump of each path item.
 type PathItems = (Vec<u32>, Vec<i32>, Vec<i32>);
 
-/// The fields of one spec, by name.
 type Fields = Vec<(String, u64)>;
 
 fn index(value: usize) -> Result<u32, CodecError> {
     u32::try_from(value).map_err(|_| unsupported("a table above 2^32 entries"))
 }
 
-/// The elements of an absolute path, each with whether it names a
-/// property; a variant selection `{set=variant}` is its own element.
 fn elements(path: &str) -> Result<Vec<(String, bool)>, CodecError> {
     let malformed = || CodecError::malformed(format_args!("the path <{path}> is not absolute"));
     let body = path.strip_prefix('/').ok_or_else(malformed)?;
@@ -117,7 +101,6 @@ fn elements(path: &str) -> Result<Vec<(String, bool)>, CodecError> {
     Ok(out)
 }
 
-/// The text path of `element` under `parent`.
 fn child_path(parent: &str, element: &str, property: bool) -> String {
     if property {
         format!("{parent}.{element}")
@@ -128,25 +111,6 @@ fn child_path(parent: &str, element: &str, property: bool) -> String {
     } else {
         format!("{parent}/{element}")
     }
-}
-
-/// `path` made absolute against the prim at `anchor`.
-fn absolute(anchor: &str, path: &str) -> String {
-    if path.starts_with('/') {
-        return path.to_owned();
-    }
-    let mut parts: Vec<&str> = anchor.split('/').filter(|part| !part.is_empty()).collect();
-    let mut rest = path;
-    while let Some(next) = rest.strip_prefix("../") {
-        parts.pop();
-        rest = next;
-    }
-    if rest == ".." {
-        parts.pop();
-        rest = "";
-    }
-    let rest = rest.strip_prefix("./").unwrap_or(rest);
-    under_prim(&parts, rest)
 }
 
 impl Crate {
@@ -212,13 +176,14 @@ impl Crate {
         index
     }
 
-    /// The index of the empty path, which names no prim.
     pub(super) const fn empty_path() -> u32 {
         EMPTY_PATH
     }
 
-    /// The index of absolute path `path`, adding it and its ancestors.
     pub(super) fn path(&mut self, path: &str) -> Result<u32, CodecError> {
+        if path.is_empty() {
+            return Ok(EMPTY_PATH);
+        }
         if let Some(index) = self.path_index.get(path) {
             return Ok(*index);
         }
@@ -278,8 +243,6 @@ impl Crate {
         Ok(())
     }
 
-    /// `lowered`, or `None` with `field` recorded as left out when its value
-    /// has no USDC form ([`unsupported`]).
     fn or_left_out<T>(
         &mut self,
         lowered: Result<T, CodecError>,
@@ -295,8 +258,6 @@ impl Crate {
         }
     }
 
-    /// The fields of the metadata `items`, list operations of one key
-    /// joined into one field. A key with no USDC form is left out.
     fn metadata(&mut self, items: &[MetaItem], anchor: &str) -> Result<Fields, CodecError> {
         let mut keys: Vec<&str> = Vec::new();
         let mut groups: FastMap<&str, Vec<&MetaItem>> = FastMap::default();
@@ -350,8 +311,9 @@ impl Crate {
                     for reference in list {
                         let mut reference = reference.clone();
                         if reference.asset.is_none() {
-                            reference.prim_path =
-                                reference.prim_path.map(|path| absolute(anchor, &path));
+                            reference.prim_path = reference
+                                .prim_path
+                                .map(|path| resolve_relative(anchor, &path));
                         }
                         absolute_items.push(reference);
                     }
@@ -380,9 +342,10 @@ impl Crate {
                     .iter()
                     .map(|item| {
                         let paths = match &item.value {
-                            MetaValue::Paths(paths) => {
-                                paths.iter().map(|path| absolute(anchor, path)).collect()
-                            }
+                            MetaValue::Paths(paths) => paths
+                                .iter()
+                                .map(|path| resolve_relative(anchor, path))
+                                .collect(),
                             _ => Vec::new(),
                         };
                         (item.list_op, paths)
@@ -473,7 +436,6 @@ impl Crate {
         }
     }
 
-    /// A metadata value, typed as the field schema types `key`.
     fn metadata_value(&mut self, key: &str, value: &Value) -> Result<u64, CodecError> {
         let declared = match key {
             "kind" | "upAxis" | "defaultPrim" | "interpolation" | "colorSpace" | "renderType" => {
@@ -540,8 +502,6 @@ impl Crate {
         self.spec(&path, fields, PRIM)
     }
 
-    /// Writes the children, properties, and variant sets of the prim or
-    /// variant at `path`, and returns the fields that order them.
     fn body(&mut self, body: &PrimBody, path: &str) -> Result<Fields, CodecError> {
         let mut fields = Vec::new();
         let children: Vec<String> = body
@@ -700,9 +660,10 @@ impl Crate {
                 AttributeField::Connect(list) => {
                     let paths = match list {
                         PathList::None => Vec::new(),
-                        PathList::Paths(paths) => {
-                            paths.iter().map(|target| absolute(prim, target)).collect()
-                        }
+                        PathList::Paths(paths) => paths
+                            .iter()
+                            .map(|target| resolve_relative(prim, target))
+                            .collect(),
                     };
                     connections.push((statement.list_op, paths));
                 }
@@ -731,8 +692,6 @@ impl Crate {
         if first.custom {
             fields.push(("custom".to_owned(), rep(ty::BOOL, 1, false, true)));
         }
-        // A relationship spec states its variability: a reader takes an
-        // absent one as varying.
         fields.push((
             "variability".to_owned(),
             rep(ty::VARIABILITY, u64::from(!first.varying), false, true),
@@ -746,17 +705,16 @@ impl Crate {
                 RelationshipField::Targets(list) => {
                     let paths = match list {
                         PathList::None => Vec::new(),
-                        PathList::Paths(paths) => {
-                            paths.iter().map(|target| absolute(prim, target)).collect()
-                        }
+                        PathList::Paths(paths) => paths
+                            .iter()
+                            .map(|target| resolve_relative(prim, target))
+                            .collect(),
                     };
                     targets.push((statement.list_op, paths));
                 }
-                // The reader takes a `.default` target as the target path
-                // it names, as it takes the bracket form.
                 RelationshipField::BracketTarget(target)
                 | RelationshipField::DefaultTarget(target) => {
-                    targets.push((statement.list_op, vec![absolute(prim, target)]));
+                    targets.push((statement.list_op, vec![resolve_relative(prim, target)]));
                 }
             }
         }
@@ -812,8 +770,6 @@ impl Crate {
         Ok((indices, elements, jumps))
     }
 
-    /// The structural sections and the table of contents, after the value
-    /// bytes.
     fn finish(mut self) -> Result<Vec<u8>, CodecError> {
         if self.overflowed {
             return Err(unsupported("a token table above 2^32 entries"));
@@ -899,7 +855,6 @@ fn index_value(value: usize) -> Result<u32, CodecError> {
     index(value)
 }
 
-/// The names of a token or string list value.
 fn names(value: &MetaValue) -> Vec<String> {
     match value {
         MetaValue::Names(names) => names.clone(),
@@ -915,7 +870,6 @@ fn names(value: &MetaValue) -> Vec<String> {
     }
 }
 
-/// List-operation parts of owned items as borrowed list items.
 fn borrow<'a>(
     parts: &'a [(Option<ListOp>, Vec<String>)],
     item: impl Fn(&'a str) -> ListItem<'a>,
@@ -926,9 +880,6 @@ fn borrow<'a>(
         .collect()
 }
 
-/// `layer` as a USDC 0.8.0 layer, and the fields left out because their
-/// value has no USDC 0.8.0 form in this writer, each as its spec path and
-/// field.
 pub(crate) fn write(layer: &Layer) -> Result<(Vec<u8>, Vec<String>), CodecError> {
     let mut out = Crate::new();
     out.layer(layer)?;
@@ -936,7 +887,6 @@ pub(crate) fn write(layer: &Layer) -> Result<(Vec<u8>, Vec<String>), CodecError>
     Ok((out.finish()?, left_out))
 }
 
-/// Compress scalar index lanes before the property walk assigns offsets.
 pub(crate) fn compress_indices(stored: &mut [crate::text::syntax::Value]) {
     use crate::text::syntax::{Numbers, Packed, Value};
     for value in stored {

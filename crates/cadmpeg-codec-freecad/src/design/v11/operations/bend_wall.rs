@@ -4,15 +4,20 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendSpec, Flange, FlangeHeight, FlangeWidth, RadiusSide, Relief, ReliefShape, SheetMetal,
-    SheetMetalKind,
+    BendAllowance, BendSet, BendSpec, CornerSeamForm, Flange, FlangeHeight, FlangeWidth,
+    RadiusSide, Relief, ReliefShape, SheetMetal, SheetMetalKind,
+};
+use cadmpeg_ir::design::selection::SetSelection;
+
+use crate::design::bend_wall::flat::FlatState;
+use crate::design::bend_wall::{ReadWall, ReliefLabel};
+use crate::design::operand::ReadSelection;
+
+use super::{
+    Anchor, Dimension, FeatureOperation, FreecadLossCode, Length, LossNote, Member, NativeOption,
+    NativeOptions, Picks, Position, Stating,
 };
 
-use crate::design::bend_wall::{ReadWall, ReliefLabel};
-
-use super::{Dimension, FeatureOperation, LossNote, NativeOption, NativeOptions, Stating};
-
-/// The flange of `read`, and whether a stored operand is not in it.
 pub(super) fn wall(
     read: &ReadWall,
     stating: &Stating<'_>,
@@ -20,33 +25,49 @@ pub(super) fn wall(
 ) -> (FeatureOperation, bool) {
     let mut dropped = Vec::new();
     let mut native_options = NativeOptions::new();
+    let mut allowance = None;
     if let Some(k_factor) = read.k_factor {
-        native_options.insert(
-            cadmpeg_ir::codec_name!("fcstd:kfactor"),
-            NativeOption::Real(stating.dimension("kfactor", k_factor, k_factor.get())),
-        );
-        dropped.push("K-factor");
-    }
-    if let Some(corner) = read.corner {
-        native_options.insert(
-            cadmpeg_ir::codec_name!("fcstd:AutoMiter"),
-            NativeOption::Bool(Dimension::Literal(true)),
-        );
-        for (name, value) in [
-            (cadmpeg_ir::codec_name!("fcstd:minGap"), corner.min_gap),
-            (
-                cadmpeg_ir::codec_name!("fcstd:maxExtendDist"),
-                corner.max_extend,
-            ),
-        ] {
+        let stated = stating.dimension("kfactor", k_factor, k_factor.get());
+        if (0.0..=1.0).contains(&k_factor.get()) {
+            allowance = Some(BendAllowance::KFactor(stated));
+        } else {
             native_options.insert(
-                name,
-                NativeOption::Length(Dimension::Literal(
-                    cadmpeg_ir::scalar::Length::from_assigned_real(value),
+                cadmpeg_ir::codec_name!("fcstd:kfactor"),
+                NativeOption::Real(stated),
+            );
+            dropped.push("K-factor that puts the neutral line outside the sheet");
+        }
+    }
+    let mut corner = None;
+    if let Some(read) = read.corner {
+        if let Some(gap) = read.open {
+            corner = Some(CornerSeamForm::Open {
+                gap: Some(stating.dimension("minGap", gap, gap.get())),
+            });
+            dropped.push("limit of the wall extension at a common corner");
+        } else {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("fcstd:AutoMiter"),
+                NativeOption::Bool(Dimension::Literal(true)),
+            );
+            native_options.insert(
+                cadmpeg_ir::codec_name!("fcstd:minGap"),
+                NativeOption::Length(stating.dimension(
+                    "minGap",
+                    Length::from_assigned_real(read.min_gap),
+                    read.min_gap.get(),
                 )),
             );
+            dropped.push("automatic miter of the walls at a common corner");
         }
-        dropped.push("automatic miter of the walls at a common corner");
+        native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:maxExtendDist"),
+            NativeOption::Length(stating.dimension(
+                "maxExtendDist",
+                Length::from_assigned_real(read.max_extend),
+                read.max_extend.get(),
+            )),
+        );
     }
     if read.relief.is_none() {
         dropped.push("bend relief");
@@ -94,12 +115,57 @@ pub(super) fn wall(
         rule: None,
         height_datum: Some(read.datum),
         position: Some(read.position),
+        corner,
         outline: None,
     };
     let operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind: SheetMetalKind::Flange(flange),
+        allowance,
         native_options,
         source_settings: BTreeMap::new(),
     }));
     (operation, false)
+}
+
+pub(super) fn unfold(
+    read: &ReadWall,
+    flat: &FlatState,
+    stating: &Stating<'_>,
+    losses: &mut Vec<LossNote>,
+) -> FeatureOperation {
+    losses.push(FreecadLossCode::FeatureSheetMetalUnfoldDerived.note(format!(
+        "{}: the property `unfold` is on and the stored shape is flat, so an unfold that no object stores follows the wall; the bend is {} mm long in the stored shape, its angle times the sum of its inside radius and the K-factor times the thickness, and the wall beyond it is {} mm long",
+        stating.feature, flat.developed, flat.wall
+    )));
+    FeatureOperation::SheetMetal(Box::new(SheetMetal {
+        kind: SheetMetalKind::Unfold {
+            fixed: fixed_face(read, flat, stating),
+            bends: Some(BendSet::All),
+        },
+        allowance: None,
+        native_options: NativeOptions::from([(
+            cadmpeg_ir::codec_name!("fcstd:unfold"),
+            NativeOption::Bool(stating.flag("unfold", true)),
+        )]),
+        source_settings: BTreeMap::new(),
+    }))
+}
+
+fn fixed_face(read: &ReadWall, flat: &FlatState, stating: &Stating<'_>) -> Option<SetSelection> {
+    let mut link = read.edges.links.first()?.clone()?;
+    let plate = link.target.as_ref()?.feature().clone();
+    if !stating.context.stated_features.contains(&plate) {
+        return None;
+    }
+    link.subelements = vec![format!("Face{}", flat.fixed)];
+    let mut face: SetSelection = stating.ordered_selection(&ReadSelection {
+        property: read.edges.property.clone(),
+        links: vec![Some(link)],
+    });
+    if matches!(face.picks, Picks::Unread) {
+        return None;
+    }
+    face.at = Anchor::Pinned(Position::After(Member::Feature(plate)));
+    face.native = None;
+    Some(face)
 }

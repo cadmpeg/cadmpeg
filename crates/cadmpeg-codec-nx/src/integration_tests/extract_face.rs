@@ -12,7 +12,6 @@ fn decode(selector: u8) -> cadmpeg_ir::codec::DecodeResult {
         prefix.extend([1, 0, 0, 0, 0]);
     }
     prefix.extend([0; 6]);
-    // Zero is a required endpoint, and duplicate relation keys remain ordered.
     prefix.extend([1, 3, 7, 0, 0x80, 1, 7, 0, 0x80, 1]);
     prefix.extend([1, 1, 255, 0, 0, 0, 0, 0, 0, 3, 4, 0xc3, 0xa9, 0]);
     decode_single_operation("EXTRACT_FACE", prefix)

@@ -10,10 +10,8 @@ use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
 use crate::test_support::builders::service_context;
 
-/// Rounding allowance of closed-form sums over a few unit triangles.
 const EXACT: f64 = 1.0e-12;
 
-/// The corners of the unit cube, index `x + 2y + 4z`.
 fn cube_vertices() -> Vec<Point3> {
     (0..8)
         .map(|index| {
@@ -23,8 +21,6 @@ fn cube_vertices() -> Vec<Point3> {
         .collect()
 }
 
-/// The twelve triangles of the unit cube, counterclockwise about the
-/// outward normal.
 const CUBE: [[u32; 3]; 12] = [
     [0, 2, 3],
     [0, 3, 1],
@@ -79,7 +75,6 @@ fn the_unit_cube_mesh_has_area_six_volume_one_and_centroid_one_half() {
     let facts = measured(&cube(), Point3::new(0.0, 0.0, 0.0));
     assert!(facts.closed);
     assert_close(facts.area, 6.0, "area");
-    // Each triangle has two unit sides and one diagonal.
     assert_close(facts.area_lever, 12.0 + 6.0 * 2.0_f64.sqrt(), "area lever");
     assert_eq!(facts.aabb.min_point(), Point3::new(0.0, 0.0, 0.0));
     assert_eq!(facts.aabb.max_point(), Point3::new(1.0, 1.0, 1.0));

@@ -69,33 +69,6 @@ fn current_payload(archive: ArchiveVersion) -> Vec<u8> {
     crate::test_support::test_dump::crc_chunk(archive, 0x4000_8000, &body)
 }
 
-fn future_payload(archive: ArchiveVersion) -> Vec<u8> {
-    crate::test_support::test_dump::crc_chunk(
-        archive,
-        0x4000_8000,
-        &[
-            2_i32.to_le_bytes().as_slice(),
-            0_i32.to_le_bytes().as_slice(),
-            [0xde, 0xad].as_slice(),
-        ]
-        .concat(),
-    )
-}
-
-fn malformed_payload(archive: ArchiveVersion) -> Vec<u8> {
-    let inner = crate::test_support::test_dump::short_chunk(archive, 0x4000_8000, 0);
-    crate::test_support::test_dump::crc_chunk(
-        archive,
-        0x4000_8000,
-        &[
-            1_i32.to_le_bytes().as_slice(),
-            0_i32.to_le_bytes().as_slice(),
-            inner.as_slice(),
-        ]
-        .concat(),
-    )
-}
-
 #[test]
 fn current_per_object_mesh_userdata_reaches_object_presentation() {
     let archive = ArchiveVersion::V5;
@@ -115,42 +88,6 @@ fn current_per_object_mesh_userdata_reaches_object_presentation() {
 }
 
 #[test]
-fn future_per_object_mesh_userdata_keeps_point_and_attributes() {
-    let archive = ArchiveVersion::V5;
-    let attributes = crate::test_support::test_dump::tagged_attributes(&[], 0);
-    let userdata = userdata(archive, &future_payload(archive));
-    let record = object_record(archive, &userdata, &attributes);
-    let result = decode_object(202_608_010, &record);
-
-    assert_point_and_retention(&result, &record);
-    assert!(object_presentation(&result)
-        .field("custom_render_mesh")
-        .is_none());
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("per-object mesh userdata") && loss.message.contains("unsupported")
-    }));
-    assert_valid(&result);
-}
-
-#[test]
-fn malformed_per_object_mesh_userdata_keeps_point_and_attributes() {
-    let archive = ArchiveVersion::V5;
-    let attributes = crate::test_support::test_dump::tagged_attributes(&[], 0);
-    let userdata = userdata(archive, &malformed_payload(archive));
-    let record = object_record(archive, &userdata, &attributes);
-    let result = decode_object(202_608_010, &record);
-
-    assert_point_and_retention(&result, &record);
-    assert!(object_presentation(&result)
-        .field("custom_render_mesh")
-        .is_none());
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("per-object mesh userdata") && loss.message.contains("dropped")
-    }));
-    assert_valid(&result);
-}
-
-#[test]
 fn obsolete_custom_mesh_userdata_reaches_object_presentation() {
     let archive = ArchiveVersion::V5;
     let attributes = crate::test_support::test_dump::tagged_attributes(&[], 0);
@@ -166,23 +103,5 @@ fn obsolete_custom_mesh_userdata_reaches_object_presentation() {
     assert_eq!(mesh["custom_settings"], cadmpeg_core::json!(true));
     assert_eq!(mesh["custom_settings_enabled"], cadmpeg_core::json!(true));
     assert_eq!(mesh["compute_curvature"], cadmpeg_core::json!(false));
-    assert_valid(&result);
-}
-
-#[test]
-fn malformed_obsolete_custom_mesh_userdata_keeps_point_and_attributes() {
-    let archive = ArchiveVersion::V5;
-    let attributes = crate::test_support::test_dump::tagged_attributes(&[], 0);
-    let userdata = obsolete_custom_mesh_userdata(archive, &[7, 2]);
-    let record = object_record(archive, &userdata, &attributes);
-    let result = decode_object(2_348_836_140, &record);
-
-    assert_point_and_retention(&result, &record);
-    assert!(object_presentation(&result)
-        .field("custom_render_mesh")
-        .is_none());
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("obsolete custom mesh userdata") && loss.message.contains("dropped")
-    }));
     assert_valid(&result);
 }

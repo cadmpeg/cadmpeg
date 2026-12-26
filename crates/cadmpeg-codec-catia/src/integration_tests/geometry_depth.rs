@@ -12,9 +12,6 @@ use crate::test_support::test_object_graph::{
 };
 use crate::CatiaCodec;
 
-/// A standard part whose one value block holds two RGBA display-color
-/// packets. No entity record describes their owners, so each binding names the
-/// block.
 fn colored_part() -> Vec<u8> {
     let mut stream = object_graph_stream();
     stream.extend(value_block_stream(&[
@@ -42,8 +39,6 @@ fn stored_records(decoded: &EditableDecodeResult) -> BTreeSet<String> {
         .collect()
 }
 
-/// A geometry-depth decode delivers the neutral model of a design-depth
-/// decode and stores only the native records that the model names.
 #[test]
 fn a_geometry_depth_decode_stores_the_named_native_records() {
     let design = decode(DecodeDepth::Design);

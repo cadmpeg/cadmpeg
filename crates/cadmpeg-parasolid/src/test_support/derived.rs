@@ -12,7 +12,6 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::Vector3;
 
-/// `ir` with one more cacheless procedural surface over `definition`.
 pub(crate) fn derived_model(
     mut ir: CadIr,
     definition: impl FnOnce(&CadIr) -> ProceduralSurfaceDefinition,
@@ -39,7 +38,6 @@ pub(crate) fn derived_model(
     ir
 }
 
-/// The sweep of the first curve of `ir` along `direction`.
 pub(crate) fn linear_sweep(ir: &CadIr, direction: [f64; 3]) -> ProceduralSurfaceDefinition {
     ProceduralSurfaceDefinition::LinearSweep(
         LinearSweepSurfaceConstruction::try_new(
@@ -50,8 +48,6 @@ pub(crate) fn linear_sweep(ir: &CadIr, direction: [f64; 3]) -> ProceduralSurface
     )
 }
 
-/// Two offset surfaces of `distance`, each on the other as its support, and
-/// their identities.
 pub(crate) fn cyclic_offset_model(distance: f64) -> (CadIr, [SurfaceId; 2]) {
     let surfaces = ["a", "b"].map(|side| {
         SurfaceId::mint(format!("test:model:entity#cycle-{side}")).expect("identity grammar")

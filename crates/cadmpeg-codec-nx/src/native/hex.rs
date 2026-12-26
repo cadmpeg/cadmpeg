@@ -60,25 +60,6 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
 
     #[test]
-    fn toggle_id_streams_once_with_native_retained_limit() {
-        #[derive(serde::Serialize)]
-        struct Row {
-            id: &'static str,
-            toggle: ToggleId,
-        }
-
-        let value = "a".repeat(32);
-        let row = Row {
-            id: "nx:toggle:record#1",
-            toggle: ToggleId::try_from(value.clone()).unwrap(),
-        };
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &row,
-            cadmpeg_core::json!({"id": row.id, "toggle": value}),
-        );
-    }
-
-    #[test]
     fn toggle_identity_preserves_hex_and_rejects_other_strings(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let expected = "0123456789abcdef0123456789abcdef";

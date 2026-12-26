@@ -3,7 +3,6 @@
 //! come from stored carriers, never a tessellation or a collection of samples.
 use super::Mapping;
 
-/// Arithmetic roundoff units admitted before a root or discriminant is ambiguous.
 pub(super) const ROUNDOFF_FACTOR: f64 = 64.0;
 
 pub(super) fn roots(coefficients: &[f64]) -> Mapping<Vec<f64>> {

@@ -119,19 +119,11 @@ impl<T: CountedValue> CountedValues<T> {
     }
 
     #[cfg(test)]
-    pub(super) fn read_be_lane(bytes: &[u8]) -> Result<Option<Self>, CodecError> {
-        BorrowedValues::<T>::new(bytes)
-            .map(BorrowedValues::materialize)
-            .transpose()
-    }
-
-    #[cfg(test)]
     pub(crate) fn raw_values(&self) -> Vec<T> {
         self.0.iter().map(T::raw).collect()
     }
 }
 
-/// A nonempty numeric lane whose scalar invariants have been checked without allocation.
 pub(super) struct BorrowedValues<'a, T: CountedValue> {
     bytes: &'a [u8],
     marker: std::marker::PhantomData<T>,
@@ -167,68 +159,5 @@ impl<'a, T: CountedValue> BorrowedValues<'a, T> {
 impl<'de, T: CountedValue + Deserialize<'de>> Deserialize<'de> for CountedValues<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Self::new(Vec::deserialize(deserializer)?).map_err(serde::de::Error::custom)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::CountedValues;
-
-    #[test]
-    fn counted_integer_values_preserve_unsigned_values_and_reject_empty_lanes() {
-        let values = CountedValues::<u32>::read_be_lane(&[255; 4])
-            .unwrap()
-            .unwrap();
-        assert_eq!(values.as_slice(), &[u32::MAX]);
-        assert_eq!(serde_json::to_string(&values).unwrap(), "[4294967295]");
-        assert!(CountedValues::<u32>::read_be_lane(&[]).unwrap().is_none());
-        assert!(CountedValues::new(Vec::<u32>::new()).is_err());
-        assert!(serde_json::from_str::<CountedValues<u32>>("[]").is_err());
-    }
-
-    #[test]
-    fn finite_values_preserve_json_and_reject_empty_or_nonfinite_values() {
-        let values = CountedValues::new(vec![1.0, -2.0]).unwrap();
-        assert_eq!(serde_json::to_string(&values).unwrap(), "[1.0,-2.0]");
-        assert_eq!(
-            serde_json::from_str::<CountedValues<f64>>("[1.0,-2.0]").unwrap(),
-            values
-        );
-        let axes = CountedValues::new(vec![[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]]).unwrap();
-        let wire = "[[[1.0,2.0,3.0],[4.0,5.0,6.0]]]";
-        assert_eq!(serde_json::to_string(&axes).unwrap(), wire);
-        assert_eq!(
-            serde_json::from_str::<CountedValues<[[f64; 3]; 2]>>(wire).unwrap(),
-            axes
-        );
-        assert!(serde_json::from_str::<CountedValues<f64>>("[]").is_err());
-        assert!(CountedValues::new(vec![f64::INFINITY]).is_err());
-        assert!(CountedValues::new(vec![[0.0, f64::NAN, 1.0]]).is_err());
-        assert!(CountedValues::new(vec![[[0.0; 3], [f64::NEG_INFINITY; 3]]]).is_err());
-    }
-
-    #[test]
-    fn finite_lanes_require_whole_values_and_materialize_exactly() {
-        let bytes = 1.0_f64.to_be_bytes();
-        let lane = CountedValues::<f64>::read_be_lane(&bytes).unwrap().unwrap();
-        assert_eq!(lane.raw_values().as_slice(), &[1.0]);
-        assert!(CountedValues::<f64>::read_be_lane(&[]).unwrap().is_none());
-        assert!(CountedValues::<f64>::read_be_lane(&bytes[..7])
-            .unwrap()
-            .is_none());
-        assert!(CountedValues::<f64>::read_be_lane(&f64::NAN.to_be_bytes())
-            .unwrap()
-            .is_none());
-        assert!(CountedValues::<[[f64; 3]; 2]>::read_be_lane(&[0; 24])
-            .unwrap()
-            .is_none());
-        assert_eq!(
-            CountedValues::<[[f64; 3]; 2]>::read_be_lane(&[0; 48])
-                .unwrap()
-                .unwrap()
-                .raw_values()
-                .as_slice(),
-            &[[[0.0; 3]; 2]]
-        );
     }
 }

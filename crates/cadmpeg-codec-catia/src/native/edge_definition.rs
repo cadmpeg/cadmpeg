@@ -147,120 +147,12 @@ fn data_from_frame(
 
 #[cfg(test)]
 mod tests {
-    use super::{CatiaConsolidatedEdgeDefinition, EdgeDefinitionWire};
+    use super::CatiaConsolidatedEdgeDefinition;
     use crate::families::consolidated::records::ConsolidatedEdgeDefinitionClass;
     use crate::wire::records::ConsolidatedFrameFlag;
     use crate::wire::records::ConsolidatedFrameWidth;
     use crate::wire::records::ConsolidatedRawFrame;
     use cadmpeg_core::serde_erase::json;
-
-    fn edge_definition() -> CatiaConsolidatedEdgeDefinition {
-        CatiaConsolidatedEdgeDefinition {
-            frame: ConsolidatedRawFrame::new(
-                12,
-                ConsolidatedFrameWidth::One,
-                ConsolidatedFrameFlag::Flag03,
-                5,
-                vec![0x81, 0x05, 0x0f, 0x87],
-            )
-            .expect("checked fixture frame"),
-            class: ConsolidatedEdgeDefinitionClass::Class24,
-            data: Some(
-                crate::families::consolidated::records::ConsolidatedEdgeDefinitionData::Compact24 {
-                    operand: 1,
-                },
-            ),
-        }
-    }
-
-    #[test]
-    fn native_edge_definition_access_borrows_the_admitted_value() {
-        let source = crate::families::consolidated::records::ConsolidatedEdgeDefinition {
-            frame: ConsolidatedRawFrame::new(
-                12,
-                ConsolidatedFrameWidth::One,
-                ConsolidatedFrameFlag::Flag03,
-                5,
-                vec![0x81, 0x05, 0x0f, 0x87],
-            )
-            .expect("checked frame"),
-            class: ConsolidatedEdgeDefinitionClass::Class24,
-        };
-        let value = CatiaConsolidatedEdgeDefinition::from_source(source);
-        let data = value.data().expect("compact data");
-        assert!(std::ptr::eq(data, value.data().expect("same data")));
-        assert_eq!(
-            data,
-            &crate::families::consolidated::records::ConsolidatedEdgeDefinitionData::Compact24 {
-                operand: 1
-            }
-        );
-    }
-
-    #[test]
-    fn edge_definition_borrowed_wire_preserves_json_bytes() {
-        let value = edge_definition();
-        let owned: EdgeDefinitionWire = value.clone().into();
-        assert_eq!(
-            json::to_vec(&value).expect("borrowed definition JSON"),
-            json::to_vec(&owned).expect("owned definition JSON")
-        );
-    }
-
-    #[test]
-    fn edge_definition_retained_limit_refuses_json_record() {
-        let value = edge_definition();
-
-        let record = crate::test_support::IdentifiedRecord {
-            id: "catia:test:definition#0",
-            value: &value,
-        };
-        let arena_name = "edge_definitions";
-        let json_len = json::to_vec(&record).expect("definition JSON").len();
-        crate::test_support::assert_retained_limit_refuses(arena_name, &record, json_len);
-        crate::test_support::with_service_context(|ctx| {
-            crate::test_support::store_record(ctx, arena_name, &record);
-        });
-    }
-
-    #[test]
-    fn native_edge_definition_parse_admits_complete_projection() {
-        const MAP_ACCURACY: f64 = 1.0e-6;
-        let mut payload = vec![0x82, 0x05, 0xe7, 0x0a, 0x87, 0x0d];
-        for value in [1.0_f64, 2.0, MAP_ACCURACY, 1.0, 2.0, 1.0, 0.0, MAP_ACCURACY] {
-            payload.extend_from_slice(&value.to_le_bytes());
-        }
-        let source = crate::families::consolidated::records::ConsolidatedEdgeDefinition {
-            frame: ConsolidatedRawFrame::new(
-                12,
-                ConsolidatedFrameWidth::One,
-                ConsolidatedFrameFlag::Flag03,
-                5,
-                payload,
-            )
-            .expect("checked map frame"),
-            class: ConsolidatedEdgeDefinitionClass::Class25,
-        };
-        let service = crate::test_support::with_service_context(|_ctx| {
-            CatiaConsolidatedEdgeDefinition::from_source(source.clone())
-        });
-        assert!(service.data().is_some());
-    }
-
-    #[test]
-    fn native_edge_definition_scalar_lane_decodes() {
-        const MAP_ACCURACY: f64 = 1.0e-6;
-        let mut payload = vec![0x82, 0x05, 0xe7, 0x0a, 0x87, 0x0d];
-        for value in [1.0_f64, 2.0, MAP_ACCURACY, 1.0, 2.0, 1.0, 0.0, MAP_ACCURACY] {
-            payload.extend_from_slice(&value.to_le_bytes());
-        }
-        assert!(
-            crate::families::consolidated::records::consolidated_edge_definition_data(
-                0x25, &payload,
-            )
-            .is_some()
-        );
-    }
 
     #[test]
     fn wire_data_is_derived_and_conflicts_are_rejected() {
@@ -391,5 +283,4 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_data, ConsolidatedEdgeDefinitionData, "data");

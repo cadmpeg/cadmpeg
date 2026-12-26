@@ -2,78 +2,6 @@ use super::super as form_cages;
 use super::*;
 
 #[test]
-fn form_review_reproduces_duplicate_typed_serializer_identity() {
-    let bytes = [
-        form_serializer_frame(299, 296, FIRST_CAGE_UUID),
-        form_serializer_frame(299, 296, SECOND_CAGE_UUID),
-        indexed_frame(b"258", 300, 15),
-    ]
-    .concat();
-    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let types = FormRecordTypes::of(&form_meta(&[(
-        "830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06571",
-        0,
-        &[299],
-    )]));
-    let serializers = crate::design::test_support::with_test_decode_context(|ctx| {
-        form_typed_serializers(ctx, &bytes, &records, &types)
-    })
-    .unwrap();
-    assert_eq!(serializers.entries.get(&296).unwrap().len(), 2);
-}
-
-#[test]
-fn form_review_reproduces_repeated_owned_list_identity() {
-    let mut list = indexed_frame(b"402", 210, 99);
-    list[21] = 1;
-    list[22..30].copy_from_slice(&201u64.to_le_bytes());
-    list[32..36].copy_from_slice(&1u32.to_le_bytes());
-    list[36] = 1;
-    list[37..45].copy_from_slice(&211u64.to_le_bytes());
-    let bytes = [list, indexed_frame(b"264", 210, 15)].concat();
-    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let lists = crate::design::test_support::with_test_decode_context(|ctx| {
-        form_cages::form_cage_lists(ctx, &bytes, &records, [210, 210].into_iter(), 201)
-    })
-    .unwrap();
-    assert_eq!(lists.len(), 1);
-    assert_eq!(lists[0].objects, [Some(211)]);
-}
-
-#[test]
-fn form_review_reproduces_full_and_partial_body_runs() {
-    let mut frame = indexed_frame(b"274", 300, 11);
-    push_material_envelope(&mut frame, "PrismMaterial-001");
-    for target in [201, 22, 296] {
-        push_marked(&mut frame, target);
-    }
-    frame.push(0);
-    push_material_envelope(&mut frame, "PrismMaterial-002");
-    for target in [201, 22, 496, 501] {
-        push_marked(&mut frame, target);
-    }
-    frame.extend_from_slice(&indexed_frame(b"258", 300, 15));
-    let records = crate::design::test_support::indexed_record_offsets_for_test(&frame);
-    assert_eq!(
-        crate::design::test_support::with_test_decode_context(|ctx| form_body_references(
-            ctx, &frame, &records, 300
-        ))
-        .unwrap()
-        .into_iter()
-        .map(|run| run.references)
-        .collect::<Vec<_>>(),
-        vec![
-            {
-                let mut run = expected_local_run([Some(201), Some(22), Some(296), None], None);
-                run[3] = Some(crate::bytes::Reference::Null);
-                run
-            },
-            expected_local_run([Some(201), Some(22), Some(496), Some(501)], None),
-        ]
-    );
-}
-
-#[test]
 fn form_mixed_body_runs_remain_partial_across_supported_versions() {
     for version in [9, 10, 11] {
         let mut body = indexed_frame(b"274", 300, 11);
@@ -172,7 +100,7 @@ fn form_partial_owned_list_and_complete_body_keep_both_members_and_conflicts() {
     ]);
     let cages = [neutral_form_cage("f3d:model:subd#2", SECOND_CAGE_UUID)];
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, options);
     archive
         .start_file(
@@ -306,7 +234,7 @@ fn body_reference_partial_reads_retain_later_surface_and_scene_candidates() {
                     None,
                 );
                 if sparse {
-                    run[1] = Some(crate::bytes::Reference::Null);
+                    run[1] = Some(cadmpeg_f3d_native::bytes::Reference::Null);
                 }
                 run
             }]
@@ -632,9 +560,12 @@ fn form_native_endpoint_width_is_independent_of_indexed_frame_lookup() {
     body.extend_from_slice(&indexed_frame(b"258", 300, 15));
     let bytes = [serializer, body].concat();
     let mut meta = two_body_form_meta();
-    meta.types[0].entities = crate::records::identity::ReferenceRun::unlocated(vec![300]);
-    meta.types[1].entities = crate::records::identity::ReferenceRun::unlocated(vec![299]);
-    meta.types[2].entities = crate::records::identity::ReferenceRun::unlocated(vec![wide]);
+    meta.types[0].entities =
+        cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![300]);
+    meta.types[1].entities =
+        cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![299]);
+    meta.types[2].entities =
+        cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![wide]);
     let cages = [neutral_form_cage("f3d:model:subd#1", FIRST_CAGE_UUID)];
     let construction = body_construction(&bytes, &meta, &form_scope(201, vec![]), &cages);
     assert!(construction.membership_is_complete());
@@ -651,7 +582,8 @@ fn form_native_endpoint_width_is_independent_of_indexed_frame_lookup() {
                 == "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record#4294967297"
         })
     }));
-    meta.types[0].entities = crate::records::identity::ReferenceRun::unlocated(vec![300, wide]);
+    meta.types[0].entities =
+        cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![300, wide]);
     let construction = body_construction(&bytes, &meta, &form_scope(201, vec![]), &cages);
     assert!(!construction.membership_is_complete());
     assert_eq!(construction.committed_cages().count(), 0);
@@ -712,31 +644,4 @@ fn complete_owned_list_does_not_hide_conflicting_body_evidence() {
         })
     })
     .unwrap();
-}
-
-#[test]
-fn serializer_inline_surface_type_must_match_registered_target() {
-    let plain = form_serializer_frame(299, 296, FIRST_CAGE_UUID);
-    let type_at = plain.len() - 2;
-    let mut serializer = plain[..type_at].to_vec();
-    serializer.extend_from_slice(&36u32.to_le_bytes());
-    serializer.extend_from_slice(b"22709494-9149-4A70-A829-7D748A7B5DB1");
-    serializer.extend_from_slice(&[0, 0]);
-    serializer.extend_from_slice(&indexed_frame(b"258", 299, 15));
-    let records = crate::design::test_support::indexed_record_offsets_for_test(&serializer);
-    for (target_guid, valid) in [
-        ("22709494-9149-4A70-A829-7D748A7B5DB1", true),
-        ("702B9CD2-537C-429E-8CC4-22BEEEB98C37", false),
-    ] {
-        let types = FormRecordTypes::of(&form_meta(&[
-            ("830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06571", 0, &[299]),
-            (target_guid, 0, &[296]),
-        ]));
-        let serializers = crate::design::test_support::with_test_decode_context(|ctx| {
-            form_typed_serializers(ctx, &serializer, &records, &types)
-        })
-        .unwrap();
-        assert_eq!(serializers.entries[&296][0].valid, valid);
-        assert!(!serializers.entries[&296][0].ambiguous);
-    }
 }

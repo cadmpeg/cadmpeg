@@ -219,9 +219,6 @@ fn weight_rules_admit_a_signed_nonzero_weight_in_every_nurbs_carrier() {
         polar
     );
 
-    // A weight travels in its pole row, so a weight list beside the poles is
-    // an unknown key and a zero weight is refused at the pole's own scalar
-    // mint.
     let mut wire = json::to_value(&curve).unwrap();
     wire["weights"] = cadmpeg_core::json!([0.0, 1.0]);
     assert!(json::from_value::<NurbsCurve>(wire).is_err());

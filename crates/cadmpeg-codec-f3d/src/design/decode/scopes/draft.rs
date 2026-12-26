@@ -7,28 +7,53 @@ use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::relaxed_guid_end;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::ids::native_stream;
 use crate::layout::draft_operation_prefix as prefix;
 use crate::layout::draft_parting_group_suffix as suffix;
 use crate::layout::draft_parting_prefix as parting_prefix;
+use crate::layout::draft_version_2_prefix as version_2;
+use crate::layout::draft_version_4_prefix as version_4;
+use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::direct_face::DesignDraftFlags;
-use crate::records::feature::direct_face::DesignDraftOperation;
-use crate::records::feature::direct_face::DesignDraftParting;
-use crate::records::feature::direct_face::DesignDraftTwoSided;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
-use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::{
+    local_reference_target, typed_local_reference_target, TYPED_LOCAL_REFERENCE_LEN,
+};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::direct_face::DesignDraftFlags;
+use cadmpeg_f3d_native::records::feature::direct_face::DesignDraftOperation;
+use cadmpeg_f3d_native::records::feature::direct_face::DesignDraftParting;
+use cadmpeg_f3d_native::records::feature::direct_face::DesignDraftTwoSided;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::scalar::FiniteReal;
 
 const MODE_SINGLE_ANGLE: u32 = 1;
+
+/// The type versions of a `Draft` scope whose prologue names one anchor group
+/// and no parting tool.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NeutralPrologue {
+    Version2,
+    Version4,
+}
+
+impl NeutralPrologue {
+    fn of(type_version: Option<u32>) -> Option<Self> {
+        match type_version? {
+            2 => Some(Self::Version2),
+            4 => Some(Self::Version4),
+            _ => None,
+        }
+    }
+}
 
 pub(super) fn exact_draft_operation_with_owners(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
+    type_version: Option<u32>,
     parameter_owners: &[DesignParameterOwner],
 ) -> Option<DesignDraftOperation> {
     // The frame is variable-length and carries six or more references, so no
@@ -84,16 +109,18 @@ pub(super) fn exact_draft_operation_with_owners(
     if angle_ordinal != 0 || opposite_ordinal != 1 {
         return None;
     }
+    let prologue = NeutralPrologue::of(type_version);
     let flags = draft_flags(
         bytes,
         scope,
-        angle_record_index,
-        opposite_angle_record_index,
+        prologue,
+        [angle_record_index, opposite_angle_record_index],
     )
     .ok()?;
+    let ignores_opposite = prologue.is_some() && flags.is_some();
     let opposite_angle = match flags.and_then(|flags| flags.two_sided) {
         _ if flags.is_some_and(|flags| flags.parting.is_some()) => Some(opposite),
-        None if opposite.get() == 0.0 => None,
+        None if ignores_opposite || opposite.get() == 0.0 => None,
         Some(DesignDraftTwoSided::TwoAngles) => Some(opposite),
         Some(DesignDraftTwoSided::Symmetric) if opposite == angle => Some(opposite),
         _ => return None,
@@ -112,22 +139,34 @@ pub(super) fn exact_draft_operation_with_owners(
 fn draft_flags(
     bytes: &[u8],
     scope: &DesignParameterScope,
-    angle_record_index: u32,
-    opposite_angle_record_index: u32,
+    prologue: Option<NeutralPrologue>,
+    lanes: [u32; 2],
 ) -> Result<Option<DesignDraftFlags>, ()> {
+    let [angle_record_index, opposite_angle_record_index] = lanes;
     let start = usize::try_from(scope.byte_offset()).map_err(|_| ())?;
     let length = usize::try_from(scope.frame_length()).map_err(|_| ())?;
     let end = start.checked_add(length).ok_or(())?.min(bytes.len());
     let frame = bytes.get(start..end).ok_or(())?;
+    let property_block = match frame.get(prefix::PROPERTY_PRESENCE) {
+        Some(0) => 0,
+        Some(1) if View::u32_le_at(frame, prefix::PROPERTY_PRESENCE + 1) == Some(0) => 4,
+        _ => return Ok(None),
+    };
+    if frame.get(prefix::ZERO_RUN_9..prefix::PROPERTY_PRESENCE) != Some(&[0; 9]) {
+        return Ok(None);
+    }
+    let frame = frame.get(property_block..).ok_or(())?;
+    if let Some(prologue) = prologue {
+        return Ok(neutral_flags(frame, scope, prologue, lanes));
+    }
     let Some(form @ 1..=3) = View::u32_le_at(frame, prefix::ANCHOR_KIND) else {
         return Ok(None);
     };
-    let names_lanes = frame.get(prefix::ZERO_RUN_10..prefix::FORM) == Some(&[0; 10])
-        && View::u32_le_at(frame, prefix::FORM).is_some_and(|direction| {
-            direction == prefix::FORM_VALUE
-                || (form == DesignDraftParting::MOVING_LINE && matches!(direction, 1 | 2))
-        })
-        && marked_record_reference(frame, prefix::ANGLE_REFERENCE) == Some(angle_record_index)
+    let names_lanes = View::u32_le_at(frame, prefix::FORM).is_some_and(|direction| {
+        direction == prefix::FORM_VALUE
+            || (form == DesignDraftParting::MOVING_LINE && matches!(direction, 1 | 2))
+    }) && marked_record_reference(frame, prefix::ANGLE_REFERENCE)
+        == Some(angle_record_index)
         && marked_record_reference(frame, prefix::OPPOSITE_ANGLE_REFERENCE)
             == Some(opposite_angle_record_index);
     if !names_lanes {
@@ -141,7 +180,7 @@ fn draft_flags(
     let mode = View::u32_le_at(frame, prefix::MODE).ok_or(())?;
     if form != 1 {
         return Ok(
-            parting_groups(frame, scope, form, mode).and_then(|parting| {
+            parting_groups(frame, property_block, scope, form, mode).and_then(|parting| {
                 Some(DesignDraftFlags {
                     flipped: flag(prefix::FLIPPED)?,
                     tangent_chain: flag(prefix::TANGENT_CHAIN)?,
@@ -165,8 +204,105 @@ fn draft_flags(
     }))
 }
 
+/// The flags of a prologue of type version 2 or 4. `frame` starts so that it
+/// holds each field at its offset without a property block.
+fn neutral_flags(
+    frame: &[u8],
+    scope: &DesignParameterScope,
+    prologue: NeutralPrologue,
+    lanes: [u32; 2],
+) -> Option<DesignDraftFlags> {
+    let flag = |offset| match frame.get(offset) {
+        Some(0) => Some(false),
+        Some(1) => Some(true),
+        _ => None,
+    };
+    let zeros = |at: usize, count: usize| {
+        frame
+            .get(at..at + count)
+            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
+    };
+    let (flipped, tangent_at, mode_at, lanes_at, [before_anchor, after_anchor]) = match prologue {
+        NeutralPrologue::Version2 => (
+            flag(version_2::FLIPPED)?,
+            version_2::TANGENT_CHAIN,
+            version_2::MODE,
+            version_2::LEN,
+            [1, 0],
+        ),
+        NeutralPrologue::Version4
+            if zeros(version_4::ZERO_BYTE, 1)
+                && View::u32_le_at(frame, version_4::CONSTANT_ONE) == Some(1)
+                && zeros(version_4::ZERO_RUN_2, 2) =>
+        {
+            (
+                false,
+                version_4::TANGENT_CHAIN,
+                version_4::MODE,
+                version_4::LEN,
+                [2, 1],
+            )
+        }
+        NeutralPrologue::Version4 => return None,
+    };
+    let tangent_chain = flag(tangent_at)?;
+    let two_sided = match View::u32_le_at(frame, mode_at)? {
+        MODE_SINGLE_ANGLE => None,
+        mode => Some(DesignDraftTwoSided::try_from(mode).ok()?),
+    };
+    let typed = typed_local_reference_target(frame, lanes_at).is_some();
+    let width = if typed {
+        TYPED_LOCAL_REFERENCE_LEN
+    } else {
+        MARKED_REFERENCE_LEN
+    };
+    let reference = |at| local_reference_target(frame, at, typed);
+    let zeros_at = lanes_at + 2 * width + 2 * size_of::<f64>();
+    let anchor_at = zeros_at + before_anchor;
+    let one_at = anchor_at + width + after_anchor;
+    let anchor = reference(anchor_at)?;
+    let faces = reference(one_at + size_of::<u32>())?;
+    let owned = |record: u32| {
+        scope
+            .reference_members()
+            .values()
+            .any(|member| *member == record)
+    };
+    (lanes.map(Some) == [reference(lanes_at), reference(lanes_at + width)]
+        && zeros(zeros_at, before_anchor)
+        && zeros(anchor_at + width, after_anchor)
+        && View::u32_le_at(frame, one_at) == Some(1)
+        && anchor != faces
+        && owned(anchor)
+        && owned(faces))
+    .then_some(DesignDraftFlags {
+        flipped,
+        tangent_chain,
+        two_sided,
+        parting: None,
+    })
+}
+
+/// The loss of a `Draft` of type version 2 or 4 that sets a control whose
+/// meaning is taken from the later versions.
+pub(super) fn earlier_draft_control_loss(
+    scope: &DesignParameterScope,
+    type_version: Option<u32>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    NeutralPrologue::of(type_version)?;
+    let version = type_version?;
+    let flags = scope.draft_operation()?.flags?;
+    (flags.flipped || flags.two_sided.is_some()).then(|| {
+        F3dLossCode::DraftEarlierControlAssumed.note(format!(
+            "Draft scope {} has a scope type of version {version}; its flipped Boolean and its mode are read as in version 5 (DR-4996).",
+            scope.id
+        ))
+    })
+}
+
 fn parting_groups(
     frame: &[u8],
+    property_block: usize,
     scope: &DesignParameterScope,
     form: u32,
     mode: u32,
@@ -177,7 +313,7 @@ fn parting_groups(
             .checked_sub(scope.byte_offset())?,
     )
     .ok()?;
-    let bytes = frame.get(..count_at)?;
+    let bytes = frame.get(..count_at.checked_sub(property_block)?)?;
     let prefix_scalars = [
         FiniteReal::new(View::f64_le_at(bytes, parting_prefix::FIRST_SCALAR)?)?,
         FiniteReal::new(View::f64_le_at(bytes, parting_prefix::SECOND_SCALAR)?)?,
@@ -196,7 +332,9 @@ fn parting_groups(
                 .any(|member| *member == value))
         .then_some(Located {
             value,
-            offset: scope.byte_offset().checked_add(u64_from_index(offset))?,
+            offset: scope
+                .byte_offset()
+                .checked_add(u64_from_index(property_block.checked_add(offset)?))?,
         })
     };
     // A reference to record 0 is no reference, so u32 one here is the word that

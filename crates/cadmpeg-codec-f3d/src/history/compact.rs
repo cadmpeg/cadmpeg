@@ -2,15 +2,18 @@
 //! Read a history into its state headers, ordered changes and revision table.
 //! The writer reads the full child records from the source image on demand.
 
-use super::{delta_state_from_header, delta_state_record_id, state_header, HistoryFraming};
-use crate::history_records::AsmDeltaState;
+use super::state_at;
 use cadmpeg_asm::history::{
-    frame_state_records, snapshot_revision_ids, walk_bulletin_boards, BulletinBoardItem,
-    DeltaStateHeader, DeltaStateHeaderRead, DeltaStateView, StateRecords,
+    frame_state_records, snapshot_revision_ids, BulletinBoardItem, DeltaStateHeader,
+    DeltaStateView, StateRecords,
 };
 use cadmpeg_asm::kernel_header::RefWidth;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, Forked};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::framing::{
+    delta_state_from_header, delta_state_record_id, HistoryFraming,
+};
+use cadmpeg_f3d_native::history_records::AsmDeltaState;
 
 pub(super) struct Compact {
     pub headers: Vec<AsmDeltaState>,
@@ -20,7 +23,10 @@ pub(super) struct Compact {
     pub edges: Vec<(u64, u64)>,
     pub active_count: Option<usize>,
     pub revisions: Vec<i64>,
-    pub prefetched_prefix: Option<Vec<cadmpeg_asm::sab::Record>>,
+    /// The active records framed on a fork beside the state spans. The fork
+    /// commits only where [`Compact::archive`] reads the archive: a serial
+    /// read charges the active records there and nowhere else.
+    active_prefix: Option<Forked<Vec<cadmpeg_asm::sab::Record>>>,
 }
 
 struct Span {
@@ -37,31 +43,22 @@ fn span(
     offsets: &[usize],
     ordinal: usize,
 ) -> Result<Option<Span>, CodecError> {
-    let offset = offsets[ordinal];
-    let header = match state_header(bytes, offset, width) {
-        DeltaStateHeaderRead::Framed(header) => header,
-        DeltaStateHeaderRead::Unframed => return Ok(None),
-        DeltaStateHeaderRead::Invalid => {
-            return Err(CodecError::malformed(format_args!(
-                "the ASM delta_state record at byte {offset} of {stream} has a missing or mistagged header integer"
-            )));
-        }
-    };
     let mut changes = Vec::new();
-    let end = walk_bulletin_boards(bytes, header.body_start, width, |item| {
+    let Some((header, end)) = state_at(bytes, offsets[ordinal], stream, width, |item| {
         if let BulletinBoardItem::Change { kind, .. } = item {
             changes.push(kind);
         }
-    }).ok_or_else(|| CodecError::malformed(format_args!(
-        "the bulletin boards of the ASM delta_state record at byte {offset} of {stream} do not frame"
-    )))?;
+    })?
+    else {
+        return Ok(None);
+    };
     Ok(Some(Span {
         header,
         view: DeltaStateView {
             state_id: header.state_id,
             node_index: header.node_index,
-            previous_ref: (header.previous >= 0).then_some(header.previous),
-            next_ref: (header.next >= 0).then_some(header.next),
+            previous_ref: header.previous_ref(),
+            next_ref: header.next_ref(),
             changes,
             records: Vec::new(),
         },
@@ -84,7 +81,7 @@ pub(super) fn read_states_compact(
     };
     let mut spans = Vec::with_capacity(offsets.len());
     let mut committed = 0;
-    let mut prefetched_prefix = None;
+    let mut active_prefix = None;
     if workers > 1 && offsets.len() >= 16 && bytes.len() >= 256 << 10 {
         let indices = (0..offsets.len()).collect::<Vec<_>>();
         let active_range = cadmpeg_asm::asm_header::record_stream_start(bytes).map(|start| {
@@ -93,7 +90,8 @@ pub(super) fn read_states_compact(
         });
         let beside = active_range.map(|(start, limit)| {
             move |local: &DecodeContext<'_>| {
-                cadmpeg_asm::sab::frame(local, bytes, start, limit, width, None).ok()
+                cadmpeg_asm::sab::frame_parallel(local, bytes, start, limit, width, None, workers)
+                    .ok()
             }
         });
         let (forks, active_fork) = ctx.fork_each_beside(
@@ -110,16 +108,13 @@ pub(super) fn read_states_compact(
             committed += 1;
         }
         if committed == offsets.len() {
-            if let Some(active_fork) = active_fork {
-                if ctx.commit_fork(&active_fork) {
-                    prefetched_prefix = Some(active_fork.value);
-                }
-            }
+            active_prefix = active_fork;
         }
     }
     for ordinal in committed..offsets.len() {
         spans.extend(read(ctx, &ordinal)?);
     }
+    let history_id = framing.history_id(stream);
     let mut headers = Vec::new();
     let mut views = Vec::with_capacity(spans.len());
     let mut frames = Vec::with_capacity(spans.len());
@@ -137,8 +132,8 @@ pub(super) fn read_states_compact(
         if bind {
             headers.push(delta_state_from_header(
                 header,
-                delta_state_record_id(&header, stream),
-                &framing.history_id,
+                delta_state_record_id(header.offset, stream),
+                &history_id,
                 Vec::new(),
                 Vec::new(),
             ));
@@ -199,7 +194,7 @@ pub(super) fn read_states_compact(
         edges,
         active_count,
         revisions: ids.into_iter().flatten().collect(),
-        prefetched_prefix,
+        active_prefix,
     })
 }
 
@@ -209,7 +204,12 @@ impl Compact {
         ctx: &DecodeContext<'_>,
         bytes: &[u8],
         width: RefWidth,
-    ) -> Result<Option<crate::history_records::CachedRecordArchive>, CodecError> {
+    ) -> Result<Option<cadmpeg_f3d_native::history_records::CachedRecordArchive>, CodecError> {
+        let active_prefix = self
+            .active_prefix
+            .take()
+            .filter(|fork| ctx.commit_fork(fork))
+            .map(|fork| fork.value);
         let Some(records) = cadmpeg_asm::history::dense_record_archive_with_prefix(
             ctx,
             bytes,
@@ -217,7 +217,7 @@ impl Compact {
             &self.views,
             std::mem::take(&mut self.frames),
             (self.active_count, self.revisions.len()),
-            self.prefetched_prefix.take(),
+            active_prefix,
         )?
         else {
             return Ok(None);
@@ -228,12 +228,17 @@ impl Compact {
             .with_save_format_version(version);
         let active_count = i64::try_from(records.len() - self.revisions.len())
             .map_err(|_| CodecError::malformed("active revision count exceeds i64"))?;
-        Ok(Some(crate::history_records::CachedRecordArchive {
-            archive: crate::history_records::archive::HistoricalRecordArchive::from_rows(records),
-            active_count,
-            archived_ids: std::mem::take(&mut self.revisions),
-            subtypes,
-        }))
+        Ok(Some(
+            cadmpeg_f3d_native::history_records::CachedRecordArchive {
+                archive:
+                    cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive::from_rows(
+                        records,
+                    ),
+                active_count,
+                archived_ids: std::mem::take(&mut self.revisions),
+                subtypes,
+            },
+        ))
     }
 }
 
@@ -241,6 +246,92 @@ impl Compact {
 mod tests {
     use super::*;
     use crate::test_support::{history_stream::DesignScale, with_decode_context};
+
+    /// A history long and large enough that a read on several workers frames
+    /// the active records on a fork beside the state spans.
+    fn prefetched_history(stated: bool) -> Vec<u8> {
+        const MARKER: &[u8] = b"\x0d\x0bdelta_state";
+        const HEADER: usize = 8 * (1 + size_of::<i64>());
+        let mut bytes = DesignScale {
+            states: 24,
+            bodies: 24,
+            faces_per_body: 16,
+            updates_per_state: 2,
+        }
+        .history_smbh();
+        if !stated {
+            let markers = bytes
+                .windows(MARKER.len())
+                .enumerate()
+                .filter(|(_, window)| *window == MARKER)
+                .map(|(at, _)| at + MARKER.len() + HEADER)
+                .collect::<Vec<_>>();
+            assert_eq!(markers.len(), 24);
+            for body in markers {
+                assert_eq!(bytes[body], 0x0b, "the state body marker");
+                bytes[body] = 0x0a;
+            }
+        }
+        let framing = HistoryFraming::scan(&bytes, 0);
+        assert!(framing.delta_offsets.len() >= 16 && bytes.len() >= 256 << 10);
+        bytes
+    }
+
+    #[test]
+    fn the_active_records_framed_beside_the_states_charge_only_where_the_archive_is_read() {
+        let width = RefWidth::Eight;
+        for stated in [true, false] {
+            let bytes = prefetched_history(stated);
+            let bound = |workers| {
+                with_decode_context(|ctx| {
+                    let work = cadmpeg_core::decode::WorkBudget::new(usize::MAX);
+                    let mut retained = 0;
+                    let history = super::super::decode_framed(
+                        ctx,
+                        &bytes,
+                        "test",
+                        width,
+                        0,
+                        &mut super::super::BindingBudget {
+                            retained: &mut retained,
+                            work: &work,
+                            pool: None,
+                            workers,
+                        },
+                    )
+                    .expect("the history frames");
+                    let read = history
+                        .map(|history| (history.binding_budget_exceeded, history.states().len()));
+                    (read, ctx.usage(), ctx.resource_refusal())
+                })
+            };
+            let unbound = |workers| {
+                with_decode_context(|ctx| {
+                    let read = super::super::decode_unbound(ctx, &bytes, "test", width, 0, workers)
+                        .expect("the history frames")
+                        .map(|(views, archive)| {
+                            (views.len(), archive.active_count, archive.archived_ids)
+                        });
+                    (read, ctx.usage(), ctx.resource_refusal())
+                })
+            };
+            let serial = bound(1);
+            match &serial.0 {
+                Some((skipped, states)) => assert!(*skipped && *states == 24),
+                None => assert!(!stated),
+            }
+            let serial_unbound = unbound(1);
+            assert_eq!(serial_unbound.0.is_some(), stated);
+            for workers in [2, 16] {
+                assert_eq!(bound(workers), serial, "{workers} workers, stated {stated}");
+                assert_eq!(
+                    unbound(workers),
+                    serial_unbound,
+                    "{workers} workers, stated {stated}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn parallel_spans_match_the_writer_and_charge_in_source_order() {
@@ -256,7 +347,7 @@ mod tests {
         );
         let stream = "test";
         let width = RefWidth::Eight;
-        let framing = HistoryFraming::scan(&bytes, stream);
+        let framing = HistoryFraming::scan(&bytes, 0);
         let (states, usage) = with_decode_context(|ctx| {
             let states =
                 super::super::read_states(ctx, &bytes, stream, width, &framing, None).unwrap();

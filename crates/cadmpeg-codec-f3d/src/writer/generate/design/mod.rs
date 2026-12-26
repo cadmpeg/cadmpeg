@@ -46,68 +46,63 @@ mod types;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::CodecError;
-
 use cadmpeg_core::decode::ResourceLimits;
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::lowering::{lowering_report, FreezeCut};
 use cadmpeg_ir::codec::write::{
-    evaluation_missing, evaluation_stale, ArenaDisposition, DesignArenaDispositions,
-    MissingStateForm,
+    evaluation_missing, evaluation_stale, value_unwritable, ArenaDisposition,
+    DesignArenaDispositions, MissingStateForm,
 };
 use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
-use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
-use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
+use cadmpeg_ir::design::edit::state_view::{ResolvedState, StateResolutionError};
+use cadmpeg_ir::design::evaluation::{CurrentState, Evaluation, EvaluationStatus};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
 use cadmpeg_ir::design::names::TopoName;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::parameter::ParameterOwner;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::StepRef;
+use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::presentation::GeneratedDesignRegistry;
 use super::records::ParameterRecords;
 use super::reduce::named_loss;
 use crate::loss::F3dLossCode;
-use crate::native::F3dNative;
 use base_feature::BaseFeaturePlan;
+use cadmpeg_f3d_native::native::F3dNative;
 use frames::DesignRecords;
 use item::{Decision, Item, Run};
 use parameters::ParameterPlan;
 use sketch::SketchPlan;
 
-/// The smallest linear tolerance a dimension is checked with, in mm: the
-/// decoder's linear resolution.
 const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
-/// Millimetres per Fusion length unit (cm).
 const MM_PER_CM: f64 = 10.0;
 
 #[cfg(test)]
 thread_local! {
-    /// The number of next attempts that write the design scope on this
-    /// thread and fail in the design module.
     static FAIL_NEXT_PLAN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
 thread_local! {
-    /// Makes each plan on this thread fail where its fallback ends the
-    /// history-true run at a feature.
     static FAIL_ENDED_PLANS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
 thread_local! {
-    /// Makes the next attempt that writes a `Sketch` item on this thread
-    /// fail in the sketch records.
     static FAIL_NEXT_SKETCHES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The failure [`FAIL_NEXT_SKETCHES`] requests, once.
 #[cfg(test)]
 fn requested_sketch_failure() -> Option<cadmpeg_core::CodecError> {
     FAIL_NEXT_SKETCHES
@@ -119,12 +114,9 @@ fn requested_sketch_failure() -> Option<cadmpeg_core::CodecError> {
 
 #[cfg(test)]
 thread_local! {
-    /// Makes the next attempt that writes a construction plane on this
-    /// thread fail in the plane records.
     static FAIL_NEXT_PLANES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The failure [`FAIL_NEXT_PLANES`] requests, once.
 #[cfg(test)]
 fn requested_plane_failure() -> Option<cadmpeg_core::CodecError> {
     FAIL_NEXT_PLANES.with(|fail| fail.replace(false)).then(|| {
@@ -134,12 +126,9 @@ fn requested_plane_failure() -> Option<cadmpeg_core::CodecError> {
 
 #[cfg(test)]
 thread_local! {
-    /// Makes the next attempt that writes a sketch dimension on this thread
-    /// fail in the dimension records.
     static FAIL_NEXT_DIMENSIONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The failure [`FAIL_NEXT_DIMENSIONS`] requests, once.
 #[cfg(test)]
 fn requested_dimension_failure() -> Option<cadmpeg_core::CodecError> {
     FAIL_NEXT_DIMENSIONS
@@ -153,23 +142,15 @@ fn requested_dimension_failure() -> Option<cadmpeg_core::CodecError> {
 
 #[cfg(test)]
 thread_local! {
-    /// Makes the next attempt that writes the history of a geometry item on
-    /// this thread find the last item's result body unwritten.
     static HIDE_NEXT_RESULT_BODY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
 thread_local! {
-    /// The identities whose records fail to write in every attempt on this
-    /// thread: a feature, plane or constraint; `rolled {feature}` for the
-    /// rolled-back item of a feature; `body of {feature}` and
-    /// `rolled body of {feature}` for the bodies of its item in either form.
     static FAIL_RECORDS: std::cell::RefCell<BTreeSet<String>> =
         const { std::cell::RefCell::new(BTreeSet::new()) };
 }
 
-/// `written` without the result body of the last of `items` where
-/// [`HIDE_NEXT_RESULT_BODY`] requests it, once.
 #[cfg(test)]
 fn hide_requested_body<'a>(written: Vec<&'a BodyId>, items: &[Item<'_>]) -> Vec<&'a BodyId> {
     let Some(hidden) = items.last().and_then(Item::body) else {
@@ -181,7 +162,6 @@ fn hide_requested_body<'a>(written: Vec<&'a BodyId>, items: &[Item<'_>]) -> Vec<
     written.into_iter().filter(|body| *body != hidden).collect()
 }
 
-/// The failure [`FAIL_RECORDS`] requests for the records of `id`.
 #[cfg(test)]
 fn requested_record_failure(id: &impl std::fmt::Display) -> Option<cadmpeg_core::CodecError> {
     let id = id.to_string();
@@ -194,7 +174,6 @@ fn requested_record_failure(id: &impl std::fmt::Display) -> Option<cadmpeg_core:
         })
 }
 
-/// The failure [`FAIL_NEXT_PLAN`] requests, once per requested attempt.
 #[cfg(test)]
 pub(super) fn requested_test_failure() -> Option<cadmpeg_core::CodecError> {
     FAIL_NEXT_PLAN.with(|fail| {
@@ -206,8 +185,6 @@ pub(super) fn requested_test_failure() -> Option<cadmpeg_core::CodecError> {
     })
 }
 
-/// The design arenas where the design is dropped: [`dropped_records`]
-/// charges each of their records.
 pub(super) const DROPPED: DesignArenaDispositions = DesignArenaDispositions {
     scopes: ArenaDisposition::Dropped,
     containers: ArenaDisposition::Dropped,
@@ -217,17 +194,11 @@ pub(super) const DROPPED: DesignArenaDispositions = DesignArenaDispositions {
     ..DesignArenaDispositions::uniform(ArenaDisposition::Omitted)
 };
 
-/// A part of the design scope's form the writer drops after a failure with
-/// it, in the order it drops them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Part {
-    /// The sketch dimensions: their parameters stay user parameters.
     Dimensions,
-    /// The geometry item: the Base Feature holds its feature.
     Item,
-    /// The `WorkPlane` items and the `Sketch` items on them.
     Planes,
-    /// The `Sketch` items.
     Sketches,
 }
 
@@ -235,27 +206,16 @@ impl Part {
     const ORDER: [Self; 4] = [Self::Dimensions, Self::Item, Self::Planes, Self::Sketches];
 }
 
-/// The records a failure to write the design scope names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Culprit {
-    /// The records of the geometry item of `feature`, rolled back after the
-    /// timeline marker or written with its state.
     Item { feature: FeatureId, rolled: bool },
-    /// The records of the `Sketch` item of the sketch.
     Sketch(SketchId),
-    /// The records of a `WorkPlane` item, with the sketches on it.
     Plane(Vec<SketchId>),
-    /// The records of the sketch dimension of the constraint.
     Dimension(SketchConstraintId),
-    /// The records of a part, where the failure names no one record of it.
     Part(Part),
-    /// The ASM history state of the item of the feature, or of every item
-    /// where it names none.
     History(Option<FeatureId>),
 }
 
-/// A failure to write the records of the design scope, and the records it
-/// names where the writer can drop them alone.
 #[derive(Debug)]
 pub(super) struct RecordFailure {
     pub(super) error: CodecError,
@@ -263,7 +223,6 @@ pub(super) struct RecordFailure {
 }
 
 impl RecordFailure {
-    /// The failure, naming `culprit` where it names no records yet.
     pub(super) fn or_named(self, culprit: impl FnOnce() -> Culprit) -> Self {
         Self {
             culprit: self.culprit.or_else(|| Some(culprit())),
@@ -281,41 +240,23 @@ impl From<CodecError> for RecordFailure {
     }
 }
 
-/// The parts and records the writer has dropped, each with the failure that
-/// dropped it.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Fallback {
     dropped: Vec<(Part, String)>,
-    /// The failure that dropped the geometry items written with their
-    /// states, where it names what failed.
     fault: Option<ItemFault>,
-    /// The features that end the run of the history-true form, each with
-    /// why the writer cannot write it with its state.
     ends: BTreeMap<FeatureId, String>,
-    /// The rolled-back items whose records the writer cannot write, each
-    /// with the failure.
     rolled: BTreeMap<FeatureId, String>,
-    /// The sketches the writer drops alone, each with why.
     sketches: BTreeMap<SketchId, String>,
-    /// The sketch dimensions whose records the writer cannot write, each
-    /// with the failure.
     dimensions: BTreeMap<SketchConstraintId, String>,
 }
 
-/// What failed where the geometry items written with their states are
-/// dropped. The rolled-back items commit no state and do not need them, so
-/// the writer still writes those.
 #[derive(Clone, Debug)]
 enum ItemFault {
-    /// The ASM history, with the feature whose state the failure concerns
-    /// where it names one.
     History(Option<FeatureId>),
-    /// The records of the item of the feature.
     Records(FeatureId),
 }
 
 impl Fallback {
-    /// Why `part` is dropped.
     fn reason(&self, part: Part) -> Option<&str> {
         self.dropped
             .iter()
@@ -323,13 +264,10 @@ impl Fallback {
             .map(|(_, reason)| reason.as_str())
     }
 
-    /// Whether the geometry items written with their states are dropped.
     pub(super) fn drops_items(&self) -> bool {
         self.reason(Part::Item).is_some()
     }
 
-    /// Why the geometry items are dropped, and the feature the failure
-    /// concerns where it names one.
     fn item_failure(&self) -> Option<(String, Option<&FeatureId>)> {
         let reason = self.reason(Part::Item)?;
         Some(match &self.fault {
@@ -339,22 +277,16 @@ impl Fallback {
         })
     }
 
-    /// Whether the writer writes no rolled-back item: the geometry items
-    /// are dropped for a failure that names no records.
     fn drops_rolled_items(&self) -> bool {
         self.reason(Part::Item).is_some() && self.fault.is_none()
     }
 
-    /// Why the writer writes no rolled-back item for `feature`, where its
-    /// records failed.
     fn rolled_failure(&self, feature: &FeatureId) -> Option<String> {
         self.rolled
             .get(feature)
             .map(|reason| records_reason(reason))
     }
 
-    /// Drop the records `culprit` names for `reason`. Returns whether the
-    /// writer had not dropped them yet.
     pub(super) fn drop_records(
         &mut self,
         target: &CadIr,
@@ -440,7 +372,7 @@ impl Fallback {
         if missing_states != MissingStateForm::HistoryTrue {
             return false;
         }
-        let Some(scope) = root_scope(target) else {
+        let Some(scope) = target.root_scope() else {
             return false;
         };
         let features = scope_features(target, scope);
@@ -452,8 +384,6 @@ impl Fallback {
         at < end && newly(&mut self.ends, feature, reason)
     }
 
-    /// Drop the geometry items written with their states for `reason`, a
-    /// failure of `fault`. Returns whether they were dropped.
     fn drop_items(
         &mut self,
         target: &CadIr,
@@ -468,9 +398,6 @@ impl Fallback {
         dropped
     }
 
-    /// Drop the first part in [`Part::ORDER`] not yet dropped that the
-    /// design of `target` in the form `missing_states` writes, for `reason`.
-    /// Returns whether a part was dropped.
     pub(super) fn drop_next(
         &mut self,
         target: &CadIr,
@@ -482,9 +409,6 @@ impl Fallback {
             .any(|part| self.drop_part(target, missing_states, part, reason))
     }
 
-    /// Drop `part` for `reason` where it is not yet dropped and the design
-    /// of `target` in the form `missing_states` writes it. Returns whether
-    /// it was dropped.
     fn drop_part(
         &mut self,
         target: &CadIr,
@@ -511,20 +435,11 @@ impl Fallback {
     }
 }
 
-/// What the writer writes of the root definition's design scope.
 pub(super) struct NeutralDesign<'a> {
     parameters: ParameterPlan,
     sketches: SketchPlan<'a>,
-    /// The scope's geometry features, written as timeline items with their
-    /// states in place of the Base Feature where the rows of [`item::plan`]
-    /// allow it.
     item: Decision<'a>,
-    /// The stateful features after the timeline marker, rolled back with
-    /// their definitions, in timeline order.
     rolled: Vec<Item<'a>>,
-    /// The position in `sketches.items` of the first `Sketch` item after the
-    /// timeline marker; `sketches.items.len()` where the marker stands after
-    /// the last item.
     marker: usize,
     base_feature: BaseFeaturePlan<'a>,
     /// Whether the design is the history-true form whose state at the
@@ -532,18 +447,13 @@ pub(super) struct NeutralDesign<'a> {
     /// B-rep stream (f3d.md §3.1, "Records of a design whose timeline holds
     /// no body").
     body_less: bool,
-    /// Whether the timeline marker stands before a feature of the scope:
-    /// the history-true form then differs from the geometry-true form.
     rolls_back: bool,
-    /// Whether the insertion history restates an evaluation of the scope.
     restates: bool,
+    timeline: Vec<(&'a Feature, Option<Vec<NonBlankString>>)>,
+    freeze: Option<FreezeCut>,
     losses: Vec<LossNote>,
 }
 
-/// The plan for the root definition's design scope in the form
-/// `missing_states`; `None` when the document holds none. Each part
-/// `fallback` drops is written in its fallback form and charged with the
-/// failure that dropped it.
 pub(super) fn plan<'a>(
     target: &'a CadIr,
     missing_states: MissingStateForm,
@@ -564,7 +474,7 @@ pub(super) fn plan_with_expressions<'a>(
             "a test failure of the design plan".into(),
         ));
     }
-    let Some(scope) = root_scope(target) else {
+    let Some(scope) = target.root_scope() else {
         return Ok(None);
     };
     let mut parameters = parameters::plan(target, &scope.definition, expressions);
@@ -600,8 +510,6 @@ pub(super) fn plan_with_expressions<'a>(
     }
     let mut rolled = features.len();
     let mut body_less = None;
-    // The feature the timeline marker stands before where the writer cannot
-    // write it with its state, and why.
     let mut cause = None;
     let item = if target.geometry.bodies.is_empty() {
         Decision::None
@@ -618,7 +526,7 @@ pub(super) fn plan_with_expressions<'a>(
             MissingStateForm::GeometryTrue => None,
             MissingStateForm::HistoryTrue => features
                 .iter()
-                .position(|feature| !target.is_stateless(feature, None).unwrap_or(false)),
+                .position(|feature| !is_stateless(target, feature)),
         };
         let mut decide = |run: Run<'a, '_>| {
             item::plan(
@@ -692,8 +600,6 @@ pub(super) fn plan_with_expressions<'a>(
                     && !sketches.planes.iter().any(|plane| plane.first == marker)
             }),
     });
-    // Why the writer writes `feature` without its state: the reason the run
-    // holds no body, or the reason the marker stands before it.
     let unstated = |feature: &FeatureId| {
         body_less
             .as_ref()
@@ -733,11 +639,10 @@ pub(super) fn plan_with_expressions<'a>(
         .iter()
         .map(|record| (&record.id, record))
         .collect::<BTreeMap<_, _>>();
+    let names = item_names(&sketches, item.items(), &rolled_items);
     let unwritten = features
         .iter()
-        .filter(|feature| {
-            !sketches.writes(feature) && !item.writes(feature) && !writes_rolled(feature)
-        })
+        .filter(|feature| !names.contains_key(*feature))
         .map(|feature| {
             let mut notes = Vec::new();
             let rolled_reason = rolled_reasons.get(*feature);
@@ -789,13 +694,51 @@ pub(super) fn plan_with_expressions<'a>(
         "writes these features after the timeline marker, rolled back with their definitions and without their states",
         features[rolled..]
             .iter()
-            .filter(|feature| sketches.writes(feature) || writes_rolled(feature))
+            .filter(|feature| names.contains_key(*feature))
             .map(|feature| match unstated(feature) {
                 Some(reason) => {
                     format!("{feature} (the writer writes it without its state: {reason})")
                 }
                 None => feature.to_string(),
             }),
+    ));
+    losses.extend(named_loss(
+        F3dLossCode::WriterDesignRecordOmitted,
+        "native option",
+        "the F3D Revolve item has no carrier for these options",
+        item.items()
+            .iter()
+            .chain(&rolled_items)
+            .filter_map(|item| records.get(item.feature()))
+            .flat_map(|record| match &record.definition.operation {
+                FeatureOperation::Revolve(revolve) => revolve
+                    .native_options
+                    .keys()
+                    .map(|name| format!("{} {name}", record.id))
+                    .collect(),
+                _ => Vec::new(),
+            }),
+    ));
+    losses.extend(named_loss(
+        F3dLossCode::WriterDesignRecordOmitted,
+        "direction or axis input",
+        "the document does not state the role of the input, so the item is built from the resolved value",
+        item.items()
+            .iter()
+            .chain(&rolled_items)
+            .filter_map(|item| records.get(item.feature()))
+            .flat_map(|record| item::unwritten_inputs(record)),
+    ));
+    losses.extend(value_unwritable(
+        "F3D",
+        "has no record for the Boolean tolerance and the removal of splitter boundaries of these \
+         features",
+        item.items()
+            .iter()
+            .chain(&rolled_items)
+            .filter_map(|item| records.get(item.feature()))
+            .filter(|record| record.treats_its_result())
+            .map(|record| record.id.as_str()),
     ));
     losses.extend(unwritten_records(
         target,
@@ -814,6 +757,20 @@ pub(super) fn plan_with_expressions<'a>(
         BTreeSet::new()
     };
     losses.extend(states(target, &restated));
+    let timeline = features
+        .iter()
+        .filter_map(|id| Some((*records.get(id)?, names.get(id).cloned())))
+        .collect::<Vec<_>>();
+    let freeze = if base_feature.has_item() && item.items().is_empty() {
+        let end = stated_rollback(target, scope, &features).unwrap_or(features.len());
+        let held = features[..end]
+            .iter()
+            .filter_map(|id| records.get(id))
+            .filter(|feature| !names.contains_key(&feature.id));
+        held_by_base_feature(target, held, &item)
+    } else {
+        None
+    };
     Ok(Some(NeutralDesign {
         parameters,
         sketches,
@@ -824,15 +781,78 @@ pub(super) fn plan_with_expressions<'a>(
         body_less: body_less.is_some(),
         rolls_back: written_marker.is_some(),
         restates: !restated.is_empty(),
+        timeline,
+        freeze,
         losses,
     }))
 }
 
-/// The stateful features at `positions` of `features`, the scope's features
-/// in timeline order, that the writer writes after the timeline marker with
-/// their definitions, with the reason for each it does not write. Their
-/// parameters take the source ordinals from `ordinal`, or `ordinal` names
-/// why no item is written.
+fn item_names<'a>(
+    sketches: &SketchPlan<'a>,
+    items: &[Item<'a>],
+    rolled: &[Item<'a>],
+) -> BTreeMap<&'a FeatureId, Vec<NonBlankString>> {
+    let geometry = || items.iter().chain(rolled);
+    let mut names = BTreeMap::<_, Vec<_>>::new();
+    for (position, planned) in sketches.items.iter().enumerate() {
+        if planned.kept && !geometry().any(|item| item.feature() == planned.owner) {
+            continue;
+        }
+        let name = planned.name.map_or_else(
+            || format!("{}{}", roster::sketches::FAMILY, position + 1),
+            str::to_owned,
+        );
+        names
+            .entry(planned.owner)
+            .or_default()
+            .extend(NonBlankString::new(name));
+    }
+    let mut counts = BTreeMap::<_, usize>::new();
+    for item in geometry() {
+        let family = item.family();
+        let count = counts.entry(family).or_default();
+        *count += 1;
+        names
+            .entry(item.feature())
+            .or_default()
+            .extend(NonBlankString::new(format!("{family}{count}")));
+    }
+    names
+}
+
+fn held_by_base_feature<'a>(
+    target: &CadIr,
+    held: impl Iterator<Item = &'a &'a Feature>,
+    decision: &Decision<'_>,
+) -> Option<FreezeCut> {
+    let frozen = held
+        .filter(|feature| {
+            !feature.definition.operation.places_occurrences() && !is_stateless(target, &feature.id)
+        })
+        .map(|feature| feature.id.clone())
+        .collect::<Vec<_>>();
+    let cause = match decision {
+        Decision::BaseFeature { cause, .. } => *cause,
+        Decision::None | Decision::Items(_) => None,
+    };
+    let trigger = cause
+        .or_else(|| {
+            frozen
+                .iter()
+                .find(|feature| item::carries(target, feature, true).is_err())
+        })
+        .or_else(|| frozen.first())?
+        .clone();
+    Some(FreezeCut {
+        targets: NonBlankString::new(base_feature::ITEM_NAME)
+            .into_iter()
+            .collect(),
+        trigger,
+        frozen,
+        downstream: Vec::new(),
+    })
+}
+
 fn rolled_back_items<'a>(
     target: &'a CadIr,
     scope: &'a DesignScope,
@@ -847,7 +867,7 @@ fn rolled_back_items<'a>(
     let mut ordinal = ordinal;
     for position in positions {
         let feature = &features[position];
-        if target.is_stateless(feature, None).unwrap_or(false) {
+        if is_stateless(target, feature) {
             continue;
         }
         let planned = ordinal.and_then(|next| {
@@ -869,8 +889,6 @@ fn rolled_back_items<'a>(
     (items, reasons)
 }
 
-/// Insert `value` at `key` where `map` holds no value there. Returns
-/// whether it did.
 fn newly<K: Ord + Clone>(map: &mut BTreeMap<K, String>, key: &K, value: String) -> bool {
     match map.entry(key.clone()) {
         std::collections::btree_map::Entry::Vacant(entry) => {
@@ -881,40 +899,27 @@ fn newly<K: Ord + Clone>(map: &mut BTreeMap<K, String>, key: &K, value: String) 
     }
 }
 
-/// Why the writer writes no item whose records failed with `reason`.
 fn records_reason(reason: &str) -> String {
     format!("the writer cannot write its records ({reason})")
 }
 
-/// Why the writer writes no state of an item whose ASM history failed with
-/// `reason`.
 fn history_reason(reason: &str) -> String {
     format!("the writer cannot write its history state ({reason})")
 }
 
-/// The first stateful feature of the root scope of `target` whose profile
-/// lies on `sketch`.
 fn first_item_on<'a>(target: &'a CadIr, sketch: &SketchId) -> Option<&'a FeatureId> {
-    let scope = root_scope(target)?;
+    let scope = target.root_scope()?;
     scope_features(target, scope).into_iter().find(|feature| {
-        !target.is_stateless(feature, None).unwrap_or(false)
-            && item::profile_sketch(target, feature) == Some(sketch)
+        !is_stateless(target, feature) && item::profile_sketch(target, feature) == Some(sketch)
     })
 }
 
-/// Why a rolled-back item is not written where its parameters exceed the
-/// source ordinals.
 const ORDINALS_EXCEEDED: &str = "its parameters exceed the source ordinals";
-/// Why a rolled-back item is not written after an attempt failed with the
-/// records of a geometry item.
 const ITEM_DROPPED: &str = "the writer cannot write the records of its item";
 
-/// The timeline marker the history-true form writes.
 #[derive(Clone, Copy)]
 struct Marker<'a> {
-    /// The first feature it rolls back.
     before: &'a FeatureId,
-    /// Whether the item of `before` is the first item after the marker.
     first_item: bool,
 }
 
@@ -928,14 +933,14 @@ struct Marker<'a> {
 /// whichever comes first. `None` where the run is the whole timeline.
 fn run_end(
     target: &CadIr,
-    root: &DesignScope,
+    scope: &DesignScope,
     features: &[&FeatureId],
     ends: &BTreeMap<FeatureId, String>,
 ) -> Option<(usize, Option<String>)> {
     let second = features
         .iter()
         .enumerate()
-        .filter(|(_, feature)| !target.is_stateless(feature, None).unwrap_or(false))
+        .filter(|(_, feature)| !is_stateless(target, feature))
         .enumerate()
         .find_map(|(earlier, (at, feature))| {
             let reason = match ends.get(*feature) {
@@ -946,21 +951,25 @@ fn run_end(
             };
             Some((at, Some(reason)))
         });
-    let rollback = match written_timeline(target, root) {
-        Some(Container::Ordered {
-            rollback: Some(Rollback::Before(Member::Feature(before))),
-            ..
-        }) => features
-            .iter()
-            .position(|feature| *feature == before)
-            .map(|at| (at, None)),
-        _ => None,
-    };
+    let rollback = stated_rollback(target, scope, features).map(|at| (at, None));
     match (second, rollback) {
         (Some(second), Some(rollback)) if rollback.0 <= second.0 => Some(rollback),
         (Some(end), _) | (None, Some(end)) => Some(end),
         (None, None) => None,
     }
+}
+
+/// The position in `features`, the features of `scope` in timeline order, of
+/// the feature that the timeline's stated rollback stands before (§5.2).
+fn stated_rollback(target: &CadIr, scope: &DesignScope, features: &[&FeatureId]) -> Option<usize> {
+    let Some(Container::Ordered {
+        rollback: Some(Rollback::Before(Member::Feature(before))),
+        ..
+    }) = written_timeline(target, scope)
+    else {
+        return None;
+    };
+    features.iter().position(|feature| *feature == before)
 }
 
 /// The document the history-true form writes in place of `target`, where
@@ -980,11 +989,10 @@ pub(in crate::writer::generate) fn state_at_marker(
     target: &CadIr,
     limits: &ResourceLimits,
 ) -> Result<Option<(CadIr, Option<LossNote>)>, CodecError> {
-    // A native Design names the records of the current state.
     if target.native.own(token).is_some() {
         return Ok(None);
     }
-    let Some(scope) = root_scope(target) else {
+    let Some(scope) = target.root_scope() else {
         return Ok(None);
     };
     let features = scope_features(target, scope);
@@ -1000,34 +1008,27 @@ pub(in crate::writer::generate) fn state_at_marker(
     }
     let Some(last) = run
         .iter()
-        .rposition(|feature| !target.is_stateless(feature, None).unwrap_or(false))
+        .rposition(|feature| !is_stateless(target, feature))
     else {
         return Ok(None);
     };
-    let Some(evaluation) = target.design.evaluations.iter().find(|evaluation| {
-        evaluation.scope == scope.definition
-            && evaluation.configuration == scope.active_configuration
-            && evaluation.status == EvaluationStatus::Current
-            && evaluation.content.is_some()
-            && matches!(
-                &evaluation.of,
-                Evaluated::State(Position::After(Member::Feature(at))) if run[last..].contains(&at)
-            )
-    }) else {
+    let positions = run[last..]
+        .iter()
+        .map(|feature| Position::After(Member::Feature((*feature).clone())))
+        .collect::<Vec<_>>();
+    let Some((evaluation, state)) = target
+        .usable_state_at(
+            &scope.definition,
+            scope.active_configuration.as_ref(),
+            &positions,
+            limits,
+        )
+        .map_err(CodecError::ResourceLimit)?
+    else {
         return Ok(None);
     };
     let Evaluated::State(at) = &evaluation.of else {
         return Ok(None);
-    };
-    // A chain past the caller's ceiling is the §2.5 refusal; another
-    // resolution failure leaves the form writing `target` itself.
-    let state = match target.resolved_evaluation_state(&evaluation.id, limits) {
-        Ok(state) => state,
-        Err(error) => {
-            return error
-                .resource_limit()
-                .map_or(Ok(None), |limit| Err(CodecError::ResourceLimit(limit)));
-        }
     };
     if state.records().bodies.is_empty() {
         return Ok(None);
@@ -1071,12 +1072,8 @@ pub(in crate::writer::generate) fn state_at_marker(
     Ok(Some((staged, loss)))
 }
 
-/// The state the history-true form writes at its timeline marker where a
-/// failure ends the run at an item: the state after the items before it.
 pub(super) struct HeldState {
-    /// The state, as the scope's current state.
     pub(super) state: CurrentState,
-    /// The feature the timeline marker stands before.
     pub(super) before: FeatureId,
 }
 
@@ -1086,11 +1083,10 @@ pub(super) struct HeldState {
 /// plans, with the result bodies of those items, as
 /// [`NeutralDesign::history_states`] commits it (f3d.md §3.1, "History
 /// states"; cadir-v11.md §3.4, Features without their state). `None` where
-/// that attempt writes no item before the feature. `scope` is the position
-/// of the root scope ([`root_scope_at`]).
+/// that attempt writes no item before the feature.
 pub(super) fn held_state(
     target: &CadIr,
-    scope: usize,
+    scope: &DesignScope,
     missing_states: MissingStateForm,
     earlier: &Fallback,
     fallback: &Fallback,
@@ -1099,7 +1095,6 @@ pub(super) fn held_state(
         .ends
         .keys()
         .find(|feature| !earlier.ends.contains_key(*feature))?;
-    let scope = &target.design.scopes[scope];
     let [current] = scope.current.as_slice() else {
         return None;
     };
@@ -1129,26 +1124,18 @@ pub(super) fn held_state(
 }
 
 impl NeutralDesign<'_> {
-    /// Whether the design stores a body: its B-rep stream then carries the
-    /// Base Feature's names and history.
     pub(super) fn has_bodies(&self) -> bool {
         self.base_feature.has_item()
     }
 
-    /// Whether the timeline marker stands before a feature of the scope.
     pub(super) fn rolls_back(&self) -> bool {
         self.rolls_back
     }
 
-    /// Whether the design writes the roster of a timeline: a design with a
-    /// result body, or the history-true form whose state at the timeline
-    /// marker holds no body.
     pub(super) fn writes_timeline(&self) -> bool {
         self.has_bodies() || self.body_less
     }
 
-    /// Name the result bodies and their faces in `native`, whose records the
-    /// B-rep stream is written from.
     pub(super) fn stamp(&mut self, native: &mut F3dNative) -> Result<(), CodecError> {
         let items = self.item.items();
         if items.is_empty() {
@@ -1186,8 +1173,6 @@ impl NeutralDesign<'_> {
         )
     }
 
-    /// The parameter records and the design's records, with their types
-    /// registered in `registry`.
     pub(super) fn records(
         &mut self,
         registry: &mut GeneratedDesignRegistry,
@@ -1210,7 +1195,8 @@ impl NeutralDesign<'_> {
         rebased: Option<&crate::design_v11::configurations::rebase::Rebased>,
         streams: Option<(&[u8], &[u8])>,
     ) -> Result<(roster::Members, configurations::Configurations), RecordFailure> {
-        let scope = root_scope(target)
+        let scope = target
+            .root_scope()
             .ok_or_else(|| CodecError::Malformed("the design has no root scope".into()))?;
         let seed = match streams {
             Some((smbh, _)) => smbh.to_vec(),
@@ -1268,23 +1254,18 @@ impl NeutralDesign<'_> {
         Ok((members, configurations))
     }
 
-    /// Whether the insertion history writes evaluation geometry and reports its omitted values.
     pub(super) fn restates_evaluations(&self) -> bool {
         self.restates
     }
 
-    /// Whether the design writes a feature of the scope as a timeline item:
-    /// a `Sketch` item, a geometry item, or a rolled-back item.
     pub(super) fn writes_features(&self) -> bool {
         self.writes_sketches() || !self.item.items().is_empty() || !self.rolled.is_empty()
     }
 
-    /// Whether the design writes a `Sketch` item.
     pub(super) fn writes_sketches(&self) -> bool {
         !self.sketches.items.is_empty()
     }
 
-    /// Whether the design writes a sketch dimension.
     fn writes_dimensions(&self) -> bool {
         self.sketches
             .items
@@ -1292,9 +1273,12 @@ impl NeutralDesign<'_> {
             .any(|item| !item.dimensions.is_empty())
     }
 
-    /// The ids of the parameters a written record restates.
     pub(super) fn restated_parameters(&self) -> BTreeSet<ParameterId> {
         self.parameters.restated()
+    }
+
+    pub(super) fn lowering(&self, target: &CadIr) -> Result<LoweringReport, CodecError> {
+        lowering_report(target, self.timeline.iter().cloned(), self.freeze.clone())
     }
 
     pub(super) fn into_losses(self) -> Vec<LossNote> {
@@ -1305,11 +1289,6 @@ impl NeutralDesign<'_> {
     }
 }
 
-/// The plan of the sketches among `features`, without the sketches off the
-/// origin planes where `planes` names the failure that dropped them and
-/// without the sketches `dropped` names. The
-/// `Sketch` items precede the `Base Feature`, which a design with no body
-/// does not write.
 fn sketch_plan<'a>(
     target: &'a CadIr,
     features: &[&'a FeatureId],
@@ -1323,44 +1302,60 @@ fn sketch_plan<'a>(
     }
 }
 
-/// The design scope of the root definition: the document's one scope, or
-/// the scope whose definition no occurrence places.
-pub(in crate::writer::generate) fn root_scope(target: &CadIr) -> Option<&DesignScope> {
-    root_scope_at(target).map(|at| &target.design.scopes[at])
+pub(super) fn written_sketch_records<'a>(
+    target: &'a CadIr,
+    fallback: &Fallback,
+) -> BTreeSet<&'a str> {
+    if fallback.reason(Part::Sketches).is_some() {
+        return BTreeSet::new();
+    }
+    let Some(scope) = target.root_scope() else {
+        return BTreeSet::new();
+    };
+    let features = scope_features(target, scope);
+    let plan = sketch_plan(
+        target,
+        &features,
+        fallback.reason(Part::Planes),
+        &fallback.sketches,
+    );
+    plan.items
+        .iter()
+        .filter(|item| {
+            target
+                .design
+                .sketch_entities
+                .iter()
+                .filter(|entity| {
+                    &entity.sketch == item.sketch
+                        && !matches!(
+                            entity.definition.solved_curve(),
+                            Some(PlanarCurve::Point(_))
+                        )
+                })
+                .all(|entity| item.entities.contains_key(&entity.id))
+        })
+        .filter_map(|item| {
+            target
+                .design
+                .sketches
+                .iter()
+                .find(|sketch| &sketch.id == item.sketch)?
+                .native_ref
+                .as_ref()
+        })
+        .map(cadmpeg_ir::ids::Identity::as_str)
+        .collect()
 }
 
-/// Whether the root scope states a timeline: an ordered container among its
-/// roots.
 pub(super) fn states_timeline(target: &CadIr) -> bool {
-    root_scope(target).is_some_and(|scope| {
+    target.root_scope().is_some_and(|scope| {
         target.design.containers.iter().any(|container| {
             matches!(container, Container::Ordered { .. }) && scope.roots.contains(container.id())
         })
     })
 }
 
-/// The position of [`root_scope`] among the document's scopes.
-pub(super) fn root_scope_at(target: &CadIr) -> Option<usize> {
-    match target.design.scopes.as_slice() {
-        [] => None,
-        [_] => Some(0),
-        scopes => {
-            let placed = target
-                .model
-                .occurrences
-                .iter()
-                .map(|occurrence| &occurrence.prototype)
-                .collect::<BTreeSet<_>>();
-            scopes
-                .iter()
-                .position(|scope| !placed.contains(&scope.definition))
-        }
-    }
-}
-
-/// The losses of a design the writer drops: every design scope, container,
-/// feature, parameter and evaluation of the document, and the current
-/// states' values.
 pub(super) fn dropped_records(target: &CadIr, reason: &str) -> Vec<LossNote> {
     let design = &target.design;
     let unwritten = format!("the F3D writer writes no design ({reason})");
@@ -1400,9 +1395,6 @@ pub(super) fn dropped_records(target: &CadIr, reason: &str) -> Vec<LossNote> {
     losses
 }
 
-/// The losses of the scopes' states: a current state's `Stale` or `Failed`
-/// status and each pose, which the written bodies do not carry, and each
-/// evaluation outside `restated`, which no written history state holds.
 fn states(target: &CadIr, restated: &BTreeSet<&EvaluationId>) -> Vec<LossNote> {
     let mut stale = Vec::new();
     let mut poses = Vec::new();
@@ -1475,8 +1467,6 @@ fn states(target: &CadIr, restated: &BTreeSet<&EvaluationId>) -> Vec<LossNote> {
     losses
 }
 
-/// The states whose geometry the insertion history writes. Report the
-/// other values it cannot write before marking their evaluations covered.
 fn restated<'a>(
     target: &'a CadIr,
     scope: &DesignScope,
@@ -1490,25 +1480,26 @@ fn restated<'a>(
         bodies.extend(item.body());
         written.insert(item.feature(), (item, bodies.clone()));
     }
-    let mut restated = BTreeSet::new();
-    for evaluation in &target.design.evaluations {
+    let written_state = |evaluation: &Evaluation| {
         if evaluation.scope != scope.definition
             || evaluation.configuration.is_some()
             || evaluation.status != EvaluationStatus::Current
         {
-            continue;
+            return None;
         }
-        let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of else {
-            continue;
+        match &evaluation.of {
+            Evaluated::State(Position::After(Member::Feature(feature))) => written.get(feature),
+            _ => None,
+        }
+    };
+    let mut restated = BTreeMap::new();
+    let limits = ResourceLimits::default();
+    let mut read = |index: usize, state: Result<ResolvedState, StateResolutionError>| {
+        let evaluation = &target.design.evaluations[index];
+        let (Some((_, bodies)), Ok(state)) = (written_state(evaluation), state) else {
+            return;
         };
-        let Some((_, bodies)) = written.get(feature) else {
-            continue;
-        };
-        let Ok(state) =
-            target.resolved_evaluation_state(&evaluation.id, &ResourceLimits::default())
-        else {
-            continue;
-        };
+        let mut losses = Vec::new();
         if !state.poses().is_empty()
             || !state
                 .records()
@@ -1519,7 +1510,7 @@ fn restated<'a>(
             || !super::reduce::geometry_records_outside(state.records(), &target.geometry)
                 .is_empty()
         {
-            continue;
+            return;
         }
 
         let id = &evaluation.id;
@@ -1581,9 +1572,20 @@ fn restated<'a>(
                 .keys()
                 .map(|path| format!("{path:?} in evaluation {id}")),
         ));
-        restated.insert(id);
-    }
+        restated.insert(index, (id, losses));
+    };
+    target.evaluation_resolver().resolve_each(
+        &limits,
+        |evaluation| written_state(evaluation).is_some(),
+        &mut read,
+    );
     restated
+        .into_values()
+        .map(|(id, charged)| {
+            losses.extend(charged);
+            id
+        })
+        .collect()
 }
 
 pub(in crate::writer) fn position(at: &Position) -> String {
@@ -1593,13 +1595,6 @@ pub(in crate::writer) fn position(at: &Position) -> String {
     }
 }
 
-/// The losses of the design records outside the root scope's written form:
-/// the root scope's arrangements and occurrence states, its configuration
-/// where the selected form holds no table, the
-/// other scopes with their features and parameters, every container but the
-/// one the written timeline stands for, and that container's folders,
-/// placement and rollback, unless the written timeline `marker` stands
-/// where the rollback does.
 fn unwritten_records(
     target: &CadIr,
     root: &DesignScope,
@@ -1617,9 +1612,10 @@ fn unwritten_records(
         .into_iter()
         .collect::<BTreeSet<_>>();
     let mut placed = BTreeMap::new();
+    let timelines = Timelines::new(&target.design);
     for scope in others() {
-        for feature in scope_features(target, scope) {
-            placed.entry(feature).or_insert(&scope.definition);
+        for at in timelines.of(scope).features {
+            placed.entry(at.feature).or_insert(&scope.definition);
         }
     }
     let mut losses = Vec::new();
@@ -1784,72 +1780,46 @@ fn member_id(member: &Member) -> &str {
     }
 }
 
+fn is_stateless(target: &CadIr, feature: &FeatureId) -> bool {
+    target.is_stateless(feature, None).unwrap_or(false)
+}
+
 /// Every feature of the scope's containers, in container order. Beside the
 /// written timeline the stateless members of a group come first: they have
 /// no place in the timeline (cadir-v11.md §5.2), so no feature of it stands
-/// before them and its marker does not roll them back.
+/// before them and its marker does not roll them back. They also come first
+/// in a scope without an ordered container, whose members have no order.
 fn scope_features<'a>(target: &'a CadIr, scope: &'a DesignScope) -> Vec<&'a FeatureId> {
-    let containers = target
-        .design
+    let placed = Timelines::new(&target.design).of(scope);
+    let mut features = placed
+        .features
+        .iter()
+        .map(|at| at.feature)
+        .collect::<Vec<_>>();
+    let timeline = written_timeline(target, scope);
+    let ordered = placed
         .containers
         .iter()
-        .map(|container| (container.id(), container))
-        .collect::<BTreeMap<_, _>>();
-    let mut features = Vec::new();
-    let mut visited = BTreeSet::new();
-    for root in &scope.roots {
-        walk(root, &containers, &mut visited, &mut features);
-    }
-    if let Some(Container::Ordered { id, .. }) = written_timeline(target, scope) {
-        let mut listed = Vec::new();
-        walk(id, &containers, &mut BTreeSet::new(), &mut listed);
-        let listed = listed.into_iter().collect::<BTreeSet<_>>();
+        .any(|held| matches!(held.container, Container::Ordered { .. }));
+    if timeline.is_some() || !ordered {
+        let listed = timeline
+            .into_iter()
+            .flat_map(|timeline| placed.under(timeline.id()))
+            .map(|at| at.feature)
+            .collect::<BTreeSet<_>>();
         features.sort_by_cached_key(|feature| {
-            listed.contains(feature) || !target.is_stateless(feature, None).unwrap_or(false)
+            listed.contains(feature) || !is_stateless(target, feature)
         });
     }
     features
 }
 
-fn walk<'a>(
-    id: &'a ContainerId,
-    containers: &BTreeMap<&'a ContainerId, &'a Container>,
-    visited: &mut BTreeSet<&'a ContainerId>,
-    features: &mut Vec<&'a FeatureId>,
-) {
-    if !visited.insert(id) {
-        return;
-    }
-    let Some(container) = containers.get(id) else {
-        return;
-    };
-    let members: Vec<&Member> = match container {
-        Container::Ordered { members, .. } => members.iter().collect(),
-        Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
-            members.iter().collect()
-        }
-    };
-    for member in members {
-        match member {
-            Member::Feature(feature) => features.push(feature),
-            Member::Container(nested) => walk(nested, containers, visited, features),
-        }
-    }
-}
-
-/// A history state whose result body the B-rep stream does not write.
 #[derive(Debug)]
 pub(super) struct MissingResult {
-    /// The feature of the state.
     pub(super) feature: FeatureId,
-    /// The failure, which names the feature and its body.
     pub(super) error: CodecError,
 }
 
-/// The position among `written` of the result body of each feature of
-/// `results`, in order. A feature whose result body is not among `written`
-/// fails the history with its name and the body's, so the design's
-/// fallback charges it.
 fn state_bodies<'a>(
     results: impl IntoIterator<Item = (&'a FeatureId, &'a BodyId)>,
     written: &[&BodyId],

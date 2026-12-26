@@ -1,28 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Retain conservative geometry envelopes for transition certificates.
 
-use crate::history_records::AsmHistoricalEnvelope;
 use cadmpeg_asm::brep::AsmBrep;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::AsmHistoricalEnvelope;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector;
-use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 use std::hash::Hash;
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 
 fn index<'a, K: Eq + Hash + 'a, V: 'a>(
     rows: impl Iterator<Item = (&'a K, &'a V)>,
 ) -> FastMap<&'a K, Option<&'a V>> {
     let mut result = FastMap::default();
-    for (key, value) in rows {
-        result
-            .entry(key)
-            .and_modify(|row| *row = None)
-            .or_insert(Some(value));
-    }
+    cadmpeg_core::decode::extend_unique(&mut result, rows);
     result
 }
 

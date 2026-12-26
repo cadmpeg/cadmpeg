@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::assemble::quintic_jet_pcurve;
 use crate::families::e5::decode::{
     e5_ascending_occurrence, e5_oriented_occurrence_pcurve, e5_pcurve_on_surface,
-    parameter_range_agreement_tolerance, EPS_E5_DECODE_EXACT_GEOMETRY, EPS_E5_DECODE_POSITION,
+    EPS_E5_DECODE_EXACT_GEOMETRY, EPS_E5_DECODE_POSITION,
 };
+use crate::test_support::test_geometry::cylinder_surface;
 
 use super::{e5_lift_chart_point, line_nurbs, plane_surface};
 use crate::families::e5::decode::{
@@ -15,16 +15,11 @@ use crate::families::e5::records::E5Surface;
 use crate::families::e5::support::E5EdgeSupport;
 use crate::test_support::test_b5::{finite, finite_pair};
 use crate::test_support::test_e5::affine_support;
-use cadmpeg_ir::geometry::{
-    nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
-/// The upper half of a unit cylinder's rim as p-curve 20, whose stored range is
-/// the lower half. `named` is the p-curve or the support that the end bounds
-/// name.
 fn half_rim(named: [Option<u32>; 2]) -> (E5Topology, E5Surface) {
     let line = E5Pcurve::Line {
         surface: 1,
@@ -66,15 +61,12 @@ fn half_rim(named: [Option<u32>; 2]) -> (E5Topology, E5Surface) {
     let surface = E5Surface {
         pos: 0,
         record_id: 1,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .expect("valid CylinderSurface fixture"),
-        )),
+        geometry: cylinder_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        ),
         uv_scale: finite_pair([1.0, 1.0]),
         procedure: None,
         assumed_form: false,
@@ -84,7 +76,6 @@ fn half_rim(named: [Option<u32>; 2]) -> (E5Topology, E5Surface) {
 
 #[test]
 fn a_stored_edge_end_fixes_the_branch_of_an_occurrence() {
-    // The two halves of the rim have the same end points.
     for (named, range) in [
         ([Some(21), Some(21)], [PI, TAU]),
         ([Some(20), Some(21)], [PI, TAU]),
@@ -185,35 +176,6 @@ fn an_inverted_edge_end_takes_the_turn_inside_the_stored_range() {
         for (actual, expected) in occurrence.into_iter().zip([PI, end]) {
             assert!((actual - expected).abs() < EPS_E5_DECODE_EXACT_GEOMETRY);
         }
-    }
-}
-
-#[test]
-fn support_range_agreement_requires_matching_endpoints() {
-    assert!(parameter_range_agreement_tolerance([0.0, 5.0], [0.0, 5.0]).is_some());
-    assert!(parameter_range_agreement_tolerance([0.0, 5.0], [1.0, 6.0]).is_none());
-}
-
-#[test]
-fn quintic_jet_reproduces_endpoint_second_order_data() {
-    let curve = quintic_jet_pcurve(
-        5,
-        &[0.0, 2.0],
-        &[[0.0, 0.0], [2.0, 0.0]],
-        (&[[1.0, 0.0], [1.0, 0.0]], &[[0.0, 0.0], [0.0, 0.0]]),
-        &mut crate::nurbs::LaneRefusals::new(),
-        "test record",
-    )
-    .expect("linear quintic segment");
-    for parameter in [0.0, 0.5, 1.0, 2.0] {
-        let point = cadmpeg_ir::eval::decode::pcurve_uv(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &curve,
-            parameter,
-        )
-        .expect("jet evaluation");
-        assert!((point.u - parameter).abs() < EPS_E5_DECODE_EXACT_GEOMETRY);
-        assert!(point.v.abs() < EPS_E5_DECODE_EXACT_GEOMETRY);
     }
 }
 

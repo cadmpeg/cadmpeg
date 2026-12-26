@@ -44,3 +44,43 @@ fn an_unknown_name_or_unit_has_no_tree() {
         assert_eq!(text(rendered, &variables), None, "{rendered}");
     }
 }
+
+#[test]
+fn a_source_text_holds_its_variables_in_place() {
+    use super::{project_one, Definition, Kind, Parameter, Row};
+    use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
+    use cadmpeg_ir::design::parameter::ParameterDefinition;
+    let width = ParameterId::mint("onshape:model:parameter#width").unwrap();
+    let text = "max(#width, 3 mm)";
+    let row = cadmpeg_core::json!({"expression": text});
+    let parameter = Parameter {
+        id: ParameterId::mint("onshape:model:parameter#depth").unwrap(),
+        owner: None,
+        name: "depth".to_owned(),
+        dimension: Dimension::Length,
+        value: None,
+        definition: Definition::stated(text.to_owned()),
+        kind: Kind::SketchDimension,
+        row: Row::new(&row, Dimension::Length, 0, 0),
+    };
+    let scope =
+        cadmpeg_ir::ids::ProductDefinitionId::mint("onshape:model:definition#part").unwrap();
+    let projected = project_one(&parameter, None, &scope, &|name| {
+        (name == "width").then_some((&width, Dimension::Length))
+    });
+    let ParameterDefinition::Expression(Expression::Source {
+        tokens, unplaced, ..
+    }) = projected.definition
+    else {
+        panic!("{:?}", projected.definition);
+    };
+    assert_eq!(
+        tokens,
+        [
+            ExpressionToken::Text("max(".to_owned()),
+            ExpressionToken::Reference(super::reference(&width)),
+            ExpressionToken::Text(", 3 mm)".to_owned()),
+        ]
+    );
+    assert!(unplaced.is_empty());
+}

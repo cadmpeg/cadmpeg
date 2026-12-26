@@ -10,22 +10,16 @@ use crate::math::Vector3;
 use crate::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use crate::units::{FinitePoint3, FiniteVector3};
 
-/// A scalar law's finite value with its derivative, which states its own
-/// outcome: a value can exist where its derivative has no value, or where
-/// its derivative left the finite range.
 #[derive(Clone, Copy)]
 pub(super) struct ScalarSweepDifferential {
     pub(super) value: FiniteReal,
     pub(super) derivative: Result<FiniteReal, EvaluationFailure<()>>,
 }
 
-/// A law value or derivative computed from finite operands: one outside the
-/// finite range leaves the law there.
 pub(super) fn law_real(value: f64) -> Result<FiniteReal, EvaluationFailure<()>> {
     FiniteReal::new(value).ok_or(EvaluationFailure::NonFinite(()))
 }
 
-/// A constant law whose value is finite by its type.
 fn constant_sweep_differential(value: FiniteReal) -> ScalarSweepDifferential {
     ScalarSweepDifferential {
         value,
@@ -33,8 +27,6 @@ fn constant_sweep_differential(value: FiniteReal) -> ScalarSweepDifferential {
     }
 }
 
-/// The derivatives of two operands, or the failure of the first that has
-/// none.
 fn operand_derivatives(
     first: ScalarSweepDifferential,
     second: ScalarSweepDifferential,
@@ -42,7 +34,6 @@ fn operand_derivatives(
     Ok((first.derivative?, second.derivative?))
 }
 
-/// Remove Unicode whitespace.
 pub(super) fn compact_sweep_text(
     scratch: &decode::Scratch<'_, '_>,
     text: &str,
@@ -73,7 +64,6 @@ pub(super) fn compact_sweep_text(
     String::from_utf8(bytes).map_err(|_| EvaluationFailure::NoValue)
 }
 
-/// Admit each edge character before testing whether it is whitespace.
 fn trim_sweep_text<'text>(
     admission: admission::EvaluationAdmission<'_, '_>,
     mut text: &'text str,
@@ -101,7 +91,6 @@ fn trim_sweep_text<'text>(
     Ok(text)
 }
 
-/// Admit delimiter visits and stop at the first matching byte.
 fn split_sweep_text<'text>(
     admission: admission::EvaluationAdmission<'_, '_>,
     text: &'text str,
@@ -116,7 +105,6 @@ fn split_sweep_text<'text>(
     Ok(None)
 }
 
-/// Admit the numeric spelling before the standard floating-point parser reads it.
 fn parse_sweep_number(
     admission: admission::EvaluationAdmission<'_, '_>,
     text: &str,
@@ -127,7 +115,6 @@ fn parse_sweep_number(
     Ok(text.parse().ok())
 }
 
-/// Read exactly the fixed number of comma-delimited formula coordinates.
 pub(super) fn sweep_number_fields<const N: usize>(
     admission: admission::EvaluationAdmission<'_, '_>,
     text: &str,
@@ -153,14 +140,6 @@ pub(super) fn sweep_number_fields<const N: usize>(
     Ok(remaining.is_none().then_some(values))
 }
 
-/// A scalar sweep law's value and derivative at `parameter`, or why it has
-/// no value.
-///
-/// A form the evaluator does not read, a text that is not a finite number or
-/// a finite multiple of `X`, an operand outside its operator's domain and a
-/// division by zero state no value; a value that overflows leaves the law
-/// outside the finite range. The derivative states its own outcome in the
-/// same terms.
 pub(super) fn scalar_sweep_law_differential(
     admission: admission::EvaluationAdmission<'_, '_>,
     expression: &LawExpression<FiniteReal, FiniteVector3, FinitePoint3>,
@@ -185,7 +164,6 @@ pub(super) fn scalar_sweep_law_differential(
                         derivative: Ok(FiniteReal::ONE),
                     });
                 }
-                // A text constant that is not finite states no value.
                 if let Some(constant) = parse_sweep_number(admission, value)? {
                     return FiniteReal::new(constant)
                         .map(constant_sweep_differential)
@@ -276,8 +254,6 @@ pub(super) fn scalar_sweep_law_differential(
     })
 }
 
-/// `numerator / denominator` for a law derivative. A quotient that overflows
-/// leaves the derivative outside the finite range.
 fn sweep_quotient(
     numerator: crate::math::sum::ScaledValue,
     denominator: crate::math::sum::ScaledValue,
@@ -287,8 +263,6 @@ fn sweep_quotient(
         .map_err(|_| EvaluationFailure::NonFinite(()))
 }
 
-/// The derivative `factor * derivative` of a unary law whose operand has
-/// derivative `derivative`, or the first failure among the two.
 fn chain_derivative(
     factor: Result<f64, EvaluationFailure<()>>,
     derivative: Result<FiniteReal, EvaluationFailure<()>>,
@@ -297,12 +271,6 @@ fn chain_derivative(
     law_real(factor? * derivative.get())
 }
 
-/// A unary law operator applied to its operand's value and derivative. An
-/// operand outside the domain of the operator's value, and an operator the
-/// evaluator does not read, state no value; a value that overflows leaves
-/// the law outside the finite range. The derivative states its own outcome:
-/// an operand outside the domain of the operator's derivative states no
-/// derivative, and a derivative that overflows left the finite range.
 pub(super) fn scalar_unary_sweep_law_differential(
     operator: &str,
     operand: ScalarSweepDifferential,
@@ -375,8 +343,6 @@ pub(super) fn scalar_unary_sweep_law_differential(
                     }
                 }
                 _ => {
-                    // The value is defined on (0, 1]; at 1 the root is zero
-                    // and the derivative has no value.
                     let positive = PositiveReal::new(x).ok_or(no_value)?;
                     if x > 1.0 {
                         return Err(no_value);
@@ -454,8 +420,6 @@ pub(super) fn scalar_unary_sweep_law_differential(
                 value,
                 operand.derivative.and_then(|derivative| {
                     let denominator = denominator.ok_or(no_value)?;
-                    // The operand derivative is finite, so it has a scaled
-                    // form exactly when it is not zero.
                     match crate::math::sum::scaled_finite(derivative.get()) {
                         Some(numerator) => {
                             let quotient = sweep_quotient(numerator, denominator)?;

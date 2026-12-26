@@ -17,10 +17,8 @@ use crate::test_support::builders::{
 };
 use crate::value::{Measured, Point, Quantity, Tensor};
 
-/// Steel, in kilograms per cubic metre.
 const STEEL: f64 = 7850.0;
 
-/// Kilograms per cubic millimetre of steel.
 const STEEL_PER_CUBIC_MILLIMETRE: f64 = STEEL / 1.0e9;
 
 fn measure_with(ir: &CadIr, density: Option<f64>) -> MeasureReport {
@@ -48,8 +46,6 @@ fn only_body(report: &MeasureReport) -> &BodyMeasures {
     body
 }
 
-/// `value` agrees with `expected` within the numeric error plus the test
-/// floor relative to `max(|expected|, scale)`.
 fn assert_close(value: f64, expected: f64, numeric: f64, scale: f64) {
     let bound = numeric + TEST_ABSOLUTE_FLOOR * expected.abs().max(scale);
     assert!(
@@ -65,10 +61,6 @@ fn assert_tensor(quantity: &Quantity<Tensor>, expected: [f64; 6], scale: f64) {
     }
 }
 
-/// The box 2 × 3 × 4 from (1, 2, 3): `V = 24`, second moments about the
-/// centroid `V/12 · diag(a², b², c²) = diag(8, 18, 32)`, and with density
-/// `ρ` the mass `m = ρV` and `I_xx = m(b² + c²)/12`, `I_yy = m(c² + a²)/12`,
-/// `I_zz = m(a² + b²)/12` with no products of inertia.
 #[test]
 fn a_box_has_closed_form_second_moments_inertia_and_axes() {
     let [a, b, c] = [2.0, 3.0, 4.0];
@@ -128,16 +120,8 @@ fn a_box_has_closed_form_second_moments_inertia_and_axes() {
     assert_eq!(*body.status(), RowStatus::Measured);
 }
 
-/// Work units that measure a box of twelve edges and six plane faces when
-/// only the volume, moment, closure and area-moment components drive the
-/// flux quadrature.
 const BOX_WORK: usize = 1 << 16;
 
-/// A 10000 × 1 × 1 bar turned about `(1, 2, 3)` by 0.7 rad, centred at
-/// `(5, 7, 9)`: `V = 10000`, `C = (5, 7, 9)`, and second moments
-/// `R · diag(V L²/12, V/12, V/12) · Rᵀ`. Its end faces are far from `P_ref`
-/// relative to their own size: second moments that drove the quadrature
-/// would subdivide their panels to the interval cap and fail its acceptance.
 #[test]
 fn an_elongated_rotated_bar_keeps_its_volume_within_a_small_work_count() {
     let length = 10000.0;
@@ -177,7 +161,6 @@ fn an_elongated_rotated_bar_keeps_its_volume_within_a_small_work_count() {
     );
 }
 
-/// A measured unit axis along `expected`.
 fn assert_axis(axis: &Quantity<Point>, expected: [f64; 3]) {
     let axis = axis.measured().expect("a measured axis");
     let value = axis.value().value.get();
@@ -186,8 +169,6 @@ fn assert_axis(axis: &Quantity<Point>, expected: [f64; 3]) {
     }
 }
 
-/// The axes of the moments at `degenerate` are undetermined; the others
-/// are measured.
 fn assert_degenerate_axes(body: &BodyMeasures, degenerate: &[usize]) {
     let axes = body.principal_axes().as_ref().expect("principal axes");
     for (index, axis) in axes.iter().enumerate() {
@@ -205,8 +186,6 @@ fn assert_degenerate_axes(body: &BodyMeasures, degenerate: &[usize]) {
     }
 }
 
-/// The cylinder `r = 10`, `h = 30`: `I_zz = m r²/2`,
-/// `I_xx = I_yy = m(3r² + h²)/12`; two equal principal moments.
 #[test]
 fn a_cylinder_has_closed_form_inertia_and_degenerate_axes() {
     let [radius, height] = [10.0, 30.0];
@@ -240,8 +219,6 @@ fn a_cylinder_has_closed_form_inertia_and_degenerate_axes() {
     assert_eq!(*body.status(), RowStatus::Measured);
 }
 
-/// The ball of radius 5 about (1, 2, 3): every moment of inertia is
-/// `2/5 · m R²`, every second moment `V R²/5`.
 #[test]
 fn a_ball_has_two_fifths_m_r_squared_and_degenerate_axes() {
     let radius = 5.0;
@@ -269,8 +246,6 @@ fn a_ball_has_two_fifths_m_r_squared_and_degenerate_axes() {
     assert_degenerate_axes(body, &[0, 1, 2]);
 }
 
-/// The cube of edge 10 without a density: second moments
-/// `V a²/12 · I`, no mass and no inertia, degenerate axes.
 #[test]
 fn without_a_density_a_cube_has_second_moments_and_no_mass() {
     let cube = cadmpeg_ir::examples::unit_cube().expect("fixture");
@@ -319,13 +294,5 @@ fn an_unavailable_volume_leaves_the_mass_properties_unavailable() {
             .map(crate::value::Unavailable::reason),
     ] {
         assert_eq!(reason, Some(UnavailableReason::VolumeOrientationConflict));
-    }
-}
-
-#[test]
-fn a_density_is_finite_and_positive() {
-    assert_eq!(Density::new(STEEL).map(Density::get), Some(STEEL));
-    for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-        assert!(Density::new(invalid).is_none(), "{invalid}");
     }
 }

@@ -8,8 +8,6 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::CadIr;
 
-/// The geometric tolerance `name`, asserted to be of `kind` and to have
-/// `magnitude` inches.
 #[track_caller]
 fn form_tolerance<'a>(
     ir: &'a CadIr,

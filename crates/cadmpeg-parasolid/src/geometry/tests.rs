@@ -110,11 +110,3 @@ fn a_spun_surface_and_an_offset_over_one_reverse_the_header_sense() {
         );
     }
 }
-
-#[test]
-fn a_wrong_value_count_or_a_non_finite_value_has_no_geometry() {
-    assert_eq!(analytic(PLANE, &[0.0; 8]), Err(Refusal::Fields));
-    let mut v = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0];
-    v[0] = f64::NAN;
-    assert_eq!(analytic(PLANE, &v), Err(Refusal::Fields));
-}

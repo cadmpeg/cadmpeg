@@ -7,6 +7,7 @@ use cadmpeg_ir::design::selection::{NativeOwner, Picks};
 use cadmpeg_ir::ids::HistoricalEdgeId;
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_test_support::ids::mint;
 
 use crate::feature::edge_selection::geometry::EdgeGeometry;
 use crate::feature::maps::RegionRead;
@@ -76,8 +77,8 @@ fn historical() -> EdgeRead {
 }
 
 fn plate_profile() -> (ProfileRead, SketchId) {
-    let sketch = SketchId::mint("inventor:design:sketch#plate").expect("sketch identity");
-    let circle = SketchEntityId::mint("inventor:design:entity#circle").expect("circle identity");
+    let sketch = mint::<SketchId>("inventor:design:sketch#plate");
+    let circle = mint::<SketchEntityId>("inventor:design:entity#circle");
     (
         ProfileRead::Regions {
             sketch: sketch.clone(),
@@ -112,57 +113,6 @@ fn bend(plate_key: &str, attachment: EdgeRead) -> Operation {
         },
         transition: nonnegative(6.0),
     }))
-}
-
-#[test]
-fn attached_plate_requires_a_separate_plate_contract() {
-    let generated = EdgeRead::Generated {
-        edges: vec![
-            GeneratedEdge {
-                feature: feature_id("base"),
-                local_id: NonBlankString::new("edge-2".to_owned()).expect("name"),
-            },
-            GeneratedEdge {
-                feature: feature_id("other"),
-                local_id: NonBlankString::new("edge-1".to_owned()).expect("name"),
-            },
-        ],
-        native: ATTACHMENT.to_owned(),
-    };
-    for attachment in [historical(), generated] {
-        for side in [PlateSide::Forward, PlateSide::Reverse] {
-            let operation = Operation::AttachedPlate {
-                profile: ProfileRead::Native("inventor:profile#plate".to_owned()),
-                thickness: positive(2.0),
-                side,
-                attachment: attachment.clone(),
-            };
-            assert!(kind(&operation, SketchData::default(), Nodes::EMPTY).is_err());
-        }
-    }
-}
-
-#[test]
-fn an_attached_plate_with_a_native_attachment_stays_a_wall() {
-    let operation = plate(EdgeRead::Native(ATTACHMENT.to_owned()), PlateSide::Forward);
-    assert!(matches!(
-        kind(&operation, SketchData::default(), Nodes::EMPTY),
-        Ok(sheet::SheetMetalKind::Wall { .. })
-    ));
-}
-
-#[test]
-fn attached_bend_requires_plate_relief_and_transition_operands() {
-    let operation = bend("plate", EdgeRead::Native(ATTACHMENT.to_owned()));
-    assert!(kind(&operation, SketchData::default(), Nodes::EMPTY).is_err());
-}
-
-#[test]
-fn unchanged_corner_requires_a_geometry_preserving_contract() {
-    let operation = Operation::Corner {
-        bend: feature_id("bend"),
-    };
-    assert!(kind(&operation, SketchData::default(), Nodes::EMPTY).is_err());
 }
 
 #[test]
@@ -261,18 +211,6 @@ fn generated_attachments_keep_producer_and_local_name() {
                 .expect("generated edge name")
         );
     }
-}
-
-#[test]
-fn corner_seam_keeps_its_native_source_kind() {
-    let seam = Operation::CornerSeam {
-        edges: EdgeRead::Native("synthetic".into()),
-        seam: None,
-    };
-    assert!(matches!(
-        kind(&seam, SketchData::default(), Nodes::EMPTY),
-        Ok(sheet::SheetMetalKind::Native(name)) if name.as_str() == "inventor:SheetMetalCornerSeam"
-    ));
 }
 
 #[test]

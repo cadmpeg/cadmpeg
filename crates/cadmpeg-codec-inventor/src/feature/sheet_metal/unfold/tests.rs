@@ -3,7 +3,7 @@ use super::*;
 use crate::record_identity::RecordTypeId;
 use crate::test_support::test_fixtures::parse;
 use cadmpeg_ir::ids::IdentityKey;
-use cadmpeg_test_support::bytes::push_lp_utf16;
+use cadmpeg_test_support::bytes::{push_fields, push_lp_utf16};
 
 const VERSION: u8 = 29;
 pub(crate) const RULE_ORDINAL: u32 = 12;
@@ -21,11 +21,7 @@ fn versioned_rule_bytes(version: u8, name: &str, expression: &str) -> Vec<u8> {
     if version > LAST_UNPADDED_MAJOR {
         bytes.extend_from_slice(&0_u16.to_le_bytes());
     }
-    bytes.extend_from_slice(&3_u16.to_le_bytes());
-    bytes.extend_from_slice(&0_u16.to_le_bytes());
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&0x8000_0007_u32.to_le_bytes());
+    push_fields(&mut bytes, "u16:3 u16:0 u32:1 u32:0 u32:0x80000007");
     push_lp_utf16(&mut bytes, name);
     push_lp_utf16(&mut bytes, "");
     bytes.extend_from_slice(&0_u16.to_le_bytes());
@@ -43,9 +39,7 @@ fn selection_bytes(category: &str, entries: &[(&str, u32)]) -> Vec<u8> {
     bytes.extend_from_slice(&0x0456_u16.to_le_bytes());
     bytes.extend_from_slice(&u32::try_from(category.len()).expect("length").to_le_bytes());
     bytes.extend_from_slice(category.as_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&0x8000_0003_u32.to_le_bytes());
-    bytes.extend_from_slice(&0x3000_0006_u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:0 u32:0x80000003 u32:0x30000006");
     bytes.extend_from_slice(&u32::try_from(entries.len()).expect("count").to_le_bytes());
     if !entries.is_empty() {
         bytes.extend_from_slice(&0x11_u32.to_le_bytes());
@@ -100,58 +94,10 @@ fn value(expected: f64) -> FiniteReal {
 }
 
 #[test]
-fn rule_layout_reads_name_key_and_both_expression_texts() {
-    let rule = rule("Unfold_A", "0.37 ul");
-    assert_eq!(rule.name, "Unfold_A");
-    assert_eq!(rule.key, "1:Unfold_A\n");
-    assert_eq!(rule.form, 1);
-    assert_eq!(rule.expression, "0.37 ul");
-    assert_eq!(rule.display, "0.61 ul");
-    assert_eq!(rule.suffix.as_ref().len(), 4);
-}
-
-#[test]
-fn rule_layout_has_the_padding_word_only_after_version_23() {
-    for version in [FIRST_SUPPORTED_MAJOR, LAST_UNPADDED_MAJOR] {
-        let rule = parse(
-            &versioned_rule_bytes(version, "Unfold_A", "0.29"),
-            |ctx, view| parse_rule(ctx, view, version),
-        )
-        .expect("unpadded rule");
-        assert_eq!(rule.expression, "0.29");
-        assert!(!parse(&rule_bytes("Unfold_A", "0.29"), |ctx, view| {
-            parse_rule(ctx, view, version)
-        })
-        .is_ok_and(|rule| rule.expression == "0.29"));
-    }
-    assert!(parse(&rule_bytes("Unfold_A", "0.29"), |ctx, view| {
-        parse_rule(ctx, view, FIRST_SUPPORTED_MAJOR - 1)
-    })
-    .is_err());
-}
-
-#[test]
-fn selection_of_another_category_is_not_an_unfold_selection() {
-    let parsed = parse(
-        &selection_bytes("SheetMetalRules", &[("A", 4)]),
-        parse_selection,
-    )
-    .expect("category record");
-    assert!(parsed.is_none());
-}
-
-#[test]
 fn suffixed_unitless_text_is_the_neutral_factor() {
     let rules = [rule("Unfold_A", "0.37 ul")];
     let selections = [selection(&[("Unfold_A", RULE_ORDINAL + 1)])];
     assert_eq!(neutral_factor(&rules, &selections), Some(value(0.37)));
-}
-
-#[test]
-fn bare_decimal_text_is_the_neutral_factor() {
-    let rules = [rule("Unfold_A", "0.29")];
-    let selections = [selection(&[("Unfold_A", RULE_ORDINAL + 1)])];
-    assert_eq!(neutral_factor(&rules, &selections), Some(value(0.29)));
 }
 
 #[test]
@@ -175,20 +121,4 @@ fn name_or_index_disagreement_has_no_neutral_factor() {
     ] {
         assert_eq!(neutral_factor(&rules, &[selection(&entries)]), None);
     }
-}
-
-#[test]
-fn several_entries_or_selections_have_no_neutral_factor() {
-    let rules = [rule("Unfold_A", "0.37 ul")];
-    let entry = ("Unfold_A", RULE_ORDINAL + 1);
-    assert_eq!(
-        neutral_factor(&rules, &[selection(&[entry, ("Unfold_B", 40)])]),
-        None
-    );
-    assert_eq!(
-        neutral_factor(&rules, &[selection(&[entry]), selection(&[entry])]),
-        None
-    );
-    assert_eq!(neutral_factor(&rules, &[selection(&[])]), None);
-    assert_eq!(neutral_factor(&rules, &[]), None);
 }

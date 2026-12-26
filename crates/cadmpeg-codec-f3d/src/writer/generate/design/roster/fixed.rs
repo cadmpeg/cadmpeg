@@ -10,9 +10,7 @@ use super::segment::SegmentKind;
 use super::{Context, AGGREGATE, ASSET_MANAGER, ROOT_INSTANCE};
 use crate::layout;
 
-/// The ancestor type of the paired headers of most fixed records.
 const COLLECTION: &str = "834C9DEF-4C39-4587-A08D-A5BD1267B7B4";
-/// The ancestor type of the paired headers of records 38, 41, 178 and 194.
 const COMMON_COLLECTION: &str = "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081";
 /// The ancestor type of the paired header of record 162.
 pub(super) const DATA_MODEL_OBJECT: &str = "CB844AB6-240D-4fc9-9C9F-3679DC896D6F";
@@ -20,13 +18,9 @@ pub(super) const DATA_MODEL_OBJECT: &str = "CB844AB6-240D-4fc9-9C9F-3679DC896D6F
 const PROPERTY_OWNER: &str = "63D6AD42-466A-40B7-9CCD-EB21BC500EF6";
 /// The ancestor type of the paired header of record 39.
 const COMMON_COLLECTION_ITEM: &str = "B5B50E5B-EDC8-4309-82A3-C53B3E82033D";
-/// The ACT naming-space link.
 pub(super) const ACT_NAMING_LINK: u32 = 4;
-/// The unit-system records, in roster order.
 pub(super) const UNIT_SYSTEMS: [u32; 6] = [47, 67, 87, 107, 124, 141];
 
-/// The basenames of the configuration-table and configuration-rule members
-/// that records 185 and 186 name.
 pub(super) fn configuration_basenames(ctx: &Context<'_>) -> [String; 2] {
     if let Some(names) = &ctx.configuration_names {
         return names.clone();
@@ -43,7 +37,6 @@ pub(super) fn configuration_basenames(ctx: &Context<'_>) -> [String; 2] {
     ]
 }
 
-/// A fixed record: its index, layout template, unstated slots and binds.
 type FixedRecord<'a> = (u32, &'a [u8], &'a [(usize, usize)], &'a [(usize, Bind<'a>)]);
 
 pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), CodecError> {
@@ -351,12 +344,9 @@ pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), Co
         ),
     ];
     for (index, template, unstated, binds) in records {
-        // A design with `Sketch` items writes the sketch collection with them.
         if *index == super::SKETCHES && !ctx.roster.sketches.is_empty() {
             continue;
         }
-        // A design with `WorkPlane` items writes the construction collection
-        // with them.
         if *index == super::planes::CONSTRUCTION_COLLECTION && !ctx.roster.planes.is_empty() {
             continue;
         }

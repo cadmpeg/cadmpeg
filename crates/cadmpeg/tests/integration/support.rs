@@ -13,7 +13,6 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::ids::ProductDefinitionId;
 
-/// The path of a committed corpus file, from its path below `corpus/`.
 #[cfg(any(
     feature = "fcstd",
     feature = "alibre",
@@ -26,7 +25,6 @@ pub(crate) fn corpus(relative: &str) -> std::path::PathBuf {
         .join(relative)
 }
 
-/// Writes the unit cube to `name` under `dir`.
 pub(crate) fn cube_fixture(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     fixture(
         dir,
@@ -35,7 +33,6 @@ pub(crate) fn cube_fixture(dir: &std::path::Path, name: &str) -> std::path::Path
     )
 }
 
-/// A unit cube whose first face names a surface that the document lacks.
 pub(crate) fn invalid_cube() -> cadmpeg_ir::CadIr {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.faces[0].surface = cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#missing")
@@ -43,7 +40,6 @@ pub(crate) fn invalid_cube() -> cadmpeg_ir::CadIr {
     ir
 }
 
-/// A configuration of `scope` named `name` that overrides nothing.
 pub(crate) fn configuration(
     id: ConfigurationId,
     scope: &ProductDefinitionId,
@@ -64,7 +60,6 @@ pub(crate) fn configuration(
     }
 }
 
-/// A feature with a name and an operation and no other stated property.
 pub(crate) fn bare_feature(id: FeatureId, name: &str, operation: FeatureOperation) -> Feature {
     Feature {
         name: Some(name.to_owned()),
@@ -204,8 +199,6 @@ pub(crate) fn synthetic_rhino_point(
     rhino_point_archive(dir, name, &payload)
 }
 
-/// A Rhino archive whose one point object record frames a payload that holds
-/// only the point's first coordinate, so its decoder gives the record up.
 #[cfg(feature = "rhino")]
 pub(crate) fn rhino_archive_with_unreadable_point(
     dir: &std::path::Path,
@@ -303,7 +296,6 @@ fn minimal_rhino_archive_with_comment(
     path
 }
 
-/// A cube carrying source metadata with the given attributes.
 pub(crate) fn cube_with_source(attributes: &[(&str, &str)]) -> cadmpeg_ir::CadIr {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.source = Some(cadmpeg_ir::SourceMeta::classified(

@@ -21,10 +21,8 @@ use crate::feature::{
 };
 use crate::pmdc::PmDcReference;
 
-/// Largest generator array of a support-face selector that the join admits.
 const SUPPORT_GENERATOR_LIMIT: usize = 2;
 
-/// The joined operands of one chamfer.
 struct Joined {
     edges: Vec<InputEdge>,
     face: InputFace,
@@ -33,11 +31,6 @@ struct Joined {
     distance_angle: Option<(PositiveLength, InteriorAngle)>,
 }
 
-/// Joins the edges and the support face of the chamfer. For each edge, the
-/// face revision that carries the first distance is the only matched owner of
-/// the support selector that uses the edge revision. A repeated matching
-/// attribute on that owner does not refuse the join. An unshared
-/// generated-name family stays native.
 fn join<'a>(
     inventory: &FeatureInventory,
     source: &PmDcFeature,
@@ -76,7 +69,7 @@ fn join<'a>(
             .edge_inputs
             .historical
             .get(&(token.to_owned(), edge_source))
-            .filter(|edge| edge.item == edge_item && edge.owners == 1)?;
+            .filter(|edge| edge_item.record_ordinal() == Some(edge.item) && edge.owners == 1)?;
         let faces = edge.faces?;
         joined.push((edge_source, edge, faces));
     }
@@ -99,8 +92,6 @@ fn join<'a>(
                 && face.generators <= SUPPORT_GENERATOR_LIMIT
                 && !face.unshared_family
         })?;
-    // Each edge has exactly one face among the matched owners of the support
-    // selector; that owner is the support face of the edge.
     for (_, _, [first, second]) in &joined {
         let mut uses_edge = face
             .owners
@@ -132,10 +123,6 @@ fn join<'a>(
     })
 }
 
-/// Replaces the native selection and unresolved dimensions of each chamfer
-/// whose edges and support face join. The support face is the face of each
-/// edge that carries the first distance; in the distance-angle form it is
-/// also the face the angle is measured from.
 pub(crate) fn project<'a>(
     ctx: &DecodeContext<'_>,
     nodes: &[Node],
@@ -161,8 +148,6 @@ pub(crate) fn project<'a>(
         ) else {
             continue;
         };
-        // The chamfer with an unread support side and the oriented selection
-        // of its own record.
         let Operation::Chamfer {
             edges: EdgeRead::Native(native),
             size: ChamferSize::Unread { values, .. },

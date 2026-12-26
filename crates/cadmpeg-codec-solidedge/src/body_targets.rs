@@ -14,8 +14,6 @@ use crate::loss::SolidEdgeLossCode;
 
 pub(crate) mod unrecorded;
 
-/// State the target of each Boolean feature and hole of a document that has one
-/// design body in its final state. `record` is the body record of that body.
 pub(crate) fn project(
     listed: &[Listed],
     record: Option<&DesignBody>,
@@ -53,7 +51,6 @@ pub(crate) fn project(
     }
 }
 
-/// The target slot of a hole or of an operation that combines with bodies.
 fn targets_of(operation: &mut FeatureOperation) -> Option<&mut Option<Targets>> {
     if let FeatureOperation::Hole(op) = operation {
         return Some(&mut op.targets);
@@ -64,17 +61,12 @@ fn targets_of(operation: &mut FeatureOperation) -> Option<&mut Option<Targets>> 
     }
 }
 
-/// Whether the body of `record` comes from the first feature that can change a
-/// body, and no listed feature has an unread effect on bodies.
 fn holds_one_body(listed: &[Listed], record: &DesignBody) -> bool {
     effects_after_first(listed).is_some_and(|(first, effects)| {
         listed[first].object == record.creator && !effects.contains(&BodyEffect::Unknown)
     })
 }
 
-/// The position of the feature that creates the first body, and the effect of
-/// each listed feature. `None` where the first feature that can change a body
-/// does not create one.
 fn effects_after_first(listed: &[Listed]) -> Option<(usize, Vec<BodyEffect>)> {
     let mut effects = listed.iter().map(effect).collect::<Vec<_>>();
     let first = effects
@@ -85,8 +77,6 @@ fn effects_after_first(listed: &[Listed]) -> Option<(usize, Vec<BodyEffect>)> {
     Some((first, effects))
 }
 
-/// Whether each listed feature has the sole design body as its input. The
-/// first feature that can change a body creates that body.
 fn proofs(listed: &[Listed]) -> Vec<bool> {
     effects_after_first(listed).map_or_else(
         || vec![false; listed.len()],
@@ -94,7 +84,6 @@ fn proofs(listed: &[Listed]) -> Vec<bool> {
     )
 }
 
-/// Whether the active feature can create the first body of a part.
 fn creates_body(entry: &Listed) -> bool {
     entry.suppressed == Some(false)
         && matches!(&entry.kind, Kind::Function(Some(name)) if matches!(
@@ -109,7 +98,6 @@ fn creates_body(entry: &Listed) -> bool {
         ))
 }
 
-/// Whether an active listed feature can change a body.
 pub(crate) fn can_change_body(listed: &[Listed]) -> bool {
     listed.iter().any(|entry| effect(entry) != BodyEffect::None)
 }
@@ -123,7 +111,6 @@ fn effect(entry: &Listed) -> BodyEffect {
     }
     match &entry.kind {
         Kind::Folder(_) => BodyEffect::None,
-        // A construction surface or curve is not a design body.
         Kind::Construction(Some(name))
             if matches!(name.as_str(), EXTRUDE_FUNCTION | INTERSECTION_FUNCTION) =>
         {
@@ -141,7 +128,6 @@ fn effect(entry: &Listed) -> BodyEffect {
             | "JMMultiSweepProtrusionFunction"
             | "JMHelixProtrusionFunction"
             | "JMLoftedProtrusionFunction" => BodyEffect::MayMergeOrRemove,
-            // A design body can have separate regions, so a cut adds no design body.
             "JMCutoutFunction"
             | "JMRevolvedCutoutFunction"
             | crate::features::SHEET_CUTOUT_FUNCTION

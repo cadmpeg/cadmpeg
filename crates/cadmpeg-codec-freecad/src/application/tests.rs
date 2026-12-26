@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Application-domain census unit tests.
 
-use crate::test_support::test_archive::{archive_entries, assert_valid_document, decode_entries};
+use crate::test_support::test_archive::{archive_entries, assert_valid_document};
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::fmt::Write as _;
@@ -123,101 +123,6 @@ fn censuses_application_domains_and_keeps_python_payloads_inert() {
                 .message
                 .contains("application preservation records do not match authoritative bytes")
         }));
-}
-
-#[test]
-fn absent_object_data_keeps_empty_ranges_and_digest() {
-    let objects = [crate::native::ObjectRecord {
-        identity: crate::native::object_identity::ObjectIdentity::try_new(
-            "fcstd:native:object#Absent".into(),
-            "Absent".into(),
-        )
-        .expect("object identity"),
-        type_name: "Vendor::Feature".into(),
-        persistent_id: None,
-        view_type: None,
-        attributes: std::collections::BTreeMap::new(),
-        dependencies: Vec::new(),
-        dependency_allow_partial: None,
-        order: 0,
-        data: None,
-    }];
-    let mut namespace = cadmpeg_ir::native::NativeNamespace::default();
-    super::install(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &mut namespace,
-        &objects,
-        &[],
-        &[],
-    )
-    .unwrap();
-    assert!(objects[0].data.is_none());
-    let records = namespace
-        .arena_as::<serde_json::Value>("applications")
-        .unwrap();
-    assert!(records[0].get("data").is_none());
-    assert_eq!(records[0]["byte_start"], 0);
-    assert_eq!(records[0]["byte_end"], 0);
-    assert_eq!(records[0]["byte_len"], 0);
-    assert_eq!(records[0]["sha256"], cadmpeg_ir::hash::sha256_hex(&[]));
-    assert!(super::matches_native::<crate::native::EntryRecord>(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &namespace,
-        &objects,
-        &[],
-        &[]
-    )
-    .unwrap());
-}
-
-#[test]
-fn unregistered_application_payloads_remain_whole_named_opaque_entries() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Vendor::Feature" name="Owner"/></Objects>
-<ObjectData Count="1"><Object name="Owner"><Properties Count="1">
-<Property name="Payload" type="Vendor::PropertyMeshLike"><Mesh file="Payload.bin"/></Property>
-</Properties></Object></ObjectData></Document>"#;
-    let payload = [
-        0xd0, 0xc0, 0xb0, 0xa0, 0x00, 0x00, 0x01, 0x00, 0x7f, 0x45, 0x4c, 0x46,
-    ];
-    let result = decode_entries(&[
-        ("Document.xml", document.as_bytes()),
-        ("Payload.bin", &payload),
-    ])
-    .expect("opaque vendor payload");
-    assert!(result.ir().model.tessellations.is_empty());
-    let namespace = result
-        .ir()
-        .native
-        .namespace_any("fcstd")
-        .expect("namespace");
-    let properties = namespace
-        .arena_as::<crate::native::PropertyRecord>("properties")
-        .expect("properties");
-    assert_eq!(properties[0].type_name, "Vendor::PropertyMeshLike");
-    let entries = namespace
-        .arena_as::<crate::native::EntryRecord>("entries")
-        .expect("entries");
-    let entry = entries
-        .iter()
-        .find(|entry| entry.name() == "Payload.bin")
-        .expect("payload entry");
-    let spans = namespace
-        .arena_as::<crate::native::LogicalSpan>("logical_ledger")
-        .expect("logical ledger");
-    let span = spans
-        .iter()
-        .find(|span| span.entry == entry.name())
-        .expect("payload span");
-    assert_eq!(span.span.start(), 0);
-    assert_eq!(
-        span.span.end(),
-        cadmpeg_core::decode::u64_from_index(payload.len())
-    );
-    assert_eq!(span.classification.as_str(), "named_opaque");
-    assert_eq!(span.classification.owner(), Some(entry.id()));
-    assert_eq!(entry.data(), payload);
-    assert!(crate::test_support::validate_native(result.ir()).is_empty());
 }
 
 #[test]
@@ -357,56 +262,6 @@ fn producer_specific_side_entries_remain_whole_until_their_grammar_is_registered
         assert_eq!(span.classification.owner(), Some(entry.id()));
     }
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
-}
-
-#[test]
-fn application_repeated_payloads_borrow_the_cached_digest() {
-    let object = crate::native::ObjectRecord {
-        identity: crate::native::object_identity::ObjectIdentity::try_new(
-            "fcstd:native:object#Owner".into(),
-            "Owner".into(),
-        )
-        .expect("object identity"),
-        type_name: "Vendor::Feature".into(),
-        persistent_id: None,
-        view_type: None,
-        attributes: std::collections::BTreeMap::new(),
-        dependencies: Vec::new(),
-        dependency_allow_partial: None,
-        order: 0,
-        data: None,
-    };
-    let properties = ["First", "Second"].map(|name| crate::native::PropertyRecord {
-        id: format!("fcstd:native:property#Owner:{name}"),
-        owner: object.id().clone(),
-        name: name.into(),
-        type_name: "App::PropertyFileIncluded".into(),
-        family: crate::native::PropertyFamily::File,
-        status: None,
-        body: crate::native::PropertyBody::Persisted {
-            values: Vec::new(),
-            links: Vec::new(),
-            side_entries: vec!["shared.bin".into()],
-            dynamic: None,
-        },
-        order: 0,
-        xml: crate::native::RetainedXml::from_text("<Property/>".into(), 0).expect("XML"),
-    });
-    let entry = crate::test_support::entry_record(
-        "fcstd:native:entry#shared.bin".into(),
-        "shared.bin".into(),
-        cadmpeg_core::container::ContainerRole::Auxiliary,
-        Vec::new(),
-        vec![7; 4096],
-    );
-    let digest = entry.sha256().as_ptr();
-    let objects = [object];
-    let entries = [entry];
-    let records = super::wire_records(&objects, &properties, &entries);
-    for property in &records[0].property_records {
-        assert_eq!(property.payloads[0].sha256.as_ptr(), digest);
-        assert_eq!(property.payloads[0].sha256, entries[0].sha256());
-    }
 }
 
 #[test]

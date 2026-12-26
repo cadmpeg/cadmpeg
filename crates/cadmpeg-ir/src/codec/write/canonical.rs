@@ -16,15 +16,6 @@ use crate::document::{ArenaName, CadIr, DifferingCopies, ScopeViolation, Topolog
 use crate::give_up::{Arena, Seed};
 use crate::report::loss::LossNote;
 
-/// A copy of `ir` that states each id of an arena once, holds no record its
-/// scope excludes and no procedural construction without one owning
-/// carrier, and links no record the write leaves out, with the losses of
-/// what the copy leaves out, or `None` where `ir` is already such a
-/// document.
-///
-/// # Errors
-///
-/// A native record whose text no longer reads as an object.
 pub(super) fn canonical_form(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -42,16 +33,12 @@ pub(super) fn canonical_form(
     Ok(Some((written, losses)))
 }
 
-/// Whether an arena of `ir` holds a record of a class its scope excludes or
-/// a reference into one. The write states the scope as given.
 fn holds_out_of_scope(ir: &CadIr) -> bool {
     ir.scope_violations()
         .iter()
         .any(|violation| !matches!(violation, ScopeViolation::Unmet { .. }))
 }
 
-/// Keeps the first copy in arena order of each id an arena states more than
-/// once, and charges `export:record.invalid` for each id whose copies differ.
 fn repeated_ids(ir: &mut CadIr) -> Vec<LossNote> {
     ir.repeated_ids(DifferingCopies::First)
         .into_iter()
@@ -68,7 +55,6 @@ fn repeated_ids(ir: &mut CadIr) -> Vec<LossNote> {
         .collect()
 }
 
-/// The `export:record.invalid` code of a record of `arena`.
 pub(super) fn record_invalid_code(arena: &Arena) -> ExportLossCode {
     match arena {
         Arena::Home { home, field } => ArenaName::record_kind(home, field)
@@ -77,8 +63,6 @@ pub(super) fn record_invalid_code(arena: &Arena) -> ExportLossCode {
     }
 }
 
-/// Each procedural construction of `geometry` without one owning carrier:
-/// no carrier, or more than one, names it.
 fn unowned_constructions(geometry: &Topology) -> Vec<Seed> {
     if geometry.procedural_surfaces.is_empty() && geometry.procedural_curves.is_empty() {
         return Vec::new();
@@ -92,13 +76,7 @@ fn unowned_constructions(geometry: &Topology) -> Vec<Seed> {
     };
     let mut unowned = Vec::new();
     if !geometry.procedural_surfaces.is_empty() {
-        let surfaces =
-            crate::hash::procedural_owners(geometry.surfaces.iter().filter_map(|carrier| {
-                carrier
-                    .geometry
-                    .procedural_construction()
-                    .map(|construction| (construction.as_str(), &carrier.id))
-            }));
+        let surfaces = geometry.procedural_surface_owners();
         unowned.extend(
             geometry
                 .procedural_surfaces
@@ -108,12 +86,7 @@ fn unowned_constructions(geometry: &Topology) -> Vec<Seed> {
         );
     }
     if !geometry.procedural_curves.is_empty() {
-        let curves = crate::hash::procedural_owners(geometry.curves.iter().filter_map(|carrier| {
-            carrier
-                .geometry
-                .procedural_construction()
-                .map(|construction| (construction.as_str(), &carrier.id))
-        }));
+        let curves = geometry.procedural_curve_owners();
         unowned.extend(
             geometry
                 .procedural_curves
@@ -125,8 +98,6 @@ fn unowned_constructions(geometry: &Topology) -> Vec<Seed> {
     unowned
 }
 
-/// Whether a procedural construction of `ir`, of its geometry or of the
-/// delta of one of its stored states, has no one owning carrier.
 fn holds_unowned_constructions(ir: &CadIr) -> bool {
     if !unowned_constructions(&ir.geometry).is_empty() {
         return true;
@@ -144,8 +115,6 @@ fn holds_unowned_constructions(ir: &CadIr) -> bool {
         .any(|geometry| !unowned_constructions(geometry).is_empty())
 }
 
-/// The stored state of `field`, `evaluations` of the design or `states` of
-/// the process, whose id is `id`.
 fn stored_state(field: &'static str, id: &str) -> Seed {
     let home = if field == "evaluations" {
         "design"
@@ -158,7 +127,6 @@ fn stored_state(field: &'static str, id: &str) -> Seed {
     }
 }
 
-/// The delta of each stored state of `ir`, with the state.
 fn stored_deltas(ir: &CadIr) -> Vec<(Seed, &StateDelta)> {
     let evaluations = ir.design.evaluations.iter().filter_map(|evaluation| {
         let content = evaluation.content.as_ref()?;
@@ -174,7 +142,6 @@ fn stored_deltas(ir: &CadIr) -> Vec<(Seed, &StateDelta)> {
     evaluations.chain(states).collect()
 }
 
-/// The records of the delta of each stored state of `ir`, with the state.
 fn stored_deltas_mut(ir: &mut CadIr) -> Vec<(Seed, &mut Topology)> {
     let evaluations = ir.design.evaluations.iter_mut().filter_map(|evaluation| {
         let state = stored_state("evaluations", evaluation.id.as_str());
@@ -258,8 +225,6 @@ fn adopt_base_owners(ir: &mut CadIr) {
     }
 }
 
-/// The first carrier of `carriers` in identity order that names
-/// `construction` through `names` and whose id `excluded` does not hold.
 fn first_owner<T: crate::schema::ArenaRecord + Clone>(
     carriers: &[T],
     construction: &str,
@@ -341,13 +306,8 @@ fn shared_constructions(geometry: &mut Topology, place: &str) -> Vec<LossNote> {
     losses
 }
 
-/// A construction that more than one carrier names, the carrier that keeps
-/// it, and the carriers stated without it.
 type Shared = (String, String, Vec<String>);
 
-/// Applies `release` to each carrier of `carriers` that names, through
-/// `construction`, a construction of `held` that a carrier before it in
-/// identity order names, and returns each construction so shared.
 fn release_shared<T: crate::schema::ArenaRecord>(
     carriers: &mut [T],
     held: &BTreeSet<String>,
@@ -458,7 +418,6 @@ fn without_unowned_constructions(
     Ok(losses)
 }
 
-/// The ids of `ids`, in order, separated by commas.
 pub(super) fn listed(ids: &BTreeSet<String>) -> String {
     ids.iter()
         .map(String::as_str)
@@ -515,9 +474,6 @@ fn out_of_scope(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Vec<LossNote>
     Ok(losses)
 }
 
-/// Drops the records `held` excludes and each record that needs one, and
-/// returns the records it states without a reference or in their partial
-/// forms.
 fn drop_excluded(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,

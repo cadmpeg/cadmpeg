@@ -6,7 +6,9 @@ use crate::decode::sweep::extent::{
     blind_extrusion_from_carriers, generated_nurbs_translation_extent,
     generated_rectilinear_plane_extent, ExtrusionCarrierSpan,
 };
-use crate::decode::sweep::planes::{generated_cap_plane_extent, ordered_parallel_cap_extent};
+use crate::decode::sweep::planes::{
+    generated_cap_plane_extent, ordered_parallel_cap_extent, plane_travel,
+};
 use crate::test_support::feature_entity_table;
 use crate::test_support::positional_cylinder_frame;
 use crate::test_support::table_entry;
@@ -195,6 +197,26 @@ fn ordered_parallel_caps_define_blind_direction_and_depth() {
     };
     assert!(ordered_parallel_cap_extent(start, tilted).is_none());
     assert!(ordered_parallel_cap_extent(start, start).is_none());
+}
+
+#[test]
+fn plane_travel_admits_a_tilt_up_to_the_bound_of_its_caller() {
+    let start = PlaneEquation {
+        origin: [0.0, 0.0, 0.85],
+        normal: [0.0, 0.0, 1.0],
+    };
+    let end = PlaneEquation {
+        origin: [0.0, 0.0, 7.35],
+        normal: [0.0, 1.0e-6, -1.0],
+    };
+    assert_eq!(
+        plane_travel(start, end, 1.0e-5),
+        Some((
+            [0.0, 0.0, 1.0],
+            NonZeroLength::new(6.5).expect("nonzero length fixture"),
+        ))
+    );
+    assert_eq!(plane_travel(start, end, 1.0e-7), None);
 }
 
 #[test]

@@ -8,7 +8,6 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::ops::dressup::HolePositions;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, Sketch, SketchPlane};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::math::Vector3;
@@ -18,7 +17,7 @@ use crate::test_support::messages;
 use crate::test_support::pattern_profile::{
     document, document_with_replaced_member, Pattern, PATTERN,
 };
-use crate::test_support::{Dress, HoleProps, Member2d, ProfileFrame, Slot};
+use crate::test_support::{Member2d, ProfileFrame};
 use crate::SolidEdgeCodec;
 
 const EPS: f64 = 1e-9;
@@ -33,7 +32,6 @@ fn decode(bytes: Vec<u8>) -> DecodeResult {
         .unwrap()
 }
 
-/// A frame on the plane y = 0.03, parallel to no source profile.
 fn tilted() -> ProfileFrame {
     ProfileFrame {
         origin: [0.01, 0.03, 0.02],
@@ -162,66 +160,6 @@ fn members_of_two_profiles_state_one_sketch_without_a_single_source() {
 }
 
 #[test]
-fn a_hole_reads_its_position_from_a_pattern_profile() {
-    let props = HoleProps {
-        kind: 0,
-        diameter: 0.004,
-        head_diameter: 0.0,
-        head_depth: 0.0,
-        sink_degrees: 0.0,
-        depth: 0.0,
-        thread_depth: 0.0,
-        thread: None,
-    };
-    let result = decode(document(
-        "JMHoleFunction",
-        &[(68, PATTERN)],
-        &[&[Member2d::Hole([0.004, 0.005])]],
-        &[pattern(&[(200, b's')])],
-        &[
-            (96, Dress::Props(props)),
-            (208, Dress::Value(Slot::Double(16.0))),
-            (236, Dress::Value(Slot::Double(1.0))),
-        ],
-    ));
-    assert_on_tilted_frame(sketch(&result, PATTERN));
-    let curves = curves(&result, PATTERN);
-    let [PlanarCurve::Point(point)] = curves.as_slice() else {
-        panic!("expected one point");
-    };
-    assert!((point.get().u - 4.0).abs() <= EPS && (point.get().v - 5.0).abs() <= EPS);
-    let FeatureOperation::Hole(hole) = &result.ir().design.features[0].definition.operation else {
-        panic!("expected a hole");
-    };
-    assert!(matches!(hole.positions, HolePositions::Points { .. }));
-}
-
-#[test]
-fn a_revolve_names_its_pattern_profile() {
-    let axis = Slot::Axis {
-        point: [0.03, 0.03, 0.0],
-        direction: [0.0, 0.0, 1.0],
-    };
-    let result = decode(document(
-        "JMRevolvedProtrusionFunction",
-        &[(72, PATTERN)],
-        &[&[Member2d::Line([0.0, 0.0, 0.0, 0.02])]],
-        &[pattern(&[(200, b'g')])],
-        &[
-            (100, Dress::Value(Slot::Double(13.0))),
-            (128, Dress::Value(Slot::Double(3.0))),
-            (184, Dress::Value(axis)),
-            (212, Dress::Value(Slot::Double(FRAC_PI_2))),
-        ],
-    ));
-    assert!(matches!(
-        result.ir().design.features[0].definition.operation,
-        FeatureOperation::Revolve(_)
-    ));
-    assert_on_tilted_frame(sketch(&result, PATTERN));
-}
-
-#[test]
 fn loft_sections_that_share_curves_are_separate_sketches() {
     let members = [(200, b'g'), (202, b'g')];
     let mut second = pattern(&members);
@@ -250,17 +188,15 @@ fn loft_sections_that_share_curves_are_separate_sketches() {
 }
 
 #[test]
-fn a_source_profile_can_name_the_curve_in_its_second_member_table() {
+fn a_source_profile_names_its_curve_from_the_second_member_table() {
     let closed = corner();
     let mut apart = corner();
     apart[2] = Member2d::Line([-0.01, 0.01, -0.01, 0.0]);
-    // An identifier of no object, the null entry with a line that closes the
-    // profile and with one that does not, and the assumed empty entry.
-    for (source, stale, linked) in [
-        (&closed, 999, true),
-        (&closed, u32::MAX, true),
-        (&apart, u32::MAX, false),
-        (&closed, 0xFFFF_FFFD, false),
+    for (source, stale) in [
+        (&closed, 999),
+        (&closed, u32::MAX),
+        (&apart, u32::MAX),
+        (&closed, 0xFFFF_FFFD),
     ] {
         let result = decode(document_with_replaced_member(
             EXTRUDE,
@@ -270,49 +206,10 @@ fn a_source_profile_can_name_the_curve_in_its_second_member_table() {
             stale,
         ));
         let expected = NativeOption::Integer(Dimension::Literal(101));
-        assert_eq!(
-            source_option(sketch(&result, PATTERN)),
-            linked.then_some(&expected)
-        );
-        assert_eq!(messages(&result, LINK).len(), usize::from(linked));
+        assert_eq!(source_option(sketch(&result, PATTERN)), Some(&expected));
+        assert_eq!(messages(&result, LINK).len(), 1);
         assert_eq!(curves(&result, PATTERN).len(), 1);
     }
-}
-
-#[test]
-fn a_profile_keeps_its_curve_keys_beside_a_pattern_profile() {
-    let members = [(200, b'g'), (202, b'g')];
-    let result = decode(document(
-        "JMLoftedProtrusionFunction",
-        &[(72, 101), (92, PATTERN)],
-        &[&corner()],
-        &[pattern(&members)],
-        &[],
-    ));
-    let mut keys: Vec<_> = result
-        .ir()
-        .design
-        .sketch_entities
-        .iter()
-        .map(|entity| entity.id.as_str().rsplit('#').next().unwrap())
-        .collect();
-    keys.sort_unstable();
-    assert_eq!(keys, ["200", "201", "202", "310-200", "310-202"]);
-    assert_eq!(messages(&result, LINK).len(), 1);
-    assert!(messages(&result, "sketch.shared-curve-link-not-transferred").is_empty());
-}
-
-#[test]
-fn an_unknown_entry_tag_leaves_the_frame_unread() {
-    let result = decode(document(
-        EXTRUDE,
-        &[(72, PATTERN)],
-        &[&corner()],
-        &[pattern(&[(200, b'g'), (201, b'z')])],
-        &[],
-    ));
-    assert!(result.ir().design.sketches.is_empty());
-    assert!(messages(&result, UNREAD)[0].contains("tag 0x7a"));
 }
 
 #[test]

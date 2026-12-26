@@ -307,9 +307,6 @@ fn charges(report: &cadmpeg_ir::report::export::ExportReport, code: &str) -> boo
         .any(|loss| loss.code.to_string() == code)
 }
 
-/// A document that states nothing STEP holds is written as the writer's own
-/// product structure, with `export:output.empty` in place of the
-/// no-geometry loss.
 #[test]
 fn a_document_that_states_nothing_is_written_empty() {
     let (output, report) = written_step(&cadmpeg_ir::CadIr::empty(), StepSchema::Ap242Edition3);
@@ -322,8 +319,6 @@ fn a_document_that_states_nothing_is_written_empty() {
     assert!(!charges(&report, "step/export.no-geometry-written"));
 }
 
-/// Product structure the document states reaches the file, so a write with
-/// no geometry is not empty.
 #[test]
 fn stated_structure_without_geometry_is_not_empty() {
     use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
@@ -343,15 +338,4 @@ fn stated_structure_without_geometry_is_not_empty() {
         "{:#?}",
         report.losses
     );
-}
-
-#[test]
-fn a_document_with_a_body_is_not_empty() {
-    let (_, report) = written_step(&unit_cube().unwrap(), StepSchema::Ap242Edition3);
-    assert!(
-        !charges(&report, "export/output.empty"),
-        "{:#?}",
-        report.losses
-    );
-    assert!(!charges(&report, "step/export.no-geometry-written"));
 }

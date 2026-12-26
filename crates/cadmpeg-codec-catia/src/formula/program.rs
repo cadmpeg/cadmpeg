@@ -13,44 +13,32 @@ use cadmpeg_ir::design::units::ValueKind;
 use super::expression::{Operand, Reader, Reading};
 use super::parameter_target;
 
-/// Nesting depth of the statements of a program that a document can hold.
 // resource-cap: MAX_STATEMENT_DEPTH = 2
 const MAX_STATEMENT_DEPTH: usize = 40;
 
-/// One statement whose text the grammar covers.
 #[derive(Debug, PartialEq)]
 enum Step {
     Assign {
         target: ParameterRef,
         kind: ValueKind,
-        /// `None` where the value has no neutral form.
         value: Option<Node<ParameterRef>>,
     },
     If {
-        /// `None` where the condition has no neutral form.
         condition: Option<Node<ParameterRef>>,
         then: Vec<Step>,
         otherwise: Vec<Step>,
     },
 }
 
-/// The statements of one text.
 #[derive(Debug, PartialEq)]
 pub(super) struct Program {
     steps: Vec<Step>,
-    /// The steps state every construct of the text under the source's
-    /// semantics.
     exact: bool,
 }
 
-/// The value of each output that a program assigned. `None` where the value is
-/// not known. An output that it does not assign keeps its stored value.
 pub(super) type Outcome = BTreeMap<ParameterId, Option<Value>>;
 
 impl Program {
-    /// The statements of `text`. `None` where the grammar does not cover it.
-    /// `operands` are the inputs and the outputs that its symbols name, and
-    /// `outputs` the symbols that a statement can assign.
     pub(super) fn read(
         text: &str,
         operands: &HashMap<&str, &Operand>,
@@ -72,7 +60,6 @@ impl Program {
         })
     }
 
-    /// The outputs that a statement on some path assigns.
     pub(super) fn assigned(&self) -> BTreeSet<&ParameterId> {
         let mut assigned = BTreeSet::new();
         let mut pending = self.steps.iter().collect::<Vec<_>>();
@@ -87,14 +74,12 @@ impl Program {
         assigned
     }
 
-    /// Runs the program at the `stored` values.
     pub(super) fn run(&self, stored: &dyn Fn(&ParameterId) -> Option<Value>) -> Outcome {
         let mut outcome = Outcome::new();
         run(&self.steps, stored, &mut outcome);
         outcome
     }
 
-    /// The neutral statements, where the program has them.
     pub(super) fn into_statements(self) -> Option<Vec<Statement>> {
         self.exact.then(|| neutral(self.steps))?
     }
@@ -172,7 +157,6 @@ fn value_of(
     .ok()
 }
 
-/// Whether a parameter of `kind` holds `value` without a conversion.
 fn holds(kind: &ValueKind, value: &Value) -> bool {
     match (kind, value) {
         (ValueKind::Integer, Value::Number { value, .. }) => value.get().fract() == 0.0,
@@ -180,7 +164,6 @@ fn holds(kind: &ValueKind, value: &Value) -> bool {
     }
 }
 
-/// Makes the value of each output that `steps` can assign unknown.
 fn forget(steps: &[Step], outcome: &mut Outcome) {
     for step in steps {
         match step {
@@ -207,7 +190,6 @@ struct Statements<'a> {
 }
 
 impl Statements<'_> {
-    /// Reads one statement, a block, or a semicolon.
     fn next(&mut self, depth: usize, steps: &mut Vec<Step>) -> Option<()> {
         (depth <= MAX_STATEMENT_DEPTH).then_some(())?;
         if self.reader.take(";") {
@@ -247,8 +229,6 @@ impl Statements<'_> {
             .is_some()
     }
 
-    /// `<symbol> = <expression>`. An output that is no parameter takes a value
-    /// that no step states.
     fn assignment(&mut self, steps: &mut Vec<Step>) -> Option<()> {
         let symbol = self.reader.take_symbol()?;
         let operand = self.operands.get(symbol).copied();
@@ -267,7 +247,6 @@ impl Statements<'_> {
         Some(())
     }
 
-    /// The next expression, as a value of `kind`.
     fn value(&mut self, kind: &ValueKind) -> Option<Reading> {
         let reading = self.reader.value(kind)?;
         self.exact &= matches!(reading, Reading::Tree { exact: true, .. });
@@ -275,7 +254,6 @@ impl Statements<'_> {
     }
 }
 
-/// The neutral form of `reading`.
 fn tree(reading: Reading) -> Option<Node<ParameterRef>> {
     match reading {
         Reading::Opaque => None,

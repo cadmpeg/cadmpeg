@@ -7,36 +7,20 @@ use super::{blob_end, ListItem, PayloadField};
 use crate::native::feature_tree::{field_token, CatiaFieldToken};
 use crate::wire::tokens::entity_identity;
 
-/// List members that one field walk may read per payload byte.
-///
-/// A stored member takes at least two bytes. Any byte can also open a count
-/// whose list fails at a later member, and each failed list reads the members
-/// before that one again.
 // resource-cap: MAX_MEMBER_READS_PER_PAYLOAD_BYTE = 4
 const MAX_MEMBER_READS_PER_PAYLOAD_BYTE: usize = 4;
 
-/// One entity token: `[05] [E5 <length> <bytes>] <identity>`,
-/// `07 <identity> E5 <length> <bytes>`, or
-/// `09 [E5 <length> <bytes>] <identity> <field>`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct EntityToken<'b> {
-    /// Payload offset of the identity.
     pub(crate) offset: usize,
-    /// Stored entity identity.
     pub(crate) identity: u32,
-    /// Bytes of the `E5` descriptor.
     pub(crate) descriptor: Option<&'b [u8]>,
-    /// The field of the entity that a `09` token selects.
     field: Option<CatiaFieldToken>,
-    /// Whether the token starts with its identity.
     bare: bool,
     end: usize,
 }
 
 impl EntityToken<'_> {
-    /// The identity of the entity of the graph that the token selects. Zero is
-    /// no entity: the number beside a descriptor belongs to another document.
-    /// `None` where a `09` token selects a field of its entity.
     pub(crate) fn entity(&self) -> Option<u32> {
         if self.descriptor.is_some() || self.identity == 0 {
             return Some(0);
@@ -45,7 +29,6 @@ impl EntityToken<'_> {
     }
 }
 
-/// One `<entity> <persistent-id>` item of a counted list.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Member<'b> {
     pub(crate) entity: EntityToken<'b>,
@@ -53,19 +36,15 @@ pub(crate) struct Member<'b> {
     end: usize,
 }
 
-/// A counted list whose every member is present.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct MemberList<'b> {
     reader: Reader<'b>,
-    /// Offset of the selector between the count and the members.
     opener: usize,
-    /// Offset of the first member.
     first: usize,
     pub(crate) len: usize,
 }
 
 impl<'b> MemberList<'b> {
-    /// The members in stored order.
     pub(crate) fn members(self) -> impl Iterator<Item = Member<'b>> {
         let mut at = self.first;
         (0..self.len).map_while(move |_| {
@@ -80,33 +59,24 @@ impl<'b> MemberList<'b> {
     }
 }
 
-/// Value of one payload field.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Value<'b> {
-    /// One entity token.
     Entity(EntityToken<'b>),
-    /// `<count> 81 (<entity> <persistent-id>){count}`.
     List(MemberList<'b>),
-    /// `FD <entity> <field>`.
     FieldOf {
         entity: EntityToken<'b>,
         field: CatiaFieldToken,
     },
 }
 
-/// One `<field> <value>` segment.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Field<'b> {
-    /// Payload offset of the field token.
     pub(crate) offset: usize,
     pub(crate) token: CatiaFieldToken,
     pub(crate) value: Value<'b>,
     end: usize,
 }
 
-/// Walk over the fields of one payload, up to its final `FE` run. The walk
-/// tries list opener `0` first and admits a nonzero opener below the count only
-/// when that retry reaches the final `FE` run.
 pub(crate) struct Fields<'b> {
     entries: Vec<Field<'b>>,
     next: usize,
@@ -114,9 +84,6 @@ pub(crate) struct Fields<'b> {
 }
 
 impl<'b> Fields<'b> {
-    /// Walk `payload`. A field token selects one of the `entry_count` entries
-    /// of the graph catalog, or an entry of any ordinal where the catalog is
-    /// not known.
     pub(crate) fn new(payload: &'b [u8], entry_count: Option<usize>) -> Self {
         let limit = payload
             .len()
@@ -148,8 +115,6 @@ impl<'b> Fields<'b> {
         }
     }
 
-    /// Offset of the first byte the fields read so far do not cover. `None`
-    /// where they reach the final `FE` run.
     pub(crate) fn uncovered(&self) -> Option<usize> {
         self.entries
             .get(self.next)
@@ -168,7 +133,6 @@ impl<'b> Iterator for Fields<'b> {
     }
 }
 
-/// The start of the `FE` run that ends `payload`, or its length without one.
 pub(super) fn final_run_start(payload: &[u8]) -> usize {
     payload.len()
         - payload
@@ -202,7 +166,6 @@ impl<'b> Reader<'b> {
         (final_run..self.payload.len()).contains(&at)
     }
 
-    /// Whether a value can end at `at`.
     fn ends_value(&self, final_run: usize, at: usize) -> bool {
         self.in_final_run(final_run, at) || self.field_token(at).is_some()
     }
@@ -334,18 +297,15 @@ impl<'b> Reader<'b> {
         Some((self.payload.get(at + 5..end)?, end))
     }
 
-    /// An identity token that leaves the final byte of the payload.
     fn identity(&self, at: usize) -> Option<(u32, usize)> {
         identity_before_end(self.payload, at)
     }
 }
 
-/// An identity token that leaves the final byte of `payload`.
 fn identity_before_end(payload: &[u8], at: usize) -> Option<(u32, usize)> {
     entity_identity(payload, at).filter(|(_, end)| *end < payload.len())
 }
 
-/// Read `<count> <opener>` at `at` and return `(count, opener_offset, opener_value, first)`.
 fn list_header(
     payload: &[u8],
     at: usize,
@@ -359,9 +319,6 @@ fn list_header(
     Some((count, opener, offset, first))
 }
 
-/// Decode the `3B` object list at `at`, sharing [`list_header`] and
-/// [`Reader::list_member`] with [`Reader::list`]. Returns
-/// `(field, end, nonzero_opener)`.
 pub(super) fn decode_list(
     payload: &[u8],
     at: usize,
@@ -439,17 +396,11 @@ pub(super) fn decode_list(
     ))
 }
 
-/// Field-level facts derived in one [`Fields::new`] walk over a `7C0A` payload.
 pub(super) struct PayloadAnalysis {
-    /// Offsets of `81` bytes that open no entity, in ascending order.
     pub(super) null_references: Vec<usize>,
-    /// Field offsets of complete lists with a nonzero opener selector, in
-    /// ascending order.
     pub(super) nonzero_list_offsets: Vec<usize>,
 }
 
-/// Analyse `payload` with [`Fields::new`] so [`super::decode_payload_with_catalog`]
-/// reuses its null-reference and nonzero-list-opener decisions.
 pub(super) fn analyze(payload: &[u8], entry_count: Option<usize>) -> PayloadAnalysis {
     let mut nulls = NullReferences {
         payload,
@@ -477,8 +428,6 @@ pub(super) fn analyze(payload: &[u8], entry_count: Option<usize>) -> PayloadAnal
     }
 }
 
-/// Offsets of the `81` bytes in the fields of a payload that open no entity,
-/// in ascending order.
 #[cfg(test)]
 pub(super) fn null_references(payload: &[u8]) -> Vec<usize> {
     analyze(payload, None).null_references

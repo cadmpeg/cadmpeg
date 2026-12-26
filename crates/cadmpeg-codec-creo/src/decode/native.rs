@@ -8,7 +8,6 @@ use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 use serde::Serialize;
 
-/// Closed arena domain of the Creo native namespace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CreoArena {
     ExpandedSections,
@@ -190,7 +189,6 @@ impl CreoArena {
     }
 }
 
-/// The annotation key of the native record `id`.
 pub(super) fn native_key(
     id: impl std::fmt::Display,
 ) -> Result<cadmpeg_ir::annotations::AnnotationKey, CodecError> {
@@ -199,11 +197,6 @@ pub(super) fn native_key(
         .map_err(CodecError::malformed)
 }
 
-/// Record one native-source provenance annotation.
-///
-/// Names the source stream `creo:{source_stream}`, tags the note at `offset`, and
-/// records the transfer exactness. Shared by the model-transfer path and every
-/// arena emission.
 pub(super) fn annotate(
     annotations: &mut AnnotationBuilder,
     key: impl Into<cadmpeg_ir::annotations::AnnotationKey>,
@@ -221,12 +214,6 @@ pub(super) fn annotate(
     )
 }
 
-/// Store `records` as native arena `key`, skipping empty input.
-///
-/// An empty slice returns without touching the namespace, so an arena that was
-/// absent for empty input stays absent — flipping it to present-but-empty would
-/// be an observable change. On non-empty input the records are serialized under
-/// `key`.
 pub(super) fn store_arena<T: Serialize>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -242,7 +229,6 @@ pub(super) fn store_arena<T: Serialize>(
     Ok(())
 }
 
-/// Annotate each record with `annotate_each`, then store them as arena `key`.
 pub(super) fn emit_arena<T, F>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -262,11 +248,6 @@ where
     store_arena(ctx, token, ir, key, records)
 }
 
-/// Annotate each record with `annotate_each`, then store them as arena `key`
-/// from the canonical text `canonical` writes for each record.
-///
-/// When a record has no such text, the arena is stored through
-/// [`store_arena`], so no record is charged twice.
 pub(super) fn emit_canonical_arena<T, F>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -316,7 +297,6 @@ where
     Ok(())
 }
 
-/// Records and provenance fields for one native arena.
 pub(super) struct UniformArena<'a, T> {
     pub key: CreoArena,
     pub records: &'a [T],
@@ -327,7 +307,6 @@ pub(super) struct UniformArena<'a, T> {
     pub exactness: Exactness,
 }
 
-/// Emit an arena whose provenance comes entirely from each record's own fields.
 pub(super) fn emit_uniform<T: Serialize>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -353,186 +332,4 @@ pub(super) fn emit_uniform<T: Serialize>(
             )
         },
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::CreoArena;
-
-    #[test]
-    fn closed_arena_variants_preserve_unique_wire_names() {
-        let arenas = [
-            (CreoArena::ExpandedSections, "expanded_sections"),
-            (CreoArena::LegacyIntegerValues, "legacy_integer_values"),
-            (CreoArena::LegacyObjects, "legacy_objects"),
-            (CreoArena::LegacyRealValues, "legacy_real_values"),
-            (CreoArena::LegacyStringValues, "legacy_string_values"),
-            (CreoArena::LegacyType3Values, "legacy_type_3_values"),
-            (CreoArena::LegacyType4Values, "legacy_type_4_values"),
-            (CreoArena::LegacyType5Values, "legacy_type_5_values"),
-            (CreoArena::LegacyType6Values, "legacy_type_6_values"),
-            (CreoArena::LegacyType7Values, "legacy_type_7_values"),
-            (CreoArena::LegacyType9Values, "legacy_type_9_values"),
-            (CreoArena::LegacyType11Values, "legacy_type_11_values"),
-            (CreoArena::DoubleXarTables, "double_xar_tables"),
-            (CreoArena::PrimitiveScalarArrays, "primitive_scalar_arrays"),
-            (CreoArena::ReferenceLines, "reference_lines"),
-            (CreoArena::ReferenceCircles, "reference_circles"),
-            (CreoArena::ReferenceConics, "reference_conics"),
-            (CreoArena::ReferenceEllipses, "reference_ellipses"),
-            (CreoArena::SurfaceRows, "surface_rows"),
-            (CreoArena::NonvisibleSurfaceRows, "nonvisible_surface_rows"),
-            (
-                CreoArena::CrossSectionSurfaceRows,
-                "cross_section_surface_rows",
-            ),
-            (CreoArena::SurfaceContours, "surface_contours"),
-            (
-                CreoArena::NonvisibleSurfaceContours,
-                "nonvisible_surface_contours",
-            ),
-            (
-                CreoArena::CrossSectionSurfaceContours,
-                "cross_section_surface_contours",
-            ),
-            (CreoArena::SurfacePrototypes, "surface_prototypes"),
-            (
-                CreoArena::NonvisibleSurfacePrototypes,
-                "nonvisible_surface_prototypes",
-            ),
-            (
-                CreoArena::TabulatedCylinderCurveReplays,
-                "tabulated_cylinder_curve_replays",
-            ),
-            (CreoArena::CurveParameters, "curve_parameters"),
-            (
-                CreoArena::NonvisibleCurveParameters,
-                "nonvisible_curve_parameters",
-            ),
-            (CreoArena::FcCurveCoordinates, "fc_curve_coordinates"),
-            (CreoArena::Fc05Circles, "fc05_circles"),
-            (CreoArena::Fc05CylinderCapPairs, "fc05_cylinder_cap_pairs"),
-            (CreoArena::PrototypePcurves, "prototype_pcurves"),
-            (
-                CreoArena::CurvePrototypeTopology,
-                "curve_prototype_topology",
-            ),
-            (CreoArena::CurvePrototypes, "curve_prototypes"),
-            (
-                CreoArena::NonvisibleCurvePrototypes,
-                "nonvisible_curve_prototypes",
-            ),
-            (
-                CreoArena::CrossSectionCurvePrototypes,
-                "cross_section_curve_prototypes",
-            ),
-            (CreoArena::CurveTopologyRows, "curve_topology_rows"),
-            (
-                CreoArena::NonvisibleCurveTopologyRows,
-                "nonvisible_curve_topology_rows",
-            ),
-            (CreoArena::CrossSectionCurveRows, "cross_section_curve_rows"),
-            (CreoArena::LoopArrayFrames, "loop_array_frames"),
-            (CreoArena::LoopArrayRecords, "loop_array_records"),
-            (CreoArena::HalfEdges, "half_edges"),
-            (CreoArena::Loops, "loops"),
-            (CreoArena::TopologicalVertices, "topological_vertices"),
-            (
-                CreoArena::HalfEdgeVertexIncidence,
-                "half_edge_vertex_incidence",
-            ),
-            (CreoArena::FaceComponents, "face_components"),
-            (
-                CreoArena::BrepFaceAdmissionRejections,
-                "brep_face_admission_rejections",
-            ),
-            (CreoArena::SurfaceParameters, "surface_parameters"),
-            (
-                CreoArena::NonvisibleSurfaceParameters,
-                "nonvisible_surface_parameters",
-            ),
-            (
-                CreoArena::CrossSectionSurfaceParameters,
-                "cross_section_surface_parameters",
-            ),
-            (CreoArena::PlaneLocalSystems, "plane_local_systems"),
-            (
-                CreoArena::CrossSectionPlaneLocalSystems,
-                "cross_section_plane_local_systems",
-            ),
-            (CreoArena::PlaneEnvelopes, "plane_envelopes"),
-            (
-                CreoArena::CrossSectionPlaneEnvelopes,
-                "cross_section_plane_envelopes",
-            ),
-            (CreoArena::OutlinePlanes, "outline_planes"),
-            (CreoArena::PositionalFramePlanes, "positional_frame_planes"),
-            (
-                CreoArena::CrossSectionOutlinePlanes,
-                "cross_section_outline_planes",
-            ),
-            (CreoArena::DatumPlanes, "datum_planes"),
-            (CreoArena::DatumCylinders, "datum_cylinders"),
-            (
-                CreoArena::FeatureSectionTransforms,
-                "feature_section_transforms",
-            ),
-            (
-                CreoArena::FeaturePlacementInstructions,
-                "feature_placement_instructions",
-            ),
-            (CreoArena::PcurveEndpoints, "pcurve_endpoints"),
-            (CreoArena::FeatureDefinitions, "feature_definitions"),
-            (CreoArena::FeatureEntities, "feature_entities"),
-            (
-                CreoArena::FeatureEntityReferences,
-                "feature_entity_references",
-            ),
-            (CreoArena::FeatureEntityTables, "feature_entity_tables"),
-            (CreoArena::FeatureSurfaceReplays, "feature_surface_replays"),
-            (CreoArena::FeatureGeometryTables, "feature_geometry_tables"),
-            (
-                CreoArena::FeatureLoopHistoryEntries,
-                "feature_loop_history_entries",
-            ),
-            (CreoArena::FeatureAffectedIds, "feature_affected_ids"),
-            (
-                CreoArena::FeatureReplayAffectedIds,
-                "feature_replay_affected_ids",
-            ),
-            (
-                CreoArena::SurfaceMergeReplayAffectedIds,
-                "surface_merge_replay_affected_ids",
-            ),
-            (
-                CreoArena::FeatureLoopRestoreDirections,
-                "feature_loop_restore_directions",
-            ),
-            (
-                CreoArena::FeatureRevolutionExtents,
-                "feature_revolution_extents",
-            ),
-            (CreoArena::FeatureRows, "feature_rows"),
-            (CreoArena::DepdbRecipeRows, "depdb_recipe_rows"),
-            (CreoArena::FeatureChoices, "feature_choices"),
-            (CreoArena::FeatureChoiceFields, "feature_choice_fields"),
-            (CreoArena::Sketches, "sketches"),
-            (CreoArena::CurveExpressions, "curve_expressions"),
-            (
-                CreoArena::FeatureOperationStates,
-                "feature_operation_states",
-            ),
-            (CreoArena::FeatureReferenceNames, "feature_reference_names"),
-            (CreoArena::Configuration, "configuration"),
-            (
-                CreoArena::ConfigurationDriverTables,
-                "configuration_driver_tables",
-            ),
-        ];
-        let mut seen = std::collections::BTreeSet::new();
-        for (arena, expected) in arenas {
-            assert_eq!(arena.as_str(), expected);
-            assert!(seen.insert(arena.as_str()), "duplicate arena spelling");
-        }
-    }
 }

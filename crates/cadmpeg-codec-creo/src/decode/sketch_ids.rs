@@ -180,7 +180,6 @@ pub(super) fn binary_flag_value(flag: crate::feature::definitions::BinaryFlag) -
     }
 }
 
-/// Whether the definition identifier cannot name this definition by itself.
 fn definition_identity_is_ambiguous(
     scan: &ContainerScan,
     definition: &crate::feature::definitions::FeatureDefinition,
@@ -302,7 +301,6 @@ pub(super) fn sketch_feature_id(sketch: &SketchId) -> Option<IrFeatureId> {
     IrFeatureId::try_from(text).ok()
 }
 
-/// The feature whose row holds the section, where the model lists it.
 pub(super) fn listed_section_feature_id(scan: &ContainerScan, definition_id: u32) -> Option<u32> {
     owned_section_feature_id(scan, definition_id)
         .filter(|feature_id| !has_rejected_state(scan, *feature_id))

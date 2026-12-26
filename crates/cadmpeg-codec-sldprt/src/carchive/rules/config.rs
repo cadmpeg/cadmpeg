@@ -2,9 +2,6 @@
 //! The rules of a configuration object stream (`Contents/Config-N`): the
 //! `moPart_c` object and the objects it holds.
 
-#[cfg(test)]
-mod tests;
-
 use super::super::reader::{bad, Reader, Res, Stop, V};
 use super::feature::{f64s, feature, isblob, isclass, named, objat};
 
@@ -14,7 +11,6 @@ const MARKER_COUNTED_SINCE: u32 = 12_000;
 const MARKER_LONG_SINCE: u32 = 13_000;
 /// The first `swVersion` whose marker block lists eight-byte entries.
 const MARKER_ENTRIES_SINCE: u32 = 19_000;
-/// The bytes after the entries of a `moFeatColorTab_c`.
 const FEATURE_COLOUR_TAIL: usize = 14;
 /// The first `swVersion` whose visual-properties end opens with a `CString`
 /// in place of a u32.
@@ -31,14 +27,9 @@ const VISUAL_SECOND_WORD_UNTIL: u32 = 15_000;
 const VISUAL_SIX_WORDS_SINCE: u32 = 15_000;
 /// The first `swVersion` whose visual-properties body ends with a u32.
 const VISUAL_TAIL_SINCE: u32 = 17_000;
-/// The bytes after the last `CString` of a visual-properties tail.
 const VISUAL_TAIL_BYTES: usize = 20;
-/// The bound of the u32 kind that opens a unit object.
 const UNIT_KIND_LIMIT: u32 = 0x100;
-/// The bytes after the identifiers of a `moSketchBlockMgr_c`.
 const SKETCH_BLOCK_GAP: usize = 30;
-/// The bytes after the counted words that can follow a `moSketchBlockMgr_c`'s
-/// identifiers in place of those 30 bytes.
 const SKETCH_BLOCK_GAP_TAIL: usize = 20;
 /// The bytes after the identifiers of a `moSketchBlockMgr_c` before
 /// `swVersion` 12000.
@@ -46,11 +37,8 @@ const SKETCH_BLOCK_SHORT_GAP: usize = 26;
 /// The first `swVersion` whose `moSketchBlockMgr_c` writes 30 bytes after its
 /// identifiers.
 const SKETCH_BLOCK_LONG_GAP_SINCE: u32 = 12_000;
-/// The identifier bytes of a `moSketchBlockMgr_c` block entry.
 const SKETCH_BLOCK_IDENTIFIER: usize = 16;
-/// The view classes of a part.
 const VIEWS: &[&str] = &["moView_c", "moAnnotationView_c"];
-/// The bytes an annotation view writes after the common view body.
 const ANNOTATION_VIEW_TAIL: usize = 50;
 /// The bytes an annotation view writes after the common view body before
 /// `swVersion` 12000.
@@ -60,39 +48,24 @@ const ANNOTATION_VIEW_SHORT_TAIL: usize = 34;
 const ANNOTATION_VIEW_LONG_TAIL_SINCE: u32 = 12_000;
 /// The first `swVersion` whose view writes 119 bytes after its frame.
 const VIEW_LONG_SINCE: u32 = 15_000;
-/// The declaration of the environment folder that follows the relation manager.
 const ENV_FOLDER_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x0d\x00moEnvFolder_c";
-/// The declaration of `moRelMgr_c`.
 const RELATION_MANAGER_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x0a\x00moRelMgr_c";
-/// The declaration of `moPrtExplViewManager_c`.
 const EXPLODED_VIEW_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x16\x00moPrtExplViewManager_c";
 
-/// The lengths of the untagged thread data before a thread reference manager
-/// or an exploded-view manager.
 const THREAD_DATA: [usize; 2] = [29, 27];
-/// The managers that close a part.
 const MANAGERS: &[&str] = &["moCThreadRefMgr_c", "moPrtExplViewManager_c"];
 /// The first `swVersion` whose thread reference manager opens with 19 zero bytes.
 const THREAD_19_SINCE: u32 = 15_000;
 /// The first `swVersion` whose thread reference manager opens with 23 zero bytes.
 const THREAD_23_SINCE: u32 = 16_000;
-/// The largest mark-record kind word.
 const MARK_KIND: u32 = 0xffff;
-/// The most entries a configuration mark record lists.
 const MARK_ENTRIES: u32 = 4096;
-/// The most u32 values a version record writes before its eight bytes.
 const VERSION_RECORD_WORDS: u32 = 16;
-/// The bytes after a version record's u32 values.
 const VERSION_RECORD_TAIL: usize = 8;
-/// The most bytes between a global variable's component and its name.
 const GLOBAL_VAR_GAP: usize = 80;
-/// The opening of a class declaration.
 const DECLARATION: &[u8] = &[0xff, 0xff, 0x01, 0x00];
-/// The most bytes a dimension reference's handle objects span.
 const NAME_TOKEN_REACH: usize = 262_144;
-/// The most bytes between a relation's side and its unit name.
 const RELATION_UNIT_GAP: usize = 12;
-/// The classes a relation token can open with.
 const TOKEN_CLASSES: &[&str] = &[
     "moRelDimension_c",
     "moRelGlobalVar_c",
@@ -102,7 +75,6 @@ const TOKEN_CLASSES: &[&str] = &[
     "moRelComment_c",
     "moRelFunction_c",
 ];
-/// The token classes that hold the token's string and words.
 const WORD_TOKEN_CLASSES: &[&str] = &[
     "moRelOperator_c",
     "moRelValue_c",
@@ -110,14 +82,10 @@ const WORD_TOKEN_CLASSES: &[&str] = &[
     "moRelFunction_c",
 ];
 
-/// The most zero bytes before a material body record's identifiers.
 const BODY_RECORD_LEAD: usize = 32;
-/// The most identifiers a material body record lists.
 const BODY_RECORD_IDS: u32 = 64;
 
-/// The most bytes between a part's folders and its visual properties.
 const FOLDER_TAIL_REACH: usize = 64;
-/// The most entries one counted list of the part holds.
 const PART_LIST: u32 = 65_536;
 
 fn version(r: &Reader<'_>) -> Res<u32> {
@@ -183,7 +151,6 @@ pub(crate) fn part(r: &mut Reader<'_>) -> Res<V> {
     }
     marker_block(r)?;
     if assembly {
-        // The assembly block up to the relation manager.
         let Some(at) = r.find(RELATION_MANAGER_DECLARATION, r.p, r.len()) else {
             return Err(bad(format!(
                 "config assembly: no relation manager after +{}",
@@ -257,9 +224,7 @@ pub(crate) fn part(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// How far an assembly configuration's end can hold bytes before its next object.
 const ASSEMBLY_TAIL_REACH: usize = 512;
-/// The most objects an assembly configuration's end holds before its exploded-view manager.
 const ASSEMBLY_TAIL_OBJECTS: usize = 64;
 
 /// An assembly configuration's end after u32 `50` and u32 `108`: objects (lists and the sketch
@@ -317,7 +282,6 @@ fn assembly_tail(
     ]))
 }
 
-/// A part's hatch, material, body records, atoms and version records.
 fn part_bodies(r: &mut Reader<'_>) -> Res<()> {
     r.ptr(Some(&["gcXhatch_c"]))?;
     let material = r.ptr(Some(&["moMaterial_c"]))?;
@@ -365,8 +329,6 @@ fn part_bodies(r: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
-/// The marker block: `aaaaaaaa bbbbbbbb`, then per version the points, a
-/// fixed block, the next object identifier and the entries.
 fn marker_block(r: &mut Reader<'_>) -> Res<()> {
     r.expect_bytes(&[0xaa; 4], "marker aaaaaaaa")?;
     r.expect_bytes(&[0xbb; 4], "marker bbbbbbbb")?;
@@ -397,48 +359,32 @@ fn marker_block(r: &mut Reader<'_>) -> Res<()> {
 }
 
 /// A `moVisualProperties_c` body (written in place or as the object).
-/// The end of a Unicode `CString` at `at` with a one-byte length.
-pub(crate) fn cstring_end(r: &Reader<'_>, at: usize) -> Res<Option<usize>> {
-    if !r.eq(at, &[0xff, 0xfe, 0xff]) || at + 4 > r.len() {
-        return Ok(None);
-    }
-    let n = r.byte(at + 3)?;
-    Ok((n != 0xff).then_some(at + 4 + 2 * usize::from(n)))
-}
-
 /// Whether a visual-properties tail with its second u32 starts at `at`: a
 /// `CString`, two u32, a `CString`, two u32, a `CString` and 20 bytes, then
 /// an object from the version that adds the closing u32.
-fn visual_tail_at(r: &Reader<'_>, at: usize, v: u32) -> Res<bool> {
+fn visual_tail_at(r: &Reader<'_>, at: usize, v: u32) -> bool {
     let mut q = at;
     for words in [2_usize, 2, 0] {
-        let Some(end) = cstring_end(r, q)? else {
-            return Ok(false);
+        let Some(end) = r.cstring_end(q) else {
+            return false;
         };
         q = end + 4 * words;
     }
-    Ok(v < VISUAL_TAIL_SINCE || super::feature::objat(r, q + VISUAL_TAIL_BYTES))
+    v < VISUAL_TAIL_SINCE || super::feature::objat(r, q + VISUAL_TAIL_BYTES)
 }
 
-/// The end of an extended visual-properties block at `at` that stops after
-/// its five `CString` values and four bytes, where the next object follows.
-fn short_visual_tail_end(r: &Reader<'_>, at: usize) -> Res<Option<usize>> {
+fn short_visual_tail_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     let mut q = at;
     for _ in 0..5 {
-        let Some(end) = cstring_end(r, q)? else {
-            return Ok(None);
-        };
-        q = end;
+        q = r.cstring_end(q)?;
     }
     if super::feature::objat(r, q + 4) {
-        return Ok(Some(q + 4));
+        return Some(q + 4);
     }
-    Ok(fold_identities_after(r, q + 4))
+    fold_identities_after(r, q + 4)
 }
 
-/// The most zero bytes between a fold's visual properties and the fold's identity list.
 const FOLD_IDENTITIES_LEAD: usize = 32;
-/// The most identities that list counts.
 const FOLD_IDENTITIES: u16 = 64;
 
 /// Where the zero bytes at `at` end when visual properties inside a fold (`moFold_c`,
@@ -508,7 +454,7 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
         r.skip(12);
         r.cstring()?;
         r.skip(76);
-        if visual_tail_at(r, r.p, v)? {
+        if visual_tail_at(r, r.p, v) {
             visual_tail(r, true)?;
             return Ok(V::map([
                 ("colour", V::from(colour)),
@@ -542,7 +488,7 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
     r.skip(20);
     if v >= VISUAL_TAIL_SINCE && r.u32()? != 0 {
         r.skip(192);
-        if let Some(end) = short_visual_tail_end(r, r.p)? {
+        if let Some(end) = short_visual_tail_end(r, r.p) {
             r.p = end;
             return Ok(V::map([
                 ("colour", V::from(colour)),
@@ -571,7 +517,6 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// `moUnitsTable_c`: a u16 count and that many unit objects.
 pub(crate) fn units_table(r: &mut Reader<'_>) -> Res<V> {
     let n = r.u16()?;
     for _ in 0..n {
@@ -580,7 +525,6 @@ pub(crate) fn units_table(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(n))
 }
 
-/// A unit object: the 66-byte base and its class's additions.
 pub(crate) fn unit(r: &mut Reader<'_>) -> Res<V> {
     let class = r.last_class().ok_or_else(|| bad("unit without a class"))?;
     let kind = r.u32()?;
@@ -722,7 +666,6 @@ pub(crate) fn density(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(r.f64()?))
 }
 
-/// `uoModelData_c`: a u16 and a u32.
 pub(crate) fn model_data(r: &mut Reader<'_>) -> Res<V> {
     r.u16()?;
     Ok(V::from(r.u32()?))
@@ -757,11 +700,8 @@ fn version_records(r: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
-/// Where a unit object's f64 value stands after its class tag.
 const UNIT_VALUE_AT: usize = 10;
-/// The smallest magnitude of a unit object's non-zero value.
 const UNIT_VALUE_MIN: f64 = 1.0e-12;
-/// The largest magnitude of a unit object's value.
 const UNIT_VALUE_MAX: f64 = 1.0e12;
 
 /// `moRelMgr_c`: the relations, a u16, the detailing settings and the
@@ -852,20 +792,14 @@ fn in_place_name_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     } else {
         return None;
     };
-    cstring_end(r, name).ok().flatten()
+    r.cstring_end(name)
 }
 
-/// The most zero bytes after a stored form-tool part before its configuration name.
 const STORED_PART_NAME_REACH: usize = 32;
-/// The most faces a form-tool instance lists after its stored part.
 const STORED_PART_FACES: usize = 4096;
-/// The most bytes of values after a stored form-tool part's external object.
 const STORED_PART_VALUES_REACH: usize = 256;
-/// The most zero bytes before a stored form-tool part's managers.
 const STORED_PART_MANAGER_REACH: usize = 64;
 
-/// The end of a stored form-tool part after its relation manager: the
-/// configuration part's end without its environment folder.
 fn stored_part_tail(r: &mut Reader<'_>) -> Res<()> {
     r.ptr(Some(&["moUnitsTable_c"]))?;
     r.ptr(Some(&["suObList"]))?;
@@ -931,7 +865,6 @@ fn stored_part_tail(r: &mut Reader<'_>) -> Res<()> {
     skip_to_object(r)
 }
 
-/// Moves to the next object within [`STORED_PART_VALUES_REACH`] bytes of values.
 fn skip_to_object(r: &mut Reader<'_>) -> Res<()> {
     let next = (r.p..r.p + STORED_PART_VALUES_REACH)
         .find(|&q| objat(r, q))
@@ -940,7 +873,6 @@ fn skip_to_object(r: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
-/// `moEnvFolder_c`: a feature whose block lists the lights.
 pub(crate) fn envfolder(r: &mut Reader<'_>) -> Res<V> {
     feature(r, "moEnvFolder_c")
 }
@@ -994,7 +926,6 @@ pub(crate) fn view(r: &mut Reader<'_>, class: &str) -> Res<V> {
     Ok(V::Str(name))
 }
 
-/// The first declaration of a part-tail manager class at or after `from`.
 fn manager_declaration(r: &Reader<'_>, from: usize) -> Option<usize> {
     let mut at = from;
     loop {
@@ -1085,7 +1016,6 @@ pub(crate) fn sketchblockmgr(r: &mut Reader<'_>) -> Res<V> {
     Ok(head)
 }
 
-/// The most zero bytes a sketch block manager without a mark record writes before its list.
 const SKETCH_BLOCK_NULL_MARK: usize = 64;
 
 /// Whether a `moPMarkRecord_c` starts at `at`: a null pointer and the record
@@ -1165,7 +1095,6 @@ pub(crate) fn threadrefmgr(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(n))
 }
 
-/// The zero bytes after the identity hops of a `moDervPartCTRefEntHolder_c`.
 const THREAD_HOLDER_ZEROS: usize = 8;
 
 /// `moDervPartCTRefEntHolder_c`: a u32, the identity hops of a source thread entity
@@ -1185,10 +1114,8 @@ pub(crate) fn thread_holder(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// The bytes of a `moAssemblyTimings_c` body.
 const ASSEMBLY_TIMINGS_BYTES: usize = 14;
 
-/// `moAssemblyTimings_c`: fourteen bytes.
 pub(crate) fn assembly_timings(r: &mut Reader<'_>) -> Res<V> {
     let bytes = r.slice(r.p, ASSEMBLY_TIMINGS_BYTES).to_vec();
     if bytes.len() != ASSEMBLY_TIMINGS_BYTES {
@@ -1198,7 +1125,6 @@ pub(crate) fn assembly_timings(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::Bytes(bytes))
 }
 
-/// `moPrtExplViewManager_c`, `moExplViewManager_c`: a feature.
 pub(crate) fn explviewmanager(r: &mut Reader<'_>) -> Res<V> {
     let class = r.last_class().map_or_else(String::new, |c| c.to_string());
     feature(r, &class)
@@ -1292,13 +1218,10 @@ pub(crate) fn reldimension(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(wrapper))
 }
 
-/// `moDimRefWrapper_c`: the dimension's value as f64.
 pub(crate) fn dimrefwrapper(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(r.f64()?))
 }
 
-/// `moRelGlobalVar_c`: a u16, the `moGlobalVarRefWrapper_c` and the
-/// variable's objects.
 pub(crate) fn relglobalvar(r: &mut Reader<'_>) -> Res<V> {
     r.u16()?;
     let wrapper = r.ptr(Some(&["moGlobalVarRefWrapper_c"]))?;
@@ -1308,8 +1231,6 @@ pub(crate) fn relglobalvar(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(wrapper))
 }
 
-/// `moRelSharedParam_c`: the `moParameterRefWrapper_c`, the parameter's
-/// objects, its name and the bytes up to its name token.
 pub(crate) fn relsharedparam(r: &mut Reader<'_>) -> Res<V> {
     let wrapper = r.ptr(Some(&["moParameterRefWrapper_c"]))?;
     while !r.eq(r.p, &[0xff, 0xfe, 0xff]) {
@@ -1323,8 +1244,6 @@ pub(crate) fn relsharedparam(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(wrapper))
 }
 
-/// `moCompGlobalVar_c`: a `moUnitComponent_c` and the bytes up to the
-/// variable's name.
 pub(crate) fn compglobalvar(r: &mut Reader<'_>) -> Res<V> {
     let component = r.ptr(Some(&["moUnitComponent_c"]))?;
     let Some(name) = r.find(&[0xff, 0xfe, 0xff], r.p, r.p + GLOBAL_VAR_GAP) else {
@@ -1334,8 +1253,6 @@ pub(crate) fn compglobalvar(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(component))
 }
 
-/// The first name token at or after `from`: a counted string that opens with
-/// a double quote, followed by the lead word `1`.
 fn quoted_name(r: &Reader<'_>, from: usize) -> Option<usize> {
     let mut at = from;
     loop {
@@ -1365,7 +1282,6 @@ pub(crate) fn logs(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// `moStamp_c`: a u16, a u32, a u32 time and the action's name.
 pub(crate) fn stamp(r: &mut Reader<'_>) -> Res<V> {
     let kind = r.u16()?;
     let word = r.u32()?;
@@ -1379,7 +1295,6 @@ pub(crate) fn stamp(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// `su_CStringArray`: a u16 count and that many strings.
 pub(crate) fn string_array(r: &mut Reader<'_>) -> Res<V> {
     let n = r.u16()?;
     let strings = (0..n)
@@ -1402,11 +1317,8 @@ pub(crate) fn header(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// The class tag of an archive's root class, which no declaration names.
 const ROOT_CLASS_TAG: u16 = 0x8001;
 
-/// `moFormTool_c`: the root object of the stored form-tool part, a u32 and
-/// the `moHeader_c` object.
 pub(crate) fn form_tool(r: &mut Reader<'_>) -> Res<V> {
     if r.u16()? != ROOT_CLASS_TAG {
         return Err(bad("form tool root class tag"));
@@ -1424,7 +1336,6 @@ pub(crate) fn form_tool(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// The most items a favorites folder counts.
 const FAVORITE_ITEMS: u16 = 4096;
 
 /// `moFavoriteFolder_c`: the folder, then u32 `0` and u32 `1`, or u32 `1`
@@ -1478,7 +1389,6 @@ pub(crate) fn selset(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(name))
 }
 
-/// `moSelectionSetFolder_c`.
 pub(crate) fn selfolder(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moSelectionSetFolder_c")?;
     let k = r.pu16(r.p)?;

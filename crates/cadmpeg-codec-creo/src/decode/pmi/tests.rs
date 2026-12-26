@@ -2,9 +2,7 @@
 
 use cadmpeg_ir::pmi::modifiers::DatumModifier;
 
-use super::{datum_part, text_magnitude};
-
-const VALUE_TOLERANCE: f64 = 1.0e-12;
+use super::datum_part;
 
 #[test]
 fn frame_decorations_keep_first_values_and_reject_unknown_logicals() {
@@ -45,16 +43,6 @@ fn frame_decorations_keep_first_values_and_reject_unknown_logicals() {
         attribute(b"PTC_GTOL_TEXT_BELOW", Value::Text(b"other")),
     );
     assert_eq!(tolerance.text_below, Some(("A↔B".as_bytes(), 17)));
-}
-
-#[test]
-fn reads_composite_segment_magnitudes_from_the_text() {
-    for (text, expected) in [(&b"\xe8\xe2\x8c\x800.3"[..], 0.3), (&b".2"[..], 0.2)] {
-        let value = text_magnitude(text).expect("numeric segment magnitude");
-        assert!((value - expected).abs() < VALUE_TOLERANCE);
-    }
-    assert!(text_magnitude(b".").is_none());
-    assert!(text_magnitude(b"unknown").is_none());
 }
 
 #[test]

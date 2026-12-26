@@ -11,14 +11,12 @@ use cadmpeg_ir::units::UnitVector3;
 use super::operand::{allow_multi, Links, ReadBoolean, ReadMultiFace, ReadPath, ReadProfile};
 use super::PropertyRecord;
 
-/// How the section is held to the path.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadOrientation {
     CorrectedFrenet,
     Fixed,
     Frenet,
     Auxiliary {
-        /// The `AuxiliarySpine` property.
         path: ReadPath,
         tangent: bool,
         curvilinear: bool,
@@ -26,7 +24,6 @@ pub(super) enum ReadOrientation {
     Binormal(UnitVector3),
 }
 
-/// How the sweep passes a corner, where `Transition` is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadTransition {
     Transformed,
@@ -34,7 +31,6 @@ pub(super) enum ReadTransition {
     RoundCorner,
 }
 
-/// How the section changes along the path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadTransformation {
     Constant,
@@ -44,38 +40,24 @@ pub(super) enum ReadTransformation {
     Interpolation,
 }
 
-/// Which constructor supplies an absent orientation or transition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PipeFamily {
-    /// `Part::Sweep`. Absent `Frenet` is Frenet; absent `Transition` is a right corner.
     Part,
-    /// `PartDesign` pipe. Absent `Mode` is corrected Frenet; absent `Transition` is transformed.
     PartDesign,
 }
 
-/// One pipe or sweep. The sections are deduplicated; the first is the
-/// primary section. An absent orientation or transition stays `None`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadPipe {
     pub(super) sections: Vec<ReadProfile>,
-    /// The `Sections` property, where a part-design pipe stores sections its
-    /// transformation does not use. The pipe then sweeps the first section.
     pub(super) unused_sections: Option<String>,
-    /// The `Spine` or `Path` property.
     pub(super) path: ReadPath,
     pub(super) solid: bool,
-    /// `SpineTangent` after the family's default. `true` only when the
-    /// property is stored and set.
     pub(super) path_tangent: bool,
-    /// `None` when `Mode` or `Frenet` is absent.
     pub(super) orientation: Option<ReadOrientation>,
-    /// `None` when `Transition` is absent.
     pub(super) transition: Option<ReadTransition>,
     pub(super) transformation: ReadTransformation,
-    /// `None` where `Linearize` is not stored.
     pub(super) linearize: Option<bool>,
     pub(super) allow_multi: ReadMultiFace,
-    /// `None` for a sheet sweep, which has no boolean.
     pub(super) boolean: Option<ReadBoolean>,
     pub(super) family: PipeFamily,
 }

@@ -12,7 +12,6 @@ use cadmpeg_ir::ids::BodyId;
 
 use super::ProjectionIndex;
 
-/// The record form of one body operand, before the body map resolves it.
 #[derive(Clone)]
 pub(crate) enum BodyForm {
     One(String),
@@ -20,7 +19,6 @@ pub(crate) enum BodyForm {
     Local { native: String, names: Vec<String> },
 }
 
-/// What design states for one body operand after resolution.
 #[derive(Clone)]
 pub(crate) enum BodyDecision {
     Unread { native: String },
@@ -29,7 +27,6 @@ pub(crate) enum BodyDecision {
     Local { native: String, names: Vec<String> },
 }
 
-/// One body operand noted where its record is read.
 #[derive(Clone)]
 pub(crate) struct BodyOperand {
     pub(crate) form: BodyForm,
@@ -65,7 +62,6 @@ impl BodyOperand {
         }
     }
 
-    /// A body operand whose members one record groups under its own identity.
     pub(crate) fn grouped(native: String, names: Vec<String>) -> Self {
         Self {
             decision: BodyDecision::Set {
@@ -75,8 +71,6 @@ impl BodyOperand {
         }
     }
 
-    /// The record's own names of the operand's members, with the grouping
-    /// record.
     pub(crate) fn grouped_names(&self) -> Option<(&str, &[String])> {
         match &self.form {
             BodyForm::Local { native, names } => Some((native.as_str(), names.as_slice())),
@@ -84,7 +78,6 @@ impl BodyOperand {
         }
     }
 
-    /// The native name of an unread, named, or local operand.
     pub(crate) fn native_name(&self) -> Option<&str> {
         match &self.decision {
             BodyDecision::Unread { native }
@@ -94,7 +87,6 @@ impl BodyOperand {
         }
     }
 
-    /// Whether both operands name one body.
     pub(super) fn shares_body(&self, other: &Self) -> bool {
         match (&self.decision, &other.decision) {
             (BodyDecision::Named { bodies, .. }, BodyDecision::Named { bodies: others, .. }) => {
@@ -104,8 +96,6 @@ impl BodyOperand {
         }
     }
 
-    /// Names the bodies when every wrapper is in the body map. An operand that
-    /// stays unread becomes local to `earlier` features that produce it.
     pub(super) fn resolve(
         &mut self,
         bodies: &HashMap<String, BodyId>,
@@ -119,8 +109,6 @@ impl BodyOperand {
         }
     }
 
-    /// A local decision when every wrapper is an earlier feature's body.
-    /// An operand that is already local stays as it is.
     fn local_upgrade(&self, earlier: &HashSet<String>, group: Option<&str>) -> BodyDecision {
         if matches!(self.form, BodyForm::Local { .. }) {
             return self.decision.clone();
@@ -161,8 +149,6 @@ impl BodyDecision {
     }
 }
 
-/// The wrappers of an operand, and the record that names them as one. An empty
-/// set names nothing: the record is not a pick of its own.
 fn form_wrappers(form: &BodyForm, group: Option<&str>) -> Option<(Vec<String>, String)> {
     match form {
         BodyForm::One(native) => Some((vec![native.clone()], native.clone())),
@@ -172,7 +158,6 @@ fn form_wrappers(form: &BodyForm, group: Option<&str>) -> Option<(Vec<String>, S
     }
 }
 
-/// One directed piece of a trimmed profile boundary.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BoundaryPiece {
     pub(crate) entity: SketchEntityId,
@@ -190,7 +175,6 @@ impl<'a> From<&'a BoundaryPiece> for TrimmedUse<'a> {
     }
 }
 
-/// One region of a profile read. Loop members are entity ids in profile-table order.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum RegionRead {
     Loops {
@@ -203,7 +187,6 @@ pub(crate) enum RegionRead {
     },
 }
 
-/// One profile noted where the selection is decided.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ProfileRead {
     Native(String),

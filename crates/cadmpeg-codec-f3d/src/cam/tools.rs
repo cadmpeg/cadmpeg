@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{owned, xml, Index, XmlNode};
-use crate::records::cam::ManufacturingParameter;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::cam::ManufacturingParameter;
 
-/// Elements of a tool record whose attributes the format documents: `nc`
-/// (tool number and post settings), `body` (cutter dimensions), `motion`
-/// (feed and spindle settings), and `holder` (holder dimensions).
 const ATTRIBUTE_ELEMENTS: [&str; 4] = ["nc", "body", "motion", "holder"];
 
-/// The source text of the element's start tag.
 fn start_tag(node: XmlNode<'_>) -> &str {
     let text = xml(node);
     let mut quote = None;
@@ -25,9 +21,6 @@ fn start_tag(node: XmlNode<'_>) -> &str {
     text
 }
 
-/// The `Parameter` elements of a tool, then the attributes of the tool
-/// element and of its `nc`, `body`, and `motion` elements, named
-/// `element.attribute`.
 pub(super) fn parameters<'a>(
     ctx: &DecodeContext<'_>,
     index: &Index<'a>,

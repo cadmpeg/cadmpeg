@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::text::decimal_number;
+
 use super::ManifestConfigurationIndex;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -41,8 +43,7 @@ struct Model {
 }
 
 fn decimal(value: Option<&str>) -> Option<usize> {
-    let value = value.filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))?;
-    value.parse().ok()
+    value.and_then(decimal_number)
 }
 
 impl ConfigurationBindings {

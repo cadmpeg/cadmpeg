@@ -17,7 +17,6 @@ use super::{collect_documents, parsed_goldens};
 
 const GIVE_UP_CODES: [&str; 2] = ["record.unreadable", "record.undecoded"];
 
-/// The id prefix of the STEP omitted statements a dropped list may name.
 const STEP_OMITTED: &str = "step:file:omitted#";
 
 #[test]
@@ -59,12 +58,9 @@ fn every_give_up_names_a_record_the_document_does_not_hold() {
     );
 }
 
-/// What one give-up loss message names.
 #[derive(Debug, PartialEq, Eq)]
 struct Charge<'a> {
-    /// The record id of a record give-up, or the stub of a part give-up.
     named: &'a str,
-    /// Whether `named` is a part's stub, which the document holds.
     part: bool,
     dropped: Vec<&'a str>,
 }
@@ -94,8 +90,6 @@ fn parse(message: &str) -> Option<Charge<'_>> {
     })
 }
 
-/// Each way the give-up loss messages of one document misname a
-/// record.
 fn audit(ir: &Value, messages: &[&str]) -> Vec<String> {
     let mut held = BTreeSet::new();
     held_ids(ir, &mut held);
@@ -139,7 +133,6 @@ fn audit(ir: &Value, messages: &[&str]) -> Vec<String> {
     findings
 }
 
-/// Every string `id` member in the document.
 fn held_ids<'a>(value: &'a Value, held: &mut BTreeSet<&'a str>) {
     match value {
         Value::Object(fields) => {

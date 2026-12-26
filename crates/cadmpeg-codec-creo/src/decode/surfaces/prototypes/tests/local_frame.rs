@@ -2,7 +2,6 @@ use super::{local_sys_value, one_parameter_record};
 use crate::decode::surfaces::prototypes::prototype_local_frame;
 use crate::surface::{SurfaceNamedValue, SurfacePrototypeFamily, SurfacePrototypeRecord};
 
-/// A torus prototype whose 4 x 3 local system holds `values`.
 fn record(values: [f64; 12]) -> SurfacePrototypeRecord {
     one_parameter_record(
         SurfacePrototypeFamily::Torus(crate::surface::TorusLabel::Torus),
@@ -135,4 +134,43 @@ fn torus_general_rotation_matrix_uses_column_frame() {
         0xf9, 4, 3, 0x0f, 0x18, 0xe4, 0x18, 0x18, 0x10, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x18,
     ];
     assert_analytic_frame(&torus, ([0.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]));
+}
+
+#[test]
+fn named_torus_prototype_decodes_positive_dict_head_local_system() {
+    let small = f64::from_be_bytes([0x3f, 0xc4, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    let cos_s = (1.0 - small * small).sqrt();
+    let mut body = vec![0xf9, 4, 3];
+    let push_f64 = |out: &mut Vec<u8>, value: f64| {
+        if value == 1.0 {
+            out.push(0x0f);
+        } else {
+            let bytes = value.to_be_bytes();
+            let prefix = match bytes[0] {
+                0x3f => 0x28,
+                0x40 => 0x2d,
+                0xbf => 0x41,
+                other => panic!("unexpected test float high byte {other:#x}"),
+            };
+            out.push(prefix);
+            out.extend_from_slice(&bytes[1..]);
+        }
+    };
+    push_f64(&mut body, cos_s);
+    push_f64(&mut body, -small);
+    body.push(0x18);
+    body.extend_from_slice(&[0x52, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    push_f64(&mut body, cos_s);
+    body.extend_from_slice(&[0x18, 0x18, 0x18, 0x0f]);
+    push_f64(&mut body, 1.0);
+    push_f64(&mut body, 2.0);
+    push_f64(&mut body, 3.0);
+
+    let mut torus = record([0.0; 12]);
+    torus.parameters[0].value = SurfaceNamedValue::Opaque(Vec::new());
+    torus.parameters[0].body = body;
+    assert_analytic_frame(
+        &torus,
+        ([1.0, 2.0, 3.0], [0.0, 0.0, 1.0], [cos_s, small, 0.0]),
+    );
 }

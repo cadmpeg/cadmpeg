@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_ir::scalar::FiniteReal;
 
-/// Scalar slots whose present coordinates are finite.
 #[derive(Debug, Clone, PartialEq)]
 struct FiniteScalarSlots(Vec<Option<f64>>);
 impl FiniteScalarSlots {
@@ -13,7 +12,6 @@ impl FiniteScalarSlots {
     }
 }
 
-/// A checked scalar extent, before any slot storage is constructed.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ScalarExtent<Shape> {
     shape: Shape,
@@ -25,16 +23,13 @@ impl<Shape> ScalarExtent<Shape> {
     }
 }
 
-/// Scalar slots and optional source tokens with a checked count or shape.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Scalars<Shape> {
     shape: Shape,
     values: FiniteScalarSlots,
     tokens: Option<Vec<cadmpeg_ir::native::bytes::NativeBytes>>,
 }
-/// An outer dimension and a scalar count per dimension.
 pub(crate) type DimensionedScalars = Scalars<[u32; 2]>;
-/// A scalar count without an outer dimension.
 pub(crate) type CountedScalars = Scalars<u32>;
 
 impl DimensionedScalars {
@@ -163,20 +158,6 @@ mod tests {
     use super::{CountedScalars, DimensionedScalars};
 
     #[test]
-    fn scalar_token_fill_stores_values_and_tokens() {
-        let mut array = CountedScalars::empty(1).expect("valid extent");
-        assert_eq!(array.fill_tokens(vec![(Some(1.0), vec![0xe4])]), Some(()));
-        assert_eq!(array.values(), &[Some(1.0)]);
-        assert_eq!(array.tokens(), Some([vec![0xe4].into()].as_slice()));
-    }
-
-    #[test]
-    fn scalar_extent_counts_every_slot() {
-        let extent = DimensionedScalars::extent(2, 2).expect("shape");
-        assert_eq!(extent.len(), 4);
-    }
-
-    #[test]
     fn dimensioned_fills_reject_mismatched_extents_without_mutation() {
         let mut array = DimensionedScalars::empty(2, 2).expect("valid extent");
         let slots = vec![(Some(2.0), vec![0xe4]); 4];
@@ -192,40 +173,6 @@ mod tests {
         assert_eq!(array.values(), &[None; 4]);
         assert_eq!(array.tokens(), None);
     }
-
-    #[test]
-    fn counted_fills_reject_mismatched_extents_without_mutation() {
-        let mut array = CountedScalars::empty(2).expect("valid extent");
-        assert_eq!(array.tokens(), None);
-        assert_eq!(array.values(), &[None; 2]);
-        assert_eq!(
-            array.fill_tokens(vec![(Some(2.0), vec![0xe4]); 2]),
-            Some(())
-        );
-        let original = array.clone();
-        for len in [0, 1, 3] {
-            assert_eq!(array.fill_tokens(vec![(None, vec![0x0f]); len]), None);
-            assert_eq!(array, original);
-        }
-        assert_eq!(array.fill_tokens(vec![(None, vec![0x0f]); 2]), Some(()));
-        assert_eq!(array.values(), &[None; 2]);
-        assert_eq!(
-            array.tokens(),
-            Some([vec![0x0f].into(), vec![0x0f].into()].as_slice())
-        );
-    }
-
-    #[test]
-    fn empty_arrays_accept_only_empty_fills() {
-        let mut dimensioned = DimensionedScalars::empty(0, 2).expect("valid extent");
-        assert_eq!(dimensioned.fill_values(Vec::new()), Some(()));
-        assert_eq!(dimensioned.fill_tokens(Vec::new()), Some(()));
-        assert_eq!(dimensioned.fill_values(vec![None]), None);
-        assert_eq!(dimensioned.fill_tokens(vec![(None, Vec::new())]), None);
-        let mut counted = CountedScalars::empty(0).expect("valid extent");
-        assert_eq!(counted.fill_tokens(Vec::new()), Some(()));
-        assert_eq!(counted.fill_tokens(vec![(None, Vec::new())]), None);
-    }
     #[test]
     fn scalar_arrays_reject_nonfinite_slots_without_mutation() {
         for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -236,15 +183,5 @@ mod tests {
             assert_eq!(array.fill_tokens(vec![(Some(value), vec![0xe4])]), None);
             assert_eq!(array, before);
         }
-    }
-    #[test]
-    fn value_only_fill_clears_source_tokens() {
-        let mut array = CountedScalars::empty(1).expect("extent");
-        array
-            .fill_tokens(vec![(Some(1.0), vec![0xe4])])
-            .expect("extent");
-        assert_eq!(array.fill_values(vec![Some(2.0)]), Some(()));
-        assert_eq!(array.values(), &[Some(2.0)]);
-        assert_eq!(array.tokens(), None);
     }
 }

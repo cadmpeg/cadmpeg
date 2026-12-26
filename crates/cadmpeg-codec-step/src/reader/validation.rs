@@ -28,7 +28,6 @@ use super::topology::TopologyData;
 use super::StageOutcome;
 use super::{RecordExt, ValueExt};
 
-/// The quantity that one validation item states, before unit scaling.
 #[derive(Clone, Copy)]
 enum Stated {
     Volume(f64),
@@ -112,14 +111,13 @@ pub(super) fn decode(
             properties.insert(id, (description, definition));
         }
     }
-    let aspect_items = aspect_items(exchange, &property_definitions, &representations);
+    let (aspect_items, aspect_claims) =
+        aspect_items(exchange, &property_definitions, &representations);
     let mut resolved_targets = BTreeMap::new();
     let mut measures = BTreeMap::new();
     let mut typed = HashSet::new();
     let mut validation_points = BTreeSet::new();
     let mut validation_representations = BTreeSet::new();
-    // An item reads the same in every property that lists it, so an item
-    // given up once is not read again.
     let mut given_up_items = BTreeSet::new();
     let mut unsupported_points = BTreeMap::new();
 
@@ -170,8 +168,6 @@ pub(super) fn decode(
                 let why = StepLossCode::ValidationItemUnsupported.note(format!(
                     "geometric validation property #{property_id} has unsupported item #{item_id}"
                 ));
-                // A point stays in the document where another record
-                // references it; it is given up when it is removed below.
                 if item.partial("CARTESIAN_POINT").is_some() {
                     unsupported_points.insert(item_id, why);
                 } else {
@@ -186,6 +182,13 @@ pub(super) fn decode(
             };
             for id in [property_id, relation_id, representation_id, item_id] {
                 typed.insert(id);
+            }
+            if let Some(definition_id) = definition {
+                if !matches!(target, DeclaredTarget::Unresolved) {
+                    if let Some(claims) = aspect_claims.get(definition_id) {
+                        typed.extend(claims.iter().copied());
+                    }
+                }
             }
             if let Some(unit) = measure_unit(item) {
                 collect_unit_records(unit, exchange, &mut typed);
@@ -267,30 +270,24 @@ pub(super) fn decode(
     })
 }
 
-/// The representation items that identify the geometry of each shape
-/// aspect: the items of a `SHAPE_DEFINITION_REPRESENTATION` whose
-/// definition is a property of the aspect, and the identified items of a
-/// `GEOMETRIC_ITEM_SPECIFIC_USAGE` or `ITEM_IDENTIFIED_REPRESENTATION_USAGE`
-/// whose definition is the aspect.
 fn aspect_items(
     exchange: &Exchange,
     property_definitions: &BTreeMap<u64, u64>,
     representations: &BTreeMap<u64, BTreeSet<u64>>,
-) -> BTreeMap<u64, BTreeSet<u64>> {
+) -> (BTreeMap<u64, BTreeSet<u64>>, BTreeMap<u64, BTreeSet<u64>>) {
     let mut items = BTreeMap::<u64, BTreeSet<u64>>::new();
-    for (_, record) in exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
+    let mut claims = BTreeMap::<u64, BTreeSet<u64>>::new();
+    for (sdr_id, record) in exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
         let Some(relation) = record
             .partial("PROPERTY_DEFINITION_REPRESENTATION")
             .or_else(|| record.partial("SHAPE_DEFINITION_REPRESENTATION"))
         else {
             continue;
         };
-        let Some(aspect) = relation
-            .parameters
-            .first()
-            .and_then(ValueExt::reference)
-            .and_then(|property| property_definitions.get(&property))
-        else {
+        let Some(property_id) = relation.parameters.first().and_then(ValueExt::reference) else {
+            continue;
+        };
+        let Some(&aspect) = property_definitions.get(&property_id) else {
             continue;
         };
         let Some(representation) = relation
@@ -302,11 +299,15 @@ fn aspect_items(
             continue;
         };
         items
-            .entry(*aspect)
+            .entry(aspect)
             .or_default()
             .extend(representation.iter().copied());
+        claims
+            .entry(aspect)
+            .or_default()
+            .extend([aspect, property_id, sdr_id]);
     }
-    for record in exchange.records().values() {
+    for (&usage_id, record) in exchange.records() {
         let Some(usage) = record
             .partial("ITEM_IDENTIFIED_REPRESENTATION_USAGE")
             .or_else(|| record.partial("GEOMETRIC_ITEM_SPECIFIC_USAGE"))
@@ -320,12 +321,11 @@ fn aspect_items(
             continue;
         };
         items.entry(aspect).or_default().extend(identified);
+        claims.entry(aspect).or_default().extend([aspect, usage_id]);
     }
-    items
+    (items, claims)
 }
 
-/// The items that an item usage identifies: one item, a list of items, or a
-/// typed aggregate of them such as `SET_REPRESENTATION_ITEM((#1,#2))`.
 fn identified_items(value: &Value) -> Option<Vec<u64>> {
     let items = |value: &Value| match value {
         Value::Reference(item) => Some(vec![*item]),
@@ -338,7 +338,6 @@ fn identified_items(value: &Value) -> Option<Vec<u64>> {
     }
 }
 
-/// The bodies that the property definition `definition` names.
 fn resolve_target(
     definition: u64,
     exchange: &Exchange,
@@ -385,8 +384,6 @@ fn resolve_target(
     }
 }
 
-/// The quantity that the validation item `record` names, before unit
-/// scaling, or `None` when its name and value name no carried quantity.
 fn stated(
     id: u64,
     record: &RawRecord,
@@ -437,7 +434,6 @@ fn stated(
     }
 }
 
-/// The `name` of a representation item, simple or complex.
 fn item_name(record: &RawRecord) -> Option<&Value> {
     [
         "REPRESENTATION_ITEM",
@@ -449,8 +445,6 @@ fn item_name(record: &RawRecord) -> Option<&Value> {
     .and_then(|partial| partial.parameters.first())
 }
 
-/// The quantity in millimetre units: lengths scale by the context length
-/// unit, areas and volumes by their measure unit.
 fn scaled(
     stated: Stated,
     id: u64,

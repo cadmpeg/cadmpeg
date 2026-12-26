@@ -1,5 +1,7 @@
 //! What the lane objects of patterns and mirrors store (sldprt.md §2).
 
+mod sketch;
+
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -10,9 +12,9 @@ use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::axes::{
-    circular_pattern_axes, compact_line_reference_directions, declared_line_reference_directions,
-    line_blocks, linear_pattern_display_directions, temporary_axis_reference,
-    typed_linear_pattern_dimensions, without_rounding, TypedRun,
+    circular_pattern_axes, line_blocks, line_segment, linear_pattern_display_directions,
+    temporary_axis_reference, typed_linear_pattern_dimensions, without_rounding, LineBlock,
+    TypedRun,
 };
 use super::bindings::history_metadata_ids;
 use super::compact_reference_planes::CompactReferencePlaneIndex;
@@ -23,6 +25,7 @@ use super::reference_geometry::explicit_reference_plane_frame;
 use super::scalars::FeatureObjects;
 use super::selections::generated_surface_identities;
 use crate::carchive::declaration::declaration_at;
+use crate::carchive::reader::WalkedLine;
 use crate::classification::{classify, native_object_class, FeatureClass, NativeClassKind};
 use crate::design_read::nodes::Node;
 use crate::history::literals::parse_positive_dimension_length_mm;
@@ -31,10 +34,8 @@ use crate::records::{
     Feature, FeatureHistory, FeatureInputGeneratedSurfaceIdentity, FeatureInputLane,
 };
 
-/// How far the cosine of two parallel directions may lie from one.
 const EPS_PATTERN_PARALLEL: f64 = 1e-12;
 
-/// How far the norm of a mirror-plane `moCompRefPlane_c` unit normal may lie from one.
 const EPS_MIRROR_PLANE_NORMAL: f64 = 1e-9;
 
 /// The u16 before the u32 class index of an instance token in a class map
@@ -44,29 +45,29 @@ const LONG_TOKEN: u16 = 0x7fff;
 /// End-of-header sentinel in an embedded `moCompRefPlane_c` mirror-plane block.
 const MIRROR_PLANE_SENTINEL: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
 
-/// A direction of a linear pattern.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PatternDirection {
-    /// The direction of the line that the lane stores.
     pub(crate) line: UnitVector3,
-    /// The reverse flag of the direction; `None` where the lane stores no
-    /// reverse flag.
     pub(crate) reversed: Option<bool>,
-    /// The start and the end of the segment of the line, in millimetres;
-    /// `None` where the lane stores no line block.
     pub(crate) segment: Option<(FinitePoint3, FinitePoint3)>,
 }
 
-/// The operands that the lane objects of a pattern store, each with the
-/// values that the lanes give it.
+impl PatternDirection {
+    pub(crate) fn of_line(line: &WalkedLine) -> Option<Self> {
+        let AxisValue { origin, direction } = line.held.axis()?;
+        Some(Self {
+            line: direction,
+            reversed: None,
+            segment: line_segment(origin, direction, line.held.length),
+        })
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct PatternOperands<'a> {
-    /// The count and the spacing that its typed dimension objects name.
     pub(crate) run: Option<TypedRun<'a>>,
-    /// The directions of its runs, in order.
     pub(crate) directions: Vec<PatternDirection>,
     pub(crate) axes: Vec<AxisValue>,
-    /// The frames of its mirror plane.
     pub(crate) planes: Vec<PlaneFrame>,
     pub(crate) plane_sources: Vec<&'a Feature>,
     pub(crate) seeds: Vec<&'a Feature>,
@@ -74,13 +75,18 @@ pub(crate) struct PatternOperands<'a> {
     /// name, in stream order. The design reader uses them when no copy face
     /// names a seed (DI-41).
     pub(crate) copied_seeds: Vec<&'a Feature>,
-    /// The sketches of its path.
     pub(crate) paths: Vec<&'a Feature>,
+    pub(crate) point_layouts: Vec<SketchPattern<'a>>,
 }
 
-/// The patterns of `histories` with what `lanes` store of each, by record id.
-/// `nodes` place the planes that a mirror plane record names, and
-/// `part_version` selects the line-block form (`line_blocks`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchPattern<'a> {
+    pub(crate) at: usize,
+    pub(crate) sketch: &'a Feature,
+    pub(crate) reference: FinitePoint3,
+    pub(crate) stored_instances: Option<usize>,
+}
+
 pub(crate) fn pattern_operands<'a>(
     nodes: &[Node],
     histories: &'a [FeatureHistory],
@@ -177,6 +183,12 @@ pub(crate) fn pattern_operands<'a>(
                     &mut pattern.copied_seeds,
                     object.copied_seeds(identities, &records),
                 );
+            } else if class == "moSketchPattern_c" {
+                let pattern = patterns.entry(record.id.clone()).or_default();
+                extend(
+                    &mut pattern.point_layouts,
+                    sketch::layouts(&object, &records),
+                );
             } else if class == "moCurvePattern_c" {
                 let pattern = patterns.entry(record.id.clone()).or_default();
                 let seed = objects.before(start).last();
@@ -193,10 +205,6 @@ pub(crate) fn pattern_operands<'a>(
     Ok(patterns)
 }
 
-/// Add the directions that one lane gives to those of the other lanes. Lanes
-/// whose directions lie on the same lines in the same order give one set of
-/// directions, whose sense and segment are unread where the lanes disagree on
-/// them.
 fn merge_directions(known: &mut Vec<PatternDirection>, lane: Vec<PatternDirection>) {
     let same_lines = known.len() == lane.len()
         && known
@@ -223,7 +231,6 @@ fn merge_directions(known: &mut Vec<PatternDirection>, lane: Vec<PatternDirectio
     }
 }
 
-/// Add each of `values` that `known` does not hold.
 fn extend<T: PartialEq>(known: &mut Vec<T>, values: impl IntoIterator<Item = T>) {
     for value in values {
         if !known.contains(&value) {
@@ -232,8 +239,6 @@ fn extend<T: PartialEq>(known: &mut Vec<T>, values: impl IntoIterator<Item = T>)
     }
 }
 
-/// The source identifier of the one feature that the embedded mirror-plane
-/// blocks of `payload` name, and the offset where the last of them ends.
 fn mirror_plane_block(payload: &[u8]) -> Option<(u32, usize)> {
     let mut blocks = Vec::<(u32, usize)>::new();
     for m3 in memchr::memmem::find_iter(payload, &MIRROR_PLANE_SENTINEL) {
@@ -323,8 +328,6 @@ fn finite_f64s(bytes: &[u8], offset: usize, count: usize) -> bool {
     })
 }
 
-/// The offset in `tail` where a mirror-plane block that `tail` starts ends,
-/// after its 21 closing zero bytes.
 fn mirror_plane_tail_end(tail: &[u8]) -> Option<usize> {
     let word = View::u32_le_at(tail, 0)?;
     if word > 2 || View::u32_le_at(tail, 4).is_none() {
@@ -363,7 +366,6 @@ fn mirror_plane_tail_end(tail: &[u8]) -> Option<usize> {
     })
 }
 
-/// The object of a pattern in a lane.
 struct Object<'a> {
     record: &'a Feature,
     lane: &'a FeatureInputLane,
@@ -373,7 +375,6 @@ struct Object<'a> {
 }
 
 impl<'a> Object<'a> {
-    /// The source features named by generated identities in the pattern interval.
     fn seeds(
         &self,
         identities: &[FeatureInputGeneratedSurfaceIdentity],
@@ -507,12 +508,6 @@ impl<'a> Object<'a> {
         heads.next().is_none().then_some(flags)
     }
 
-    /// The one or two directions of the linear pattern. One or two line
-    /// blocks in the interval, with the reverse flags and the head of the
-    /// first direction's reference before the first block, give the lines of
-    /// the directions in order, their segments and their flags. Otherwise the
-    /// framed line references or the display dimensions give the directions
-    /// without a segment or a flag.
     fn directions(&self) -> Vec<PatternDirection> {
         let payload = &self.lane.native_payload;
         let blocks = line_blocks(payload, self.start, self.end, self.part_version);
@@ -525,67 +520,55 @@ impl<'a> Object<'a> {
                 .iter()
                 .zip(flags)
                 .map(|(block, reversed)| PatternDirection {
-                    line: without_rounding(block.line.direction),
                     reversed: Some(reversed),
-                    segment: Some((block.line.origin, block.line.end)),
+                    ..block_direction(block)
                 })
                 .collect();
         }
-        let interval = u64_from_index(self.start)..u64_from_index(self.end);
-        let declarations = self.lane.classes.iter().filter(|class| {
-            class.name == "moLineRef_w"
-                && class.offset > interval.start
-                && class.offset < interval.end
-        });
-        let mut directions = Vec::new();
-        let mut excluded_handles = Vec::new();
-        for class in declarations {
-            let declared = declared_line_reference_directions(payload, class.offset, self.end);
-            directions.extend(declared);
-            if let Ok(offset) = usize::try_from(class.offset) {
-                excluded_handles.extend([offset + 136, offset + 144]);
-            }
-        }
-        directions.extend(compact_line_reference_directions(
-            payload,
-            self.start,
-            self.end,
-            &excluded_handles,
-        ));
-        if directions.is_empty() {
+        let stated = if blocks.is_empty() {
             let spacing = |name: &str| {
                 let text = self.record.parameters.get(name)?;
                 parse_positive_dimension_length_mm(text).map(|value| value.get() / 1000.0)
             };
-            directions.extend(linear_pattern_display_directions(
+            linear_pattern_display_directions(
                 payload,
                 self.start,
                 self.end,
                 &self.lane.names,
                 [spacing("D3"), spacing("D4")],
-            ));
-        }
-        let mut unique = Vec::<UnitVector3>::new();
-        for direction in directions {
-            let direction = without_rounding(direction);
-            let parallel = |known: &UnitVector3| {
-                (known.as_raw().dot(*direction.as_raw()).abs() - 1.0).abs() <= EPS_PATTERN_PARALLEL
+            )
+            .into_iter()
+            .map(|line| PatternDirection {
+                line: without_rounding(line),
+                reversed: None,
+                segment: None,
+            })
+            .collect::<Vec<_>>()
+        } else {
+            blocks.iter().map(block_direction).collect()
+        };
+        let mut unique = Vec::<PatternDirection>::new();
+        for direction in stated {
+            let parallel = |known: &PatternDirection| {
+                let cosine = known.line.as_raw().dot(*direction.line.as_raw());
+                (cosine.abs() - 1.0).abs() <= EPS_PATTERN_PARALLEL
             };
             if !unique.iter().any(parallel) {
                 unique.push(direction);
             }
         }
-        if !matches!(unique.len(), 1 | 2) {
+        if unique.len() > 2 {
             unique.clear();
         }
         unique
-            .into_iter()
-            .map(|line| PatternDirection {
-                line,
-                reversed: None,
-                segment: None,
-            })
-            .collect()
+    }
+}
+
+fn block_direction(block: &LineBlock) -> PatternDirection {
+    PatternDirection {
+        line: without_rounding(block.line.direction),
+        reversed: None,
+        segment: Some((block.line.origin, block.line.end)),
     }
 }
 
@@ -604,8 +587,6 @@ fn flag_word(payload: &[u8], word: usize) -> Option<[bool; 2]> {
     Some([flag(reverse_flags::FIRST)?, flag(reverse_flags::SECOND)?])
 }
 
-/// The reverse flags of a flag word at `word` that the head of an
-/// `moLineRef_w` instance follows and that ends before `block`.
 fn reference_head(payload: &[u8], word: usize, block: usize) -> Option<[bool; 2]> {
     let flags = flag_word(payload, word)?;
     let token = |offset: usize| match View::u16_le_at(payload, offset)? {

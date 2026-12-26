@@ -45,11 +45,23 @@ pub enum Dimension<T, P = ParameterId> {
 }
 
 impl<T: Copy, P> Dimension<T, P> {
-    /// The value, where the dimension states one.
     pub(crate) fn literal(&self) -> Option<T> {
         match self {
             Self::Literal(value) => Some(*value),
             Self::Parameter(_) | Self::Negated(_) => None,
+        }
+    }
+}
+
+impl<T, P> Dimension<T, P> {
+    /// The dimension of the opposite sign, or the complement where `T` is
+    /// `bool`. `value` gives the opposite of a literal.
+    #[must_use]
+    pub fn opposite(self, value: impl FnOnce(T) -> T) -> Self {
+        match self {
+            Self::Literal(literal) => Self::Literal(value(literal)),
+            Self::Parameter(parameter) => Self::Negated(parameter),
+            Self::Negated(parameter) => Self::Parameter(parameter),
         }
     }
 }
@@ -154,6 +166,18 @@ pub struct ParameterRef {
         deserialize_with = "deserialize_through"
     )]
     pub through: Option<OccurrencePath>,
+}
+
+impl ParameterRef {
+    /// The parameter of this document that the reference names, read through
+    /// no occurrence.
+    #[must_use]
+    pub const fn local(&self) -> Option<&ParameterId> {
+        match (&self.target, &self.through) {
+            (RefTarget::Parameter(id), None) => Some(id),
+            _ => None,
+        }
+    }
 }
 
 /// The parameter that a [`ParameterRef`] names.

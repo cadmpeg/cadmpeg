@@ -8,17 +8,14 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 use serde_json::Value;
 
-/// The wire form of `ir`.
 pub(crate) fn wire(ir: &CadIr) -> Value {
     json::to_value(ir).expect("serialize the IR")
 }
 
-/// The records of a wire list.
 pub(crate) fn rows(list: &Value) -> &[Value] {
     list.as_array().map_or(&[], Vec::as_slice)
 }
 
-/// The one design feature named `name`.
 pub(crate) fn feature<'a>(ir: &'a Value, name: &str) -> &'a Value {
     let mut named = rows(&ir["design"]["features"])
         .iter()
@@ -28,15 +25,12 @@ pub(crate) fn feature<'a>(ir: &'a Value, name: &str) -> &'a Value {
     feature
 }
 
-/// The value of the operation of `feature`, which is of kind `kind`.
 pub(crate) fn operation<'a>(feature: &'a Value, kind: &str) -> &'a Value {
     let operation = &feature["definition"]["operation"];
     assert_eq!(operation["kind"], kind, "{feature}");
     &operation["value"]
 }
 
-/// The value of the one operation of kind `kind` that the features of `ir`
-/// state. A failure lists the features and `losses`.
 #[track_caller]
 pub(crate) fn sole_operation<'a>(ir: &'a Value, kind: &str, losses: &[LossNote]) -> &'a Value {
     let mut operations = rows(&ir["design"]["features"])
@@ -53,7 +47,6 @@ pub(crate) fn sole_operation<'a>(ir: &'a Value, kind: &str, losses: &[LossNote])
     &operation["value"]
 }
 
-/// The value of a dimension: a literal, or a parameter with its sign.
 pub(crate) fn scalar(ir: &Value, dimension: &Value) -> f64 {
     let parameter = || {
         let record = rows(&ir["design"]["parameters"])
@@ -70,13 +63,11 @@ pub(crate) fn scalar(ir: &Value, dimension: &Value) -> f64 {
     }
 }
 
-/// The picks that a selection names.
 pub(crate) fn picks(selection: &Value) -> &[Value] {
     assert_eq!(selection["picks"]["kind"], "named", "{selection}");
     rows(&selection["picks"]["value"])
 }
 
-/// The native records of each pick that a selection names.
 pub(crate) fn pick_records(selection: &Value) -> Vec<Vec<u64>> {
     picks(selection)
         .iter()
@@ -89,7 +80,6 @@ pub(crate) fn pick_records(selection: &Value) -> Vec<Vec<u64>> {
         .collect()
 }
 
-/// The one body that each pick of `selection` resolves to.
 pub(crate) fn resolved_bodies(selection: &Value) -> Vec<String> {
     picks(selection)
         .iter()
@@ -103,9 +93,8 @@ pub(crate) fn resolved_bodies(selection: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The history graph that binds scope records to their body states.
 pub(crate) fn history_graph(
-    native: &crate::native::F3dNative,
+    native: &cadmpeg_f3d_native::native::F3dNative,
 ) -> crate::history::scope_graph::ScopeHistoryGraph<'_> {
     crate::history::scope_graph::ScopeHistoryGraph::new(
         &native.design_parameter_scopes,
@@ -122,8 +111,9 @@ pub(crate) fn history_graph(
     )
 }
 
-/// The full history records of a source, before the decode discards geometry.
-pub(crate) fn source_histories(bytes: &[u8]) -> Vec<crate::history_records::AsmHistory> {
+pub(crate) fn source_histories(
+    bytes: &[u8],
+) -> Vec<cadmpeg_f3d_native::history_records::AsmHistory> {
     crate::test_support::zip_fixture::with_scan(bytes, |scan| {
         crate::test_support::with_decode_context(|ctx| {
             let mut remaining = u64::MAX;
@@ -154,8 +144,6 @@ pub(crate) fn source_histories(bytes: &[u8]) -> Vec<crate::history_records::AsmH
     })
 }
 
-/// The solid and sheet bodies of the document in the state after `feature`:
-/// the current bodies, or those of the state's evaluation.
 pub(crate) fn bodies_after(ir: &Value, feature: &Value) -> BTreeSet<String> {
     let evaluation = rows(&ir["design"]["evaluations"]).iter().find(|row| {
         row["of"]["value"]["kind"] == "after"

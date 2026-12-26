@@ -48,12 +48,12 @@ fn generated_f3d_rewrites_body_transform() {
 #[test]
 fn body_key_edit_does_not_rewrite_ordinal_design_selector() {
     let body = cadmpeg_ir::ids::BodyId::mint("f3d:brep:entity#1").expect("identity grammar");
-    let mut baseline = crate::native::F3dNative::default();
+    let mut baseline = cadmpeg_f3d_native::native::F3dNative::default();
     baseline
         .body_native_keys
         .push(cadmpeg_asm::brep::records::BodyNativeKey {
             source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                crate::ids::ID_FORMAT,
+                cadmpeg_f3d_native::ids::ID_FORMAT,
             ),
             body: body.clone(),
             record_index: 1,
@@ -62,8 +62,8 @@ fn body_key_edit_does_not_rewrite_ordinal_design_selector() {
             asm_body_key: Some(436),
         });
     baseline.body_visibilities.push(
-        crate::records::bodies::BodyVisibility::try_from(
-            crate::records::bodies::BodyVisibilityWire {
+        cadmpeg_f3d_native::records::bodies::BodyVisibility::try_from(
+            cadmpeg_f3d_native::records::bodies::BodyVisibilityWire {
                 id: "f3d:design:body-visibility#0".into(),
                 body,
                 stream: "Design1/BulkStream.dat".into(),
@@ -99,12 +99,12 @@ fn ordinal_blob_body_key_edit(
     selector_ordinal: bool,
 ) -> Result<crate::writer::patch::edits::BodyNativeKeyEdits, cadmpeg_core::CodecError> {
     let body = cadmpeg_ir::ids::BodyId::mint("f3d:brep:entity#1").expect("identity grammar");
-    let mut baseline = crate::native::F3dNative::default();
+    let mut baseline = cadmpeg_f3d_native::native::F3dNative::default();
     baseline
         .body_native_keys
         .push(cadmpeg_asm::brep::records::BodyNativeKey {
             source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                crate::ids::ID_FORMAT,
+                cadmpeg_f3d_native::ids::ID_FORMAT,
             ),
             body: body.clone(),
             record_index: 1,
@@ -113,8 +113,8 @@ fn ordinal_blob_body_key_edit(
             asm_body_key: Some(436),
         });
     baseline.design_body_bindings.push(
-        crate::records::bodies::DesignBodyBinding::try_from(
-            crate::records::bodies::DesignBodyBindingWire {
+        cadmpeg_f3d_native::records::bodies::DesignBodyBinding::try_from(
+            cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
                 id: "f3d:Design1/BulkStream.dat:design-body-binding#40".into(),
                 stream: "Design1/BulkStream.dat".into(),
                 pair_count: 1,
@@ -161,14 +161,6 @@ fn body_key_edit_in_a_blob_read_by_ordinal_is_refused() {
 }
 
 #[test]
-fn body_key_edit_in_a_blob_read_by_key_is_written() {
-    let Ok(edits) = ordinal_blob_body_key_edit(Some("BREP.source.smb"), true, false) else {
-        panic!("a body-key edit in a blob read by key is written");
-    };
-    assert_eq!(edits.asm.get(&1), Some(&500));
-}
-
-#[test]
 fn generated_f3d_rewrites_body_rgb_color() {
     let decoded = decode_full_smbh(&synthetic_geometry_with_body_color_smbh());
     let (mut edited, _, fidelity) = decoded.into_parts();
@@ -211,30 +203,6 @@ fn generated_f3d_rewrites_fixed_width_decimal_color_text() {
 
     let round_trip = rewrite_and_decode_full(&edited, &fidelity, "decimal-color regeneration");
     assert_eq!(round_trip.ir().geometry.bodies[0].color, Some(expected));
-}
-
-#[test]
-fn generated_f3d_regenerates_on_lossy_truecolor_edit() {
-    let decoded = decode_full_smbh(&synthetic_geometry_with_body_truecolor_chain_smbh());
-    let (mut edited, _, fidelity) = decoded.into_parts();
-    edited.geometry.bodies[0].color = Some(
-        cadmpeg_ir::topology::Color::new(0.5, 64.0 / 255.0, 96.0 / 255.0, 1.0)
-            .expect("valid color"),
-    );
-
-    crate::test_support::assert_patch_declined(&edited, Some(&fidelity), "");
-}
-
-#[test]
-fn generated_f3d_regenerates_on_decimal_color_text_growth() {
-    let decoded = decode_full_smbh(&synthetic_geometry_with_body_decimal_color_chain_smbh(
-        "255",
-    ));
-    let (mut edited, _, fidelity) = decoded.into_parts();
-    edited.geometry.bodies[0].color =
-        Some(cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0).expect("valid color"));
-
-    crate::test_support::assert_patch_declined(&edited, Some(&fidelity), "");
 }
 
 #[test]

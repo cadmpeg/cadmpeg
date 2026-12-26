@@ -17,8 +17,6 @@ use crate::om::compact::CompactIndexAtom;
 
 const ENTRY_NAME: &str = "/Root/UG_PART/UG_PART";
 const ID_PREFIX: &str = "nx:assembly:placement#";
-/// Largest [`Transform::rigid_deviation`] of the rotation block of a frame.
-/// Bytes with a larger one are no frame.
 const EPS_PLACEMENT_ROTATION: f64 = 1e-4;
 
 cadmpeg_core::named_optional_field!(deserialize_object_record, String, "object_record");
@@ -106,8 +104,6 @@ impl TryFrom<AssemblyPlacementWire> for AssemblyPlacement {
 }
 
 impl AssemblyPlacement {
-    /// The placement of the child part, with the rotation nearest to the
-    /// stored rotation block.
     pub(super) fn transform(&self) -> Option<Transform> {
         rigid_transform(&self.matrix, self.weight)
     }
@@ -160,8 +156,6 @@ fn matrix_atom(view: &mut View<'_>) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
-/// The rigid transform that the rotation and translation rows of a frame
-/// state, with the translation divided by the frame weight.
 fn rigid_transform(matrix: &[f64; 12], weight: f64) -> Option<Transform> {
     let [m00, m01, m02, x, m10, m11, m12, y, m20, m21, m22, z] = *matrix;
     Transform::affine([
@@ -185,8 +179,6 @@ fn text_frame<'a>(view: &mut View<'a>) -> Option<&'a str> {
     std::str::from_utf8(bytes).ok()
 }
 
-/// Nullable compact index of the placement trailer: `ff`, one byte in
-/// `00..7f`, or `80..fe, low:u8`.
 fn trailer_index(view: &mut View<'_>) -> Option<()> {
     let unread = view.unread();
     let width = match *unread.first()? {
@@ -196,7 +188,6 @@ fn trailer_index(view: &mut View<'_>) -> Option<()> {
     view.skip(width)
 }
 
-/// Canonical payload object index: `f0, value:u8` or `f1, value:u16 BE`.
 fn object_index(view: &mut View<'_>) -> Option<u32> {
     match view.u8()? {
         0xf0 => view.u8().map(u32::from),
@@ -237,7 +228,6 @@ fn parse_frame(mut view: View<'_>) -> Option<ParsedFrame<'_>> {
     })
 }
 
-/// Retain complete frames without inferring a child identity or unit conversion.
 pub(in crate::native) fn assembly_placements(
     container: &Container<'_>,
 ) -> Result<Vec<AssemblyPlacement>, CodecError> {
@@ -326,8 +316,6 @@ fn record_starts(records: &[ObjectRecord]) -> BTreeMap<(&str, u64), Option<&Obje
     starts
 }
 
-/// The record with the nearest preceding start, when that start is unique and
-/// the record extent holds the complete frame.
 fn placement_record<'a>(
     placement: &AssemblyPlacement,
     starts: &BTreeMap<(&str, u64), Option<&'a ObjectRecord>>,

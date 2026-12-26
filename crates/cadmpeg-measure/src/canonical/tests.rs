@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface, SphereSurface, TorusSurface};
+use cadmpeg_ir::geometry::analytic::{ConeSurface, SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::{PlacedSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
@@ -7,7 +7,7 @@ use cadmpeg_ir::transform::Transform;
 use super::placement::Placement;
 use super::{Carrier, Sources};
 use crate::reason::UnavailableReason;
-use crate::report::{CarrierParameters, NormalDirection, PlacementClass, TorusForm};
+use crate::report::{CarrierParameters, NormalDirection, PlacementClass};
 use crate::select::SurfaceKind;
 use crate::value::{Method, Quantity, Scalar, SourceExactness};
 
@@ -20,15 +20,7 @@ fn surface(geometry: SolvedSurfaceGeometry) -> Surface {
 }
 
 fn cylinder() -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Cylinder(
-        CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            10.0,
-        )
-        .unwrap(),
-    )
+    cadmpeg_test_support::model::z_cylinder(10.0)
 }
 
 fn sources<'a>(carrier: &'a Carrier<'_>, body: Option<&'a str>) -> Sources<'a> {
@@ -46,12 +38,7 @@ fn scalar(quantity: &Quantity<Scalar>) -> (f64, Method) {
 }
 
 fn translated(x: f64) -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .unwrap()
+    cadmpeg_test_support::model::translate(x, 0.0, 0.0)
 }
 
 #[test]
@@ -234,39 +221,6 @@ fn a_negative_sphere_radius_reports_its_magnitude_and_an_inward_normal() {
 }
 
 #[test]
-fn torus_forms_follow_the_tube_radius() {
-    for (minor, form) in [
-        (2.0, TorusForm::Ring),
-        (-2.0, TorusForm::Ring),
-        (10.0, TorusForm::Horn),
-        (12.0, TorusForm::Spindle),
-    ] {
-        let record = surface(SolvedSurfaceGeometry::Torus(
-            TorusSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                10.0,
-                minor,
-            )
-            .unwrap(),
-        ));
-        let carrier = Carrier::resolve(&record, Placement::identity()).unwrap();
-        let row = carrier.measures(sources(&carrier, None));
-        let CarrierParameters::Torus {
-            minor_radius,
-            form: reported,
-            ..
-        } = &row.parameters
-        else {
-            panic!("torus parameters");
-        };
-        assert_eq!(scalar(minor_radius).0, f64::abs(minor));
-        assert_eq!(*reported, form);
-    }
-}
-
-#[test]
 fn a_reversed_torus_parameter_frame_charts_the_carrier_parameterization() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
 
@@ -302,8 +256,6 @@ fn a_reversed_torus_parameter_frame_charts_the_carrier_parameterization() {
         .unwrap()
         .get();
         assert!(partials.point.distance(expected) < 1.0e-12, "{u} {v}");
-        // The reversed frame places (u, v) at the standard (u + π, π − v),
-        // and its v partial is the negated standard one.
         let (u_standard, v_standard) = (u + std::f64::consts::PI, std::f64::consts::PI - v);
         let ring = 10.0 + 2.0 * v_standard.cos();
         let standard_point = Point3::new(

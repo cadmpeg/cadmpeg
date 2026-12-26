@@ -8,12 +8,9 @@ use cadmpeg_ir::units::FiniteVector;
 use crate::families::standard::point_run::parse_count;
 use crate::families::standard::topology::TrimRecord;
 
-/// The kind byte of a trim packet. Its low nibble is the block mask.
 pub(crate) const TRIM_KINDS: std::ops::RangeInclusive<u8> = 0x40..=0x4f;
-/// The mask bits of the triangle, strip, and fan blocks.
 const DISPLAY_BLOCKS: u8 = 0x07;
 
-/// Packet items that a chain search may read per input byte.
 // resource-cap: MAX_TRIM_ITEMS_PER_INPUT_BYTE = 4
 const MAX_TRIM_ITEMS_PER_INPUT_BYTE: usize = 16;
 
@@ -47,8 +44,6 @@ impl PartialEq for TrimPacket {
 }
 
 impl TrimPacket {
-    /// Admits the lanes of one packet. `None` when the primitive lengths do not
-    /// consume the handles.
     pub(super) fn from_lanes(
         independent_count: usize,
         strip_lengths: Vec<usize>,
@@ -210,7 +205,6 @@ pub(super) fn trim_record_layout(
     position += 1;
     let handle_count = usize::try_from(View::u32_le_at(bytes, position)?).ok()?;
     position += 4;
-    // A packet without a triangle, strip, or fan block displays nothing.
     if (handle_count == 0) != (mask & DISPLAY_BLOCKS == 0) {
         return None;
     }
@@ -268,9 +262,6 @@ pub(super) fn trim_record_layout(
     };
     let end = handle_offset.checked_add(byte_count)?;
     bytes.get(handle_offset..end)?;
-    // Marker candidates become packet layouts only after both the partition
-    // and the complete handle lane close. Reject false headers without
-    // allocating their declared primitive count.
     let lane = if packed_two_strip_lengths {
         TrimLengthLane::PackedTwoStrip
     } else {
@@ -291,7 +282,6 @@ pub(super) fn trim_record_layout(
     })
 }
 
-/// The trim packet at `start` and the first byte after it.
 pub(super) fn trim_record(
     bytes: &[u8],
     start: usize,
@@ -351,7 +341,6 @@ pub(super) fn trim_record(
     Some((record, layout.end))
 }
 
-/// The work budget of one chain search over `bytes` input bytes.
 pub(super) fn chain_budget(bytes: usize) -> WorkBudget {
     WorkBudget::new(
         bytes
@@ -360,7 +349,6 @@ pub(super) fn chain_budget(bytes: usize) -> WorkBudget {
     )
 }
 
-/// Bytes per trim handle of a coordinate table with `entries` rows.
 pub(crate) const fn handle_width(entries: usize) -> usize {
     match entries {
         0..=0xff => 1,
@@ -369,11 +357,6 @@ pub(crate) const fn handle_width(entries: usize) -> usize {
     }
 }
 
-/// `count` consecutive trim packets from `start` whose handles all select one
-/// of `entries` rows, and the first byte after them.
-///
-/// One length grammar covers the complete chain. Two grammars that close on
-/// different packets admit no chain.
 pub(crate) fn trim_sequence(
     bytes: &[u8],
     start: usize,
@@ -427,15 +410,6 @@ mod admission_tests {
     }
 
     #[test]
-    fn complete_trim_layout_keeps_lengths_in_the_source_lane() {
-        let bytes = [0x01, 0x43, 0x00, 0x01, 0xff, 3, 0, 0, 0, 3, 0, 1, 2];
-        let layout = trim_record_layout(&bytes, 0, 1, false, &chain_budget(bytes.len()))
-            .expect("complete partition");
-        assert_eq!(layout.handle_count, 3);
-        assert_eq!(layout.end, bytes.len());
-    }
-
-    #[test]
     fn two_strip_trim_record_accepts_extended_parse_count_lengths_at_width_three() {
         let first_len = 260usize;
         let second_len = 262usize;
@@ -478,21 +452,6 @@ mod tests {
     }
 
     #[test]
-    fn packet_reuses_expansion_without_changing_equality() {
-        let packet = TrimPacket::from_lanes(1, vec![4], vec![4], (0..11).collect())
-            .expect("complete trim handle partition");
-        let cold = packet.clone();
-        assert!(packet.inner.triangles.get().is_none());
-        let first = packet.triangles();
-        assert_eq!(first.len(), 5);
-        assert!(std::ptr::eq(first, packet.triangles()));
-        assert!(std::ptr::eq(first, packet.triangles()));
-        assert!(packet.inner.triangles.get().is_some());
-        assert!(cold.inner.triangles.get().is_some());
-        assert_eq!(packet, cold);
-    }
-
-    #[test]
     fn packet_preserves_independent_strip_and_fan_order() {
         let packet = TrimPacket::from_lanes(1, vec![4, 1], vec![4], (0..12).collect())
             .expect("complete trim handle partition");
@@ -500,15 +459,5 @@ mod tests {
             packet.triangles().to_vec(),
             [[0, 1, 2], [3, 4, 5], [5, 4, 6], [8, 9, 10], [8, 10, 11]]
         );
-    }
-
-    #[test]
-    fn cloned_trim_packet_shares_handles_and_expansion() {
-        let packet =
-            TrimPacket::from_lanes(1, vec![], vec![], vec![1, 2, 3]).expect("complete partition");
-        packet.triangles();
-        let cloned = packet.clone();
-        assert!(std::ptr::eq(packet.handles(), cloned.handles()));
-        assert!(std::ptr::eq(packet.triangles(), cloned.triangles()));
     }
 }

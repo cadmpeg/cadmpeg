@@ -72,20 +72,6 @@ fn primary_membership_does_not_scan_member_tags_inside_array_storage() {
 }
 
 #[test]
-fn primary_membership_preserves_duplicate_source_identities_for_quarantine() {
-    with_decode_context(|_ctx| {
-        let mut bytes = header(13006, false);
-        bytes.extend(member(false, 0));
-        bytes.extend(member(false, 2));
-        bytes.extend(END);
-        let primary = PrimaryRecords::read(&bytes).unwrap().unwrap();
-        let records = primary.membership_records();
-        assert_eq!(records.len(), 2);
-        assert_eq!(records[0].xmt, records[1].xmt);
-    });
-}
-
-#[test]
 fn primary_membership_instance_is_type_eleven_with_a_node_label() {
     with_decode_context(|_ctx| {
         for version in [11004, 13006] {

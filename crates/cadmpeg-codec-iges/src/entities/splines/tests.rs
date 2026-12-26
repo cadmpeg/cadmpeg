@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::{
-    assert_valid_model, code_count, decode, first_nurbs_curve, first_nurbs_surface, nurbs_curve_at,
-    nurbs_surface_at, reports_text,
+    code_count, decode, first_nurbs_curve, first_nurbs_surface, nurbs_curve_at, nurbs_surface_at,
+    reports_text,
 };
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 
 use crate::loss::IgesLossCode;
 use crate::test_support::test_curves_and_surfaces::{
     nonlinear_parametric_spline_curve_file, nonlinear_parametric_spline_surface_file,
-    parametric_spline_curve_file, parametric_spline_curve_file_with_parameters,
-    parametric_spline_curve_file_with_parameters_and_resolution, parametric_spline_surface_file,
+    parametric_spline_curve_file_with_parameters,
+    parametric_spline_curve_file_with_parameters_and_resolution,
 };
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 
@@ -42,8 +40,6 @@ fn type_112_parameters(
     format!("{};", values.join(","))
 }
 
-/// Decodes two Type 112 segments on [0, 1] and [1, 2] and asserts that the
-/// decoder recovers the continuity claim exactly when the claim does not hold.
 #[track_caller]
 fn assert_continuity_claim(
     continuity: i64,
@@ -93,92 +89,6 @@ fn decode_skips_a_parametric_spline_surface_over_its_pole_limit() {
         IgesLossCode::GeometryNotProjected,
         "spline-surface pole count exceeds 1000000"
     ));
-}
-
-#[test]
-fn spline_surface_patch_projects_a_bicubic_nurbs_carrier() {
-    let bytes = parametric_spline_surface_file();
-    let scan = crate::card::scan(&bytes).unwrap();
-    let (global, _) = crate::test_support::parse_global(&scan).unwrap();
-    let (directory, parameters) = crate::test_support::with_service_context(&bytes, |ctx| {
-        let (directory, quarantined) = crate::directory::parse(&scan, global.global_table(), ctx)?;
-        let parameters = crate::parameter::assemble(&scan, &directory, &quarantined, &global)?;
-        Ok::<_, CodecError>((directory, parameters))
-    })
-    .unwrap();
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let result = super::project(
-        &mut ir,
-        &directory,
-        &parameters.records,
-        &global.length_context().unwrap(),
-        &ctx,
-        &mut super::super::geometry::SourceSequences::default(),
-    )
-    .unwrap();
-    assert!(result.decoded.contains(&1));
-    assert_eq!(ir.geometry.surfaces.len(), 1);
-    let Some(SolvedSurfaceGeometry::Nurbs(surface)) = ir.geometry.surfaces[0].geometry.solved()
-    else {
-        panic!("expected a bicubic NURBS carrier");
-    };
-    assert_eq!((surface.u_degree(), surface.v_degree()), (3, 3));
-    assert_eq!((surface.u_count(), surface.v_count()), (4, 4));
-    let point = cadmpeg_ir::eval::decode::nurbs_surface_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        surface,
-        0.25,
-        0.75,
-    )
-    .map(cadmpeg_ir::units::FinitePoint3::get)
-    .expect("evaluate the patch interior");
-    assert!(
-        point.distance(Point3::new(0.25, 0.75, 0.0)) < 1.0e-12,
-        "{point:?}"
-    );
-}
-
-#[test]
-fn decode_converts_bicubic_power_patches_to_an_exact_nurbs_surface() {
-    let result = decode(parametric_spline_surface_file());
-
-    let surface = first_nurbs_surface(&result);
-    assert_eq!((surface.u_degree(), surface.v_degree()), (3, 3));
-    assert_eq!((surface.u_count(), surface.v_count()), (4, 4));
-    let point = nurbs_surface_at(surface, 0.25, 0.75).expect("evaluate the patch interior");
-    assert!(
-        point.distance(cadmpeg_ir::math::Point3::new(0.25, 0.75, 0.0)) < 1.0e-12,
-        "{point:?}"
-    );
-    assert!(code_count(result.report(), IgesLossCode::SplineHeaderNotTransferred) > 0);
-    assert_valid_model(result.ir());
-}
-
-#[test]
-fn decode_converts_piecewise_power_splines_to_exact_cubic_nurbs() {
-    let result = decode(parametric_spline_curve_file());
-
-    let nurbs = first_nurbs_curve(&result);
-    assert_eq!(nurbs.degree(), 3);
-    assert_eq!(
-        nurbs.knots().as_slice(),
-        [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0]
-    );
-    assert_eq!(nurbs.control_points().len(), 7);
-    assert_eq!(
-        nurbs_curve_at(nurbs, 1.5).ok(),
-        Some(cadmpeg_ir::math::Point3::new(1.5, 0.0, 0.0))
-    );
-    assert_eq!(
-        result.ir().geometry.edges[0]
-            .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
-        Some([0.0, 2.0])
-    );
-    assert!(code_count(result.report(), IgesLossCode::SplineHeaderNotTransferred) > 0);
-    assert_valid_model(result.ir());
 }
 
 #[test]

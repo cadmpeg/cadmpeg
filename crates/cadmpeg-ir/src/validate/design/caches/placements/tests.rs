@@ -28,7 +28,6 @@ use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 use crate::validate::design::fixture::{design_findings, document, id};
 
-/// The linear tolerance in force in these tests, exact in binary64.
 const LINEAR: f64 = 1.0 / 1024.0;
 
 fn fixture() -> CadIr {
@@ -37,12 +36,10 @@ fn fixture() -> CadIr {
     ir
 }
 
-fn warnings(ir: &CadIr, fragment: &str) -> usize {
+fn warnings(ir: &CadIr, rule: &str) -> usize {
     design_findings(ir)
         .iter()
-        .filter(|finding| {
-            finding.severity == Severity::Warning && finding.message.contains(fragment)
-        })
+        .filter(|finding| finding.severity == Severity::Warning && finding.rule.as_str() == rule)
         .count()
 }
 
@@ -93,7 +90,7 @@ fn moving(steps: Vec<TransformStep>, cached: Option<Transform>) -> CadIr {
     ir
 }
 
-const STEPS: &str = "is not its steps composed";
+const STEPS: &str = "design.transformation-resolved-not-steps-composed";
 
 #[test]
 fn a_transformation_resolved_is_its_steps_composed() {
@@ -180,7 +177,7 @@ fn placed(base: PlacementBase, transform: Transform) -> CadIr {
     ir
 }
 
-const PLACE: &str = "is not its Place.placement's resolved";
+const PLACE: &str = "design.transform-occurrence-not-place-placement-resolved";
 
 #[test]
 fn a_place_placement_resolved_is_its_occurrence_transform() {
@@ -251,7 +248,7 @@ fn mirrored(orientation: Option<MirrorOrientation>, result: Transform) -> CadIr 
     ir
 }
 
-const MIRROR: &str = "is not its seed's placement reflected";
+const MIRROR: &str = "design.transform-mirror-result-not-seed-placement";
 
 #[test]
 fn a_mirror_result_is_its_seed_reflected_across_the_plane() {
@@ -284,6 +281,31 @@ fn a_mirror_result_is_its_seed_reflected_across_the_plane() {
 }
 
 #[test]
+fn an_unstated_pivot_frees_only_the_reversed_axes() {
+    let about = |reversed, about| Some(MirrorOrientation::SeedAxes { reversed, about });
+    for pivot in [None, Some(MirrorPivot::CentreOfMass)] {
+        let across = about(MirrorReversal::X, pivot);
+        assert_eq!(
+            warnings(&mirrored(across, translation(9.0, 4.0, 0.0)), MIRROR),
+            1
+        );
+    }
+    let turned = |x| {
+        affine([
+            [1.0, 0.0, 0.0, x],
+            [0.0, -1.0, 0.0, 7.0],
+            [0.0, 0.0, -1.0, 5.0],
+        ])
+    };
+    let all = || about(MirrorReversal::All, None);
+    assert_eq!(warnings(&mirrored(all(), turned(9.0)), MIRROR), 0);
+    assert_eq!(
+        warnings(&mirrored(all(), translation(9.0, 7.0, 5.0)), MIRROR),
+        1
+    );
+}
+
+#[test]
 fn an_opposite_hand_result_of_another_definition_is_not_checked() {
     let mut ir = mirrored(None, translation(9.0, 3.0, 0.0));
     let mut other = ir.model.product_definitions[0].clone();
@@ -309,7 +331,7 @@ fn contained(body: Option<Transform>) -> CadIr {
     ir
 }
 
-const CONTAINER: &str = "does not have the container's placement as its transform";
+const CONTAINER: &str = "design.body-does-not-container-placement-transform";
 
 #[test]
 fn a_container_placement_is_its_bodies_transform() {

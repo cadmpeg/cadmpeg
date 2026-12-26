@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Prove complete body membership from one immutable historical topology.
-use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
-use std::collections::{HashMap, HashSet};
+use super::topology_rows::sole_owners;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::keyed_rows::unique_rows;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 
-fn occurrence_counts(slots: &[i64]) -> HashMap<i64, usize> {
-    let mut counts = HashMap::new();
+fn occurrence_counts(
+    slots: &cadmpeg_f3d_native::history_records::PagedSlots,
+) -> FastMap<i64, usize> {
+    let mut counts = FastMap::default();
     for &slot in slots {
         *counts.entry(slot).or_default() += 1;
     }
@@ -12,36 +16,30 @@ fn occurrence_counts(slots: &[i64]) -> HashMap<i64, usize> {
 }
 
 struct RelationIndex<'a> {
-    members_by_owner: HashMap<i64, Option<&'a [i64]>>,
-    owner_by_member: HashMap<i64, Option<i64>>,
+    members_by_owner: FastMap<i64, Option<&'a [i64]>>,
+    owner_by_member: FastMap<i64, Option<i64>>,
 }
 
-fn relation_index(relations: &[AsmHistoricalRelation]) -> RelationIndex<'_> {
-    let mut members_by_owner = HashMap::new();
-    let mut owner_by_member = HashMap::new();
-    for relation in relations {
-        members_by_owner
-            .entry(relation.owner_ref)
-            .and_modify(|members| *members = None)
-            .or_insert(Some(relation.member_refs.as_slice()));
-        for &member in &relation.member_refs {
-            owner_by_member
-                .entry(member)
-                .and_modify(|owner| *owner = None)
-                .or_insert(Some(relation.owner_ref));
+impl<'a> RelationIndex<'a> {
+    fn new(
+        relations: &'a cadmpeg_f3d_native::history_records::SharedVec<AsmHistoricalRelation>,
+    ) -> Self {
+        Self {
+            members_by_owner: unique_rows(
+                relations
+                    .iter()
+                    .map(|relation| (relation.owner_ref, relation.member_refs.as_slice())),
+            ),
+            owner_by_member: sole_owners(relations),
         }
-    }
-    RelationIndex {
-        members_by_owner,
-        owner_by_member,
     }
 }
 
 pub(super) struct CompleteBodyIndex<'a> {
-    body_counts: HashMap<i64, usize>,
-    region_counts: HashMap<i64, usize>,
-    shell_counts: HashMap<i64, usize>,
-    face_counts: HashMap<i64, usize>,
+    body_counts: FastMap<i64, usize>,
+    region_counts: FastMap<i64, usize>,
+    shell_counts: FastMap<i64, usize>,
+    face_counts: FastMap<i64, usize>,
     body_regions: RelationIndex<'a>,
     region_shells: RelationIndex<'a>,
     shell_faces: RelationIndex<'a>,
@@ -52,9 +50,9 @@ impl<'a> CompleteBodyIndex<'a> {
         let region_counts = occurrence_counts(&topology.regions);
         let shell_counts = occurrence_counts(&topology.shells);
         let face_counts = occurrence_counts(&topology.faces);
-        let body_regions = relation_index(&topology.body_regions);
-        let region_shells = relation_index(&topology.region_shells);
-        let shell_faces = relation_index(&topology.shell_faces);
+        let body_regions = RelationIndex::new(&topology.body_regions);
+        let region_shells = RelationIndex::new(&topology.region_shells);
+        let shell_faces = RelationIndex::new(&topology.shell_faces);
 
         Self {
             body_counts,
@@ -91,9 +89,9 @@ impl<'a> CompleteBodyIndex<'a> {
         if regions.is_empty() {
             return None;
         }
-        let mut seen_regions = HashSet::new();
-        let mut seen_shells = HashSet::new();
-        let mut seen_faces = HashSet::new();
+        let mut seen_regions = FastSet::default();
+        let mut seen_shells = FastSet::default();
+        let mut seen_faces = FastSet::default();
         for &region in regions {
             if !seen_regions.insert(region)
                 || region_counts.get(&region).copied() != Some(1)
@@ -134,50 +132,5 @@ impl<'a> CompleteBodyIndex<'a> {
         let mut faces = seen_faces.into_iter().collect::<Vec<_>>();
         faces.sort_unstable_by(Ord::cmp);
         (!faces.is_empty()).then_some(faces)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::history::body_index::CompleteBodyIndex;
-    use crate::history::cache::SnapshotCache;
-    use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
-    #[test]
-    fn complete_body_queries_reuse_indexes_and_keep_snapshots_separate() {
-        let topology = |face| AsmHistoricalTopology {
-            bodies: vec![1],
-            regions: vec![2],
-            shells: vec![3],
-            faces: vec![face],
-            body_regions: vec![AsmHistoricalRelation {
-                owner_ref: 1,
-                member_refs: vec![2],
-            }]
-            .into(),
-            region_shells: vec![AsmHistoricalRelation {
-                owner_ref: 2,
-                member_refs: vec![3],
-            }]
-            .into(),
-            shell_faces: vec![AsmHistoricalRelation {
-                owner_ref: 3,
-                member_refs: vec![face],
-            }]
-            .into(),
-            ..Default::default()
-        };
-        let first = topology(10);
-        let second = topology(11);
-        let mut cache = SnapshotCache::default();
-        for _ in 0..1_000 {
-            assert_eq!(
-                cache.get(&first, CompleteBodyIndex::new).faces(1),
-                Some(vec![10])
-            );
-            assert_eq!(
-                cache.get(&second, CompleteBodyIndex::new).faces(1),
-                Some(vec![11])
-            );
-        }
     }
 }

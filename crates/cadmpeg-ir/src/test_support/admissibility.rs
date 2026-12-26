@@ -7,12 +7,10 @@ use crate::topology::{Point, Shell, Vertex};
 use crate::units::FinitePoint3;
 use crate::CadIr;
 
-/// Empty document: accepted by the full neutral validator.
 pub(crate) fn accepted_empty() -> CadIr {
     CadIr::empty()
 }
 
-/// Vertex → missing point: rejected (`ReferentialIntegrity`).
 pub(crate) fn rejected_missing_point(prefix: &str) -> Result<CadIr, IdentityError> {
     let mut ir = CadIr::empty();
     ir.geometry.vertices.push(Vertex {
@@ -23,7 +21,6 @@ pub(crate) fn rejected_missing_point(prefix: &str) -> Result<CadIr, IdentityErro
     Ok(ir)
 }
 
-/// Shell → missing region: rejected (`ReferentialIntegrity` / topology).
 pub(crate) fn rejected_missing_region(prefix: &str) -> Result<CadIr, IdentityError> {
     let mut ir = CadIr::empty();
     let point = PointId::mint(format!("{prefix}:point#0"))?;

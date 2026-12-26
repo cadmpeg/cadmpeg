@@ -10,7 +10,7 @@ Need: The numeric-slot unit encoding and its relation to expression text.
 
 Conflict: An omitted quantity unit permits several scales.
 
-Note: Unresolved quantities retain their feature as Native with `history.not-supported`.
+Note: A fillet, chamfer, shell or hole with a missing or out-of-range quantity is unresolved with `history.design-operation-unresolved`. A fillet or chamfer size, a hole diameter or a thread depth whose expression has no value keeps its parameter and charges `parameter.expression-text`. Another feature with an unresolved quantity stays Native with `history.not-supported`.
 
 ## ONSHAPE-003 — Exact next-face coverage
 
@@ -46,7 +46,7 @@ Need: The omission rules and the source encodings for each hole standard family.
 
 Conflict: Opposite hands and alternate depth references change the construction.
 
-Note: A `Tapped` standard value without `hand` reads as right-handed, an omitted `modeled` or `cosmetic` field reads as `false`, and a blind hole with no `tipAngleStyle`, `tipAngle` or `tipAngleV2` row reads as a 118 degree drill point with the depth measured to the shoulder. A blind tapped hole without `tappedDepth` reads as a thread over the whole hole depth. Each reading charges `history.hole-default-assumed`. A `Clearance` standard needs no hand. Other required unresolved construction facts retain the hole as Native with `history.not-supported`.
+Note: A `Tapped` standard value without `hand` reads as right-handed, an omitted `modeled` or `cosmetic` field reads as `false`, and a blind hole with no `tipAngleStyle`, `tipAngle` or `tipAngleV2` row reads as a 118 degree drill point with the depth measured to the shoulder. Another blind drill point without `depthToTip` also reads the depth to the shoulder. A blind tapped hole without `tappedDepth` reads as a thread over the whole hole depth. Each reading charges `history.hole-default-assumed`. A `Clearance` standard needs no hand. Other required construction facts that do not resolve leave the hole unresolved with `history.design-operation-unresolved`.
 
 ## ONSHAPE-006 — Negative revolve quantities
 

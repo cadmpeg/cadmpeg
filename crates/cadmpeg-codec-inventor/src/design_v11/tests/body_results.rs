@@ -59,8 +59,6 @@ pub(in crate::design_v11) fn result(feature: &str, wrapper: &str) -> FeatureResu
     }
 }
 
-/// A part whose features `first` and `second` hold the operations given, and
-/// whose current state holds one body.
 pub(in crate::design_v11) fn part(first: Boolean, second: Boolean) -> (CadIr, BodyId) {
     let mut ir = root_part_ir();
     let body: Body = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({

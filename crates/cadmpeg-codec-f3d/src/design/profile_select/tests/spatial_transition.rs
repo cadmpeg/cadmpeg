@@ -1,60 +1,62 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transition profile selection over spatial sketches.
 
+use super::resolution_rules::{extrude_group, make_member};
 use super::{spatial_line, spatial_profile};
+use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{
-    spatial_polyline_profile_containing_points, transition_spatial_profile_selection,
+    resolved_spatial_extrude_profile_selection, spatial_polyline_profile_containing_points,
+    transition_spatial_profile_selection, ExtrudeProfileResolution,
 };
 use crate::design::sketches::{
     SpatialSketch, SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry,
     SpatialSketchProfile,
 };
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
     AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology,
 };
-use crate::ids::neutral_spatial_sketch_curve_id;
+use cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
+use cadmpeg_ir::design::ids::SpatialSketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use std::collections::HashMap;
 
-#[test]
-fn spatial_transition_does_not_select_a_translated_equal_length_profile() {
-    let sketch_id =
-        cadmpeg_ir::design::ids::SpatialSketchId::mint("f3d:model:spatial-sketch#transition")
-            .unwrap();
+fn two_triangles(sketch_id: &SpatialSketchId) -> (SpatialSketch, [SpatialSketchEntity; 6]) {
     let entities = [
         spatial_line(
-            &sketch_id,
+            sketch_id,
             100,
             Point3::new(0.0, 0.0, 0.0),
             Point3::new(1.0, 0.0, 0.0),
         ),
         spatial_line(
-            &sketch_id,
+            sketch_id,
             101,
             Point3::new(1.0, 0.0, 0.0),
             Point3::new(0.0, 1.0, 0.0),
         ),
         spatial_line(
-            &sketch_id,
+            sketch_id,
             102,
             Point3::new(0.0, 1.0, 0.0),
             Point3::new(0.0, 0.0, 0.0),
         ),
         spatial_line(
-            &sketch_id,
+            sketch_id,
             200,
             Point3::new(10.0, 0.0, 0.0),
             Point3::new(12.0, 0.0, 0.0),
         ),
         spatial_line(
-            &sketch_id,
+            sketch_id,
             201,
             Point3::new(12.0, 0.0, 0.0),
             Point3::new(10.0, 2.0, 0.0),
         ),
         spatial_line(
-            &sketch_id,
+            sketch_id,
             202,
             Point3::new(10.0, 2.0, 0.0),
             Point3::new(10.0, 0.0, 0.0),
@@ -65,18 +67,22 @@ fn spatial_transition_does_not_select_a_translated_equal_length_profile() {
         name: None,
         visible: None,
         profiles: vec![
-            spatial_profile(&sketch_id, &[100, 101, 102]),
-            spatial_profile(&sketch_id, &[200, 201, 202]),
+            spatial_profile(sketch_id, &[100, 101, 102]),
+            spatial_profile(sketch_id, &[200, 201, 202]),
         ],
         native_ref: None,
     };
-    let topology = AsmHistoricalTopology {
-        faces: vec![1],
-        loops: vec![10],
-        coedges: vec![20, 21, 22],
-        edges: vec![30, 31, 32],
-        vertices: vec![40, 41, 42],
-        points: vec![50, 51, 52],
+    (sketch, entities)
+}
+
+fn triangular_face(corners: [Point3; 3]) -> AsmHistoricalTopology {
+    AsmHistoricalTopology {
+        faces: vec![1].into(),
+        loops: vec![10].into(),
+        coedges: vec![20, 21, 22].into(),
+        edges: vec![30, 31, 32].into(),
+        vertices: vec![40, 41, 42].into(),
+        points: vec![50, 51, 52].into(),
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 1,
             member_refs: vec![10],
@@ -110,16 +116,23 @@ fn spatial_transition_does_not_select_a_translated_equal_length_profile() {
             .into_iter()
             .map(|(entity, carrier)| AsmHistoricalCarrierBinding { entity, carrier })
             .collect(),
-        point_positions: [
-            (50, Point3::new(100.0, 0.0, 0.0)),
-            (51, Point3::new(101.0, 0.0, 0.0)),
-            (52, Point3::new(100.0, 1.0, 0.0)),
-        ]
-        .into_iter()
-        .map(|(point, position)| AsmHistoricalPoint { point, position })
-        .collect(),
+        point_positions: (50..)
+            .zip(corners)
+            .map(|(point, position)| AsmHistoricalPoint { point, position })
+            .collect(),
         ..Default::default()
-    };
+    }
+}
+
+#[test]
+fn spatial_transition_does_not_select_a_translated_equal_length_profile() {
+    let sketch_id = SpatialSketchId::mint("f3d:model:spatial-sketch#transition").unwrap();
+    let (sketch, entities) = two_triangles(&sketch_id);
+    let topology = triangular_face([
+        Point3::new(100.0, 0.0, 0.0),
+        Point3::new(101.0, 0.0, 0.0),
+        Point3::new(100.0, 1.0, 0.0),
+    ]);
     let state = |state_id, topology, next_ref| {
         (
             AsmDeltaState {
@@ -166,9 +179,7 @@ fn spatial_transition_does_not_select_a_translated_equal_length_profile() {
 
 #[test]
 fn spatial_transition_withholds_when_any_profile_boundary_is_nonlinear() {
-    let sketch_id =
-        cadmpeg_ir::design::ids::SpatialSketchId::mint("f3d:model:spatial-sketch#nonlinear")
-            .unwrap();
+    let sketch_id = SpatialSketchId::mint("f3d:model:spatial-sketch#nonlinear").unwrap();
     let mut entities = vec![
         spatial_line(
             &sketch_id,
@@ -242,4 +253,145 @@ fn spatial_transition_withholds_when_any_profile_boundary_is_nonlinear() {
         spatial_polyline_profile_containing_points(&polyline_only, &entities, &points, 1.0e-6),
         Some(0)
     );
+}
+
+#[test]
+fn spatial_transition_skips_an_elliptical_profile_that_cannot_hold_the_face() {
+    let sketch_id =
+        cadmpeg_ir::design::ids::SpatialSketchId::mint("f3d:model:spatial-sketch#elliptical")
+            .unwrap();
+    let ellipse_id = neutral_spatial_sketch_curve_id(&sketch_id, 200, 0);
+    let entities = [
+        spatial_line(
+            &sketch_id,
+            100,
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(2.0, 0.0, 0.0),
+        ),
+        spatial_line(
+            &sketch_id,
+            101,
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(0.0, 2.0, 0.0),
+        ),
+        spatial_line(
+            &sketch_id,
+            102,
+            Point3::new(0.0, 2.0, 0.0),
+            Point3::new(0.0, 0.0, 0.0),
+        ),
+        SpatialSketchEntity::new(
+            ellipse_id.clone(),
+            sketch_id.clone(),
+            SpatialSketchGeometry::ellipse(
+                Point3::new(10.0, 10.0, 0.0),
+                [Vector3::new(0.0, 1.0, 0.0), Vector3::new(-1.0, 0.0, 0.0)],
+                [
+                    PositiveLength::new(3.0).unwrap(),
+                    PositiveLength::new(1.0).unwrap(),
+                ],
+                None,
+            )
+            .unwrap(),
+        ),
+    ];
+    let sketch = SpatialSketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        profiles: vec![
+            spatial_profile(&sketch_id, &[100, 101, 102]),
+            SpatialSketchProfile::new(
+                Point3::new(10.0, 10.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                vec![SpatialSketchEntityUse {
+                    entity: ellipse_id,
+                    reversed: false,
+                }],
+            )
+            .expect("fixture collection admission"),
+        ],
+        native_ref: None,
+    };
+    let selected = |points: &[Point3]| {
+        spatial_polyline_profile_containing_points(&sketch, &entities, points, 1.0e-6)
+    };
+    assert_eq!(
+        selected(&[
+            Point3::new(0.25, 0.25, 0.0),
+            Point3::new(0.5, 0.25, 0.0),
+            Point3::new(0.25, 0.5, 0.0),
+        ]),
+        Some(0)
+    );
+    assert_eq!(
+        selected(&[
+            Point3::new(10.0, 12.5, 0.0),
+            Point3::new(10.5, 10.0, 0.0),
+            Point3::new(9.5, 10.0, 0.0),
+        ]),
+        None
+    );
+}
+
+#[test]
+fn members_that_name_two_profiles_select_none_beside_an_unresolved_member() {
+    crate::test_support::with_decode_context(|ctx| {
+        let sketch_id = SpatialSketchId::mint("f3d:model:spatial-sketch#contradiction").unwrap();
+        let (sketch, entities) = two_triangles(&sketch_id);
+        let inserted = triangular_face([
+            Point3::new(0.25, 0.25, 0.0),
+            Point3::new(0.5, 0.25, 0.0),
+            Point3::new(0.25, 0.5, 0.0),
+        ]);
+        let histories = [crate::test_support::history::history_of_topologies(
+            "f3d:history",
+            "f3d:history",
+            [AsmHistoricalTopology::default(), inserted],
+        )];
+        let profile_work = ProfileGeometryWork::new();
+        let resolution = ExtrudeProfileResolution {
+            entities: &[],
+            spatial_sketches: &[],
+            spatial_entities: &entities,
+            histories: &histories,
+            scope_histories: &HashMap::new(),
+            linear_tolerance: 1.0e-6,
+            angular_tolerance: 1.0e-9,
+            profile_work: &profile_work,
+            ctx,
+        };
+        let selected = |curves: [Option<u64>; 3]| {
+            let mut group = extrude_group(vec![10]);
+            group.try_set_members(vec![10, 11, 12]).unwrap();
+            let members: Vec<_> = (0..)
+                .zip(curves)
+                .map(|(ordinal, curve)| {
+                    let geometry = curve.map(|primary_id| SketchRelationOperand::Curve {
+                        record_index: 20 + ordinal,
+                        primary_id,
+                        secondary_id: 0,
+                    });
+                    make_member(group.record_index, ordinal, 10 + ordinal, geometry)
+                })
+                .collect();
+            resolved_spatial_extrude_profile_selection(
+                &group,
+                &members,
+                &sketch,
+                &[],
+                resolution.scoped(&histories),
+                Some(1),
+                Some(0),
+            )
+            .unwrap()
+        };
+        let (first, second) = (Some(100), Some(200));
+        for unresolved in [Some(300), None] {
+            assert_eq!(selected([first, unresolved, first]), Some(0));
+            assert_eq!(selected([first, second, unresolved]), None);
+            assert_eq!(selected([unresolved, first, second]), None);
+        }
+    });
 }

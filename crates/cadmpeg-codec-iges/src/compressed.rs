@@ -7,7 +7,9 @@
 //! the four redundant Directory Entry fields and the fixed-card sequence
 //! fields, then delegates all semantic work to the existing parser.
 
-use crate::directory::DirectoryFieldSlot;
+use crate::card::write::{CardWriter, CARD_DATA_WIDTH, PARAMETER_DATA_WIDTH};
+use crate::card::CARD_WIDTH;
+use crate::directory::{entry_fields, integer_field, render_field, DirectoryFieldSlot};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
@@ -16,9 +18,6 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, Part};
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 
-const CARD_WIDTH: usize = 80;
-const CARD_DATA_WIDTH: usize = 72;
-const PARAMETER_DATA_WIDTH: usize = 64;
 // resource-cap: MAX_SEQUENCE = 1
 const MAX_SEQUENCE: u32 = 9_999_999;
 
@@ -148,8 +147,6 @@ fn split_lines(source: &[u8]) -> Result<Vec<&[u8]>, CodecError> {
     Ok(lines)
 }
 
-/// Delimiter declarations contain one counted byte each. Read only those two
-/// fields; optional Global suffix framing belongs to the Global resolver.
 fn compressed_delimiters(cards: &[&[u8]]) -> Result<(u8, u8), CodecError> {
     if cards.iter().any(|card| card.len() != CARD_WIDTH) {
         return Err(malformed("Start and Global records must be 80 columns"));
@@ -410,149 +407,6 @@ fn field_i64(
     })
 }
 
-fn fixed_number(value: i64) -> Result<[u8; 8], CodecError> {
-    crate::directory::render_field(value.to_string().as_bytes())
-}
-
-fn sequence_field(marker: u8, sequence: u32) -> Result<[u8; 8], CodecError> {
-    let mut output = [b' '; 8];
-    output[0] = marker;
-    let digits = sequence.to_string();
-    if digits.len() > 7 {
-        return Err(malformed("section sequence exceeds seven digits"));
-    }
-    output[8 - digits.len()..].copy_from_slice(digits.as_bytes());
-    Ok(output)
-}
-
-fn append_card(
-    output: &mut Vec<u8>,
-    data: &[u8],
-    marker: u8,
-    sequence: u32,
-) -> Result<(), CodecError> {
-    if data.len() != CARD_DATA_WIDTH {
-        return Err(malformed("generated card data does not occupy 72 columns"));
-    }
-    output.extend_from_slice(data);
-    output.extend_from_slice(&sequence_field(marker, sequence)?);
-    output.push(b'\n');
-    Ok(())
-}
-
-fn append_source_card(output: &mut Vec<u8>, line: &[u8], section: u8) -> Result<(), CodecError> {
-    if line.len() != CARD_WIDTH || line.get(72) != Some(&section) {
-        return Err(malformed(
-            "Start or Global record is not a fixed 80-column card",
-        ));
-    }
-    output.extend_from_slice(line);
-    output.push(b'\n');
-    Ok(())
-}
-
-fn append_directory_cards(
-    output: &mut Vec<u8>,
-    entity: &DataEntity,
-    parameter_start: u32,
-) -> Result<(), CodecError> {
-    let entity_type = entity
-        .fields
-        .get(CompressedField::Shared(DirectoryFieldSlot::EntityType));
-    let first_fields = [
-        crate::directory::render_field(entity_type)?,
-        fixed_number(i64::from(parameter_start))?,
-        crate::directory::render_field(
-            entity
-                .fields
-                .get(CompressedField::Shared(DirectoryFieldSlot::Structure)),
-        )?,
-        crate::directory::render_field(
-            entity
-                .fields
-                .get(CompressedField::Shared(DirectoryFieldSlot::LineFont)),
-        )?,
-        crate::directory::render_field(
-            entity
-                .fields
-                .get(CompressedField::Shared(DirectoryFieldSlot::Level)),
-        )?,
-        crate::directory::render_field(
-            entity
-                .fields
-                .get(CompressedField::Shared(DirectoryFieldSlot::View)),
-        )?,
-        crate::directory::render_field(
-            entity
-                .fields
-                .get(CompressedField::Shared(DirectoryFieldSlot::Transform)),
-        )?,
-        crate::directory::render_field(
-            entity
-                .fields
-                .get(CompressedField::Shared(DirectoryFieldSlot::LabelDisplay)),
-        )?,
-        crate::directory::render_field(
-            entity
-                .fields
-                .get(CompressedField::Shared(DirectoryFieldSlot::Status)),
-        )?,
-    ];
-    let second_fields = [
-        crate::directory::render_field(entity_type)?,
-        crate::directory::render_field(
-            entity
-                .fields
-                .get(CompressedField::Shared(DirectoryFieldSlot::LineWeight)),
-        )?,
-        crate::directory::render_field(
-            entity
-                .fields
-                .get(CompressedField::Shared(DirectoryFieldSlot::Color)),
-        )?,
-        crate::directory::render_field(entity.fields.get(CompressedField::ParameterLineCount))?,
-        crate::directory::render_field(
-            entity
-                .fields
-                .get(CompressedField::Shared(DirectoryFieldSlot::Form)),
-        )?,
-        crate::directory::render_field(
-            entity
-                .fields
-                .get(CompressedField::Shared(DirectoryFieldSlot::ReservedFirst)),
-        )?,
-        crate::directory::render_field(
-            entity
-                .fields
-                .get(CompressedField::Shared(DirectoryFieldSlot::ReservedSecond)),
-        )?,
-        crate::directory::render_field(
-            entity
-                .fields
-                .get(CompressedField::Shared(DirectoryFieldSlot::Label)),
-        )?,
-        crate::directory::render_field(
-            entity
-                .fields
-                .get(CompressedField::Shared(DirectoryFieldSlot::Subscript)),
-        )?,
-    ];
-    let mut first = [b' '; CARD_DATA_WIDTH];
-    let mut second = [b' '; CARD_DATA_WIDTH];
-    for (index, field) in first_fields.into_iter().enumerate() {
-        first[index * 8..(index + 1) * 8].copy_from_slice(&field);
-    }
-    for (index, field) in second_fields.into_iter().enumerate() {
-        second[index * 8..(index + 1) * 8].copy_from_slice(&field);
-    }
-    append_card(output, &first, b'D', entity.sequence)?;
-    let even_sequence = entity
-        .sequence
-        .checked_add(1)
-        .ok_or_else(|| malformed("Directory sequence overflows"))?;
-    append_card(output, &second, b'D', even_sequence)
-}
-
 /// Advances the parameter lexer across one card and states whether the record
 /// delimiter is on it.
 ///
@@ -685,56 +539,9 @@ fn parse_data_entity(
     ))
 }
 
-fn append_parameter_cards(
-    output: &mut Vec<u8>,
-    entity: &DataEntity,
-    first_parameter_sequence: u32,
-) -> Result<(), CodecError> {
-    for (index, line) in entity.parameter_lines.iter().enumerate() {
-        let sequence = first_parameter_sequence
-            .checked_add(
-                u32::try_from(index)
-                    .map_err(|_| malformed("Parameter Data sequence index overflows"))?,
-            )
-            .ok_or_else(|| malformed("Parameter Data sequence overflows"))?;
-        let mut data = [b' '; CARD_DATA_WIDTH];
-        data[..line.len()].copy_from_slice(line);
-        let owner = fixed_number(i64::from(entity.sequence))?;
-        data[64..72].copy_from_slice(&owner);
-        append_card(output, &data, b'P', sequence)?;
-    }
-    Ok(())
-}
-
-fn append_terminate(
-    output: &mut Vec<u8>,
-    start_count: usize,
-    global_count: usize,
-    directory_count: usize,
-    parameter_count: usize,
-) -> Result<(), CodecError> {
-    let counts = [
-        (b'S', start_count),
-        (b'G', global_count),
-        (b'D', directory_count),
-        (b'P', parameter_count),
-    ];
-    let mut data = [b' '; CARD_DATA_WIDTH];
-    for (index, (marker, count)) in counts.into_iter().enumerate() {
-        let count = u32::try_from(count).map_err(|_| malformed("section count is out of range"))?;
-        let field = sequence_field(marker, count)?;
-        data[index * 8..(index + 1) * 8].copy_from_slice(&field);
-    }
-    append_card(output, &data, b'T', 1)
-}
-
-/// A Data record that restates the Directory sequence of an earlier one.
-/// The earlier record is the entity; this one is read and not stated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RepeatedDataRecord {
-    /// The odd Directory sequence the record restates.
     pub(crate) sequence: u32,
-    /// The record's byte span in the Compressed ASCII source.
     pub(crate) span: std::ops::Range<usize>,
 }
 
@@ -776,16 +583,10 @@ impl RepeatedDataRecord {
     }
 }
 
-/// Expand one Compressed ASCII source into the fixed-card input consumed by
-/// the IGES section, Directory, and Parameter parsers.
 pub(crate) fn normalize(source: &[u8]) -> Result<Vec<u8>, CodecError> {
     expand(source).map(|(normalized, _)| normalized)
 }
 
-/// Expand one Compressed ASCII source as [`normalize`] does, and list each
-/// Data record that restates an earlier Directory sequence. The first record
-/// of a sequence is the entity; a later one is left out of the expansion, and
-/// the field values its specifiers set stay in force for the records after it.
 pub(crate) fn expand(source: &[u8]) -> Result<(Vec<u8>, Vec<RepeatedDataRecord>), CodecError> {
     let lines = split_lines(source)?;
     let span_of = |first: usize, next: usize| {
@@ -875,54 +676,24 @@ pub(crate) fn expand(source: &[u8]) -> Result<(Vec<u8>, Vec<RepeatedDataRecord>)
         data_cursor = next;
     }
 
-    let mut output = Vec::new();
-
-    for line in &lines[start_begin..global_begin] {
-        append_source_card(&mut output, line, b'S')?;
-    }
-    for line in &lines[global_begin..data_begin] {
-        append_source_card(&mut output, line, b'G')?;
-    }
-    let mut parameter_starts = Vec::new();
-    let mut parameter_sequence = 1_u32;
+    let mut cards = CardWriter::new(malformed);
+    cards.source_start_and_global(&lines[start_begin..global_begin], global_cards)?;
     for entity in &entities {
         let parameter_start = if entity.parameter_lines.is_empty() {
             0
         } else {
-            parameter_sequence
+            cards.next_parameter()
         };
-        parameter_starts.push(parameter_start);
-        parameter_sequence = parameter_sequence
-            .checked_add(
-                u32::try_from(entity.parameter_lines.len())
-                    .map_err(|_| malformed("Parameter Data section count overflows"))?,
-            )
-            .ok_or_else(|| malformed("Parameter Data sequence overflows"))?;
+        for line in &entity.parameter_lines {
+            cards.parameter(line, entity.sequence)?;
+        }
+        cards.directory(&entry_fields(
+            integer_field(i64::from(parameter_start))?,
+            render_field(entity.fields.get(CompressedField::ParameterLineCount))?,
+            |slot| render_field(entity.fields.get(CompressedField::Shared(slot))),
+        )?)?;
     }
-    for (entity, parameter_start) in entities.iter().zip(parameter_starts) {
-        append_directory_cards(&mut output, entity, parameter_start)?;
-    }
-    let mut parameter_sequence = 1_u32;
-    for entity in &entities {
-        append_parameter_cards(&mut output, entity, parameter_sequence)?;
-        parameter_sequence = parameter_sequence
-            .checked_add(
-                u32::try_from(entity.parameter_lines.len())
-                    .map_err(|_| malformed("Parameter Data section count overflows"))?,
-            )
-            .ok_or_else(|| malformed("Parameter Data sequence overflows"))?;
-    }
-    let parameter_count = entities
-        .iter()
-        .map(|entity| entity.parameter_lines.len())
-        .sum();
-    append_terminate(
-        &mut output,
-        start_begin,
-        global_cards.len(),
-        entities.len() * 2,
-        parameter_count,
-    )?;
+    let mut output = cards.finish()?;
     for line in lines.get(terminate_index + 1..).unwrap_or_default() {
         output.extend_from_slice(line);
         output.push(b'\n');

@@ -32,7 +32,6 @@ fn decode(file: &[u8]) -> CadIr {
     crate::test_support::decode(file.to_vec()).ir().clone()
 }
 
-/// What a semantic write of `ir` at `version` does with each native record.
 fn dispositions(ir: &CadIr, version: IgesVersion) -> NativeDispositions {
     crate::test_support::with_desktop_context(|ctx| {
         let recovered =
@@ -48,7 +47,6 @@ fn dispositions(ir: &CadIr, version: IgesVersion) -> NativeDispositions {
     })
 }
 
-/// The bytes and the loss messages of a semantic write of `ir` at `version`.
 fn write(ir: &CadIr, version: IgesVersion) -> (Vec<u8>, Vec<String>) {
     let (losses, bytes) = written(ir, version);
     (bytes, losses.into_iter().map(|loss| loss.message).collect())
@@ -65,8 +63,6 @@ fn entity(ir: &CadIr, sequence: u32) -> String {
     id
 }
 
-/// `trimmed_plane` without its Type 144, so that no face writes the Type
-/// 142 boundary.
 fn trimmed_plane_without_its_face() -> Vec<u8> {
     let text = String::from_utf8(TRIMMED_PLANE.to_vec()).unwrap();
     let kept = text
@@ -90,8 +86,6 @@ fn trimmed_plane_without_its_face() -> Vec<u8> {
     file.into_bytes()
 }
 
-/// A parameter curve (use flag 05) that a written Type 141 or 142 carries is
-/// stated again in the output boundary.
 #[test]
 fn a_parameter_curve_a_written_boundary_carries_is_regenerated() {
     for (name, file, pcurves) in [
@@ -121,7 +115,6 @@ fn a_parameter_curve_a_written_boundary_carries_is_regenerated() {
     }
 }
 
-/// A parameter curve that no written boundary carries is dropped as one.
 #[test]
 fn a_parameter_curve_no_written_boundary_carries_is_dropped() {
     let ir = decode(&trimmed_plane_without_its_face());
@@ -144,8 +137,6 @@ fn a_parameter_curve_no_written_boundary_carries_is_dropped() {
     assert!(named, "{messages:#?}");
 }
 
-/// A Type 406 the writer does not encode leaves the file with its entity
-/// and property records, for a reason that names its form.
 #[test]
 fn a_dropped_property_drops_its_entity_and_property_records() {
     let ir = decode(SCALAR_PROPERTY_FORMS);
@@ -186,8 +177,6 @@ fn a_dropped_property_drops_its_entity_and_property_records() {
     );
 }
 
-/// A Global section whose fields the writer restates, each other than its
-/// own constant, at model scale 2.5.
 const RESTATED_GLOBAL: &[u8] = b"1H,,1H;,6Hwidget,5Hw.igs,3Hsys,3H9.9,32,38,6,308,15,3Hrcv,2.5,\
 2,2HMM,4,0.5,15H20250102.030405,0.001,1000.0,3HAda,3HLab,11,3,15H20250607.080910,5HAP214;";
 
@@ -209,7 +198,6 @@ fn point_file(global: &[u8]) -> Vec<u8> {
     )
 }
 
-/// The Global fields of a decoded file, by field number from 1.
 fn global_fields(ir: &CadIr) -> Vec<SourceField> {
     crate::global::source_fields(&global_bytes(ir)).unwrap()
 }
@@ -222,8 +210,6 @@ fn global_bytes(ir: &CadIr) -> Vec<u8> {
     .unwrap()
 }
 
-/// The millimetre width of each line weight number the Global section of a
-/// decoded file states.
 fn line_widths_mm(ir: &CadIr) -> Vec<f64> {
     let context = crate::global::resolved(&global_bytes(ir))
         .unwrap()
@@ -246,7 +232,6 @@ fn assert_close(read_back: &[f64], source: &[f64]) {
     }
 }
 
-/// The Global cards of a decoded file.
 fn global_cards(ir: &CadIr) -> Vec<String> {
     let cards = ir.native.namespace_any("iges").unwrap().arenas()["cards"]
         .iter()
@@ -257,8 +242,6 @@ fn global_cards(ir: &CadIr) -> Vec<String> {
     cards
 }
 
-/// The written Global section restates the source Global cards, so a write
-/// of `ir` at `version` declares each of them Regenerated.
 fn assert_global_regenerated(ir: &CadIr, version: IgesVersion) {
     let native = dispositions(ir, version);
     for card in global_cards(ir) {
@@ -270,8 +253,6 @@ fn assert_global_regenerated(ir: &CadIr, version: IgesVersion) {
     }
 }
 
-/// The loss messages that charge a source Global field the write states
-/// with another value.
 fn global_field_charges(messages: &[String]) -> Vec<&str> {
     messages
         .iter()
@@ -280,10 +261,6 @@ fn global_field_charges(messages: &[String]) -> Vec<&str> {
         .collect()
 }
 
-/// A file at model scale 0.5 in centimetres reads back from the write at the
-/// same millimetre point and line width. The writer states lengths at model
-/// scale 1 in millimetres, and charges each source field that states the
-/// scale and the unit with its source and written values.
 #[test]
 fn a_scaled_source_reads_back_at_the_same_lengths() {
     let ir = decode(NESTED_TRANSFORMED_POINT);
@@ -303,10 +280,6 @@ fn a_scaled_source_reads_back_at_the_same_lengths() {
     );
 }
 
-/// A write restates the source's Global fields that describe the model and
-/// its exchange, states its own system id and preprocessor version, and
-/// reads back at the source's millimetre point and line widths. The source
-/// model scale is the one field it does not state.
 #[test]
 fn the_written_global_restates_the_source_fields() {
     let ir = decode(&point_file(RESTATED_GLOBAL));
@@ -333,8 +306,6 @@ fn the_written_global_restates_the_source_fields() {
     );
 }
 
-/// A Global at model scale 1 in millimetres whose every field the writer
-/// restates is charged nothing.
 #[test]
 fn a_restated_global_keeps_its_cards() {
     let global = b"1H,,1H;,6Hwidget,5Hw.igs,3Hsys,3H9.9,32,38,6,308,15,3Hrcv,1.0,2,2HMM,4,0.5,\
@@ -346,7 +317,6 @@ fn a_restated_global_keeps_its_cards() {
     assert!(global_field_charges(&messages).is_empty(), "{messages:#?}");
 }
 
-/// A source field-18 date is the date the written Global states.
 #[test]
 fn a_stated_generation_date_is_restated() {
     let ir = decode(&point_file(RESTATED_GLOBAL));
@@ -416,10 +386,6 @@ fn an_unresolved_source_resolution_is_not_guessed_from_the_default() {
     }
 }
 
-/// A source field the output version has no place for is charged with its
-/// source value: IGES 4.0 holds no model modification date or application
-/// protocol, and dates with two-digit years only. The fields the output
-/// holds are restated, and the Global cards are Regenerated.
 #[test]
 fn a_global_field_the_output_version_lacks_is_charged() {
     let ir = decode(&point_file(RESTATED_GLOBAL));
@@ -450,7 +416,6 @@ fn a_global_field_the_output_version_lacks_is_charged() {
     );
 }
 
-/// A one-face open shell whose loop edge uses carry parameter curves.
 fn shell_with_parameter_curves() -> Vec<u8> {
     let entity = |entity_type, form, status, parameters: &str| {
         OwnedTestEntity::new(entity_type, form, String::new(), status, parameters)
@@ -491,8 +456,6 @@ fn shell_with_parameter_curves() -> Vec<u8> {
     ])
 }
 
-/// A parameter curve of a top-level shell's loop is stated again when the
-/// written face states it.
 #[test]
 fn a_parameter_curve_of_a_written_shell_loop_is_regenerated() {
     let ir = decode(&shell_with_parameter_curves());
@@ -521,11 +484,6 @@ fn a_parameter_curve_of_a_written_shell_loop_is_regenerated() {
     }
 }
 
-/// On the trimmed-sheet path the writer states each face of an open shell as
-/// a trimmed surface and writes no shell, vertex list, or edge list record.
-/// Each line edge is a segment of the written boundary and reads back as the
-/// same line. The boundary states the edges of a loop as one composite curve,
-/// so a loop of more than one edge drops.
 #[test]
 fn an_open_shell_written_as_trimmed_surfaces_drops_its_shell_and_lists() {
     let ir = decode(EXPLICIT_OPEN_SHELL);

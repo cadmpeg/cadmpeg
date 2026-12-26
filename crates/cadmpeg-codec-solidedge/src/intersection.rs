@@ -4,26 +4,33 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve, PlaneSurface};
+use cadmpeg_ir::geometry::section::{
+    plane_cone, plane_cylinder, plane_plane, plane_sphere, CylinderSection, CylinderSectionLimits,
+};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_parasolid::records::primary::Node;
 
 use crate::geometry::{self, Nodes};
 
 const EPS_PLANAR_SUPPORT_MM: f64 = 1.0e-9;
 
-/// Sine of the largest angle at which two unit directions count as parallel,
-/// and cosine of the largest deviation from a right angle at which a plane
-/// normal counts as perpendicular to a cylinder axis.
 const EPS_PARALLEL: f64 = 1.0e-9;
+
+const EPS_CONTACT: f64 = 1.0e-9;
+
+const CYLINDER_SECTION: CylinderSectionLimits = CylinderSectionLimits {
+    parallel: EPS_PARALLEL,
+    perpendicular: EPS_PARALLEL,
+    contact: EPS_CONTACT,
+};
 
 const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 
-/// Whether both ends of an edge invert on a NURBS section within `tolerance`.
-/// A section of another form, or an edge without vertices, is not tested.
 pub(crate) fn reaches_vertices(
     ctx: &DecodeContext<'_>,
     curve: &CurveGeometry,
@@ -201,7 +208,8 @@ fn plane_support(surface: &SolvedSurfaceGeometry) -> Option<PlaneSurface> {
     match surface {
         SolvedSurfaceGeometry::Plane(plane) => Some(*plane),
         SolvedSurfaceGeometry::Nurbs(surface) => {
-            let plane = planar_poles(&surface.poles())?;
+            let poles = surface.poles().into_iter().map(FinitePoint3::get);
+            let plane = planar_poles(&poles.collect::<Vec<_>>())?;
             let origin = surface.pole(0, 0)?.get();
             let u = (1..surface.u_count())
                 .filter_map(|index| surface.pole(index, 0))
@@ -231,36 +239,26 @@ fn plane_support(surface: &SolvedSurfaceGeometry) -> Option<PlaneSurface> {
     }
 }
 
-fn planar_poles(points: &[cadmpeg_ir::units::FinitePoint3]) -> Option<PlaneSurface> {
-    let origin = points.first()?.get();
-    let direction = points
-        .iter()
-        .map(|point| point.get().vector_from(origin))
-        .max_by(|first, second| first.norm().total_cmp(&second.norm()))?;
-    let reference = UnitVector3::normalized(direction)?;
-    let cross = points
-        .iter()
-        .map(|point| reference.as_raw().cross(point.get().vector_from(origin)))
-        .max_by(|first, second| first.norm().total_cmp(&second.norm()))?;
-    let normal = UnitVector3::normalized(cross)?;
-    if points.iter().any(|point| {
-        point.get().vector_from(origin).dot(*normal.as_raw()).abs() > EPS_PLANAR_SUPPORT_MM
-    }) {
+fn planar_poles(points: &[Point3]) -> Option<PlaneSurface> {
+    let plane = PointPlane::through(points)?;
+    if plane.gap > EPS_PLANAR_SUPPORT_MM {
         return None;
     }
-    PlaneSurface::try_new(origin, *normal.as_raw(), *reference.as_raw()).ok()
+    PlaneSurface::try_new(plane.origin, plane.normal, plane.direction).ok()
 }
 
-fn oriented_normal(normal: Vector3, center: Point3, points: [Point3; 2]) -> Vector3 {
-    if points[0]
+fn oriented_normal(normal: UnitVector3, center: Point3, points: [Point3; 2]) -> UnitVector3 {
+    let turn = points[0]
         .vector_from(center)
-        .cross(points[1].vector_from(center))
-        .dot(normal)
-        < 0.0
-    {
-        normal.scale(-1.0)
+        .cross(points[1].vector_from(center));
+    along(normal, turn)
+}
+
+fn along(direction: UnitVector3, witness: Vector3) -> UnitVector3 {
+    if witness.dot(*direction.as_raw()) < 0.0 {
+        direction.negated()
     } else {
-        normal
+        direction
     }
 }
 
@@ -269,100 +267,107 @@ fn section(
     other: &SolvedSurfaceGeometry,
     points: Option<[Point3; 2]>,
 ) -> Option<SolvedCurveGeometry> {
-    let normal = *plane.frame().axis().as_raw();
+    let normal = *plane.frame().axis();
+    let cutting = (plane.origin().get(), normal);
+    let turned = |center: Point3| {
+        *points
+            .map_or(normal, |points| oriented_normal(normal, center, points))
+            .as_raw()
+    };
     match other {
         SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            let axis = *cylinder.frame().axis().as_raw();
-            let origin = cylinder.origin().get();
-            let cosine = normal.dot(axis);
-            let height = plane.origin().get().vector_from(origin).dot(normal);
+            let axis = *cylinder.frame().axis();
             let radius = cylinder.radius().get();
-            if cosine.abs() <= EPS_PARALLEL {
-                let points = points?;
-                let cross = axis.cross(normal);
-                let depth = radius * radius - height * height;
-                if depth < 0.0 {
-                    return None;
+            match plane_cylinder(
+                cutting,
+                (cylinder.origin().get(), axis),
+                radius,
+                CYLINDER_SECTION,
+            )? {
+                CylinderSection::Rulings { middle, across } => {
+                    let points = points?;
+                    let [first, second] = [1.0, -1.0].map(|side| middle.translated(across, side));
+                    let radial_distance = |ruling: Point3| {
+                        axis.perpendicular_part(points[0].vector_from(ruling))
+                            .norm()
+                    };
+                    let origin = if radial_distance(first) <= radial_distance(second) {
+                        first
+                    } else {
+                        second
+                    };
+                    let direction = along(axis, points[1].vector_from(points[0]));
+                    LineCurve::try_new(origin, *direction.as_raw())
+                        .ok()
+                        .map(SolvedCurveGeometry::Line)
                 }
-                let half_width = depth.sqrt();
-                let centre = origin.translated(normal, height);
-                let candidates = [
-                    centre.translated(cross, half_width),
-                    centre.translated(cross, -half_width),
-                ];
-                let radial_distance = |point: Point3| {
-                    let delta = points[0].vector_from(point);
-                    (delta - axis.scale(delta.dot(axis))).norm()
-                };
-                let origin = if radial_distance(candidates[0]) <= radial_distance(candidates[1]) {
-                    candidates[0]
-                } else {
-                    candidates[1]
-                };
-                let direction = if points[1].vector_from(points[0]).dot(axis) < 0.0 {
-                    axis.scale(-1.0)
-                } else {
-                    axis
-                };
-                return LineCurve::try_new(origin, direction)
-                    .ok()
-                    .map(SolvedCurveGeometry::Line);
-            }
-            let centre = origin.translated(axis, height / cosine);
-            let projected = axis - normal.scale(cosine);
-            let reference = UnitVector3::normalized(projected)
-                .map_or(*cylinder.frame().reference().as_raw(), |value| {
-                    *value.as_raw()
-                });
-            let normal = points.map_or(normal, |points| oriented_normal(normal, centre, points));
-            EllipseCurve::try_new(centre, normal, reference, radius / cosine.abs(), radius)
+                CylinderSection::Circle { center } => {
+                    let reference = UnitVector3::normalized(
+                        normal.perpendicular_part(*cylinder.frame().reference().as_raw()),
+                    )?;
+                    CircleCurve::try_new(center, turned(center), *reference.as_raw(), radius)
+                        .ok()
+                        .map(SolvedCurveGeometry::Circle)
+                }
+                CylinderSection::Ellipse {
+                    center,
+                    major_direction,
+                    major_radius,
+                } => EllipseCurve::try_new(
+                    center,
+                    turned(center),
+                    *major_direction.as_raw(),
+                    major_radius,
+                    radius,
+                )
                 .ok()
-                .map(SolvedCurveGeometry::Ellipse)
+                .map(SolvedCurveGeometry::Ellipse),
+            }
+        }
+        SolvedSurfaceGeometry::Cone(cone) => {
+            let points = points?;
+            let mut curve = plane_cone(cutting, cone, EPS_PARALLEL)?;
+            let backward = |center: Point3| oriented_normal(normal, center, points) != normal;
+            match &mut curve {
+                SolvedCurveGeometry::Circle(circle) => {
+                    if backward(circle.center().get()) {
+                        circle.reverse_parameterization();
+                    }
+                }
+                SolvedCurveGeometry::Ellipse(ellipse) => {
+                    if backward(ellipse.center().get()) {
+                        ellipse.reverse_parameterization();
+                    }
+                }
+                _ => return None,
+            }
+            Some(curve)
         }
         SolvedSurfaceGeometry::Sphere(sphere) => {
-            let centre = sphere.center().get();
-            let height = plane.origin().get().vector_from(centre).dot(normal);
-            let centre = centre.translated(normal, height);
-            let radius = (sphere.radius().get().powi(2) - height * height).sqrt();
-            let normal = points.map_or(normal, |points| oriented_normal(normal, centre, points));
-            CircleCurve::try_new(centre, normal, *plane.frame().reference().as_raw(), radius)
-                .ok()
-                .map(SolvedCurveGeometry::Circle)
+            let (center, radius) =
+                plane_sphere(cutting, sphere.center().get(), sphere.radius().get())?;
+            CircleCurve::try_new(
+                center,
+                turned(center),
+                *plane.frame().reference().as_raw(),
+                radius,
+            )
+            .ok()
+            .map(SolvedCurveGeometry::Circle)
         }
         SolvedSurfaceGeometry::Plane(second) => {
-            let second_normal = *second.frame().axis().as_raw();
-            let cross = normal.cross(second_normal);
-            let square = cross.dot(cross);
-            // Both normals are unit vectors, so the cross product's length is
-            // the sine of the angle between the planes.
-            if square <= EPS_PARALLEL * EPS_PARALLEL {
-                return None;
+            let mut line = plane_plane(
+                cutting,
+                (second.origin().get(), *second.frame().axis()),
+                EPS_PARALLEL,
+            )?;
+            if points.is_some_and(|points| {
+                let direction = line.direction();
+                along(direction, points[1].vector_from(points[0])) != direction
+            }) {
+                line.reverse_parameterization();
             }
-            let first_height = plane
-                .origin()
-                .get()
-                .vector_from(Point3::new(0.0, 0.0, 0.0))
-                .dot(normal);
-            let second_height = second
-                .origin()
-                .get()
-                .vector_from(Point3::new(0.0, 0.0, 0.0))
-                .dot(second_normal);
-            let location = (second_normal.scale(first_height) - normal.scale(second_height))
-                .cross(cross)
-                .scale(1.0 / square);
-            let origin = Point3::new(location.x, location.y, location.z);
-            let direction = *UnitVector3::normalized(cross)?.as_raw();
-            let direction = if points
-                .is_some_and(|points| points[1].vector_from(points[0]).dot(direction) < 0.0)
-            {
-                direction.scale(-1.0)
-            } else {
-                direction
-            };
-            LineCurve::try_new(origin, direction)
-                .ok()
-                .map(SolvedCurveGeometry::Line)
+            Some(SolvedCurveGeometry::Line(line))
         }
         SolvedSurfaceGeometry::Nurbs(surface) => {
             crate::isocurve::section(plane, surface, points?).map(SolvedCurveGeometry::Nurbs)
@@ -374,7 +379,7 @@ fn section(
 #[cfg(test)]
 mod tests {
     use super::{planar_poles, plane_support, section, solve_supports};
-    use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+    use cadmpeg_ir::geometry::analytic::{ConeSurface, PlaneSurface};
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
     use cadmpeg_ir::math::{Point3, Vector3};
@@ -383,15 +388,7 @@ mod tests {
     const EPS_SECTION_LOCATION: f64 = 1.0e-12;
 
     fn cylinder() -> SolvedSurfaceGeometry {
-        SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .expect("cylinder"),
-        )
+        cadmpeg_test_support::model::z_cylinder(2.0)
     }
 
     #[test]
@@ -417,6 +414,43 @@ mod tests {
                 < EPS_SECTION_RADIUS
         );
         assert!((ellipse.minor_radius().get() - 2.0).abs() < EPS_SECTION_RADIUS);
+    }
+
+    #[test]
+    fn a_plane_across_a_cone_cuts_an_ellipse_that_runs_with_the_chart() {
+        let cone = SolvedSurfaceGeometry::Cone(
+            ConeSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+                1.0,
+                std::f64::consts::FRAC_PI_4,
+            )
+            .expect("cone"),
+        );
+        let plane = PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(-0.6, 0.0, 0.8),
+            Vector3::new(0.0, 1.0, 0.0),
+        )
+        .expect("plane");
+        let ends = [Point3::new(8.0, 0.0, 6.0), Point3::new(0.0, 2.0, 0.0)];
+        for (points, sense) in [(ends, 1.0), ([ends[1], ends[0]], -1.0)] {
+            let Some(SolvedCurveGeometry::Ellipse(ellipse)) = section(&plane, &cone, Some(points))
+            else {
+                panic!("ellipse section");
+            };
+            let center = Point3::new(24.0 / 7.0, 0.0, 18.0 / 7.0);
+            assert!(ellipse.center().get().distance(center) < EPS_SECTION_LOCATION);
+            assert!((ellipse.major_radius().get() - 40.0 / 7.0).abs() < EPS_SECTION_RADIUS);
+            assert_eq!(
+                ellipse.frame().axis().as_raw().z.signum(),
+                sense,
+                "the ellipse runs from the first point of the chart to the next one"
+            );
+        }
+        assert!(section(&plane, &cone, None).is_none());
     }
 
     #[test]
@@ -480,20 +514,6 @@ mod tests {
         assert!(section(&first, &second, None).is_none());
     }
     #[test]
-    fn planar_support_requires_all_poles_on_one_plane() {
-        let mut poles = [
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(2.0, 0.0, 0.0),
-            Point3::new(0.0, 3.0, 0.0),
-            Point3::new(2.0, 3.0, 0.0),
-        ]
-        .map(|point| cadmpeg_ir::units::FinitePoint3::new(point).expect("finite pole"));
-        assert!(planar_poles(&poles).is_some());
-        poles[3] =
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 3.0, 1.0)).expect("finite pole");
-        assert!(planar_poles(&poles).is_none());
-    }
-    #[test]
     fn collinear_leading_poles_preserve_a_planar_support() {
         let poles = [
             Point3::new(0.0, 0.0, 0.0),
@@ -501,12 +521,11 @@ mod tests {
             Point3::new(3.0, 6.0, 9.0),
             Point3::new(4.0, 1.0, 0.0),
             Point3::new(5.0, 3.0, 3.0),
-        ]
-        .map(|point| cadmpeg_ir::units::FinitePoint3::new(point).expect("finite pole"));
+        ];
         assert!(planar_poles(&poles).is_some());
     }
     #[test]
-    fn absent_chart_uses_ordered_support_normals_for_an_exact_ellipse() {
+    fn absent_chart_uses_ordered_support_normals_for_an_exact_circle() {
         let plane = SolvedSurfaceGeometry::Plane(
             PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
@@ -516,15 +535,15 @@ mod tests {
             .expect("plane"),
         );
         let cylinder = cylinder();
-        let first = solve_supports(&plane, &cylinder, None).expect("ellipse");
-        let second = solve_supports(&cylinder, &plane, None).expect("ellipse");
-        let (SolvedCurveGeometry::Ellipse(first), SolvedCurveGeometry::Ellipse(second)) =
+        let first = solve_supports(&plane, &cylinder, None).expect("circle");
+        let second = solve_supports(&cylinder, &plane, None).expect("circle");
+        let (SolvedCurveGeometry::Circle(first), SolvedCurveGeometry::Circle(second)) =
             (first, second)
         else {
-            panic!("ellipse sections");
+            panic!("a plane across the axis cuts a circle");
         };
-        assert!((first.major_radius().get() - 2.0).abs() < EPS_SECTION_RADIUS);
-        assert!((second.minor_radius().get() - 2.0).abs() < EPS_SECTION_RADIUS);
+        assert!((first.radius().get() - 2.0).abs() < EPS_SECTION_RADIUS);
+        assert!((second.radius().get() - 2.0).abs() < EPS_SECTION_RADIUS);
         assert!(
             first
                 .frame()

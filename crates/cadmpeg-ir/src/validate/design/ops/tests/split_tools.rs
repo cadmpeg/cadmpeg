@@ -4,8 +4,7 @@
 use cadmpeg_core::text::NonBlankString;
 
 use super::{
-    assert_finding, assert_no_finding_containing, entity, feature, id, named, pick, split_by_tools,
-    with,
+    assert_finding, assert_no_finding, entity, feature, id, named, pick, split_by_tools, with,
 };
 use crate::design::feature::FeatureOperation;
 use crate::design::names::{CodecId, NameKind, NativeName};
@@ -32,7 +31,7 @@ fn split_by(tools: Vec<Picked>) -> FeatureOperation {
 
 #[test]
 fn a_geometry_split_tool_is_not_one_datum_pick_alone() {
-    let message = "SplitTool::Geometry picks one datum or principal entity alone";
+    let message = "design.splittool-geometry-picks-one-datum-principal";
     let datum = || {
         pick(PickTarget::Datum {
             feature: feature("plane"),
@@ -40,14 +39,13 @@ fn a_geometry_split_tool_is_not_one_datum_pick_alone() {
         })
     };
     assert_finding(&with(split_by(vec![datum()])), message);
-    assert_no_finding_containing(
+    assert_no_finding(
         &with(split_by(vec![datum(), entity(NameKind::Face, 2)])),
         message,
     );
-    assert_no_finding_containing(&with(split_by(vec![entity(NameKind::Face, 2)])), message);
+    assert_no_finding(&with(split_by(vec![entity(NameKind::Face, 2)])), message);
 }
 
-/// A split that removes `pieces`.
 fn removing(pieces: Vec<Picked>) -> CadIr {
     let FeatureOperation::Split(mut split) =
         split_by_tools(Some(named(vec![entity(NameKind::Body, 1)])))
@@ -70,14 +68,14 @@ fn piece(of: Picked, index: u32, count: u32) -> Picked {
     }
 }
 
-const PIECES: &str = "piece picks of one entity in one list";
+const PIECES: &str = "design.piece-picks-one-list-do-not";
 
 #[test]
 fn the_pieces_of_each_face_share_the_count_of_that_face() {
     let face = |index| entity(NameKind::Face, index);
     let (two, three) = (piece(face(1), 1, 2), piece(face(2), 0, 3));
     let last = piece(face(2), 2, 3);
-    assert_no_finding_containing(
+    assert_no_finding(
         &removing(vec![two.clone(), three.clone(), last.clone()]),
         PIECES,
     );
@@ -85,7 +83,6 @@ fn the_pieces_of_each_face_share_the_count_of_that_face() {
     assert_finding(&removing(vec![last, piece(face(1), 2, 2)]), PIECES);
 }
 
-/// Each native pick has the name of its piece, and `resolved` names the face.
 #[test]
 fn native_pieces_of_one_resolved_face_share_one_count() {
     let native = |name: &str, face: &str, index, count| {
@@ -100,7 +97,7 @@ fn native_pieces_of_one_resolved_face_share_one_count() {
         piece(of, index, count)
     };
     let (two, three) = (native("200", "a", 0, 2), native("201", "b", 0, 3));
-    assert_no_finding_containing(
+    assert_no_finding(
         &removing(vec![two.clone(), three.clone(), native("202", "b", 2, 3)]),
         PIECES,
     );

@@ -6,8 +6,6 @@
 pub(crate) mod test_archive;
 pub(crate) mod test_dump;
 
-/// A userdata 2.2 record with one copy and no transform or save context. Its
-/// record range and payload range are `range`.
 pub(crate) fn class_userdata(
     range: std::ops::Range<usize>,
     class_uuid: crate::wire::Uuid,
@@ -46,8 +44,6 @@ pub(crate) fn v2_annotation_payload(
     bytes
 }
 
-/// The fields of a minor-five viewport through its last three doubles, with
-/// `frame` as its six screen integers.
 pub(crate) fn viewport_prefix(frame: [i32; 6]) -> Vec<u8> {
     let mut bytes = vec![0x15];
     for value in [1_i32, 1, 1, 2] {
@@ -79,7 +75,6 @@ pub(crate) fn viewport_prefix(frame: [i32; 6]) -> Vec<u8> {
     bytes
 }
 
-/// Appends the point count and each point.
 pub(crate) fn push_counted_points(bytes: &mut Vec<u8>, points: &[[f64; 2]]) {
     bytes.extend((i32::try_from(points.len()).expect("fixture value fits i32")).to_le_bytes());
     for point in points {
@@ -88,25 +83,20 @@ pub(crate) fn push_counted_points(bytes: &mut Vec<u8>, points: &[[f64; 2]]) {
     }
 }
 
-/// A finite fixture scalar.
 pub(crate) fn finite(value: f64) -> cadmpeg_ir::scalar::FiniteReal {
     cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite fixture scalar")
 }
 
-/// A finite fixture array.
 pub(crate) fn finite_array<const N: usize>(
     values: [f64; N],
 ) -> [cadmpeg_ir::scalar::FiniteReal; N] {
     values.map(finite)
 }
 
-/// A positive fixture scalar.
 pub(crate) fn positive(value: f64) -> cadmpeg_ir::scalar::PositiveReal {
     cadmpeg_ir::scalar::PositiveReal::new(value).expect("positive fixture scalar")
 }
 
-/// An open cage of two quads that share the edge from vertex 1 to vertex 4.
-/// Its components state every vertex and edge tag and unequal end sharpness.
 pub(crate) fn two_quad_cage() -> cadmpeg_ir::subd::SubdCage {
     use cadmpeg_ir::subd::{
         SubdCage, SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdVertex, SubdVertexTag,
@@ -175,20 +165,16 @@ pub(crate) fn start_sharpness_cage(
     expected
 }
 
-/// A positive fixture angle.
 pub(crate) fn positive_angle(value: f64) -> cadmpeg_ir::scalar::PositiveAngle {
     cadmpeg_ir::scalar::PositiveAngle::new(value).expect("positive fixture angle")
 }
 
-/// A finite fixture point.
 pub(crate) fn point3(coordinates: [f64; 3]) -> crate::settings::Point3 {
     crate::settings::Point3(
         cadmpeg_ir::units::FiniteVector::new(coordinates).expect("finite fixture point"),
     )
 }
 
-/// The millimetre scale a fixture states, bound through the custom unit route
-/// a scanned document uses.
 pub(crate) fn millimeter_scale(millimeters_per_unit: f64) -> crate::settings::MillimeterScale {
     let unit = crate::settings::UnitSystem::custom(
         millimeters_per_unit / 1000.0,
@@ -213,13 +199,6 @@ pub(crate) fn millimeter_scale(millimeters_per_unit: f64) -> crate::settings::Mi
     scale
 }
 
-/// Plans a write at one archive version, the request the command line builds
-/// for an explicit target.
-///
-/// The suites assert what the writer produces at a version, not how the request
-/// that names it is spelled, so the spelling lives in one place. `Inherit` is a
-/// different question — it resolves against the source and cannot be pinned per
-/// version — and `writer/tests/targets.rs` owns it.
 pub(crate) fn plan_at(
     version: crate::RhinoArchiveVersion,
     ir: &cadmpeg_ir::document::CadIr,
@@ -232,7 +211,6 @@ pub(crate) fn plan_at(
     )
 }
 
-/// The start and end positions of `coedge` in its own direction.
 pub(crate) fn coedge_ends(
     ir: &cadmpeg_ir::CadIr,
     coedge: &cadmpeg_ir::topology::Coedge,
@@ -299,7 +277,6 @@ pub(crate) fn loop_twice_area_about(
         .sum()
 }
 
-/// The one native feature of `ir` whose kind is `rhino:<kind>`.
 pub(crate) fn native_feature<'a>(
     ir: &'a cadmpeg_ir::CadIr,
     kind: &str,
@@ -309,7 +286,6 @@ pub(crate) fn native_feature<'a>(
     features.remove(0)
 }
 
-/// The native features of `ir` whose kind is `rhino:<kind>`, in source order.
 pub(crate) fn native_features<'a>(
     ir: &'a cadmpeg_ir::CadIr,
     kind: &str,
@@ -327,7 +303,6 @@ pub(crate) fn native_features<'a>(
         .collect()
 }
 
-/// The option `rhino:<key>` of a native feature.
 pub(crate) fn native_option<'a>(
     feature: &'a cadmpeg_ir::design::feature::Feature,
     key: &str,
@@ -343,7 +318,6 @@ pub(crate) fn native_option<'a>(
         .map(|(_, value)| value)
 }
 
-/// The values of a list option of points.
 pub(crate) fn option_points(
     option: Option<&cadmpeg_ir::design::options::NativeOption>,
 ) -> Vec<[f64; 3]> {
@@ -362,7 +336,6 @@ pub(crate) fn option_points(
         .collect()
 }
 
-/// The names a selection option picks.
 pub(crate) fn option_picks(
     option: Option<&cadmpeg_ir::design::options::NativeOption>,
 ) -> Vec<String> {
@@ -385,7 +358,6 @@ pub(crate) fn option_picks(
         .collect()
 }
 
-/// A text option.
 pub(crate) fn text_option(value: &str) -> cadmpeg_ir::design::options::NativeOption {
     cadmpeg_ir::design::options::NativeOption::Text(
         cadmpeg_ir::design::dimension::Dimension::Literal(
@@ -394,21 +366,18 @@ pub(crate) fn text_option(value: &str) -> cadmpeg_ir::design::options::NativeOpt
     )
 }
 
-/// An integer option.
 pub(crate) fn integer_option(value: i64) -> cadmpeg_ir::design::options::NativeOption {
     cadmpeg_ir::design::options::NativeOption::Integer(
         cadmpeg_ir::design::dimension::Dimension::Literal(value),
     )
 }
 
-/// A dimensionless real option.
 pub(crate) fn real_option(value: f64) -> cadmpeg_ir::design::options::NativeOption {
     cadmpeg_ir::design::options::NativeOption::Real(
         cadmpeg_ir::design::dimension::Dimension::Literal(finite(value)),
     )
 }
 
-/// A length option, in millimetres.
 pub(crate) fn length_option(value: f64) -> cadmpeg_ir::design::options::NativeOption {
     cadmpeg_ir::design::options::NativeOption::Length(
         cadmpeg_ir::design::dimension::Dimension::Literal(
@@ -417,8 +386,6 @@ pub(crate) fn length_option(value: f64) -> cadmpeg_ir::design::options::NativeOp
     )
 }
 
-/// The payload of a trivariate cage of degree one whose control point `n` is
-/// `(n, 0, 0)`.
 pub(crate) fn cage_payload() -> Vec<u8> {
     let mut body = 1_i32.to_le_bytes().to_vec();
     body.extend(0_i32.to_le_bytes());
@@ -439,7 +406,6 @@ pub(crate) fn cage_payload() -> Vec<u8> {
     test_dump::crc_chunk(crate::chunks::ArchiveVersion::V5, 0x4000_8000, &body)
 }
 
-/// The one dimension of `ir`.
 pub(crate) fn dimension(
     ir: &cadmpeg_ir::CadIr,
 ) -> (
@@ -459,7 +425,6 @@ pub(crate) fn dimension(
     dimension
 }
 
-/// The one presentation of `ir`.
 pub(crate) fn presentation(
     ir: &cadmpeg_ir::CadIr,
 ) -> (
@@ -479,9 +444,6 @@ pub(crate) fn presentation(
     presentation
 }
 
-/// The knots and poles of a quadratic arc that covers `[lo, hi]` in `spans`
-/// equal spans. `pole` builds the pole at an angle and also gets the cosine of
-/// the half span for the middle pole of a span.
 pub(crate) fn quadratic_arc<P>(
     spans: u32,
     [lo, hi]: [f64; 2],
@@ -503,9 +465,6 @@ pub(crate) fn quadratic_arc<P>(
     (knots, poles)
 }
 
-/// An object's rendering attributes with one material and, where
-/// `mapping_minor` is stated, one mapping reference with an optional channel.
-/// Each minor is the version minor of one nested chunk.
 pub(crate) fn object_rendering_with_minors(
     outer_minor: i32,
     material_minor: i32,

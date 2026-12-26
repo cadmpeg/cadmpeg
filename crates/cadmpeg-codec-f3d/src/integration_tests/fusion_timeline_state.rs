@@ -11,8 +11,6 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::F3dCodec;
 
-/// The suppression state of each named feature, the name of the timeline
-/// item the rollback marker precedes, and the decode loss codes.
 fn timeline_state(bytes: &[u8]) -> (BTreeMap<String, bool>, Option<String>, Vec<String>) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -151,8 +149,6 @@ fn a_timeline_group_is_a_folder_over_its_items() {
     assert_eq!(names.len(), ir.design.features.len());
 }
 
-/// The occurrence item stores a clear rolled-back flag, so the marker stands
-/// after it.
 #[test]
 fn a_marker_after_an_occurrence_item_is_read() {
     let (suppressed, marker, codes) = timeline_state(include_bytes!(
@@ -168,8 +164,6 @@ fn a_marker_after_an_occurrence_item_is_read() {
     );
 }
 
-/// A Capture Position item has no parameter scope. Its record states that it
-/// is rolled back in one save and suppressed in the other.
 #[test]
 fn a_captured_position_states_its_rollback_and_suppression() {
     for (bytes, rolled_back) in [

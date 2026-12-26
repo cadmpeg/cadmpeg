@@ -11,7 +11,7 @@ use crate::feature::definitions::{
 use crate::feature::entity::FeatureEntityTable;
 use crate::feature::rows::{AffectedIdKind, FeatureAffectedIds, FeatureGeometryTable};
 use crate::surface::{
-    unique_surface_row, OutlinePlane, PlaneEnvelope, PlaneEnvelopeRecord, PlaneLocalSystem,
+    sole_held_axis, unique_surface_row, OutlinePlane, PlaneEnvelopeRecord, PlaneLocalSystem,
     SurfaceKind, SurfaceParameterRecord, SurfaceRow,
 };
 use crate::vecmath::{add, dot, local_system_lanes, normalize, scale, unit_length};
@@ -19,25 +19,17 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::BTreeSet;
 
-/// Tolerance of every placement quantity this module reconstructs by arithmetic.
 const EPS_PLACEMENT_GEOMETRY: f64 = 1.0e-9;
-/// Tolerance of every placement quantity this module reads or derives exactly.
 const EPS_PLACEMENT_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 /// A feature's right-handed section-to-model rigid frame.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureSectionTransform {
-    /// Owning `feat_defs_<id>` record identifier.
     pub(crate) definition_id: u32,
-    /// Unique modeling feature identifier inside the definition, when present.
     pub(crate) feature_id: Option<u32>,
-    /// Model-space point corresponding to section coordinate `[0, 0, 0]`.
     origin: [f64; 3],
-    /// Model-space direction of increasing section `u`.
     u_axis: [f64; 3],
-    /// Model-space direction of increasing section `v`.
     v_axis: [f64; 3],
-    /// Byte offset of the source `gsec3d_ptr` record.
     pub(crate) offset: usize,
 }
 
@@ -79,17 +71,14 @@ impl FeatureSectionTransform {
             })
     }
 
-    /// Model-space section origin.
     pub(crate) fn origin(&self) -> [f64; 3] {
         self.origin
     }
 
-    /// Model-space direction of increasing section u.
     pub(crate) fn u_axis(&self) -> [f64; 3] {
         self.u_axis
     }
 
-    /// Model-space direction of increasing section v.
     pub(crate) fn v_axis(&self) -> [f64; 3] {
         self.v_axis
     }
@@ -117,12 +106,10 @@ impl FeatureSectionTransform {
         )
     }
 
-    /// Returns the normal as the geometry vector the carrier constructors take.
     pub(crate) fn normal_vector(&self) -> Vector3 {
         Vector3::from(self.normal())
     }
 
-    /// Returns the section u direction as the geometry vector the carrier constructors take.
     pub(crate) fn u_axis_vector(&self) -> Vector3 {
         Vector3::from(self.u_axis)
     }
@@ -139,7 +126,6 @@ pub(crate) struct PlacementSources<'a> {
     pub(crate) affected_ids: &'a [FeatureAffectedIds],
 }
 
-/// Plane in scalar form: `dot(normal, point) = offset`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SignedPlaneEquation {
     normal: [f64; 3],
@@ -366,12 +352,8 @@ fn generated_planar_section_transform(
             .filter(|record| record.surface_id == entry.entity_id);
         let envelope = envelopes.next()?;
         envelopes.next().is_none().then_some(())?;
-        let corners = match &envelope.envelope {
-            PlaneEnvelope::Standard { corners_3d, .. }
-            | PlaneEnvelope::Compact { corners_3d, .. } => corners_3d,
-        };
-        let axis = (0..3).find(|axis| envelope.corner_coordinate_equal[*axis] == Some(true))?;
-        let coordinate = corners[0][axis]?;
+        let axis = sole_held_axis(envelope.corner_coordinate_equal)?;
+        let coordinate = envelope.corners_3d()[0][axis]?;
         let mut normal = [0.0; 3];
         normal[axis] = 1.0;
         Some((normal, coordinate))
@@ -593,8 +575,6 @@ fn plane_equation(
                 offset: dot(plane.normal(), plane.origin),
             }
         });
-    // The datum-geometry and model-surface identifiers are separate namespaces;
-    // a numeric collision supplies no rule for choosing between their equations.
     if datum.is_some()
         && !duplicate_datums
         && (model_equation.is_some() || outline_equation.is_some())
@@ -634,7 +614,6 @@ pub(crate) fn unique_complete_local_system(
     sole_local_system(definition, |_| true)
 }
 
-/// The definition's unique complete section-location `local_sys`.
 fn section_location_frame(
     definition: &FeatureDefinition,
 ) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
@@ -643,7 +622,6 @@ fn section_location_frame(
     })
 }
 
-/// The only complete `local_sys` of the definition whose owner is `accepted`.
 fn sole_local_system(
     definition: &FeatureDefinition,
     accepted: impl Fn(FeatureParameterFrameOwner) -> bool,
@@ -707,9 +685,14 @@ fn unique_carrier_reference_id(
     ids.all(|candidate| candidate == id).then_some(id)
 }
 
+/// Turn an unoriented section frame as the stored orientation flags say.
+///
+/// The sketch-plane and section flags reverse the normal and keep u. The
+/// reference flag of `reference_id` reverses u and keeps the normal.
 fn apply_section_orientation(
     mut transform: FeatureSectionTransform,
     section: &crate::feature::definitions::FeatureSection3d,
+    reference_id: Option<u32>,
 ) -> FeatureSectionTransform {
     if section.sketch_plane_flip == Some(BinaryFlag::Set) {
         transform = transform.flipped_v();
@@ -717,15 +700,28 @@ fn apply_section_orientation(
     if section.orientation.section_flip == Some(BinaryFlag::Set) {
         transform = transform.flipped_v();
     }
-    if reference_flip_for_reference(section, unique_carrier_reference_id(section))
-        == Some(BinaryFlag::Set)
-    {
+    if reference_flip_for_reference(section, reference_id) == Some(BinaryFlag::Set) {
         transform = transform.flipped_u_and_v();
     }
     transform
 }
 
-/// Read the complete section-to-model frame without replaying reference flips.
+/// The oriented section frame that the generated faces of the feature prove.
+fn generated_section_transform(
+    definition: &FeatureDefinition,
+    sources: &PlacementSources<'_>,
+    entity_tables: &[FeatureEntityTable],
+) -> Option<FeatureSectionTransform> {
+    let transform = generated_cylinder_section_transform(definition, sources, entity_tables)
+        .or_else(|| generated_planar_section_transform(definition, sources, entity_tables))?;
+    Some(match &definition.section_3d {
+        Some(section) => {
+            apply_section_orientation(transform, section, unique_carrier_reference_id(section))
+        }
+        None => transform,
+    })
+}
+
 fn complete_section_frame(
     definition: &FeatureDefinition,
     section: &crate::feature::definitions::FeatureSection3d,
@@ -755,31 +751,22 @@ fn definition_local_frame_transform(
     let feature_id = definition.identity.owner_feature_id()?;
     let [stored_u_axis, _, stored_axis, origin] =
         local_system_lanes(section_location_frame(definition)?.get());
-    let mut u_axis = normalize(stored_u_axis)?;
-    let raw_normal = normalize(stored_axis)?;
-    (dot(u_axis, raw_normal).abs() <= EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
-    let mut normal = raw_normal;
-    if section.sketch_plane_flip == Some(BinaryFlag::Set) {
-        normal = scale(normal, -1.0);
-    }
-    if section.orientation.section_flip == Some(BinaryFlag::Set) {
-        normal = scale(normal, -1.0);
-    }
-    if reference_flip_for_reference(section, None) == Some(BinaryFlag::Set) {
-        u_axis = scale(u_axis, -1.0);
-    }
+    let u_axis = normalize(stored_u_axis)?;
+    let normal = normalize(stored_axis)?;
+    (dot(u_axis, normal).abs() <= EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
     let v_axis = <[f64; 3]>::from(
         cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(u_axis)),
     );
     ((dot(v_axis, v_axis) - 1.0).abs() <= EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
-    FeatureSectionTransform::new(
+    let stored = FeatureSectionTransform::new(
         definition.identity.id(),
         Some(feature_id),
         origin,
         u_axis,
         v_axis,
         section.offset,
-    )
+    )?;
+    Some(apply_section_orientation(stored, section, None))
 }
 
 fn generated_datum_plane_equation(
@@ -866,10 +853,7 @@ fn generated_datum_plane_equation(
                                     .filter(move |record| record.surface_id == row.id)
                             })
                             .flat_map(|record| {
-                                let corners = match &record.envelope {
-                                    PlaneEnvelope::Standard { corners_3d, .. }
-                                    | PlaneEnvelope::Compact { corners_3d, .. } => corners_3d,
-                                };
+                                let corners = record.corners_3d();
                                 (0..3).filter_map(move |axis| {
                                     if record.corner_coordinate_equal[axis] != Some(true) {
                                         return None;
@@ -1151,15 +1135,11 @@ fn circular_profile_aligned_origin(
             .iter()
             .filter(|record| record.surface_id == cap_id),
     )?;
-    let corners = match &envelope.envelope {
-        PlaneEnvelope::Standard { corners_3d, .. } | PlaneEnvelope::Compact { corners_3d, .. } => {
-            corners_3d
-        }
-    };
+    let corners = envelope.corners_3d();
     let decode_corner = |corner: &[Option<f64>; 3]| Some([corner[0]?, corner[1]?, corner[2]?]);
     let first = decode_corner(&corners[0])?;
     let second = decode_corner(&corners[1])?;
-    let axis = (0..3).find(|axis| envelope.corner_coordinate_equal[*axis] == Some(true))?;
+    let axis = sole_held_axis(envelope.corner_coordinate_equal)?;
     let radial = match axis {
         0 => [1, 2],
         1 => [0, 2],
@@ -1185,7 +1165,47 @@ fn circular_profile_aligned_origin(
     ))
 }
 
-/// Resolve section placement from a complete saved frame or plane references.
+/// The unoriented frame on the sketch plane whose u axis is the part of the
+/// reference normal in that plane and whose origin is on both planes.
+fn two_plane_frame(
+    definition: &FeatureDefinition,
+    section: &crate::feature::definitions::FeatureSection3d,
+    candidate: &SectionFrameCandidate,
+) -> Option<FeatureSectionTransform> {
+    let SectionFrameCandidate {
+        sketch, reference, ..
+    } = candidate;
+    let cosine = dot(sketch.normal, reference.normal);
+    let denominator = 1.0 - cosine * cosine;
+    if denominator <= EPS_PLACEMENT_EXACT_GEOMETRY {
+        return None;
+    }
+    let u_axis = scale(
+        add(reference.normal, scale(sketch.normal, -cosine)),
+        denominator.sqrt().recip(),
+    );
+    let v_axis = <[f64; 3]>::from(
+        cadmpeg_ir::math::Vector3::from(sketch.normal)
+            .cross(cadmpeg_ir::math::Vector3::from(u_axis)),
+    );
+    if (dot(v_axis, v_axis) - 1.0).abs() > EPS_PLACEMENT_EXACT_GEOMETRY {
+        return None;
+    }
+    let sketch_factor = (sketch.offset - cosine * reference.offset) / denominator;
+    let reference_factor = (reference.offset - cosine * sketch.offset) / denominator;
+    FeatureSectionTransform::new(
+        definition.identity.id(),
+        definition.identity.owner_feature_id(),
+        add(
+            scale(sketch.normal, sketch_factor),
+            scale(reference.normal, reference_factor),
+        ),
+        u_axis,
+        v_axis,
+        section.offset,
+    )
+}
+
 pub(crate) fn resolve(
     definitions: &[FeatureDefinition],
     sources: &PlacementSources<'_>,
@@ -1203,12 +1223,7 @@ pub(crate) fn resolve(
             result.push(transform);
             continue;
         }
-        let carrier_transform =
-            match generated_cylinder_section_transform(definition, sources, entity_tables) {
-                Some(transform) => Some(transform),
-                None => generated_planar_section_transform(definition, sources, entity_tables),
-            }
-            .map(|transform| apply_section_orientation(transform, section));
+        let carrier_transform = generated_section_transform(definition, sources, entity_tables);
         let mut reference_ids = Vec::new();
         if let Some(id) = section.reference_plane_datum_geometry_id {
             reference_ids.push(id);
@@ -1318,22 +1333,6 @@ pub(crate) fn resolve(
         let [candidate] = candidates.as_slice() else {
             continue;
         };
-        let SignedPlaneEquation {
-            normal: mut sketch_normal,
-            offset: mut sketch_offset,
-        } = candidate.sketch;
-        let SignedPlaneEquation {
-            normal: mut reference_normal,
-            offset: mut reference_offset,
-        } = candidate.reference;
-        if section.sketch_plane_flip == Some(BinaryFlag::Set) {
-            sketch_normal = scale(sketch_normal, -1.0);
-            sketch_offset = -sketch_offset;
-        }
-        if section.orientation.section_flip == Some(BinaryFlag::Set) {
-            sketch_normal = scale(sketch_normal, -1.0);
-            sketch_offset = -sketch_offset;
-        }
         if let ReferencePlanes::Positional(rows) = &section.reference_planes {
             let reference_rows = rows
                 .iter()
@@ -1342,60 +1341,29 @@ pub(crate) fn resolve(
                 continue;
             }
         }
-        if reference_flip_for_reference(section, Some(candidate.reference_id))
-            == Some(BinaryFlag::Set)
-        {
-            reference_normal = scale(reference_normal, -1.0);
-            reference_offset = -reference_offset;
-        }
-        let normal = sketch_normal;
-        let cosine = dot(normal, reference_normal);
-        let denominator = 1.0 - cosine * cosine;
-        if denominator <= EPS_PLACEMENT_EXACT_GEOMETRY {
-            continue;
-        }
-        let u_axis = scale(
-            add(reference_normal, scale(normal, -cosine)),
-            denominator.sqrt().recip(),
-        );
-        let v_axis = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(u_axis)),
-        );
-        if (dot(v_axis, v_axis) - 1.0).abs() > EPS_PLACEMENT_EXACT_GEOMETRY {
-            continue;
-        }
-        let sketch_factor = (sketch_offset - cosine * reference_offset) / denominator;
-        let reference_factor = (reference_offset - cosine * sketch_offset) / denominator;
-        let intersection_origin = add(
-            scale(sketch_normal, sketch_factor),
-            scale(reference_normal, reference_factor),
-        );
-        let origin = definition
-            .identity
-            .owner_feature_id()
-            .and_then(|feature_id| {
-                circular_profile_aligned_origin(
-                    definition,
-                    feature_id,
-                    SignedPlaneEquation {
-                        normal: sketch_normal,
-                        offset: sketch_offset,
-                    },
-                    u_axis,
-                    v_axis,
-                    sources,
-                    entity_tables,
-                )
-            })
-            .unwrap_or(intersection_origin);
-        let direct_transform = FeatureSectionTransform::new(
-            definition.identity.id(),
-            definition.identity.owner_feature_id(),
-            origin,
-            u_axis,
-            v_axis,
-            section.offset,
-        );
+        let direct_transform = two_plane_frame(definition, section, candidate).map(|transform| {
+            let transform =
+                apply_section_orientation(transform, section, Some(candidate.reference_id));
+            let origin = definition
+                .identity
+                .owner_feature_id()
+                .and_then(|feature_id| {
+                    circular_profile_aligned_origin(
+                        definition,
+                        feature_id,
+                        candidate.sketch,
+                        transform.u_axis,
+                        transform.v_axis,
+                        sources,
+                        entity_tables,
+                    )
+                })
+                .unwrap_or(transform.origin);
+            FeatureSectionTransform {
+                origin,
+                ..transform
+            }
+        });
         if let Some(transform) = carrier_transform.or(direct_transform) {
             result.push(transform);
         }
@@ -1407,14 +1375,11 @@ pub(crate) fn resolve(
         {
             continue;
         }
-        let transform =
-            match generated_cylinder_section_transform(definition, sources, entity_tables) {
-                Some(transform) => Some(transform),
-                None => generated_planar_section_transform(definition, sources, entity_tables),
-            };
-        if let Some(transform) = transform {
-            result.push(transform);
-        }
+        result.extend(generated_section_transform(
+            definition,
+            sources,
+            entity_tables,
+        ));
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
     result

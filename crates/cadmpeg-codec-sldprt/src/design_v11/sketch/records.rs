@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The records of the read that the sketches of the part look up.
 
-use cadmpeg_core::collections::unique_values;
+use cadmpeg_core::decode::unique_index;
 use std::collections::HashMap;
 use std::hash::Hash;
 
@@ -17,7 +17,6 @@ use crate::design_read::spatial_sketches::{
 };
 use crate::design_read::DesignRead;
 
-/// The records of a read by their ids: the first of each id.
 pub(in crate::design_v11) struct Records<'a> {
     pub(super) read: &'a DesignRead,
     nodes: HashMap<&'a FeatureId, &'a Node>,
@@ -26,22 +25,18 @@ pub(in crate::design_v11) struct Records<'a> {
     spatial: HashMap<&'a SpatialSketchId, Spatial<'a>>,
 }
 
-/// What the read holds of one planar sketch.
 #[derive(Default)]
 pub(super) struct Planar<'a> {
     pub(super) record: Option<&'a Sketch>,
-    /// The first node that binds it, and whether as a block.
     pub(super) owner: Option<(&'a Node, bool)>,
     pub(super) entities: Vec<&'a SketchEntity>,
     pub(super) constraints: Vec<&'a SketchConstraint>,
     pub(super) texts: Vec<&'a SketchText>,
 }
 
-/// What the read holds of one spatial sketch.
 #[derive(Default)]
 pub(super) struct Spatial<'a> {
     pub(super) record: Option<&'a SpatialSketch>,
-    /// The first node that binds it.
     pub(super) owner: Option<&'a Node>,
     pub(super) entities: Vec<&'a SpatialSketchEntity>,
     pub(super) constraints: Vec<&'a SpatialSketchConstraint>,
@@ -115,7 +110,6 @@ impl<'a> Records<'a> {
     }
 }
 
-/// The first value of each key.
 pub(super) fn first<K: Eq + Hash, V>(pairs: impl Iterator<Item = (K, V)>) -> HashMap<K, V> {
     let mut values = HashMap::new();
     for (key, value) in pairs {
@@ -124,9 +118,8 @@ pub(super) fn first<K: Eq + Hash, V>(pairs: impl Iterator<Item = (K, V)>) -> Has
     values
 }
 
-/// The value of each key that only one value has.
 pub(super) fn only<K: Eq + Hash, V>(pairs: impl Iterator<Item = (K, V)>) -> HashMap<K, V> {
-    unique_values(pairs)
+    unique_index(pairs)
         .into_iter()
         .filter_map(|(key, value)| Some((key, value?)))
         .collect()

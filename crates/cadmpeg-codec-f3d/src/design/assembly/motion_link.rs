@@ -2,27 +2,29 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::design::components::paths::LocalOccurrencePaths;
-use crate::ids::native_stream;
-use crate::record_ids::neutral_assembly_joint_id;
-use crate::records::feature::joint_motion::DesignJointMotion;
-use crate::records::feature::motion_link::{LinkedRatio, ROTATE_Z, SLIDE_Z};
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::feature::scope_joint::{JointForm, ScopeJoint};
+use cadmpeg_ir::design::ops::shared::JointMotion;
 
-pub(super) fn project(
-    scopes: &[DesignParameterScope],
+use crate::design::components::paths::LocalOccurrencePaths;
+use crate::record_ids::neutral_assembly_joint_id;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion;
+use cadmpeg_f3d_native::records::feature::motion_link::{LinkedRatio, ROTATE_Z, SLIDE_Z};
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::scope_joint::{JointForm, ScopeJoint, ScopeMotion};
+
+pub(super) fn project<'a>(
+    scopes: &'a [DesignParameterScope],
     motions: &[DesignJointMotion],
     paths: &LocalOccurrencePaths,
     joints: &mut BTreeMap<String, ScopeJoint>,
-) -> (usize, usize) {
+) -> (Vec<&'a str>, Vec<&'a str>) {
     let links = scopes.iter().filter_map(|scope| match scope.payload() {
         DesignScopePayload::MotionLink(Some(link)) => Some((scope, link)),
         _ => None,
     });
     let mut links = links.peekable();
     if links.peek().is_none() {
-        return (0, 0);
+        return (Vec::new(), Vec::new());
     }
 
     let mut freedoms = HashMap::new();
@@ -53,17 +55,21 @@ pub(super) fn project(
         }
     }
 
-    let mut projected = 0;
-    let mut refused = 0;
+    let mut projected = Vec::new();
+    let mut refused = Vec::new();
     for (scope, link) in links {
         let coupling = || {
             let stream = native_stream(&scope.id)?;
             let linked = |index, driven| {
                 let (source, freedom) = (*joint_scopes.get(&(stream, index))?)?;
                 let joint = joints.get(neutral_assembly_joint_id(source).as_str())?;
+                let JointForm::Motion(ScopeMotion { kind, .. }) = &joint.form else {
+                    return None;
+                };
                 let moves = matches!(
-                    (driven, &joint.form),
-                    (ROTATE_Z, JointForm::Revolute { .. }) | (SLIDE_Z, JointForm::Slider { .. })
+                    (driven, kind),
+                    (ROTATE_Z, JointMotion::Revolute { .. })
+                        | (SLIDE_Z, JointMotion::Slider { .. })
                 );
                 if freedom != driven || !moves {
                     return None;
@@ -106,9 +112,9 @@ pub(super) fn project(
         };
         if let Some(joint) = coupling() {
             joints.insert(joint.id.as_str().to_owned(), joint);
-            projected += 1;
+            projected.push(scope.id.as_str());
         } else {
-            refused += 1;
+            refused.push(scope.id.as_str());
         }
     }
     (projected, refused)

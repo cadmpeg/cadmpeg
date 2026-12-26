@@ -73,7 +73,7 @@ fn declared_counts_cannot_make_support_scanning_escape_the_primary_span() {
         ParameterRecord::from_test_tokens(5, 1..2, Vec::new(), values.len(), tokens, Vec::new());
     let owner = crate::test_support::directory_target(5, 102);
     let mut targets = Vec::new();
-    super::visit_support_fields(&owner, &record, &mut |index| {
+    super::visit_support_fields(&owner, &record, &mut |index, _| {
         targets.push(record.integer(index).unwrap());
     });
     assert_eq!(targets, [1, 3]);

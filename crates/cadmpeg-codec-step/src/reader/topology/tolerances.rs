@@ -18,13 +18,6 @@ use crate::reader::geometry::{
     is_representation_record, representation_context, ContextUncertainties,
 };
 
-/// Give each face, edge, and vertex the linear uncertainty of the
-/// representation contexts whose representations hold its body, and report
-/// the disagreeing context values that reach no topology.
-///
-/// An entity under several contexts takes the largest of their values. An
-/// entity keeps a larger tolerance it already carries. A value equal to
-/// `tolerances.linear` leaves the entity on the document tolerance.
 pub(in crate::reader) fn carry_context_uncertainties(
     exchange: &Exchange,
     ir: &mut CadIr,
@@ -55,8 +48,6 @@ pub(in crate::reader) fn carry_context_uncertainties(
             raise(&mut body_bounds, body.clone(), *largest);
         }
     }
-    // A value is carried only when some body keeps it: a body under several
-    // contexts keeps the largest, and the smaller values reach none of it.
     if !body_bounds.is_empty() {
         apply_body_bounds(ir, &body_bounds);
     }
@@ -66,8 +57,6 @@ pub(in crate::reader) fn carry_context_uncertainties(
     }
 }
 
-/// The largest bound reaching each entity. Keyed by identity only: no pass
-/// reads the entries in table order.
 type Bounds<K> = HashMap<K, PositiveLength, FastBuildHasher>;
 
 fn raise<K: std::hash::Hash + Eq>(bounds: &mut Bounds<K>, key: K, value: PositiveLength) {
@@ -77,9 +66,6 @@ fn raise<K: std::hash::Hash + Eq>(bounds: &mut Bounds<K>, key: K, value: Positiv
     }
 }
 
-/// Carry each body's bound down its regions, shells, faces, loops, edges,
-/// and vertices, then write the bounds that differ from the document
-/// tolerance.
 fn apply_body_bounds(ir: &mut CadIr, body_bounds: &Bounds<BodyId>) {
     let geometry = &ir.geometry;
     let mut regions = Bounds::<&RegionId>::default();
@@ -133,7 +119,6 @@ fn apply_body_bounds(ir: &mut CadIr, body_bounds: &Bounds<BodyId>) {
             raise(&mut vertices, vertex, bound);
         }
     }
-    // The bounds in arena order, so the mutable pass below reads no identity.
     let faces = geometry
         .faces
         .iter()
@@ -177,8 +162,6 @@ fn widen(
     *tolerance = Some(bound);
 }
 
-/// Report the disagreeing context values that no face, edge, or vertex
-/// carries, and the measures that did not resolve.
 fn report_disagreement(
     ir: &CadIr,
     values: &[PositiveLength],

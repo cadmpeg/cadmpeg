@@ -18,8 +18,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{EdgeCarrier, Point};
 use cadmpeg_ir::CadIr;
 
-/// The edgeless document with its one edge closed on a full turn of a
-/// pitchless helix in the face plane, from and to `(1, 0, 0)`.
 fn helix_edge_doc(cache: bool) -> CadIr {
     let mut ir = edgeless_doc();
     let curve_id = CurveId::mint("test:model:curve#helix").unwrap();
@@ -44,7 +42,9 @@ fn helix_edge_doc(cache: bool) -> CadIr {
     );
     ir.geometry.edges[0].ends.as_mut().unwrap().end =
         ir.geometry.edges[0].ends.as_ref().unwrap().start.clone();
-    let fitted = cadmpeg_ir::eval::helix_nurbs::helix_nurbs(&helix, ir.tolerances.linear).unwrap();
+    let fitted = cadmpeg_ir::eval::helix_nurbs::helix_nurbs(&helix, ir.tolerances.linear)
+        .unwrap()
+        .curve;
     ir.geometry.curves.push(Curve {
         parameter_range: None,
         id: curve_id.clone(),
@@ -138,8 +138,6 @@ fn an_edge_on_a_cached_helix_is_written_on_its_cache() {
     assert!(codes.contains(&StepLossCode::ProceduralReducedToCarrier.kind()));
 }
 
-/// The uncached helix edge document with its face on an uncached
-/// spring-wire surface.
 fn helix_surface_doc() -> CadIr {
     let mut ir = helix_edge_doc(false);
     let construction = HelixSurfaceConstruction::try_new(

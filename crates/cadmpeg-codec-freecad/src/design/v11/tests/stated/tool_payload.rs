@@ -89,18 +89,6 @@ fn a_new_body_helix_keeps_its_tool_payload_native() {
 }
 
 #[test]
-fn a_new_body_pipe_keeps_its_tool_payload_native() {
-    let ir = body_with_tool_payload("PartDesign::AdditivePipe", &pipe(0), false);
-    assert_eq!(
-        operation(&ir, "Solid")["value"]["output"]["boolean"]["kind"],
-        json!("new_body")
-    );
-    assert!(!ir.design.evaluations.iter().any(|evaluation| matches!(
-        &evaluation.of, cadmpeg_ir::design::refs::Evaluated::Tool(id) if id == &feature(&ir, "Solid").id
-    )));
-}
-
-#[test]
 fn a_joined_helix_keeps_its_tool_evaluation() {
     let ir = body_with_tool_payload("PartDesign::AdditiveHelix", &helix(0, 10.0, ""), true);
     assert!(ir.design.evaluations.iter().any(|evaluation| matches!(

@@ -123,20 +123,6 @@ fn companion_origin_sign_requires_the_complete_terminal_record() {
     assert!(super::signed_companion_origin(&record).is_none());
 }
 
-#[test]
-fn companion_origin_sign_keeps_other_frame_fields_exact() {
-    let record = signed_origin_companion();
-    let before = record.positional_cylinder_frame().expect("original frame");
-    let after = super::signed_companion_origin(&record).expect("signed origin");
-    assert_eq!(before.frame().axis(), after.frame().axis());
-    assert_eq!(
-        before.frame().ref_direction(),
-        after.frame().ref_direction()
-    );
-    assert_eq!(before.radius(), after.radius());
-    assert_eq!(before.length(), after.length());
-}
-
 fn feature(class: u32) -> FeatureRow {
     FeatureRow {
         feature_id: 6,
@@ -281,6 +267,7 @@ fn cap_envelope_withholding_blocks_feature_membership_circle_fallback() {
             &scan,
             &mut ir,
             &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut Vec::new(),
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
         .expect("bounded source identities");

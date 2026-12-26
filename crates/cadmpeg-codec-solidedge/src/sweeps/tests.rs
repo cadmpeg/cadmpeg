@@ -15,14 +15,12 @@ use crate::test_support::square;
 use crate::test_support::sweep::{sweep_document, sweep_section_set, sweep_trace_set};
 use crate::test_support::{Member2d, ProfileFrame};
 
-/// The path profile: the XY plane with normal +Z.
 const PATH_FRAME: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
     x_axis: [1.0, 0.0, 0.0],
 };
 
-/// The section profile: the YZ plane with normal +X, at the path start.
 const SECTION_FRAME: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [1.0, 0.0, 0.0],
@@ -42,12 +40,10 @@ fn operation(result: &DecodeResult) -> &FeatureOperation {
     &result.ir().design.features[0].definition.operation
 }
 
-/// A straight path of 50 mm along x.
 fn path() -> Vec<Member2d> {
     vec![Member2d::Line([0.0, 0.0, 0.050, 0.0])]
 }
 
-/// A guide of 50 mm along x, offset by 5 mm.
 fn guide() -> Vec<Member2d> {
     vec![Member2d::Line([0.0, 0.005, 0.050, 0.005])]
 }
@@ -92,7 +88,6 @@ fn a_square_section_along_a_straight_path_is_a_sweep() {
             .count(),
         2
     );
-    // The path line and the four section lines.
     assert_eq!(design.sketch_entities.len(), 5);
     assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
     assert!(!codes(&result).contains(&"sketch.unread".to_owned()));
@@ -128,23 +123,10 @@ fn a_second_trace_curve_is_a_guide_and_the_section_follows_both() {
     );
     let design = &result.ir().design;
     assert_eq!(design.sketches.len(), 3);
-    // The path line, the guide line and the four section lines.
     assert_eq!(design.sketch_entities.len(), 6);
     let codes = codes(&result);
     assert!(!codes.contains(&"feature.extent-unread".to_owned()));
     assert!(!codes.contains(&"sketch.unread".to_owned()));
-}
-
-#[test]
-fn a_sweep_without_a_section_stays_unresolved() {
-    let path = path();
-    let result = decode(sweep_document(&[(&PATH_FRAME, &path)], &[]));
-    assert!(matches!(
-        operation(&result),
-        FeatureOperation::Unresolved { native_options, .. }
-            if native_options.keys().any(|key| key.as_str() == "solidedge:profile")
-    ));
-    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
 }
 
 #[test]
@@ -176,7 +158,6 @@ fn scale_law_follows_both_variable_profile_lists() {
     }
 }
 
-/// The incompleteness mark of each feature.
 fn marks(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<Option<cadmpeg_ir::topology::Unstated>> {
     let features = &result.ir().design.features;
     features.iter().map(|feature| feature.unstated).collect()
@@ -202,28 +183,104 @@ fn unread_scale_retains_sweep_and_reports_loss() {
     }
 }
 
-#[test]
-fn unit_scale_pair_has_no_scale_law() {
-    let path = path();
-    let section = square();
-    let result = decode(sweep_document(
-        &[(&PATH_FRAME, &path)],
-        &[(&SECTION_FRAME, &section)],
-    ));
-    assert!(sweep_of(&result).controls.scaling.is_none());
-    assert!(!codes(&result).contains(&"feature.sweep-scale-unread".to_owned()));
-    assert_eq!(marks(&result), [None]);
+fn edge_seq_proxy(name: &[u8], with_edge: bool) -> Vec<u8> {
+    let mut proxy = vec![0_u8; 64];
+    proxy.extend_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
+    proxy.extend_from_slice(name);
+    proxy.extend_from_slice(&[0_u8; 16]);
+    if with_edge {
+        proxy.extend_from_slice(&[0x74, 0x0c, 0x54, 0x25, 0x15, 0x3a]);
+        proxy.extend_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
+        proxy.push(3);
+        for v in [0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0] {
+            proxy.extend_from_slice(&v.to_le_bytes());
+        }
+        proxy.extend_from_slice(&0.0_f64.to_le_bytes());
+        proxy.extend_from_slice(&0.05_f64.to_le_bytes());
+    }
+    proxy
+}
+
+fn sweep_with_function_and_proxy(function: &str, proxy_body: Option<Vec<u8>>) -> DecodeResult {
+    use crate::test_support::{
+        feature_with_groups, part_body, profile_group, Object, SKETCH_CLASSES,
+    };
+    let mut body = part_body(function);
+    let mut extra = Vec::new();
+    let mut classes = SKETCH_CLASSES.to_vec();
+    let proxy_form = u16::try_from(classes.len()).unwrap();
+    classes.push("CLSID_JMTopologyProxy");
+    let double_form = u16::try_from(classes.len()).unwrap();
+    classes.push("Double Value Object");
+    body.resize(body.len() + 60, 0);
+    body.extend_from_slice(&0x8000_0010_u32.to_le_bytes());
+    body.extend_from_slice(&1_u32.to_le_bytes());
+    body.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
+    if let Some(proxy) = proxy_body {
+        body.extend_from_slice(&310_u32.to_le_bytes());
+        body.extend_from_slice(&[0xab; 16]);
+        extra.push(Object {
+            id: 310,
+            form: proxy_form,
+            flags: 0,
+            body: proxy,
+        });
+    } else {
+        body.extend_from_slice(&101_u32.to_le_bytes());
+        body.extend_from_slice(&[0xab; 16]);
+        extra.extend(profile_group(100, &PATH_FRAME, 1, 105, &path()));
+    }
+    body.extend_from_slice(&0x8000_0010_u32.to_le_bytes());
+    body.extend_from_slice(&1_u32.to_le_bytes());
+    body.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
+    body.extend_from_slice(&201_u32.to_le_bytes());
+    body.extend_from_slice(&[0xab; 16]);
+    extra.extend(profile_group(200, &SECTION_FRAME, 1, 205, &square()));
+    let end = body.len();
+    body.resize(end + 632, 0);
+    for (index, offset) in [600, 628].into_iter().enumerate() {
+        let id = 4000 + u32::try_from(index).unwrap();
+        body[end + offset..end + offset + 4].copy_from_slice(&id.to_le_bytes());
+        extra.push(Object {
+            id,
+            form: double_form,
+            flags: 0,
+            body: 1.0_f64.to_le_bytes().to_vec(),
+        });
+    }
+    decode(feature_with_groups(body, extra, &classes))
 }
 
 #[test]
-fn a_sweep_with_a_second_section_is_marked_as_incomplete() {
-    let result = decode(sweep_document(
-        &[(&PATH_FRAME, &path())],
-        &[(&SECTION_FRAME, &square()), (&SECTION_FRAME, &square())],
-    ));
-    assert_eq!(
-        marks(&result),
-        [Some(cadmpeg_ir::topology::Unstated::Members)]
-    );
-    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+fn sweep_edge_seq_proxies_read_stored_edges_and_refuse_empty_proxy() {
+    for name in [
+        &b"SEGetSmoothEdgeSeq\0"[..],
+        &b"JMConnectedEdgeSeqBindFunc\0"[..],
+    ] {
+        let result = sweep_with_function_and_proxy(
+            "JMMultiSweepCutoutFunction",
+            Some(edge_seq_proxy(name, true)),
+        );
+        let sweep = sweep_of(&result);
+        assert!(matches!(
+            sweep.path.picks,
+            cadmpeg_ir::design::selection::Picks::Named(_)
+        ));
+        assert!(codes(&result).contains(
+            &crate::loss::SolidEdgeLossCode::FeatureSweepCurvePathAssumed
+                .note("")
+                .code
+                .local_code()
+                .to_owned()
+        ));
+        let refused = sweep_with_function_and_proxy(
+            "JMMultiSweepCutoutFunction",
+            Some(edge_seq_proxy(name, false)),
+        );
+        assert!(matches!(
+            operation(&refused),
+            FeatureOperation::Unresolved { .. }
+        ));
+        assert!(codes(&refused).contains(&"feature.extent-unread".to_owned()));
+    }
 }

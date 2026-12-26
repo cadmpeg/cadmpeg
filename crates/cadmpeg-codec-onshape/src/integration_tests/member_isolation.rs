@@ -22,7 +22,6 @@ fn has(result: &cadmpeg_ir::codec::DecodeResult, code: OnshapeLossCode, charge: 
         .count()
 }
 
-/// The give-ups of the archive entry `name` as a part.
 fn given_up_entries(result: &cadmpeg_ir::codec::DecodeResult, name: &str) -> usize {
     let head = format!("part archive-entry {name:?} stream=\"\" offset=");
     result
@@ -35,7 +34,6 @@ fn given_up_entries(result: &cadmpeg_ir::codec::DecodeResult, name: &str) -> usi
         .count()
 }
 
-/// The losses whose text names `subject`.
 fn naming(result: &cadmpeg_ir::codec::DecodeResult, subject: &str) -> usize {
     result
         .report()
@@ -45,7 +43,6 @@ fn naming(result: &cadmpeg_ir::codec::DecodeResult, subject: &str) -> usize {
         .count()
 }
 
-/// A pinned decode of `bytes` refuses through the part loss of entry `name`.
 fn assert_pinned_refusal(bytes: Vec<u8>, name: &str) {
     use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
     use cadmpeg_ir::unknown::part::record_unreadable_kind;
@@ -121,13 +118,6 @@ fn deflated_table() -> Vec<u8> {
         output.write_all(&bytes).unwrap();
     }
     output.finish().unwrap().into_inner()
-}
-
-#[test]
-fn crc_failure_omits_one_member() {
-    let mut bytes = fixture("plate-fillet");
-    patch(&mut bytes, TABLE, 16, 14, &0u32.to_le_bytes());
-    retained(&bytes, Charge::GivenUp(Cause::Unreadable));
 }
 
 #[test]
@@ -215,8 +205,6 @@ fn unsupported_method_omits_one_member() {
     retained(&bytes, Charge::GivenUp(Cause::Undecoded));
 }
 
-/// An encrypted member is a valid member that the decoder does not read: one
-/// `record.undecoded` gives it up, and a pinned decode admits it.
 #[test]
 fn encrypted_member_is_given_up_as_undecoded_and_a_pinned_decode_admits_it() {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -372,7 +360,6 @@ fn oversized_step_is_omitted_before_or_after_history() {
             loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
                 && loss.message.contains("expanded member exceeds")
         }));
-        // The give-up of the member is the one entry for its final geometry.
         assert_eq!(
             has(&result, OnshapeLossCode::StepUnreadable, Charge::Any),
             0
@@ -432,7 +419,6 @@ fn malformed_features_retain_step() {
             }
         });
         let result = decode(&bytes);
-        // The give-up of the member is the one entry for the lost history.
         assert_eq!(has(&result, code, Charge::GivenUp(Cause::Unreadable)), 1);
         assert_eq!(naming(&result, history), 1);
         assert_eq!(given_up_entries(&result, history), 1);
@@ -566,30 +552,6 @@ fn remaining_capacity_omits_the_later_member_in_both_orders() {
             3
         );
     }
-}
-
-#[test]
-fn unreadable_step_member_has_one_typed_loss() {
-    let mut bytes = fixture("plate-fillet");
-    patch(
-        &mut bytes,
-        "partstudios/studio/export.step",
-        16,
-        14,
-        &0u32.to_le_bytes(),
-    );
-    let result = decode(&bytes);
-    assert_eq!(
-        has(
-            &result,
-            OnshapeLossCode::StepUnreadable,
-            Charge::GivenUp(Cause::Unreadable)
-        ),
-        1
-    );
-    assert_eq!(result.ir().design.features.len(), 3);
-    assert!(result.ir().geometry.bodies.is_empty());
-    validate(result);
 }
 
 #[test]

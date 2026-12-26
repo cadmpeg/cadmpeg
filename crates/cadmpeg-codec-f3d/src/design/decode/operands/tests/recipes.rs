@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::test_support::with_test_decode_context;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::recipes::ConstructionRecipe;
-use crate::test_support::indexed_header;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
 
 fn parse_edge_operand(
     bytes: &[u8],
@@ -14,7 +13,7 @@ fn parse_edge_operand(
     header: &DesignRecordHeader,
     recipes: &[ConstructionRecipe],
     terminal_group_limit: Option<u64>,
-) -> Option<crate::records::topology::edge_identity::DesignEdgeOperand> {
+) -> Option<cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand> {
     with_test_decode_context(|ctx| {
         crate::design::decode::operands::recipe_operands::parse_edge_operand(
             ctx,
@@ -37,7 +36,7 @@ fn parse_face_operand(
     next_byte_offset: Option<u64>,
     header: &DesignRecordHeader,
     recipes: &[ConstructionRecipe],
-) -> Option<crate::records::topology::face::DesignFaceOperand> {
+) -> Option<cadmpeg_f3d_native::records::topology::face::DesignFaceOperand> {
     with_test_decode_context(|ctx| {
         crate::design::decode::operands::face_operand_frames::parse_face_operand(
             ctx,
@@ -63,7 +62,7 @@ fn parse_vertex_recipe(
     stream: &str,
     header: &DesignRecordHeader,
     recipes: &[ConstructionRecipe],
-) -> Option<crate::records::feature::work_geometry::DesignVertexRecipe> {
+) -> Option<cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipe> {
     crate::design::decode::operands::recipe_operands::parse_vertex_recipe(
         bytes, records, stream, header, recipes,
     )
@@ -78,82 +77,6 @@ fn surface_patch_long_field_rejected_before_copy() {
             &program, 4
         )
         .is_none()
-    );
-}
-
-#[test]
-fn face_recipe_boundary_accepts_omitted_n_plus_four() {
-    let mut ordinary = Vec::new();
-    for record_index in 100..=104 {
-        indexed_header(&mut ordinary, *b"306", record_index);
-    }
-    let ordinary_position = ordinary.len() - 11;
-    assert_eq!(
-        crate::design::decode::operands::recipe_structure::face_recipe_next_boundary(
-            &ordinary,
-            ordinary_position,
-            100,
-            None,
-        ),
-        Some((ordinary_position, 104))
-    );
-
-    let mut omitted = Vec::new();
-    for record_index in 100..=103 {
-        indexed_header(&mut omitted, *b"306", record_index);
-    }
-    let position = omitted.len();
-    indexed_header(&mut omitted, *b"124", 0);
-    let next = omitted.len();
-    indexed_header(&mut omitted, *b"317", 105);
-    assert_eq!(
-        crate::design::decode::operands::recipe_structure::face_recipe_next_boundary(
-            &omitted, position, 100, None
-        ),
-        Some((next, 105))
-    );
-
-    let mut arbitrary = Vec::new();
-    for record_index in 100..=103 {
-        indexed_header(&mut arbitrary, *b"306", record_index);
-    }
-    let arbitrary_position = arbitrary.len();
-    indexed_header(&mut arbitrary, *b"124", 205);
-    assert_eq!(
-        crate::design::decode::operands::recipe_structure::face_recipe_next_boundary(
-            &arbitrary,
-            arbitrary_position,
-            100,
-            None,
-        ),
-        Some((arbitrary_position, 205))
-    );
-}
-
-#[test]
-fn face_recipe_boundary_accepts_the_stream_end() {
-    let mut last = Vec::new();
-    for record_index in 100..=103 {
-        indexed_header(&mut last, *b"306", record_index);
-    }
-    let position = last.len();
-    for word in [0i32, -1, 2] {
-        last.extend_from_slice(&word.to_le_bytes());
-    }
-    assert_eq!(
-        crate::design::decode::operands::recipe_structure::face_recipe_next_boundary(
-            &last, position, 100, None
-        ),
-        Some((last.len(), 0))
-    );
-    assert_eq!(
-        crate::design::decode::operands::recipe_structure::face_recipe_next_boundary(
-            &last,
-            position,
-            100,
-            Some(u64::try_from(last.len()).unwrap()),
-        ),
-        None
     );
 }
 

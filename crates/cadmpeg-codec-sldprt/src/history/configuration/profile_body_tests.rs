@@ -17,9 +17,6 @@ use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
-/// A decoded part whose lane holds two nested sketch streams after the name of
-/// `Sketch1`, so its interval holds both, and a profile body held by
-/// `Sketch1`'s object that binds the second.
 fn decoded() -> (CadIr, cadmpeg_ir::SourceFidelity, ExactProfiles, Vec<u8>) {
     let mut file = sldprt_with_nested_sketch_profiles(&triangle_body(), 2);
     file.extend(make_block(
@@ -60,7 +57,6 @@ fn decoded() -> (CadIr, cadmpeg_ir::SourceFidelity, ExactProfiles, Vec<u8>) {
     (ir, fidelity, exact, file)
 }
 
-/// `ir` with its configuration sketch states projected with `exact`.
 fn projected(
     ir: &CadIr,
     annotations: &cadmpeg_ir::Annotations,

@@ -1,15 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unique paired entity and object selection.
 
+use std::collections::HashMap;
+
+use cadmpeg_core::decode::{index_from_u64, unique_index};
+
 use super::entity_record::CatiaEntityRecord;
-use super::CatiaObjectRecord;
-use crate::unique_index::UniqueIndex;
+use super::{CatiaObjectGraph, CatiaObjectRecord};
+
+pub(crate) fn pair_in_graph<'a>(
+    graph: &'a CatiaObjectGraph,
+    entities: &[&'a CatiaEntityRecord],
+    id: u32,
+) -> Option<(&'a CatiaEntityRecord, &'a CatiaObjectRecord)> {
+    let first = entities.partition_point(|entity| entity.entity_id < id);
+    let mut same = entities[first..]
+        .iter()
+        .take_while(|entity| entity.entity_id == id);
+    let (Some(entity), None) = (same.next(), same.next()) else {
+        return None;
+    };
+    let object = graph.records.get(index_from_u64(entity.ordinal)?)?;
+    (object.id == entity.object_record
+        && object.parent == graph.id
+        && object.ordinal == entity.ordinal
+        && object.entity_id() == Some(id)
+        && object.entity_record() == Some(entity.id.as_str()))
+    .then_some((entity, object))
+}
 
 pub(crate) struct PairedRecords<'e, 'o> {
-    entities: UniqueIndex<(&'e str, u32), &'e CatiaEntityRecord>,
-    entity_ids: UniqueIndex<&'e str, &'e CatiaEntityRecord>,
-    objects: UniqueIndex<&'o str, &'o CatiaObjectRecord>,
-    object_entities: UniqueIndex<(&'o str, u32), &'o CatiaObjectRecord>,
+    entities: HashMap<(&'e str, u32), Option<&'e CatiaEntityRecord>>,
+    entity_ids: HashMap<&'e str, Option<&'e CatiaEntityRecord>>,
+    objects: HashMap<&'o str, Option<&'o CatiaObjectRecord>>,
+    object_entities: HashMap<(&'o str, u32), Option<&'o CatiaObjectRecord>>,
 }
 
 impl<'e, 'o> PairedRecords<'e, 'o> {
@@ -18,14 +42,14 @@ impl<'e, 'o> PairedRecords<'e, 'o> {
         objects: &[&'o CatiaObjectRecord],
     ) -> Self {
         Self {
-            entities: UniqueIndex::collect(
+            entities: unique_index(
                 entities
                     .iter()
                     .map(|e| ((e.object_graph.as_str(), e.entity_id), e)),
             ),
-            entity_ids: UniqueIndex::collect(entities.iter().map(|e| (e.id.as_str(), e))),
-            objects: UniqueIndex::collect(objects.iter().map(|o| (o.id.as_str(), *o))),
-            object_entities: UniqueIndex::collect(objects.iter().filter_map(|o| {
+            entity_ids: unique_index(entities.iter().map(|e| (e.id.as_str(), e))),
+            objects: unique_index(objects.iter().map(|o| (o.id.as_str(), *o))),
+            object_entities: unique_index(objects.iter().filter_map(|o| {
                 o.entity_id()
                     .map(|identity| ((o.parent.as_str(), identity), *o))
             })),
@@ -37,10 +61,18 @@ impl<'e, 'o> PairedRecords<'e, 'o> {
         graph: &str,
         identity: u32,
     ) -> Option<(&'e CatiaEntityRecord, &'o CatiaObjectRecord)> {
-        let entity = self.entities.get(&(graph, identity)).copied()?;
-        self.entity_ids.get(entity.id.as_str())?;
-        let object = self.objects.get(entity.object_record.as_str()).copied()?;
-        let selected = self.object_entities.get(&(graph, identity)).copied()?;
+        let entity = self.entities.get(&(graph, identity)).copied().flatten()?;
+        self.entity_ids.get(entity.id.as_str()).copied().flatten()?;
+        let object = self
+            .objects
+            .get(entity.object_record.as_str())
+            .copied()
+            .flatten()?;
+        let selected = self
+            .object_entities
+            .get(&(graph, identity))
+            .copied()
+            .flatten()?;
         (object.id == selected.id
             && object.parent == graph
             && object.entity_id() == Some(identity)

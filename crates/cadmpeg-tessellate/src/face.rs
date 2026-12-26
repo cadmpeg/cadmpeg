@@ -19,20 +19,10 @@ use crate::triangulate::{triangulate, Rings};
 use crate::Options;
 use cadmpeg_core::decode::WorkBudget;
 
-/// Ratio of a parameter gap between two joined coedges to the size of
-/// their parameters above which the gap is a jump across a pole.
 const JUNCTION_RATIO: f64 = 1e-7;
-/// Evaluation work one face may spend.
 const FACE_WORK: usize = 1 << 28;
-/// Share of a mesh's area in triangles that face away from the surface
-/// above which a face whose evaluation work ran out is refused.
 const FOLDED_SHARE: f64 = 1e-3;
-/// Ratio of a triangle's model area to the squared surface size below which
-/// it is dropped as degenerate.
 const DEGENERATE_AREA_RATIO: f64 = 1e-20;
-/// Ratio of a triangle's spread along one parameter to its spread along
-/// the other, both in the surface metric, below which its corners lie on
-/// one line of constant parameter.
 const ISO_LINE_RATIO: f64 = 1e-9;
 
 /// Why a face has no tessellation.
@@ -50,8 +40,6 @@ impl Refusal {
         }
     }
 
-    /// A refusal of loops whose orientation, taken from the face sense,
-    /// bounds no domain.
     pub(crate) fn misoriented(reason: impl Into<String>) -> Self {
         Self {
             reason: reason.into(),
@@ -111,8 +99,6 @@ pub struct FaceMesh {
     pub refinement_exhausted: bool,
 }
 
-/// A ring of domain nodes from a traced loop, oriented so that the face lies
-/// on its left.
 fn ring(traced: &TracedLoop<'_>, left: bool) -> Ring {
     let mut nodes = Vec::new();
     let count = traced.coedges.len();
@@ -121,8 +107,6 @@ fn ring(traced: &TracedLoop<'_>, left: bool) -> Ring {
         let samples = coedge.uv.len();
         for (at, (uv, point)) in coedge.uv.iter().zip(&coedge.points).enumerate() {
             let last = at + 1 == samples;
-            // A junction kept on both branches of a pole joins them along
-            // the pole line.
             let jump = last
                 && (position + 1 < count || traced.closes_at_pole)
                 && next.is_some_and(|next| {
@@ -151,7 +135,6 @@ fn ring(traced: &TracedLoop<'_>, left: bool) -> Ring {
     }
 }
 
-/// What the mesh of one face reads.
 #[derive(Clone, Copy)]
 pub(crate) struct Scope<'t, 'ir> {
     pub(crate) index: &'t ModelIndex<'ir>,
@@ -160,7 +143,6 @@ pub(crate) struct Scope<'t, 'ir> {
     pub(crate) edges: &'t EdgeCache,
 }
 
-/// The edges of the ring loops of `face`, in loop order.
 pub(crate) fn boundary_edges<'ir>(index: &ModelIndex<'ir>, face: &FaceId) -> Vec<&'ir Edge> {
     let Some(face) = index.faces(face.as_str(), StandardIndex) else {
         return Vec::new();
@@ -184,7 +166,6 @@ pub(crate) fn tessellate(scope: Scope<'_, '_>, face_id: &FaceId) -> Result<FaceM
     tessellate_within(scope, face_id, FACE_WORK)
 }
 
-/// Tessellates `face_id` with `limit` units of evaluation work.
 pub(crate) fn tessellate_within(
     scope: Scope<'_, '_>,
     face_id: &FaceId,
@@ -210,8 +191,6 @@ pub(crate) fn tessellate_within(
         chord: options.chord,
         angle: options.angle,
     };
-    // Loops that bound no domain in the orientation of the face sense, and
-    // bound one in the opposite orientation, orient the face.
     let (traced_loops, regions) =
         match layout(&sampler, scope.edges, &carrier, face, orientation > 0.0) {
             Err(refusal) if refusal.misoriented => {
@@ -300,8 +279,6 @@ pub(crate) fn tessellate_within(
         mesh.flip()?;
         refinement_exhausted = mesh.refine(&carrier, &limits, grid.as_ref())?;
     }
-    // Refinement reads a surface point that the spent budget withholds as
-    // one with no error; a mesh it left folded misses its surface.
     if (work.exhausted() || work.remaining() == 0) && mesh.folded_share() > FOLDED_SHARE {
         return Err(Refusal::new(
             "the face's evaluation work ran out and left its mesh folded",
@@ -354,9 +331,6 @@ pub(crate) fn tessellate_within(
     ))
 }
 
-/// A circular cone bounded by a parallel and the apex is a fan of
-/// straight rulings. Its maximum chord error is on the parallel. Give the
-/// apex a normal for each sector, since there is no single normal there.
 fn cone_fan(
     carrier: &Carrier<'_, '_>,
     mesh: &mut Mesh,
@@ -414,8 +388,6 @@ fn cone_fan(
     Ok(Some(sectors))
 }
 
-/// The traced loops of `face` and the regions they bound, with the face on
-/// the left of each loop when `left` holds.
 fn layout<'ir>(
     sampler: &Sampler<'_, 'ir>,
     cache: &EdgeCache,
@@ -477,10 +449,6 @@ fn layout<'ir>(
     }
     let frame = Frame {
         periods: carrier.periods,
-        // A spindle torus has two sheets meeting at pole circles. Its
-        // whole parameter rectangle crosses both poles, so it cannot be
-        // the outer boundary of a trimmed face on one sheet. A clockwise
-        // ring with no enclosing ring needs the opposite orientation.
         domain: carrier
             .domain
             .filter(|_| carrier.pole_circles.is_empty() || traced_loops.is_empty()),
@@ -501,11 +469,6 @@ fn layout<'ir>(
     Ok((traced_loops, regions(rings, &frame)?))
 }
 
-/// Whether the corners of triangle `corners` lie on one line of constant
-/// `u` or constant `v`, judged in the surface metric at those corners. On
-/// such a line the parameter chord is the line's own trace, so the triangle
-/// covers no part of the face, though its corners can span a curve on the
-/// surface, as along a seam.
 fn on_iso_line(uv: &[Uv], scales: &[[f64; 2]], corners: [usize; 3]) -> bool {
     let mut spread = [0.0_f64; 2];
     for (axis, width) in spread.iter_mut().enumerate() {
@@ -522,8 +485,6 @@ fn on_iso_line(uv: &[Uv], scales: &[[f64; 2]], corners: [usize; 3]) -> bool {
     (0..2).any(|axis| spread[axis] <= ISO_LINE_RATIO * spread[1 - axis])
 }
 
-/// The output mesh: triangles wound about the oriented normal, unit vertex
-/// normals, and no degenerate triangles.
 fn finish(
     carrier: &Carrier<'_, '_>,
     mesh: Mesh,

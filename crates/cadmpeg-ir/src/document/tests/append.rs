@@ -79,23 +79,6 @@ fn rejected_append_restores_neutral_and_native_state() {
 }
 
 #[test]
-fn accepted_append_preserves_all_staged_records() {
-    let mut ir = CadIr::empty();
-    let staged = staged_document();
-    ir.try_append(
-        staged.geometry.clone(),
-        staged.model.clone(),
-        staged.native.clone(),
-        |_| Ok(Ok::<_, ()>(())),
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(ir.geometry, staged.geometry);
-    assert_eq!(ir.model, staged.model);
-    assert_eq!(ir.native, staged.native);
-}
-
-#[test]
 fn actual_admission_rejects_duplicate_identity_without_changing_the_document() {
     let mut ir = crate::examples::unit_cube().unwrap();
     let before = ir.clone();

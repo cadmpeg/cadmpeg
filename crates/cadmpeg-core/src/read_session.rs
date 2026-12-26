@@ -36,8 +36,6 @@ thread_local! {
     static SESSION: RefCell<Option<Vec<Repaired>>> = const { RefCell::new(None) };
 }
 
-/// Restores the enclosing session when dropped, so a panic inside [`run`]
-/// leaves no session open.
 struct Restore(Option<Vec<Repaired>>);
 
 impl Drop for Restore {

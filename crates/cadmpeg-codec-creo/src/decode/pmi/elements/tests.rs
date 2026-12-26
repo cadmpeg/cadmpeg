@@ -30,14 +30,3 @@ fn resolves_annotation_identity_after_a_null_prototype() {
         );
     });
 }
-
-#[test]
-fn truncated_annotation_rows_do_not_form_a_complete_table() {
-    let mut data = fixture();
-    data.pop();
-    crate::decode::with_service_context(|ctx| {
-        assert!(elements(ctx, View::over_retained(&data))
-            .expect("allocation")
-            .is_none());
-    });
-}

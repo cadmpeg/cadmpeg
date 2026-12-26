@@ -13,21 +13,12 @@ use cadmpeg_ir::ContainerSummary;
 use crate::container::ContainerScan;
 use crate::loss::F3dLossCode;
 
-/// Identity owner of a decoded F3D member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReportScope {
-    /// The member is the decoded document and owns its classified layers.
     Standalone,
-    /// The containing F3Z archive owns identity and classifies every member.
-    ArchiveMember {
-        layers: DialectLayers,
-        /// The archive delivers design, so the member decodes its design
-        /// intent below [`cadmpeg_core::decode::DecodeDepth::Design`] too.
-        design: bool,
-    },
+    ArchiveMember { layers: DialectLayers, design: bool },
 }
 
-/// Record source body counts independently of geometry transfer.
 pub(crate) fn record_body_inventory(
     report: &mut DecodeBody,
     mesh: Option<usize>,
@@ -46,8 +37,6 @@ pub(crate) fn record_body_inventory(
     }
 }
 
-/// Build a decode body from route-owned losses. Identity is authored once, on
-/// the document, by [`classify_document`].
 pub(crate) fn build_decode_report(
     scan: &ContainerScan<'_>,
     transfer: cadmpeg_ir::report::decode::DecodeTransfer,
@@ -69,22 +58,14 @@ pub(crate) fn build_decode_report(
     })
 }
 
-/// Classify the document and every kernel carrier without refusing on a layer
-/// identity collision. Returns the layer set and any recoverable
-/// classification loss.
-pub(crate) fn classify_layers(
-    scan: &ContainerScan<'_>,
-) -> Result<(DialectLayers, Vec<LossNote>), cadmpeg_core::CodecError> {
+pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> (DialectLayers, Vec<LossNote>) {
     let primary = scan.kind.dialect().clone();
     let mut layers = DialectLayers::of(primary);
     let mut losses = Vec::new();
     let mut add_layer = |layer: DialectMatch| {
-        if let Err(cadmpeg_core::dialect::DuplicateDialectLayer(rejected)) = layers.insert(layer) {
-            let format = rejected.format();
-            let instance = rejected.instance().unwrap_or("unidentified");
-            losses.push(F3dLossCode::DialectLayerCollision.note(
-                format!("the document produced a duplicate {format} dialect layer at instance {instance}; the later layer was omitted"),
-            ));
+        if let Err(duplicate) = layers.insert(layer) {
+            losses
+                .push(F3dLossCode::DialectLayerCollision.note(duplicate.omission("the document")));
         }
     };
     let instance = if scan.breps.len() + crate::container::text_brep_names(scan).count() > 1 {
@@ -99,38 +80,24 @@ pub(crate) fn classify_layers(
         );
         add_layer(cadmpeg_asm::dialect::classify_layer(
             header, &brep.name, instance,
-        )?);
+        ));
     }
     for name in crate::container::text_brep_names(scan) {
-        let matched = match scan.text_breps.get(name) {
+        let parsed = match scan.text_breps.get(name) {
             Some(crate::container::TextBrepFraming::Parsed(stream)) => {
-                let header = stream.header.as_kernel_header();
-                let reference = match stream.terminator {
-                    cadmpeg_asm::sat::Terminator::Asm => {
-                        cadmpeg_asm::dialect::KernelHeaderRef::TextAsm(&header)
-                    }
-                    cadmpeg_asm::sat::Terminator::Acis => {
-                        cadmpeg_asm::dialect::KernelHeaderRef::TextAcis(&header)
-                    }
-                };
-                cadmpeg_asm::dialect::classify_layer(reference, name, instance)?
+                Some((stream.terminator, stream.header.as_kernel_header()))
             }
-            _ => cadmpeg_asm::dialect::classify_layer(
-                cadmpeg_asm::dialect::KernelHeaderRef::Unknown,
-                name,
-                instance,
-            )?,
+            _ => None,
         };
-        add_layer(matched);
+        let header = match &parsed {
+            Some((family, header)) => cadmpeg_asm::dialect::KernelHeaderRef::Text(*family, header),
+            None => cadmpeg_asm::dialect::KernelHeaderRef::Unknown,
+        };
+        add_layer(cadmpeg_asm::dialect::classify_layer(header, name, instance));
     }
-    Ok((layers, losses))
+    (layers, losses)
 }
 
-/// Constructs the document's source metadata once from route-owned identity.
-///
-/// A standalone document classifies its own layers and charges classification
-/// and dialect losses ahead of route losses. An archive member uses the outer
-/// archive layers already classified by the F3Z session.
 pub(crate) fn classify_document(
     scan: &ContainerScan<'_>,
     scope: ReportScope,
@@ -139,7 +106,7 @@ pub(crate) fn classify_document(
 ) -> Result<SourceMeta, cadmpeg_core::CodecError> {
     let dialects = match scope {
         ReportScope::Standalone => {
-            let (dialects, mut losses) = classify_layers(scan)?;
+            let (dialects, mut losses) = classify_layers(scan);
             losses.extend(crate::dialect::dialect_losses(&dialects));
             losses.append(&mut body.losses);
             body.losses = losses;
@@ -153,12 +120,10 @@ pub(crate) fn classify_document(
     ))
 }
 
-/// Build a single-document inspection summary with the same dialect facts that
-/// decode projects into losses.
 pub(crate) fn build_inspection_summary(
     scan: &ContainerScan<'_>,
 ) -> Result<ContainerSummary, cadmpeg_core::CodecError> {
-    let (layers, mut losses) = classify_layers(scan)?;
+    let (layers, mut losses) = classify_layers(scan);
     losses.extend(crate::dialect::dialect_losses(&layers));
     let mut summary = crate::container::summarize(scan, layers);
     header_losses(scan, &mut losses)?;
@@ -166,11 +131,15 @@ pub(crate) fn build_inspection_summary(
     Ok(summary)
 }
 
-/// Preserve per-entry recovery diagnostics on all inspection and decode routes.
 pub(crate) fn header_losses(
     scan: &ContainerScan<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    losses.extend(
+        scan.directory_recovery
+            .as_deref()
+            .map(|note| crate::loss::F3dLossCode::ContainerDirectoryRecovered.note(note)),
+    );
     losses.extend(scan.given_up.iter().map(GivenUpPart::loss));
     for (name, run, stored) in &scan.unindexed_record_runs {
         let retained = stored.checked_sub(run.start).ok_or_else(|| {
@@ -283,7 +252,6 @@ pub(crate) fn header_losses(
     Ok(())
 }
 
-/// Interpret only positive finite tolerances in the canonical document units.
 fn kernel_tolerance_losses(
     name: &str,
     linear_cm: Option<f64>,
@@ -317,27 +285,49 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn body_inventory_keeps_unknown_distinct_from_empty() {
-        use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
-
-        let mut report = cadmpeg_ir::codec::DecodeBody::new(
-            cadmpeg_ir::report::decode::DecodeTransfer::Geometry {
-                geometry_transferred: false,
-            },
-        );
-        super::record_body_inventory(&mut report, Some(2), None);
-        let expected: Coverage = [(CoverageKey::new("f3d/source.mesh-bodies"), 2)]
+    fn a_shadowed_asset_folder_is_a_loss_that_names_both_folders() {
+        let bytes = synthetic_f3d(true);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+        let mut scan = crate::container::scan(&ctx, root).unwrap();
+        let inferred = |scan: &crate::container::ContainerScan<'_>| {
+            build_decode_report(
+                scan,
+                cadmpeg_ir::report::decode::DecodeTransfer::at(
+                    cadmpeg_core::decode::DecodeDepth::Design,
+                    true,
+                ),
+                Vec::new(),
+            )
+            .unwrap()
+            .losses
             .into_iter()
-            .collect();
-        assert_eq!(report.coverage, expected);
-        super::record_body_inventory(&mut report, None, Some(0));
-        let expected: Coverage = [
-            (CoverageKey::new("f3d/source.mesh-bodies"), 2),
-            (CoverageKey::new("f3d/source.brep-bodies"), 0),
-        ]
-        .into_iter()
-        .collect();
-        assert_eq!(report.coverage, expected);
+            .filter(|loss| {
+                loss.code == crate::loss::F3dLossCode::ManifestAssetFolderInferred.kind()
+            })
+            .collect::<Vec<_>>()
+        };
+        assert!(inferred(&scan).is_empty());
+        let crate::container::F3dContainerKind::Document {
+            shadowed_asset_folder,
+            ..
+        } = &mut scan.kind
+        else {
+            panic!("the fixture is one document");
+        };
+        *shadowed_asset_folder = Some("FusionAssetName".to_owned());
+        let losses = inferred(&scan);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}");
+        };
+        assert!(
+            loss.message.contains(
+                "resolves to \"FusionAssetName[Active]\" and \"FusionAssetName\"; the folder"
+            ),
+            "{}",
+            loss.message
+        );
     }
 
     #[test]

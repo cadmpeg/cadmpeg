@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
 
-use super::{borne_once, Holders};
+use super::Holders;
 use crate::records::{Feature, FeatureHistory, FeatureSource};
 
 fn record(number: u32, tag: &str, dimension: &str) -> Feature {
@@ -48,15 +48,7 @@ fn a_companion_dimension_lies_between_its_sketch_and_the_next_record() {
     let holders = Holders::new(&histories);
     assert_eq!(holders.of(27, "D1"), Some("Sketch26"));
     assert_eq!(holders.of(40, "D1"), Some("Sketch26"));
-    // No sketch of that name, no sketch, no record before it, the number of a
-    // record, and two records of one number.
     for (object, name) in [(27, "D2"), (42, "D1"), (20, "D1"), (41, "D1"), (57, "D2")] {
         assert_eq!(holders.of(object, name), None, "{object} {name}");
     }
-}
-
-#[test]
-fn a_number_that_several_objects_hold_is_not_borne_once() {
-    let borne = borne_once([27, 28, 14, 28, 14, 14].into_iter());
-    assert_eq!(borne, [27].into());
 }

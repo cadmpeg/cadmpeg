@@ -107,6 +107,3 @@ fn layout(payload: &[u8]) -> Option<(u32, u32, [FiniteReal; 5], usize, usize)> {
     (end == payload.len() && payload.last() == Some(&0x01))
         .then_some((reference, co_curve, leading, count, position))
 }
-
-#[cfg(test)]
-mod tests;

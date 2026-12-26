@@ -429,7 +429,7 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
 }
 
 #[test]
-fn trimmed_perpendicular_sides_prove_only_travel_direction() {
+fn perpendicular_sides_prove_a_length_only_when_they_join_the_caps() {
     use crate::surface::{PlaneEnvelope, PlaneEnvelopeRecord, SurfaceKind};
     let row = |id| surface_row(id, SurfaceKind::Plane, 7, 0);
     let envelope = |id, corners, equal| PlaneEnvelopeRecord {
@@ -499,8 +499,6 @@ fn trimmed_perpendicular_sides_prove_only_travel_direction() {
         generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
         Some((None, [0.0, 0.0, 1.0]))
     );
-    // Visible placed caps recover the span even when the retained envelopes
-    // establish only the direction. Opposite placements must not override it.
     scan.surfaces
         .rows
         .extend(std::mem::take(&mut scan.surfaces.nonvisible_rows));
@@ -571,6 +569,32 @@ fn trimmed_perpendicular_sides_prove_only_travel_direction() {
         .extend(std::mem::take(&mut scan.surfaces.rows));
     assert_eq!(
         generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
-        Some((None, [0.0, 0.0, 1.0]))
+        Some((
+            Some(ExtrudeExtent::OneSided(NonZeroLength::new(13.0).unwrap())),
+            [0.0, 0.0, 1.0]
+        ))
     );
+    scan.features.entity_tables[0] = feature_entity_table(
+        7,
+        29,
+        vec![
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(4)),
+            table_entry(34, 200, Some(5)),
+            table_entry(35, 200, None),
+        ],
+    );
+    scan.surfaces.rows = vec![surface_row(35, SurfaceKind::Cylinder, 7, 0)];
+    assert_eq!(
+        generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
+        Some((
+            Some(ExtrudeExtent::OneSided(NonZeroLength::new(13.0).unwrap())),
+            [0.0, 0.0, 1.0]
+        ))
+    );
+    scan.surfaces.rows = vec![row(35)];
+    assert!(generated_cap_plane_extent(&scan, &ir, &sources, 7)
+        .expect("admitted")
+        .is_none());
 }

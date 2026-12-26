@@ -46,9 +46,6 @@ pub(super) fn history_metadata_ids(histories: &[crate::records::FeatureHistory])
     ids
 }
 
-/// Binds the scalar operands and relation instances of `lanes` under the
-/// part's linear tolerance `linear`, and returns the loss notes of their
-/// sketch dimensions that form no relation instance.
 pub(crate) fn bind_scalar_operands(
     ctx: &DecodeContext<'_>,
     histories: &[crate::records::FeatureHistory],
@@ -58,8 +55,6 @@ pub(crate) fn bind_scalar_operands(
     bind_scalar_operands_beside(ctx, histories, lanes, &[], linear)
 }
 
-/// [`bind_scalar_operands`] of `lanes`, where the sketches that the lanes
-/// `beside` represent are represented too.
 pub(crate) fn bind_scalar_operands_beside(
     ctx: &DecodeContext<'_>,
     histories: &[crate::records::FeatureHistory],
@@ -159,9 +154,6 @@ pub(crate) fn bind_scalar_operands_beside(
     Ok(notes)
 }
 
-/// Completes the bindings of `lane` under the part's linear tolerance
-/// `linear`, and returns the loss notes of its sketch dimensions that form no
-/// relation instance.
 pub(crate) fn finalize_lane_bindings(
     ctx: &DecodeContext<'_>,
     histories: &[crate::records::FeatureHistory],
@@ -294,10 +286,6 @@ fn represented_sketch_features(
     represented
 }
 
-/// Binds the detached sketch objects of the supplemental lanes in `lanes`
-/// again under the part's linear tolerance `linear`, where the sketches that
-/// the lanes `beside` represent are represented too, and returns the loss
-/// notes of their sketch dimensions that form no relation instance.
 pub(crate) fn bind_unresolved_detached_sketch_objects(
     ctx: &DecodeContext<'_>,
     nodes: &[Node],
@@ -330,8 +318,6 @@ pub(crate) fn bind_unresolved_detached_sketch_objects(
     Ok(notes)
 }
 
-/// Whether the sketch record `feature` is an alias `<base><n>` of exactly one
-/// sketch record `base` of its history that it repeats.
 fn repeats_a_sketch(
     histories: &[crate::records::FeatureHistory],
     feature: &crate::records::Feature,
@@ -413,8 +399,6 @@ pub(super) fn bind_detached_legacy_sketch_objects(
         .filter_map(|feature| Some((feature.source_value()?, feature)))
         .collect::<Vec<_>>();
     owners.sort_unstable_by_key(|(left, _)| *left);
-    // A sketch alias `<base><n>` of a sketch in its own history repeats that
-    // sketch, and owns no run where the runs and the other owners pair.
     let drawn = owners
         .iter()
         .filter(|(_, feature)| !repeats_a_sketch(histories, feature))
@@ -425,8 +409,6 @@ pub(super) fn bind_detached_legacy_sketch_objects(
         owners.clone_from(&drawn);
     }
     if starts.len() != owners.len() {
-        // The runs after the first dimension handle are sketch objects too
-        // where, with them, the runs and the owners pair.
         let all = lane
             .sketch_entities
             .iter()
@@ -538,7 +520,8 @@ fn bind_detached_spatial_relation_objects(
             .iter()
             .filter(|(name, _)| is_dimension_name(name.as_str()))
         {
-            let Some(value) = crate::history::literals::parse_dimension_length_mm(value) else {
+            let Some(value) = crate::history::literals::parse_dimension_display_length(value)
+            else {
                 continue 'owner;
             };
             dimensions.push((name.as_str(), value));

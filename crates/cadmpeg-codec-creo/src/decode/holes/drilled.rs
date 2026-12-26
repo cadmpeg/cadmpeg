@@ -19,6 +19,7 @@ use super::super::feature_history::round::unique_surface_parameter_record;
 use super::super::sketch::equations_coordinate::approximately_equal;
 use super::super::sweep::planes::unique_available_positional_cylinder_frame_records;
 use super::super::uniqueness::exactly_one;
+use super::patches::{envelope_scale, PatchRanges};
 
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
@@ -26,7 +27,6 @@ const EPS_COORDINATE_AGREEMENT: f64 = 1.0e-9;
 const EPS_DIAMETER_NONZERO: f64 = 1.0e-12;
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
 
-/// Whether one generated-entity table of the feature is that of a counterbored hole.
 pub(in crate::decode) fn is_counterbore_hole(
     feature_id: u32,
     tables: &[crate::feature::entity::FeatureEntityTable],
@@ -460,7 +460,6 @@ fn simple_drilled_hole_cone_terminal_points(
     })
 }
 
-/// Read the two surfaces of `kind` that a hole feature's entity table owns.
 fn drilled_hole_surface_pair<T>(
     scan: &ContainerScan,
     table: &crate::feature::entity::FeatureEntityTable,
@@ -520,19 +519,12 @@ fn placement_towards_cone(
     depth: f64,
     (position, _): (Point3, Vector3),
 ) -> Option<(Point3, Vector3)> {
-    cones
-        .iter()
-        .flatten()
-        .flatten()
-        .all(|v| v.is_finite())
-        .then_some(())?;
     let layout = DrilledHoleEnvelopeLayout::new(cylinders, diameter, depth)?;
-    layout.shared(layout.axis).then_some(())?;
+    let cones = PatchRanges::of_corners(&cones, |left, right| layout.close(left, right))?;
     let index = layout.axis.index();
-    let [lower, upper] = layout.intervals()[0][index];
+    let [lower, upper] = layout.along(layout.axis).patches[0];
     let mut entry_and_sign = None;
-    for bounds in envelope_intervals(cones) {
-        let [cone_lower, cone_upper] = bounds[index];
+    for [cone_lower, cone_upper] in cones[index].patches {
         let candidate = if layout.close(cone_upper, lower)
             && cone_lower < lower
             && !layout.close(cone_lower, lower)
@@ -681,108 +673,44 @@ pub(in crate::decode) fn simple_drilled_axis_placement_from_frames(
 #[derive(Debug, Clone, Copy)]
 struct DrilledHoleEnvelopeLayout {
     corners: [[[f64; 3]; 2]; 2],
+    ranges: [PatchRanges; 3],
     axis: Axis,
-    diameter: f64,
-    depth: f64,
-}
-
-fn envelope_intervals(corners: [[[f64; 3]; 2]; 2]) -> [[[f64; 2]; 3]; 2] {
-    corners.map(|patch| {
-        std::array::from_fn::<_, 3, _>(|axis| {
-            [
-                patch[0][axis].min(patch[1][axis]),
-                patch[0][axis].max(patch[1][axis]),
-            ]
-        })
-    })
-}
-
-fn envelope_scale(corners: &[[[f64; 3]; 2]; 2], diameter: f64, depth: f64) -> f64 {
-    corners
-        .iter()
-        .flatten()
-        .flatten()
-        .chain([&diameter, &depth])
-        .map(|value| value.abs())
-        .fold(1.0, f64::max)
+    tolerance: f64,
 }
 
 impl DrilledHoleEnvelopeLayout {
-    fn intervals(&self) -> [[[f64; 2]; 3]; 2] {
-        envelope_intervals(self.corners)
-    }
-
-    fn scale(&self) -> f64 {
-        envelope_scale(&self.corners, self.diameter, self.depth)
-    }
-
-    fn axial_delta(&self) -> f64 {
-        self.corners[0][1][self.axis.index()] - self.corners[0][0][self.axis.index()]
-    }
-
     fn new(corners: [[[f64; 3]; 2]; 2], diameter: f64, depth: f64) -> Option<Self> {
-        corners
-            .iter()
-            .flatten()
-            .flatten()
-            .all(|value| value.is_finite())
-            .then_some(())?;
-        let scale = envelope_scale(&corners, diameter, depth);
+        let scale = envelope_scale(&corners, &[diameter, depth]);
+        let tolerance = EPS_GEOMETRY_AGREEMENT * scale;
+        let close = |left: f64, right: f64| (left - right).abs() <= tolerance;
+        let ranges = PatchRanges::of_corners(&corners, close)?;
         (diameter > EPS_DIAMETER_NONZERO * scale && depth > EPS_DIAMETER_NONZERO * scale)
             .then_some(())?;
-        let close = |left: f64, right: f64| (left - right).abs() <= EPS_GEOMETRY_AGREEMENT * scale;
-        let intervals = envelope_intervals(corners);
-        let shared = |axis: Axis| {
-            close(intervals[0][axis.index()][0], intervals[1][axis.index()][0])
-                && close(intervals[0][axis.index()][1], intervals[1][axis.index()][1])
-        };
-        let span = |axis: Axis| {
-            intervals[0][axis.index()][1].max(intervals[1][axis.index()][1])
-                - intervals[0][axis.index()][0].min(intervals[1][axis.index()][0])
-        };
-        let axis = exactly_one(
-            Axis::ALL
-                .into_iter()
-                .filter(|axis| shared(*axis) && close(span(*axis), depth)),
-        )?;
+        let axis = exactly_one(Axis::ALL.into_iter().filter(|axis| {
+            let ranges = &ranges[axis.index()];
+            ranges.shared() && close(ranges.span(), depth)
+        }))?;
         let axial_deltas = corners.map(|patch| patch[1][axis.index()] - patch[0][axis.index()]);
         (close(axial_deltas[0], axial_deltas[1]) && close(axial_deltas[0].abs(), depth))
             .then_some(())?;
         Some(Self {
             corners,
+            ranges,
             axis,
-            diameter,
-            depth,
+            tolerance,
         })
     }
 
     fn close(&self, left: f64, right: f64) -> bool {
-        (left - right).abs() <= EPS_GEOMETRY_AGREEMENT * self.scale()
+        (left - right).abs() <= self.tolerance
     }
 
-    fn shared(&self, axis: Axis) -> bool {
-        self.close(
-            self.intervals()[0][axis.index()][0],
-            self.intervals()[1][axis.index()][0],
-        ) && self.close(
-            self.intervals()[0][axis.index()][1],
-            self.intervals()[1][axis.index()][1],
-        )
+    fn along(&self, axis: Axis) -> &PatchRanges {
+        &self.ranges[axis.index()]
     }
 
-    fn adjacent(&self, axis: Axis) -> bool {
-        self.close(
-            self.intervals()[0][axis.index()][1],
-            self.intervals()[1][axis.index()][0],
-        ) || self.close(
-            self.intervals()[1][axis.index()][1],
-            self.intervals()[0][axis.index()][0],
-        )
-    }
-
-    fn span(&self, axis: Axis) -> f64 {
-        self.intervals()[0][axis.index()][1].max(self.intervals()[1][axis.index()][1])
-            - self.intervals()[0][axis.index()][0].min(self.intervals()[1][axis.index()][0])
+    fn axial_delta(&self) -> f64 {
+        self.corners[0][1][self.axis.index()] - self.corners[0][0][self.axis.index()]
     }
 
     fn placement(&self, radial_coordinates: [f64; 2]) -> (Point3, Vector3) {
@@ -807,64 +735,30 @@ pub(in crate::decode) fn drilled_hole_placement_from_corner_envelopes(
     depth: f64,
 ) -> Option<(Point3, Vector3)> {
     let layout = DrilledHoleEnvelopeLayout::new(corners, diameter, depth)?;
-    let radial_forms = layout.axis.complement().map(|radial_axis| {
-        (
-            layout.shared(radial_axis),
-            layout.adjacent(radial_axis),
-            layout.span(radial_axis),
-        )
-    });
-    let complementary =
-        (radial_forms[0].0 && radial_forms[1].1) || (radial_forms[0].1 && radial_forms[1].0);
+    let radial = layout.axis.complement().map(|axis| layout.along(axis));
+    let [first, second] = radial;
+    let middle = |[low, high]: [f64; 2]| f64::midpoint(low, high);
+    let complementary = (first.shared() && second.adjacent) || (first.adjacent && second.shared());
     if complementary
-        && radial_forms
+        && radial
             .iter()
-            .all(|(_, _, span)| layout.close(*span, diameter))
+            .all(|ranges| layout.close(ranges.span(), diameter))
     {
-        let radial_coordinates = layout.axis.complement().map(|radial_axis| {
-            f64::midpoint(
-                layout.intervals()[0][radial_axis.index()][0]
-                    .min(layout.intervals()[1][radial_axis.index()][0]),
-                layout.intervals()[0][radial_axis.index()][1]
-                    .max(layout.intervals()[1][radial_axis.index()][1]),
-            )
-        });
-        return Some(layout.placement(radial_coordinates));
+        return Some(layout.placement(radial.map(|ranges| middle(ranges.union()))));
     }
 
-    let nonshared_bounds = layout.axis.complement().map(|radial_axis| {
-        let intervals = layout.intervals().map(|patch| patch[radial_axis.index()]);
-        match (
-            layout.close(intervals[0][0], intervals[1][0]),
-            layout.close(intervals[0][1], intervals[1][1]),
-        ) {
-            (true, false) => Some([intervals[0][1], intervals[1][1]]),
-            (false, true) => Some([intervals[0][0], intervals[1][0]]),
-            _ => None,
-        }
-    });
-    let common_diameter = layout.axis.complement().map(|radial_axis| {
-        layout.shared(radial_axis) && layout.close(layout.span(radial_axis), diameter)
-    });
-    let (clipped_index, [first, second]) = match (common_diameter, nonshared_bounds) {
-        ([true, false], [None, Some(bounds)]) => (1, bounds),
-        ([false, true], [Some(bounds), None]) => (0, bounds),
-        _ => return None,
+    let clipped = |full: &PatchRanges, clipped: &PatchRanges| {
+        (full.shared() && layout.close(full.span(), diameter)).then_some(())?;
+        clipped
+            .one_sided()
+            .filter(|[first, second]| layout.close((first - second).abs(), diameter))
+            .map(middle)
     };
-    layout
-        .close((first - second).abs(), diameter)
-        .then_some(())?;
-    let radial_coordinates = std::array::from_fn(|index| {
-        let radial_axis = layout.axis.complement()[index];
-        if index == clipped_index {
-            f64::midpoint(first, second)
-        } else {
-            f64::midpoint(
-                layout.intervals()[0][radial_axis.index()][0],
-                layout.intervals()[0][radial_axis.index()][1],
-            )
-        }
-    });
+    let radial_coordinates = if let Some(coordinate) = clipped(first, second) {
+        [middle(first.patches[0]), coordinate]
+    } else {
+        [clipped(second, first)?, middle(second.patches[0])]
+    };
     Some(layout.placement(radial_coordinates))
 }
 
@@ -880,22 +774,19 @@ pub(in crate::decode) fn clipped_drilled_hole_placement_from_cone_points(
         .flatten()
         .all(|value| value.is_finite())
         .then_some(())?;
-    let diameter_axis =
-        exactly_one(
-            layout.axis.complement().iter().copied().filter(|axis| {
-                layout.adjacent(*axis) && layout.close(layout.span(*axis), diameter)
-            }),
-        )?;
+    let diameter_axis = exactly_one(layout.axis.complement().into_iter().filter(|axis| {
+        let ranges = layout.along(*axis);
+        ranges.adjacent && layout.close(ranges.span(), diameter)
+    }))?;
     let clipped_axis = layout
         .axis
         .complement()
         .iter()
         .copied()
         .find(|axis| *axis != diameter_axis)?;
-    (layout.shared(clipped_axis)
-        && layout.span(clipped_axis) > 0.0
-        && !layout.close(layout.span(clipped_axis), diameter))
-    .then_some(())?;
+    let clipped = layout.along(clipped_axis);
+    (clipped.shared() && clipped.span() > 0.0 && !layout.close(clipped.span(), diameter))
+        .then_some(())?;
     (0..2)
         .all(|patch| {
             layout.close(
@@ -919,10 +810,8 @@ pub(in crate::decode) fn clipped_drilled_hole_placement_from_cone_points(
         if axis == clipped_axis {
             f64::midpoint(cone_points[0][axis.index()], cone_points[1][axis.index()])
         } else {
-            f64::midpoint(
-                layout.intervals()[0][axis.index()][0].min(layout.intervals()[1][axis.index()][0]),
-                layout.intervals()[0][axis.index()][1].max(layout.intervals()[1][axis.index()][1]),
-            )
+            let [low, high] = layout.along(axis).union();
+            f64::midpoint(low, high)
         }
     });
     Some(layout.placement(radial_coordinates))
@@ -932,56 +821,29 @@ pub(in crate::decode) fn paired_corner_envelope_axis_spans(
     first: [[f64; 3]; 2],
     second: [[f64; 3]; 2],
 ) -> Option<[[Option<PositiveLength>; 2]; 3]> {
-    first
-        .iter()
-        .chain(&second)
-        .flatten()
-        .all(|value| value.is_finite())
-        .then_some(())?;
-    let intervals = |corners: [[f64; 3]; 2]| {
-        std::array::from_fn::<_, 3, _>(|axis| {
-            let values = [corners[0][axis], corners[1][axis]];
-            [values[0].min(values[1]), values[0].max(values[1])]
-        })
+    let close = |left: f64, right: f64| {
+        FiniteReal::new(left)
+            .zip(FiniteReal::new(right))
+            .is_some_and(|(left, right)| approximately_equal(left, right))
     };
-    let first = intervals(first);
-    let second = intervals(second);
-    let spans = std::array::from_fn::<_, 3, _>(|axis| {
-        let common_lower = (FiniteReal::new(first[axis][0]))
-            .zip(FiniteReal::new(second[axis][0]))
-            .is_some_and(|(first, second)| approximately_equal(first, second));
-        let common_upper = (FiniteReal::new(first[axis][1]))
-            .zip(FiniteReal::new(second[axis][1]))
-            .is_some_and(|(first, second)| approximately_equal(first, second));
-        let shared = common_lower && common_upper;
-        let shared_span = shared.then(|| {
-            f64::midpoint(
-                first[axis][1] - first[axis][0],
-                second[axis][1] - second[axis][0],
-            )
-        });
-        let shared_span = shared_span.and_then(PositiveLength::new);
-        let adjacent = (FiniteReal::new(first[axis][1]))
-            .zip(FiniteReal::new(second[axis][0]))
-            .is_some_and(|(first, second)| approximately_equal(first, second))
-            || (FiniteReal::new(second[axis][1]))
-                .zip(FiniteReal::new(first[axis][0]))
-                .is_some_and(|(first, second)| approximately_equal(first, second));
-        let adjacent_span = adjacent
-            .then(|| first[axis][1].max(second[axis][1]) - first[axis][0].min(second[axis][0]));
-        let one_sided_span = (common_lower != common_upper).then(|| {
-            if common_lower {
-                (first[axis][1] - second[axis][1]).abs()
-            } else {
-                (first[axis][0] - second[axis][0]).abs()
-            }
-        });
-        let paired_span = adjacent_span
-            .or(one_sided_span)
-            .and_then(PositiveLength::new);
-        [shared_span, paired_span]
-    });
-    Some(spans)
+    let ranges = PatchRanges::of_corners(&[first, second], close)?;
+    Some(ranges.map(|ranges| {
+        let [first, second] = ranges.patches;
+        let shared_span = ranges
+            .shared()
+            .then(|| f64::midpoint(first[1] - first[0], second[1] - second[0]));
+        let paired_span = if ranges.adjacent {
+            Some(ranges.span())
+        } else {
+            ranges
+                .one_sided()
+                .map(|[first, second]| (first - second).abs())
+        };
+        [
+            shared_span.and_then(PositiveLength::new),
+            paired_span.and_then(PositiveLength::new),
+        ]
+    }))
 }
 
 pub(in crate::decode) fn simple_drilled_hole_dimensions(
@@ -1093,141 +955,6 @@ pub(in crate::decode) fn dimension_pair_matches_envelope_spans(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::feature_entity_table;
-    use crate::test_support::positional_cylinder_frame;
-    use crate::test_support::surface_row;
-
-    fn axis_placement() -> Option<crate::decode::operation::HolePlacement> {
-        let mut scan = crate::test_support::empty_container_scan();
-        scan.surfaces
-            .rows
-            .push(surface_row(1, crate::surface::SurfaceKind::Cylinder, 7, 0));
-        let frame =
-            positional_cylinder_frame([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 0.75, Some(2.0));
-        scan.surfaces
-            .parameters
-            .push(crate::surface::SurfaceParameterRecord {
-                surface_id: 1,
-                body: Vec::new(),
-                scalar_tokens: Vec::new(),
-                opaque_spans: Vec::new(),
-                scalar_frames: Vec::new(),
-                carrier: crate::surface::SurfaceParameterCarrier::Resolved(
-                    crate::surface::InlineSurfaceCarrier::Cylinder {
-                        frame,
-                        split_bounds: None,
-                    },
-                ),
-                boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
-                offset: 0,
-                type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
-                body_offset: 0,
-            });
-        let table = feature_entity_table(7, 29, vec![crate::feature::entity::dummy_table_entry(1)])
-            .with_surface_ids([1]);
-        simple_drilled_hole_axis_placement(&scan, &table, 1.5)
-    }
-
-    #[test]
-    fn drilled_axis_placement_preserves_service_carrier() {
-        assert!(matches!(
-            axis_placement(),
-            Some(crate::decode::operation::HolePlacement::Axis { .. })
-        ));
-    }
-    /// A coordinate in the round-edge lane, in the form that its leading IEEE
-    /// byte selects.
-    fn coordinate(value: f64) -> Vec<u8> {
-        let raw = value.to_be_bytes();
-        if value == 0.0 {
-            return vec![0x18];
-        }
-        let opener = match raw[0] {
-            0x3f => 0x28,
-            0x40 => 0x2d,
-            0xc0 => 0x46,
-            high => panic!("no test form for leading byte {high:#x}"),
-        };
-        let mut bytes = vec![opener];
-        bytes.extend_from_slice(&raw[1..]);
-        bytes
-    }
-
-    fn corners_bytes(corners: [[f64; 3]; 2]) -> Vec<u8> {
-        corners.into_iter().flatten().flat_map(coordinate).collect()
-    }
-
-    const ENTITY_REF_TAIL: [u8; 2] = [crate::psb::token::ENTITY_REF, 0x19];
-    const FIRST_PARAMETER: [u8; 7] = [0x31, 0x08, 0x12, 0x34, 0x56, 0x78, 0x9a];
-    const SECOND_PARAMETER: [u8; 7] = [0x31, 0x0c, 0xab, 0xcd, 0xef, 0x12, 0x34];
-    const FIRST_PATCH: [[f64; 3]; 2] = [[-3.25, -2.625, 7.40625], [-2.125, 1.5625, 9.75]];
-    const SECOND_PATCH: [[f64; 3]; 2] = [[-3.25, -2.625, 9.75], [-2.125, 1.5625, 11.8125]];
-
-    fn bare_packet() -> Vec<u8> {
-        [
-            &[0x18][..],
-            &FIRST_PARAMETER,
-            &[0x11],
-            &SECOND_PARAMETER,
-            &corners_bytes(FIRST_PATCH),
-            &ENTITY_REF_TAIL,
-        ]
-        .concat()
-    }
-
-    #[test]
-    fn controlled_drilled_packets_read_structural_wrappers_before_six_coordinates() {
-        let bare = bare_packet();
-        let wrapped = [
-            &[0x00, 0x15, 0x19][..],
-            &FIRST_PARAMETER,
-            &[0x18],
-            &SECOND_PARAMETER,
-            &corners_bytes(SECOND_PATCH),
-            &ENTITY_REF_TAIL,
-        ]
-        .concat();
-        let first = controlled_drilled_patch_corners(&bare).expect("complete first patch");
-        let second = controlled_drilled_patch_corners(&wrapped).expect("complete second patch");
-        assert_eq!(first, FIRST_PATCH);
-        assert_eq!(second, SECOND_PATCH);
-    }
-
-    #[test]
-    fn controlled_drilled_packets_refuse_truncation_wrong_separators_and_extra_bodies() {
-        let source = bare_packet();
-        let coordinate_end = source.len() - ENTITY_REF_TAIL.len();
-        assert!(controlled_drilled_patch_corners(&source[..coordinate_end]).is_some());
-        for end in (0..source.len()).filter(|end| *end != coordinate_end) {
-            assert!(controlled_drilled_patch_corners(&source[..end]).is_none());
-        }
-        let mut wrong = source.clone();
-        wrong[1 + FIRST_PARAMETER.len()] = 0x18;
-        assert!(controlled_drilled_patch_corners(&wrong).is_none());
-        let mut extra = source;
-        extra.push(0x18);
-        assert!(controlled_drilled_patch_corners(&extra).is_none());
-    }
-
-    #[test]
-    fn a_closed_corner_packet_does_not_consume_the_following_analytic_frame() {
-        const CORNERS: [[f64; 3]; 2] = [[28.75, 13.25, -27.5], [41.125, 19.5, 0.0]];
-        let source = [
-            &[0x18][..],
-            &FIRST_PARAMETER,
-            &[0x11],
-            &SECOND_PARAMETER,
-            &corners_bytes(CORNERS),
-            &ENTITY_REF_TAIL,
-            &[crate::psb::token::COMPOUND_CLOSE],
-            &[
-                0x10, 0x18, 0xe5, 0x10, 0x18, 0xe5, 0x0f, 0x2f, 0x41, 0x80, 0x2f, 0x34, 0x00,
-            ],
-        ]
-        .concat();
-        let corners = controlled_drilled_patch_corners(&source).expect("closed corner packet");
-        assert_eq!(corners, CORNERS);
-    }
 
     #[test]
     fn drilled_entry_is_opposite_the_shared_cone_shoulder() {
@@ -1247,22 +974,6 @@ mod tests {
         let mut crossing = cones;
         crossing[1][1][1] = 3.0;
         assert!(placement_towards_cone(cylinders, crossing, 0.25, 0.5, old).is_none());
-    }
-
-    #[test]
-    fn cone_corner_controls_are_not_cylinder_parameter_slots() {
-        const CORNERS: [[f64; 3]; 2] = [[5.875, 2.4375, 8.25], [6.625, 2.9375, 8.875]];
-        let source = [
-            &[0x18, 0xe4, 0x11][..],
-            &FIRST_PARAMETER,
-            &corners_bytes(CORNERS),
-            &ENTITY_REF_TAIL,
-            &[crate::psb::token::COMPOUND_CLOSE],
-            &[0x0f, 0x18, 0xe6, 0x0f, 0x18, 0x10, 0x18, 0x2f, 0x19, 0x00],
-        ]
-        .concat();
-        let corners = controlled_drilled_cone_patch_corners(&source).expect("complete cone packet");
-        assert_eq!(corners, CORNERS);
     }
 
     #[test]

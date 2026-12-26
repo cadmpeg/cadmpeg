@@ -9,6 +9,7 @@ mod application;
 mod commands;
 mod design_diff;
 mod design_projection;
+mod digits;
 mod edit;
 mod input_format;
 mod inspect;
@@ -153,13 +154,10 @@ enum LimitProfile {
 }
 
 impl DecodeArgs {
-    /// Options for a full decode, or a container-only one on request.
     fn options(&self) -> cadmpeg_ir::DecodeOptions {
         self.options_for(cadmpeg_core::decode::DecodeDemand::everything())
     }
 
-    /// Options for a decode that reads `demand`, or a container-only one on
-    /// request.
     fn options_for(&self, demand: cadmpeg_core::decode::DecodeDemand) -> cadmpeg_ir::DecodeOptions {
         let demand = if self.container_only {
             cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Container)
@@ -171,7 +169,6 @@ impl DecodeArgs {
 }
 
 impl DecodePolicyArgs {
-    /// Options for a decode that reads `demand`.
     fn options_for(&self, demand: cadmpeg_core::decode::DecodeDemand) -> cadmpeg_ir::DecodeOptions {
         cadmpeg_ir::DecodeOptions {
             demand,
@@ -187,7 +184,6 @@ impl DecodePolicyArgs {
 }
 
 impl LimitProfile {
-    /// The measurement work profile of this resource profile.
     const fn work_profile(self) -> cadmpeg_measure::WorkProfile {
         match self {
             LimitProfile::Desktop => cadmpeg_measure::WorkProfile::Desktop,
@@ -274,7 +270,6 @@ struct WriteRefusals {
 }
 
 impl WriteArgs {
-    /// The conversion arguments of these flags.
     fn conversion(
         self,
         full_decode: bool,
@@ -661,7 +656,6 @@ enum Command {
 }
 
 impl Command {
-    /// Whether the command lists each kind of note and entity count.
     const fn verbose(&self) -> bool {
         match self {
             #[cfg(feature = "sldprt")]
@@ -680,7 +674,6 @@ impl Command {
         }
     }
 
-    /// The single-file input of a command that reads one.
     fn file_mut(&mut self) -> Option<&mut inspect::FileArg> {
         match self {
             #[cfg(feature = "sldprt")]
@@ -700,7 +693,6 @@ impl Command {
     }
 }
 
-/// Parse a `--mesh` chord or angle: finite and greater than 0.
 fn parse_mesh_tolerance(text: &str) -> Result<f64, String> {
     let value: f64 = text
         .parse()
@@ -712,7 +704,6 @@ fn parse_mesh_tolerance(text: &str) -> Result<f64, String> {
     }
 }
 
-/// Parse a material density in kilograms per cubic metre.
 fn parse_density(text: &str) -> Result<cadmpeg_measure::Density, String> {
     let value: f64 = text
         .parse()
@@ -721,7 +712,6 @@ fn parse_density(text: &str) -> Result<cadmpeg_measure::Density, String> {
         .ok_or_else(|| format!("{text} is not a finite positive density in kg/m³"))
 }
 
-/// Parse a relative comparison floor.
 fn parse_relative_floor(text: &str) -> Result<f64, String> {
     let value: f64 = text
         .parse()

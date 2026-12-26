@@ -16,7 +16,7 @@ mod readings;
 
 use crate::boundary::{FaceFrame, LoopKind, ResolvedFace, ResolvedLoop};
 use crate::canonical::placement::Placement;
-use crate::canonical::surface::Chart;
+use crate::canonical::surface::{Chart, FaceSpanBases};
 use crate::canonical::{Carrier, Sources};
 use crate::context::{Eval, Work};
 use crate::edges::EdgeGeometry;
@@ -33,7 +33,9 @@ use crate::geom::Aabb;
 use crate::orientation::{declared_normal, face_orientation, opposite};
 use crate::owners::Owners;
 use crate::reason::{CaveatCode, UnavailableReason};
-use crate::region::{classify, loop_shape, winding, FiniteContext, LoopShape, Region, RegionInput};
+use crate::region::{
+    classify, loop_shape_with_bases, winding, FiniteContext, LoopShape, Region, RegionInput,
+};
 use crate::report::{
     CarrierMeasures, CarrierParameters, Caveat, CoedgeMeasures, FaceMeasures, FaceOrientation,
     FaceQuantities, ListedOrder, LoopMeasures, LoopRole, RegionRule, StatusTally, Witness,
@@ -48,58 +50,34 @@ use crate::value::{
 pub(crate) use readings::Verdict;
 use readings::{face_area, AreaInput, Readings};
 
-/// Quantities a findings pass can leave out of a face measurement.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum FaceNeeds {
-    /// Include areas for shell-sign witnesses and adaptive errors for diagnostics.
     Report,
-    /// Only the orientation and signed flux are needed.
     Orientation,
     /// Only the signed flux with adaptive error bounds for closure diagnostics.
     ClosureFlux,
-    /// A solid's area and flux, without a sheet centroid.
     Solid,
 }
 
-/// Everything measured about one face.
 pub(crate) struct FaceResult<'ir> {
-    // Move the row and both readings by pointer through the worker results,
-    // their ordered collection and the face index.
     pub(crate) row: Box<FaceMeasures>,
-    /// The face's box under its reported reading, when measured.
     pub(crate) aabb: Option<Aabb>,
-    /// The face's box under the declared and the complement reading.
     aabbs: [Option<Aabb>; 2],
-    /// The values that depend on the reading of a declared-orientation
-    /// face, under both readings.
     readings: Box<FaceReadings>,
-    /// The face's chart, when it resolves.
     pub(crate) chart: Option<Chart<'ir>>,
-    /// The allowance of the face's boundary.
+    pub(crate) span_bases: Option<std::sync::Arc<FaceSpanBases>>,
     pub(crate) alpha: f64,
-    /// The model tolerance of the face's boundary.
     pub(crate) tau: f64,
-    /// The radius `--radius` matches, when the carrier has one.
     pub(crate) radius: Option<f64>,
-    /// The face's fluxes, when the measurement needs them.
     pub(crate) flux: Option<Outcome<FaceFlux>>,
-    /// What the readings of a declared-orientation face settle.
     pub(crate) verdict: Verdict,
-    /// Whether the region reaches the carrier's natural domain edges.
     pub(crate) natural: bool,
-    /// The model tolerance of the face's boundary with its measured gaps.
     pub(crate) tau_b: f64,
-    /// The non-seam boundary length.
     pub(crate) boundary_length: f64,
-    /// The tolerance of the face's surface: the document's linear
-    /// tolerance, the face's own and the carrier's fit tolerance.
     pub(crate) surface_tau: f64,
-    /// The face's trimming edges, or `None` when one has no length or box.
     pub(crate) trims: Option<Vec<Trim>>,
 }
 
-/// One trimming edge of a face: its length, its tolerance with its
-/// measured deviation, and its box.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Trim {
     pub(crate) length: f64,
@@ -108,8 +86,6 @@ pub(crate) struct Trim {
 }
 
 impl FaceResult<'_> {
-    /// Whether re-measuring this face under `needs` can produce a different
-    /// result than its Pass-1 `FaceNeeds::Orientation` measurement.
     pub(super) fn needs_detailed_remeasure(&self, needs: FaceNeeds) -> bool {
         match needs {
             FaceNeeds::Orientation => false,
@@ -135,14 +111,10 @@ impl FaceResult<'_> {
         }
     }
 
-    /// The face's boxes under its reported reading and under the declared
-    /// and the complement reading, where measured.
     pub(crate) fn reading_boxes(&self) -> impl Iterator<Item = &Aabb> {
         self.aabb.iter().chain(self.aabbs.iter().flatten())
     }
 
-    /// The face's largest measured area over its readings, or why it has
-    /// none.
     pub(crate) fn area_bound(&self) -> Result<f64, &Unavailable<Scalar>> {
         let complement = self
             .readings
@@ -160,9 +132,6 @@ impl FaceResult<'_> {
         }
     }
 
-    /// The face's area under its declared reading, or under its complement
-    /// reading when `complement` is set. A face whose region does not rest
-    /// on its orientation has one area.
     pub(crate) fn area_reading(&self, complement: bool) -> &Quantity<Scalar> {
         match (&self.readings.area.complement, complement) {
             (Some(area), true) => area,
@@ -170,8 +139,6 @@ impl FaceResult<'_> {
         }
     }
 
-    /// Report the face's values and orientation under `verdict`, decided by
-    /// `witness`.
     pub(crate) fn settle_reading(&mut self, verdict: Verdict, witness: Option<Witness>) {
         let id = self.row.face.clone();
         self.verdict = verdict;
@@ -231,7 +198,6 @@ impl FaceResult<'_> {
     }
 }
 
-/// The values of a face that depend on its reading.
 struct FaceReadings {
     area: Readings<Scalar>,
     bbox: Readings<BoxValue>,
@@ -239,36 +205,27 @@ struct FaceReadings {
     sweep: Option<Readings<Sweep>>,
 }
 
-/// A face's fluxes under its readings.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FaceFlux {
-    /// The flux of the region the face's declared orientation states, or
-    /// of its region when the rule does not rest on the orientation.
     pub(crate) declared: Flux,
-    /// The flux of the complement region of a declared-orientation face.
     pub(crate) complement: Option<Flux>,
 }
 
-/// What one face measurement reads.
 pub(crate) struct FaceInput<'a, 'ir> {
     pub(crate) work: Work,
-    pub(crate) owners: &'a Owners<'ir>,
+    pub(crate) owners: &'a Owners<'a, 'ir>,
     pub(crate) edges: &'a FastMap<&'ir str, EdgeGeometry<'ir>>,
     pub(crate) fidelity: Option<&'a SourceFidelity>,
     pub(crate) body: Option<&'ir str>,
     pub(crate) placement: Outcome<Placement>,
-    /// The reference point of the body's fluxes, when the measurement needs
-    /// them.
     pub(crate) flux_origin: Option<cadmpeg_ir::math::Point3>,
 }
 
-/// The facts of a face boundary, from its resolution.
 struct Boundary<'ir> {
     resolved: ResolvedFace<'ir>,
     shapes: Vec<Option<LoopShape>>,
 }
 
-/// Inputs bundled for [`FaceSession::boundary`].
 #[derive(Clone, Copy)]
 struct BoundaryOptions {
     placement: Placement,
@@ -281,7 +238,6 @@ fn unavailable<T>(reason: UnavailableReason, entity: &str, message: &str) -> Qua
     Quantity::missing(reason, Some(entity), message.to_owned())
 }
 
-/// A quantity an orientation pass grants no work.
 fn not_computed<T>(entity: &str) -> Quantity<T> {
     unavailable(
         UnavailableReason::EvaluationWorkExhausted,
@@ -290,7 +246,6 @@ fn not_computed<T>(entity: &str) -> Quantity<T> {
     )
 }
 
-/// The carrier row of a face whose carrier is not reported.
 fn unreported_carrier(face: &Face) -> CarrierMeasures {
     CarrierMeasures {
         surface: face.surface.as_str().to_owned(),
@@ -306,9 +261,7 @@ fn unreported_carrier(face: &Face) -> CarrierMeasures {
     }
 }
 
-/// Only a finite NURBS domain or a polygonal boundary can supply an
-/// open edge beyond the edges stated by the coedges.
-pub(crate) fn can_open_shell(owners: &Owners<'_>, face: &Face, placement: Placement) -> bool {
+pub(crate) fn can_open_shell(owners: &Owners<'_, '_>, face: &Face, placement: Placement) -> bool {
     let Some(surface) = owners.surface(face.surface.as_str()) else {
         return false;
     };
@@ -317,9 +270,6 @@ pub(crate) fn can_open_shell(owners: &Owners<'_>, face: &Face, placement: Placem
             carrier.leaf,
             Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Polygonal(_))
         ) || match carrier.chart() {
-            // An explicit outer ring on a finite chart excludes the domain
-            // exterior. Only a whole domain or an implicit exterior can
-            // supply a natural edge here.
             Ok(Chart::Nurbs(chart)) if chart.periods == [None, None] && !carrier.implicit_outer =>
                 !matches!(&face.loops, cadmpeg_ir::topology::FaceLoops::Classified { outer, .. }
                     if owners.loop_(outer.as_str()).is_some_and(|lp| matches!(lp.boundary, cadmpeg_ir::topology::LoopBoundary::Ring(_)))),
@@ -330,7 +280,6 @@ pub(crate) fn can_open_shell(owners: &Owners<'_>, face: &Face, placement: Placem
 }
 
 impl<'ir> FaceInput<'_, 'ir> {
-    /// Measure one face.
     pub(crate) fn measure(
         &self,
         eval: &Eval<'_, '_>,
@@ -344,6 +293,17 @@ impl<'ir> FaceInput<'_, 'ir> {
         eval: &Eval<'_, '_>,
         face: &'ir Face,
         needs: FaceNeeds,
+    ) -> Result<FaceResult<'ir>, ResourceLimit> {
+        self.measure_with_cached(eval, face, needs, None, None)
+    }
+
+    pub(super) fn measure_with_cached(
+        &self,
+        eval: &Eval<'_, '_>,
+        face: &'ir Face,
+        needs: FaceNeeds,
+        cached_chart: Option<&Chart<'ir>>,
+        cached_span_bases: Option<&std::sync::Arc<FaceSpanBases>>,
     ) -> Result<FaceResult<'ir>, ResourceLimit> {
         let id = face.id.as_str();
         let owners = self.owners;
@@ -413,15 +373,30 @@ impl<'ir> FaceInput<'_, 'ir> {
                 );
             }
         }
-        let chart: Outcome<Chart<'ir>> = match &carrier {
-            Ok(carrier) => settle(
-                carrier
-                    .chart()
-                    .cloned()
-                    .and_then(|chart| chart.settled(eval))
-                    .map(|chart| chart.collapsing_within(tau)),
-            )?,
-            Err(missing) => Err(missing.clone()),
+        let chart: Outcome<Chart<'ir>> = if let Some(cached) = cached_chart {
+            Ok(cached.clone())
+        } else {
+            match &carrier {
+                Ok(carrier) => settle(
+                    carrier
+                        .chart()
+                        .cloned()
+                        .and_then(|chart| chart.settled(eval))
+                        .map(|chart| chart.collapsing_within(tau)),
+                )?,
+                Err(missing) => Err(missing.clone()),
+            }
+        };
+        let face_span_bases: Option<std::sync::Arc<FaceSpanBases>> = match &chart {
+            Ok(Chart::Nurbs(nurbs))
+                if nurbs.evaluation.is_none() && nurbs.column_offset.is_none() =>
+            {
+                Some(cached_span_bases.map_or_else(
+                    || std::sync::Arc::new(FaceSpanBases::default()),
+                    Clone::clone,
+                ))
+            }
+            _ => None,
         };
         let boundary: Outcome<Boundary<'ir>> = match (&chart, &self.placement) {
             (Ok(chart), Ok(placement)) => {
@@ -436,6 +411,7 @@ impl<'ir> FaceInput<'_, 'ir> {
                         needs,
                         implicit_outer,
                     },
+                    face_span_bases.as_deref(),
                 ))?
             }
             (Err(missing), _) | (_, Err(missing)) => Err(missing.clone()),
@@ -610,6 +586,7 @@ impl<'ir> FaceInput<'_, 'ir> {
                     scale,
                     boundary_model: lengths.boundary * tau_b,
                     placement: &area_placement,
+                    span_bases: face_span_bases.as_deref(),
                 };
                 match settle(face_area(eval, &input).map_err(|failure| failure.at(id)))? {
                     Ok(face_area) => (face_area.area, face_area.verdict),
@@ -843,6 +820,7 @@ impl<'ir> FaceInput<'_, 'ir> {
                         Work::Row | Work::Body => MEASURE_COMPONENTS,
                         Work::Orientation | Work::Box => ORIENTATION_COMPONENTS,
                     },
+                    span_bases: face_span_bases.as_deref(),
                 };
                 Some(settle(
                     face_flux(eval, &frame, region, &resolved).map_err(|failure| failure.at(id)),
@@ -861,6 +839,7 @@ impl<'ir> FaceInput<'_, 'ir> {
             aabbs,
             readings: Box::new(readings),
             chart: chart.as_ref().ok().cloned(),
+            span_bases: face_span_bases,
             alpha,
             tau,
             radius,
@@ -909,6 +888,7 @@ impl<'ir> FaceInput<'_, 'ir> {
         face: &'ir Face,
         chart: &Chart<'ir>,
         options: BoundaryOptions,
+        face_span_bases: Option<&FaceSpanBases>,
     ) -> Measure<Boundary<'ir>> {
         let BoundaryOptions {
             placement,
@@ -925,11 +905,6 @@ impl<'ir> FaceInput<'_, 'ir> {
             alpha,
         };
         let resolved = frame.resolve(eval)?;
-        // On a NURBS with an unsupported periodic ring region (implicit outer
-        // on a singly periodic surface, or doubly periodic), finite::classify
-        // rejects a ring region before reading its shapes. Findings still need
-        // the resolved coedges and their order, but only a face report reads
-        // the winding.
         if self.work == Work::Orientation
             && matches!(chart, Chart::Nurbs(nurbs) if matches!(nurbs.periods, [Some(_), Some(_)]) || (implicit_outer && nurbs.periods.iter().any(Option::is_some)))
         {
@@ -949,7 +924,13 @@ impl<'ir> FaceInput<'_, 'ir> {
         for resolution in &resolved.loops {
             let shape = match &resolution.outcome {
                 Ok(resolved_loop) if matches!(resolved_loop.kind, LoopKind::Ring) => {
-                    Some(loop_shape(eval, chart, resolved_loop, exact_loop_area)?)
+                    Some(loop_shape_with_bases(
+                        eval,
+                        chart,
+                        resolved_loop,
+                        exact_loop_area,
+                        face_span_bases,
+                    )?)
                 }
                 _ => None,
             };
@@ -958,8 +939,6 @@ impl<'ir> FaceInput<'_, 'ir> {
         Ok(Boundary { resolved, shapes })
     }
 
-    /// Boundary and seam lengths from the face's edges. A seam edge counts
-    /// once; its two coedges lie in this face.
     fn lengths(&self, face: &Face, coedges: &[&'ir cadmpeg_ir::topology::Coedge]) -> Lengths {
         let mut lengths = Lengths::default();
         let mut methods = BTreeSet::new();
@@ -1000,7 +979,6 @@ impl<'ir> FaceInput<'_, 'ir> {
         lengths
     }
 
-    /// The box of a face on a plane, cylinder, cone or NURBS carrier.
     fn plain_box(
         &self,
         face: &Face,
@@ -1160,8 +1138,6 @@ impl<'ir> FaceInput<'_, 'ir> {
         }
     }
 
-    /// The edge boxes and vertex-loop points of a face, and the largest
-    /// numeric error of the edge boxes; `None` without boundary pieces.
     fn boundary_aabb(
         &self,
         coedges: &[&'ir cadmpeg_ir::topology::Coedge],
@@ -1198,9 +1174,6 @@ impl<'ir> FaceInput<'_, 'ir> {
         Ok((aabb, numeric_error))
     }
 
-    /// The box of a sphere or torus face under both readings: the boundary
-    /// box joined with the critical points that are members of each
-    /// reading's region.
     fn closed_box(
         &self,
         face: &Face,
@@ -1278,8 +1251,6 @@ impl<'ir> FaceInput<'_, 'ir> {
         (readings, boxes)
     }
 
-    /// The box of the face's boundary pieces (its edges and vertex loops),
-    /// joined with a member interior point.
     fn boundary_box(
         &self,
         face: &Face,
@@ -1343,8 +1314,6 @@ impl<'ir> FaceInput<'_, 'ir> {
         )
     }
 
-    /// The loop entries of a face, in face order, and their ring-order and
-    /// pcurve-order caveats.
     fn loops(
         &self,
         face: &Face,
@@ -1394,7 +1363,6 @@ impl<'ir> FaceInput<'_, 'ir> {
                     "the coedge's pcurve uses are listed from its end to its start",
                 ));
             }
-            // The findings pass only reads the caveats collected above.
             if self.work == Work::Orientation {
                 continue;
             }
@@ -1454,7 +1422,6 @@ impl<'ir> FaceInput<'_, 'ir> {
     }
 }
 
-/// A face's fluxes under its readings.
 fn face_flux(
     eval: &Eval<'_, '_>,
     frame: &FluxFrame<'_, '_>,
@@ -1473,21 +1440,16 @@ fn face_flux(
     })
 }
 
-/// What the box of a face on a plane, cylinder, cone or NURBS carrier
-/// reads.
 #[derive(Clone, Copy)]
 struct PlainBox<'a, 'ir> {
     chart: &'a Outcome<Chart<'ir>>,
     region: &'a Outcome<Region>,
-    /// Whether a NURBS face whose region does not classify has its
-    /// control-hull box, which contains the whole carrier.
     hull_without_region: bool,
     tau_b: f64,
     hull: Option<Result<Aabb, UnavailableReason>>,
     sampled: Option<(Aabb, f64)>,
 }
 
-/// What the box of a face on a sphere or torus reads.
 #[derive(Clone, Copy)]
 struct ClosedBox<'a, 'ir> {
     chart: &'a Chart<'ir>,
@@ -1496,16 +1458,13 @@ struct ClosedBox<'a, 'ir> {
     alpha: f64,
 }
 
-/// What a face box joins to its boundary box, and how.
 #[derive(Clone, Copy)]
 struct BoxBasis {
     tau_b: f64,
-    /// An interior critical point of the carrier that lies in the region.
     member: Option<cadmpeg_ir::math::Point3>,
     method: Method,
 }
 
-/// What the extents of a face read.
 struct ExtentInput<'a, 'ir> {
     id: &'a str,
     chart: &'a Outcome<Chart<'ir>>,
@@ -1518,14 +1477,12 @@ struct ExtentInput<'a, 'ir> {
 }
 
 impl ExtentInput<'_, '_> {
-    /// The placement term of a value of `dimension`.
     fn placement_term(&self, dimension: u8, value: f64) -> f64 {
         self.placement
             .map_or(0.0, |placement| placement.model_term(dimension, value))
     }
 }
 
-/// The kind-specific extents of a face.
 #[derive(Default)]
 struct Extents {
     axial_range: Option<Quantity<Range>>,
@@ -1537,8 +1494,6 @@ struct Extents {
     v_range: Option<Quantity<Range>>,
 }
 
-/// The extents that apply to the face's carrier kind: measured, or
-/// unavailable with the first failure upstream of them.
 fn extent_quantities(
     eval: &Eval<'_, '_>,
     input: &ExtentInput<'_, '_>,
@@ -1734,8 +1689,6 @@ fn extent_quantities(
     Ok(extents)
 }
 
-/// The latitude range and angular sweep of a sphere face under both
-/// readings.
 fn sphere_readings(
     eval: &Eval<'_, '_>,
     input: &ExtentInput<'_, '_>,
@@ -1820,9 +1773,6 @@ fn sphere_readings(
     ))
 }
 
-/// The angular sweep of a face on a ring torus of radii `major` and
-/// `minor`, under its region and, for a region resting on its declared
-/// orientation, under the complement.
 fn torus_readings(
     eval: &Eval<'_, '_>,
     input: &ExtentInput<'_, '_>,
@@ -1880,7 +1830,6 @@ fn torus_readings(
     })
 }
 
-/// Boundary and seam length sums of one face.
 struct Lengths {
     boundary: f64,
     boundary_error: f64,
@@ -1909,7 +1858,6 @@ impl Default for Lengths {
     }
 }
 
-/// A stable rank of the methods an edge length can have.
 fn method_rank(method: Method) -> u8 {
     match method {
         Method::ClosedForm => 0,
@@ -1918,7 +1866,6 @@ fn method_rank(method: Method) -> u8 {
     }
 }
 
-/// The method of a sum: the members' one method, else `sum`.
 fn combined(ranks: &BTreeSet<u8>) -> Method {
     match ranks.iter().collect::<Vec<_>>().as_slice() {
         [] | [0] => Method::ClosedForm,
@@ -1927,7 +1874,6 @@ fn combined(ranks: &BTreeSet<u8>) -> Method {
     }
 }
 
-/// The stored role of a loop of `face`.
 fn declared(face: &Face, loop_id: &cadmpeg_ir::ids::LoopId) -> crate::report::DeclaredRole {
     match face.loop_role(loop_id) {
         cadmpeg_ir::topology::LoopBoundaryRole::Outer => crate::report::DeclaredRole::Outer,
@@ -1938,7 +1884,6 @@ fn declared(face: &Face, loop_id: &cadmpeg_ir::ids::LoopId) -> crate::report::De
     }
 }
 
-/// A box value from an accumulated box.
 pub(crate) fn box_value(aabb: Aabb, kind: BoxKind, boundary: Option<Aabb>) -> Option<BoxValue> {
     let min = Point::new(aabb.min_point())?.value;
     let max = Point::new(aabb.max_point())?.value;
@@ -1957,8 +1902,6 @@ pub(crate) fn box_value(aabb: Aabb, kind: BoxKind, boundary: Option<Aabb>) -> Op
     })
 }
 
-/// The radius `--radius` matches: cylinder `r`, sphere `|R|`, torus minor
-/// `|r|`.
 fn radius_of(carrier: &CarrierMeasures) -> Option<f64> {
     let radius = match &carrier.parameters {
         CarrierParameters::Cylinder { radius, .. } | CarrierParameters::Sphere { radius, .. } => {

@@ -502,6 +502,21 @@ class AbsentKeyCensusTests(unittest.TestCase):
             [],
         )
 
+    def test_family_exceptions_cover_facade_and_helper_crates(self) -> None:
+        with patch.dict(
+            census.CODEC_FAMILIES.CODEC_FAMILIES,
+            {"f3d": ("cadmpeg-codec-f3d", "cadmpeg-f3d-native")},
+            clear=True,
+        ):
+            exceptions = census._family_exceptions("f3d", {"src/records/topology/face.rs:postlude_value": "reason"})
+        self.assertEqual(
+            set(exceptions),
+            {
+                "crates/cadmpeg-codec-f3d/src/records/topology/face.rs:postlude_value",
+                "crates/cadmpeg-f3d-native/src/records/topology/face.rs:postlude_value",
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

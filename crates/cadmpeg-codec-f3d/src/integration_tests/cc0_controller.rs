@@ -13,7 +13,6 @@ use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 use crate::loss::F3dLossCode;
 use crate::F3dCodec;
 
-/// The checks read one decode of the 1.28 MB controller.
 #[test]
 fn controller_1wire_rgbw_corpus_decode() {
     let bytes = include_bytes!("../../../../corpus/f3d/1WireRGBWController.f3d");
@@ -88,9 +87,7 @@ fn compact_angle_planes_turn_about_their_sketch_lines(decoded: &DecodeResult) {
     }
     let assumed = decoded.report().losses.iter().filter(|loss| {
         loss.code == crate::loss::F3dLossCode::WorkPlaneInputRolesUnchecked.kind()
-            && loss
-                .message
-                .contains("the decoder assumed (open item DR-12)")
+            && loss.message.contains("are assumed (open item DR-12)")
     });
     assert_eq!(assumed.count(), expected.len());
 }
@@ -117,15 +114,11 @@ fn controller_fillets_state_the_settings_of_padded_flag_runs(decoded: &DecodeRes
     }
     assert_eq!(fillets, 5);
     let padding = F3dLossCode::FeatureFilletPaddingAssumed.kind();
-    assert_eq!(
-        decoded
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == padding)
-            .count(),
-        fillets
-    );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != padding));
 }
 
 fn controller_manifest_feature_families_and_closed_bodies(decoded: &DecodeResult) {

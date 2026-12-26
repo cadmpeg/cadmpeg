@@ -84,7 +84,6 @@ fn f30_insertions_follow_the_captured_owner_subtree_move() {
                     longest_distance = longest_distance.max(distance);
                 }
             }
-            // Fusion measured the F30a longest distance as 314.643 mm.
             assert!(
                 (longest_distance - 314.643).abs() < EPS_F30_FUSION_DISTANCE_MM,
                 "F30a maximum world vertex distance: {longest_distance} mm"
@@ -108,5 +107,45 @@ fn f30_insertions_follow_the_captured_owner_subtree_move() {
         }
         let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
         assert!(validation.is_ok(), "{validation:#?}");
+    }
+}
+
+#[test]
+fn f30_insertions_state_whether_they_are_grounded_to_their_parent() {
+    for bytes in [
+        &include_bytes!("../../../../corpus/f3d/F30a.f3z")[..],
+        &include_bytes!("../../../../corpus/f3d/F30b.f3z")[..],
+    ] {
+        let result = decode(bytes.to_vec());
+        super::assert_valid(&result);
+        let ir = result.ir();
+        let native = f3d_native(ir);
+        assert_eq!(native.xref_references.len(), 2);
+        for reference in &native.xref_references {
+            let record = reference
+                .placement_source
+                .as_ref()
+                .unwrap()
+                .carrier_record_index;
+            let occurrence = ir
+                .model
+                .occurrences
+                .iter()
+                .find(|occurrence| {
+                    occurrence
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
+                        == Some(reference.id.as_str())
+                })
+                .unwrap();
+            let grounded = ir
+                .design
+                .scopes
+                .iter()
+                .find_map(|scope| scope.occurrences.get(&occurrence.id))
+                .and_then(|design| design.grounded);
+            assert_eq!(grounded, Some(record == 337), "record {record}");
+        }
     }
 }

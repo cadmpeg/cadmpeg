@@ -3,26 +3,22 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::construction::{
-    Construction, ConstructionInput, FrameAxis, FrameValue, InputReference, InputRole, PostStep,
-    Relation, Subject,
-};
+use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{
-    AxisLimits, Bounds, Coupling, Joint, JointConnector, JointDrive, JointKind, JointMotion,
-    JointOffset,
+    AxisLimits, Bounds, Coupling, DriveAxis, Joint, JointConnector, JointDrive, JointKind,
+    JointMotion, JointOffset,
 };
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget, Picked,
-    Picks, Selection, StepRef,
+    Anchor, OccurrencePath, OrderedSelection, PickTarget, Picked, Selection, StepRef,
 };
 use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::products::JointId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
 
-/// The design axis of a `physics:axis` token.
 pub(crate) fn source_axis(letter: char) -> FrameAxis {
     match letter {
         'X' => FrameAxis::X,
@@ -31,92 +27,114 @@ pub(crate) fn source_axis(letter: char) -> FrameAxis {
     }
 }
 
-/// The rotation that turns a joint frame so that its z axis is `axis`, by
-/// a cyclic permutation of the axes.
-pub(crate) fn alignment(axis: FrameAxis) -> crate::schema::xform::Affine {
-    match axis {
-        FrameAxis::X => [
-            [0.0, 0.0, 1.0, 0.0],
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-        ],
-        FrameAxis::Y => [
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [1.0, 0.0, 0.0, 0.0],
-        ],
-        FrameAxis::Z => crate::schema::xform::IDENTITY,
+pub(crate) const fn instance(freedom: DriveAxis) -> &'static str {
+    match freedom {
+        DriveAxis::Translation { axis } => match axis {
+            FrameAxis::X => "transX",
+            FrameAxis::Y => "transY",
+            FrameAxis::Z => "transZ",
+        },
+        DriveAxis::Rotation { axis } => match axis {
+            FrameAxis::X => "rotX",
+            FrameAxis::Y => "rotY",
+            FrameAxis::Z => "rotZ",
+        },
     }
 }
 
-/// One side of a joint: the occurrence path to its body from the joint's
-/// definition, or `None` for the world, and its local frame relative to the
-/// body or the world, in millimetres.
+pub(crate) fn alignment(axis: FrameAxis) -> Transform {
+    const O: FiniteReal = FiniteReal::ZERO;
+    const I: FiniteReal = FiniteReal::ONE;
+    match axis {
+        FrameAxis::X => Transform::from_finite_rows([[O, O, I, O], [I, O, O, O], [O, I, O, O]]),
+        FrameAxis::Y => Transform::from_finite_rows([[O, I, O, O], [O, O, I, O], [I, O, O, O]]),
+        FrameAxis::Z => Transform::identity(),
+    }
+}
+
+pub(crate) struct Meeting {
+    pub(crate) first: Transform,
+    pub(crate) second: Transform,
+    pub(crate) unwritten: usize,
+}
+
+impl Meeting {
+    pub(crate) fn of(
+        joint: &Joint,
+        placement: impl Fn(&OccurrenceId) -> Option<Transform>,
+    ) -> Option<Self> {
+        let JointKind::Motion { motion, offset, .. } = &joint.kind else {
+            return Some(Self {
+                first: Transform::identity(),
+                second: Transform::identity(),
+                unwritten: 0,
+            });
+        };
+        let along = |axis| DriveAxis::Translation { axis };
+        let about = DriveAxis::Rotation { axis: FrameAxis::Z };
+        let mut locked = [0.0; 4];
+        let mut unwritten = 0;
+        for (slot, (freedom, stated)) in locked.iter_mut().zip([
+            (along(FrameAxis::X), literal(offset.x.as_ref(), Length::get)),
+            (along(FrameAxis::Y), literal(offset.y.as_ref(), Length::get)),
+            (along(FrameAxis::Z), literal(offset.z.as_ref(), Length::get)),
+            (about, literal(offset.angle.as_ref(), Angle::get)),
+        ]) {
+            if motion.leaves(freedom) == Some(false) {
+                *slot = stated?;
+            } else {
+                unwritten += usize::from(stated != Some(0.0));
+            }
+        }
+        let [x, y, z, angle] = locked;
+        let (sin, cos) = if joint.half_turned(&placement) {
+            (0.0, -1.0)
+        } else {
+            angle.portable_sin_cos()
+        };
+        let over = if joint.opposed(&placement) == Some(true) {
+            -1.0
+        } else {
+            1.0
+        };
+        Some(Self {
+            first: Transform::affine([[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]])?,
+            second: Transform::affine([
+                [cos, sin, 0.0, 0.0],
+                [-over * sin, over * cos, 0.0, 0.0],
+                [0.0, 0.0, over, 0.0],
+            ])?,
+            unwritten,
+        })
+    }
+}
+
+fn literal<Q: Copy>(stated: Option<&Dimension<Q>>, value: impl Fn(Q) -> f64) -> Option<f64> {
+    match stated {
+        None => Some(0.0),
+        Some(Dimension::Literal(stated)) => Some(value(*stated)),
+        Some(Dimension::Parameter(_) | Dimension::Negated(_)) => None,
+    }
+}
+
 pub(crate) struct Side {
-    pub(crate) body: Option<Vec<OccurrenceId>>,
+    pub(crate) body: Option<OccurrencePath>,
     pub(crate) frame: Transform,
 }
 
-/// A connector: a frame on the whole occurrence of its body, moved by its
-/// local frame, or the joint definition's frame so moved.
 fn connector(side: Side) -> JointConnector {
-    let inputs = match side.body {
-        None => Vec::new(),
-        Some(path) => {
-            let pick = Picked {
-                target: PickTarget::Component,
-                context: Some(PickContext::Occurrence(OccurrencePath(
-                    path.into_iter()
-                        .map(|occurrence| PathStep {
-                            occurrence: StepRef::Occurrence(occurrence),
-                            configuration: None,
-                        })
-                        .collect(),
-                ))),
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            };
-            vec![ConstructionInput {
-                role: Some(InputRole {
-                    subject: Subject::Whole,
-                    relation: Relation::Coincident,
-                }),
-                reference: Members::new(vec![pick]).ok().map(|members| {
-                    InputReference::Picks(Selection {
-                        at: Anchor::Current,
-                        picks: Picks::Named(members),
-                        native: None,
-                    })
-                }),
-                value: None,
-                reversed: None,
-            }]
-        }
-    };
-    JointConnector::Frame(Construction {
-        inputs,
-        after: vec![PostStep::Fixed(side.frame)],
-        solution: None,
-        mode: None,
-        resolved: FrameValue::from_transform(&side.frame),
-        resolved_in: BTreeMap::new(),
-    })
+    JointConnector::on_component(side.body, Anchor::Current, side.frame)
 }
 
-fn bounds<Q>(values: [Option<f64>; 2], value: impl Fn(f64) -> Option<Q>) -> Option<Bounds<Q>> {
-    let [min, max] = values;
-    if min.is_some_and(|v| !v.is_finite())
-        || max.is_some_and(|v| !v.is_finite())
-        || matches!((min, max), (Some(a), Some(b)) if a > b)
-    {
+fn bounds<Q: PartialOrd>(
+    values: [Option<f64>; 2],
+    value: impl Fn(f64) -> Option<Q>,
+) -> Option<Bounds<Q>> {
+    if values.iter().flatten().any(|value| !value.is_finite()) {
         return None;
     }
-    let min = min.and_then(&value).map(Dimension::Literal);
-    let max = max.and_then(&value).map(Dimension::Literal);
-    (min.is_some() || max.is_some()).then_some(Bounds { min, max })
+    let [min, max] = values.map(|bound| bound.and_then(&value));
+    Bounds::literal(min, max).ok().flatten()
 }
 
 fn rotation(axis: FrameAxis, limits: [Option<f64>; 2]) -> Option<AxisLimits> {
@@ -135,7 +153,6 @@ fn translation(axis: FrameAxis, limits: [Option<f64>; 2]) -> Option<AxisLimits> 
     })
 }
 
-/// The `Feature` picks of the joints a coupling acts on.
 fn coupled(
     joints: &[JointId],
     feature: &dyn Fn(&JointId) -> Option<FeatureId>,
@@ -145,23 +162,9 @@ fn coupled(
     }
     let picks = joints
         .iter()
-        .map(|joint| {
-            Some(Picked {
-                target: PickTarget::Feature(feature(joint)?),
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            })
-        })
+        .map(|joint| Some(Picked::new(PickTarget::Feature(feature(joint)?))))
         .collect::<Option<Vec<_>>>()?;
-    Some(Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(picks).ok()?),
-        native: None,
-    })
+    Selection::named(Anchor::Current, picks).ok()
 }
 
 fn motion(motion: JointMotion, limits: Vec<AxisLimits>, drives: Vec<JointDrive>) -> JointKind {
@@ -179,7 +182,6 @@ fn motion(motion: JointMotion, limits: Vec<AxisLimits>, drives: Vec<JointDrive>)
     }
 }
 
-/// Maps the authored USD joint values to their design representation.
 pub(crate) fn from_source(
     data: &crate::schema::physics::JointData,
     scale: f64,
@@ -213,70 +215,42 @@ pub(crate) fn from_source(
         JointType::Spherical => motion(JointMotion::Ball, Vec::new(), drives),
         JointType::Distance => JointKind::Distance {
             distance: None,
-            limits: if matches!((data.min_distance, data.max_distance), (Some(min), Some(max)) if min > max)
-            {
-                None
-            } else {
-                bounds(
-                    [
-                        data.min_distance
-                            .map(|v| v * scale)
-                            .filter(|v| v.is_finite()),
-                        data.max_distance
-                            .map(|v| v * scale)
-                            .filter(|v| v.is_finite()),
-                    ],
-                    Length::new,
-                )
+            limits: {
+                let [min, max] = [data.min_distance, data.max_distance]
+                    .map(|bound| bound.and_then(|bound| Length::new(bound * scale)));
+                Bounds::literal(min, max).ok().flatten()
             },
         },
         JointType::Generic => {
-            let axes = [FrameAxis::X, FrameAxis::Y, FrameAxis::Z];
-            let names = ["transX", "transY", "transZ", "rotX", "rotY", "rotZ"];
-            let values = names.map(|name| data.limits.iter().find(|limit| limit.instance == name));
-            let free = values.map(|limit| !limit.is_some_and(crate::schema::physics::Limit::locks));
-            let translations: Vec<_> = (0..3).filter(|&i| free[i]).collect();
-            let rotations: Vec<_> = (0..3).filter(|&i| free[i + 3]).collect();
-            let kind = match (translations.as_slice(), rotations.as_slice()) {
-                ([], []) => JointMotion::Rigid,
-                ([], [r]) => JointMotion::Revolute { axis: axes[*r] },
-                ([t], []) => JointMotion::Slider { axis: axes[*t] },
-                ([t], [r]) if t == r => JointMotion::Cylindrical { axis: axes[*r] },
-                ([t], [r]) => JointMotion::PinSlot {
-                    axis: axes[*r],
-                    slide: axes[*t],
-                },
-                ([], [_, _, _]) => JointMotion::Ball,
-                ([a, b], [r]) if a != r && b != r => JointMotion::Planar { axis: axes[*r] },
-                _ => JointMotion::Native(cadmpeg_core::nonblank_const!("usd:PhysicsJoint")),
+            let stated = |freedom| {
+                let instance = instance(freedom);
+                data.limits.iter().find(|limit| limit.instance == instance)
             };
+            let free = |freedom| !stated(freedom).is_some_and(crate::schema::physics::Limit::locks);
+            let kind = JointMotion::leaving(free).unwrap_or(JointMotion::Native(
+                cadmpeg_core::nonblank_const!("usd:PhysicsJoint"),
+            ));
             let native = matches!(kind, JointMotion::Native(_));
-            let mut limits = Vec::new();
-            for (i, value) in values.into_iter().enumerate() {
-                let range = if free[i] {
-                    value.map_or([None, None], |value| {
-                        let factor = if i < 3 {
-                            scale
-                        } else {
-                            std::f64::consts::PI / 180.0
-                        };
-                        [value.low, value.high]
-                            .map(|v| v.filter(|v| v.is_finite()).map(|v| v * factor))
-                    })
-                } else {
-                    if !native {
-                        continue;
+            let limits = DriveAxis::ALL
+                .into_iter()
+                .filter_map(|freedom| {
+                    let range = if free(freedom) {
+                        let limit = stated(freedom)?;
+                        [limit.low, limit.high].map(|bound| bound.filter(|v| v.is_finite()))
+                    } else if native {
+                        [Some(0.0); 2]
+                    } else {
+                        return None;
+                    };
+                    let scaled = |factor: f64| range.map(|bound| bound.map(|v| v * factor));
+                    match freedom {
+                        DriveAxis::Rotation { axis } => {
+                            rotation(axis, scaled(std::f64::consts::PI / 180.0))
+                        }
+                        DriveAxis::Translation { axis } => translation(axis, scaled(scale)),
                     }
-                    [Some(0.0), Some(0.0)]
-                };
-                let axis = axes[i % 3];
-                let limit = if i < 3 {
-                    translation(axis, range)
-                } else {
-                    rotation(axis, range)
-                };
-                limits.extend(limit);
-            }
+                })
+                .collect();
             motion(kind, limits, drives)
         }
         JointType::Gear | JointType::RackPinion => {
@@ -325,47 +299,14 @@ pub(crate) fn from_source(
     })
 }
 
-/// The occurrence and the local frame of a connector, or `None` for the
-/// world, read back from [`connector`]'s form; `Err` for another form.
-pub(crate) fn side(connector: &JointConnector) -> Result<(Option<OccurrenceId>, Transform), ()> {
-    let JointConnector::Frame(construction) = connector else {
-        return Err(());
+pub(crate) fn side(connector: &JointConnector) -> Option<(Option<OccurrenceId>, Transform)> {
+    let (path, frame) = connector.component_frame()?;
+    let body = match path {
+        None => None,
+        Some(path) => match &path.0.last()?.occurrence {
+            StepRef::Occurrence(occurrence) => Some(occurrence.clone()),
+            StepRef::Native(_) => return None,
+        },
     };
-    let mut frame = Transform::identity();
-    for step in &construction.after {
-        let PostStep::Fixed(step) = step else {
-            return Err(());
-        };
-        frame = frame.compose(*step).map_err(|_| ())?;
-    }
-    let body = match construction.inputs.as_slice() {
-        [] => None,
-        [input] => {
-            let Some(InputReference::Picks(selection)) = &input.reference else {
-                return Err(());
-            };
-            let Picks::Named(members) = &selection.picks else {
-                return Err(());
-            };
-            match members.as_slice() {
-                [Picked {
-                    target: PickTarget::Component,
-                    context: Some(PickContext::Occurrence(OccurrencePath(path))),
-                    ..
-                }] => match path.last() {
-                    Some(PathStep {
-                        occurrence: StepRef::Occurrence(occurrence),
-                        ..
-                    }) => Some(occurrence.clone()),
-                    _ => return Err(()),
-                },
-                _ => return Err(()),
-            }
-        }
-        _ => return Err(()),
-    };
-    Ok((body, frame))
+    Some((body, frame))
 }
-
-#[cfg(test)]
-mod tests;

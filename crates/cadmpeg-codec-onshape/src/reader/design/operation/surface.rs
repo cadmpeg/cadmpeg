@@ -14,25 +14,22 @@ use crate::loss::OnshapeLossCode;
 use crate::reader::features;
 use crate::reader::refusal::Reading;
 
-pub(super) fn boolean(source: &Source<'_>) -> Reading<Boolean> {
-    match source.tag("surfaceOperationType") {
+pub(super) fn boolean(source: &Source<'_>, word: Option<&str>) -> Reading<Boolean> {
+    match word {
         Some("NEW") => {
             source
                 .usage
                 .account(&["defaultSurfaceScope", "booleanSurfaceScope"]);
             Ok(Boolean::NewBody)
         }
-        Some("ADD") => {
-            flag(source, "defaultSurfaceScope")?;
-            Ok(Boolean::Apply {
-                op: BooleanOp::Sew,
-                targets: Some(targets(
-                    source,
-                    "defaultSurfaceScope",
-                    "booleanSurfaceScope",
-                )?),
-            })
-        }
+        Some("ADD") => Ok(Boolean::Apply {
+            op: BooleanOp::Sew,
+            targets: Some(targets(
+                source,
+                "defaultSurfaceScope",
+                "booleanSurfaceScope",
+            )?),
+        }),
         _ => Err("surfaceOperationType is outside NEW and ADD".into()),
     }
 }

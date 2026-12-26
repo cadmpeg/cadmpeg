@@ -57,10 +57,7 @@ use cadmpeg_core::decode::u64_from_index;
 
 pub(crate) mod edge_owners;
 
-/// The type prefix, source feature and identity of a surface component.
 const SURFACE_SIGNATURE_LEN: usize = 12;
-/// A signature and the tail that holds the instance of the next component or
-/// the feature-local identity.
 const SURFACE_COMPONENT_LEN: usize = SURFACE_SIGNATURE_LEN + 4;
 
 const SELECTION_ORDINAL_OVERFLOW: &str = "SLDPRT feature-input selection ordinal overflows u32";
@@ -148,7 +145,6 @@ fn compact_body_state_token(lane: &FeatureInputLane) -> Option<u16> {
     View::u16_le_at(&lane.native_payload, offset + 8 + class.name.len())
 }
 
-/// The bytes from the object name of `selection` to the selection.
 fn body_selection_range(
     lane: &FeatureInputLane,
     selection: &FeatureInputBodySelection,
@@ -240,8 +236,6 @@ fn compact_body_state_ids(payload: &[u8], start: usize, end: usize, token: u16) 
     result
 }
 
-/// Decode an edge-selection reference list, including the count-framed
-/// unpadded roster form used by variable-radius fillets.
 pub(crate) fn compact_edge_reference_list_for_feature(
     payload: &[u8],
     offset: usize,
@@ -251,7 +245,6 @@ pub(crate) fn compact_edge_reference_list_for_feature(
         .or_else(|| unpadded_edge_reference_list(payload, offset, variable_fillet))
 }
 
-/// The count-framed unpadded roster form, which a variable-radius fillet uses.
 fn unpadded_edge_reference_list(
     payload: &[u8],
     offset: usize,
@@ -357,11 +350,6 @@ pub(super) fn compact_edge_selections(
             if bounds_a_consumer_face(&references, consumer_source) {
                 continue;
             }
-            // Keep the established component projection separate from the
-            // reference-list projection.  A vertex-bearing multi-hop
-            // reference is excluded as a whole from `components`; its
-            // lineage must not leak into the edge path merely because the
-            // roster fallback retained the reference itself.
             let path = CompactEdgePath::with_listed(ctx, &lane.native_payload, offset, listed)?;
             let components = path
                 .components(&lane.native_payload, offset)
@@ -408,11 +396,6 @@ pub(super) fn compact_edge_selections(
     Ok(result)
 }
 
-/// Keeps of `vectors`, the edge vectors of the linear pattern from `start` to
-/// `end`, the one that ends each line reference of a direction: the last
-/// vector between the line block before it and its own (`line_blocks`). A
-/// stream that states no map count can belong to a part of a version whose
-/// line blocks are not read, and keeps none.
 fn direction_edges(vectors: &mut Vec<(usize, Vec<u32>)>, payload: &[u8], start: usize, end: usize) {
     if crate::archive::resolved_count(payload).is_none() {
         vectors.clear();
@@ -432,21 +415,13 @@ fn direction_edges(vectors: &mut Vec<(usize, Vec<u32>)>, payload: &[u8], start: 
     vectors.retain(|(at, _)| kept.contains(at));
 }
 
-/// The most bytes between the vector of an edge and the line block of the
-/// direction that the edge gives.
 const DIRECTION_EDGE_REACH: usize = 400;
 
-/// The native object id of the feature `consumer`, where no other feature of
-/// `features` carries it.
 fn unique_consumer_source(features: &FeatureIndex<'_>, consumer: &str) -> Option<u32> {
     let source = features.first_by_id(consumer)?.source_value()?;
     features.unique_by_source(source).map(|_| source)
 }
 
-/// Whether the first hop of the first or the second reference of `references`,
-/// the two faces that bound the edge, has the producer `consumer`: the edge
-/// lies on a face that the consuming feature made, so it is no operand of the
-/// feature.
 fn bounds_a_consumer_face(
     references: &[Vec<FeatureInputComponentPathEntry>],
     consumer: Option<u32>,
@@ -601,7 +576,6 @@ pub(super) fn compact_surface_selections(
             continue;
         };
         let candidates = match kind {
-            // A conversion writes its fixed face after its bend objects.
             _ if feature.input_class.as_deref() == Some(super::conversions::CONVERT_CLASS) => {
                 super::conversions::fixed_face(ctx, histories, lane, feature)?
                     .into_iter()
@@ -691,10 +665,6 @@ pub(super) fn compact_surface_selections(
                         component_face_references.push(reference);
                     }
                 }
-                // The component edge is a fallback carrier. Some objects serialize
-                // both forms for one support; admitting both would fail the
-                // single-selection invariant even though a canonical carrier is
-                // already authoritative.
                 let component_references =
                     if cylinder_references.is_empty() && component_face_references.is_empty() {
                         cosmetic_thread_component_references(ctx, lane, start, end)?
@@ -832,9 +802,6 @@ pub(super) fn compact_surface_selections(
     Ok(owned_by_containing_object(result, &ranges))
 }
 
-/// Keep one selection per record offset: an offset that several objects
-/// claim belongs to the object whose interval contains it. Ordinals follow
-/// the kept selections.
 pub(super) fn owned_by_containing_object(
     selections: Vec<FeatureInputSurfaceSelection>,
     ranges: &[std::ops::Range<usize>],
@@ -859,9 +826,6 @@ pub(super) fn owned_by_containing_object(
     kept
 }
 
-/// Return the opaque endpoint selector belonging to one extrusion selection
-/// marker. The end-spec body can start after the feature-name offset, so the
-/// lookup must scan the complete feature interval rather than probe `start`.
 fn compact_extrusion_endpoint_selector_for_marker(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -889,9 +853,6 @@ fn fillet_face_selection_candidates(
     start: usize,
     end: usize,
 ) -> Result<Vec<(usize, Vec<FeatureInputComponentPathEntry>)>, CodecError> {
-    // A full-round Fillet_c carries center, first-side, and second-side face
-    // carriers in that order. Other role-03 counts are different fillet
-    // constructions and remain outside this projection.
     let mut class_bodies = Vec::new();
     for class in &lane.classes {
         if class.name != "moCompFace_c" {
@@ -1295,8 +1256,6 @@ fn cosmetic_thread_cylinder_references(
     Ok(Vec::new())
 }
 
-/// The byte ranges that can carry a thread's cylinder reference, in
-/// precedence order: the thread object, then its diameter child tail.
 fn cosmetic_thread_reference_ranges(
     feature: &crate::records::Feature,
     lane: &FeatureInputLane,
@@ -1462,58 +1421,6 @@ fn cosmetic_thread_component_edge_wrapper_at(payload: &[u8], body: usize) -> boo
         && View::u32_le_at(payload, body + component_edge::COMPONENT_COUNT_COPY) == Some(count)
 }
 
-#[cfg(test)]
-#[derive(Debug, PartialEq)]
-pub(super) struct CylinderMarkerReference(
-    pub usize,
-    pub Option<Vec<FeatureInputComponentPathEntry>>,
-);
-
-#[cfg(test)]
-pub(super) fn cosmetic_thread_cylinder_marker_reference(
-    ctx: &DecodeContext<'_>,
-    feature: &crate::records::Feature,
-    lane: &FeatureInputLane,
-    object_start: usize,
-    object_end: usize,
-    cylinder_reference_tokens: &HashSet<u16>,
-) -> Result<Vec<CylinderMarkerReference>, cadmpeg_core::CodecError> {
-    let mut markers = Vec::new();
-    for range in cosmetic_thread_reference_ranges(feature, lane, object_start, object_end) {
-        if !markers.is_empty() {
-            break;
-        }
-        for body in range {
-            if !View::u16_le_at(&lane.native_payload, body)
-                .is_some_and(|token| cylinder_reference_tokens.contains(&token))
-            {
-                continue;
-            }
-            let Some(marker) =
-                cosmetic_thread_cylinder_reference_marker_layout_at(&lane.native_payload, body)
-            else {
-                continue;
-            };
-            markers.push(marker);
-        }
-    }
-    markers.sort_unstable_by(Ord::cmp);
-    markers.dedup();
-    let mut references = Vec::new();
-    for marker in markers {
-        let path = match compact_sketch_surface_component_path_at(&lane.native_payload, marker) {
-            Some(path) => Some(path),
-            None => compact_termination_reference_path_at(ctx, &lane.native_payload, marker)?,
-        };
-        let components = match path {
-            Some(components) => Some(components),
-            None => compact_edge_component_path_at(ctx, &lane.native_payload, marker)?,
-        };
-        references.push(CylinderMarkerReference(marker, components));
-    }
-    Ok(references)
-}
-
 fn cosmetic_thread_diameter_child_tail(
     feature: &crate::records::Feature,
     lane: &FeatureInputLane,
@@ -1672,9 +1579,6 @@ fn component_face_reference_at_impl(
         } else if nested_face_class {
             &[nested_face::COMPONENT_MARKER]
         } else if include_compact_frame {
-            // The short compact face frame and the two established zero-flag
-            // frames share this carrier header. The vector grammar selects the
-            // complete frame at the chosen offset.
             &[compact_face::COMPONENT_MARKER, 68, 92]
         } else {
             &[68, 92]
@@ -1879,37 +1783,42 @@ fn flatten_surface_references(
     Some(components)
 }
 
+type SurfaceForm = fn(
+    &DecodeContext<'_>,
+    &[u8],
+    usize,
+) -> Result<Option<Vec<FeatureInputComponentPathEntry>>, CodecError>;
+
+const SURFACE_FORMS: [SurfaceForm; 8] = [
+    |_, payload, marker| Ok(compact_surface_selection_at(payload, marker)),
+    |_, payload, marker| Ok(component_vector_path_at(payload, marker)),
+    |_, payload, marker| {
+        Ok(flatten_surface_references(
+            compact_component_reference_list_at(payload, marker),
+        ))
+    },
+    |_, payload, marker| {
+        Ok(flatten_surface_references(
+            compact_component_reference_list(payload, marker, false),
+        ))
+    },
+    |_, payload, marker| Ok(counted_surface_component_path_at(payload, marker)),
+    compact_termination_reference_path_at,
+    |_, payload, marker| Ok(compact_sketch_surface_component_path_at(payload, marker)),
+    |_, payload, marker| Ok(surface_chain_at(payload, marker)),
+];
+
 fn compact_surface_reference_at(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
     marker: usize,
 ) -> Result<Option<Vec<FeatureInputComponentPathEntry>>, CodecError> {
-    if let Some(path) = compact_surface_selection_at(payload, marker) {
-        return Ok(Some(path));
+    for read in SURFACE_FORMS {
+        if let Some(path) = read(ctx, payload, marker)? {
+            return Ok(Some(path));
+        }
     }
-    if let Some(path) = component_vector_path_at(payload, marker) {
-        return Ok(Some(path));
-    }
-    if let Some(path) =
-        flatten_surface_references(compact_component_reference_list_at(payload, marker))
-    {
-        return Ok(Some(path));
-    }
-    if let Some(path) =
-        flatten_surface_references(compact_component_reference_list(payload, marker, false))
-    {
-        return Ok(Some(path));
-    }
-    if let Some(path) = counted_surface_component_path_at(payload, marker) {
-        return Ok(Some(path));
-    }
-    if let Some(path) = compact_termination_reference_path_at(ctx, payload, marker)? {
-        return Ok(Some(path));
-    }
-    if let Some(path) = compact_sketch_surface_component_path_at(payload, marker) {
-        return Ok(Some(path));
-    }
-    Ok(surface_chain_at(payload, marker))
+    Ok(None)
 }
 
 pub(crate) fn surface_reference_matches_at(
@@ -1918,18 +1827,8 @@ pub(crate) fn surface_reference_matches_at(
     marker: usize,
     expected: &[FeatureInputComponentPathEntry],
 ) -> Result<bool, CodecError> {
-    let candidates = [
-        compact_surface_selection_at(payload, marker),
-        component_vector_path_at(payload, marker),
-        flatten_surface_references(compact_component_reference_list_at(payload, marker)),
-        flatten_surface_references(compact_component_reference_list(payload, marker, false)),
-        counted_surface_component_path_at(payload, marker),
-        compact_termination_reference_path_at(ctx, payload, marker)?,
-        compact_sketch_surface_component_path_at(payload, marker),
-        surface_chain_at(payload, marker),
-    ];
-    for components in candidates.into_iter().flatten() {
-        if components == expected {
+    for read in SURFACE_FORMS {
+        if read(ctx, payload, marker)?.as_deref() == Some(expected) {
             return Ok(true);
         }
     }
@@ -2001,36 +1900,12 @@ fn component_path_gaps(root_separators: bool) -> &'static [usize] {
     }
 }
 
-/// Component-vector selectors carry a lane-specific low subtype byte. The
-/// high role byte identifies the path family; the low byte is not a fixed
-/// discriminator and therefore must not be required to be zero.
 pub(super) fn is_component_vector_selector(selector: &[u8]) -> bool {
     matches!(selector, [_, 2 | 3, 0, 0])
 }
 
 pub(super) fn is_component_vector_selector_for_role(selector: &[u8], role: u8) -> bool {
     matches!(role, 2 | 3) && selector.get(1) == Some(&role) && selector.get(2..4) == Some(&[0, 0])
-}
-
-#[cfg(test)]
-pub(super) fn mirror_pattern_component_path_at(
-    payload: &[u8],
-    marker: usize,
-) -> Option<Vec<FeatureInputComponentPathEntry>> {
-    let admitted = (|| {
-        let prefix = marker.checked_sub(8)?;
-        let marker_end = marker.checked_add(16)?;
-        let trailer_end = marker_end.checked_add(2)?;
-        if payload.get(marker..marker_end)? != COMPACT_EDGE_VECTOR_MARKER
-            || payload.get(prefix..marker)? != [0; 8]
-            || payload.get(marker_end..trailer_end)? != [0, 0]
-        {
-            return None;
-        }
-        Some(())
-    })();
-    admitted?;
-    component_vector_path_at(payload, marker)
 }
 
 pub(crate) fn component_vector_path_at(
@@ -2069,8 +1944,6 @@ pub(crate) fn component_vector_path_at(
             None
         },
     ];
-    // An exact count states the vector boundary. Continuation checks only
-    // disambiguate shorter paths with root slots.
     if let Some((components, _)) = candidate_results[2].take() {
         return Some(components);
     }
@@ -2237,36 +2110,29 @@ fn mirror_surface_type_prefix(lane: &FeatureInputLane) -> Option<[u8; 4]> {
     (is_class_token(family) && variant != 0).then_some(prefix)
 }
 
-/// Whether a surface signature with `prefix` stands at `offset`. Its source
-/// word is not zero; `ffffffff` names no feature.
 fn is_surface_signature(payload: &[u8], offset: usize, prefix: [u8; 4]) -> bool {
     let word = |at| View::u32_le_at(payload, offset + at).is_some_and(|word| word != 0);
     payload.get(offset..offset + prefix.len()) == Some(prefix.as_slice()) && word(4) && word(8)
 }
 
-/// The instance of the surface component whose signature starts at `offset`.
 fn surface_instance(payload: &[u8], offset: usize) -> Option<u16> {
     let bytes = payload.get(offset.checked_sub(4)?..offset)?;
     let instance = View::u16_le_at(bytes, 0)?;
     (is_class_token(instance) && bytes[2..] == [0, 0]).then_some(instance)
 }
 
-/// The signature after the one at `offset` in the same chain. The instance of
-/// the next component lies between the two.
 fn next_surface_signature(payload: &[u8], offset: usize, prefix: [u8; 4]) -> Option<usize> {
     let next = offset.checked_add(SURFACE_COMPONENT_LEN)?;
     surface_instance(payload, next)?;
     is_surface_signature(payload, next, prefix).then_some(next)
 }
 
-/// The signature before the one at `offset` in the same chain.
 fn previous_surface_signature(payload: &[u8], offset: usize, prefix: [u8; 4]) -> Option<usize> {
     surface_instance(payload, offset)?;
     let previous = offset.checked_sub(SURFACE_COMPONENT_LEN)?;
     is_surface_signature(payload, previous, prefix).then_some(previous)
 }
 
-/// The components of the surface chain whose first signature is at `offset`.
 fn surface_chain_at(payload: &[u8], offset: usize) -> Option<Vec<FeatureInputComponentPathEntry>> {
     if payload.get(offset..offset + COMPACT_EDGE_VECTOR_MARKER.len())
         == Some(COMPACT_EDGE_VECTOR_MARKER.as_slice())
@@ -2309,7 +2175,6 @@ fn surface_chain_at(payload: &[u8], offset: usize) -> Option<Vec<FeatureInputCom
     }
 }
 
-/// A run of surface components with one type prefix.
 struct SurfaceChain {
     offset: usize,
     prefix: [u8; 4],
@@ -2317,8 +2182,6 @@ struct SurfaceChain {
 }
 
 impl SurfaceChain {
-    /// The source feature that the last component with one names, and the word
-    /// after the signature of that component.
     fn source(&self, payload: &[u8]) -> Option<(FeatureSourceId, u32)> {
         let named = |component| FeatureSourceId::try_from(component_source(component)?).ok();
         let (index, source) = self
@@ -2332,9 +2195,6 @@ impl SurfaceChain {
     }
 }
 
-/// The surface chains with one of `prefixes` whose last component lies in
-/// `range`, in the order of their last components. A chain that repeats an
-/// earlier one is left out.
 fn surface_chains(
     payload: &[u8],
     range: Range<usize>,
@@ -2369,7 +2229,6 @@ fn surface_chains(
             })
             .last()?;
             let components = surface_chain_at(payload, offset)?;
-            // The first instance and the bytes of a chain hold all its components.
             let bytes = &payload[offset..last + SURFACE_COMPONENT_LEN];
             seen.insert((surface_instance(payload, offset), bytes))
                 .then_some(SurfaceChain {
@@ -2381,9 +2240,6 @@ fn surface_chains(
         .collect()
 }
 
-/// Decode persistent surface identities declared by `*SurfIdRep_c` classes.
-/// Operation-specific consumers separately project the identities that also
-/// carry input selections, including projected split-line target faces.
 pub(crate) fn generated_surface_identities(
     lane: &FeatureInputLane,
 ) -> Result<Vec<crate::records::FeatureInputGeneratedSurfaceIdentity>, CodecError> {
@@ -2529,8 +2385,6 @@ pub(crate) fn compact_edge_component_path_at(
     Ok(CompactEdgePath::at(ctx, payload, marker)?.components(payload, marker))
 }
 
-/// Whether the vector at `marker` has the framing and an entry count of a
-/// component path.
 fn states_edge_component_path(payload: &[u8], marker: usize) -> bool {
     (|| {
         let count_start = marker.checked_sub(12)?;
@@ -2546,13 +2400,9 @@ fn states_edge_component_path(payload: &[u8], marker: usize) -> bool {
     .is_some_and(|count| (1..=64).contains(&count))
 }
 
-/// The path that a compact edge selection vector states.
 pub(crate) enum CompactEdgePath {
-    /// A list of component references.
     References(Vec<Vec<FeatureInputComponentPathEntry>>),
-    /// One component path.
     Path(ComponentPathReference),
-    /// No path, or several readings of one.
     Unresolved,
 }
 
@@ -2566,7 +2416,6 @@ impl CompactEdgePath {
         Self::with_listed(ctx, payload, marker, listed)
     }
 
-    /// The path at `marker`, whose reference list reads as `listed`.
     fn with_listed(
         ctx: &DecodeContext<'_>,
         payload: &[u8],
@@ -2587,7 +2436,6 @@ impl CompactEdgePath {
             .map_or(Self::Unresolved, Self::Path))
     }
 
-    /// The components of the path. A reference with a vertex hop gives none.
     pub(crate) fn components(
         &self,
         payload: &[u8],
@@ -2956,8 +2804,6 @@ fn unique_candidate<T: PartialEq>(candidates: impl IntoIterator<Item = T>) -> Op
     }
 }
 
-/// The features that a path of an edge selection takes as inputs, with the
-/// owner of its terminal edge last where the path does not name it.
 pub(crate) fn compact_edge_producer_features(
     components: &[FeatureInputComponentPathEntry],
     features: &FeatureIndex<'_>,
@@ -3337,7 +3183,6 @@ pub(super) fn read_compact_body_ids(bytes: &[u8]) -> Vec<u32> {
     result
 }
 
-/// The ten-byte child prefix of a compact component-profile child.
 const COMPACT_CHILD_PREFIX: &[u8] = &[0x2b, 0x80, 0x02, 0, 0, 0, 0, 0, 0, 0];
 
 pub(super) fn compact_general_curve_ref_at(payload: &[u8], offset: usize) -> bool {
@@ -3350,13 +3195,10 @@ pub(super) fn compact_profile_general_curve_ref_at(payload: &[u8], offset: usize
         && payload.get(offset + 6..offset + 16) == Some(COMPACT_CHILD_PREFIX)
 }
 
-/// Whether the ten-byte child prefix at `prefix` is a compact
-/// component-profile child prefix.
 pub(super) fn compact_child_prefix_at(payload: &[u8], prefix: usize) -> bool {
     payload.get(prefix..prefix + 10) == Some(COMPACT_CHILD_PREFIX)
 }
 
-/// The ten-byte child prefix after a component-source class declaration.
 pub(super) fn component_child_prefix_at(payload: &[u8], prefix: usize) -> bool {
     let kind = prefix + placement::CHILD_KIND;
     View::u16_le_at(payload, prefix + placement::CLASS_TOKEN).is_some_and(is_class_token)
@@ -3383,8 +3225,6 @@ fn component_source_record_at(payload: &[u8], source: usize) -> Option<(u32, usi
     })
 }
 
-/// The source ID and end of the complete component source record at `source`
-/// whose reference word `accepts` allows.
 fn component_source_record_matching(
     payload: &[u8],
     source: usize,
@@ -3414,8 +3254,6 @@ fn component_source_record_matching(
     (header && (two_handles || three_handles)).then_some((id, source + len))
 }
 
-/// The source ID that a sweep cross-section states after its child prefix at
-/// `prefix`, and whether its reference word holds a feature identifier.
 pub(super) fn sweep_section_source_at(payload: &[u8], prefix: usize) -> Option<(u32, bool)> {
     if let Some(source) = section_profile_source_at(payload, prefix) {
         return Some((source, false));
@@ -3423,8 +3261,6 @@ pub(super) fn sweep_section_source_at(payload: &[u8], prefix: usize) -> Option<(
     identified_section_source(payload, prefix).map(|source| (source, true))
 }
 
-/// Whether the child prefix at `prefix` holds a lane-local class token and the
-/// child kind byte of a sweep cross-section prefix.
 fn section_child_prefix_at(payload: &[u8], prefix: usize) -> bool {
     let kind = prefix + section::CHILD_KIND;
     View::u16_le_at(payload, prefix + section::CLASS_TOKEN).is_some_and(is_class_token)
@@ -3466,8 +3302,6 @@ pub(super) fn component_profile_record_at(payload: &[u8], prefix: usize) -> Opti
     component_profile_placed_record_at(payload, prefix).map(|(source, end, _)| (source, end))
 }
 
-/// The component source record after the child prefix at `prefix`: its source
-/// ID, the offset after it, and its placement from the prefix.
 pub(super) fn component_profile_placed_record_at(
     payload: &[u8],
     prefix: usize,
@@ -3519,14 +3353,10 @@ pub(super) fn component_profile_path_record_at(
     Some((source, end, true))
 }
 
-/// The source ID of a sweep cross-section that reads as a component profile,
-/// at a placement of its child prefix or after a u32 header word.
 pub(super) fn section_profile_source_at(payload: &[u8], prefix: usize) -> Option<u32> {
     component_profile_path_record_at(payload, prefix).map(|(source, _, _)| source)
 }
 
-/// Whether the child prefix at `prefix` places its source record after a u32
-/// header word.
 pub(super) fn header_word_source_at(payload: &[u8], prefix: usize) -> bool {
     component_profile_path_record_at(payload, prefix).is_some_and(|(_, _, header)| header)
 }
@@ -3777,23 +3607,6 @@ fn counted_legacy_profile_line_layout(payload: &[u8], offset: usize) -> bool {
             == Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
         && payload.get(offset + 48..offset + 56) == Some(&1.0f64.to_le_bytes())
         && payload.get(offset + 84..offset + 86) == Some(&2u16.to_le_bytes())
-}
-
-#[cfg(test)]
-pub(super) fn selection_vector_tail(payload: &mut Vec<u8>, entries: &[u32]) -> usize {
-    let count = u32::try_from(entries.len()).expect("selection vector entry count fits u32");
-    payload.extend_from_slice(&count.to_le_bytes());
-    payload.extend_from_slice(&[0, 2, 0, 0]);
-    payload.extend_from_slice(&[0, 0, 0, 0]);
-    let marker = payload.len();
-    payload.extend_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
-    payload.extend_from_slice(&[0, 0]);
-    for local_id in entries {
-        payload.extend_from_slice(&[0x32, 0x80, 0, 0]);
-        payload.extend_from_slice(&[1; 12]);
-        payload.extend_from_slice(&local_id.to_le_bytes());
-    }
-    marker
 }
 
 #[cfg(test)]

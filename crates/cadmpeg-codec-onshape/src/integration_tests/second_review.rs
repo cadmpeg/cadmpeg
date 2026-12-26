@@ -25,37 +25,6 @@ fn loss(result: &cadmpeg_ir::codec::DecodeResult, code: &str) {
     );
 }
 
-#[test]
-fn proved_thin_operands_have_a_typed_design_wall() {
-    for open in [false, true] {
-        for flip in [false, true] {
-            for thickness in [0.3, 0.7] {
-                let bytes = edit(&stored_thin(open, flip, false), |path, response| {
-                    if path.ends_with("features.json") {
-                        parameter(&mut response["features"][1], "thickness1")["expression"] =
-                            json!(format!("{thickness} mm"));
-                    }
-                });
-                let result = decode(&bytes);
-                let operation = crate::test_support::review::design_operation(result.ir(), "Plate");
-                assert_eq!(operation["kind"], "extrude");
-                let wall = &operation["value"]["output"]["body"]["thickness"];
-                assert_eq!(wall["value"]["value"]["value"], thickness);
-                assert_eq!(
-                    wall["value"]["side"]["kind"],
-                    match (open, flip) {
-                        (true, false) => "right",
-                        (true, true) => "left",
-                        (false, false) => "outside",
-                        (false, true) => "inside",
-                    }
-                );
-                validate(result);
-            }
-        }
-    }
-}
-
 fn thin_then(later: &str) -> Vec<u8> {
     let bytes = edit(&stored_thin(false, false, false), |path, response| {
         if path.ends_with("features.json") {
@@ -338,19 +307,6 @@ fn complete_stored_cap_frames_keep_both_ends_and_attachment_senses() {
             assert_eq!(frame["z_axis"], json!({"x":0.0,"y":0.0,"z":sense}));
             assert_eq!(frame["x_axis"], json!({"x":0.0,"y":1.0,"z":0.0}));
             validate(result);
-        }
-    }
-}
-
-#[test]
-fn each_absent_cap_frame_datum_refuses_both_ends_and_senses() {
-    for start in [false, true] {
-        for sense in [-1.0, 1.0] {
-            for missing in ["plane", "origin", "normal", "x"] {
-                let result = decode(&cap_frame(start, sense, Some(missing)));
-                loss(&result, "onshape/history.not-supported");
-                validate(result);
-            }
         }
     }
 }

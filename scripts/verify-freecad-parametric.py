@@ -257,13 +257,22 @@ def build_manifest(manifest_path):
     ram_gib = int(ram_text) if ram_text.isdigit() else None
     env = None
     lock_dir = None
+    log_path = None
+    log_offset = 0
+    tailer = None
     if ram_gib is not None and sys.platform != "win32":
         lock_dir = tempfile.mkdtemp(prefix="cadmpeg-rustc-lock-")
+        log_path = ci_cargo.telemetry_log_path("freecad-build")
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_offset = log_path.stat().st_size if log_path.exists() else 0
         env = os.environ.copy()
         env["RUSTC_WRAPPER"] = str(ci_cargo.low_ram_rustc_wrapper())
         env["CI_RUSTC_LOCK_FILE"] = str(Path(lock_dir) / "budget")
         env["CI_RUSTC_MEMORY_GIB"] = str(ram_gib - ci_cargo.RESERVED_RAM_GIB)
-        env["CI_RUSTC_LOG"] = str(Path(lock_dir) / "units.tsv")
+        env["CI_RUSTC_LOG"] = str(log_path)
+        env["CI_TEST_SHARD"] = "freecad"
+        tailer = ci_cargo.TelemetryTailer(log_path, start_offset=log_offset)
+        tailer.start()
     messages = []
     try:
         for command in UNIFIED_BUILD_COMMANDS:
@@ -275,8 +284,11 @@ def build_manifest(manifest_path):
                     f"unified FreeCAD build failed with exit code {built.returncode}: {command}")
             messages.append(built.stdout)
     finally:
+        if tailer is not None:
+            tailer.stop()
         if lock_dir is not None:
-            ci_cargo.report_memory_budget(Path(lock_dir) / "units.tsv")
+            if log_path is not None:
+                ci_cargo.report_memory_budget(log_path, start_offset=log_offset, ram_gib=ram_gib)
             shutil.rmtree(lock_dir, ignore_errors=True)
     manifest = parse_build_manifest("\n".join(messages), ci_cargo.package_name)
     for key, executable in manifest.items():

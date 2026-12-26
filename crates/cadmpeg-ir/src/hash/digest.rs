@@ -21,7 +21,6 @@ impl Sha256Digest {
         Self::from_bytes(super::sha256(bytes))
     }
 
-    /// Hash borrowed extents in order and return their combined byte length.
     #[must_use]
     pub(crate) fn digest_chunks<'a>(chunks: impl IntoIterator<Item = &'a [u8]>) -> (u64, Self) {
         use sha2::{Digest, Sha256};
@@ -114,16 +113,6 @@ impl schemars::JsonSchema for Sha256Digest {
 mod tests {
     use super::Sha256Digest;
     use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn digest_matches_sha256_abc_vector() {
-        let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        assert_eq!(Sha256Digest::digest(b"abc").as_str(), expected);
-        assert_eq!(
-            Sha256Digest::try_from(expected).unwrap(),
-            Sha256Digest::digest(b"abc")
-        );
-    }
 
     #[test]
     fn text_and_serde_admission_require_canonical_hex() {

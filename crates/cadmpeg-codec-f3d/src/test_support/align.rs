@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::layout::{align_scope_extended_prefix as extended, align_scope_prefix as compact};
-use crate::records::feature::align::DesignAlignForm;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::feature::align::DesignAlignForm;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
 pub(crate) fn align_prefix_fixture(form: DesignAlignForm) -> (Vec<u8>, DesignParameterScope) {
     let length = match form {
@@ -30,11 +30,12 @@ pub(crate) fn align_prefix_fixture(form: DesignAlignForm) -> (Vec<u8>, DesignPar
     let mut identity = Vec::new();
     super::lp_utf16(&mut identity, "00000000-0000-0000-0000-000000000000");
     bytes[compact::IDENTITY_LENGTH + shift..compact::TAIL_ZERO + shift].copy_from_slice(&identity);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#800",
         DesignFeatureKind::Align,
         800,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_count_offset = u64_from_index(length);
@@ -91,7 +92,7 @@ pub(crate) fn align_archive(
     }
     bytes.extend_from_slice(&constructor);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     super::manifest_fixture::write_synthetic_manifests(&mut zip, options);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", options)
         .unwrap();
@@ -144,124 +145,4 @@ pub(crate) fn align_constructor_fixture(scope: &DesignParameterScope) -> Vec<u8>
     bytes[layout::SCALAR..layout::SCALAR + 8].copy_from_slice(&0.625_f64.to_le_bytes());
     super::indexed_header(&mut bytes, *b"651", 806);
     bytes
-}
-
-pub(crate) fn align_construction_value_fixture(
-    scope: &DesignParameterScope,
-) -> crate::records::feature::align::DesignAlignConstruction {
-    use crate::design::decode::scopes::align::construction::{CODE_OFFSETS, WORD_OFFSETS};
-    use crate::layout::align_constructor as layout;
-    use crate::records::feature::align::DesignAlignConstruction;
-    use crate::records::identity::Located;
-    use crate::records::references::DesignClassTag;
-    use cadmpeg_ir::scalar::FiniteReal;
-    let words = [
-        814,
-        816,
-        818,
-        820,
-        scope.record_index,
-        822,
-        824,
-        scope.record_index,
-    ];
-    let codes = [7, 9, 3, 11, 17];
-    DesignAlignConstruction {
-        record_index: 806,
-        byte_offset: 0,
-        paired_byte_offset: u64_from_index(layout::LEN),
-        class_tag: DesignClassTag::try_from("650".to_owned()).unwrap(),
-        paired_class_tag: DesignClassTag::try_from("651".to_owned()).unwrap(),
-        marked_words: std::array::from_fn(|ordinal| Located {
-            value: words[ordinal],
-            offset: u64_from_index(WORD_OFFSETS[ordinal]),
-        }),
-        codes: std::array::from_fn(|ordinal| Located {
-            value: codes[ordinal],
-            offset: u64_from_index(CODE_OFFSETS[ordinal]),
-        }),
-        matrix_scalars: Located {
-            value: std::array::from_fn(|ordinal| {
-                FiniteReal::new(f64::from(u32::try_from(ordinal).unwrap()) * 0.25).unwrap()
-            }),
-            offset: u64_from_index(layout::MATRIX_SCALARS),
-        },
-        scalar: Located {
-            value: FiniteReal::new(0.625).unwrap(),
-            offset: u64_from_index(layout::SCALAR),
-        },
-    }
-}
-
-pub(crate) const ALIGN_MOTION_MATRIX: [[f64; 4]; 4] = [
-    [0., -1., 0., 1.25],
-    [1., 0., 0., -2.5],
-    [0., 0., 1., 3.75],
-    [0., 0., 0., 1.],
-];
-
-pub(crate) struct AlignMotionFixture {
-    pub(crate) bytes: Vec<u8>,
-    pub(crate) scope: DesignParameterScope,
-    pub(crate) constructor_offset: usize,
-    pub(crate) form_offset: usize,
-    pub(crate) matrix_offset: usize,
-}
-
-pub(crate) fn align_motion_fixture(
-    form: DesignAlignForm,
-    leading: [bool; 2],
-    remaining: [bool; 4],
-    scalar: f64,
-    codes: [u32; 2],
-    omitted: bool,
-    typed: bool,
-) -> AlignMotionFixture {
-    let (mut bytes, scope) = align_prefix_fixture(form);
-    let mut header = Vec::new();
-    super::indexed_header(&mut header, *b"256", 800);
-    bytes[..header.len()].copy_from_slice(&header);
-    bytes.resize(usize::try_from(scope.paired_byte_offset()).unwrap(), 0);
-    super::indexed_header(&mut bytes, *b"257", 800);
-    let constructor_offset = bytes.len();
-    super::indexed_header(&mut bytes, *b"500", 806);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.extend_from_slice(&scalar.to_le_bytes());
-    for (ordinal, present) in leading.into_iter().chain(remaining).enumerate() {
-        if ordinal == 5 {
-            bytes.extend_from_slice(&codes[0].to_le_bytes());
-        }
-        if present {
-            let index = 810 + u32::try_from(ordinal).unwrap() * 2;
-            bytes.push(1);
-            bytes.extend_from_slice(&u64::from(index).to_le_bytes());
-            if typed {
-                let guid = "84E6245F-1CDC-4FB8-8048-163A85FAD3F0";
-                bytes.extend_from_slice(&36_u32.to_le_bytes());
-                bytes.extend_from_slice(guid.as_bytes());
-            }
-            bytes.extend_from_slice(&[0; 2]);
-        } else {
-            bytes.push(0);
-        }
-    }
-    bytes.extend_from_slice(&codes[1].to_le_bytes());
-    let form_offset = bytes.len();
-    bytes.extend_from_slice(&4_u32.to_le_bytes());
-    bytes.push(u8::from(omitted));
-    let matrix_offset = bytes.len();
-    if !omitted {
-        for value in ALIGN_MOTION_MATRIX.into_iter().flatten() {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-    }
-    bytes.extend_from_slice(&[0; 78]);
-    super::indexed_header(&mut bytes, *b"501", 806);
-    AlignMotionFixture {
-        bytes,
-        scope,
-        constructor_offset,
-        form_offset,
-        matrix_offset,
-    }
 }

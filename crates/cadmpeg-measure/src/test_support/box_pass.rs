@@ -77,9 +77,6 @@ pub fn agreements(ir: &CadIr) -> Result<Vec<BodyAgreement>, MeasureError> {
     Ok(agreements)
 }
 
-/// [`Agreement::ControlHull`] when the faces of `body` that `report` leaves
-/// unboxed all have a NURBS leaf carrier, plain or as a procedural cache,
-/// and there is at least one.
 fn control_hull(report: &MeasureReport, body: &str) -> Agreement {
     let mut unboxed = report
         .faces
@@ -100,7 +97,6 @@ fn control_hull(report: &MeasureReport, body: &str) -> Agreement {
     }
 }
 
-/// A full pass under the settings of [`body_boxes`].
 fn full_pass(ir: &CadIr, selection: &Selection) -> Result<MeasureReport, MeasureError> {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::for_loaded_input(&arena, &DecodePolicy::service(), 0)?;
@@ -118,8 +114,6 @@ fn full_pass(ir: &CadIr, selection: &Selection) -> Result<MeasureReport, Measure
     Ok(report)
 }
 
-/// Whether two measured boxes state the same value, method, errors and
-/// readings.
 fn same(a: &Measured<BoxValue>, b: &Measured<BoxValue>) -> bool {
     a.value() == b.value()
         && a.unit() == b.unit()

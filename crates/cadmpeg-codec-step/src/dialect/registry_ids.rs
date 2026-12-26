@@ -30,6 +30,9 @@ pub(crate) const STEP_PART28_XML: DialectId = cadmpeg_core::dialect_id!("step:pa
 /// Registry-owned dialect id `step:ap242-bo-model-xml`.
 pub(crate) const STEP_AP242_BO_MODEL_XML: DialectId =
     cadmpeg_core::dialect_id!("step:ap242-bo-model-xml");
+/// Registry-owned dialect id `step:ap242-domain-model-xml`.
+pub(crate) const STEP_AP242_DOMAIN_MODEL_XML: DialectId =
+    cadmpeg_core::dialect_id!("step:ap242-domain-model-xml");
 /// Registry-owned dialect id `step:part26-hdf5`.
 pub(crate) const STEP_PART26_HDF5: DialectId = cadmpeg_core::dialect_id!("step:part26-hdf5");
 /// Registry-owned dialect id `step:unknown`.

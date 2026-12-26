@@ -3,18 +3,32 @@
 
 use std::collections::BTreeMap;
 
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::{
     appearance::AppearanceTarget,
+    display::DisplayIndex,
     geometry::{CurveGeometry, SolvedCurveGeometry},
     report::loss::LossNote,
     schema::EntityKind,
+    tessellation::MeshProperty,
     CadIr,
 };
 
+fn unwritten_face_bindings(ir: &CadIr) -> Vec<&str> {
+    let display = DisplayIndex::of(ir);
+    ir.model
+        .appearance_bindings
+        .iter()
+        .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)))
+        .filter(|binding| !display.shows(binding))
+        .map(|binding| binding.id.as_str())
+        .collect()
+}
+
 pub(super) fn losses(ir: &CadIr, regenerated_brep: bool) -> Vec<LossNote> {
     let unwritten_bindings = if regenerated_brep {
-        super::face_colors_and_unwritten_bindings(ir).1
+        unwritten_face_bindings(ir)
     } else {
         Vec::new()
     };
@@ -141,56 +155,50 @@ pub(super) fn losses(ir: &CadIr, regenerated_brep: bool) -> Vec<LossNote> {
         SldprtLossCode::WriterTessellationMetadataOmitted,
         "tessellation face binding",
     );
-    charge(
-        ir.model
-            .tessellations
-            .iter()
-            .filter(|mesh| mesh.chordal_deflection().is_some())
-            .count(),
-        SldprtLossCode::WriterTessellationMetadataOmitted,
-        "tessellation chordal deflection",
-    );
-    charge(
-        ir.model
-            .tessellations
-            .iter()
-            .map(|mesh| mesh.triangle_groups().len())
-            .sum(),
-        SldprtLossCode::WriterTessellationMetadataOmitted,
-        "tessellation triangle group",
-    );
-    charge(
-        ir.model
-            .tessellations
-            .iter()
-            .map(|mesh| mesh.texture_assignments().len())
-            .sum(),
-        SldprtLossCode::WriterTessellationMetadataOmitted,
-        "tessellation texture assignment",
-    );
-    charge(
-        ir.model
-            .tessellations
-            .iter()
-            .map(|mesh| mesh.texture_coordinates().len())
-            .sum(),
-        SldprtLossCode::WriterTessellationMetadataOmitted,
-        "tessellation texture coordinate set",
-    );
-    charge(
-        ir.model
-            .tessellations
-            .iter()
-            .map(|mesh| mesh.feature_edges().len())
-            .sum(),
-        SldprtLossCode::WriterTessellationMetadataOmitted,
-        "tessellation feature edge",
-    );
+    let mut unwritten_properties = BTreeMap::new();
+    for mesh in &ir.model.tessellations {
+        for property in mesh.stated_properties() {
+            let (count, record) = match property {
+                MeshProperty::ChordalDeflection => (1, "tessellation chordal deflection"),
+                MeshProperty::FeatureEdges => {
+                    (mesh.feature_edges().len(), "tessellation feature edge")
+                }
+                MeshProperty::TriangleGroups => {
+                    (mesh.triangle_groups().len(), "tessellation triangle group")
+                }
+                MeshProperty::TextureAssignments => (
+                    mesh.texture_assignments().len(),
+                    "tessellation texture assignment",
+                ),
+                MeshProperty::TextureCoordinates => (
+                    mesh.texture_coordinates().len(),
+                    "tessellation texture coordinate set",
+                ),
+                MeshProperty::Colors => (1, "tessellation colour set"),
+                MeshProperty::SourceObject
+                | MeshProperty::Strips
+                | MeshProperty::CornerNormals
+                | MeshProperty::Channels => continue,
+            };
+            unwritten_properties
+                .entry(property)
+                .or_insert((0, record))
+                .0 += count;
+        }
+    }
+    for (count, record) in unwritten_properties.into_values() {
+        charge(
+            count,
+            SldprtLossCode::WriterTessellationMetadataOmitted,
+            record,
+        );
+    }
     if !unwritten_bindings.is_empty() {
         losses.push(
             SldprtLossCode::WriterAppearanceBindingsOmitted.note(format!(
-                "{} face appearance binding(s) state no colour, or a colour other than the one \
-             the face already has; the face is written with that one: {}",
+                "{} face appearance binding(s) state no colour, a colour other than the one the \
+             face shows, or the colour of one instance or state; the face is written with the \
+             one it shows: {}",
                 unwritten_bindings.len(),
                 unwritten_bindings.join(", ")
             )),
@@ -199,57 +207,31 @@ pub(super) fn losses(ir: &CadIr, regenerated_brep: bool) -> Vec<LossNote> {
     losses
 }
 
-/// Why the semantic exporter did not write one metadata attribute.
-///
-/// The order is the order of the loss notes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Unwritten {
-    /// A position states no value.
     NoValue,
-    /// The attribute is attached to a part element; SLDPRT metadata records
-    /// belong to the document.
     EntityTarget,
-    /// No SLDPRT metadata record has the attribute's name.
     UnknownName,
-    /// A value has a type, count or range its record cannot hold.
     Unrepresentable,
     /// An integer is wider than its record's 32-bit field (§3.4,
     /// `export:value.unwritable`).
     TooWide,
-    /// The exporter cannot add, regenerate or edit this record in place.
     NoSerializer,
-    /// The attribute's retained source position does not hold its record.
     RetainedMismatch,
-    /// A saved property the exporter cannot serialize; its carrier is
-    /// written as stored, or no carrier row is written.
     SavedProperty,
-    /// A retained record the document no longer states; its bytes are kept.
     Removed,
-    /// The record's retained member is written as stored: the source holds
-    /// it in more than one member, unnamed, or with bytes its envelope
-    /// member does not hold.
     OwnerCarried,
-    /// The source fidelity holds no bytes of the record's member.
     OwnerUnavailable,
-    /// The record's member is generated from other records, which replace
-    /// the patched member.
     OwnerRegenerated,
 }
 
-/// What the output holds for one attribute the semantic exporter did not
-/// write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Held {
-    /// The record as the source file stores it: the attribute's edit is
-    /// dropped (`export:edit.dropped`).
     Source,
-    /// No record: the attribute was added, or its record is generated
-    /// (`writer.attributes-omitted`).
     Nothing,
 }
 
 impl Unwritten {
-    /// What the attributes state.
     fn stated(self) -> &'static str {
         match self {
             Self::NoValue => "state a null value",
@@ -284,7 +266,6 @@ impl Unwritten {
         }
     }
 
-    /// What the exporter wrote instead.
     fn instead(self, held: Held) -> &'static str {
         match (self, held) {
             (Self::SavedProperty, Held::Source) => {
@@ -302,8 +283,6 @@ impl Unwritten {
     }
 }
 
-/// The metadata attributes one semantic write did not write, by id. The
-/// first reason recorded for an id is kept.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct UnwrittenAttributes(BTreeMap<String, (Unwritten, Held)>);
 
@@ -321,9 +300,6 @@ impl UnwrittenAttributes {
         self.0.get(id).map(|(reason, _)| *reason)
     }
 
-    /// One note per reason and holding: `export:edit.dropped` naming every
-    /// record kept as the source stored it, and `WriterAttributesOmitted`
-    /// naming the attributes with no record.
     pub(crate) fn notes(&self) -> Vec<LossNote> {
         let mut grouped = BTreeMap::<(Held, Unwritten), Vec<&str>>::new();
         for (id, (reason, held)) in &self.0 {

@@ -1,0 +1,331 @@
+// SPDX-License-Identifier: Apache-2.0
+//! User coordinate systems (`CLSID_JMCoordinateSystem`, `docs/formats/solidedge.md` §8.2).
+
+use std::collections::BTreeMap;
+
+use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::Unstated;
+
+use crate::assembly::placement;
+use crate::extents::{scalar_object, typed_one_slot};
+use crate::features::{feature_id, feature_indices, Kind, Listed};
+use crate::loss::SolidEdgeLossCode;
+use crate::proxy::counted_name_end;
+use crate::psm::{Cluster, Object, TypeTable};
+
+pub(crate) const CSYS_CLASS: &str = "CLSID_JMCoordinateSystem";
+const CSYS_FUNCTION: &[u8] = b"JMCoordinateSystemAssocFunction\0";
+/// Offset of the 13-`f64` world transform (`R` row-major, `t` metres, `1.0`) (§8.2).
+const TRANSFORM_OFFSET: usize = 1727;
+const ORIGIN_OFFSET: usize = TRANSFORM_OFFSET + 9 * 8;
+const ONE_OFFSET: usize = TRANSFORM_OFFSET + 12 * 8;
+const ANGLE_OFFSETS: [(usize, &str); 3] = [
+    (68, "csys-angle-x"),
+    (96, "csys-angle-y"),
+    (124, "csys-angle-z"),
+];
+const OFFSET_OFFSETS: [(usize, &str); 3] = [
+    (152, "csys-offset-x"),
+    (180, "csys-offset-y"),
+    (208, "csys-offset-z"),
+];
+const MODE_OFFSET: usize = 236;
+const PARENT_OFFSET: usize = 516;
+const SLOT_HEADER_BYTES: usize = 8;
+
+/// Read the right-handed orthonormal world frame at offset 1727, in millimetres.
+pub(crate) fn frame(object: &Object<'_>) -> Result<Construction<kinds::Frame>, String> {
+    let stored = placement(object.bytes, TRANSFORM_OFFSET, ORIGIN_OFFSET, ONE_OFFSET)?;
+    let resolved = FrameValue::from_transform(&stored)
+        .and_then(
+            |FrameValue {
+                 origin,
+                 x_axis,
+                 z_axis,
+                 ..
+             }| {
+                let x_axis = z_axis.perpendicular_direction(*x_axis.as_raw())?;
+                FrameValue::from_axes(origin, z_axis, x_axis)
+            },
+        )
+        .ok_or("the rotation has no axes")?;
+    Ok(Construction::<kinds::Frame> {
+        resolved: Some(resolved),
+        ..Construction::default()
+    })
+}
+
+fn slot_target_after(bytes: &[u8], end: usize, rel: usize) -> Option<u32> {
+    let header_at = end.checked_add(rel)?.checked_sub(SLOT_HEADER_BYTES)?;
+    typed_one_slot(bytes, header_at)
+}
+
+fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, object: &Object<'_>) -> NativeOptions {
+    let mut options = NativeOptions::new();
+    let Some(end) = counted_name_end(object.bytes, CSYS_FUNCTION) else {
+        return options;
+    };
+    let key = |name| CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name);
+    for (rel, name) in ANGLE_OFFSETS.into_iter().chain(OFFSET_OFFSETS) {
+        if let Some(value) = slot_target_after(object.bytes, end, rel)
+            .and_then(|id| scalar_object(cluster, types, id))
+            .and_then(FiniteReal::new)
+        {
+            if let Some(key) = key(name) {
+                options.insert(key, NativeOption::Real(Dimension::Literal(value)));
+            }
+        }
+    }
+    if let Some(mode) = slot_target_after(object.bytes, end, MODE_OFFSET)
+        .and_then(|id| scalar_object(cluster, types, id))
+        .and_then(FiniteReal::new)
+    {
+        if let Some(key) = key("csys-mode") {
+            options.insert(key, NativeOption::Real(Dimension::Literal(mode)));
+        }
+    }
+    if let Some(parent) = slot_target_after(object.bytes, end, PARENT_OFFSET).filter(|&id| id != 0)
+    {
+        if let Some(key) = key("csys-parent-object") {
+            options.insert(
+                key,
+                NativeOption::Integer(Dimension::Literal(i64::from(parent))),
+            );
+        }
+    }
+    options
+}
+
+pub(crate) fn project(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    let feature_indices = feature_indices(&ir.design.features);
+    for entry in listed {
+        if !matches!(&entry.kind, Kind::Other(class) if class == CSYS_CLASS) {
+            continue;
+        }
+        let Some(feature) = feature_indices
+            .get(&feature_id(entry.object))
+            .and_then(|&index| ir.design.features.get_mut(index))
+        else {
+            continue;
+        };
+        let Some(object) = cluster.object(entry.object) else {
+            feature.unstated = Some(Unstated::Members);
+            losses.push(SolidEdgeLossCode::FeatureCsysUnread.note(format!(
+                "coordinate system {:#x}: object is absent",
+                entry.object
+            )));
+            continue;
+        };
+        let native_options = stored_options(cluster, types, &object);
+        match frame(&object) {
+            Ok(built) => {
+                feature.definition.operation = FeatureOperation::Datum(Box::new(Datum {
+                    element: DatumElement::Frame(built),
+                    link: None,
+                    native_options,
+                    source_settings: BTreeMap::new(),
+                }));
+                losses.push(
+                    SolidEdgeLossCode::FeatureCsysConstructionAssumed.note(format!(
+                        "coordinate system {:#x} is stated at its stored world frame and does not \
+                     follow its parent",
+                        entry.object
+                    )),
+                );
+            }
+            Err(reason) => {
+                if let Some(kind) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), CSYS_CLASS)
+                {
+                    feature.definition.operation = FeatureOperation::Native {
+                        kind,
+                        marker: None,
+                        native_options,
+                        source_settings: BTreeMap::new(),
+                    };
+                }
+                feature.unstated = Some(Unstated::Members);
+                losses.push(
+                    SolidEdgeLossCode::FeatureCsysUnread
+                        .note(format!("coordinate system {:#x}: {reason}", entry.object)),
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use crate::extents::{DOUBLE_CLASS, MARK_REF, TAG_ONE};
+    use crate::psm::SpaceMap;
+    use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+
+    fn write_f64(bytes: &mut [u8], at: usize, value: f64) {
+        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn write_slot(bytes: &mut [u8], target_at: usize, target: u32) {
+        bytes[target_at - 8..target_at - 4].copy_from_slice(&TAG_ONE.to_le_bytes());
+        bytes[target_at - 4..target_at].copy_from_slice(&MARK_REF.to_le_bytes());
+        bytes[target_at..target_at + 4].copy_from_slice(&target.to_le_bytes());
+    }
+
+    fn csys_bytes(axes: [[f64; 3]; 3], origin_m: [f64; 3], one: f64) -> Vec<u8> {
+        let mut bytes = vec![0_u8; 1838];
+        let name_at = 200;
+        bytes[name_at..name_at + 4]
+            .copy_from_slice(&u32::try_from(CSYS_FUNCTION.len()).unwrap().to_le_bytes());
+        bytes[name_at + 4..name_at + 4 + CSYS_FUNCTION.len()].copy_from_slice(CSYS_FUNCTION);
+        let end = name_at + 4 + CSYS_FUNCTION.len();
+        write_slot(&mut bytes, end + 68, 20);
+        write_slot(&mut bytes, end + 152, 21);
+        write_slot(&mut bytes, end + 236, 22);
+        write_slot(&mut bytes, end + 516, 30);
+        for (row, axis) in axes.into_iter().enumerate() {
+            for (col, val) in axis.into_iter().enumerate() {
+                write_f64(&mut bytes, TRANSFORM_OFFSET + row * 24 + col * 8, val);
+            }
+        }
+        for (idx, val) in origin_m.into_iter().enumerate() {
+            write_f64(&mut bytes, ORIGIN_OFFSET + idx * 8, val);
+        }
+        write_f64(&mut bytes, ONE_OFFSET, one);
+        bytes
+    }
+
+    #[test]
+    fn valid_csys_reads_right_handed_frame_in_mm_and_retains_parent() {
+        let raw = csys_bytes(
+            [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+            [0.01, -0.02, 0.03],
+            1.0,
+        );
+        let objects = [
+            TestObject {
+                id: 10,
+                form: 0,
+                flags: 0,
+                body: raw[8..].to_vec(),
+            },
+            TestObject {
+                id: 20,
+                form: 1,
+                flags: 0,
+                body: std::f64::consts::FRAC_PI_2.to_le_bytes().to_vec(),
+            },
+            TestObject {
+                id: 21,
+                form: 1,
+                flags: 0,
+                body: 0.01_f64.to_le_bytes().to_vec(),
+            },
+            TestObject {
+                id: 22,
+                form: 1,
+                flags: 0,
+                body: 2.0_f64.to_le_bytes().to_vec(),
+            },
+        ];
+        let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
+        let map = SpaceMap::parse(&map_bytes).unwrap();
+        let maps = [(0, map)];
+        let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+        let types = TypeTable::parse(&type_table(&[CSYS_CLASS, DOUBLE_CLASS], &[])).unwrap();
+        let listed = [Listed {
+            object: 10,
+            kind: Kind::Other(CSYS_CLASS.to_owned()),
+            suppressed: None,
+        }];
+        let mut ir = CadIr::empty();
+        ir.design
+            .features
+            .push(cadmpeg_ir::design::feature::Feature {
+                id: feature_id(10),
+                name: None,
+                suppressed: None,
+                definition: cadmpeg_ir::design::feature::FeatureDefinition {
+                    operation: FeatureOperation::unresolved(
+                        cadmpeg_ir::design::feature::OperationFamily::Datum,
+                    ),
+                    assembly: None,
+                    refine: None,
+                    fuzzy_tolerance: None,
+                },
+                placement: None,
+                component: None,
+                driven_by: None,
+                unstated: None,
+                native_ref: None,
+            });
+        let mut losses = Vec::new();
+        project(&cluster, &types, &listed, &mut ir, &mut losses);
+        let FeatureOperation::Datum(datum) = &ir.design.features[0].definition.operation else {
+            panic!("expected Datum");
+        };
+        let DatumElement::Frame(built) = &datum.element else {
+            panic!("expected Frame");
+        };
+        let resolved = built.resolved.as_ref().unwrap();
+        assert_eq!(
+            resolved.origin,
+            FinitePoint3::new(Point3::new(10.0, -20.0, 30.0)).unwrap()
+        );
+        assert_eq!(
+            resolved.x_axis,
+            UnitVector3::normalized(Vector3::new(0.0, 0.0, -1.0)).unwrap()
+        );
+        assert_eq!(
+            resolved.z_axis,
+            UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        );
+        let parent_key =
+            CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "csys-parent-object").unwrap();
+        assert_eq!(
+            datum.native_options.get(&parent_key),
+            Some(&NativeOption::Integer(Dimension::Literal(30)))
+        );
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "feature.csys-construction-assumed"));
+    }
+
+    #[test]
+    fn a_rounded_rotation_gives_a_frame_that_the_document_admits() {
+        let tilt = 4.0e-7;
+        let raw = csys_bytes(
+            [[1.0, tilt, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            [0.0; 3],
+            1.0,
+        );
+        let object = Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            bytes: &raw,
+        };
+        let resolved = frame(&object).unwrap().resolved.unwrap();
+        let tolerances = cadmpeg_ir::units::Tolerances {
+            angular: cadmpeg_ir::scalar::PositiveAngle::new(1.0e-11).unwrap(),
+            ..Default::default()
+        };
+        assert!(resolved.is_orthonormal(&tolerances));
+    }
+}

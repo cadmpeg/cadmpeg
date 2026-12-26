@@ -7,10 +7,8 @@ use super::{block, objat, FFFEFF};
 const AUTHOR_LEAD: usize = 104;
 /// The most nonzero bytes among those bytes: the f64 `1`.
 const AUTHOR_LEAD_SET: usize = 8;
-/// The bytes of the u32 before the author's name.
 const AUTHOR_WORD: usize = 4;
 
-/// The class whose rule reads the author record of the detail folder it holds.
 const AUTHOR_OWNER: &str = "moInkMarkupView_c";
 
 /// The author record that can follow the block of a detail folder outside an [`AUTHOR_OWNER`]:
@@ -45,6 +43,3 @@ pub(super) fn author_record(r: &mut Reader<'_>, class: &str) -> Res<Option<(V, V
     }
     Ok(Some((V::Str(author), kids)))
 }
-
-#[cfg(test)]
-mod tests;

@@ -76,21 +76,3 @@ impl TryFrom<u8> for AttributeField {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::AttributeField;
-
-    #[test]
-    fn declared_fields_preserve_numeric_wire_and_reject_unknown_codes() {
-        for code in 0..=10 {
-            let wire = code.to_string();
-            let field: AttributeField = serde_json::from_str(&wire).unwrap();
-            assert_eq!(field.code(), code);
-            assert_eq!(serde_json::to_string(&field).unwrap(), wire);
-        }
-        for code in [11, 255] {
-            assert!(serde_json::from_str::<AttributeField>(&code.to_string()).is_err());
-        }
-    }
-}

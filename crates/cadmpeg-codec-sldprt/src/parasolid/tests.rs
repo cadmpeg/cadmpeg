@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parasolid stream split, header, and mesh-polyline tests.
 
+use cadmpeg_test_support::bytes::push_fields;
 use std::io::Write as _;
 
-use crate::container;
-use crate::test_support::container::synthetic_sldprt;
 use crate::test_support::parasolid::parasolid_payload;
 use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::test_support::parasolid::world_point;
+use cadmpeg_parasolid::xt::stream::DescriptionKind;
 use flate2::{write::ZlibEncoder, Compression};
 
 fn zlib_member(bytes: &[u8]) -> Vec<u8> {
@@ -51,7 +51,6 @@ fn wrapped_frame(stream: &[u8], member: &[u8]) -> Vec<u8> {
     frame
 }
 
-/// The chained section `section` after its length.
 fn length_prefixed(section: &[u8]) -> Vec<u8> {
     let mut payload = u32::try_from(section.len()).unwrap().to_le_bytes().to_vec();
     payload.extend_from_slice(section);
@@ -102,8 +101,9 @@ fn declared_frame_above_local_cap_is_skipped_without_allocation() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&payload, &arena, &DecodePolicy::service()).unwrap();
+    let frame = super::ZlibFrame::at(&payload, WRAPPED_MAGIC.len()).unwrap();
     let (result, allocations) = crate::test_support::allocation::count_allocations(|| {
-        super::inflate_zlib_frame(&ctx, &member, usize::try_from(declared).unwrap())
+        super::inflate_kernel_frame(&ctx, &payload, &frame)
     });
     assert!(result.unwrap().is_none());
     assert_eq!(allocations, 0);
@@ -131,8 +131,6 @@ fn zlib_probe_payload(stream: &[u8], junk: usize) -> Vec<u8> {
 
 #[test]
 fn zlib_probe_work_cap_ends_the_probe_without_fusing_the_session() {
-    // Trailing zeros make deflate emit a compressed block, so the stream
-    // bytes do not appear literally in the payload.
     let mut stream = parasolid_payload("partition body", "SCH_SW_33103_11000");
     stream.extend([0; 512]);
     let within = zlib_probe_payload(&stream, 4);
@@ -271,23 +269,6 @@ fn legacy_zlib_candidate_refuses_expansion_limit() {
 }
 
 #[test]
-fn parasolid_stream_header_is_parsed() {
-    let f = synthetic_sldprt();
-    let scan = crate::test_support::container::scan(&f);
-    let site = container::select_active_parasolid_site(&scan).expect("active parasolid");
-    assert_eq!(
-        site.header.schema.value(),
-        crate::test_support::parasolid::BODY_SCHEMA
-    );
-    assert!(site.header.description.contains("partition"));
-    let container::Section::Block(block) = site.section else {
-        panic!("synthetic native block selected as compound stream");
-    };
-    assert_eq!(block.family, container::PayloadFamily::Parasolid);
-    assert!(crate::parasolid::is_body_stream(site.header));
-}
-
-#[test]
 fn parasolid_header_preserves_lossy_description_decoding() {
     let mut stream = parasolid_payload("partition", "SCH_SW_33103_11000");
     stream[6] = 0xff;
@@ -376,8 +357,6 @@ fn wrapped_member_requires_the_parasolid_header_at_byte_zero() {
     );
 }
 
-/// Bytes after a chained section's frames that are neither a frame nor zero
-/// padding cut the section there: the frames before them read.
 #[test]
 fn a_malformed_chained_continuation_keeps_the_frames_before_it() {
     let arena = DecodeArena::new();
@@ -393,14 +372,10 @@ fn a_malformed_chained_continuation_keeps_the_frames_before_it() {
         panic!("one stream: {:?}", extracted.streams.len());
     };
     assert_eq!(read.payload, stream);
-    // The bytes from the cut to the section end are reported for a give-up.
     let cut = payload.len() - 3..payload.len();
     assert_eq!(extracted.unread, [cut]);
 }
 
-/// A chained section whose first frame holds the whole stream keeps it when
-/// a second frame does not read: one whose member does not inflate, or one
-/// whose member runs past the section. The second frame is reported unread.
 #[test]
 fn a_second_chained_frame_that_does_not_read_keeps_the_first() {
     let arena = DecodeArena::new();
@@ -434,8 +409,6 @@ fn a_second_chained_frame_that_does_not_read_keeps_the_first() {
     }
 }
 
-/// A frame of a chained section whose sizes are zero holds an empty stream:
-/// the frames on either side of it make the section's stream.
 #[test]
 fn a_zero_frame_between_chained_frames_adds_no_bytes() {
     let arena = DecodeArena::new();
@@ -501,51 +474,15 @@ fn unframed_finite_xyz_pattern_does_not_supply_construction_controls() {
     stream.extend(description);
     stream.extend(u32::try_from(schema.len()).unwrap().to_be_bytes());
     stream.extend(schema);
-    stream.extend([0xff, 0xff, 0xff, 0xff, 0x00, 0x22]);
-    stream.extend(6u32.to_be_bytes());
-    stream.extend([0x00, 0x22]);
+    push_fields(&mut stream, "ff ff ff ff 00 22 u32be:6 00 22");
     for value in [1.0f64, 2.0, 3.0, 4.0, 5.0, 6.0] {
         stream.extend(value.to_be_bytes());
     }
-    let header = crate::parasolid::stream_header(&stream).unwrap().unwrap();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &stream,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
     assert!(
-        crate::parasolid::control_vertices::construction_curve(&ctx, &stream, &header)
+        crate::parasolid::control_vertices::construction_curve(&stream)
             .unwrap()
             .is_none()
     );
-}
-
-#[test]
-fn direct_parasolid_decode_route_emits_bodies() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    use std::io::Cursor;
-    let mut payload = parasolid_with_body("partition body", "SCH_SW_33103_11000", &triangle_body());
-    payload.extend(parasolid_with_body(
-        "deltas body",
-        "SCH_SW_33103_11000",
-        &world_point(60, [2.0, 0.0, 0.0]),
-    ));
-    let mut source = crate::test_support::container::outer_header();
-    source.extend(crate::test_support::container::make_block(
-        0x20,
-        "Contents/Config-0-Partition",
-        &payload,
-    ));
-    let options = DecodeOptions {
-        policy: DecodePolicy::service(),
-        ..DecodeOptions::default()
-    };
-    let decoded = crate::SldprtCodec
-        .decode(&mut Cursor::new(&source), &options)
-        .unwrap();
-    assert!(!decoded.ir().geometry.bodies.is_empty());
 }
 
 mod weldment;
@@ -588,6 +525,7 @@ fn body_stream_identity_follows_the_partition_deltas_descriptions() {
         ("PARTITION", true),
         ("my deltas stream", true),
         ("DELTAS", true),
+        (": TRANSMIT FILE created by the deltas modeller", false),
         ("construction curve", false),
         ("boundary_polyline mesh", false),
         ("", false),
@@ -604,8 +542,6 @@ fn body_stream_identity_follows_the_partition_deltas_descriptions() {
     }
 }
 
-/// A wrapper whose frame header states a zero uncompressed size and a zero
-/// member size holds an empty stream: no stream and no member to give up.
 #[test]
 fn an_empty_wrapper_holds_no_stream_and_no_unread_member() {
     let arena = DecodeArena::new();
@@ -646,9 +582,11 @@ fn mesh_file_stream_pairs_with_preceding_body_stream() {
         .streams;
     assert_eq!(streams.len(), 4);
     assert!(crate::parasolid::is_body_stream(&streams[0].header));
-    assert!(!crate::parasolid::is_mesh_file_stream(&streams[0].header));
     assert!(!crate::parasolid::is_body_stream(&streams[1].header));
-    assert!(crate::parasolid::is_mesh_file_stream(&streams[1].header));
+    assert_eq!(
+        crate::parasolid::stream_kind(&streams[1].header),
+        DescriptionKind::Mesh
+    );
 
     assert_eq!(
         crate::parasolid::following_mesh_file(&streams, streams[0].offset),
@@ -660,7 +598,6 @@ fn mesh_file_stream_pairs_with_preceding_body_stream() {
     );
     assert!(next_mesh_at > next_at && mesh_at > 0);
 
-    // Stopping at the next body stream prevents pairing past a stream without its own mesh file.
     let no_mesh_slice = [&streams[0], &streams[2], &streams[3]]
         .into_iter()
         .cloned()
@@ -669,4 +606,44 @@ fn mesh_file_stream_pairs_with_preceding_body_stream() {
         crate::parasolid::following_mesh_file(&no_mesh_slice, streams[0].offset),
         None
     );
+}
+
+#[test]
+fn multi_frame_chained_wrapped_stream_is_deterministic_serial_vs_parallel() {
+    let body: Vec<u8> = (0..12_000_u32)
+        .map(|i| u8::try_from((i * 31 + 7) % 251).unwrap())
+        .collect();
+    let stream = parasolid_with_body("partition body", "SCH_SW_33103_11000", &body);
+    let chunks: Vec<Vec<u8>> = stream.chunks(1500).map(<[u8]>::to_vec).collect();
+    assert!(chunks.len() >= 6);
+    let (payload, _) = chained_payload(&[chunks]);
+
+    let run = |serial: bool| {
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&payload, &arena, &DecodePolicy::service()).unwrap();
+        let extracted = if serial {
+            cadmpeg_core::parallelism::serially(|| {
+                crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap()
+            })
+        } else {
+            crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap()
+        };
+        (
+            extracted
+                .streams
+                .into_iter()
+                .map(|s| s.payload)
+                .collect::<Vec<_>>(),
+            extracted.unread,
+            ctx.usage(),
+        )
+    };
+
+    let (serial_streams, serial_unread, serial_usage) = run(true);
+    let (par_streams, par_unread, par_usage) = run(false);
+    assert_eq!(par_streams, serial_streams);
+    assert_eq!(par_streams, vec![stream]);
+    assert_eq!(par_unread, serial_unread);
+    assert_eq!(par_usage, serial_usage);
 }

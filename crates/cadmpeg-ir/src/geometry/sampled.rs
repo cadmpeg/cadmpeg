@@ -33,7 +33,6 @@ fn geometry_layout_error(message: impl Into<String>) -> GeometryLayoutError {
     GeometryLayoutError::Layout(message.into())
 }
 
-/// Admit a recorded chordal deviation that is finite and non-negative.
 fn admit_chordal_deflection(
     chordal_deflection: f64,
 ) -> Result<NonNegativeReal, GeometryLayoutError> {
@@ -41,7 +40,6 @@ fn admit_chordal_deflection(
         .ok_or_else(|| geometry_layout_error("chordal_deflection must be finite and non-negative"))
 }
 
-/// Admit a stated chordal deviation. `None` is a source that records none.
 fn admit_stated_deflection(
     value: Option<f64>,
 ) -> Result<Option<NonNegativeReal>, GeometryLayoutError> {
@@ -52,7 +50,6 @@ fn layout_error(message: &'static str) -> GeometryLayoutError {
     GeometryLayoutError::Layout(message.into())
 }
 
-/// Admit polygonal-surface vertices whose every coordinate is finite.
 fn admit_finite_vertices(vertices: Vec<Point3>) -> Result<Vec<FinitePoint3>, GeometryLayoutError> {
     vertices
         .into_iter()
@@ -223,9 +220,6 @@ impl<'de> Deserialize<'de> for PolygonalSurface {
 }
 
 /// One polyline sample with the source parameter recorded at it.
-// A source states a raw parameter and point; a `PolylineCurve` holds the
-// admitted sample, whose parameter is a `FiniteReal` and whose point is a
-// `FinitePoint3`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -524,7 +518,6 @@ impl PolylineCurve {
         Ok(())
     }
 
-    /// Check point finiteness before deflection and parameter admission.
     fn admit_sample_points(samples: &PolylineSamples) -> Result<(), GeometryLayoutError> {
         Self::require_sample_count(samples.count())?;
         for index in 0..samples.count() {
@@ -539,7 +532,6 @@ impl PolylineCurve {
         Ok(())
     }
 
-    /// Convert final sample rows once after all source points pass admission.
     fn admit_sample_parameters(
         samples: PolylineSamples,
     ) -> Result<PolylineSamples<FiniteReal, FinitePoint3>, GeometryLayoutError> {

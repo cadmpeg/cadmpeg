@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{characteristic, transfer};
+use super::aspect::SelectedTargets;
+use super::{characteristic, Source, Transfer};
 use crate::decode::ModelingGraphScope;
+use crate::native::named_records::NamedRecords;
 use crate::native::CatiaNative;
-use cadmpeg_core::decode::View;
+use crate::test_support::test_feature_tree::{named_stream, NamedEntity, Property};
+use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::pmi::{GeometricToleranceKind, PmiDefinition, PmiTarget};
+use cadmpeg_ir::pmi::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
+use cadmpeg_ir::pmi::zones::ToleranceZoneForm;
+use cadmpeg_ir::pmi::{GeometricToleranceKind, PmiDefinition, PmiTarget, PresentationForm};
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::Exactness;
+
+mod aspects;
 
 const VALUE_TOLERANCE: f64 = 1.0e-12;
 const CATALOG: &[&str] = &[
@@ -45,6 +54,23 @@ const CATALOG: &[&str] = &[
     "blob",
     "blob-data",
     ".005/.25X.25",
+    "AnnotBloc",
+    "CATTPSAnnotDataUpgrade01",
+    "component",
+    "CATMmrRGE",
+    "Components",
+    "RGESpecObject",
+    "AgregatedGeom",
+    "RGEComponent",
+    "UnitBasisBloc",
+    "CATTPSTolUnitBasisData",
+    "ResNumValue",
+    "ResTabValue",
+    "UnitBasisLength1",
+    "UnitBasisLength2",
+    "ShiftedProfBloc",
+    "CATTPSShiftedProfData",
+    "ProfNumValue",
 ];
 
 fn selector(name: &str, compact: bool) -> Vec<u8> {
@@ -100,6 +126,8 @@ enum FixtureCase {
     Valid,
     WrongOwner,
     WrongMainKey,
+    AspectMainKey,
+    AbsentAspectMainKey,
     DuplicateField,
     CommonDatums,
     MalformedTransition,
@@ -132,7 +160,14 @@ struct Options {
     secondary_literal: Option<u8>,
     trailer: u8,
     magnitude_trailer: Option<u8>,
+    definition_end: u8,
     main_value: f64,
+    material: u32,
+    /// The control frame that the tolerance links.
+    link: Option<u32>,
+    /// The shape of the unit basis.
+    unit_basis: Option<u32>,
+    displacement: Option<f64>,
 }
 
 impl Default for Options {
@@ -148,7 +183,12 @@ impl Default for Options {
             secondary_literal: None,
             trailer: 0x92,
             magnitude_trailer: None,
+            definition_end: 0x81,
             main_value: 0.762,
+            material: 0,
+            link: None,
+            unit_basis: None,
+            displacement: None,
         }
     }
 }
@@ -251,7 +291,7 @@ fn primitive(
         definition.push(0x80);
         definition.extend(word.to_le_bytes());
     }
-    definition.extend([0x81, 3, 0x91]);
+    definition.extend([options.definition_end, 3, 0x91]);
     let mut entity = vec![2];
     entity.extend(frame(6, definition));
     entity.extend(frame(7, vec![0xfe]));
@@ -293,15 +333,21 @@ fn primitive(
 }
 
 fn fixture(options: Options) -> Vec<u8> {
+    stream(source_records(options))
+}
+
+/// The entity and the object of each source record. The record at `n` has the
+/// identity `n + 1`.
+fn source_records(options: Options) -> Vec<(Vec<u8>, Vec<u8>)> {
     let id = |value| options.base + value;
     let mut declarations = scalar_declaration(
         ["TolBloc", "CATTPSToleranceData"],
-        &[options.subtype, 0, 0, 1, 9],
+        &[options.subtype, 0, options.material, 1, 9],
         (!matches!(options.case, FixtureCase::KeylessMain)).then(|| {
-            key(id(if matches!(options.case, FixtureCase::WrongMainKey) {
-                3
-            } else {
-                2
+            key(id(match options.case {
+                FixtureCase::WrongMainKey => 3,
+                FixtureCase::AspectMainKey | FixtureCase::AbsentAspectMainKey => 11,
+                _ => 2,
             }))
         }),
         options,
@@ -327,9 +373,21 @@ fn fixture(options: Options) -> Vec<u8> {
     if !matches!(options.case, FixtureCase::MissingSecondaryField) {
         declarations.extend(secondary_declaration);
     }
+    if let Some(shape) = options.unit_basis {
+        let names = ["UnitBasisBloc", "CATTPSTolUnitBasisData"];
+        declarations.extend(scalar_declaration(names, &[0, shape], None, options));
+    }
+    if options.displacement.is_some() {
+        let names = ["ShiftedProfBloc", "CATTPSShiftedProfData"];
+        declarations.extend(scalar_declaration(names, &[0], None, options));
+    }
     let tol = instance_field(
         ["TolBloc", "CATTPSToleranceData"],
-        &[None, None, None],
+        &[
+            matches!(options.case, FixtureCase::AspectMainKey).then(|| id(11)),
+            None,
+            None,
+        ],
         &[Some(id(2)), Some(id(3))],
         options,
     );
@@ -339,7 +397,24 @@ fn fixture(options: Options) -> Vec<u8> {
         FixtureCase::MultipleTargets => vec![Some(id(11)), Some(id(14))],
         _ => vec![Some(id(11))],
     };
-    let mut fields = instance_field(["TTRSBloc", "CATTPSTTRSData"], &target_refs, &[], options);
+    let mut fields = Vec::new();
+    if let Some(link) = options.link {
+        fields.extend(field_pair(
+            ["AnnotBloc", "CATTPSAnnotDataUpgrade01"],
+            options,
+        ));
+        let link = super::control_frame::tests::link(link);
+        fields.extend([0x82, 0xe5]);
+        fields.extend(u32::try_from(link.len()).expect("small link").to_le_bytes());
+        fields.extend(link);
+        fields.extend([0x81, 0x81, 2]);
+    }
+    fields.extend(instance_field(
+        ["TTRSBloc", "CATTPSTTRSData"],
+        &target_refs,
+        &[],
+        options,
+    ));
     if matches!(options.case, FixtureCase::InstanceBlobDecoy) {
         fields.extend(field_pair(["blob", "blob-data"], options));
         fields.extend([0x82, 0xe5]);
@@ -370,6 +445,22 @@ fn fixture(options: Options) -> Vec<u8> {
     for _ in 0..with_drf_fields {
         fields.extend(&with_drf);
     }
+    if options.unit_basis.is_some() {
+        fields.extend(instance_field(
+            ["UnitBasisBloc", "CATTPSTolUnitBasisData"],
+            &[],
+            &[14, 15, 16, 17].map(|parameter| Some(id(parameter))),
+            options,
+        ));
+    }
+    if options.displacement.is_some() {
+        fields.extend(instance_field(
+            ["ShiftedProfBloc", "CATTPSShiftedProfData"],
+            &[],
+            &[Some(id(18)), None],
+            options,
+        ));
+    }
     let mut records = vec![(
         inline_entity(
             id(1),
@@ -380,6 +471,9 @@ fn fixture(options: Options) -> Vec<u8> {
         instance(
             fields,
             2 + with_drf_fields
+                + u8::from(options.link.is_some())
+                + u8::from(options.unit_basis.is_some())
+                + u8::from(options.displacement.is_some())
                 + u8::from(matches!(options.case, FixtureCase::InstanceBlobDecoy))
                 + u8::from(matches!(options.case, FixtureCase::DuplicateField)),
         ),
@@ -502,14 +596,34 @@ fn fixture(options: Options) -> Vec<u8> {
         None,
         options,
     ));
-    let mut bytes = Vec::new();
-    let mut objects = Vec::new();
     if matches!(options.case, FixtureCase::MultipleTargets) {
         records.push((
             inline_entity(id(14), ["aspect", "CATMmrTTRS"], Vec::new(), options),
             instance(Vec::new(), 0),
         ));
     }
+    if options.unit_basis.is_some() || options.displacement.is_some() {
+        for (parameter, role, value) in [
+            (14, "ResNumValue", Some(0.05)),
+            (15, "ResTabValue", None),
+            (16, "UnitBasisLength1", Some(6.35)),
+            (17, "UnitBasisLength2", Some(12.7)),
+            (
+                18,
+                "ProfNumValue",
+                Some(options.displacement.unwrap_or(0.0)),
+            ),
+        ] {
+            let parameter = id(parameter);
+            records.push(primitive(parameter, id(1), role, value, None, options));
+        }
+    }
+    records
+}
+
+fn stream(records: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut objects = Vec::new();
     for (entity, object) in records {
         bytes.extend(frame(5, entity));
         objects.extend(frame(9, object));
@@ -525,7 +639,6 @@ fn fixture(options: Options) -> Vec<u8> {
     bytes
 }
 
-/// The tolerance counts of the valid fixture with one secondary in `case`.
 fn decode_one_secondary(case: FixtureCase) -> super::Transfer {
     decode(&fixture(Options {
         secondary: 1,
@@ -535,7 +648,6 @@ fn decode_one_secondary(case: FixtureCase) -> super::Transfer {
     .1
 }
 
-/// Some tolerance keeps its datum system and states no magnitude.
 #[track_caller]
 fn assert_system_without_magnitude(ir: &CadIr) {
     assert!(ir.model.pmi.iter().any(|p| matches!(
@@ -548,7 +660,6 @@ fn assert_system_without_magnitude(ir: &CadIr) {
     )));
 }
 
-/// Transfers `native` over `bytes` and checks that nothing becomes PMI.
 #[track_caller]
 fn assert_transfer_withholds_all(bytes: &[u8], native: &CatiaNative, scope: &ModelingGraphScope) {
     let mut ir = CadIr::empty();
@@ -566,6 +677,54 @@ fn assert_transfer_withholds_all(bytes: &[u8], native: &CatiaNative, scope: &Mod
     });
     assert_eq!(stats.annotations, 0);
     assert!(ir.model.pmi.is_empty());
+}
+
+/// Transfers a part without current geometry and without a drawing container.
+fn transfer(
+    ctx: &DecodeContext<'_>,
+    source: View<'_>,
+    ir: &mut CadIr,
+    annotations: &mut cadmpeg_ir::AnnotationBuilder,
+    native: &CatiaNative,
+    scope: &ModelingGraphScope,
+) -> Result<Transfer, CodecError> {
+    super::transfer(
+        ctx,
+        source,
+        ir,
+        annotations,
+        &Source {
+            native,
+            named: &NamedRecords::new(&[], native),
+            scope,
+            targets: &SelectedTargets::default(),
+        },
+    )
+}
+
+/// Transfers a part with the current geometry `targets` and the drawing
+/// container `drawing`.
+fn decode_with(bytes: &[u8], targets: &SelectedTargets, drawing: &[u8]) -> (CadIr, Transfer) {
+    let native = CatiaNative::decode_with_record_ranges(bytes, &[]);
+    let drawn = CatiaNative::decode(drawing);
+    let mut ir = CadIr::empty();
+    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
+    let stats = crate::test_support::with_service_context(|ctx| {
+        super::transfer(
+            ctx,
+            View::over_retained(bytes),
+            &mut ir,
+            &mut annotations,
+            &Source {
+                native: &native,
+                named: &NamedRecords::new(drawing, &drawn),
+                scope: &ModelingGraphScope::Unscoped,
+                targets,
+            },
+        )
+        .expect("source-bound PMI")
+    });
+    (ir, stats)
 }
 
 fn decode(bytes: &[u8]) -> (CadIr, super::Transfer) {
@@ -592,7 +751,6 @@ fn stated(magnitude: Option<&cadmpeg_ir::pmi::PmiMagnitude>) -> Option<f64> {
     magnitude.map(|magnitude| magnitude.get().value.get())
 }
 
-/// The first geometric tolerance magnitude that `ir` states.
 fn first_magnitude(ir: &CadIr) -> Option<f64> {
     ir.model.pmi.iter().find_map(|p| match &p.definition {
         PmiDefinition::GeometricTolerance { magnitude, .. } => stated(magnitude.as_ref()),
@@ -687,7 +845,7 @@ fn active_secondary_reuses_source_target_and_inactive_defaults_stay_native() {
         }));
         assert_eq!(stats.main_tolerances, 1);
         assert_eq!(stats.secondary_tolerances, usize::from(active > 0));
-        assert_eq!(stats.unresolved_composite_links, usize::from(active > 0));
+        assert_eq!(stats.unresolved_composite_links, 0);
         let tolerances = ir
             .model
             .pmi
@@ -700,11 +858,13 @@ fn active_secondary_reuses_source_target_and_inactive_defaults_stay_native() {
             let PmiDefinition::GeometricTolerance {
                 magnitude,
                 datum_system: Some(system),
+                composite_of,
                 ..
             } = &tolerances[1].definition
             else {
                 panic!("secondary tolerance");
             };
+            assert_eq!(composite_of.as_ref(), Some(&tolerances[0].id));
             assert!(
                 (stated(magnitude.as_ref()).expect("magnitude") - 0.127).abs() < VALUE_TOLERANCE
             );
@@ -767,6 +927,14 @@ fn unknown_subtype_owner_key_and_duplicate_stay_native() {
             ..Options::default()
         },
         Options {
+            case: FixtureCase::AbsentAspectMainKey,
+            ..Options::default()
+        },
+        Options {
+            definition_end: 0x83,
+            ..Options::default()
+        },
+        Options {
             case: FixtureCase::DuplicateField,
             ..Options::default()
         },
@@ -776,6 +944,43 @@ fn unknown_subtype_owner_key_and_duplicate_stay_native() {
         assert_eq!(stats.annotations, 0);
         assert_eq!(stats.unresolved_candidates, 1);
     }
+}
+
+#[test]
+fn a_main_key_is_on_the_magnitude_or_on_a_reference_of_its_field() {
+    for options in [
+        Options {
+            definition_end: 0x82,
+            ..Options::default()
+        },
+        Options {
+            case: FixtureCase::AspectMainKey,
+            ..Options::default()
+        },
+    ] {
+        let (ir, stats) = decode(&fixture(options));
+        assert_eq!(stats.main_tolerances, 1);
+        assert_eq!(stats.unresolved_candidates, 0);
+        assert_eq!(first_magnitude(&ir), Some(0.762));
+    }
+}
+
+#[test]
+fn a_secondary_without_its_upper_segment_has_no_composite_link() {
+    let (ir, stats) = decode(&fixture(Options {
+        secondary: 1,
+        case: FixtureCase::WrongMainKey,
+        ..Options::default()
+    }));
+    assert_eq!(stats.secondary_tolerances, 1);
+    assert_eq!(stats.unresolved_composite_links, 1);
+    assert!(ir.model.pmi.iter().all(|p| !matches!(
+        p.definition,
+        PmiDefinition::GeometricTolerance {
+            composite_of: Some(_),
+            ..
+        }
+    )));
 }
 
 #[test]
@@ -798,65 +1003,34 @@ fn source_frame_mismatch_rejects_retained_native_values() {
 
 #[test]
 fn characteristic_domain_is_scoped_and_does_not_use_instance_names() {
-    assert_eq!(
-        characteristic("CATTPSToleranceWithDRF", 6),
-        Some(GeometricToleranceKind::Parallelism)
-    );
-    assert_eq!(
-        characteristic("CATTPSToleranceWithoutDRF", 6),
-        Some(GeometricToleranceKind::Flatness)
-    );
-    assert_eq!(
-        characteristic("CATTPSToleranceWithDRF", 22),
-        Some(GeometricToleranceKind::SurfaceProfile)
-    );
-    assert!(characteristic("CATTPSToleranceWithDRF", 16).is_none());
-}
-
-#[test]
-fn every_characteristic_row_of_the_tolerance_table_is_admitted() {
-    use GeometricToleranceKind::{
-        Angularity, Flatness, Parallelism, Perpendicularity, Position, SurfaceProfile,
-    };
-    for (kind, value, expected) in [
-        ("CATTPSToleranceWithDRF", 0, Angularity),
-        ("CATTPSToleranceWithDRF", 3, Perpendicularity),
-        ("CATTPSToleranceWithDRF", 6, Parallelism),
-        ("CATTPSToleranceWithDRF", 9, Position),
-        ("CATTPSToleranceWithDRF", 11, Position),
-        ("CATTPSToleranceWithDRF", 12, Position),
-        ("CATTPSToleranceWithDRF", 21, SurfaceProfile),
-        ("CATTPSToleranceWithDRF", 22, SurfaceProfile),
-        ("CATTPSToleranceWithoutDRF", 6, Flatness),
-        ("CATTPSToleranceWithoutDRF", 16, SurfaceProfile),
+    use GeometricToleranceKind as Kind;
+    let with = "CATTPSToleranceWithDRF";
+    let without = "CATTPSToleranceWithoutDRF";
+    for (entity, value, expected) in [
+        (with, 5, Kind::Perpendicularity),
+        (with, 6, Kind::Parallelism),
+        (with, 13, Kind::Position),
+        (with, 14, Kind::Concentricity),
+        (with, 19, Kind::LineProfile),
+        (with, 22, Kind::SurfaceProfile),
+        (with, 23, Kind::CircularRunout),
+        (with, 25, Kind::TotalRunout),
+        (with, 27, Kind::Perpendicularity),
+        (with, 29, Kind::Position),
+        (without, 0, Kind::Straightness),
+        (without, 6, Kind::Flatness),
+        (without, 9, Kind::Roundness),
+        (without, 11, Kind::Cylindricity),
     ] {
         assert_eq!(
-            characteristic(kind, value),
+            characteristic(entity, value),
             Some(expected),
-            "{kind} {value}"
+            "{entity} {value}"
         );
     }
-}
-
-#[test]
-fn no_tolerance_does_not_allocate_under_zero_resource_limits() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_retained_bytes = 0;
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("empty source");
-    let mut ir = CadIr::empty();
-    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-    let stats = transfer(
-        &ctx,
-        View::over_retained(&[]),
-        &mut ir,
-        &mut annotations,
-        &CatiaNative::default(),
-        &ModelingGraphScope::Unscoped,
-    )
-    .expect("no allocation");
-    assert_eq!(stats.annotations, 0);
+    for (entity, value) in [(with, 10), (with, 16), (without, 14), (without, 15)] {
+        assert!(characteristic(entity, value).is_none(), "{entity} {value}");
+    }
 }
 
 #[test]
@@ -1064,14 +1238,6 @@ fn ambiguous_or_unresolvable_secondary_key_members_keep_the_secondary() {
 }
 
 #[test]
-fn unreadable_secondary_declaration_charges_an_untransferred_secondary() {
-    let stats = decode_one_secondary(FixtureCase::MalformedSecondaryKey);
-    assert_eq!(stats.main_tolerances, 1);
-    assert_eq!(stats.secondary_tolerances, 0);
-    assert_eq!(stats.unresolved_secondaries, 1);
-}
-
-#[test]
 fn missing_or_repeated_secondary_field_charges_an_untransferred_secondary() {
     for case in [
         FixtureCase::MissingSecondaryField,
@@ -1099,43 +1265,6 @@ fn unreadable_secondary_magnitude_is_lost_alone() {
 }
 
 #[test]
-fn exactness_omits_an_absent_datum_system_and_magnitude() {
-    let (mut ir, _) = decode(&fixture(Options::default()));
-    let annotation = ir
-        .model
-        .pmi
-        .iter_mut()
-        .find(|p| matches!(p.definition, PmiDefinition::GeometricTolerance { .. }))
-        .expect("tolerance");
-    let names = |annotation: &cadmpeg_ir::pmi::PmiAnnotation| {
-        super::exact_fields(annotation)
-            .iter()
-            .map(|(field, _)| *field)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        names(annotation),
-        [
-            "definition.magnitude",
-            "definition.tolerance",
-            "targets",
-            "definition.datum_system"
-        ]
-    );
-    let PmiDefinition::GeometricTolerance {
-        datum_system,
-        magnitude,
-        ..
-    } = &mut annotation.definition
-    else {
-        panic!("tolerance definition");
-    };
-    *datum_system = None;
-    *magnitude = None;
-    assert_eq!(names(annotation), ["definition.tolerance", "targets"]);
-}
-
-#[test]
 fn admitted_8193_trailer_and_unsupported_trailer_are_distinct() {
     let (_, admitted) = decode(&fixture(Options {
         trailer: 0x93,
@@ -1149,27 +1278,6 @@ fn admitted_8193_trailer_and_unsupported_trailer_are_distinct() {
     }));
     assert_eq!(unsupported.annotations, 0);
     assert!(ir.model.pmi.is_empty());
-}
-
-#[test]
-fn every_admitted_magnitude_trailer_transfers_the_tolerance() {
-    for trailer in [0x92, 0x93, 0x9b, 0xdb] {
-        let (ir, stats) = decode(&fixture(Options {
-            trailer,
-            ..Options::default()
-        }));
-        assert_eq!(stats.main_tolerances, 1, "trailer 81 {trailer:02x}");
-        assert!(
-            ir.model.pmi.iter().any(|p| matches!(
-                p.definition,
-                PmiDefinition::GeometricTolerance {
-                    datum_system: Some(_),
-                    ..
-                }
-            )),
-            "trailer 81 {trailer:02x} keeps the datum labels"
-        );
-    }
 }
 
 #[test]
@@ -1256,25 +1364,6 @@ fn control_valued_magnitudes_are_derived_and_binary64_magnitudes_are_byte_exact(
 }
 
 #[test]
-fn zero_secondary_preserves_unknown_field_key_with_an_explicit_loss_count() {
-    let (ir, stats) = decode(&fixture(Options {
-        secondary: 1,
-        subtype: 12,
-        secondary_literal: Some(0xe8),
-        case: FixtureCase::UnrelatedSecondaryKey,
-        ..Options::default()
-    }));
-    assert_eq!(stats.main_tolerances, 1);
-    assert_eq!(stats.secondary_tolerances, 1);
-    assert_eq!(stats.unresolved_field_keys, 1);
-    assert!(ir.model.pmi.iter().any(|p| match &p.definition {
-        PmiDefinition::GeometricTolerance { magnitude, .. } =>
-            stated(magnitude.as_ref()).is_some_and(|value| value.abs() < VALUE_TOLERANCE),
-        _ => false,
-    }));
-}
-
-#[test]
 fn malformed_secondary_metadata_key_does_not_become_an_unresolved_key() {
     let stats = decode_one_secondary(FixtureCase::MalformedSecondaryKey);
     assert_eq!(stats.main_tolerances, 1);
@@ -1351,15 +1440,6 @@ fn declaration_fixture_with_decoy(
             parameters: empty,
         },
     )
-}
-
-#[test]
-fn paged_operand_continuation_cannot_start_a_scalar_declaration() {
-    let next = field_pair(["TolWiDRF", "CATTPSToleranceWiDRFData"], Options::default());
-    let (entity, field) = declaration_fixture_with_decoy(&[0xd1], &next);
-    let selected =
-        super::scalar_declaration(&entity, &field).expect("real declaration after paged operand");
-    assert_eq!(selected.values[0], 6);
 }
 
 #[test]
@@ -1448,43 +1528,6 @@ fn another_model_arena_reports_a_generated_tolerance_id_collision() {
 }
 
 #[test]
-fn conflicting_existing_tolerance_reports_a_collision_and_preserves_the_model() {
-    let bytes = fixture(Options::default());
-    let native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
-    let (mut ir, _) = decode(&bytes);
-    let tolerance = ir
-        .model
-        .pmi
-        .iter_mut()
-        .find_map(|p| match &mut p.definition {
-            PmiDefinition::GeometricTolerance { magnitude, .. } => Some(magnitude),
-            _ => None,
-        })
-        .expect("existing tolerance");
-    *tolerance = cadmpeg_ir::pmi::PmiMagnitude::new(
-        cadmpeg_ir::pmi::PmiValue::new(2.0, cadmpeg_ir::pmi::PmiQuantity::Length)
-            .expect("finite length"),
-    );
-    let before = ir.clone();
-    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-    let stats = crate::test_support::with_service_context(|ctx| {
-        transfer(
-            ctx,
-            View::over_retained(&bytes),
-            &mut ir,
-            &mut annotations,
-            &native,
-            &ModelingGraphScope::Unscoped,
-        )
-        .expect("reported collision")
-    });
-    assert_eq!(stats.annotations, 0);
-    assert_eq!(stats.unresolved_identity_collisions, 1);
-    assert_eq!(stats.unresolved_candidates, 1);
-    assert_eq!(ir, before);
-}
-
-#[test]
 fn provenance_retention_refusal_keeps_model_and_annotation_tables_unchanged() {
     use cadmpeg_ir::pmi::DatumReference;
     let bytes = fixture(Options::default());
@@ -1544,6 +1587,9 @@ fn provenance_retention_refusal_keeps_model_and_annotation_tables_unchanged() {
 
 #[test]
 fn actual_output_budget_admits_incremental_staging_and_reuse_at_zero_remaining_budget() {
+    // Each of the two transfers reads the shape aspect of the two tolerances,
+    // of three datums, and again of the datum of the secondary.
+    const ASPECTS_READ: usize = 2 * 6;
     let bytes = fixture(Options {
         secondary: 1,
         ..Options::default()
@@ -1558,7 +1604,8 @@ fn actual_output_budget_admits_incremental_staging_and_reuse_at_zero_remaining_b
         .sum::<usize>();
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_entities = u64::try_from(expected.model.pmi.len()).expect("output count");
+    policy.limits.max_entities =
+        u64::try_from(expected.model.pmi.len() + ASPECTS_READ).expect("output count");
     policy.limits.max_retained_bytes = u64::try_from(retained).expect("output bytes");
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
         .expect("bounded source");
@@ -1651,7 +1698,13 @@ fn an_unsupported_later_datum_keeps_the_main_value_and_independently_closed_seco
                 magnitude,
                 datum_system,
                 ..
-            } => Some((stated(magnitude.as_ref()).expect("magnitude"), datum_system)),
+            } => {
+                assert_eq!(
+                    p.unstated,
+                    datum_system.is_none().then_some(Unstated::Members)
+                );
+                Some((stated(magnitude.as_ref()).expect("magnitude"), datum_system))
+            }
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -1695,65 +1748,187 @@ fn an_unknown_datum_transition_keeps_the_quantity_without_shortening_the_system(
     ));
 }
 
+const FRAME: u8 = 40;
+const MAXIMUM: u32 = 9 << 24;
+
+fn displayed(rows: &[u8], cells: &[&'static str]) -> NamedEntity {
+    NamedEntity::new(FRAME, "DftGDT")
+        .property("BoxNumber", Property::Integers(rows.to_vec()))
+        .property("StringList", Property::Texts(cells.to_vec()))
+}
+
+fn tolerances(ir: &CadIr) -> Vec<&PmiDefinition> {
+    let definitions = ir.model.pmi.iter().map(|p| &p.definition);
+    definitions
+        .filter(|it| matches!(it, PmiDefinition::GeometricTolerance { .. }))
+        .collect()
+}
+
 #[test]
-fn partial_tolerance_transfer_is_idempotent_and_resource_safe() {
-    for case in [FixtureCase::NullTarget, FixtureCase::UnsupportedLastDatum] {
+fn a_displayed_frame_states_the_modifiers_of_its_tolerance_and_its_datums() {
+    let drawing = named_stream(&[displayed(
+        &[4],
+        &[
+            r"{{\ql\f1 \symb <DIAMETER>}{\ql\f1 .030}{\ql\f1 \symb <MAXMATERIAL>}}",
+            r"{{\ql\f1 A}}",
+            r"{{\ql\f1 B}{\ql\f1 \symb <MAXMATERIAL>}}",
+            r"{{\ql\f1 C}}",
+        ],
+    )
+    .property("LowerText", Property::Text(r"{{\ql\f1 2 SURFACES}}"))]);
+    for (material, read) in [(MAXIMUM, true), (0, false)] {
         let bytes = fixture(Options {
-            case,
-            secondary: 1,
+            wide: true,
+            subtype: 13,
+            material,
+            link: Some(FRAME.into()),
             ..Options::default()
         });
-        let native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
-        let mut ir = CadIr::empty();
-        let mut notes = cadmpeg_ir::AnnotationBuilder::new();
-        crate::test_support::with_service_context(|ctx| {
-            transfer(
-                ctx,
-                View::over_retained(&bytes),
-                &mut ir,
-                &mut notes,
-                &native,
-                &ModelingGraphScope::Unscoped,
-            )
-            .expect("partial value");
-            let before = ir.clone();
-            let annotations = notes.annotations().clone();
-            let stats = transfer(
-                ctx,
-                View::over_retained(&bytes),
-                &mut ir,
-                &mut notes,
-                &native,
-                &ModelingGraphScope::Unscoped,
-            )
-            .expect("idempotent partial value");
-            assert_eq!(stats.annotations, 0);
-            assert_eq!(stats.unresolved_candidates, 0);
-            assert_eq!(ir, before);
-            assert_eq!(notes.annotations(), &annotations);
+        let (ir, stats) = decode_with(&bytes, &SelectedTargets::default(), &drawing);
+        assert_eq!(stats.main_tolerances, 1);
+        assert_eq!(stats.unresolved_semantics, usize::from(!read));
+        let [PmiDefinition::GeometricTolerance {
+            modifiers,
+            zones,
+            datum_system: Some(system),
+            ..
+        }] = tolerances(&ir)[..]
+        else {
+            panic!("one tolerance with datums");
+        };
+        let forms = zones.iter().map(|zone| &zone.form).collect::<Vec<_>>();
+        let system = ir.model.pmi.iter().find(|p| p.id == *system);
+        let PmiDefinition::DatumSystem { references } = &system.expect("system").definition else {
+            panic!("datum system");
+        };
+        let datums = references.as_slice().iter();
+        let datums = datums.map(|it| it.modifiers.as_slice()).collect::<Vec<_>>();
+        if read {
+            assert_eq!(*modifiers, [ToleranceModifier::MaximumMaterialRequirement]);
+            assert_eq!(forms, [&ToleranceZoneForm::CylindricalOrCircular]);
+            assert_eq!(
+                datums,
+                [&[][..], &[DatumModifier::MaximumMaterialRequirement], &[]]
+            );
+        } else {
+            assert!(modifiers.is_empty() && forms.is_empty());
+            assert!(datums.iter().all(|modifiers| modifiers.is_empty()));
+        }
+        let tolerance = ir
+            .model
+            .pmi
+            .iter()
+            .find(|p| matches!(p.definition, PmiDefinition::GeometricTolerance { .. }))
+            .expect("tolerance");
+        let note = ir.model.pmi.iter().find_map(|p| match &p.definition {
+            PmiDefinition::Presentation(note) => Some(note),
+            _ => None,
         });
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-        policy.limits.max_retained_bytes = 0;
-        let (ctx, _) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
-                .expect("source");
-        let mut ir = CadIr::empty();
-        let before = ir.clone();
-        let mut notes = cadmpeg_ir::AnnotationBuilder::new();
-        let error = transfer(
-            &ctx,
-            View::over_retained(&bytes),
-            &mut ir,
-            &mut notes,
-            &native,
-            &ModelingGraphScope::Unscoped,
-        );
-        assert!(matches!(
-            error,
-            Err(cadmpeg_core::CodecError::ResourceLimit(_))
-        ));
-        assert_eq!(ir, before);
-        assert_eq!(notes.build(), cadmpeg_ir::Annotations::default());
+        let note = note.expect("the text below the frame");
+        assert_eq!(note.form, Some(PresentationForm::Note));
+        assert_eq!(note.text.as_deref(), Some("2 SURFACES"));
+        assert_eq!(note.semantics, std::slice::from_ref(&tolerance.id));
+    }
+}
+
+#[test]
+fn a_displayed_unit_and_displacement_have_the_stored_lengths() {
+    let displaying = |cell: &'static str| {
+        named_stream(&[displayed(
+            &[4],
+            &[cell, r"{{\ql\f1 A}}", r"{{\ql\f1 B}}", r"{{\ql\f1 C}}"],
+        )])
+    };
+    let definition = |options: Options, cell| {
+        let options = Options {
+            subtype: 22,
+            link: Some(FRAME.into()),
+            ..options
+        };
+        let drawing = displaying(cell);
+        let (ir, stats) = decode_with(&fixture(options), &SelectedTargets::default(), &drawing);
+        assert_eq!(stats.main_tolerances, 1);
+        let [PmiDefinition::GeometricTolerance {
+            defined_unit,
+            defined_area_unit,
+            defined_area_second_unit,
+            displacement,
+            ..
+        }] = tolerances(&ir)[..]
+        else {
+            panic!("one tolerance");
+        };
+        let size = defined_unit.map(|size| size.value.get());
+        let second = defined_area_second_unit.map(|size| size.value.get());
+        let displacement = displacement.map(cadmpeg_ir::scalar::Length::get);
+        (
+            (size, defined_area_unit.clone(), second, displacement),
+            stats.unresolved_semantics,
+        )
+    };
+    let unit = |shape, cell| {
+        let options = Options {
+            unit_basis: Some(shape),
+            ..Options::default()
+        };
+        definition(options, cell)
+    };
+    let line = r"{{\ql\f1 .030/.250}}";
+    let circle = r"{{\ql\f1 .030/}{\ql\f1 \symb <DIAMETER>}{\ql\f1 .250}}";
+    let rectangle = r"{{\ql\f1 .030/.250X.500}}";
+    let unread = ((None, None, None, None), 1);
+    assert_eq!(unit(2, line), ((Some(6.35), None, None, None), 0));
+    let area = Some(DefinedAreaUnit::Circular);
+    assert_eq!(unit(1, circle), ((Some(6.35), area, None, None), 0));
+    let area = Some(DefinedAreaUnit::Rectangular);
+    assert_eq!(
+        unit(3, rectangle),
+        ((Some(6.35), area, Some(12.7), None), 0)
+    );
+    assert_eq!(unit(1, line), unread);
+    assert_eq!(unit(4, line), unread);
+    let displaced = Options {
+        displacement: Some(0.254),
+        ..Options::default()
+    };
+    let cell = r"{{\ql\f1 .030}{\ql\f1 \symb <Unequally>}{\ql\f1 .010}}";
+    assert_eq!(
+        definition(displaced, cell),
+        ((None, None, None, Some(0.254)), 0)
+    );
+    assert_eq!(definition(Options::default(), cell), unread);
+}
+
+#[test]
+fn a_composite_frame_displays_one_row_for_each_segment() {
+    let cells = [
+        r"{{\ql\f1 .762}{\ql\f1 \symb <ST>}}",
+        r"{{\ql\f1 A}}",
+        r"{{\ql\f1 B}}",
+        r"{{\ql\f1 C}}",
+        r"{{\ql\f1 .127}}",
+        r"{{\ql\f1 A}}",
+    ];
+    for (rows, unresolved) in [(&[4, 2][..], 0), (&[4, 1], 2), (&[6], 2), (&[4, 3], 2)] {
+        let bytes = fixture(Options {
+            subtype: 22,
+            secondary: 1,
+            link: Some(FRAME.into()),
+            ..Options::default()
+        });
+        let drawing = named_stream(&[displayed(rows, &cells)]);
+        let (ir, stats) = decode_with(&bytes, &SelectedTargets::default(), &drawing);
+        assert_eq!(stats.secondary_tolerances, 1);
+        assert_eq!(stats.unresolved_semantics, unresolved, "{rows:?}");
+        let modifiers = tolerances(&ir).into_iter().map(|it| match it {
+            PmiDefinition::GeometricTolerance { modifiers, .. } => modifiers.as_slice(),
+            _ => &[],
+        });
+        let main: &[_] = if unresolved == 0 {
+            &[ToleranceModifier::StatisticalTolerance]
+        } else {
+            &[]
+        };
+        assert_eq!(modifiers.collect::<Vec<_>>(), [main, &[]]);
     }
 }

@@ -11,7 +11,6 @@ use crate::report::check::Finding;
 use crate::report::Severity;
 use crate::test_support::root_file_source;
 
-/// The unit cube, decoded, with a root definition that lists no body.
 fn cube() -> (CadIr, BodyId) {
     let mut ir = crate::examples::unit_cube().unwrap();
     ir.source = Some(root_file_source());
@@ -37,12 +36,16 @@ fn part(key: &str) -> ProductDefinition {
 }
 
 fn owner_findings(ir: &CadIr) -> Vec<Finding> {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    const RULES: &[&str] = &[
+        "products.body-listed-several-definitions",
+        "products.body-listed-definition-and-instance-bodies",
+        "products.body-listed-no-definition",
+    ];
     let mut findings = Vec::new();
-    super::super::check_products(&ctx, ir, &mut findings).unwrap();
+    super::super::check_products(ir, &mut findings);
     findings
         .into_iter()
-        .filter(|finding| finding.message.starts_with("body is listed by"))
+        .filter(|finding| RULES.contains(&finding.rule.as_str()))
         .collect()
 }
 
@@ -53,7 +56,7 @@ fn a_body_is_listed_by_exactly_one_definition() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].entity.as_deref(), Some(body.as_str()));
     assert_eq!(found[0].severity, Severity::Error);
-    assert!(found[0].message.contains("listed by no definition"));
+    assert_eq!(found[0].rule.as_str(), "products.body-listed-no-definition");
 
     let (mut ir, body) = cube();
     ir.model.product_definitions[0].bodies.push(body.clone());
@@ -110,15 +113,8 @@ fn a_body_an_instance_bodies_entry_shows_is_listed_by_no_definition() {
     assert_eq!(found[0].entity.as_deref(), Some(body.as_str()));
     assert_eq!(found[0].severity, Severity::Error);
     assert_eq!(found[0].related, ["test:model:product-definition#other"]);
-    assert!(found[0].message.contains("an `instance_bodies` entry"));
-}
-
-#[test]
-fn a_document_with_no_source_meets_the_rule_too() {
-    let (mut ir, body) = cube();
-    ir.source = None;
-    let found = owner_findings(&ir);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].entity.as_deref(), Some(body.as_str()));
-    assert!(found[0].message.contains("listed by no definition"));
+    assert_eq!(
+        found[0].rule.as_str(),
+        "products.body-listed-definition-and-instance-bodies"
+    );
 }

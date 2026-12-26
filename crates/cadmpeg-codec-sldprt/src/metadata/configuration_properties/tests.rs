@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::metadata::saved_properties::tests::{
+    i4_value, summary_and_user_stream, text_value, typed_value, UTF8, VT_BOOL,
+};
 use crate::metadata::tests::appended;
 use crate::test_support::container::outer_header;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+use cadmpeg_test_support::ids::mint;
 
 fn xml(records: &str) -> String {
     format!(
@@ -24,13 +28,13 @@ fn member_scoped_literal_fact_does_not_invent_a_configuration_name_or_cached_val
     assert!(losses.is_empty());
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].target, AttributeTarget::Document.into());
-    assert_eq!(rows[0].name, ATTRIBUTE_NAME);
+    assert_eq!(rows[0].name, CARRIER_FACT);
     assert_eq!(
         rows[0].values,
         vec![
             Some(AttributeValue::String(MEMBER.into())),
             Some(AttributeValue::Integer(3)),
-            Some(AttributeValue::String(FMTID.into())),
+            Some(AttributeValue::String(USER_DEFINED_FMTID.into())),
             Some(AttributeValue::Integer(3)),
             Some(AttributeValue::String("Designer".into())),
             Some(AttributeValue::String("lpstr".into())),
@@ -97,7 +101,7 @@ fn physical_member_and_root_property_set_must_match() {
     }
     for wrong in [
         source.replace("config-properties", "other-properties"),
-        source.replace(FMTID, "00000000-0000-0000-0000-000000000000"),
+        source.replace(USER_DEFINED_FMTID, "00000000-0000-0000-0000-000000000000"),
         source.replace("ConfigProperties", "Properties"),
     ] {
         let (rows, _, losses) = facts(&[(MEMBER, wrong.as_bytes())]);
@@ -112,20 +116,40 @@ fn duplicate_owners_and_conflicting_record_identities_do_not_choose_a_value() {
     let (rows, _, losses) = facts(&[(MEMBER, source.as_bytes()), (MEMBER, source.as_bytes())]);
     assert!(rows.is_empty());
     assert_eq!(losses.len(), 1);
-    for records in [
-        format!("{RECORD}{RECORD}"),
-        format!("{RECORD}{}", RECORD.replace("Designer", "Other")),
-        format!("{RECORD}{}", RECORD.replace("pid=\"3\"", "pid=\"4\"")),
-        format!("{RECORD}<property name=\"\" pid=\"3\"><v:lpstr>shadow</v:lpstr></property>"),
-        RECORD.replace(
-            "propertyNameDictionaryElement name=\"Designer\" pid=\"3\"",
-            "propertyNameDictionaryElement name=\"Designer\" pid=\"4\"",
+    for (records, refused) in [
+        (format!("{RECORD}{RECORD}"), 1),
+        (
+            format!("{RECORD}{}", RECORD.replace("Designer", "Other")),
+            2,
+        ),
+        (
+            format!("{RECORD}{}", RECORD.replace("pid=\"3\"", "pid=\"4\"")),
+            1,
+        ),
+        (
+            format!("{RECORD}<property name=\"\" pid=\"3\"><v:lpstr>shadow</v:lpstr></property>"),
+            1,
+        ),
+        (
+            RECORD.replace(
+                "propertyNameDictionaryElement name=\"Designer\" pid=\"3\"",
+                "propertyNameDictionaryElement name=\"Designer\" pid=\"4\"",
+            ),
+            1,
         ),
     ] {
-        let source = xml(&records);
+        let source = xml(&format!(
+            r#"{records}<property name="Finish" pid="9"><v:lpstr>Anodized</v:lpstr></property>"#
+        ));
         let (rows, _, losses) = facts(&[(MEMBER, source.as_bytes())]);
-        assert!(rows.is_empty());
-        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            rows.iter().map(|row| &row.values[4]).collect::<Vec<_>>(),
+            [&Some(AttributeValue::String("Finish".into()))]
+        );
+        assert_eq!(losses.len(), refused);
+        assert!(losses.iter().all(
+            |loss| loss.code.local_code() == "metadata.configuration-property-alias-ambiguous"
+        ));
     }
 }
 
@@ -145,14 +169,14 @@ fn a_property_without_an_equation_attribute_transfers_its_literal() {
 fn equations_nested_values_and_unsupported_scalars_stay_opaque() {
     for record in [
         RECORD.replace("IsEquation=\"False\"", "IsEquation=\"True\""),
-        RECORD.replace("<v:lpstr>Merlin</v:lpstr>", "<v:r8>37.5</v:r8>"),
+        RECORD.replace("<v:lpstr>Merlin</v:lpstr>", "<v:cy>37.5</v:cy>"),
         RECORD.replace(
             "<v:lpstr>Merlin</v:lpstr>",
             "<v:lpstr><v:lpstr>Merlin</v:lpstr></v:lpstr>",
         ),
         RECORD.replace(
             "<v:lpstr>Merlin</v:lpstr>",
-            "<v:lpstr xml:lang=\"en\">Merlin</v:lpstr>",
+            "<v:lpstr>Merlin</v:lpstr><v:lpstr>Morgan</v:lpstr>",
         ),
     ] {
         let source = xml(&record);
@@ -165,17 +189,18 @@ fn equations_nested_values_and_unsupported_scalars_stay_opaque() {
 #[test]
 fn saved_scalar_children_transfer_their_stored_type_and_value() {
     let source = xml(
-        r#"<property name="Count" pid="3" IsEquation="False"><v:i4>37</v:i4></property><property name="Short" pid="4" IsEquation="False"><v:i2>-4</v:i2></property><property name="Flag" pid="5" IsEquation="False"><v:bool>No</v:bool></property><property name="Spaced" pid="6" IsEquation="False"><v:lpstr xml:space="preserve">  a b </v:lpstr></property>"#,
+        r#"<property name="Count" pid="3" IsEquation="False"><v:i4>37</v:i4></property><property name="Short" pid="4" IsEquation="False"><v:i2>-4</v:i2></property><property name="Flag" pid="5" IsEquation="False"><v:bool>No</v:bool></property><property name="Spaced" pid="6" IsEquation="False"><v:lpstr xml:space="preserve">  a b </v:lpstr></property><property name="Mass" pid="7" IsEquation="False"><v:r8>37.5</v:r8></property>"#,
     );
     let (rows, _, losses) = facts(&[(MEMBER, source.as_bytes())]);
     assert!(losses.is_empty());
-    assert_eq!(rows.len(), 4);
+    assert_eq!(rows.len(), 5);
     let find = |name: &str| {
         rows.iter()
             .find(|row| row.values[4] == Some(AttributeValue::String(name.into())))
             .unwrap()
     };
     for (name, kind, value) in [
+        ("Mass", "r8", AttributeValue::float(37.5).unwrap()),
         ("Count", "i4", AttributeValue::Integer(37)),
         ("Short", "i2", AttributeValue::Integer(-4)),
         ("Flag", "bool", AttributeValue::Boolean(false)),
@@ -193,9 +218,9 @@ fn saved_scalar_children_transfer_their_stored_type_and_value() {
 fn saved_compound_integers_and_booleans_transfer_their_stored_scalars() {
     let (rows, _, losses) = compound_facts(
         &["Config-2-Properties"],
-        &compound_stream(
+        &summary_and_user_stream(
             &[
-                (3, typed_value(VT_I4, &37i32.to_le_bytes())),
+                (3, i4_value(37)),
                 (4, typed_value(VT_BOOL, &(-1i16).to_le_bytes())),
             ],
             &[(3, "Count"), (4, "Flag")],
@@ -230,100 +255,18 @@ fn empty_codepage_only_namespace_is_not_a_missing_property() {
 }
 
 fn compound_payload() -> Vec<u8> {
-    compound_stream(
+    summary_and_user_stream(
         &[
-            (3, text_value("stored")),
-            (4, text_value("")),
-            (5, text_value("stale")),
-            (0x0100_0005, text_value("formula")),
+            (3, text_value("stored", UTF8)),
+            (4, text_value("", UTF8)),
+            (5, text_value("stale", UTF8)),
+            (0x0100_0005, text_value("formula", UTF8)),
         ],
         &[(3, "Designer"), (4, "Blank"), (5, "Mass")],
     )
 }
 
-const VT_I2: u16 = 2;
-const VT_I4: u16 = 3;
-const VT_BOOL: u16 = 11;
-const VT_LPSTR: u16 = 30;
-
-fn typed_value(kind: u16, payload: &[u8]) -> Vec<u8> {
-    let mut value = kind.to_le_bytes().to_vec();
-    value.extend([0, 0]);
-    value.extend(payload);
-    while !value.len().is_multiple_of(4) {
-        value.push(0);
-    }
-    value
-}
-
-fn text_value(text: &str) -> Vec<u8> {
-    let mut payload = u32::try_from(text.len() + 1)
-        .unwrap()
-        .to_le_bytes()
-        .to_vec();
-    payload.extend(text.as_bytes());
-    payload.push(0);
-    typed_value(VT_LPSTR, &payload)
-}
-
-fn compound_section(values: &[(u32, Vec<u8>)], aliases: &[(u32, &str)]) -> Vec<u8> {
-    let mut records = vec![(1, typed_value(VT_I2, &[0xe9, 0xfd]))];
-    records.extend_from_slice(values);
-    let mut dictionary = u32::try_from(aliases.len() + 1)
-        .unwrap()
-        .to_le_bytes()
-        .to_vec();
-    for (pid, text) in std::iter::once(&(0u32, "")).chain(aliases.iter()) {
-        dictionary.extend(pid.to_le_bytes());
-        dictionary.extend(u32::try_from(text.len() + 1).unwrap().to_le_bytes());
-        dictionary.extend(text.as_bytes());
-        dictionary.push(0);
-    }
-    while !dictionary.len().is_multiple_of(4) {
-        dictionary.push(0);
-    }
-    records.push((0, dictionary));
-    let mut out = vec![0; 8 + records.len() * 8];
-    out[4..8].copy_from_slice(&u32::try_from(records.len()).unwrap().to_le_bytes());
-    for (i, (pid, value)) in records.iter().enumerate() {
-        let at = u32::try_from(out.len()).unwrap();
-        out[8 + i * 8..12 + i * 8].copy_from_slice(&pid.to_le_bytes());
-        out[12 + i * 8..16 + i * 8].copy_from_slice(&at.to_le_bytes());
-        out.extend(value);
-    }
-    let size = u32::try_from(out.len()).unwrap();
-    out[..4].copy_from_slice(&size.to_le_bytes());
-    out
-}
-
-fn compound_stream(values: &[(u32, Vec<u8>)], aliases: &[(u32, &str)]) -> Vec<u8> {
-    let summary = compound_section(&[], &[]);
-    let custom = compound_section(values, aliases);
-    let mut out = vec![0; 68];
-    out[..2].copy_from_slice(&0xfffeu16.to_le_bytes());
-    out[24..28].copy_from_slice(&2u32.to_le_bytes());
-    let fmtid = [
-        0x02, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 8, 0, 0x2b, 0x2c, 0xf9, 0xae,
-    ];
-    out[28..44].copy_from_slice(&fmtid);
-    out[44..48].copy_from_slice(&68u32.to_le_bytes());
-    out[48..64].copy_from_slice(&fmtid);
-    out[48] = 5;
-    out[64..68].copy_from_slice(&u32::try_from(68 + summary.len()).unwrap().to_le_bytes());
-    out.extend(summary);
-    out.extend(custom);
-    out
-}
-
-fn compound_facts(
-    names: &[&str],
-    payload: &[u8],
-) -> (Vec<SourceAttribute>, Annotations, Vec<LossNote>) {
-    let bytes = outer_header();
-    let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
-    let mut scan = crate::container::scan(&ctx, root).unwrap();
+fn push_streams(scan: &mut ContainerScan<'_>, names: &[&str], payload: &[u8]) {
     for (i, name) in names.iter().enumerate() {
         scan.compound_streams
             .push(crate::container::CompoundStream {
@@ -337,6 +280,18 @@ fn compound_facts(
                 count_mismatch: None,
             });
     }
+}
+
+fn compound_facts(
+    names: &[&str],
+    payload: &[u8],
+) -> (Vec<SourceAttribute>, Annotations, Vec<LossNote>) {
+    let bytes = outer_header();
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
+    let mut scan = crate::container::scan(&ctx, root).unwrap();
+    push_streams(&mut scan, names, payload);
     let (mut rows, mut notes, mut losses) = (Vec::new(), Annotations::default(), Vec::new());
     let mut given_up = Vec::new();
     append(
@@ -361,9 +316,12 @@ fn legacy_compound_saved_strings_keep_physical_namespaces_and_withhold_formula_b
     assert_eq!(rows.len(), 4);
     for row in &rows {
         assert_eq!(row.target, AttributeTarget::Document.into());
-        assert_eq!(row.name, ATTRIBUTE_NAME);
+        assert_eq!(row.name, CARRIER_FACT);
         assert_ne!(row.values[4], Some(AttributeValue::String("Mass".into())));
-        assert_eq!(row.values[2], Some(AttributeValue::String(FMTID.into())));
+        assert_eq!(
+            row.values[2],
+            Some(AttributeValue::String(USER_DEFINED_FMTID.into()))
+        );
         assert_eq!(row.values[5], Some(AttributeValue::String("lpstr".into())));
         let member = if row.values[1] == Some(AttributeValue::Integer(7)) {
             "Config-7-Properties"
@@ -413,20 +371,205 @@ fn legacy_compound_carriers_require_exact_root_names_and_complete_two_set_identi
 }
 
 #[test]
-fn legacy_compound_alias_collisions_do_not_admit_an_earlier_good_value() {
-    let payload = compound_payload();
+fn legacy_compound_identifier_collisions_do_not_admit_an_earlier_good_value() {
+    let mut payload = compound_payload();
     let set = usize::try_from(u32::from_le_bytes(payload[64..68].try_into().unwrap())).unwrap();
-    let mut duplicate_pid = payload.clone();
-    duplicate_pid[set + 24..set + 28].copy_from_slice(&3u32.to_le_bytes());
-    let mut duplicate_alias_pid = payload.clone();
-    let name = duplicate_alias_pid
-        .windows(b"Blank\0".len())
-        .position(|window| window == b"Blank\0")
-        .unwrap();
-    duplicate_alias_pid[name - 8..name - 4].copy_from_slice(&3u32.to_le_bytes());
-    for bad in [duplicate_pid, duplicate_alias_pid] {
-        let (rows, _, losses) = compound_facts(&["Config-7-Properties"], &bad);
-        assert!(rows.is_empty());
-        assert_eq!(losses.len(), 1);
+    payload[set + 24..set + 28].copy_from_slice(&3u32.to_le_bytes());
+    let (rows, _, losses) = compound_facts(&["Config-7-Properties"], &payload);
+    assert!(rows.is_empty());
+    let mut codes = losses
+        .iter()
+        .map(|loss| loss.code.local_code())
+        .collect::<Vec<_>>();
+    codes.sort_unstable();
+    assert_eq!(
+        codes,
+        [
+            "metadata.configuration-property-alias-ambiguous",
+            "metadata.configuration-property-value-unsupported",
+            "metadata.configuration-property-value-unsupported",
+        ]
+    );
+}
+
+#[test]
+fn two_names_of_one_identifier_state_its_value_under_distinct_ids() {
+    let (rows, _, losses) = compound_facts(
+        &["Config-2-Properties"],
+        &summary_and_user_stream(&[(3, i4_value(37))], &[(3, "Count"), (3, "Anzahl")]),
+    );
+    assert!(losses.is_empty());
+    assert_eq!(
+        rows.iter()
+            .map(|row| (row.values[4].clone(), row.values[6].clone()))
+            .collect::<Vec<_>>(),
+        ["Anzahl", "Count"].map(|name| (
+            Some(AttributeValue::String(name.into())),
+            Some(AttributeValue::Integer(37))
+        ))
+    );
+    assert_ne!(rows[0].id, rows[1].id);
+}
+
+#[test]
+fn a_utf16_carrier_states_the_properties_of_the_utf8_one() {
+    let source = xml(RECORD);
+    let mut encoded = vec![0xff, 0xfe];
+    encoded.extend(source.encode_utf16().flat_map(u16::to_le_bytes));
+    let (expected, ..) = facts(&[(MEMBER, source.as_bytes())]);
+    let (rows, _, losses) = facts(&[(MEMBER, &encoded)]);
+    assert!(losses.is_empty());
+    assert_eq!(rows, expected);
+}
+
+fn history(stated: &[(&str, Option<&str>)]) -> FeatureHistory {
+    let configurations = stated
+        .iter()
+        .enumerate()
+        .map(|(ordinal, (name, id))| {
+            cadmpeg_core::json!({
+                "id": format!("sldprt:history:configuration#0:{ordinal}"),
+                "parent": "sldprt:history:feature-history#0",
+                "ordinal": ordinal,
+                "name": name,
+                "properties": id.map_or_else(
+                    || cadmpeg_core::json!({}),
+                    |id| cadmpeg_core::json!({ "id": id }),
+                ),
+            })
+        })
+        .collect::<Vec<_>>();
+    cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+        "id": "sldprt:history:feature-history#0",
+        "configurations": configurations,
+    }))
+    .unwrap()
+}
+
+fn owner_records(scan: &ContainerScan<'_>, history: FeatureHistory) -> Vec<(u32, String)> {
+    owners(scan, &[history])
+        .unwrap()
+        .into_iter()
+        .map(|(index, id)| (index, id.as_str().rsplit(':').next().unwrap().to_owned()))
+        .collect()
+}
+
+fn scan_of(members: &[&str]) -> Vec<u8> {
+    let mut source = outer_header();
+    for member in members {
+        source.extend(crate::test_support::container::make_block(
+            0x43,
+            member,
+            xml(RECORD).as_bytes(),
+        ));
+    }
+    source
+}
+
+#[test]
+fn the_configuration_with_the_canonical_id_owns_the_carrier() {
+    let source = scan_of(&[MEMBER, "docProps/Config-7-Properties.xml"]);
+    let scan = crate::test_support::container::scan(&source);
+    for (stated, expected) in [
+        (
+            vec![("First", Some("7")), ("Second", Some("3"))],
+            vec![(3, "1"), (7, "0")],
+        ),
+        (vec![("First", Some("03")), ("Second", Some("8"))], vec![]),
+        (vec![("First", Some("3")), ("Second", Some("3"))], vec![]),
+        (vec![("First", None)], vec![]),
+    ] {
+        let expected = expected
+            .into_iter()
+            .map(|(index, record): (u32, &str)| (index, record.to_owned()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            owner_records(&scan, history(&stated)),
+            expected,
+            "{stated:?}"
+        );
+    }
+}
+
+#[test]
+fn a_manifest_that_names_another_configuration_leaves_the_carrier_unowned() {
+    let manifest = |name: &str| {
+        format!(
+            r#"<swSolidWorks><swModel id="1" swConfigurationName="{name}" swConfigurationId="3"/><swConfiguration swName="{name}" swID="3" swModelRef="1"/></swSolidWorks>"#
+        )
+    };
+    for (name, expected) in [("First", vec![(3, "0".to_owned())]), ("Other", vec![])] {
+        let mut source = scan_of(&[MEMBER]);
+        source.extend(crate::test_support::container::make_block(
+            0x44,
+            "swXmlContents/Features",
+            manifest(name).as_bytes(),
+        ));
+        let scan = crate::test_support::container::scan(&source);
+        assert!(crate::container::has_manifest_configuration_rows(&scan));
+        assert_eq!(
+            owner_records(&scan, history(&[("First", Some("3"))])),
+            expected,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_sole_configuration_without_an_id_owns_the_sole_compound_carrier() {
+    let bytes = outer_header();
+    let payload = compound_payload();
+    for (names, stated, expected) in [
+        (
+            &["Config-0-Properties"][..],
+            &[("Default", None)][..],
+            vec![(0, "0".to_owned())],
+        ),
+        (&["Config-1-Properties"], &[("Default", None)], vec![]),
+        (
+            &["Config-0-Properties", "Config-1-Properties"],
+            &[("Default", None)],
+            vec![],
+        ),
+        (
+            &["Config-0-Properties"],
+            &[("Default", None), ("Other", None)],
+            vec![],
+        ),
+    ] {
+        let mut scan = crate::test_support::container::scan(&bytes);
+        push_streams(&mut scan, names, &payload);
+        assert_eq!(owner_records(&scan, history(stated)), expected, "{names:?}");
+    }
+}
+
+#[test]
+fn a_bound_property_has_its_own_name_and_value_on_its_configuration() {
+    let source = xml(
+        r#"<property name="Designer" pid="3"><v:lpstr>Ada</v:lpstr></property><property name="Empty" pid="4"><v:empty/></property>"#,
+    );
+    let (facts, ..) = facts(&[(MEMBER, source.as_bytes())]);
+    let mut rows = facts.clone();
+    let configuration = mint::<ConfigurationId>("sldprt:model:configuration#0:0");
+    bind(&mut rows, &BTreeMap::from([(7, configuration.clone())]));
+    assert_eq!(rows, facts);
+    bind(&mut rows, &BTreeMap::from([(3, configuration.clone())]));
+    let stated = rows
+        .iter()
+        .map(|row| (row.name.as_str(), row.values.clone()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        stated,
+        [
+            ("Designer", vec![Some(AttributeValue::String("Ada".into()))]),
+            ("Empty", vec![]),
+        ]
+    );
+    for (row, fact) in rows.iter().zip(&facts) {
+        assert_eq!(row.id, fact.id);
+        assert_eq!(
+            row.target,
+            AttributeTarget::Configuration(configuration.clone()).into()
+        );
     }
 }

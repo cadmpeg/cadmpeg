@@ -189,7 +189,6 @@ fn cacheless_law_differential_applies_elementary_functions_and_composition() {
 
 #[test]
 fn a_law_whose_derivative_has_no_value_keeps_its_value() {
-    // |x| at 0 is 0 and asin(x) at 1 is pi/2; neither has a derivative there.
     let absolute = LawExpression::Algebraic {
         operator: "ABS".into(),
         operands: vec![LawExpression::Text {
@@ -221,7 +220,6 @@ fn a_law_whose_derivative_has_no_value_keeps_its_value() {
     assert_eq!(law.derivative, Err(crate::eval::EvaluationFailure::NoValue));
 }
 
-/// A finite test parameter.
 fn finite(value: f64) -> crate::scalar::FiniteReal {
     crate::scalar::FiniteReal::new(value).unwrap()
 }
@@ -534,9 +532,6 @@ fn numerical_seventh_normalized_derivative_keeps_finite_results() {
     assert_eq!(derivative.unwrap(), Vector3::new(0.0, 2.0, 0.0));
 }
 
-/// A cacheless law-driven sweep of the x-axis profile along the vertical
-/// spine through (7, 11, 13), displaced by `first_law` along the section
-/// normal.
 pub(super) fn law_sweep_model(first_law: LawExpression) -> (CadIr, SurfaceId) {
     let profile_id = CurveId::mint("test:model:entity#profile").expect("valid identity");
     let spine_id = CurveId::mint("test:model:entity#spine").expect("valid identity");
@@ -629,8 +624,6 @@ pub(super) fn law_sweep_model(first_law: LawExpression) -> (CadIr, SurfaceId) {
 
 #[test]
 fn a_law_sweep_whose_law_overflows_reaches_no_coordinate() {
-    // exp(1000 v) at v = 1 leaves the finite range, so the section offset
-    // reaches no coordinate.
     let (ir, surface_id) = law_sweep_model(LawExpression::Algebraic {
         operator: "EXP".into(),
         operands: vec![LawExpression::Text {
@@ -667,8 +660,6 @@ fn a_law_sweep_whose_law_overflows_reaches_no_coordinate() {
 
 #[test]
 fn a_law_sweep_whose_law_derivative_has_no_value_keeps_its_point() {
-    // ABS(X) at X = 0 has the value 0 and no derivative; the section point
-    // reads the value alone and matches the sweep of the law X there.
     let (ir, surface_id) = law_sweep_model(LawExpression::Algebraic {
         operator: "ABS".into(),
         operands: vec![LawExpression::Text {

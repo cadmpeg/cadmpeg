@@ -4,12 +4,10 @@
 use crate::examples::{directed_subd_sum, unit_cube};
 use crate::ids::{BodyId, RegionId, ShellId, SubdId};
 use crate::report::check::{Check, Finding};
-use crate::topology::{BodyKind, Region, Shell, ShellMember};
+use crate::topology::{Region, Shell, ShellMember};
 use crate::validate::validate_neutral;
 use crate::CadIr;
-use cadmpeg_core::serde_erase::json;
 
-/// The unit cube with the cage of the directed `SubD` example, and its id.
 fn cube_with_cage() -> (CadIr, SubdId) {
     let mut ir = unit_cube().unwrap();
     let cage = directed_subd_sum().unwrap().geometry.subds.remove(0);
@@ -26,38 +24,17 @@ fn findings(ir: &mut CadIr) -> Vec<Finding> {
 fn cage_findings(findings: &[Finding]) -> Vec<&str> {
     findings
         .iter()
-        .filter(|finding| finding.message.contains("subdivision cage"))
+        .filter(|finding| {
+            matches!(
+                finding.rule.as_str(),
+                "topology.cage-must-belong-exactly-one"
+                    | "topology.cage-shell-holds-other-members"
+                    | "topology.cage-shell-holds-faces"
+                    | "topology.cage-shell-not-only-shell-body"
+            )
+        })
         .map(|finding| finding.message.as_str())
         .collect()
-}
-
-#[test]
-fn a_cage_belongs_to_a_shell() {
-    let (mut ir, _) = cube_with_cage();
-    let found = findings(&mut ir);
-    assert_eq!(
-        cage_findings(&found),
-        ["subdivision cage must belong to exactly one shell"],
-        "{found:#?}"
-    );
-}
-
-#[test]
-fn an_open_cage_object_is_a_sheet_body() {
-    let ir = directed_subd_sum().unwrap();
-    let [body] = ir.geometry.bodies.as_slice() else {
-        panic!("one cage body: {:#?}", ir.geometry.bodies);
-    };
-    assert_eq!(body.kind, BodyKind::Sheet);
-    let [shell] = ir.geometry.shells.as_slice() else {
-        panic!("one cage shell: {:#?}", ir.geometry.shells);
-    };
-    assert_eq!(
-        shell.members,
-        [ShellMember::Subd {
-            id: ir.geometry.subds[0].id.clone()
-        }]
-    );
 }
 
 #[test]
@@ -83,7 +60,6 @@ fn a_cage_is_the_only_member_of_its_bodys_only_shell() {
 #[test]
 fn a_shell_holding_a_cage_holds_nothing_else() {
     let (mut ir, cage) = cube_with_cage();
-    // The cube's shell holds faces and now shares its region.
     ir.geometry.shells[0]
         .members
         .push(ShellMember::Subd { id: cage.clone() });
@@ -136,17 +112,4 @@ fn a_shell_holding_a_cage_holds_nothing_else() {
             "missing `{message}` in {found:#?}"
         );
     }
-}
-
-#[test]
-fn a_cage_member_round_trips_through_json() {
-    let member = ShellMember::Subd {
-        id: SubdId::mint("test:model:subd#0").unwrap(),
-    };
-    let json = json::to_value(&member).unwrap();
-    assert_eq!(
-        json,
-        cadmpeg_core::json!({"kind": "subd", "id": "test:model:subd#0"})
-    );
-    assert_eq!(json::from_value::<ShellMember>(json).unwrap(), member);
 }

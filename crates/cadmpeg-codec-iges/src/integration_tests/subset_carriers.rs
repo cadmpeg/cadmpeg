@@ -20,8 +20,6 @@ use cadmpeg_ir::{CadIr, Codec, SourceGeometryRole, SourceObjectAssociation};
 
 use crate::{IgesCodec, IgesVersion};
 
-/// The largest distance between a written trim end and the source point it
-/// stands for, in model units.
 const END_TOLERANCE: f64 = 1.0e-9;
 
 fn curve_id(key: &str) -> CurveId {
@@ -37,11 +35,6 @@ fn support() -> SourceObjectAssociation {
     }
 }
 
-/// Adds the support curve `key.source` with `source`, and the curve `key`,
-/// its subset over `range` with `sense`, carried by the subset's local cache
-/// with no interval, as the STEP reader states a trimmed curve. With
-/// `support_role`, the subset is a support record too, written only through
-/// a composite that uses it.
 fn add_subset(
     ir: &mut CadIr,
     key: &str,
@@ -104,7 +97,6 @@ fn written(ir: &CadIr) -> (CadIr, Vec<String>) {
     (decoded.ir().clone(), losses)
 }
 
-/// The ends of each curve of `ir` over its stated interval.
 fn trims(ir: &CadIr) -> Vec<[Point3; 2]> {
     crate::test_support::with_service_context(&[], |ctx| {
         ir.geometry
@@ -137,8 +129,36 @@ fn assert_trim(trims: &[[Point3; 2]], from: Point3, to: Point3) {
     );
 }
 
-/// A sketch outline as a free composite of two trimmed lines: each piece is
-/// written over its own trims, end to end.
+#[test]
+fn a_face_edge_on_an_arc_keeps_its_arc() {
+    for arc in cadmpeg_test_support::arcs::Arc::all() {
+        let (decoded, losses) = written(&arc.segment());
+        assert_eq!(decoded.geometry.faces.len(), 1, "{arc:?}: {losses:?}");
+        cadmpeg_measure::test_support::round_trip::measures_agree(
+            &format!("{arc:?}"),
+            &arc.ranged().segment(),
+            &decoded,
+        )
+        .expect("the written face lies between the arc and its chord");
+    }
+}
+
+#[test]
+fn a_face_edge_on_an_arc_with_no_solved_form_keeps_its_arc() {
+    use cadmpeg_test_support::arcs::{without_solved_forms, Arc, ArcCurve};
+
+    for arc in Arc::all().filter(|arc| arc.curve == ArcCurve::Trimmed) {
+        let (decoded, losses) = written(&without_solved_forms(arc.segment()));
+        assert_eq!(decoded.geometry.faces.len(), 1, "{arc:?}: {losses:?}");
+        cadmpeg_measure::test_support::round_trip::measures_agree(
+            &format!("{arc:?}"),
+            &arc.ranged().segment(),
+            &decoded,
+        )
+        .expect("the written face lies between the arc and its chord");
+    }
+}
+
 #[test]
 fn a_composite_of_trimmed_lines_keeps_its_trims() {
     let mut ir = CadIr::empty();
@@ -198,8 +218,6 @@ fn a_composite_of_trimmed_lines_keeps_its_trims() {
     );
 }
 
-/// A free trimmed line run against its source, and free trimmed quarter
-/// circles run along and against theirs, each written over its trims.
 #[test]
 fn free_trimmed_lines_and_arcs_keep_their_trims() {
     let mut ir = CadIr::empty();

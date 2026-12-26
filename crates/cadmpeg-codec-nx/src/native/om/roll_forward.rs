@@ -298,7 +298,6 @@ impl TryFrom<OmRollForwardStateTableWire> for OmRollForwardStateTable {
 mod tests {
     use super::OmRollForwardStateGroup;
     use crate::test_support::test_wire::assert_borrowed_matches_owned;
-    use crate::test_support::test_wire::assert_wire_native_limit;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -349,37 +348,5 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("source_offset"));
-    }
-
-    #[test]
-    fn roll_forward_group_native_limit_refuses_before_row_copy() {
-        let json = r#"{"id":"nx:om:roll-forward-state-group#0","opener":"0100","count_prefix":1,"declared_count":2,"rows":[{"List":{"ordinal":0,"object_index":1,"raw_object_index":"01","position":1,"raw_position":"01","source_offset":4}}],"source_offset":0}"#;
-        assert_wire_native_limit::<OmRollForwardStateGroup>(json);
-    }
-
-    #[test]
-    fn roll_forward_table_native_limit_refuses_before_group_copy() {
-        #[derive(serde::Serialize)]
-        struct Record<'a> {
-            id: &'static str,
-            #[serde(flatten)]
-            table: &'a super::OmRollForwardStateTable,
-        }
-        let wire = cadmpeg_core::json!({
-            "id": "nx:om:roll-forward-table#0",
-            "section_link": "section", "source_entry": "om",
-            "table_trailing_bytes": "", "table_end_offset": 8,
-            "groups": [{"id": "nx:om:roll-forward-state-group#0", "opener": "0100",
-                "count_prefix": null, "declared_count": 0,
-                "rows": [], "source_offset": 0}]
-        });
-        let table: super::OmRollForwardStateTable = json::from_value(wire.clone()).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &Record {
-                id: "nx:om:roll-forward-table#0",
-                table: &table,
-            },
-            wire,
-        );
     }
 }

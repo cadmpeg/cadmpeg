@@ -38,7 +38,6 @@ fn unresolved_dependencies_remain_on_the_native_record() {
     );
 }
 
-/// The histories that a decode reads from `payload`.
 fn histories_of(payload: &[u8]) -> Vec<crate::records::FeatureHistory> {
     super::parsed_histories("swXmlContents/KeyWords", payload).0
 }

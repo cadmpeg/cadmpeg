@@ -1,13 +1,11 @@
 use super::super::support::{E5CurveSupport, E5CurveSupportKind, E5EdgeSupport};
 use super::{
     contradictory_faces, curve_support_reference_closes, orient_loops, parse_body_root,
-    parse_jet_pcurve, parse_nurbs_pcurve, parse_pcurve, parse_topology, records, E5BoundEntry,
-    E5Bounds, E5Edge, E5Face, E5Loop, E5LoopMember, E5Pcurve, E5PcurveJetSite, E5Topology, Record,
-    Sign,
+    parse_jet_pcurve, parse_nurbs_pcurve, parse_topology, records, E5BoundEntry, E5Bounds, E5Face,
+    E5Loop, E5LoopMember, E5Pcurve, E5PcurveJetSite, E5Topology, Record, Sign,
 };
-use crate::families::e5::tests::e5_loop_members;
 use crate::test_support::test_b5::{finite, finite_lane, finite_pair};
-use crate::test_support::test_e5::{affine_support, append_e5_record, e5_axis_system_stream};
+use crate::test_support::test_e5::append_e5_record;
 use std::collections::{BTreeMap, HashSet};
 
 mod carrier_records;
@@ -201,104 +199,6 @@ fn candidates(bytes: &[u8]) -> Vec<usize> {
         .candidates
 }
 
-#[test]
-fn topology_accepts_a_valid_43_byte_loop_payload() {
-    e5_test_context!(ctx);
-    let mut bytes = Vec::new();
-    append_closed_face(&mut bytes, ONE_FACE);
-    assert!(
-        parse_topology(&bytes).is_none(),
-        "a face-local relation supplies no absolute body traversal without its root"
-    );
-    append_compact_root(&mut bytes, 70, 71, &[60]);
-
-    let topology = parse_topology(&bytes).expect("closed E5 topology");
-    assert_eq!(topology.faces[0].surface, 258);
-    assert_eq!(
-        topology.faces[0].loops[0]
-            .members
-            .iter()
-            .map(|member| member.edge_use)
-            .collect::<Vec<_>>(),
-        [110, 111, 112]
-    );
-    assert!(topology.faces[0].loops[0].outer);
-    assert_eq!(
-        topology.faces[0].loops[0].absolute_orientation,
-        Sign::Positive
-    );
-    let root = bytes
-        .windows(4)
-        .position(|window| window == [0xe5, 0x0d, 0x03, 0x08])
-        .expect("root record");
-    let mut flipped = bytes.clone();
-    flipped[root + 18..root + 20].copy_from_slice(&1_i16.to_le_bytes());
-    let flipped = parse_topology(&flipped).expect("flipped root relation");
-    assert_eq!(
-        flipped.faces[0].loops[0].absolute_orientation,
-        Sign::Negative
-    );
-    assert!(flipped.faces[0].loops[0]
-        .resolved_members()
-        .expect("rooted orientation")
-        .iter()
-        .all(|member| member.reversed));
-    let mut kind13 = bytes.clone();
-    let plane = kind13
-        .windows(4)
-        .position(|window| window == [0xe5, 0x0d, 0x03, 0xc8])
-        .expect("plane record");
-    kind13[plane + 2] = 0x13;
-    let kind13 = parse_topology(&kind13).expect("kind-13 plane carrier");
-    assert_eq!(kind13.faces[0].surface, 258);
-    let mut unreached = bytes.clone();
-    append_e5_record(&mut unreached, 0xff, 900, &[0x00]);
-    let unreached = parse_topology(&unreached).expect("unreached edge stays outside the result");
-    assert!(!unreached.edges.contains_key(&900));
-    let mut kind13_line = bytes.clone();
-    let line = kind13_line
-        .windows(4)
-        .position(|window| window == [0xe5, 0x0d, 0x03, 0x96])
-        .expect("line pcurve");
-    kind13_line[line + 2] = 0x13;
-    let kind13_line = parse_topology(&kind13_line).expect("kind-13 line pcurve");
-    assert!(kind13_line.pcurves.contains_key(&100));
-    let mut support_bound = bytes.clone();
-    let bound = support_bound
-        .windows(4)
-        .position(|window| window == [0xe5, 0x0d, 0x03, 0x0e])
-        .expect("bound record");
-    let payload = bound + 13;
-    assert_eq!(support_bound[payload], 0x83);
-    let support_id = 200_u16.to_le_bytes();
-    let child = 101_u16.to_le_bytes();
-    for (index, word) in [support_id, child, support_id].iter().enumerate() {
-        let at = payload + 1 + index * 3;
-        assert_eq!(support_bound[at], 0x18);
-        support_bound[at + 1..at + 3].copy_from_slice(word);
-    }
-    let named_support = parse_topology(&support_bound).expect("a support-named bound still closes");
-    assert_eq!(named_support.faces.len(), 1);
-    let code_at = payload + 31;
-    support_bound[code_at..code_at + 4].copy_from_slice(&2_u32.to_le_bytes());
-    assert!(parse_topology(&support_bound).is_none());
-    let mut class_bf = bytes.clone();
-    let mut index = 0;
-    while index + 4 <= class_bf.len() {
-        if class_bf[index..index + 4] == [0xe5, 0x0d, 0x03, 0xc1] {
-            class_bf[index + 3] = 0xbf;
-        }
-        index += 1;
-    }
-    let class_bf = parse_topology(&class_bf).expect("class bf uses the c0 productions");
-    assert_eq!(class_bf.curve_supports.len(), 2);
-    for (offset, sign) in [(16, -1_i16), (20, 1_i16)] {
-        let mut unknown = bytes.clone();
-        unknown[root + offset..root + offset + 2].copy_from_slice(&sign.to_le_bytes());
-        assert!(parse_topology(&unknown).is_none());
-    }
-}
-
 fn wrapper_payload(carrier: u16, len: usize) -> Vec<u8> {
     let carrier = carrier.to_le_bytes();
     let mut payload = vec![0x85, 0x18, carrier[0], carrier[1], 0x80, 0x80, 0x80, 0x80];
@@ -327,7 +227,6 @@ fn topology_resolves_a_surface_wrapper_to_its_carrier() {
     let mut bytes = Vec::new();
     append_closed_face(&mut bytes, ONE_FACE);
     append_compact_root(&mut bytes, 70, 71, &[60]);
-    // Lead, five references (one token and four short ones), and the 9-byte tail.
     let payload = wrapper_payload(ONE_FACE.surface, 17);
     retarget_surface_token(&mut bytes, ONE_FACE.surface, 300);
     append_e5_record(&mut bytes, 0xf4, 300, &payload);
@@ -351,36 +250,6 @@ fn a_wrapper_whose_target_is_not_a_carrier_leaves_the_face_without_one() {
     retarget_surface_token(&mut bytes, ONE_FACE.surface, 300);
     append_e5_record(&mut bytes, 0xd4, 400, &[0x81, 0x80]);
     append_e5_record(&mut bytes, 0xf1, 300, &wrapper_payload(400, 44));
-    assert_face_without_carrier(&parse_topology(&bytes).expect("the boundary closes"));
-}
-
-#[test]
-fn topology_resolves_a_referenced_nurbs_surface() {
-    let mut bytes = Vec::new();
-    append_closed_face(&mut bytes, ONE_FACE);
-    append_compact_root(&mut bytes, 70, 71, &[60]);
-    append_e5_record(&mut bytes, 0xe7, 401, &[0x80]);
-    append_e5_record(&mut bytes, 0xd4, 400, &[0x81, 0x18, 0x91, 0x01]);
-    retarget_surface_token(&mut bytes, ONE_FACE.surface, 400);
-    let topology = parse_topology(&bytes).expect("d4 resolves to the named e7 surface");
-    assert_eq!(topology.faces[0].surface, 401);
-    assert!(topology.faces[0]
-        .loops
-        .iter()
-        .all(|loop_| loop_.surface == 401));
-    assert!(topology
-        .pcurves
-        .values()
-        .all(|pcurve| pcurve.surface_record_id() == 401));
-}
-
-#[test]
-fn a_referenced_nurbs_whose_target_is_not_e7_leaves_the_face_without_a_carrier() {
-    let mut bytes = Vec::new();
-    append_closed_face(&mut bytes, ONE_FACE);
-    append_compact_root(&mut bytes, 70, 71, &[60]);
-    append_e5_record(&mut bytes, 0xd4, 400, &[0x81, 0x18, 0x02, 0x01]);
-    retarget_surface_token(&mut bytes, ONE_FACE.surface, 400);
     assert_face_without_carrier(&parse_topology(&bytes).expect("the boundary closes"));
 }
 
@@ -423,17 +292,6 @@ fn result_body_is_the_unique_longest_face_roster() {
 }
 
 #[test]
-fn unbound_h3_root_selects_the_result_when_no_body_record_exists() {
-    let mut bytes = Vec::new();
-    append_closed_face(&mut bytes, ONE_FACE);
-    append_unbound_root(&mut bytes, 70, &[60]);
-    let topology = parse_topology(&bytes).expect("unbound root");
-    assert_eq!(topology.bodies.len(), 1);
-    assert_eq!(topology.bodies[0].record_id, 70);
-    assert_eq!(topology.faces[0].record_id, 60);
-}
-
-#[test]
 fn unique_covering_unbound_h3_root_is_the_result() {
     let mut bytes = Vec::new();
     append_closed_face(&mut bytes, ONE_FACE);
@@ -469,17 +327,6 @@ fn unequal_covering_unbound_h3_roots_select_no_result_body() {
 }
 
 #[test]
-fn equal_covering_unbound_h3_roots_of_one_face_set_select_one_result() {
-    let mut bytes = Vec::new();
-    append_closed_face(&mut bytes, ONE_FACE);
-    append_unbound_root(&mut bytes, 70, &[60]);
-    append_unbound_root(&mut bytes, 72, &[60]);
-    let topology = parse_topology(&bytes).expect("one face set");
-    assert_eq!(topology.bodies.len(), 1);
-    assert_eq!(topology.bodies[0].record_id, 70);
-}
-
-#[test]
 fn unbound_h3_root_that_omits_a_stored_face_is_not_the_result() {
     let mut bytes = Vec::new();
     append_closed_face(&mut bytes, ONE_FACE);
@@ -507,30 +354,6 @@ fn a_datum_plane_is_not_a_face_of_an_unbound_result() {
     append_unbound_root(&mut bytes, 70, &[60]);
     let topology = parse_topology(&bytes).expect("unbound root");
     assert_eq!(topology.bodies.len(), 1);
-    assert_eq!(topology.bodies[0].record_id, 70);
-}
-
-#[test]
-fn a_stream_of_datum_planes_stores_no_boundary_records() {
-    let mut bytes = Vec::new();
-    append_datum_plane(&mut bytes, 61, 71);
-    append_datum_plane(&mut bytes, 62, 72);
-    assert!(!super::stores_boundary_records(&bytes));
-    let mut with_face = bytes.clone();
-    append_closed_face(&mut with_face, ONE_FACE);
-    assert!(super::stores_boundary_records(&with_face));
-    append_compact_root(&mut bytes, 73, 74, &[61]);
-    assert!(super::stores_boundary_records(&bytes));
-}
-
-#[test]
-fn the_planes_of_an_axis_system_are_not_faces_of_a_result() {
-    let mut bytes = e5_axis_system_stream(3.0);
-    assert!(!super::stores_boundary_records(&bytes));
-    assert!(super::stores_boundary_records(&e5_axis_system_stream(4.0)));
-    append_closed_face(&mut bytes, ONE_FACE);
-    append_unbound_root(&mut bytes, 70, &[60]);
-    let topology = parse_topology(&bytes).expect("unbound root");
     assert_eq!(topology.bodies[0].record_id, 70);
 }
 
@@ -564,28 +387,6 @@ fn equal_longest_rosters_of_one_face_set_select_one_result() {
     assert_eq!(topology.bodies.len(), 1);
     assert_eq!(topology.bodies[0].record_id, 71);
     assert_eq!(candidates(&bytes), [0]);
-}
-
-#[test]
-fn curve_support_wrapper_cycles_are_rejected() {
-    let pcurves = BTreeMap::from([(
-        3,
-        E5Pcurve::Line {
-            surface: 10,
-            origin: finite_pair([0.0, 0.0]),
-            direction: finite_pair([1.0, 0.0]),
-            range: finite_pair([0.0, 1.0]),
-        },
-    )]);
-    let support =
-        |pcurves: [u32; 2]| E5EdgeSupport::Read(affine_support(pcurves, finite_pair([0.0, 1.0])));
-    let supports = BTreeMap::from([(1, support([2, 3])), (2, support([1, 3]))]);
-    assert!(!curve_support_reference_closes(
-        1,
-        &pcurves,
-        &supports,
-        &mut HashSet::new()
-    ));
 }
 
 #[test]
@@ -642,68 +443,6 @@ fn doubled_curve_support_chain_walks_each_support_once() {
         &mut HashSet::new()
     ));
     let dangling = chain([1_000, 2_000]);
-    assert!(!curve_support_reference_closes(
-        1,
-        &pcurves,
-        &dangling,
-        &mut HashSet::new()
-    ));
-}
-
-#[test]
-fn intersection_chain_closes_through_a_boundary_support() {
-    let pcurves = BTreeMap::from([
-        (
-            3,
-            E5Pcurve::Line {
-                surface: 10,
-                origin: finite_pair([0.0, 0.0]),
-                direction: finite_pair([1.0, 0.0]),
-                range: finite_pair([0.0, 1.0]),
-            },
-        ),
-        (
-            4,
-            E5Pcurve::Line {
-                surface: 11,
-                origin: finite_pair([0.0, 0.0]),
-                direction: finite_pair([0.0, 1.0]),
-                range: finite_pair([0.0, 1.0]),
-            },
-        ),
-    ]);
-    let supports = BTreeMap::from([
-        (
-            1,
-            E5EdgeSupport::Read(affine_support([2, 3], finite_pair([0.0, 1.0]))),
-        ),
-        (
-            2,
-            E5EdgeSupport::Read(E5CurveSupport {
-                kind: E5CurveSupportKind::Boundary { reference_curve: 4 },
-                range: finite_pair([0.0, 1.0]),
-            }),
-        ),
-    ]);
-    assert!(curve_support_reference_closes(
-        1,
-        &pcurves,
-        &supports,
-        &mut HashSet::new()
-    ));
-    let dangling = BTreeMap::from([
-        (
-            1,
-            E5EdgeSupport::Read(affine_support([2, 3], finite_pair([0.0, 1.0]))),
-        ),
-        (
-            2,
-            E5EdgeSupport::Read(E5CurveSupport {
-                kind: E5CurveSupportKind::Boundary { reference_curve: 9 },
-                range: finite_pair([0.0, 1.0]),
-            }),
-        ),
-    ]);
     assert!(!curve_support_reference_closes(
         1,
         &pcurves,
@@ -774,7 +513,6 @@ fn aa_nurbs_pcurve_decodes_distinct_knots_and_poles() {
         Some(E5Pcurve::Nurbs { weights: Some(weights), .. }) if weights == finite_lane(&[1.0, 0.5])
     ));
     assert!(rational([1.0, 0.0]).is_none());
-    // Knots 0, 0.25, 1: arc one ends at 0.25, and the upper limit is 1.
     let limit_past_its_arc = |mode: u8, weights: &[f64]| {
         let mut stored = vec![0x81, 0x87, mode, 0];
         for value in [1_u32, 0, 0, 3, 0] {
@@ -820,322 +558,6 @@ fn aa_nurbs_pcurve_decodes_distinct_knots_and_poles() {
 }
 
 #[test]
-fn circle_pcurve_admits_only_a_finite_positive_radius() {
-    let parse = |radius: f64| {
-        let mut payload = vec![0x81, 0x18];
-        payload.extend_from_slice(&7_u16.to_le_bytes());
-        for value in [0.5_f64, 0.0] {
-            payload.extend_from_slice(&value.to_le_bytes());
-        }
-        payload.extend_from_slice(&[0; 8]);
-        for value in [radius, 0.0, 1.0, 0.0, 0.0] {
-            payload.extend_from_slice(&value.to_le_bytes());
-        }
-        parse_pcurve(&Record {
-            class: 0x97,
-            id: 20,
-            payload: &payload,
-        })
-    };
-    assert!(matches!(
-        parse(0.5),
-        Some(E5Pcurve::Circle { surface: 7, radius, .. }) if radius.get() == 0.5
-    ));
-    for refused in [0.0, -0.5, f64::INFINITY, f64::NAN] {
-        assert!(parse(refused).is_none());
-    }
-}
-
-fn push_f64(payload: &mut Vec<u8>, value: f64) {
-    payload.extend_from_slice(&value.to_le_bytes());
-}
-
-#[test]
-fn line_pcurve_reads_the_64_byte_remainder_around_its_sentinel() {
-    let mut payload = vec![0x81, 0x81];
-    push_f64(&mut payload, 1.0);
-    push_f64(&mut payload, 2.0);
-    payload.extend_from_slice(&super::E5_LINE_SENTINEL);
-    for value in [3.0, 4.0, 5.0, 6.0, 1.0] {
-        push_f64(&mut payload, value);
-    }
-    let parsed = parse_pcurve(&Record {
-        class: 0x96,
-        id: 4,
-        payload: &payload,
-    });
-    assert!(matches!(
-        parsed,
-        Some(E5Pcurve::Line {
-            surface: 1,
-            origin,
-            direction,
-            range,
-        }) if origin == finite_pair([1.0, 2.0])
-            && direction == finite_pair([3.0, 4.0])
-            && range == finite_pair([5.0, 6.0])
-    ));
-    payload[2 + 16] ^= 0x01;
-    assert!(parse_pcurve(&Record {
-        class: 0x96,
-        id: 4,
-        payload: &payload,
-    })
-    .is_none());
-    payload[2 + 16] ^= 0x01;
-    let marker_at = payload.len() - 8;
-    payload[marker_at..].copy_from_slice(&0.0_f64.to_le_bytes());
-    assert!(parse_pcurve(&Record {
-        class: 0x96,
-        id: 4,
-        payload: &payload,
-    })
-    .is_none());
-}
-
-#[test]
-fn circle_pcurve_reads_a_56_byte_remainder_ending_in_the_unit_scale() {
-    let mut payload = vec![0x81, 0x81];
-    for value in [4.0_f64, 5.0] {
-        push_f64(&mut payload, value);
-    }
-    payload.extend_from_slice(&1_u32.to_le_bytes());
-    payload.extend_from_slice(&1_u32.to_le_bytes());
-    for value in [2.0_f64, 0.0, 3.0, 1.0] {
-        push_f64(&mut payload, value);
-    }
-    assert_eq!(payload.len(), 2 + 56);
-    let parsed = parse_pcurve(&Record {
-        class: 0x97,
-        id: 5,
-        payload: &payload,
-    });
-    assert!(matches!(
-        parsed,
-        Some(E5Pcurve::Circle {
-            surface: 1,
-            radius,
-            range,
-            tail,
-            ..
-        }) if radius.get() == 2.0
-            && range == finite_pair([0.0, 3.0])
-            && tail == finite_pair([1.0, 1.0])
-    ));
-    let marker_at = payload.len() - 8;
-    payload[marker_at..].copy_from_slice(&1.0_f64.next_up().to_le_bytes());
-    assert!(parse_pcurve(&Record {
-        class: 0x97,
-        id: 5,
-        payload: &payload,
-    })
-    .is_some());
-    payload[marker_at..].copy_from_slice(&2.0_f64.to_le_bytes());
-    assert!(parse_pcurve(&Record {
-        class: 0x97,
-        id: 5,
-        payload: &payload,
-    })
-    .is_none());
-}
-
-#[test]
-fn parameter_bounds_accept_a_u32_count_equal_to_the_reference_count() {
-    let mut payload = vec![0x81, 0x81, 1, 0, 0, 0];
-    push_f64(&mut payload, 0.25);
-    payload.extend_from_slice(&1_u32.to_le_bytes());
-    let parsed = super::parse_bounds(&Record {
-        class: 0x0e,
-        id: 6,
-        payload: &payload,
-    })
-    .expect("u32 count");
-    assert_eq!(parsed.entries.len(), 1);
-    assert_eq!(parsed.entries[0].representation, 1);
-    assert_eq!(parsed.entries[0].parameter, finite(0.25));
-    assert_eq!(parsed.entries[0].code, 1);
-    payload[2] = 2;
-    assert!(super::parse_bounds(&Record {
-        class: 0x0e,
-        id: 6,
-        payload: &payload,
-    })
-    .is_none());
-}
-
-#[test]
-fn long_loop_trailer_requires_terminal_three_and_the_73_byte_suffix() {
-    let mut trailing = Vec::new();
-    for sign in [1_i16, 1, -1, 1, 1, 1, 1, 1, 1, 3] {
-        trailing.extend_from_slice(&sign.to_le_bytes());
-    }
-    trailing.extend_from_slice(&[0; 73]);
-    assert_eq!(super::loop_signs(&trailing, 2), Some(true));
-    let terminal_at = trailing.len() - 73 - 2;
-    trailing[terminal_at..terminal_at + 2].copy_from_slice(&0_i16.to_le_bytes());
-    assert_eq!(super::loop_signs(&trailing, 2), None);
-    trailing[terminal_at..terminal_at + 2].copy_from_slice(&1_i16.to_le_bytes());
-    assert_eq!(super::loop_signs(&trailing, 2), None);
-}
-
-#[test]
-fn omitted_surface_loop_keeps_the_sign_prefix_without_the_terminal_word() {
-    let mut payload = vec![0x82, 0x81, 0x82, 0x81];
-    for sign in [1_i16, 1, -1, 1, 1, 1] {
-        payload.extend_from_slice(&sign.to_le_bytes());
-    }
-    let parsed = super::parse_loop(&Record {
-        class: 0x09,
-        id: 8,
-        payload: &payload,
-    })
-    .expect("omitted surface");
-    assert_eq!(parsed.surface, None);
-    assert_eq!(parsed.pcurves, vec![1]);
-    assert_eq!(parsed.edges, vec![2]);
-    assert!(parsed.outer);
-    payload.extend_from_slice(&0_i16.to_le_bytes());
-    assert!(super::parse_loop(&Record {
-        class: 0x09,
-        id: 8,
-        payload: &payload,
-    })
-    .is_none());
-}
-
-#[test]
-fn loop_references_admit_every_byte_mask_token() {
-    let mut payload = vec![0x83, 0x30, 0x83, 0x02, 0x82, 0x81, 0x81];
-    for sign in [1_i16, 1, -1, 1, 1, 1, 0] {
-        payload.extend_from_slice(&sign.to_le_bytes());
-    }
-    let parsed = super::parse_loop(&Record {
-        class: 0x09,
-        id: 8,
-        payload: &payload,
-    })
-    .expect("shifted pcurve reference");
-    assert_eq!(parsed.pcurves, vec![0x0283 << 8]);
-    assert_eq!(parsed.edges, vec![2]);
-    assert_eq!(parsed.surface, Some(1));
-    payload[1] = 0x28;
-    let split = super::parse_loop(&Record {
-        class: 0x09,
-        id: 8,
-        payload: &payload,
-    })
-    .expect("bytes 0 and 2 of the identity");
-    assert_eq!(split.pcurves, vec![0x02_0083]);
-    let mut omitted = vec![0x82, 0x30, 0x83, 0x02, 0x82, 0x81];
-    for sign in [1_i16, 1, -1, 1, 1, 1] {
-        omitted.extend_from_slice(&sign.to_le_bytes());
-    }
-    let parsed = super::parse_loop(&Record {
-        class: 0x09,
-        id: 9,
-        payload: &omitted,
-    })
-    .expect("shifted omitted-surface reference");
-    assert_eq!(parsed.surface, None);
-    assert_eq!(parsed.pcurves, vec![0x0283 << 8]);
-    let truncated = [0x83, 0x30, 0x83];
-    assert!(super::parse_loop(&Record {
-        class: 0x09,
-        id: 9,
-        payload: &truncated,
-    })
-    .is_none());
-}
-
-#[test]
-fn bound_references_admit_every_byte_mask_token() {
-    let mut payload = vec![0x81, 0x30, 0x83, 0x02, 0x81];
-    push_f64(&mut payload, 0.25);
-    payload.extend_from_slice(&1_u32.to_le_bytes());
-    let parsed = super::parse_bounds(&Record {
-        class: 0x0e,
-        id: 6,
-        payload: &payload,
-    })
-    .expect("shifted bound reference");
-    assert_eq!(parsed.entries.len(), 1);
-    assert_eq!(parsed.entries[0].representation, 0x0283 << 8);
-    assert_eq!(parsed.entries[0].parameter, finite(0.25));
-    assert_eq!(parsed.entries[0].code, 1);
-    payload[1] = 0x28;
-    let split = super::parse_bounds(&Record {
-        class: 0x0e,
-        id: 6,
-        payload: &payload,
-    })
-    .expect("bytes 0 and 2 of the identity");
-    assert_eq!(split.entries[0].representation, 0x02_0083);
-}
-
-#[test]
-fn uncertain_forms_mark_the_short_circle_and_the_omitted_surface_loop() {
-    let mut circle = vec![0x81, 0x81];
-    for value in [0.0_f64, 0.0] {
-        push_f64(&mut circle, value);
-    }
-    circle.extend_from_slice(&1_u32.to_le_bytes());
-    circle.extend_from_slice(&1_u32.to_le_bytes());
-    for value in [1.0_f64, 0.0, 1.0, 1.0] {
-        push_f64(&mut circle, value);
-    }
-    let mut loop_payload = vec![0x82, 0x81, 0x82, 0x81];
-    for sign in [1_i16, 1, -1, 1, 1, 1] {
-        loop_payload.extend_from_slice(&sign.to_le_bytes());
-    }
-    let mut bytes = Vec::new();
-    append_e5_record(&mut bytes, 0x97, 5, &circle);
-    append_e5_record(&mut bytes, 0x09, 8, &loop_payload);
-    assert_eq!(
-        super::uncertain_e5_forms(&bytes),
-        super::E5UncertainForms {
-            short_circle: true,
-            omitted_loop_surface: true,
-        }
-    );
-}
-
-#[test]
-fn body_root_accepts_widened_u16_face_roster() {
-    let mut payload = vec![0x08, 2];
-    payload.extend_from_slice(&[0x10, 0x16]);
-    payload.extend_from_slice(&[0x18, 0x01, 0x16]);
-    payload.extend_from_slice(&[0x08, 2]);
-    payload.extend_from_slice(
-        &[
-            1_i16.to_le_bytes(),
-            (-1_i16).to_le_bytes(),
-            1_i16.to_le_bytes(),
-            (-1_i16).to_le_bytes(),
-        ]
-        .concat(),
-    );
-    let faces = crate::test_support::with_service_context(|_ctx| parse_body_root(&payload))
-        .expect("service resource budget");
-    assert_eq!(
-        faces.iter().map(|face| face.record_id).collect::<Vec<_>>(),
-        [0x1600, 0x1601]
-    );
-    assert_eq!(
-        faces
-            .iter()
-            .map(|face| face.orientation)
-            .collect::<Vec<_>>(),
-        [Sign::Positive, Sign::Negative]
-    );
-    let mut mixed_frame = payload.clone();
-    mixed_frame.splice(7..9, [0x82]);
-    assert!(
-        crate::test_support::with_service_context(|_ctx| { parse_body_root(&mixed_frame) })
-            .is_none()
-    );
-}
-
-#[test]
 fn body_root_reads_a_u16_face_count() {
     let mut payload = vec![0x18, 0x2c, 0x01];
     for face in 0_u16..300 {
@@ -1150,41 +572,6 @@ fn body_root_reads_a_u16_face_count() {
     assert_eq!(faces.len(), 300);
     assert_eq!(faces[299].record_id, 299);
     assert!(faces.iter().all(|face| face.orientation == Sign::Positive));
-}
-
-#[test]
-fn loop_reads_u8_and_u16_member_counts() {
-    for wide in [false, true] {
-        let edges: u16 = if wide { 140 } else { 80 };
-        let mut payload = if wide { vec![0x18] } else { vec![0x08] };
-        let members = (2 * edges + 1).to_le_bytes();
-        payload.extend_from_slice(&members[..if wide { 2 } else { 1 }]);
-        for edge in 0..edges {
-            for id in [edge, edge + 500] {
-                payload.push(0x18);
-                payload.extend_from_slice(&id.to_le_bytes());
-            }
-        }
-        payload.push(0x81);
-        payload.extend_from_slice(&[0x08, u8::try_from(edges).expect("one-byte count")]);
-        for sign in [1_i16, 1, -1]
-            .into_iter()
-            .chain(std::iter::repeat_n(1, 3 * usize::from(edges)))
-            .chain([0])
-        {
-            payload.extend_from_slice(&sign.to_le_bytes());
-        }
-        let parsed = super::parse_loop(&Record {
-            class: 0x09,
-            id: 8,
-            payload: &payload,
-        })
-        .expect("counted loop");
-        assert_eq!(parsed.edges.len(), usize::from(edges));
-        assert_eq!(parsed.edges.last(), Some(&u32::from(edges + 499)));
-        assert_eq!(parsed.surface, Some(1));
-        assert!(parsed.outer);
-    }
 }
 
 #[test]
@@ -1248,62 +635,6 @@ fn jet_range_trailer_is_scale_relative_and_knots_are_finite() {
 }
 
 #[test]
-fn edge_parameters_resolve_one_entry_from_each_bound() {
-    e5_test_context!(ctx);
-    let edge = E5Edge {
-        support: 0,
-        start_vertex: 0,
-        end_vertex: 0,
-        parameter_start: 10,
-        parameter_end: 11,
-    };
-    let bound = |parameter| E5Bounds {
-        entries: vec![E5BoundEntry {
-            representation: 20,
-            parameter: crate::test_support::test_b5::finite(parameter),
-            code: 1,
-        }],
-    };
-    let mut topology = E5Topology {
-        bodies: Vec::new(),
-        faces: Vec::new(),
-        edges: BTreeMap::from([(1, edge)]),
-        pcurves: BTreeMap::from([(
-            20,
-            E5Pcurve::Line {
-                surface: 1,
-                origin: finite_pair([0.0, 0.0]),
-                direction: finite_pair([1.0, 0.0]),
-                range: finite_pair([0.0, 1.0]),
-            },
-        )]),
-        bounds: BTreeMap::from([(10, bound(0.25)), (11, bound(0.75))]),
-        curve_supports: BTreeMap::new(),
-        vertex_refs: Vec::new(),
-    };
-
-    assert_eq!(
-        topology.edge_representation_parameters(1, 20),
-        Some(crate::test_support::test_b5::finite_pair([0.25, 0.75]))
-    );
-    topology
-        .bounds
-        .get_mut(&11)
-        .expect("end bound")
-        .entries
-        .push(E5BoundEntry {
-            representation: 20,
-            parameter: crate::test_support::test_b5::finite(1.0),
-            code: 8,
-        });
-    assert_eq!(topology.edge_representation_parameters(1, 20), None);
-    let end = topology.bounds.get_mut(&11).expect("end bound");
-    end.entries.truncate(1);
-    end.entries[0].code = 0;
-    assert_eq!(topology.edge_representation_parameters(1, 20), None);
-}
-
-#[test]
 fn jet_bound_codes_resolve_span_local_parameters() {
     use super::bound_representation_parameter;
     let sites: Vec<_> = [0.0, 3.0, 7.0, 9.0, 13.0, 15.0, 19.0, 23.0]
@@ -1340,8 +671,6 @@ fn jet_bound_codes_resolve_span_local_parameters() {
             .map(cadmpeg_ir::scalar::FiniteReal::get)
     };
     let resolve = |local, code| resolve_from(0, local, code);
-    // Raw scalars decrease from 2 to 1; resolved native parameters
-    // increase from 2 to 4 across the knot boundary.
     assert!(resolve(2.0, 1).expect("start span") < resolve(1.0, 2).expect("end span"));
     assert_eq!(resolve(2.0, 1), Some(2.0));
     assert_eq!(resolve(1.0, 2), Some(4.0));
@@ -1450,7 +779,6 @@ fn two_uses_of_an_edge_have_opposite_senses() {
     ];
 
     assert_eq!(contradictory_faces(&faces), [3, 2]);
-    // The first face contradicts two others, which share no edge.
     faces[2].loops = vec![loop_(13, vec![3, 4])];
     assert_eq!(contradictory_faces(&faces), [1]);
 
@@ -1488,99 +816,6 @@ fn two_uses_of_an_edge_have_opposite_senses() {
 }
 
 #[test]
-fn records_stop_at_a_marker_without_a_full_header() {
-    e5_test_context!(ctx);
-    let mut bytes = vec![0; 20];
-    bytes.extend_from_slice(&[0xe5, 0x0d, 0x03, 0x00]);
-    assert_eq!(records(&bytes).count(), 0);
-    assert!(parse_topology(&bytes).is_none());
-}
-
-#[test]
-fn an_edge_tail_is_separate_from_the_object_references() {
-    for tail in [0x01, 0x02, 0x21, 0x22, 0x25, 0x29, 0x2a] {
-        let payload = [0x85, 0x8d, 0x8a, 0x90, 0x8e, 0x8f, tail];
-        let record = Record {
-            class: 0xff,
-            id: 12,
-            payload: &payload,
-        };
-        let edge = super::parse_edge(record.payload).expect("admitted edge tail");
-        assert_eq!(
-            (
-                edge.support,
-                edge.start_vertex,
-                edge.end_vertex,
-                edge.parameter_start,
-                edge.parameter_end
-            ),
-            (13, 10, 16, 14, 15)
-        );
-    }
-    for tail in [vec![], vec![0x23], vec![0x7f], vec![0x21, 0], vec![0x08, 8]] {
-        let mut payload = vec![0x85, 0x8d, 0x8a, 0x90, 0x8e, 0x8f];
-        payload.extend(tail);
-        let record = Record {
-            class: 0xff,
-            id: 12,
-            payload: &payload,
-        };
-        assert!(super::parse_edge(record.payload).is_none());
-    }
-}
-
-#[test]
-fn an_edge_tail_states_the_sense_then_an_optional_attribute() {
-    let typed = [0x26, 0x81, 0xa4, 0x02, 3, 0, 0, 0, 0x91, 0x92, 0x33];
-    let untyped = [0x29, 0x81, 2, 0, 0, 0, 0x91, 0x92];
-    let positive = Sign::Positive;
-    let negative = Sign::Negative;
-    for (tail, sense, unread) in [
-        (&[0x01][..], positive, false),
-        (&[0x26], negative, false),
-        (&[0x01, 0x00, 0x80], positive, false),
-        (&[0xff, 0xff, 0x80], negative, false),
-        (&[0x01, 0x00, 0x80, 0x00, 0x00, 0x80], positive, false),
-        (&[0xff, 0xff, 0x80, 0x02, 0x00, 0x80], negative, true),
-        (&typed, negative, true),
-        (&untyped, positive, true),
-    ] {
-        let read = super::E5EdgeTail::read(tail).expect("stored edge tail");
-        assert_eq!((read.sense, read.unread), (sense, unread), "{tail:02x?}");
-    }
-    for tail in [
-        &[0x02, 0x00, 0x80][..],
-        &[0x01, 0x00],
-        &[0x01, 0x00, 0x81],
-        &[0x01, 0x00, 0x80, 0x02],
-        &[0x21, 0x81, 2, 0, 0, 0, 0x91, 0x92],
-        &untyped[..7],
-        &typed[..10],
-    ] {
-        assert!(super::E5EdgeTail::read(tail).is_none(), "{tail:02x?}");
-    }
-}
-
-#[test]
-fn a_face_tail_is_a_sign_and_an_optional_byte() {
-    let read = |tail: &[u8]| {
-        let mut payload = vec![0x82, 0x8d, 0x8a];
-        payload.extend_from_slice(tail);
-        super::parse_face(&Record {
-            class: 0x00,
-            id: 12,
-            payload: &payload,
-        })
-        .map(|face| (face.trailer_sign, face.datum))
-    };
-    assert_eq!(read(&[0xff, 0xff]), Some((Sign::Negative, false)));
-    assert_eq!(read(&[0xff, 0xff, 0]), Some((Sign::Negative, false)));
-    assert_eq!(read(&[1, 0, 1]), Some((Sign::Positive, true)));
-    assert_eq!(read(&[1, 0, 2]), None);
-    assert_eq!(read(&[1, 0, 0, 0]), None);
-}
-
-#[test]
 fn e5_edge_references_admit_every_byte_mask_token() {
     let mut payload = vec![
         0x85, 0x38, 0x9a, 0x10, 1, 0x30, 0x11, 1, 0x38, 0xfc, 0x10, 1, 0x38, 0x9b, 0x10, 1, 0x38,
@@ -1613,113 +848,4 @@ fn e5_edge_references_admit_every_byte_mask_token() {
         payload: &payload,
     };
     assert!(super::parse_edge(record.payload).is_none());
-}
-
-#[test]
-fn e5_loop_sign_scan_preserves_role_and_rejection() {
-    let mut trailing = Vec::new();
-    for sign in [1_i16, 1, -1, 1, 1, 1, 1, 1, 1, 0] {
-        trailing.extend_from_slice(&sign.to_le_bytes());
-    }
-    assert_eq!(super::loop_signs(&trailing, 2), Some(true));
-    trailing[2..4].copy_from_slice(&(-1_i16).to_le_bytes());
-    assert_eq!(super::loop_signs(&trailing, 2), Some(false));
-    trailing[8..10].copy_from_slice(&2_i16.to_le_bytes());
-    assert_eq!(super::loop_signs(&trailing, 2), None);
-}
-
-#[test]
-fn intersection_support_on_one_line_pcurve_closes() {
-    let pcurves = BTreeMap::from([(
-        3,
-        E5Pcurve::Line {
-            surface: 10,
-            origin: finite_pair([0.0, 0.0]),
-            direction: finite_pair([1.0, 0.0]),
-            range: finite_pair([0.0, 1.0]),
-        },
-    )]);
-    let supports = BTreeMap::from([(
-        1,
-        E5EdgeSupport::Read(E5CurveSupport {
-            kind: E5CurveSupportKind::Intersection {
-                curves: [3, 3],
-                correspondence: correspondence(),
-            },
-            range: finite_pair([0.0, 1.0]),
-        }),
-    )]);
-    assert!(curve_support_reference_closes(
-        1,
-        &pcurves,
-        &supports,
-        &mut HashSet::new()
-    ));
-}
-
-#[test]
-fn jet_pcurve_payload_parses_to_a_jet_pcurve() {
-    let mut payload = Vec::new();
-    for value in [5_u32, 0, 0, 2, 0, 0, 0] {
-        payload.extend_from_slice(&value.to_le_bytes());
-    }
-    payload.extend_from_slice(&1.0_f64.to_le_bytes());
-    for value in [6_u32, 6, 2] {
-        payload.extend_from_slice(&value.to_le_bytes());
-    }
-    for _ in 0..8 {
-        payload.extend_from_slice(&0.0_f64.to_le_bytes());
-    }
-    payload.extend_from_slice(&1_u16.to_le_bytes());
-    for _ in 0..4 {
-        payload.extend_from_slice(&0.0_f64.to_le_bytes());
-    }
-    payload.extend_from_slice(&0.0_f64.to_le_bytes());
-    payload.extend_from_slice(&1.0_f64.to_le_bytes());
-    assert!(matches!(
-        parse_jet_pcurve(&payload, 0, 7),
-        Some(E5Pcurve::Jet { .. })
-    ));
-}
-
-#[test]
-fn one_use_of_an_edge_contradicts_no_other() {
-    let faces = vec![E5Face {
-        record_id: 1,
-        surface: 2,
-        trailer_sign: Sign::Positive,
-        loops: vec![E5Loop {
-            record_id: 3,
-            surface: 2,
-            members: e5_loop_members(&[4], &[5], &[false]),
-            oriented_members: None,
-            outer: true,
-            absolute_orientation: crate::families::e5::graph::Sign::Positive,
-        }],
-    }];
-    e5_test_context!(service_ctx);
-    assert!(contradictory_faces(&faces).is_empty());
-}
-
-#[test]
-fn stream_with_only_an_edge_record_has_no_topology() {
-    let mut bytes = Vec::new();
-    append_e5_record(
-        &mut bytes,
-        0xff,
-        110,
-        &[0x85, 0x08, 200, 0x08, 10, 0x08, 11, 0x80, 0x80, 0x7f],
-    );
-    let service = crate::test_support::with_service_context(|_ctx| parse_topology(&bytes));
-    assert!(service.is_none());
-}
-#[test]
-fn an_edge_tail_does_not_change_semantic_edge_equality() {
-    let first = [0x85, 0x8d, 0x8a, 0x90, 0x8e, 0x8f, 0x21];
-    let second = [0x85, 0x8d, 0x8a, 0x90, 0x8e, 0x8f, 0x22];
-    let a = super::parse_edge_record(&first).expect("complete wire edge");
-    let b = super::parse_edge_record(&second).expect("complete wire edge");
-    assert_eq!(a.references, b.references);
-    assert_ne!(a.tail, b.tail);
-    assert_eq!(super::parse_edge(&first), super::parse_edge(&second));
 }

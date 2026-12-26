@@ -15,13 +15,10 @@ mod topology_edits;
 
 mod user_knots;
 
-/// Decode the generated document with its protein assets, apply `edit` to its
-/// native arenas, and assert that the patch writer declines the result with
-/// `message`.
 #[track_caller]
 fn assert_protein_native_edit_declined(
     message: &str,
-    edit: impl FnOnce(&mut crate::native::F3dNative),
+    edit: impl FnOnce(&mut cadmpeg_f3d_native::native::F3dNative),
 ) {
     let source = crate::test_support::zip_fixture::f3d_with_smbh_and_protein(
         &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),

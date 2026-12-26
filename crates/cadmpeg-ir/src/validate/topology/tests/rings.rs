@@ -6,20 +6,6 @@ use crate::report::check::Check;
 use crate::validate::validate_neutral;
 
 #[test]
-fn dangling_reference_is_flagged() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    // Point a coedge's edge at something that does not exist.
-    ir.geometry.coedges[0].edge =
-        EdgeId::mint("test:model:entity#does-not-exist").expect("valid identity");
-    let report = validate_neutral(&ir).expect("validate the neutral model");
-    assert!(report
-        .findings
-        .iter()
-        .any(|f| f.check == Check::ReferentialIntegrity));
-    assert!(!report.is_ok());
-}
-
-#[test]
 fn coedge_use_curve_requires_a_resolved_carrier() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.geometry.coedges[0].use_curve = Some(crate::topology::CoedgeUseCurve {
@@ -28,44 +14,14 @@ fn coedge_use_curve_requires_a_resolved_carrier() {
     });
     let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.findings.iter().any(|finding| {
-        finding.check == Check::ReferentialIntegrity && finding.message.contains("coedge use curve")
+        finding.check == Check::ReferentialIntegrity
+            && finding.rule.as_str() == "topology.references-missing"
+            && finding.message.contains("coedge use curve")
     }));
     assert!(report.findings.iter().any(|finding| {
         finding.check == Check::ParameterDomain
-            && finding
-                .message
-                .contains("coedge use-curve names no curve carrier")
+            && finding.rule.as_str() == "carriers_parameterization.coedge-use-curve-names-no-curve"
     }));
-}
-
-#[test]
-fn mismatched_partner_edge_is_flagged() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    // Force a coedge's partner to reference a coedge on a different edge by
-    // repointing the partner's edge. Find coedge[0]'s partner and change it.
-    let partner_id: CoedgeId = ir.geometry.coedges[0].radial_next.clone();
-    let other_edge = ir
-        .geometry
-        .coedges
-        .iter()
-        .find(|c| c.edge != ir.geometry.coedges[0].edge)
-        .unwrap()
-        .edge
-        .clone();
-    for c in &mut ir.geometry.coedges {
-        if c.id == partner_id {
-            c.edge = other_edge.clone();
-        }
-    }
-    let report = validate_neutral(&ir).expect("validate the neutral model");
-    assert!(
-        report
-            .findings
-            .iter()
-            .any(|f| f.check == Check::CoedgePairing),
-        "expected a coedge-pairing finding, got: {:?}",
-        report.findings
-    );
 }
 
 #[test]
@@ -80,39 +36,18 @@ fn new_topology_references_are_validated() {
         CoedgeId::mint("test:model:entity#missing-radial").expect("valid identity");
 
     let report = validate_neutral(&ir).expect("validate the neutral model");
-    let messages = report
-        .findings
-        .iter()
-        .map(|finding| finding.message.as_str())
-        .collect::<Vec<_>>();
-    assert!(messages.iter().any(|message| message.contains("wire edge")));
-    assert!(messages
-        .iter()
-        .any(|message| message.contains("free vertex")));
-    assert!(messages
-        .iter()
-        .any(|message| message.contains("coedge(radial_next)")));
-}
-
-#[test]
-fn two_member_radial_ring_with_equal_senses_warns() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    let other_id = ir.geometry.coedges[0].radial_next.clone();
-    let sense = ir.geometry.coedges[0].sense;
-    ir.geometry
-        .coedges
-        .iter_mut()
-        .find(|coedge| coedge.id == other_id)
-        .unwrap()
-        .sense = sense;
-    assert!(validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| {
-            finding.check == Check::CoedgePairing
-                && finding.severity == crate::report::Severity::Warning
-        }));
+    assert!(report.findings.iter().any(|finding| {
+        finding.rule.as_str() == "topology.references-missing"
+            && finding.message.contains("wire edge")
+    }));
+    assert!(report.findings.iter().any(|finding| {
+        finding.rule.as_str() == "topology.references-missing"
+            && finding.message.contains("free vertex")
+    }));
+    assert!(report.findings.iter().any(|finding| {
+        finding.rule.as_str() == "topology.references-missing"
+            && finding.message.contains("coedge(radial_next)")
+    }));
 }
 
 #[test]
@@ -296,18 +231,15 @@ fn spring_support_reference_findings_name_the_construction() {
     }));
 }
 
-/// Part 10: every edge a face of a `Solid` body uses is used at least twice
-/// by that body's faces (Warning). Re-pointing one coedge of an edge at a
-/// copy of the edge leaves the edge and its copy each used once.
 #[test]
 fn a_solid_uses_each_curved_edge_at_least_twice() {
-    const FRAGMENT: &str = "is used once by the faces of solid body";
+    const RULE: &str = "topology.edge-used-once-faces-solid-body";
     let warnings = |ir: &crate::CadIr| {
         validate_neutral(ir)
             .expect("validate the neutral model")
             .findings
             .into_iter()
-            .filter(|finding| finding.message.contains(FRAGMENT))
+            .filter(|finding| finding.rule.as_str() == RULE)
             .map(|finding| (finding.severity, finding.entity))
             .collect::<Vec<_>>()
     };

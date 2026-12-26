@@ -3,7 +3,6 @@
 
 use clap::{Arg, ArgMatches, Args, Command, FromArgMatches};
 
-/// Adds the pinned teaching error without retaining a rejected argument.
 #[derive(Debug)]
 pub(crate) struct RejectJson;
 

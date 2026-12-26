@@ -26,7 +26,6 @@ fn record(at: usize) -> Record {
     record
 }
 
-/// A document of one home whose arena writes on `workers` threads.
 struct Home<'a> {
     records: &'a [Record],
     workers: usize,
@@ -146,7 +145,6 @@ fn a_refusal_in_records_written_on_workers_is_the_walks_own() {
     assert_eq!(written(&records, 4, Some(64)), serial);
 }
 
-/// A document whose `geometry.points` arena writes on `workers` threads.
 struct Points<'a> {
     records: &'a [serde_json::Value],
     workers: usize,

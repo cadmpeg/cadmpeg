@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::branch_reference::{check_references, BranchReference, Target};
 use crate::om::{
     branch_items::BranchItems, reference_index::PayloadIndexToken, scalar::ShiftedBinary64,
     swp104_state::Swp104StateLane, Swp104PayloadLeadingBranch,
@@ -11,19 +12,6 @@ use serde::{Deserialize, Serialize};
 use std::num::NonZeroU8;
 
 mod borrowed_wires;
-#[derive(Serialize, Deserialize)]
-struct ReferenceWire {
-    ordinal: u32,
-    #[serde(flatten)]
-    token: PayloadIndexToken,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_data_block"
-    )]
-    data_block: Option<String>,
-    source_offset: u64,
-}
 
 /// Exact leading construction branch in a `SWP104` payload.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -44,17 +32,11 @@ pub(in crate::native) struct FeatureSwp104LeadingBranch {
     /// Exact state lane preceding the successor marker.
     state_lane: Swp104StateLane,
     /// Ordered member column references.
-    members: BranchItems<Reference>,
+    members: BranchItems<Target>,
     /// Successor column reference.
-    successor: Reference,
+    successor: Target,
     /// Absolute source offset of the parameter-class index.
     source_offset: u64,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-struct Reference {
-    token: PayloadIndexToken,
-    data_block: Option<String>,
 }
 
 impl FeatureSwp104LeadingBranch {
@@ -66,10 +48,7 @@ impl FeatureSwp104LeadingBranch {
         resolve: impl Fn(PayloadIndexToken) -> Option<String>,
     ) -> Option<Self> {
         source_offset.checked_add(cadmpeg_core::decode::u64_from_index(branch.byte_len()))?;
-        let reference = |token| Reference {
-            token,
-            data_block: resolve(token),
-        };
+        let reference = |token| (token, resolve(token));
         Some(Self {
             id,
             operation_label,
@@ -84,25 +63,38 @@ impl FeatureSwp104LeadingBranch {
         })
     }
 
-    fn members_offset(&self) -> u64 {
+    fn member_offsets(&self) -> impl Iterator<Item = u64> + '_ {
+        let mut at = self.source_offset + self.members_position();
+        self.members.as_slice().iter().map(move |(token, _)| {
+            let offset = at;
+            at += token_len(*token);
+            offset
+        })
+    }
+
+    fn successor_offset(&self) -> u64 {
+        self.source_offset + self.successor_position()
+    }
+
+    fn members_position(&self) -> u64 {
         40 + u64::from(self.leading_zero)
     }
-    fn state_len(&self) -> u64 {
-        cadmpeg_core::decode::u64_from_index(self.state_lane.byte_len())
-    }
-    fn byte_len(&self) -> u64 {
-        self.members_offset()
-            + self
-                .members
-                .as_slice()
-                .iter()
-                .map(|item| cadmpeg_core::decode::u64_from_index(item.token.raw().len()))
-                .sum::<u64>()
-            + self.state_len()
+
+    fn successor_position(&self) -> u64 {
+        let members = self.members.as_slice().iter();
+        self.members_position()
+            + members.map(|(token, _)| token_len(*token)).sum::<u64>()
+            + cadmpeg_core::decode::u64_from_index(self.state_lane.byte_len())
             + 3
-            + cadmpeg_core::decode::u64_from_index(self.successor.token.raw().len())
-            + 1
     }
+
+    fn byte_len(&self) -> u64 {
+        self.successor_position() + token_len(self.successor.0) + 1
+    }
+}
+
+fn token_len(token: PayloadIndexToken) -> u64 {
+    cadmpeg_core::decode::u64_from_index(token.raw().len())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -122,8 +114,8 @@ struct FeatureSwp104LeadingBranchWire {
     )]
     witnessed_count: Option<u8>,
     state_lane: NativeBytes<Vec<u8>>,
-    members: BranchItems<ReferenceWire>,
-    successor: ReferenceWire,
+    members: Vec<BranchReference>,
+    successor: BranchReference,
     byte_len: u64,
     source_offset: u64,
 }
@@ -132,25 +124,21 @@ struct FeatureSwp104LeadingBranchWire {
 impl From<FeatureSwp104LeadingBranch> for FeatureSwp104LeadingBranchWire {
     fn from(value: FeatureSwp104LeadingBranch) -> Self {
         let byte_len = value.byte_len();
-        let mut at = value.source_offset + value.members_offset();
-        let state_len = value.state_len();
-        let successor_ordinal = u32::from(value.members.declared_count() - 1);
-        let members = value.members.map_indexed(|ordinal, reference| {
-            let source_offset = at;
-            at += cadmpeg_core::decode::u64_from_index(reference.token.raw().len());
-            ReferenceWire {
-                ordinal: u32::try_from(ordinal).expect("fixture value fits u32"),
-                token: reference.token,
-                data_block: reference.data_block,
+        let reference =
+            |(ordinal, (token, data_block)): (u32, Target), source_offset| BranchReference {
+                ordinal,
+                token,
+                data_block,
                 source_offset,
-            }
-        });
-        let successor = ReferenceWire {
-            ordinal: successor_ordinal,
-            token: value.successor.token,
-            data_block: value.successor.data_block,
-            source_offset: at + state_len + 3,
-        };
+            };
+        let last = u32::from(value.members.declared_count() - 1);
+        let successor = reference((last, value.successor.clone()), value.successor_offset());
+        let declared_count = value.members.declared_count();
+        let members = (0..)
+            .zip(value.members.as_slice().iter().cloned())
+            .zip(value.member_offsets())
+            .map(|(target, offset)| reference(target, offset))
+            .collect();
         Self {
             id: value.id,
             operation_label: value.operation_label,
@@ -159,7 +147,7 @@ impl From<FeatureSwp104LeadingBranch> for FeatureSwp104LeadingBranchWire {
             raw_scalars: (value.scalars.map(ShiftedBinary64::raw)).map(Into::into),
             leading_zero: value.leading_zero,
             profile_class_index: value.profile_class_index,
-            declared_count: members.declared_count(),
+            declared_count,
             witnessed_count: value.state_lane.witnessed_count(),
             state_lane: (value.state_lane.bytes().to_vec()).into(),
             members,
@@ -172,16 +160,12 @@ impl From<FeatureSwp104LeadingBranch> for FeatureSwp104LeadingBranchWire {
 
 impl TryFrom<FeatureSwp104LeadingBranchWire> for FeatureSwp104LeadingBranch {
     type Error = String;
-    fn try_from(wire: FeatureSwp104LeadingBranchWire) -> Result<Self, Self::Error> {
-        if wire.declared_count != wire.members.declared_count() {
-            return Err("declared_count must equal members length plus one".to_owned());
-        }
+    fn try_from(mut wire: FeatureSwp104LeadingBranchWire) -> Result<Self, Self::Error> {
         if !Swp104PayloadLeadingBranch::consecutive_column_indices(
             wire.members
-                .as_slice()
                 .iter()
-                .map(|item| item.token)
-                .chain(std::iter::once(wire.successor.token)),
+                .chain(std::iter::once(&wire.successor))
+                .map(|item| item.token),
         ) {
             return Err(
                 "members and successor must be non-null consecutive column indices".to_owned(),
@@ -190,63 +174,47 @@ impl TryFrom<FeatureSwp104LeadingBranchWire> for FeatureSwp104LeadingBranch {
         let [a, b, c, d] = std::array::from_fn::<_, 4, _>(|i| {
             ShiftedBinary64::from_wire(wire.scalars[i], *wire.raw_scalars[i])
         });
-        let scalars = [a?, b?, c?, d?];
-        let state_lane =
-            Swp104StateLane::from_parts(wire.witnessed_count, wire.state_lane.into_inner())?;
-        let mut at = wire
-            .source_offset
-            .checked_add(40 + u64::from(wire.leading_zero))
-            .ok_or("source_offset overflow")?;
-        for (ordinal, item) in wire.members.as_slice().iter().enumerate() {
-            if item.ordinal != u32::try_from(ordinal).map_err(|_| "members: count exceeds u32")? {
-                return Err("members ordinal does not match serialized order".to_owned());
-            }
-            if item.source_offset != at {
-                return Err("members source_offset does not match serialized position".to_owned());
-            }
-            at = at
-                .checked_add(cadmpeg_core::decode::u64_from_index(item.token.raw().len()))
-                .ok_or("source_offset overflow")?;
-        }
-        at = at
-            .checked_add(cadmpeg_core::decode::u64_from_index(state_lane.byte_len()) + 3)
-            .ok_or("source_offset overflow")?;
-        if wire.successor.ordinal
-            != u32::try_from(wire.members.len()).map_err(|_| "members: count exceeds u32")?
-        {
-            return Err("successor ordinal does not match serialized order".to_owned());
-        }
-        if wire.successor.source_offset != at {
-            return Err("successor source_offset does not match serialized position".to_owned());
-        }
-        let end = at
-            .checked_add(cadmpeg_core::decode::u64_from_index(wire.successor.token.raw().len()) + 1)
-            .ok_or("source_offset overflow")?;
-        if wire.byte_len != end - wire.source_offset {
-            return Err("byte_len does not match serialized frame length".to_owned());
-        }
-        let reference = |item: ReferenceWire| Reference {
-            token: item.token,
-            data_block: item.data_block,
-        };
-        Ok(Self {
+        let members = wire
+            .members
+            .iter_mut()
+            .map(BranchReference::take_target)
+            .collect();
+        let branch = Self {
             id: wire.id,
             operation_label: wire.operation_label,
             parameter_class_index: wire.parameter_class_index,
-            scalars,
+            scalars: [a?, b?, c?, d?],
             leading_zero: wire.leading_zero,
             profile_class_index: wire.profile_class_index,
-            state_lane,
-            members: wire.members.map_indexed(|_, item| reference(item)),
-            successor: reference(wire.successor),
+            state_lane: Swp104StateLane::from_parts(
+                wire.witnessed_count,
+                wire.state_lane.into_inner(),
+            )?,
+            members: BranchItems::new(members).map_err(|error| format!("members: {error}"))?,
+            successor: wire.successor.take_target(),
             source_offset: wire.source_offset,
-        })
+        };
+        let byte_len = branch.byte_len();
+        branch
+            .source_offset
+            .checked_add(byte_len)
+            .ok_or("source_offset overflow")?;
+        check_references(
+            wire.declared_count,
+            &wire.members,
+            ("successor", &wire.successor),
+            branch.member_offsets(),
+            branch.successor_offset(),
+        )?;
+        if wire.byte_len != byte_len {
+            return Err("byte_len does not match serialized frame length".to_owned());
+        }
+        Ok(branch)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    // Source frames are explicit; wire assertions exercise derived positions.
     use super::FeatureSwp104LeadingBranch;
     use cadmpeg_core::serde_erase::json;
 
@@ -287,9 +255,7 @@ mod tests {
                     let record =
                         crate::om::operation_record::OperationPayload::new(&payload, 200, "SWP104")
                             .unwrap();
-                    let source = crate::om::swp104_payload_leading_branch(record)
-                        .unwrap()
-                        .unwrap();
+                    let source = crate::om::swp104_payload_leading_branch(record).unwrap();
                     let branch = from_source_for_test(
                         "branch".to_owned(),
                         "operation".to_owned(),
@@ -328,6 +294,4 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
-cadmpeg_core::named_optional_field!(deserialize_data_block, String, "data_block");
 cadmpeg_core::named_optional_field!(deserialize_witnessed_count, u8, "witnessed_count");

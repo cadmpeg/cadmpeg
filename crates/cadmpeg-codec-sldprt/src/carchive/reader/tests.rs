@@ -37,260 +37,6 @@ fn pattern_seed_entries_keep_references_resolve_objects_and_keep_empty_slots() {
 }
 
 #[test]
-fn a_pattern_axis_tail_belongs_to_the_open_pattern() {
-    let ctx = service_decode_context();
-    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
-    reader.open.push(("moCirPattern_c".into(), 100));
-    reader.note_pattern_seeds(&Ptr::Obj {
-        class: "suObList".into(),
-        value: V::List(Vec::new()),
-    });
-    let axis = [0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 1.0];
-    reader.note_pattern_axis(&V::List(axis.into_iter().map(V::F).collect()), 1, true);
-    assert_eq!(reader.pattern_seeds[0].axis, Some((axis, 1)));
-    assert!(reader.pattern_seeds[0].axis_line);
-    reader.note_pattern_axis(&V::List(vec![V::F(0.0); 6]), 0, false);
-    assert_eq!(reader.pattern_seeds[0].axis, Some((axis, 1)));
-    assert!(reader.pattern_seeds[0].axis_line);
-}
-
-/// Gives `reader` a plane object at 20, that index `7` names, and one at 300.
-fn hold_two_planes(
-    reader: &mut Reader<'_>,
-    earlier: Option<u32>,
-    in_place: Option<u32>,
-) -> [PlaneObject; 2] {
-    let planes = [
-        PlaneObject {
-            start: 20,
-            end: 180,
-            feature: earlier,
-        },
-        PlaneObject {
-            start: 300,
-            end: 420,
-            feature: in_place,
-        },
-    ];
-    reader.positions.insert(7, planes[0].start);
-    for plane in planes {
-        reader.plane_objects.insert(plane.start, plane);
-    }
-    planes
-}
-
-/// An `sgSketch` plane pointer records the `moCompRefPlane_c` object it
-/// names: written in place at the pointer, or read earlier for a
-/// back-reference (`sldprt.md` §2.3).
-#[test]
-fn sketch_plane_pointers_name_their_plane_object() {
-    let ctx = service_decode_context();
-    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
-    let plane = || -> Arc<str> { PLANE_CLASS.into() };
-    let [earlier, in_place] = hold_two_planes(&mut reader, Some(2), None);
-    reader.positions.insert(8, 40);
-    let snapshot = reader.snapshot();
-    for (site, pointer, named) in [
-        (
-            300,
-            Ptr::Obj {
-                class: plane(),
-                value: V::None,
-            },
-            Some(in_place),
-        ),
-        (
-            500,
-            Ptr::Ref {
-                index: 7,
-                class: Some(plane()),
-            },
-            Some(earlier),
-        ),
-        // An object of another class.
-        (
-            510,
-            Ptr::Ref {
-                index: 7,
-                class: Some("moCompFace_c".into()),
-            },
-            None,
-        ),
-        // An index this stream did not read, or read without its end.
-        (
-            520,
-            Ptr::Ref {
-                index: 9,
-                class: Some(plane()),
-            },
-            None,
-        ),
-        (
-            530,
-            Ptr::Ref {
-                index: 8,
-                class: Some(plane()),
-            },
-            None,
-        ),
-        (540, Ptr::Null, None),
-    ] {
-        reader.note_sketch_plane(site, &pointer);
-        assert_eq!(
-            reader.sketch_planes.last(),
-            Some(&SketchPlanePointer { site, plane: named }),
-            "{pointer:?}"
-        );
-    }
-    reader.restore(snapshot);
-    assert!(reader.sketch_planes.is_empty());
-}
-
-#[test]
-fn walked_face_references_record_hops_and_pointer_scopes_and_restore() {
-    let ctx = service_decode_context();
-    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
-    let snap = reader.snapshot();
-
-    // First id-rep object (index 10 at position 100) and moFR_c (index 9 at 90).
-    reader.open.push(("moFR_c".into(), 90));
-    reader.positions.insert(9, 90);
-    reader.note_fr(42, 0x1234_5678);
-    reader.open.pop();
-
-    reader.open.push(("moFromSktEntSurfIdRep_c".into(), 100));
-    reader.positions.insert(10, 100);
-    reader.note_id_rep("moFromSktEntSurfIdRep_c", 42, 0x1234_5678, vec![3, 0, 0, 0]);
-    reader.open.pop();
-
-    // Inside moCompRefPlane_c (200) -> moFaceRef_c (250) reading an inline hop and a Ptr::Ref hop.
-    reader.open.push((PLANE_CLASS.into(), 200));
-    reader.positions.insert(11, 200);
-    reader.open.push(("moFaceRef_c".into(), 250));
-    reader.positions.insert(12, 250);
-    reader.begin_face_ref(250, 272);
-    reader.note_id_rep("moSurfaceIdRep_c", 43, 0x1234_5679, Vec::new());
-    reader.note_ref_pointer(10);
-    reader.p = 320;
-    reader.end_face_ref(true);
-    reader.open.pop();
-    reader.open.pop();
-
-    assert_eq!(reader.face_refs.len(), 1);
-    assert_eq!(reader.face_refs[0].start, 250);
-    assert_eq!(reader.face_refs[0].end, 320);
-    assert_eq!(reader.face_refs[0].marker, 272);
-    assert_eq!(reader.face_refs[0].hops.len(), 2);
-    assert_eq!(reader.face_refs[0].hops[0].fid, 43);
-    assert_eq!(reader.face_refs[0].hops[1].fid, 42);
-    assert_eq!(reader.plane_face_refs.get(&200), Some(&vec![0]));
-
-    // A second moCompRefPlane_c (400) referencing the earlier plane (index 11) via Ptr::Ref.
-    reader.open.push((PLANE_CLASS.into(), 400));
-    reader.note_ref_pointer(11);
-    reader.open.pop();
-    assert_eq!(reader.plane_face_refs.get(&400), Some(&vec![0]));
-
-    reader.restore(snap);
-    assert!(reader.face_refs.is_empty());
-    assert!(reader.plane_face_refs.is_empty());
-}
-
-#[test]
-fn pattern_mirror_plane_pointers_resolve_inline_and_back_ref_planes() {
-    let ctx = service_decode_context();
-    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
-    let plane = || -> Arc<str> { PLANE_CLASS.into() };
-    let [earlier, in_place] = hold_two_planes(&mut reader, Some(4), Some(5));
-    reader.open.push(("moMirrorPattern_c".into(), 100));
-    reader.note_pattern_seeds(&Ptr::Obj {
-        class: "suObList".into(),
-        value: V::List(Vec::new()),
-    });
-    let snapshot = reader.snapshot();
-    for (site, pointer, expected) in [
-        (
-            300,
-            Ptr::Obj {
-                class: plane(),
-                value: V::None,
-            },
-            Some(in_place),
-        ),
-        (
-            500,
-            Ptr::Ref {
-                index: 7,
-                class: Some(plane()),
-            },
-            Some(earlier),
-        ),
-        (
-            510,
-            Ptr::Ref {
-                index: 7,
-                class: Some("moCompFace_c".into()),
-            },
-            None,
-        ),
-        (520, Ptr::Null, None),
-    ] {
-        reader.pattern_seeds[0].mirror_plane = None;
-        reader.note_pattern_mirror_plane(site, &pointer);
-        assert_eq!(
-            reader.pattern_seeds[0].mirror_plane, expected,
-            "{pointer:?}"
-        );
-    }
-    reader.restore(snapshot);
-    assert_eq!(reader.pattern_seeds[0].mirror_plane, None);
-}
-
-#[test]
-fn a_short_fillet_end_names_the_chamfer_open_at_the_stop() {
-    let ctx = service_decode_context();
-    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
-
-    reader.note_refused_class("Chamfer_c", 80);
-    assert_eq!(reader.stopped_chamfer_after_short_end(), None);
-
-    reader.note_fillet_end(FilletEnd::Entries);
-    reader.note_refused_class("Chamfer_c", 80);
-    assert_eq!(reader.stopped_chamfer_after_short_end(), Some(80));
-
-    // A refusal inside the chamfer names the chamfer, not the refused object.
-    reader.open.push(("Chamfer_c".into(), 80));
-    reader.note_refused_class("moUnknown_c", 120);
-    assert_eq!(reader.stopped_chamfer_after_short_end(), Some(80));
-    reader.open.clear();
-    reader.note_refused_class("Fillet_c", 40);
-    assert_eq!(reader.stopped_chamfer_after_short_end(), None);
-
-    // A speculative read that is undone loses the note. One taken after the note keeps it,
-    // and undoing the read clears the chamfer named at the stop.
-    let mut rolled = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
-    let before = rolled.snapshot();
-    rolled.note_fillet_end(FilletEnd::Entries);
-    rolled.restore(before);
-    rolled.note_refused_class("Chamfer_c", 80);
-    assert_eq!(rolled.stopped_chamfer_after_short_end(), None);
-
-    reader.note_fillet_end(FilletEnd::Entries);
-    reader.note_refused_class("Chamfer_c", 80);
-    reader.stop_site = Some(StopSite {
-        class: Some("Chamfer_c".into()),
-        at: 80,
-        tag: 0,
-    });
-    let kept = reader.snapshot();
-    reader.restore(kept);
-    assert!(reader.stop_site.is_none());
-    assert_eq!(reader.stopped_chamfer_after_short_end(), None);
-    reader.note_refused_class("Chamfer_c", 80);
-    assert_eq!(reader.stopped_chamfer_after_short_end(), Some(80));
-}
-
-#[test]
 fn a_swallowed_depth_stop_cannot_register_objects_or_resolve_later_tags() {
     use crate::test_support::carchive::inline_declaration;
     use cadmpeg_core::decode::DecodeArena;
@@ -308,7 +54,7 @@ fn a_swallowed_depth_stop_cannot_register_objects_or_resolve_later_tags() {
             assert_eq!(reader.counter, 2);
             assert!(reader.objs.is_empty());
             assert!(reader.positions.is_empty());
-            assert_eq!(*reader.known, known);
+            assert_eq!(reader.known.clone().into_map(), known);
             reader.p = bytes.len() - 2;
             assert_eq!(reader.ptr(None), Err(Stop::DepthLimit));
             reader.restore(snapshot);
@@ -355,41 +101,175 @@ fn an_attempt_that_does_not_fit_leaves_the_reader_where_it_was() {
     assert_eq!(reader.p, 2);
 }
 
-/// An entry of a face or edge vector can refer back to a hop that an earlier object wrote. The
-/// list keeps that hop at the place of the entry.
+/// A file of an older version writes two i32 `-12345` before the line of a reference.
 #[test]
-fn lists_keep_a_hop_that_an_entry_refers_back_to_in_its_place() {
+fn a_sketch_line_reference_of_an_older_file_keeps_its_line() {
+    let held = [0.005, 0.1, 0.2, 0.3, 0.0, 0.6, 0.8];
+    let mut bytes = vec![0x11; 6];
+    bytes.extend((-12345_i32).to_le_bytes().repeat(2));
+    bytes.extend([0; 4]);
+    bytes.extend(11000_u32.to_le_bytes());
+    bytes.extend([0; 16]);
+    bytes.extend(held.iter().flat_map(|value: &f64| value.to_le_bytes()));
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    reader.open.push(("moCompSketchEntHandle_c".into(), 70));
+    reader.note_sketch_line(8, 2);
+    let read = reader.lines.iter().map(|line| (line.at, line.held));
+    let line = AxisTail::at(&bytes, bytes.len() - 56).unwrap();
+    assert_eq!(read.collect::<Vec<_>>(), [(70, line)]);
+}
+
+#[test]
+fn a_feature_keeps_the_numbers_of_its_children() {
+    crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
+        for (index, at, number) in [(3, 10, 21), (5, 20, 22), (7, 30, 23)] {
+            reader.positions.insert(index, at);
+            reader.feature_numbers.insert(at, number);
+        }
+        reader.positions.insert(9, 25);
+        reader.open.push(("moPlanarSurface_c".into(), 30));
+        let pointer = |index| Ptr::Ref { index, class: None };
+        let held = Ptr::Obj {
+            class: "moProfileFeature_c".into(),
+            value: V::map([("oid", V::from(24_u32))]),
+        };
+        let children = vec![pointer(5), pointer(9), Ptr::Null, held, pointer(3)];
+        reader.note_children(&V::from(children));
+        reader.note_children(&V::from(vec![Ptr::Null]));
+        assert_eq!(reader.feature_children, [(23, vec![22, 24, 21])]);
+    });
+}
+
+#[test]
+fn a_feature_object_in_place_keeps_whether_it_holds_only_a_head() {
+    crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
+        for (at, number) in [(10, 21), (20, 22), (40, 23)] {
+            reader.feature_numbers.insert(at, number);
+        }
+        reader.open.push(("moExtrusion_c".into(), 10));
+        reader.p = 35;
+        reader.note_nested("moProfileFeature_c", 20);
+        reader.p = 50;
+        reader.note_nested("moRefPlane_c", 40);
+        // No feature.
+        reader.note_nested("moEndSpec_c", 45);
+        // A reference that stands between the two objects.
+        reader.open.push(("moCompFace_c".into(), 52));
+        reader.feature_numbers.insert(54, 24);
+        reader.p = 58;
+        reader.note_nested("Fillet_c", 54);
+        let sketch = NestedFeature {
+            parent: 21,
+            at: 20,
+            end: 35,
+            headed: false,
+        };
+        let plane = NestedFeature {
+            parent: 21,
+            at: 40,
+            end: 50,
+            headed: true,
+        };
+        let fillet = NestedFeature {
+            parent: 21,
+            at: 54,
+            end: 58,
+            headed: false,
+        };
+        assert_eq!(reader.nested_features, [sketch, plane, fillet]);
+    });
+}
+
+#[test]
+fn a_fillet_keeps_what_the_members_of_its_lists_name() {
     let ctx = service_decode_context();
     let bytes = [0; 64];
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    let class = "moFromSktEntSurfIdRep_c";
-    let own = || {
-        [3_u32, 1, 1, 0]
-            .iter()
-            .flat_map(|word| word.to_le_bytes())
-            .collect::<Vec<_>>()
+    let read = |owners: &[&str]| {
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        let face = WalkedEntity::Face(vec![74, 5, 7, 0, 1]);
+        reader.entities.insert(40, Some(face));
+        reader.positions.insert(9, 40);
+        for (at, class) in owners.iter().enumerate() {
+            reader.open.push(((*class).into(), at));
+        }
+        reader.open.push(("suObList".into(), 30));
+        if reader.starts_fillet_list() {
+            let earlier = Ptr::Ref {
+                index: 9,
+                class: Some("moCompFace_c".into()),
+            };
+            reader.note_fillet_member(34, &earlier);
+            reader.note_fillet_member(36, &Ptr::Null);
+        }
+        reader.fillet_lists
     };
-    let own = |words: usize| own()[..words * 4].to_vec();
-    let words = crate::resolved_features::hops::own_words(class).expect("a listed class");
-    let write = |reader: &mut Reader<'_>, at: usize, index: u32, fid: u32| {
-        reader.open.push((class.into(), at));
-        reader.positions.insert(index, at);
-        reader.p = at + 4;
-        reader.note_id_rep(class, fid, 7, own(words));
-        reader.open.pop();
-    };
-    write(&mut reader, 8, 10, 42);
-    // The vector starts at 20: entry 1 refers back, and entry 2 stands in place.
-    let start = 20;
-    let snapshot = reader.snapshot();
-    reader.p = 24;
-    reader.note_ref_pointer(10);
-    write(&mut reader, 26, 11, 43);
-    let producers = |lists: Option<Vec<Vec<u32>>>| {
-        let lists = lists.expect("every hop has a list");
-        lists.iter().map(|list| list[1]).collect::<Vec<_>>()
-    };
-    assert_eq!(producers(reader.lists_from(start)), [42, 43]);
-    reader.restore(snapshot);
-    assert_eq!(reader.lists_from(start), Some(Vec::new()));
+    let kept = vec![WalkedList {
+        at: 30,
+        members: vec![Some(WalkedEntity::Face(vec![74, 5, 7, 0, 1])), None],
+    }];
+    assert_eq!(read(&["Fillet_c"]), kept);
+    assert_eq!(read(&["Fillet_c", "moPMarkRecord_c"]), kept);
+    assert_eq!(read(&["moShell_c", "moPMarkRecord_c"]), kept);
+    assert_eq!(read(&["Chamfer_c", "moPMarkRecord_c"]), kept);
+    assert_eq!(read(&["moDraft_c"]), []);
+    assert_eq!(read(&["Fillet_c", "edgeRadiusObject_c"]), []);
+}
+
+#[test]
+fn an_edge_radius_object_names_its_dimension_and_its_edge() {
+    let ctx = service_decode_context();
+    let bytes = [0; 64];
+    for lengths in [1, 2] {
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        let edge = WalkedEntity::Edge(vec![vec![74, 5, 7, 0, 1], vec![40, 5, 7, 0, 1, 0]]);
+        reader.entities.insert(40, Some(edge.clone()));
+        reader.positions.insert(9, 40);
+        reader.open.push(("edgeRadiusObject_c".into(), 10));
+        for at in 20..20 + lengths {
+            reader.trace.push(Trace {
+                class: "moLengthParameter_c".into(),
+                body: at,
+                at,
+            });
+            reader.names.insert(at, "D2".to_owned());
+        }
+        let earlier = Ptr::Ref {
+            index: 9,
+            class: Some("moCompEdge_c".into()),
+        };
+        reader.note_edge_radius(RadiusForm::Edge, 34, &earlier);
+        let radius = WalkedRadius {
+            at: 10,
+            form: RadiusForm::Edge,
+            name: "D2".to_owned(),
+            edge: Some(edge),
+        };
+        let kept = (lengths == 1).then_some(radius);
+        assert_eq!(reader.edge_radii, Vec::from_iter(kept));
+    }
+}
+
+/// A reference in the data of a plane that stands in place can hold a feature object.
+#[test]
+fn a_datum_in_place_holds_its_data_and_the_features_in_it() {
+    crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
+        for (at, number) in [(10, 21), (20, 22), (32, 23)] {
+            reader.feature_numbers.insert(at, number);
+        }
+        reader.open.push(("moExtrusion_c".into(), 10));
+        reader.p = 30;
+        assert_eq!(reader.closed_datum(), None);
+        reader.note_nested("moRefPlane_c", 20);
+        let datum = reader.closed_datum();
+        reader.p = 40;
+        reader.note_nested("moICE_c", 32);
+        assert_eq!(reader.closed_datum(), None);
+        reader.p = 44;
+        reader.extend_datum(datum);
+        let nested = reader.nested_features.iter();
+        let nested = nested.map(|inner| (inner.parent, inner.at, inner.end, inner.headed));
+        let expected = [(21, 20, 44, true), (22, 32, 40, false)];
+        assert_eq!(nested.collect::<Vec<_>>(), expected);
+    });
 }

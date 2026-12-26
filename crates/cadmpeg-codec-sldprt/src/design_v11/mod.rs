@@ -35,8 +35,6 @@ mod read;
 mod sheet_metal;
 mod sheet_native;
 mod sketch;
-#[cfg(test)]
-pub(crate) use sketch::solid_extrude_leaves_unprofiled_helpers;
 pub(crate) mod states;
 mod swept;
 #[cfg(test)]
@@ -48,9 +46,10 @@ mod units;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
-use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
+use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, StoredOrigin};
@@ -71,7 +70,7 @@ use crate::container::ContainerScan;
 use crate::design_read::configurations::{of_record, Configuration};
 use crate::design_read::DesignRead;
 use crate::history::configuration::configuration_lane_assignments;
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::assembly::ConfigurationMaps;
 use crate::resolved_features::datums::Datums;
@@ -80,98 +79,59 @@ use crate::rollback::{Reading, StoredMarks, Unread};
 use crate::sole::sole;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
+pub(crate) use configurations::values::state_samples;
 pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
 pub(crate) use names::{faces_of, Persistent};
-pub(crate) use parameters::{bare_display_number, displayed_length, DisplayedLength};
+pub(crate) use parameters::{displayed_length, DisplayedLength};
 pub(crate) use units::{length_places, length_unit};
 
-/// What the decoder reads of a part's operations from more than their
-/// history records and lanes.
 #[derive(Clone, Copy)]
 pub(crate) struct Witnessed<'a> {
-    /// The seed lists of the patterns of each lane.
     pub(crate) patterns: &'a WalkedPatterns,
-    /// Walked sketch plane pointers and `moFaceRef_c` face references per lane.
     pub(crate) exact_profiles: &'a crate::resolved_features::profiles::ExactProfiles,
 }
 
-/// What a part's design is projected from.
 pub(crate) struct Part<'a> {
     pub(crate) read: &'a DesignRead,
     pub(crate) histories: &'a [FeatureHistory],
-    /// The histories whose features also hold the parameters the decoder
-    /// reads from `ResolvedFeatures` scalars, PMI dimensions, and Move Face
-    /// translations; their ordinals give the parameters their ids.
     pub(crate) parameter_histories: &'a [FeatureHistory],
     pub(crate) configuration_samples: &'a crate::history::configuration::ConfigurationSamples,
-    /// The `ResolvedFeatures` lanes whose scalars type the parameters.
     pub(crate) lanes: &'a [FeatureInputLane],
-    /// The padding of the class records that the part's streams hold.
     pub(crate) form_padding: Option<usize>,
     pub(crate) witnessed: Witnessed<'a>,
     pub(crate) datums: &'a Datums,
-    /// The datums of each configuration that its own lane holds.
     pub(crate) configuration_datums: &'a [(ConfigurationId, Datums)],
-    /// The `Config-N` class map each lane continues, by lane id.
     pub(crate) configuration_maps: &'a ConfigurationMaps,
     pub(crate) sheet_allowances: &'a [(String, [u8; 5])],
-    /// The bodies of the current geometry: those of the active
-    /// configuration.
     pub(crate) bodies: Vec<BodyId>,
-    /// The persistent ids of every decoded face and body.
     pub(crate) persistent: Persistent<'a>,
-    /// The source id of the last feature that modified each body.
     pub(crate) body_modifiers: &'a [(String, u32)],
-    /// The part's length unit.
     pub(crate) length: Option<UnitSymbol>,
-    /// The equation managers of the configuration streams.
     pub(crate) equations: EquationManagers,
-    /// The number of decimal places at which the part shows lengths: the
-    /// largest its configurations state.
     pub(crate) length_places: Option<u32>,
-    /// What the stored marks state of the rollback position.
     pub(crate) rollback: Reading,
-    /// The sketch entities read from a curve record of state `0`: curves
-    /// outside their sketch's profile.
     pub(crate) outside_profile: &'a HashSet<SketchEntityId>,
-    /// The native ids of the configurations whose partition was given up.
     pub(crate) given_up_configurations: &'a BTreeSet<String>,
-    /// The container whose partitions store the states between features,
-    /// where the decode reads the partitions.
     pub(crate) scan: Option<&'a ContainerScan<'a>>,
-    /// The mark records of each partition site.
     pub(crate) marks: &'a StoredMarks<'a>,
-    /// The solves that the decode of the current state left, which the
-    /// replay of the saved states continues.
     pub(crate) solves: &'a ReplaySolves,
 }
 
-/// What [`project`] stated.
 #[derive(Default)]
 pub(crate) struct Projection {
-    /// The number of records added.
     pub(crate) added: usize,
     pub(crate) design: Design,
     pub(crate) root: Option<ProductDefinition>,
-    /// The assemblies that picks of other documents run through.
     pub(crate) external: Vec<ProductDefinition>,
     /// The geometry records that the evaluations of the configurations that
     /// are not active hold and no current body reaches, by id, with the
     /// configuration whose state holds each. They are no part of the current
     /// geometry (§5.5).
     pub(crate) retired: BTreeMap<String, ConfigurationId>,
-    /// The annotations of the records of the deltas of the states between
-    /// features.
     pub(crate) annotations: Annotations,
-    /// Decoded relations represented by a shared point, not a relation record.
     pub(crate) shared_point_relations: Vec<cadmpeg_ir::design::ids::SketchConstraintId>,
 }
 
-/// The loss for helper records that [`sketch::leave_out`] removes with the
-/// value they state. A helper point record of [`sketch::LeftOut::folded`] or
-/// [`sketch::LeftOut::restated`] is no such loss: a curve or a point of the
-/// sketch states its place. So is a point of [`sketch::LeftOut::built`]: the
-/// source states no record for it.
 fn sketch_helper_left_out_note(left: &sketch::LeftOut) -> Option<LossNote> {
     let lost = left
         .records
@@ -204,11 +164,10 @@ fn sketch_helper_left_out_note(left: &sketch::LeftOut) -> Option<LossNote> {
          {names} only records that left {leave} with {them}: {}",
         lost.len(),
         left.relations.len(),
-        typed::listed(lost.iter().map(|id| id.as_str().to_owned())),
+        NamedCount::of(&lost),
     )))
 }
 
-/// The one feature of `features` that the record `native_ref` names.
 fn sole_feature_of_record<'a>(
     features: &'a mut [Feature],
     native_ref: &str,
@@ -222,8 +181,6 @@ fn sole_feature_of_record<'a>(
     }))
 }
 
-/// Restate a native `operation` as a stored one of `origin` that keeps its
-/// native values. `false` for another operation.
 fn keep_stored(operation: &mut FeatureOperation, origin: impl FnOnce() -> StoredOrigin) -> bool {
     let FeatureOperation::Native {
         native_options,
@@ -243,8 +200,6 @@ fn keep_stored(operation: &mut FeatureOperation, origin: impl FnOnce() -> Stored
     true
 }
 
-/// The loss for helper point records that stay points of the sketch
-/// ([`sketch::LeftOut::stated`]): the stored list holds no point for them.
 fn sketch_helper_point_stated_note(stated: &[SketchEntityId]) -> Option<LossNote> {
     typed::counted_note(
         SldprtLossCode::DesignSketchHelperPointStated,
@@ -259,8 +214,6 @@ fn sketch_helper_point_stated_note(stated: &[SketchEntityId]) -> Option<LossNote
     )
 }
 
-/// The loss for helper curves that stay curves of the sketch: the entity list
-/// holds no curve for them. `held` says which of them the design still states.
 fn sketch_helper_curve_stated_note(
     entities: &[crate::design_read::sketches::SketchEntity],
     held: impl Fn(&SketchEntityId) -> bool,
@@ -287,7 +240,7 @@ fn sketch_helper_curve_stated_note(
          them: a line, arc or circle record of selector 1, 5, 8 or 13 that a relation names, or \
          that a feature which takes open curves picks with its sketch as a whole: {}",
         stated.len(),
-        typed::listed(stated.into_iter().map(str::to_owned)),
+        NamedCount::of(stated),
     )))
 }
 
@@ -385,16 +338,6 @@ pub(crate) fn project(
             skipped.count()
         )));
     }
-    for feature in timeline
-        .features
-        .iter()
-        .filter(|feature| sheet_metal::is_flat(feature))
-    {
-        losses.push(SldprtLossCode::DesignFlatPatternFixedUnread.note(format!(
-            "feature {}: the flat-pattern fixed face is not resolved.",
-            feature.id
-        )));
-    }
     for folder in &timeline.folders {
         if sheet_metal::folder_has_flat(&timeline, folder) {
             losses.push(SldprtLossCode::DesignFlatPatternFolderSplit.note(
@@ -451,6 +394,8 @@ pub(crate) fn project(
     let mut decoded = parameters::Decoded::new(&read.parameters, lanes, configuration_maps);
     decoded.hold_companion_dimensions(histories, lanes);
     decoded.repeat_dimensions(histories);
+    decoded.hold_displayed_dimensions(histories, lanes, witnessed.exact_profiles);
+    decoded.hold_loose_parameters(histories, witnessed.exact_profiles);
     let mut readings = parameters::Readings::new(
         decoded,
         length,
@@ -634,39 +579,23 @@ pub(crate) fn project(
         folders_dropped = dropped;
         typed = state(&mut timeline)?;
     }
-    let removed = timeline
-        .features
-        .iter()
-        .enumerate()
-        .filter(|(_, feature)| typed.sketches.block_instances.contains_key(&feature.id))
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
-    let mut folders = Vec::new();
-    for mut folder in std::mem::take(&mut timeline.folders) {
-        let kept = timeline
-            .features
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| {
-                u32::try_from(*index)
-                    .is_ok_and(|index| index >= folder.first && index <= folder.last)
-                    && !removed.contains(index)
-            })
-            .map(|(index, _)| index - removed.iter().filter(|removed| **removed < index).count())
-            .collect::<Vec<_>>();
-        let (Some(first), Some(last)) = (kept.first(), kept.last()) else {
-            continue;
-        };
-        let (Ok(first), Ok(last)) = (u32::try_from(*first), u32::try_from(*last)) else {
-            continue;
-        };
-        folder.first = first;
-        folder.last = last;
-        folders.push(folder);
-    }
-    timeline.folders = folders;
     let instances = &typed.sketches.block_instances;
     let restated = |feature: &FeatureId| instances.contains_key(feature);
+    let (folders, emptied) = Folder::keep_members(
+        &timeline.folders,
+        timeline
+            .features
+            .iter()
+            .map(|feature| !restated(&feature.id)),
+    );
+    timeline.folders = folders;
+    if !emptied.is_empty() {
+        losses.push(SldprtLossCode::DesignFolderDropped.note(format!(
+            "{} feature folders hold only sketch-block instances, which the sketches state: {}",
+            emptied.len(),
+            emptied.join(", ")
+        )));
+    }
     leave_timeline(
         restated,
         &mut timeline.features,
@@ -691,6 +620,11 @@ pub(crate) fn project(
     );
     let mut sketches = typed.sketches;
     let names = typed.names;
+    let fixed = |feature: &Feature| {
+        let record = operands.record(feature)?;
+        operands.flat_face(record).cloned()
+    };
+    losses.extend(sheet_metal::fix_faces(&mut timeline, fixed, &names));
     let mut inferred = typed.inferred;
     let mut group = group(std::mem::take(&mut sketches.outside));
     if let Some((_, members)) = &mut group {
@@ -702,6 +636,7 @@ pub(crate) fn project(
     }
     readings.bound = typed.bound;
     readings.conic_ratio = typed.conic_ratio;
+    readings.turns = typed.turns;
     for length in edge_flange::bend_lengths(&edge_flanges, &timeline, &entries) {
         readings
             .bound
@@ -738,15 +673,7 @@ pub(crate) fn project(
     losses.extend(equations::link(&mut parameters, &linking));
     let flanges = edge_flange::project(
         &mut timeline.features,
-        &edge_flange::Brep {
-            surfaces: &ir.geometry.surfaces,
-            faces: &ir.geometry.faces,
-            loops: &ir.geometry.loops,
-            coedges: &ir.geometry.coedges,
-            edges: &ir.geometry.edges,
-            vertices: &ir.geometry.vertices,
-            points: &ir.geometry.points,
-        },
+        &cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry),
         &edge_flange::Inputs {
             edge_flanges: &edge_flanges,
             rules: &sheet_metal_rules,
@@ -803,24 +730,20 @@ pub(crate) fn project(
     let (mut containers, current, unproduced, table, states, between) = if listed {
         let id = container_id(cadmpeg_ir::identity_key!("timeline"));
         let members = sheet_metal::folded_members(&timeline);
-        let (mut rollback, mut at) = match stated(&timeline.features, rollback) {
-            Ok((built, None)) => {
-                let (rollback, at) =
-                    built_through(&id, &members, sheet_metal::folded_count(&timeline, built));
-                (Some(rollback), at)
-            }
+        let built = match stated(&timeline.features, rollback) {
+            Ok((built, None)) => Some(sheet_metal::folded_count(&timeline, built)),
             Ok((_, Some(unread))) | Err(unread) => {
                 losses.push(SldprtLossCode::HistoryRollbackUnread.note(format!(
                     "The rollback position of the feature tree is not read ({unread}); the \
                      timeline's rollback is not stated."
                 )));
-                (None, Position::After(Member::Container(id.clone())))
+                None
             }
         };
+        let (mut rollback, mut at) = Rollback::built_through(&id, &members, built);
         if let Position::After(Member::Feature(feature)) = &at {
             if joins.as_ref().is_some_and(|joined| joined.earlier(feature)) {
-                rollback = None;
-                at = Position::After(Member::Container(id.clone()));
+                (rollback, at) = Rollback::built_through(&id, &members, None);
             }
         }
         let stale = configurations
@@ -940,6 +863,7 @@ pub(crate) fn project(
             if !stale {
                 states::between::apply_radius_laws(
                     &mut timeline.features,
+                    &parameters,
                     &makers,
                     &ir.geometry,
                     &mut between.annotations,
@@ -950,9 +874,16 @@ pub(crate) fn project(
                 &between.blend_unavailable,
             ));
             let mut unread = typed.unread.clone();
+            let alone = if stale {
+                HashSet::new()
+            } else {
+                let makers = names.lone_makers(&ir.geometry.faces);
+                states::booleans::sole_makers(&ir.geometry, &bodies, &makers)
+            };
             let settled = states::booleans::settle(
                 &mut timeline.features,
                 &states::booleans::Settled {
+                    scope: &definition,
                     evaluations: states
                         .evaluations
                         .iter()
@@ -960,7 +891,10 @@ pub(crate) fn project(
                         .collect(),
                     configuration: configurations.active.as_ref(),
                     current: (&at, &bodies),
+                    faces: &ir.geometry.faces,
+                    alone,
                 },
+                &ctx.policy().limits,
                 &mut unread,
                 |feature| {
                     let native = feature
@@ -975,9 +909,11 @@ pub(crate) fn project(
                 },
             );
             if !settled.is_empty() {
-                let noted = ops::operand_note(&typed.unread);
+                let before = ops::merge_unread(&typed.unread, &typed.configured_unread);
+                let after = ops::merge_unread(&unread, &typed.configured_unread);
+                let noted = ops::operand_note(&before);
                 losses.retain(|loss| Some(loss) != noted.as_ref());
-                losses.extend(ops::operand_note(&unread));
+                losses.extend(ops::operand_note(&after));
                 inferred.extend(
                     settled
                         .into_iter()
@@ -989,11 +925,11 @@ pub(crate) fn project(
             (
                 states::States {
                     retired: states::retired_records(
-                        ctx,
                         ir,
                         &read.configurations,
                         histories,
                         &bodies,
+                        losses,
                     )?,
                     ..Default::default()
                 },
@@ -1091,7 +1027,7 @@ pub(crate) fn project(
     let complete_instances = sketches.entities.iter().filter(|entity| {
         insertions.contains(&entity.id)
             && matches!(&entity.definition, cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. }
-                if matches!(form.as_ref(), cadmpeg_ir::design::ops::sketch::EntityForm::BlockInstance(block) if block.angle.is_some() && block.scale.is_some()))
+                if matches!(form.as_ref(), cadmpeg_ir::design::ops::sketch::EntityForm::BlockInstance(block) if block.placement.is_some()))
     }).filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)).collect();
     imported::project(&mut features, histories, losses);
     mirrored::project(&mut features, histories, losses);
@@ -1145,14 +1081,11 @@ pub(crate) fn project(
     let mut design = Design::default();
     let root = root(definition.clone(), length, bodies);
     design.scopes.push(DesignScope {
-        definition,
         roots,
         active_configuration: configurations.active,
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
         current,
         unproduced,
-        unstated: None,
+        ..DesignScope::new(definition)
     });
     design.containers.extend(containers);
     design.features.extend(features);
@@ -1190,7 +1123,7 @@ pub(crate) fn project(
         losses.push(SldprtLossCode::DesignOperandUnread.note(format!(
             "operands of features that the decoder does not read: the positions of a hole \
              whose position sketch holds no point but helper points: {}",
-            typed::listed(named_holes.unread.iter().map(|id| id.as_str().to_owned())),
+            NamedCount::of(&named_holes.unread),
         )));
     }
     for feature in &named_holes.assumed {
@@ -1260,10 +1193,6 @@ pub(crate) fn project(
     })
 }
 
-/// Drop the features that `gone` names from the timeline's `features` and from each list built
-/// from them before they left it: the features each configuration's lane states, those the active
-/// configuration's lane states, and the fields read as inferred. Each lane list stays aligned with
-/// `features` by position, which `configurations::definitions::project` indexes by.
 fn leave_timeline(
     gone: impl Fn(&FeatureId) -> bool,
     features: &mut Vec<Feature>,
@@ -1280,9 +1209,6 @@ fn leave_timeline(
     inferred.retain(|(feature, _)| !gone(feature));
 }
 
-/// The unordered `Group` whose members are `features`, the owners of the
-/// sketches outside the timeline, with those features; none where there are
-/// none.
 fn group(features: Vec<Feature>) -> Option<(Container, Vec<Feature>)> {
     if features.is_empty() {
         return None;
@@ -1299,16 +1225,12 @@ fn group(features: Vec<Feature>) -> Option<(Container, Vec<Feature>)> {
     Some((container, features))
 }
 
-/// The current root projection and its unresolved body ownership losses.
 #[derive(Default)]
 pub(crate) struct CurrentModel {
     pub(crate) retired: BTreeMap<String, ConfigurationId>,
     pub(crate) losses: Vec<LossNote>,
 }
 
-/// States the part root and identifies its inactive geometry without replay.
-/// A part states its root where its history holds a feature or it holds a
-/// sketch, as [`project`] does.
 pub(crate) fn state_current_model(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1330,9 +1252,10 @@ pub(crate) fn state_current_model(
             }
         }
     }
+    let mut losses = Vec::new();
     let retired = if listed {
         let Ok(retired) = ctx.run_part(|| {
-            states::retired_records(ctx, ir, &read.configurations, histories, &bodies)
+            states::retired_records(ir, &read.configurations, histories, &bodies, &mut losses)
         })?
         else {
             return Ok(CurrentModel::default());
@@ -1348,7 +1271,6 @@ pub(crate) fn state_current_model(
     } else {
         BTreeMap::new()
     };
-    let mut losses = Vec::new();
     let unassigned =
         configurations::unassigned_bodies(&ir.geometry.bodies, &bodies, &retired, &mut losses);
     bodies.extend(unassigned);
@@ -1387,7 +1309,6 @@ pub(crate) fn state_current_model(
                 &ir.tolerances,
             ));
         }
-        // A manager can be the only source of a named global.
         // discarded-value: link also diagnoses missing feature dimensions, which this demand leaves out.
         let _ = equations::link(
             &mut parameters,
@@ -1410,14 +1331,9 @@ pub(crate) fn state_current_model(
             ir.design.parameters = parameters;
             ir.design.configurations = configurations.records;
             ir.design.scopes.push(DesignScope {
-                definition,
-                roots: Vec::new(),
                 active_configuration: configurations.active,
-                active_arrangements: BTreeSet::new(),
-                occurrences: BTreeMap::new(),
-                current: Vec::new(),
                 unproduced: bodies.iter().cloned().collect(),
-                unstated: None,
+                ..DesignScope::new(definition)
             });
         }
     }
@@ -1428,8 +1344,6 @@ pub(crate) fn state_current_model(
     Ok(CurrentModel { retired, losses })
 }
 
-/// The root definition `definition`: a part in `length` units that holds
-/// `bodies`.
 fn root(
     definition: ProductDefinitionId,
     length: Option<UnitSymbol>,
@@ -1447,12 +1361,6 @@ fn root(
     root
 }
 
-/// The number of leading timeline features the stored marks state built:
-/// through the feature at the current mark where a later feature is unbuilt
-/// and unsuppressed, else all of them. A feature between the feature at the
-/// current mark and the first such feature that holds no mark record leaves
-/// the position unread: the count is then a lower bound, returned with that
-/// reason, and the timeline states no rollback.
 fn stated(features: &[Feature], reading: Reading) -> Result<(usize, Option<Unread>), Unread> {
     let (holder, later, recorded) = match reading {
         Reading::End { last, recorded } => (last, Vec::new(), recorded),
@@ -1512,22 +1420,6 @@ fn stated(features: &[Feature], reading: Reading) -> Result<(usize, Option<Unrea
     Ok((built, unrecorded))
 }
 
-/// The rollback of a timeline `id` whose first `built` members are built, and
-/// the position of its current state.
-fn built_through(id: &ContainerId, members: &[Member], built: usize) -> (Rollback, Position) {
-    let at = built
-        .checked_sub(1)
-        .and_then(|last| members.get(last))
-        .cloned()
-        .map_or_else(|| Position::Start(id.clone()), Position::After);
-    let rollback = members
-        .get(built)
-        .cloned()
-        .map_or(Rollback::End, Rollback::Before);
-    (rollback, at)
-}
-
-/// The root definition: the part file itself, which no occurrence places.
 fn root_definition() -> ProductDefinitionId {
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("sldprt", "model", "product-definition"),
@@ -1556,8 +1448,6 @@ fn current_state(at: Position, bodies: Vec<BodyId>, stale: bool) -> CurrentState
     }
 }
 
-/// Whether `note` is one an earlier stage charges for one sketch entity by
-/// name, which goes with the entity when the entity leaves the design.
 fn note_names_entity(note: &LossNote) -> bool {
     [
         SldprtLossCode::SketchHandleUnresolved,

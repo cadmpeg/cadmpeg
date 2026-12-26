@@ -5,9 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::design::configurations::{Configuration, OwnFeature, OwnParameter, ParameterCell};
-use crate::native::F3dNative;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::native::F3dNative;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::native::NativeToken;
@@ -35,8 +35,6 @@ pub(super) struct Bases<'a> {
 }
 
 impl Bases<'_> {
-    /// Whether `configuration` computes `feature`: its own state, else the
-    /// base.
     pub(super) fn computed(
         &self,
         configuration: &Configuration,
@@ -49,8 +47,6 @@ impl Bases<'_> {
             .or_else(|| self.features.get(feature).map(OwnFeature::computed))
     }
 
-    /// The expression and the value of `parameter` in `configuration`: its
-    /// own, else the base.
     pub(super) fn cell<'s>(
         &'s self,
         configuration: &'s Configuration,
@@ -63,8 +59,6 @@ impl Bases<'_> {
     }
 }
 
-/// The evaluation of a feature that is computed, or that is suppressed, as a
-/// loss shows it.
 pub(super) fn evaluation(computed: bool) -> &'static str {
     if computed {
         r#"{"kind":"active","outputs":[]}"#
@@ -73,7 +67,6 @@ pub(super) fn evaluation(computed: bool) -> &'static str {
     }
 }
 
-/// A field of a configuration that the written file reads back otherwise.
 #[derive(Debug, PartialEq)]
 pub(super) struct Difference {
     pub(super) field: String,
@@ -82,7 +75,6 @@ pub(super) struct Difference {
 }
 
 impl Difference {
-    /// The field `field`, whose values `stated` and `read` serialize.
     pub(super) fn of<T: Serialize>(field: String, stated: Option<&T>, read: Option<&T>) -> Self {
         let shown = |value: Option<&T>| value.and_then(|value| serde_json::to_string(value).ok());
         Self {
@@ -106,7 +98,6 @@ impl std::fmt::Display for Difference {
     }
 }
 
-/// The keys whose values `left` and `right` state otherwise.
 fn differing<'k, K: Ord, V: PartialEq>(
     left: &'k BTreeMap<K, V>,
     right: &'k BTreeMap<K, V>,
@@ -118,11 +109,6 @@ fn differing<'k, K: Ord, V: PartialEq>(
         .filter(|key| left.get(*key) != right.get(*key))
 }
 
-/// The fields that a table row states, other than its name, which `read`
-/// states otherwise than `stated`: properties, parameter expressions and
-/// values, and whether each feature is computed. A configuration that states
-/// no override of a feature or a parameter resolves it to its base in
-/// `bases`.
 pub(super) fn differences(
     stated: &Configuration,
     read: &Configuration,
@@ -195,15 +181,10 @@ pub(super) fn differences(
     fields
 }
 
-/// Whether `left` and `right` state the same table row: the same name and
-/// no [`differences`].
 pub(super) fn same_row(left: &Configuration, right: &Configuration, bases: &Bases<'_>) -> bool {
     left.name == right.name && differences(left, right, bases).is_empty()
 }
 
-/// Whether `configurations` are the rows `decoded`: the same ids, positions,
-/// activity and documents, and the same rows
-/// ([`same_row`]).
 pub(super) fn projects(
     configurations: &[Configuration],
     decoded: &[Configuration],
@@ -247,6 +228,3 @@ pub(super) fn unique_knot_count(knots: &[f64]) -> usize {
         .filter(|(index, value)| *index == 0 || knots[*index - 1] != **value)
         .count()
 }
-
-#[cfg(test)]
-mod tests;

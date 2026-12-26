@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::Nesting;
 
-/// The nesting of circles by their centres on one axis and their radii.
 fn circles(circles: &[(f64, f64)]) -> Nesting {
     Nesting::new(circles.len(), |outer, inner| {
         let ((at, radius), (held, small)) = (circles[outer], circles[inner]);
@@ -18,7 +17,6 @@ fn regions(nesting: &Nesting) -> Vec<(usize, Vec<usize>)> {
 
 #[test]
 fn a_loop_is_a_hole_of_the_next_loop_around_it_and_an_island_two_deep() {
-    // An island in one of two holes, and a loop apart.
     let nesting = circles(&[(0.0, 1.0), (0.0, 9.0), (0.0, 4.0), (6.0, 1.0), (30.0, 2.0)]);
     assert_eq!(nesting.around(0), [1, 2]);
     assert_eq!(nesting.parent(0), Some(2));

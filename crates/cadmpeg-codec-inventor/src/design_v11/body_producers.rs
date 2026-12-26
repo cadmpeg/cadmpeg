@@ -16,12 +16,8 @@ use cadmpeg_ir::CadIr;
 
 use crate::feature::result::FeatureResult;
 
-/// Where each feature stands in the design history, and which ones create a body.
 struct Timeline<'a> {
-    /// The timeline and position of each feature, or none when it is held more than once.
     place: BTreeMap<&'a FeatureId, Option<(usize, usize)>>,
-    /// The features that create a new body, and whether each is active: not
-    /// suppressed, and before the rollback of its container.
     new_bodies: BTreeMap<&'a FeatureId, bool>,
 }
 
@@ -77,8 +73,6 @@ impl<'a> Timeline<'a> {
         *self.place.get(feature)?
     }
 
-    /// The feature that makes the body `wrapper` names, for a `consumer` after it. `listing` is
-    /// every result that lists the wrapper.
     fn producer(&self, listing: &[&FeatureResult], consumer: &FeatureId) -> Option<FeatureId> {
         let (container, end) = self.position(consumer)?;
         let mut earlier = listing
@@ -103,7 +97,6 @@ impl<'a> Timeline<'a> {
     }
 }
 
-/// The results that list each body wrapper.
 fn listings(results: &[FeatureResult]) -> BTreeMap<&str, Vec<&FeatureResult>> {
     let mut listings: BTreeMap<&str, Vec<&FeatureResult>> = BTreeMap::new();
     for result in results {
@@ -198,7 +191,6 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult]) -> Result<(), C
                     }
                 }
             }
-            // An open Knit takes at least two picks, so a sole operand stays unread.
             FeatureOperation::Knit(v) if matches!(v.elements.picks, Picks::Named(_)) => {
                 resolve_selection(&mut v.elements, |w| {
                     claims.get(&(id.clone(), w.to_owned())).cloned()

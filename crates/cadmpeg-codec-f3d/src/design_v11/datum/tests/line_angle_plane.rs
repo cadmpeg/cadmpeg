@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
+use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
 use cadmpeg_ir::design::construction::{FrameValue, InputReference};
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{
@@ -38,11 +38,15 @@ fn compact_plane(
 ) -> crate::design_v11::body::tests::Stated {
     use crate::design::decode::placement_construction::work_planes::bind;
     use crate::design_v11::parameters::OwnerPlace;
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-    use crate::records::feature::path_features::pipe::{PERSISTENT_GUID, SELECTION_BASE};
-    use crate::records::feature::scope::{DesignWorkPlaneInput, DesignWorkPlaneSketchCurveInput};
-    use crate::records::placement_construction::PlacementReference;
-    use crate::records::sketch_placement::{
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use cadmpeg_f3d_native::records::feature::path_features::pipe::{
+        PERSISTENT_GUID, SELECTION_BASE,
+    };
+    use cadmpeg_f3d_native::records::feature::scope::{
+        DesignWorkPlaneInput, DesignWorkPlaneSketchCurveInput,
+    };
+    use cadmpeg_f3d_native::records::placement_construction::PlacementReference;
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
     };
     use cadmpeg_ir::design::parameter::ParameterValue;
@@ -87,7 +91,9 @@ fn compact_plane(
             },
         )]);
     let list = (
-        crate::ids::native_stream(&scope.id).unwrap().to_owned(),
+        cadmpeg_f3d_native::ids::native_stream(&scope.id)
+            .unwrap()
+            .to_owned(),
         scope.record_index,
     );
     let sketch_owner = crate::record_ids::neutral_feature_id(&scope);
@@ -110,7 +116,9 @@ fn compact_plane(
                 version: 1,
                 version_offset: 0,
                 module: "Fusion".into(),
-                entities: crate::records::identity::ReferenceRun::unlocated(vec![u64::from(AXIS)]),
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    u64::from(AXIS),
+                ]),
             },
         )
         .unwrap(),
@@ -335,10 +343,7 @@ fn a_compact_angle_plane_turns_the_reference_normal_of_its_sketch_line() {
         ));
         assert!(matches!(axis, PickTarget::SketchEntity(_)), "{label}");
         let note = unchecked.expect(label);
-        assert!(
-            note.contains("the decoder assumed (open item DR-12)"),
-            "{note}"
-        );
+        assert!(note.contains("are assumed (open item DR-12)"), "{note}");
         let (origin, measured) = parent.expect(label);
         assert!(
             (measured - vector(reference)).norm() < EPS,
@@ -388,8 +393,18 @@ fn a_compact_angle_plane_without_a_sketch_line_is_not_checked() {
         form: Box::new(EntityForm::Frame),
         solved: None,
     };
+    let EntityDefinition::Free(solved) = line() else {
+        panic!("a free line")
+    };
+    let native = EntityDefinition::Defined {
+        form: Box::new(EntityForm::Native(
+            cadmpeg_core::text::NonBlankString::new("line").unwrap(),
+        )),
+        solved: Some(solved),
+    };
     for (label, curve, selected, named) in [
         ("a sketch point", point, CURVE, true),
+        ("a line of a native form", native, CURVE, true),
         ("a curve without a solved value", unsolved, CURVE, true),
         ("an identity of no curve", line(), CURVE + 1, false),
     ] {
@@ -420,33 +435,10 @@ fn a_line_within_the_angular_tolerance_of_z_is_measured_from_y() {
     const SIN: f64 = 1e-3;
     for (sin, from_y) in [(0.5 * SIN, true), (2.0 * SIN, false)] {
         let line = UnitVector3::normalized(Vector3::new(sin, 0.0, 1.0)).unwrap();
-        let normal = super::super::line_reference_normal(line, SIN).unwrap();
+        let normal = super::super::line_angle::reference_normal(line, SIN).unwrap();
         assert_eq!(normal.as_raw().y.abs() > 0.5, from_y, "{sin}");
         assert!(normal.as_raw().dot(*line.as_raw()).abs() < 1e-9);
     }
-}
-
-#[test]
-fn a_defined_line_is_read_from_its_solved_value() {
-    let EntityDefinition::Free(solved) = line() else {
-        unreachable!()
-    };
-    let defined = EntityDefinition::Defined {
-        form: Box::new(EntityForm::Native(
-            cadmpeg_core::text::NonBlankString::new("line").unwrap(),
-        )),
-        solved: Some(solved),
-    };
-    let (_, parent, unchecked) = read_back(compact_plane(
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        0.0,
-        ([0.0, 0.0, 1.0], START),
-        defined,
-        CURVE,
-    ));
-    assert!(parent.is_some());
-    assert!(unchecked.expect("an assumed turn").contains("DR-12"));
 }
 
 #[test]

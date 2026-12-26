@@ -19,60 +19,34 @@ use std::cell::OnceCell;
 use cadmpeg_ir::topology::{Face, FaceLoops};
 
 use super::lifts::Lifts;
-use super::{classification, degenerate, invalid, ring_loops, winding_number, LoopRegion, Region};
+use super::{
+    classification, degenerate, invalid, loop_sample, ring_loops, winding_number, LoopRegion,
+    Region,
+};
 use crate::boundary::{LoopKind, ResolvedFace};
 use crate::canonical::surface::Chart;
 use crate::failure::{Measure, MeasureFailure, Outcome};
 use crate::reason::UnavailableReason;
 use crate::report::{Classification, LoopRole, RegionRule};
 
-/// Lifts of a contractible loop tried by the strip winding test.
 const STRIP_LIFTS: [f64; 5] = [-2.0, -1.0, 0.0, 1.0, 2.0];
 
-/// One ring loop of the face with its polyline in the rotated view `(u', v')`,
-/// where `u'` is the periodic coordinate (`(u, v)` when `u` is periodic,
-/// `(v, -u)` when `v` is periodic).
 struct Ring<'a> {
     index: usize,
     points: Cow<'a, [[f64; 2]]>,
-    /// The loop's own Green integral value, invariant under `(v, -u)`.
     integral: f64,
-    /// The net shift along the periodic coordinate.
     turns: i32,
     sample: OnceCell<Option<[f64; 2]>>,
 }
 
 impl Ring<'_> {
-    /// The midpoint of the loop's longest polyline segment: a point of the
-    /// loop away from the vertices where other loops meet it.
     fn sample(&self) -> Option<[f64; 2]> {
-        *self.sample.get_or_init(|| self.segment_midpoint())
-    }
-
-    fn segment_midpoint(&self) -> Option<[f64; 2]> {
-        let points = &self.points;
-        let segments = if self.turns == 0 {
-            points.len()
-        } else {
-            points.len().checked_sub(1)?
-        };
-        (0..segments)
-            .map(|index| (points[index], points[(index + 1) % points.len()]))
-            .max_by(|(a, b), (c, d)| {
-                let first = (b[0] - a[0]).hypot(b[1] - a[1]);
-                let second = (d[0] - c[0]).hypot(d[1] - c[1]);
-                first.total_cmp(&second)
-            })
-            .map(|(a, b)| [a[0].midpoint(b[0]), a[1].midpoint(b[1])])
+        *self
+            .sample
+            .get_or_init(|| loop_sample(&self.points, self.turns == 0))
     }
 }
 
-/// The number of times the downward vertical ray from `point` crosses the
-/// polyline, with `u` taken modulo `period`: once per lift of the ray in a
-/// segment's `u` span below the segment. A non-contractible polyline is an
-/// open chain whose last point repeats its first one period on; a
-/// contractible polyline is closed. A segment whose lifts
-/// [`Lifts::periodic`] refuses refuses the count.
 pub(super) fn crossings_below(
     points: &[[f64; 2]],
     closed: bool,
@@ -110,20 +84,16 @@ pub(super) fn crossings_below(
     Ok(crossings)
 }
 
-/// Whether a contractible loop winds around `point` at some lift.
 fn encloses(points: &[[f64; 2]], point: [f64; 2], period: f64) -> bool {
     STRIP_LIFTS
         .iter()
         .any(|k| winding_number(points, [point[0] + k * period, point[1]]) != 0)
 }
 
-/// Whether `point` lies above a non-contractible loop.
 fn above(ring: &Ring<'_>, point: [f64; 2], period: f64) -> Outcome<bool> {
     Ok(crossings_below(&ring.points, false, point, period)? % 2 == 1)
 }
 
-/// The face-left factor of a loop: `+1` when its traversal already runs in
-/// `direction` (`+1` for `+u`, `−1` for `−u`), `−1` otherwise.
 fn factor(turns: i32, direction: i32) -> f64 {
     if turns.signum() == direction {
         1.0
@@ -132,9 +102,6 @@ fn factor(turns: i32, direction: i32) -> f64 {
     }
 }
 
-/// The region of a face on a singly periodic chart (cylinder, cone, or
-/// singly periodic NURBS). When `v` is the periodic axis, coordinates are
-/// rotated via the orientation-preserving map `(u', v') = (v, -u)`.
 pub(super) fn classify(
     face: &Face,
     chart: &Chart,
@@ -368,8 +335,6 @@ mod tests {
     use super::crossings_below;
     use crate::reason::UnavailableReason;
 
-    /// The upper bound on the time of one refusal; a walk over the span
-    /// would take hours or never end.
     const PROMPT: Duration = Duration::from_secs(1);
 
     fn refusal(result: crate::failure::Outcome<usize>) -> UnavailableReason {

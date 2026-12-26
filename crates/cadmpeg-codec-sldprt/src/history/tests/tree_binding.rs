@@ -17,8 +17,6 @@ use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
-/// Appends the object `name` with the id `object_id`, which states its class
-/// by a serialized type token.
 fn push_token_named_object(payload: &mut Vec<u8>, name: &str, object_id: u32) {
     payload.extend_from_slice(&0x37a5u16.to_le_bytes());
     payload.extend_from_slice(&[

@@ -8,8 +8,6 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::SldprtCodec;
 
-/// Translate every model-space carrier along x so a forced modification stays
-/// geometrically consistent: vertices remain on their edge curves and surfaces.
 pub(crate) fn translate_model_x(ir: &mut cadmpeg_ir::document::CadIr, dx: f64) {
     use cadmpeg_ir::geometry::{
         CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -231,9 +229,6 @@ pub(crate) fn strict_options() -> DecodeOptions {
     options
 }
 
-/// Translate every positional carrier in the model by `t`. Directions and
-/// normals are invariant under translation, so a pure translation is a rigid
-/// motion of the whole body.
 pub(crate) fn translate_model(ir: &mut cadmpeg_ir::CadIr, t: [f64; 3]) {
     use cadmpeg_ir::geometry::{
         CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,

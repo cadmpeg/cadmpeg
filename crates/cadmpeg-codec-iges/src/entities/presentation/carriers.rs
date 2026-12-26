@@ -7,12 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::AppearanceBinding;
-use cadmpeg_ir::attributes::{AttributeValue, SourceAttribute};
-use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, AttributeId, IdentityKey, LayerId};
-use cadmpeg_ir::presentation::{CarrierRef, PresentationItem, PresentationLayer};
+use cadmpeg_ir::ids::{AppearanceId, IdentityKey, LayerId};
+use cadmpeg_ir::presentation::carriers::{CarrierRef, UsedCarriers, WireCarriers};
+use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{Color, ShellMember};
+use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 
 use super::super::geometry::SourceSequences;
@@ -20,63 +19,31 @@ use crate::directory::DirectoryEntry;
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
 
-/// The lookups [`state`] reads.
 pub(super) struct Sources<'a> {
     pub(super) entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
     pub(super) records: &'a BTreeMap<u32, &'a ParameterRecord>,
-    /// The Definition Levels properties whose levels decoded.
     pub(super) decoded: &'a BTreeSet<u32>,
-    /// The entities that the passes before this one admitted, among them the
-    /// Level Function properties.
     pub(super) admitted: &'a BTreeSet<u32>,
     pub(super) sequences: &'a SourceSequences,
 }
 
-/// States the Directory display state that a body or a face does not hold:
-/// a carrier's entity label as its `name` attribute; the color and blank
-/// status of a carrier that no topology uses and that is not physically
-/// dependent, as an appearance binding; and each level as a presentation layer
-/// that lists the bodies, faces, and carriers on it.
 pub(super) fn state(
     ir: &mut CadIr,
     sources: &Sources<'_>,
     resolve: &dyn Fn(i64) -> Result<Option<(AppearanceId, Color)>, CodecError>,
+    colors: &mut super::Colors,
     ctx: &DecodeContext<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let used = UsedCarriers::of(ir);
-    let mut carriers = Vec::new();
-    for curve in &ir.geometry.curves {
-        let shown = !used.curves.contains(curve.id.as_str());
-        if let Some(sequence) = sources
+    let used = UsedCarriers::of(&ir.geometry, WireCarriers::Free);
+    let carriers = CarrierRef::all(&ir.geometry).filter_map(|(carrier, source)| {
+        let shown = !used.contains(carrier);
+        let sequence = sources
             .sequences
-            .curve(&curve.id)
-            .filter(|_| shown || is_iges_source(curve.source_object.as_ref()))
-        {
-            carriers.push((CarrierRef::Curve(curve.id.clone()), sequence, shown));
-        }
-    }
-    for surface in &ir.geometry.surfaces {
-        let shown = !used.surfaces.contains(surface.id.as_str());
-        if let Some(sequence) = sources
-            .sequences
-            .surface(&surface.id)
-            .filter(|_| shown || is_iges_source(surface.source_object.as_ref()))
-        {
-            carriers.push((CarrierRef::Surface(surface.id.clone()), sequence, shown));
-        }
-    }
-    for point in &ir.geometry.points {
-        let shown = !used.points.contains(point.id.as_str());
-        if let Some(sequence) = sources
-            .sequences
-            .point(&point.id)
-            .filter(|_| shown || is_iges_source(point.source_object.as_ref()))
-        {
-            carriers.push((CarrierRef::Point(point.id.clone()), sequence, shown));
-        }
-    }
-
+            .carrier(carrier)
+            .filter(|_| shown || is_iges_source(source))?;
+        Some((carrier, sequence, shown))
+    });
     let mut levels: BTreeMap<i64, Vec<PresentationItem>> = BTreeMap::new();
     for body in &ir.geometry.bodies {
         if let Some(entry) = sources
@@ -111,6 +78,13 @@ pub(super) fn state(
         }
     }
 
+    // A level that only a Level Function property names is a layer without items.
+    for (entry, _) in described_levels(sources) {
+        for level in entry_levels(entry, sources) {
+            levels.entry(level).or_default();
+        }
+    }
+
     let mut hidden_without_color = 0_usize;
     for (carrier, sequence, shown) in carriers {
         let Some(entry) = sources.entries.get(&sequence) else {
@@ -124,15 +98,10 @@ pub(super) fn state(
         }
         if let Some(label) = entity_label(entry) {
             ctx.charge_entities(1, "iges_geometry_presentation")?;
-            ir.model.attributes.push(SourceAttribute {
-                id: AttributeId::compose(
-                    &cadmpeg_ir::identity_namespace!("iges", "model", "attribute"),
-                    carrier.key(),
-                ),
-                target: carrier.attribute_target().into(),
-                name: "name".to_owned(),
-                values: vec![Some(AttributeValue::String(label.to_owned()))],
-            });
+            ir.model.attributes.push(carrier.name_attribute(
+                &cadmpeg_ir::identity_namespace!("iges", "model", "attribute"),
+                label,
+            ));
         }
         if !shown || entry.status.is_physically_dependent() {
             continue;
@@ -144,21 +113,13 @@ pub(super) fn state(
             }
             continue;
         };
-        super::appearance(ir, appearance.clone(), None, color, ctx)?;
+        colors.state(&mut ir.model, &appearance, None, color, ctx)?;
         ctx.charge_entities(1, "iges_geometry_presentation")?;
-        ir.model.appearance_bindings.push(AppearanceBinding {
-            id: AppearanceBindingId::compose(
-                &cadmpeg_ir::identity_namespace!("iges", "model", "appearance-binding"),
-                carrier.key(),
-            ),
-            target: carrier.appearance_target().into(),
+        ir.model.appearance_bindings.push(carrier.binding(
+            &cadmpeg_ir::identity_namespace!("iges", "model", "appearance-binding"),
             appearance,
-            precedence: None,
-            source_entity_id: None,
-            visible: (!visible).then_some(false),
-            channels: BTreeMap::new(),
-            native_ref: None,
-        });
+            (!visible).then_some(false),
+        ));
     }
     if hidden_without_color > 0 {
         losses.push(IgesLossCode::FreeGeometryBlankStatusNotStated.note(format!(
@@ -166,7 +127,7 @@ pub(super) fn state(
         )));
     }
 
-    let mut descriptions = level_functions(sources, &levels, losses);
+    let mut descriptions = level_functions(sources, losses);
     for (level, items) in levels {
         ctx.charge_entities(1, "iges_geometry_presentation")?;
         ir.model.presentation_layers.push(PresentationLayer {
@@ -185,47 +146,44 @@ pub(super) fn state(
     Ok(())
 }
 
-/// The admitted Level Function properties of one Directory level value.
 struct LevelGroup {
-    /// The properties, in Directory order, by index into the property list.
     members: Vec<usize>,
-    /// The levels the value names that have a layer, in increasing order.
     levels: Vec<i64>,
-    /// Why the members describe no layer of some level the value names.
-    reason: Option<String>,
-    /// The first member whose description differs from that of the first.
     differing: Option<usize>,
 }
 
-/// The first property of the candidates of one level, and the first whose
-/// description differs from its own.
 struct LevelCandidates {
     first: usize,
     differing: Option<usize>,
 }
 
-/// The description that the admitted Level Function properties (Type 406
-/// Form 3) state for each level of `levels`. A level whose properties state
-/// different descriptions states none.
-pub(super) fn level_functions<T>(
+/// The admitted Level Function properties (Type 406 Form 3) that state a
+/// description, with its text.
+fn described_levels<'a>(
+    sources: &'a Sources<'_>,
+) -> impl Iterator<Item = (&'a DirectoryEntry, &'a [u8])> {
+    sources
+        .entries
+        .iter()
+        .filter(|(sequence, entry)| {
+            entry.entity_type == 406 && entry.form == 3 && sources.admitted.contains(sequence)
+        })
+        .filter_map(|(sequence, entry)| {
+            let text = sources.records.get(sequence)?.string(3)?;
+            (!text.is_empty()).then_some((*entry, text))
+        })
+}
+
+/// The description that the Level Function properties state for each level
+/// they name. A level whose properties state different descriptions states
+/// none.
+pub(super) fn level_functions(
     sources: &Sources<'_>,
-    levels: &BTreeMap<i64, T>,
     losses: &mut Vec<LossNote>,
 ) -> BTreeMap<i64, String> {
     let mut properties: Vec<(&DirectoryEntry, String)> = Vec::new();
     let mut groups: BTreeMap<i64, LevelGroup> = BTreeMap::new();
-    for (&sequence, entry) in sources.entries {
-        if entry.entity_type != 406 || entry.form != 3 || !sources.admitted.contains(&sequence) {
-            continue;
-        }
-        let Some(text) = sources
-            .records
-            .get(&sequence)
-            .and_then(|record| record.string(3))
-            .filter(|text| !text.is_empty())
-        else {
-            continue;
-        };
+    for (entry, text) in described_levels(sources) {
         let Some(level) = entry.level else {
             level_function_loss(losses, entry, "its Directory level is unreadable");
             continue;
@@ -233,43 +191,26 @@ pub(super) fn level_functions<T>(
         let index = properties.len();
         properties.push((entry, String::from_utf8_lossy(text).into_owned()));
         let group = groups.entry(level).or_insert_with(|| {
-            let named = entry_levels(entry, sources);
-            let missing = named.iter().filter(|level| !levels.contains_key(level)).count();
-            let reason = match missing {
-                _ if named.is_empty() => {
-                    Some("its Directory level names no decoded Definition Levels property".to_owned())
-                }
-                0 => None,
-                1 => named
-                    .iter()
-                    .find(|level| !levels.contains_key(level))
-                    .map(|level| format!(
-                        "no stated body, face, or carrier lies on level {level}, so the level has no layer to describe"
-                    )),
-                missing => Some(format!(
-                    "no stated body, face, or carrier lies on {missing} of its levels, so those levels have no layer to describe"
-                )),
-            };
-            let mut described: Vec<i64> =
-                named.into_iter().filter(|level| levels.contains_key(level)).collect();
-            described.sort_unstable();
+            let mut levels = entry_levels(entry, sources);
+            levels.sort_unstable();
             LevelGroup {
                 members: Vec::new(),
-                levels: described,
-                reason,
+                levels,
                 differing: None,
             }
         });
         group.members.push(index);
-        if let Some(reason) = &group.reason {
-            level_function_loss(losses, entry, reason);
+        if group.levels.is_empty() {
+            level_function_loss(
+                losses,
+                entry,
+                "its Directory level names no decoded Definition Levels property",
+            );
         }
     }
     descriptions(&properties, groups, losses)
 }
 
-/// The descriptions of the levels of `groups`, and one loss for each property
-/// of a level whose properties state different descriptions.
 fn descriptions(
     properties: &[(&DirectoryEntry, String)],
     mut groups: BTreeMap<i64, LevelGroup>,
@@ -366,8 +307,6 @@ fn descriptions(
     descriptions
 }
 
-/// Charges the Level Function property `entry` for a layer that it does not
-/// describe, for `reason`.
 fn level_function_loss(losses: &mut Vec<LossNote>, entry: &DirectoryEntry, reason: &str) {
     losses.push(
         IgesLossCode::LevelFunctionNotProjected
@@ -376,15 +315,10 @@ fn level_function_loss(losses: &mut Vec<LossNote>, entry: &DirectoryEntry, reaso
     );
 }
 
-/// Whether a carrier carries an IGES source association: one decoded from
-/// its own Directory entry. A used carrier without one is a part of another
-/// entity, such as a body vertex or a line endpoint.
 fn is_iges_source(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> bool {
     source.is_some_and(|source| source.format == cadmpeg_ir::codec_id!("iges"))
 }
 
-/// The levels an entry is on: its Directory level, or the levels of the
-/// decoded Definition Levels property its negative level points to.
 fn entry_levels(entry: &DirectoryEntry, sources: &Sources<'_>) -> Vec<i64> {
     match entry.level {
         Some(level) if level >= 0 => vec![level],
@@ -410,62 +344,9 @@ fn entry_levels(entry: &DirectoryEntry, sources: &Sources<'_>) -> Vec<i64> {
     }
 }
 
-/// The entry's label, trimmed, where it holds text.
 fn entity_label(entry: &DirectoryEntry) -> Option<&str> {
     std::str::from_utf8(&entry.label)
         .ok()
         .map(str::trim)
         .filter(|label| !label.is_empty())
-}
-
-/// The carriers that faces, coedges, and the edges and vertices of face
-/// topology name. A wire edge or free vertex of a shell is the topology of a
-/// free carrier, so its curve or point stays free.
-struct UsedCarriers<'a> {
-    curves: BTreeSet<&'a str>,
-    surfaces: BTreeSet<&'a str>,
-    points: BTreeSet<&'a str>,
-}
-
-impl<'a> UsedCarriers<'a> {
-    fn of(ir: &'a CadIr) -> Self {
-        let geometry = &ir.geometry;
-        let mut wire_edges = BTreeSet::new();
-        let mut free_vertices = BTreeSet::new();
-        for member in geometry.shells.iter().flat_map(|shell| &shell.members) {
-            match member {
-                ShellMember::WireEdge { id } => wire_edges.insert(id.as_str()),
-                ShellMember::FreeVertex { id } => free_vertices.insert(id.as_str()),
-                ShellMember::Subd { .. } => false,
-            };
-        }
-        let mut curves = BTreeSet::new();
-        for edge in &geometry.edges {
-            if wire_edges.contains(edge.id.as_str()) {
-                continue;
-            }
-            if let Some(curve) = edge.curve() {
-                curves.insert(curve.as_str());
-            }
-        }
-        for coedge in &geometry.coedges {
-            if let Some(use_curve) = &coedge.use_curve {
-                curves.insert(use_curve.curve.as_str());
-            }
-        }
-        Self {
-            curves,
-            surfaces: geometry
-                .faces
-                .iter()
-                .map(|face| face.surface.as_str())
-                .collect(),
-            points: geometry
-                .vertices
-                .iter()
-                .filter(|vertex| !free_vertices.contains(vertex.id.as_str()))
-                .map(|vertex| vertex.point.as_str())
-                .collect(),
-        }
-    }
 }

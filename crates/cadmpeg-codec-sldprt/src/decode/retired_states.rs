@@ -5,11 +5,11 @@
 //! first name the bodies of every configuration. The current geometry holds
 //! the active configuration's state alone (§5.5), and the design projection
 //! states each other configuration's stored records in that configuration's
-//! evaluation. [`retire`] then removes them from the geometry and the
-//! appearance bindings on them, which a
-//! model target cannot yet name in a state that is not current (interim,
-//! §8), with one loss per configuration. The display tables bind to the
-//! active configuration's faces only, so none names a retired record.
+//! evaluation. [`retire`] then removes them from the geometry, and each
+//! model record that targets one names that evaluation's state (§8). Where
+//! no evaluation states the configuration, the appearance bindings on its
+//! records leave with one loss per configuration. The display tables bind to
+//! the active configuration's faces only, so none names a retired record.
 //! [`retire`] first keys a copy of the annotations of each record the delta
 //! of a configuration's evaluation holds by that evaluation (§3.2), so a
 //! retired record keeps them.
@@ -22,7 +22,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::BodyId;
 
@@ -37,12 +37,8 @@ use cadmpeg_ir::AnnotationBuilder;
 
 use crate::design_read::configurations::Configuration;
 use crate::design_v11::states::{remove_records, topology_ids, unstated_records};
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 
-/// Annotates each record of the delta of each evaluation based on `Empty`
-/// as the geometry record of the same id is annotated, under the record's
-/// key in that evaluation. The delta of a state between features decodes
-/// from a replayed transmit and carries its own annotations.
 fn annotate_state_records(ir: &CadIr, annotations: &mut Annotations) {
     for evaluation in &ir.design.evaluations {
         let Some(content) = evaluation
@@ -58,12 +54,6 @@ fn annotate_state_records(ir: &CadIr, annotations: &mut Annotations) {
     }
 }
 
-/// Annotates each record of each evaluation's delta under its key in that
-/// evaluation, then removes the `retired` geometry records, which the
-/// evaluations of configurations that are not active hold; the appearance
-/// bindings on them, and the appearances only those bindings
-/// used, with one loss per configuration; their annotations and the
-/// unknown-record links to them.
 pub(super) fn retire(
     ir: &mut CadIr,
     configurations: &mut [Configuration],
@@ -71,9 +61,9 @@ pub(super) fn retire(
     unknowns: &mut [UnknownRecord],
     retired: &BTreeMap<String, ConfigurationId>,
     losses: &mut Vec<LossNote>,
-) {
+) -> Result<(), CodecError> {
     annotate_state_records(ir, annotations);
-    place_attributes_in_states(ir, retired, |configuration| Some(configuration));
+    place_targets_in_states(ir, retired, |configuration| Some(configuration))?;
     remove(
         ir,
         configurations,
@@ -83,27 +73,16 @@ pub(super) fn retire(
         |configuration| format!("configuration {configuration}"),
         losses,
     );
+    Ok(())
 }
 
-/// The owner of a record that leaves the geometry.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Owner {
-    /// The configuration whose evaluation states it.
     Configuration(ConfigurationId),
-    /// The partition, by its index, that holds it and that no stated
-    /// configuration joins.
     Partition(usize),
 }
 
-/// Removes from the geometry the bodies of `stored`, by id with the index of
-/// their partition, that the geometry still holds and that no product
-/// definition lists, where a definition lists bodies: only the partitions of
-/// configurations that are not active hold them. A body that the evaluation
-/// of a configuration states leaves as in [`retire`]. A body that no
-/// evaluation states leaves with the records only it reaches, and one loss
-/// names each such body with its partition.
 pub(super) fn drop_unstated(
-    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     configurations: &mut [Configuration],
     annotations: &mut Annotations,
@@ -118,19 +97,8 @@ pub(super) fn drop_unstated(
         .model
         .product_definitions
         .iter()
-        .flat_map(|definition| {
-            definition.bodies.iter().chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|entry| &entry.bodies),
-            )
-        })
-        .chain(
-            // The root definition lists the unproduced bodies of a design
-            // scope once the design is final, so such a body stays.
-            ir.design.scopes.iter().flat_map(|scope| &scope.unproduced),
-        )
+        .flat_map(cadmpeg_ir::products::ProductDefinition::listed_bodies)
+        .chain(ir.design.scopes.iter().flat_map(|scope| &scope.unproduced))
         .collect::<HashSet<_>>();
     let stated = ir
         .design
@@ -172,7 +140,7 @@ pub(super) fn drop_unstated(
     let mut named = NamedCount::default();
     for (body, owner) in &leaving {
         if let Owner::Partition(partition) = owner {
-            named.push(&format!("{} (Config-{partition}-Partition)", body.as_str()));
+            named.push(format!("{} (Config-{partition}-Partition)", body.as_str()));
         }
     }
     if !named.is_empty() {
@@ -187,14 +155,14 @@ pub(super) fn drop_unstated(
         .iter()
         .map(|(body, _)| body.clone())
         .collect::<Vec<_>>();
-    let gone = unstated_records(ctx, &ir.geometry, &bodies, &kept)?
+    let gone = unstated_records(&ir.geometry, &bodies, &kept)?
         .into_iter()
         .filter_map(|(id, position)| Some((id, leaving.get(position)?.1.clone())))
         .collect::<BTreeMap<_, _>>();
-    place_attributes_in_states(ir, &gone, |owner| match owner {
+    place_targets_in_states(ir, &gone, |owner| match owner {
         Owner::Configuration(configuration) => Some(configuration),
         Owner::Partition(_) => None,
-    });
+    })?;
     remove(
         ir,
         configurations,
@@ -210,10 +178,6 @@ pub(super) fn drop_unstated(
     Ok(())
 }
 
-/// Removes the `retired` geometry records, the appearance bindings on them
-/// and the appearances only those bindings used, with one loss per owner
-/// that `owner` names; their annotations and the unknown-record links to
-/// them.
 fn remove<V: Ord>(
     ir: &mut CadIr,
     configurations: &mut [Configuration],
@@ -251,12 +215,16 @@ fn remove<V: Ord>(
             .iter()
             .map(|appearance| (&appearance.id, appearance.base_color))
             .collect::<HashMap<_, _>>();
-        // Per owner: the bindings, and the face bindings whose colour the
-        // face record states.
         let mut bindings = BTreeMap::<&V, (usize, usize)>::new();
         for binding in &ir.model.appearance_bindings {
-            let Some((id, configuration)) =
-                target_id(&binding.target.entity).and_then(|id| Some((id, retired.get(id)?)))
+            if binding.target.state.is_some() {
+                continue;
+            }
+            let Some((id, configuration)) = binding
+                .target
+                .entity
+                .record_id()
+                .and_then(|id| Some((id, retired.get(id)?)))
             else {
                 continue;
             };
@@ -275,9 +243,8 @@ fn remove<V: Ord>(
             losses.push(
                 SldprtLossCode::ConfigStatePresentationUnstated.note(format!(
                     "{configuration}: {count} appearance binding(s) on the records of \
-                 its state are not stated, because a model target cannot name a state that is \
-                 not current; {on_faces} of them state the colour that their face's record \
-                 keeps."
+                 its state are not stated, because no evaluation states it; {on_faces} of them \
+                 state the colour that their face's record keeps."
                 )),
             );
         }
@@ -309,15 +276,12 @@ fn remove<V: Ord>(
     *annotations = builder.build();
 }
 
-/// Targets each attribute on a `retired` record at the state of the
-/// evaluation, based on `Empty`, of the configuration that `configuration`
-/// gives for the record's owner.
-fn place_attributes_in_states<V>(
+fn place_targets_in_states<V>(
     ir: &mut CadIr,
     retired: &BTreeMap<String, V>,
     configuration: impl Fn(&V) -> Option<&ConfigurationId>,
-) {
-    use cadmpeg_ir::design::refs::StateRef;
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::refs::{InState, StateRef};
     let states = ir
         .design
         .evaluations
@@ -339,62 +303,12 @@ fn place_attributes_in_states<V>(
             ))
         })
         .collect::<BTreeMap<_, _>>();
-    for attribute in &mut ir.model.attributes {
-        if attribute.target.state.is_some() || attribute.target.path.is_some() {
-            continue;
-        }
-        let Some(state) = attribute_target_id(&attribute.target.entity)
-            .and_then(|id| retired.get(id))
-            .and_then(&configuration)
-            .and_then(|configuration| states.get(configuration))
-        else {
-            continue;
-        };
-        attribute.target.state = Some(state.clone());
-    }
+    ir.place_targets_in_states(|id| {
+        let state = states.get(configuration(retired.get(id)?)?)?;
+        Some(InState { state, id: None })
+    })
 }
 
-/// The id of the geometry record an attribute target names.
-fn attribute_target_id(target: &cadmpeg_ir::attributes::AttributeTarget) -> Option<&str> {
-    use cadmpeg_ir::attributes::AttributeTarget;
-    match target {
-        AttributeTarget::Body(id) => Some(id.as_str()),
-        AttributeTarget::Face(id) => Some(id.as_str()),
-        AttributeTarget::Shell(id) => Some(id.as_str()),
-        AttributeTarget::Loop(id) => Some(id.as_str()),
-        AttributeTarget::Coedge(id) => Some(id.as_str()),
-        AttributeTarget::Edge(id) => Some(id.as_str()),
-        AttributeTarget::Vertex(id) => Some(id.as_str()),
-        AttributeTarget::Region(id) => Some(id.as_str()),
-        AttributeTarget::Surface(id) => Some(id.as_str()),
-        AttributeTarget::Curve(id) => Some(id.as_str()),
-        AttributeTarget::Point(id) => Some(id.as_str()),
-        _ => None,
-    }
-}
-
-/// The id of the geometry record an appearance target names.
-fn target_id(target: &AppearanceTarget) -> Option<&str> {
-    match target {
-        AppearanceTarget::Body(id) => Some(id.as_str()),
-        AppearanceTarget::Face(id) => Some(id.as_str()),
-        AppearanceTarget::Edge(id) => Some(id.as_str()),
-        AppearanceTarget::Vertex(id) => Some(id.as_str()),
-        AppearanceTarget::Surface(id) => Some(id.as_str()),
-        AppearanceTarget::Curve(id) => Some(id.as_str()),
-        AppearanceTarget::Point(id) => Some(id.as_str()),
-        AppearanceTarget::Occurrence(_)
-        | AppearanceTarget::Definition(_)
-        | AppearanceTarget::Tessellation(_)
-        | AppearanceTarget::TriangleGroup { .. }
-        | AppearanceTarget::Record { .. }
-        | AppearanceTarget::Unresolved => None,
-    }
-}
-
-/// The state the design stores for the configuration of the history record
-/// `native_ref`: the delta (its records and names) of its evaluation based on
-/// `Empty`.
 pub(crate) fn stored_state<'a>(
     ir: &'a CadIr,
     native_ref: &str,

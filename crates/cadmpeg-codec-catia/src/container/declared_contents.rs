@@ -7,7 +7,6 @@ use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
 
 use std::collections::BTreeMap;
 
-/// The prefix of a content stream's name.
 const CONTENT_PREFIX: &str = "Cont_";
 
 pub(super) struct DirectoryNames {
@@ -84,7 +83,6 @@ impl DirectoryNames {
     }
 }
 
-/// Type-2 record texts without their UTF-16BE NUL, in table order.
 fn text_records(data: &[u8]) -> Option<Vec<&[u8]>> {
     if index_from_u32(View::u32_be_at(data, header::TOTAL_SIZE)?) != data.len() {
         return None;
@@ -137,9 +135,6 @@ fn printable_name(text: &[u8]) -> Option<String> {
     })
 }
 
-/// The content stream of the declaration `uuid_name`: the one name in its table
-/// that carries the declaration's own identifier. The other names are other
-/// containers.
 fn content_name(data: &[u8], uuid_name: &str) -> Option<String> {
     let own = format!("{CONTENT_PREFIX}{uuid_name}");
     let (mut storages, mut sets, mut contents) = (0, 0, 0);

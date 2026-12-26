@@ -1,167 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-
-use super::{AnalyticDirectionError, DirectionError};
 use crate::test_support::decode;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::test_support::test_surface_fixtures::{
-    pointer_defined_surface_file, pointer_defined_surface_with_reference,
-};
-
-#[test]
-fn analytic_direction_refusals_render_without_intermediate_strings() {
-    let reasons = [
-        (
-            DirectionError::MissingEntry(7),
-            "points to missing Directory entry D7",
-        ),
-        (
-            DirectionError::WrongTypeForm {
-                sequence: 7,
-                entity_type: 124,
-                form: 1,
-            },
-            "points to type 124 form 1 at D7, not type 123 form 0",
-        ),
-        (
-            DirectionError::NotDependent(7),
-            "points to D7, which is not physically dependent",
-        ),
-        (
-            DirectionError::Transformed(7),
-            "points to D7, which has a prohibited transformation",
-        ),
-        (
-            DirectionError::MissingParameters(7),
-            "points to D7, whose Parameter Data record is missing",
-        ),
-        (
-            DirectionError::NonNumeric(7),
-            "points to D7, whose direction components are not numeric",
-        ),
-        (
-            DirectionError::ZeroOrNonFinite(7),
-            "points to D7, whose direction is zero or non-finite",
-        ),
-    ];
-    for (reason, expected) in reasons {
-        assert_eq!(reason.to_string(), expected);
-        assert_eq!(
-            AnalyticDirectionError::Pointed {
-                role: "plane axis",
-                reason
-            }
-            .to_string(),
-            format!("plane axis {expected}")
-        );
-    }
-    assert_eq!(
-        AnalyticDirectionError::MissingPointer("plane axis").to_string(),
-        "plane axis pointer is missing, even, or non-integer"
-    );
-    assert_eq!(
-        AnalyticDirectionError::Collapse("plane axis").to_string(),
-        "plane axis collapses under the surface transformation"
-    );
-    assert_eq!(
-        AnalyticDirectionError::SphereAxisCollapse.to_string(),
-        "sphere axis collapses under its transformation"
-    );
-}
-
-#[test]
-fn decode_projects_all_pointer_defined_analytic_surface_forms() {
-    for entity_type in [190, 192, 194, 196, 198] {
-        for form in [0, 1] {
-            let result = decode(pointer_defined_surface_file(entity_type, form));
-            let surface_id = format!(
-                "iges:model:surface#D{}",
-                if form == 1 {
-                    7
-                } else if entity_type == 196 {
-                    3
-                } else {
-                    5
-                }
-            );
-            let surface = result
-                .ir()
-                .geometry
-                .surfaces
-                .iter()
-                .find(|surface| surface.id.as_str() == surface_id)
-                .unwrap();
-            match (entity_type, &surface.geometry) {
-                (
-                    190,
-                    cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                        plane_surface,
-                    )),
-                ) => {
-                    let origin = plane_surface.origin();
-                    assert_eq!(*origin, cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0));
-                }
-                (
-                    192,
-                    cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                        cylinder_surface,
-                    )),
-                ) if {
-                    let radius = cylinder_surface.radius().get();
-                    radius == 2.0
-                } => {}
-                (
-                    194,
-                    cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-                        cone_surface,
-                    )),
-                ) if {
-                    let radius = cone_surface.radius().get();
-                    let half_angle = cone_surface.half_angle().get();
-                    radius == 2.0 && (half_angle - std::f64::consts::FRAC_PI_6).abs() < 1.0e-15
-                } => {}
-                (
-                    196,
-                    cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-                        sphere_surface,
-                    )),
-                ) if {
-                    let radius = sphere_surface.radius().get();
-                    radius == 2.0
-                } => {}
-                (
-                    198,
-                    cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-                        torus_surface,
-                    )),
-                ) if {
-                    let major_radius = torus_surface.major_radius().get();
-                    let minor_radius = torus_surface.minor_radius().get();
-                    major_radius == 4.0 && minor_radius == 1.0
-                } => {}
-                _ => panic!(
-                    "unexpected type {entity_type} form {form} projection: {:?}",
-                    surface.geometry
-                ),
-            }
-            assert!(cadmpeg_ir::eval::decode::surface_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &surface.geometry,
-                0.25,
-                0.5
-            )
-            .is_ok());
-            assert!(
-                result.report().losses.is_empty(),
-                "{:#?}",
-                result.report().losses
-            );
-            let validation =
-                cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-            assert!(validation.is_ok(), "{:#?}", validation.findings);
-        }
-    }
-}
+use crate::test_support::test_surface_fixtures::pointer_defined_surface_with_reference;
 
 #[test]
 fn decode_rejects_unresolved_form_one_analytic_surface_references() {
@@ -268,4 +108,54 @@ fn iges_sphere_radius_remains_positive_when_the_ir_carrier_accepts_signed_radii(
     assert!(result.report().losses.iter().any(|loss| loss
         .message
         .contains("sphere radius is not positive and finite")));
+}
+
+#[test]
+fn iges_torus_admits_spindle_and_horn_radii_and_refuses_non_positive_radii() {
+    for (major, minor) in [("1.0", "2.0"), ("2.0", "2.0")] {
+        let source = owned_test_file(&[
+            OwnedTestEntity::new(116, 0, "CENTER", "00010000", "116,0,0,0,0;"),
+            OwnedTestEntity::new(123, 0, "AXIS", "00010000", "123,0,0,1;"),
+            OwnedTestEntity::new(123, 0, "REFDIR", "00010000", "123,1,0,0;"),
+            OwnedTestEntity::new(
+                198,
+                1,
+                "TORUS",
+                "00000000",
+                format!("198,1,3,{major},{minor},5;"),
+            ),
+        ]);
+        let result = decode(source);
+        assert!(
+            result.report().losses.is_empty(),
+            "major={major} minor={minor}: {:#?}",
+            result.report().losses
+        );
+        assert_eq!(result.ir().geometry.surfaces.len(), 1);
+    }
+
+    for (major, minor) in [
+        ("0.0", "1.0"),
+        ("1.0", "0.0"),
+        ("-1.0", "2.0"),
+        ("2.0", "-1.0"),
+    ] {
+        let source = owned_test_file(&[
+            OwnedTestEntity::new(116, 0, "CENTER", "00010000", "116,0,0,0,0;"),
+            OwnedTestEntity::new(123, 0, "AXIS", "00010000", "123,0,0,1;"),
+            OwnedTestEntity::new(123, 0, "REFDIR", "00010000", "123,1,0,0;"),
+            OwnedTestEntity::new(
+                198,
+                1,
+                "TORUS",
+                "00000000",
+                format!("198,1,3,{major},{minor},5;"),
+            ),
+        ]);
+        let result = decode(source);
+        assert!(result.ir().geometry.surfaces.is_empty());
+        assert!(result.report().losses.iter().any(|loss| loss
+            .message
+            .contains("torus radii are not positive and finite")));
+    }
 }

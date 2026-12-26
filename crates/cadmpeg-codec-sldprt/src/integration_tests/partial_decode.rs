@@ -32,7 +32,6 @@ fn unreadable(decoded: &EditableDecodeResult) -> Vec<&LossNote> {
         .collect()
 }
 
-/// The committed stub whose id the loss names.
 fn names_a_stub(decoded: &EditableDecodeResult, loss: &LossNote) -> bool {
     decoded
         .ir()
@@ -44,15 +43,11 @@ fn names_a_stub(decoded: &EditableDecodeResult, loss: &LossNote) -> bool {
         .any(|stub| loss.message.contains(&format!(" record={}: ", stub.id())))
 }
 
-/// The shared CFB fixture with a second regular stream, `Config-0-Partition`,
-/// in sectors 10 to 17: a ZLB-wrapped Parasolid partition holding one body.
 fn compound_with_partition() -> Vec<u8> {
     let partition = parasolid_with_body("partition body", "SCH_SW_33103_11000", &triangle_body());
     compound_with_wrapped(PARTITION, &partition)
 }
 
-/// The shared CFB fixture with a second regular stream `name` in sectors 10
-/// to 17: `partition` in one ZLB-wrapped member.
 fn compound_with_wrapped(name: &str, partition: &[u8]) -> Vec<u8> {
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     std::io::Write::write_all(&mut encoder, partition).unwrap();
@@ -81,7 +76,6 @@ fn a_cfb_stream_whose_chain_cannot_be_followed_costs_that_stream() {
     assert!(loss.message.contains("part compound-stream \"Payload\""));
     assert!(loss.message.contains("cyclic"));
     assert!(names_a_stub(&decoded, loss));
-    // The chain locates sector 1 before it returns to it.
     assert!(loss.message.contains(" offset=0 length=512 "));
     assert!(loss.message.contains(
         "the stream declares 4096 bytes; its length counts the 512 bytes its sector chain located"
@@ -215,8 +209,6 @@ fn last_member(file: &[u8]) -> usize {
         + crate::layout::zlb_wrapper_header::LEN
 }
 
-/// A Keywords history in a wrapped member that does not inflate is lost
-/// once: the give-up of the member states it.
 #[test]
 fn a_history_in_a_wrapped_member_that_does_not_inflate_is_given_up_once() {
     let name = "KeyWords__ZLB";

@@ -27,21 +27,16 @@ use crate::report::{
 };
 use crate::select::SurfaceKind;
 
-/// What a surface row reads.
 pub(crate) struct SurfaceInput<'a, 'ir> {
-    pub(crate) owners: &'a Owners<'ir>,
+    pub(crate) owners: &'a Owners<'a, 'ir>,
     pub(crate) fidelity: Option<&'a SourceFidelity>,
 
-    /// The bodies of the occurrence space; absent in model space.
     pub(crate) scope: Option<&'a BTreeSet<&'ir str>>,
-    /// The composed transform of each body, absent for the identity.
     pub(crate) transform: &'a dyn Fn(&str) -> Option<Transform>,
-    /// The placement of each body.
     pub(crate) placement: &'a dyn Fn(Option<&str>) -> Outcome<Placement>,
 }
 
 impl<'ir> SurfaceInput<'_, 'ir> {
-    /// The row of `surface`.
     pub(crate) fn row(&self, surface: &'ir Surface) -> Result<SurfaceMeasures, ResourceLimit> {
         let id = surface.id.as_str();
         let in_scope = |face: &cadmpeg_ir::topology::Face| match self.scope {
@@ -112,8 +107,6 @@ impl<'ir> SurfaceInput<'_, 'ir> {
         Ok(row)
     }
 
-    /// The placement the bodies of the surface's faces share, and the body
-    /// whose transform it is.
     fn shared_placement(
         &self,
         id: &str,
@@ -149,8 +142,6 @@ impl<'ir> SurfaceInput<'_, 'ir> {
         }
     }
 
-    /// The carrier row of a surface whose placement does not resolve: its
-    /// kind and chain as stored, and no parameters.
     fn unplaced(&self, surface: &'ir Surface) -> Result<CarrierMeasures, ResourceLimit> {
         let stored = settle(Carrier::resolve_in(
             self.owners,

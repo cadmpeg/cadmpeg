@@ -74,7 +74,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What neutral form do these have: a joint whose snap is on geometry, a joint of the pin-slot, planar, point-on-plane, point-on-line, or line-on-plane kind, the joint links, and the motion studies?
 
-**Known.** A rigid, revolute, slider, cylindrical, ball, parallel, perpendicular, or angle joint maps to its neutral family. The angle of an angle joint is a tilt that the kind carries. A snap on a face or a circular edge needs the frame of that geometry in the evaluated model. The neutral point-on-axis family states the origin of the first connector against the axis of the second, the reverse of the SolidCraft point-on-line. The other kinds, the links, and the studies stay in the retained document (`solidcraft/assembly.joint-unresolved`, `solidcraft/assembly.links-undecoded`).
+**Known.** A rigid, revolute, slider, cylindrical, ball, parallel, perpendicular, or angle joint maps to its neutral family. The angle of an angle joint is a tilt that the kind carries. An `axis` snap that names a decoded construction axis of the occurrence's component (by feature id or unique name) resolves to its connector frame; where both snaps name a datum plane or axis, `flip` false gives aligned z axes and `flip` true gives opposed z axes. A snap on a face or a circular edge needs the frame of that geometry in the evaluated model. The neutral point-on-axis family states the origin of the first connector against the axis of the second, the reverse of the SolidCraft point-on-line. The other kinds, the links, and the studies stay in the retained document (`solidcraft/assembly.joint-unresolved`, `solidcraft/assembly.links-undecoded`).
 
 **Need.** The frame of a named face or edge from the cache decoder (SC-02), and a design for each other kind to fix its connector frames.
 
@@ -106,10 +106,10 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** Specification of the stored split-piece side encoding and tie-breaking rule when a piece witness lies near the splitting plane.
 
-### SC-4065B. Reduced cached blend, sweep, and intersection-edge carriers
+### SC-4065B. Reduced cached procedural faces and intersection-edge carriers
 
-**Question.** Which field conventions map `SCBREP05` blend and sweep procedural surface definitions and surface-intersection edge definitions to neutral carriers without falling back to their cached nets or leader curves?
+**Question.** Which field conventions map `SCBREP05` blend, sweep, and placed revolution surface definitions and surface-intersection edge definitions to neutral carriers without falling back to their cached nets or leader curves?
 
-**Known.** In the model cache (`solidcraft.md` §2.4), `blend` and `sweep` faces emit their NURBS net as the neutral carrier and report `solidcraft/geometry.blend-reduced` or `solidcraft/geometry.sweep-reduced`. Surface-intersection edges emit their leader curve as carrier and report `solidcraft/geometry.curve-approximated`. The procedural definitions stay in the retained cache.
+**Known.** In the model cache (`solidcraft.md` §2.4), `blend`, `sweep`, `ball_patch`, and `placed_revolution` faces emit their NURBS net as the neutral carrier and report `solidcraft/geometry.blend-reduced`, `solidcraft/geometry.sweep-reduced`, `solidcraft/geometry.ball-patch-reduced`, or `solidcraft/geometry.revolution-reduced`. Surface-intersection edges emit their leader curve as carrier and report `solidcraft/geometry.curve-approximated`. The procedural definitions stay in the retained cache.
 
-**Need.** The exact parameterization and field mapping for `SCBREP05` blend, sweep, and surface-intersection records against neutral procedural types.
+**Need.** The exact parameterization and field mapping for `SCBREP05` blend, sweep, placed revolution, and surface-intersection records against neutral procedural types.

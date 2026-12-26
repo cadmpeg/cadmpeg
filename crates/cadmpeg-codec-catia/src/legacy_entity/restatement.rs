@@ -26,23 +26,16 @@ use crate::container::{InnerDir, OuterContainerDeclaration};
 use crate::entity_table;
 use crate::wire::stored_identity::StoredIdentity;
 
-/// The container of the design of a part.
 const PART_CONTAINER: &str = "CATPrtCont";
-/// The container of the materials of a document.
 const MATERIAL_CONTAINER: &str = "CATMaterialCont";
-/// The container of the assembly constraints of a product.
 const CONSTRAINT_CONTAINER: &str = "CATMechProdCont";
-/// The container of the connector proxies of a product.
 const PROXY_CONTAINER: &str = "CATCtorProxyCont";
-/// The inline record lead and class names of a connector proxy.
 const PROXY_LEAD: u8 = 0x08;
 const PROXY_CLASS: &str = "CATAsmCstProxy";
 const PROXY_SECOND: &str = "AsmCstProxy";
 
 const CATALOG_OPENING: [&str; 4] = ["CATCatalogManager", "catalogManager", "catalogLinks", ""];
-/// The field token of the empty entry of [`CATALOG_OPENING`].
 const NO_LAYOUT: u8 = 0x37;
-/// The most entries that the count of a catalog can state.
 const CATALOG_ENTRIES: usize = 5119;
 
 const ENTITY_TABLE: u8 = 0x05;
@@ -66,15 +59,11 @@ const IDENTITY_MARKER: u8 = 0x00;
 const OCTETS_KIND: u8 = 0x0a;
 const LOCAL_IDENTITY: [u8; 3] = [0xe8, 0x01, 0x6f];
 
-/// The class of a location that is one node, and the class that stores a
-/// location as a text and a list, with its fields.
 const LOCATION_NODE: &str = "BrpLocation";
 const LOCATION: &str = "ShortBrpLocation";
 const LABEL: &str = "_Label";
 const ENTITIES: &str = "_SpecList";
-/// The letter of a node whose key has no reading.
 const UNREAD: char = 'T';
-/// The field that has the key of a [`LOCATION_NODE`].
 const NODE_NAME: &str = "_Name";
 
 // resource-cap: MAX_LOCATION_DEPTH = 2
@@ -84,11 +73,8 @@ const MAX_LOCATION_NODES: usize = 1024;
 // resource-cap: MAX_LOCATION_NODES_PER_RECORD = 4
 const MAX_LOCATION_NODES_PER_RECORD: usize = 64;
 
-/// A file, and after its end the runs of its part and its materials as object
-/// graphs.
 pub(crate) struct DesignSource<'a> {
     bytes: Cow<'a, [u8]>,
-    /// The start of each restated stream, and the catalog offset of its run.
     streams: Vec<(u64, u64)>,
 }
 
@@ -134,17 +120,12 @@ impl<'a> DesignSource<'a> {
         &self.bytes
     }
 
-    /// The catalog offset of the run that the object graph at `offset`
-    /// restates. `None` for a graph that the file stores.
     pub(crate) fn run_of(&self, offset: u64) -> Option<u64> {
         let next = self.streams.partition_point(|(start, _)| *start <= offset);
         Some(self.streams.get(next.checked_sub(1)?)?.1)
     }
 }
 
-/// The runs restated as object graphs: the part run, the materials, and when
-/// the document has no part run, the product structure run, the assembly
-/// constraints, and the connector proxies.
 fn designs<'r, 'a>(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -206,8 +187,6 @@ fn designs<'r, 'a>(
     Ok(selected)
 }
 
-/// The records of `design` as one entity table, one object graph, one value
-/// block, and one catalog. `None` for a run whose names are more than one catalog can have.
 fn restate(design: &DesignRecords<'_>) -> Option<Vec<u8>> {
     (!design.records.is_empty()).then_some(())?;
     let mut names = Names::new();
@@ -244,8 +223,6 @@ fn restate(design: &DesignRecords<'_>) -> Option<Vec<u8>> {
     Some(stream)
 }
 
-/// The inline connector proxies of a legacy `CATCtorProxyCont` run as one
-/// entity table, one object graph, and one catalog.
 fn restate_proxies(proxies: &[ProxyRecord<'_>]) -> Option<Vec<u8>> {
     (!proxies.is_empty()).then_some(())?;
     let mut names = Names::new();
@@ -282,16 +259,12 @@ fn restate_proxies(proxies: &[ProxyRecord<'_>]) -> Option<Vec<u8>> {
     Some(stream)
 }
 
-/// The catalog document of a product run, when the run holds a product
-/// definition.
 #[derive(Clone, Copy)]
 enum ProductCatalog {
     Known([u8; 16]),
     Unknown,
 }
 
-/// The document that defines the catalog classes of a product run, when the
-/// run holds a product definition.
 fn product_catalog(records: &[DesignRecord<'_>]) -> Option<ProductCatalog> {
     let root = records
         .iter()
@@ -319,7 +292,6 @@ fn length(length: usize) -> Option<[u8; 4]> {
     Some(u32::try_from(length).ok()?.to_le_bytes())
 }
 
-/// The shortest entity-identity token of `value`.
 fn identity(value: u32) -> Vec<u8> {
     let [low, page, ..] = value.to_le_bytes();
     match value {
@@ -339,11 +311,9 @@ fn count(items: usize) -> Option<Vec<u8>> {
     Some(token)
 }
 
-/// The entries of the catalog.
 struct Names {
     entries: Vec<String>,
     places: HashMap<String, u32>,
-    /// The one-based ordinal of the last entry.
     last: u32,
 }
 
@@ -360,7 +330,6 @@ impl Names {
         names
     }
 
-    /// The one-based ordinal of the entry `name`.
     fn place(&mut self, name: &str) -> u32 {
         if let Some(place) = self.places.get(name) {
             return *place;
@@ -371,7 +340,6 @@ impl Names {
         self.last
     }
 
-    /// The wide field token of `name`.
     fn token(&mut self, name: &str) -> [u8; 5] {
         let [a, b, c, d] = self.place(name).to_le_bytes();
         [0x32, a, b, c, d]
@@ -379,8 +347,6 @@ impl Names {
 
     fn catalog(&self) -> Option<Vec<u8>> {
         (self.entries.len() <= CATALOG_ENTRIES).then_some(())?;
-        // The count is one more than the entries, in a token whose value is one
-        // less than the same token of an identity.
         let mut body = identity(self.last);
         for entry in &self.entries {
             match u8::try_from(entry.len() + 1) {
@@ -400,8 +366,6 @@ fn text(name: Name<'_>) -> Option<Cow<'_, str>> {
     name.bytes().map(String::from_utf8_lossy)
 }
 
-/// `7C05 <length> <lead> 7C06 <length> <definition> 7C07 <length> <properties>
-/// <value>`. The lead is `02` for a value record and `00` for another.
 fn entity(
     record: &DesignRecord<'_>,
     location: Option<&Location>,
@@ -451,7 +415,6 @@ fn entity(
     framed(ENTITY_TABLE, &body)
 }
 
-/// The class of a record: the one that its type states, or else its name.
 fn class_of<'r>(record: &'r DesignRecord<'_>, name: &'r str) -> &'r str {
     match record.object.as_ref().and_then(|object| object.class) {
         Some(Reference::Document(link)) => classes::named(link).unwrap_or(name),
@@ -459,7 +422,6 @@ fn class_of<'r>(record: &'r DesignRecord<'_>, name: &'r str) -> &'r str {
     }
 }
 
-/// The class of a value record: the name of its type, or the one of its kind.
 fn value_class<'r>(typed: &Typed<'r>) -> &'r str {
     match (typed.kind, typed.name()) {
         (PLAIN_REAL, _) | (QUANTITY, None) => "Real",
@@ -489,8 +451,6 @@ fn real(value: f64) -> Vec<u8> {
     token
 }
 
-/// `<name> 81 E8 <flags> <kind> <layout> <value> FE`. A field without a value
-/// has a null in its place. A field without a name is left out.
 fn property(field: &Field<'_>, names: &mut Names) -> Option<Vec<u8>> {
     let Some(role) = text(field.role) else {
         return Some(Vec::new());
@@ -549,9 +509,6 @@ fn property(field: &Field<'_>, names: &mut Names) -> Option<Vec<u8>> {
     Some(property)
 }
 
-/// `7C09 <length> <head> 7C0A <length> (<field> <value>)* FE`, whose head has
-/// the persistent identity (when the record states a prototype or a product
-/// component class) and the owner.
 fn object(
     record: &DesignRecord<'_>,
     location: Option<&Location>,
@@ -692,8 +649,6 @@ fn member(item: Item<'_>, names: &mut Names) -> Option<Vec<u8>> {
     Some(token)
 }
 
-/// `<count> (<name> <value>){count}`. A value that is not inline has a null in
-/// its place.
 fn display(properties: &[DisplayProperty<'_>], names: &mut Names) -> Option<Vec<u8>> {
     let mut group = identity(u32::try_from(properties.len()).ok()?);
     for property in properties {
@@ -710,24 +665,18 @@ fn display(properties: &[DisplayProperty<'_>], names: &mut Names) -> Option<Vec<
     Some(group)
 }
 
-/// A location as the later store has it: a label `2(E,<key> …)` and the
-/// entities of its nodes in the order in which the nodes open.
 struct Location {
     label: String,
     entities: Vec<u32>,
 }
 
-/// The nodes of the locations of a run.
 struct Locations<'r> {
     nodes: HashMap<u32, Node<'r>>,
-    /// The nodes that a record which is no node selects.
     selected: HashSet<u32>,
-    /// The nodes that further locations can open.
     room: usize,
 }
 
 struct Node<'r> {
-    /// `None` for faces that merge.
     entity: Option<u32>,
     key: Cow<'r, NodeKey>,
     children: Vec<Option<u32>>,
@@ -762,7 +711,6 @@ impl<'r> Locations<'r> {
         }
     }
 
-    /// The location that opens with the node `record`.
     fn of(&mut self, record: &DesignRecord<'_>) -> Option<Location> {
         self.selected.contains(&record.entity_id).then_some(())?;
         let limit = self.room.min(MAX_LOCATION_NODES);
@@ -772,8 +720,6 @@ impl<'r> Locations<'r> {
         location
     }
 
-    /// The location that opens with the node `root`. Each node that opens takes
-    /// one place of `room`.
     fn opened(&self, root: u32, room: &mut usize) -> Option<Location> {
         enum Step {
             Open(u32),

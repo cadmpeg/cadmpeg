@@ -200,7 +200,6 @@ fn unverified_implementation_level_does_not_impose_edition3_schema_cardinality()
         assert_eq!(recovered.ir().model, expected.ir().model);
         assert!(!recovered.report().losses.is_empty());
     }
-    // A verified declaration still carries the edition's conformance rules.
     assert!(
         with_service_context(original.replace("'2;1'", "'4;3'").as_bytes(), parse_inner).is_err()
     );
@@ -237,8 +236,6 @@ fn missing_file_name_keeps_geometry_and_retains_header_bytes() {
         .source_fidelity()
         .retained_record(id.as_str())
         .unwrap();
-    // The implementation-level string itself contains a semicolon. Compare
-    // against the complete physical header line instead of splitting tokens.
     let record = source[offset..].lines().next().unwrap();
     assert_eq!(retained.data(), Some(record.as_bytes()));
 }
@@ -319,9 +316,6 @@ fn unusable_presentation_literals_preserve_shape_and_exact_record() {
         "#900001=CURVE_STYLE('',.CONTINUOUS.,LENGTH_MEASURE(1.,2.),$);",
         "#900001=SURFACE_STYLE_TRANSPARENT(1.E+);",
     ] {
-        // A valid numeric token outside the reader's range is a value the
-        // reader cannot hold; a literal that breaks the grammar is a
-        // recovery from broken input, which strict admission refuses.
         let broken = record.contains("(1.,2.)") || record.contains("1.E+)");
         let code = if broken {
             crate::loss::StepLossCode::ParseNoncanonicalSyntax
@@ -358,8 +352,6 @@ fn unusable_presentation_literals_preserve_shape_and_exact_record() {
             .any(|record_source| record_source.data() == Some(record.as_bytes())));
         let mut pinned = DecodeOptions::default();
         pinned.strictness.pinned = true;
-        // `#900002` names an absent instance, which breaks the exchange
-        // apart from the literal.
         assert_eq!(
             codec.decode(&mut Cursor::new(&source), &pinned).is_err(),
             broken || record.contains("#900002"),

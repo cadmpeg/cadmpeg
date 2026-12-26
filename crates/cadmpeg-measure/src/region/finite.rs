@@ -27,7 +27,6 @@ use crate::reason::UnavailableReason;
 use crate::report::{Classification, LoopRole, NormalReading, RegionRule};
 use crate::tolerance::MEMBER_OFFSET_RELATIVE;
 
-/// The region of a face on a NURBS carrier.
 pub(super) fn classify(
     face: &Face,
     chart: &Chart<'_>,
@@ -75,7 +74,6 @@ pub(super) fn classify(
             closed: None,
         });
     }
-    // A domain periodic in one direction alone nests its loops as a cylinder does.
     if matches!(chart.periods(), [Some(_), None] | [None, Some(_)]) && !context.implicit_outer {
         return super::periodic::classify(face, chart, resolved, shapes, v_tolerance);
     }
@@ -165,18 +163,12 @@ pub(super) fn classify(
     })
 }
 
-/// What a finite-domain classification reads beyond the loops.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FiniteContext {
-    /// Whether the carrier is a curve-bounded construction with an implicit
-    /// outer boundary.
     pub(crate) implicit_outer: bool,
-    /// The oriented normal the face's sense states.
     pub(crate) declared: NormalReading,
 }
 
-/// The constant `c` of the region indicator: `1 − Σ sign·w(p)` at a point
-/// `p` just left of the oriented loop with the longest segment.
 fn exterior_constant(members: &[(usize, &LoopShape)], sign: f64) -> Measure<f64> {
     let mut best: Option<([f64; 2], [f64; 2], f64)> = None;
     for (_, shape) in members {
@@ -218,7 +210,6 @@ fn exterior_constant(members: &[(usize, &LoopShape)], sign: f64) -> Measure<f64>
     }
 }
 
-/// The box diagonal of a parameter-plane polyline.
 fn polyline_size(points: &[[f64; 2]]) -> f64 {
     let mut low = Point2::new(f64::INFINITY, f64::INFINITY);
     let mut high = Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);

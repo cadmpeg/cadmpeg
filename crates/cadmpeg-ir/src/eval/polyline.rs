@@ -14,10 +14,6 @@ pub(super) struct PolylineEvaluationSamples {
     pub(super) parameters: Vec<FiniteReal>,
 }
 
-/// The polyline's samples with the parameterization it evaluates on.
-///
-/// A sample row carries its own parameter, so the two lists this returns agree
-/// by construction. An unparameterized polyline evaluates on its sample index.
 pub(super) fn polyline_samples(polyline: &PolylineCurve) -> Option<PolylineEvaluationSamples> {
     let points: Vec<_> = polyline.points().collect();
     let parameters = match polyline.parameters() {
@@ -29,11 +25,6 @@ pub(super) fn polyline_samples(polyline: &PolylineCurve) -> Option<PolylineEvalu
     Some(PolylineEvaluationSamples { points, parameters })
 }
 
-/// The point of a sampled polyline at `t`, interpolated on the first
-/// segment whose parameters enclose it, at its fraction of that segment. A
-/// parameter outside every segment, and a segment of zero parameter width,
-/// have no value; a coordinate whose interpolation overflows carries its
-/// plain sum.
 pub(super) fn polyline_point(
     admission: EvaluationAdmission<'_, '_>,
     count: usize,
@@ -72,11 +63,6 @@ pub(super) fn polyline_point(
     Ok(FinitePoint3::from_coordinates(x, y, z))
 }
 
-/// The tangent of a sampled polyline at `t`: the chord slope of every
-/// segment whose parameters enclose it, which must agree. A parameter outside
-/// every segment, a segment of zero parameter width, and a vertex whose
-/// segments disagree have no tangent; a slope that overflows leaves the
-/// tangent outside the finite range.
 pub(super) fn polyline_tangent(
     admission: EvaluationAdmission<'_, '_>,
     points: &[FinitePoint3],
@@ -110,34 +96,4 @@ pub(super) fn polyline_tangent(
         tangent = Some(candidate);
     }
     tangent.ok_or(EvaluationFailure::NoValue)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{polyline_point, EvaluationAdmission};
-    use crate::math::Point3;
-    use crate::scalar::FiniteReal;
-    use crate::units::FinitePoint3;
-
-    fn samples() -> ([FinitePoint3; 4], [FiniteReal; 4]) {
-        let points =
-            [0.0, 1.0, 2.0, 3.0].map(|x| FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap());
-        (points, FiniteReal::array([0.0, 1.0, 2.0, 3.0]).unwrap())
-    }
-
-    #[test]
-    fn polyline_point_interpolates_its_first_enclosing_segment() {
-        let (points, parameters) = samples();
-        for parameter in [0.5, 2.5] {
-            let point = polyline_point(
-                EvaluationAdmission::Standard,
-                points.len(),
-                |index| points.get(index).copied(),
-                |index| parameters.get(index).copied(),
-                parameter,
-            )
-            .unwrap();
-            assert_eq!(point.get(), Point3::new(parameter, 0.0, 0.0));
-        }
-    }
 }

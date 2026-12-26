@@ -90,8 +90,9 @@ impl MeshOperationRecords<'_> {
         {
             return Err(MeshOperationFraming("conversion output wrapper prefix"));
         }
-        let (guid, at) = crate::bytes::lp_utf16_bounded(record, output::GUID_LENGTH, 36..=36)
-            .ok_or(MeshOperationFraming("conversion output body GUID"))?;
+        let (guid, at) =
+            cadmpeg_f3d_native::bytes::lp_utf16_bounded(record, output::GUID_LENGTH, 36..=36)
+                .ok_or(MeshOperationFraming("conversion output body GUID"))?;
         if !cadmpeg_core::text::is_guid_hyphenated(&guid) {
             return Err(MeshOperationFraming("conversion output body GUID"));
         }
@@ -141,7 +142,7 @@ fn output_envelope(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
     if bytes.get(end..guid)?.iter().any(|byte| *byte != 0) {
         return None;
     }
-    let (text, _) = crate::bytes::lp_utf16_bounded(bytes, guid, 36..=36)?;
+    let (text, _) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(bytes, guid, 36..=36)?;
     if !cadmpeg_core::text::is_guid_hyphenated(&text) {
         return None;
     }

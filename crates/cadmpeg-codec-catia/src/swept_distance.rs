@@ -7,25 +7,20 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::display_mesh::TopologyIndex;
 
-/// Sections of one knot span, and of one eighth of a conic.
 const SPAN_SECTIONS: usize = 16;
-/// Local minima of the section distances that are refined.
 const REFINED_MINIMA: usize = 4;
-/// Bound of the way that a section travels to its neighbor, as a multiple of
-/// the distance between the two. The way is an arc, and its chord is shorter.
 const TRAVEL_BOUND: f64 = 2.0;
-/// Bisection steps of one refinement.
-const REFINEMENT_STEPS: usize = 48;
+/// Golden-section steps of one refinement.
+const REFINEMENT_STEPS: u32 = 48;
 
-/// A swept carrier and its sections at sampled sweep parameters.
 pub(crate) struct SweptCarrier<'a> {
     sweep: Sweep<'a>,
     sections: Vec<(f64, Section)>,
-    /// The way that each section can travel to a neighbor.
     travels: Vec<f64>,
 }
 
@@ -42,17 +37,13 @@ enum Sweep<'a> {
     RollingBall(&'a ProceduralSurfaceDefinition),
 }
 
-/// The part of a carrier at one parameter of its profile or spine.
 #[derive(Clone, Copy)]
 enum Section {
-    /// A line or a circle through a profile point.
     Swept(Point3),
-    /// The arc through three points.
     Arc([Point3; 3]),
 }
 
 impl<'a> SweptCarrier<'a> {
-    /// The swept carrier of `geometry`, or `None` for another carrier.
     pub(crate) fn new(
         ctx: &DecodeContext<'_>,
         topology: &TopologyIndex<'a>,
@@ -133,7 +124,6 @@ impl<'a> SweptCarrier<'a> {
         }))
     }
 
-    /// Whether `point` lies on the carrier within `allowance`.
     pub(crate) fn holds(
         &self,
         ctx: &DecodeContext<'_>,
@@ -143,7 +133,6 @@ impl<'a> SweptCarrier<'a> {
         Ok(self.nearest(ctx, point, Some(allowance))? <= allowance)
     }
 
-    /// Distance of `point` from the carrier.
     pub(crate) fn distance(
         &self,
         ctx: &DecodeContext<'_>,
@@ -152,9 +141,6 @@ impl<'a> SweptCarrier<'a> {
         self.nearest(ctx, point, None)
     }
 
-    /// The least distance that the search finds. With an `allowance`, it stops
-    /// at the first distance within it and leaves out sections that cannot come
-    /// that near.
     fn nearest(
         &self,
         ctx: &DecodeContext<'_>,
@@ -166,9 +152,9 @@ impl<'a> SweptCarrier<'a> {
             .iter()
             .map(|(_, section)| self.sweep.distance(section, point))
             .collect::<Vec<_>>();
-        let found = |nearest: f64| allowance.is_some_and(|allowance| nearest <= allowance);
+        let enough = allowance.unwrap_or(f64::NEG_INFINITY);
         let mut nearest = distances.iter().copied().fold(f64::INFINITY, f64::min);
-        if found(nearest) {
+        if nearest <= enough {
             return Ok(nearest);
         }
         for index in self.refined_minima(&distances, allowance) {
@@ -177,33 +163,27 @@ impl<'a> SweptCarrier<'a> {
                     .unwrap_or(&self.sections[index])
                     .0
             };
-            let mut low = parameter(index.checked_sub(1));
-            let mut high = parameter(index.checked_add(1));
-            for _ in 0..REFINEMENT_STEPS {
-                let third = (high - low) / 3.0;
-                let inner = [low + third, high - third];
-                let mut near = [f64::INFINITY; 2];
-                for (near, parameter) in near.iter_mut().zip(inner) {
-                    if let Some(section) = self.sweep.section(ctx, parameter)? {
-                        *near = self.sweep.distance(&section, point);
-                    }
-                }
-                nearest = nearest.min(near[0]).min(near[1]);
-                if found(nearest) {
-                    return Ok(nearest);
-                }
-                if near[0] <= near[1] {
-                    high = inner[1];
-                } else {
-                    low = inner[0];
-                }
+            let from = Minimum {
+                parameter: parameter(Some(index)),
+                value: distances[index],
+            };
+            let bracket = [index.checked_sub(1), index.checked_add(1)].map(parameter);
+            let least = narrowed(bracket, from, REFINEMENT_STEPS, enough, |parameter| {
+                Ok(self
+                    .sweep
+                    .section(ctx, parameter)?
+                    .map_or(f64::INFINITY, |section| {
+                        self.sweep.distance(&section, point)
+                    }))
+            })?;
+            nearest = nearest.min(least.value);
+            if nearest <= enough {
+                break;
             }
         }
         Ok(nearest)
     }
 
-    /// The nearest local minima of the section distances that can come within
-    /// `allowance` on the way to a neighbor section.
     fn refined_minima(&self, distances: &[f64], allowance: Option<f64>) -> Vec<usize> {
         let mut minima = (0..distances.len())
             .filter(|&index| {
@@ -220,7 +200,6 @@ impl<'a> SweptCarrier<'a> {
     }
 }
 
-/// The distinct knots of a spline, or eighths of a turn of a conic.
 fn profile_breaks(profile: &SolvedCurveGeometry) -> Vec<f64> {
     match profile {
         SolvedCurveGeometry::Nurbs(nurbs) => {
@@ -265,8 +244,6 @@ impl Sweep<'_> {
         }
     }
 
-    /// The largest distance of the stored points of `to` from the section
-    /// `from`, and of corresponding points of two arcs.
     fn step(&self, from: &Section, to: &Section) -> f64 {
         match (from, to) {
             (Section::Arc(from), Section::Arc(to)) => from
@@ -302,7 +279,6 @@ impl Sweep<'_> {
     }
 }
 
-/// Distance of `point` from the arc through `start`, `middle`, and `end`.
 fn arc_distance([start, middle, end]: [Point3; 3], point: Point3) -> f64 {
     let ends = point.distance(start).min(point.distance(end));
     let [chord, whole] = [middle.vector_from(start), end.vector_from(start)];

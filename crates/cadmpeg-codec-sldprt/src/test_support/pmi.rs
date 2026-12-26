@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic PMI semantic-map byte builders for crate tests.
 
-/// Append a msgpack fixstr header and its bytes.
 pub(crate) fn fixstr(bytes: &mut Vec<u8>, value: &str) {
     assert!(value.len() < 32);
     bytes.push(0xa0 | u8::try_from(value.len()).expect("length fits u8"));
     bytes.extend_from_slice(value.as_bytes());
 }
 
-/// Append a msgpack fixarray or array16 header.
 pub(crate) fn push_array_header(bytes: &mut Vec<u8>, len: usize) {
     if len < 16 {
         bytes.push(0x90 | u8::try_from(len).expect("length fits u8"));
@@ -67,11 +65,8 @@ pub(crate) fn pmi_semantic_payload_record_with_items(
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct PmiPayloadOptions {
-    /// Place `annoType` after `cadText` and add an extra map key.
     pub(crate) reorder_and_extra_key: bool,
-    /// Embed a key-like `cadText` string inside `dimText`.
     pub(crate) key_like_string_in_value: bool,
-    /// Truncate after writing `dimItems` so the map fails to parse.
     pub(crate) truncate_after_dim_items_key: bool,
 }
 
@@ -113,7 +108,6 @@ pub(crate) fn pmi_semantic_payload_record_configured(
     }
     fixstr(&mut payload, "dimItems");
     if options.truncate_after_dim_items_key {
-        // Declare one element and stop so the outer map cannot finish.
         push_array_header(&mut payload, 1);
         return payload;
     }

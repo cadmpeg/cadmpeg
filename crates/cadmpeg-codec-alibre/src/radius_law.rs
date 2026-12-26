@@ -1,91 +1,100 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The radius law of a variable fillet of one edge, from the blend face that
-//! the fillet-face record of the edge names (`alibre.md` §4.7).
+//! The radius law and the start of a variable fillet of one edge, from the
+//! blend face that the fillet-face record of the edge names (`alibre.md` §4.7).
 //!
-//! The fillet consumes the edge, so the edge is stated by the planes that
-//! bounded it: the planes of the two faces beside it, cut by the planes of the
-//! two faces at the ends of the blend.
+//! The fillet consumes the edge, so the edge is stated by the faces that
+//! bounded it: the two faces beside it, cut by the planes of the two faces at
+//! the ends of the blend.
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::eval::blend_rails::{BlendRails, StraightEdge};
-use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::design::ops::shared::Interpolation;
+use cadmpeg_ir::design::selection::Picked;
+use cadmpeg_ir::eval::blend_rails::{BlendRails, Unproven};
 use cadmpeg_ir::ids::FaceId;
-use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::selections::{Blend, Selections};
 
-/// The least determinant of the unit normals of three planes that meet in one
-/// point.
-const LEAST_DETERMINANT: f64 = 1.0e-8;
-
-/// Whether the blend that `fillet` made on the one edge of `signatures` proves
-/// that its radius is linear between the ends of the edge. `earlier` holds the
-/// features before the fillet. Two lengths within `resolution` of each other
-/// are equal.
-pub(crate) fn is_linear(
-    rails: &BlendRails<'_>,
-    selections: &Selections,
-    signatures: &[String],
-    fillet: &FeatureId,
-    earlier: &[FeatureId],
-    resolution: f64,
-) -> Result<bool, ResourceLimit> {
-    let [signature] = signatures else {
-        return Ok(false);
-    };
-    let Some(blend) = selections.blend(signature, fillet) else {
-        return Ok(false);
-    };
-    let Some(edge) = consumed_edge(rails, selections, &blend, earlier) else {
-        return Ok(false);
-    };
-    rails.prove_linear_radius(std::iter::once(blend.face), edge, resolution)
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Radius {
+    pub(crate) law: Interpolation,
+    pub(crate) start: Option<Picked>,
 }
 
-/// The edge that `blend` replaced. `None` where a face beside the edge is not
-/// planar, or where the blend does not end at two planar faces that features of
-/// `earlier` made: a later feature then cut the blend back.
-fn consumed_edge(
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Stored<'a> {
+    pub(crate) fillet: &'a FeatureId,
+    pub(crate) earlier: &'a [FeatureId],
+    pub(crate) signatures: &'a [String],
+    pub(crate) radii: [f64; 2],
+}
+
+pub(crate) fn prove(
     rails: &BlendRails<'_>,
+    selections: &Selections,
+    stored: Stored<'_>,
+    resolution: f64,
+) -> Result<Result<Radius, &'static str>, ResourceLimit> {
+    let [signature] = stored.signatures else {
+        return Ok(Err("no record read orders the edges into a chain"));
+    };
+    let Some(blend) = selections.blend(signature, stored.fillet) else {
+        return Ok(Err("no single face of the body is the blend of the edge"));
+    };
+    let ends = match blend_ends(rails, selections, &blend, stored.earlier) {
+        Ok(ends) => ends,
+        Err(reason) => return Ok(Err(reason)),
+    };
+    let edge = match rails.replaced_edge(blend.face, blend.sides, ends, resolution)? {
+        Ok(edge) => edge,
+        Err(unproven) => return Ok(Err(unproven.reason())),
+    };
+    let proven = match rails.prove(std::iter::once(blend.face), edge, resolution)? {
+        Ok(proven) => proven,
+        Err(unproven) => return Ok(Err(unproven.reason())),
+    };
+    let Some([first, last]) = proven.ends else {
+        return Ok(Err(Unproven::NoBall.reason()));
+    };
+    let agree = |one: f64, other: f64| {
+        (one - stored.radii[0]).abs() <= resolution && (other - stored.radii[1]).abs() <= resolution
+    };
+    let start = if agree(first, last) {
+        ends[0]
+    } else if agree(last, first) {
+        ends[1]
+    } else {
+        return Ok(Err("the blend does not have the stored radii at its ends"));
+    };
+    Ok(Ok(Radius {
+        law: proven.law,
+        start: selections.corner(signature, start),
+    }))
+}
+
+fn blend_ends<'a>(
+    rails: &BlendRails<'a>,
     selections: &Selections,
     blend: &Blend<'_>,
     earlier: &[FeatureId],
-) -> Option<StraightEdge> {
+) -> Result<[&'a FaceId; 2], &'static str> {
     let mut ends = rails.neighbors(blend.face);
-    if !blend.sides.iter().all(|side| ends.remove(side)) {
-        return None;
+    if !blend.sides.iter().all(|side| ends.remove(*side)) {
+        return Err(Unproven::NoRails.reason());
     }
     let mut ends = ends.into_iter();
-    let (first, last) = (ends.next()?, ends.next()?);
-    if ends.next().is_some() {
-        return None;
-    }
-    let [one, other] = blend.sides;
-    let sides = [rails.plane(one)?, rails.plane(other)?];
-    let corner = |end: &FaceId| {
-        let maker = selections.maker(end)?;
-        if !earlier.contains(maker) {
-            return None;
-        }
-        meeting_point([sides[0], sides[1], rails.plane(end)?])
+    let (first, last) = match (ends.next(), ends.next(), ends.next()) {
+        (None, ..) => return Err(Unproven::ClosedEdge.reason()),
+        (Some(first), Some(last), None) => (first, last),
+        _ => return Err(Unproven::EndUnread.reason()),
     };
-    StraightEdge::new(corner(first)?, corner(last)?)
-}
-
-/// The one point that three planes share.
-fn meeting_point(planes: [&PlaneSurface; 3]) -> Option<Point3> {
-    let [a, b, c] = planes.map(|plane| *plane.frame().axis().as_raw());
-    let origin = Point3::new(0.0, 0.0, 0.0);
-    let [at_a, at_b, at_c] = planes.map(|plane| {
-        let normal = *plane.frame().axis().as_raw();
-        plane.origin().get().vector_from(origin).dot(normal)
-    });
-    let determinant = a.dot(b.cross(c));
-    if determinant.abs() < LEAST_DETERMINANT {
-        return None;
+    let known = |end: &FaceId| {
+        let maker = selections.maker(end);
+        maker.is_some_and(|maker| earlier.contains(maker))
+    };
+    if known(first) && known(last) {
+        Ok([first, last])
+    } else {
+        Err("no feature before the fillet made both faces at the ends of the blend")
     }
-    let sum: Vector3 = b.cross(c).scale(at_a) + c.cross(a).scale(at_b) + a.cross(b).scale(at_c);
-    let point = origin.translated(sum, determinant.recip());
-    point.is_finite().then_some(point)
 }

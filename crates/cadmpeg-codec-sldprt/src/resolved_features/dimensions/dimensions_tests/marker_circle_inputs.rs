@@ -1,6 +1,5 @@
 use super::super::{
-    native_dimensioned_circle_construction_state, radial_circle_records, radial_dimension_radius,
-    MarkerCircleInputs,
+    native_dimensioned_circle_construction_state, radial_circle_records, MarkerCircleInputs,
 };
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::records::operand_tag::NativeOperandTag;
@@ -151,7 +150,7 @@ fn marker_circle_inputs_match_the_parameter_and_lane_scans() {
                 .iter()
                 .filter(|parameter| parameter.owner.as_ref() == Some(id))
                 .filter_map(|parameter| {
-                    radial_dimension_radius(parameter).map(|radius| (parameter.ordinal, radius))
+                    parameter.radius().map(|radius| (parameter.ordinal, radius))
                 })
                 .collect::<Vec<_>>();
             let indexed = inputs

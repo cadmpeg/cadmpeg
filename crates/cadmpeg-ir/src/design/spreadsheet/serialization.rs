@@ -66,15 +66,12 @@ impl Serialize for SpreadsheetRange {
     }
 }
 
-/// Writes row heights or column widths, each named by its row number or
-/// column letters.
 pub(crate) struct Dimensions<'a> {
     dimensions: &'a [SpreadsheetDimension],
     columns: bool,
 }
 
 impl<'a> Dimensions<'a> {
-    /// Column widths.
     pub(crate) const fn columns(dimensions: &'a [SpreadsheetDimension]) -> Self {
         Self {
             dimensions,
@@ -82,7 +79,6 @@ impl<'a> Dimensions<'a> {
         }
     }
 
-    /// Row heights.
     pub(crate) const fn rows(dimensions: &'a [SpreadsheetDimension]) -> Self {
         Self {
             dimensions,

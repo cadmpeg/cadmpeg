@@ -11,28 +11,20 @@ use cadmpeg_container::compression::inflate_deflate;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 
-/// The two identification bytes that open a GZIP member.
 const MAGIC: [u8; 2] = [0x1f, 0x8b];
 /// The one compression method RFC 1952 defines: DEFLATE.
 const METHOD_DEFLATE: u8 = 8;
-/// Header flag: a two-byte header CRC follows the optional fields.
 const FLAG_HEADER_CRC: u8 = 0x02;
-/// Header flag: a length-prefixed extra field follows the fixed header.
 const FLAG_EXTRA: u8 = 0x04;
-/// Header flag: a NUL-terminated original file name follows.
 const FLAG_NAME: u8 = 0x08;
-/// Header flag: a NUL-terminated comment follows.
 const FLAG_COMMENT: u8 = 0x10;
 /// Header flag bits RFC 1952 reserves; a conforming member clears them.
 const FLAG_RESERVED: u8 = 0xe0;
-/// Bytes of `MTIME`, `XFL`, and `OS` after the flag byte.
 const FIXED_TAIL_LEN: usize = 6;
 /// Bytes of the trailer: `CRC32` and `ISIZE`.
 const TRAILER_LEN: usize = 8;
-/// `ISIZE` holds the expanded length modulo 2^32.
 const ISIZE_MODULUS: u64 = 1 << 32;
 
-/// Expands the one GZIP member that fills `member` exactly.
 pub(crate) fn expand<'a>(
     ctx: &DecodeContext<'a>,
     member: View<'_>,

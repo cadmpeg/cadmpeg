@@ -9,7 +9,6 @@ use super::super::sketch::skamp::{
     unique_decoded_section_segment, SectionPointSource,
 };
 use super::super::sketch_ids::sketch_entity_id;
-use crate::decode::section::relation::SectionLocus;
 use crate::decode::section::SectionGeometry;
 use crate::decode::sketch_transfer::identity::{
     saved_section_entity_fallback_allowed, semantic_saved_section_entities,
@@ -22,6 +21,9 @@ use crate::decode::sketch_transfer::profiles::{
 use crate::feature::definitions::FeatureRelationTable;
 use crate::feature::segment_rows::SegmentRow;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_ir::math::planar::ccw_range;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FiniteVector;
 use std::collections::BTreeMap;
 
@@ -42,7 +44,7 @@ pub(super) fn section_point_locus(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
     point_id: u32,
-) -> Option<SectionLocus> {
+) -> Option<SketchLocus> {
     let segments = definition.segments.as_ref()?;
     let unique_entities = |external_id| segments.rows.get(external_id).is_some();
     let candidates = segments
@@ -159,10 +161,10 @@ pub(super) fn section_point_locus(
     let (external_id, kind) = crate::decode::uniqueness::exactly_one(candidates)?;
     let entity = super::super::sketch_ids::sketch_entity_id(sketch, external_id)?;
     Some(match kind {
-        PointLocusKind::Entity => SectionLocus::Entity(entity),
-        PointLocusKind::Start => SectionLocus::Start(entity),
-        PointLocusKind::End => SectionLocus::End(entity),
-        PointLocusKind::Center => SectionLocus::Center(entity),
+        PointLocusKind::Entity => SketchLocus::Entity(entity),
+        PointLocusKind::Start => SketchLocus::Start(entity),
+        PointLocusKind::End => SketchLocus::End(entity),
+        PointLocusKind::Center => SketchLocus::Center(entity),
     })
 }
 
@@ -171,7 +173,7 @@ pub(super) fn section_point_locus_pair(
     sketch: &SketchId,
     first: u32,
     second: u32,
-) -> Option<(SectionLocus, SectionLocus)> {
+) -> Option<(SketchLocus, SketchLocus)> {
     Some((
         section_point_locus(definition, sketch, first)?,
         section_point_locus(definition, sketch, second)?,
@@ -232,60 +234,60 @@ pub(in super::super) fn section_skamp_locus(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
     item: &crate::feature::definitions::FeatureSkampItem,
-) -> Option<SectionLocus> {
+) -> Option<SketchLocus> {
     let entity = sketch_entity_id(sketch, item.entity_id)?;
     if let Some(family) = solver_only_section_entity_family(definition, item.entity_id) {
         return section_entity_family_locus(family, entity, item.sense);
     }
     if let Some(segment) = unique_decoded_section_segment(definition, item.entity_id) {
         return match (segment.kind, item.sense) {
-            (_, 0) => Some(SectionLocus::Entity(entity)),
+            (_, 0) => Some(SketchLocus::Entity(entity)),
             (crate::feature::definitions::FeatureSegmentKind::Arc(_), 2) => {
-                Some(SectionLocus::End(entity))
+                Some(SketchLocus::End(entity))
             }
             (crate::feature::definitions::FeatureSegmentKind::Arc(_), 3) => {
-                Some(SectionLocus::Start(entity))
+                Some(SketchLocus::Start(entity))
             }
             (crate::feature::definitions::FeatureSegmentKind::Arc(_), 4) => {
-                Some(SectionLocus::Center(entity))
+                Some(SketchLocus::Center(entity))
             }
-            (_, 2) => Some(SectionLocus::Start(entity)),
-            (_, 3) => Some(SectionLocus::End(entity)),
+            (_, 2) => Some(SketchLocus::Start(entity)),
+            (_, 3) => Some(SketchLocus::End(entity)),
             _ => None,
         };
     }
     if let Some(segment) = unique_reference_line_segment(definition, item.entity_id) {
         return match item.sense {
-            0 => Some(SectionLocus::Entity(entity)),
-            2 if segment.point_ids[0].is_some() => Some(SectionLocus::Start(entity)),
-            3 if segment.point_ids[1].is_some() => Some(SectionLocus::End(entity)),
+            0 => Some(SketchLocus::Entity(entity)),
+            2 if segment.point_ids[0].is_some() => Some(SketchLocus::Start(entity)),
+            3 if segment.point_ids[1].is_some() => Some(SketchLocus::End(entity)),
             _ => None,
         };
     }
     if unique_bounded_curve_segment(definition, item.entity_id).is_some() {
         return match item.sense {
-            0 => Some(SectionLocus::Entity(entity)),
-            2 => Some(SectionLocus::Start(entity)),
-            3 => Some(SectionLocus::End(entity)),
+            0 => Some(SketchLocus::Entity(entity)),
+            2 => Some(SketchLocus::Start(entity)),
+            3 => Some(SketchLocus::End(entity)),
             _ => None,
         };
     }
     if unique_point_segment(definition, item.entity_id).is_some() {
-        return matches!(item.sense, 0 | 4).then_some(SectionLocus::Entity(entity));
+        return matches!(item.sense, 0 | 4).then_some(SketchLocus::Entity(entity));
     }
     if unique_centered_line_segment(definition, item.entity_id).is_some() {
         return match item.sense {
-            0 => Some(SectionLocus::Entity(entity)),
-            2 => Some(SectionLocus::Start(entity)),
-            3 => Some(SectionLocus::End(entity)),
-            4 => Some(SectionLocus::Center(entity)),
+            0 => Some(SketchLocus::Entity(entity)),
+            2 => Some(SketchLocus::Start(entity)),
+            3 => Some(SketchLocus::End(entity)),
+            4 => Some(SketchLocus::Center(entity)),
             _ => None,
         };
     }
     if unique_circle_segment(definition, item.entity_id).is_some() {
         return match item.sense {
-            0 => Some(SectionLocus::Entity(entity)),
-            4 => Some(SectionLocus::Center(entity)),
+            0 => Some(SketchLocus::Entity(entity)),
+            4 => Some(SketchLocus::Center(entity)),
             _ => None,
         };
     }
@@ -298,25 +300,25 @@ pub(in super::super) fn section_skamp_locus(
     }
     let saved = section_saved_entity(definition, item.entity_id)?;
     match (saved, item.sense) {
-        (_, 0) => Some(SectionLocus::Entity(entity)),
+        (_, 0) => Some(SketchLocus::Entity(entity)),
         (crate::feature::definitions::FeatureSavedEntity::Line(_), 2) => {
-            Some(SectionLocus::Start(entity))
+            Some(SketchLocus::Start(entity))
         }
         (crate::feature::definitions::FeatureSavedEntity::Line(_), 3) => {
-            Some(SectionLocus::End(entity))
+            Some(SketchLocus::End(entity))
         }
         (crate::feature::definitions::FeatureSavedEntity::Arc(_), 2) => {
-            Some(SectionLocus::End(entity))
+            Some(SketchLocus::End(entity))
         }
         (crate::feature::definitions::FeatureSavedEntity::Arc(_), 3) => {
-            Some(SectionLocus::Start(entity))
+            Some(SketchLocus::Start(entity))
         }
         (
             crate::feature::definitions::FeatureSavedEntity::Arc(_)
             | crate::feature::definitions::FeatureSavedEntity::Circle(_)
             | crate::feature::definitions::FeatureSavedEntity::Conic(_),
             4,
-        ) => Some(SectionLocus::Center(entity)),
+        ) => Some(SketchLocus::Center(entity)),
         _ => None,
     }
 }
@@ -325,7 +327,7 @@ fn section_incidence_curve_locus(
     definition: &crate::feature::definitions::FeatureDefinition,
     entity: SketchEntityId,
     item: &crate::feature::definitions::FeatureSkampItem,
-) -> Option<SectionLocus> {
+) -> Option<SketchLocus> {
     section_entity_family_locus(
         unique_section_incidence_curve_family(definition, item.entity_id)?,
         entity,
@@ -337,34 +339,34 @@ fn section_entity_family_locus(
     family: SectionEntityIncidenceFamily,
     entity: SketchEntityId,
     sense: u32,
-) -> Option<SectionLocus> {
+) -> Option<SketchLocus> {
     match (family, sense) {
-        (SectionEntityIncidenceFamily::Point, 0) => Some(SectionLocus::Entity(entity)),
+        (SectionEntityIncidenceFamily::Point, 0) => Some(SketchLocus::Entity(entity)),
         (
             SectionEntityIncidenceFamily::BoundedCurve
             | SectionEntityIncidenceFamily::LineOrArc
             | SectionEntityIncidenceFamily::Line
             | SectionEntityIncidenceFamily::Arc,
             0,
-        ) => Some(SectionLocus::Entity(entity)),
+        ) => Some(SketchLocus::Entity(entity)),
         (
             SectionEntityIncidenceFamily::BoundedCurve
             | SectionEntityIncidenceFamily::LineOrArc
             | SectionEntityIncidenceFamily::Line
             | SectionEntityIncidenceFamily::Arc,
             2,
-        ) => Some(SectionLocus::Start(entity)),
+        ) => Some(SketchLocus::Start(entity)),
         (
             SectionEntityIncidenceFamily::BoundedCurve
             | SectionEntityIncidenceFamily::LineOrArc
             | SectionEntityIncidenceFamily::Line
             | SectionEntityIncidenceFamily::Arc,
             3,
-        ) => Some(SectionLocus::End(entity)),
+        ) => Some(SketchLocus::End(entity)),
         (SectionEntityIncidenceFamily::Arc | SectionEntityIncidenceFamily::Circular, 4) => {
-            Some(SectionLocus::Center(entity))
+            Some(SketchLocus::Center(entity))
         }
-        (SectionEntityIncidenceFamily::Circular, 0) => Some(SectionLocus::Entity(entity)),
+        (SectionEntityIncidenceFamily::Circular, 0) => Some(SketchLocus::Entity(entity)),
         _ => None,
     }
 }
@@ -373,7 +375,7 @@ pub(in super::super) fn section_skamp_endpoint(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
     item: &crate::feature::definitions::FeatureSkampItem,
-) -> Option<SectionLocus> {
+) -> Option<SketchLocus> {
     matches!(item.sense, 2 | 3)
         .then(|| section_skamp_locus(definition, sketch, item))
         .flatten()
@@ -384,7 +386,7 @@ fn section_skamp_shared_endpoint(
     sketch: &SketchId,
     entity: &crate::feature::definitions::FeatureSkampItem,
     selected: &crate::feature::definitions::FeatureSkampItem,
-) -> Option<SectionLocus> {
+) -> Option<SketchLocus> {
     (entity.sense == 0).then_some(())?;
     let segment = unique_decoded_section_segment(definition, entity.entity_id)?;
     matches!(
@@ -424,7 +426,7 @@ pub(super) fn section_skamp_tangent_loci(
     ),
     active: bool,
     geometry: Option<&BTreeMap<SketchEntityId, SectionGeometry>>,
-) -> Option<[SectionLocus; 2]> {
+) -> Option<[SketchLocus; 2]> {
     let (first, second) = items;
 
     let selected_locus = |item| {
@@ -461,7 +463,7 @@ pub(in super::super) fn section_skamp_point_locus(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
     item: &crate::feature::definitions::FeatureSkampItem,
-) -> Option<SectionLocus> {
+) -> Option<SketchLocus> {
     if item.sense == 0 && section_skamp_is_point(definition, item) {
         return section_skamp_locus(definition, sketch, item);
     }
@@ -475,7 +477,7 @@ pub(in super::super) fn section_skamp_incidence_locus(
     sketch: &SketchId,
     item: &crate::feature::definitions::FeatureSkampItem,
     geometry: Option<&BTreeMap<SketchEntityId, SectionGeometry>>,
-) -> Option<SectionLocus> {
+) -> Option<SketchLocus> {
     section_skamp_point_locus(definition, sketch, item).or_else(|| {
         let entity = sketch_entity_id(sketch, item.entity_id)?;
         let native = geometry?
@@ -485,8 +487,8 @@ pub(in super::super) fn section_skamp_incidence_locus(
             return None;
         }
         match item.sense {
-            2 => Some(SectionLocus::Start(entity)),
-            3 => Some(SectionLocus::End(entity)),
+            2 => Some(SketchLocus::Start(entity)),
+            3 => Some(SketchLocus::End(entity)),
             _ => None,
         }
     })
@@ -564,7 +566,7 @@ pub(super) fn section_skamp_same_coordinate(
     skamp: &crate::feature::definitions::FeatureSkamp,
     require_satisfied: bool,
     resolved_points: Option<&BTreeMap<u32, [f64; 2]>>,
-) -> Option<(SectionLocus, SectionLocus, SectionAxis)> {
+) -> Option<(SketchLocus, SketchLocus, SectionAxis)> {
     let [first, second] = skamp.items.as_slice() else {
         return None;
     };
@@ -801,7 +803,7 @@ pub(in super::super) fn section_skamp_midpoint(
     first: &crate::feature::definitions::FeatureSkampItem,
     second: &crate::feature::definitions::FeatureSkampItem,
     geometry: Option<&BTreeMap<SketchEntityId, SectionGeometry>>,
-) -> Option<(SectionLocus, SketchEntityId)> {
+) -> Option<(SketchLocus, SketchEntityId)> {
     let target = |item: &crate::feature::definitions::FeatureSkampItem| {
         (item.sense == 0).then_some(())?;
         if section_skamp_is_arc(definition, item) {
@@ -821,7 +823,7 @@ pub(in super::super) fn section_skamp_midpoint(
     let point = |item: &crate::feature::definitions::FeatureSkampItem| {
         section_skamp_point_locus(definition, sketch, item).or_else(|| {
             (item.sense == 0 && section_skamp_is_circular(definition, item))
-                .then(|| sketch_entity_id(sketch, item.entity_id).map(SectionLocus::Center))
+                .then(|| sketch_entity_id(sketch, item.entity_id).map(SketchLocus::Center))
                 .flatten()
         })
     };
@@ -835,10 +837,6 @@ pub(in super::super) fn section_skamp_midpoint(
     }
 }
 
-/// Whether the entity is a line by evidence other than a sense-zero type-35
-/// target role: its decoded or centered line row, its saved line, or a unique
-/// line family from its other incidence roles. An endpoint role alone
-/// establishes a bounded curve, not a line.
 fn section_skamp_line_without_type35_target(
     definition: &crate::feature::definitions::FeatureDefinition,
     item: &crate::feature::definitions::FeatureSkampItem,
@@ -1120,12 +1118,10 @@ fn oriented_arc_midpoint(
     {
         return None;
     }
-    let start = second_offset[1].atan2(second_offset[0]);
-    let mut end = first_offset[1].atan2(first_offset[0]);
-    while end <= start {
-        end += std::f64::consts::TAU;
-    }
-    let angle = f64::midpoint(start, end);
+    let [center_at, first, second] =
+        [center, first, second].map(|point| Point2::new(point[0], point[1]));
+    let [start, end] = ccw_range(center_at, second, first)?;
+    let angle = f64::midpoint(start.get(), end.get());
     FiniteVector::new([
         center[0] + radius * angle.cos(),
         center[1] + radius * angle.sin(),
@@ -1161,7 +1157,6 @@ mod tests {
         section_skamp_point_locus, section_skamp_same_coordinate_sources,
         section_skamp_tangent_loci,
     };
-    use crate::decode::section::relation::SectionLocus;
     use crate::decode::sketch::skamp::SectionPointSource;
     use crate::decode::sketch_transfer::profiles::{
         unique_section_incidence_curve_family, SectionEntityIncidenceFamily,
@@ -1169,6 +1164,7 @@ mod tests {
     use crate::test_support::blank_definition;
     use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::design::ids::SketchId;
+    use cadmpeg_ir::design::stated_relation::SketchLocus;
     use std::collections::BTreeMap;
 
     #[test]
@@ -1208,7 +1204,7 @@ mod tests {
                 &SketchId::mint("creo:model:sketch#917".to_string()).expect("valid test fixture"),
                 7,
             ),
-            Some(SectionLocus::Entity(
+            Some(SketchLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string(),)
                     .expect("valid test fixture")
             ))
@@ -1264,42 +1260,42 @@ mod tests {
             SketchId::mint("creo:model:sketch#917".to_string()).expect("valid test fixture");
         assert_eq!(
             section_point_locus(&definition, &sketch, 0),
-            Some(SectionLocus::Start(
+            Some(SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:30".to_string(),)
                     .expect("valid test fixture")
             ))
         );
         assert_eq!(
             section_point_locus(&definition, &sketch, 1),
-            Some(SectionLocus::End(
+            Some(SketchLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:30".to_string(),)
                     .expect("valid test fixture")
             ))
         );
         assert_eq!(
             section_point_locus(&definition, &sketch, 7),
-            Some(SectionLocus::Start(
+            Some(SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:31".to_string(),)
                     .expect("valid test fixture")
             ))
         );
         assert_eq!(
             section_point_locus(&definition, &sketch, 8),
-            Some(SectionLocus::End(
+            Some(SketchLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:31".to_string(),)
                     .expect("valid test fixture")
             ))
         );
         assert_eq!(
             section_point_locus(&definition, &sketch, 9),
-            Some(SectionLocus::Start(
+            Some(SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:32".to_string(),)
                     .expect("valid test fixture")
             ))
         );
         assert_eq!(
             section_point_locus(&definition, &sketch, 10),
-            Some(SectionLocus::End(
+            Some(SketchLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:32".to_string(),)
                     .expect("valid test fixture")
             ))
@@ -1354,7 +1350,7 @@ mod tests {
             SketchId::mint("creo:model:sketch#917".to_string()).expect("valid test fixture");
         assert_eq!(
             section_point_locus(&definition, &sketch, 3),
-            Some(SectionLocus::Center(
+            Some(SketchLocus::Center(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:30".to_string(),)
                     .expect("valid test fixture")
             ))
@@ -1515,7 +1511,7 @@ mod tests {
                     sense: 2,
                 }
             )),
-            Some(SectionLocus::Start(
+            Some(SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:102".to_string(),)
                     .expect("valid test fixture")
             ))
@@ -1666,7 +1662,7 @@ mod tests {
         assert!(section_skamp_is_point(&definition, &item));
         assert_eq!(
             (section_skamp_point_locus(&definition, &sketch, &item)),
-            Some(SectionLocus::Entity(
+            Some(SketchLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string(),)
                     .expect("valid test fixture")
             ))
@@ -1725,11 +1721,11 @@ mod tests {
                 None
             )),
             Some([
-                SectionLocus::Start(
+                SketchLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:10".to_string(),)
                         .expect("valid test fixture")
                 ),
-                SectionLocus::Start(
+                SketchLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:11".to_string(),)
                         .expect("valid test fixture")
                 ),

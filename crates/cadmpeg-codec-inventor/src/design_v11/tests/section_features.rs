@@ -81,7 +81,6 @@ pub(in crate::design_v11) fn lookup<'a>(
     move |ordinal| property_at(properties, ordinal)
 }
 
-/// The history node of `source` as a feature of the family `family`.
 pub(in crate::design_v11) fn family_node(source: &PmDcFeature, family: &str) -> Node {
     Node {
         id: crate::feature::history_feature_id(&source.identity).expect("feature id"),
@@ -92,7 +91,6 @@ pub(in crate::design_v11) fn family_node(source: &PmDcFeature, family: &str) -> 
     }
 }
 
-/// The projection of one feature family over a part.
 pub(in crate::design_v11) type Projector = fn(
     &DecodeContext<'_>,
     &mut CadIr,
@@ -103,9 +101,6 @@ pub(in crate::design_v11) type Projector = fn(
     &mut Vec<LossNote>,
 ) -> Result<(), CodecError>;
 
-/// Projects `source` with its `properties` and the selections that `resolve`
-/// returns, as the one history node of the family `family`. Returns the feature
-/// of that node and the losses of the part.
 pub(in crate::design_v11) fn project_one_feature(
     project: Projector,
     family: &str,
@@ -152,7 +147,6 @@ pub(in crate::design_v11) fn project_one_feature(
     (feature, losses)
 }
 
-/// Whether every pick of `selection` names a sketch entity.
 pub(in crate::design_v11) fn names_sketch_entities(selection: &OrderedSelection) -> bool {
     match &selection.picks {
         Picks::Named(members) => members

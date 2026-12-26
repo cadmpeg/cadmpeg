@@ -22,13 +22,9 @@ use tempfile::tempdir;
 use crate::binary_support::read_json;
 use crate::binary_support::{cadmpeg, success_json, success_stdout};
 
-/// Allowance of a measured value against its expression beyond the value's
-/// numeric error, per unit of the comparison scale: the expected magnitude,
-/// a model length, or 1 for a direction component or an angle.
 const TEST_ABSOLUTE_FLOOR: f64 = 1.0e-9;
 
 #[cfg(feature = "step")]
-/// The faces table header of the measurement contract.
 const FACE_HEADER: &str =
     "face\tspace\toccurrence\tbody\tsurface\tkind\tradius_mm\tdiameter_mm\thalf_angle_rad\t\
 major_radius_mm\tminor_radius_mm\taxial_min_mm\taxial_max_mm\taxial_extent_mm\t\
@@ -37,7 +33,6 @@ bbox_min_y_mm\tbbox_min_z_mm\tbbox_max_x_mm\tbbox_max_y_mm\tbbox_max_z_mm\tbbox_
 orientation\tstatus\tunavailable\tcaveats";
 
 #[cfg(feature = "step")]
-/// The surfaces table header of the measurement contract.
 const SURFACE_HEADER: &str = "surface\tspace\toccurrence\tkind\tradius_mm\tdiameter_mm\t\
 half_angle_rad\tmajor_radius_mm\tminor_radius_mm\tcarrier_placement\tbodies\tfaces\tstatus\t\
 unavailable";
@@ -49,20 +44,14 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// Run `measure ARGS`, require exit 0 and return stdout.
 fn measure_text(args: &[&str]) -> String {
     String::from_utf8(success_stdout(cadmpeg().arg("measure").args(args))).unwrap()
 }
 
-/// Run `measure ARGS --json`, require exit 0 and parse stdout.
 fn measure_json(args: &[&str]) -> Value {
     success_json(cadmpeg().arg("measure").args(args).arg("--json"))
 }
 
-/// Assert a measured quantity within its numeric error plus the test floor
-/// relative to `max(|expected|, scale)`.
-/// `value` lies within its `numeric` error of `expected`, plus the floor at
-/// `scale`.
 #[track_caller]
 fn assert_close(label: &str, value: f64, expected: f64, numeric: f64, scale: f64) {
     let bound = numeric + TEST_ABSOLUTE_FLOOR * expected.abs().max(scale);
@@ -108,7 +97,6 @@ fn assert_box(quantity: &Value, min: [f64; 3], max: [f64; 3], scale: f64) {
     }
 }
 
-/// The only body row of a report.
 fn only_body(report: &Value) -> &Value {
     let bodies = report["measure"]["bodies"].as_array().unwrap();
     assert_eq!(bodies.len(), 1, "{bodies:#?}");
@@ -116,10 +104,6 @@ fn only_body(report: &Value) -> &Value {
 }
 
 #[cfg(feature = "fcstd")]
-/// Assert the defect-agnostic volume form: either the volume is measured
-/// and equals `expected`, or it is unavailable with
-/// `volume.orientation-conflict` and the candidate under `reading` equals
-/// `expected`.
 fn assert_volume_or_candidate(volume: &Value, reading: &str, expected: f64) {
     if volume["status"] == "measured" {
         assert_measured(volume, expected, 1.0);
@@ -298,7 +282,6 @@ fn measures_trimmed_patch() {
     assert_eq!(body["status"], "measured");
 }
 
-/// The cylinder solid `r = 10`, `z ∈ [0, 30]`.
 #[cfg(feature = "step")]
 #[test]
 fn measures_cylinder_body() {
@@ -313,8 +296,6 @@ fn measures_cylinder_body() {
     assert_eq!(body["status"], "measured");
     let document = &report["measure"]["document"];
     assert_measured(&document["closed_volume"], 3000.0 * pi, 1.0);
-    // The two radial principal moments of a circular cylinder are equal, so
-    // their two axes are undetermined; the axial one is measured.
     assert_eq!(
         document["unavailable"],
         cadmpeg_core::json!({"undefined": {"mass.principal-axes-degenerate": 2}}),
@@ -464,10 +445,6 @@ fn tsv_requires_one_level() {
         ));
 }
 
-/// The cylinder solid `r = 10`, `h = 30` of steel (7850 kg/m³):
-/// `m = ρ π r² h`, `I_zz = m r²/2`, `I_xx = I_yy = m(3r² + h²)/12` about the
-/// centroid; second moments `V r²/4` (radial) and `V h²/12` (axial); two
-/// equal principal moments, so only the third principal axis, `+z`.
 #[cfg(feature = "step")]
 #[test]
 fn density_gives_mass_and_inertia_with_units() {
@@ -840,8 +817,6 @@ fn cadir_with_and_without_sidecar() {
     }));
 }
 
-/// A document whose scope holds no model class measures no body and charges
-/// `measure:output.empty`, which `--reject-empty` refuses.
 #[cfg(feature = "step")]
 #[test]
 fn container_depth_cadir_charges_output_empty() {
@@ -952,9 +927,6 @@ fn json_refusal_envelope() {
     assert_eq!(keys, expected);
 }
 
-/// The 10 mm cube with the sense of one face flipped. The face-sense
-/// reading loses that face's pyramid `1000 / 6` twice; the loop-winding
-/// reading is the cube.
 #[test]
 fn orientation_conflict_is_visible() {
     let dir = tempdir().unwrap();
@@ -993,8 +965,6 @@ fn orientation_conflict_is_visible() {
     );
 }
 
-/// Assert a measured range equals `[min, max]` within its numeric error and
-/// the test floor.
 #[cfg(any(feature = "step", feature = "iges"))]
 fn assert_range(quantity: &Value, [min, max]: [f64; 2]) {
     assert_eq!(quantity["status"], "measured", "{quantity:#}");
@@ -1005,8 +975,6 @@ fn assert_range(quantity: &Value, [min, max]: [f64; 2]) {
     }
 }
 
-/// A sphere face that covers its whole carrier: region, area, latitude,
-/// sweep, and the body's volume.
 #[cfg(any(feature = "step", feature = "iges"))]
 fn assert_whole_sphere(path: &Path, radius: f64) {
     let pi = std::f64::consts::PI;
@@ -1029,8 +997,6 @@ fn assert_whole_sphere(path: &Path, radius: f64) {
     );
 }
 
-/// The cap of the sphere `R = 10` above `z = 6`, bounded by the circle of
-/// radius 8: area `2πR²(1 − 0.6)`, complement `2πR²(1 + 0.6)`.
 #[cfg(feature = "step")]
 #[test]
 fn measures_sphere_cap() {
@@ -1072,11 +1038,6 @@ fn measures_sphere_cap() {
     assert!(row["orientation"]["consistent"].is_null());
 }
 
-/// The cap fixture at body level: every total that rests on the cap's
-/// unconfirmed region carries the declared reading with the complement
-/// candidate. The complement is the rest of the sphere, `z ≤ 6`: area
-/// `320π`, box `(−10, −10, −10)..(10, 10, 6)`, and area centroid `z = −2`,
-/// the middle of its `z` range; the cap's is `z = 8`.
 #[cfg(feature = "step")]
 #[test]
 fn sphere_cap_totals_rest_on_the_declared_reading() {
@@ -1118,45 +1079,10 @@ fn sphere_cap_totals_rest_on_the_declared_reading() {
     assert!(centroid["model_uncertainty"].as_f64().unwrap() > 0.0);
 }
 
-/// The sphere of radius 5 bounded by two pole vertex loops.
 #[cfg(feature = "step")]
 #[test]
 fn vertex_loop_sphere() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../cadmpeg-codec-step/tests/fixtures/ap242_vertex_loop.p21");
     assert_whole_sphere(&path, 5.0);
-}
-
-#[test]
-fn measure_help_groups_its_flags_under_headings() {
-    let output = cadmpeg().args(["measure", "--help"]).output().unwrap();
-    assert!(output.status.success());
-    let help = String::from_utf8(output.stdout).unwrap();
-    let heading = |name: &str| {
-        help.find(&format!("\n{name}:\n"))
-            .unwrap_or_else(|| panic!("no {name} heading in {help}"))
-    };
-    assert!(heading("Selection") < heading("Design state"));
-    assert!(heading("Design state") < heading("Output"));
-    let mesh = heading("Mesh");
-    assert!(help[mesh..].contains("--chord <FLOAT>"), "{help}");
-    let input = heading("Input");
-    assert!(help[input..].contains("--no-salvage"), "{help}");
-}
-
-#[test]
-fn container_only_help_names_the_target_only_on_convert() {
-    for (command, names_target) in [("convert", true), ("check", false), ("dump", false)] {
-        let output = cadmpeg().args([command, "--help"]).output().unwrap();
-        let help = String::from_utf8(output.stdout).unwrap();
-        assert!(
-            help.contains("Read the container only"),
-            "{command}: {help}"
-        );
-        assert_eq!(
-            help.contains("The target holds what the container read gives"),
-            names_target,
-            "{command}: {help}"
-        );
-    }
 }

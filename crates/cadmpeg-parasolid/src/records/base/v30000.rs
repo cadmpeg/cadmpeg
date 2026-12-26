@@ -4,7 +4,6 @@
 use super::super::{BorrowedField, DataType};
 use super::v30100::{pointer, scalar};
 
-/// The schema-30000 field list of `kind`.
 pub(super) fn fields(kind: u16) -> Option<&'static [BorrowedField<'static>]> {
     Some(match kind {
         10 => &ASSEMBLY,
@@ -16,13 +15,10 @@ pub(super) fn fields(kind: u16) -> Option<&'static [BorrowedField<'static>]> {
     })
 }
 
-/// Whether the list of `kind` is the assumed schema-30100 list of a mesh or
-/// polyline type.
 pub(super) const fn assumes(kind: u16) -> bool {
     matches!(kind, 185 | 189..=193 | 200 | 201)
 }
 
-/// The greatest node type of the schema-30000 field lists.
 pub(super) const MAXIMUM: u16 = 205;
 
 const ASSEMBLY: [BorrowedField<'static>; 19] = [

@@ -45,7 +45,6 @@ fn damaged_first_optional_frame_preserves_detection_and_the_required_document() 
 #[test]
 fn damaged_late_optional_frame_validates_in_identity_sorted_native_arenas() {
     let mut original = crate::test_support::test_archive::GEOMETRY.to_vec();
-    // Place the damaged member beyond span 99, the last lexicographic ID.
     for ordinal in 0..24 {
         original = crate::test_support::test_archive::rewrite_entry(
             &original,
@@ -89,7 +88,6 @@ fn damaged_late_optional_frame_validates_in_identity_sorted_native_arenas() {
     assert_eq!(retained.data(), Some(&changed[start..end]));
 }
 
-/// A document whose `Thumbnail.png` payload breaks its stored checksum.
 fn unreadable_thumbnail_archive() -> Vec<u8> {
     let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#;
     let original = archive_entries(&[
@@ -202,7 +200,6 @@ fn an_empty_unreadable_payload_is_given_up_with_no_bytes() {
     assert_eq!(retained.data(), Some([].as_slice()));
 }
 
-/// The stub and retained bytes of each archive entry the decode gave up.
 fn given_up_entries(
     result: cadmpeg_ir::DecodeResult,
 ) -> Vec<(
@@ -226,8 +223,6 @@ fn given_up_entries(
 
 #[test]
 fn missing_attachments_and_shape_sidecars_recover_with_a_named_loss() {
-    // A missing exact-shape `.brp` no longer stops the read: like any other missing
-    // attachment it is named as an unresolved side entry and the rest of the document decodes.
     for (type_name, payload) in [
         ("App::PropertyFile", "<File name=\"notes.txt\"/>"),
         ("Part::PropertyPartShape", "<Part file=\"shape.brp\"/>"),

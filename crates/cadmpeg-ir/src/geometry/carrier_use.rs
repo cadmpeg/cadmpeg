@@ -6,16 +6,20 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use super::{Curve, ProceduralCurve, ProceduralSurface, Surface};
+use super::pcurve::Pcurve;
+use super::{
+    Curve, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+};
 use crate::appearance::AppearanceTarget;
 use crate::document::{CadIr, Topology};
 use crate::ids::Identity;
 use crate::index::FastBuildHasher;
 use crate::presentation::PresentationItem;
 use crate::schema::rewrite::typed::RewriteIdentities;
+use crate::schema::EntitySchema;
+use crate::topology::body_reach::{composite_segments, stated_support, ReachedIds};
 use crate::unknown::UnknownRecord;
 
-/// One use of a carrier, by the identity of the carrier.
 #[derive(Clone, Copy)]
 pub(crate) enum CarrierUse<'a> {
     Surface(&'a str),
@@ -24,9 +28,6 @@ pub(crate) enum CarrierUse<'a> {
     Point(&'a str),
 }
 
-/// Visits each use of a carrier of `geometry` by a face, an edge, a coedge, a
-/// loop, or a vertex of it, and by an appearance binding or a presentation
-/// layer of `ir`.
 pub(crate) fn visit_uses<'a>(
     ir: &'a CadIr,
     geometry: &'a Topology,
@@ -92,7 +93,7 @@ pub enum Carrier<'a> {
 }
 
 impl<'a> Carrier<'a> {
-    fn id(self) -> &'a Identity {
+    pub(crate) fn id(self) -> &'a Identity {
         match self {
             Self::Surface(row) => row.id.as_ref(),
             Self::Curve(row) => row.id.as_ref(),
@@ -101,16 +102,189 @@ impl<'a> Carrier<'a> {
         }
     }
 
-    fn visit_references(
+    pub(crate) fn visit_references(
         self,
         ctx: &DecodeContext<'_>,
         visit: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
         match self {
-            Self::Surface(row) => row.geometry.visit_identity_references(ctx, visit),
-            Self::Curve(row) => row.geometry.visit_identity_references(ctx, visit),
+            Self::Surface(row) => {
+                if let Some(construction) = row.geometry.procedural_construction() {
+                    visit(construction.as_str())?;
+                }
+                (row.geometry.solved().map(SolvedSurfaceGeometry::unplaced))
+                    .map_or(Ok(()), |solved| {
+                        solved.visit_identity_references(ctx, visit)
+                    })
+            }
+            Self::Curve(row) => {
+                if let Some(construction) = row.geometry.procedural_construction() {
+                    visit(construction.as_str())?;
+                }
+                (row.geometry.solved().map(SolvedCurveGeometry::unplaced))
+                    .map_or(Ok(()), |solved| {
+                        solved.visit_identity_references(ctx, visit)
+                    })
+            }
             Self::ProceduralSurface(row) => row.definition().visit_identity_references(ctx, visit),
             Self::ProceduralCurve(row) => row.definition().visit_identity_references(ctx, visit),
+        }
+    }
+}
+
+/// Adds to `reached` the constructions, surfaces, curves and parameter-space
+/// curves of `geometry` that the carriers in it name, through any number of
+/// steps: the construction of a procedural carrier, what a construction is
+/// built from, the segments of a composite curve and the support that a
+/// parameter-space curve states.
+///
+/// # Errors
+///
+/// Propagates the nesting refusal of the reference walk.
+pub fn reach_named_carriers<'a>(
+    ctx: &DecodeContext<'_>,
+    geometry: &'a Topology,
+    reached: &mut ReachedIds<'a>,
+) -> Result<(), CodecError> {
+    #[derive(Clone, Copy)]
+    enum Row<'a> {
+        Carrier(Carrier<'a>),
+        Pcurve(&'a Pcurve),
+    }
+    let rows: HashMap<&'a str, Row<'a>, FastBuildHasher> = (geometry.surfaces.iter())
+        .map(Carrier::Surface)
+        .chain(geometry.curves.iter().map(Carrier::Curve))
+        .chain(
+            geometry
+                .procedural_surfaces
+                .iter()
+                .map(Carrier::ProceduralSurface),
+        )
+        .chain(
+            geometry
+                .procedural_curves
+                .iter()
+                .map(Carrier::ProceduralCurve),
+        )
+        .map(|carrier| (carrier.id().as_str(), Row::Carrier(carrier)))
+        .chain(
+            geometry
+                .pcurves
+                .iter()
+                .map(|pcurve| (pcurve.id.as_str(), Row::Pcurve(pcurve))),
+        )
+        .collect();
+    let mut pending: Vec<Row<'a>> = rows
+        .iter()
+        .filter(|(id, _)| reached.contains(*id))
+        .map(|(_, row)| *row)
+        .collect();
+    while let Some(row) = pending.pop() {
+        let mut visit = |id: &str| {
+            if let Some((&id, row)) = rows.get_key_value(id) {
+                if reached.insert(id) {
+                    pending.push(*row);
+                }
+            }
+            Ok(())
+        };
+        match row {
+            Row::Carrier(carrier) => carrier.visit_references(ctx, &mut visit)?,
+            Row::Pcurve(pcurve) => {
+                if let Some(support) = stated_support(pcurve) {
+                    visit(support.as_str())?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn visit_supports(
+    ctx: &DecodeContext<'_>,
+    geometry: &Topology,
+    visit: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
+    for segment in (geometry.curves.iter())
+        .filter_map(|curve| composite_segments(&curve.geometry))
+        .flat_map(|segments| segments.iter())
+    {
+        visit(segment.curve.as_str())?;
+    }
+    for surface in &geometry.procedural_surfaces {
+        surface.visit_references(ctx, visit)?;
+    }
+    for curve in &geometry.procedural_curves {
+        curve.visit_references(ctx, visit)?;
+    }
+    for pcurve in &geometry.pcurves {
+        pcurve.visit_references(ctx, visit)?;
+    }
+    Ok(())
+}
+
+/// The uses of the records of a list, each known by its slot in the list, and
+/// the uses that each record of the list holds of the others.
+pub(crate) struct UseCounts {
+    counts: Vec<usize>,
+    /// The record at `n` holds the uses `held[ends[n - 1]..ends[n]]`.
+    held: Vec<usize>,
+    ends: Vec<usize>,
+}
+
+impl UseCounts {
+    /// No use yet, from one zero for each record of the list.
+    pub(crate) fn new(counts: Vec<usize>) -> Self {
+        Self {
+            ends: Vec::with_capacity(counts.len()),
+            held: Vec::new(),
+            counts,
+        }
+    }
+
+    /// Adds the uses that the next record of the list holds, which `visit`
+    /// gives. The records come in the order of the list.
+    pub(crate) fn record<E>(
+        &mut self,
+        visit: impl FnOnce(&mut dyn FnMut(usize)) -> Result<(), E>,
+    ) -> Result<(), E> {
+        visit(&mut |slot| {
+            self.counts[slot] += 1;
+            self.held.push(slot);
+        })?;
+        self.ends.push(self.held.len());
+        Ok(())
+    }
+
+    /// Adds a use that a record outside the list holds.
+    pub(crate) fn add(&mut self, slot: usize) {
+        self.counts[slot] += 1;
+    }
+
+    /// Gives each record of `first` that nothing uses, and then each one that
+    /// only the records given used, to `released`, with the record that held
+    /// its last use.
+    pub(crate) fn release(
+        mut self,
+        first: Vec<usize>,
+        mut released: impl FnMut(usize, Option<usize>),
+    ) {
+        let mut pending: Vec<(usize, Option<usize>)> = first
+            .into_iter()
+            .filter(|slot| self.counts[*slot] == 0)
+            .map(|slot| (slot, None))
+            .collect();
+        while let Some((slot, freed_by)) = pending.pop() {
+            released(slot, freed_by);
+            let start = slot
+                .checked_sub(1)
+                .map_or(0, |previous| self.ends[previous]);
+            for &used in &self.held[start..self.ends[slot]] {
+                self.counts[used] -= 1;
+                if self.counts[used] == 0 {
+                    pending.push((used, Some(slot)));
+                }
+            }
         }
     }
 }
@@ -165,7 +339,6 @@ pub fn drop_unused_carriers(
     let mut keep = ctx.alloc_filled(total, true, "carriers in use")?;
     let mut dropped = Vec::new();
     {
-        // A slot is the position of a carrier in this list.
         let carriers = || {
             (geometry.surfaces.iter().map(Carrier::Surface))
                 .chain(geometry.curves.iter().map(Carrier::Curve))
@@ -182,27 +355,24 @@ pub fn drop_unused_carriers(
                         .map(Carrier::ProceduralCurve),
                 )
         };
-        let mut uses = ctx.alloc_filled(total, 0_usize, "carrier uses")?;
         let slots: HashMap<&str, usize, FastBuildHasher> = carriers()
             .enumerate()
             .map(|(slot, carrier)| (carrier.id().as_str(), slot))
             .collect();
-        // Slot `n` references `targets[ends[n - 1]..ends[n]]`.
-        let mut targets: Vec<usize> = Vec::new();
-        let mut ends: Vec<usize> = Vec::with_capacity(total);
+        let mut uses = UseCounts::new(ctx.alloc_filled(total, 0_usize, "carrier uses")?);
         for carrier in carriers() {
-            carrier.visit_references(ctx, &mut |id| {
-                targets.extend(slots.get(id));
-                Ok(())
+            uses.record(|add| {
+                carrier.visit_references(ctx, &mut |id| {
+                    if let Some(&slot) = slots.get(id) {
+                        add(slot);
+                    }
+                    Ok(())
+                })
             })?;
-            ends.push(targets.len());
-        }
-        for &slot in &targets {
-            uses[slot] += 1;
         }
         let mut add = |id: &str| {
             if let Some(&slot) = slots.get(id) {
-                uses[slot] += 1;
+                uses.add(slot);
             }
         };
         visit_uses(ir, geometry, |use_| match use_ {
@@ -214,13 +384,11 @@ pub fn drop_unused_carriers(
         }
 
         let records: Vec<Carrier<'_>> = carriers().collect();
-        let mut pending: Vec<(usize, Option<usize>)> = records
-            .iter()
-            .enumerate()
-            .filter(|(slot, carrier)| uses[*slot] == 0 && starts(**carrier))
-            .map(|(slot, _)| (slot, None))
+        let first = (records.iter().enumerate())
+            .filter(|(_, carrier)| starts(**carrier))
+            .map(|(slot, _)| slot)
             .collect();
-        while let Some((slot, freed_by)) = pending.pop() {
+        uses.release(first, |slot, freed_by| {
             keep[slot] = false;
             dropped.push(DroppedCarrier {
                 arena: match records[slot] {
@@ -230,16 +398,9 @@ pub fn drop_unused_carriers(
                     Carrier::ProceduralCurve(_) => CarrierArena::ProceduralCurves,
                 },
                 id: records[slot].id().clone(),
-                freed_by: freed_by.map(|slot: usize| records[slot].id().clone()),
+                freed_by: freed_by.map(|slot| records[slot].id().clone()),
             });
-            let start = slot.checked_sub(1).map_or(0, |previous| ends[previous]);
-            for &target in &targets[start..ends[slot]] {
-                uses[target] -= 1;
-                if uses[target] == 0 {
-                    pending.push((target, Some(slot)));
-                }
-            }
-        }
+        });
     }
     if dropped.is_empty() {
         return Ok(dropped);

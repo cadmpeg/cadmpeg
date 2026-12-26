@@ -1,0 +1,356 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "configurations": [],
+      "containers": [],
+      "evaluations": [],
+      "features": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [],
+      "coedges": [],
+      "curves": [],
+      "edges": [],
+      "faces": [],
+      "loops": [],
+      "pcurves": [],
+      "points": [],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [],
+      "shells": [],
+      "subds": [],
+      "surfaces": [],
+      "vertices": []
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [
+        {
+          "appearance": "jt:model:appearance#1-50-path-0-1-2",
+          "channels": {},
+          "id": "jt:model:appearance-binding#1-50-path-0-1-2",
+          "target": {
+            "entity": {
+              "kind": "tessellation",
+              "value": "jt:model:tessellation#1-50-path-0-1-2"
+            }
+          }
+        }
+      ],
+      "appearances": [
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 0.10000000149011612,
+            "g": 0.10000000149011612,
+            "r": 0.800000011920929
+          },
+          "id": "jt:model:appearance#1-50-path-0-1-2",
+          "properties": {},
+          "textures": []
+        }
+      ],
+      "articulations": [],
+      "assets": [],
+      "attributes": [],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [
+        {
+          "id": "jt:model:occurrence#0",
+          "name": "sub/bolt.jt",
+          "overrides": [],
+          "prototype": "jt:model:product#1",
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              1000.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              2000.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              3000.0
+            ]
+          ]
+        }
+      ],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [],
+      "product_definitions": [
+        {
+          "bodies": [],
+          "bom_properties": {},
+          "id": "jt:model:product#0",
+          "instance_bodies": [],
+          "kind": "assembly",
+          "occurrences": [
+            "jt:model:occurrence#0"
+          ],
+          "source_name": "root.jt",
+          "storage": {
+            "document": {},
+            "kind": "file"
+          },
+          "units": {
+            "length": "m"
+          }
+        },
+        {
+          "bodies": [],
+          "bom_properties": {},
+          "id": "jt:model:product#1",
+          "instance_bodies": [],
+          "kind": "part",
+          "occurrences": [],
+          "source_name": "sub/bolt.jt",
+          "storage": {
+            "kind": "external",
+            "path": "sub/bolt.jt"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "solver_settings": [],
+      "tessellations": [
+        {
+          "channels": [],
+          "feature_edges": [],
+          "id": "jt:model:tessellation#1-50-path-0-1-2",
+          "mesh": {
+            "kind": "list",
+            "triangles": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                2,
+                1,
+                3
+              ],
+              [
+                2,
+                3,
+                0
+              ],
+              [
+                3,
+                1,
+                0
+              ]
+            ],
+            "vertices": [
+              {
+                "x": 1000.0,
+                "y": 2000.0,
+                "z": 3000.0
+              },
+              {
+                "x": 2000.0,
+                "y": 2000.0,
+                "z": 3000.0
+              },
+              {
+                "x": 1000.0,
+                "y": 3000.0,
+                "z": 3000.0
+              },
+              {
+                "x": 1000.0,
+                "y": 2000.0,
+                "z": 4000.0
+              }
+            ]
+          },
+          "of": {
+            "kind": "unresolved"
+          },
+          "source_object": {
+            "format": "jt",
+            "instance_path": [],
+            "object_id": "jt:shape-node#2"
+          },
+          "texture_assignments": [],
+          "texture_coordinates": [],
+          "triangle_groups": []
+        }
+      ]
+    },
+    "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "byte_order": "little-endian",
+        "jt_version": "9.5",
+        "lsg_segment_id": "102030405060708090a0b0c0d0e0f001"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {},
+            "dialect": "jt:v9"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    }
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {},
+          "dialect": "jt:v9"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "scene.coarser-lod-omitted",
+            "kind": "object_records_untransferred",
+            "namespace": "jt"
+          }
+        },
+        "message": "Selected the finest child of each LOD node and omitted 1 coarser alternate LOD branch(es).",
+        "severity": "info"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "scene.external-partition-unresolved",
+            "kind": "object_records_untransferred",
+            "namespace": "jt"
+          }
+        },
+        "message": "1 external JT partition reference(s) were recorded as Storage::External links without loading external files.",
+        "severity": "info"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "geometry.tessellation-only",
+            "kind": "geometry_not_transferred",
+            "namespace": "jt"
+          }
+        },
+        "message": "Decoded 1 tessellated mesh(es) without exact B-rep solids.",
+        "severity": "info"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": true,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {
+        "jt:model:tessellation#1-50-path-0-1-2": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        }
+      },
+      "provenance": {
+        "jt:model:appearance#1-50-path-0-1-2": {
+          "offset": 625,
+          "stream": "jt:container",
+          "tag": "JT_MATERIAL"
+        },
+        "jt:model:appearance-binding#1-50-path-0-1-2": {
+          "offset": 625,
+          "stream": "jt:container",
+          "tag": "JT_MATERIAL"
+        },
+        "jt:model:tessellation#1-50-path-0-1-2": {
+          "offset": 625,
+          "stream": "jt:container",
+          "tag": "JT_TESSELLATION"
+        }
+      }
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "e06689a616cd5f9d23bef9437738b039094d84ee9a4c3ca8b3a48160e79a6870",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

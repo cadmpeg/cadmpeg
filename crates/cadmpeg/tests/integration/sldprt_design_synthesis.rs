@@ -27,8 +27,6 @@ fn write(ir: &CadIr) -> (Vec<u8>, Vec<LossNote>) {
     (bytes, report.losses)
 }
 
-/// The cube as a Fusion design of one rectangle and its extrusion, which the
-/// Fusion decoder leaves unresolved.
 fn fusion_cube() -> CadIr {
     let mut ir = design::cube();
     design::push_sketch(
@@ -76,7 +74,6 @@ fn fusion_cube() -> CadIr {
     ir
 }
 
-/// The part and the losses of `ir`, which its CADIR JSON form gives too.
 fn written_alike(name: &str, ir: &CadIr) -> (Vec<u8>, Vec<LossNote>) {
     let json = ir.to_canonical_json().expect("serialize CADIR");
     let saved = CadIr::from_json(&json).expect("read CADIR JSON");
@@ -138,7 +135,6 @@ fn a_fusion_sketch_and_extrusion_are_native_solidworks_features() {
     );
 }
 
-/// The lines, arcs and circles of the sketches of `ir`.
 fn curves(ir: &CadIr) -> [usize; 3] {
     let mut counts = [0; 3];
     for entity in &ir.design.sketch_entities {

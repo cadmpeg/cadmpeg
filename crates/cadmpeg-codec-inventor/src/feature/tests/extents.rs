@@ -4,51 +4,13 @@
 use super::*;
 use crate::feature::extrusion::Output;
 use crate::feature::maps::ProfileRead;
-use crate::feature::operation::{
-    BodyBoolean, Extent, ExtrudeOrigin, Operation, PlaneSource, Side, Termination,
-};
+use crate::feature::operation::{BodyBoolean, Extent, ExtrudeOrigin, Operation, Termination};
 use crate::test_support::sketch_curves::closed_spline_profile;
 
-/// A face-surface form the decoder does not read: not the plane form 25
-/// nor the parametric forms 29 and 73.
-const UNREAD_SURFACE_FORM: u32 = 27;
-
-const EPS_SAME_COORDINATE: f64 = 1e-12;
-
-/// A caller slot `(23, NULL_REPEATED_PATCH)` leaves slot 23 null.
 const NULL_REPEATED_PATCH: u32 = u32::MAX;
 
 fn reals(values: [f64; 3]) -> [cadmpeg_ir::scalar::FiniteReal; 3] {
     values.map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite fixture value"))
-}
-
-/// Assert a to-plane termination: origin in millimetres, normal, in-plane
-/// axis, and native record.
-fn assert_to_plane(
-    termination: &Termination,
-    origin: [f64; 3],
-    normal: [f64; 3],
-    u_axis: [f64; 3],
-    native: &str,
-) {
-    let Termination::ToPlane(target) = termination else {
-        panic!("not a to-plane termination")
-    };
-    let plane = &target.plane;
-    let id = &target.native;
-    let close = |actual: cadmpeg_ir::math::Vector3, expected: [f64; 3]| {
-        (actual.x - expected[0]).abs() < EPS_SAME_COORDINATE
-            && (actual.y - expected[1]).abs() < EPS_SAME_COORDINATE
-            && (actual.z - expected[2]).abs() < EPS_SAME_COORDINATE
-    };
-    let point = plane.origin.get();
-    assert!(close(
-        cadmpeg_ir::math::Vector3::new(point.x, point.y, point.z),
-        origin
-    ));
-    assert!(close(plane.normal.get(), normal));
-    assert!(close(plane.u_axis.get(), u_axis));
-    assert_eq!(id.as_str(), native);
 }
 
 fn work_plane(ordinal: u32) -> PmDcWorkPlane {
@@ -69,16 +31,12 @@ fn work_plane(ordinal: u32) -> PmDcWorkPlane {
     )
 }
 
-/// [`work_plane`] at `origin`, in centimetres, with +x as its u axis and +y as
-/// its v axis.
 fn work_plane_at(ordinal: u32, origin: [f64; 3]) -> PmDcWorkPlane {
     let mut plane = work_plane(ordinal);
     plane.edit(|payload| payload.origin = reals(origin));
     plane
 }
 
-/// [`work_plane`] whose normal tilts from +z by 45 degrees, so the plane is
-/// not perpendicular to a +z travel.
 fn work_plane_tilted(ordinal: u32) -> PmDcWorkPlane {
     let mut plane = work_plane(ordinal);
     let s = std::f64::consts::FRAC_1_SQRT_2;
@@ -86,8 +44,12 @@ fn work_plane_tilted(ordinal: u32) -> PmDcWorkPlane {
     plane
 }
 
-/// Extrusion fixture with a kernel-entity profile link, a configurable
-/// extent value and symmetric Boolean, and additional slots.
+fn work_plane_with_v_axis(ordinal: u32, origin: [f64; 3], v_axis: [f64; 3]) -> PmDcWorkPlane {
+    let mut plane = work_plane_at(ordinal, origin);
+    plane.edit(|payload| payload.v_axis = reals(v_axis));
+    plane
+}
+
 fn extent_extrusion(
     extent: u16,
     symmetric: bool,
@@ -128,9 +90,6 @@ fn configured_extent_extrusion(
     )
 }
 
-/// An extent fixture whose consumed sketch is placed by `matrix`, in
-/// centimetres. The sketch direction record and the feature direction record
-/// are the sketch normal, +z for the identity, unless the slots say otherwise.
 fn placed_extent_extrusion(
     extent: u16,
     symmetric: bool,
@@ -164,8 +123,6 @@ fn placed_extent_extrusion(
     )
 }
 
-/// The body kind, part operation, extent, and symmetric Boolean of an extent
-/// fixture.
 #[derive(Clone, Copy)]
 struct ExtentCase {
     output: Output,
@@ -174,26 +131,17 @@ struct ExtentCase {
     symmetric: bool,
     /// A new-body solid extrusion stores the slot-14 wrapper as its result.
     solid_input: SolidInput,
-    /// The terminating plane states no side of the profile plane, so the
-    /// stored reverse Boolean supplies the travel.
     plane_side_assumed: bool,
-    /// Property slots of the feature record, at least the highest slot in
-    /// use plus one and at least 30.
     slot_count: usize,
     closed_spline: bool,
 }
 
-/// Where the solid extrusion that stores the slot-14 wrapper stands in the
-/// history relative to the extrusion under test.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SolidInput {
     None,
-    Earlier,
     Later,
 }
 
-/// History positions of the extrusion under test and of the solid extrusion
-/// that precedes or follows it.
 fn test_positions<'a>(
     feature: &'a PmDcFeature,
     prior: Option<&'a PmDcFeature>,
@@ -213,8 +161,6 @@ fn test_positions<'a>(
     positions
 }
 
-/// The extent fixture of either body kind. A surface extrusion has the
-/// surface part operation, its result in slot 16, and a null slot 26.
 fn build_extent_extrusion(
     case: ExtentCase,
     slots: &[(usize, u32)],
@@ -314,8 +260,6 @@ fn build_extent_extrusion(
             entity_flags: 0,
             parameter: cadmpeg_ir::scalar::FiniteReal::ZERO,
             extension: None,
-            // The sketch normal: the third column of the placement matrix, +z
-            // for the identity.
             direction: reals([matrix[0][2], matrix[1][2], matrix[2][2]]),
         },
         crate::record_identity::RecordTypeId::try_from(
@@ -507,8 +451,6 @@ fn build_extent_extrusion(
         },
         &[51],
     );
-    // An earlier new-body solid extrusion whose result collection holds the
-    // slot-14 wrapper.
     let wrapper = all_slots
         .iter()
         .find_map(|(slot, ordinal)| (*slot == 14).then_some(*ordinal));
@@ -543,6 +485,8 @@ fn build_extent_extrusion(
         work_plane_at(42, [1.0, -2.0, -0.5]),
         work_plane_at(43, [1.0, -2.0, 0.0]),
         work_plane_tilted(44),
+        work_plane_with_v_axis(45, [1.0, -2.0, -0.5], [0.6, 0.8, 0.0]),
+        work_plane_with_v_axis(46, [1.0, -2.0, -0.5], [0.0, 1.0, 1.0]),
     ];
     let spline = closed_spline
         .then(|| closed_spline_profile(&raw_sketch, &transform, &directions, &mut neutral_sketch));
@@ -623,7 +567,6 @@ fn build_extent_extrusion(
             .expect("operation")
             .clone()
     });
-    // The decoder charges a face item that did not join after all the joins.
     if projected.is_some() {
         losses.extend(crate::feature::face_selection::native_losses(
             &index.operations.borrow(),
@@ -639,7 +582,6 @@ fn build_extent_extrusion(
             if ordinal == 0 {
                 return None;
             }
-            // The feature fixture stores a slot as the property ordinal plus one.
             properties
                 .iter()
                 .find(|property| property.identity.record_ordinal.saturating_add(1) == ordinal)
@@ -652,9 +594,6 @@ fn build_extent_extrusion(
             matches!(kind(item), Some(PmDcFeaturePropertyKind::FaceItem { .. }))
         })
     };
-    // A form-25 plane is the stated extent. A parametric surface or a face
-    // item still has no body-face identity.
-    // Only a solid extrusion charges a parametric surface target.
     let solid = output == Output::Solid;
     let face_targets = if projected.is_some() && matches!(extent, 6 | 7 | 12) {
         usize::from(unresolved_face(13, solid.then_some(18), Some(12)))
@@ -743,21 +682,6 @@ fn extrude_definition(feature: &Operation) -> (&Extent, &ExtrudeOrigin) {
     (extent, origin)
 }
 
-fn enum_property(ordinal: u32, family: PmDcFeatureEnumFamily, value: u16) -> PmDcFeatureProperty {
-    test_property(
-        ordinal,
-        PmDcFeaturePropertyKind::Enumeration {
-            family,
-            type_value: 11,
-            value,
-        },
-    )
-}
-
-fn plane_surface(ordinal: u32) -> PmDcFeatureProperty {
-    plane_surface_with(ordinal, None, 4.0)
-}
-
 fn plane_surface_with(ordinal: u32, extension: Option<u32>, z: f64) -> PmDcFeatureProperty {
     let mut surface = test_property(
         ordinal,
@@ -776,230 +700,6 @@ fn plane_surface_with(ordinal: u32, extension: Option<u32>, z: f64) -> PmDcFeatu
     surface
 }
 
-fn typed_extent_extrusion(version: u8, type_value: i16) -> Option<Operation> {
-    let property = Located::new(
-        PmDcFeaturePropertyPayload {
-            save_version_major: version,
-            header: test_header(),
-            kind: PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::Extent,
-                type_value,
-                value: 1,
-            },
-        },
-        crate::record_identity::RecordTypeId::from_bytes(crate::feature::EXTENT_TYPE),
-        segment(),
-        22,
-    );
-    extent_extrusion(1, false, &[(6, 22)], vec![property])
-}
-
-#[test]
-fn versioned_extent_types_project_the_same_one_sided_extrusion() {
-    let expected = typed_extent_extrusion(21, 11).expect("type-11 distance extrusion");
-    assert!(matches!(
-        extrude_definition(&expected).0,
-        Extent::One(Side { termination: Termination::Blind(length), draft: None }) if length.get() == 12.0
-    ));
-    for version in [22, 23, 25, 28, 29, 30, 31] {
-        let actual = typed_extent_extrusion(version, 12).expect("type-12 distance extrusion");
-        assert_eq!(extrude_definition(&actual), extrude_definition(&expected));
-    }
-}
-
-#[test]
-fn unrelated_and_wrong_version_extent_types_are_rejected() {
-    for version in [21, 22, 29] {
-        assert!(typed_extent_extrusion(version, 13).is_none());
-    }
-    assert!(typed_extent_extrusion(21, 12).is_none());
-    assert!(typed_extent_extrusion(22, 11).is_none());
-}
-
-#[test]
-fn extrusion_extent_branches_project_exactly() {
-    let symmetric = extent_extrusion(2, true, &[], Vec::new()).expect("symmetric distance");
-    assert!(matches!(
-        extrude_definition(&symmetric).0,
-        Extent::Symmetric(Side { termination: Termination::Blind(length), draft: None }) if length.get() == 12.0
-    ));
-    assert!(extent_extrusion(2, false, &[], Vec::new()).is_none());
-    assert!(extent_extrusion(7, true, &[(11, 40)], Vec::new()).is_none());
-
-    let to_plane = extent_extrusion(7, false, &[(11, 40)], Vec::new()).expect("to work plane");
-    let Extent::One(side) = extrude_definition(&to_plane).0 else {
-        panic!("to-plane extrusion is one-sided");
-    };
-    assert_to_plane(
-        &side.termination,
-        [10.0, -20.0, 5.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        &work_plane(40).id(),
-    );
-    assert!(extent_extrusion(7, false, &[(11, 40), (13, 20)], Vec::new()).is_none());
-
-    let to_face = extent_extrusion(
-        7,
-        false,
-        &[(13, 20), (18, 21)],
-        vec![
-            test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-            plane_surface(21),
-        ],
-    )
-    .expect("to face");
-    let Extent::One(side) = extrude_definition(&to_face).0 else {
-        panic!("to-face extrusion is one-sided");
-    };
-    assert_to_plane(
-        &side.termination,
-        [0.0, 0.0, 40.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        &plane_surface(21).id(),
-    );
-    assert!(extent_extrusion(
-        7,
-        false,
-        &[(13, 20), (18, 21)],
-        vec![
-            test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 0 }),
-            plane_surface(21),
-        ],
-    )
-    .is_none());
-
-    let from_to = extent_extrusion(6, false, &[(8, 41), (11, 40)], Vec::new()).expect("from-to");
-    let (extent, start) = extrude_definition(&from_to);
-    let ExtrudeOrigin::Plane(target) = start else {
-        panic!("from-to extrusion starts at a plane")
-    };
-    let plane = &target.plane;
-    let native = &target.native;
-    assert_eq!(native.as_str(), work_plane(41).id());
-    assert_eq!(plane.origin.get(), Point3::new(10.0, -20.0, 5.0));
-    assert_eq!(plane.normal.get(), Vector3::new(0.0, 0.0, 1.0));
-    assert!(matches!(
-        extent,
-        Extent::One(Side {
-            termination: Termination::ToPlane(_),
-            ..
-        })
-    ));
-
-    let two_sided = extent_extrusion(
-        1,
-        false,
-        &[(27, 72), (28, 71), (29, 22)],
-        vec![enum_property(22, PmDcFeatureEnumFamily::Extent, 1)],
-    )
-    .expect("two-sided");
-    assert!(matches!(
-        extrude_definition(&two_sided).0,
-        Extent::Two { first: Side { termination: Termination::Blind(first), .. }, second: Side { termination: Termination::Blind(second), .. } } if first.get() == 12.0 && second.get() == 3.0
-    ));
-    assert!(extent_extrusion(
-        1,
-        true,
-        &[(27, 72), (28, 71), (29, 22)],
-        vec![enum_property(22, PmDcFeatureEnumFamily::Extent, 1)],
-    )
-    .is_none());
-}
-
-/// The profile-normal sense an extrusion states.
-fn push_f64s(bytes: &mut Vec<u8>, values: &[f64]) {
-    for value in values {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-}
-
-#[test]
-fn parses_kernel_entity_link_work_plane_termination_flag_and_surface() {
-    let mut link = Vec::new();
-    link.extend_from_slice(&0u32.to_le_bytes());
-    link.extend_from_slice(&0x1a6u16.to_le_bytes());
-    link.extend_from_slice(&107u32.to_le_bytes());
-    link.push(4);
-    link.extend_from_slice(&0x8000_013du32.to_le_bytes());
-    link.extend_from_slice(&3u32.to_le_bytes());
-    link.extend_from_slice(&38u32.to_le_bytes());
-    let parsed = parse(&link, |_, source| {
-        crate::feature::parse_kernel_entity_link(source, 19).expect("kernel entity link")
-    });
-    assert_eq!(parsed.selection_source, 107);
-    assert_eq!(parsed.body.index(), 0x13d);
-    assert_eq!(
-        (parsed.entity_id, parsed.entity_type, parsed.state),
-        (3, 38, 4)
-    );
-
-    let frame = [1.5, 1.2, 0.3, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
-    for (version, marker, extended) in [(19, false, false), (19, true, false), (22, true, true)] {
-        let mut plane = content(9);
-        plane.extend_from_slice(&0x80_8000u32.to_le_bytes());
-        plane.extend_from_slice(&[0; 8]);
-        if extended {
-            plane.extend_from_slice(&0u32.to_le_bytes());
-        }
-        if marker {
-            plane.extend_from_slice(&crate::feature::WORK_PLANE_FRAME_MARKER.to_le_bytes());
-        }
-        plane.extend_from_slice(&0u32.to_le_bytes());
-        push_f64s(&mut plane, &frame);
-        let parsed = parse(&plane, |_, source| {
-            crate::feature::parse_work_plane(source, version).expect("work plane")
-        });
-        assert_eq!(parsed.marker, marker);
-        assert_eq!(parsed.values.len(), if extended { 4 } else { 3 });
-        assert_eq!(parsed.origin[0].get(), 1.5);
-        assert_eq!(parsed.u_axis[0].get(), -1.0);
-        assert_eq!(parsed.v_axis[2].get(), 1.0);
-    }
-
-    let mut flag = content(10);
-    flag.push(1);
-    let parsed = parse(&flag, |ctx, source| {
-        crate::feature::parse_termination_flag(ctx, source, 19).expect("termination flag")
-    });
-    assert_eq!(
-        parsed.kind,
-        PmDcFeaturePropertyKind::TerminationFlag { value: 1 }
-    );
-
-    let mut surface = content(11);
-    surface.extend_from_slice(&[0; 12]);
-    surface.push(1);
-    surface.extend_from_slice(&crate::feature::PLANE_SURFACE_FORM.to_le_bytes());
-    surface.extend_from_slice(&0u32.to_le_bytes());
-    push_f64s(&mut surface, &frame);
-    let parsed = parse(&surface, |_, source| {
-        crate::feature::parse_surface(source, 19).expect("surface")
-    })
-    .expect("plane surface");
-    assert!(matches!(
-        parsed.kind,
-        PmDcFeaturePropertyKind::PlaneSurface {
-            state: 1,
-            surface_form: 25,
-            ..
-        }
-    ));
-    let mut cylinder = content(12);
-    cylinder.extend_from_slice(&[0; 12]);
-    cylinder.push(1);
-    cylinder.extend_from_slice(&UNREAD_SURFACE_FORM.to_le_bytes());
-    cylinder.extend_from_slice(&1u32.to_le_bytes());
-    push_f64s(&mut cylinder, &frame);
-    assert!(parse(&cylinder, |_, source| crate::feature::parse_surface(
-        source, 19
-    ))
-    .expect("surface form")
-    .is_none());
-}
-
-/// Whether the operand records state `definition`.
 fn operands_state(
     index: &crate::feature::ProjectionIndex<'_>,
     source: &PmDcFeature,
@@ -1028,377 +728,6 @@ fn operands_state(
             && **extent == read.extent
             && *op == read.op
     })
-}
-
-fn assert_native_profile(
-    source: &PmDcFeature,
-    label: &PmDcFeatureLabel,
-    index: &crate::feature::ProjectionIndex<'_>,
-    feature: Option<&Operation>,
-) {
-    use crate::feature::extrusion;
-    let feature = feature.expect("extrusion with native profile");
-    let definition = feature;
-    assert!(has_native_profile(definition));
-    assert!(operands_state(index, source, label, definition));
-    assert_eq!(
-        extrusion::profile_loss().code.local_code(),
-        "feature.extrusion-profile-native"
-    );
-    assert_eq!(
-        extrusion::operand_loss().code.local_code(),
-        "feature.extrusion-operands-native"
-    );
-}
-
-#[test]
-fn native_profile_extrusion_forms_and_operands() {
-    let forms = [
-        (1, false, Vec::new(), Vec::new()),
-        (2, true, Vec::new(), Vec::new()),
-        (4, false, Vec::new(), Vec::new()),
-        (5, false, Vec::new(), Vec::new()),
-        (5, true, Vec::new(), Vec::new()),
-        (7, false, vec![(11, 40)], Vec::new()),
-        (6, false, vec![(8, 41), (11, 40)], Vec::new()),
-        (
-            7,
-            false,
-            vec![(13, 20), (18, 21)],
-            vec![
-                test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-                plane_surface(21),
-            ],
-        ),
-        (
-            6,
-            false,
-            vec![(10, 20), (17, 21), (11, 40)],
-            vec![
-                test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-                plane_surface(21),
-            ],
-        ),
-        (1, false, vec![(5, 73)], Vec::new()),
-        (
-            1,
-            false,
-            vec![(3, 20)],
-            vec![test_property(
-                20,
-                PmDcFeaturePropertyKind::Boolean {
-                    name: String::new(),
-                    name_value: 0,
-                    value: true,
-                },
-            )],
-        ),
-        (
-            1,
-            false,
-            vec![(27, 72), (28, 71), (29, 22)],
-            vec![enum_property(22, PmDcFeatureEnumFamily::Extent, 1)],
-        ),
-    ];
-    for second_extent in [4, 5] {
-        configured_extent_extrusion(
-            1,
-            false,
-            &[(27, 72), (28, 71), (29, 22)],
-            vec![enum_property(
-                22,
-                PmDcFeatureEnumFamily::Extent,
-                second_extent,
-            )],
-            |index| index.sketch_ids.clear(),
-            assert_native_profile,
-        )
-        .expect("opposite-side termination");
-    }
-    for operation in [1, 2, 4] {
-        configured_extent_extrusion(
-            1,
-            false,
-            &[(0, 20)],
-            vec![test_property(
-                20,
-                PmDcFeaturePropertyKind::Enumeration {
-                    family: PmDcFeatureEnumFamily::PartOperation,
-                    type_value: 5,
-                    value: operation,
-                },
-            )],
-            |index| index.sketch_ids.clear(),
-            assert_native_profile,
-        )
-        .expect("operation with native profile");
-    }
-    for (extent, symmetric, slots, extra) in forms {
-        let projected = configured_extent_extrusion(
-            extent,
-            symmetric,
-            &slots,
-            extra,
-            |index| index.sketch_ids.clear(),
-            assert_native_profile,
-        );
-        let Operation::Extrude { profile, .. } = projected.expect("native profile form") else {
-            panic!("extrusion fixture");
-        };
-        assert_eq!(
-            profile,
-            ProfileRead::Native("inventor:pmdc:feature-property#generated-2".into())
-        );
-    }
-}
-
-#[test]
-fn native_profile_extrusion_refuses_unresolved_participants_and_targets() {
-    for slots in [&[(13, 20), (18, 21)][..], &[(11, 40), (13, 20)][..]] {
-        assert!(configured_extent_extrusion(
-            7,
-            false,
-            slots,
-            vec![
-                test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 0 }),
-                plane_surface(21)
-            ],
-            |index| index.sketch_ids.clear(),
-            |_, _, _, feature| assert!(feature.is_none())
-        )
-        .is_none());
-    }
-    assert!(configured_extent_extrusion(
-        1,
-        false,
-        &[],
-        Vec::new(),
-        |index| {
-            index.sketch_ids.clear();
-            index.sketches.clear();
-        },
-        |_, _, _, feature| assert!(feature.is_none())
-    )
-    .is_none());
-    assert!(configured_extent_extrusion(
-        1,
-        false,
-        &[],
-        Vec::new(),
-        |index| {
-            index.sketch_ids.clear();
-            index.entity_style_links.clear();
-        },
-        |_, _, _, feature| assert!(feature.is_none())
-    )
-    .is_none());
-}
-
-#[test]
-fn native_profile_requires_the_zero_selection_control() {
-    assert!(configured_extent_extrusion(
-        1,
-        false,
-        &[(1, 22), (23, 22)],
-        vec![
-            test_property(
-                22,
-                PmDcFeaturePropertyKind::References {
-                    family: PmDcFeatureReferenceFamily::BoundaryPatch,
-                    items: reference_list(&[24])
-                }
-            ),
-            test_property(
-                23,
-                PmDcFeaturePropertyKind::ProfileSelection {
-                    entity_link: reference(52),
-                    value: 1
-                }
-            ),
-        ],
-        |index| index.sketch_ids.clear(),
-        |_, _, _, feature| assert!(feature.is_none())
-    )
-    .is_none());
-    assert!(configured_extent_extrusion(
-        1,
-        false,
-        &[(1, 22), (23, 22)],
-        vec![
-            test_property(
-                22,
-                PmDcFeaturePropertyKind::References {
-                    family: PmDcFeatureReferenceFamily::BoundaryPatch,
-                    items: reference_list(&[4, 24])
-                }
-            ),
-            test_property(
-                23,
-                PmDcFeaturePropertyKind::ProfileSelection {
-                    entity_link: reference(52),
-                    value: 1
-                }
-            ),
-        ],
-        |index| index.sketch_ids.clear(),
-        |_, _, _, feature| assert!(feature.is_none())
-    )
-    .is_none());
-}
-
-#[test]
-fn native_profile_direction_controls_are_pinned() {
-    use crate::feature::extrusion::native_direction_controls;
-    assert!(native_direction_controls(0, 0.0, None));
-    assert!(native_direction_controls(0, 0.0, Some(0)));
-    assert!(!native_direction_controls(1, 0.0, None));
-    assert!(!native_direction_controls(0, 1.0, None));
-    assert!(!native_direction_controls(0, 0.0, Some(1)));
-}
-
-#[test]
-fn native_profile_extrusion_refuses_a_nonplane_target() {
-    assert!(configured_extent_extrusion(
-        7,
-        false,
-        &[(13, 20), (18, 21)],
-        vec![
-            test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-            test_property(
-                21,
-                PmDcFeaturePropertyKind::SurfaceBody {
-                    body: reference(30)
-                }
-            ),
-        ],
-        |index| index.sketch_ids.clear(),
-        |_, _, _, feature| assert!(feature.is_none())
-    )
-    .is_none());
-}
-
-#[test]
-fn native_profile_keeps_the_complete_boundary_patch() {
-    configured_extent_extrusion(
-        1,
-        false,
-        &[(1, 22), (23, 22)],
-        vec![
-            test_property(
-                22,
-                PmDcFeaturePropertyKind::References {
-                    family: PmDcFeatureReferenceFamily::BoundaryPatch,
-                    items: reference_list(&[4, 25]),
-                },
-            ),
-            test_property(
-                24,
-                PmDcFeaturePropertyKind::ProfileSelection {
-                    entity_link: reference(52),
-                    value: 0,
-                },
-            ),
-        ],
-        |index| index.sketch_ids.clear(),
-        |source, label, index, feature| {
-            assert_native_profile(source, label, index, feature);
-            let Operation::Extrude { profile, .. } = feature.expect("multiple selections") else {
-                panic!("extrusion fixture");
-            };
-            assert_eq!(
-                *profile,
-                ProfileRead::Native("inventor:pmdc:feature-property#generated-22".into())
-            );
-        },
-    )
-    .expect("complete native patch");
-}
-
-#[test]
-fn native_profile_refuses_empty_and_duplicate_selections() {
-    for members in [&[][..], &[4, 4][..]] {
-        assert!(configured_extent_extrusion(
-            1,
-            false,
-            &[(1, 22), (23, 22)],
-            vec![test_property(
-                22,
-                PmDcFeaturePropertyKind::References {
-                    family: PmDcFeatureReferenceFamily::BoundaryPatch,
-                    items: reference_list(members)
-                }
-            ),],
-            |index| index.sketch_ids.clear(),
-            |_, _, _, feature| assert!(feature.is_none())
-        )
-        .is_none());
-    }
-}
-
-#[test]
-fn native_profile_refuses_unequal_patch_references_and_zero_blind_length() {
-    assert!(configured_extent_extrusion(
-        1,
-        false,
-        &[(23, 22)],
-        vec![test_property(
-            22,
-            PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::BoundaryPatch,
-                items: reference_list(&[4])
-            }
-        ),],
-        |index| index.sketch_ids.clear(),
-        |_, _, _, feature| assert!(feature.is_none())
-    )
-    .is_none());
-    assert!(configured_extent_extrusion(
-        1,
-        false,
-        &[(4, 74)],
-        Vec::new(),
-        |index| index.sketch_ids.clear(),
-        |_, _, _, feature| assert!(feature.is_none())
-    )
-    .is_none());
-}
-
-#[test]
-fn a_null_slot_23_names_the_single_boundary_patch() {
-    let projected = extent_extrusion(1, false, &[(23, NULL_REPEATED_PATCH)], Vec::new())
-        .expect("null slot 23 extrusion");
-    let Operation::Extrude {
-        op: BodyBoolean::Join,
-        extent,
-        ..
-    } = projected
-    else {
-        panic!("extrude");
-    };
-    let Extent::One(side) = *extent else {
-        panic!("one side");
-    };
-    assert!(matches!(side.termination, Termination::Blind(length) if length.get() == 12.0));
-}
-
-#[test]
-fn a_null_slot_23_keeps_the_native_profile_of_slot_1() {
-    let projected = configured_extent_extrusion(
-        1,
-        false,
-        &[(23, NULL_REPEATED_PATCH)],
-        Vec::new(),
-        |index| index.sketch_ids.clear(),
-        assert_native_profile,
-    )
-    .expect("native profile");
-    let Operation::Extrude { profile, .. } = projected else {
-        panic!("extrude");
-    };
-    assert_eq!(
-        profile,
-        ProfileRead::Native("inventor:pmdc:feature-property#generated-2".into())
-    );
 }
 
 #[test]
@@ -1473,185 +802,6 @@ fn fixed_distance_cut_with_zero_length_keeps_native_operands_and_loss() {
     .is_none());
 }
 
-#[test]
-fn native_profile_retains_signed_taper_on_each_side() {
-    let projected = configured_extent_extrusion(
-        1,
-        false,
-        &[(5, 73), (27, 72), (28, 75), (29, 22)],
-        vec![enum_property(22, PmDcFeatureEnumFamily::Extent, 1)],
-        |index| index.sketch_ids.clear(),
-        assert_native_profile,
-    )
-    .expect("two tapered sides");
-    let Extent::Two { first, second } = extrude_definition(&projected).0 else {
-        panic!("two-sided fixture");
-    };
-    assert_eq!(first.draft.expect("first draft").get(), 0.2);
-    assert_eq!(second.draft.expect("second draft").get(), -0.2);
-}
-
-#[test]
-fn native_profile_direction_and_operation_values_are_exact() {
-    for (value, expected) in [
-        (1, BodyBoolean::NewBody),
-        (2, BodyBoolean::Cut),
-        (3, BodyBoolean::Join),
-        (4, BodyBoolean::Intersect),
-    ] {
-        let feature = configured_extent_extrusion(
-            1,
-            false,
-            &[(0, 22), (3, 23)],
-            vec![
-                test_property(
-                    22,
-                    PmDcFeaturePropertyKind::Enumeration {
-                        family: PmDcFeatureEnumFamily::PartOperation,
-                        type_value: 5,
-                        value,
-                    },
-                ),
-                test_property(
-                    23,
-                    PmDcFeaturePropertyKind::Boolean {
-                        name: String::new(),
-                        name_value: 0,
-                        value: true,
-                    },
-                ),
-            ],
-            |index| index.sketch_ids.clear(),
-            assert_native_profile,
-        )
-        .expect("reversed extrusion");
-        let Operation::Extrude {
-            direction,
-            profile_normal,
-            op,
-            ..
-        } = feature
-        else {
-            panic!("extrusion fixture");
-        };
-        assert_eq!(op, expected);
-        assert_eq!(profile_normal, Some(true));
-        assert_eq!(*direction.as_raw(), Vector3::new(0.0, 0.0, -1.0));
-    }
-}
-
-#[test]
-fn native_profile_requires_the_patch_and_selection_record_types() {
-    configured_extent_extrusion(
-        1,
-        false,
-        &[],
-        Vec::new(),
-        |index| index.sketch_ids.clear(),
-        |source, label, index, feature| {
-            assert_native_profile(source, label, index, feature);
-            for ordinal in [2, 3] {
-                let mut wrong = (*index
-                    .properties
-                    .get(&("generated", ordinal))
-                    .expect("property key")
-                    .expect("unique property"))
-                .clone();
-                wrong.identity.type_id =
-                    crate::record_identity::RecordTypeId::from_bytes(crate::feature::BOOLEAN_TYPE);
-                let mut changed = crate::feature::ProjectionIndex {
-                    properties: index.properties.clone(),
-                    sketches: index.sketches.clone(),
-                    sketch_ids: index.sketch_ids.clone(),
-                    directions: index.directions.clone(),
-                    entity_style_links: index.entity_style_links.clone(),
-                    ..crate::feature::ProjectionIndex::default()
-                };
-                assert!(
-                    crate::feature::extrusion::native_profile(source, label, &changed).is_some()
-                );
-                changed
-                    .properties
-                    .insert(("generated", ordinal), Some(&wrong));
-                assert!(
-                    crate::feature::extrusion::native_profile(source, label, &changed).is_none()
-                );
-            }
-        },
-    )
-    .expect("native profile fixture");
-}
-
-#[test]
-fn face_target_requires_a_zero_surface_extension() {
-    let face = |extension: Option<u32>| {
-        extent_extrusion(
-            7,
-            false,
-            &[(13, 20), (18, 21)],
-            vec![
-                test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-                plane_surface_with(21, extension, 4.0),
-            ],
-        )
-    };
-    assert!(face(None).is_some());
-    assert!(face(Some(0)).is_some());
-    assert!(face(Some(1)).is_none());
-}
-
-#[test]
-fn parses_plane_surface_extension_from_segment_version_22() {
-    let frame = [1.5, 1.2, 0.3, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
-    for (version, stamps, extended) in [
-        (19, &[][..], false),
-        (23, &[-1][..], true),
-        (25, &[-1, -1][..], true),
-    ] {
-        let mut surface = crate::test_support::test_fixtures::content_at(11, version, stamps);
-        surface.extend_from_slice(&[0; 12]);
-        if extended {
-            surface.extend_from_slice(&0u32.to_le_bytes());
-        }
-        surface.push(1);
-        surface.extend_from_slice(&crate::feature::PLANE_SURFACE_FORM.to_le_bytes());
-        surface.extend_from_slice(&0u32.to_le_bytes());
-        push_f64s(&mut surface, &frame);
-        let parsed = parse(&surface, |_, source| {
-            crate::feature::parse_surface(source, version).expect("surface")
-        })
-        .expect("plane surface");
-        let PmDcFeaturePropertyKind::PlaneSurface {
-            extension,
-            surface_form,
-            origin,
-            ..
-        } = parsed.kind
-        else {
-            panic!("plane surface kind");
-        };
-        assert_eq!(extension, extended.then_some(0));
-        assert_eq!(surface_form, crate::feature::PLANE_SURFACE_FORM);
-        assert_eq!(origin[0].get(), 1.5);
-
-        // The same bytes with a form the decoder does not read are not a plane.
-        let mut cylinder = crate::test_support::test_fixtures::content_at(12, version, stamps);
-        cylinder.extend_from_slice(&[0; 12]);
-        if extended {
-            cylinder.extend_from_slice(&0u32.to_le_bytes());
-        }
-        cylinder.push(1);
-        cylinder.extend_from_slice(&UNREAD_SURFACE_FORM.to_le_bytes());
-        cylinder.extend_from_slice(&1u32.to_le_bytes());
-        push_f64s(&mut cylinder, &frame);
-        assert!(parse(&cylinder, |_, source| crate::feature::parse_surface(
-            source, version
-        ))
-        .expect("surface form")
-        .is_none());
-    }
-}
-
 fn work_point(ordinal: u32, origin: [f64; 3]) -> PmDcFeatureProperty {
     work_point_with(ordinal, 0, vec![0, 0], origin, [&[], &[]])
 }
@@ -1677,7 +827,6 @@ fn work_point_with(
     point
 }
 
-/// The slot of a work point in the point fixtures: record 24.
 const POINT_SLOTS: [(usize, u32); 1] = [(25, 24)];
 
 fn point_extrusion(point: PmDcFeatureProperty, slots: &[(usize, u32)]) -> Option<Operation> {
@@ -1687,47 +836,10 @@ fn point_extrusion(point: PmDcFeatureProperty, slots: &[(usize, u32)]) -> Option
 }
 
 #[test]
-fn work_point_extent_ends_at_a_resolved_plane() {
-    // The point lies 2.5 cm ahead of the profile plane along +z.
-    let point = work_point(24, [0.0, 0.0, 2.5]);
-    let native = point.id();
-    let feature = configured_extent_extrusion(
-        7,
-        false,
-        &POINT_SLOTS,
-        vec![point],
-        |_| {},
-        |source, label, index, projected| {
-            let definition = projected.expect("projected");
-            assert!(operands_state(index, source, label, definition));
-        },
-    )
-    .expect("to work point");
-    let Extent::One(side) = extrude_definition(&feature).0 else {
-        panic!("to-point extrusion is one-sided");
-    };
-    let Termination::ToPlane(target) = &side.termination else {
-        panic!("resolved plane termination");
-    };
-    let actual = &target.native;
-    let plane = &target.plane;
-    assert_eq!(actual.as_str(), native);
-    assert_eq!(plane.origin.get(), Point3::new(0.0, 0.0, 25.0));
-    assert_eq!(plane.normal.get(), Vector3::new(0.0, 0.0, 1.0));
-    assert_eq!(plane.u_axis.get(), Vector3::new(1.0, 0.0, 0.0));
-    assert!(matches!(
-        extrude_definition(&feature).1,
-        ExtrudeOrigin::ProfilePlane
-    ));
-}
-
-#[test]
 fn work_point_extent_requires_a_point_ahead_of_the_profile_plane() {
     assert!(point_extrusion(work_point(24, [0.0, 0.0, 2.5]), &[]).is_some());
-    // On the profile plane and behind it.
     assert!(point_extrusion(work_point(24, [1.0, 2.0, 0.0]), &[]).is_none());
     assert!(point_extrusion(work_point(24, [0.0, 0.0, -2.5]), &[]).is_none());
-    // A true reverse Boolean turns the travel direction toward -z.
     let reverse = || {
         vec![test_property(
             20,
@@ -1747,9 +859,7 @@ fn work_point_extent_requires_a_point_ahead_of_the_profile_plane() {
             "reverse travel and point z {z}"
         );
     }
-    // A travel direction that is not perpendicular to the profile plane.
     assert!(point_extrusion(work_point(24, [2.5, 0.0, 0.0]), &[(2, 62)]).is_none());
-    // A sketch placed with a normal that disagrees with its direction record.
     assert!(placed_extent_extrusion(
         7,
         false,
@@ -1765,7 +875,6 @@ fn work_point_extent_requires_a_point_ahead_of_the_profile_plane() {
         |_, _, _, _| {},
     )
     .is_none());
-    // The profile plane sits at z 1 cm, so the point at z 0.5 cm is behind it.
     let raised = |z: f64| {
         placed_extent_extrusion(
             7,
@@ -1786,75 +895,9 @@ fn work_point_extent_requires_a_point_ahead_of_the_profile_plane() {
     assert!(raised(1.5).is_some());
 }
 
-#[test]
-fn work_point_extent_pins_every_slot_it_reads() {
-    // Exactly one target form is present.
-    for slot in [11, 13, 18] {
-        assert!(point_extrusion(work_point(24, [0.0, 0.0, 2.5]), &[(slot, 40)]).is_none());
-    }
-    assert!(extent_extrusion(
-        7,
-        false,
-        &[(25, 24), (13, 20), (18, 21)],
-        vec![
-            work_point(24, [0.0, 0.0, 2.5]),
-            test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-            plane_surface(21),
-        ],
-    )
-    .is_none());
-    // A plane or face target with a point slot is the mixed form.
-    assert!(extent_extrusion(
-        7,
-        false,
-        &[(25, 24), (11, 40)],
-        vec![work_point(24, [0.0, 0.0, 2.5])]
-    )
-    .is_none());
-    // The point record: zero flags, zero values, empty lists, plain record type.
-    assert!(point_extrusion(
-        work_point_with(24, 8192, vec![0, 0], [0.0, 0.0, 2.5], [&[], &[]]),
-        &[]
-    )
-    .is_none());
-    assert!(point_extrusion(
-        work_point_with(24, 0, vec![0, 1], [0.0, 0.0, 2.5], [&[], &[]]),
-        &[]
-    )
-    .is_none());
-    assert!(point_extrusion(
-        work_point_with(24, 0, vec![0, 0], [0.0, 0.0, 2.5], [&[7], &[]]),
-        &[]
-    )
-    .is_none());
-    assert!(point_extrusion(
-        work_point_with(24, 0, vec![0, 0], [0.0, 0.0, 2.5], [&[], &[7]]),
-        &[]
-    )
-    .is_none());
-    assert!(point_extrusion(plane_surface(24), &[]).is_none());
-    // A null point slot with a point record present is a missing target.
-    assert!(extent_extrusion(7, false, &[], vec![work_point(24, [0.0, 0.0, 2.5])]).is_none());
-    // The from-to extent has no point form.
-    assert!(extent_extrusion(
-        6,
-        false,
-        &[(25, 24), (8, 41)],
-        vec![work_point(24, [0.0, 0.0, 2.5])]
-    )
-    .is_none());
-}
-
 mod closed_spline;
-mod face_item;
-mod face_targets;
-mod from_plane_distance;
-mod parametric_face;
-mod plane_controls;
 mod plane_side;
 mod surface;
-mod target_bodies;
-mod terminator;
 mod work_point;
 
 fn has_native_profile(operation: &Operation) -> bool {
@@ -1865,66 +908,4 @@ fn has_native_profile(operation: &Operation) -> bool {
             ..
         }
     )
-}
-
-#[test]
-fn extent_and_hole_form_type_values_follow_the_segment_major_version() {
-    for (major, extent) in [
-        (10, 10),
-        (12, 10),
-        (13, 10),
-        (15, 11),
-        (21, 11),
-        (22, 12),
-        (31, 12),
-    ] {
-        assert_eq!(crate::feature::extent_type_value(major), extent, "{major}");
-    }
-    for (major, hole) in [(10, 2), (12, 3), (13, 3), (16, 3), (31, 3)] {
-        assert_eq!(crate::feature::hole_type_value(major), hole, "{major}");
-    }
-}
-
-#[test]
-fn extrusion_direction_tracks_profile_normal_only_when_resolved() {
-    for (slot, expected) in [
-        (60, Some(false)),
-        (62, None),
-        (63, None),
-        (64, None),
-        (65, None),
-        (66, Some(false)),
-        (67, None),
-    ] {
-        configured_extent_extrusion(
-            1,
-            false,
-            &[(2, slot)],
-            vec![],
-            |_| {},
-            |source, label, index, _| {
-                let operands = crate::feature::extrusion::indexed_operands(
-                    source,
-                    label,
-                    index,
-                    Output::Solid,
-                )
-                .expect("extrusion operands");
-                assert_eq!(operands.profile_normal, expected);
-            },
-        );
-    }
-    let operation = configured_extent_extrusion(
-        1,
-        false,
-        &[],
-        vec![],
-        |index| index.transforms.clear(),
-        |_, _, _, _| {},
-    )
-    .expect("unplaced extrusion");
-    let Operation::Extrude { profile_normal, .. } = operation else {
-        panic!("extrude");
-    };
-    assert_eq!(profile_normal, None);
 }

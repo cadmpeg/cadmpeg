@@ -26,51 +26,51 @@ pub fn topology_partition_stream() -> Vec<u8> {
 
     let mut shell = record(13, 24);
     put_ref(&mut shell, 2, 3);
-    put_ref(&mut shell, 8, 1); // attributes
-    put_ref(&mut shell, 10, 2); // body
-    put_ref(&mut shell, 12, 1); // next shell
-    put_ref(&mut shell, 14, 4); // first face
-    put_ref(&mut shell, 16, 1); // sentinel
-    put_ref(&mut shell, 18, 1); // sentinel
-    put_ref(&mut shell, 20, 12); // region
-    put_ref(&mut shell, 22, 1); // sentinel
+    put_ref(&mut shell, 8, 1);
+    put_ref(&mut shell, 10, 2);
+    put_ref(&mut shell, 12, 1);
+    put_ref(&mut shell, 14, 4);
+    put_ref(&mut shell, 16, 1);
+    put_ref(&mut shell, 18, 1);
+    put_ref(&mut shell, 20, 12);
+    put_ref(&mut shell, 22, 1);
     s.extend_from_slice(&shell);
 
     let mut face = record(14, 39);
     put_ref(&mut face, 2, 4);
-    put_f64(&mut face, 10, 0.000_2); // 0.2 mm
-    put_ref(&mut face, 18, 1); // next face
-    put_ref(&mut face, 20, 1); // previous face
-    put_ref(&mut face, 22, 5); // loop
-    put_ref(&mut face, 24, 3); // shell
-    put_ref(&mut face, 26, 6); // plane
+    put_f64(&mut face, 10, 0.000_2);
+    put_ref(&mut face, 18, 1);
+    put_ref(&mut face, 20, 1);
+    put_ref(&mut face, 22, 5);
+    put_ref(&mut face, 24, 3);
+    put_ref(&mut face, 26, 6);
     face[28] = b'+';
     s.extend_from_slice(&face);
 
     let mut loop_ = record(15, 16);
     put_ref(&mut loop_, 2, 5);
-    put_ref(&mut loop_, 10, 7); // fin
-    put_ref(&mut loop_, 12, 4); // face
-    put_ref(&mut loop_, 14, 1); // next loop
+    put_ref(&mut loop_, 10, 7);
+    put_ref(&mut loop_, 12, 4);
+    put_ref(&mut loop_, 14, 1);
     s.extend_from_slice(&loop_);
 
     let mut fin = record(17, 23);
     put_ref(&mut fin, 2, 7);
-    put_ref(&mut fin, 6, 5); // loop
-    put_ref(&mut fin, 8, 7); // next (one-fin ring)
-    put_ref(&mut fin, 10, 7); // previous
-    put_ref(&mut fin, 12, 10); // vertex
-    put_ref(&mut fin, 14, 1); // no partner fin
-    put_ref(&mut fin, 16, 8); // edge
-    put_ref(&mut fin, 18, 9); // curve
+    put_ref(&mut fin, 6, 5);
+    put_ref(&mut fin, 8, 7);
+    put_ref(&mut fin, 10, 7);
+    put_ref(&mut fin, 12, 10);
+    put_ref(&mut fin, 14, 1);
+    put_ref(&mut fin, 16, 8);
+    put_ref(&mut fin, 18, 9);
     fin[22] = b'+';
     s.extend_from_slice(&fin);
 
     let mut edge = record(16, 32);
     put_ref(&mut edge, 2, 8);
-    put_f64(&mut edge, 10, 0.000_3); // 0.3 mm
-    put_ref(&mut edge, 18, 7); // fin
-    put_ref(&mut edge, 24, 9); // curve
+    put_f64(&mut edge, 10, 0.000_3);
+    put_ref(&mut edge, 18, 7);
+    put_ref(&mut edge, 24, 9);
     s.extend_from_slice(&edge);
 
     let mut plane = record(50, 91);
@@ -90,8 +90,8 @@ pub fn topology_partition_stream() -> Vec<u8> {
 
     let mut vertex = record(18, 28);
     put_ref(&mut vertex, 2, 10);
-    put_ref(&mut vertex, 16, 11); // point
-    put_f64(&mut vertex, 18, 0.000_1); // 0.1 mm
+    put_ref(&mut vertex, 16, 11);
+    put_f64(&mut vertex, 18, 0.000_1);
     s.extend_from_slice(&vertex);
 
     let mut region = record(19, 16);
@@ -159,10 +159,6 @@ pub fn trimmed_topology_partition_stream() -> Vec<u8> {
     put_ref(&mut trim, 19, 9);
     put_f64(&mut trim, 69, 0.000_25);
     put_f64(&mut trim, 77, 0.000_75);
-    // The closed edge's single vertex sits at the trim range's midpoint on the
-    // basis line so both trimmed endpoints fall inside the edge's stored
-    // 0.3 mm tolerance; the point record is the topology stream's last
-    // 40 bytes, before the trim record is appended.
     let point_vec = stream.len() - 40 + 16;
     put_vec3(&mut stream, point_vec, [0.000_5, 0.0, 0.0]);
     stream.extend(trim);

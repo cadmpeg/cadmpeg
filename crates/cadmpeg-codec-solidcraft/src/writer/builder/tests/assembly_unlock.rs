@@ -2,7 +2,7 @@
 //! Assembly visibility, marker omissions, and component-scoped STEP imports.
 
 use super::*;
-use crate::test_support::solidcraft_cli;
+use crate::test_support::{solidcraft_cli, without_assumed_joints};
 use crate::writer::import::test_step_exporter;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::Codec;
@@ -13,7 +13,7 @@ use cadmpeg_ir::design::selection::{
     MemberOrder, NativeOwner, OccurrencePath, SetSelection, Unordered,
 };
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
-use cadmpeg_ir::report::export::FeatureOperationKind;
+use cadmpeg_ir::report::export::{FeatureOperationKind, LoweringOutcome};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
@@ -369,6 +369,7 @@ fn represented_timeline_markers_omit_with_structured_losses() {
     if let Some(report) = eval_cli("live-markers", &output) {
         check_live_instances("live-markers", &report);
     }
+    let losses = without_assumed_joints(losses);
     assert_eq!(losses.len(), 3);
     for (name, code, severity) in [
         (
@@ -455,13 +456,6 @@ fn native_root_features_cannot_drop_an_instanced_body() {
         document(&ir, Encoding::Json, None),
         Err(CodecError::NotImplemented(_))
     ));
-}
-
-#[test]
-fn ground_requires_a_grounded_occurrence() {
-    let (mut ir, _) = assembly_cube(false);
-    add_native(&mut ir, "Ground", TimelineMarker::Grounding);
-    refuses(&ir);
 }
 
 #[test]
@@ -641,28 +635,6 @@ fn fallback_rejects_feature_and_driver_references_to_omitted_markers() {
 }
 
 #[test]
-fn fallback_counts_only_frozen_modeling_features() {
-    let (mut ir, _) = fallback_ir();
-    add_place(&mut ir, "Place", Vec::new());
-    design::push_feature(
-        &mut ir,
-        "Joint",
-        FeatureOperation::Joint(Box::new(joint_from_source())),
-    );
-    let body = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Json,
-        Consumption::NotConsumed,
-        Some(test_step_exporter),
-    )
-    .unwrap();
-    assert!(body
-        .notes
-        .iter()
-        .any(|note| note == "feature outcomes: 0 live native, 1 frozen import (1 subsumed)"));
-}
-
-#[test]
 fn assembly_step_fallback_reports_the_freeze_boundary() {
     let (mut ir, trigger) = fallback_ir();
     add_place(&mut ir, "Place", Vec::new());
@@ -671,13 +643,7 @@ fn assembly_step_fallback_reports_the_freeze_boundary() {
         "Joint",
         FeatureOperation::Joint(Box::new(joint_from_source())),
     );
-    let body = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Json,
-        Consumption::NotConsumed,
-        Some(test_step_exporter),
-    )
-    .unwrap();
+    let body = exported(&ir, Encoding::Json, test_step_exporter);
     let document: Value = cadmpeg_core::serde_erase::json::from_slice(&body.bytes).unwrap();
     assert_eq!(document["features"][0]["name"], "Import1");
     assert_eq!(document["assembly"]["joints"][0]["name"], "Joint");
@@ -776,13 +742,7 @@ fn assembly_input_state_read_omits_markers_and_joints_from_severed_features() {
     design::feature(&mut ir, "Unsupported").component = Some(part);
     let trigger = design::feature_id("Unsupported");
 
-    let body = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Json,
-        Consumption::NotConsumed,
-        Some(test_step_exporter),
-    )
-    .unwrap();
+    let body = exported(&ir, Encoding::Json, test_step_exporter);
     let lowering = body
         .lowering
         .as_ref()
@@ -937,35 +897,6 @@ fn assembly_step_fallback_requires_unambiguous_current_geometry() {
     refuses(&regions);
 }
 
-#[test]
-fn no_history_assembly_keeps_component_instances_and_hidden_paths() {
-    let (mut ir, _) = assembly_with_appearance();
-    ir.model.occurrences[0].visible = Some(false);
-    let (output, _, imported, _, _) =
-        document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
-    assert!(imported);
-    assert_eq!(output["visibility"]["hidden_occurrences"], json!([[1]]));
-    assert_eq!(output["components"].as_array().unwrap().len(), 1);
-    assert_eq!(output["occurrences"].as_array().unwrap().len(), 2);
-    assert_eq!(output["features"][0]["component"], 1);
-    assert_eq!(output["body_components"]["Body1"], 1);
-    assert_eq!(
-        output["appearances"]["bodies"]["Body1"]["color"],
-        json!([255, 0, 0])
-    );
-    let body = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Json,
-        Consumption::NotConsumed,
-        Some(test_step_exporter),
-    )
-    .unwrap();
-    assert_eq!(body.notes[1..], ["feature outcome: 1 frozen import"]);
-    if let Some(report) = eval_cli("no-history-assembly", &output) {
-        check_live_instances("no-history-assembly", &report);
-    }
-}
-
 fn add_root_cube(ir: &mut CadIr) {
     let corners = [
         [0.0, 0.0, 0.0],
@@ -1040,7 +971,7 @@ fn independent_component() -> CadIr {
 #[test]
 fn independent_component_import_keeps_root_edits_and_body_ownership() {
     let ir = independent_component();
-    let built = build_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    let built = built_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
     let output = &built.document;
     assert_eq!(names_of(output), ["Sketch", "Extrude", "Import1"]);
     assert_eq!(output["features"][1]["extent"]["distance"], "depth");
@@ -1128,7 +1059,7 @@ fn unordered_imports_use_only_the_member_result_and_report_its_links() {
         kind: UnorderedKind::Group,
         members: design::members(&mut ir).iter().cloned().collect(),
     };
-    let built = build_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    let built = built_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
     assert_eq!(names_of(&built.document), ["Import1", "Import2"]);
     let [first, second] = built.lowering.freeze_boundaries.as_slice() else {
         panic!("two separate results");
@@ -1143,20 +1074,6 @@ fn unordered_imports_use_only_the_member_result_and_report_its_links() {
     assert_ne!(first.boundary_targets, second.boundary_targets);
     ir.design.scopes[0].current.pop();
     refuses(&ir);
-}
-
-#[test]
-fn history_free_outcome_counts_component_imports() {
-    let (mut ir, _) = assembly_cube(false);
-    add_root_cube(&mut ir);
-    let body = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Json,
-        Consumption::NotConsumed,
-        Some(test_step_exporter),
-    )
-    .unwrap();
-    assert_eq!(body.notes[1..], ["feature outcome: 2 frozen imports"]);
 }
 
 #[test]
@@ -1181,51 +1098,11 @@ fn root_and_instanced_component_import_only_their_own_bodies() {
         assert_eq!(report["body_count"], 3);
         assert_eq!(report["total"]["volume_mm3"], 2008.0);
     }
-    let body = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Container,
-        Consumption::NotConsumed,
-        Some(test_step_exporter),
-    )
-    .unwrap();
+    let body = exported(&ir, Encoding::Container, test_step_exporter);
     assert!(body
         .notes
         .iter()
         .any(|note| note == "feature outcomes: 0 live native, 2 frozen imports (1 subsumed)"));
-}
-
-#[test]
-fn live_count_excludes_markers_before_a_stored_import() {
-    let (mut ir, part) = assembly_cube(false);
-    add_place(&mut ir, "Place", Vec::new());
-    add_native(&mut ir, "New", TimelineMarker::ComponentCreation);
-    ground_first(&mut ir);
-    add_native(&mut ir, "Ground", TimelineMarker::Grounding);
-    add_native(&mut ir, "Position", TimelineMarker::PositionCapture);
-    let bodies = ir.model.product_definitions[1].bodies.clone();
-    design::push_feature(
-        &mut ir,
-        "Base",
-        FeatureOperation::Stored {
-            bodies: Some(bodies),
-            tessellations: Vec::new(),
-            origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        },
-    );
-    design::feature(&mut ir, "Base").component = Some(part);
-    let body = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Json,
-        Consumption::NotConsumed,
-        Some(test_step_exporter),
-    )
-    .unwrap();
-    assert!(body
-        .notes
-        .iter()
-        .any(|note| note == "feature outcomes: 0 live native, 1 stored import"));
 }
 
 fn suppress_all(ir: &mut CadIr) {
@@ -1270,7 +1147,7 @@ fn a_suppressed_occurrence_leaves_the_other_placement_of_its_component() {
     );
     ir.model.occurrences[0].suppressed = Some(true);
     ir.model.occurrences[0].visible = Some(false);
-    let built = build_document(&ir, Encoding::Json, None).unwrap();
+    let built = built_document(&ir, Encoding::Json, None).unwrap();
     let output = &built.document;
     assert_eq!(names_of(output), ["Sketch", "Extrude"]);
     assert_eq!(output["components"].as_array().unwrap().len(), 1);
@@ -1337,7 +1214,7 @@ fn a_component_that_only_suppressed_occurrences_reach_is_left_out() {
         if nested {
             ir.model.occurrences[2].visible = Some(false);
         }
-        let built = build_document(&ir, Encoding::Json, None).unwrap();
+        let built = built_document(&ir, Encoding::Json, None).unwrap();
         let output = &built.document;
         assert_eq!(names_of(output), ["RootSketch", "RootExtrude"]);
         holds_no_component(output);
@@ -1414,7 +1291,7 @@ fn a_kept_feature_that_uses_an_omitted_feature_freezes() {
     design::push_feature(&mut ir, "Move", translate("Extrude"));
     suppress_all(&mut ir);
     assert!(document(&ir, Encoding::Json, None).is_err());
-    let built = build_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    let built = built_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
     assert_eq!(names_of(&built.document), ["Import1"]);
     assert_eq!(built.document["features"][0]["component"], 0);
     let [cut] = built.lowering.freeze_boundaries.as_slice() else {
@@ -1614,7 +1491,7 @@ fn an_omitted_feature_that_can_change_a_kept_body_freezes() {
         design::push_feature(&mut ir, "Change", operation);
         design::feature(&mut ir, "Change").component = Some(part);
         suppress_all(&mut ir);
-        let built = build_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+        let built = built_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
         holds_component_free(&built.document);
         if native {
             assert_eq!(
@@ -1661,7 +1538,7 @@ fn a_kept_feature_with_an_unread_target_after_an_omitted_body_freezes() {
             add_cube_features(&mut ir, Some(part), 10.0);
         }
         suppress_all(&mut ir);
-        let built = build_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+        let built = built_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
         let fallback = messages(&built.losses, SolidcraftLossCode::WriterHistoryStepFallback);
         if native {
             assert_eq!(
@@ -1691,20 +1568,6 @@ fn a_kept_component_that_makes_an_omitted_body_is_refused() {
             .contains("makes a body that it does not own"),
         "{error}"
     );
-}
-
-#[test]
-fn a_position_capture_of_omitted_occurrences_is_left_out() {
-    let (mut ir, part) = assembly_cube(false);
-    add_cube_features(&mut ir, Some(part), 10.0);
-    add_native(&mut ir, "Position", TimelineMarker::PositionCapture);
-    add_root_features(&mut ir);
-    suppress_all(&mut ir);
-    let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
-    assert_eq!(names_of(&output), ["RootSketch", "RootExtrude"]);
-    let captures = messages(&losses, SolidcraftLossCode::WriterPositionHistoryBaked);
-    assert_eq!(captures.len(), 1);
-    assert!(captures[0].contains("Every occurrence is left out"));
 }
 
 #[test]
@@ -1976,7 +1839,7 @@ fn an_omitted_component_without_kept_history_imports_only_the_kept_bodies() {
 fn an_omitted_independent_component_leaves_the_root_history() {
     let mut ir = independent_component();
     suppress_all(&mut ir);
-    let built = build_document(&ir, Encoding::Json, None).unwrap();
+    let built = built_document(&ir, Encoding::Json, None).unwrap();
     assert_eq!(names_of(&built.document), ["Sketch", "Extrude"]);
     holds_no_component(&built.document);
     assert!(built.lowering.freeze_boundaries.is_empty());

@@ -11,119 +11,89 @@
 //! fixed-record profile. The XMT readers below carry no layout input.
 #![deny(clippy::disallowed_methods)]
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use cadmpeg_core::decode::View;
 
 use crate::pointer;
 use crate::xmt::NonNullXmt;
 use crate::xt::attribute::attribute_record_end;
 use crate::xt::node_kind::NodeKind;
-use crate::xt::record::{fixed_boundary, FixedLayout};
+use crate::xt::record::FixedLayout;
 
-/// One structurally complete fixed-record interpretation.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FixedRecordFrame {
     xmt: NonNullXmt,
     shift: usize,
-    payload_shift: usize,
     end: usize,
 }
 
 impl FixedRecordFrame {
-    /// Non-null stream-local identity the frame reads.
     #[must_use]
     pub(crate) fn xmt(self) -> NonNullXmt {
         self.xmt
     }
 
-    /// Bytes the identity encoding takes past its first word.
     #[must_use]
     pub(crate) fn shift(self) -> usize {
         self.shift
     }
 
-    /// Extra payload bytes the record header states.
-    #[must_use]
-    pub(crate) fn payload_shift(self) -> usize {
-        self.payload_shift
-    }
-
-    /// Exclusive record end in the stream.
     #[must_use]
     pub(crate) fn end(self) -> usize {
         self.end
     }
 }
 
-/// Build all complete direct and escaped interpretations at one fixed-record
-/// tag.
-///
-/// The framing grammar admits at most the direct and escaped readings at one
-/// type-tag offset. Both slots stay inline so a rejected probe does not
-/// allocate while a whole stream is scanned.
-#[must_use]
-pub(crate) fn fixed_record_candidates(
-    layout: &dyn FixedLayout,
-    stream: &[u8],
-    pos: usize,
-    kind: NodeKind,
-) -> [Option<FixedRecordFrame>; 2] {
-    let mut candidates = [None; 2];
-    let Some(len) = layout.fixed_len(u16::from(kind.code())) else {
-        return candidates;
-    };
-    let Some(identity_at) = pos.checked_add(2) else {
-        return candidates;
-    };
-    if stream.get(pos..identity_at) != Some(&[0, kind.code()]) {
-        return candidates;
-    }
-    if let Some((xmt, shift)) = read_xmt(stream, identity_at) {
-        candidates[0] = complete_frame(layout, stream, pos, kind, len, xmt, shift);
-    }
-    if stream.get(identity_at) == Some(&0xff) {
-        let Some(escaped_at) = identity_at.checked_add(1) else {
-            return candidates;
-        };
-        if let Some((xmt, shift)) = read_xmt(stream, escaped_at) {
-            candidates[1] = complete_frame(layout, stream, pos, kind, len, xmt, shift + 1);
-        }
-    }
-    candidates
+/// The offsets where the identity of the record at `pos` can start: after the
+/// type tag, and after a `0xff` escape byte that follows the tag.
+fn identity_starts(stream: &[u8], pos: usize) -> impl Iterator<Item = usize> {
+    let direct = pos.checked_add(2);
+    let escaped = direct
+        .filter(|at| stream.get(*at) == Some(&0xff))
+        .and_then(|at| at.checked_add(1));
+    direct.into_iter().chain(escaped)
 }
 
-fn complete_frame(
+pub(crate) fn fixed_record_frames<'a>(
+    layout: &'a dyn FixedLayout,
+    stream: &'a [u8],
+    pos: usize,
+) -> impl Iterator<Item = FixedRecordFrame> + 'a {
+    fixed_record_kind(layout, stream, pos)
+        .into_iter()
+        .flat_map(move |(kind, len)| {
+            identity_starts(stream, pos).filter_map(move |identity_at| {
+                fixed_record_frame(layout, stream, pos, (kind, len), identity_at)
+            })
+        })
+}
+
+fn fixed_record_kind(layout: &dyn FixedLayout, stream: &[u8], pos: usize) -> Option<(u16, usize)> {
+    let &[0, tag] = stream.get(pos..pos.checked_add(2)?)? else {
+        return None;
+    };
+    let kind = layout.kind(tag)?;
+    Some((kind, layout.fixed_len(kind)?))
+}
+
+fn fixed_record_frame(
     layout: &dyn FixedLayout,
     stream: &[u8],
     pos: usize,
-    kind: NodeKind,
-    len: usize,
-    xmt: u32,
-    shift: usize,
+    (kind, len): (u16, usize),
+    identity_at: usize,
 ) -> Option<FixedRecordFrame> {
+    let (xmt, width) = read_xmt_width(stream, identity_at)?;
     let xmt = NonNullXmt::try_from(xmt).ok()?;
-    let payload_shift = layout.payload_shift(stream, pos, u16::from(kind.code()), shift)?;
+    let shift = identity_at.checked_add(width)?.checked_sub(pos + 4)?;
+    let payload_shift = layout.payload_shift(stream, pos, kind, shift)?;
     let end = pos
         .checked_add(len)?
         .checked_add(shift)?
         .checked_add(payload_shift)?;
     stream.get(pos..end)?;
-    Some(FixedRecordFrame {
-        xmt,
-        shift,
-        payload_shift,
-        end,
-    })
+    Some(FixedRecordFrame { xmt, shift, end })
 }
 
-/// The end of `frame`, read at `pos` as a record of `kind`.
-///
-/// INTERSECTION frames are read with six references. A record that no
-/// first-use `intersection_data` declaration precedes has the five references
-/// of older schemas when the sixth is the tag of a known record and no known
-/// record starts after it. `declaration` is the offset of the stream's first
-/// such declaration.
 #[must_use]
 pub(crate) fn scanned_record_end(
     layout: &dyn FixedLayout,
@@ -149,13 +119,11 @@ pub(crate) fn scanned_record_end(
     }
 }
 
-/// The offset of the first schema declaration `layout` reads in `stream`.
 #[must_use]
 pub(crate) fn first_schema_declaration(layout: &dyn FixedLayout, stream: &[u8]) -> Option<usize> {
     layout.find_schema_declaration(stream, 0).map(|(at, _)| at)
 }
 
-/// Whether the tag of a known record starts at `at`.
 fn starts_known_record(layout: &dyn FixedLayout, stream: &[u8], at: usize) -> bool {
     stream.get(at) == Some(&0)
         && at
@@ -175,11 +143,16 @@ fn starts_known_record(layout: &dyn FixedLayout, stream: &[u8], at: usize) -> bo
 /// of five non-null references each start a record (`parasolid.md` §4.1).
 #[must_use]
 pub(crate) fn fixed_record_boundary(layout: &dyn FixedLayout, stream: &[u8], end: usize) -> bool {
-    if fixed_boundary(layout, stream, end) {
+    if end == stream.len() {
         return true;
     }
     if stream.get(end) != Some(&0) {
         return false;
+    }
+    if layout.boundary_override(stream, end)
+        || fixed_record_frames(layout, stream, end).next().is_some()
+    {
+        return true;
     }
     let Some(&tag) = end.checked_add(1).and_then(|at| stream.get(at)) else {
         return false;
@@ -197,25 +170,18 @@ pub(crate) fn fixed_record_boundary(layout: &dyn FixedLayout, stream: &[u8], end
     }
 }
 
-/// Parasolid `FEATURE` record tag.
 const FEATURE: u8 = 90;
 
-/// Parasolid `MEMBER_OF_FEATURE` record tag.
 pub(crate) const MEMBER_OF_FEATURE: u8 = 91;
 
-/// Parasolid `CHART` record tag.
 const CHART: u8 = 40;
 
-/// Parasolid intersection terminator record tag.
 const TERM: u8 = 41;
 
-/// Record of five non-null references that links surface carriers.
 const RING_LINK: u8 = 141;
 
-/// Parasolid attribute-family record tags.
 pub(crate) const ATTRIBUTE_RECORDS: std::ops::RangeInclusive<u8> = 0x4f..=0x54;
 
-/// Return whether a `CHART` count and non-null identity start at `pos`.
 fn chart_header(stream: &[u8], pos: usize) -> bool {
     let header = |at: usize| -> Option<()> {
         let count = View::u32_be_at(stream, at)?;
@@ -223,11 +189,9 @@ fn chart_header(stream: &[u8], pos: usize) -> bool {
         let (xmt, _) = read_xmt(stream, at.checked_add(4)?)?;
         NonNullXmt::try_from(xmt).ok().map(|_| ())
     };
-    let at = pos + 2;
-    header(at).is_some() || (stream.get(at) == Some(&0xff) && header(at + 1).is_some())
+    identity_starts(stream, pos).any(|at| header(at).is_some())
 }
 
-/// Return whether a complete `FEATURE` frame with a non-null owner starts at `pos`.
 fn feature_frame(stream: &[u8], pos: usize) -> bool {
     owned_frame::<4>(stream, pos, |at| {
         *at = at.checked_add(1)?;
@@ -235,9 +199,6 @@ fn feature_frame(stream: &[u8], pos: usize) -> bool {
     })
 }
 
-/// Return whether a complete frame with a non-null owner starts at `pos`: an
-/// identity, four bytes, `N` references with a non-null owner second, then what
-/// `tail` reads.
 pub(crate) fn owned_frame<const N: usize>(
     stream: &[u8],
     pos: usize,
@@ -252,12 +213,9 @@ pub(crate) fn owned_frame<const N: usize>(
         tail(&mut at)?;
         stream.get(pos..at).map(|_| ())
     };
-    let identity_at = pos + 2;
-    frame(identity_at).is_some()
-        || (stream.get(identity_at) == Some(&0xff) && frame(identity_at + 1).is_some())
+    identity_starts(stream, pos).any(|identity_at| frame(identity_at).is_some())
 }
 
-/// Read `N` encoded XMT references at `at` and advance past them.
 pub(crate) fn read_sequence_at<const N: usize>(stream: &[u8], at: &mut usize) -> Option<[u32; N]> {
     let mut references = [0; N];
     for reference in &mut references {
@@ -266,11 +224,6 @@ pub(crate) fn read_sequence_at<const N: usize>(stream: &[u8], at: &mut usize) ->
     Some(references)
 }
 
-/// Advance across encoded XMT references without retaining them.
-///
-/// Fixed-record probing uses a reference sequence only to establish the shifted
-/// field boundary. Keeping that validation allocation-free prevents rejected
-/// byte candidates from creating temporary vectors during a whole-stream scan.
 pub(crate) fn skip_sequence_at(stream: &[u8], at: &mut usize, count: usize) -> Option<()> {
     for _ in 0..count {
         pointer::read_at(stream, at)?;
@@ -286,7 +239,6 @@ pub(crate) fn read_xmt(stream: &[u8], at: usize) -> Option<(u32, usize)> {
     Some((value, width.checked_sub(2)?))
 }
 
-/// Read the encoded XMT at `at` and its full width: `2` or `4` bytes.
 #[must_use]
 pub(crate) fn read_xmt_width(stream: &[u8], at: usize) -> Option<(u32, usize)> {
     let mut end = at;
@@ -294,25 +246,13 @@ pub(crate) fn read_xmt_width(stream: &[u8], at: usize) -> Option<(u32, usize)> {
     Some((value, end.checked_sub(at)?))
 }
 
-/// Record an XMT-keyed entry, dropping every entry of an XMT that repeats.
-pub(crate) fn insert_unique<T>(
-    records: &mut BTreeMap<u32, T>,
-    duplicates: &mut BTreeSet<u32>,
-    xmt: u32,
-    record: T,
-) {
-    if duplicates.contains(&xmt) {
-        return;
-    }
-    if records.insert(xmt, record).is_some() {
-        records.remove(&xmt);
-        duplicates.insert(xmt);
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{read_sequence_at, skip_sequence_at};
+    use super::{
+        fixed_record_frames, read_sequence_at, skip_sequence_at, FixedLayout, FixedRecordFrame,
+    };
+    use crate::xmt::NonNullXmt;
+    use crate::xt::layout::{ChartLayout, NurbsLayout};
 
     #[test]
     fn skip_sequence_tracks_compact_and_extended_xmt_widths() {
@@ -334,5 +274,64 @@ mod tests {
         let mut at = 0;
         assert_eq!(skip_sequence_at(&[0xff, 0xfe, 0x00], &mut at, 1), None);
         assert_eq!(at, 0);
+    }
+
+    struct OneKind;
+
+    impl FixedLayout for OneKind {
+        fn kind(&self, tag: u8) -> Option<u16> {
+            (tag == 5).then_some(0)
+        }
+
+        fn fixed_len(&self, kind: u16) -> Option<usize> {
+            (kind == 0).then_some(6)
+        }
+
+        fn payload_shift(
+            &self,
+            _bytes: &[u8],
+            _at: usize,
+            _kind: u16,
+            _header_shift: usize,
+        ) -> Option<usize> {
+            Some(0)
+        }
+
+        fn record_base(&self, kind: u16) -> Option<usize> {
+            (kind == 0).then_some(2)
+        }
+
+        fn analytic_base(&self) -> usize {
+            2
+        }
+
+        fn nurbs(&self) -> NurbsLayout {
+            NurbsLayout::default()
+        }
+
+        fn chart(&self) -> ChartLayout {
+            ChartLayout::default()
+        }
+    }
+
+    fn first_frame(bytes: &[u8], at: usize) -> Option<FixedRecordFrame> {
+        fixed_record_frames(&OneKind, bytes, at).next()
+    }
+
+    #[test]
+    fn a_fixed_record_reads_the_direct_then_the_escaped_identity() {
+        let direct = [0, 5, 0, 3, 0, 0];
+        let frame = first_frame(&direct, 0).unwrap();
+        assert_eq!(frame.xmt(), NonNullXmt::try_from(3).unwrap());
+        assert_eq!((frame.shift(), frame.end()), (0, 6));
+
+        let escaped = [0, 5, 0xff, 0, 4, 0, 0];
+        let frame = first_frame(&escaped, 0).unwrap();
+        assert_eq!(frame.xmt(), NonNullXmt::try_from(4).unwrap());
+        assert_eq!((frame.shift(), frame.end()), (1, 7));
+
+        assert!(first_frame(&direct, 1).is_none());
+        assert!(first_frame(&[0, 5, 0, 1, 0, 0], 0).is_none());
+        assert!(first_frame(&direct[..5], 0).is_none());
     }
 }

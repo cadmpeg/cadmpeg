@@ -174,7 +174,6 @@ pub fn semantic_roundtrip<C>(
          force the semantic path; this helper would report whatever the encoder happened to do"
     );
     source_fidelity.content_digest = None;
-    // Plan borrows the document until write completes.
     let written = match Encoder::plan(codec, EncodeInput::new(&ir, Some(&source_fidelity))) {
         Ok(plan) => {
             let path = plan.report().write_path().clone();
@@ -294,7 +293,6 @@ where
         "{label}: the mutation reported an edit but left the document equal to the decode, so the encoder \
          would still be free to replay its retained bytes and this test would describe nothing"
     );
-    // Plan borrows the document until write completes.
     let written = match Encoder::plan(codec, EncodeInput::new(&edited, Some(&source_fidelity))) {
         Ok(plan) => {
             let mut bytes = Vec::new();

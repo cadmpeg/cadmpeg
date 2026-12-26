@@ -39,26 +39,20 @@ use crate::reason::UnavailableReason;
 use crate::report::{Classification, LoopRole, NormalReading, RegionRule};
 use crate::tolerance::{MEMBER_OFFSET_RELATIVE, NESTING_SAMPLE_RELATIVE_DEVIATION};
 
-/// Reference points one membership query tries.
 // resource-cap: MAX_MEMBERSHIP_PATHS = 4
 const MAX_MEMBERSHIP_PATHS: usize = 8;
 
-/// One ring loop that bounds the region.
 struct Active<'a, 'ir> {
     index: usize,
     resolved: &'a ResolvedLoop<'ir>,
     shape: &'a LoopShape,
 }
 
-/// A loop's crossing of the cut circle: its `u` in `[0, 2π)` and whether
-/// the oriented loop runs in `−v` there.
 struct Crossing {
     u: f64,
     downward: bool,
 }
 
-/// The region of a face on a sphere, a ring or horn torus or a spindle
-/// sheet.
 pub(super) fn classify(
     face: &Face,
     chart: &Chart<'_>,
@@ -198,25 +192,11 @@ pub(super) fn classify(
     })
 }
 
-/// The box diagonal of a parameter-plane polyline.
 fn size(points: &[[f64; 2]]) -> f64 {
-    let mut low = [f64::INFINITY; 2];
-    let mut high = [f64::NEG_INFINITY; 2];
-    for point in points {
-        for axis in 0..2 {
-            low[axis] = low[axis].min(point[axis]);
-            high[axis] = high[axis].max(point[axis]);
-        }
-    }
+    let [low, high] = cadmpeg_ir::math::planar::bounds(points);
     (high[0] - low[0]).hypot(high[1] - low[1])
 }
 
-/// The region indicator, referenced at a point just left of one of the
-/// longest loop segments. A reference whose indicator does not read 0 or 1
-/// beyond the loops is rejected and the next segment is tried. A segment
-/// whose lifts are refused refuses every reference. `poles` is the `v` range
-/// between the poles of a sphere or spindle sheet, and `None` on a ring
-/// torus.
 fn reference(
     chart: &Chart<'_>,
     oriented: &[Oriented],
@@ -264,8 +244,6 @@ fn reference(
     ))
 }
 
-/// The cut level of a torus: the middle of the widest gap between the
-/// loops' `v` values modulo the period.
 fn cut_level(oriented: &[Oriented]) -> f64 {
     let mut values: Vec<f64> = oriented
         .iter()
@@ -287,18 +265,13 @@ fn cut_level(oriented: &[Oriented]) -> f64 {
     (level + PI).rem_euclid(TAU) - PI
 }
 
-/// The cut of a torus face.
 #[derive(Clone, Copy)]
 struct Cut {
     level: f64,
-    /// `−1` when the declared normal reverses the loops.
     sign: f64,
-    /// The number of loops of the face.
     loops: usize,
 }
 
-/// The parameters where each piece crosses the cut, and the crossings of
-/// the oriented non-seam pieces.
 fn cut_crossings(
     input: &RegionInput<'_, '_>,
     chart: &Chart<'_>,
@@ -370,9 +343,6 @@ fn cut_crossings(
     ))
 }
 
-/// The cut-circle intervals in the region: from each `−v` crossing to the
-/// next `+v` crossing in `+u`. Without crossings the whole circle is in the
-/// region or out of it.
 fn cut_intervals(
     mut crossings: Vec<Crossing>,
     indicator: &Indicator,

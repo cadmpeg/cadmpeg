@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    ConstructionInput, FrameValue, InputReference, PostStep, Relation, ScalarDimension, Subject,
+    ConstructionInput, InputReference, PostStep, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{ContainerId, SketchEntityId};
@@ -15,11 +15,12 @@ use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, Planar, PlanarCurve, Sketch, SketchConstraint, SketchEntity,
     SketchPlane, SolveState,
 };
-use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity, SketchRegion};
+use cadmpeg_ir::design::selection::{Anchor, Picks, PrincipalEntity, SketchRegion};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
 
 use self::constraints::{Constraint, Selector};
 use super::parameters::Parameters;
@@ -54,61 +55,40 @@ pub(super) struct SketchPlan {
     constraints: Vec<Constraint>,
 }
 
-fn refuse(reason: impl Into<String>) -> CodecError {
-    unsupported(format!("sketch: {}", reason.into()))
+const INFINITE_LINE_REACH_MM: f64 = 50.0;
+
+fn segment_of(through: FinitePoint2, direction: UnitVector2) -> Option<[FinitePoint2; 2]> {
+    let (at, [du, dv]) = (through.get(), direction.get());
+    let end = |reach: f64| {
+        FinitePoint2::new(Point2 {
+            u: at.u + reach * du,
+            v: at.v + reach * dv,
+        })
+    };
+    Some([end(-INFINITE_LINE_REACH_MM)?, end(INFINITE_LINE_REACH_MM)?])
 }
 
-fn frame_transform(frame: &FrameValue) -> Result<Transform, CodecError> {
-    let origin = frame.origin.get();
-    let x = frame.x_axis.as_raw();
-    let y = frame.y_axis.as_raw();
-    let z = frame.z_axis.as_raw();
-    Transform::affine([
-        [x.x, y.x, z.x, origin.x],
-        [x.y, y.y, z.y, origin.y],
-        [x.z, y.z, z.z, origin.z],
-    ])
-    .filter(Transform::is_proper_rigid)
-    .ok_or_else(|| refuse("placement is not a proper rigid frame"))
+fn refuse(reason: impl Into<String>) -> CodecError {
+    unsupported(format!("sketch: {}", reason.into()))
 }
 
 fn xy_support(input: &ConstructionInput, owner: Option<&ContainerId>) -> bool {
     let Some(role) = &input.role else {
         return false;
     };
-    if role.subject != Subject::Whole
-        || !matches!(role.relation, Relation::Coincident | Relation::Offset)
-        || input.reversed == Some(true)
-    {
-        return false;
-    }
-    match (&input.reference, &role.relation, &input.value) {
-        (Some(InputReference::Picks(selection)), Relation::Coincident, None)
-        | (
-            Some(InputReference::Picks(selection)),
-            Relation::Offset,
-            Some(ScalarDimension::Length(Dimension::Literal(_))),
-        ) => {
-            if !matches!(&selection.at, Anchor::Input | Anchor::Current) {
-                return false;
-            }
-            let Picks::Named(picks) = &selection.picks else {
-                return false;
-            };
-            let [pick] = picks.as_slice() else {
-                return false;
-            };
-            pick.context.is_none()
-                && pick.domain.is_none()
-                && matches!(
-                    &pick.target,
-                    PickTarget::Principal {
-                        entity: PrincipalEntity::XyPlane, container
-                    } if container.is_none() || container.as_ref() == owner
-                )
+    let placed = match (&role.relation, &input.value) {
+        (Relation::Coincident, None)
+        | (Relation::Offset, Some(ScalarDimension::Length(Dimension::Literal(_)))) => {
+            role.subject == Subject::Whole && input.reversed != Some(true)
         }
         _ => false,
-    }
+    };
+    placed
+        && matches!(
+            input.principal(),
+            Some((PrincipalEntity::XyPlane, container))
+                if container.is_none() || container == owner
+        )
 }
 
 fn literal_step(step: &PostStep) -> bool {
@@ -157,7 +137,10 @@ fn sketch_frame(
     if !frame.is_orthonormal(&ir.tolerances) {
         return Err(refuse("plane frame is not orthonormal"));
     }
-    let desired = frame_transform(frame)?;
+    let desired = frame.to_transform();
+    if !desired.is_proper_rigid() {
+        return Err(refuse("placement is not a proper rigid frame"));
+    }
     if matches!(
         sketch.solve.state,
         Some(SolveState::Over | SolveState::Inconsistent | SolveState::Native(_))
@@ -285,8 +268,19 @@ pub(super) fn lower(
             role_points.push(entity);
             continue;
         }
-        let construction = entity.construction == Some(true);
-        let item = match curve {
+        let segment = match curve {
+            PlanarCurve::InfiniteLine { through, direction } => segment_of(*through, *direction)
+                .filter(|[start, end]| start != end)
+                .map(|[start, end]| PlanarCurve::Line { start, end }),
+            _ => None,
+        };
+        if segment.is_some() {
+            losses.push(FreecadLossCode::WriterLineLengthAssumed.note(format!(
+                "FCStd export writes the infinite sketch line {id} as a construction line; the source states no length for it"
+            )));
+        }
+        let construction = entity.construction == Some(true) || segment.is_some();
+        let item = match segment.as_ref().unwrap_or(curve) {
             PlanarCurve::Line { start, end } if start != end => Curve::Line {
                 start: *start,
                 end: *end,

@@ -8,19 +8,15 @@ use std::path::{Path, PathBuf};
 const TEST_ONLY_TOP_LEVEL: &[&str] = &["golden_tests", "integration_tests", "test_support"];
 
 const BOTTOM_DATA_MODULES: &[&str] = &[
-    "bytes",
+    "archive_pool",
     "clock",
     "dialect",
-    "history_records",
-    "ids",
     "layout",
     "loss",
     "manifest",
     "metastream",
     "paramesh",
     "record_ids",
-    "records",
-    "scoped",
     "zip_write",
 ];
 
@@ -37,7 +33,6 @@ const HIGHER_THAN_BOTTOM: &[&str] = &[
     "geometry_admission",
     "history",
     "materials",
-    "native",
     "report",
     "repro",
     "scan",
@@ -92,18 +87,9 @@ fn production_top_level_modules_form_an_acyclic_layered_dag() {
         "production top-level dependency cycles detected: {cycles:?}"
     );
 
-    assert_no_edges(&edges, "ids", HIGHER_THAN_BOTTOM, &[]);
-    assert_no_edges(
-        &edges,
-        "ids",
-        &["records", "history_records", "record_ids"],
-        &[],
-    );
     for module in BOTTOM_DATA_MODULES {
         assert_no_edges(&edges, module, HIGHER_THAN_BOTTOM, &[]);
     }
-    assert_no_edges(&edges, "records", &["history_records", "record_ids"], &[]);
-    assert_no_edges(&edges, "native", HIGHER_THAN_BOTTOM, &["native"]);
     assert_no_edges(
         &edges,
         "container",
@@ -114,7 +100,6 @@ fn production_top_level_modules_form_an_acyclic_layered_dag() {
             "f3z",
             "history",
             "materials",
-            "native",
             "scene",
             "tree",
             "validate",

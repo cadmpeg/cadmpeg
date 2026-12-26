@@ -27,6 +27,8 @@ jobs:
   fuzz-smoke:
     name: fuzz target smoke build (rust nightly)
     runs-on: ubuntu-latest
+    outputs:
+      saved: ${{ steps.persist-corpus.outcome == 'success' && 'true' || 'false' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -150,6 +152,7 @@ jobs:
           exit "$failed"
 
       - name: Save fuzz corpus
+        id: corpus-check
         if: always()
         run: |
           set -euo pipefail
@@ -160,10 +163,17 @@ jobs:
             echo "corpus exceeds 1 GiB; not caching"
             rm -rf crates/cadmpeg-fuzz/corpus
             mkdir -p crates/cadmpeg-fuzz/corpus
+            echo "should_save=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$(find crates/cadmpeg-fuzz/corpus -type f -print -quit)" ]; then
+            echo "corpus is empty; not caching"
+            echo "should_save=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_save=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Persist fuzz corpus
-        if: always()
+        id: persist-corpus
+        if: always() && steps.corpus-check.outputs.should_save == 'true'
         uses: actions/cache/save@v6
         with:
           path: crates/cadmpeg-fuzz/corpus
@@ -175,6 +185,23 @@ jobs:
         with:
           name: fuzz-artifacts
           path: crates/cadmpeg-fuzz/artifacts/
+
+  prune-fuzz-corpus:
+    needs: [fuzz-smoke]
+    if: ${{ always() && needs.fuzz-smoke.outputs.saved == 'true' }}
+    name: delete older fuzz corpus caches
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete older fuzz corpus caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh cache list --ref "$GITHUB_REF" --key fuzz-corpus- --sort created_at --order desc \
+            --limit 100 --json id --jq '.[2:][].id' | xargs -r -n1 gh cache delete
 
   schedule-alert:
     needs: [fuzz-smoke]

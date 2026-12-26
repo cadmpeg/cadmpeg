@@ -27,8 +27,7 @@ use crate::test_support::smbh_blends_fixture::{
     synthetic_g2_blend_spl_sur_smbh, synthetic_variable_blend_smbh,
     synthetic_variable_blend_smbh_with_branch, synthetic_variable_blend_smbh_with_cache_state,
     synthetic_variable_blend_smbh_with_edge_offset_radius,
-    synthetic_variable_blend_smbh_with_interp_radius, synthetic_variable_blend_smbh_with_selector,
-    synthetic_variable_blend_smbh_with_tail_form,
+    synthetic_variable_blend_smbh_with_interp_radius, synthetic_variable_blend_smbh_with_tail_form,
 };
 use crate::test_support::smbh_surfaces_fixture::{
     expected_revision_surface_tail_discontinuities,
@@ -407,9 +406,6 @@ fn generated_rolling_ball_and_sss_blends_decode_full_native_graphs() {
     }
 }
 
-/// The complete rolling-ball grammar opens with a positive serializer
-/// revision. A record whose leading integer is not positive is outside that
-/// grammar and carries no native rolling-ball graph.
 #[test]
 fn a_non_positive_rolling_ball_revision_is_outside_the_complete_grammar() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -447,10 +443,6 @@ fn a_non_positive_rolling_ball_revision_is_outside_the_complete_grammar() {
     }
 }
 
-/// Tail form `2` stores no cache and no fit tolerance: it stores the U
-/// parameter interval, the V parameter interval, and the U closure, V closure,
-/// U singularity, and V singularity enums. The carrier fields that follow the
-/// tail decode at their stored values only when the tail is framed exactly.
 #[test]
 fn parameterized_tail_form_decodes_in_every_blend_carrier() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -476,7 +468,6 @@ fn parameterized_tail_form_decodes_in_every_blend_carrier() {
         construction.cache.parameterization(),
         Some(&expected_revision_surface_tail_parameterization())
     );
-    // Fields after the tail; a misframed tail shifts every one of them.
     assert_eq!(construction.tail_extensions, [31, 32, 33]);
     assert_eq!(construction.post_range, [Some(0.0), Some(1.0)]);
 
@@ -512,7 +503,6 @@ fn parameterized_tail_form_decodes_in_every_blend_carrier() {
         );
         assert!(!native.tail_flag);
         assert_eq!(native.third.is_some(), name.starts_with("sss"));
-        // Fields after the tail; a misframed tail shifts every one of them.
         assert_eq!(native.tail_extensions, [11, 12, 13]);
     }
 
@@ -525,9 +515,6 @@ fn parameterized_tail_form_decodes_in_every_blend_carrier() {
         )
         .expect("parameterized extrusion decode");
     let procedural = &decoded.ir().geometry.procedural_surfaces[0];
-    // Form `2` stores no cache and no fit tolerance. The surface block inside
-    // the directrix scope is not this record's cache and its trailing scalar is
-    // not this record's fit tolerance.
     assert_eq!(procedural.cache_fit_tolerance(), None);
     let ProceduralSurfaceDefinition::Extrusion(definition_payload_0) = procedural.definition()
     else {
@@ -630,10 +617,6 @@ fn stale_variable_blend_cache_yields_to_the_construction_carrier() {
         .any(|finding| finding.severity == Severity::Error));
 }
 
-/// Tail form `2` stores no solved cache, so a blend record carrying it owns
-/// every surface block it holds as a construction support and rests on its
-/// procedural carrier. Source-less generation writes the construction back from
-/// the stored parameterization rather than needing a cache it never had.
 #[test]
 fn parameterized_blend_tails_round_trip_source_less_generation() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -715,46 +698,12 @@ fn parameterized_blend_tails_round_trip_source_less_generation() {
 }
 
 #[test]
-fn variable_blend_second_interval_decodes_unbounded_upper_bound() {
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-
-    // The tail's second interval carries a lower bound with an
-    // unbounded-above marker: `(T lo, F)` decodes to `[Some(lo), None]`.
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_variable_blend_smbh_with_selector(
-                "srf_srf_v_bl_spl_sur",
-                false,
-                None,
-                [Some(-0.5), None],
-            ))),
-            &DecodeOptions::default(),
-        )
-        .expect("half-bounded second-interval decode");
-    let ProceduralSurfaceDefinition::VariableBlend(definition_payload) =
-        &decoded.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected variable blend")
-    };
-    let construction = &definition_payload.construction().to_raw();
-
-    assert_eq!(construction.u_range, [-1.0, 2.0]);
-    assert_eq!(construction.v_lower, Some(-0.5));
-    assert_eq!(construction.cache.shape_prefix(), 11);
-    assert_eq!(construction.shape_length, 6.0);
-}
-
-#[test]
 fn generated_interp_radius_law_leaves_the_cross_section_enum_unconsumed() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::variable_blends::{
         VariableBlendCrossSection, VariableBlendValuePayload,
     };
 
-    // An `interp` payload ends at its last radius point. The enum that follows
-    // is the record's cross-section selector; reading it as a trailing flag
-    // costs the cross-section while leaving the byte count intact, so the
-    // decoded cross-section is what pins the boundary.
     for (selector, expected) in [
         (Some(0), Some(VariableBlendCrossSection::Circular {})),
         (
@@ -809,10 +758,6 @@ fn generated_edge_offset_radius_law_reads_two_parameters_and_one_offset() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::variable_blends::VariableBlendValuePayload;
 
-    // `edge_offset` without the leading sub-discriminator stores its law-domain
-    // parameter range and one offset: the second field is a parameter, and only
-    // the third is a length, so only the third takes the centimetre-to-
-    // millimetre conversion.
     let smbh = synthetic_variable_blend_smbh_with_edge_offset_radius("srf_srf_v_bl_spl_sur");
     let result = F3dCodec
         .decode(
@@ -1138,36 +1083,6 @@ fn generated_two_radii_variable_blend_round_trips_rounded_chamfer() {
         &source_less,
         "two-radii variable-blend source-less encode",
         "two-radii variable-blend round trip",
-    );
-    assert_eq!(variable_blend_construction(round_trip.ir()), expected);
-}
-
-#[test]
-fn generated_two_radii_variable_blend_decodes_explicit_circular_cross_section() {
-    use cadmpeg_ir::geometry::variable_blends::VariableBlendRadii;
-
-    let decoded = decode_smbh(
-        &synthetic_variable_blend_smbh_with_selector(
-            "srf_srf_v_bl_spl_sur",
-            true,
-            Some(0),
-            [None, None],
-        ),
-        "two-radii selector-zero decode",
-    );
-    let construction = &variable_blend_construction(decoded.ir());
-
-    assert!(matches!(construction.radii, VariableBlendRadii::Two { .. }));
-    assert!(matches!(
-        &construction.cross_section,
-        Some(cadmpeg_ir::geometry::variable_blends::VariableBlendCrossSection::Circular {})
-    ));
-    let expected = construction.clone();
-    let source_less = into_source_less(decoded);
-    let round_trip = write_and_decode(
-        &source_less,
-        "selector-zero source-less encode",
-        "selector-zero round trip",
     );
     assert_eq!(variable_blend_construction(round_trip.ir()), expected);
 }

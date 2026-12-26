@@ -23,10 +23,13 @@ pub mod distinct_keys;
 pub mod error;
 #[doc(hidden)]
 pub mod finite_json;
+pub mod graph;
+pub mod image;
 pub mod io;
 #[doc(hidden)]
 pub mod iter_wire;
 mod json_macro;
+pub mod matching;
 pub mod nonempty;
 pub mod parallelism;
 pub mod printable;
@@ -45,8 +48,8 @@ pub mod tag_only;
 pub mod tagged;
 pub mod target;
 pub mod text;
+pub mod xml;
 
-// `#[derive(cadmpeg_derive::DeserializeTagged)]` names its reader by this path.
 #[cfg(test)]
 extern crate self as cadmpeg_core;
 

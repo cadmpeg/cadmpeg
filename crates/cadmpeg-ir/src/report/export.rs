@@ -285,8 +285,6 @@ impl ExportReport {
         }
     }
 
-    /// Constructs a report for the neutral CADIR document, which has no native
-    /// dialect target.
     #[must_use]
     pub(crate) fn cadir(
         census: EntityCensus,
@@ -305,8 +303,6 @@ impl ExportReport {
         }
     }
 
-    /// Constructs a native-format report with its required dialect target.
-    ///
     #[must_use]
     pub(crate) fn native(
         target: DialectId,

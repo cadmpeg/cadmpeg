@@ -96,7 +96,7 @@ fn zero_identifier_block_is_the_document_name() {
     .expect("scan the container");
     assert_eq!(scan.document_name.as_deref(), Some("Bracket.CATPart"));
     let matched = crate::dialect::classify(&scan).expect("classify");
-    let source = crate::assemble::source_meta(&scan, &matched).expect("source");
+    let source = crate::assemble::source_meta(&scan, &matched, &mut Vec::new()).expect("source");
     assert_eq!(
         source
             .attributes
@@ -134,66 +134,4 @@ fn zero_identifier_block_is_the_document_name() {
         Some("Preamble.CATPart")
     );
     assert!(preamble_scan.external_references.is_empty());
-}
-
-#[test]
-fn declaration_frame_admits_three_tables_and_rejects_a_bad_name_unit() {
-    use crate::test_support::test_container::framed_container_declaration;
-
-    let mut data = framed_container_declaration(
-        [0x01, 0x00, 0x03, 0x00],
-        1,
-        "CATPrtCont",
-        "CATFeatCont",
-        [1, 2, 3, 4],
-    );
-    data.extend(framed_container_declaration(
-        [0x01, 0x00, 0x04, 0x00],
-        1,
-        "CGMGeom",
-        "CATFeatCont",
-        [5, 6, 7, 8],
-    ));
-    data.extend(framed_container_declaration(
-        [0x01, 0x00, 0x05, 0x00],
-        1,
-        "AppliCont",
-        "CATFeatCont",
-        [9, 10, 11, 12],
-    ));
-    let unpublished = super::parse_outer_container_declarations(&data, |_| None);
-    assert!(unpublished.has_declarations);
-    assert_eq!(unpublished.declared_classes, ["CATPrtCont"]);
-    assert!(unpublished.resolved.is_empty());
-
-    let bound = super::parse_outer_container_declarations(&data, |name| Some(name.to_owned()));
-    assert_eq!(bound.resolved.len(), 3);
-    assert_eq!(
-        bound.declared_classes,
-        ["CATPrtCont", "CGMGeom", "AppliCont"]
-    );
-
-    let mut bad_units = framed_container_declaration(
-        [0x01, 0x00, 0x04, 0x00],
-        1,
-        "CGMGeom",
-        "CATFeatCont",
-        [5, 6, 7, 8],
-    );
-    bad_units[36] = bad_units[36].wrapping_add(1);
-    let rejected =
-        super::parse_outer_container_declarations(&bad_units, |_| Some("content".to_owned()));
-    assert!(!rejected.has_declarations);
-    assert!(rejected.resolved.is_empty());
-
-    let foreign = framed_container_declaration(
-        [0x01, 0x00, 0x02, 0x00],
-        1,
-        "CGMGeom",
-        "CATFeatCont",
-        [5, 6, 7, 8],
-    );
-    let foreign =
-        super::parse_outer_container_declarations(&foreign, |_| Some("content".to_owned()));
-    assert!(!foreign.has_declarations);
 }

@@ -30,7 +30,6 @@ use crate::xt::emitted::project::site::{
 };
 use crate::xt::emitted::project::ProjectedBrep;
 
-/// A degree-one chart through `points` at the parameters `0, 10, ...`.
 pub(super) fn chart(points: &[Point3]) -> SolvedCurveGeometry {
     let mut knots = vec![0.0];
     knots.extend((0..points.len()).map(|index| 10.0 * f64::from(u32::try_from(index).unwrap())));
@@ -40,14 +39,10 @@ pub(super) fn chart(points: &[Point3]) -> SolvedCurveGeometry {
     )
 }
 
-/// The centre of the unit ball between the floor `z = 0` and the pipe of
-/// radius 5 about the line `y = 0, z = 6`, at `x`.
 pub(super) fn centre(x: f64) -> Point3 {
     Point3::new(x, 11.0_f64.sqrt(), 1.0)
 }
 
-/// A unit blend surface between the floor `z = 0` and the pipe of radius 5
-/// about the line `y = 0, z = 6`, whose spine is `spine`, with no face.
 pub(super) fn bare_corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, CurveId) {
     let floor = plane("floor", Vector3::new(0.0, 0.0, 1.0));
     let wall = Surface {
@@ -110,9 +105,6 @@ pub(super) fn bare_corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, C
     (brep, spine_id)
 }
 
-/// The corners of a face on the blend over `low <= x <= high`: on its two
-/// contact lines at its end sections. `side` is `1.0` on the blend and `-1.0`
-/// on its image in the plane `y = 0`, which the spine does not run along.
 pub(super) fn corners([low, high]: [f64; 2], side: f64) -> [Point3; 4] {
     let on_pipe = |x: f64| {
         let toward = centre(x).vector_from(Point3::new(x, 0.0, 6.0));
@@ -122,8 +114,6 @@ pub(super) fn corners([low, high]: [f64; 2], side: f64) -> [Point3; 4] {
     [on_floor(low), on_floor(high), on_pipe(high), on_pipe(low)]
 }
 
-/// Add to the last surface of `brep` a face bounded by the contact lines and
-/// the chords of the end sections at `corners([low, high], side)`.
 pub(super) fn add_face(brep: &mut ProjectedBrep, name: &str, [low, high]: [f64; 2], side: f64) {
     let corners = corners([low, high], side);
     let surface = brep.surfaces.last().unwrap().id.clone();
@@ -201,7 +191,6 @@ pub(super) fn add_face(brep: &mut ProjectedBrep, name: &str, [low, high]: [f64; 
     });
 }
 
-/// A [`bare_corner_blend`] with one face over `0 <= x <= 10`.
 fn corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, CurveId) {
     let (mut brep, spine_id) = bare_corner_blend(spine);
     add_face(&mut brep, "face", [0.0, 10.0], 1.0);
@@ -221,9 +210,6 @@ fn unsolved(brep: &mut ProjectedBrep, stored: &StoredSpineCharts) -> bool {
 
 #[test]
 fn a_rolling_ball_that_fails_on_a_refined_spine_rolls_along_its_stored_chart() {
-    // The current spine has collapsed onto the centre at x = 5, so the
-    // face's vertices span no interval of it; the stored chart, in the same
-    // parameters, runs along the centres.
     let collapsed = chart(&[centre(5.0), centre(5.0)]);
     let stored = chart(&[centre(0.0), centre(10.0)]);
     let (mut without, _) = corner_blend(collapsed.clone());

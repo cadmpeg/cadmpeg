@@ -125,7 +125,6 @@ use cadmpeg_test_support::golden::{snapshot_text, Branch, Harness};
 
 use crate::NxCodec;
 
-/// Arena names the native catalogue can emit.
 const KNOWN_ARENAS: &[&str] = &[
     "assembly_placements",
     "class_definitions",
@@ -382,7 +381,6 @@ const KNOWN_ARENAS: &[&str] = &[
     "string_values",
 ];
 
-/// Minimum distinct arenas the golden fixtures must collectively populate.
 const ARENA_COVERAGE_FLOOR: usize = 126;
 
 const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-nx golden";
@@ -398,22 +396,15 @@ fn inputs() -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-/// Covering fixture set as `(golden name, full `.prt` bytes)`.
 fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
     let mut f: Vec<(&'static str, Vec<u8>)> = Vec::new();
 
-    // The legacy CFB container. Every other input here is a SPLMSSTR image, so
-    // this is the only golden that pins the `nx:legacy-cfb` row, its `cfb`
-    // container kind, and a decode that retains records without transferring
-    // geometry. The payload is uncompressed, so this snapshot pins no
-    // compressor output.
     f.push(("legacy_cfb_with_ug_part", legacy_cfb_with_ug_part()));
     f.push((
         "final_member_registry_heads",
         crate::test_support::final_member_registry::prt(),
     ));
 
-    // Self-contained `.prt` images.
     f.push(("single_part_prt", single_part_prt()));
     f.push((
         "studio_complete_storage_allocation",
@@ -517,7 +508,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         prt_with_weak_rmfastload_overlap(),
     ));
 
-    // Parasolid neutral-binary attribute/entity records in a partition stream.
     f.push((
         "parasolid_entity_records",
         prt_with_partition(&parasolid_entity_records_stream()),
@@ -527,7 +517,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         prt_with_partition(&parasolid_group_partition_stream()),
     ));
 
-    // Embedded DisplayJT stream: outer index, one JT document, one segment.
     f.push((
         "display_jt_basic",
         prt_with_named_payloads(&[
@@ -560,8 +549,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         ]),
     ));
 
-    // Offset-store control blocks: the plain form resolves class-registry
-    // ordinals; the handle form carries two adjacent persistent handles.
     f.push((
         "data_block_control_class_references",
         prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", offset_only_indexed_om_section())]),
@@ -580,7 +567,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
             offset_only_indexed_om_section_with_index_values(),
         )]),
     ));
-    // EXTREFSTREAM index, string table, and handle-set records.
     f.push((
         "external_reference_stream",
         prt_with_named_payloads(&[
@@ -599,7 +585,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         )])
     }));
 
-    // OM record areas / feature history, wrapped as a named UG_PART payload.
     f.push((
         "om_record_area",
         prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", segment_om_record_area_payload())]),
@@ -675,7 +660,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
     }));
 
-    // Lone partition streams, each wrapped with `prt_with_partition`.
     let partitions: Vec<(&'static str, Vec<u8>)> = vec![
         (
             "topology_with_missing_tolerances",
@@ -854,7 +838,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         f.push((name, prt_with_partition(&stream)));
     }
 
-    // Deltas streams paired with an equal-schema partition via `prt_with_streams`.
     let deltas_pairs: Vec<(&'static str, Vec<u8>, Vec<u8>)> = vec![
         (
             "deltas_edge",
@@ -985,7 +968,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
     f
 }
 
-/// Serialize decode + inspect output as stable pretty JSON. Errors are frozen.
 fn snapshot(bytes: &[u8]) -> String {
     let decode = match NxCodec.decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default()) {
         Ok(result) => {
@@ -1011,7 +993,6 @@ fn golden_snapshots_are_byte_identical() {
     harness().check_inputs(&inputs(), &[Branch::root(snapshot)]);
 }
 
-/// Export only the code-built inputs for independent executable comparisons.
 #[test]
 #[ignore = "requires CADMPEG_NX_FIXTURE_DIR for explicit fixture export"]
 fn export_golden_fixture_inputs() {
@@ -1024,14 +1005,11 @@ fn export_golden_fixture_inputs() {
     }
 }
 
-/// Guards against nondeterministic codec output (`HashMap` iteration order,
-/// timestamps): decoding the same bytes twice must produce identical JSON.
 #[test]
 fn golden_output_is_deterministic() {
     harness().check_determinism_inputs(&inputs(), &[Branch::root(snapshot)]);
 }
 
-/// Union of `nx`-namespace arenas the fixture set populates.
 static COVERED_ARENAS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
     let mut covered = BTreeSet::new();
     for (_, bytes) in fixtures() {
@@ -1049,8 +1027,6 @@ static COVERED_ARENAS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
     covered
 });
 
-/// Every arena a fixture populates must be a name production actually writes,
-/// and collective arena coverage across the fixture set must meet the floor.
 #[test]
 fn arena_coverage_is_a_subset_and_meets_floor() {
     let covered = &*COVERED_ARENAS;
@@ -1087,8 +1063,6 @@ fn arena_coverage_is_a_subset_and_meets_floor() {
     );
 }
 
-/// Every catalogue arena appears once, and the catalogue arena set equals
-/// `KNOWN_ARENAS`.
 #[test]
 fn catalogue_arenas_match_known_arenas() {
     use crate::native::catalogue::CATALOGUE;
@@ -1120,8 +1094,6 @@ fn catalogue_arenas_match_known_arenas() {
     );
 }
 
-/// A geometry-depth decode agrees with the full decode outside the design
-/// arenas. This codec has no geometry-depth cut, so every input delivers full.
 #[test]
 fn geometry_depth_agrees_with_full_depth() {
     let summary =

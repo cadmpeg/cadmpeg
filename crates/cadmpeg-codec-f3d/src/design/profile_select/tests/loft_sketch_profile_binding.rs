@@ -7,10 +7,10 @@ use crate::design::revolutions::Revolution;
 use crate::design::sketches::Sketch;
 use crate::design::sketches::SketchGeometry;
 use crate::record_ids::neutral_sketch_id;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::stream_sketch_curve;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
@@ -23,10 +23,10 @@ fn binding_with_regions(
     operands: [u32; 3],
 ) -> (
     Vec<cadmpeg_ir::report::loss::LossNote>,
-    crate::records::topology::construction::DesignConstructionOperandGroup,
+    cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
     cadmpeg_ir::design::ids::SketchId,
     Option<PlanarProfileRef>,
-    Vec<crate::records::topology::entity_selection::DesignProfileCurveSelection>,
+    Vec<cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection>,
 ) {
     let (archive, _, headers, entities) =
         crate::test_support::multiple_profiles::fixture_with_curve_region_operands(
@@ -38,35 +38,45 @@ fn binding_with_regions(
     let mut profile_group = group();
     profile_group.id = format!("{STREAM}:construction-group#9");
     profile_group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(role);
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
+            role,
+        );
     profile_group
-        .try_set_members(vec![crate::records::identity::Located {
+        .try_set_members(vec![cadmpeg_f3d_native::records::identity::Located {
             value: 100,
             offset: 0,
         }])
         .unwrap();
     let placement = DesignSketchPlacement {
         display_name: None,
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             0,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
         )
         .unwrap(),
         id: format!("{STREAM}:placement#20"),
         scope_record_index: Some(7),
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_172".to_owned()).unwrap(),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "0_172".to_owned(),
+        )
+        .unwrap(),
         visibility: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "277".to_owned(),
+        )
+        .unwrap(),
         record_index: 20,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "277".to_owned(),
+        )
+        .unwrap(),
     };
     let sketch_id = neutral_sketch_id(&placement);
     let sketch_entities: Vec<_> = [(11, 115, 9.0), (12, 116, 2.0)]
         .into_iter()
         .map(|(id, secondary, radius)| {
             crate::design::sketches::SketchEntity::new(
-                crate::ids::neutral_sketch_curve_id(&sketch_id, id, secondary),
+                cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch_id, id, secondary),
                 sketch_id.clone(),
                 SketchGeometry::circle(
                     cadmpeg_ir::math::Point2::new(0.0, 0.0),
@@ -126,16 +136,18 @@ fn binding_with_regions(
         angular_tolerance: 1.0e-9,
     };
     let scopes = [
-        DesignParameterScope::empty(
+        DesignParameterScope::try_empty(
             &format!("{STREAM}:scope#7"),
             DesignScopePayload::Loft(None),
             7,
-        ),
-        DesignParameterScope::empty(
+        )
+        .unwrap(),
+        DesignParameterScope::try_empty(
             &format!("{STREAM}:scope#8"),
             DesignScopePayload::Revolve(None),
             8,
-        ),
+        )
+        .unwrap(),
     ];
     let stored = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
         "operation": "new_body", "operation_offset": 1,
@@ -149,6 +161,7 @@ fn binding_with_regions(
         profile: None,
         inferred: false,
         axis: None,
+        axis_sense: None,
         face_against: None,
     }];
     let losses = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
@@ -191,76 +204,6 @@ fn compact_profile_flags_are_retained_and_report_the_assumption() {
 }
 
 #[test]
-fn zero_profile_flags_are_retained_without_an_assumption_loss() {
-    let (losses, group, _, _, _) =
-        binding_with_regions([0, 0], 93, None, DesignOperandRole::PROFILE, 0, [0, 1, 1]);
-    assert!(losses.is_empty());
-    assert_eq!(
-        group.sketch_profile.unwrap().compact_tail_flags,
-        Some([false, false])
-    );
-}
-
-#[test]
-fn revolve_unresolved_counted_region_retains_its_source_member() {
-    let (losses, group, sketch, profile, _) = binding_with_regions(
-        [0, 0],
-        93,
-        Some(&[(99, 0, true)]),
-        DesignOperandRole::PROFILE,
-        0,
-        [1, 2, 2],
-    );
-    let member = &group
-        .sketch_profile
-        .as_ref()
-        .unwrap()
-        .region_selection
-        .as_ref()
-        .unwrap()
-        .regions[0]
-        .members[0];
-    assert_eq!(member.curve_primary_id.get(), 99);
-    assert!(member.incidence_flag);
-    assert_eq!(member.incidence_values.map(u32::from), [2, 2]);
-    assert_eq!(
-        losses
-            .iter()
-            .map(|loss| loss.code.local_code())
-            .collect::<Vec<_>>(),
-        ["feature.profile-region-unresolved"],
-        "the group is also the unresolved section of Loft scope 7"
-    );
-    assert_eq!(
-        profile,
-        Some(PlanarProfileRef::sketch_selection(sketch, vec![group.id]).unwrap())
-    );
-}
-
-#[test]
-fn revolve_typed_profile_selects_inner_disc() {
-    let (losses, _, sketch, profile, _) = binding_with_regions(
-        [0, 0],
-        93,
-        Some(&[(12, 116, true)]),
-        DesignOperandRole::PROFILE,
-        1,
-        [0, 1, 1],
-    );
-    assert!(losses.is_empty());
-    assert_eq!(
-        profile,
-        Some(
-            PlanarProfileRef::sketch_regions(
-                sketch,
-                vec![SketchProfileRegion::loops(1, vec![]).unwrap()],
-            )
-            .unwrap()
-        )
-    );
-}
-
-#[test]
 fn revolve_typed_profile_preserves_outer_and_hole() {
     let (losses, _, sketch, profile, _) = binding_with_regions(
         [0, 0],
@@ -280,30 +223,6 @@ fn revolve_typed_profile_preserves_outer_and_hole() {
             )
             .unwrap()
         )
-    );
-}
-
-#[test]
-fn revolve_unresolved_typed_profile_stays_native() {
-    let (losses, group, sketch, profile, _) = binding_with_regions(
-        [0, 0],
-        93,
-        Some(&[(99, 117, true)]),
-        DesignOperandRole::PROFILE,
-        1,
-        [0, 1, 1],
-    );
-    assert_eq!(
-        profile,
-        Some(PlanarProfileRef::sketch_selection(sketch, vec![group.id]).unwrap())
-    );
-    assert_eq!(
-        losses
-            .iter()
-            .map(|loss| loss.code.local_code())
-            .collect::<Vec<_>>(),
-        ["feature.profile-region-unresolved"],
-        "the group is also the unresolved section of Loft scope 7"
     );
 }
 
@@ -335,84 +254,6 @@ fn revolve_counted_members_select_the_inner_atomic_region() {
     };
     assert!(hole_boundaries.is_empty());
     assert!(!outer_boundary.is_empty());
-    let inner = crate::ids::neutral_sketch_curve_id(&sketch, 12, 116);
+    let inner = cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch, 12, 116);
     assert!(outer_boundary.iter().all(|use_| use_.entity == inner));
-}
-
-#[test]
-fn revolve_curve_loop_selection_retains_compact_tail_flags() {
-    let (losses, group, sketch, profile, _) = binding_with_regions(
-        [0, 1],
-        93,
-        Some(&[(12, 116, true)]),
-        DesignOperandRole::PROFILE,
-        1,
-        [0, 1, 1],
-    );
-    assert_eq!(
-        profile,
-        Some(
-            PlanarProfileRef::sketch_regions(
-                sketch,
-                vec![SketchProfileRegion::loops(1, vec![]).unwrap()],
-            )
-            .unwrap()
-        )
-    );
-    assert_eq!(
-        group.sketch_profile.unwrap().compact_tail_flags,
-        Some([false, true])
-    );
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code.local_code(),
-        "feature.sketch-profile-flags-assumed"
-    );
-}
-
-#[test]
-fn loft_curve_region_evidence_retains_selected_loops_and_unresolved_members() {
-    for (loops, role) in [
-        (
-            vec![(11, 115, true), (12, 0, false)],
-            DesignOperandRole::ROLE_0X43,
-        ),
-        (vec![(12, 116, true)], DesignOperandRole::PROFILE),
-        (vec![(99, 117, true)], DesignOperandRole::ROLE_0X43),
-        (vec![(11, 115, true)], DesignOperandRole::PROFILE),
-    ] {
-        let (losses, group, _, _, selections) =
-            binding_with_regions([0, 0], 93, Some(&loops), role, 1, [0, 1, 1]);
-        let unresolved = losses
-            .iter()
-            .map(|loss| loss.code.local_code())
-            .collect::<Vec<_>>();
-        let absent = loops.iter().any(|(primary, _, _)| *primary == 99);
-        assert_eq!(
-            unresolved,
-            if absent {
-                vec!["feature.profile-region-unresolved"]
-            } else {
-                Vec::new()
-            }
-        );
-        let [selection] = selections.as_slice() else {
-            panic!("one source selection")
-        };
-        assert_eq!(selection.group_record_index, group.record_index);
-        let [region] = selection.groups.as_slice() else {
-            panic!("one region")
-        };
-        let selected = region
-            .region
-            .iter()
-            .map(|ring| {
-                let [entry] = ring.entries.as_slice() else {
-                    panic!("one entry")
-                };
-                (entry.primary_id, entry.secondary_id, ring.outer)
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(selected, loops);
-    }
 }

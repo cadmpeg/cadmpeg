@@ -3,8 +3,6 @@
 use super::{paths, PathNode};
 use crate::test_support::{usdc_compressed_ints, with_root};
 
-/// The tree `/`, `/a`, `/a/b`, `/a.p`, `/c` with the tokens `a`, `b`, `p`,
-/// `c`.
 fn expected() -> Vec<Option<PathNode>> {
     let node = |parent, element, property| {
         Some(PathNode {
@@ -51,7 +49,6 @@ fn item_headers_build_the_tree() {
     let mut bytes = 5_u64.to_le_bytes().to_vec();
     bytes.extend(header(0, 0, 1));
     bytes.extend(header(1, 0, 3));
-    // The sibling `/c` starts after `/a`, its offset, `/a/b`, and `/a.p`.
     bytes.extend_from_slice(&64_i64.to_le_bytes());
     bytes.extend(header(2, 1, 2));
     bytes.extend(header(3, 2, 4));

@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::fixtures::{
-    self, container, entity_refs, feature, id, name_entries, name_tables, native_name,
-    occurrence_path, positive_length, real, record_refs, selections, text,
+    self, container, entity_refs, feature, id, name_entries, name_tables, occurrence_path, real,
+    record_refs, selections, text,
 };
 use crate::design::configuration::{
     Arrangement, ArrangementAppearance, ArrangementKind, ArrangementMove, ArrangementRef,
@@ -19,16 +19,15 @@ use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use crate::design::feature::{
-    Driver, Feature, FeatureDefinition, FeatureOperation, FuzzyTolerance, Link, LinkState,
-    OperationFamily, StoredOrigin,
+    Driver, Feature, FeatureDefinition, FeatureOperation, FuzzyTolerance, OperationFamily,
 };
 use crate::design::ops::assembly::{AssemblyContext, ContextEffect};
 use crate::design::ops::body::TransformStep;
 use crate::design::ops::sheet_metal::{BendAllowance, BendSpec, RadiusSide, SheetMetalRule};
 use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::parameter::{
-    DesignParameter, Deviations, DimensionDisplay, FitDeviations, LimitSide, ParameterDefinition,
-    ParameterOwner, ParameterValue, Tolerance,
+    DesignParameter, Deviations, DimensionDisplay, ParameterDefinition, ParameterOwner,
+    ParameterValue, Tolerance,
 };
 use crate::design::refs::{ConfigurationRef, Member, Position};
 use crate::design::scope::{DesignScope, OccurrenceDesign};
@@ -38,9 +37,8 @@ use crate::design::spreadsheet::{
 };
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::{Design, Topology};
-use crate::pmi::{FitStandard, FitZone, LimitsAndFits};
 use crate::products::{NestedOverride, RepresentationRef};
-use crate::scalar::{Fraction, PositiveReal};
+use crate::scalar::Fraction;
 use crate::transform::Transform;
 
 fn frame() -> Box<crate::design::construction::Construction<kinds::Frame>> {
@@ -63,10 +61,6 @@ pub(super) fn folders() -> Vec<Folder> {
             last: 0,
         },
     ]
-}
-
-pub(super) fn rollbacks() -> Vec<Rollback> {
-    vec![Rollback::End, Rollback::Before(Member::Feature(feature(4)))]
 }
 
 pub(super) fn containers() -> Vec<Container> {
@@ -110,22 +104,6 @@ pub(super) fn containers() -> Vec<Container> {
             rollback: None,
             placement: None,
         },
-    ]
-}
-
-pub(super) fn statuses() -> Vec<EvaluationStatus> {
-    vec![
-        EvaluationStatus::Current,
-        EvaluationStatus::Stale,
-        EvaluationStatus::Failed,
-    ]
-}
-
-pub(super) fn state_bases() -> Vec<StateBase> {
-    vec![
-        StateBase::Empty,
-        StateBase::Current(Position::After(Member::Feature(feature(2)))),
-        StateBase::Evaluation(id("evaluation", 1)),
     ]
 }
 
@@ -263,158 +241,11 @@ pub(super) fn design_scopes() -> Vec<DesignScope> {
     ]
 }
 
-pub(super) fn drivers() -> Vec<Driver> {
-    vec![Driver::Feature(feature(7)), Driver::Native(native_name())]
-}
-
-pub(super) fn fuzzy_tolerances() -> Vec<FuzzyTolerance> {
-    vec![
-        FuzzyTolerance::KernelDefault,
-        FuzzyTolerance::Automatic,
-        FuzzyTolerance::Explicit(Dimension::Literal(positive_length(0.001))),
-    ]
-}
-
-pub(super) fn link_states() -> Vec<LinkState> {
-    vec![
-        LinkState::Current,
-        LinkState::OutOfDate,
-        LinkState::Broken,
-        LinkState::Locked,
-    ]
-}
-
-pub(super) fn links() -> Vec<Link> {
-    vec![
-        Link {
-            source: Some(selections().remove(0)),
-            document: Some(fixtures::definition_ref()),
-            transform: Some(Transform::identity()),
-            scale: Some(PositiveReal::new(2.0).unwrap()),
-            associative: Some(true),
-            state: Some(LinkState::OutOfDate),
-            native_ref: Some(crate::ids::Identity::new("catia:native:link#1").unwrap()),
-        },
-        Link {
-            source: None,
-            document: None,
-            transform: None,
-            scale: None,
-            associative: None,
-            state: None,
-            native_ref: None,
-        },
-    ]
-}
-
-pub(super) fn stored_origins() -> Vec<StoredOrigin> {
-    vec![
-        StoredOrigin::Base {},
-        StoredOrigin::Imported {},
-        StoredOrigin::Snapshot {},
-        StoredOrigin::Linked(Box::new(links().remove(0))),
-        StoredOrigin::Linked(Box::new(links().remove(1))),
-    ]
-}
-
-pub(super) fn operation_families() -> Vec<OperationFamily> {
-    use OperationFamily::*;
-    vec![
-        Sketch,
-        SpatialSketch,
-        Spreadsheet,
-        Datum,
-        Extrude,
-        Revolve,
-        Sweep,
-        HelicalSweep,
-        Rib,
-        Primitive,
-        Loft,
-        Fillet,
-        Chamfer,
-        Shell,
-        Draft,
-        Thicken,
-        Offset,
-        Hole,
-        Thread,
-        Emboss,
-        Dome,
-        Decal,
-        Pattern,
-        TemplateInstance,
-        Combine,
-        Split,
-        DeleteBodies,
-        ReverseBodies,
-        Extract,
-        TransformBodies,
-        Flex,
-        MoveFaces,
-        DeleteFaces,
-        ReplaceFaces,
-        Graft,
-        Patch,
-        Knit,
-        Unsew,
-        UnsewFaces,
-        Extend,
-        ImplicitSweep,
-        BoundaryFill,
-        Curve,
-        Form,
-        SheetMetal,
-        Mesh,
-        Place,
-        PlaceSet,
-        Joint,
-        RigidGroup,
-        ComponentPattern,
-        MirrorComponents,
-        MaterialRemoval,
-    ]
-}
-
 fn native_options() -> NativeOptions {
     NativeOptions::from([(
         crate::codec_name!("sldprt:auto_select"),
         NativeOption::Bool(Dimension::Literal(true)),
     )])
-}
-
-pub(super) fn feature_operations() -> Vec<FeatureOperation> {
-    vec![
-        FeatureOperation::Sketch(id("sketch", 1)),
-        FeatureOperation::SpatialSketch(id("spatial-sketch", 1)),
-        FeatureOperation::Spreadsheet(id("spreadsheet", 1)),
-        FeatureOperation::MaterialRemoval,
-        FeatureOperation::Stored {
-            bodies: Some(vec![id("body", 1)]),
-            tessellations: vec![id("tessellation", 1)],
-            origin: StoredOrigin::Linked(Box::new(links().remove(0))),
-            native_options: native_options(),
-            source_settings: NativeOptions::new(),
-        },
-        FeatureOperation::Stored {
-            bodies: None,
-            tessellations: Vec::new(),
-            origin: StoredOrigin::Imported {},
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        },
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Fillet,
-            native_options: native_options(),
-            source_settings: NativeOptions::new(),
-        },
-        FeatureOperation::Native {
-            kind: crate::codec_name!("nx:untrim"),
-            marker: None,
-            native_options: native_options(),
-            source_settings: NativeOptions::new(),
-        },
-    ]
 }
 
 pub(super) fn feature_definitions() -> Vec<FeatureDefinition> {
@@ -469,15 +300,6 @@ pub(super) fn features() -> Vec<Feature> {
             driven_by: None,
             native_ref: None,
         },
-    ]
-}
-
-pub(super) fn part_numbers() -> Vec<PartNumber> {
-    vec![
-        PartNumber::Text("PN-100".to_owned()),
-        PartNumber::ConfigurationName,
-        PartNumber::ParentConfigurationName,
-        PartNumber::DocumentName,
     ]
 }
 
@@ -610,15 +432,6 @@ pub(super) fn design_configurations() -> Vec<DesignConfiguration> {
     ]
 }
 
-pub(super) fn arrangement_kinds() -> Vec<ArrangementKind> {
-    vec![
-        ArrangementKind::Positional,
-        ArrangementKind::Display,
-        ArrangementKind::Explode,
-        ArrangementKind::Native(text("creo:style_state")),
-    ]
-}
-
 pub(super) fn arrangement_appearances() -> Vec<ArrangementAppearance> {
     vec![
         ArrangementAppearance {
@@ -708,14 +521,6 @@ pub(super) fn arrangements() -> Vec<Arrangement> {
     ]
 }
 
-pub(super) fn parameter_owners() -> Vec<ParameterOwner> {
-    vec![
-        ParameterOwner::Feature(feature(1)),
-        ParameterOwner::Container(container(1)),
-        ParameterOwner::Attribute(id("attribute", 1)),
-    ]
-}
-
 pub(super) fn parameter_definitions() -> Vec<ParameterDefinition> {
     vec![
         ParameterDefinition::Expression(fixtures::expressions().remove(0)),
@@ -724,61 +529,11 @@ pub(super) fn parameter_definitions() -> Vec<ParameterDefinition> {
     ]
 }
 
-pub(super) fn parameter_values() -> Vec<ParameterValue> {
-    vec![
-        ParameterValue::Number(real(-2.5)),
-        ParameterValue::Integer(-3),
-        ParameterValue::Boolean(true),
-        ParameterValue::Text("blind".to_owned()),
-    ]
-}
-
-pub(super) fn dimension_displays() -> Vec<DimensionDisplay> {
-    vec![DimensionDisplay::Diameter, DimensionDisplay::Radius]
-}
-
 pub(super) fn deviations() -> Deviations {
     Deviations {
         lower: real(-0.1),
         upper: real(0.2),
     }
-}
-
-pub(super) fn fit_deviations() -> Vec<FitDeviations> {
-    vec![
-        FitDeviations::Cell(deviations()),
-        FitDeviations::Own(deviations()),
-        FitDeviations::Unchecked(deviations()),
-    ]
-}
-
-pub(super) fn limit_sides() -> Vec<LimitSide> {
-    vec![LimitSide::Minimum, LimitSide::Maximum]
-}
-
-fn fit(zone: FitZone) -> LimitsAndFits {
-    LimitsAndFits {
-        source: Some(FitStandard::Iso286),
-        ..crate::test_support::designation("H", zone)
-    }
-}
-
-pub(super) fn tolerances() -> Vec<Tolerance> {
-    vec![
-        Tolerance::Deviations(deviations()),
-        Tolerance::Fit {
-            fit: fit(FitZone::Hole),
-            mate: Some(fit(FitZone::Shaft)),
-            deviations: Some(FitDeviations::Cell(deviations())),
-        },
-        Tolerance::Fit {
-            fit: fit(FitZone::Hole),
-            mate: None,
-            deviations: None,
-        },
-        Tolerance::Basic,
-        Tolerance::SingleLimit(LimitSide::Maximum),
-    ]
 }
 
 pub(super) fn design_parameters() -> Vec<DesignParameter> {
@@ -901,7 +656,7 @@ pub(super) fn sheet_metal_rules() -> Vec<SheetMetalRule> {
     ]
 }
 
-pub(super) fn designs() -> Vec<Design> {
+pub(crate) fn designs() -> Vec<Design> {
     vec![
         Design::default(),
         Design {

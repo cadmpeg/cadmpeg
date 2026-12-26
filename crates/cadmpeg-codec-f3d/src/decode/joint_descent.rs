@@ -8,17 +8,14 @@ use cadmpeg_ir::native::NativeToken;
 use std::collections::BTreeMap;
 
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope_joint::{JointForm, OperandContainer, ScopeJoint};
-use crate::records::xref::XrefReference;
+use crate::tree::operand_keys::{
+    carrier_key, insert_key, reference_key, KeyedChildren, KeyedOccurrences,
+};
+use cadmpeg_f3d_native::records::feature::scope_joint::{JointForm, OperandContainer, ScopeJoint};
 
-/// Which joints of a document `rebind_joint_descent` rewrites.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum JointRebind {
-    /// Every joint: complete scopes by their full occurrence path, others by
-    /// their leading descent keys.
     All,
-    /// Only joints of complete scopes, which bind after decode. A standalone
-    /// document has no merged members, so other joints keep their operands.
     CompleteScopes,
 }
 
@@ -55,71 +52,63 @@ pub(crate) fn rebind_joint_descent(
     mode: JointRebind,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    use crate::records::feature::assembly_features::DesignComponentOccurrence;
-
     if joints.is_empty() {
         return Ok(());
     }
     let Some(namespace) = ir.native.own(token) else {
         return Ok(());
     };
-    let carriers = namespace
-        .arena_iter_as_for_decode::<DesignComponentOccurrence>(ctx, "design_component_occurrences")
+    let carriers = cadmpeg_f3d_native::native::iter_component_occurrences(ctx, namespace)
         .map(|carrier| {
-            carrier.map(|carrier| (carrier.id, carrier.occurrence_guid.as_str().to_owned()))
+            carrier.map(|carrier| {
+                let (id, key) = carrier_key(&carrier);
+                (id.to_owned(), key.to_owned())
+            })
         })
-        .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
-    let references = namespace
-        .arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references")
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
+    let references = cadmpeg_f3d_native::native::iter_xref_references(ctx, namespace)
         .collect::<Result<Vec<_>, _>>()?;
     let external = references
         .iter()
-        .filter_map(|reference| {
-            let source = reference.placement_source.as_ref()?;
-            let guid = source.occurrence_guid.as_ref()?;
-            Some((reference.id.clone(), guid.as_str().to_owned()))
-        })
-        .collect::<std::collections::BTreeMap<_, _>>();
+        .filter_map(reference_key)
+        .map(|(id, key)| (id.to_owned(), key.to_owned()))
+        .collect::<BTreeMap<_, _>>();
     let mut insertion_keys = external.clone();
-    let types = namespace
-        .arena_iter_as_for_decode::<crate::records::entity_header::SegmentType>(ctx, "design_types")
+    let types = cadmpeg_f3d_native::native::iter_design_types(ctx, namespace)
         .collect::<Result<Vec<_>, _>>()?;
     let mut complete_scopes = CompleteJointScopes::new(&types);
-    for scope in namespace
-        .arena_iter_as_for_decode::<crate::records::feature::scope::DesignParameterScope>(
-            ctx,
-            "design_parameter_scopes",
-        )
-    {
+    for scope in cadmpeg_f3d_native::native::iter_parameter_scopes(ctx, namespace) {
         let scope = scope?;
-        if let Some(construction) = scope.component_insert_construction() {
-            if let (Some(key), Some(stream)) = (
-                &construction.occurrence_key,
-                crate::ids::native_stream(&scope.id),
-            ) {
-                insertion_keys.insert(scope.id.clone(), key.value.as_str().to_owned());
-                if let Some(reference) =
-                    crate::xref::component_insert_reference(&references, stream, construction)
-                {
-                    insertion_keys.insert(reference.id.clone(), key.value.as_str().to_owned());
-                }
+        if let (Some(construction), Some((id, key)), Some(stream)) = (
+            scope.component_insert_construction(),
+            insert_key(&scope),
+            cadmpeg_f3d_native::ids::native_stream(&scope.id),
+        ) {
+            insertion_keys.insert(id.to_owned(), key.to_owned());
+            if let Some(reference) =
+                crate::xref::component_insert_reference(&references, stream, construction)
+            {
+                insertion_keys.insert(reference.id.clone(), key.to_owned());
             }
         }
         complete_scopes.add(scope);
     }
-    let children = joint_children(
-        &ir.model.product_definitions,
+    let parents = crate::tree::parent_ids(&ir.model.product_definitions, &ir.model.occurrences);
+    let mut children = KeyedChildren::new();
+    add_joint_children(
+        &mut children,
         &ir.model.occurrences,
+        &parents,
         &carriers,
         member_roots,
-        None,
     );
-    let complete_children = joint_children(
-        &ir.model.product_definitions,
+    let mut complete_children = children.clone();
+    add_joint_children(
+        &mut complete_children,
         &ir.model.occurrences,
+        &parents,
         &external,
         member_roots,
-        Some(children.clone()),
     );
     let root_keys = ir
         .model
@@ -165,11 +154,11 @@ pub(crate) fn rebind_joint_descent(
 }
 
 pub(crate) fn bind_linked_operand(
-    operand: &mut crate::records::feature::scope_joint::Operand,
+    operand: &mut cadmpeg_f3d_native::records::feature::scope_joint::Operand,
     joint: &str,
     assets: &std::collections::BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
     root_keys: &std::collections::BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
-    children: &JointChildren<'_>,
+    children: &KeyedOccurrences<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     let OperandContainer::External {
@@ -193,19 +182,9 @@ pub(crate) fn bind_linked_operand(
         {
             continue;
         }
-        let mut selected = root;
-        let mut complete = true;
-        for key in &operand.subelements {
-            match children.get(&(selected.clone(), key.to_ascii_lowercase())) {
-                Some(Some(child)) => selected = child,
-                _ => {
-                    complete = false;
-                    break;
-                }
-            }
-        }
-        if complete {
-            candidates.insert(selected.clone());
+        let descent = children.descend(root, &operand.subelements);
+        if descent.consumed == operand.subelements.len() {
+            candidates.insert(descent.occurrence.clone());
         }
     }
     if candidates.len() == 1 {
@@ -223,16 +202,15 @@ pub(crate) fn bind_linked_operand(
     }
 }
 
-/// The scopes whose joints bind after decode.
 struct CompleteJointScopes<'t> {
-    types: &'t [crate::records::entity_header::SegmentType],
+    types: &'t [cadmpeg_f3d_native::records::entity_header::SegmentType],
     types_by_stream:
-        std::collections::HashMap<String, std::collections::HashMap<u64, (&'t str, u32)>>,
+        std::collections::HashMap<String, crate::design::decode::meta::StreamTypes<'t>>,
     ids: std::collections::BTreeSet<String>,
 }
 
 impl<'t> CompleteJointScopes<'t> {
-    fn new(types: &'t [crate::records::entity_header::SegmentType]) -> Self {
+    fn new(types: &'t [cadmpeg_f3d_native::records::entity_header::SegmentType]) -> Self {
         Self {
             types,
             types_by_stream: std::collections::HashMap::new(),
@@ -240,8 +218,8 @@ impl<'t> CompleteJointScopes<'t> {
         }
     }
 
-    fn add(&mut self, scope: crate::records::feature::scope::DesignParameterScope) {
-        let Some(stream) = crate::ids::native_stream(&scope.id) else {
+    fn add(&mut self, scope: cadmpeg_f3d_native::records::feature::scope::DesignParameterScope) {
+        let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&scope.id) else {
             return;
         };
         let types = self.types;
@@ -251,7 +229,7 @@ impl<'t> CompleteJointScopes<'t> {
             .or_insert_with(|| {
                 stream
                     .strip_prefix("f3d:")
-                    .and_then(crate::ids::decode_identity_key_component)
+                    .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
                     .map(|entry| crate::design::decode::meta::stream_types_by_entity(types, &entry))
                     .unwrap_or_default()
             });
@@ -262,49 +240,34 @@ impl<'t> CompleteJointScopes<'t> {
     }
 }
 
-/// Map each `(parent, lowercased key)` to the child occurrence whose native
-/// record `keys` names, through every member root above the parent. A key
-/// shared by two children of one parent maps to `None`.
-fn joint_children<'o>(
-    definitions: &[cadmpeg_ir::products::ProductDefinition],
+fn add_joint_children<'o>(
+    children: &mut KeyedOccurrences<'o>,
     occurrences: &'o [cadmpeg_ir::products::Occurrence],
-    keys: &std::collections::BTreeMap<String, String>,
-    member_roots: &std::collections::BTreeMap<
-        cadmpeg_ir::ids::OccurrenceId,
-        cadmpeg_ir::ids::OccurrenceId,
-    >,
-    base: Option<JointChildren<'o>>,
-) -> JointChildren<'o> {
-    let parents = crate::tree::parent_ids(definitions, occurrences);
-    let mut children = base.unwrap_or_default();
+    parents: &BTreeMap<OccurrenceId, OccurrenceId>,
+    keys: &BTreeMap<String, String>,
+    member_roots: &BTreeMap<OccurrenceId, OccurrenceId>,
+) {
     for occurrence in occurrences {
         let Some(key) = occurrence
             .native_ref
             .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-            .and_then(|id| keys.get(id))
+            .and_then(|id| keys.get(id.as_str()))
         else {
             continue;
         };
-        let Some(parent) = parents.get(&occurrence.id) else {
+        let Some(mut parent) = parents.get(&occurrence.id) else {
             continue;
         };
-        let mut parent = parent;
         for _ in 0..=member_roots.len() {
-            children
-                .entry((parent.clone(), key.to_ascii_lowercase()))
-                .and_modify(|selected| *selected = None)
-                .or_insert(Some(&occurrence.id));
+            children.insert(parent.clone(), key, &occurrence.id);
             let Some(outer) = member_roots.get(parent) else {
                 break;
             };
             parent = outer;
         }
     }
-    children
 }
 
-/// The rows that joint rebinding reads and rewrites.
 pub(crate) struct JointRows<'a> {
     pub(crate) occurrences: &'a [cadmpeg_ir::products::Occurrence],
     pub(crate) joints: &'a mut Vec<ScopeJoint>,
@@ -312,8 +275,8 @@ pub(crate) struct JointRows<'a> {
 
 pub(crate) fn rebind_joints(
     model: &mut JointRows<'_>,
-    children: &JointChildren<'_>,
-    complete_children: &JointChildren<'_>,
+    children: &KeyedOccurrences<'_>,
+    complete_children: &KeyedOccurrences<'_>,
     complete_scopes: &std::collections::BTreeSet<String>,
     mode: JointRebind,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -337,8 +300,6 @@ pub(crate) fn rebind_joints(
         }
         for connector in &mut joint.connectors {
             let operand = &mut connector.operand;
-            // An operand that already names a nested document path is not
-            // rebound: its path is relative to the current container.
             let OperandContainer::Occurrence {
                 occurrence,
                 occurrence_path,
@@ -349,28 +310,15 @@ pub(crate) fn rebind_joints(
             if !occurrence_path.is_empty() {
                 continue;
             }
-            let mut selected = occurrence;
-            let mut consumed = 0;
-            let mut ambiguous = false;
-            for key in &operand.subelements {
-                match children.get(&(selected.clone(), key.to_ascii_lowercase())) {
-                    Some(Some(child)) => {
-                        selected = child;
-                        consumed += 1;
-                    }
-                    Some(None) => {
-                        ambiguous = true;
-                        losses.push(F3dLossCode::AssemblyOperandDescentAmbiguous.note(format!(
-                            "joint {joint_id}: operand descent key {key} selects multiple merged child occurrences; the operand is unchanged"
-                        )));
-                        break;
-                    }
-                    None => break,
-                }
-            }
-            if consumed != 0 && !ambiguous {
+            let descent = children.descend(occurrence, &operand.subelements);
+            if let Some(key) = descent.ambiguous {
+                losses.push(F3dLossCode::AssemblyOperandDescentAmbiguous.note(format!(
+                    "joint {joint_id}: operand descent key {key} selects multiple merged child occurrences; the operand is unchanged"
+                )));
+            } else if descent.consumed != 0 {
+                let consumed = descent.consumed;
                 operand.container = OperandContainer::Occurrence {
-                    occurrence: selected.clone(),
+                    occurrence: descent.occurrence.clone(),
                     occurrence_path: Vec::new(),
                 };
                 operand.subelements.drain(..consumed);
@@ -406,14 +354,9 @@ pub(crate) fn omit_unbound_motion_links(
     });
 }
 
-pub(crate) type JointChildren<'a> = std::collections::BTreeMap<
-    (cadmpeg_ir::ids::OccurrenceId, String),
-    Option<&'a cadmpeg_ir::ids::OccurrenceId>,
->;
-
 pub(crate) fn retain_complete_joint(
     joint: &mut ScopeJoint,
-    children: &JointChildren<'_>,
+    children: &KeyedOccurrences<'_>,
     instances: &std::collections::BTreeSet<&cadmpeg_ir::ids::OccurrenceId>,
     mode: JointRebind,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -466,9 +409,6 @@ fn has_qualified_external_operands(
         && external
 }
 
-/// Move each occurrence operand to the occurrence that `descend` selects from
-/// its keyed subelements. `descend` also returns the count of the keys that it
-/// consumed; the remaining keys become the nested occurrence path.
 fn descend_occurrence_operands(
     joint: &mut ScopeJoint,
     instances: &std::collections::BTreeSet<&cadmpeg_ir::ids::OccurrenceId>,
@@ -506,46 +446,25 @@ fn descend_occurrence_operands(
     true
 }
 
-/// Descend each occurrence operand through keyed children to an occurrence
-/// that has none, and keep its remaining keys as the nested occurrence path
-/// inside that occurrence's document.
 fn nest_residual_descent(
     joint: &mut ScopeJoint,
-    children: &JointChildren<'_>,
+    children: &KeyedOccurrences<'_>,
     instances: &std::collections::BTreeSet<&cadmpeg_ir::ids::OccurrenceId>,
 ) -> bool {
     descend_occurrence_operands(joint, instances, |occurrence, keys| {
-        let mut selected = occurrence;
-        let mut consumed = 0;
-        for key in keys {
-            match children.get(&(selected.clone(), key.to_ascii_lowercase())) {
-                Some(Some(child)) => {
-                    selected = child;
-                    consumed += 1;
-                }
-                Some(None) => return None,
-                None => break,
-            }
-        }
-        if children.keys().any(|(parent, _)| parent == selected) {
-            return None;
-        }
-        Some((selected.clone(), consumed))
+        let descent = children.descend(occurrence, keys);
+        (descent.ambiguous.is_none() && !children.has_children(descent.occurrence))
+            .then(|| (descent.occurrence.clone(), descent.consumed))
     })
 }
 
 fn complete_joint_descent(
     joint: &mut ScopeJoint,
-    children: &JointChildren<'_>,
+    children: &KeyedOccurrences<'_>,
     instances: &std::collections::BTreeSet<&cadmpeg_ir::ids::OccurrenceId>,
 ) -> bool {
     descend_occurrence_operands(joint, instances, |occurrence, keys| {
-        let selected = keys.iter().try_fold(occurrence, |selected, key| {
-            children
-                .get(&(selected.clone(), key.to_ascii_lowercase()))
-                .copied()
-                .flatten()
-        })?;
-        Some((selected.clone(), keys.len()))
+        let descent = children.descend(occurrence, keys);
+        (descent.consumed == keys.len()).then(|| (descent.occurrence.clone(), descent.consumed))
     })
 }

@@ -1,31 +1,93 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Document locations named by validation finding entities and related ids.
+//! The Errors of a validation that name what an output carries.
 
 use std::collections::{HashMap, HashSet};
 
+use super::{record_invalid, rule_invalid, ArenaCoverage, CadirEncoder, EncoderBackend};
+use crate::codec::FormatId;
 use crate::document::CadIr;
 use crate::index::FastBuildHasher;
 use crate::native::view::NativeView;
-use crate::report::check::Finding;
+use crate::report::check::{Finding, ValidationReport};
+use crate::report::loss::LossNote;
+use crate::report::Severity;
 use crate::schema::{ArenaRecord, EntityKind};
 
-/// Where a document holds one identity.
+pub(super) fn invalid_records(
+    ir: &CadIr,
+    report: &ValidationReport,
+    coverage: &ArenaCoverage,
+    format: FormatId,
+) -> Vec<LossNote> {
+    carried(ir, report, coverage, format)
+        .into_iter()
+        .map(|(finding, kind)| {
+            let message = match finding.entity.as_deref() {
+                Some(entity) => format!("{entity}: {} ({})", finding.message, finding.rule),
+                None => format!("{}: {}", finding.rule, finding.message),
+            };
+            match kind {
+                Some(kind) => record_invalid(kind, message),
+                None => rule_invalid(message),
+            }
+        })
+        .collect()
+}
+
+pub(super) fn carried<'r>(
+    ir: &CadIr,
+    report: &'r ValidationReport,
+    coverage: &ArenaCoverage,
+    format: FormatId,
+) -> Vec<(&'r Finding, Option<EntityKind>)> {
+    let errors: Vec<&Finding> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.severity >= Severity::Error)
+        .collect();
+    if errors.is_empty() {
+        return Vec::new();
+    }
+    let locator = FindingLocator::new(ir, errors.iter().copied());
+    errors
+        .into_iter()
+        .filter_map(|finding| {
+            let Some(locations) = locator.scope(finding) else {
+                return Some((finding, None));
+            };
+            locations
+                .iter()
+                .any(|location| match location {
+                    EntityLocation::Model(kind) => coverage.carries(*kind),
+                    EntityLocation::Native(namespace) => {
+                        *coverage == ArenaCoverage::Complete
+                            || format == CadirEncoder::FORMAT
+                            || *namespace == format.as_str()
+                    }
+                })
+                .then(|| {
+                    let kind = locations.iter().find_map(|location| match location {
+                        EntityLocation::Model(kind) => Some(*kind),
+                        EntityLocation::Native(_) => None,
+                    });
+                    (finding, kind)
+                })
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum EntityLocation<'ir> {
-    /// A neutral arena of this kind, of any home.
+enum EntityLocation<'ir> {
     Model(EntityKind),
-    /// A source-native namespace, keyed by its codec id.
     Native(&'ir str),
 }
 
-/// Document locations of the identities a set of findings names.
-pub(crate) struct FindingLocator<'ir, 'r> {
+struct FindingLocator<'ir, 'r> {
     locations: HashMap<&'r str, Vec<EntityLocation<'ir>>, FastBuildHasher>,
 }
 
 impl<'ir, 'r> FindingLocator<'ir, 'r> {
-    /// Indexes the identities named by `findings` in one pass over `ir`.
-    pub(crate) fn new(ir: &'ir CadIr, findings: impl IntoIterator<Item = &'r Finding>) -> Self {
+    fn new(ir: &'ir CadIr, findings: impl IntoIterator<Item = &'r Finding>) -> Self {
         let wanted: HashSet<&'r str, FastBuildHasher> = findings
             .into_iter()
             .flat_map(|finding| {
@@ -66,10 +128,7 @@ impl<'ir, 'r> FindingLocator<'ir, 'r> {
         Self { locations }
     }
 
-    /// Every location of the entity of a finding supplied to `new` and of its
-    /// related ids, or `None` when the finding names no entity or its entity
-    /// resolves nowhere in the document.
-    pub(crate) fn scope(&self, finding: &'r Finding) -> Option<Vec<EntityLocation<'ir>>> {
+    fn scope(&self, finding: &'r Finding) -> Option<Vec<EntityLocation<'ir>>> {
         let locations = finding
             .entity
             .as_deref()

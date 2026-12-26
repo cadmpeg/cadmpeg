@@ -123,5 +123,63 @@ class LayoutCheck(harness.FixtureCase):
         self.assertEqual(harness.statuses(harness.run_check(check, context)), ["PASS"])
 
 
+MULTI_GENERATOR = (
+    'pub(crate) const GENERATED_LAYOUT_RS: &[(&str, &str)] = &[\n'
+    '    ("f3d", "crates/cadmpeg-codec-f3d/src/layout.rs"),\n'
+    '    ("f3d", "crates/cadmpeg-f3d-native/src/layout.rs"),\n'
+    '    ("f3d", "crates/cadmpeg-f3d-native/src/layout.rs"),\n'
+    '];\n'
+)
+HELPER_CODE = "crates/cadmpeg-f3d-native/src/layout.rs"
+
+
+class MultiOutputLayoutCheck(harness.FixtureCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.repo.commit({
+            check.GENERATOR: MULTI_GENERATOR,
+            TOML: "a = 1\n",
+            PAGE: "| a |\n",
+            CODE: "pub const A: usize = 1;\n",
+            HELPER_CODE: "pub const B: usize = 1;\n",
+        })
+        self.repo.branch()
+
+    def results(self, **options):
+        return harness.run_check(check, self.repo.context(**options))
+
+    def test_generated_code_groups_and_deduplicates_outputs(self) -> None:
+        self.assertEqual(
+            check.generated_code(self.repo.context()),
+            {"f3d": (CODE, HELPER_CODE)},
+        )
+
+    def test_hand_edited_second_output_fails(self) -> None:
+        self.repo.commit({HELPER_CODE: "pub const B: usize = 2;\n"})
+        results = self.results()
+        self.assertEqual(harness.statuses(results), ["FAIL"])
+        self.assertIn(HELPER_CODE, results[0].details[0])
+
+    def test_conflict_markers_in_second_output_fail(self) -> None:
+        self.repo.commit({HELPER_CODE: "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n"})
+        results = self.results()
+        self.assertEqual(harness.statuses(results), ["FAIL"])
+        self.assertIn(f"{HELPER_CODE}: conflict markers", results[0].details)
+
+    def test_run_layout_detects_diff_in_second_output(self) -> None:
+        self.repo.commit({TOML: "a = 2\n", PAGE: "| b |\n"})
+        context = self.repo.context(run_layout=True)
+
+        def fake_run(command, env=None):
+            if env:
+                (self.repo.root / HELPER_CODE).write_text("pub const B: usize = 2;\n")
+            return 0, ""
+
+        context.run = fake_run
+        results = harness.run_check(check, context)
+        self.assertEqual(harness.statuses(results), ["FAIL"])
+        self.assertIn(HELPER_CODE, results[0].details)
+
+
 if __name__ == "__main__":
     unittest.main()

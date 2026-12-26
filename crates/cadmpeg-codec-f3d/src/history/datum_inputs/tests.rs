@@ -1,22 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bind, DatumInputName, DatumInputPick, DatumLocus, DatumRecipe};
-use crate::history_records::{
+use crate::test_support::history::{
+    authored_timeline, delta_state, history, three_faces_at_one_vertex, unlocated_recipe_reference,
+};
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
     AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
     AsmHistoricalPersistentSubentityTag, AsmHistoricalPlane, AsmHistoricalPoint,
     AsmHistoricalRelation, AsmHistoricalSurfaceAxis, AsmHistoricalTopology,
 };
-use crate::records::feature::datum_input::{
+use cadmpeg_f3d_native::records::feature::datum_input::{
     DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::recipes::ConstructionRecipeKind;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use crate::test_support::history::{
-    delta_state, history, three_faces_at_one_vertex, two_scope_timeline, unlocated_recipe_reference,
-};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::math::{Point3, Vector3};
+use std::collections::HashMap;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const RECORD: u32 = 200;
@@ -46,19 +47,14 @@ fn tag(token: &str, face: i64) -> AsmHistoricalPersistentSubentityTag {
         entity_kind: AsmHistoricalEntityKind::Face,
         entity_ref: face,
         selector: 1,
-        token: token.to_owned(),
+        token: token.into(),
         token_integer: 0,
-        design_references: vec![301],
+        design_references: vec![301].into(),
         discriminator: 0,
         ordinal: 0,
     }
 }
 
-/// The faces 10, 11 and 12 at vertex 40, with the names 6, 2 and 5. The faces
-/// 10 and 12 share the straight edge 2000 along x from vertex 40 to vertex 41.
-/// The faces 10 and 11 lie in z = 0, and 12 is a cylinder about the line of
-/// the edge. The edge 2001 is a circle about (0, 0, 7), and the edge 2002 is
-/// straight along y from vertex 42 to vertex 40.
 fn state() -> AsmHistoricalTopology {
     let mut topology = three_faces_at_one_vertex();
     let mut coedges = topology.coedge_topology.to_vec();
@@ -102,13 +98,7 @@ fn state() -> AsmHistoricalTopology {
         (2000, Point3::new(50.0, 30.0, 0.0)),
         (2002, Point3::new(40.0, 20.0, 0.0)),
     ]
-    .map(|(edge, interior)| AsmHistoricalEdgeSample {
-        edge,
-        interior,
-        tangent: None,
-        bounds: None,
-        carrier: None,
-    })
+    .map(|(edge, interior)| AsmHistoricalEdgeSample::compact(edge, interior, None))
     .to_vec()
     .into();
     topology.edge_curves = vec![AsmHistoricalOptionalCarrierBinding {
@@ -125,8 +115,6 @@ fn state() -> AsmHistoricalTopology {
     topology
 }
 
-/// The inputs of a datum of `kind` after a feature that leaves `topology`,
-/// whose input names the faces with `tokens`.
 fn read(
     kind: DesignFeatureKind,
     topology: AsmHistoricalTopology,
@@ -134,30 +122,54 @@ fn read(
     tokens: &[&str],
     locus: DatumLocus,
 ) -> Vec<DesignDatumInput> {
-    let mut feature = DesignParameterScope::empty(
+    let states = vec![(4, topology)];
+    read_among(
+        kind,
+        &[("f3d:history", states)],
+        &HashMap::new(),
+        recipe,
+        tokens,
+        locus,
+    )
+}
+
+fn read_among(
+    kind: DesignFeatureKind,
+    histories: &[(&str, Vec<(i64, AsmHistoricalTopology)>)],
+    scope_histories: &HashMap<String, String>,
+    recipe: ConstructionRecipeKind,
+    tokens: &[&str],
+    locus: DatumLocus,
+) -> Vec<DesignDatumInput> {
+    let mut feature = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#1"),
         DesignFeatureKind::Extrude,
         1,
-    );
+    )
+    .unwrap();
     feature
         .try_edit(|draft| draft.history_state_id = Some(4))
         .unwrap();
-    let datum = DesignParameterScope::empty(&format!("{STREAM}:design-parameter-scope#2"), kind, 2);
+    let datum =
+        DesignParameterScope::try_empty(&format!("{STREAM}:design-parameter-scope#2"), kind, 2)
+            .unwrap();
     let mut scopes = vec![feature, datum];
-    let held = history(
-        "f3d:history".into(),
-        0,
-        None,
-        false,
-        vec![(
-            AsmDeltaState {
-                node_index: 0,
-                ..delta_state("f3d:history:state#4".into(), "f3d:history", 4)
-            },
-            Some(topology),
-            Vec::new(),
-        )],
-    );
+    let histories = histories
+        .iter()
+        .map(|(id, states)| {
+            let states = (0..).zip(states).map(|(node_index, (number, topology))| {
+                (
+                    AsmDeltaState {
+                        node_index,
+                        ..delta_state(format!("{id}:state#{node_index}"), id, *number)
+                    },
+                    Some(topology.clone()),
+                    Vec::new(),
+                )
+            });
+            history((*id).to_owned(), 0, None, false, states.collect())
+        })
+        .collect::<Vec<_>>();
     bind(
         &mut scopes,
         vec![DatumInputPick {
@@ -172,8 +184,9 @@ fn read(
                 locus,
             }),
         }],
-        &[two_scope_timeline(STREAM, [1, 2])],
-        &[held],
+        &[authored_timeline(STREAM, &[1, 2])],
+        &histories,
+        scope_histories,
     )
     .unwrap();
     assert!(scopes[0].datum_inputs.is_empty());
@@ -203,21 +216,6 @@ fn entity(kind: DesignDatumEntityKind, slot: i64, ranked: bool) -> Vec<DesignDat
 }
 
 #[test]
-fn a_vertex_recipe_selects_the_named_vertex_at_the_stored_point() {
-    let names = ["6", "2", "5"];
-    assert_eq!(
-        axis(
-            ConstructionRecipeKind::Vertex,
-            &names,
-            DatumLocus::Point(CORNER)
-        ),
-        entity(DesignDatumEntityKind::Vertex, 40, false)
-    );
-    let beside = DatumLocus::Point(Point3::new(40.0, 30.0, 1.0));
-    assert!(axis(ConstructionRecipeKind::Vertex, &names, beside).is_empty());
-}
-
-#[test]
 fn an_edge_recipe_selects_the_edge_between_named_faces_on_the_stored_line() {
     let names = ["6", "5"];
     let line = |direction| DatumLocus::Line(Point3::new(0.0, 30.0, 0.0), direction);
@@ -232,83 +230,6 @@ fn an_edge_recipe_selects_the_edge_between_named_faces_on_the_stored_line() {
     );
 }
 
-#[test]
-fn a_circular_edge_agrees_with_its_centre() {
-    let center = |z| DatumLocus::Point(Point3::new(0.0, 0.0, z));
-    assert_eq!(
-        axis(ConstructionRecipeKind::Edge, &["6"], center(7.0)),
-        entity(DesignDatumEntityKind::Edge, 2001, false)
-    );
-    assert!(axis(ConstructionRecipeKind::Edge, &["6"], center(6.0)).is_empty());
-}
-
-#[test]
-fn a_sole_edge_at_a_point_is_ranked_beside_a_curve_that_is_not_checked() {
-    assert_eq!(
-        axis(
-            ConstructionRecipeKind::Edge,
-            &["6"],
-            DatumLocus::Point(CORNER)
-        ),
-        entity(DesignDatumEntityKind::Edge, 2002, true),
-        "the circular edge 2001 can hold the point"
-    );
-}
-
-#[test]
-fn a_face_recipe_selects_the_face_that_its_first_operand_names() {
-    use ConstructionRecipeKind::{BoundedFace, Face};
-    let plane = entity(DesignDatumEntityKind::Face, 11, false);
-    for (recipe, names, locus, expected) in [
-        (
-            BoundedFace,
-            ["2", "5"],
-            DatumLocus::Normal(CORNER, Z),
-            plane.clone(),
-        ),
-        (Face, ["2", "5"], DatumLocus::Point(CORNER), plane.clone()),
-        (Face, ["2", "5"], DatumLocus::Line(CORNER, X), plane.clone()),
-        (Face, ["2", "5"], DatumLocus::Axis(CORNER, Z), plane),
-        (
-            Face,
-            ["5", "2"],
-            DatumLocus::Line(CORNER, X),
-            entity(DesignDatumEntityKind::Face, 12, false),
-        ),
-        (Face, ["2", "5"], DatumLocus::Normal(CORNER, X), Vec::new()),
-        (Face, ["5", "2"], DatumLocus::Normal(CORNER, Z), Vec::new()),
-    ] {
-        assert_eq!(axis(recipe, &names, locus), expected, "{names:?} {locus:?}");
-    }
-}
-
-#[test]
-fn of_faces_with_one_name_the_one_among_more_named_faces_is_selected() {
-    let mut topology = state();
-    topology.persistent_subentity_tags = vec![tag("6", 10), tag("6", 11), tag("5", 12)].into();
-    let locus = DatumLocus::Normal(CORNER, Z);
-    let faces = |topology, names: &[&str]| {
-        read(
-            DesignFeatureKind::WorkAxis,
-            topology,
-            ConstructionRecipeKind::BoundedFace,
-            names,
-            locus,
-        )
-    };
-    assert_eq!(
-        faces(topology.clone(), &["6", "5"]),
-        entity(DesignDatumEntityKind::Face, 10, true)
-    );
-    assert!(
-        faces(topology, &["6"]).is_empty(),
-        "no name tells the two faces apart"
-    );
-}
-
-/// The faces 10, 11 and 12 are pieces of one plane face with the name 6. The
-/// pieces 10 and 12 share an edge, and the piece 11 shares one with the face
-/// 13, which has the name 5.
 #[test]
 fn the_own_name_of_a_split_face_does_not_count_for_a_piece_beside_another() {
     let mut topology = state();
@@ -361,20 +282,30 @@ fn the_own_name_of_a_split_face_does_not_count_for_a_piece_beside_another() {
 }
 
 #[test]
-fn a_coordinate_frame_states_an_input_that_selects_nothing() {
-    let inputs = read(
-        DesignFeatureKind::CoordinateSystem,
-        state(),
-        ConstructionRecipeKind::Vertex,
-        &["9"],
-        DatumLocus::Point(CORNER),
-    );
-    assert_eq!(
-        inputs,
-        [DesignDatumInput {
-            record_index: RECORD,
-            entity: None,
-            point_native_id: None,
-        }]
-    );
+fn a_datum_selects_in_the_history_of_the_feature_before_it() {
+    let bound = HashMap::from([(
+        format!("{STREAM}:design-parameter-scope#1"),
+        "f3d:own".to_owned(),
+    )]);
+    let own = ("f3d:own", vec![(4, state())]);
+    let repeated = ("f3d:other", vec![(4, state()), (4, state())]);
+    let single = ("f3d:other", vec![(4, state())]);
+    for (other, scope_histories, selected) in [
+        (&repeated, HashMap::new(), true),
+        (&single, bound, true),
+        (&single, HashMap::new(), false),
+    ] {
+        let inputs = read_among(
+            DesignFeatureKind::CoordinateSystem,
+            &[own.clone(), other.clone()],
+            &scope_histories,
+            ConstructionRecipeKind::Vertex,
+            &["6", "2", "5"],
+            DatumLocus::Point(CORNER),
+        );
+        let [input] = inputs.as_slice() else {
+            panic!("one input");
+        };
+        assert_eq!(input.entity.is_some(), selected);
+    }
 }

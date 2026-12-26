@@ -24,12 +24,14 @@ use cadmpeg_core::decode::{DecodeContext, View};
 mod tests;
 
 pub(crate) mod declaration;
+mod layered_map;
 pub(crate) mod reader;
 pub(crate) mod references;
 pub(crate) mod rules;
 pub(crate) mod word;
 
-/// The first map index that a class tag states in its long form.
+use layered_map::LayeredMap;
+
 const LONG_TAG_INDEX_FROM: u32 = 0x7fff;
 
 pub(crate) fn depth_refusal(ctx: &DecodeContext<'_>) -> cadmpeg_core::CodecError {
@@ -45,103 +47,93 @@ pub(crate) fn depth_refusal(ctx: &DecodeContext<'_>) -> cadmpeg_core::CodecError
     .into()
 }
 
-/// How a walk ended.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Status {
-    /// Every top-level object was read to the end of the stream.
     End,
-    /// A rule stopped the walk.
     Stop(reader::Stop),
 }
 
-/// A walk of one `ResolvedFeatures` stream.
 #[derive(Debug, Clone)]
 pub(crate) struct Walk {
     pub(crate) status: Status,
-    /// Every object opened, in order.
     #[cfg(test)]
     pub(crate) trace: Vec<reader::Trace>,
-    /// Parameter objects read.
     pub(crate) parameters: Vec<reader::ParameterRecord>,
     pub(crate) base_bodies: Vec<reader::BaseBody>,
-    /// The sketch profile bodies read, each with the extent of the
-    /// profile-family object that holds it.
     pub(crate) sketch_profiles: Vec<SketchProfile>,
-    /// The plane pointers of the `sgSketch` tails read, in stream order.
     pub(crate) sketch_planes: Vec<reader::SketchPlanePointer>,
-    /// The sketch texts read to their end, in stream order.
     pub(crate) texts: Vec<reader::WalkedText>,
-    /// The sweeps read, by the features of their section and path.
     pub(crate) sweeps: Vec<reader::WalkedSweep>,
-    /// Walked `moFaceRef_c` face references, in stream order.
+    /// The lofts read whose guide curves are contours of sketches.
+    pub(crate) guides: Vec<reader::WalkedGuides>,
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
-    /// What each component of a reference names, with the position after it, in stream order.
     pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
-    /// The edge references whose every entry has a list, by the place of their marker.
+    pub(crate) fillet_lists: Vec<reader::WalkedList>,
+    pub(crate) edge_radii: Vec<reader::WalkedRadius>,
     pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
-    /// Every `moEndSpec_c` object read, in stream order.
     pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
-    /// Where each component in an assembly context stands.
-    pub(crate) contexts: Vec<usize>,
-    /// The modeled threads read.
+    pub(crate) contexts: Vec<reader::WalkedContext>,
     pub(crate) threads: Vec<reader::WalkedThread>,
-    /// Where each thin wall spec starts, and its wall type.
+    pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
+    pub(crate) lines: Vec<reader::WalkedLine>,
+    pub(crate) thread_values: Vec<reader::ThreadValues>,
     pub(crate) thin_walls: Vec<(usize, u32)>,
-    /// The counted lists of references read, in stream order.
+    /// The motions of the moves and copies of bodies.
+    pub(crate) body_moves: Vec<reader::WalkedBodyMove>,
+    pub(crate) turn_ends: Vec<(usize, u32)>,
+    /// What the face reference in the end of each revolution that ends at a face names, by where
+    /// that end starts.
+    pub(crate) turn_faces: Vec<(usize, Option<reader::WalkedEntity>)>,
+    pub(crate) surface_turns: Vec<(usize, u32)>,
     pub(crate) reference_lists: Vec<references::ReferenceList>,
-    /// The chamfers read.
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
-    /// The macro features that take the mesh of another feature, with the number of that feature,
-    /// and those that hold a mesh of their own.
+    pub(crate) combine_words: Vec<(usize, u32)>,
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
-    /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
+    pub(crate) displayed: Vec<(usize, Option<f64>)>,
+    pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
+    /// The features that stand in place in the object of another feature, by where they end.
+    pub(crate) nested_features: Vec<reader::NestedFeature>,
+    pub(crate) extensions: Vec<reader::WalkedExtension>,
+    pub(crate) curve_contacts: Vec<reader::WalkedCurveContact>,
+    pub(crate) loft_merges: Vec<(String, u32)>,
+    /// The split lines read, in stream order.
+    pub(crate) split_lines: Vec<reader::WalkedSplitLine>,
+    /// The wraps read, in stream order.
+    pub(crate) wraps: Vec<reader::WalkedWrap>,
+    /// The drafts read, in stream order.
+    pub(crate) drafts: Vec<reader::WalkedDraft>,
+    /// The references of the planes that constraints place, in stream order.
+    pub(crate) plane_references: Vec<reader::WalkedPlane>,
+    /// The turn words of each helix read, in stream order.
+    pub(crate) helices: Vec<reader::HelixWords>,
+    pub(crate) mirrors: Vec<reader::WalkedMirror>,
     pub(crate) starts: Vec<reader::WalkedStart>,
-    /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
+    pub(crate) start_types: Vec<(usize, u32)>,
     pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
-    /// Class names known from `Config-N` and walked declarations, by u16 map tag.
     pub(crate) known_tags: std::collections::HashMap<u16, String>,
     /// The classes whose map index only a long class tag states (`0x7fff` and above), by index.
     pub(crate) long_tags: std::collections::HashMap<u32, String>,
-    /// The `moPMarkRecord_c` objects read, each with the named object that
-    /// holds it.
     pub(crate) marks: Vec<reader::MarkOwner>,
-    /// Whether the walk moved over bytes it did not read, so an object inside
-    /// those bytes has no record of its own.
     pub(crate) jumped: bool,
     pub(crate) native_body_lists: Vec<reader::V>,
-    /// The body identifiers each hole wizard cuts, by its object id.
     pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
+    pub(crate) made_bodies: Vec<(String, Vec<u32>)>,
+    pub(crate) hole_targets: Vec<(u32, usize, usize)>,
     pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
-    /// The offset of the suppression flag of each feature block read whose
-    /// twelve bytes follow its inputs, with the object identifier of its named
-    /// object, in stream order.
     pub(crate) block_flags: Vec<(u32, usize)>,
-    /// The scale factors of the `moScale_c` objects read.
     pub(crate) scale_tails: Vec<reader::ScaleTail>,
-    /// `(vertex_count, face_count)` of walked `moMacroFeature_c` mesh parts.
     pub(crate) macro_meshes: Vec<(u32, u32)>,
     pub(crate) layout_assumptions: Vec<String>,
-    /// The identity rep and edge reference counts of each chamfer surface-identity tail read, in
-    /// stream order.
     pub(crate) chamfer_identity_tails: Vec<(u32, u16)>,
-    /// The position and the u32 of each zero block that a fillet below the zero-block version
-    /// writes in place of its end block, in stream order.
     pub(crate) fillet_zero_blocks: Vec<(usize, u32)>,
     pub(crate) profile_inputs: Vec<(String, String)>,
-    /// The seed lists of the feature patterns read, by name.
     pub(crate) pattern_seeds: Vec<PatternSeeds>,
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
-    /// Top-level pointers read.
     #[cfg(test)]
     pub(crate) tops: usize,
-    /// The object the walk stopped in, where it stopped.
     pub(crate) stop_site: Option<reader::StopSite>,
-    /// The read position at the stop.
     pub(crate) stop_at: usize,
-    /// The map counter where the walk ended or stopped.
     pub(crate) counter: u32,
-    /// The tag positions of the objects open at the stop, outermost first; empty for a walk that
-    /// reached the end.
     pub(crate) open_at_stop: Vec<usize>,
     /// Tag of the `Chamfer_c` open at the stop after a fillet of `swVersion` 6000 to 9000 was
     /// read through its radius entries or its short end block. `None` otherwise. The chamfer's
@@ -149,9 +141,6 @@ pub(crate) struct Walk {
     pub(crate) stopped_in: Option<usize>,
 }
 
-/// Where a walk that did not reach the end of its stream stopped: the read
-/// position and the map counter there. A class declared after the stop has a
-/// map index at or above that counter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct WalkStop {
     pub(crate) at: usize,
@@ -159,8 +148,6 @@ pub(crate) struct WalkStop {
 }
 
 impl WalkStop {
-    /// The stop of a `ResolvedFeatures` stream that no walk read: its start,
-    /// with the map count the stream opens with, or `0` where it states none.
     pub(crate) fn unread(resolved: &[u8]) -> Self {
         Self {
             at: 0,
@@ -170,7 +157,6 @@ impl WalkStop {
 }
 
 impl Walk {
-    /// Where the walk stopped, `None` for a walk that reached the end.
     pub(crate) fn stop(&self) -> Option<WalkStop> {
         matches!(self.status, Status::Stop(_)).then_some(WalkStop {
             at: self.stop_at,
@@ -178,9 +164,6 @@ impl Walk {
         })
     }
 
-    /// What stopped the walk: the object's class (or its raw tag where the
-    /// tag names no class), its offset in the stream, and the check that
-    /// refused it. `None` for a walk that reached the end.
     pub(crate) fn stop_description(&self) -> Option<String> {
         let Status::Stop(stop) = &self.status else {
             return None;
@@ -211,40 +194,27 @@ impl Walk {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PatternSeeds {
     pub(crate) at: usize,
-    /// The pattern's name, when its header gave one.
     pub(crate) pattern: Option<String>,
-    /// Each seed's name, `None` where the entry names no object this stream
-    /// read under a name.
     pub(crate) seeds: Vec<Option<String>>,
-    /// The parameter objects the pattern holds.
     pub(crate) parameters: Vec<reader::ParameterRecord>,
     /// A circular pattern's axis tail: its seven f64 and the byte after them.
     pub(crate) axis: Option<([f64; 7], u8)>,
-    /// Whether the circular pattern's axis reference is an `moLineRef_w`,
-    /// whose tail states a segment of its line.
     pub(crate) axis_line: bool,
-    /// Whether the pattern's object holds a seed identity record or a
-    /// temporary-axis carrier.
     pub(crate) other_sources: bool,
-    /// The serialized body list position and its member count.
     pub(crate) body_sources: Option<(usize, usize)>,
-    /// The position of the serialized axis pointer.
     pub(crate) axis_reference: Option<usize>,
-    /// What the axis reference names.
     pub(crate) axis_entity: Option<reader::WalkedEntity>,
-    /// The native values of a body pattern.
+    pub(crate) directions: [Option<reader::WalkedEntity>; 2],
     pub(crate) body_carrier: Option<reader::PatternBodyCarrier>,
-    /// The feature source id of the mirror pattern's `moCompRefPlane_c`.
     pub(crate) mirror_plane: Option<u32>,
-    /// A linear pattern's reverse flags, first and second direction.
     pub(crate) reverse: Option<[bool; 2]>,
+    pub(crate) table_pattern: Option<reader::TablePatternData>,
 }
 
-/// The seeds of `lists`, named through `positions` and `names`.
 fn pattern_seeds(
     lists: &[reader::PatternSeedList],
-    positions: &HashMap<u32, usize>,
-    names: &HashMap<usize, String>,
+    positions: &LayeredMap<u32, usize>,
+    names: &LayeredMap<usize, String>,
 ) -> Vec<PatternSeeds> {
     lists
         .iter()
@@ -267,9 +237,11 @@ fn pattern_seeds(
             axis_line: list.axis_line,
             axis_reference: list.axis_reference,
             axis_entity: list.axis_entity.clone(),
+            directions: list.directions.clone(),
             body_carrier: list.body_carrier.clone(),
             mirror_plane: list.mirror_plane.and_then(|plane| plane.feature),
             reverse: list.reverse,
+            table_pattern: list.table_pattern.clone(),
         })
         .collect()
 }
@@ -278,18 +250,14 @@ fn pattern_seeds(
 /// that holds it (§2.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SketchProfile {
-    /// Where the body's nested stream starts.
     pub(crate) stream: usize,
-    /// Where the holding object's tag starts.
     pub(crate) owner_start: usize,
-    /// Where the holding object ends.
     pub(crate) owner_end: usize,
 }
 
-/// The profile bodies of `bodies` whose holding object was read to its end.
 fn sketch_profiles(
     bodies: &[reader::ProfileBody],
-    ends: &HashMap<usize, usize>,
+    ends: &LayeredMap<usize, usize>,
 ) -> Vec<SketchProfile> {
     bodies
         .iter()
@@ -329,9 +297,6 @@ impl Opening {
         })
     }
 
-    /// The opening of a compound-file part's `ResolvedFeatures` stream: a
-    /// u16, then the first object, at `counter`, the count at which
-    /// `Config-N` ends.
     pub(crate) fn compound(counter: u32) -> Self {
         Self {
             counter,
@@ -340,8 +305,6 @@ impl Opening {
         }
     }
 
-    /// The opening of a walk that tests a candidate counter: it names no class from a tag above the
-    /// index its declaration took, so that reading cannot move the counter a probe chooses.
     fn probe(counter: u32) -> Self {
         Self {
             counter,
@@ -364,15 +327,10 @@ pub(crate) fn walk<'b>(
     Some(read(ctx, known, resolved, Opening::stated(resolved)?, ver, names).0)
 }
 
-/// What a walk leaves besides its [`Walk`].
 struct Rest {
-    /// The mate objects read, as [`rules::feature::mate`] summarises them.
     mates: Vec<reader::V>,
-    /// The class map when the walk ended.
     known: HashMap<u32, Arc<str>>,
-    /// The map counter when the walk ended.
     counter: u32,
-    /// The offset and word of the last tag the walk read.
     last_tag: Option<(usize, u16)>,
 }
 
@@ -409,7 +367,6 @@ fn read<'b>(
         }
     };
     if status == Status::End && r.p > resolved.len() {
-        // A rule moved past the end of the stream, so the walk misread its last object.
         status = Status::Stop(reader::Stop::End(r.p));
     }
     let stop_site = r.stop_site.clone().or_else(|| {
@@ -419,7 +376,6 @@ fn read<'b>(
             tag,
         })
     });
-    // Profile recovery restores the reader and clears the stop. Take the chamfer first.
     let stopped_in = if matches!(status, Status::Stop(_)) {
         r.stopped_chamfer_after_short_end()
     } else {
@@ -431,6 +387,10 @@ fn read<'b>(
         }
     }
     let reference_lists = references::lists(&r);
+    let made_bodies = r.made_bodies.iter();
+    let made_bodies = made_bodies
+        .filter_map(|(at, ids)| Some((r.names.get(at)?.clone(), ids.clone())))
+        .collect();
     let known_tags = r
         .known
         .iter()
@@ -456,17 +416,41 @@ fn read<'b>(
         sketch_planes: r.sketch_planes,
         texts: r.texts,
         sweeps: r.sweeps,
+        guides: r.guides,
         face_refs: r.face_refs,
         end_specs: r.end_specs,
         edge_refs: r.edge_refs,
         entities: r.entity_reads,
-        contexts: r.contexts.iter().map(|context| context.at).collect(),
+        contexts: r.contexts,
+        fillet_lists: r.fillet_lists,
+        edge_radii: r.edge_radii,
         threads: r.threads,
+        flat_faces: r.flat_faces,
+        lines: r.lines,
+        thread_values: r.thread_values,
         reference_lists,
         thin_walls: r.thin_walls,
+        body_moves: r.body_moves,
+        turn_ends: r.turn_ends,
+        turn_faces: r.turn_faces,
+        surface_turns: r.surface_turns,
         chamfers: r.chamfers,
+        combine_words: r.combine_words,
         mesh_sources: r.mesh_sources,
+        displayed: r.displayed,
+        feature_children: r.feature_children,
+        nested_features: r.nested_features,
+        extensions: r.extensions,
+        curve_contacts: r.curve_contacts,
+        loft_merges: r.loft_merges,
+        split_lines: r.split_lines,
+        wraps: r.wraps,
+        drafts: r.drafts,
+        plane_references: r.plane_references,
+        helices: r.helices,
+        mirrors: r.mirrors,
         starts: r.starts,
+        start_types: r.start_types,
         plane_face_refs: r.plane_face_refs.into_map(),
         known_tags,
         long_tags,
@@ -478,8 +462,10 @@ fn read<'b>(
         base_bodies: r.base_bodies,
         marks: r.marks,
         jumped: r.jumped,
-        native_body_lists: r.native_body_lists.into_map(),
+        native_body_lists: Arc::unwrap_or_clone(r.native_body_lists),
         hole_scopes: r.hole_scopes,
+        made_bodies,
+        hole_targets: r.hole_targets,
         cabinet_tails: r.cabinet_tails,
         block_flags: r.block_flags,
         scale_tails: r.scale_tails,
@@ -501,19 +487,12 @@ fn read<'b>(
     (walk, rest)
 }
 
-/// The walk of a configuration's `MatesList` stream.
 #[derive(Debug, Clone)]
 pub(crate) struct MateWalk {
     pub(crate) status: Status,
-    /// The mate objects read, as [`rules::feature::mate`] summarises them.
     pub(crate) mates: Vec<reader::V>,
 }
 
-/// Walk a configuration's `MatesList` stream `mates`, which continues the
-/// class map that its `ResolvedFeatures` stream `resolved` ends with when
-/// read from `map`. `None` when that walk does not reach the end of its
-/// stream or ends at another map count than the list's header states. A
-/// decode-context refusal is an error, not a stop.
 pub(crate) fn walk_mates(
     ctx: &DecodeContext<'_>,
     map: &BTreeMap<u32, String>,
@@ -552,10 +531,6 @@ pub(crate) fn walk_mates(
     }))
 }
 
-/// Walk a configuration's `ResolvedFeatures` stream from `map`, the class
-/// map of its `Config-N` stream that reconciles with the stream's count
-/// ([`crate::archive::class_index_map`]). A decode-context refusal is an
-/// error, not a stop.
 pub(crate) fn walk_configuration(
     ctx: &DecodeContext<'_>,
     map: &BTreeMap<u32, String>,
@@ -568,7 +543,6 @@ pub(crate) fn walk_configuration(
         .transpose()
 }
 
-/// [`walk_configuration`] from `opening`.
 pub(crate) fn walk_configuration_from(
     ctx: &DecodeContext<'_>,
     map: &BTreeMap<u32, String>,
@@ -580,7 +554,6 @@ pub(crate) fn walk_configuration_from(
     refusal_as_error(read(ctx, map, resolved, opening, ver, names).0)
 }
 
-/// `walk`, or the decode-context refusal that stopped it as an error.
 fn refusal_as_error(walk: Walk) -> Result<Walk, cadmpeg_core::CodecError> {
     if let Status::Stop(reader::Stop::Refused(limit)) = &walk.status {
         return Err((*limit).into());
@@ -588,15 +561,8 @@ fn refusal_as_error(walk: Walk) -> Result<Walk, cadmpeg_core::CodecError> {
     Ok(walk)
 }
 
-/// A class map, and whether it reconciles with its stream's map count. The
-/// map names the readings its class-index walk assumed.
 pub(crate) type ConfirmedMap = (crate::archive::ClassIndexMap, bool);
 
-/// The class map of `config` that the walk of its `ResolvedFeatures` stream
-/// `resolved` reads with, and whether the map reconciles with the stream's
-/// map count. A map that only matches the count is unconfirmed. `Err` holds
-/// the map counter the class-index scan ended at when no map reconciles or
-/// matches the count.
 pub(crate) fn configuration_map(
     ctx: &DecodeContext<'_>,
     config: &[u8],
@@ -626,42 +592,23 @@ pub(crate) fn configuration_map(
 /// (§2.2).
 #[derive(Debug)]
 pub(crate) enum CompoundCount {
-    /// A tag of a class the stream declares pins the counter, and the
-    /// class-index scan of `Config-N` reconciles with it.
     Reconciled {
-        /// The counter.
         count: u32,
-        /// The map of the class-index scan bounded at the counter.
         map: crate::archive::ClassIndexMap,
-        /// The offset of the tag that pins the counter on that map.
         tag_at: usize,
     },
-    /// A tag of a class the stream declares pins the counter, and the
-    /// class-index scans of `Config-N` do not reconcile with it.
     Pinned(u32),
-    /// The walk reads no tag of a class the stream declares, so no tag pins
-    /// the counter.
     Unreferenced,
-    /// No counter is pinned, for the reason given.
     Unpinned(Unpinned),
 }
 
-/// Why no map counter of a compound-file part's `ResolvedFeatures` stream is
-/// pinned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unpinned {
-    /// The class map reaches [`PROBE_COUNTER`].
     MapPastProbe,
-    /// The walk from [`PROBE_COUNTER`] stops before a tag of a class the
-    /// stream declares.
     NoTag,
-    /// The tag gives this many candidates, more than [`PIN_CANDIDATES`].
     Candidates(usize),
-    /// No candidate's walk reads past the tag.
     NoneReadsPast,
-    /// The walks from these two candidates score equally.
     Tie(u32, u32),
-    /// The budget of the walks and scans refuses them.
     Refused,
 }
 
@@ -694,24 +641,9 @@ impl std::fmt::Display for Unpinned {
     }
 }
 
-/// A map counter above every index a compound-file part's map reaches.
 const PROBE_COUNTER: u32 = 0x4000;
-/// The most candidate counters the pin walks; a tag that gives more pins
-/// none.
 const PIN_CANDIDATES: usize = 64;
 
-/// The counter at which `resolved`, a compound-file part's
-/// `ResolvedFeatures` stream that continues `map`, opens ([`pin`]). `scan`
-/// gives the map of the class-index scan of `Config-N` bounded at a count,
-/// where that scan ends at the count. A pinned counter reconciles when
-/// `scan` gives a map at it, the pin from that map gives the same counter,
-/// and `scan` gives no map at any other candidate whose walk reads past the
-/// tag. All these walks and scans charge one budget of their own under
-/// `ctx`'s policy, not `ctx`, and a refusal of that budget pins none.
-///
-/// # Errors
-///
-/// A refusal of `ctx` itself, or an error of `scan` other than a refusal.
 pub(crate) fn compound_count(
     ctx: &DecodeContext<'_>,
     map: &BTreeMap<u32, String>,
@@ -752,33 +684,16 @@ pub(crate) fn compound_count(
     Ok(counted.unwrap_or(CompoundCount::Unpinned(Unpinned::Refused)))
 }
 
-/// What the walks of [`pin`] give.
 enum Pin {
-    /// The counter whose walk scores highest, the offset of the tag that pins
-    /// it, and the other candidates whose walks read past that tag.
     Pinned {
         count: u32,
         tag_at: usize,
         others: Vec<u32>,
     },
-    /// The walk reads no tag of a class the stream declares.
     Unreferenced,
-    /// No counter is pinned.
     Unpinned(Unpinned),
 }
 
-/// The pin of the counter at which `resolved` opens on `map`, every walk
-/// charged to `ctx`. A walk from [`PROBE_COUNTER`] gives each class the
-/// stream declares its offset from the opening; the first tag that names no
-/// mapped class names one of those classes, at the opening counter plus its
-/// offset. Each offset gives a candidate counter. The stream continues
-/// `map`, whose last class declaration also takes the index after it, so a
-/// candidate below the last index of `map` plus
-/// [`crate::archive::DECLARATION_INDICES`] is no candidate. Of the
-/// candidates whose walk reads past the tag, a walk that reads to the end of
-/// the stream scores above one that stops, and a walk that stops further
-/// scores above one that stops sooner; the highest score pins the counter,
-/// and a tie pins none. A refusal is an error.
 fn pin(
     ctx: &DecodeContext<'_>,
     map: &BTreeMap<u32, String>,
@@ -839,22 +754,12 @@ fn pin(
     })
 }
 
-/// The class map the configuration grammar gives.
 enum ExactMap {
-    /// The grammar read the whole stream and ended at the expected count.
     Read(BTreeMap<u32, String>),
-    /// The class-map walk from the grammar's last exact position reached the
-    /// expected count.
     Seeded(BTreeMap<u32, String>),
-    /// Neither.
     None,
 }
 
-/// The class map of `config` read by the configuration grammar
-/// ([`rules::config::part`]). A part read to the stream's end gives its map
-/// when its counter is `count`. A part read in part gives the map the
-/// class-map walk takes from the latest exact position from which that walk
-/// reaches `count`.
 fn exact_class_index_map(
     ctx: &DecodeContext<'_>,
     config: &[u8],
@@ -891,7 +796,6 @@ fn exact_class_index_map(
     Ok(ExactMap::None)
 }
 
-/// A checkpoint's class map.
 fn known_map(checkpoint: &reader::Checkpoint) -> BTreeMap<u32, String> {
     checkpoint
         .known

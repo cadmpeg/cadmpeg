@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact thread construction scopes and thread payloads.
 
-use crate::bytes::{lp_utf16_bounded, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::layout::marked_thread_hole_companion_flags as marked_flags;
 use crate::layout::thread_compact_construction_tail as thread_compact_tail;
 use crate::layout::thread_compact_hole_owners_prefix as hole_owners;
@@ -17,22 +16,21 @@ use crate::layout::thread_standard_construction_tail as thread_tail;
 use crate::layout::thread_standard_legacy_construction_tail as thread_standard_legacy_tail;
 use crate::layout::thread_standard_scope_prefix as thread_standard;
 use crate::layout::thread_standard_typed_owners_trailer as typed_owners_trailer;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::thread;
-use crate::records::feature::thread::DesignThreadConstruction;
-use crate::records::feature::thread::DesignThreadForm;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::{
+    lp_utf16_bounded, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN,
+};
+use cadmpeg_f3d_native::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::thread;
+use cadmpeg_f3d_native::records::feature::thread::DesignThreadConstruction;
+use cadmpeg_f3d_native::records::feature::thread::DesignThreadForm;
 use cadmpeg_ir::report::loss::LossNote;
 
-/// The 88-byte companion tail of a Thread scope that owns a Hole.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct HoleCompanionTail {
-    /// Tail offset of the preceding history-state identity.
     pub(super) previous_history_state: usize,
-    /// Tail offset of the suppression flag.
     pub(super) flag: usize,
-    /// The suppression flag.
     pub(super) suppressed: bool,
 }
 
@@ -79,22 +77,13 @@ pub(super) fn ambiguous_companion_hole(tail: &[u8]) -> Option<u32> {
 /// `01 00 00`.
 pub(super) const MARKED_ACTIVE_FLAG: usize = companion_tail::FLAGS + marked_flags::SUPPRESSION_FLAG;
 
-/// The stage at which a Thread scope has no admitted construction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ThreadRefusal {
-    /// The scope is not a Thread scope.
     NotThread,
-    /// The reference table has fewer than two references or an odd count.
     ReferenceCount(usize),
-    /// No admitted prefix layout matches the record.
     NoPrefix,
-    /// More than one admitted prefix layout matches the record.
     SeveralPrefixes,
-    /// The prefix matches, but its designation payload, construction marker,
-    /// scalar block, or trailer is not admitted.
     Payload,
-    /// The trailer references, owner records, or designation offset disagree
-    /// with the scope.
     References,
 }
 
@@ -118,11 +107,8 @@ impl std::fmt::Display for ThreadRefusal {
     }
 }
 
-/// Prefix offsets of the side byte and class of the direct and owner-marked
-/// prologues, which the unresolved-construction loss reports.
 const PREFIX_FORM_BYTES: std::ops::Range<usize> = 29..46;
 
-/// The loss of a Thread scope without an admitted construction.
 pub(super) fn thread_construction_loss(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -157,7 +143,7 @@ pub(super) fn thread_construction_loss(
 pub(super) fn exact_thread_construction(
     bytes: &[u8],
     scope: &DesignParameterScope,
-    owners: &[crate::records::parameters::DesignParameterOwner],
+    owners: &[cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
 ) -> Result<DesignThreadConstruction, ThreadRefusal> {
     if scope.kind() != scope::DesignFeatureKind::Thread {
         return Err(ThreadRefusal::NotThread);
@@ -214,13 +200,10 @@ pub(super) fn exact_thread_construction(
     Ok(construction)
 }
 
-/// Check the trailer references, owner records, and designation offset of
-/// `construction` against `scope`, and take the face-selection groups of the
-/// forms whose groups the trailer selects.
 fn thread_references_hold(
     bytes: &[u8],
     scope: &DesignParameterScope,
-    owners: &[crate::records::parameters::DesignParameterOwner],
+    owners: &[cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
     prefix_form: &ThreadPrefix,
     designation_at: usize,
     construction: &mut DesignThreadConstruction,
@@ -329,15 +312,10 @@ fn thread_references_hold(
     .then_some(())
 }
 
-/// The face-selection groups of an extended standard scope.
-///
-/// The trailer's length and offset references each name one scope reference,
-/// the owner with local ordinal `1` and `0`. The other references are the
-/// ordered `(group, member)` pairs.
 fn extended_standard_face_groups(
     bytes: &[u8],
     scope: &DesignParameterScope,
-    owners: &[crate::records::parameters::DesignParameterOwner],
+    owners: &[cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
     designation_at: usize,
     entries: usize,
 ) -> Option<Vec<u32>> {
@@ -396,8 +374,6 @@ pub(super) fn thread_modeled_entries_loss(
     })
 }
 
-/// The loss of a full-length flag in a compact form that states no internal
-/// thread.
 pub(super) fn thread_full_length_loss(
     scope: &DesignParameterScope,
     construction: &DesignThreadConstruction,
@@ -432,16 +408,12 @@ pub(super) fn thread_modeled_flag_loss(
     })
 }
 
-/// A Thread prefix and the thread class it states.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ThreadPrefix {
-    /// Side byte `1`: the standard form of the class.
     Standard(String),
-    /// Side byte `0`: the compact form of the class.
     Compact(String),
     CompactOwned(String),
     CompactHoleOwners(String),
-    /// The extended prefix and the fields it states before the designation.
     Extended(ExtendedThreadPrefix),
 }
 
@@ -467,13 +439,10 @@ pub(super) struct ExtendedThreadPrefix {
     designation_copy: String,
 }
 
-/// Most 16-byte entries that an extended Thread prefix admits.
 const EXTENDED_PREFIX_ENTRY_LIMIT: usize = 4096;
 
-/// Byte length of each counted entry in an extended Thread prefix.
 const EXTENDED_PREFIX_ENTRY_LEN: usize = 16;
 
-/// Longest thread class, in UTF-16 code units, that the extended prefix admits.
 const THREAD_CLASS_UNITS: usize = 16;
 
 fn exact_thread_prefix(bytes: &[u8]) -> Result<(ThreadPrefix, usize), ThreadRefusal> {
@@ -529,8 +498,6 @@ fn exact_thread_prefix(bytes: &[u8]) -> Result<(ThreadPrefix, usize), ThreadRefu
     }
 }
 
-/// The extended prefix: the external flag, the counted entries, the LP-UTF16
-/// thread class, and the LP-UTF16 designation copy before the designation.
 fn extended_thread_prefix(bytes: &[u8]) -> Option<(ThreadPrefix, usize)> {
     let (external_at, count_at, entries_at) = if owner_prologue(bytes) {
         (
@@ -579,12 +546,10 @@ fn extended_thread_prefix(bytes: &[u8]) -> Option<(ThreadPrefix, usize)> {
     ))
 }
 
-/// The thread profile angle stored at `at`.
 fn thread_angle_at(bytes: &[u8], at: usize) -> Option<thread::DesignThreadAngle> {
     thread::DesignThreadAngle::new(View::f64_le_at(bytes, at)?)
 }
 
-/// The thread profile angle of the direct or owner-marked prologue.
 fn prologue_thread_angle(bytes: &[u8]) -> Option<thread::DesignThreadAngle> {
     if owner_prologue(bytes) {
         thread_angle_at(bytes, thread_owner::FIXED_SCALAR)
@@ -602,8 +567,6 @@ fn owner_prologue(bytes: &[u8]) -> bool {
         && thread_angle_at(bytes, thread_owner::FIXED_SCALAR).is_some()
 }
 
-/// The side byte at `side_at` and the LP-UTF16 thread class after it, and the
-/// offset of the designation that follows the class.
 fn thread_form(bytes: &[u8], side_at: usize) -> Option<(ThreadPrefix, usize)> {
     let (class, designation_at) =
         lp_utf16_bounded(bytes, side_at.checked_add(1)?, 1..=THREAD_CLASS_UNITS)?;
@@ -804,7 +767,7 @@ pub(super) fn parse_thread_payload(
                 let reference_offset = trailer_offset.checked_add(1)?;
                 let record_index =
                     std::num::NonZeroU32::new(View::u32_le_at(bytes, reference_offset)?)?;
-                let reference = crate::records::identity::Located {
+                let reference = cadmpeg_f3d_native::records::identity::Located {
                     value: record_index,
                     offset: u64::try_from(reference_offset).ok()?,
                 };
@@ -835,7 +798,7 @@ pub(super) fn parse_thread_payload(
             return None;
         }
         Some(DesignThreadConstruction {
-            angle: crate::records::feature::thread::DesignThreadAngle::SIXTY,
+            angle: cadmpeg_f3d_native::records::feature::thread::DesignThreadAngle::SIXTY,
             form,
             class: cadmpeg_core::text::NonBlankString::new(expected_form.class())?,
             designation_offset: u64::try_from(designation_at).ok()?,
@@ -860,10 +823,6 @@ pub(super) fn parse_thread_payload(
     })()
 }
 
-/// Admit a counted face-group trailer: a run of zero bytes, the byte `01`,
-/// an optional block of forty zero bytes, a u32 count equal to the count of
-/// face-selection groups, and a marked reference to the first group whose
-/// u32 record index four zero bytes follow.
 fn counted_group_trailer(
     bytes: &[u8],
     trailer_offset: usize,
@@ -897,25 +856,16 @@ fn counted_group_trailer(
             .is_some_and(|padding| padding.iter().all(|byte| *byte == 0))
 }
 
-/// Zero bytes after the u32 record index of the first counted group reference.
 const REFERENCE_PADDING: usize = 4;
 
-/// Zero bytes between the trailer `01` and the group count in the forms that
-/// store the block.
 const GROUP_LIST_ZERO_BLOCK: usize = 40;
 
-/// Zero-run lengths before the trailer `01` of the standard-prefix compact-marker form.
 const STANDARD_COMPACT_ZERO_RUNS: std::ops::RangeInclusive<usize> = 2..=3;
 
-/// Type GUID of a Fusion `DesignParameterOwner` record.
 const PARAMETER_OWNER_TYPE_GUID: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
 
-/// Type GUID of a Fusion `DesignConstructionOperandGroup` record.
 const OPERAND_GROUP_TYPE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 
-/// Admit the typed-reference standard trailer: zero byte, typed length-owner
-/// reference, typed offset-owner reference, `01`, positive group count, and
-/// that many typed face-selection group references.
 fn typed_standard_owners_trailer(
     bytes: &[u8],
     trailer_offset: usize,
@@ -954,7 +904,6 @@ fn typed_standard_owners_trailer(
     Some((length_owner, offset_owner, groups))
 }
 
-/// Zero-run length before the trailer `01` of the legacy-marker forms.
 const LEGACY_ZERO_RUNS: std::ops::RangeInclusive<usize> = 3..=3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

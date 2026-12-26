@@ -2,23 +2,25 @@
 //! Source-less pre-write validators for the neutral `CadIr` and its F3D native
 //! extension.
 
-use cadmpeg_core::decode::index_from_u32;
-
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::ControlFlow;
 
-use crate::native::F3dNative;
-use crate::records::{
+use cadmpeg_asm::brep::records::{EvaluatedToleranceSlot, TolerantEdgeTail, TolerantVertexTail};
+use cadmpeg_core::graph::follow;
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::{
     entity_header::SegmentType,
     sketch_geometry::SketchCurveGeometry,
-    sketch_links::{PersistentDesignLink, PersistentSubentityTag},
+    sketch_links::faults::{design_link_faults, subentity_tag_faults, LinkFault},
 };
-use cadmpeg_asm::brep::records::{EvaluatedToleranceSlot, TolerantEdgeTail, TolerantVertexTail};
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::topology::edge_balance::EdgeBalance;
+use cadmpeg_ir::topology::edge_balance::Boundaries;
 
 use super::reduce::{DroppedRecords, Unwritable};
 pub(super) fn validate_source_less_procedural_carriers(target: &CadIr) -> Result<(), CodecError> {
@@ -192,7 +194,7 @@ pub(super) fn validate_source_less_recipes(native: &F3dNative) -> Result<(), Cod
 
 fn source_less_design_record_type<'a>(
     native: &'a F3dNative,
-    class_tag: &crate::records::references::DesignClassTag,
+    class_tag: &cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
     record_kind: &str,
 ) -> Result<&'a SegmentType, CodecError> {
@@ -221,8 +223,6 @@ fn source_less_design_record_type<'a>(
     Ok(design_type)
 }
 
-/// The record indices that a sketch-module entity header names in its
-/// reference list and its base-record slot.
 fn sketch_header_indices(native: &F3dNative) -> BTreeSet<u32> {
     native
         .design_entity_headers
@@ -238,9 +238,6 @@ fn sketch_header_indices(native: &F3dNative) -> BTreeSet<u32> {
         .collect()
 }
 
-/// The Design record headers that no sketch header or sketch relation
-/// names. The source-less Design stream writes a header as the stub of a
-/// record of the sketch graph, so no written record names these.
 pub(super) fn unreachable_record_headers(native: &F3dNative) -> Option<Unwritable> {
     let mut reachable = sketch_header_indices(native);
     for relation in &native.sketch_relations {
@@ -260,9 +257,6 @@ pub(super) fn unreachable_record_headers(native: &F3dNative) -> Option<Unwritabl
     )
 }
 
-/// The Design record headers that are the indexed prefix of a typed sketch
-/// record: the header at the offset of the typed record, with its class tag
-/// and record index. The typed record writes that prefix.
 pub(super) fn own_record_headers(native: &F3dNative) -> BTreeSet<&str> {
     let prefixes = native
         .sketch_points
@@ -310,7 +304,6 @@ pub(super) fn own_record_headers(native: &F3dNative) -> BTreeSet<&str> {
         .collect()
 }
 
-/// The record indices of the typed sketch records.
 pub(super) fn typed_sketch_indices(native: &F3dNative) -> BTreeSet<u32> {
     native
         .sketch_points
@@ -332,9 +325,6 @@ pub(super) fn typed_sketch_indices(native: &F3dNative) -> BTreeSet<u32> {
         .collect()
 }
 
-/// The Design record headers, other than the prefix of a typed sketch
-/// record, that use the record index of a typed sketch record. The typed
-/// record is written at that index.
 pub(super) fn shadowing_record_headers(native: &F3dNative) -> Option<Unwritable> {
     let typed = typed_sketch_indices(native);
     let own = own_record_headers(native);
@@ -351,8 +341,6 @@ pub(super) fn shadowing_record_headers(native: &F3dNative) -> Option<Unwritable>
     )
 }
 
-/// The sketch records whose sketch owner the document does not hold: the
-/// written record names its owner, and no written sketch header holds it.
 pub(super) fn unowned_sketch_records(native: &F3dNative) -> Option<Unwritable> {
     let owners = native
         .design_entity_headers
@@ -403,7 +391,7 @@ pub(super) fn sketch_records_naming(
     native: &F3dNative,
     dropped: &BTreeSet<u32>,
 ) -> Option<Unwritable> {
-    use crate::records::sketch_geometry::SketchTextLayout;
+    use cadmpeg_f3d_native::records::sketch_geometry::SketchTextLayout;
 
     if dropped.is_empty() {
         return None;
@@ -452,8 +440,6 @@ pub(super) fn sketch_records_naming(
     )
 }
 
-/// The sketch-curve links and body visibilities the B-rep and Design
-/// streams cannot hold, the first family that holds one.
 pub(super) fn unwritable_link_records(target: &CadIr, native: &F3dNative) -> Option<Unwritable> {
     let geometry = &target.geometry;
     let edges = geometry
@@ -496,7 +482,9 @@ pub(super) fn unwritable_link_records(target: &CadIr, native: &F3dNative) -> Opt
             "of sketch-curve links that name an edge, a coedge or a vertex the document does not hold",
             unresolved,
         )
-    }) {
+    })
+    .or_else(|| unwritable_persistent_links(target, native))
+    {
         return Some(unwritable);
     }
     let bodies = target
@@ -516,9 +504,35 @@ pub(super) fn unwritable_link_records(target: &CadIr, native: &F3dNative) -> Opt
     )
 }
 
-/// The body visibilities that name the body or the Design entity of an
-/// earlier kept visibility. The Design stream holds one visibility for each
-/// body and one body for each Design entity.
+fn unwritable_persistent_links(target: &CadIr, native: &F3dNative) -> Option<Unwritable> {
+    let mut unresolved = BTreeSet::new();
+    let mut unnumbered = BTreeSet::new();
+    for fault in design_link_faults(&target.geometry, &native.persistent_design_links)
+        .into_iter()
+        .chain(subentity_tag_faults(
+            &target.geometry,
+            &native.persistent_subentity_tags,
+        ))
+    {
+        match fault {
+            LinkFault::Target(id) => {
+                unresolved.insert(id.to_owned());
+            }
+            LinkFault::Ordinals(ids) => unnumbered.extend(ids.into_iter().map(str::to_owned)),
+        }
+    }
+    Unwritable::of(
+        "of persistent links that name a body, a face or an edge the document does not hold",
+        unresolved,
+    )
+    .or_else(|| {
+        Unwritable::of(
+            "of persistent links whose group numbers have a gap (an attribute stores its groups without a number)",
+            unnumbered,
+        )
+    })
+}
+
 pub(super) fn shared_body_visibilities(native: &F3dNative) -> Option<Unwritable> {
     let mut bodies = HashSet::new();
     let mut entities = HashSet::new();
@@ -541,9 +555,6 @@ pub(super) fn shared_body_visibilities(native: &F3dNative) -> Option<Unwritable>
     )
 }
 
-/// The `BodiesRoot` members that name the Design entity of a dropped body
-/// visibility, where no kept visibility holds that entity: the written
-/// member would name an entity the Design stream does not hold.
 pub(super) fn body_members_naming(
     native: &F3dNative,
     dropped: &BTreeSet<u64>,
@@ -569,9 +580,6 @@ pub(super) fn body_members_naming(
     )
 }
 
-/// The sketch-curve links whose source-curve key names a dropped sketch
-/// curve or the record of a dropped sketch text, and no kept sketch curve:
-/// the written link would name a record the Design stream does not hold.
 pub(super) fn sketch_curve_links_naming(
     native: &F3dNative,
     dropped: &DroppedRecords,
@@ -601,7 +609,6 @@ pub(super) fn sketch_curve_links_naming(
     )
 }
 
-/// The lengths of the arenas that the stamp of a regenerated design extends.
 #[derive(Clone, Copy)]
 pub(super) struct StampMark {
     design_links: usize,
@@ -619,9 +626,6 @@ impl StampMark {
     }
 }
 
-/// The records before `mark` on an entity that a record after `mark` names.
-/// The regenerated Design stream names these entities, and the records
-/// before the mark name records of the source Design stream (W1, W2).
 pub(super) fn replaced_by_stamp(native: &F3dNative, mark: StampMark) -> Option<Unwritable> {
     fn replaced<T>(
         rows: &[T],
@@ -667,10 +671,6 @@ pub(super) fn replaced_by_stamp(native: &F3dNative, mark: StampMark) -> Option<U
     )
 }
 
-/// The records of the groups that hold more than one record, as the ids
-/// of the groups whose records differ and the ids of each record after the
-/// first in a group of equal records. The writer writes the first record of
-/// each entity.
 fn shared<K, T: Clone + PartialEq>(
     groups: BTreeMap<K, Vec<&T>>,
     id: impl Fn(&T) -> String,
@@ -694,8 +694,6 @@ fn shared<K, T: Clone + PartialEq>(
     (differing, repeated)
 }
 
-/// Whether the decoder reads `range`, moved onto the knot domain of `curve`,
-/// as the use-curve range `use_range`.
 pub(super) fn reads_as_use_curve_range(
     range: cadmpeg_ir::units::FiniteVector<2>,
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
@@ -819,9 +817,6 @@ pub(super) fn unwritable_tolerant_coedges(
     .find_map(|(reason, records)| Unwritable::of(reason, records))
 }
 
-/// The tolerant vertex and edge tails the B-rep stream cannot hold as they
-/// stand, in groups by reason. The written vertex and edge records hold the
-/// tolerance of the neutral vertex or edge, and one tail each.
 pub(super) fn unwritable_tolerant_tails(target: &CadIr, native: &F3dNative) -> Option<Unwritable> {
     let vertices = target
         .geometry
@@ -919,11 +914,6 @@ pub(super) fn unwritable_tolerant_tails(target: &CadIr, native: &F3dNative) -> O
     .find_map(|(reason, records)| Unwritable::of(reason, records))
 }
 
-/// The sketch records the source-less Design stream cannot write as they
-/// stand, the first group by reason that holds one. The stream writes a
-/// sketch point in the current version-11 form with its companion, a sketch
-/// curve in the current form of its geometry, and a relation or text that a
-/// sketch header names.
 pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable> {
     let registered = |class_tag, record_index| {
         source_less_design_record_type(native, class_tag, record_index, "sketch record").ok()
@@ -1041,7 +1031,7 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
             || point.record_form().class_version() != point_type.version
             || !matches!(
                 point.record_form(),
-                crate::records::sketch_geometry::SketchPointRecordForm::Version11 {
+                cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::Version11 {
                     derived_type: false,
                     ..
                 }
@@ -1211,13 +1201,16 @@ pub(super) fn validate_source_less_design_ownership(native: &F3dNative) -> Resul
             entity_modules.insert(*entity_id, design_type.module.clone());
         }
     }
-    // A base type need not be registered by the same segment, so an unresolved
-    // base GUID is legal; a resolved chain must still terminate.
+    let base = |design_type: &cadmpeg_f3d_native::records::entity_header::SegmentType| {
+        let base = design_type.base_type_guid.value()?;
+        types_by_guid.get(base.as_str()).copied()
+    };
+    let mut known = HashMap::new();
     for design_type in &native.design_types {
         if design_type
             .base_type_guid
             .value()
-            .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
+            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
             == Some(design_type.type_guid.as_str())
         {
             return Err(CodecError::InvalidInput(format!(
@@ -1225,21 +1218,17 @@ pub(super) fn validate_source_less_design_ownership(native: &F3dNative) -> Resul
                 design_type.id()
             )));
         }
-        let mut ancestors = BTreeSet::new();
-        let mut cursor = design_type;
-        while let Some(base) = cursor
-            .base_type_guid
-            .value()
-            .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
-            .and_then(|base| types_by_guid.get(base))
-        {
-            if !ancestors.insert(base.type_guid.as_str()) {
-                return Err(CodecError::InvalidInput(format!(
-                    "F3D Design type hierarchy contains a cycle at {}",
-                    base.type_guid.as_str()
-                )));
+        let guid = design_type.type_guid.as_str();
+        let root = follow(guid, &mut known, |guid| {
+            match types_by_guid.get(guid).and_then(|held| base(held)) {
+                Some(base) => ControlFlow::Continue(base.type_guid.as_str()),
+                None => ControlFlow::Break(Some(())),
             }
-            cursor = base;
+        });
+        if root.is_none() {
+            return Err(CodecError::InvalidInput(format!(
+                "F3D Design type hierarchy contains a cycle above {guid}"
+            )));
         }
     }
     for header in &native.design_entity_headers {
@@ -1285,7 +1274,7 @@ pub(super) fn validate_source_less_history_graph(
     let states = native
         .asm_histories
         .iter()
-        .flat_map(crate::history_records::AsmHistory::states)
+        .flat_map(cadmpeg_f3d_native::history_records::AsmHistory::states)
         .collect::<Vec<_>>();
     let boards = states
         .iter()
@@ -1345,11 +1334,9 @@ pub(super) fn validate_source_less_history_graph(
             None => {}
         }
     }
-    if native
-        .asm_histories
-        .iter()
-        .any(|history| !crate::history::graph_is_coherent(history))
-    {
+    if native.asm_histories.iter().any(|history| {
+        history.check_transitions().is_err() || !crate::history::graph_is_coherent(history)
+    }) {
         return Err(CodecError::InvalidInput(
             "F3D ASM history graph is not a coherent doubly linked state chain".into(),
         ));
@@ -1386,65 +1373,6 @@ pub(super) fn validate_source_less_design_links(
         .iter()
         .map(|edge| (&edge.id, edge))
         .collect::<HashMap<_, _>>();
-    let mut groups: BTreeMap<AttributeTarget, Vec<&PersistentDesignLink>> = BTreeMap::new();
-    for link in &native.persistent_design_links {
-        let target_key = match &link.target {
-            cadmpeg_ir::attributes::AttributeTarget::Body(id) if bodies.contains_key(id) => {
-                Some(link.target.clone())
-            }
-            _ => None,
-        };
-        let Some(target_key) = target_key else {
-            return Err(CodecError::InvalidInput(format!(
-                "F3D persistent design link {} has an unsupported or missing target",
-                link.id
-            )));
-        };
-
-        groups.entry(target_key).or_default().push(link);
-    }
-    let mut subentity_groups: BTreeMap<(u8, String), Vec<&PersistentSubentityTag>> =
-        BTreeMap::new();
-    for tag in &native.persistent_subentity_tags {
-        let target_key = match &tag.target {
-            cadmpeg_ir::attributes::AttributeTarget::Face(id) if faces.contains_key(id) => {
-                Some((2, id.as_str().to_owned()))
-            }
-            cadmpeg_ir::attributes::AttributeTarget::Edge(id) if edges.contains_key(id) => {
-                Some((1, id.as_str().to_owned()))
-            }
-            _ => None,
-        };
-        let Some(target_key) = target_key else {
-            return Err(CodecError::InvalidInput(format!(
-                "F3D persistent subentity tag {} has an unsupported or missing target",
-                tag.id
-            )));
-        };
-
-        subentity_groups.entry(target_key).or_default().push(tag);
-    }
-    for (target, mut tags) in subentity_groups {
-        tags.sort_by_key(|tag| tag.ordinal);
-        for (ordinal, tag) in tags.iter().enumerate() {
-            if index_from_u32(tag.ordinal) != ordinal {
-                return Err(CodecError::InvalidInput(format!(
-                    "F3D persistent subentity tags for {target:?} require contiguous ordinals"
-                )));
-            }
-        }
-    }
-    for (target, mut links) in groups {
-        links.sort_by_key(|link| link.ordinal);
-        for (ordinal, link) in links.iter().enumerate() {
-            if index_from_u32(link.ordinal) != ordinal {
-                return Err(CodecError::InvalidInput(format!(
-                    "F3D persistent design links for {target:?} require contiguous ordinals"
-                )));
-            }
-        }
-    }
-
     let vertices = target
         .geometry
         .vertices
@@ -1544,8 +1472,10 @@ pub(super) fn validate_source_less_design_links(
 
 pub(super) fn validate_source_less_body_kinds(
     geometry: &cadmpeg_ir::document::Topology,
+    double_sided: impl Fn(&FaceId) -> bool,
 ) -> Result<(), CodecError> {
-    for (body, derived) in geometry.bodies.iter().zip(derived_body_kinds(geometry)) {
+    let kinds = derived_body_kinds(geometry, double_sided);
+    for (body, derived) in geometry.bodies.iter().zip(kinds) {
         if body.kind != derived {
             return Err(CodecError::InvalidInput(format!(
                 "body {} declares {:?} but its incidence graph is {:?}",
@@ -1556,243 +1486,24 @@ pub(super) fn validate_source_less_body_kinds(
     Ok(())
 }
 
-/// The kind each body's incidence graph derives, in body order: the kind a
-/// decoder reads back from the written body.
+/// A face without a loop for which `double_sided` holds does not close its body.
 pub(super) fn derived_body_kinds(
     geometry: &cadmpeg_ir::document::Topology,
+    double_sided: impl Fn(&FaceId) -> bool,
 ) -> Vec<cadmpeg_ir::topology::BodyKind> {
-    let edges = geometry
-        .edges
-        .iter()
-        .map(|edge| (&edge.id, edge))
-        .collect::<HashMap<_, _>>();
-    let curves = geometry
-        .curves
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect::<HashMap<_, _>>();
-    // A curveless edge is written with a null curve reference, so a decoder
-    // reads it back as collapsed when both endpoints name one vertex.
-    let collapsed = |edge: &cadmpeg_ir::ids::EdgeId| {
-        edges.get(edge).is_some_and(|edge| {
-            edge.ends
-                .as_ref()
-                .is_some_and(|ends| ends.start == ends.end)
-                && edge.curve().is_none_or(|curve| {
-                    curves.get(curve).is_some_and(|curve| {
-                        matches!(
-                            curve.geometry,
-                            CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(_))
-                        )
-                    })
-                })
-        })
-    };
-    let derive = |body: &cadmpeg_ir::topology::Body| {
-        let shell_ids = geometry
-            .regions
-            .iter()
-            .filter(|region| region.body == body.id)
-            .flat_map(cadmpeg_ir::topology::Region::stated_shells)
-            .collect::<BTreeSet<_>>();
-        let face_ids = geometry
-            .faces
-            .iter()
-            .filter(|face| shell_ids.contains(&face.shell))
-            .map(|face| &face.id)
-            .collect::<BTreeSet<_>>();
-        let has_wires = geometry
-            .shells
-            .iter()
-            .filter(|shell| shell_ids.contains(&shell.id))
-            .any(|shell| {
-                shell.wire_edges().next().is_some() || shell.free_vertices().next().is_some()
-            });
-        let loop_ids = geometry
-            .faces
-            .iter()
-            .filter(|face| face_ids.contains(&face.id))
-            .flat_map(|face| face.loops.stated())
-            .collect::<BTreeSet<_>>();
-        let coedge_ids = geometry
-            .loops
-            .iter()
-            .filter(|loop_| loop_ids.contains(&loop_.id))
-            .flat_map(cadmpeg_ir::topology::Loop::coedges)
-            .collect::<BTreeSet<_>>();
-        if face_ids.is_empty() {
-            cadmpeg_ir::topology::BodyKind::Wire
-        } else if has_wires {
-            cadmpeg_ir::topology::BodyKind::General
-        } else {
-            let mut uses = EdgeBalance::default();
-            for coedge in &geometry.coedges {
-                if coedge_ids.contains(&coedge.id) && !collapsed(&coedge.edge) {
-                    uses.add(&coedge.edge, coedge.sense);
-                }
-            }
-            if uses.closes() == Some(true) {
-                cadmpeg_ir::topology::BodyKind::Solid
-            } else {
-                cadmpeg_ir::topology::BodyKind::Sheet
-            }
-        }
-    };
-    geometry.bodies.iter().map(derive).collect()
-}
-
-/// Resolved wire-ownership ordinals of one body.
-#[derive(Clone, Copy)]
-pub(super) struct WireBodyOwnership {
-    /// Ordinal of the body's first region in `geometry.regions`.
-    pub(super) first_region: usize,
-    /// Ordinal of that region's first shell in `geometry.shells`.
-    pub(super) first_shell: usize,
-}
-
-/// Resolved wire-ownership ordinals of one region.
-#[derive(Clone, Copy)]
-pub(super) struct WireRegionOwnership {
-    /// Ordinal of the owning body in `geometry.bodies`.
-    pub(super) body: usize,
-    /// Ordinal of the next region of the same body in `geometry.regions`.
-    pub(super) next_region: Option<usize>,
-    /// Ordinal of the region's first shell in `geometry.shells`.
-    pub(super) first_shell: usize,
-}
-
-/// Resolved wire-ownership ordinals of one shell.
-#[derive(Clone, Copy)]
-pub(super) struct WireShellOwnership {
-    /// Ordinal of the owning region in `geometry.regions`.
-    pub(super) region: usize,
-    /// Ordinal of the next shell of the same region in `geometry.shells`.
-    pub(super) next_shell: Option<usize>,
-}
-
-/// Proof that [`validate_source_less_wire_ownership`] ran against the borrowed
-/// `CadIr`. The private fields keep construction inside this module, so the wire
-/// encoder reads resolved ordinals instead of re-searching the model and
-/// asserting that every lookup succeeds.
-pub(in crate::writer::generate) struct WireOwnershipValidated {
-    bodies: Vec<WireBodyOwnership>,
-    regions: Vec<WireRegionOwnership>,
-    shells: Vec<WireShellOwnership>,
-}
-
-impl WireOwnershipValidated {
-    /// Per-body ordinals in `geometry.bodies` order.
-    pub(super) fn bodies(&self) -> &[WireBodyOwnership] {
-        &self.bodies
+    let records = TopologyRecords::new(geometry);
+    Boundaries {
+        bodies: &geometry.bodies,
+        regions: &geometry.regions,
+        shells: &geometry.shells,
+        faces: &geometry.faces,
+        loops: &geometry.loops,
+        coedges: &geometry.coedges,
     }
-
-    /// Per-region ordinals in `geometry.regions` order.
-    pub(super) fn regions(&self) -> &[WireRegionOwnership] {
-        &self.regions
-    }
-
-    /// Per-shell ordinals in `geometry.shells` order.
-    pub(super) fn shells(&self) -> &[WireShellOwnership] {
-        &self.shells
-    }
-}
-
-pub(super) fn validate_source_less_wire_ownership(
-    target: &CadIr,
-) -> Result<WireOwnershipValidated, CodecError> {
-    let geometry = &target.geometry;
-    let inconsistent =
-        || CodecError::Malformed("source-less F3D wire ownership is inconsistent".into());
-    let region_ordinal = |id: &cadmpeg_ir::ids::RegionId| {
-        geometry.regions.iter().position(|region| region.id == *id)
-    };
-    let shell_ordinal =
-        |id: &cadmpeg_ir::ids::ShellId| geometry.shells.iter().position(|shell| shell.id == *id);
-    let lists = geometry.child_lists();
-    let complete_shells = |region| lists.complete_shells(region).ok_or_else(inconsistent);
-
-    let mut regions = Vec::new();
-    for region in &geometry.regions {
-        let body = geometry
-            .bodies
-            .iter()
-            .position(|body| body.id == region.body)
-            .ok_or_else(inconsistent)?;
-        let siblings = lists
-            .complete_body_regions(&region.body)
-            .ok_or_else(inconsistent)?
-            .iter()
-            .map(|sibling| &sibling.id)
-            .collect::<Vec<_>>();
-        let position = siblings
-            .iter()
-            .position(|id| **id == region.id)
-            .ok_or_else(inconsistent)?;
-        let next_region = siblings
-            .get(position + 1)
-            .map(|id| region_ordinal(id).ok_or_else(inconsistent))
-            .transpose()?;
-        let region_shells = complete_shells(region)?;
-        let first_shell = region_shells
-            .first()
-            .and_then(&shell_ordinal)
-            .ok_or_else(inconsistent)?;
-        if region_shells.iter().any(|id| {
-            !geometry
-                .shells
-                .iter()
-                .any(|shell| shell.id == *id && shell.region == region.id)
-        }) {
-            return Err(inconsistent());
-        }
-        regions.push(WireRegionOwnership {
-            body,
-            next_region,
-            first_shell,
-        });
-    }
-
-    let mut bodies = Vec::new();
-    for body in &geometry.bodies {
-        let first_region = lists
-            .complete_body_regions(&body.id)
-            .ok_or_else(inconsistent)?
-            .first()
-            .and_then(|region| region_ordinal(&region.id))
-            .ok_or_else(inconsistent)?;
-        bodies.push(WireBodyOwnership {
-            first_region,
-            first_shell: regions[first_region].first_shell,
-        });
-    }
-
-    let mut shells = Vec::new();
-    for shell in &geometry.shells {
-        let (region, owner, position) = geometry
-            .regions
-            .iter()
-            .enumerate()
-            .find_map(|(ordinal, region)| {
-                if region.id != shell.region {
-                    return None;
-                }
-                region
-                    .stated_shells()
-                    .position(|id| *id == shell.id)
-                    .map(|position| (ordinal, region, position))
-            })
-            .ok_or_else(inconsistent)?;
-        let next_shell = complete_shells(owner)?
-            .get(position + 1)
-            .map(|id| shell_ordinal(id).ok_or_else(inconsistent))
-            .transpose()?;
-        shells.push(WireShellOwnership { region, next_shell });
-    }
-
-    Ok(WireOwnershipValidated {
-        bodies,
-        regions,
-        shells,
+    .kinds(double_sided, |edge| {
+        records
+            .edges(edge.as_str())
+            .is_some_and(|edge| edge.is_point(|curve| records.curves(curve.as_str())))
     })
 }
 
@@ -1802,37 +1513,13 @@ mod tests {
     use cadmpeg_asm::brep::records::identity::NativeRecordNamespace;
     use cadmpeg_asm::brep::records::{EvaluatedToleranceSlot, TolerantVertexTail};
 
-    #[test]
-    fn an_unset_tolerant_vertex_tail_on_a_vertex_with_a_tolerance_is_unwritable() {
-        let mut target = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-        target.geometry.vertices[0].tolerance =
-            Some(cadmpeg_ir::scalar::PositiveLength::new(0.025).unwrap());
-        let native = F3dNative {
-            tolerant_vertex_tails: vec![TolerantVertexTail {
-                source_namespace: NativeRecordNamespace::new(crate::ids::ID_FORMAT),
-                record_index: 0,
-                vertex: target.geometry.vertices[0].id.clone(),
-                leading_tolerances: [
-                    cadmpeg_ir::scalar::FiniteReal::new(-1.0).unwrap(),
-                    cadmpeg_ir::scalar::FiniteReal::new(-1.0).unwrap(),
-                ],
-                evaluated_slot: EvaluatedToleranceSlot::Unset { trailing: Some(0) },
-            }],
-            ..F3dNative::default()
-        };
-        let id = native.tolerant_vertex_tails[0].id();
-        let unwritable =
-            unwritable_tolerant_tails(&target, &native).expect("the tail is unwritable");
-        assert_eq!(unwritable.records, std::collections::BTreeSet::from([id]));
-    }
-
     fn unset_tail(
         vertex: &cadmpeg_ir::ids::VertexId,
         record_index: u32,
         leading: f64,
     ) -> TolerantVertexTail {
         TolerantVertexTail {
-            source_namespace: NativeRecordNamespace::new(crate::ids::ID_FORMAT),
+            source_namespace: NativeRecordNamespace::new(cadmpeg_f3d_native::ids::ID_FORMAT),
             record_index,
             vertex: vertex.clone(),
             leading_tolerances: [

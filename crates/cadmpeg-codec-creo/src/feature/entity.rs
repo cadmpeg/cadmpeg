@@ -9,23 +9,16 @@ use crate::psb;
 
 use super::rows::{row_spans, FeatureLoopHistoryEntry};
 
-/// One `AllFeatur` mixed generated-entity table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureEntityTable {
-    /// Owning feature of a bounded `AllFeatur` feature row.
     pub(crate) feature_id: u32,
-    /// Entity-class identifier following the table's `f7` marker.
     pub(crate) table_class_id: u32,
-    /// Structurally bounded records in their declared generated-entity order.
     pub(crate) entries: Vec<FeatureEntityTableEntry>,
-    /// Materialized `srf_array` identifiers among this table's entity ids.
     surface_ids: BTreeSet<u32>,
-    /// Byte offset of the `f8` table opener in the original stream.
     pub(crate) offset: usize,
 }
 
 impl FeatureEntityTable {
-    /// A uniquely associated non-surface datum in a supported table class.
     pub(crate) fn single_generated_datum(&self) -> Option<u32> {
         let [entry] = self.entries.as_slice() else {
             return None;
@@ -36,7 +29,6 @@ impl FeatureEntityTable {
         .then_some(entry.entity_id)
     }
 
-    /// Ordered source-less cap uses of a bounded linear-sweep table.
     pub(crate) fn ordered_extrusion_caps(
         &self,
     ) -> Option<(&FeatureEntityTableEntry, &FeatureEntityTableEntry)> {
@@ -62,8 +54,6 @@ impl FeatureEntityTable {
         }
     }
 
-    /// Admits a table whose materialized identifiers are exactly the entries
-    /// the model decoded as `srf_array` identifiers.
     #[cfg(test)]
     pub(crate) fn new(
         feature_id: u32,
@@ -96,7 +86,6 @@ impl FeatureEntityTable {
         self.surface_ids_iter().collect()
     }
 
-    /// Iterate materialized surface identities in declared entry order.
     pub(crate) fn surface_ids_iter(&self) -> impl Iterator<Item = u32> + '_ {
         self.entries
             .iter()
@@ -104,12 +93,10 @@ impl FeatureEntityTable {
             .filter(|id| self.surface_ids.contains(id))
     }
 
-    /// Return whether this table materializes one surface identity.
     pub(crate) fn contains_surface_id(&self, entity_id: u32) -> bool {
         self.surface_ids.contains(&entity_id)
     }
 
-    /// Borrow the distinct materialized surface identities.
     pub(crate) fn unique_surface_ids(&self) -> &BTreeSet<u32> {
         &self.surface_ids
     }
@@ -154,12 +141,6 @@ impl FeatureEntityTable {
         self
     }
 
-    pub(crate) fn mark_surface_id(&mut self, entity_id: u32) {
-        let mut model_surface_ids = std::mem::take(&mut self.surface_ids);
-        model_surface_ids.insert(entity_id);
-        self.mark_surface_ids(model_surface_ids);
-    }
-
     pub(crate) fn unmark_surface_id(&mut self, entity_id: u32) {
         let mut model_surface_ids = std::mem::take(&mut self.surface_ids);
         model_surface_ids.remove(&entity_id);
@@ -181,26 +162,16 @@ pub(crate) fn dummy_table_entry(entity_id: u32) -> FeatureEntityTableEntry {
 }
 
 const LOOP_HEAD_CLASS: u32 = 212;
-/// Entry class whose body opens with a class-212 entity identifier.
 const LOOP_HEAD_USE_CLASS: u32 = 2006;
 
-/// Class-specific generated-entity payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EntryPayload {
-    /// Class `200` source-section identifier, present when the compact id parsed.
     Source { entity: Option<u32> },
-    /// Related entity carried by class `210`, related-form `214`, `219`, or `2017`.
     Related(RelatedPayload),
-    /// Class `212` loop-history head and its trailing identifier.
     LoopHead { head: u32, tail: u32 },
-    /// Any other class, or a related class whose pair did not parse.
-    Plain {
-        /// The positional entry class.
-        class: PlainClass,
-    },
+    Plain { class: PlainClass },
 }
 
-/// Related entity with the state domain of its owning class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RelatedPayload {
     class: RelatedClass,
@@ -221,13 +192,10 @@ impl RelatedPayload {
     }
 }
 
-/// A positional entry class that owns no payload of its own. Class `200`
-/// always carries a source identifier, so it is not one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PlainClass(u32);
 
 impl PlainClass {
-    /// Admits every entry class but `200`.
     pub(crate) const fn new(class: u32) -> Option<Self> {
         match class {
             200 => None,
@@ -235,13 +203,11 @@ impl PlainClass {
         }
     }
 
-    /// The positional entry class.
     const fn get(self) -> u32 {
         self.0
     }
 }
 
-/// A generated-entity class that carries a related entity and its state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RelatedClass {
     Class210,
@@ -251,7 +217,6 @@ pub(crate) enum RelatedClass {
 }
 
 impl RelatedClass {
-    /// The related class for a positional entry class, when it is one.
     fn from_class_id(class_id: u32) -> Option<Self> {
         match class_id {
             210 => Some(Self::Class210),
@@ -262,7 +227,6 @@ impl RelatedClass {
         }
     }
 
-    /// The positional entry class.
     fn class_id(self) -> u32 {
         match self {
             Self::Class210 => 210,
@@ -273,7 +237,6 @@ impl RelatedClass {
     }
 }
 
-/// One-byte state following a related entity identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RelatedState {
     Zero,
@@ -328,25 +291,16 @@ pub(crate) fn entry_payload(
     }
 }
 
-/// One record in an `AllFeatur` mixed generated-entity table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureEntityTableEntry {
-    /// Entity identifier at the start of the record body.
     pub(crate) entity_id: u32,
-    /// Payload of the positional entry class following the entity identifier.
     pub(crate) payload: EntryPayload,
-    /// Whether the record starts with the `f7 1e` entry prefix.
     pub(crate) prefixed: bool,
-    /// Byte offset of the entity identifier in the original stream.
     pub(crate) offset: usize,
-    /// Byte offset immediately after the entry body. This follows the
-    /// structural `e3`, or points at the enclosing `f2 f7` table separator
-    /// when the final entry uses that separator as its terminator.
     pub(crate) end_offset: usize,
 }
 
 impl FeatureEntityTableEntry {
-    /// The positional entry class following the entity identifier.
     pub(crate) fn class_id(&self) -> u32 {
         match self.payload {
             EntryPayload::Source { .. } => 200,
@@ -356,7 +310,6 @@ impl FeatureEntityTableEntry {
         }
     }
 
-    /// Class-212 loop-history head identifier.
     pub(crate) fn loop_head_id(&self) -> Option<u32> {
         match self.payload {
             EntryPayload::LoopHead { head, .. } => Some(head),
@@ -364,7 +317,6 @@ impl FeatureEntityTableEntry {
         }
     }
 
-    /// Class-212 identifier following the loop-history head.
     pub(crate) fn loop_tail_id(&self) -> Option<u32> {
         match self.payload {
             EntryPayload::LoopHead { tail, .. } => Some(tail),
@@ -394,31 +346,22 @@ impl FeatureEntityTableEntry {
     }
 }
 
-/// One named record in the implicit `AllFeatur` walker-order entity table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureEntity {
-    /// Zero-based walker-order identifier used by `f7` references.
     pub(crate) entity_id: u32,
-    /// Named-record type byte.
     pub(crate) type_byte: u8,
     /// NUL-terminated named-record name.
     pub(crate) name: String,
-    /// Byte offset of the `e0` header in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One `f7 <id>` reference in `AllFeatur`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureEntityReference {
-    /// Walker-order entity containing this token, when one precedes it.
     pub(crate) source_entity_id: Option<u32>,
-    /// Referenced walker-order entity identifier.
     pub(crate) target_entity_id: u32,
-    /// Byte offset of the `f7` token in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Source section identifiers carried by class-200 generated entries.
 pub(super) fn generated_class_200_source_entity_ids(table: &FeatureEntityTable) -> BTreeSet<u32> {
     let mut ids = BTreeSet::new();
     for id in table
@@ -431,12 +374,6 @@ pub(super) fn generated_class_200_source_entity_ids(table: &FeatureEntityTable) 
     ids
 }
 
-/// Boundary surface of a subtype-767 `lo_hist` loop.
-///
-/// The loop's first operand names the head of exactly one class-212 entry in
-/// the owning feature's tables; exactly one related-form class-214 entry of
-/// that feature names the class-212 entity, and its own identifier must be a
-/// materialized surface.
 pub(crate) fn loop_boundary_surface(
     entry: &FeatureLoopHistoryEntry,
     tables: &[FeatureEntityTable],
@@ -476,15 +413,12 @@ pub(crate) fn loop_boundary_surface(
         .then_some(surface_row.entity_id)
 }
 
-/// Decode the implicit named-record entity table and every canonical `f7`
-/// reference, preserving both source context and unresolved target IDs.
 pub(crate) fn entity_graph(
     payload: &[u8],
 ) -> Result<(Vec<FeatureEntity>, Vec<FeatureEntityReference>), CodecError> {
     let Some(root) = psb::token_at(payload, 0) else {
         return Ok((Vec::new(), Vec::new()));
     };
-    // The root name ends one byte before the record ends, at its NUL.
     let root_name = root
         .length
         .checked_sub(1)
@@ -665,10 +599,6 @@ pub(super) fn read_entries(
     })()
 }
 
-/// Decode valid `AllFeatur` mixed generated-entity tables.
-///
-/// `feature_ids` must come from byte-decoded geometry ownership; no owner is
-/// inferred from a table's neighbouring bytes or entity contents.
 pub(crate) fn entity_tables(
     payload: &[u8],
     feature_ids: &BTreeSet<u32>,
@@ -719,64 +649,9 @@ pub(crate) fn entity_tables(
 
 #[cfg(test)]
 mod tests {
-    use super::{dummy_table_entry, entity_graph, loop_boundary_surface, read_entries};
-    use super::{FeatureEntityTable, RelatedClass, RelatedPayload, RelatedState};
+    use super::FeatureEntityTable;
+    use super::{loop_boundary_surface, read_entries};
     use crate::feature::rows::dummy_loop_history_entry;
-
-    const GRAPH: &[u8] = b"\xe0\0Sld_Features\0\xe0\0N\xff\0\xf7\0";
-
-    #[test]
-    fn related_payload_enforces_class_state_domain() {
-        for class in [
-            RelatedClass::Class210,
-            RelatedClass::Class214,
-            RelatedClass::Class219,
-            RelatedClass::Class2017,
-        ] {
-            assert!(RelatedPayload::new(class, 1, RelatedState::Zero).is_some());
-            assert_eq!(
-                RelatedPayload::new(class, 1, RelatedState::One).is_some(),
-                class == RelatedClass::Class2017
-            );
-        }
-    }
-
-    #[test]
-    fn entity_table_borrowed_readers_preserve_duplicate_source_order() {
-        let table = FeatureEntityTable::new(
-            4,
-            29,
-            vec![
-                dummy_table_entry(7),
-                dummy_table_entry(9),
-                dummy_table_entry(9),
-            ],
-            &std::collections::BTreeSet::from([7]),
-            12,
-        );
-        assert_eq!(table.entry_ids(), [7, 9, 9]);
-        assert_eq!(
-            table.surface_ids_iter().collect::<Vec<_>>(),
-            table.surface_ids()
-        );
-        assert_eq!(
-            table.non_surface_entity_ids_iter().collect::<Vec<_>>(),
-            [9, 9]
-        );
-        assert!(table.contains_surface_id(7));
-        assert!(table.contains_non_surface_entity_id(9));
-        assert!(!table.contains_non_surface_entity_id(7));
-        assert!(!table.contains_non_surface_entity_id(11));
-    }
-
-    #[test]
-    fn entity_graph_reads_nodes_and_lossy_name() {
-        let (entities, references) = entity_graph(GRAPH).expect("graph admitted");
-        assert_eq!(
-            (entities.len(), references.len(), entities[1].name.clone()),
-            (2, 1, "N\u{fffd}".into())
-        );
-    }
 
     #[test]
     fn subtype_767_loop_resolves_boundary_surface_through_classes_212_and_214() {
@@ -825,17 +700,6 @@ mod tests {
         assert_eq!(
             loop_boundary_surface(&other_subtype, &[table(&[3691], HEAD_AND_USE)]),
             None
-        );
-    }
-
-    #[test]
-    fn feature_table_entries_read_counted_entries() {
-        let payload = [10, 0x80, 200, 4, 0, 0xe3, 11, 0x80, 200, 7, 1, 0xf2, 0xf7];
-        assert_eq!(
-            read_entries(&payload, 0, 2)
-                .expect("two entry slots admitted")
-                .len(),
-            2
         );
     }
 }

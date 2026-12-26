@@ -6,14 +6,9 @@ use super::{
     PATTERN_INSTANCE_LIMIT, PMARK,
 };
 
-/// Bytes between a mirror stock's scale and its identifier pairs with one identifier in their
-/// list.
 const MIRROR_STOCK_IDS: usize = 56;
-/// Where the count of that identifier list stands in those bytes.
 const MIRROR_STOCK_ID_COUNT_AT: usize = 28;
-/// The zero bytes after that identifier list.
 const MIRROR_STOCK_IDS_TAIL: usize = 20;
-/// The most identifiers in that list.
 const MIRROR_STOCK_ID_COUNT: usize = 16;
 
 /// The bytes between a mirror stock's scale and its identifier pairs: 28 bytes, a u32 count,
@@ -41,15 +36,12 @@ pub(super) fn mirror_stock_ids_len(r: &Reader<'_>) -> Res<usize> {
 /// a block framed by the next named object follows.
 /// The zero bytes before a mirror stock's references to its source features.
 const MIRROR_STOCK_REFS_LEAD: usize = 6;
-/// The bytes after a mirror stock's flags, zero but for a byte at [`MIRROR_STOCK_LINK_AT`].
 const MIRROR_STOCK_ZEROS: usize = 36;
-/// Where the byte (`0` or `1`) in a mirror stock's 36 bytes stands.
 const MIRROR_STOCK_LINK_AT: usize = 26;
 
 pub(crate) fn mirrorstock(r: &mut Reader<'_>) -> Res<V> {
     let mut n = feature(r, "moMirrorStock_c")?;
     if r.p == r.len() {
-        // The feature's block reaches the stream's end: no head or fields follow.
         return Ok(n);
     }
     let hd = bodyhead(r, "moMirrorStock_c")?;

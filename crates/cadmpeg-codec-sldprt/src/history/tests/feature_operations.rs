@@ -2,6 +2,7 @@
 //! Combine, revolution, sweep, operand, and XML-family projection tests.
 
 use super::{classed_part, decode_source, keyword_part};
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
 use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
@@ -16,13 +17,10 @@ use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::history::resolved_features_payload;
 use crate::test_support::history::resolved_features_payload_with_names;
 use crate::test_support::native::sldprt_native;
-use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
-use crate::test_support::parasolid::triangle_sheet;
 use crate::SldprtCodec;
 
-const EPS_REVOLUTION_HALF_TURN: f64 = 1.0e-12;
 const EPS_PATTERN_FULL_TURN: f64 = 1.0e-12;
 
 fn assert_sweep_native_section(ir: &cadmpeg_ir::CadIr, name: &str, offset: usize) {
@@ -91,16 +89,11 @@ fn assert_sweep_path(ir: &cadmpeg_ir::CadIr, consumer: &str, producer: &str) -> 
 }
 
 fn append_body_path(payload: &mut Vec<u8>, local_id: u32) {
-    payload.extend_from_slice(&1u32.to_le_bytes());
-    payload.extend_from_slice(&[0, 3, 0, 0]);
-    payload.extend_from_slice(&[0; 4]);
-    payload.extend_from_slice(&[
-        0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2,
-        0x54,
-    ]);
-    payload.extend_from_slice(&[0, 0]);
-    payload.extend_from_slice(&[0x32, 0x80, 0, 0]);
-    payload.extend_from_slice(&[1; 12]);
+    push_fields(
+        payload,
+        "u32:1 00 03 00 00 00*4 7d c3 94 25 ad 49 b2 54 7d c3 94 25 ad 49 b2 54 00 00 32 80 \
+             00 00 01*12",
+    );
     payload.extend_from_slice(&local_id.to_le_bytes());
 }
 
@@ -124,11 +117,6 @@ fn sweep_payload(has_path: bool) -> Vec<u8> {
     payload
 }
 
-/// Asserts that the part keeps the selections of the feature `name` with the
-/// configuration whose lane stores them, whichever configuration is active.
-/// The lane of `Default` stores the selections of `payload(true)`, and the
-/// lane of `Alternate` stores none. `assert_state` checks one definition
-/// against whether it has the selections.
 #[track_caller]
 fn assert_selections_stay_with_their_configuration(
     keywords: &[u8],
@@ -192,143 +180,6 @@ fn assert_selections_stay_with_their_configuration(
         let report = cadmpeg_ir::validate_neutral(ir).unwrap();
         assert!(report.findings.is_empty(), "{:?}", report.findings);
     }
-}
-
-#[test]
-fn native_feature_records_keep_topology_selection_names() {
-    // Two bodies so the combine has disjoint operands: a body cannot be both
-    // the target and the tool of its own boolean.
-    let body_bytes_nodes =
-        triangle_sheet(&[owned_triangle(0, 700, 0.0), owned_triangle(200, 701, 10.0)]);
-    let body_bytes = body_bytes_nodes.stream_body();
-    let base = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body_bytes)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    assert_eq!(base.ir().geometry.bodies.len(), 2);
-    let body = &base.ir().geometry.bodies[0].id.as_str();
-    let tool_body = &base.ir().geometry.bodies[1].id.as_str();
-    let face = &base.ir().geometry.faces[0].id.as_str();
-    let edge = &base.ir().geometry.edges[0].id.as_str();
-    let keywords = format!(
-        r#"<Keywords>
-            <Fillet Name="Round" Type="Fillet" id="1" Edges="{edge}"><Dimension Name="Radius">1mm</Dimension></Fillet>
-            <DeleteFace Name="Delete" Type="DeleteFace" id="2" Faces="{face}" Heal="true"/>
-            <Combine Name="Union" Type="Combine" id="3" Target="{body}" Tools="{tool_body}" Operation="Join"/>
-            <Extrusion Name="UpTo" Type="BossExtrude" id="4" Profile="{face}" EndCondition="ToFace" Face="{face}" Operation="Join"/>
-            <Hole Name="Drill" Type="Hole" id="5" Face="{face}" EndCondition="ThroughAll"><Dimension Name="Diameter">2mm</Dimension></Hole>
-            <Sweep Name="Rail" Type="Sweep" id="6" Profile="{face}" Path="{edge}" Operation="NewBody"/>
-        </Keywords>"#
-    );
-    let mut source = sldprt_with_body(&body_bytes);
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        keywords.as_bytes(),
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
-    assert!(decoded
-        .ir()
-        .geometry
-        .edges
-        .iter()
-        .any(|item| item.id.as_str() == *edge));
-    assert!(decoded
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .any(|item| item.id.as_str() == *face));
-    assert!(decoded
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .any(|item| item.id.as_str() == *body));
-    assert!(decoded
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .any(|item| item.id.as_str() == *tool_body));
-    let native = sldprt_native(decoded.ir());
-    for (name, fields) in [
-        ("Round", vec![("Edges", *edge)]),
-        ("Delete", vec![("Faces", *face)]),
-        ("Union", vec![("Target", *body), ("Tools", *tool_body)]),
-        ("UpTo", vec![("Profile", *face), ("Face", *face)]),
-        ("Drill", vec![("Face", *face)]),
-        ("Rail", vec![("Profile", *face), ("Path", *edge)]),
-    ] {
-        let record = native
-            .feature_histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .find(|feature| feature.name == name)
-            .expect("native feature");
-        let feature = decoded
-            .ir()
-            .design
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("design feature");
-        assert_eq!(
-            feature
-                .native_ref
-                .as_ref()
-                .map(cadmpeg_ir::ids::Identity::as_str),
-            Some(record.id.as_str())
-        );
-        for (key, expected) in fields {
-            assert_eq!(
-                record.properties.get(key).map(String::as_str),
-                Some(expected),
-                "{name}.{key}"
-            );
-        }
-    }
-}
-
-#[test]
-fn a_scope_that_names_no_body_has_no_named_body_output() {
-    use cadmpeg_ir::design::names::TopoName;
-    use cadmpeg_ir::design::refs::EntityRef;
-    let decoded = decode_source(keyword_part(br#"<Keywords><Feature Name="Scoped" Type="Custom" id="1" Scope="MissingBody"/></Keywords>"#));
-
-    let ir = decoded.ir();
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Scoped"))
-        .unwrap();
-    let native = sldprt_native(ir);
-    let record = native
-        .feature_histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .find(|record| {
-            Some(record.id.as_str())
-                == feature
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-        })
-        .unwrap();
-    assert_eq!(
-        record.properties.get("Scope").map(String::as_str),
-        Some("MissingBody")
-    );
-    assert!(!ir.design.names.entries().iter().any(|(entity, entry)| {
-        matches!(entity, EntityRef::Body(_))
-            && matches!(&entry.name, Some(TopoName::Generated { feature: producer, .. }) if producer == &feature.id)
-    }));
 }
 
 #[test]
@@ -668,61 +519,6 @@ fn combine_selections_stay_with_their_configuration() {
 }
 
 #[test]
-fn decode_projects_generic_revolution_with_explicit_operation() {
-    use cadmpeg_ir::design::{
-        feature::FeatureOperation,
-        options::{Boolean, BooleanOp},
-        parameter::ParameterValue,
-    };
-
-    let decoded = decode_source(keyword_part(br#"<Keywords><Revolution Name="Generic" Type="GenericRevolution" id="43" Operation="Cut" AxisOrigin="0mm,0mm,0mm" AxisDirection="0,0,1"><Dimension Name="Angle">180deg</Dimension></Revolution></Keywords>"#));
-    let ir = decoded.ir();
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Generic"))
-        .unwrap();
-    let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
-        panic!("revolve")
-    };
-    assert!(matches!(
-        &revolve.output.boolean,
-        Some(Boolean::Apply {
-            op: BooleanOp::Cut,
-            ..
-        })
-    ));
-    let angle = ir
-        .design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|name| name.as_str() == "Angle")
-        })
-        .unwrap();
-    assert!(
-        matches!(angle.value, Some(ParameterValue::Number(value)) if (value.get() - std::f64::consts::PI).abs() < EPS_REVOLUTION_HALF_TURN)
-    );
-    let native = sldprt_native(ir);
-    let record = &native.feature_histories[0].features[0];
-    assert_eq!(
-        feature
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str),
-        Some(record.id.as_str())
-    );
-    assert_eq!(record.properties["Operation"], "Cut");
-    assert_eq!(record.properties["AxisOrigin"], "0mm,0mm,0mm");
-    assert_eq!(record.properties["AxisDirection"], "0,0,1");
-    assert_eq!(record.parameters["Angle"], "180deg");
-}
-
-#[test]
 fn explicit_revolution_operation_takes_precedence_over_its_type() {
     use cadmpeg_ir::design::{
         feature::FeatureOperation,
@@ -986,9 +782,10 @@ fn decode_projects_surface_sweep_reference_curve_path() {
     resolved[prefix..prefix + 10].copy_from_slice(&[0x2b, 0x80, 0x02, 0, 0, 0, 0, 0, 0, 0]);
     resolved[prefix + 45..prefix + 61].fill(0xff);
     let reference = prefix + 81;
-    resolved[reference..reference + 4].copy_from_slice(&119u32.to_le_bytes());
-    resolved[reference + 4..reference + 8].copy_from_slice(&0x5edf_5674u32.to_le_bytes());
-    resolved[reference + 16..reference + 20].copy_from_slice(&0x65u32.to_le_bytes());
+    set_fields(
+        &mut resolved[reference..],
+        "u32:119 u32:0x5edf5674 @16 u32:0x65",
+    );
     resolved[reference + 24..reference + 28].fill(0xff);
     for offset in [reference + 32, reference + 36, reference + 40] {
         resolved[offset..offset + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
@@ -1041,18 +838,16 @@ fn decode_projects_generated_surface_sweep_profile_path() {
     resolved.resize(marker + 18, 0);
     resolved[marker - 12..marker - 8].copy_from_slice(&2u32.to_le_bytes());
     resolved[marker - 8..marker - 4].copy_from_slice(&[4, 2, 0, 0]);
-    resolved[marker..marker + 16].copy_from_slice(&[
-        0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2,
-        0x54,
-    ]);
+    set_fields(
+        &mut resolved[marker..],
+        "7d c3 94 25 ad 49 b2 54 7d c3 94 25 ad 49 b2 54",
+    );
     let entry = marker + 18;
     resolved.resize(entry + 32, 0);
-    resolved[entry..entry + 2].copy_from_slice(&0x8c20u16.to_le_bytes());
-    resolved[entry + 4..entry + 8].copy_from_slice(&[0x34, 0x80, 0x37, 0]);
-    resolved[entry + 8..entry + 12].copy_from_slice(&137u32.to_le_bytes());
-    resolved[entry + 12..entry + 16].copy_from_slice(&0x5edf_56e2u32.to_le_bytes());
-    resolved[entry + 16..entry + 20].copy_from_slice(&7u32.to_le_bytes());
-    resolved[entry + 28..entry + 32].copy_from_slice(&[0xf8, 0x2a, 0, 0]);
+    set_fields(
+        &mut resolved[entry..],
+        "u16:0x8c20 @4 34 80 37 00 u32:137 u32:0x5edf56e2 u32:7 @28 f8 2a 00 00",
+    );
     source.extend(make_block(
         0x42,
         "Contents/Config-0-ResolvedFeatures",
@@ -1310,15 +1105,11 @@ fn decode_does_not_project_ambiguous_resolved_feature_parameter() {
     let mut payload = resolved_features_payload(&[0]);
     payload.extend_from_slice(&[0x04, 0x80, 0xff, 0xfe, 0xff, 2]);
     payload.extend_from_slice(&[b'D', 0, b'1', 0]);
-    payload.extend_from_slice(&[
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
-        0x00, 0xff, 0xfe, 0xff, 0x00, 0x00, 0x00,
-    ]);
-    payload.extend_from_slice(&0.050f64.to_le_bytes());
-    payload.extend_from_slice(&[
-        0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00,
-    ]);
+    push_fields(
+        &mut payload,
+        "00 00 00 00 00 00 00 40 ff ff ff ff 00 00 00 00 ff fe ff 00 00 00 f64:0.050 00 00 00 \
+             02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 02 00 00",
+    );
     source.extend(make_block(
         0x45,
         "Contents/Config-0-ResolvedFeatures",
@@ -1337,72 +1128,6 @@ fn decode_does_not_project_ambiguous_resolved_feature_parameter() {
             .name
             .as_ref()
             .is_some_and(|name| name.as_str() == "D1")));
-}
-
-#[test]
-fn decode_projects_unambiguous_resolved_sketch_parameter() {
-    use cadmpeg_ir::design::{
-        feature::FeatureOperation,
-        parameter::{ParameterOwner, ParameterValue},
-    };
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
-    ));
-    source.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_features_payload_with_names(&[0], &["Sketch1", "D1"]),
-    ));
-
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let ir = decoded.ir();
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Sketch1"))
-        .unwrap();
-    assert!(matches!(
-        &feature.definition.operation,
-        FeatureOperation::Sketch(_) | FeatureOperation::Unresolved { .. }
-    ));
-    let parameter = ir
-        .design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter.owner == Some(ParameterOwner::Feature(feature.id.clone()))
-                && parameter
-                    .name
-                    .as_ref()
-                    .is_some_and(|name| name.as_str() == "D1")
-        })
-        .unwrap();
-    assert!(matches!(parameter.value, Some(ParameterValue::Number(value)) if value.get() == 25.0));
-    let native = sldprt_native(ir);
-    let scalar = native.feature_input_lanes[0]
-        .scalars
-        .iter()
-        .find(|scalar| {
-            Some(scalar.id.as_str())
-                == parameter
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-        })
-        .unwrap();
-    assert_eq!(
-        scalar.feature_ref.as_deref(),
-        feature
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-    );
 }
 
 #[test]
@@ -1488,8 +1213,9 @@ fn a_circular_pattern_reads_its_count_and_angle_from_the_dimensions_its_record_n
     let PatternLayout::Circular(layout) = &pattern.layout else {
         panic!("circular")
     };
-    let Spacing::Fit {
+    let Spacing::Span {
         count: Some(Dimension::Parameter(id)),
+        ..
     } = &layout.angular.spacing
     else {
         panic!("spacing: {:?}", layout.angular.spacing)

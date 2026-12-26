@@ -11,157 +11,27 @@ use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::flange::{Flange, FlangeKind};
-use super::operands::{self, boolean, enumeration, same, sheet, PlateForm};
+use super::operands::{self, same, Controls, PlateForm};
 use super::projection::{self, Members};
-use super::refusal::{require, PlateRefusal, Refuse};
+use super::refusal::{require, PlateError, PlateRefusal, Refuse};
 use super::style::Style;
 use super::SheetMetalProperty;
+use crate::feature::edge_selection::historical;
 use crate::feature::operation::operands::PlateSide;
 use crate::feature::result::FeatureResult;
 use crate::feature::{
-    length_reference, resolve_property, FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily,
-    PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
-    ProjectionIndex,
+    length_reference, resolve_property, FeatureInventory, PmDcFeature, PmDcFeatureLabel,
+    PmDcFeatureProperty, PmDcFeaturePropertyKind, ProjectionIndex,
 };
 use crate::pmdc::PmDcReference;
 
 pub(in crate::feature) mod attachment;
 
-/// Largest deviation of the travel direction from the profile-plane normal.
 const EPS_TRAVEL_NORMAL: f64 = 1.0e-10;
-/// Millimetres in one internal centimetre.
 const INTERNAL_CM_TO_MM: f64 = 10.0;
 
-/// Plate slots that the contour form requires null.
 const RESERVED_SLOTS: [usize; 3] = [5, 6, 14];
-/// Plate slots and the bend slots that repeat them.
-const BEND_SHARED: [(usize, usize); 5] = [(7, 0), (4, 3), (10, 4), (11, 7), (15, 9)];
-/// Plate slots and the corner slots that repeat them.
 const CORNER_SHARED: [(usize, usize); 4] = [(9, 0), (12, 3), (0, 4), (15, 6)];
-
-/// The first admission check that a contour flange fails.
-///
-/// The variants appear in the order the projection evaluates them. The kebab
-/// string of each variant is the pinned `detail` of the loss note.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum ContourRefusal {
-    /// The label participants and children are not one planar sketch and the
-    /// plate, bend, and corner records in that order.
-    Members,
-    /// The participant sketch has no neutral placement.
-    ProfileSketch,
-    /// The plate has no unique sheet-metal style record in its segment.
-    Style,
-    /// The plate does not have the 17-property form.
-    PropertyCount,
-    /// The style and the plate come from different save-version majors.
-    StyleVersion,
-    /// A reserved operand or an unresolved attachment list blocks projection.
-    ReservedSlot,
-    /// Slot 12 selects this many input edges.
-    EdgeAttached(usize),
-    /// Slot 16 is not the new-body part operation `(5, 1)`.
-    PartOperation,
-    /// Slot 0 is not the plate profile selection with value 0.
-    ProfileSelection,
-    /// Slot 7 is not an empty edge collection.
-    EdgeCollection,
-    /// Slot 8 is not a feature-dimension list.
-    FeatureDimensions,
-    /// Slot 9 is not a well-formed corner control.
-    CornerControl,
-    /// Slot 13 is not the plate scalar 0.
-    PlateControl,
-    /// Slot 4 is not a contour attachment control.
-    AttachmentControl,
-    /// An attachment Boolean is not false.
-    AttachmentBoolean,
-    /// The attachment modes are not the enumerations `(9, 1)` and `(9, 4)`.
-    AttachmentMode,
-    /// The attachment state bytes are not `[1, 1, 1]` or the final byte is not 0.
-    AttachmentStates,
-    /// The extension is not the state-10 record that repeats the attachment operands.
-    AttachmentExtension,
-    /// The first attachment direction is not slot 1, or the second is not a
-    /// stored direction.
-    AttachmentDirection,
-    /// Slot 2 is not the plate-side enumeration `(2, 0)` or `(2, 1)`.
-    Side,
-    /// Slot 1 is not a stored direction.
-    Direction,
-    /// Slot 1 is not along the profile-plane normal.
-    TravelDirection,
-    /// Slot 10 is not a relief record that repeats the attachment operands.
-    Relief,
-    /// Slot 11 is not a transition record with the style form.
-    Transition,
-    /// A relief or transition length does not resolve.
-    Length,
-    /// Slot 3 is not a positive travel length.
-    Distance,
-    /// The attachment thickness is not a positive length.
-    Thickness,
-    /// The attachment radius is not a nonnegative length.
-    Radius,
-    /// The bend does not repeat the plate operands.
-    Bend,
-    /// The corner does not repeat the plate operands.
-    Corner,
-    /// The named edges of the slot-0 wire do not select an open chain of
-    /// curves of the participant sketch.
-    Profile,
-    /// The slot-15 result collection does not resolve to one new body.
-    Result,
-}
-
-impl ContourRefusal {
-    /// The pinned kebab string of this refusal.
-    pub(crate) const fn detail(self) -> &'static str {
-        match self {
-            Self::Members => "members",
-            Self::ProfileSketch => "profile-sketch",
-            Self::Style => "style",
-            Self::PropertyCount => "property-count",
-            Self::StyleVersion => "style-version",
-            Self::ReservedSlot => "reserved-slot",
-            Self::EdgeAttached(_) => "edge-attached",
-            Self::PartOperation => "part-operation",
-            Self::ProfileSelection => "profile-selection",
-            Self::EdgeCollection => "edge-collection",
-            Self::FeatureDimensions => "feature-dimensions",
-            Self::CornerControl => "corner-control",
-            Self::PlateControl => "plate-control",
-            Self::AttachmentControl => "attachment-control",
-            Self::AttachmentBoolean => "attachment-boolean",
-            Self::AttachmentMode => "attachment-mode",
-            Self::AttachmentStates => "attachment-states",
-            Self::AttachmentExtension => "attachment-extension",
-            Self::AttachmentDirection => "attachment-direction",
-            Self::Side => "side",
-            Self::Direction => "direction",
-            Self::TravelDirection => "travel-direction",
-            Self::Relief => "relief",
-            Self::Transition => "transition",
-            Self::Length => "length",
-            Self::Distance => "distance",
-            Self::Thickness => "thickness",
-            Self::Radius => "radius",
-            Self::Bend => "bend",
-            Self::Corner => "corner",
-            Self::Profile => "profile",
-            Self::Result => "result",
-        }
-    }
-
-    /// The contour refusal for a failed shared relief or transition check.
-    const fn from_operand(refusal: PlateRefusal) -> Self {
-        match refusal {
-            PlateRefusal::Relief => Self::Relief,
-            PlateRefusal::Transition => Self::Transition,
-            _ => Self::Length,
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct AttachmentEdges {
@@ -188,7 +58,6 @@ pub(crate) struct AttachmentEdge {
     pub(crate) revision: Option<i64>,
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_attachment_state,
     crate::feature::history_states::StateRef,
@@ -202,55 +71,21 @@ fn attachment_edges<'a>(
     resolve: impl Fn(PmDcReference, u32) -> Option<i64>,
 ) -> Option<AttachmentEdges> {
     let selection = *plate.properties.references().get(12)?;
-    let PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::SheetMetalAttachmentSelections,
-        items,
-    } = &property(selection)?.kind
-    else {
-        return None;
-    };
     let mut edges = Vec::new();
     let mut sources = HashSet::new();
     let mut owners = HashSet::new();
-    for wrapper in items.references() {
-        let SheetMetalProperty::EdgeSelection { edges: collection } = sheet(property(*wrapper)?)?
-        else {
-            return None;
-        };
-        let PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::EdgeCollection,
-            items,
-        } = &property(*collection)?.kind
-        else {
-            return None;
-        };
-        if items.references().is_empty() {
-            return None;
-        }
-        for item in items.references() {
-            let PmDcFeaturePropertyKind::EdgeItem {
-                index_references,
-                index_reference_value: -1,
-                value: 0,
-            } = &property(*item)?.kind
-            else {
-                return None;
-            };
-            if index_references.values().is_empty() {
+    for collection in operands::attachment_list(property(selection)?, &property)? {
+        for (item, source) in historical::selection_sources(collection, &property)? {
+            let owner = resolve(item, source)?;
+            if source == 0 || owner < 0 || !sources.insert(source) || !owners.insert(owner) {
                 return None;
             }
-            for source in index_references.values() {
-                let owner = resolve(*item, *source)?;
-                if *source == 0 || owner < 0 || !sources.insert(*source) || !owners.insert(owner) {
-                    return None;
-                }
-                edges.push(AttachmentEdge {
-                    item: *item,
-                    selector_source: *source,
-                    entity_index: owner,
-                    revision: None,
-                });
-            }
+            edges.push(AttachmentEdge {
+                item,
+                selector_source: source,
+                entity_index: owner,
+                revision: None,
+            });
         }
     }
     (!edges.is_empty()).then_some(AttachmentEdges {
@@ -292,29 +127,22 @@ pub(in crate::feature) fn retain_attachments(
 pub(in crate::feature) fn read_attachments(
     ctx: &DecodeContext<'_>,
     document: &crate::rse::RseInventory<'_>,
+    history: &crate::feature::history_states::History<'_>,
     inventory: &mut FeatureInventory,
 ) -> Result<(), CodecError> {
-    let resolved = attachment::read(ctx, document, inventory)?;
+    let resolved = attachment::read(ctx, document, history, inventory)?;
     retain_attachments(ctx, inventory, &resolved)
 }
 
-/// The construction scalars of a contour flange.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ContourOperands {
-    /// Travel direction, plate slot 1, in model coordinates.
     pub(crate) direction: UnitVector3,
-    /// Travel length, plate slot 3.
     pub(crate) distance: PositiveLength,
-    /// Sheet thickness, the attachment thickness.
     pub(crate) thickness: PositiveLength,
-    /// Inside bend radius, the attachment radius.
     pub(crate) inside_radius: NonNegativeLength,
-    /// Wall side, plate slot 2: forward is `(2, 0)`.
     pub(crate) side: PlateSide,
 }
 
-/// The travel length that a plate slot-3 parameter value states: a length,
-/// or a dimensionless value in internal centimetres.
 pub(crate) fn travel_length(value: &crate::design::ParameterValue) -> Option<Length> {
     match value {
         crate::design::ParameterValue::Length(length) => Some(*length),
@@ -323,8 +151,6 @@ pub(crate) fn travel_length(value: &crate::design::ParameterValue) -> Option<Len
     }
 }
 
-/// A length reader for the operands of `plate`: slot 3 reads its parameter
-/// through [`travel_length`], every other reference through `length`.
 pub(crate) fn plate_lengths<'a>(
     plate: &PmDcFeature,
     value: impl Fn(PmDcReference) -> Option<&'a crate::design::ParameterValue>,
@@ -340,7 +166,6 @@ pub(crate) fn plate_lengths<'a>(
     }
 }
 
-/// The plate, bend, and corner records of one contour flange.
 #[derive(Clone, Copy)]
 pub(crate) struct Children<'a> {
     pub(crate) plate: &'a PmDcFeature,
@@ -349,11 +174,6 @@ pub(crate) struct Children<'a> {
     pub(crate) attachment_edges: Option<&'a AttachmentEdges>,
 }
 
-/// The construction scalars of a contour flange, after every operand check.
-///
-/// `stored` reports whether a reference names a stored direction record;
-/// `direction` normalizes one. `normal` is the profile-plane normal in model
-/// coordinates.
 pub(crate) fn operands<'a>(
     children: Children<'_>,
     style: Option<&Style>,
@@ -362,26 +182,26 @@ pub(crate) fn operands<'a>(
     direction: impl Fn(PmDcReference) -> Option<UnitVector3>,
     stored: impl Fn(PmDcReference) -> bool,
     normal: UnitVector3,
-) -> Result<ContourOperands, ContourRefusal> {
+) -> Result<ContourOperands, PlateRefusal> {
     let Children {
         plate,
         bend,
         corner,
         attachment_edges,
     } = children;
-    let style = style.refuse(ContourRefusal::Style)?;
+    let style = style.refuse(PlateRefusal::Style)?;
     let slots = plate.properties.references();
     require(
         PlateForm::of(plate) == Some(PlateForm::Collection),
-        ContourRefusal::PropertyCount,
+        PlateRefusal::PropertyCount,
     )?;
     require(
         style.save_version_major == plate.save_version_major,
-        ContourRefusal::StyleVersion,
+        PlateRefusal::StyleVersion,
     )?;
     require(
         RESERVED_SLOTS.iter().all(|&slot| slots[slot].index() == 0),
-        ContourRefusal::ReservedSlot,
+        PlateRefusal::ReservedSlot,
     )?;
     let attached = slots[12].index() != 0;
     if attached {
@@ -391,145 +211,71 @@ pub(crate) fn operands<'a>(
             {
                 attachment
             }
-            _ => return Err(ContourRefusal::ReservedSlot),
+            _ => return Err(PlateRefusal::ReservedSlot),
         };
-        if !matches!(
-            property(slots[16]).map(|p| &p.kind),
-            Some(PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::PartOperation,
-                type_value: 5,
-                value: 3,
-            })
-        ) {
-            return Err(ContourRefusal::EdgeAttached(attachment.edges.len()));
+        if !operands::part_operation(property(slots[16]), 3) {
+            return Err(PlateRefusal::EdgeAttached(attachment.edges.len()));
         }
-    }
-    require(
-        matches!(
-            property(slots[16]).map(|p| &p.kind),
-            Some(PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::PartOperation,
-                type_value: 5,
-                value
-            }) if *value == if attached { 3 } else { 1 }
-        ),
-        ContourRefusal::PartOperation,
-    )?;
-    require(
-        property(slots[0]).is_some_and(|selection| {
-            selection.identity.type_id.as_str()
-                == crate::pmdc::type_id_string(crate::feature::PLATE_PROFILE_SELECTION_TYPE)
-                && matches!(
-                    selection.kind,
-                    PmDcFeaturePropertyKind::ProfileSelection { value: 0, .. }
-                )
-        }),
-        ContourRefusal::ProfileSelection,
-    )?;
-    require(
-        matches!(
-            property(slots[7]).map(|p| &p.kind),
-            Some(PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::EdgeCollection,
-                items,
-            }) if items.references().is_empty()
-        ),
-        ContourRefusal::EdgeCollection,
-    )?;
-    require(
-        feature_dimensions(property(slots[8])),
-        ContourRefusal::FeatureDimensions,
-    )?;
-    require(
-        property(slots[9]).is_some_and(|p| operands::corner(p, &property, &length)),
-        ContourRefusal::CornerControl,
-    )?;
-    require(
-        property(slots[13])
-            .and_then(sheet)
-            .is_some_and(|kind| matches!(kind, SheetMetalProperty::PlateControl { value: 0 })),
-        ContourRefusal::PlateControl,
-    )?;
-    let Some(SheetMetalProperty::ContourAttachment {
-        control,
-        thickness,
-        first_mode,
-        directions,
-        radius,
-        second_mode,
-        relief_width,
-        minimum_remnant,
-        first_option,
-        states,
-        second_option,
-        extension,
-        value,
-    }) = property(slots[4]).and_then(sheet)
-    else {
-        return Err(ContourRefusal::AttachmentControl);
-    };
-    require(
-        [*control, *first_option, *second_option]
-            .iter()
-            .all(|&reference| property(reference).and_then(boolean) == Some(false)),
-        ContourRefusal::AttachmentBoolean,
-    )?;
-    require(
-        property(*first_mode).and_then(enumeration) == Some((9, 1))
-            && property(*second_mode).and_then(enumeration) == Some((9, 4)),
-        ContourRefusal::AttachmentMode,
-    )?;
-    require(
-        states.as_ref() == [1, 1, 1] && *value == 0,
-        ContourRefusal::AttachmentStates,
-    )?;
-    if let Some(extension) = extension {
+    } else {
         require(
-            operands::extension_repeats(
-                property(*extension),
-                slots[4],
-                [*thickness, *radius, *relief_width, *minimum_remnant],
-                [*first_option, *second_option],
-            ),
-            ContourRefusal::AttachmentExtension,
+            operands::part_operation(property(slots[16]), 1),
+            PlateRefusal::PartOperation,
         )?;
     }
-    require(
-        same(directions[0], slots[1]) && stored(directions[1]),
-        ContourRefusal::AttachmentDirection,
-    )?;
-    let side = plate_side(property(slots[2])).refuse(ContourRefusal::Side)?;
-    let travel = direction(slots[1]).refuse(ContourRefusal::Direction)?;
-    require(
-        travel.as_raw().dot(*normal.as_raw()).abs() >= 1.0 - EPS_TRAVEL_NORMAL,
-        ContourRefusal::TravelDirection,
-    )?;
-    operands::relief(
-        property(slots[10]),
+    let Controls { attachment, .. } = operands::controls(
+        slots,
         style,
-        [*relief_width, *minimum_remnant],
+        |record| match record {
+            SheetMetalProperty::ContourAttachment { attachment, .. } => Some(attachment),
+            _ => None,
+        },
+        4,
         &property,
         &length,
-    )
-    .map_err(ContourRefusal::from_operand)?;
-    operands::transition(property(slots[11]), style, &property, &length)
-        .map_err(ContourRefusal::from_operand)?;
+    )?;
+    require(
+        matches!(
+            property(slots[4]).and_then(operands::sheet),
+            Some(SheetMetalProperty::ContourAttachment { value: 0, .. })
+        ),
+        PlateRefusal::AttachmentStates,
+    )?;
+    require(
+        same(attachment.directions[0], slots[1]) && stored(attachment.directions[1]),
+        PlateRefusal::AttachmentDirection,
+    )?;
+    // Section 13.5 states only the enumerated side for a contour flange.
+    let side = property(slots[2])
+        .filter(|side| matches!(side.kind, PmDcFeaturePropertyKind::Enumeration { .. }))
+        .and_then(operands::plate_side)
+        .refuse(PlateRefusal::Side)?;
+    let travel = direction(slots[1]).refuse(PlateRefusal::Direction)?;
+    require(
+        travel.as_raw().dot(*normal.as_raw()).abs() >= 1.0 - EPS_TRAVEL_NORMAL,
+        PlateRefusal::TravelDirection,
+    )?;
     let distance = length(slots[3])
         .and_then(|v| PositiveLength::try_from(v).ok())
-        .refuse(ContourRefusal::Distance)?;
-    let sheet_thickness = length(*thickness)
+        .refuse(PlateRefusal::Distance)?;
+    let sheet_thickness = length(attachment.thickness)
         .and_then(|v| PositiveLength::try_from(v).ok())
-        .refuse(ContourRefusal::Thickness)?;
-    let inside_radius = length(*radius)
+        .refuse(PlateRefusal::Thickness)?;
+    let inside_radius = length(attachment.radius)
         .and_then(|v| NonNegativeLength::try_from(v).ok())
-        .refuse(ContourRefusal::Radius)?;
+        .refuse(PlateRefusal::Radius)?;
     require(
-        bend_repeats(plate, bend, *thickness, *radius, &property),
-        ContourRefusal::Bend,
+        operands::collection_bend(
+            plate,
+            bend,
+            attachment.radius,
+            attachment.thickness,
+            &property,
+        ),
+        PlateRefusal::Bend,
     )?;
     require(
         corner_repeats(plate, corner, &property),
-        ContourRefusal::Corner,
+        PlateRefusal::Corner,
     )?;
     Ok(ContourOperands {
         direction: travel,
@@ -540,64 +286,6 @@ pub(crate) fn operands<'a>(
     })
 }
 
-fn plate_side(property: Option<&PmDcFeatureProperty>) -> Option<PlateSide> {
-    match property?.kind {
-        PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::PlateSide,
-            type_value: 2,
-            value: 0,
-        } => Some(PlateSide::Forward),
-        PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::PlateSide,
-            type_value: 2,
-            value: 1,
-        } => Some(PlateSide::Reverse),
-        _ => None,
-    }
-}
-
-fn feature_dimensions(property: Option<&PmDcFeatureProperty>) -> bool {
-    matches!(
-        property.map(|p| &p.kind),
-        Some(PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::FeatureDimensions,
-            ..
-        })
-    )
-}
-
-/// Whether the 11-property bend repeats the plate operands, the attachment
-/// thickness in slot 2, and the attachment radius in slot 1.
-fn bend_repeats<'a>(
-    plate: &PmDcFeature,
-    bend: &PmDcFeature,
-    thickness: PmDcReference,
-    radius: PmDcReference,
-    property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> bool {
-    let p = plate.properties.references();
-    let b = bend.properties.references();
-    b.len() == PlateForm::Collection.bend_count()
-        && plate.identity.segment_token == bend.identity.segment_token
-        && BEND_SHARED
-            .iter()
-            .all(|&(left, right)| same(p[left], b[right]))
-        && same(b[1], radius)
-        && same(b[2], thickness)
-        && b[5].index() == 0
-        && feature_dimensions(property(b[6]))
-        && matches!(
-            property(b[8]).and_then(sheet),
-            Some(SheetMetalProperty::BendControl {
-                value: 6,
-                state: Some(1)
-            })
-        )
-        && property(b[10]).and_then(boolean) == Some(true)
-}
-
-/// Whether the seven-property corner repeats the plate corner control,
-/// attachment selection, profile selection, and result collection.
 fn corner_repeats<'a>(
     plate: &PmDcFeature,
     corner: &PmDcFeature,
@@ -612,10 +300,9 @@ fn corner_repeats<'a>(
             .all(|&(left, right)| same(p[left], c[right]))
         && c[1].index() == 0
         && c[5].index() == 0
-        && feature_dimensions(property(c[2]))
+        && operands::feature_dimensions(property(c[2]))
 }
 
-/// The plate, bend, and corner records of `members`.
 pub(crate) fn children<'a>(
     features: &'a [PmDcFeature],
     token: &str,
@@ -637,39 +324,13 @@ pub(crate) fn children<'a>(
     })
 }
 
-/// One projected contour flange.
 pub(in crate::feature) struct Projected<'a> {
     pub(in crate::feature) result: FeatureResult,
-    /// The flange and children that this feature's native construction names.
     pub(in crate::feature) options: cadmpeg_ir::design::options::NativeOptions,
-    /// The parent label: its name and participants describe the operation.
     pub(in crate::feature) label: &'a PmDcFeatureLabel,
     pub(in crate::feature) members: Members,
 }
 
-/// Why a contour-flange projection stops.
-#[derive(Debug)]
-pub(in crate::feature) enum ContourError {
-    /// A named admission check fails; the children stay native.
-    Refused(ContourRefusal),
-    /// The decode itself fails.
-    Codec(CodecError),
-}
-
-impl From<ContourRefusal> for ContourError {
-    fn from(refusal: ContourRefusal) -> Self {
-        Self::Refused(refusal)
-    }
-}
-
-impl From<CodecError> for ContourError {
-    fn from(error: CodecError) -> Self {
-        Self::Codec(error)
-    }
-}
-
-/// Every contour flange of the inventory, keyed by segment token and plate
-/// record ordinal. A flange whose plate is not unique has no entry.
 pub(in crate::feature) fn project_all<'a>(
     ctx: &DecodeContext<'_>,
     inventory: &'a FeatureInventory,
@@ -696,11 +357,11 @@ pub(in crate::feature) fn project_all<'a>(
             sketches.contains(&(key.0, o))
         });
         let outcome = match members {
-            None => Err(ContourRefusal::Members),
+            None => Err(PlateRefusal::Members),
             Some(members) => match project(ctx, flange, members, index, inventory, &label_of) {
                 Ok(projected) => Ok(projected),
-                Err(ContourError::Refused(refusal)) => Err(refusal),
-                Err(ContourError::Codec(error)) => return Err(error),
+                Err(PlateError::Refused(refusal)) => Err(refusal),
+                Err(PlateError::Codec(error)) => return Err(error),
             },
         };
         outcomes.0.insert((key.0.to_owned(), key.1), outcome);
@@ -708,24 +369,20 @@ pub(in crate::feature) fn project_all<'a>(
     Ok(outcomes)
 }
 
-/// The contour-flange outcome of each contour plate.
 #[derive(Default)]
 pub(in crate::feature) struct Outcomes<'a>(
-    BTreeMap<(String, u32), Result<Projected<'a>, ContourRefusal>>,
+    BTreeMap<(String, u32), Result<Projected<'a>, PlateRefusal>>,
 );
 
 impl<'a> Outcomes<'a> {
-    /// Take the outcome of the plate at `ordinal`, when it is a contour plate.
     pub(in crate::feature) fn take(
         &mut self,
         token: &str,
         ordinal: u32,
-    ) -> Option<Result<Projected<'a>, ContourRefusal>> {
+    ) -> Option<Result<Projected<'a>, PlateRefusal>> {
         self.0.remove(&(token.to_owned(), ordinal))
     }
 
-    /// The bend and corner records that a projected contour flange consumes,
-    /// each with the contour-flange feature that represents it.
     pub(in crate::feature) fn consumed(&self) -> BTreeMap<(String, u32), FeatureId> {
         self.0
             .iter()
@@ -755,11 +412,11 @@ fn project<'a>(
     index: &ProjectionIndex<'_>,
     inventory: &FeatureInventory,
     label_of: &impl Fn(&str, u32) -> Option<&'a PmDcFeatureLabel>,
-) -> Result<Projected<'a>, ContourError> {
+) -> Result<Projected<'a>, PlateError> {
     let token = flange.identity.segment_token.as_str();
-    let label = label_of(token, flange.identity.record_ordinal).refuse(ContourRefusal::Members)?;
+    let label = label_of(token, flange.identity.record_ordinal).refuse(PlateRefusal::Members)?;
     let mut children =
-        children(&inventory.features, token, members).refuse(ContourRefusal::Members)?;
+        children(&inventory.features, token, members).refuse(PlateRefusal::Members)?;
     children.attachment_edges = flange.attachment_edges.as_ref();
     let sketch = index
         .sketches
@@ -767,9 +424,9 @@ fn project<'a>(
         .and_then(Option::as_ref)
         .and_then(|sketch| index.sketch_ids.get(sketch.id().as_str()))
         .and_then(|id| index.sketches_by_id.get(id.as_str()))
-        .refuse(ContourRefusal::ProfileSketch)?;
+        .refuse(PlateRefusal::ProfileSketch)?;
     let normal = UnitVector3::normalized(*sketch.axes.normal.as_raw())
-        .refuse(ContourRefusal::ProfileSketch)?;
+        .refuse(PlateRefusal::ProfileSketch)?;
     let direction = |reference: PmDcReference| {
         index
             .directions
@@ -802,9 +459,9 @@ fn project<'a>(
         children.plate.properties.references()[0].index(),
         index,
     )
-    .refuse(ContourRefusal::ProfileSelection)?;
+    .refuse(PlateRefusal::ProfileSelection)?;
     let PmDcFeaturePropertyKind::ProfileSelection { entity_link, .. } = &selection.kind else {
-        return Err(ContourRefusal::ProfileSelection.into());
+        return Err(PlateRefusal::ProfileSelection.into());
     };
     let curves = entity_link.record_ordinal().and_then(|ordinal| {
         index
@@ -819,7 +476,7 @@ fn project<'a>(
         None if children.attachment_edges.is_some() => {
             crate::feature::maps::ProfileRead::Native(selection.id())
         }
-        None => return Err(ContourRefusal::Profile.into()),
+        None => return Err(PlateRefusal::Profile.into()),
     };
     let operation = crate::feature::operation::Operation::Contour {
         profile,
@@ -835,7 +492,7 @@ fn project<'a>(
         {
             Some(attachment) => Some(crate::feature::operation::operands::ContourAttachment {
                 native: resolve_property(token, attachment.selection.index(), index)
-                    .refuse(ContourRefusal::ReservedSlot)?
+                    .refuse(PlateRefusal::ReservedSlot)?
                     .id(),
                 selectors: attachment
                     .edges
@@ -851,7 +508,7 @@ fn project<'a>(
     } else {
         crate::feature::plate_result(ctx, children.plate, index)
     }
-    .refuse(ContourRefusal::Result)??;
+    .refuse(PlateRefusal::Result)??;
     ctx.charge_entities(1, "project Inventor contour flange")?;
     index.note_operation(&children.plate.id(), operation);
     Ok(Projected {
@@ -862,7 +519,6 @@ fn project<'a>(
     })
 }
 
-/// The native records represented by a contour-flange feature.
 fn source_options(
     flange: &Flange,
     children: Children<'_>,
@@ -891,23 +547,18 @@ fn source_options(
     Ok(options)
 }
 
-/// The first refused check of each contour flange that stays native.
 #[derive(Debug, Default)]
-pub(in crate::feature) struct Refusals(BTreeMap<String, ContourRefusal>);
+pub(in crate::feature) struct Refusals(BTreeMap<String, PlateRefusal>);
 
 impl Refusals {
-    /// Whether the plate record `source` has a refusal.
     pub(in crate::feature) fn contains(&self, source: &str) -> bool {
         self.0.contains_key(source)
     }
 
-    /// Record the refusal of the contour plate `source`.
-    pub(in crate::feature) fn insert(&mut self, source: String, refusal: ContourRefusal) {
+    pub(in crate::feature) fn insert(&mut self, source: String, refusal: PlateRefusal) {
         self.0.entry(source).or_insert(refusal);
     }
 
-    /// One loss note for each contour plate that stays native in the final
-    /// features.
     pub(in crate::feature) fn losses(
         &self,
         nodes: crate::feature::node::Nodes<'_>,
@@ -917,7 +568,7 @@ impl Refusals {
             .filter_map(|(node, _)| {
                 let refusal = self.0.get(node.record.as_str())?;
                 let attachment = match refusal {
-                    ContourRefusal::EdgeAttached(count) => format!("; decoded attachment selects {count} input edge(s)"),
+                    PlateRefusal::EdgeAttached(count) => format!("; decoded attachment selects {count} input edge(s)"),
                     _ => String::new(),
                 };
                 Some(
@@ -935,7 +586,6 @@ impl Refusals {
     }
 }
 
-/// Whether `source` is the plate, bend, or corner of a contour flange.
 pub(crate) fn is_child(flanges: &[Flange], source: &PmDcFeature) -> bool {
     flanges.iter().any(|flange| {
         FlangeKind::of(flange) == Some(FlangeKind::Contour)

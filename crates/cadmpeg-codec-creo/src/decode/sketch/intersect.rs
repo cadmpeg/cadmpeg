@@ -6,9 +6,7 @@ use super::axis::SectionAxis;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::decode::section::SectionGeometry;
-use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::units::FiniteVector3;
+use crate::feature::corner::{corner, Carrier};
 
 use super::geometry::{
     resolved_section_segment_geometry_with_missing_line, saved_section_arc_carrier,
@@ -19,199 +17,22 @@ use super::radii::{
 };
 use super::skamp::section_line_entity_fixed_coordinate_with_unique_rows;
 
-/// General reconstructed sketch-intersection geometry tolerance.
 const EPS_SKETCH_INTERSECTION_GEOMETRY: f64 = 1.0e-9;
-/// Threshold for degenerate sketch-intersection configurations.
-const EPS_SKETCH_INTERSECTION_DEGENERATE: f64 = 1.0e-10;
-/// Exact-geometry threshold for sketch-intersection calculations.
 const EPS_SKETCH_INTERSECTION_EXACT_GEOMETRY: f64 = 1.0e-12;
 
-fn section_line_origin_direction(geometry: &SectionGeometry) -> Option<(Point2, Point2)> {
+fn corner_carrier(geometry: &SectionGeometry) -> Option<Carrier> {
     match geometry {
-        SectionGeometry::Line { start, end } => {
-            Some((start.get(), Point2::new(end.u - start.u, end.v - start.v)))
-        }
-        SectionGeometry::ReferenceLine { origin, direction } => Some((origin.get(), **direction)),
+        SectionGeometry::Line { start, end } => Some(Carrier::Segment([*start, *end])),
+        SectionGeometry::ReferenceLine { origin, direction } => Some(Carrier::Line {
+            origin: *origin,
+            direction: **direction,
+        }),
+        SectionGeometry::Arc { center, radius, .. } => Some(Carrier::Circle {
+            center: *center,
+            radius: radius.get(),
+        }),
         _ => None,
     }
-}
-
-pub(in crate::decode) fn intersect_section_lines(
-    first: &SectionGeometry,
-    second: &SectionGeometry,
-) -> Option<[f64; 2]> {
-    let (first_origin, first_span) = section_line_origin_direction(first)?;
-    let (second_origin, second_span) = section_line_origin_direction(second)?;
-    let first_direction = FiniteVector3::new(cadmpeg_ir::math::Vector3::new(
-        first_span.u,
-        first_span.v,
-        0.0,
-    ))?
-    .unit_nonzero()?;
-    let second_direction = FiniteVector3::new(cadmpeg_ir::math::Vector3::new(
-        second_span.u,
-        second_span.v,
-        0.0,
-    ))?
-    .unit_nonzero()?;
-    let determinant = first_direction
-        .x
-        .mul_add(second_direction.y, -first_direction.y * second_direction.x);
-    if determinant.abs() <= EPS_SKETCH_INTERSECTION_EXACT_GEOMETRY {
-        return None;
-    }
-    let delta = Point2::new(
-        second_origin.u - first_origin.u,
-        second_origin.v - first_origin.v,
-    );
-    let parameter = delta
-        .u
-        .mul_add(second_direction.y, -delta.v * second_direction.x)
-        / determinant;
-    let point = [
-        first_origin.u + parameter * first_direction.x,
-        first_origin.v + parameter * first_direction.y,
-    ];
-    point.iter().all(|value| value.is_finite()).then_some(point)
-}
-
-pub(in crate::decode) fn intersect_section_line_arc(
-    first: &SectionGeometry,
-    second: &SectionGeometry,
-) -> Option<[f64; 2]> {
-    let (
-        (line @ SectionGeometry::Line { .. }, arc @ SectionGeometry::Arc { .. })
-        | (arc @ SectionGeometry::Arc { .. }, line @ SectionGeometry::Line { .. }),
-    ) = ((first, second),)
-    else {
-        return None;
-    };
-    let SectionGeometry::Line { start, end } = line else {
-        return None;
-    };
-    let SectionGeometry::Arc { center, radius, .. } = arc else {
-        return None;
-    };
-    if (end.u - start.u).hypot(end.v - start.v) <= EPS_SKETCH_INTERSECTION_EXACT_GEOMETRY
-        || radius.get() <= EPS_SKETCH_INTERSECTION_EXACT_GEOMETRY
-    {
-        return None;
-    }
-    let intersections = cadmpeg_ir::math::planar::line_circle_intersections(
-        start.get(),
-        end.get(),
-        center.get(),
-        radius.get(),
-    )?;
-    let endpoint_tolerance = EPS_SKETCH_INTERSECTION_DEGENERATE * radius.get();
-    let mut inside = intersections.into_iter().filter(|(_, point)| {
-        cadmpeg_ir::math::planar::point_segment_distance(*point, *start, *end) <= endpoint_tolerance
-    });
-    let (_, point) = inside.next()?;
-    if inside.next().is_some_and(|(_, other)| other != point) {
-        return None;
-    }
-    let radial = (point.u - center.u).hypot(point.v - center.v);
-    ((radial - radius.get()).abs() <= endpoint_tolerance).then_some([point.u, point.v])
-}
-
-pub(in crate::decode) fn intersect_tangent_section_arcs(
-    first: &SectionGeometry,
-    second: &SectionGeometry,
-) -> Option<[f64; 2]> {
-    let (
-        SectionGeometry::Arc {
-            center: first_center,
-            radius: first_radius,
-            ..
-        },
-        SectionGeometry::Arc {
-            center: second_center,
-            radius: second_radius,
-            ..
-        },
-    ) = (first, second)
-    else {
-        return None;
-    };
-    if first_radius.get() <= EPS_SKETCH_INTERSECTION_EXACT_GEOMETRY
-        || second_radius.get() <= EPS_SKETCH_INTERSECTION_EXACT_GEOMETRY
-    {
-        return None;
-    }
-    let delta = [
-        second_center.u - first_center.u,
-        second_center.v - first_center.v,
-    ];
-    let distance = delta[0].hypot(delta[1]);
-    let scale = distance.max(first_radius.get()).max(second_radius.get());
-    if !scale.is_finite() || distance <= EPS_SKETCH_INTERSECTION_EXACT_GEOMETRY * scale {
-        return None;
-    }
-    let d = distance / scale;
-    let r = first_radius.get() / scale;
-    let s = second_radius.get() / scale;
-    let offset = 0.5 * (d + (r - s) * (r + s) / d);
-    let height_squared = (r - offset) * (r + offset);
-    if !height_squared.is_finite() || height_squared.abs() > EPS_SKETCH_INTERSECTION_GEOMETRY {
-        return None;
-    }
-    let point = [
-        first_center.u + (offset * (delta[0] / distance)) * scale,
-        first_center.v + (offset * (delta[1] / distance)) * scale,
-    ];
-    let on_circle = |center: &Point2, radius: f64| {
-        ((point[0] - center.u).hypot(point[1] - center.v) - radius).abs()
-            <= EPS_SKETCH_INTERSECTION_GEOMETRY * radius
-    };
-    (point.iter().all(|value| value.is_finite())
-        && on_circle(first_center, first_radius.get())
-        && on_circle(second_center, second_radius.get()))
-    .then_some(point)
-}
-
-fn intersect_section_carriers(
-    first: &SectionGeometry,
-    second: &SectionGeometry,
-) -> Option<[f64; 2]> {
-    let line_arc_is_bounded = matches!(
-        (first, second),
-        (SectionGeometry::Line { .. }, SectionGeometry::Arc { .. })
-            | (SectionGeometry::Arc { .. }, SectionGeometry::Line { .. })
-    );
-    intersect_section_lines(first, second)
-        .or_else(|| {
-            line_arc_is_bounded
-                .then(|| intersect_section_line_arc(first, second))
-                .flatten()
-        })
-        .or_else(|| intersect_tangent_section_arcs(first, second))
-}
-
-pub(in crate::decode) fn intersect_incident_section_carriers(
-    carriers: &[SectionGeometry],
-) -> Option<[f64; 2]> {
-    (carriers.len() >= 2).then_some(())?;
-    let mut first_coordinate: Option<[f64; 2]> = None;
-    let mut scale = 1.0_f64;
-    let mut maximum_distance = 0.0_f64;
-    for first in 0..carriers.len() {
-        for second in first + 1..carriers.len() {
-            let coordinate = intersect_section_carriers(&carriers[first], &carriers[second])?;
-            scale = scale.max(coordinate[0].abs()).max(coordinate[1].abs());
-            if let Some(first_coordinate) = first_coordinate {
-                maximum_distance = maximum_distance.max(
-                    (coordinate[0] - first_coordinate[0])
-                        .hypot(coordinate[1] - first_coordinate[1]),
-                );
-            } else {
-                first_coordinate = Some(coordinate);
-            }
-        }
-    }
-    (maximum_distance <= EPS_SKETCH_INTERSECTION_GEOMETRY * scale)
-        .then_some(first_coordinate)
-        .flatten()
 }
 
 pub(in crate::decode) fn resolved_trim_vertex_coordinates(
@@ -262,7 +83,6 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
         let Some(carrier) = saved_section_arc_carrier(definition, segment) else {
             continue;
         };
-        let ([center_u, center_v], radius) = carrier.raw();
         let Some(arc) = saved_section_arc_record(definition, segment) else {
             continue;
         };
@@ -271,15 +91,9 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
                 continue;
             };
             let candidate = [u, v];
-            let candidate_radius = (u - center_u).hypot(v - center_v);
-            let radial_scale = radius.max(candidate_radius);
-            if !candidate_radius.is_finite()
-                || (candidate_radius - radius).abs() / radial_scale
-                    > EPS_SKETCH_INTERSECTION_GEOMETRY
-            {
-                continue;
+            if carrier.holds(candidate) {
+                coordinate_candidates.push((vertex, candidate));
             }
-            coordinate_candidates.push((vertex, candidate));
         }
     }
     let mut incident = BTreeMap::<u32, Vec<u32>>::new();
@@ -365,7 +179,9 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
             segment,
             missing_line.as_ref(),
             &variable_points,
-        ) else {
+        )
+        .as_ref()
+        .and_then(corner_carrier) else {
             continue;
         };
         intersection_carriers.insert(external_id, carrier);
@@ -381,8 +197,6 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
         {
             continue;
         }
-        // A unique shared endpoint coordinate is a trim witness even when a
-        // complete carrier cannot be evaluated from the remaining points.
         let mut common_point = None;
         let mut multiple_common_points = false;
         if let Some(first) = entities.iter().find_map(|id| segments.unique_segment(*id)) {
@@ -409,7 +223,7 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
         let mut carriers = Vec::new();
         let mut complete = true;
         for external_id in &entities {
-            let Some(carrier) = intersection_carriers.get(external_id).cloned() else {
+            let Some(carrier) = intersection_carriers.get(external_id).copied() else {
                 complete = false;
                 break;
             };
@@ -418,8 +232,8 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
         if !complete {
             continue;
         }
-        if let Some(coordinate) = intersect_incident_section_carriers(&carriers) {
-            coordinate_candidates.push((vertex, coordinate));
+        if let Some(coordinate) = corner(&carriers) {
+            coordinate_candidates.push((vertex, [coordinate.u, coordinate.v]));
         }
     }
     let crate::feature::definitions::ReconciledPoints {
@@ -595,32 +409,7 @@ pub(in crate::decode) fn trimmed_section_segment_geometry_with_missing_line(
     } else if let Some(carrier) = section_arc_carrier(radii, points, segment)
         .or_else(|| saved_section_arc_carrier(definition, segment))
     {
-        let ([center_u, center_v], radius) = carrier.raw();
-        let first = [start[0] - center_u, start[1] - center_v];
-        let second = [end[0] - center_u, end[1] - center_v];
-        let first_radius = first[0].hypot(first[1]);
-        let second_radius = second[0].hypot(second[1]);
-        let scale = radius.max(first_radius).max(second_radius);
-        if !first_radius.is_finite()
-            || !second_radius.is_finite()
-            || (first_radius - radius).abs() / scale > EPS_SKETCH_INTERSECTION_GEOMETRY
-            || (second_radius - radius).abs() / scale > EPS_SKETCH_INTERSECTION_GEOMETRY
-        {
-            return None;
-        }
-        let start_angle = second[1].atan2(second[0]);
-        let mut end_angle = first[1].atan2(first[0]);
-        while end_angle <= start_angle {
-            end_angle += std::f64::consts::TAU;
-        }
-        let start_angle = Angle::new(start_angle)?;
-        let end_angle = Angle::new(end_angle)?;
-        return Some(SectionGeometry::Arc {
-            center: carrier.center,
-            radius: carrier.radius,
-            start_angle,
-            end_angle,
-        });
+        return carrier.arc(*start, *end);
     } else {
         let scale = start
             .iter()
@@ -684,13 +473,6 @@ mod tests {
     use crate::decode::section::SectionGeometry;
     use cadmpeg_ir::math::Point2;
     use std::collections::BTreeMap;
-
-    #[test]
-    fn sketch_coordinate_reconciliation_keeps_single_point() {
-        let reconciled = super::reconciled_section_coordinates([(7, [2.0, 3.0])]);
-        assert_eq!(reconciled.points.get(&7), Some(&[2.0, 3.0]));
-        assert!(reconciled.ambiguous.is_empty());
-    }
 
     #[test]
     fn trim_vertex_requires_exact_trim_entity_incidence() {
@@ -849,87 +631,33 @@ mod tests {
     }
 
     #[test]
-    fn small_section_carriers_do_not_acquire_false_tangencies() {
-        use crate::decode::section::SectionGeometry;
-        use cadmpeg_ir::{
-            math::Point2,
-            scalar::{Angle, Length},
-        };
-        let line = |a: [f64; 2], b: [f64; 2]| -> SectionGeometry {
-            SectionGeometry::line(Point2::new(a[0], a[1]), Point2::new(b[0], b[1]))
-                .expect("line carrier with distinct endpoints")
-        };
-        let arc = |x, r| -> SectionGeometry {
-            SectionGeometry::arc(
-                Point2::new(x, 0.),
-                Length::new(r).expect("positive finite arc radius"),
-                Angle::new(0.).expect("finite start angle"),
-                Angle::new(std::f64::consts::TAU).expect("finite end angle"),
-            )
-            .expect("arc carrier with positive radius")
-        };
-        assert_eq!(
-            super::intersect_section_line_arc(&line([-1e200, 1.], [1e200, 1.]), &arc(0., 1e-6)),
-            None
-        );
-        assert_eq!(
-            super::intersect_tangent_section_arcs(&arc(0., 1e-6), &arc(1e200, 1e200)),
-            None
-        );
-        let r = 1e-6;
-        assert_eq!(
-            super::intersect_section_line_arc(&line([-r, 2. * r], [r, 2. * r]), &arc(0., r)),
-            None
-        );
-        assert_eq!(
-            super::intersect_tangent_section_arcs(&arc(0., r), &arc(r, r)),
-            None
-        );
-        assert_eq!(
-            super::intersect_tangent_section_arcs(&arc(0., r), &arc(2. * r, r)),
-            Some([r, 0.])
-        );
-        let r = 1e-7;
-        assert_eq!(
-            super::intersect_section_lines(&line([-r, 0.], [r, 0.]), &line([0., -r], [0., r])),
-            Some([0., 0.])
-        );
-    }
-    /// The upper half circle of radius 0.001 about the origin.
-    fn half_circle_arc() -> SectionGeometry {
-        SectionGeometry::arc(
-            Point2::new(0., 0.),
-            cadmpeg_ir::scalar::Length::new(0.001).expect("positive radius"),
-            cadmpeg_ir::scalar::Angle::new(0.).expect("finite start angle"),
-            cadmpeg_ir::scalar::Angle::new(std::f64::consts::PI).expect("finite end angle"),
+    fn lines_with_and_without_ends_and_arcs_carry_a_corner() {
+        let line = SectionGeometry::line(Point2::new(0.5, 1.0), Point2::new(3.0, 1.0))
+            .expect("line with distinct ends");
+        let reference =
+            SectionGeometry::reference_line(Point2::new(1.0, 0.0), Point2::new(0.0, 1.0))
+                .expect("reference line");
+        let arc = SectionGeometry::arc(
+            Point2::new(0.0, 1.0),
+            cadmpeg_ir::scalar::Length::new(2.0).expect("finite radius"),
+            cadmpeg_ir::scalar::Angle::new(0.0).expect("finite angle"),
+            cadmpeg_ir::scalar::Angle::new(1.0).expect("finite angle"),
         )
-        .expect("valid arc")
-    }
-
-    #[test]
-    fn numerical_0922b_section_unique_crossing() {
-        let arc = half_circle_arc();
-        for x in [-1., -1e4, -1e8] {
-            let line =
-                SectionGeometry::line(Point2::new(x, 0.), Point2::new(0., 0.)).expect("valid line");
-            let r = super::intersect_section_line_arc(&line, &arc);
-            println!("Creo one-sided line[{x},0],r=.001: {r:?}");
-            assert_eq!(r, Some([-0.001, 0.0]));
-        }
-    }
-
-    #[test]
-    fn numerical_audit_line_arc_clips_rounded_endpoint_roots() {
-        use crate::decode::section::SectionGeometry;
-        use cadmpeg_ir::math::Point2;
-        let arc = half_circle_arc();
-        for start in [-1., -1e20] {
-            let line = SectionGeometry::line(Point2::new(start, 0.), Point2::new(0., 0.))
-                .expect("valid sketch geometry");
-            assert_eq!(
-                super::intersect_section_line_arc(&line, &arc),
-                Some([-0.001, 0.])
-            );
-        }
+        .expect("arc with a positive radius");
+        let meet = |first: &SectionGeometry, second: &SectionGeometry| {
+            let carriers = [first, second]
+                .into_iter()
+                .filter_map(super::corner_carrier)
+                .collect::<Vec<_>>();
+            super::corner(&carriers).map(cadmpeg_ir::units::FinitePoint2::get)
+        };
+        assert_eq!(meet(&line, &reference), Some(Point2::new(1.0, 1.0)));
+        assert_eq!(meet(&line, &arc), Some(Point2::new(2.0, 1.0)));
+        assert_eq!(meet(&reference, &arc), None);
+        let point = SectionGeometry::Point {
+            position: cadmpeg_ir::units::FinitePoint2::new(Point2::new(0.0, 0.0))
+                .expect("finite point"),
+        };
+        assert_eq!(meet(&line, &point), None);
     }
 }

@@ -42,6 +42,8 @@ pub(crate) const DESIGN_PARAMETERS_TRANSFERRED: CoverageKey =
     CoverageKey::new("design_parameters_transferred");
 pub(crate) const DESIGN_RECORD_ISSUES: CoverageKey = CoverageKey::new("design_record_issues");
 pub(crate) const PM_DC_SKETCHES: CoverageKey = CoverageKey::new("pm_dc_sketches");
+pub(crate) const PM_DC_SKETCH_BLOCK_DEFINITIONS: CoverageKey =
+    CoverageKey::new("pm_dc_sketch_block_definitions");
 pub(crate) const PM_DC_SPATIAL_SKETCHES: CoverageKey = CoverageKey::new("pm_dc_spatial_sketches");
 pub(crate) const PM_DC_SPATIAL_SKETCH_ARCS: CoverageKey =
     CoverageKey::new("pm_dc_spatial_sketch_arcs");
@@ -108,6 +110,5 @@ pub(crate) const KERNEL_UNKNOWN_RECORDS: CoverageKey = CoverageKey::new("kernel_
 pub(crate) const KERNEL_UNKNOWN_SURFACE_FACES: CoverageKey =
     CoverageKey::new("kernel_unknown_surface_faces");
 
-/// Bodies that the design scopes list as unproduced.
 pub(crate) const DESIGN_UNPRODUCED_BODIES: CoverageKey =
     CoverageKey::new("design_unproduced_bodies");

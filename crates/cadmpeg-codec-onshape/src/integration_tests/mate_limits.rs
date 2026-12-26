@@ -5,9 +5,7 @@ use cadmpeg_core::json;
 use serde_json::Value;
 use std::path::Path;
 
-/// The row limit that bounds expanded mate and parameter work.
 const ROWS: usize = 10_000;
-/// The mate diagnostics kept for one assembly level.
 const NOTES_PER_LEVEL: usize = 16;
 
 fn decode(definition: Value) -> Report {
@@ -35,8 +33,6 @@ fn unsupported_features(count: usize) -> Value {
         .collect::<Vec<_>>())
 }
 
-/// A root assembly with two placed instances of one sub-assembly, each
-/// instance expanding the `features` of that sub-assembly.
 fn two_instances(features: Value) -> Value {
     let mut definition = nested();
     definition["rootAssembly"]["instances"] = json!([]);

@@ -21,7 +21,6 @@ pub(crate) const GENERATED_NAME: cadmpeg_ir::codec::write::capacity::TextCapacit
         128,
     );
 
-/// Each marker id's first offset in every lane holding it, in lane order.
 fn first_marker_offsets_by_id<'a>(
     lanes: impl IntoIterator<Item = &'a [crate::records::SketchInputEntity]>,
 ) -> HashMap<String, Vec<(usize, u64)>> {
@@ -44,8 +43,6 @@ fn first_marker_offsets_by_id<'a>(
     by_id
 }
 
-/// Writes the entities of the spatial sketch `id` of `read` to the records
-/// of `native` that hold them.
 pub(crate) fn patch_spatial_sketch(
     read: &DesignRead,
     id: &SpatialSketchId,
@@ -121,7 +118,10 @@ fn stage_spatial_sketch(
         .copied()
         .filter_map(|entity| match *entity.geometry.definition() {
             SpatialSketchGeometryDefinition::Point { position } => Some((entity, position.get())),
-            SpatialSketchGeometryDefinition::Line { .. } => None,
+            SpatialSketchGeometryDefinition::Line { .. }
+            | SpatialSketchGeometryDefinition::Arc(_)
+            | SpatialSketchGeometryDefinition::Nurbs(_)
+            | SpatialSketchGeometryDefinition::UnreadSpline => None,
         })
         .collect::<Vec<_>>();
     let marker_offsets = first_marker_offsets_by_id(
@@ -186,7 +186,16 @@ fn stage_spatial_sketch(
             )
         })
         .collect::<Vec<_>>();
-    if entities.len() != line_entities.len() + point_entities.len() {
+    // An arc and a spline keep their stored records.
+    let arcs = entities.iter().filter(|entity| {
+        matches!(
+            *entity.geometry.definition(),
+            SpatialSketchGeometryDefinition::Arc(_)
+                | SpatialSketchGeometryDefinition::Nurbs(_)
+                | SpatialSketchGeometryDefinition::UnreadSpline
+        )
+    });
+    if entities.len() != line_entities.len() + point_entities.len() + arcs.count() {
         return Err(cadmpeg_core::CodecError::NotImplemented(format!(
             "SLDPRT spatial sketch {} supports retained point and line geometry only",
             sketch.id.as_str()

@@ -1,356 +1,392 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The deterministic record walker of the inflated model stream.
+//! Single-pass, zero-copy HOOPS Stream Format record walker over the inflated
+//! model stream.
 //!
-//! Every record has its own length rule (docs/formats/edrawings.md, section
-//! 3). The walker never resynchronises: a byte that no rule explains, a
-//! record that does not fit its template, an unbalanced segment close, or
-//! bytes after the end record stop the walk with a [`WalkError`] that names
-//! the byte offset of the record.
+//! Every record is framed from its opcode, its own flags, and the stream
+//! version pair `(major, minor)`. The walker never searches for the next
+//! record and copies no bulk data; variable-length payloads borrow the stream.
+
+mod records;
 
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::dialect::Grammar;
-use crate::layout::{
-    shell_face_list_head as face_list, shell_head, shell_normals_head as normals,
-    shell_range_head as range,
-};
+use crate::stream::PRECISION_BYTE_VERSION;
 
-/// Deepest segment nesting the walker accepts.
 // resource-cap: MAX_SEGMENT_DEPTH = 2
 pub(super) const MAX_SEGMENT_DEPTH: usize = 256;
-/// Most vertices one shell record may declare.
 // resource-cap: MAX_SHELL_VERTICES = 2
 pub(super) const MAX_SHELL_VERTICES: usize = 1 << 24;
-/// Most mask words one attribute record may carry.
-// resource-cap: MAX_MASK_WORDS = 1
-const MAX_MASK_WORDS: usize = 4;
+// resource-cap: MAX_COLOUR_MAP_ENTRIES = 2
+const MAX_COLOUR_MAP_ENTRIES: u32 = 65_536;
+// resource-cap: MAX_IMAGE_PIXELS = 2
+const MAX_IMAGE_PIXELS: u64 = 16_777_216;
+// resource-cap: MAX_RECORD_ITEMS = 2
+const MAX_RECORD_ITEMS: u32 = 1_000_000;
+// resource-cap: MAX_TRAILER_BITMAPS = 2
+const MAX_TRAILER_BITMAPS: u32 = 64;
 
-/// Size of one vertex in a shell record: three `f32`.
-const VERTEX_BYTES: usize = 12;
-/// Length of the trailer record from its `[` through the final end byte.
-const TRAILER_LEN: usize = 24;
-/// Bytes of a line weight record `=` or an edge weight record after the
-/// opcode: one `f32`.
-const WEIGHT_PAYLOAD: usize = 4;
-/// Bytes of a hole marker record `@` after its opcode.
-const MARKER_PAYLOAD: usize = 1;
-/// Flag byte of a line pattern or edge pattern record.
-const PATTERN_FLAG: u8 = 0xff;
-/// Opcode of the edge weight record.
-const EDGE_WEIGHT: u8 = 0x0e;
-/// Opcode of the edge pattern record.
-const EDGE_PATTERN: u8 = 0x0d;
-/// Opcode of the wide user option record.
-const WIDE_USER_OPTION: u8 = 0x16;
-/// Opcode of the polyline set item of a geometry side object.
-const POLYLINE_SET: u8 = 0x10;
-/// Bytes of a polyline set item between the opcode and the total count.
-const POLYLINE_HEAD: usize = 2;
-/// Bytes of one polyline point in the `x` and `z` arrays.
-const POLYLINE_POINT_BYTES: usize = 8;
-/// Bytes of one polyline entry in the `y` array and the length table.
-const POLYLINE_ENTRY_BYTES: usize = 4;
-/// Bytes of a colour record after the mask bytes: three channels.
-const COLOUR_CHANNELS: usize = 3;
-/// Top bit of a colour mask byte: another mask byte follows.
-const COLOUR_MASK_MORE: u8 = 0x80;
-/// Most mask bytes one colour record may carry.
-// resource-cap: MAX_COLOUR_MASK_BYTES = 1
-const MAX_COLOUR_MASK_BYTES: usize = 4;
-/// Bytes of a tag-0 record after its opcode.
-const TAG0_PAYLOAD: usize = 4;
-/// Fixed bytes between the zero run of a text object and its length byte.
-const TEXT_ZERO_RUN: usize = 12;
-/// Marker byte of a text object before its length.
-const TEXT_MARK: u8 = 5;
-/// Length byte value that announces a 16-bit length.
-const TEXT_LONG_MARK: u8 = 0xfe;
-/// Bytes between the image tag and the name: a zero run and a `u32`.
-const IMAGE_PREFIX: usize = 16;
-/// Bytes between the image tag and the name in `SolidWorks` streams: a zero run
-/// and one byte.
-const IMAGE_PREFIX_SOLIDWORKS: usize = 13;
-/// Bytes between the name of an image object and its length.
-const IMAGE_GAP: usize = 9;
-/// Final bytes of an image object.
-const IMAGE_END: [u8; 2] = [0x00, 0xff];
-/// Bytes of the `f32` items of a geometry side object after the opcode, by
-/// opcode: point `X`, line `l`, arc `C`, and circle `c`.
-const GEOMETRY_ITEMS: [(u8, usize); 4] = [(b'X', 3), (b'l', 6), (b'C', 9), (b'c', 9)];
-/// Opcodes of the geometry items that end with a zero byte.
-const GEOMETRY_ZERO_ENDED: [u8; 2] = *b"Cc";
-/// Bytes of an `f32`.
+const NONNEG_MAX: u32 = i32::MAX.cast_unsigned();
 const F32_BYTES: usize = 4;
-/// Opcode of the face tag after the range block of a shell.
-const SHELL_FACE_TAG: u8 = 0x63;
-/// Opcode of the narrow user option inside the face tag.
-const NARROW_USER_OPTION: u8 = b'U';
-/// Final bytes of the stream: the trailer closes with these.
-const STREAM_END: [u8; 2] = *b"]z";
+const POINT_BYTES: usize = 12;
 
-/// Opaque `V` records, as the bytes that follow the opcode. A form outside the
-/// tables is refused (open item EDR-07).
-const V_TEMPLATES: [&[u8]; 3] = [
-    &[0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x07, 0x00],
-    &[0xdf, 0x56, 0x0e, 0x20, 0x00, 0x00],
-    &[0x80, 0x00, 0x00, 0x01, 0x00, 0x00],
-];
-/// Opaque `V` records of `SolidWorks` streams that name a text slot or a 2D
-/// segment, as the bytes that follow the opcode.
-const V_TEMPLATES_SOLIDWORKS: [&[u8]; 2] = [
-    &[0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x03, 0x00],
-    &[0xdf, 0x56, 0x0e, 0x20, 0x00, 0x00],
-];
-/// The `V` record that follows a texture definition record `t`, after the
-/// opcode.
-const V_TEXTURE_SOLIDWORKS: [u8; 2] = [0x40, 0x00];
-/// Bytes that follow the two strings of a texture definition record `t`.
-const TEXTURE_RECORD_SUFFIX: usize = 6;
-/// Flag bit of the second material flag byte that appends [`MATERIAL_EXTRA`]
-/// bytes.
-const MATERIAL_EXTRA_FLAG: u8 = 0x08;
-/// Bytes a material record appends when [`MATERIAL_EXTRA_FLAG`] is set.
-const MATERIAL_EXTRA: usize = 7;
-/// Opcode of a line style entry.
-const LINE_STYLE_ENTRY: u8 = 0x4a;
-/// The mask of the `R` record with a run of default bytes.
-const R_RUN_MASK: [u32; 1] = [0x0010_0000];
-/// Bytes of the `R` run record before its pairs.
-const R_RUN_HEAD: usize = 16;
-/// One pair of the paired form of the `R` run record.
-const R_RUN_PAIR: [u8; 2] = [0xff, 0x01];
-/// One byte of the single byte form of the `R` run record.
-const R_RUN_BYTE: u8 = 0xff;
-/// Bytes of the header block past its declared length in `SolidWorks` streams:
-/// the declared length leaves out one byte before the closing bracket.
-const HEADER_SPAN_SOLIDWORKS: usize = 2;
-
-/// Prefix of a texture definition record, after the opcode.
-const TEXTURE_PREFIX: [u8; 3] = [0x40, 0x00, 0x74];
-/// Bytes that follow the two strings of a texture definition.
-const TEXTURE_SUFFIX: usize = 6;
-
-/// Extra bytes of an `H` record by mask word list. A list outside the table
-/// is refused (open item EDR-07).
-const H_EXTRA: [(&[u32], usize); 5] = [
-    (&[0x8000, 0x0002], 0),
-    (&[0x0002], 0),
-    (&[0x0001], 0),
-    (&[0x8004, 0x0200], 1),
-    (&[0x0004], 1),
-];
-/// Extra bytes of an `R` record by mask word list. A list outside the table
-/// is refused (open item EDR-07).
-const R_EXTRA: [(&[u32], usize); 7] = [
-    (&[0x8001_0000, 0x8000_0000, 0x0000_0002], 1),
-    (&[0x8000_0000, 0x0008_0000], 1),
-    (&[0x8010_0000, 0x0000_0100], 9),
-    (&[0x0000_1000], 1),
-    (&[0x0010_1000], 21),
-    (&[0x8000_0000, 0x8000_0000, 0x0000_0002], 0),
-    (&[0x8101_0000, 0x0000_0010], 13),
-];
-
-/// The bytes of a fixed record, read at the record-relative offsets of the
-/// layout table (`docs/layouts/edrawings.toml`). The first `consumed` bytes of
-/// the record were read before the rest was taken.
-struct Fixed<'a> {
-    bytes: &'a [u8],
-    consumed: usize,
-}
-
-impl Fixed<'_> {
-    fn u8_at(&self, offset: usize) -> Option<u8> {
-        self.bytes.get(offset.checked_sub(self.consumed)?).copied()
-    }
-
-    fn u32_at(&self, offset: usize) -> Option<u32> {
-        View::u32_le_at(self.bytes, offset.checked_sub(self.consumed)?)
-    }
-
-    fn f32_at(&self, offset: usize) -> Option<f32> {
-        View::f32_le_at(self.bytes, offset.checked_sub(self.consumed)?)
-    }
-
-    fn bytes_at(&self, offset: usize, count: usize) -> Option<&[u8]> {
-        let start = offset.checked_sub(self.consumed)?;
-        self.bytes.get(start..start.checked_add(count)?)
-    }
-}
-
-/// A walk failure: the byte offset of the record, what was wrong, and
-/// whether the bytes break the grammar or hold a form the walker has no
-/// reading for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct WalkError {
-    /// Offset of the first byte of the failing record.
     pub(super) offset: usize,
-    /// What the walker could not place.
+    pub(super) opcode: u8,
+    pub(super) flag: Option<u32>,
     pub(super) reason: &'static str,
-    /// How the stream is charged when the walk stops.
     pub(super) cause: Cause,
 }
 
 impl std::fmt::Display for WalkError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} at byte {}", self.reason, self.offset)
+        match self.flag {
+            Some(flag) => write!(
+                f,
+                "{} (opcode {:#04x}, flag {flag:#x}) at byte {}",
+                self.reason, self.opcode, self.offset
+            ),
+            None => write!(
+                f,
+                "{} (opcode {:#04x}) at byte {}",
+                self.reason, self.opcode, self.offset
+            ),
+        }
     }
 }
 
-/// What the object slot `q` that follows refers to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SlotKind {
-    /// A shell placeholder.
-    Shell,
-    /// A text object slot.
-    Text,
-    /// A texture definition.
-    Texture,
-    /// Anything else.
-    Other,
-}
-
-/// An inline shell record. The slices borrow the stream.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Shell<'a> {
-    /// Object id.
-    pub(super) id: u32,
-    /// `count` vertices of three `f32` each, in metres.
-    pub(super) points: &'a [u8],
-    /// The face list section: index width, then strips.
-    pub(super) facelist: &'a [u8],
+    pub(super) vertex_count: u32,
+    pub(super) points: Points<'a>,
+    pub(super) faces: Faces<'a>,
+    pub(super) normals: Option<Normals<'a>>,
 }
 
-/// A shell instance record.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Points<'a> {
+    Raw(&'a [u8]),
+    Quantized,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Faces<'a> {
+    List { width: u8, values: &'a [u8] },
+    Connectivity,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Normals<'a> {
+    pub(super) scheme: u8,
+    pub(super) bits: u8,
+    pub(super) values: &'a [u8],
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Instance {
-    /// Object id of the source shell.
     pub(super) source: u64,
-    /// Object id of this instance.
     pub(super) own: u64,
-    /// Nine matrix rows then the translation, metres.
     pub(super) matrix: [f32; 12],
 }
 
-/// One decoded record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MaterialValue<'a> {
+    Rgb([u8; 3]),
+    Text(&'a [u8]),
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Material<'a> {
+    pub(super) mask: u32,
+    pub(super) diffuse: Option<MaterialValue<'a>>,
+    pub(super) specular: Option<MaterialValue<'a>>,
+    pub(super) mirror: Option<MaterialValue<'a>>,
+    pub(super) transmission: Option<MaterialValue<'a>>,
+    pub(super) emission: Option<MaterialValue<'a>>,
+    pub(super) gloss: Option<f32>,
+    pub(super) index: Option<f32>,
+}
+
+/// A line or edge pattern (`-`, `0x0d`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NamedStyle<'a> {
+    Index(u16),
+    Name(&'a [u8]),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct TextRegion<'a> {
+    pub(super) point_count: u8,
+    pub(super) points: &'a [u8],
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct RenderingOptions<'a> {
+    pub(super) mask: u64,
+    pub(super) value: u64,
+    pub(super) operands: &'a [u8],
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct AxisQuantization<'a> {
+    pub(super) bits: u8,
+    pub(super) bounds: &'a [u8],
+}
+
+/// A poly-polyline batch (`0x10`).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PolyPolyline<'a> {
+    pub(super) flags: u16,
+    pub(super) point_count: u32,
+    pub(super) primitive_count: u32,
+    pub(super) dimensions: u8,
+    pub(super) lengths: &'a [u8],
+    pub(super) points: &'a [u8],
+    pub(super) leftovers: &'a [u8],
+    pub(super) point_quantization: Option<AxisQuantization<'a>>,
+    pub(super) leftover_quantization: Option<AxisQuantization<'a>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Image<'a> {
+    pub(super) name: &'a [u8],
+    pub(super) compression: u8,
+    pub(super) data: &'a [u8],
+    pub(super) alpha: Option<(u8, &'a [u8])>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Texture<'a> {
+    pub(super) name: &'a [u8],
+    pub(super) image: &'a [u8],
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct TextFont<'a> {
+    pub(super) mask: u32,
+    pub(super) value: u32,
+    pub(super) operands: &'a [u8],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum UserDataKind<'a> {
+    Header {
+        revision: u32,
+        include_path: &'a [u8],
+    },
+    Trailer,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct UserData<'a> {
+    pub(super) kind: UserDataKind<'a>,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Record<'a> {
-    /// The header block.
-    Header,
-    /// The trailer block.
-    Trailer,
-    /// The camera.
-    Camera,
-    /// The line style table.
-    LineStyles,
-    /// A separator byte.
-    Separator,
-    /// A zero byte between records.
-    Pad,
-    /// A user option string: Latin-1 bytes.
-    UserOption(&'a [u8]),
-    /// A wide user option string: UTF-16LE bytes.
-    UserOptionWide(&'a [u8]),
-    /// A segment opens.
+    UserData(UserData<'a>),
+    Comment,
+    FileInfo,
+    Bounds,
+    ViewCamera,
     Open(&'a [u8]),
-    /// A segment or side scope closes.
     Close,
-    /// An include reference.
-    Include(&'a [u8]),
-    /// A style reference, a condition, a texture matrix, and the other
-    /// records the model does not use.
-    Ignored,
-    /// A material: the text of its description.
-    Material(&'a [u8]),
-    /// A modelling matrix.
-    Matrix([f32; 12]),
-    /// A colour.
-    Colour([u8; 3]),
-    /// An object slot.
-    Slot(SlotKind),
-    /// An inline shell.
-    Shell(Shell<'a>),
-    /// A shell placeholder.
-    ShellPlaceholder,
-    /// A shell instance.
-    Instance(Instance),
-    /// An empty side object; opens a scope.
-    SideEmpty,
-    /// A geometry side object (points, lines, arcs, polylines); opens a
-    /// scope.
-    SideGeometry,
-    /// A text side object (UTF-16LE bytes); opens a scope.
-    SideText(u32, &'a [u8]),
-    /// An image side object; opens a scope.
-    SideImage,
-    /// The end of the stream.
+    Reopen(u32),
+    Reference,
+    Include {
+        path: &'a [u8],
+    },
+    Style {
+        path: &'a [u8],
+    },
+    Condition,
+    TagImplicit,
+    UserOption(&'a [u8]),
+    UserOptionWide(&'a [u8]),
+    UserValue,
+    UserIndex,
+    UserIndexData {
+        count: u32,
+        entries: &'a [u8],
+    },
+    ModellingMatrix([f32; 12]),
+    TextureMatrix([f32; 12]),
+    Colour {
+        mask: u32,
+        rgb: [u8; 3],
+    },
+    ColourByIndex {
+        mask: u32,
+        index: u16,
+    },
+    ColourMap {
+        format: u8,
+        count: u32,
+        colours: &'a [u8],
+    },
+    Material(Material<'a>),
+    Visibility {
+        mask: u32,
+        value: u32,
+    },
+    Heuristics,
+    RenderingOptions(RenderingOptions<'a>),
+    LineWeight {
+        value: f32,
+    },
+    EdgeWeight,
+    MarkerSize,
+    LinePattern(NamedStyle<'a>),
+    EdgePattern(NamedStyle<'a>),
+    MarkerSymbol,
+    LineStyle {
+        name: &'a [u8],
+        definition: &'a [u8],
+    },
+    Glyph,
+    Font,
+    TextFont(TextFont<'a>),
+    TextAlignment(u8),
+    FacePattern,
+    Window,
+    WindowPattern,
+    ClipRegion {
+        count: u32,
+        points: &'a [u8],
+    },
+    Selectability,
+    Priority,
+    Callback,
+    Handedness,
+    Pause,
+    Texture(Texture<'a>),
+    Image(Image<'a>),
+    DistantLight,
+    NurbsCurve {
+        options: u8,
+        degree: u8,
+        count: u32,
+        control_points: &'a [u8],
+        rest: &'a [u8],
+    },
+    Marker([f32; 3]),
+    Line {
+        points: &'a [u8],
+    },
+    Polyline {
+        points: &'a [u8],
+    },
+    Polygon {
+        points: &'a [u8],
+    },
+    Circle {
+        points: &'a [u8],
+    },
+    CircularArc {
+        points: &'a [u8],
+    },
+    Ellipse {
+        points: &'a [u8],
+    },
+    EllipticalArc {
+        points: &'a [u8],
+        limits: &'a [u8],
+    },
+    Text {
+        encoding: Option<u8>,
+        anchor: [f32; 3],
+        text: &'a [u8],
+        region: Option<TextRegion<'a>>,
+    },
+    PolyPolyline(PolyPolyline<'a>),
+    Grid,
+    Shell {
+        refinement_index: Option<u32>,
+        shell: Shell<'a>,
+        attributes: &'a [u8],
+    },
+    NullShell,
+    RepeatObject(Instance),
+    GeometryAttributes,
+    CloseGeometryAttributes,
+    UnparsedTrailer {
+        offset: usize,
+        reason: &'static str,
+    },
     End,
 }
 
-/// The walker over one inflated stream.
 pub(super) struct Walker<'a> {
     view: View<'a>,
-    grammar: Grammar,
+    version: (u16, u16),
     mark: usize,
+    opcode: u8,
     depth: usize,
-    previous: SlotKind,
+    geometry_open: bool,
     finished: bool,
 }
 
 impl<'a> Walker<'a> {
-    /// A walker at the start of `view`.
     pub(super) fn new(view: View<'a>, grammar: Grammar) -> Self {
         Self {
             view,
-            grammar,
+            version: grammar.version(),
             mark: 0,
+            opcode: 0,
             depth: 0,
-            previous: SlotKind::Other,
+            geometry_open: false,
             finished: false,
         }
     }
 
-    /// Offset of the record the last [`Self::next`] call returned.
     pub(super) fn offset(&self) -> usize {
         self.mark
     }
 
-    /// Offset just past the record the last [`Self::next`] call returned.
     pub(super) fn end(&self) -> usize {
         self.view.read_len()
     }
 
-    fn fail<T>(&self, reason: &'static str) -> Result<T, WalkError> {
+    fn version(&self) -> (u16, u16) {
+        self.version
+    }
+
+    fn stop<T>(
+        &self,
+        flag: Option<u32>,
+        reason: &'static str,
+        cause: Cause,
+    ) -> Result<T, WalkError> {
         Err(WalkError {
             offset: self.mark,
+            opcode: self.opcode,
+            flag,
             reason,
-            cause: Cause::Unreadable,
+            cause,
         })
     }
 
+    fn fail<T>(&self, reason: &'static str) -> Result<T, WalkError> {
+        self.stop(None, reason, Cause::Unreadable)
+    }
+
+    fn fail_flag<T>(&self, flag: u32, reason: &'static str) -> Result<T, WalkError> {
+        self.stop(Some(flag), reason, Cause::Unreadable)
+    }
+
     fn undecoded<T>(&self, reason: &'static str) -> Result<T, WalkError> {
-        Err(WalkError {
-            offset: self.mark,
-            reason,
-            cause: Cause::Undecoded,
-        })
+        self.stop(None, reason, Cause::Undecoded)
+    }
+
+    fn undecoded_flag<T>(&self, flag: u32, reason: &'static str) -> Result<T, WalkError> {
+        self.stop(Some(flag), reason, Cause::Undecoded)
     }
 
     fn u8(&mut self) -> Result<u8, WalkError> {
         match self.view.u8() {
             Some(value) => Ok(value),
-            None => self.fail("record is truncated"),
-        }
-    }
-
-    fn peek(&self) -> Option<u8> {
-        self.view.unread().first().copied()
-    }
-
-    fn take(&mut self, count: usize) -> Result<&'a [u8], WalkError> {
-        match self.view.take(count) {
-            Some(bytes) => Ok(bytes),
             None => self.fail("record is truncated"),
         }
     }
@@ -369,6 +405,10 @@ impl<'a> Walker<'a> {
         }
     }
 
+    fn i32(&mut self) -> Result<i32, WalkError> {
+        Ok(self.u32()?.cast_signed())
+    }
+
     fn u64(&mut self) -> Result<u64, WalkError> {
         match self.view.u64_le() {
             Some(value) => Ok(value),
@@ -376,44 +416,59 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// The fixed record of `length` bytes whose first `consumed` bytes were
-    /// read already.
-    fn fixed(&mut self, length: usize, consumed: usize) -> Result<Fixed<'a>, WalkError> {
-        let Some(rest) = length.checked_sub(consumed) else {
-            return self.fail("record is truncated");
-        };
-        Ok(Fixed {
-            bytes: self.take(rest)?,
-            consumed,
-        })
-    }
-
-    /// A length read from a fixed record, as an index.
-    fn layout_len(&self, value: Option<u32>) -> Result<usize, WalkError> {
-        match value.map(usize::try_from) {
-            Some(Ok(length)) => Ok(length),
-            Some(Err(_)) => self.fail("length exceeds the address space"),
+    fn f32(&mut self) -> Result<f32, WalkError> {
+        match self.view.f32_le() {
+            Some(value) => Ok(value),
             None => self.fail("record is truncated"),
-        }
-    }
-
-    fn len32(&mut self) -> Result<usize, WalkError> {
-        let value = self.u32()?;
-        match usize::try_from(value) {
-            Ok(length) => Ok(length),
-            Err(_) => self.fail("length exceeds the address space"),
         }
     }
 
     fn f32s<const N: usize>(&mut self) -> Result<[f32; N], WalkError> {
         let mut values = [0.0_f32; N];
         for value in &mut values {
-            *value = match self.view.f32_le() {
-                Some(read) => read,
-                None => return self.fail("record is truncated"),
-            };
+            *value = self.f32()?;
         }
         Ok(values)
+    }
+
+    fn nonneg_u32(&mut self) -> Result<u32, WalkError> {
+        let value = self.u32()?;
+        if value > NONNEG_MAX {
+            return self.fail_flag(value, "negative array count");
+        }
+        Ok(value)
+    }
+
+    fn len32(&mut self) -> Result<usize, WalkError> {
+        let value = self.nonneg_u32()?;
+        match usize::try_from(value) {
+            Ok(length) => Ok(length),
+            Err(_) => self.fail("length exceeds the address space"),
+        }
+    }
+
+    fn take(&mut self, count: usize) -> Result<&'a [u8], WalkError> {
+        match self.view.take(count) {
+            Some(bytes) => Ok(bytes),
+            None => self.fail("record is truncated"),
+        }
+    }
+
+    fn take_array(&mut self, count: u32, width: usize) -> Result<&'a [u8], WalkError> {
+        let Ok(index_count) = usize::try_from(count) else {
+            return self.fail("length exceeds the address space");
+        };
+        if self
+            .view
+            .counted(u64_from_index(index_count), width)
+            .is_none()
+        {
+            return self.fail("array exceeds the stream");
+        }
+        let Some(size) = index_count.checked_mul(width) else {
+            return self.fail("array length overflows");
+        };
+        self.take(size)
     }
 
     fn skip(&mut self, count: usize) -> Result<(), WalkError> {
@@ -425,389 +480,93 @@ impl<'a> Walker<'a> {
         self.take(length)
     }
 
-    fn require_byte(&mut self, byte: u8, reason: &'static str) -> Result<(), WalkError> {
-        if self.u8()? == byte {
-            Ok(())
-        } else {
-            self.fail(reason)
-        }
-    }
-
-    /// Mask words of an attribute record. `wide` selects `u32` words.
-    fn mask_words(&mut self, wide: bool) -> Result<Vec<u32>, WalkError> {
-        let top = if wide { 0x8000_0000_u32 } else { 0x8000 };
-        let mut words = Vec::new();
-        loop {
-            let word = if wide {
-                self.u32()?
-            } else {
-                u32::from(self.u16()?)
-            };
-            words.push(word);
-            if word & top == 0 {
-                return Ok(words);
-            }
-            if words.len() >= MAX_MASK_WORDS {
-                return self.undecoded("attribute mask has too many words");
-            }
-        }
-    }
-
-    fn attribute(&mut self, wide: bool) -> Result<(), WalkError> {
-        let words = self.mask_words(wide)?;
-        let width = if wide { 4 } else { 2 };
-        self.skip(width * words.len())?;
-        if wide && words == R_RUN_MASK {
-            self.skip(R_RUN_HEAD)?;
-            if self.view.unread().starts_with(&R_RUN_PAIR) {
-                while self.view.unread().starts_with(&R_RUN_PAIR) {
-                    self.skip(R_RUN_PAIR.len())?;
-                }
-            } else {
-                while self.peek() == Some(R_RUN_BYTE) {
-                    self.skip(1)?;
-                }
-            }
-            return Ok(());
-        }
-        let table: &[(&[u32], usize)] = if wide { &R_EXTRA } else { &H_EXTRA };
-        match table.iter().find(|(mask, _)| *mask == words.as_slice()) {
-            Some((_, extra)) => self.skip(*extra),
-            None => self.undecoded("attribute mask is not in the known table"),
-        }
-    }
-
-    fn opaque_v(&mut self) -> Result<SlotKind, WalkError> {
-        let rest = self.view.unread();
-        if self.grammar.solidworks_layout() {
-            for template in V_TEMPLATES_SOLIDWORKS {
-                if rest.starts_with(template) {
-                    self.skip(template.len())?;
-                    return Ok(SlotKind::Text);
-                }
-            }
-            if rest.starts_with(&V_TEXTURE_SOLIDWORKS) {
-                self.skip(V_TEXTURE_SOLIDWORKS.len())?;
-                return Ok(SlotKind::Texture);
-            }
-            return self.undecoded("unknown V payload");
-        }
-        for template in V_TEMPLATES {
-            if rest.starts_with(template) {
-                self.skip(template.len())?;
-                return Ok(SlotKind::Text);
-            }
-        }
-        if rest.starts_with(&TEXTURE_PREFIX) {
-            self.skip(TEXTURE_PREFIX.len())?;
-            self.pstr()?;
-            self.pstr()?;
-            self.skip(TEXTURE_SUFFIX)?;
-            return Ok(SlotKind::Texture);
-        }
-        self.undecoded("unknown V payload")
-    }
-
-    fn shell(&mut self) -> Result<Record<'a>, WalkError> {
-        let head = self.fixed(shell_head::LEN, 1)?;
-        let (Some(id), Some(zero), Some(count)) = (
-            head.u32_at(shell_head::ID),
-            head.u8_at(shell_head::ZERO),
-            head.u32_at(shell_head::VERTEX_COUNT),
-        ) else {
-            return self.fail("record is truncated");
+    fn pstr_ext(&mut self) -> Result<&'a [u8], WalkError> {
+        let length = match self.u8()? {
+            255 => self.len32()?,
+            n => usize::from(n),
         };
-        if zero != shell_head::ZERO_VALUE {
-            return self.fail("shell: byte after the id is not zero");
+        self.take(length)
+    }
+
+    fn slice_from(&self, start: usize) -> &'a [u8] {
+        let end = self.view.read_len();
+        self.view.window().get(start..end).unwrap_or(&[])
+    }
+
+    fn precision_byte(&mut self, reason: &'static str) -> Result<(), WalkError> {
+        if self.version >= PRECISION_BYTE_VERSION {
+            let precision = self.u8()?;
+            if precision != 0 {
+                return self.undecoded_flag(u32::from(precision), reason);
+            }
         }
-        let Ok(count) = usize::try_from(count) else {
+        Ok(())
+    }
+
+    fn push_scope(&mut self) -> Result<(), WalkError> {
+        self.depth += 1;
+        if self.depth > MAX_SEGMENT_DEPTH {
+            return self.undecoded("segment nesting exceeds the cap");
+        }
+        Ok(())
+    }
+
+    fn segment_ref(&mut self) -> Result<(&'a [u8], Option<&'a [u8]>), WalkError> {
+        let first = self.u8()?;
+        if self.version >= PRECISION_BYTE_VERSION {
+            if first != 0 {
+                return self.undecoded_flag(
+                    u32::from(first),
+                    "unsupported conditional segment reference",
+                );
+            }
+            let path = self.pstr()?;
+            return Ok((path, None));
+        }
+        if first == 0 && self.version >= (11, 50) {
+            let path = self.pstr()?;
+            let condition = self.pstr()?;
+            return Ok((path, Some(condition)));
+        }
+        Ok((self.take(usize::from(first))?, None))
+    }
+
+    fn user_option(&mut self, wide: bool) -> Result<&'a [u8], WalkError> {
+        let count = match self.u16()? {
+            u16::MAX => self.len32()?,
+            n => usize::from(n),
+        };
+        let width = if wide { 2 } else { 1 };
+        if self.view.counted(u64_from_index(count), width).is_none() {
+            return self.fail("record is truncated");
+        }
+        let Some(size) = count.checked_mul(width) else {
             return self.fail("length exceeds the address space");
         };
-        if count == 0 {
-            return self.fail("shell: vertex count is zero");
-        }
-        if count > MAX_SHELL_VERTICES {
-            return self.undecoded("shell: vertex count exceeds the cap");
-        }
-        if self
-            .view
-            .counted(u64_from_index(count), VERTEX_BYTES)
-            .is_none()
-        {
-            return self.fail("shell: vertices exceed the stream");
-        }
-        let Some(size) = count.checked_mul(VERTEX_BYTES) else {
-            return self.fail("shell: vertex bytes overflow");
+        self.take(size)
+    }
+
+    fn comment(&mut self) -> Result<&'a [u8], WalkError> {
+        let rest = self.view.unread();
+        let Some(pos) = rest.iter().position(|&b| b == b'\n') else {
+            return self.fail("comment is missing line feed");
         };
-        let points = self.take(size)?;
-        let head = self.fixed(face_list::LEN, 0)?;
-        if head.u8_at(face_list::MARKER) != Some(face_list::MARKER_VALUE) {
-            return self.fail("shell: no face list marker");
-        }
-        let length = self.layout_len(head.u32_at(face_list::LENGTH))?;
-        let facelist = self.take(length)?;
-        let head = self.fixed(normals::LEN, 0)?;
-        if head.bytes_at(normals::MARKER, normals::MARKER_VALUE.len())
-            != Some(&normals::MARKER_VALUE[..])
-        {
-            return self.fail("shell: no normals marker");
-        }
-        let length = self.layout_len(head.u32_at(normals::LENGTH))?;
-        self.skip(length)?;
-        if self.peek() == Some(range::OPCODE_VALUE) {
-            self.shell_range(count)?;
-        }
-        if self.peek() == Some(SHELL_FACE_TAG) {
-            self.shell_face_tag()?;
-        }
-        self.require_byte(0, "shell: no terminator")?;
-        Ok(Record::Shell(Shell {
-            id,
-            points,
-            facelist,
-        }))
+        self.take(pos + 1)
     }
 
-    /// The range block after the normals: two `(u, v)` pairs with `u` zero and
-    /// one 16-bit value per vertex.
-    fn shell_range(&mut self, count: usize) -> Result<(), WalkError> {
-        let head = self.fixed(range::LEN, 0)?;
-        if head.bytes_at(range::HEAD, range::HEAD_VALUE.len()) != Some(&range::HEAD_VALUE[..]) {
-            return self.fail("shell: bad range block head");
-        }
-        let (Some(u0), Some(u1)) = (
-            head.f32_at(range::RANGE),
-            head.f32_at(range::RANGE + 2 * F32_BYTES),
-        ) else {
-            return self.fail("record is truncated");
-        };
-        if u0 != 0.0 || u1 != 0.0 {
-            return self.fail("shell: range block u is not zero");
-        }
-        if head.u8_at(range::MARKER) != Some(range::MARKER_VALUE) {
-            return self.fail("shell: no range block marker");
-        }
-        let length = self.layout_len(head.u32_at(range::LENGTH))?;
-        if count.checked_mul(2) != Some(length) {
-            return self.fail("shell: range block length is not twice the vertex count");
-        }
-        self.skip(length)
-    }
-
-    /// The face tag after the range block: a user option and a zero byte.
-    fn shell_face_tag(&mut self) -> Result<(), WalkError> {
-        self.skip(1)?;
-        match self.u8()? {
-            NARROW_USER_OPTION => {
-                let length = usize::from(self.u16()?);
-                self.skip(length)?;
-            }
-            WIDE_USER_OPTION => {
-                let length = usize::from(self.u16()?);
-                self.skip(2 * length)?;
-            }
-            _ => return self.fail("shell: face tag without user option"),
-        }
-        self.require_byte(0, "shell: no zero byte after the face tag")
-    }
-
-    /// The items of a geometry side object, up to the implicit close. The items
-    /// are skipped: their order and the meaning of their bytes are open item
-    /// EDR-18.
-    fn geometry_items(&mut self) -> Result<(), WalkError> {
-        loop {
-            let Some(opcode) = self.peek() else {
-                return self.fail("record is truncated");
-            };
-            if opcode == POLYLINE_SET {
-                self.polyline_set()?;
-            } else if let Some((_, floats)) =
-                GEOMETRY_ITEMS.iter().find(|(code, _)| *code == opcode)
-            {
-                self.skip(1 + F32_BYTES * floats)?;
-                if GEOMETRY_ZERO_ENDED.contains(&opcode) {
-                    self.require_byte(0, "geometry object: no zero byte after the arc")?;
-                }
-            } else {
-                return Ok(());
-            }
-        }
-    }
-
-    /// A polyline set: a head, the total point count, point counts that sum
-    /// to it, the `x` and `z` arrays, and one `y` per polyline.
-    fn polyline_set(&mut self) -> Result<(), WalkError> {
-        self.skip(1 + POLYLINE_HEAD)?;
-        let total = u64::from(self.u32()?);
-        let mut sum = 0_u64;
-        let mut polylines = 0_usize;
-        while sum < total {
-            sum += u64::from(self.u32()?);
-            polylines += 1;
-        }
-        if sum != total {
-            return self.fail("polyline set: lengths overrun the total");
-        }
-        let Some(points) = usize::try_from(total)
-            .ok()
-            .and_then(|count| count.checked_mul(POLYLINE_POINT_BYTES))
-        else {
-            return self.fail("polyline set: point bytes overflow");
-        };
-        let Some(ys) = polylines.checked_mul(POLYLINE_ENTRY_BYTES) else {
-            return self.fail("polyline set: entry bytes overflow");
-        };
-        self.skip(points)?;
-        self.skip(ys)
-    }
-
-    fn side(&mut self) -> Result<Record<'a>, WalkError> {
-        let id = self.u32()?;
-        match self.peek() {
-            Some(0x78) => {
-                self.skip(1)?;
-                self.skip(TEXT_ZERO_RUN)?;
-                self.require_byte(TEXT_MARK, "text object: no marker")?;
-                let mut length = usize::from(self.u8()?);
-                if length == usize::from(TEXT_LONG_MARK) {
-                    length = usize::from(self.u16()?);
-                }
-                let text = self.take(length)?;
-                self.require_byte(0, "text object: no terminator")?;
-                Ok(Record::SideText(id, text))
-            }
-            Some(0x69) => {
-                self.skip(1)?;
-                self.skip(if self.grammar.short_image_header() {
-                    IMAGE_PREFIX_SOLIDWORKS
-                } else {
-                    IMAGE_PREFIX
-                })?;
-                self.pstr()?;
-                self.skip(IMAGE_GAP)?;
-                let length = self.len32()?;
-                self.skip(length)?;
-                if self.take(IMAGE_END.len())? != IMAGE_END {
-                    return self.fail("image object: no terminator");
-                }
-                Ok(Record::SideImage)
-            }
-            Some(opcode)
-                if opcode == POLYLINE_SET || GEOMETRY_ITEMS.iter().any(|(c, _)| *c == opcode) =>
-            {
-                self.geometry_items()?;
-                Ok(Record::SideGeometry)
-            }
-            Some(_) => Ok(Record::SideEmpty),
-            None => self.fail("record is truncated"),
-        }
-    }
-
-    fn header(&mut self) -> Result<Record<'a>, WalkError> {
-        let length = self.len32()?;
-        let slack = if self.grammar.solidworks_layout() {
-            HEADER_SPAN_SOLIDWORKS
-        } else {
-            1
-        };
-        let Some(span) = length.checked_add(slack) else {
-            return self.fail("header block: length overflows");
-        };
-        self.skip(span)?;
-        self.require_byte(b']', "header block: no closing bracket")?;
-        Ok(Record::Header)
-    }
-
-    fn trailer(&mut self) -> Result<Record<'a>, WalkError> {
-        if self.view.remaining() != TRAILER_LEN - 1 || !self.view.unread().ends_with(&STREAM_END) {
-            return self.fail("bracket record is not the 24 byte trailer");
-        }
-        self.skip(TRAILER_LEN - 2)?;
-        Ok(Record::Trailer)
-    }
-
-    fn open(&mut self) -> Result<Record<'a>, WalkError> {
-        let name = self.pstr()?;
-        self.depth += 1;
-        if self.depth > MAX_SEGMENT_DEPTH {
-            return self.undecoded("segment nesting exceeds the cap");
-        }
-        Ok(Record::Open(name))
-    }
-
-    fn scope(&mut self, record: Record<'a>) -> Result<Record<'a>, WalkError> {
-        self.depth += 1;
-        if self.depth > MAX_SEGMENT_DEPTH {
-            return self.undecoded("segment nesting exceeds the cap");
-        }
-        Ok(record)
-    }
-
-    fn line_styles(&mut self) -> Result<Record<'a>, WalkError> {
-        if self.u8()? != 1 {
-            return self.undecoded("line style table: unknown version");
-        }
-        self.line_style_run()
-    }
-
-    /// Line style entries while the next byte opens one.
-    fn line_style_run(&mut self) -> Result<Record<'a>, WalkError> {
-        while self.peek() == Some(LINE_STYLE_ENTRY) {
-            self.skip(1)?;
-            self.pstr()?;
-            let length = usize::from(self.u16()?);
-            self.skip(length)?;
-        }
-        Ok(Record::LineStyles)
-    }
-
-    /// A colour: mask bytes, each with the top bit when another follows, then
-    /// three channels.
-    fn colour(&mut self) -> Result<Record<'a>, WalkError> {
-        let mut masks = 1;
-        while self.u8()? & COLOUR_MASK_MORE != 0 {
-            masks += 1;
-            if masks > MAX_COLOUR_MASK_BYTES {
-                return self.undecoded("colour mask has too many bytes");
-            }
-        }
-        match self.take(COLOUR_CHANNELS)? {
-            [r, g, b] => Ok(Record::Colour([*r, *g, *b])),
-            _ => self.fail("colour record is truncated"),
-        }
-    }
-
-    fn material(&mut self) -> Result<Record<'a>, WalkError> {
-        let flags = self.take(2)?;
-        let text = self.pstr()?;
-        let extra = flags
-            .last()
-            .is_some_and(|flag| flag & MATERIAL_EXTRA_FLAG != 0);
-        if extra {
-            self.skip(MATERIAL_EXTRA)?;
-        }
-        Ok(Record::Material(text))
-    }
-
-    fn style(&mut self) -> Result<(), WalkError> {
-        if self.peek() == Some(0) {
-            self.skip(1)?;
-            self.pstr()?;
-        }
-        self.pstr().map(|_| ())
-    }
-
-    /// The next record. After [`Record::End`] the stream is fully consumed.
     pub(super) fn next(&mut self) -> Result<Record<'a>, WalkError> {
         self.mark = self.view.read_len();
         if self.finished {
             return self.fail("walk continued past the end record");
         }
         let opcode = self.u8()?;
-        let record = match opcode {
-            b'[' if self.mark == 0 => self.header()?,
-            b'[' => self.trailer()?,
+        self.opcode = opcode;
+        match opcode {
+            b'[' => self.user_data(),
             b'z' => {
+                if self.geometry_open {
+                    return self.fail("end record inside open geometry attributes");
+                }
                 if self.depth != 0 {
                     return self.fail("end record inside an open segment");
                 }
@@ -815,124 +574,250 @@ impl<'a> Walker<'a> {
                     return self.fail("bytes follow the end record");
                 }
                 self.finished = true;
-                Record::End
+                Ok(Record::End)
             }
-            b'}' => {
-                self.skip(1 + 44)?;
-                self.pstr()?;
-                Record::Camera
+            0 if self.geometry_open => {
+                self.geometry_open = false;
+                Ok(Record::CloseGeometryAttributes)
             }
-            b'U' => {
-                let length = usize::from(self.u16()?);
-                Record::UserOption(self.take(length)?)
+            1 => Ok(Record::Pause),
+            b':' => {
+                if self.geometry_open {
+                    return self.fail("geometry attributes are already open");
+                }
+                self.geometry_open = true;
+                Ok(Record::GeometryAttributes)
             }
-            WIDE_USER_OPTION => {
-                let length = usize::from(self.u16()?);
-                Record::UserOptionWide(self.take(2 * length)?)
+            b';' => {
+                self.comment()?;
+                Ok(Record::Comment)
             }
-            b'h' => self.line_styles()?,
-            LINE_STYLE_ENTRY if self.grammar.solidworks_layout() => {
-                self.pstr()?;
-                let length = usize::from(self.u16()?);
-                self.skip(length)?;
-                self.line_style_run()?
+            b'I' => {
+                self.u32()?;
+                Ok(Record::FileInfo)
             }
-            b't' if self.grammar.solidworks_layout() => {
-                self.pstr()?;
-                self.pstr()?;
-                self.skip(TEXTURE_RECORD_SUFFIX)?;
-                Record::Ignored
+            b'B' | b'b' => self.bounds(),
+            b'}' | b'>' => self.view_camera(opcode == b'}'),
+            b'(' => {
+                let name = self.pstr()?;
+                self.push_scope()?;
+                Ok(Record::Open(name))
             }
-            b'(' => self.open()?,
             b')' => {
                 if self.depth == 0 {
                     return self.fail("unbalanced segment close");
                 }
                 self.depth -= 1;
-                Record::Close
+                Ok(Record::Close)
             }
-            b'<' => Record::Include(self.pstr()?),
+            b's' => {
+                let id = self.u32()?;
+                self.push_scope()?;
+                Ok(Record::Reopen(id))
+            }
+            b'r' => {
+                self.u32()?;
+                Ok(Record::Reference)
+            }
+            b'<' => {
+                let (path, _condition) = self.segment_ref()?;
+                Ok(Record::Include { path })
+            }
             b'{' => {
-                self.style()?;
-                Record::Ignored
+                let (path, _condition) = self.segment_ref()?;
+                Ok(Record::Style { path })
             }
-            b'?' => {
-                self.pstr()?;
-                Record::Ignored
+            b'?' => self.condition(),
+            b'q' => Ok(Record::TagImplicit),
+            b'U' => Ok(Record::UserOption(self.user_option(false)?)),
+            0x16 => Ok(Record::UserOptionWide(self.user_option(true)?)),
+            b'v' => {
+                self.u32()?;
+                Ok(Record::UserValue)
             }
-            b'%' => Record::Matrix(self.f32s::<12>()?),
-            b'$' => {
-                self.f32s::<12>()?;
-                Record::Ignored
+            b'n' => self.user_index(),
+            b'm' => self.user_index_data(),
+            b'%' => {
+                self.precision_byte("unsupported modelling matrix precision")?;
+                Ok(Record::ModellingMatrix(self.f32s::<12>()?))
             }
-            b'~' => self.colour()?,
-            b'"' => self.material()?,
-            b'q' => Record::Slot(self.previous),
-            b'0' => {
-                self.skip(TAG0_PAYLOAD)?;
-                Record::Ignored
+            b'$' => Ok(Record::TextureMatrix(self.f32s::<12>()?)),
+            b'~' => {
+                let mask = self.color_mask(false)?;
+                let rgb = self.rgb8()?;
+                Ok(Record::Colour { mask, rgb })
             }
-            b'=' | EDGE_WEIGHT => {
-                self.skip(WEIGHT_PAYLOAD)?;
-                Record::Ignored
+            8 | 9 => {
+                let mask = self.color_mask(false)?;
+                let index = if opcode == 8 {
+                    u16::from(self.u8()?)
+                } else {
+                    self.u16()?
+                };
+                Ok(Record::ColourByIndex { mask, index })
             }
-            b'-' | EDGE_PATTERN => {
-                self.require_byte(PATTERN_FLAG, "line pattern: flag is not ff")?;
-                self.pstr()?;
-                Record::Ignored
+            0x0c => self.colour_map(),
+            b'"' => self.material(),
+            b'V' => self.visibility(),
+            b'H' => self.heuristics(),
+            b'R' => self.rendering_options(),
+            b'=' => {
+                let (value, _units) = self.size_with_units()?;
+                Ok(Record::LineWeight { value })
             }
+            0x0e => {
+                self.size_with_units()?;
+                Ok(Record::EdgeWeight)
+            }
+            b'+' => {
+                self.size_with_units()?;
+                Ok(Record::MarkerSize)
+            }
+            b'-' => Ok(Record::LinePattern(self.named_style(false)?)),
+            0x0d => Ok(Record::EdgePattern(self.named_style(false)?)),
             b'@' => {
-                self.skip(MARKER_PAYLOAD)?;
-                Record::Ignored
+                self.named_style(true)?;
+                Ok(Record::MarkerSymbol)
             }
-            b'H' => {
-                self.attribute(false)?;
-                Record::Ignored
-            }
-            b'R' => {
-                self.attribute(true)?;
-                Record::Ignored
-            }
-            b'V' => {
-                self.previous = self.opaque_v()?;
-                return Ok(Record::Ignored);
-            }
-            shell_head::OPCODE_VALUE if self.peek() == Some(shell_head::CONSTANT_VALUE) => {
-                self.shell()?
-            }
-            b'S' => {
-                if self.take(4)? != [0x90, 0x02, 0x00, 0x00] {
-                    return self.undecoded("unknown shell variant");
+            b'J' => self.line_style_or_glyph(false),
+            b'j' => self.line_style_or_glyph(true),
+            b'f' => self.font(),
+            b'F' => self.text_font(),
+            b'*' => Ok(Record::TextAlignment(self.u8()?)),
+            b'P' => {
+                let pattern = self.u8()?;
+                if pattern == 255 {
+                    return self.undecoded_flag(u32::from(pattern), "named face pattern");
                 }
-                Record::ShellPlaceholder
+                Ok(Record::FacePattern)
             }
+            b'W' => {
+                if self.version >= PRECISION_BYTE_VERSION {
+                    return self.undecoded("unsupported window framing for stream version");
+                }
+                self.f32s::<4>()?;
+                Ok(Record::Window)
+            }
+            b'p' => {
+                self.u8()?;
+                Ok(Record::WindowPattern)
+            }
+            b'O' => self.clip_region(),
+            b'!' => self.selectability(),
+            b'0' => {
+                self.i32()?;
+                Ok(Record::Priority)
+            }
+            0x07 => {
+                let length = usize::from(self.u16()?);
+                self.take(length)?;
+                Ok(Record::Callback)
+            }
+            b'h' => {
+                let value = self.u8()?;
+                if value > 1 {
+                    return self.undecoded_flag(u32::from(value), "unsupported world handedness");
+                }
+                Ok(Record::Handedness)
+            }
+            b't' => self.texture(),
+            b'i' => self.image(),
+            b'd' => self.distant_light(),
+            b'N' => self.nurbs_curve(),
+            b'X' | b'l' | b'L' | b'G' | b'C' | b'c' | b'T' | b'x' => self.primitive(opcode),
+            b'E' | b'e' => self.ellipse(opcode),
+            0x10 => self.poly_polyline(),
+            b'M' => self.grid_mesh(),
+            b'S' => self.shell(),
             b'&' => {
                 let source = self.u64()?;
                 let own = self.u64()?;
-                self.skip(1)?;
+                self.u8()?;
                 let matrix = self.f32s::<12>()?;
-                Record::Instance(Instance {
+                Ok(Record::RepeatObject(Instance {
                     source,
                     own,
                     matrix,
-                })
+                }))
             }
-            b's' => {
-                let side = self.side()?;
-                self.scope(side)?
-            }
-            0 => Record::Pad,
-            1 => Record::Separator,
-            _ => return self.undecoded("unknown opcode"),
-        };
-        if !matches!(record, Record::Close | Record::Slot(_) | Record::Pad) {
-            self.previous = match record {
-                Record::ShellPlaceholder => SlotKind::Shell,
-                _ => SlotKind::Other,
-            };
+            _ => self.undecoded("unknown opcode"),
         }
-        Ok(record)
     }
+}
+
+pub(crate) const fn is_known_opcode(opcode: u8) -> bool {
+    matches!(
+        opcode,
+        b'[' | b'z'
+            | 1
+            | b':'
+            | b';'
+            | b'I'
+            | b'B'
+            | b'b'
+            | b'}'
+            | b'>'
+            | b'('
+            | b')'
+            | b's'
+            | b'r'
+            | b'<'
+            | b'{'
+            | b'?'
+            | b'q'
+            | b'U'
+            | 0x16
+            | b'v'
+            | b'n'
+            | b'm'
+            | b'%'
+            | b'$'
+            | b'~'
+            | 8
+            | 9
+            | 0x0c
+            | b'"'
+            | b'V'
+            | b'H'
+            | b'R'
+            | b'='
+            | 0x0e
+            | b'+'
+            | b'-'
+            | 0x0d
+            | b'@'
+            | b'J'
+            | b'j'
+            | b'f'
+            | b'F'
+            | b'*'
+            | b'P'
+            | b'W'
+            | b'p'
+            | b'O'
+            | b'!'
+            | b'0'
+            | 0x07
+            | b'h'
+            | b't'
+            | b'i'
+            | b'd'
+            | b'N'
+            | b'X'
+            | b'l'
+            | b'L'
+            | b'G'
+            | b'C'
+            | b'c'
+            | b'T'
+            | b'x'
+            | b'E'
+            | b'e'
+            | 0x10
+            | b'M'
+            | b'S'
+            | b'&'
+    )
 }
 
 #[cfg(test)]
