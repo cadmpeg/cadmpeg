@@ -370,12 +370,18 @@ fn length_prefixed_ascii<'a>(data: &'a [u8], at: &mut usize) -> Option<&'a str> 
 }
 
 fn is_catia_document_name(value: &str) -> bool {
-    [".catpart", ".catproduct", ".catshape", ".cgr"]
-        .iter()
-        .any(|extension| {
-            value.len() >= extension.len()
-                && value[value.len() - extension.len()..].eq_ignore_ascii_case(extension)
-        })
+    [
+        ".catpart",
+        ".catproduct",
+        ".catdrawing",
+        ".catshape",
+        ".cgr",
+    ]
+    .iter()
+    .any(|extension| {
+        value.len() >= extension.len()
+            && value[value.len() - extension.len()..].eq_ignore_ascii_case(extension)
+    })
 }
 
 /// Validate a single JPEG stream starting at offset 0 and return its exact
@@ -1483,14 +1489,14 @@ fn classify_v5_with_outer<S: AsRef<str>>(
     if has_decl("CATProdCont") || has_decl("CATMechProdCont") {
         return V5DocumentKind::CatProduct;
     }
+    if has_decl("CATDrwCont") {
+        return V5DocumentKind::CatDrawing;
+    }
     if has_decl("CGMGeom") || has_decl("CATSeeBodyCont") {
         return V5DocumentKind::CatPart;
     }
     if has_decl("CATShapeCont") || has_decl("CATSmaCont") {
         return V5DocumentKind::CatShape;
-    }
-    if has_decl("CATDrwCont") {
-        return V5DocumentKind::CatDrawing;
     }
 
     if outer.is_some_and(catalogs_part_stream) || nested_part() {
@@ -1698,7 +1704,10 @@ fn unknown_stores_no_boundary_representation(scan: &ContainerScan<'_>) -> bool {
 }
 
 fn product_stores_no_boundary_representation(scan: &ContainerScan<'_>) -> bool {
-    scan.document_kind == V5DocumentKind::CatProduct && has_no_body_store(scan)
+    matches!(
+        scan.document_kind,
+        V5DocumentKind::CatProduct | V5DocumentKind::CatDrawing
+    ) && has_no_body_store(scan)
 }
 
 fn has_no_body_store(scan: &ContainerScan<'_>) -> bool {

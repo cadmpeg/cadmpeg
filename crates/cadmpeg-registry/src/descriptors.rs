@@ -474,9 +474,12 @@ writable!(
     || Box::new(cadmpeg_codec_sldprt::SldprtCodec)
 );
 #[cfg(feature = "catia")]
-reader!(CATIA, cadmpeg_ir::format_id!("catia"), &["catpart"], || {
-    Box::new(cadmpeg_codec_catia::CatiaCodec)
-});
+reader!(
+    CATIA,
+    cadmpeg_ir::format_id!("catia"),
+    &["catpart", "catproduct", "catdrawing"],
+    || Box::new(cadmpeg_codec_catia::CatiaCodec)
+);
 #[cfg(feature = "creo")]
 reader!(CREO, cadmpeg_ir::format_id!("creo"), &["prt"], || Box::new(
     cadmpeg_codec_creo::CreoCodec
