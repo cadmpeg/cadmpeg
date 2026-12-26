@@ -8465,13 +8465,7 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters_cached(
             continue;
         };
         if let Some(plane) = plane_rows::read_row(payload, row, envelope_start, row_end) {
-            systems.push(complete_row_local_system(
-                row,
-                envelope_start,
-                &plane,
-                cache,
-                losses,
-            )?);
+            systems.push(complete_row_local_system(row, envelope_start, &plane)?);
             continue;
         }
         let parameter = unique_surface_parameter(parameters, row.id)
@@ -8625,38 +8619,17 @@ fn complete_row_local_system(
     row: &SurfaceRow,
     body_start: usize,
     plane: &plane_rows::PlaneRow<'_>,
-    cache: &scalar::ScalarCache,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<PlaneLocalSystem, CodecError> {
-    let rotation = scalar::PlaneSupportFrameLayout::RotationColumns;
-    let ambiguous = !plane.point_box
-        && matches!(
-            scalar::sheet_frames::plane_with_envelope(plane.slots_body, cache, &plane.envelope),
-            Some(scalar::sheet_frames::EnvelopeRotation::Ambiguous)
-        );
-    let offset = body_start
-        .checked_add(plane.frame_start)
-        .ok_or_else(|| CodecError::malformed("plane frame offset exceeds the address range"))?;
-    let chosen = if ambiguous {
-        losses.push(crate::loss::CreoLossCode::PlaneAngularFrameUnresolved.note(format!(
-            "Plane {} local system at payload byte {offset}: multiple angular rotation sign assignments reproduce the envelope extrema; no frame is chosen and its bytes remain native", row.id
-        )));
-        None
-    } else {
-        Some((plane.frame, rotation))
-    };
     Ok(PlaneLocalSystem {
         surface_id: row.id,
         body: plane.frame_body.to_vec(),
-        slots: chosen.map_or([None; 12], |(slots, _)| slots.get().map(Some)),
-        layout: chosen.map(|(_, layout)| layout),
-        classification: if chosen.is_some() {
-            LocalSystemClassification::StoredRow
-        } else {
-            LocalSystemClassification::Unclassified
-        },
+        slots: plane.frame.get().map(Some),
+        layout: Some(scalar::PlaneSupportFrameLayout::RotationColumns),
+        classification: LocalSystemClassification::StoredRow,
         row_offset: row.offset,
-        offset,
+        offset: body_start
+            .checked_add(plane.frame_start)
+            .ok_or_else(|| CodecError::malformed("plane frame offset exceeds the address range"))?,
     })
 }
 

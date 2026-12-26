@@ -2520,10 +2520,7 @@ The frame origin places this plane. The point box supplies no plane offset.
 A complete row keeps its envelope values through literal reconciliation.
 The row's own tokens state every sign, so this reading applies when a reading
 of the same bytes in another lane gives a different chart that also passes the
-envelope check. When several angular sign assignments of the bytes reproduce
-the envelope, the frame stays unread with
-`geometry.plane-angular-frame-unresolved`; a held envelope coordinate can still
-place the plane.
+envelope check.
 
 The following envelope-only productions apply to rows without a complete
 admitted envelope and rotation pair.

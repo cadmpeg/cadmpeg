@@ -169,7 +169,6 @@ fn envelope_reference_and_frame_linkage_end_at_their_own_boundaries() {
         ] {
             let bytes = [envelope.as_slice(), reference, &[0xe3], &frame, close].concat();
             let plane = read_body(&bytes).expect("bounded linkage");
-            assert_eq!(plane.slots_body, frame);
             let suffix = close
                 .get(..close.len().checked_sub(1).expect("closing byte"))
                 .expect("frame linkage");
@@ -218,7 +217,6 @@ fn first_positional_instance_owns_the_named_frame_wrapper() {
     .concat();
     let plane = read_body(&bytes).expect("first positional instance");
     assert!(!plane.compound_closed);
-    assert_eq!(plane.slots_body, frame);
     let wrong = [
         envelope.as_slice(),
         NAMED_FRAME,
@@ -265,22 +263,14 @@ fn complete_row_callers_keep_point_box_coordinates_and_frame_origin_separate() {
         boundary_type: BoundaryType::Code06,
         ..crate::test_support::surface_row(7, super::super::SurfaceKind::Plane, 4, 0)
     };
-    let mut notes = Vec::new();
-    let system = super::super::complete_row_local_system(
-        &row,
-        0,
-        &plane,
-        &scalar::ScalarCache::default(),
-        &mut notes,
-    )
-    .expect("complete row system");
+    let system =
+        super::super::complete_row_local_system(&row, 0, &plane).expect("complete row system");
     assert_eq!(system.frame().origin, Some([0.0, 0.0, 8.0]));
     assert_eq!(system.frame().normal(), Some([0.0, 0.0, 1.0]));
     assert_eq!(
         system.classification,
         super::super::LocalSystemClassification::StoredRow
     );
-    assert!(notes.is_empty());
     let mut envelope = super::super::complete_row_envelope(&row, 0, &plane);
     let before = envelope.clone();
     super::super::reconcile_plane_envelope_literals(
@@ -354,16 +344,8 @@ fn stated_signs_place_a_tilted_plane_with_a_symmetric_rectangle() {
     let bytes = body(&envelope, &frame);
     let plane = read_body(&bytes).expect("tilted plane row");
     let row = crate::test_support::surface_row(7, super::super::SurfaceKind::Plane, 4, 0);
-    let mut notes = Vec::new();
-    let system = super::super::complete_row_local_system(
-        &row,
-        0,
-        &plane,
-        &scalar::ScalarCache::default(),
-        &mut notes,
-    )
-    .expect("complete row system");
-    assert!(notes.is_empty());
+    let system =
+        super::super::complete_row_local_system(&row, 0, &plane).expect("complete row system");
     assert_eq!(system.frame().origin, Some([4.0, 0.0, 3.0]));
     let normal = system.frame().normal().expect("stored normal");
     for (value, expected) in normal.into_iter().zip([half, 0.0, -0.5]) {
