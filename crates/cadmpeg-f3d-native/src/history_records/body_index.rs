@@ -10,20 +10,13 @@ use super::{
     AsmHistoricalRelation, AsmHistoricalTopology, PagedSlots, SharedVec,
 };
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_core::decode::unique_entries;
 use cadmpeg_ir::topology::BodyKind;
 use std::cell::OnceCell;
 
-fn unique_slot(cell: &OnceCell<FastMap<i64, usize>>, slots: &PagedSlots, slot: i64) -> bool {
-    cell.get_or_init(|| {
-        let mut counts = FastMap::default();
-        for &id in slots {
-            *counts.entry(id).or_default() += 1;
-        }
-        counts
-    })
-    .get(&slot)
-    .copied()
-        == Some(1)
+fn unique_slot(cell: &OnceCell<FastMap<i64, ()>>, slots: &PagedSlots, slot: i64) -> bool {
+    cell.get_or_init(|| unique_entries(slots.into_iter().map(|&id| (id, ()))))
+        .contains_key(&slot)
 }
 
 struct LazyRelation<'a> {
@@ -67,10 +60,10 @@ struct SolidRows<'a> {
 
 pub struct CompleteBodyIndex<'a> {
     topology: &'a AsmHistoricalTopology,
-    body_counts: OnceCell<FastMap<i64, usize>>,
-    region_counts: OnceCell<FastMap<i64, usize>>,
-    shell_counts: OnceCell<FastMap<i64, usize>>,
-    face_counts: OnceCell<FastMap<i64, usize>>,
+    unique_bodies: OnceCell<FastMap<i64, ()>>,
+    unique_regions: OnceCell<FastMap<i64, ()>>,
+    unique_shells: OnceCell<FastMap<i64, ()>>,
+    unique_faces: OnceCell<FastMap<i64, ()>>,
     body_regions: LazyRelation<'a>,
     region_shells: LazyRelation<'a>,
     shell_faces: LazyRelation<'a>,
@@ -81,10 +74,10 @@ impl<'a> CompleteBodyIndex<'a> {
     pub fn new(topology: &'a AsmHistoricalTopology) -> Self {
         Self {
             topology,
-            body_counts: OnceCell::new(),
-            region_counts: OnceCell::new(),
-            shell_counts: OnceCell::new(),
-            face_counts: OnceCell::new(),
+            unique_bodies: OnceCell::new(),
+            unique_regions: OnceCell::new(),
+            unique_shells: OnceCell::new(),
+            unique_faces: OnceCell::new(),
             body_regions: LazyRelation::new(&topology.body_regions),
             region_shells: LazyRelation::new(&topology.region_shells),
             shell_faces: LazyRelation::new(&topology.shell_faces),
@@ -106,7 +99,7 @@ impl<'a> CompleteBodyIndex<'a> {
     }
 
     fn complete_shells(&self, body: i64) -> Option<Vec<i64>> {
-        if !unique_slot(&self.body_counts, &self.topology.bodies, body) {
+        if !unique_slot(&self.unique_bodies, &self.topology.bodies, body) {
             return None;
         }
         let regions = self.body_regions.members(body)?;
@@ -118,7 +111,7 @@ impl<'a> CompleteBodyIndex<'a> {
         let mut ordered_shells = Vec::new();
         for &region in regions {
             if !seen_regions.insert(region)
-                || !unique_slot(&self.region_counts, &self.topology.regions, region)
+                || !unique_slot(&self.unique_regions, &self.topology.regions, region)
                 || self.body_regions.sole_owner(region) != Some(body)
             {
                 return None;
@@ -129,7 +122,7 @@ impl<'a> CompleteBodyIndex<'a> {
             }
             for &shell in shells {
                 if !seen_shells.insert(shell)
-                    || !unique_slot(&self.shell_counts, &self.topology.shells, shell)
+                    || !unique_slot(&self.unique_shells, &self.topology.shells, shell)
                     || self.region_shells.sole_owner(shell) != Some(region)
                 {
                     return None;
@@ -147,7 +140,7 @@ impl<'a> CompleteBodyIndex<'a> {
         }
         for &face in faces {
             if !seen_faces.insert(face)
-                || !unique_slot(&self.face_counts, &self.topology.faces, face)
+                || !unique_slot(&self.unique_faces, &self.topology.faces, face)
                 || self.shell_faces.sole_owner(face) != Some(shell)
             {
                 return None;

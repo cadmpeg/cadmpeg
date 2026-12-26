@@ -329,7 +329,7 @@ fn note_pattern_effect(
     }
     lineage
         .body_counter
-        .step_pattern(false, !bodies.is_empty(), seed_features);
+        .step_pattern(!bodies.is_empty(), seed_features);
 }
 
 pub(super) fn scale(
@@ -484,7 +484,7 @@ pub(super) fn motion(
         for body in &selected {
             lineage.seal_body(body);
         }
-        lineage.body_counter.step_untracked(false, copy);
+        lineage.body_counter.step_untracked(copy);
     }
     Ok(output)
 }

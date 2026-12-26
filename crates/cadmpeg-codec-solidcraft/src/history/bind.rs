@@ -231,13 +231,13 @@ impl BodyNames {
         if !MAKERS.contains(&kind) {
             match kind {
                 "split_body" => {
-                    self.counter.step_untracked(false, true);
+                    self.counter.step_untracked(true);
                     let body = record.get("body").and_then(Value::as_str);
                     self.split.extend(body.map(str::to_owned));
                 }
                 "move" => {
                     let copy = record.get("copy").and_then(Value::as_bool) == Some(true);
-                    self.counter.step_untracked(false, copy);
+                    self.counter.step_untracked(copy);
                 }
                 "pattern" | "mirror" => {
                     let list = |key: &str| {
@@ -249,7 +249,7 @@ impl BodyNames {
                     let seeds: Vec<u64> =
                         list("features").iter().filter_map(Value::as_u64).collect();
                     self.counter
-                        .step_pattern(false, !list("bodies").is_empty(), &seeds);
+                        .step_pattern(!list("bodies").is_empty(), &seeds);
                 }
                 _ => {}
             }
@@ -267,7 +267,7 @@ impl BodyNames {
         }
         let id = record.get("id").and_then(Value::as_u64);
         let names = explicit_body_names(record);
-        self.counter.step_maker(false, id, names, import);
+        self.counter.step_maker(id, names, import);
     }
 }
 

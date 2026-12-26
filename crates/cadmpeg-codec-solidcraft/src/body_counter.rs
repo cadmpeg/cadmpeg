@@ -65,10 +65,8 @@ impl<Id> BodyCounter<Id> {
         Some(names)
     }
 
-    pub(crate) fn step_untracked(&mut self, suppressed: bool, allocates: bool) {
-        if !suppressed && allocates {
-            self.uncounted = true;
-        }
+    pub(crate) fn step_untracked(&mut self, allocates: bool) {
+        self.uncounted |= allocates;
     }
 
     fn register(&mut self, name: String, id: Id) -> bool {
@@ -101,33 +99,22 @@ impl<Id: PartialEq> BodyCounter<Id> {
 
     pub(crate) fn step_pattern<'a>(
         &mut self,
-        suppressed: bool,
         targets_bodies: bool,
         seed_ids: impl IntoIterator<Item = &'a Id>,
-    ) -> bool
-    where
+    ) where
         Id: 'a,
     {
-        if suppressed {
-            return false;
-        }
-        let invalidates = targets_bodies || seed_ids.into_iter().any(|seed| self.is_maker(seed));
-        self.uncounted |= invalidates;
-        invalidates
+        self.uncounted |= targets_bodies || seed_ids.into_iter().any(|seed| self.is_maker(seed));
     }
 }
 
 impl<Id: Clone> BodyCounter<Id> {
     pub(crate) fn step_maker(
         &mut self,
-        suppressed: bool,
         id: Option<Id>,
         explicit_names: impl IntoIterator<Item = String>,
         is_import: bool,
     ) -> Vec<String> {
-        if suppressed {
-            return Vec::new();
-        }
         let Some(id) = id else {
             self.uncounted = true;
             return Vec::new();
@@ -167,25 +154,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn counter_handles_suppression_explicit_names_and_invalidation() {
+    fn counter_handles_explicit_names_and_invalidation() {
         let mut counter = BodyCounter::<u64>::default();
-        assert!(counter
-            .step_maker(true, Some(1), ["Body1".to_owned()], true)
-            .is_empty());
-        assert_eq!(counter.last(), 0);
-        assert!(!counter.is_uncounted());
-
         assert_eq!(
-            counter.step_maker(false, Some(2), ["Plate".to_owned()], false),
+            counter.step_maker(Some(2), ["Plate".to_owned()], false),
             ["Plate"]
         );
         assert_eq!(counter.last(), 0);
         assert_eq!(
-            counter.step_maker(false, Some(3), std::iter::empty(), false),
+            counter.step_maker(Some(3), std::iter::empty(), false),
             ["Body1"]
         );
         assert_eq!(
-            counter.step_maker(false, Some(4), ["Body5".to_owned()], false),
+            counter.step_maker(Some(4), ["Body5".to_owned()], false),
             ["Body5"]
         );
         assert_eq!(
@@ -194,26 +175,26 @@ mod tests {
         );
         assert_eq!(counter.last(), 5);
 
-        counter.step_untracked(true, true);
+        counter.step_untracked(false);
         assert!(!counter.is_uncounted());
-        counter.step_untracked(false, false);
-        assert!(!counter.is_uncounted());
-        counter.step_untracked(false, true);
+        counter.step_untracked(true);
         assert!(counter.is_uncounted());
         assert!(counter
-            .step_maker(false, Some(5), std::iter::empty(), false)
+            .step_maker(Some(5), std::iter::empty(), false)
             .is_empty());
         assert_eq!(counter.preview_implicit(1), None);
     }
 
     #[test]
-    fn pattern_invalidates_only_for_unsuppressed_body_or_maker_seeds() {
+    fn pattern_invalidates_only_for_a_body_or_a_maker_seed() {
         let mut counter = BodyCounter::<u64>::default();
-        counter.step_maker(false, Some(1), std::iter::empty(), false);
-        assert!(!counter.step_pattern(true, true, &[1]));
-        assert!(!counter.step_pattern(false, false, &[99]));
+        counter.step_maker(Some(1), std::iter::empty(), false);
+        counter.step_pattern(false, &[99]);
         assert!(!counter.is_uncounted());
-        assert!(counter.step_pattern(false, false, &[1]));
+        let mut by_body = counter.clone();
+        by_body.step_pattern(true, &[]);
+        assert!(by_body.is_uncounted());
+        counter.step_pattern(false, &[1]);
         assert!(counter.is_uncounted());
     }
 }

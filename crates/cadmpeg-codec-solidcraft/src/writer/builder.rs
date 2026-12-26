@@ -970,7 +970,6 @@ fn serialize_features(
                             .insert(item.feature.id.clone(), name.clone());
                     }
                     lowered.lineage.body_counter.step_maker(
-                        false,
                         Some(item.feature.id.clone()),
                         imported.names.iter().cloned(),
                         true,
@@ -1097,7 +1096,6 @@ fn serialize_features(
                 None
             } else if record["operation"] == "new_body" {
                 let allocated = lowered.lineage.body_counter.step_maker(
-                    false,
                     Some(item.feature.id.clone()),
                     std::iter::empty(),
                     false,

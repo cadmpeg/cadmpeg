@@ -9,7 +9,7 @@ use cadmpeg_ir::ids::{BodyId, ShellId};
 use cadmpeg_ir::index::{FastBuildHasher, ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
-use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Region, Shell, Vertex};
+use cadmpeg_ir::topology::{Body, BodyOwners, Coedge, Edge, Face, Loop, Shell, Vertex};
 use cadmpeg_ir::CadIr;
 
 pub(crate) enum IndexRef<'a, 'ir> {
@@ -44,6 +44,7 @@ impl<'ir> std::ops::Deref for Owners<'_, 'ir> {
 }
 #[derive(Default)]
 pub(crate) struct OwnerIndex<'ir> {
+    body_owners: BodyOwners<'ir>,
     pub(crate) surface_faces: crate::FastMap<&'ir str, Vec<&'ir Face>>,
     edge_coedges: HashMap<&'ir str, Vec<&'ir Coedge>, FastBuildHasher>,
     body_edges: BTreeMap<&'ir str, Vec<&'ir str>>,
@@ -85,6 +86,7 @@ impl<'a, 'ir> Owners<'a, 'ir> {
             inner: std::sync::Arc::default(),
         };
         let mut maps = OwnerIndex {
+            body_owners: geometry.body_owners(),
             surface_faces: crate::fast_map(),
             edge_coedges: HashMap::with_capacity_and_hasher(
                 geometry.edges.len(),
@@ -117,9 +119,8 @@ impl<'a, 'ir> Owners<'a, 'ir> {
             maps.body_faces.insert(id, Vec::new());
         }
         let body_index = BodyIndex::new(geometry);
-        let body_owners = geometry.body_owners();
         for shell in &geometry.shells {
-            let Some(body) = body_owners.of_shell(&shell.id).map(BodyId::as_str) else {
+            let Some(body) = maps.body_owners.of_shell(&shell.id).map(BodyId::as_str) else {
                 continue;
             };
             let mut faces = Vec::new();
@@ -174,10 +175,6 @@ impl<'a, 'ir> Owners<'a, 'ir> {
 
     pub(crate) fn body(&self, id: &str) -> Option<&'ir Body> {
         self.index.bodies(id, StandardIndex)
-    }
-
-    pub(crate) fn region(&self, id: &str) -> Option<&'ir Region> {
-        self.index.regions(id, StandardIndex)
     }
 
     pub(crate) fn shell(&self, id: &str) -> Option<&'ir Shell> {
@@ -258,14 +255,9 @@ impl<'a, 'ir> Owners<'a, 'ir> {
             .map(|point| point.position().get())
     }
 
-    pub(crate) fn shell_body(&self, shell: &str) -> Option<&'ir str> {
-        let shell = self.shell(shell)?;
-        let region = self.region(shell.region.as_str())?;
-        Some(self.body(region.body.as_str())?.id.as_str())
-    }
-
     pub(crate) fn face_body(&self, face: &Face) -> Option<&'ir str> {
-        self.shell_body(face.shell.as_str())
+        let body = self.body_owners.of_face(face)?;
+        Some(self.body(body.as_str())?.id.as_str())
     }
 
     pub(crate) fn coedge_face(&self, coedge: &Coedge) -> Option<&'ir str> {

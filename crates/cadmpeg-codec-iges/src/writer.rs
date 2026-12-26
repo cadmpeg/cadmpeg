@@ -3666,6 +3666,7 @@ fn topology_entities(
         indices.insert(boundary.loop_.id.as_str().to_owned(), index);
     }
 
+    let owners = ir.geometry.body_owners();
     for face in &faces {
         named(face.id.as_str(), || {
             let surface_index = surface_indices[face.surface.as_str()];
@@ -3730,11 +3731,9 @@ fn topology_entities(
                 }
             }
             parameters.push(';');
-            let body = index
-                .shells
-                .get(face.shell.as_str())
-                .and_then(|shell| index.regions.get(shell.region.as_str()))
-                .and_then(|region| index.bodies.get(region.body.as_str()))
+            let body = owners
+                .of_face(face)
+                .and_then(|body| index.bodies.get(body.as_str()))
                 .copied()
                 .ok_or_else(|| {
                     CodecError::malformed(format_args!(

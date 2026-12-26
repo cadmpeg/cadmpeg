@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::decode::unique_keys;
 
 use super::{Coedge, Edge, Face, Loop, Region, Shell};
 use crate::document::Topology;
@@ -15,9 +15,11 @@ type FastSet<T> = HashSet<T, FastBuildHasher>;
 
 /// The records whose identity no other record of `items` has.
 fn once<'a, T>(items: &'a [T], id: impl Fn(&'a T) -> &'a str) -> Vec<&'a T> {
-    let held = unique_index(items.iter().map(|item| (id(item), ())));
-    let once = |item: &&'a T| held[id(item)].is_some();
-    items.iter().filter(once).collect()
+    let once = unique_keys(items.iter().map(&id));
+    items
+        .iter()
+        .filter(|item| once.contains(id(item)))
+        .collect()
 }
 
 /// The regions that [`once`] keeps and that name a body that it keeps.
@@ -33,7 +35,7 @@ fn regions_of_bodies(geometry: &Topology) -> Vec<&Region> {
 /// or two shells have one identity, the last counts, as in
 /// [`TopologyRecords`](crate::index::records::TopologyRecords). The body can
 /// lack a record of its own.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct BodyOwners<'a> {
     shells: FastMap<&'a ShellId, Option<&'a BodyId>>,
 }
