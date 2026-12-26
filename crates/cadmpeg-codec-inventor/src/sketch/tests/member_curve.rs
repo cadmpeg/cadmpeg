@@ -5,8 +5,10 @@ use super::closed_square_inventory;
 use super::projection;
 use super::text_member::list_member;
 use crate::record_identity::{Located, RecordTypeId};
+use crate::sketch::member_curve::referent::tests::attach_arch;
 use crate::sketch::member_curve::tests::{
-    clamped_polynomial_fixture, curve_fixture, record_at, reference_fixture, Auxiliary,
+    clamped_polynomial_fixture, curve_fixture, record_at, reference_fixture, reference_fixture_at,
+    Auxiliary,
 };
 use crate::sketch::{PmDcSketchEntity, SketchInventory};
 
@@ -149,4 +151,74 @@ fn a_clamped_polynomial_member_curve_projects_open_and_closed_nurbs() {
         crate::sketch::curve::native_losses(&bad_inventory.entities).len(),
         1
     );
+}
+
+fn square_with_reference(first: u32, second: u32, shift: [f64; 3]) -> SketchInventory {
+    let bytes = reference_fixture_at(first, second, Auxiliary::List, 22);
+    let mut inventory = square_with_member_at(Some(bytes), 22);
+    attach_arch(&mut inventory, 77, shift);
+    inventory
+}
+
+fn member(inventory: &SketchInventory) -> crate::sketch::read::ReadEntity {
+    projection(inventory)
+        .reads
+        .entities
+        .iter()
+        .find(|entity| {
+            entity
+                .native_ref
+                .as_deref()
+                .is_some_and(|native| native.ends_with("-11"))
+        })
+        .expect("member curve")
+        .clone()
+}
+
+#[test]
+fn a_reference_member_is_the_kernel_curve_of_its_key() {
+    let inventory = square_with_reference(4, 5, [0.0; 3]);
+    assert!(crate::sketch::curve::native_losses(&inventory.entities).is_empty());
+    let member = member(&inventory);
+    assert_eq!(member.curve.ends, Some([[0.0, 0.0], [20.0, 0.0]]));
+    assert_eq!(member.endpoint_refs.len(), 2);
+}
+
+#[test]
+fn a_referent_that_ends_at_the_first_point_is_reversed() {
+    let inventory = square_with_reference(5, 4, [0.0; 3]);
+    assert!(crate::sketch::curve::native_losses(&inventory.entities).is_empty());
+    assert_eq!(
+        member(&inventory).curve.ends,
+        Some([[20.0, 0.0], [0.0, 0.0]])
+    );
+}
+
+#[test]
+fn a_referent_within_its_fit_tolerance_of_the_end_points_is_the_member_curve() {
+    let inventory = square_with_reference(4, 5, [0.0, 0.0005, 0.0]);
+    assert!(member(&inventory).curve.planar.is_some());
+    let losses = crate::sketch::curve::native_losses(&inventory.entities);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::InventorLossCode::SketchMemberCurveFitted
+            .note("")
+            .code
+    );
+}
+
+#[test]
+fn a_referent_off_the_plane_or_the_end_points_leaves_the_member_native() {
+    for (ends, shift) in [
+        ([4, 5], [0.0, 0.01, 0.0]),
+        ([4, 5], [0.0, 0.0, 0.01]),
+        ([4, 4], [0.0; 3]),
+    ] {
+        let inventory = square_with_reference(ends[0], ends[1], shift);
+        assert!(member(&inventory).curve.planar.is_none());
+        let losses = crate::sketch::curve::native_losses(&inventory.entities);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(losses[0].code.local_code(), "sketch.member-curve-native");
+    }
 }

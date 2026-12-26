@@ -5,7 +5,7 @@
 //! merged faces is named by each of its lists.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::serde_erase::json;
@@ -269,6 +269,7 @@ pub(super) fn has_source_geometry(witness: &Witness) -> bool {
 
 pub(super) struct Resolution {
     pub(super) resolved: Option<(FeatureOperation, Vec<FieldName>)>,
+    pub(super) geometry_only: Option<(FeatureOperation, Vec<FieldName>)>,
     pub(super) blend_unavailable: Vec<&'static str>,
     pub(super) corners: Vec<Corner>,
 }
@@ -289,6 +290,7 @@ pub(super) fn resolve_operation(
     };
     let mut resolution = Resolution {
         resolved: None,
+        geometry_only: None,
         blend_unavailable: Vec::new(),
         corners: Vec::new(),
     };
@@ -298,6 +300,7 @@ pub(super) fn resolve_operation(
         };
         resolution.corners = corners;
     }
+    let stated = operation;
     let mut operation = operation.clone();
     let mut starts = chain_starts(&mut operation)
         .into_iter()
@@ -322,8 +325,101 @@ pub(super) fn resolve_operation(
             .blend_unavailable
             .extend(resolve.unavailable(pick));
     }
-    resolution.resolved = resolve.stated.then_some((operation, derived));
+    if resolve.stated {
+        if resolve.derived {
+            resolution.geometry_only = geometry_only(ctx, stated, &mut operation)?;
+        }
+        resolution.resolved = Some((operation, derived));
+    }
     Ok(resolution)
+}
+
+/// Copies only added witness geometry onto the operation as it was stated.
+fn geometry_only(
+    ctx: &DecodeContext<'_>,
+    stated: &FeatureOperation,
+    resolved: &mut FeatureOperation,
+) -> Result<Option<(FeatureOperation, Vec<FieldName>)>, CodecError> {
+    #[derive(Default)]
+    struct Witnesses(VecDeque<Option<Witness>>);
+
+    impl VisitMut for Witnesses {
+        fn selection<O: MemberOrder>(
+            &mut self,
+            selection: &mut Selection<O>,
+        ) -> Result<(), CodecError> {
+            each_member(selection, |pick| {
+                self.0.push_back(pick.witness.clone());
+                Ok(())
+            })
+        }
+    }
+
+    struct Geometry {
+        witnesses: Witnesses,
+        changed: bool,
+    }
+
+    impl VisitMut for Geometry {
+        fn selection<O: MemberOrder>(
+            &mut self,
+            selection: &mut Selection<O>,
+        ) -> Result<(), CodecError> {
+            each_member(selection, |pick| {
+                let witness = self.witnesses.0.pop_front().ok_or_else(|| {
+                    CodecError::malformed("resolved selection differs from the stated selection")
+                })?;
+                if pick.witness.is_none() && witness.is_some() {
+                    pick.witness = witness;
+                    self.changed = true;
+                }
+                Ok(())
+            })
+        }
+    }
+
+    let mut witnesses = Witnesses::default();
+    resolved.walk_mut(ctx, &mut witnesses)?;
+    let mut geometry = Geometry {
+        witnesses,
+        changed: false,
+    };
+    let mut operation = stated.clone();
+    operation.walk_mut(ctx, &mut geometry)?;
+    if !geometry.witnesses.0.is_empty() {
+        return Err(CodecError::malformed(
+            "resolved selection differs from the stated selection",
+        ));
+    }
+    if !geometry.changed {
+        return Ok(None);
+    }
+    let before = json::to_value(stated).map_err(CodecError::malformed)?;
+    let after = json::to_value(&operation).map_err(CodecError::malformed)?;
+    let mut derived = Vec::new();
+    witness_paths(&before, &after, "definition.operation", &mut derived);
+    Ok(Some((operation, derived)))
+}
+
+fn witness_paths(before: &Value, after: &Value, at: &str, paths: &mut Vec<FieldName>) {
+    match after {
+        Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                witness_paths(&before[index], item, &format!("{at}.{index}"), paths);
+            }
+        }
+        Value::Object(fields) => {
+            for (name, field) in fields {
+                let path = format!("{at}.{name}");
+                if name == "witness" && before.get(name).is_none() {
+                    paths.extend(FieldName::try_from(path));
+                } else {
+                    witness_paths(&before[name], field, &path, paths);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The corner selection of a break corner.
@@ -537,6 +633,9 @@ impl<'a> Resolve<'a> {
 
     /// Why the state gives no source geometry of the edge that `pick` names.
     fn unavailable(&self, pick: &Picked) -> Option<&'static str> {
+        if pick.witness.as_ref().is_some_and(has_source_geometry) {
+            return None;
+        }
         match pick.resolved.as_deref() {
             None => Some(self.diagnose_unresolved(pick)),
             Some([EntityRef::Edge(edge)]) => {

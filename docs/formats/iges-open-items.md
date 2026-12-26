@@ -105,7 +105,7 @@ from a conformant file.
 
 **Question.** What join tolerance and transformed-child projection rule apply when a Type 102 composite curve has child endpoints separated past the Global minimum resolution, or carries a Directory transformation when child concatenation fails?
 
-**Known.** `crates/cadmpeg-codec-iges/src/entities/composite.rs:2236-2326` concatenates children only within the Global minimum resolution. Without a Directory transformation, a failed join retains an ordered native composite carrier and charges `iges/curve.composite-carrier-degraded`. With a Directory transformation present, any child refusal, concatenation failure, or endpoint gap drops the entity with `record.undecoded` and `iges/geometry.not-projected`.
+**Known.** `crates/cadmpeg-codec-iges/src/entities/composite.rs:1685-1795` concatenates children only within the Global minimum resolution. Without a Directory transformation, children that join within it once some of them are reversed state an ordered native composite carrier with those children reversed and charge `iges/curve.composite-child-sense-assumed`; any other failed join retains the children as stated in that carrier and charges `iges/curve.composite-carrier-degraded`. With a Directory transformation present, any child refusal, concatenation failure, or endpoint gap drops the entity with `record.undecoded` and `iges/geometry.not-projected`.
 
 **Need.** Exports of Type 102 composite curves with gaps above Global minimum resolution and with Directory transformations, checked in receiving systems for join tolerance and child-placement behavior.
 

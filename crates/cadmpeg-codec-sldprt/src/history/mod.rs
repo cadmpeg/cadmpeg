@@ -20,6 +20,7 @@ use crate::records::{
     Configuration, Feature, FeatureContent, FeatureHistory, HistoryContent, HistoryElement,
     HistoryElementContent,
 };
+use crate::resolved_features::classes::WalkedClasses;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -696,7 +697,7 @@ pub(crate) fn histories(
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DesignClasses {
     pub(crate) scene: HashMap<u32, String>,
-    pub(crate) walked: HashMap<u32, String>,
+    pub(crate) walked: WalkedClasses,
     pub(crate) configured: HashMap<u32, String>,
 }
 
@@ -720,7 +721,13 @@ impl DesignClasses {
         };
         self.correct(histories);
         drop_shared(histories);
-        bind(histories, &self.walked);
+        for feature in histories
+            .iter_mut()
+            .flat_map(|history| &mut history.features)
+            .filter(|feature| feature.input_class.is_none())
+        {
+            feature.input_class = self.walked.of(feature).cloned();
+        }
         enrich_scene_classes(histories, &self.scene);
         bind(histories, &self.configured);
         drop_shared(histories);
@@ -729,9 +736,7 @@ impl DesignClasses {
     fn correct(&self, histories: &mut [FeatureHistory]) {
         let features = histories.iter_mut();
         for feature in features.flat_map(|history| &mut history.features) {
-            let walked = feature
-                .source_value()
-                .and_then(|source| self.walked.get(&source));
+            let walked = self.walked.of(feature);
             if let (Some(bound), Some(walked)) = (feature.input_class.as_deref(), walked) {
                 if are_variants(bound, walked) {
                     feature.input_class = Some(walked.clone());

@@ -395,6 +395,7 @@ pub(crate) fn project(
     decoded.hold_companion_dimensions(histories, lanes);
     decoded.repeat_dimensions(histories);
     decoded.hold_displayed_dimensions(histories, lanes, witnessed.exact_profiles);
+    decoded.hold_loose_parameters(histories, witnessed.exact_profiles);
     let mut readings = parameters::Readings::new(
         decoded,
         length,
