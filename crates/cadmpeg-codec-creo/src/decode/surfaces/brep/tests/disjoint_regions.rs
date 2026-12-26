@@ -338,27 +338,30 @@ fn disjoint_planar_loop_regions_follow_stored_two_chart_samples() {
             source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
         },
     };
-    assert!(super::super::regions::planar_regions(
-        &loops,
-        &super::super::FaceBoundary {
-            two_chart_pcurves: &[],
-            ..boundary
-        },
-        super::super::regions::PolygonGroupMode::DisjointOnly
-    )
+    let regions = |boundary: super::super::FaceBoundary<'_>| {
+        crate::decode::with_service_context(|ctx| {
+            super::super::regions::planar_regions(
+                ctx,
+                &loops,
+                &boundary,
+                super::super::regions::PolygonGroupMode::DisjointOnly,
+            )
+        })
+        .expect("region operation")
+    };
+    assert!(regions(super::super::FaceBoundary {
+        two_chart_pcurves: &[],
+        ..boundary
+    })
     .is_none());
     for samples in [
         chord_samples.clone(),
         chord_samples.into_iter().rev().collect(),
     ] {
-        let groups = super::super::regions::planar_regions(
-            &loops,
-            &super::super::FaceBoundary {
-                two_chart_pcurves: &[make_record(samples)],
-                ..boundary
-            },
-            super::super::regions::PolygonGroupMode::DisjointOnly,
-        )
+        let groups = regions(super::super::FaceBoundary {
+            two_chart_pcurves: &[make_record(samples)],
+            ..boundary
+        })
         .expect("sampled curved loop separates from the lower loop");
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0][0].half_edges()[0].curve_id, 10);

@@ -326,6 +326,38 @@ fn two_stored_readings_of_one_pcurve_leave_the_coedge_the_projected_one() {
 }
 
 #[test]
+fn unsampled_arc_that_bulges_over_a_loop_does_not_separate_from_it() {
+    let bulge = [
+        arc_edge(10, [0.0, 0.0], 3.0, [0.0, std::f64::consts::PI]),
+        line_edge(11, [[-3.0, 0.0], [0.0, -2.0]]),
+        line_edge(12, [[0.0, -2.0], [3.0, 0.0]]),
+    ];
+    for (height, regions) in [(1.0, None), (4.0, Some(2))] {
+        let mut face = PlanarFace::new(
+            &[
+                bulge.to_vec(),
+                closed_lines(
+                    20,
+                    &[
+                        [-0.5, height],
+                        [0.5, height],
+                        [0.5, height + 3.0],
+                        [-0.5, height + 3.0],
+                    ],
+                ),
+            ],
+            false,
+        );
+        let (diagnostics, _) = face.transfer();
+        assert_eq!(
+            (diagnostics.admitted_face_count == 1).then_some(face.ir.geometry.faces.len()),
+            regions,
+            "loop at {height}"
+        );
+    }
+}
+
+#[test]
 fn hole_circle_with_an_interval_from_its_samples_carries_no_interval_loss() {
     let mut face = PlanarFace::new(
         &[vec![

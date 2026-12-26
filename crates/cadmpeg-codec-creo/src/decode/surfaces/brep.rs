@@ -1665,10 +1665,13 @@ impl<'a> NativeCurveEvidence<'a> {
             .map(|position| &self.model_curves[position])
     }
 
-    fn is_typed_nonlinear(&self, curve_id: u32) -> bool {
-        self.model_curve(curve_id)
-            .and_then(|curve| self.source_carriers.curve_geometry(curve).solved())
-            .is_some_and(curve_geometry_is_typed_nonlinear)
+    fn typed_nonlinear(&self, curve_id: u32) -> Option<&'a Curve> {
+        self.model_curve(curve_id).filter(|curve| {
+            self.source_carriers
+                .curve_geometry(curve)
+                .solved()
+                .is_some_and(curve_geometry_is_typed_nonlinear)
+        })
     }
 }
 
@@ -1761,6 +1764,35 @@ impl FaceBoundary<'_> {
                 Ok(point.map(|point| point.get().into()))
             })
             .collect()
+    }
+
+    /// Adds the start of an edge and the chart points along its typed curve to
+    /// `polygon`. The edge stays a chord when no curve places it.
+    fn push_edge(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        half_edge: &HalfEdgeId,
+        ends: [[f64; 3]; 2],
+        polygon: &mut Vec<[f64; 2]>,
+        start: [f64; 2],
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        polygon.push(start);
+        let Some(curve) = self.curves.typed_nonlinear(half_edge.curve_id) else {
+            return Ok(());
+        };
+        let chord = polygon.len();
+        for point in self
+            .interior_points(ctx, curve, ends)?
+            .into_iter()
+            .flatten()
+        {
+            let Some(chart) = geometry_chart_point(ctx, self.surface, point)? else {
+                polygon.truncate(chord);
+                break;
+            };
+            push_unwrapped_chart_point(self.surface, polygon, chart);
+        }
+        Ok(())
     }
 }
 
@@ -2030,7 +2062,9 @@ fn sampled_chart_loop_polygon(
                     polygon.extend_from_slice(rest);
                 }
             }
-            None => polygon.push(oriented.endpoints[0]),
+            None => {
+                boundary.push_edge(ctx, half_edge, ends, &mut polygon, oriented.endpoints[0])?;
+            }
         }
     }
     Ok(valid_parameter_polygon(&polygon).then_some(polygon))
@@ -2698,10 +2732,12 @@ fn stored_parameter_loop_polygon(
     if segments.len() < 3
         && (segments.len() != 2
             || lp.half_edges()[0].curve_id == lp.half_edges()[1].curve_id
-            || lp
-                .half_edges()
-                .iter()
-                .any(|half_edge| !boundary.curves.is_typed_nonlinear(half_edge.curve_id))
+            || lp.half_edges().iter().any(|half_edge| {
+                boundary
+                    .curves
+                    .typed_nonlinear(half_edge.curve_id)
+                    .is_none()
+            })
             || segments
                 .iter()
                 .any(|segment| parameter_points_agree(segment[0], segment[1])))
@@ -2718,8 +2754,13 @@ fn stored_parameter_loop_polygon(
         return Ok(None);
     }
     let mut polygon = Vec::new();
-    for segment in segments {
-        polygon.push(segment[0]);
+    if segments.len() == 2 {
+        polygon.extend(segments.iter().map(|segment| segment[0]));
+    } else {
+        for ((half_edge, segment), ends) in lp.half_edges().iter().zip(segments).zip(world_segments)
+        {
+            boundary.push_edge(ctx, half_edge, ends, &mut polygon, segment[0])?;
+        }
     }
     Ok(Some(NativeParameterLoopPolygon {
         polygon,
@@ -4167,7 +4208,7 @@ pub(in super::super) fn transfer_native_brep(
             continue;
         }
         let mut regions =
-            regions::planar_regions(loops, &boundary, regions::PolygonGroupMode::NestedOnly);
+            regions::planar_regions(ctx, loops, &boundary, regions::PolygonGroupMode::NestedOnly)?;
         if regions.is_none() {
             let mut ordered = ordered_face_loops(
                 loops,
@@ -4194,8 +4235,12 @@ pub(in super::super) fn transfer_native_brep(
             regions = disjoint_native_parameter_regions(ctx, loops, &boundary)?;
         }
         if regions.is_none() {
-            regions =
-                regions::planar_regions(loops, &boundary, regions::PolygonGroupMode::DisjointOnly);
+            regions = regions::planar_regions(
+                ctx,
+                loops,
+                &boundary,
+                regions::PolygonGroupMode::DisjointOnly,
+            )?;
         }
         if let Some(regions) = regions {
             eligible_faces.insert(face_id, regions.iter().flatten().copied().collect());

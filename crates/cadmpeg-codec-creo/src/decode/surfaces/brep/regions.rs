@@ -431,20 +431,21 @@ fn chord_arc_outer_region(polygon: &[[f64; 2]], conservative: &[[f64; 2]]) -> Op
     Some(OuterRegion { edges, bounds })
 }
 
-/// The regions of a planar face as `mode` admits them, from the corners and the
-/// stored samples of its loops.
+/// The regions of a planar face as `mode` admits them, from the corners of its loops
+/// and the samples of their edges.
 pub(super) fn planar_regions<'a>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     loops: &[&'a crate::topology::Loop],
     boundary: &FaceBoundary<'_>,
     mode: PolygonGroupMode,
-) -> Option<Vec<Vec<&'a crate::topology::Loop>>> {
+) -> Result<Option<Vec<Vec<&'a crate::topology::Loop>>>, cadmpeg_core::CodecError> {
     let surface = boundary.surface;
     if !matches!(
         surface,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
     ) || loops.len() < 2
     {
-        return None;
+        return Ok(None);
     }
     let project = |point: [f64; 3]| -> Option<[f64; 2]> {
         let value =
@@ -455,9 +456,12 @@ pub(super) fn planar_regions<'a>(
     for lp in loops {
         let mut polygon: Vec<[f64; 2]> = Vec::new();
         for edge in lp.half_edges() {
-            let [start, end] = boundary.ends(edge)?.map(project);
-            let (start, end) = (start?, end?);
-            polygon.push(start);
+            let Some(ends) = boundary.ends(edge) else {
+                return Ok(None);
+            };
+            let [Some(start), Some(end)] = ends.map(project) else {
+                return Ok(None);
+            };
             let samples = boundary
                 .two_chart_pcurves
                 .iter()
@@ -489,21 +493,23 @@ pub(super) fn planar_regions<'a>(
                 if parameter_points_agree(samples[0], end) {
                     samples.reverse();
                 }
+                polygon.push(start);
                 polygon.extend_from_slice(&samples[1..samples.len() - 1]);
+            } else {
+                boundary.push_edge(ctx, edge, ends, &mut polygon, start)?;
             }
         }
         if !simple_polygon(&polygon) {
-            return None;
+            return Ok(None);
         }
         polygons.push(polygon);
     }
-    let groups = group_polygons(&polygons, mode)?;
-    Some(
+    Ok(group_polygons(&polygons, mode).map(|groups| {
         groups
             .into_iter()
             .map(|group| group.into_iter().map(|index| loops[index]).collect())
-            .collect(),
-    )
+            .collect()
+    }))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
