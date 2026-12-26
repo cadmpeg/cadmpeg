@@ -1898,7 +1898,7 @@ pub(super) fn compute_pcurve_restate(
     ctx: &DecodeContext<'_>,
     raw_pcurve: &Arc<Pcurve>,
     referencing_coedges: &[(i64, &CoedgeUnitResult)],
-    resabs: Option<f64>,
+    resabs: Option<PositiveLength>,
     lookups: &impl PcurveRestateLookup,
 ) -> Result<PcurveRestateOutput, CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -1913,7 +1913,7 @@ fn compute_pcurve_restate_inner(
     ctx: &DecodeContext<'_>,
     raw_pcurve: &Arc<Pcurve>,
     referencing_coedges: &[(i64, &CoedgeUnitResult)],
-    resabs: Option<f64>,
+    resabs: Option<PositiveLength>,
     lookups: &impl PcurveRestateLookup,
 ) -> Result<PcurveRestateOutput, CodecError> {
     let empty_trace = ctx
@@ -1942,7 +1942,6 @@ fn compute_pcurve_restate_inner(
         });
     };
     let linear = resabs
-        .and_then(|value| PositiveLength::new(value * 10.0))
         .filter(|linear| linear.get() > COINCIDENCE_TOLERANCE)
         .unwrap_or(floor);
 

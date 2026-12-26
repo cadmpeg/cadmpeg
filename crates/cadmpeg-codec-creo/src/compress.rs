@@ -2,11 +2,16 @@
 //! Bounded decoder for the historical Unix `compress` (`.Z`) LZW stream.
 
 use crate::layout::unix_compress_header as unix_compress;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec};
+use cadmpeg_core::decode::{
+    u64_from_index, DecodeContext, ExpandSpec, LimitScope, ResourceDimension, ResourceLimit,
+};
 use cadmpeg_core::CodecError;
 
 const BLOCK_MODE: u8 = 0x80;
 const CLEAR: u16 = 256;
+
+// resource-cap: MAX_EXPANDED_SECTION = 2
+const MAX_EXPANDED_SECTION: usize = 256 * 1024 * 1024;
 
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
@@ -26,6 +31,7 @@ pub(crate) fn decode(
     if !(9..=16).contains(&max_bits) || flags & !(BLOCK_MODE | 0x1f) != 0 {
         return Ok(None);
     }
+    admit_length(expected_length.unwrap_or(0))?;
     let block_mode = flags & BLOCK_MODE != 0;
     let dictionary_limit = 1usize << max_bits;
     let mut output = ctx.begin_expand(expected_length.map_or(ExpandSpec::Unknown, |length| {
@@ -87,6 +93,7 @@ pub(crate) fn decode(
                     "Creo LZW expansion exceeds its TOC length",
                 ));
             }
+            admit_length(written)?;
             output.write(&[final_byte])?;
             continue;
         }
@@ -130,6 +137,7 @@ pub(crate) fn decode(
                 "Creo LZW expansion exceeds its TOC length",
             ));
         }
+        admit_length(next_written)?;
         output.write(&[final_byte])?;
         stack.reverse();
         output.write(&stack)?;
@@ -158,6 +166,21 @@ pub(crate) fn decode(
         ));
     }
     output.finalize_owned().map(Some)
+}
+
+fn admit_length(length: usize) -> Result<(), CodecError> {
+    if length <= MAX_EXPANDED_SECTION {
+        return Ok(());
+    }
+    Err(ResourceLimit::budget_exceeded(
+        ResourceDimension::DecompressedBytes,
+        u64_from_index(MAX_EXPANDED_SECTION),
+        0,
+        u64_from_index(length),
+        "creo LZW section",
+    )
+    .with_scope(LimitScope::Part)
+    .into())
 }
 
 struct CodeReader<'a> {
@@ -287,6 +310,16 @@ mod tests {
                 Some(b"ABC".to_vec())
             );
         });
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+        policy.limits.max_decompressed_bytes_per_expand = 2;
+        let (ctx, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
+                .expect("small compressed input is admitted");
+        assert!(matches!(
+            super::decode(&ctx, &stream, None),
+            Err(cadmpeg_core::CodecError::ResourceLimit(limit)) if limit.limit == 2
+        ));
     }
 
     #[test]

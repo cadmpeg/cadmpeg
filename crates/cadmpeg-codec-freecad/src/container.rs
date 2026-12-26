@@ -10,7 +10,7 @@ use std::path::Path;
 use cadmpeg_container::{ArchiveSnapshot, MemberPath, PackageEvidence};
 use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::tree::XmlDocument;
-use cadmpeg_core::decode::{ArenaClass, ByteRange, DecodeArena, DecodeContext, ExpandSpec, View};
+use cadmpeg_core::decode::{ArenaClass, ByteRange, DecodeArena, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::codec::Confidence;
@@ -238,61 +238,55 @@ fn open_members<'a>(
     mut accept: impl FnMut(&cadmpeg_container::EntryRecord, Option<Vec<u8>>) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
     use cadmpeg_container::ZipCompression;
-    use cadmpeg_core::parallelism::{parallelism, stream, Window};
+    use cadmpeg_core::decode::{wave_ranges, ForkOptions};
+    use cadmpeg_core::parallelism::parallelism;
+
+    const WAVE_ENTRIES: usize = 128;
+    const WAVE_BYTES: u64 = 128 * 1024 * 1024;
+
     let files = archive.entries();
-    let start = ctx.checkpoint();
-    let total = files
-        .iter()
-        .filter(|file| {
-            file.name != "Document.xml"
-                && !file.encrypted
-                && matches!(
-                    file.compression,
-                    ZipCompression::Deflate | ZipCompression::Zstd
-                )
-        })
-        .try_fold(0_u64, |total, file| {
-            total.checked_add(file.uncompressed_size)
-        });
-    let arena = DecodeArena::new();
-    let probe = start.resume(&arena);
-    if !total.is_some_and(|size| size != 0 && probe.begin_expand(ExpandSpec::Exact(size)).is_ok()) {
-        return files.iter().try_for_each(|file| accept(file, None));
+    let inflate_parallel = |file: &cadmpeg_container::EntryRecord| {
+        file.name != "Document.xml"
+            && !file.encrypted
+            && matches!(
+                file.compression,
+                ZipCompression::Deflate | ZipCompression::Zstd
+            )
+    };
+    let weight = |file: &cadmpeg_container::EntryRecord| {
+        if inflate_parallel(file) {
+            file.uncompressed_size
+        } else {
+            0
+        }
+    };
+    let workers = parallelism();
+    for wave in wave_ranges(files, WAVE_ENTRIES, WAVE_BYTES, weight) {
+        let wave_files = &files[wave];
+        let mut inflated = ctx
+            .fork_each_with(
+                ForkOptions {
+                    workers,
+                    max_inflight_weight: Some(WAVE_BYTES),
+                },
+                wave_files,
+                weight,
+                |local, file| {
+                    if inflate_parallel(file) {
+                        archive.open_owned(local, &file.name).ok().map(Some)
+                    } else {
+                        Some(None)
+                    }
+                },
+            )
+            .into_iter()
+            .map_while(|fork| ctx.commit_fork(&fork).then_some(fork.value))
+            .fuse();
+        for file in wave_files {
+            accept(file, inflated.next().flatten())?;
+        }
     }
-    let workers = parallelism().min(files.len());
-    let mut result = Ok(());
-    stream(
-        files.len(),
-        workers,
-        Window {
-            items: 2 * workers,
-            weight: usize::MAX,
-        },
-        |index| {
-            let file = &files[index];
-            if file.name == "Document.xml"
-                || file.encrypted
-                || !matches!(
-                    file.compression,
-                    ZipCompression::Deflate | ZipCompression::Zstd
-                )
-            {
-                return None;
-            }
-            let arena = DecodeArena::new();
-            let worker = start.resume(&arena);
-            let bytes = archive.open_owned(&worker, &file.name).ok()?;
-            Some((bytes, worker.take_trace()))
-        },
-        |_| 0,
-        |index, prepared| {
-            let bytes =
-                prepared.and_then(|(bytes, trace)| ctx.accept_trace(&trace).then_some(bytes));
-            result = accept(&files[index], bytes);
-            result.is_ok()
-        },
-    );
-    result
+    Ok(())
 }
 
 fn admit_persistence<'a>(

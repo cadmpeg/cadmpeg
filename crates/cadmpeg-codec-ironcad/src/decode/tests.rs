@@ -597,3 +597,118 @@ fn a_copy_stored_before_its_part_leaves_the_definition_to_the_part_record() {
     assert_eq!(definition.source_name.as_deref(), Some("Stool"));
     assert_eq!(definition.part_number.as_deref(), Some("S-1"));
 }
+
+#[test]
+fn acis_header_tolerances_and_unreadable_metadata_are_transferred() {
+    let mut body = plane_face_body();
+    let mut cursor = 31; // ACIS BinaryFile fixed words; docs/layouts/asm.toml.
+    let first_string_at = cursor + 2;
+    for _ in 0..3 {
+        assert_eq!(body[cursor], 0x07);
+        cursor += 2 + usize::from(body[cursor + 1]);
+    }
+    let resabs_at = cursor + 9 + 1;
+    let resnor_at = cursor + 18 + 1;
+
+    body[resabs_at..resabs_at + 8].copy_from_slice(&2.0e-5_f64.to_le_bytes());
+    body[resnor_at..resnor_at + 8].copy_from_slice(&3.0e-9_f64.to_le_bytes());
+    let payload = part(&body, &body);
+    let (bodies, losses) = classified(&payload);
+    let decoded = transferred(&payload, bodies, super::Scene::default(), losses);
+    assert_eq!(decoded.ir.tolerances.linear.get(), 2.0e-4);
+    assert_eq!(decoded.ir.tolerances.angular.get(), 3.0e-9);
+
+    let mut damaged = body;
+    damaged[first_string_at] = 0xff;
+    damaged[resabs_at..resabs_at + 8].copy_from_slice(&(-1.0_f64).to_le_bytes());
+    let payload = part(&damaged, &damaged);
+    let (bodies, losses) = classified(&payload);
+    let decoded = transferred(&payload, bodies, super::Scene::default(), losses);
+    let codes: Vec<_> = decoded
+        .body
+        .losses
+        .iter()
+        .map(|loss| loss.code.to_string())
+        .collect();
+    assert!(
+        codes
+            .iter()
+            .any(|code| code == "ironcad/header.metadata-unresolved"),
+        "missing metadata loss: {codes:?}"
+    );
+    assert!(
+        codes
+            .iter()
+            .any(|code| code == "ironcad/header.tolerance-unresolved"),
+        "missing tolerance loss: {codes:?}"
+    );
+}
+
+#[test]
+fn acis_transfer_reports_unmapped_support_charts_and_all_asm_losses() {
+    let mut graph = cadmpeg_asm::brep::AsmBrep::default();
+    graph.stats.partial_procedural_supports = 1;
+    for id in ["ironcad:brep:tedge#1", "ironcad:brep:spline#2"] {
+        graph
+            .unknowns
+            .push(cadmpeg_ir::unknown::UnknownRecord::retained(
+                cadmpeg_ir::ids::UnknownId::try_from(id).unwrap(),
+                0,
+                Vec::new(),
+                Vec::new(),
+            ));
+    }
+    for (kind, count) in [
+        ("cached-procedural-surface-untyped", 1),
+        ("procedural-surface-fields-unprojected", 1),
+        ("tcoedge-extension-unsettled", 1),
+        ("tcoedge-extension-tail-unread", 1),
+        ("mesh_data", 2),
+    ] {
+        graph.stats.other_record_kinds.insert(kind.into(), count);
+    }
+    for curve in cadmpeg_test_support::intersection::unbound_support(false, true)
+        .geometry
+        .procedural_curves
+    {
+        let owner = cadmpeg_ir::ids::CurveId::try_from("ironcad:brep:curve#7").unwrap();
+        graph.curves.push(cadmpeg_ir::geometry::Curve {
+            parameter_range: None,
+            id: owner.clone(),
+            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Unknown { record: None },
+            ),
+            source_object: None,
+        });
+        graph.procedural_curves.push((owner, curve));
+    }
+    let payload = plane_face_body();
+    let bodies = Bodies {
+        brep: Some(graph),
+        ..Bodies::default()
+    };
+    let decoded = transferred(&payload, bodies, super::Scene::default(), Vec::new());
+    let losses = decoded.body.losses;
+    let expected = [
+        ("body.records-retained", "edge tolerance is not positive"),
+        ("surface.untyped", "1 surface construction(s) are untyped"),
+        ("surface.untyped", "1 blend construction(s) decode without"),
+        ("surface.untyped", "1 rolling-ball blend definition(s) "),
+        (
+            "body.extensions-retained",
+            "1 tolerant coedge record(s) of save",
+        ),
+        (
+            "body.extensions-retained",
+            "1 tolerant coedge record(s) keep",
+        ),
+        ("body.records-retained", "2 record(s) of kinds"),
+        ("geometry.support-chart-unresolved", "Curve "),
+        ("body.records-retained", "1 ACIS record(s) have no typed"),
+    ];
+    assert_eq!(losses.len(), expected.len(), "{losses:?}");
+    for (loss, (code, start)) in losses.iter().zip(expected) {
+        assert_eq!(loss.code.to_string(), format!("ironcad/{code}"));
+        assert!(loss.message.starts_with(start), "{}", loss.message);
+    }
+}
