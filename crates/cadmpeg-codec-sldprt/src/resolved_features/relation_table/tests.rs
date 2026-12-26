@@ -311,6 +311,30 @@ mod projection {
             SketchConstraintDefinitionInput::Native { .. }
         ));
     }
+
+    #[test]
+    fn two_sketches_with_equal_marker_counts_leave_the_choice_to_the_bound_sketch() {
+        let mut fixture = fixture();
+        for marker in &mut fixture.lane.sketch_entities {
+            if matches!(marker.kind(), SketchInputKind::Arc) {
+                marker.feature_ref = None;
+            }
+        }
+        let other = mint::<SketchId>("sldprt:model:sketch#test:2");
+        for entity in &mut fixture.entities {
+            if (0..5).any(|slot| entity.id().as_str().ends_with(&format!(":p{slot}"))) {
+                entity.sketch = other.clone();
+            }
+        }
+        let mut constraints = Vec::new();
+        project(&fixture, &mut constraints);
+        let horizontal = by_row(&constraints, fixture.rows[0]);
+        assert_eq!(horizontal.sketch, fixture.sketch);
+        assert!(matches!(
+            horizontal.definition.kind(),
+            SketchConstraintDefinitionInput::Horizontal { .. }
+        ));
+    }
 }
 
 #[test]

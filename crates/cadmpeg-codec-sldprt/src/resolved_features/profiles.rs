@@ -57,7 +57,7 @@ use super::stream_readings::{
 };
 use super::terminations::WalkedFace;
 use super::transforms::{
-    is_compact_sketch, sketch_frame_marker_transform, MarkerTransform, COMPACT_SKETCH_KIND,
+    is_compact_sketch, sketch_frame_marker_transform, COMPACT_SKETCH_KIND,
     LEGACY_CONFIG_SKETCH_KIND, MARKER_SKETCH_KIND,
 };
 use super::typed_relations::{
@@ -4927,6 +4927,7 @@ mod detached_legacy_sketch_tests {
     use crate::design_read::sketches::SketchEntityUse;
     use crate::design_read::sketches::SketchGeometry;
     use crate::design_read::sketches::SketchGeometryDefinition;
+    use crate::design_read::sketches::{SketchPlacement, SketchProfiles};
     use crate::history::project::sketch::BlockPlane;
     use crate::records::FeatureInputLane;
     use crate::records::FeatureSource;

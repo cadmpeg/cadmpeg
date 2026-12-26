@@ -3488,6 +3488,9 @@ mod constraint_ownership_tests {
 mod ownership_tests;
 
 #[cfg(test)]
+mod placement_tests;
+
+#[cfg(test)]
 mod planar_projection_tests;
 
 #[cfg(test)]

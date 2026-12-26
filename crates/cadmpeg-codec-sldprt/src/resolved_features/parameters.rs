@@ -137,7 +137,10 @@ impl<'a> ScalarUnits<'a> {
             bindings.map(|binding| (binding.scalar_ref.as_str(), relation(binding.family)));
         let instances = lane.relation_instances.iter().flat_map(|instance| {
             let unit = relation(instance.family);
-            instance.scalar_refs().map(move |id| (id.as_str(), unit))
+            instance
+                .scalar_refs()
+                .iter()
+                .map(move |id| (id.as_str(), unit))
         });
         Self {
             classes: lane

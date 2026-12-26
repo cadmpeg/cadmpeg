@@ -100,6 +100,23 @@ fn dynamic_point_relation_with_ambiguous_geometry_stays_unbound() {
 }
 
 #[test]
+fn a_point_distance_that_one_pair_of_points_states_binds_both_operands() {
+    let mut lane = lane(
+        vec![class(10, "sgPntPntDist")],
+        vec![dynamic_tag_scalar(40, &[0, 1], 3.0)],
+    );
+    lane.sketch_entities = dynamic_point_markers();
+
+    let relation = single_relation(&lane);
+    let bound = relation
+        .operands
+        .iter()
+        .map(|operand| operand.entity_ref.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(bound, [Some("p0"), Some("p2")]);
+}
+
+#[test]
 fn dynamic_point_line_relation_resolves_solver_line_by_exact_distance() {
     let mut driving = dynamic_tag_scalar(40, &[0, 1], 1.0);
     driving.operands[1].entity_ref = Some("p0".into());

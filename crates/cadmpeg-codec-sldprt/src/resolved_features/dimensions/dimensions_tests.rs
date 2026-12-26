@@ -35,8 +35,7 @@ fn transformed_dimensioned_arc_swaps_endpoint_identity_with_minor_geometry() {
         endpoints: Some(["start".into(), "end".into()]),
     };
 
-    let arc = super::transformed_dimensioned_arc(transform, &arc, 1000.0, EPS_FRAME)
-        .expect("valid dimensioned arc");
+    let arc = super::transformed_dimensioned_arc(transform, &arc).expect("valid dimensioned arc");
     assert_eq!(arc.endpoint_refs, vec!["end", "start"]);
     let SketchGeometryDefinition::Arc {
         start_angle,

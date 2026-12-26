@@ -1317,7 +1317,7 @@ fn canonicalize_physical_loci(
     if loci.len() < 2 {
         return;
     }
-    let mut first_point = None;
+    let mut first_point = None::<GridPoint>;
     let mut coincident = true;
     let mut minimum = 0;
     for (index, locus) in loci.iter().enumerate() {

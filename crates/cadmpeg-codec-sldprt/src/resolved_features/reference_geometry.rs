@@ -173,7 +173,7 @@ pub(super) fn reference_planes(
                     .filter(|class| is_plane_data(class))
                     .map(|class| class.name.as_str()),
             );
-            let (history_index, feature_index) = key;
+            let (history_index, _) = key;
             if principal_plane_with_siblings(feature, &histories[history_index].features).is_some()
             {
                 continue;
@@ -586,7 +586,7 @@ fn datums_of<T: Clone + PartialEq>(
     is_datum: impl Fn(&Feature) -> bool,
     mut read: impl FnMut(
         &FeatureInputLane,
-        &FeatureObjects<'_>,
+        &FeatureObjects<'_, '_>,
         &Feature,
     ) -> Result<Option<Option<T>>, CodecError>,
 ) -> Result<HashMap<String, T>, CodecError> {
