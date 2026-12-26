@@ -21,7 +21,7 @@ use super::emit::MAX_LISTED;
 use super::shape::MILLIMETRES_PER_METRE;
 use super::tree::{
     for_each_option, latin1, parse_rgb_floats, parse_unit_float, slot_segment, user_index_name,
-    RecordKind, SegmentId, SegmentTree, SlotKind, Span,
+    RecordKind, Segment, SegmentId, SegmentTree, SlotKind, Span,
 };
 use super::walk::Record;
 
@@ -303,6 +303,28 @@ pub(super) fn is_identity_matrix(matrix: &[f32; 12]) -> bool {
         .iter()
         .zip(IDENTITY_MATRIX)
         .all(|(&got, want)| (f64::from(got) - f64::from(want)).abs() <= IDENTITY_MATRIX_TOL)
+}
+
+/// The matrix that applies to `segment`, the first that it holds, and the
+/// number of later ones that differ from the identity and do not apply.
+pub(super) fn first_segment_matrix(
+    tree: &SegmentTree<'_>,
+    segment: &Segment<'_>,
+) -> (Option<[f32; 12]>, usize) {
+    let mut first = None;
+    let mut extra = 0_usize;
+    for record in &segment.records {
+        if let RecordKind::ModellingMatrix(span) = record.kind {
+            if let Some(Record::ModellingMatrix(m)) = tree.parse_record(span) {
+                if first.is_none() {
+                    first = Some(m);
+                } else if !is_identity_matrix(&m) {
+                    extra += 1;
+                }
+            }
+        }
+    }
+    (first, extra)
 }
 
 /// The largest [`Transform::rigid_deviation`] of a rotation that a stream

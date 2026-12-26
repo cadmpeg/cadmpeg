@@ -288,14 +288,15 @@ pub(super) fn decode_poly_record(
     Ok(polyline_geometry(pts, closed))
 }
 
-/// Splits a poly-polyline (`0x10`) batch into exact `Line` and `Polyline` geometries.
+/// Splits a poly-polyline (`0x10`) batch into exact `Line` and `Polyline`
+/// geometries, and counts the parts that hold no line.
 /// Returns `Ok(None)` if the batch payload is malformed or unsupported.
 pub(super) fn decode_poly_polyline(
     ctx: &DecodeContext<'_>,
     tree: &SegmentTree<'_>,
     span: super::super::tree::Span,
     transform: Affine2D,
-) -> Result<Option<Vec<DrawingCurveGeometry>>, CodecError> {
+) -> Result<Option<(Vec<DrawingCurveGeometry>, usize)>, CodecError> {
     let Some(Record::PolyPolyline(batch)) = tree.parse_record(span) else {
         return Ok(None);
     };
@@ -350,7 +351,7 @@ pub(super) fn decode_poly_polyline_batch(
     ctx: &DecodeContext<'_>,
     batch: &PolyPolyline<'_>,
     transform: Affine2D,
-) -> Result<Option<Vec<DrawingCurveGeometry>>, CodecError> {
+) -> Result<Option<(Vec<DrawingCurveGeometry>, usize)>, CodecError> {
     let total_points = u64::from(batch.point_count);
     let prim_count = u64::from(batch.primitive_count);
     if total_points > MAX_POLY_POLYLINE_POINTS {
@@ -430,7 +431,8 @@ pub(super) fn decode_poly_polyline_batch(
         offset = end;
     }
     let mut val_iter = values.into_iter();
-    let mut geometries = Vec::with_capacity(lengths.len());
+    let parts = lengths.len();
+    let mut geometries = Vec::with_capacity(parts);
     for (part, length) in lengths.into_iter().enumerate() {
         let mut pts = Vec::with_capacity(length);
         for _ in 0..length {
@@ -476,7 +478,8 @@ pub(super) fn decode_poly_polyline_batch(
             geometries.push(geom);
         }
     }
-    Ok(Some(geometries))
+    let dropped = parts - geometries.len();
+    Ok(Some((geometries, dropped)))
 }
 
 /// Decodes a `Circle` (`C`) or `CircularArc` (`c`) record as the circle through

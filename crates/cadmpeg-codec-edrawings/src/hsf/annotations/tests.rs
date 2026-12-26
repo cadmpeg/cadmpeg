@@ -1461,8 +1461,9 @@ fn annotations_take_the_length_unit_of_the_stream() {
         .open("dim_annot")
         .open("annot1")
         .open("textseg0")
-        .modelling_matrix(&translation([1.0, 0.0, 0.0]))
-        .v_text()
+        .modelling_matrix(&translation([1.0, 0.0, 0.0]));
+    font_record(&mut s, "Sans", 0.125);
+    s.v_text()
         .close()
         .slot()
         .close()
@@ -1506,6 +1507,11 @@ fn annotations_take_the_length_unit_of_the_stream() {
             "{want:?} in {origins:?}"
         );
     }
+    let height = ir.model.pmi.iter().find_map(|ann| match &ann.definition {
+        PmiDefinition::Presentation(p) => p.text_style.as_ref()?.height,
+        _ => None,
+    });
+    assert!((height.unwrap().get() - 3.175).abs() < 1e-9, "{height:?}");
     let diameter = ir.model.pmi.iter().find_map(|ann| match &ann.definition {
         PmiDefinition::Dimension(d) => d.literal_nominal().map(|v| v.value.get()),
         _ => None,
