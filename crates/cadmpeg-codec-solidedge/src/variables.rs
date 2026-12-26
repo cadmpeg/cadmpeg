@@ -38,6 +38,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 use crate::sketches::{constraint_id, sketch_profile_ids};
+use crate::{counted_rows, counted_span, counted_words};
 
 const NAME_MANAGER_CLASSES: [&str; 2] = ["Name Manager object", "CLSID_JNameMgr"];
 const ASSOC_RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";
@@ -241,9 +242,8 @@ pub(crate) fn project(
         };
         if let Some(read) = &item.read {
             let is_jdim = cluster
-                .object(item.entry.object_id)
-                .and_then(|object| types.class_name(object.form, object.flags))
-                .is_some_and(|class| DIMENSION_CLASSES.contains(&class));
+                .object_of_classes(types, item.entry.object_id, &DIMENSION_CLASSES)
+                .is_some();
             if is_jdim {
                 if let Some(ValueKind::Quantity(qty @ (Quantity::LENGTH | Quantity::ANGLE))) =
                     read.kind
@@ -580,38 +580,20 @@ fn parse_jdim_tail_strings(
         if flags & bit == 0 {
             continue;
         }
-        let Some(next) = at.checked_add(4) else {
+        let Some((raw, next)) = bytes.get(..end).and_then(|tail| counted_span(tail, at, 2)) else {
             return false;
         };
-        if next > end {
-            return false;
-        }
-        let Some(units) = View::u32_le_at(bytes, at).and_then(|v| usize::try_from(v).ok()) else {
-            return false;
-        };
-        at = next;
+        let units = raw.len() / 2;
         if units == 0 || units > MAX_JDIM_STR_UNITS {
             return false;
         }
-        let Some(width) = units.checked_mul(2) else {
-            return false;
-        };
-        let Some(raw_end) = at.checked_add(width) else {
-            return false;
-        };
-        if raw_end > end {
-            return false;
-        }
-        let Some(raw) = bytes.get(at..raw_end) else {
-            return false;
-        };
         let Ok(text) = ctx.utf16le_text(raw, units, false, "Solid Edge dimension string") else {
             return false;
         };
         if bit == JDIM_TAIL_COMMENT_BIT && !text.is_empty() {
             *comment = Some(text);
         }
-        at = raw_end;
+        at = next;
     }
     at == end
 }
@@ -633,27 +615,20 @@ fn parse_name_manager(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<NameE
     for ordinal in 0..count {
         let object_id = View::u32_le_at(bytes, at)
             .ok_or_else(|| format!("entry {ordinal} has no object id"))?;
-        let name_units = usize::try_from(
-            View::u32_le_at(bytes, at + 4)
-                .ok_or_else(|| format!("entry {ordinal} has no name length"))?,
-        )
-        .map_err(|_| format!("entry {ordinal} name length overflows"))?;
-        at += 8;
-        if name_units > MAX_NM_NAME_UNITS {
-            return Err(format!(
-                "entry {ordinal} name exceeds {MAX_NM_NAME_UNITS} units"
-            ));
-        }
-        let name_bytes = name_units
-            .checked_mul(2)
-            .ok_or_else(|| format!("entry {ordinal} name length overflows"))?;
-        let raw_name = bytes
-            .get(at..at.checked_add(name_bytes).ok_or("name offset overflow")?)
-            .ok_or_else(|| format!("entry {ordinal} name is truncated"))?;
+        let (raw_name, name_end) = counted_span(bytes, at + 4, 2)
+            .filter(|(raw, _)| raw.len() / 2 <= MAX_NM_NAME_UNITS)
+            .ok_or_else(|| {
+                format!("entry {ordinal} has no name of at most {MAX_NM_NAME_UNITS} units")
+            })?;
         let name = ctx
-            .utf16le_text(raw_name, name_units, false, "Solid Edge variable name")
+            .utf16le_text(
+                raw_name,
+                raw_name.len() / 2,
+                false,
+                "Solid Edge variable name",
+            )
             .map_err(|_| format!("entry {ordinal} name is not valid UTF-16LE"))?;
-        at += name_bytes;
+        at = name_end;
         let tag = View::u32_le_at(bytes, at)
             .ok_or_else(|| format!("entry {ordinal} has no owner tag"))?;
         at += 4;
@@ -721,29 +696,13 @@ fn read_u32_vec(
     ordinal: usize,
     label: &str,
 ) -> Result<Vec<u32>, String> {
-    let count = usize::try_from(
-        View::u32_le_at(bytes, *at)
-            .ok_or_else(|| format!("entry {ordinal} {label} count missing"))?,
-    )
-    .map_err(|_| format!("entry {ordinal} {label} count overflows"))?;
-    *at += 4;
-    let remaining = bytes
-        .len()
-        .checked_sub(*at)
-        .ok_or_else(|| format!("entry {ordinal} {label} offset out of bounds"))?;
-    if count > MAX_NM_OWNER_REFS || count > remaining / 4 {
-        return Err(format!(
-            "entry {ordinal} {label} count {count} out of bounds"
-        ));
-    }
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        let value = View::u32_le_at(bytes, *at)
-            .ok_or_else(|| format!("entry {ordinal} {label} truncated"))?;
-        out.push(value);
-        *at += 4;
-    }
-    Ok(out)
+    let (words, end) = counted_words::<Vec<u32>>(bytes, *at)
+        .filter(|(words, _)| words.len() <= MAX_NM_OWNER_REFS)
+        .ok_or_else(|| {
+            format!("entry {ordinal} has no {label} of at most {MAX_NM_OWNER_REFS} words")
+        })?;
+    *at = end;
+    Ok(words)
 }
 
 fn collect_formulas(
@@ -797,41 +756,34 @@ fn collect_formulas(
 }
 
 fn parse_assoc_relation(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<RelationFormula, ()> {
-    let sig_len = View::u32_le_at(bytes, assoc_relation_header::SIG_LEN)
-        .and_then(|v| usize::try_from(v).ok())
-        .ok_or(())?;
-    if !(2..=MAX_ASSOC_SIG_BYTES).contains(&sig_len) {
+    let (sig, sig_end) = counted_rows(
+        bytes,
+        assoc_relation_header::SIG_LEN,
+        assoc_relation_header::LEN,
+        1,
+    )
+    .ok_or(())?;
+    if !(2..=MAX_ASSOC_SIG_BYTES).contains(&sig.len()) {
         return Err(());
     }
-    let start = assoc_relation_header::LEN;
-    let sig_end = start.checked_add(sig_len).ok_or(())?;
-    let sig = bytes.get(start..sig_end).ok_or(())?;
     if !sig.is_ascii() || !sig.starts_with(b"%>") {
         return Err(());
     }
-    let port_count = sig_end
-        .checked_add(ASSOC_PORT_COUNT_OFFSET)
-        .and_then(|off| View::u32_le_at(bytes, off))
-        .and_then(|v| usize::try_from(v).ok())
-        .ok_or(())?;
-    if port_count == 0 || port_count > MAX_ASSOC_PORTS {
-        return Err(());
-    }
-    let mut at = sig_end.checked_add(ASSOC_AFTER_SIG_LEN).ok_or(())?;
-    let ports_bytes = port_count.checked_mul(assoc_relation_port::LEN).ok_or(())?;
-    if at
-        .checked_add(ports_bytes)
-        .and_then(|off| off.checked_add(4))
-        .ok_or(())?
-        > bytes.len()
-    {
+    let (ports, at) = counted_rows(
+        bytes,
+        sig_end.checked_add(ASSOC_PORT_COUNT_OFFSET).ok_or(())?,
+        sig_end.checked_add(ASSOC_AFTER_SIG_LEN).ok_or(())?,
+        assoc_relation_port::LEN,
+    )
+    .ok_or(())?;
+    if ports.is_empty() || ports.len() / assoc_relation_port::LEN > MAX_ASSOC_PORTS {
         return Err(());
     }
     let mut output = None;
     let mut inputs = Vec::new();
-    for index in 0..port_count {
-        let flag = View::u16_le_at(bytes, at + assoc_relation_port::FLAG).ok_or(())?;
-        let oid = View::u32_le_at(bytes, at + assoc_relation_port::OBJECT_ID).ok_or(())?;
+    for (index, port) in ports.chunks_exact(assoc_relation_port::LEN).enumerate() {
+        let flag = View::u16_le_at(port, assoc_relation_port::FLAG).ok_or(())?;
+        let oid = View::u32_le_at(port, assoc_relation_port::OBJECT_ID).ok_or(())?;
         if index == 0 {
             if flag != ASSOC_PORT_OUTPUT {
                 return Err(());
@@ -843,23 +795,12 @@ fn parse_assoc_relation(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Relatio
             }
             inputs.push(oid);
         }
-        at += assoc_relation_port::LEN;
     }
-    let text_units = View::u32_le_at(bytes, at)
-        .and_then(|v| usize::try_from(v).ok())
-        .ok_or(())?;
-    at += 4;
-    if text_units == 0 || text_units > MAX_ASSOC_TEXT_UNITS {
+    let (raw, text_end) = counted_span(bytes, at, 2).ok_or(())?;
+    let text_units = raw.len() / 2;
+    if text_units == 0 || text_units > MAX_ASSOC_TEXT_UNITS || text_end != bytes.len() {
         return Err(());
     }
-    let text_end = text_units
-        .checked_mul(2)
-        .and_then(|w| at.checked_add(w))
-        .ok_or(())?;
-    if text_end != bytes.len() {
-        return Err(());
-    }
-    let raw = bytes.get(at..text_end).ok_or(())?;
     let units = if raw.ends_with(&[0, 0]) {
         text_units - 1
     } else {
@@ -1112,38 +1053,46 @@ fn link_sketch_dimensions(
             continue;
         };
         if let Some((param_id, qty, param_val)) = dim_links.get(&member) {
-            match (&mut constraint.relation, *qty) {
-                (
-                    SketchRelation::Distance {
-                        value: value @ Dimension::Literal(_),
-                        ..
-                    }
-                    | SketchRelation::Radial {
-                        value: value @ Dimension::Literal(_),
-                        ..
-                    },
-                    Quantity::LENGTH,
-                ) => {
-                    if let Dimension::Literal(len) = *value {
-                        if same_value(len.get(), *param_val) {
-                            *value = Dimension::Parameter(param_id.clone());
-                        }
-                    }
+            let (stated, quantity) = match &constraint.relation {
+                SketchRelation::Distance {
+                    value: Dimension::Literal(length),
+                    ..
                 }
-                (
-                    SketchRelation::Angle {
-                        value: value @ Dimension::Literal(_),
-                        ..
-                    },
-                    Quantity::ANGLE,
-                ) => {
-                    if let Dimension::Literal(ang) = *value {
-                        if same_value(ang.get(), *param_val) {
-                            *value = Dimension::Parameter(param_id.clone());
-                        }
+                | SketchRelation::Radial {
+                    value: Dimension::Literal(length),
+                    ..
+                } => (length.get(), Quantity::LENGTH),
+                SketchRelation::Angle {
+                    value: Dimension::Literal(angle),
+                    ..
+                } => (angle.get(), Quantity::ANGLE),
+                _ => continue,
+            };
+            let mismatch = if *qty != quantity {
+                Some("has a different quantity from the sketch constraint".to_owned())
+            } else if !same_value(stated, *param_val) {
+                Some(format!(
+                    "holds {param_val} but the sketch constraint states {stated}"
+                ))
+            } else {
+                match &mut constraint.relation {
+                    SketchRelation::Distance { value, .. }
+                    | SketchRelation::Radial { value, .. } => {
+                        *value = Dimension::Parameter(param_id.clone());
                     }
+                    SketchRelation::Angle { value, .. } => {
+                        *value = Dimension::Parameter(param_id.clone());
+                    }
+                    _ => {}
                 }
-                _ => {}
+                None
+            };
+            if let Some(reason) = mismatch {
+                losses.push(SolidEdgeLossCode::ParameterLinkMismatch.note(format!(
+                    "sketch dimension object {member:#x}: parameter {} {reason}; the constraint \
+                     keeps its literal value",
+                    param_id.as_str()
+                )));
             }
             continue;
         }

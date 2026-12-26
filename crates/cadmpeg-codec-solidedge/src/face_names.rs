@@ -1054,11 +1054,11 @@ pub(crate) fn project(
 }
 
 fn timeline_positions(ir: &CadIr) -> (BTreeMap<FeatureId, usize>, Option<usize>) {
-    let Some(timeline) = ir
-        .design
-        .containers
-        .iter()
-        .find(|container| matches!(container, Container::Ordered { .. }))
+    let timeline_id = crate::features::container_id();
+    let Some(timeline) =
+        ir.design.containers.iter().find(
+            |container| matches!(container, Container::Ordered { id, .. } if *id == timeline_id),
+        )
     else {
         return (BTreeMap::new(), None);
     };
