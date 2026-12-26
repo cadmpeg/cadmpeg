@@ -24,7 +24,7 @@ use crate::loss::FreecadLossCode;
 use system::{Carrier, Equation, Locus, Refusal, Straight, System};
 
 /// `Sketcher` geometry index for "no geometry".
-const UNDEFINED: i64 = -2000;
+const UNDEFINED: Geometry = Geometry::Reserved(-2000);
 /// `Part::AttachEnginePlane` map mode `ObjectXY`.
 pub(super) const OBJECT_XY: i64 = 2;
 /// The position tolerance of a point on a curve vertex.
@@ -413,29 +413,41 @@ impl Reference {
     }
 }
 
-fn locus_ref(locus: Locus) -> (i64, i64) {
+fn locus_ref(locus: Locus) -> (Geometry, i64) {
     match locus {
-        Locus::At(geometry, position) => (index(geometry), i64::from(position)),
-        Locus::Root => (-1, 1),
+        Locus::At(geometry, position) => (Geometry::Element(geometry), i64::from(position)),
+        Locus::Root => (Geometry::Reserved(-1), 1),
     }
 }
 
-fn straight_ref(line: Straight) -> (i64, i64) {
+fn straight_ref(line: Straight) -> (Geometry, i64) {
     match line {
-        Straight::Line(geometry) => (index(geometry), 0),
-        Straight::Horizontal => (-1, 0),
-        Straight::Vertical => (-2, 0),
+        Straight::Line(geometry) => (Geometry::Element(geometry), 0),
+        Straight::Horizontal => (Geometry::Reserved(-1), 0),
+        Straight::Vertical => (Geometry::Reserved(-2), 0),
     }
 }
 
-fn index(geometry: usize) -> i64 {
-    i64::try_from(geometry).unwrap_or(i64::MAX)
+/// A geometry reference of a constraint: a sketch element or a reserved number.
+#[derive(Clone, Copy)]
+enum Geometry {
+    Element(usize),
+    Reserved(i64),
+}
+
+impl std::fmt::Display for Geometry {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Element(index) => index.fmt(formatter),
+            Self::Reserved(number) => number.fmt(formatter),
+        }
+    }
 }
 
 /// One `Sketcher::Constraint` row.
 struct Row {
     kind: u8,
-    refs: Vec<(i64, i64)>,
+    refs: Vec<(Geometry, i64)>,
     value: f64,
     driving: bool,
     expression: Option<String>,
@@ -443,7 +455,7 @@ struct Row {
 }
 
 impl Row {
-    fn new(kind: u8, refs: Vec<(i64, i64)>, equation: Equation) -> Self {
+    fn new(kind: u8, refs: Vec<(Geometry, i64)>, equation: Equation) -> Self {
         Self {
             kind,
             refs,
@@ -563,12 +575,12 @@ fn relation(
                 )),
                 Reference::Curve(geometry, Carrier::Line) => Ok(Row::new(
                     13,
-                    vec![locus_ref(point), (index(geometry), 0)],
+                    vec![locus_ref(point), (Geometry::Element(geometry), 0)],
                     Equation::OnLine(point, Straight::Line(geometry)),
                 )),
                 Reference::Curve(geometry, Carrier::Circle | Carrier::Arc) => Ok(Row::new(
                     13,
-                    vec![locus_ref(point), (index(geometry), 0)],
+                    vec![locus_ref(point), (Geometry::Element(geometry), 0)],
                     Equation::OnCircle(point, geometry),
                 )),
                 Reference::Curve(..) => Err("the curve family takes no point-on-curve constraint"),
@@ -595,12 +607,12 @@ fn relation(
             match (a, b) {
                 (Straight::Line(x), Straight::Line(y)) => Ok(Row::new(
                     5,
-                    vec![(index(x), 0), (index(y), 0)],
+                    vec![(Geometry::Element(x), 0), (Geometry::Element(y), 0)],
                     Equation::Collinear(x, y),
                 )),
                 (Straight::Line(x), axis) | (axis, Straight::Line(x)) => Ok(Row::new(
                     13,
-                    vec![(index(x), 1), straight_ref(axis)],
+                    vec![(Geometry::Element(x), 1), straight_ref(axis)],
                     Equation::OnLine(Locus::At(x, 1), axis),
                 )),
                 _ => Err("both operands are sketch axes"),
@@ -638,19 +650,19 @@ fn relation(
                 (Some(Straight::Line(line)), _, _, Some(circle))
                 | (_, Some(Straight::Line(line)), Some(circle), _) => Ok(Row::new(
                     5,
-                    vec![(index(line), 0), (index(circle), 0)],
+                    vec![(Geometry::Element(line), 0), (Geometry::Element(circle), 0)],
                     Equation::TangentLine(line, circle),
                 )),
                 (Some(Straight::Line(x)), Some(Straight::Line(y)), _, _) => Ok(Row::new(
                     5,
-                    vec![(index(x), 0), (index(y), 0)],
+                    vec![(Geometry::Element(x), 0), (Geometry::Element(y), 0)],
                     Equation::Collinear(x, y),
                 )),
                 (_, _, Some(x), Some(y)) => {
                     let internal = layout.system.internal_tangency(x, y);
                     Ok(Row::new(
                         5,
-                        vec![(index(x), 0), (index(y), 0)],
+                        vec![(Geometry::Element(x), 0), (Geometry::Element(y), 0)],
                         Equation::TangentCircles {
                             a: x,
                             b: y,
@@ -668,7 +680,7 @@ fn relation(
             match (a, b) {
                 (Reference::Curve(line, Carrier::Line), None) => Ok(Row::new(
                     kind,
-                    vec![(index(line), 0)],
+                    vec![(Geometry::Element(line), 0)],
                     if horizontal {
                         Equation::Horizontal(line)
                     } else {
@@ -702,7 +714,11 @@ fn relation(
             };
             Ok(Row::new(
                 14,
-                vec![(index(line), 1), (index(line), 2), locus_ref(point)],
+                vec![
+                    (Geometry::Element(line), 1),
+                    (Geometry::Element(line), 2),
+                    locus_ref(point),
+                ],
                 Equation::Midpoint(Locus::At(line, 1), Locus::At(line, 2), point),
             ))
         }
@@ -731,14 +747,14 @@ fn relation(
                 (Reference::Curve(x, Carrier::Line), Reference::Curve(y, Carrier::Line)) => {
                     Ok(Row::new(
                         12,
-                        vec![(index(x), 0), (index(y), 0)],
+                        vec![(Geometry::Element(x), 0), (Geometry::Element(y), 0)],
                         Equation::EqualLength(x, y),
                     ))
                 }
                 _ => match (a.circular(), b.circular()) {
                     (Some(x), Some(y)) => Ok(Row::new(
                         12,
-                        vec![(index(x), 0), (index(y), 0)],
+                        vec![(Geometry::Element(x), 0), (Geometry::Element(y), 0)],
                         Equation::EqualRadius(x, y),
                     )),
                     _ => Err("the members are neither two lines nor two circular curves"),
@@ -825,7 +841,11 @@ fn relation(
             let bound = measure(out, value).ok_or("the length value is not read")?;
             let length = bound.value;
             Ok(with_value(
-                Row::new(6, vec![(index(line), 0)], Equation::Length(line, length)),
+                Row::new(
+                    6,
+                    vec![(Geometry::Element(line), 0)],
+                    Equation::Length(line, length),
+                ),
                 bound,
                 length,
             ))
@@ -846,7 +866,7 @@ fn relation(
                     Ok(with_value(
                         Row::new(
                             11,
-                            vec![(index(geometry), 0)],
+                            vec![(Geometry::Element(geometry), 0)],
                             Equation::Radius(geometry, radius),
                         ),
                         bound,
@@ -858,7 +878,7 @@ fn relation(
                     Ok(with_value(
                         Row::new(
                             18,
-                            vec![(index(geometry), 0)],
+                            vec![(Geometry::Element(geometry), 0)],
                             Equation::Radius(geometry, diameter / 2.0),
                         ),
                         bound,
@@ -894,7 +914,7 @@ fn relation(
             Ok(with_value(
                 Row::new(
                     9,
-                    vec![(index(x), 0), (index(y), 0)],
+                    vec![(Geometry::Element(x), 0), (Geometry::Element(y), 0)],
                     Equation::Angle(x, y, current),
                 ),
                 bound,

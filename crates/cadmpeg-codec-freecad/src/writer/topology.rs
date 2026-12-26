@@ -170,7 +170,10 @@ impl Shapes<'_> {
                 let p = line.origin().get();
                 let d = Vector3::from(line.direction());
                 (
-                    format!("1 {:?} {:?} {:?} {:?} {:?} {:?}\n", p.x, p.y, p.z, d.x, d.y, d.z),
+                    format!(
+                        "1 {:?} {:?} {:?} {:?} {:?} {:?}\n",
+                        p.x, p.y, p.z, d.x, d.y, d.z
+                    ),
                     None,
                 )
             }
@@ -538,7 +541,7 @@ fn knots(values: &[f64]) -> (String, usize) {
         while index < values.len() && values[index] == value {
             index += 1;
         }
-        text.push_str(&format!("{value:?}"));
+        write!(text, "{value:?}").unwrap_or_default();
         text.push(' ');
         text.push_str(&(index - start).to_string());
         text.push(' ');
