@@ -777,7 +777,7 @@ fn blend_surface_foot(
     };
     let cache = geometry_budget.blend_frame_cache();
     let known = cache.borrow_mut().blend_foot(query);
-    if let Some(foot) = known {
+    if let Some(KnownFoot(foot)) = known {
         return Ok(foot);
     }
     let foot = search_blend_surface_foot(
@@ -794,7 +794,9 @@ fn blend_surface_foot(
         distance: foot.distance,
     });
     if !geometry_budget.exhausted() && geometry_budget.ctx.resource_refusal().is_none() {
-        cache.borrow_mut().remember_blend_foot(query, foot);
+        cache
+            .borrow_mut()
+            .remember_blend_foot(query, KnownFoot(foot));
     }
     Ok(foot)
 }
@@ -1036,10 +1038,14 @@ impl BitEq for SurfaceFit {
     }
 }
 
-impl BitEq for Option<BlendFoot> {
+/// What a search on a blend found.
+#[derive(Clone, Copy)]
+struct KnownFoot(Option<BlendFoot>);
+
+impl BitEq for KnownFoot {
     fn bit_eq(&self, other: &Self) -> bool {
         let bits = |foot: &Self| {
-            foot.map(|foot| {
+            foot.0.map(|foot| {
                 let [u, v] = foot.parameters;
                 [u.get(), v.get(), foot.distance].map(f64::to_bits)
             })
@@ -1493,7 +1499,7 @@ pub(super) struct BlendSurfaceFrameCache {
     boundary_points: Arc<Certificates<BoundaryPointKey, Point3>>,
     section_starts: Arc<Certificates<Arc<str>, usize>>,
     surface_fits: Arc<Certificates<SurfaceFitKey, SurfaceFit>>,
-    blend_feet: Arc<Certificates<BlendFootKey, Option<BlendFoot>>>,
+    blend_feet: Arc<Certificates<BlendFootKey, KnownFoot>>,
     section_orders_assumed: BTreeSet<String>,
     section_orders_read: BTreeMap<String, BTreeSet<usize>>,
     settled_section_starts: Arc<BTreeMap<Arc<str>, SettledRailOrder>>,
@@ -1715,12 +1721,12 @@ impl BlendSurfaceFrameCache {
         Arc::make_mut(&mut self.surface_fits).insert(base, query.into_owned(), fit);
     }
 
-    fn blend_foot(&mut self, query: BlendFootQuery<'_>) -> Option<Option<BlendFoot>> {
+    fn blend_foot(&mut self, query: BlendFootQuery<'_>) -> Option<KnownFoot> {
         let base = self.base.as_deref().map(|base| base.blend_feet.as_ref());
         Arc::make_mut(&mut self.blend_feet).get(base, query)
     }
 
-    fn remember_blend_foot(&mut self, query: BlendFootQuery<'_>, foot: Option<BlendFoot>) {
+    fn remember_blend_foot(&mut self, query: BlendFootQuery<'_>, foot: KnownFoot) {
         let base = self.base.as_deref().map(|base| base.blend_feet.as_ref());
         Arc::make_mut(&mut self.blend_feet).insert(base, query.into_owned(), foot);
     }

@@ -756,7 +756,7 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
         axis: usize,
         step: f64,
     ) -> Found<Vector3> {
-        let domain = self.domain(surface)?;
+        let domain = self.domain(surface);
         let moved = |steps: f64| {
             let mut at = at;
             if axis == 0 {
@@ -790,7 +790,7 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
 
     /// The point, the first partials and the unit normal of `surface` at `at`.
     fn frame(&self, surface: &SurfaceId, at: Point2) -> Found<(Point3, [Vector3; 2], Vector3)> {
-        let domain = self.domain(surface)?;
+        let domain = self.domain(surface);
         let jet = some!(self.jet(surface, at, domain)?);
         let [du, dv] = some!(jet.partials).map(FiniteVector3::get);
         Ok(du
@@ -932,7 +932,7 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
                 place: Place::Surface(exact, partials),
             }));
         }
-        let domain = self.domain(surface)?;
+        let domain = self.domain(surface);
         let mut last = None::<Foot>;
         for _ in 0..MAX_FOOT_SEARCHES {
             let foot = some!(model_surface_foot_by(
@@ -978,13 +978,13 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
 
     /// The parameters that bound `surface`. An offset that extends its support
     /// linearly has no bounds.
-    fn domain(&self, surface: &SurfaceId) -> Found<[[f64; 2]; 2]> {
+    fn domain(&self, surface: &SurfaceId) -> Option<[[f64; 2]; 2]> {
         if let Some(ProceduralSurfaceDefinition::Offset(offset)) = self.definition(surface) {
             if offset.linear_support_extension() == Some(true) {
-                return Ok(None);
+                return None;
             }
         }
-        Ok(surface_parameter_domain_with_index(self.index, surface))
+        surface_parameter_domain_with_index(self.index, surface)
     }
 
     /// Where a search for the foot of `target` on `surface`, about `distance`
