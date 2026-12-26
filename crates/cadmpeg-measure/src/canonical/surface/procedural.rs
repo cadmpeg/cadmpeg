@@ -3,7 +3,8 @@
 //! first partials at `(u, v)` in the construction's own coordinates, mapped
 //! by the body placement.
 
-use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootSearch, SecondOrderJet};
+use cadmpeg_ir::eval::foot::{nearest_starts, surface_foot, FootAxis, FootSearch, SecondOrderJet};
+use cadmpeg_ir::eval::swept::SweptSurface;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -97,6 +98,17 @@ impl ProceduralChart<'_> {
                 return Ok(Some(uv));
             }
         }
+        let swept = SweptSurface::of(eval.index, self.surface);
+        if let Some((swept, local)) = swept.zip(self.placement.inverse_point(point)) {
+            let start = eval.work.evaluate(eval.ctx, |admission| {
+                swept.seed(admission, eval.index, self.surface, local)
+            })?;
+            if let Some(start) = start {
+                if let Some(uv) = self.refine_with_chart(&chart, eval, point, start, tolerance)? {
+                    return Ok(Some(uv));
+                }
+            }
+        }
         let mut starts = Vec::new();
         let mut span_hint: Option<(usize, usize)> = None;
         for i in 0..=self.seed_counts[0] {
@@ -119,8 +131,7 @@ impl ProceduralChart<'_> {
                 }
             }
         }
-        starts.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (_, start) in starts.into_iter().take(MAX_PROCEDURAL_INVERSION_STARTS) {
+        for start in nearest_starts(starts, MAX_PROCEDURAL_INVERSION_STARTS) {
             if let Some(uv) = self.refine_with_chart(&chart, eval, point, start, tolerance)? {
                 return Ok(Some(uv));
             }

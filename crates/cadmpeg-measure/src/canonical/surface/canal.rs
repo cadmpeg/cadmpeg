@@ -13,6 +13,7 @@
 
 use std::sync::Arc;
 
+use cadmpeg_ir::eval::canal::{canal_parameters, section_turn};
 use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::Curve;
@@ -43,9 +44,6 @@ const MAX_CANAL_FOOT_STEPS: usize = 32;
 const CANAL_FOOT_TRIALS: usize = 8;
 
 const CANAL_INVERSION_SPINE_GRID: u32 = 16;
-
-// resource-cap: MAX_CANAL_INVERSION_STARTS = 4
-const MAX_CANAL_INVERSION_STARTS: usize = 4;
 
 const CANAL_CURVE_FOOT_GRID: u32 = 32;
 
@@ -1190,18 +1188,10 @@ impl<'ir> CanalChart<'ir> {
             }
             match self.cached_frame(eval, uv[0]) {
                 Ok(frame) => {
-                    let beta = frame.beta.abs();
-                    if beta > 0.0 {
-                        let period_s = std::f64::consts::TAU / beta;
-                        if period_s.is_finite() {
-                            let turns = ((uv[1] - 0.5) / period_s).round();
-                            if turns != 0.0 {
-                                let wrapped_s = uv[1] - turns * period_s;
-                                if self.point(&frame, wrapped_s).distance(point) <= tolerance {
-                                    uv[1] = wrapped_s;
-                                }
-                            }
-                        }
+                    let turned = section_turn(uv[1] * frame.beta, frame.beta, 0.5);
+                    if turned.is_finite() && self.point(&frame, turned).distance(point) <= tolerance
+                    {
+                        uv[1] = turned;
                     }
                 }
                 Err(failure) if skipped(&failure) => {}
@@ -1209,44 +1199,35 @@ impl<'ir> CanalChart<'ir> {
             }
             Ok(Some(uv))
         };
-        if let Some(seed) = seed {
-            if let Some(uv) = attempt(seed)? {
-                return Ok(Some(uv));
-            }
-        }
-        let mut starts = Vec::new();
-        let t = nearest_parameter(eval, &spine, point, None)?;
-        match self.cached_frame(eval, t) {
-            Ok(frame) => {
-                let radial = point.vector_from(frame.centre);
-                let angle = frame
-                    .start
-                    .cross(radial)
-                    .dot(frame.axis)
-                    .atan2(frame.start.dot(radial));
-                let s = if frame.beta == 0.0 {
-                    0.0
-                } else {
-                    angle / frame.beta
-                };
-                starts.push((0.0, [t, s]));
-            }
-            Err(failure) if skipped(&failure) => {}
-            Err(failure) => return Err(failure),
-        }
-        let nearest = starts.first().map(|&(_, start)| start);
-        if let Some(start) = nearest {
-            if let Some(uv) = attempt(start)? {
-                return Ok(Some(uv));
-            }
-        }
-        let interval = period
-            .map(|period| {
+        let section = || -> Measure<Option<[f64; 2]>> {
+            let t = nearest_parameter(eval, &spine, point, None)?;
+            let frame = match self.cached_frame(eval, t) {
+                Ok(frame) => frame,
+                Err(failure) if skipped(&failure) => return Ok(None),
+                Err(failure) => return Err(failure),
+            };
+            let radial = point.vector_from(frame.centre);
+            let angle = frame
+                .start
+                .cross(radial)
+                .dot(frame.axis)
+                .atan2(frame.start.dot(radial));
+            let s = if frame.beta == 0.0 {
+                0.0
+            } else {
+                section_turn(angle, frame.beta, 0.5)
+            };
+            Ok(Some([t, s]))
+        };
+        let grid = || -> Measure<Vec<(f64, [f64; 2])>> {
+            let mut starts = Vec::new();
+            let interval = period.map_or(domain, |period| {
                 let low = domain.map_or(0.0, |[low, _]| low);
-                [low, low + period]
-            })
-            .or(domain);
-        if let Some([low, high]) = interval {
+                Some([low, low + period])
+            });
+            let Some([low, high]) = interval else {
+                return Ok(starts);
+            };
             for index in 0..=CANAL_INVERSION_SPINE_GRID {
                 let t = grid_parameter(low, high, index, CANAL_INVERSION_SPINE_GRID);
                 let frame = match self.cached_frame(eval, t) {
@@ -1254,30 +1235,13 @@ impl<'ir> CanalChart<'ir> {
                     Err(failure) if skipped(&failure) => continue,
                     Err(failure) => return Err(failure),
                 };
-                for s in [0.0, 0.5, 1.0] {
-                    let distance = self.point(&frame, s).distance(point);
-                    starts.push((distance, [t, s]));
-                }
+                starts.extend(
+                    [0.0, 0.5, 1.0].map(|s| (self.point(&frame, s).distance(point), [t, s])),
+                );
             }
-        }
-        if nearest.is_none() {
-            if let Some(&(_, start)) = starts.first() {
-                if let Some(uv) = attempt(start)? {
-                    return Ok(Some(uv));
-                }
-            }
-        }
-        let mut starts: Vec<(usize, (f64, [f64; 2]))> = starts.into_iter().enumerate().collect();
-        starts.sort_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
-        for (position, (_, start)) in starts.into_iter().take(MAX_CANAL_INVERSION_STARTS) {
-            if position == 0 {
-                continue;
-            }
-            if let Some(uv) = attempt(start)? {
-                return Ok(Some(uv));
-            }
-        }
-        Ok(None)
+            Ok(starts)
+        };
+        canal_parameters(seed, section, grid, attempt)
     }
 }
 
