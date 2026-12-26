@@ -53,8 +53,9 @@ fn token(view: &mut View<'_>) -> Option<Token> {
             scalar::be_f64(raw)
         }
         0xa4 => {
-            let [a, b, c, d, e, f] = view.array::<6>()?;
-            scalar::be_f64([0xbf, 0xc0, a, b, c, d, e, f])
+            let mut raw = [0xbf, 0xc0, 0, 0, 0, 0, 0, 0];
+            raw.get_mut(2..)?.copy_from_slice(view.take(6)?);
+            scalar::be_f64(raw)
         }
         0xe4..=0xe6 => return Some(Token::Repeat(usize::from(head.checked_sub(0xe3)?))),
         0xe7 => {
