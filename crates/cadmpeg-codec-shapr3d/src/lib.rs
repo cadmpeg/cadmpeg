@@ -19,6 +19,7 @@ mod container;
 mod decode;
 mod dialect;
 mod history;
+mod ids;
 mod items;
 mod loss;
 mod material;

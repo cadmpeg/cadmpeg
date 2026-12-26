@@ -1733,6 +1733,10 @@ fn plane_envelopes_for_section_rows<'a, 'data: 'a>(
             rows,
             losses,
             &include,
+            !matches!(
+                normalize_name(&section.section.raw_name),
+                "NovisGeom" | "ActDatums"
+            ),
         )?;
         surface::reconcile_plane_envelope_literals(&mut records, frames, section.scalars());
         envelopes.extend(records.into_iter().map(|mut record| {

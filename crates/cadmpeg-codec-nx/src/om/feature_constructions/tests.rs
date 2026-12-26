@@ -523,9 +523,14 @@ fn revolve_tube_draft_and_mirror_decode_cross_section_operands() {
     })
     .unwrap();
     let mirror_payload = vec![0x01, 0x00, 0x00, 0x01, 0x00, 0xf0, 0x05];
-    let mirror =
-        parse_mirror_construction(&mirror_payload, &ext_links, &[model_table], &tolerances)
-            .expect("mirror");
+    let mirror = parse_mirror_construction(
+        &mirror_payload,
+        &ext_links,
+        &[model_table],
+        1.0,
+        &tolerances,
+    )
+    .expect("mirror");
     assert_eq!(mirror.plane.origin.get(), Point3::new(0.0, 0.0, 2.0));
 }
 
@@ -1025,4 +1030,228 @@ fn hole_and_pattern_constructions_decode_and_refuse_invalid() {
         1.0
     )
     .is_none());
+}
+
+#[test]
+fn extrude_decodes_until_selected_limits_and_refuses_bad_offset_ref() {
+    let exp_sec = build_expression_section(&[
+        (242, named_expr_bytes("p0")),
+        (243, named_expr_bytes("p1")),
+        (244, named_expr_bytes("p2")),
+    ]);
+    let exp_table = || {
+        ExpressionObjectTable::parse(OmSectionSpan {
+            file_offset: 0,
+            bytes: &exp_sec,
+        })
+        .expect("expression table")
+    };
+    let link_sec = build_ext_link_section(&[(2, 242), (2, 243), (2, 244)]);
+    let ext_links = ExtLinkTable::parse(&link_sec).expect("ext links");
+    let types = type_defs(&[
+        "UGS::LIMITS_NON_SYMMETRIC",
+        "UGS::SNAP_TO_distance",
+        "UGS::SNAP_TO_selected",
+    ]);
+
+    let make_payload = |limit_body: &[u8]| {
+        let mut payload = vec![0x01, 0x00, 0x00, 0x01, 0x00];
+        payload.extend_from_slice(&[0x2f, 0xa4, 0x7a, 0xe1, 0x47, 0xae, 0x14, 0x7b]);
+        payload.extend_from_slice(&[0x2f, 0xa3, 0x74, 0xbc, 0x6a, 0x7e, 0xf9, 0xdb]);
+        payload.extend_from_slice(&[0x00, 0x03, 0x00, 0x01]);
+        payload.extend_from_slice(limit_body);
+        payload
+    };
+
+    // Form A on both sides with no offsets (`ff`), followed by `00 00 02`.
+    let both_sel = make_payload(&[
+        0x03, 0x03, 0x03, 0x00, 0x01, 0x00, 0xff, 0x80, 0x12, 0x03, 0x03, 0x03, 0x00, 0x00, 0x00,
+        0xff, 0x80, 0x13, 0x00, 0x00, 0x02,
+    ]);
+    assert_eq!(
+        parse_extrude_construction(
+            &both_sel,
+            &types,
+            &ext_links,
+            &[],
+            &[exp_table()],
+            &BTreeMap::new(),
+        )
+        .limits,
+        Some(ResolvedExtrudeLimits::Between {
+            start: ResolvedExtrudeLimit::Selected,
+            end: ResolvedExtrudeLimit::Selected,
+        })
+    );
+
+    // Form A with named offset expressions on both sides.
+    let both_sel_off = make_payload(&[
+        0x03, 0x03, 0x03, 0x00, 0x01, 0x00, 0xf0, 0x01, 0x80, 0x2a, 0x03, 0x03, 0x03, 0x00, 0x00,
+        0x00, 0xf0, 0x02, 0x80, 0x29, 0x00, 0x00, 0x02,
+    ]);
+    assert_eq!(
+        parse_extrude_construction(
+            &both_sel_off,
+            &types,
+            &ext_links,
+            &[],
+            &[exp_table()],
+            &BTreeMap::new(),
+        )
+        .limits,
+        Some(ResolvedExtrudeLimits::Between {
+            start: ResolvedExtrudeLimit::Selected,
+            end: ResolvedExtrudeLimit::Selected,
+        })
+    );
+
+    // Form A with an unresolved offset expression reference must be refused.
+    let bad_off = make_payload(&[
+        0x03, 0x03, 0x03, 0x00, 0x01, 0x00, 0xf0, 0x7f, 0x80, 0x2a, 0x03, 0x03, 0x03, 0x00, 0x00,
+        0x00, 0xff, 0x80, 0x29, 0x00, 0x00, 0x02,
+    ]);
+    assert_eq!(
+        parse_extrude_construction(
+            &bad_off,
+            &types,
+            &ext_links,
+            &[],
+            &[exp_table()],
+            &BTreeMap::new(),
+        )
+        .limits,
+        None
+    );
+
+    // Form B end side paired with start distance (`01 06 01 00 00 ff <u15>`).
+    let dist_then_sel_b = make_payload(&[
+        0x02, 0x01, 0x01, 0x00, 0x01, 0xf0, 0x00, 0x01, 0x03, 0x01, 0x06, 0x01, 0x00, 0x00, 0xff,
+        0x80, 0x50, 0x00, 0x00, 0x02,
+    ]);
+    assert_eq!(
+        parse_extrude_construction(
+            &dist_then_sel_b,
+            &types,
+            &ext_links,
+            &[],
+            &[exp_table()],
+            &BTreeMap::new(),
+        )
+        .limits,
+        Some(ResolvedExtrudeLimits::Between {
+            start: ResolvedExtrudeLimit::Distance("p0".to_owned()),
+            end: ResolvedExtrudeLimit::Selected,
+        })
+    );
+
+    // Form B with flag byte 0x00 followed by a repeated limits block.
+    let dist_then_sel_b0 = make_payload(&[
+        0x02, 0x01, 0x01, 0x00, 0x01, 0xf0, 0x00, 0x01, 0x03, 0x01, 0x06, 0x00, 0x00, 0x00, 0xff,
+        0x80, 0x66, 0x01, 0x02, 0x01, 0x01, 0x00, 0x01, 0xf0, 0x01, 0x01,
+    ]);
+    assert_eq!(
+        parse_extrude_construction(
+            &dist_then_sel_b0,
+            &types,
+            &ext_links,
+            &[],
+            &[exp_table()],
+            &BTreeMap::new(),
+        )
+        .limits,
+        Some(ResolvedExtrudeLimits::Between {
+            start: ResolvedExtrudeLimit::Distance("p0".to_owned()),
+            end: ResolvedExtrudeLimit::Selected,
+        })
+    );
+}
+
+#[test]
+fn mirror_decodes_inline_householder_matrix_and_rejects_invalid_frames() {
+    let link_sec = build_ext_link_section(&[]);
+    let ext_links = ExtLinkTable::parse(&link_sec).unwrap_or_else(|| {
+        let sec = build_ext_link_section(&[(1, 1), (1, 2)]);
+        ExtLinkTable::parse(&sec).expect("ext links")
+    });
+    let tolerances = Tolerances::default();
+
+    let build_mirror_payload = |entries: [f64; 12], suffix: &[u8]| {
+        let mut out = vec![0x33, 0x00, 0x00, 0x01, 0x00, 0x00];
+        out.extend_from_slice(&[
+            0xff, 0x06, 0xff, 0xff, 0xff, 0xff, 0x01, 0xff, 0x00, 0x00, 0x01, 0x02, 0x42,
+        ]);
+        for v in entries {
+            out.extend_from_slice(&encode_om_f64_test(v));
+        }
+        out.extend_from_slice(suffix);
+        out
+    };
+    let good_suffix = [
+        0x00, 0x00, 0x00, 0x01, 0x01, 0x03, 0x02, 0x01, 0x01, 0x00, 0x00, 0xff,
+    ];
+
+    // Axis-aligned reflection across x = 5.0 (t_x = 10.0), scaled from inches.
+    let axis_payload = build_mirror_payload(
+        [-1.0, 0.0, 0.0, 10.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        &good_suffix,
+    );
+    let mirror = parse_mirror_construction(&axis_payload, &ext_links, &[], 25.4, &tolerances)
+        .expect("axis-aligned mirror");
+    assert!((mirror.plane.origin.get().x - 127.0).abs() < 1e-9);
+    assert!(mirror.plane.origin.get().y.abs() < 1e-9);
+    assert!(mirror.plane.origin.get().z.abs() < 1e-9);
+    assert!((Vector3::from(mirror.plane.normal).x.abs() - 1.0).abs() < 1e-9);
+    assert!(mirror.plane.is_orthonormal(&tolerances));
+
+    // Oblique reflection across plane with normal n = (0.6, 0.0, -0.8) through
+    // point p0 = 4.0 * n -> t = 2 * (n . p0) * n = 8.0 * n.
+    let (nx, ny, nz) = (0.6, 0.0, -0.8);
+    let (tx, ty, tz) = (8.0 * nx, 8.0 * ny, 8.0 * nz);
+    let oblique_payload = build_mirror_payload(
+        [
+            1.0 - 2.0 * nx * nx,
+            -2.0 * nx * ny,
+            -2.0 * nx * nz,
+            tx,
+            -2.0 * ny * nx,
+            1.0 - 2.0 * ny * ny,
+            -2.0 * ny * nz,
+            ty,
+            -2.0 * nz * nx,
+            -2.0 * nz * ny,
+            1.0 - 2.0 * nz * nz,
+            tz,
+        ],
+        &good_suffix,
+    );
+    let oblique = parse_mirror_construction(&oblique_payload, &ext_links, &[], 1.0, &tolerances)
+        .expect("oblique mirror");
+    let got_n = Vector3::from(oblique.plane.normal);
+    assert!((got_n.dot(Vector3::new(nx, ny, nz)).abs() - 1.0).abs() < 1e-9);
+    assert!((oblique.plane.origin.get().x - 4.0 * nx).abs() < 1e-9);
+    assert!((oblique.plane.origin.get().z - 4.0 * nz).abs() < 1e-9);
+    assert!(oblique.plane.is_orthonormal(&tolerances));
+
+    // Reject identity matrix (det == +1, not a reflection).
+    let identity = build_mirror_payload(
+        [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        &good_suffix,
+    );
+    assert!(parse_mirror_construction(&identity, &ext_links, &[], 1.0, &tolerances).is_none());
+
+    // Reject translation not parallel to the reflection normal.
+    let bad_trans = build_mirror_payload(
+        [-1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 5.0, 0.0, 0.0, 1.0, 0.0],
+        &good_suffix,
+    );
+    assert!(parse_mirror_construction(&bad_trans, &ext_links, &[], 1.0, &tolerances).is_none());
+
+    // Reject wrong trailing suffix.
+    let mut bad_suffix = good_suffix;
+    bad_suffix[11] = 0x00;
+    let wrong_tail = build_mirror_payload(
+        [-1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        &bad_suffix,
+    );
+    assert!(parse_mirror_construction(&wrong_tail, &ext_links, &[], 1.0, &tolerances).is_none());
 }

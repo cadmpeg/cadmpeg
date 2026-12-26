@@ -12,10 +12,9 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::kept_source::{new_or_patched, KeptSource};
+use cadmpeg_ir::codec::write::target::ResolvedWrite;
 use cadmpeg_ir::codec::write::{
-    kept_source::{new_or_patched, KeptSource},
-    lowering::lowering_report,
-    target::ResolvedWrite,
     ArenaCoverage, Consumption, EncodeInput, ExportBody, NativeDispositions, PatchConsumption,
     WritePath,
 };
@@ -25,6 +24,7 @@ use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
+use cadmpeg_lower::lowering::lowering_report;
 
 mod assembly;
 mod body_ops;

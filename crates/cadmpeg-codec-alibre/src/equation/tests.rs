@@ -8,7 +8,8 @@ use cadmpeg_ir::scalar::NonNegativeReal;
 use cadmpeg_ir::units::Tolerances;
 
 use super::{read, reference, Equation, Tree};
-use crate::history::{Parameter, ParameterKind};
+use crate::history::Parameter;
+use crate::units::ParameterKind;
 
 fn parameter(name: &str, kind: ParameterKind, value: f64, equation: &str) -> Parameter {
     Parameter {

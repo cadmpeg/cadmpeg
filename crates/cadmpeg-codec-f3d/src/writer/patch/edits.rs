@@ -18,7 +18,6 @@ use cadmpeg_f3d_native::records::{
     references::{DesignMaterialAssignment, LostEdgeReference},
     sketch_geometry::SketchCurveGeometry,
 };
-use cadmpeg_ir::codec::write::record_edits::{edited_records, EditedRecords, UnwritableEdit};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
@@ -30,6 +29,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Body, Coedge, Color, Edge, Face, Point, Sense};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_lower::record_edits::{edited_records, EditedRecords, UnwritableEdit};
 
 use super::records::native_stream;
 use crate::materials::appearance_index::AppearanceIndex;
