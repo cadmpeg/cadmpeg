@@ -451,6 +451,9 @@ pub(crate) enum SldprtLossCode {
     DesignHoleBodyIdentifiersNative,
     DesignSweepLawAssumed,
     DesignHoleBodyChainAssumed,
+    /// Wraps whose kind byte is `0`, taken to raise the sketch: the application
+    /// has three kinds, and the other two have their own bytes.
+    DesignWrapKindAssumed,
     DesignBodyRetentionAssumed,
     DesignExtrudeSecondDepthAssumed,
     DesignExtrudeReversalTravelDiffers,
@@ -940,6 +943,7 @@ impl SldprtLossCode {
             Self::DesignHoleBodyIdentifiersNative => "design.hole-body-identifiers-native",
             Self::DesignSweepLawAssumed => "design.sweep-law-assumed",
             Self::DesignHoleBodyChainAssumed => "design.hole-body-chain-assumed",
+            Self::DesignWrapKindAssumed => "design.wrap-kind-assumed",
             Self::DesignBodyRetentionAssumed => "design.body-retention-assumed",
             Self::DesignExtrudeSecondDepthAssumed => "design.extrude-second-depth-assumed",
             Self::DesignExtrudeReversalTravelDiffers => "design.extrude-reversal-travel-differs",
@@ -1330,6 +1334,7 @@ impl SldprtLossCode {
             | Self::DesignHoleBodyIdentifiersNative
             | Self::DesignSweepLawAssumed
             | Self::DesignHoleBodyChainAssumed
+            | Self::DesignWrapKindAssumed
             | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
@@ -1572,6 +1577,7 @@ impl SldprtLossCode {
             | Self::DesignHoleBodyIdentifiersNative
             | Self::DesignSweepLawAssumed
             | Self::DesignHoleBodyChainAssumed
+            | Self::DesignWrapKindAssumed
             | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
@@ -2241,6 +2247,7 @@ mod tests {
                 "design.hole-body-identifiers-native",
                 "design.sweep-law-assumed",
                 "design.hole-body-chain-assumed",
+                "design.wrap-kind-assumed",
                 "design.body-retention-assumed",
                 "design.extrude-second-depth-assumed",
                 "design.extrude-reversal-travel-differs",
