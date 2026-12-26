@@ -493,9 +493,8 @@ pub(in super::super) fn carrier_intersection_curve(
 #[cfg(test)]
 mod tests {
     use super::{carrier_intersection_curve, CarrierEquation, CurveGeometry, SolvedCurveGeometry};
-    use crate::decode::analytic::equations::{
-        CylinderEquation, PlaneEquation, SphereEquation, TorusEquation,
-    };
+    use crate::decode::analytic::equations::{CylinderEquation, SphereEquation, TorusEquation};
+    use crate::plane::PlaneEquation;
 
     fn cylinder(x: f64, radius: f64) -> CarrierEquation {
         CarrierEquation::Cylinder(CylinderEquation {

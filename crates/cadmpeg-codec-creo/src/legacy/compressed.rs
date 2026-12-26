@@ -7,7 +7,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::Cause;
 
-use crate::container::{SectionExpansionLoss, UNIX_COMPRESS_MAGIC};
+use crate::compress::{SectionExpansionLoss, UNIX_COMPRESS_MAGIC};
 
 const UNEXPANDED_BODY: &str = "compressed_body";
 
