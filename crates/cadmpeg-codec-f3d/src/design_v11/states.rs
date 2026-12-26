@@ -881,6 +881,7 @@ pub(crate) fn replay_spilled_pass1(
         read.outcome.is_ok(),
         "spilled Pass-1 replay must succeed on pre_checkpoint"
     );
+    #[cfg(any(test, debug_assertions))]
     debug_assert!(
         receipt.matches_materialized(&read.projection),
         "spilled Pass-1 replay must match ReplayReceipt"
