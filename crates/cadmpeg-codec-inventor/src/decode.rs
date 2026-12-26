@@ -1836,6 +1836,12 @@ fn decode_container<'a>(
                         material_catalog.ambiguous_textures.len()
                     )));
                 }
+                if !material_catalog.unresolved_textures.is_empty() {
+                    losses.push(InventorLossCode::MaterialTextureUnresolved.note(format!(
+                        "{} Protein texture connection(s) name no readable texture asset and were omitted.",
+                        material_catalog.unresolved_textures.len()
+                    )));
+                }
                 if !material_catalog.invalid_transparencies.is_empty() {
                     losses.push(InventorLossCode::MaterialTransparencyInvalid.note(format!(
                         "{} Protein appearance(s) state a transparency outside [0, 1]; their base colors keep the opacity of the color member.",

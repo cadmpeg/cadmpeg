@@ -749,7 +749,7 @@ fn decode_protein_entry<'a>(
     let mut untyped_distance_properties = 0usize;
     let mut untyped_distance_textures = Vec::new();
     let source = protein_source(ctx, scan, &entry.name);
-    let losses: Vec<_> = source
+    let mut losses: Vec<_> = source
         .iter()
         .filter_map(|source| source.recovery_loss(&entry.name))
         .collect();
@@ -827,8 +827,15 @@ fn decode_protein_entry<'a>(
             appearances: mut decoded,
             untyped_distances,
             untyped_distance_textures: untyped,
+            unresolved_textures,
             ..
         } = appearances_from_schema_records(&records)?;
+        if !unresolved_textures.is_empty() {
+            losses.push(F3dLossCode::MaterialTextureUnresolved.note(format!(
+                "{} Protein texture connection(s) name no readable texture asset and were omitted",
+                unresolved_textures.len()
+            )));
+        }
         untyped_distance_properties = untyped_distances;
         untyped_distance_textures = untyped;
         phys_defs.extend(physical_materials_from_schema_records(

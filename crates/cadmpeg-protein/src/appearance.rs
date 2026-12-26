@@ -31,6 +31,9 @@ pub struct AppearanceCatalog {
     pub untyped_distances: usize,
     /// Texture GUIDs whose properties contribute to `untyped_distances`, in record order.
     pub untyped_distance_textures: Vec<String>,
+    /// The texture GUID of each connection that names no texture record, in
+    /// record order.
+    pub unresolved_textures: Vec<String>,
 }
 
 /// Turns the records of a Protein library into appearances and connects each
@@ -74,8 +77,11 @@ pub fn appearance_catalog<'r, K>(
                 properties.insert(neutral_property_name(slot).to_owned(), value);
             }
             for guid in property.connections() {
-                if let Some(Some(texture)) = textures.get(guid.as_str()) {
-                    connected.push(texture.to_ref(slot)?);
+                match textures.get(guid.as_str()) {
+                    Some(Some(texture)) => connected.push(texture.to_ref(slot)?),
+                    Some(None) => {}
+                    None if catalog.untyped_distance_textures.contains(guid) => {}
+                    None => catalog.unresolved_textures.push(guid.clone()),
                 }
             }
         }
