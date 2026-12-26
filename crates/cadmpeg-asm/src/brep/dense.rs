@@ -432,6 +432,7 @@ pub(super) struct ReachCounts {
 
 pub(super) struct ReachableBits {
     pub(super) neutral: bool,
+    pub(super) unit: bool,
     bits: Vec<u32>,
     pub(super) counts: ReachCounts,
     pub(super) cached_unknown_procedural_surfaces: FastMap<i64, Option<f64>>,
@@ -444,6 +445,7 @@ impl ReachableBits {
     pub(super) fn new(view: &RecordTableView, neutral: bool) -> Self {
         Self {
             neutral,
+            unit: false,
             bits: vec![0_u32; view.indices.len()],
             counts: ReachCounts::default(),
             cached_unknown_procedural_surfaces: FastMap::default(),
