@@ -1915,13 +1915,9 @@ pub(super) fn design_angle(parameter: &DesignParameter) -> Option<cadmpeg_ir::sc
 }
 
 pub(crate) fn placement_origin(placement: &DesignSketchPlacement, foot_origin: bool) -> Point3 {
-    let scale = placement_origin_scale(placement);
     let matrix = placement.transform();
-    let stored = Point3::new(
-        matrix[0][3] * scale,
-        matrix[1][3] * scale,
-        matrix[2][3] * scale,
-    );
+    let [x, y, z] = [0, 1, 2].map(|row| matrix[row][3] * PLACEMENT_ORIGIN_SCALE);
+    let stored = Point3::new(x, y, z);
     if !foot_origin {
         return stored;
     }
@@ -1980,31 +1976,9 @@ pub(crate) fn placement_vector(placement: &DesignSketchPlacement, vector: &Vecto
     )
 }
 
-/// Length scale from a placement's stored origin to the neutral length unit.
-/// Frames with an explicit transform store its translation in centimetres, as
-/// the `EntityGenesis`-flavor 213/341-byte frames and the member-run head
-/// record of a feature-owned sketch do, while their sketch point and curve
-/// records carry values ten times the centimetre value, so the origin scales
-/// by ten to stay commensurate with the entities. The 329-byte explicit scope
-/// frame is one of them: a sketch on the 5 mm top face of a Fusion screw head
-/// stores a translation of 0.5. The compact frame has no translation, and the
-/// 305/325 legacy frames keep the neutral unit.
-fn placement_origin_scale(placement: &DesignSketchPlacement) -> f64 {
-    use cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm;
-    match placement.frame.form() {
-        DesignSketchFrameForm::ScopeGenesisCompact
-        | DesignSketchFrameForm::ScopeGenesisExplicit(_)
-        | DesignSketchFrameForm::ScopeExplicit(_)
-        | DesignSketchFrameForm::MemberCompact { .. }
-        | DesignSketchFrameForm::MemberTypedCompact { .. }
-        | DesignSketchFrameForm::MemberNullCompact { .. }
-        | DesignSketchFrameForm::MemberNullExplicit { .. }
-        | DesignSketchFrameForm::MemberExplicit { .. } => 10.0,
-        DesignSketchFrameForm::ScopeCompact
-        | DesignSketchFrameForm::ScopeLegacy305(_)
-        | DesignSketchFrameForm::ScopeLegacy325(_) => 1.0,
-    }
-}
+/// A placement frame stores its translation in centimetres. The points and
+/// curves of its Sketch are read in millimetres.
+const PLACEMENT_ORIGIN_SCALE: f64 = 10.0;
 
 pub(super) fn sketch_curve_is_spatial(curve: &SketchCurveIdentity, linear_tolerance: f64) -> bool {
     let planar_point = |point: &Point3| point.is_finite() && point.z.abs() <= linear_tolerance;

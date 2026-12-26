@@ -7804,6 +7804,7 @@ fn plane_envelope_scalar_slots_with_tokens_and_end<'a>(
 ) -> Option<ScalarTokenTable<'a>> {
     token_slots(body, count, |cursor| match body[cursor] {
         0x04 => Some((f64::from_bits(0x3fef_ffff_ffff_ffff), cursor + 1)),
+        0x0d => Some((0.25, cursor + 1)),
         0x0e => Some((0.5, cursor + 1)),
         _ => {
             let (value, next) = surface_row_token(body, cursor, cache)?;
@@ -7819,6 +7820,9 @@ fn plane_envelope_angular_scalar_slots_with_tokens_and_end<'a>(
     cache: &scalar::ScalarCache,
 ) -> Option<ScalarTokenTable<'a>> {
     plane_envelope_run_slots(body, count, |cursor, previous| {
+        if body.get(cursor) == Some(&0x0d) {
+            return Some((0.25, 1, cursor + 1));
+        }
         scalar::sweep::run(body, cursor, previous, cache)
     })
 }
