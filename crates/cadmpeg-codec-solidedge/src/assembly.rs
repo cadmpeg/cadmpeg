@@ -697,18 +697,10 @@ pub(crate) fn project(
     let mut placed = BTreeSet::new();
     let mut new_definitions = Vec::new();
     let mut occurrences = Vec::new();
-    let stale = pattern::stale_references(cluster, types);
     let mut attachments: Option<Option<attachments::Attachments>> = None;
     let mut placements = relations::Placements::new();
     let mut occurrence_designs = BTreeMap::new();
     for id in ids.into_iter().filter(|id| snapshot.lists(*id)) {
-        if stale.contains(&id) {
-            losses.push(SolidEdgeLossCode::AssemblyPatternCopyExcluded.note(format!(
-                "reference object {id:#x} is a stale pattern copy; it is not an occurrence and \
-                 is not transferred"
-            )));
-            continue;
-        }
         if !placed.insert(id) {
             losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
                 "occurrence object {id:#x} is listed twice; the second entry is not transferred"

@@ -164,6 +164,10 @@ pub(super) fn bodies_touching(
     topology: &AsmHistoricalTopology,
     queries: &[&[i64]],
 ) -> Option<Vec<Vec<i64>>> {
+    if queries.iter().all(|query| query.is_empty()) {
+        BodyClosures::new(topology).walk_completeness(&topology.bodies)?;
+        return Some(vec![Vec::new(); queries.len()]);
+    }
     collect_queries_and_run(queries, |reach| {
         BodyClosures::new(topology).walk(&topology.bodies, reach)
     })
@@ -210,7 +214,22 @@ impl<'t> BodyClosures<'t> {
         }
     }
 
+    pub(super) fn walk_completeness(
+        &mut self,
+        bodies: &cadmpeg_f3d_native::history_records::PagedSlots,
+    ) -> Option<()> {
+        self.walk_inner::<false>(bodies, |_, _| {})
+    }
+
     pub(super) fn walk(
+        &mut self,
+        bodies: &cadmpeg_f3d_native::history_records::PagedSlots,
+        reach: impl FnMut(i64, i64),
+    ) -> Option<()> {
+        self.walk_inner::<true>(bodies, reach)
+    }
+
+    fn walk_inner<const EMIT: bool>(
         &mut self,
         bodies: &cadmpeg_f3d_native::history_records::PagedSlots,
         mut reach: impl FnMut(i64, i64),
@@ -232,12 +251,20 @@ impl<'t> BodyClosures<'t> {
             shell_edges,
             shell_vertices,
         } = self;
+        let has_pcurves = EMIT && !coedge_pcurves.is_empty();
+        let has_curves = EMIT && !edge_curves.is_empty();
         for &body in bodies {
-            reach(body, body);
+            if EMIT {
+                reach(body, body);
+            }
             for &region in body_regions.members(body)? {
-                reach(body, region);
+                if EMIT {
+                    reach(body, region);
+                }
                 for &shell in region_shells.members(region)? {
-                    reach(body, shell);
+                    if EMIT {
+                        reach(body, shell);
+                    }
                     shell_edges.start_shell();
                     shell_vertices.start_shell();
                     for &edge in shell_wire_edges.members(shell)? {
@@ -247,41 +274,57 @@ impl<'t> BodyClosures<'t> {
                         shell_vertices.visit(vertex_points.rank(vertex)?);
                     }
                     for &face in shell_faces.members(shell)? {
-                        reach(body, face);
+                        if EMIT {
+                            reach(body, face);
+                        }
                         let face_rank = face_surfaces.rank(face)?;
-                        reach(body, face_surfaces.at(face_rank).carrier);
+                        if EMIT {
+                            reach(body, face_surfaces.at(face_rank).carrier);
+                        }
                         for &loop_ in &face_loops.get_at_rank(face, face_rank)?.member_refs {
-                            reach(body, loop_);
+                            if EMIT {
+                                reach(body, loop_);
+                            }
                             for &coedge in loop_coedges.members(loop_)? {
-                                reach(body, coedge);
+                                if EMIT {
+                                    reach(body, coedge);
+                                }
                                 let rank = coedges.rank(coedge)?;
                                 shell_edges.visit(edges.rank(coedges.at(rank).edge)?);
-                                if let Some(pcurve) = coedge_pcurves
-                                    .get_at_rank(coedge, rank)
-                                    .and_then(|binding| binding.carrier)
-                                {
-                                    reach(body, pcurve);
+                                if has_pcurves {
+                                    if let Some(pcurve) = coedge_pcurves
+                                        .get_at_rank(coedge, rank)
+                                        .and_then(|binding| binding.carrier)
+                                    {
+                                        reach(body, pcurve);
+                                    }
                                 }
                             }
                         }
                     }
                     for &rank in &shell_edges.ranks {
                         let edge = edges.at(rank);
-                        reach(body, edge.edge);
+                        if EMIT {
+                            reach(body, edge.edge);
+                        }
                         for vertex in [edge.start_vertex, edge.end_vertex] {
                             shell_vertices.visit(vertex_points.rank(vertex)?);
                         }
-                        if let Some(curve) = edge_curves
-                            .get_at_rank(edge.edge, rank)
-                            .and_then(|binding| binding.carrier)
-                        {
-                            reach(body, curve);
+                        if has_curves {
+                            if let Some(curve) = edge_curves
+                                .get_at_rank(edge.edge, rank)
+                                .and_then(|binding| binding.carrier)
+                            {
+                                reach(body, curve);
+                            }
                         }
                     }
                     for &rank in &shell_vertices.ranks {
-                        let point = vertex_points.at(rank);
-                        reach(body, point.entity);
-                        reach(body, point.carrier);
+                        if EMIT {
+                            let point = vertex_points.at(rank);
+                            reach(body, point.entity);
+                            reach(body, point.carrier);
+                        }
                     }
                 }
             }
@@ -290,25 +333,65 @@ impl<'t> BodyClosures<'t> {
     }
 }
 
-fn attach_parent(reverse: &mut FastMap<i64, Vec<i64>>, child: i64, parent: i64) {
-    let entry = reverse.entry(child).or_default();
-    if !entry.contains(&parent) {
-        entry.push(parent);
+enum Parents {
+    One(i64),
+    Many(Vec<i64>),
+}
+
+impl Parents {
+    #[inline]
+    fn as_slice(&self) -> &[i64] {
+        match self {
+            Self::One(parent) => std::slice::from_ref(parent),
+            Self::Many(parents) => parents.as_slice(),
+        }
     }
 }
 
-fn detach_parent(reverse: &mut FastMap<i64, Vec<i64>>, child: i64, parent: i64) {
-    if let Some(parents) = reverse.get_mut(&child) {
-        parents.retain(|&existing| existing != parent);
-        if parents.is_empty() {
-            reverse.remove(&child);
+fn attach_parent(reverse: &mut FastMap<i64, Parents>, child: i64, parent: i64) {
+    match reverse.entry(child) {
+        std::collections::hash_map::Entry::Vacant(slot) => {
+            slot.insert(Parents::One(parent));
         }
+        std::collections::hash_map::Entry::Occupied(mut slot) => match slot.get_mut() {
+            Parents::One(existing) => {
+                if *existing != parent {
+                    let prev = *existing;
+                    *slot.get_mut() = Parents::Many(vec![prev, parent]);
+                }
+            }
+            Parents::Many(parents) => {
+                if !parents.contains(&parent) {
+                    parents.push(parent);
+                }
+            }
+        },
+    }
+}
+
+fn detach_parent(reverse: &mut FastMap<i64, Parents>, child: i64, parent: i64) {
+    let remove = match reverse.get_mut(&child) {
+        Some(Parents::One(existing)) => *existing == parent,
+        Some(Parents::Many(parents)) => {
+            parents.retain(|&existing| existing != parent);
+            if parents.len() == 1 {
+                let sole = parents[0];
+                reverse.insert(child, Parents::One(sole));
+                false
+            } else {
+                parents.is_empty()
+            }
+        }
+        None => false,
+    };
+    if remove {
+        reverse.remove(&child);
     }
 }
 
 fn apply_relation_delta(
     forward: &mut FastMap<i64, Vec<i64>>,
-    reverse: &mut FastMap<i64, Vec<i64>>,
+    reverse: &mut FastMap<i64, Parents>,
     delta: &AsmHistoricalRowDelta<AsmHistoricalRelation>,
     touched_owners: &mut FastSet<i64>,
     touched_members: &mut FastSet<i64>,
@@ -337,7 +420,7 @@ fn apply_relation_delta(
 
 fn apply_scalar_delta<T, F>(
     forward: &mut FastMap<i64, T>,
-    reverse: &mut FastMap<i64, Vec<i64>>,
+    reverse: &mut FastMap<i64, Parents>,
     delta: &AsmHistoricalRowDelta<AsmHistoricalCarrierBinding>,
     extract: F,
     touched_entities: &mut FastSet<i64>,
@@ -363,7 +446,7 @@ fn apply_scalar_delta<T, F>(
 
 fn apply_optional_carrier_delta(
     forward: &mut FastMap<i64, Option<i64>>,
-    reverse: &mut FastMap<i64, Vec<i64>>,
+    reverse: &mut FastMap<i64, Parents>,
     delta: &AsmHistoricalRowDelta<AsmHistoricalOptionalCarrierBinding>,
 ) {
     for &removed in &delta.removed {
@@ -443,42 +526,145 @@ pub(super) struct EntityBodyCache {
     edge_curves: FastMap<i64, Option<i64>>,
     coedge_pcurves: FastMap<i64, Option<i64>>,
     vertex_points: FastMap<i64, i64>,
-    region_to_bodies: FastMap<i64, Vec<i64>>,
-    shell_to_regions: FastMap<i64, Vec<i64>>,
-    face_to_shells: FastMap<i64, Vec<i64>>,
-    loop_to_faces: FastMap<i64, Vec<i64>>,
-    coedge_to_loops: FastMap<i64, Vec<i64>>,
-    edge_to_shells: FastMap<i64, Vec<i64>>,
-    edge_to_coedges: FastMap<i64, Vec<i64>>,
-    vertex_to_shells: FastMap<i64, Vec<i64>>,
-    vertex_to_edges: FastMap<i64, Vec<i64>>,
-    surface_to_faces: FastMap<i64, Vec<i64>>,
-    curve_to_edges: FastMap<i64, Vec<i64>>,
-    pcurve_to_coedges: FastMap<i64, Vec<i64>>,
-    point_to_vertices: FastMap<i64, Vec<i64>>,
+    region_to_bodies: FastMap<i64, Parents>,
+    shell_to_regions: FastMap<i64, Parents>,
+    face_to_shells: FastMap<i64, Parents>,
+    loop_to_faces: FastMap<i64, Parents>,
+    coedge_to_loops: FastMap<i64, Parents>,
+    edge_to_shells: FastMap<i64, Parents>,
+    edge_to_coedges: FastMap<i64, Parents>,
+    vertex_to_shells: FastMap<i64, Parents>,
+    vertex_to_edges: FastMap<i64, Parents>,
+    surface_to_faces: FastMap<i64, Parents>,
+    curve_to_edges: FastMap<i64, Parents>,
+    pcurve_to_coedges: FastMap<i64, Parents>,
+    point_to_vertices: FastMap<i64, Parents>,
     complete: bool,
 }
 
 impl EntityBodyCache {
+    fn is_forward_complete(
+        &self,
+        bodies: &cadmpeg_f3d_native::history_records::PagedSlots,
+    ) -> bool {
+        for &body in bodies {
+            let Some(regions) = self.body_regions.get(&body) else {
+                return false;
+            };
+            for &region in regions {
+                let Some(shells) = self.region_shells.get(&region) else {
+                    return false;
+                };
+                for &shell in shells {
+                    let (Some(wire_edges), Some(free_vertices), Some(faces)) = (
+                        self.shell_wire_edges.get(&shell),
+                        self.shell_free_vertices.get(&shell),
+                        self.shell_faces.get(&shell),
+                    ) else {
+                        return false;
+                    };
+                    for &edge in wire_edges {
+                        let Some(&[start, end]) = self.edges.get(&edge) else {
+                            return false;
+                        };
+                        if !self.vertex_points.contains_key(&start)
+                            || !self.vertex_points.contains_key(&end)
+                        {
+                            return false;
+                        }
+                    }
+                    for &vertex in free_vertices {
+                        if !self.vertex_points.contains_key(&vertex) {
+                            return false;
+                        }
+                    }
+                    for &face in faces {
+                        if !self.face_surfaces.contains_key(&face) {
+                            return false;
+                        }
+                        let Some(loops) = self.face_loops.get(&face) else {
+                            return false;
+                        };
+                        for &loop_ in loops {
+                            let Some(coedges) = self.loop_coedges.get(&loop_) else {
+                                return false;
+                            };
+                            for &coedge in coedges {
+                                let Some(&edge) = self.coedges.get(&coedge) else {
+                                    return false;
+                                };
+                                let Some(&[start, end]) = self.edges.get(&edge) else {
+                                    return false;
+                                };
+                                if !self.vertex_points.contains_key(&start)
+                                    || !self.vertex_points.contains_key(&end)
+                                {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+
     pub(super) fn from_topology(topology: &AsmHistoricalTopology) -> Self {
-        let complete = BodyClosures::new(topology)
-            .walk(&topology.bodies, |_, _| {})
-            .is_some();
         let mut cache = Self {
             bodies: topology.bodies.iter().copied().collect(),
-            body_regions: FastMap::default(),
-            region_shells: FastMap::default(),
-            shell_faces: FastMap::default(),
-            shell_wire_edges: FastMap::default(),
-            shell_free_vertices: FastMap::default(),
-            face_loops: FastMap::default(),
-            loop_coedges: FastMap::default(),
-            coedges: FastMap::default(),
-            edges: FastMap::default(),
-            face_surfaces: FastMap::default(),
-            edge_curves: FastMap::default(),
-            coedge_pcurves: FastMap::default(),
-            vertex_points: FastMap::default(),
+            body_regions: FastMap::with_capacity_and_hasher(
+                topology.body_regions.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+            region_shells: FastMap::with_capacity_and_hasher(
+                topology.region_shells.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+            shell_faces: FastMap::with_capacity_and_hasher(
+                topology.shell_faces.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+            shell_wire_edges: FastMap::with_capacity_and_hasher(
+                topology.shell_wire_edges.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+            shell_free_vertices: FastMap::with_capacity_and_hasher(
+                topology.shell_free_vertices.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+            face_loops: FastMap::with_capacity_and_hasher(
+                topology.face_loops.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+            loop_coedges: FastMap::with_capacity_and_hasher(
+                topology.loop_coedges.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+            coedges: FastMap::with_capacity_and_hasher(
+                topology.coedge_topology.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+            edges: FastMap::with_capacity_and_hasher(
+                topology.edge_vertices.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+            face_surfaces: FastMap::with_capacity_and_hasher(
+                topology.face_surfaces.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+            edge_curves: FastMap::with_capacity_and_hasher(
+                topology.edge_curves.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+            coedge_pcurves: FastMap::with_capacity_and_hasher(
+                topology.coedge_pcurves.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+            vertex_points: FastMap::with_capacity_and_hasher(
+                topology.vertex_points.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
             region_to_bodies: FastMap::default(),
             shell_to_regions: FastMap::default(),
             face_to_shells: FastMap::default(),
@@ -492,106 +678,111 @@ impl EntityBodyCache {
             curve_to_edges: FastMap::default(),
             pcurve_to_coedges: FastMap::default(),
             point_to_vertices: FastMap::default(),
-            complete,
+            complete: false,
         };
-        if !complete {
-            return cache;
-        }
-        let seed_rel =
+        let seed_fw =
             |rows: &cadmpeg_f3d_native::history_records::SharedVec<AsmHistoricalRelation>,
-             fw: &mut FastMap<i64, Vec<i64>>,
-             rev: &mut FastMap<i64, Vec<i64>>| {
-                fw.reserve(rows.len());
+             fw: &mut FastMap<i64, Vec<i64>>| {
                 for row in rows {
                     fw.insert(row.owner_ref, row.member_refs.clone());
                 }
-                for (&owner, members) in fw.iter() {
-                    for &member in members {
-                        attach_parent(rev, member, owner);
-                    }
-                }
             };
-        seed_rel(
-            &topology.body_regions,
-            &mut cache.body_regions,
-            &mut cache.region_to_bodies,
-        );
-        seed_rel(
-            &topology.region_shells,
-            &mut cache.region_shells,
-            &mut cache.shell_to_regions,
-        );
-        seed_rel(
-            &topology.shell_faces,
-            &mut cache.shell_faces,
-            &mut cache.face_to_shells,
-        );
-        seed_rel(
-            &topology.shell_wire_edges,
-            &mut cache.shell_wire_edges,
-            &mut cache.edge_to_shells,
-        );
-        seed_rel(
+        seed_fw(&topology.body_regions, &mut cache.body_regions);
+        seed_fw(&topology.region_shells, &mut cache.region_shells);
+        seed_fw(&topology.shell_faces, &mut cache.shell_faces);
+        seed_fw(&topology.shell_wire_edges, &mut cache.shell_wire_edges);
+        seed_fw(
             &topology.shell_free_vertices,
             &mut cache.shell_free_vertices,
-            &mut cache.vertex_to_shells,
         );
-        seed_rel(
-            &topology.face_loops,
-            &mut cache.face_loops,
-            &mut cache.loop_to_faces,
-        );
-        seed_rel(
-            &topology.loop_coedges,
-            &mut cache.loop_coedges,
-            &mut cache.coedge_to_loops,
-        );
-        cache.coedges.reserve(topology.coedge_topology.len());
+        seed_fw(&topology.face_loops, &mut cache.face_loops);
+        seed_fw(&topology.loop_coedges, &mut cache.loop_coedges);
         for row in &topology.coedge_topology {
             cache.coedges.insert(row.coedge, row.edge);
         }
-        for (&coedge, &edge) in &cache.coedges {
-            attach_parent(&mut cache.edge_to_coedges, edge, coedge);
-        }
-        cache.edges.reserve(topology.edge_vertices.len());
         for row in &topology.edge_vertices {
             cache
                 .edges
                 .insert(row.edge, [row.start_vertex, row.end_vertex]);
         }
+        for row in &topology.face_surfaces {
+            cache.face_surfaces.insert(row.entity, row.carrier);
+        }
+        for row in &topology.vertex_points {
+            cache.vertex_points.insert(row.entity, row.carrier);
+        }
+        if !cache.is_forward_complete(&topology.bodies) {
+            return cache;
+        }
+        cache.complete = true;
+        let seed_rev =
+            |fw: &FastMap<i64, Vec<i64>>, rev: &mut FastMap<i64, Parents>, hint: usize| {
+                rev.reserve(hint);
+                for (&owner, members) in fw {
+                    for &member in members {
+                        attach_parent(rev, member, owner);
+                    }
+                }
+            };
+        seed_rev(
+            &cache.body_regions,
+            &mut cache.region_to_bodies,
+            topology.regions.len(),
+        );
+        seed_rev(
+            &cache.region_shells,
+            &mut cache.shell_to_regions,
+            topology.shells.len(),
+        );
+        seed_rev(
+            &cache.shell_faces,
+            &mut cache.face_to_shells,
+            topology.faces.len(),
+        );
+        seed_rev(&cache.shell_wire_edges, &mut cache.edge_to_shells, 0);
+        seed_rev(&cache.shell_free_vertices, &mut cache.vertex_to_shells, 0);
+        seed_rev(
+            &cache.face_loops,
+            &mut cache.loop_to_faces,
+            topology.loops.len(),
+        );
+        seed_rev(
+            &cache.loop_coedges,
+            &mut cache.coedge_to_loops,
+            topology.coedges.len(),
+        );
+        cache.edge_to_coedges.reserve(topology.edges.len());
+        for (&coedge, &edge) in &cache.coedges {
+            attach_parent(&mut cache.edge_to_coedges, edge, coedge);
+        }
+        cache.vertex_to_edges.reserve(topology.vertices.len());
         for (&edge, &[start, end]) in &cache.edges {
             attach_parent(&mut cache.vertex_to_edges, start, edge);
             attach_parent(&mut cache.vertex_to_edges, end, edge);
         }
-        cache.face_surfaces.reserve(topology.face_surfaces.len());
-        for row in &topology.face_surfaces {
-            cache.face_surfaces.insert(row.entity, row.carrier);
-        }
+        cache.surface_to_faces.reserve(topology.surfaces.len());
         for (&entity, &carrier) in &cache.face_surfaces {
             attach_parent(&mut cache.surface_to_faces, carrier, entity);
         }
-        cache.edge_curves.reserve(topology.edge_curves.len());
         for row in &topology.edge_curves {
             cache.edge_curves.insert(row.entity, row.carrier);
         }
+        cache.curve_to_edges.reserve(topology.curves.len());
         for (&entity, &carrier) in &cache.edge_curves {
             if let Some(carrier) = carrier {
                 attach_parent(&mut cache.curve_to_edges, carrier, entity);
             }
         }
-        cache.coedge_pcurves.reserve(topology.coedge_pcurves.len());
         for row in &topology.coedge_pcurves {
             cache.coedge_pcurves.insert(row.entity, row.carrier);
         }
+        cache.pcurve_to_coedges.reserve(topology.pcurves.len());
         for (&entity, &carrier) in &cache.coedge_pcurves {
             if let Some(carrier) = carrier {
                 attach_parent(&mut cache.pcurve_to_coedges, carrier, entity);
             }
         }
-        cache.vertex_points.reserve(topology.vertex_points.len());
-        for row in &topology.vertex_points {
-            cache.vertex_points.insert(row.entity, row.carrier);
-        }
+        cache.point_to_vertices.reserve(topology.points.len());
         for (&entity, &carrier) in &cache.vertex_points {
             attach_parent(&mut cache.point_to_vertices, carrier, entity);
         }
@@ -830,56 +1021,76 @@ impl EntityBodyCache {
     fn reaches_body_from_region(&self, region: i64) -> bool {
         self.region_to_bodies
             .get(&region)
-            .is_some_and(|owners| owners.iter().any(|b| self.bodies.contains(b)))
+            .is_some_and(|owners| owners.as_slice().iter().any(|b| self.bodies.contains(b)))
     }
 
     fn reaches_body_from_shell(&self, shell: i64) -> bool {
-        self.shell_to_regions
-            .get(&shell)
-            .is_some_and(|regions| regions.iter().any(|&r| self.reaches_body_from_region(r)))
+        self.shell_to_regions.get(&shell).is_some_and(|regions| {
+            regions
+                .as_slice()
+                .iter()
+                .any(|&r| self.reaches_body_from_region(r))
+        })
     }
 
     fn reaches_body_from_face(&self, face: i64) -> bool {
-        self.face_to_shells
-            .get(&face)
-            .is_some_and(|shells| shells.iter().any(|&s| self.reaches_body_from_shell(s)))
+        self.face_to_shells.get(&face).is_some_and(|shells| {
+            shells
+                .as_slice()
+                .iter()
+                .any(|&s| self.reaches_body_from_shell(s))
+        })
     }
 
     fn reaches_body_from_loop(&self, loop_: i64) -> bool {
-        self.loop_to_faces
-            .get(&loop_)
-            .is_some_and(|faces| faces.iter().any(|&f| self.reaches_body_from_face(f)))
+        self.loop_to_faces.get(&loop_).is_some_and(|faces| {
+            faces
+                .as_slice()
+                .iter()
+                .any(|&f| self.reaches_body_from_face(f))
+        })
     }
 
     fn reaches_body_from_coedge(&self, coedge: i64) -> bool {
-        self.coedge_to_loops
-            .get(&coedge)
-            .is_some_and(|loops| loops.iter().any(|&l| self.reaches_body_from_loop(l)))
+        self.coedge_to_loops.get(&coedge).is_some_and(|loops| {
+            loops
+                .as_slice()
+                .iter()
+                .any(|&l| self.reaches_body_from_loop(l))
+        })
     }
 
     fn reaches_body_from_edge(&self, edge: i64) -> bool {
-        self.edge_to_shells
-            .get(&edge)
-            .is_some_and(|shells| shells.iter().any(|&s| self.reaches_body_from_shell(s)))
-            || self
-                .edge_to_coedges
-                .get(&edge)
-                .is_some_and(|coedges| coedges.iter().any(|&c| self.reaches_body_from_coedge(c)))
+        self.edge_to_shells.get(&edge).is_some_and(|shells| {
+            shells
+                .as_slice()
+                .iter()
+                .any(|&s| self.reaches_body_from_shell(s))
+        }) || self.edge_to_coedges.get(&edge).is_some_and(|coedges| {
+            coedges
+                .as_slice()
+                .iter()
+                .any(|&c| self.reaches_body_from_coedge(c))
+        })
     }
 
     fn reaches_body_from_vertex(&self, vertex: i64) -> bool {
-        self.vertex_to_shells
-            .get(&vertex)
-            .is_some_and(|shells| shells.iter().any(|&s| self.reaches_body_from_shell(s)))
-            || self
-                .vertex_to_edges
-                .get(&vertex)
-                .is_some_and(|edges| edges.iter().any(|&e| self.reaches_body_from_edge(e)))
+        self.vertex_to_shells.get(&vertex).is_some_and(|shells| {
+            shells
+                .as_slice()
+                .iter()
+                .any(|&s| self.reaches_body_from_shell(s))
+        }) || self.vertex_to_edges.get(&vertex).is_some_and(|edges| {
+            edges
+                .as_slice()
+                .iter()
+                .any(|&e| self.reaches_body_from_edge(e))
+        })
     }
 
     fn collect_bodies_from_region(&self, region: i64, out: &mut Vec<i64>) {
         if let Some(owners) = self.region_to_bodies.get(&region) {
-            for &b in owners {
+            for &b in owners.as_slice() {
                 if self.bodies.contains(&b) {
                     out.push(b);
                 }
@@ -889,7 +1100,7 @@ impl EntityBodyCache {
 
     fn collect_bodies_from_shell(&self, shell: i64, out: &mut Vec<i64>) {
         if let Some(regions) = self.shell_to_regions.get(&shell) {
-            for &r in regions {
+            for &r in regions.as_slice() {
                 self.collect_bodies_from_region(r, out);
             }
         }
@@ -897,7 +1108,7 @@ impl EntityBodyCache {
 
     fn collect_bodies_from_face(&self, face: i64, out: &mut Vec<i64>) {
         if let Some(shells) = self.face_to_shells.get(&face) {
-            for &s in shells {
+            for &s in shells.as_slice() {
                 self.collect_bodies_from_shell(s, out);
             }
         }
@@ -905,7 +1116,7 @@ impl EntityBodyCache {
 
     fn collect_bodies_from_loop(&self, loop_: i64, out: &mut Vec<i64>) {
         if let Some(faces) = self.loop_to_faces.get(&loop_) {
-            for &f in faces {
+            for &f in faces.as_slice() {
                 self.collect_bodies_from_face(f, out);
             }
         }
@@ -913,7 +1124,7 @@ impl EntityBodyCache {
 
     fn collect_bodies_from_coedge(&self, coedge: i64, out: &mut Vec<i64>) {
         if let Some(loops) = self.coedge_to_loops.get(&coedge) {
-            for &l in loops {
+            for &l in loops.as_slice() {
                 self.collect_bodies_from_loop(l, out);
             }
         }
@@ -921,12 +1132,12 @@ impl EntityBodyCache {
 
     fn collect_bodies_from_edge(&self, edge: i64, out: &mut Vec<i64>) {
         if let Some(shells) = self.edge_to_shells.get(&edge) {
-            for &s in shells {
+            for &s in shells.as_slice() {
                 self.collect_bodies_from_shell(s, out);
             }
         }
         if let Some(coedges) = self.edge_to_coedges.get(&edge) {
-            for &c in coedges {
+            for &c in coedges.as_slice() {
                 self.collect_bodies_from_coedge(c, out);
             }
         }
@@ -934,12 +1145,12 @@ impl EntityBodyCache {
 
     fn collect_bodies_from_vertex(&self, vertex: i64, out: &mut Vec<i64>) {
         if let Some(shells) = self.vertex_to_shells.get(&vertex) {
-            for &s in shells {
+            for &s in shells.as_slice() {
                 self.collect_bodies_from_shell(s, out);
             }
         }
         if let Some(edges) = self.vertex_to_edges.get(&vertex) {
-            for &e in edges {
+            for &e in edges.as_slice() {
                 self.collect_bodies_from_edge(e, out);
             }
         }
@@ -964,22 +1175,22 @@ impl EntityBodyCache {
                 self.collect_bodies_from_edge(entity, &mut touched);
                 self.collect_bodies_from_vertex(entity, &mut touched);
                 if let Some(faces) = self.surface_to_faces.get(&entity) {
-                    for &f in faces {
+                    for &f in faces.as_slice() {
                         self.collect_bodies_from_face(f, &mut touched);
                     }
                 }
                 if let Some(edges) = self.curve_to_edges.get(&entity) {
-                    for &e in edges {
+                    for &e in edges.as_slice() {
                         self.collect_bodies_from_edge(e, &mut touched);
                     }
                 }
                 if let Some(coedges) = self.pcurve_to_coedges.get(&entity) {
-                    for &c in coedges {
+                    for &c in coedges.as_slice() {
                         self.collect_bodies_from_coedge(c, &mut touched);
                     }
                 }
                 if let Some(vertices) = self.point_to_vertices.get(&entity) {
-                    for &v in vertices {
+                    for &v in vertices.as_slice() {
                         self.collect_bodies_from_vertex(v, &mut touched);
                     }
                 }

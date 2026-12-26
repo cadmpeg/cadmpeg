@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
 
+use crate::body_records::OwnedBody;
 use crate::layout::{
     parts_lite_body_entry as entry, parts_lite_body_name as body_name,
     parts_lite_older_body_entry as older,
@@ -24,6 +25,8 @@ const KIND_ADDED_DESIGN: u32 = 15;
 pub(crate) struct Entry {
     pub(crate) displayed: bool,
     pub(crate) name: Option<String>,
+    /// Whether the owner record of the body states `name` too.
+    pub(crate) owner_states_name: bool,
     pub(crate) older_role: Option<OlderRole>,
 }
 
@@ -48,6 +51,16 @@ pub(crate) fn entries(bytes: &[u8]) -> BTreeMap<u32, Entry> {
         from = next;
     }
     states
+}
+
+/// Marks the names of `entries` that the owner record of their body states too.
+pub(crate) fn confirm_names(entries: &mut BTreeMap<u32, Entry>, owned: &BTreeMap<u32, OwnedBody>) {
+    for (identifier, entry) in entries {
+        entry.owner_states_name = match (&entry.name, owned.get(identifier)) {
+            (Some(name), Some(body)) => body.states_name(name),
+            _ => false,
+        };
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +133,7 @@ fn body_entry(bytes: &[u8], start: usize, form: Form) -> Option<(u32, Entry)> {
                 Entry {
                     displayed: flags & DISPLAYED != 0,
                     name: body_name_at(bytes, tail),
+                    owner_states_name: false,
                     older_role: None,
                 },
             ))
@@ -137,6 +151,7 @@ fn body_entry(bytes: &[u8], start: usize, form: Form) -> Option<(u32, Entry)> {
                 Entry {
                     displayed: flags & DISPLAYED != 0,
                     name: None,
+                    owner_states_name: false,
                     older_role: Some(older_role),
                 },
             ))

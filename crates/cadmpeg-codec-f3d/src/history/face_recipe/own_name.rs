@@ -87,6 +87,35 @@ pub(in crate::history) fn named_faces(
         .collect()
 }
 
+/// Whether the first prefix operand of `operand` names a face of `topology`,
+/// and no prefix operand names `face`. The names of such a recipe give its own
+/// face and the faces around it, so `face` is neither.
+pub(in crate::history) fn names_other_faces(
+    operand: &DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    face: i64,
+) -> bool {
+    let slots = |reference: &DesignRecipeReference| {
+        effective_faces(reference)
+            .iter()
+            .filter_map(|face| stable_ref(face.as_str()))
+            .collect::<Vec<_>>()
+    };
+    let Some(own) = OwnOperand::read(operand) else {
+        return false;
+    };
+    own.references
+        .iter()
+        .copied()
+        .flat_map(slots)
+        .any(|slot| topology.faces.contains(&slot))
+        && !operand
+            .recipe_references
+            .iter()
+            .flat_map(slots)
+            .any(|slot| slot == face)
+}
+
 fn own_names<'a>(references: &[&'a DesignRecipeReference]) -> Vec<OwnName<'a>> {
     let mut names = Vec::<OwnName<'a>>::new();
     for reference in references {
@@ -104,6 +133,18 @@ fn own_names<'a>(references: &[&'a DesignRecipeReference]) -> Vec<OwnName<'a>> {
         }
     }
     names
+}
+
+/// The one face that `admits` accepts of the faces of `faces` that no other of
+/// them outranks and that bind a node or repeat a name.
+fn sole_leading(faces: &[NamedFace], admits: impl Fn(i64) -> bool) -> Option<i64> {
+    let mut leading = faces
+        .iter()
+        .filter(|face| !(face.nodes.is_empty() && face.names.is_empty()))
+        .filter(|face| !faces.iter().any(|other| other.outranks(face)))
+        .map(|face| face.slot)
+        .filter(|slot| admits(*slot));
+    leading.next().filter(|_| leading.next().is_none())
 }
 
 fn carried_names(
@@ -159,6 +200,20 @@ pub(in crate::history) fn earlier_feature_name_face(
     let carried = carried_names(&faces, &own_names(&own.references), topology, work)?;
     let mut faces = carried.into_keys();
     Ok(faces.next().filter(|_| faces.next().is_none()))
+}
+
+/// The face of `faces` that outranks every other, and these others.
+fn rank_named_faces(mut faces: Vec<NamedFace>) -> Option<(NamedFace, Vec<NamedFace>)> {
+    let best = (0..faces.len()).reduce(|best, face| {
+        if faces[face].outranks(&faces[best]) {
+            face
+        } else {
+            best
+        }
+    })?;
+    let best = faces.swap_remove(best);
+    let unique = faces.iter().all(|face| best.outranks(face));
+    (unique && !(best.nodes.is_empty() && best.names.is_empty())).then_some((best, faces))
 }
 
 /// The resolved faces of the simple recipe of `operand` whose tag groups repeat
@@ -227,51 +282,81 @@ impl FaceRecipeIndex {
         topology: &AsmHistoricalTopology,
         work: &WorkBudget,
     ) -> Result<Option<i64>, BudgetExhausted> {
-        let ranked = self.rank_named_faces(operand, topology, work)?;
+        let ranked = rank_named_faces(self.own_named_faces(operand, topology, work)?);
         Ok(ranked.map(|(own, _)| own.slot))
     }
 
+    /// The one face that `admits` accepts of the named faces that no other
+    /// named face outranks.
+    pub(in crate::history) fn resolve_admitted_own_name(
+        &self,
+        operand: &DesignFaceOperand,
+        topology: &AsmHistoricalTopology,
+        admits: impl Fn(i64) -> bool,
+        work: &WorkBudget,
+    ) -> Result<Option<i64>, BudgetExhausted> {
+        let faces = self.own_named_faces(operand, topology, work)?;
+        Ok(sole_leading(&faces, admits))
+    }
+
+    /// The face of [`Self::resolve_own_name`], or, where the operation deletes
+    /// the faces `deleted` and keeps it, the one of `deleted` that repeats the
+    /// same stored names in full. Several such faces select none. Where no
+    /// named face outranks every other, it is the one of `deleted` that no
+    /// other outranks.
+    ///
+    /// The flag tells whether it is a deleted face that the first prefix operand
+    /// names alone and that repeats each of its names in full.
     pub(in crate::history) fn resolve_deleted_own_name(
         &self,
         operand: &DesignFaceOperand,
         topology: &AsmHistoricalTopology,
         deleted: &HashSet<i64>,
         work: &WorkBudget,
-    ) -> Result<Option<i64>, BudgetExhausted> {
-        let Some((own, others)) = self.rank_named_faces(operand, topology, work)? else {
-            return Ok(None);
+    ) -> Result<Option<(i64, bool)>, BudgetExhausted> {
+        let faces = self.own_named_faces(operand, topology, work)?;
+        let tied = sole_leading(&faces, |slot| deleted.contains(&slot));
+        let Some((own, others)) = rank_named_faces(faces) else {
+            return Ok(tied.map(|face| (face, false)));
         };
         if own.names.is_empty() || deleted.contains(&own.slot) {
-            return Ok(Some(own.slot));
+            let sole = others.is_empty()
+                && deleted.contains(&own.slot)
+                && OwnOperand::read(operand)
+                    .is_some_and(|read| own_names(&read.references).len() == own.names.len());
+            return Ok(Some((own.slot, sole)));
         }
         let mut rivals = others
             .iter()
             .filter(|face| face.names == own.names && deleted.contains(&face.slot))
             .map(|face| face.slot);
-        Ok(match (rivals.next(), rivals.next()) {
+        let face = match (rivals.next(), rivals.next()) {
             (None, _) => Some(own.slot),
             (rival, None) => rival,
             _ => None,
-        })
+        };
+        Ok(face.map(|face| (face, false)))
     }
 
-    fn rank_named_faces(
+    /// The faces that a positive name of the first prefix operand of `operand`
+    /// gives, or none where the recipe or one of these faces is unreadable.
+    fn own_named_faces(
         &self,
         operand: &DesignFaceOperand,
         topology: &AsmHistoricalTopology,
         work: &WorkBudget,
-    ) -> Result<Option<(NamedFace, Vec<NamedFace>)>, BudgetExhausted> {
+    ) -> Result<Vec<NamedFace>, BudgetExhausted> {
         let Some(own) = OwnOperand::read(operand) else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         let Some(recipe) = self.prepare(operand, Lanes::Any) else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         let unreadable = own.faces().any(|face| {
             stable_ref(face.as_str()).is_none_or(|slot| !self.boundaries.contains_key(&slot))
         });
         let Some(named) = recipe.lanes.first().filter(|_| !unreadable) else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         let neighbors = lanes_across(&own, &recipe.lanes);
         let mut carried = carried_names(named, &own_names(&own.references), topology, work)?;
@@ -283,18 +368,7 @@ impl FaceRecipeIndex {
                 names: carried.remove(&slot).unwrap_or_default(),
             });
         }
-        let Some(best) = (0..faces.len()).reduce(|best, face| {
-            if faces[face].outranks(&faces[best]) {
-                face
-            } else {
-                best
-            }
-        }) else {
-            return Ok(None);
-        };
-        let best = faces.swap_remove(best);
-        let unique = faces.iter().all(|face| best.outranks(face));
-        Ok((unique && !(best.nodes.is_empty() && best.names.is_empty())).then_some((best, faces)))
+        Ok(faces)
     }
 
     pub(in crate::history) fn closest_named_faces(
@@ -335,7 +409,7 @@ impl FaceRecipeIndex {
         }
         let mut around = BTreeSet::new();
         for edge in edges {
-            if let Some([left, right]) = self.edge_faces.get(edge).map(Vec::as_slice) {
+            if let Some([left, right]) = self.edge_faces.slice(*edge) {
                 around.insert(if *left == face { *right } else { *left });
             }
         }

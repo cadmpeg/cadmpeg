@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Oldest-first state visits and the topologies they leave materialized.
+//! Oldest-first state visits and their grouping.
 
 use cadmpeg_asm::kernel_header::RefWidth;
 
-use crate::history::binding_histories::{visit_state_groups_oldest_first, BindingHistories};
+use crate::history::binding_histories::visit_state_groups_oldest_first;
 use crate::test_support::history_stream::DesignScale;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 
@@ -49,21 +49,16 @@ fn newest_first_jobs(histories: &[AsmHistory]) -> Vec<(usize, usize, (usize, usi
 }
 
 #[test]
-fn releasing_visits_walk_each_history_oldest_first_and_keep_one_state() {
-    let mut histories = decoded_histories();
+fn visits_walk_each_history_oldest_first_and_group_jobs() {
+    let histories = decoded_histories();
     let jobs = newest_first_jobs(&histories);
     let mut visited = Vec::new();
     visit_state_groups_oldest_first(
-        BindingHistories::Release(&mut histories),
+        &histories,
         jobs,
         |histories, history_index, state_index, group| {
             let history = &histories[history_index];
             assert!(history.topology(&history.states()[state_index]).is_some());
-            assert_eq!(
-                history.materialized_state_count(),
-                1,
-                "the previous visit's state advanced to this one"
-            );
             assert_eq!(group, vec![(history_index, state_index); 2]);
             visited.push((history_index, state_index));
         },
@@ -81,7 +76,4 @@ fn releasing_visits_walk_each_history_oldest_first_and_keep_one_state() {
         .collect::<Vec<_>>();
     assert_eq!(expected.len(), 2 * SCALE.states);
     assert_eq!(visited, expected);
-    for history in &histories {
-        assert_eq!(history.materialized_state_count(), 1);
-    }
 }

@@ -91,7 +91,24 @@ pub(super) fn seeds(source: &mut Source<'_>) -> PatternSeeds {
     group_seeds(group, source)
 }
 
-/// Role 0x8 selects bodies, and role 0x10 selects faces where every member is
+/// The scopes that the members of `group` name by a compact identity.
+fn named_seeds<'a>(
+    group: &DesignConstructionOperandGroup,
+    source: &Source<'a>,
+) -> Vec<&'a DesignParameterScope> {
+    group
+        .members()
+        .iter()
+        .filter_map(|member| {
+            let operand = source.read.entity(source.scope, member.value)?;
+            seed_scope(u32::try_from(operand.compact_identity()?).ok()?, source)
+                .filter(|seed| seed.history_state_id().is_some())
+        })
+        .collect()
+}
+
+/// Role 0x8 selects bodies, or in a Mirror the features whose scopes every
+/// member names, and role 0x10 selects faces where every member is
 /// the operand of a bounded face. Role 0x4 selects the features whose listed
 /// scopes its members name, else faces.
 fn group_seeds(
@@ -123,19 +140,24 @@ fn group_seeds(
         if face_seeds {
             return PatternSeeds::Faces(source.members(Some(group), SEEDS));
         }
+        if source.scope.kind() == DesignFeatureKind::Mirror {
+            let features = named_seeds(group, source)
+                .into_iter()
+                .filter_map(|seed| source.read.feature(seed))
+                .collect::<Vec<_>>();
+            if !features.is_empty() && features.len() == group.members().len() {
+                return PatternSeeds::Features {
+                    features: source.selection(features, SEEDS),
+                    method: None,
+                };
+            }
+        }
         return PatternSeeds::Bodies {
             bodies: source.members(Some(group), SEEDS),
             join: None,
         };
     }
-    let named = members
-        .clone()
-        .filter_map(|member| {
-            let identity = source.read.entity(scope, member)?.compact_identity()?;
-            seed_scope(u32::try_from(identity).ok()?, source)
-                .filter(|seed| seed.history_state_id().is_some())
-        })
-        .collect::<Vec<_>>();
+    let named = named_seeds(group, source);
     let features = named
         .iter()
         .filter_map(|seed| source.read.feature(seed))
@@ -152,9 +174,16 @@ fn group_seeds(
     };
     if faces {
         if group.role() == DesignOperandRole::BODIES_A && !named.is_empty() {
+            let named = named
+                .iter()
+                .map(|seed| seed.record_index)
+                .collect::<Vec<_>>();
             source.assume(
                 F3dLossCode::FeaturePatternFeatureSeedSubstituted,
-                "the members of the seed group are read as faces, and the scopes that they name are no features of the design",
+                format_args!(
+                    "the members of seed group {} are read as faces, because the scope records {named:?} that they name are no features of the design",
+                    group.record_index
+                ),
             );
         }
         return PatternSeeds::Faces(source.members(Some(group), SEEDS));
@@ -312,10 +341,13 @@ pub(super) fn mirror(
             method: None,
         },
         (None, Some(stored)) => {
-            if stored.seed_feature_scope_record_index.is_some() {
+            if let Some(seed) = &stored.seed_feature_scope_record_index {
                 source.assume(
                     F3dLossCode::FeaturePatternFeatureSeedSubstituted,
-                    "the seeds are those of the seed group, because the scope that the mirror names as its seed is no earlier feature of the design",
+                    format_args!(
+                        "the seeds are those of the seed group, because scope record {} that the mirror names as its seed is no earlier feature of the design",
+                        seed.value
+                    ),
                 );
             }
             seeds(source)
@@ -729,17 +761,7 @@ fn circle(
         axis,
         angular: PatternRun::new(
             Spacing::Span {
-                count: Some(
-                    source
-                        .owner(stored.count_record_index, &ValueKind::Integer)
-                        .filter(|parameter| {
-                            parameter.value
-                                == Some(ParameterValue::Integer(i64::from(stored.count.get())))
-                        })
-                        .map_or(Dimension::Literal(stored.count.get()), |parameter| {
-                            Dimension::Parameter(parameter.id.clone())
-                        }),
-                ),
+                count: Some(source.counted(stored.count.get(), stored.count_record_index)),
                 span,
             },
             sides,

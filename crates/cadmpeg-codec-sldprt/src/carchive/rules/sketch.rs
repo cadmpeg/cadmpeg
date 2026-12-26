@@ -5248,7 +5248,12 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             Some(12)
         } else if r.zeros(point_end, 4) && objat(r, point_end + 4) {
             Some(4)
-        } else if !(r.st.end_target && r.zeros(q + 16, 8)) && framed_values_after_point(r, q + 16) {
+        } else if (r.open.iter().any(|(c, _)| &**c == "moTablePattern_c")
+            && r.eq(point_end, &[1, 0, 0, 0])
+            && isclass(r, point_end + 6, &["suObArray"]).unwrap_or(false)
+            && (0..3).all(|i| r.pf64(q + 16 + 8 * i).is_ok_and(f64::is_finite)))
+            || (!(r.st.end_target && r.zeros(q + 16, 8)) && framed_values_after_point(r, q + 16))
+        {
             Some(0)
         } else {
             r.len()
@@ -6057,9 +6062,16 @@ pub(crate) fn oblist(r: &mut Reader<'_>) -> Res<V> {
     r.st.sk.set_body_list(false);
     let mut out = r.object_list_storage(n)?;
     let fillet = r.starts_fillet_list();
+    let shell = fillet && r.list_owner() == Some("moShell_c");
+    let mut after_face = false;
     for item in &mut out {
+        if shell && after_face && r.zeros(r.p, 2) && isclass(r, r.p + 2, &["moCompFace_c"])? {
+            // u16 `0` between two faces, not a null member.
+            r.skip(2);
+        }
         let at = r.p;
         let member = r.ptr(None)?;
+        after_face = member.obj_class().or_else(|| member.ref_class()) == Some("moCompFace_c");
         if fillet {
             r.note_fillet_member(at, &member);
         }

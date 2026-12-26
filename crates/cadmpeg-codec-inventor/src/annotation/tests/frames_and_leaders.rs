@@ -13,9 +13,9 @@ use super::super::records::{
 use super::super::{project_segment, Label, Outcome, Selections};
 use super::{
     annotation_header, annotation_header_v28, body_names, close, content_header, face_target,
-    frame_fixture, has_note, push_i32, push_u16, push_u32, qref, run, run_with, Fixture,
-    DATUM_FEATURE_AT, DATUM_FRAME_AT, DATUM_OWNER_AT, FRAME_OWNER_AT, INTENT_AT, MAGNITUDE_AT,
-    PLANE_AT, ROW_AT, SECOND_DATUM_FEATURE_AT, SECOND_DATUM_OWNER_AT, ZERO_AT,
+    frame_fixture, has_note, push_frame_owner_body, push_i32, push_u16, push_u32, qref, run,
+    run_with, Fixture, DATUM_FEATURE_AT, DATUM_FRAME_AT, DATUM_OWNER_AT, FRAME_OWNER_AT, INTENT_AT,
+    MAGNITUDE_AT, PLANE_AT, ROW_AT, SECOND_DATUM_FEATURE_AT, SECOND_DATUM_OWNER_AT, ZERO_AT,
 };
 use crate::loss::InventorLossCode;
 use crate::test_support::reference_list::push_reference_list;
@@ -30,7 +30,7 @@ const LEADER_OWNER_AT: u32 = 76;
 const LEADER_BOX_AT: u32 = 77;
 const LEADER_TEXT_AT: u32 = 78;
 
-fn extended_frame_row(
+pub(super) fn extended_frame_row(
     characteristic: u32,
     zone_modifiers: [u32; 3],
     secondary: [u32; 2],
@@ -172,10 +172,10 @@ fn angularity_parallelism_zone_and_datum_modifiers_transfer() {
 }
 
 #[test]
-fn unsupported_zone_and_compound_datum_modifiers_stay_native() {
+fn unsupported_zone_and_unpaired_datum_fields_stay_native() {
     let cases = [
         extended_frame_row(
-            5,
+            2,
             [0, 0, 32],
             [ZERO_AT, ZERO_AT],
             [qref(DATUM_FEATURE_AT), 0, 0],
@@ -206,7 +206,7 @@ fn unsupported_zone_and_compound_datum_modifiers_stay_native() {
             [0, 0, 0],
             {
                 let mut tail = [0; 24];
-                tail[0] = 1;
+                tail[12] = 16;
                 tail
             },
         ),
@@ -270,14 +270,17 @@ fn datum_frame_v28(entries: [u32; 3]) -> Vec<u8> {
     bytes
 }
 
-fn tolerance_owner_v28(source: u32, trailing: Option<u32>) -> Vec<u8> {
+fn datum_owner_v28(source: u32) -> Vec<u8> {
     let mut bytes = annotation_header_v28(source);
     push_u32(&mut bytes, 0);
     push_u32(&mut bytes, qref(PLANE_AT));
     push_fields(&mut bytes, "u32:1 u32:0 00*12");
-    if let Some(value) = trailing {
-        push_u32(&mut bytes, value);
-    }
+    bytes
+}
+
+fn frame_owner_v28() -> Vec<u8> {
+    let mut bytes = annotation_header_v28(906);
+    push_frame_owner_body(&mut bytes, None, &[ROW_AT], 80);
     bytes
 }
 
@@ -297,27 +300,19 @@ fn version_28_datum_frame_resolves_ordered_datums_and_refuses_unknown_modifier()
         let mut fixture = frame_fixture(9, 0);
         fixture
             .put(ROW_AT, FRAME_ROW, row)
-            .put(
-                FRAME_OWNER_AT,
-                FRAME_OWNER,
-                tolerance_owner_v28(906, Some(ROW_AT + 1)),
-            )
+            .put(FRAME_OWNER_AT, FRAME_OWNER, frame_owner_v28())
             .put(
                 DATUM_FEATURE_AT,
                 DATUM_FEATURE,
                 datum_feature_v28(DATUM_OWNER_AT, "A"),
             )
-            .put(DATUM_OWNER_AT, DATUM_OWNER, tolerance_owner_v28(907, None))
+            .put(DATUM_OWNER_AT, DATUM_OWNER, datum_owner_v28(907))
             .put(
                 SECOND_DATUM_FEATURE_AT,
                 DATUM_FEATURE,
                 datum_feature_v28(SECOND_DATUM_OWNER_AT, "B"),
             )
-            .put(
-                SECOND_DATUM_OWNER_AT,
-                DATUM_OWNER,
-                tolerance_owner_v28(908, None),
-            )
+            .put(SECOND_DATUM_OWNER_AT, DATUM_OWNER, datum_owner_v28(908))
             .put(
                 DEF_A_AT,
                 DATUM_DEFINITION,

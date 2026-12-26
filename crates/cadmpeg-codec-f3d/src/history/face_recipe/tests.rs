@@ -8,6 +8,7 @@ use cadmpeg_f3d_native::history_records::{
 use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
 use std::collections::BTreeSet;
 mod feature_side;
+mod one_face_nodes;
 mod own_name;
 mod profile_cap;
 fn topology_with_four_face_edge() -> AsmHistoricalTopology {
@@ -532,6 +533,43 @@ fn mixed_edge_pair_and_bare_edge_nodes_bind_unique_face_and_reject_mismatches() 
             )
             .unwrap(),
         None
+    );
+}
+#[test]
+fn a_recipe_with_three_closing_table_entries_binds_its_face() {
+    let index = FaceRecipeIndex::new(&tetrahedron_topology());
+    let tagged = |fields: &mut [i32], tags: &[usize]| {
+        for (tag, &at) in (0..3).cycle().zip(tags) {
+            assert_eq!(fields[at], -1, "{at}");
+            fields[at] = tag;
+        }
+    };
+    let mut operand = four_face_bounded_operand();
+    for node in &mut operand.recipe_nodes {
+        tagged(&mut node.program, &[4, 6, 11, 13, 15, 21, 23, 25]);
+        node.recipe_structure = crate::test_support::with_decode_context(|ctx| {
+            crate::design::decode::operands::recipe_structure::face_recipe_structure(
+                ctx,
+                &node.program[3..],
+            )
+            .unwrap()
+        });
+    }
+    assert_eq!(index.resolve(&operand), Some(100));
+
+    let mut operand = mixed_edge_pair_operand(10, 12);
+    tagged(
+        &mut operand.recipe_program,
+        &[7, 9, 14, 16, 18, 37, 39, 41, 62, 64],
+    );
+    assert_eq!(
+        index
+            .resolve_boundary_program(
+                &operand,
+                &cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK),
+            )
+            .unwrap(),
+        Some(100)
     );
 }
 #[test]

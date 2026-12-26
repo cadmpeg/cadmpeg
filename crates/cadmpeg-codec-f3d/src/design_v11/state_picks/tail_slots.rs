@@ -32,6 +32,8 @@ pub(super) struct TailBodies<'a> {
     pub(super) nodes: HashSet<OperandKey<'a>>,
     pub(super) slots: HashMap<OperandKey<'a>, TailSlot>,
     pub(super) multi_slots: HashMap<OperandKey<'a>, Vec<TailSlot>>,
+    /// Every operand that names several nodes, also where they do not bind.
+    pub(super) several: HashSet<OperandKey<'a>>,
 }
 
 impl<'a> TailBodies<'a> {
@@ -130,6 +132,7 @@ impl<'a> TailBodies<'a> {
                 }
             }
             for (record, nodes) in multi {
+                bound.several.insert((stream, scope.record_index, record));
                 let mut resolved = Vec::with_capacity(nodes.len());
                 let mut seen_slots = HashSet::with_capacity(nodes.len());
                 let mut complete = true;
@@ -396,12 +399,15 @@ fn node_slot(
         ([slot], None) => (*slot, true),
         ([slot], Some(Some(named))) if named == *slot => (*slot, false),
         (_, Some(Some(named))) if inserted.len() > 1 => (named, false),
-        ([], _) | (_, Some(None)) => {
-            let candidates = match previous_idx {
-                Some(prev_idx) => history.states[prev_idx].bodies.as_deref()?,
-                None if named == Some(None) => history.states[state_idx].bodies.as_deref()?,
-                None => return None,
-            };
+        (_, Some(None)) => {
+            let candidates = history.states[previous_idx.unwrap_or(state_idx)]
+                .bodies
+                .as_deref()?;
+            let named = match_body(candidates)??;
+            (named, false)
+        }
+        ([], None) => {
+            let candidates = history.states[previous_idx?].bodies.as_deref()?;
             let named = match_body(candidates)??;
             (named, false)
         }

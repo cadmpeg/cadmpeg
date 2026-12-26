@@ -253,6 +253,31 @@ pub fn refine_intersection_charts(
         };
         Some([points.first()?.get(), points.last()?.get()])
     };
+    // The support of the ball `construction` that the chart side `other` is.
+    // The chart then runs along the ball's contact on that support. Where the
+    // support is itself a blend, the two pipes are tangent along that contact,
+    // so their intersection does not place it.
+    let touched_support =
+        |construction: &cadmpeg_ir::ids::ProceduralSurfaceId, other: Side<'_>| -> Option<usize> {
+            rolling_index
+                .blends
+                .get(construction)?
+                .supports()
+                .iter()
+                .position(|support| {
+                    support
+                        .as_ref()
+                        .and_then(|support| rolling_index.surfaces.get(&support.surface))
+                        .is_some_and(|&surface| match other {
+                            Side::Surface(other) => surface == other,
+                            Side::Ball(other) => matches!(
+                                surface,
+                                SurfaceGeometry::Procedural { construction, .. }
+                                    if construction == other
+                            ),
+                        })
+                })
+        };
     let mut charts = Vec::new();
     for (index, curve) in brep.curves.iter().enumerate() {
         let (stored, sides, tolerance) = match &curve.geometry {
@@ -303,20 +328,7 @@ pub fn refine_intersection_charts(
                 }
                 Side::Ball(id) => {
                     key.add([1].into_iter())?;
-                    let touched = match sides[1 - slot] {
-                        Side::Surface(other) => rolling_index
-                            .blends
-                            .get(id)?
-                            .supports()
-                            .iter()
-                            .position(|support| {
-                                support.as_ref().and_then(|support| {
-                                    rolling_index.surfaces.get(&support.surface)
-                                }) == Some(&other)
-                            }),
-                        Side::Ball(_) => None,
-                    };
-                    match touched {
+                    match touched_support(id, sides[1 - slot]) {
                         Some(pos) => {
                             key.add([1, cadmpeg_core::decode::u64_from_index(pos)].into_iter())?;
                         }
@@ -372,20 +384,7 @@ pub fn refine_intersection_charts(
                         Side::Surface(surface) => Support::Analytic(surface),
                         Side::Ball(construction) => {
                             let ball = balls[slot].as_deref()?;
-                            let Side::Surface(other) = chart.2[1 - slot] else {
-                                return Some(Support::Pipe(ball));
-                            };
-                            let touched = rolling_index
-                                .blends
-                                .get(construction)?
-                                .supports()
-                                .iter()
-                                .position(|support| {
-                                    support.as_ref().and_then(|support| {
-                                        rolling_index.surfaces.get(&support.surface)
-                                    }) == Some(&other)
-                                });
-                            match touched {
+                            match touched_support(construction, chart.2[1 - slot]) {
                                 Some(touched) => Support::Track(ball, touched),
                                 None => Support::Pipe(ball),
                             }
@@ -2692,14 +2691,22 @@ where
                                     .iter()
                                     .flat_map(|(_, covered, _)| covered.iter().copied())
                                     .collect();
-                                let miss = ReplaySolves::vertex_miss(
+                                if ReplaySolves::covers(
                                     solves,
                                     ctx,
                                     &cache,
                                     fit_projected,
                                     &covered,
-                                )?;
-                                if miss.is_none_or(|miss| miss > branch) {
+                                    branch,
+                                )? != Some(true)
+                                {
+                                    let miss = ReplaySolves::vertex_miss(
+                                        solves,
+                                        ctx,
+                                        &cache,
+                                        fit_projected,
+                                        &covered,
+                                    )?;
                                     sections = BlendUnsolved::RollingFit {
                                         sections: Box::new(sections),
                                         rolling: miss.map_or_else(
@@ -3322,6 +3329,8 @@ pub(super) struct RollingIndex<'a> {
         &'a cadmpeg_ir::ids::ProceduralSurfaceId,
         &'a cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload,
     >,
+    offsets:
+        HashMap<&'a cadmpeg_ir::ids::ProceduralSurfaceId, (&'a cadmpeg_ir::ids::SurfaceId, f64)>,
     spines: HashMap<
         &'a cadmpeg_ir::ids::ProceduralSurfaceId,
         std::borrow::Cow<'a, cadmpeg_ir::geometry::CurveGeometry>,
@@ -3356,6 +3365,15 @@ impl<'a> RollingIndex<'a> {
                 _ => None,
             })
             .collect();
+        let offsets: HashMap<_, _> = brep_procedural_surfaces
+            .iter()
+            .filter_map(|procedural| match procedural.definition() {
+                ProceduralSurfaceDefinition::Offset(offset) => {
+                    Some((&procedural.id, (offset.support(), offset.distance().get())))
+                }
+                _ => None,
+            })
+            .collect();
         let spines: HashMap<_, _> = blends
             .iter()
             .filter_map(|(&id, blend)| {
@@ -3380,10 +3398,37 @@ impl<'a> RollingIndex<'a> {
                 .map(|surface| (&surface.id, &surface.geometry))
                 .collect(),
             blends,
+            offsets,
             nested_spines: spines.clone(),
             spines,
             cached,
         }
+    }
+
+    fn offset_lineage(
+        &self,
+        surface: &cadmpeg_ir::ids::SurfaceId,
+    ) -> Option<(&'a cadmpeg_ir::geometry::SurfaceGeometry, f64)> {
+        use crate::xt::carrier::blend::{walk_offset_lineage, OffsetStep};
+        use cadmpeg_ir::geometry::SurfaceGeometry;
+        let Ok(result) = walk_offset_lineage(
+            surface,
+            MAX_BLEND_NESTING + 1,
+            |current| -> Result<_, std::convert::Infallible> {
+                Ok(match self.surfaces.get(current) {
+                    Some(geometry @ SurfaceGeometry::Solved(_)) => OffsetStep::Base(*geometry),
+                    Some(SurfaceGeometry::Procedural {
+                        construction,
+                        cache: None,
+                    }) => match self.offsets.get(construction) {
+                        Some(&(support, distance)) => OffsetStep::Offset { support, distance },
+                        None => OffsetStep::Stop,
+                    },
+                    _ => OffsetStep::Stop,
+                })
+            },
+        );
+        result
     }
 
     fn solved_support_pair(
@@ -3678,6 +3723,11 @@ impl<'a> RollingIndex<'a> {
                                 false,
                                 allow_uncached_non_blend,
                             )?;
+                        } else if let Some((base, distance)) = self.offset_lineage(&support.surface)
+                        {
+                            key.add([2].into_iter())?;
+                            key.surface_geometry(base)?;
+                            key.numbers(&[distance])?;
                         } else {
                             key.add([0].into_iter())?;
                         }
@@ -3725,7 +3775,13 @@ impl<'a> RollingIndex<'a> {
                                 key.surface(cache)?;
                             }
                             None if allow_uncached_non_blend => {
-                                key.add([2, 0].into_iter())?;
+                                if let Some((base, distance)) = self.offset_lineage(surface) {
+                                    key.add([2, 2].into_iter())?;
+                                    key.surface_geometry(base)?;
+                                    key.numbers(&[distance])?;
+                                } else {
+                                    key.add([2, 0].into_iter())?;
+                                }
                             }
                             None => return None,
                         }
@@ -3786,7 +3842,16 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
                 }
                 Ok(match self.blend(construction, points, depth + 1, memo)? {
                     Some(blend) => Some(Side::Blend(blend)),
-                    None => self.index.cached.get(surface).map(Side::Surface),
+                    None => self
+                        .index
+                        .cached
+                        .get(surface)
+                        .map(Side::Surface)
+                        .or_else(|| {
+                            self.index
+                                .offset_lineage(surface)
+                                .map(|(base, distance)| Side::Offset { base, distance })
+                        }),
                 })
             }
             _ => Ok(None),
@@ -4035,6 +4100,7 @@ pub fn derive_boundary_geometry(
     )?;
     let cylindrical = super::derive_cylindrical_pcurves_with_lookup(
         ctx,
+        solves,
         &lookup,
         &brep.coedges,
         policy,
@@ -4075,6 +4141,7 @@ pub fn derive_boundary_geometry(
     )?;
     let spherical = super::derive_spherical_pcurves_with_lookup(
         ctx,
+        solves,
         &lookup,
         &brep.coedges,
         policy,

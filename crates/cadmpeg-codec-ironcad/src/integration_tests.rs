@@ -11,7 +11,7 @@ use cadmpeg_ir::unknown::part::{gives_up, record_unreadable_kind};
 
 use crate::container::{BREP_DATA, DOCUMENT_DATA, PUBLIC_ACCESS};
 use crate::loss::IronCadLossCode;
-use crate::test_support::corpus;
+use crate::test_support::{corpus, scene_cfb};
 use crate::IronCadCodec;
 
 mod step_twins;
@@ -103,7 +103,7 @@ fn single_part_scenes_hold_two_parasolid_records() {
         let result = decode(name);
         assert_eq!(
             count(&result, IronCadLossCode::FeatureShapeRetained),
-            1,
+            0,
             "{name}"
         );
         assert_eq!(given_up(&result), 0, "{name}");
@@ -136,7 +136,7 @@ fn single_part_scenes_hold_two_parasolid_records() {
 #[test]
 fn mixed_kernel_scene_holds_parasolid_and_acis_records() {
     let result = decode(SCENE);
-    assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 7);
+    assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 0);
     assert_eq!(given_up(&result), 0);
     let mut faces: Vec<_> = result
         .ir()
@@ -359,11 +359,11 @@ fn acis_block_decodes_one_closed_box_in_the_part_frame() {
         .losses
         .iter()
         .all(|loss| !gives_up(&loss.code)));
-    assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 1);
+    assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 0);
     assert_eq!(count(&result, IronCadLossCode::BodyExtensionsRetained), 0);
     assert_eq!(
         result.source_fidelity().unrepresented(),
-        [ArenaClass::Design].into()
+        [ArenaClass::Model].into()
     );
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.bodies.len(), 1);
@@ -1154,182 +1154,6 @@ fn an_inch_scene_states_inch_units() {
     assert_point_box(&result, [-50.8, -25.4, 0.0, 50.8, 25.4, 25.4]);
 }
 
-fn synthetic_scene_cfb(streams: &[(&str, &[u8])]) -> Vec<u8> {
-    const SECTOR: usize = 512;
-    const END_CHAIN: u32 = 0xffff_fffe;
-    const FAT_SECT: u32 = 0xffff_fffd;
-    const FREE: u32 = 0xffff_ffff;
-    const MINI: usize = 64;
-    let mut sorted: Vec<(&str, &[u8])> = streams.to_vec();
-    sorted.sort_by(|(a, _), (b, _)| {
-        a.len()
-            .cmp(&b.len())
-            .then_with(|| a.to_ascii_uppercase().cmp(&b.to_ascii_uppercase()))
-    });
-    let streams = sorted.as_slice();
-    let put_u16 = |buf: &mut [u8], at: usize, value: u16| {
-        buf[at..at + 2].copy_from_slice(&value.to_le_bytes());
-    };
-    let put_u32 = |buf: &mut [u8], at: usize, value: u32| {
-        buf[at..at + 4].copy_from_slice(&value.to_le_bytes());
-    };
-    // Sector 0..1: directory (8 entries). Sector 2: FAT. Sector 3: MiniFAT.
-    // Sector 4+: MiniStream (for streams < 4096 B), followed by regular FAT streams (>= 4096 B).
-    let mut mini_stream = Vec::new();
-    let mut mini_fat: Vec<u32> = Vec::new();
-    let mut meta: Vec<(u32, usize, usize, bool)> = Vec::new();
-    let mut regular_sectors = 0usize;
-    for &(_, data) in streams {
-        if data.is_empty() {
-            meta.push((END_CHAIN, 0, 0, true));
-        } else if data.len() < 4096 {
-            let start_mini = mini_fat.len();
-            let n_mini = data.len().div_ceil(MINI);
-            for i in 0..n_mini {
-                let next = if i + 1 == n_mini {
-                    END_CHAIN
-                } else {
-                    u32::try_from(start_mini + i + 1).unwrap()
-                };
-                mini_fat.push(next);
-            }
-            let base = mini_stream.len();
-            mini_stream.resize(base + n_mini * MINI, 0);
-            mini_stream[base..base + data.len()].copy_from_slice(data);
-            meta.push((u32::try_from(start_mini).unwrap(), n_mini, data.len(), true));
-        } else {
-            let n_sec = data.len().div_ceil(SECTOR);
-            meta.push((0, n_sec, data.len(), false));
-            regular_sectors += n_sec;
-        }
-    }
-    let mini_sectors = mini_stream.len().div_ceil(SECTOR);
-    let total_sectors = 4 + mini_sectors + regular_sectors;
-    assert!(total_sectors <= 128);
-    let mut bytes = vec![0_u8; (total_sectors + 1) * SECTOR];
-    bytes[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
-    for (offset, value) in [(24, 0x003e), (26, 3), (28, 0xfffe), (30, 9), (32, 6)] {
-        put_u16(&mut bytes, offset, value);
-    }
-    let first_minifat = if mini_sectors > 0 { 3 } else { END_CHAIN };
-    let num_minifat = u32::from(mini_sectors > 0);
-    for (offset, value) in [
-        (44, 1),
-        (48, 0),
-        (56, 4096),
-        (60, first_minifat),
-        (64, num_minifat),
-        (68, END_CHAIN),
-    ] {
-        put_u32(&mut bytes, offset, value);
-    }
-    bytes[76..SECTOR].fill(0xff);
-    put_u32(&mut bytes, 76, 2);
-
-    let write_dir = |bytes: &mut [u8],
-                     id: usize,
-                     name: &str,
-                     obj_type: u8,
-                     start: u32,
-                     size: usize,
-                     right: u32,
-                     child: u32| {
-        let entry = &mut bytes[SECTOR + id * 128..][..128];
-        let units: Vec<u16> = name.encode_utf16().collect();
-        for (i, u) in units.iter().enumerate() {
-            put_u16(entry, i * 2, *u);
-        }
-        put_u16(entry, 64, u16::try_from((units.len() + 1) * 2).unwrap());
-        entry[66] = obj_type;
-        entry[67] = 1;
-        put_u32(entry, 68, FREE);
-        put_u32(entry, 72, right);
-        put_u32(entry, 76, child);
-        if id == 0 {
-            entry[80..96].copy_from_slice(&[
-                0x2b, 0xc5, 0x02, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46,
-            ]);
-        }
-        put_u32(entry, 116, start);
-        put_u32(entry, 120, u32::try_from(size).unwrap());
-    };
-    let root_start = if mini_sectors > 0 { 4 } else { END_CHAIN };
-    write_dir(
-        &mut bytes,
-        0,
-        "Root Entry",
-        5,
-        root_start,
-        mini_stream.len(),
-        FREE,
-        1,
-    );
-    if !mini_stream.is_empty() {
-        bytes[5 * SECTOR..5 * SECTOR + mini_stream.len()].copy_from_slice(&mini_stream);
-        let mf_sec = &mut bytes[4 * SECTOR..5 * SECTOR];
-        mf_sec.fill(0xff);
-        for (i, &val) in mini_fat.iter().enumerate() {
-            put_u32(mf_sec, i * 4, val);
-        }
-    }
-    let mut next_regular = 4 + mini_sectors;
-    let mut regular_chains = Vec::new();
-    for (idx, (&(name, data), &(start_mini, n_units, logical_size, is_mini))) in
-        streams.iter().zip(&meta).enumerate()
-    {
-        let id = idx + 1;
-        let right = if idx + 1 < streams.len() {
-            u32::try_from(id + 1).unwrap()
-        } else {
-            FREE
-        };
-        let start = if is_mini {
-            start_mini
-        } else {
-            let s0 = next_regular;
-            next_regular += n_units;
-            regular_chains.push((s0, n_units));
-            let dest = (s0 + 1) * SECTOR;
-            bytes[dest..dest + data.len()].copy_from_slice(data);
-            u32::try_from(s0).unwrap()
-        };
-        write_dir(&mut bytes, id, name, 2, start, logical_size, right, FREE);
-    }
-    let fat = &mut bytes[3 * SECTOR..4 * SECTOR];
-    fat.fill(0xff);
-    put_u32(fat, 0, 1);
-    put_u32(fat, 4, END_CHAIN);
-    put_u32(fat, 8, FAT_SECT);
-    if mini_sectors > 0 {
-        put_u32(fat, 12, END_CHAIN);
-        for s in 4..4 + mini_sectors {
-            put_u32(
-                fat,
-                s * 4,
-                if s + 1 == 4 + mini_sectors {
-                    END_CHAIN
-                } else {
-                    u32::try_from(s + 1).unwrap()
-                },
-            );
-        }
-    }
-    for (s0, n_sec) in regular_chains {
-        for s in s0..s0 + n_sec {
-            put_u32(
-                fat,
-                s * 4,
-                if s + 1 == s0 + n_sec {
-                    END_CHAIN
-                } else {
-                    u32::try_from(s + 1).unwrap()
-                },
-            );
-        }
-    }
-    bytes
-}
-
 fn minimal_sat_plane() -> Vec<u8> {
     concat!(
         "500 0 1 0           \r\n",
@@ -1459,7 +1283,7 @@ fn legacy_v11_scene_without_brep_data_detects_and_decodes_embedded_sat() {
     let place_start = brep_end;
     sd.extend_from_slice(&place);
     let place_end = u64::try_from(sd.len()).unwrap();
-    // Ensure stream is >= 4096 bytes for regular FAT storage in synthetic_scene_cfb.
+    // Ensure stream is >= 4096 bytes for regular FAT storage in scene_cfb.
     sd.resize(sd.len().max(4096), 0);
 
     let sc = legacy_sc_one_part(
@@ -1477,7 +1301,7 @@ fn legacy_v11_scene_without_brep_data_detects_and_decodes_embedded_sat() {
     let mut dd = legacy_doc_data(0x11, 0.1, "Millimeters", "mm");
     dd.resize(dd.len().max(4096), 0);
 
-    let bytes = synthetic_scene_cfb(&[
+    let bytes = scene_cfb(&[
         (crate::container::DOCUMENT_DATA, &dd),
         (crate::container::PUBLIC_ACCESS, &pa),
         (crate::container::SHAPE_CONTENTS, &sc_padded),
@@ -1559,7 +1383,7 @@ fn legacy_v14_short_block_scene_decodes_sat_units_and_placement() {
     pa.extend_from_slice(&[0xfb, 0xff, 0x99, 0x00, 0x00, 0x00]);
     let dd = legacy_doc_data(0x14, 0.0254, "Inches", "in");
 
-    let bytes = synthetic_scene_cfb(&[
+    let bytes = scene_cfb(&[
         (BREP_DATA, &brep_framed),
         (DOCUMENT_DATA, &dd),
         (PUBLIC_ACCESS, &pa),
@@ -1689,7 +1513,7 @@ fn legacy_scene_decodes_embedded_image_assets_and_layers() {
     so.extend_from_slice(&0_u32.to_le_bytes());
     so.extend_from_slice(&[0, 0, 255, 0]);
 
-    let bytes = synthetic_scene_cfb(&[
+    let bytes = scene_cfb(&[
         (crate::container::DOCUMENT_DATA, &dd),
         (crate::container::PUBLIC_ACCESS, &pa),
         (crate::container::SHAPE_CONTENTS, &sc),

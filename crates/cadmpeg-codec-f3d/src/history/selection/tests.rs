@@ -137,8 +137,7 @@ fn shared_loops_and_coedges_preserve_face_ambiguity() {
 }
 
 #[test]
-fn parallel_body_recipe_and_edge_identity_match_serial() {
-    use crate::history::binding_histories::BindingHistories;
+fn body_recipe_and_edge_identity_bind_expected_slots() {
     use crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates;
     use crate::history::selection::bind_edge_identity_history;
     use cadmpeg_core::serde_erase::json as json_wire;
@@ -358,49 +357,25 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
         );
     }
 
-    let mut parallel_recipes = recipe_operands.clone();
-    let mut serial_recipes = recipe_operands;
-    let mut release_histories = histories.clone();
     bind_body_recipe_operand_history_candidates(
-        &mut parallel_recipes,
+        &mut recipe_operands,
         &[],
         &recipe_scopes,
-        BindingHistories::Release(&mut release_histories),
-    )
-    .unwrap();
-    bind_body_recipe_operand_history_candidates(
-        &mut serial_recipes,
-        &[],
-        &recipe_scopes,
-        BindingHistories::Shared(&histories),
-    )
-    .unwrap();
-    assert_eq!(parallel_recipes, serial_recipes);
-    assert!(parallel_recipes
+        &histories,
+    );
+    assert!(recipe_operands
         .iter()
         .all(|op| op.resolved_face_slot == Some(10) && op.resolved_body_slot == Some(1)));
 
-    let mut parallel_edges = edge_operands.clone();
-    let mut serial_edges = edge_operands;
-    let mut release_edge_histories = histories.clone();
     bind_edge_identity_history(
-        &mut parallel_edges,
+        &mut edge_operands,
         &[],
         &edge_scopes,
-        BindingHistories::Release(&mut release_edge_histories),
+        &histories,
         &scope_histories,
         &HashSet::new(),
     );
-    bind_edge_identity_history(
-        &mut serial_edges,
-        &[],
-        &edge_scopes,
-        BindingHistories::Shared(&histories),
-        &scope_histories,
-        &HashSet::new(),
-    );
-    assert_eq!(parallel_edges, serial_edges);
-    assert!(parallel_edges.iter().enumerate().all(
+    assert!(edge_operands.iter().enumerate().all(
         |(i, op)| op.resolved_edge_slot == Some(i64::from(u32::try_from(i).unwrap()) * 10 + 17)
     ));
 }
@@ -429,4 +404,45 @@ fn rows_whose_directions_are_both_off_unit_length_are_one_plane_and_one_axis() {
         .expect("an axis with a length")
     };
     assert!(same_axis_line(axis(0.0), axis(5.0)));
+}
+
+#[test]
+fn edge_context_index_preserves_fifo_order_for_tied_coedge_slots() {
+    use super::EdgeContextIndex;
+    use cadmpeg_f3d_native::history_records::{
+        AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
+    };
+
+    let rel = |owner_ref, member_refs: &[i64]| AsmHistoricalRelation {
+        owner_ref,
+        member_refs: member_refs.to_vec(),
+    };
+    let coedge = |coedge, owner_loop, edge| AsmHistoricalCoedge {
+        coedge,
+        owner_loop,
+        edge,
+        next: coedge,
+        previous: coedge,
+        radial_next: coedge,
+    };
+    let topology = AsmHistoricalTopology {
+        face_loops: vec![rel(1000, &[100]), rel(2000, &[200])].into(),
+        loop_coedges: vec![rel(100, &[10, 11]), rel(200, &[10, 12])].into(),
+        coedge_topology: vec![
+            coedge(10, 100, 5),
+            coedge(10, 200, 5),
+            coedge(11, 100, 6),
+            coedge(12, 200, 7),
+        ]
+        .into(),
+        ..Default::default()
+    };
+    let index = EdgeContextIndex::new(&topology);
+    let context = index.context(5);
+    let loops: Vec<(i64, i64, i64)> = context
+        .incident_loops
+        .iter()
+        .map(|entry| (entry.coedge_slot, entry.loop_slot, entry.face_slot))
+        .collect();
+    assert_eq!(loops, vec![(10, 100, 1000), (10, 200, 2000)]);
 }

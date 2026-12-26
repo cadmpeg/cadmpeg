@@ -198,7 +198,7 @@ fn solved(
 fn a_placement_at_the_foot_of_the_origin_gives_results_from_that_foot() {
     use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
     let matrix = [
-        [1.0, 0.0, 0.0, 7.0],
+        [1.0, 0.0, 0.0, 0.7],
         [0.0, 1.0, 0.0, 0.0],
         [0.0, 0.0, 1.0, 0.0],
         [0.0, 0.0, 0.0, 1.0],

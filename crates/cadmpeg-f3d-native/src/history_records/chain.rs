@@ -2496,19 +2496,6 @@ impl AsmHistory {
             .map(|order| order.iter().rev().copied().collect())
     }
 
-    pub fn retain_topology(&mut self, index: usize) {
-        let cache = self
-            .materialized
-            .states
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner);
-        for ordinal in 0..cache.held.len() {
-            if ordinal != index {
-                cache.forget(ordinal);
-            }
-        }
-    }
-
     pub fn retain_topology_and_checkpoints(&mut self, index: usize, position: usize) {
         let spacing = checkpoint_spacing(self.states.len());
         let cache = self
@@ -3391,6 +3378,10 @@ impl AsmHistory {
 
     pub fn tail_records(&self) -> Option<&TailRecords> {
         self.materialized.tail_records.as_ref()
+    }
+
+    pub fn set_tail_records(&mut self, tail: TailRecords) {
+        self.materialized.tail_records = Some(tail);
     }
 
     pub fn release_record_archive(&mut self) {

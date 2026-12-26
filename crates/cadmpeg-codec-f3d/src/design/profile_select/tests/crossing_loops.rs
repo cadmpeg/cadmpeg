@@ -112,7 +112,7 @@ fn a_split_self_crossing_loop_reports_the_assumed_interpretation() {
         loss.code,
         F3dLossCode::FeatureProfileCrossingLoopAssumed.kind()
     );
-    assert!(loss.message.starts_with("1 extrude profile selection(s)"));
+    assert_eq!(work.counts()[4], 1);
     assert!(loss.message.contains("curve-use counts"));
     assert!(loss
         .message
@@ -194,7 +194,7 @@ fn a_region_joined_through_its_entry_operands_reports_the_assumed_reading() {
         loss.code,
         F3dLossCode::FeatureProfileLoopFlagsAssumed.kind()
     );
-    assert!(loss.message.starts_with("1 extrude profile selection(s)"));
+    assert_eq!(work.counts()[5], 1);
     assert!(loss.message.contains("DR-124"));
 }
 

@@ -2,7 +2,7 @@
 //! Walk the reachable topology graph, collect wire and shell chains, and
 //! classify edge curve senses.
 
-mod intcurve_recovery;
+pub(crate) mod intcurve_recovery;
 
 use super::dense::{
     DenseEmit, IdCache, ReachableBits, RecordKind, RecordTableView, VisitedMarks,

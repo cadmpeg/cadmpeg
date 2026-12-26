@@ -982,16 +982,6 @@ pub(crate) fn project(
                         "feature object {object_id:#x}: hole side 3 is assumed to drill to both sides of the profile plane; the hole states the stored extent against the profile normal only, and the native option {HOLE_SIDE_KEY} states both sides"
                     )));
                 }
-                let next_face = match &read.operation {
-                    FeatureOperation::Hole(hole) => matches!(hole.extent, Some(Limit::Next)),
-                    _ => false,
-                };
-                if next_face {
-                    losses.push(SolidEdgeLossCode::FeatureHoleExtentAssumed.note(format!(
-                        "feature object {object_id:#x}: hole extent kind 14 is assumed to end at the next \
-                         face"
-                    )));
-                }
                 if read.thread.standard_absent {
                     losses.push(SolidEdgeLossCode::FeatureThreadAssumed.note(format!(
                         "feature object {object_id:#x}: no thread standard name is stored; the \

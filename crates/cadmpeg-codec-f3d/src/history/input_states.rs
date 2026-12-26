@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::{
-    same_axis_line, sole_relation_members, AsmHistoricalTopology, HistoricalFaceSurface,
+    same_axis_line, sole_relation_members, AsmHistoricalRow, AsmHistoricalTopology,
+    HistoricalFaceSurface,
 };
 use cadmpeg_ir::design::selection::Witness;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
@@ -21,7 +22,7 @@ use plain_edges::PlainEdges;
 
 use super::binding_histories::history_state_indexes;
 #[cfg(test)]
-use super::binding_histories::{visit_histories_with_topology, BindingHistories};
+use super::binding_histories::visit_histories_with_topology;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, histories_of_scope, unique_history_state,
@@ -31,7 +32,7 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalEdgeSample, AsmHistoricalFaceSample, AsmHistory,
 };
 use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::feature::hole::DesignPlacementFace;
+use cadmpeg_f3d_native::records::feature::hole::{DesignPlacementFace, StartFaceEvidence};
 use cadmpeg_f3d_native::records::feature::input_state::{DesignInputEntity, DesignInputState};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::topology::construction::{
@@ -71,7 +72,7 @@ pub(crate) fn bind(
     let _ = direct_jobs;
     let placement_jobs = prepare_placement_faces(scopes, histories, scope_histories);
     let placement_batches = visit_histories_with_topology(
-        BindingHistories::Shared(histories),
+        histories,
         placement_jobs,
         true,
         |all, h, _s, topology, group, out: &mut Vec<(usize, DesignPlacementFace)>| {
@@ -88,7 +89,7 @@ pub(crate) fn bind(
         scope.input_states.clear();
     }
     let collected = visit_histories_with_topology(
-        BindingHistories::Shared(histories),
+        histories,
         jobs,
         true,
         |_all, _history_idx, _state_idx, topology, group, out: &mut Vec<StagedInputState>| {
@@ -238,16 +239,16 @@ pub(super) fn visit_input_state_group(
             .filter(|slot| wanted_edges.contains(slot))
             .collect()
     };
-    let face_rows = fast_rows(&topology.face_samples, |s| s.face, &live_faces);
-    let edge_rows = fast_rows(&topology.edge_samples, |s| s.edge, &live_edges);
-    let end_rows = fast_rows(&topology.edge_vertices, |e| e.edge, &live_edges);
+    let face_rows = fast_rows(&topology.face_samples, &live_faces);
+    let edge_rows = fast_rows(&topology.edge_samples, &live_edges);
+    let end_rows = fast_rows(&topology.edge_vertices, &live_edges);
     let vertices: FastSet<i64> = end_rows
         .values()
         .flat_map(|e| [e.start_vertex, e.end_vertex])
         .collect();
-    let carriers = fast_rows(&topology.vertex_points, |b| b.entity, &vertices);
+    let carriers = fast_rows(&topology.vertex_points, &vertices);
     let points: FastSet<i64> = carriers.values().map(|b| b.carrier).collect();
-    let positions = fast_rows(&topology.point_positions, |p| p.point, &points);
+    let positions = fast_rows(&topology.point_positions, &points);
     let vertex_pos =
         |vertex: &i64| FinitePoint3::new(positions.get(&carriers.get(vertex)?.carrier)?.position);
     let plain = group
@@ -597,6 +598,7 @@ pub(super) fn visit_placement_plane_job(
     Some(DesignPlacementFace {
         slot,
         drilled: is_drilled,
+        replaced: !updated,
     })
 }
 
@@ -723,6 +725,7 @@ fn placement_plane(
                     &topology,
                 )
             }),
+        replaced: !updated,
     })
 }
 
@@ -879,7 +882,7 @@ fn direct_placement_face(
 pub(crate) fn hole_start_face(
     scope: &DesignParameterScope,
     scope_histories: &HashMap<String, String>,
-) -> Option<(i64, bool)> {
+) -> Option<(i64, StartFaceEvidence)> {
     let selection = scope.hole_construction()?.face_selection.as_ref()?;
     selection.input_face_slot(
         scope_histories.get(&scope.id).map(String::as_str),
@@ -995,26 +998,34 @@ fn requests(
     requests
 }
 
-fn fast_rows<'a, T>(
+fn fast_rows<'a, T: AsmHistoricalRow>(
     rows: &'a cadmpeg_f3d_native::history_records::SharedVec<T>,
-    key: impl Fn(&T) -> i64,
     wanted: &FastSet<i64>,
 ) -> FastMap<i64, &'a T> {
     let mut found = FastMap::default();
     if wanted.is_empty() {
         return found;
     }
-    if wanted.len().checked_mul(16).is_some_and(|n| n < rows.len()) && rows.is_sorted_by_key(&key) {
-        for &target in wanted {
-            let idx = rows.partition_point(|row| key(row) < target);
-            if let Some(row) = rows.get(idx).filter(|row| key(row) == target) {
-                found.insert(target, row);
+    if wanted.len().checked_mul(16).is_some_and(|n| n < rows.len()) && rows.in_key_order() {
+        if let [flat] = rows.pages() {
+            for &target in wanted {
+                let idx = flat.partition_point(|row| row.key() < target);
+                if let Some(row) = flat.get(idx).filter(|row| row.key() == target) {
+                    found.insert(target, row);
+                }
+            }
+        } else {
+            for &target in wanted {
+                let idx = rows.partition_point(|row| row.key() < target);
+                if let Some(row) = rows.get(idx).filter(|row| row.key() == target) {
+                    found.insert(target, row);
+                }
             }
         }
         return found;
     }
     for row in rows {
-        let k = key(row);
+        let k = row.key();
         if wanted.contains(&k) {
             found.entry(k).or_insert(row);
         }

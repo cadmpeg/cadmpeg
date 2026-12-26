@@ -2,7 +2,7 @@
 
 use super::markers::{admit_sketch_input_entities, reference_cells, relation_bindings};
 use super::names::{class_declarations, configuration, object_names};
-use super::parameter_classes::ConfigurationMap;
+use super::parameter_classes::{stated_parameters, ConfigurationMap, StatedParameter, Statement};
 use super::scalars::named_scalars;
 use super::walked_patterns::WalkedPatterns;
 use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER};
@@ -548,6 +548,8 @@ fn type_scalars_from_archive(
     exact.insert_edge_radii(&lane.id, std::mem::take(&mut walk.edge_radii));
     exact.insert_fillet_lists(&lane.id, std::mem::take(&mut walk.fillet_lists));
     exact.insert_thin_walls(&lane.id, std::mem::take(&mut walk.thin_walls));
+    exact.insert_body_moves(&lane.id, std::mem::take(&mut walk.body_moves));
+    exact.insert_turn_faces(&lane.id, std::mem::take(&mut walk.turn_faces));
     exact.insert_turn_ends(&lane.id, std::mem::take(&mut walk.turn_ends));
     exact.insert_surface_turns(&lane.id, std::mem::take(&mut walk.surface_turns));
     exact.insert_reference_lists(&lane.id, std::mem::take(&mut walk.reference_lists));
@@ -560,6 +562,9 @@ fn type_scalars_from_archive(
     exact.insert_curve_contacts(&lane.id, std::mem::take(&mut walk.curve_contacts));
     exact.insert_loft_merges(&lane.id, std::mem::take(&mut walk.loft_merges));
     exact.insert_split_lines(&lane.id, std::mem::take(&mut walk.split_lines));
+    exact.insert_wraps(&lane.id, std::mem::take(&mut walk.wraps));
+    exact.insert_drafts(&lane.id, std::mem::take(&mut walk.drafts));
+    exact.insert_plane_references(&lane.id, std::mem::take(&mut walk.plane_references));
     exact.insert_mirrors(&lane.id, std::mem::take(&mut walk.mirrors));
     exact.insert_combine_words(&lane.id, std::mem::take(&mut walk.combine_words));
     exact.insert_lines(&lane.id, std::mem::take(&mut walk.lines));
@@ -770,7 +775,7 @@ pub(crate) fn configuration_object_classes(
         let parent = format!("sldprt:feature-input:config-objects#{}", source.ordinal());
         let declarations = super::names::class_declarations(source.payload(), &parent)?;
         let names = super::names::object_names(ctx, source.payload(), &parent)?;
-        for (object, class) in super::classes::declared_objects(&declarations, &names) {
+        for (object, class, _) in super::classes::declared_objects(&declarations, &names) {
             insert_consistent(&mut classes, object, class.to_owned());
         }
     }
@@ -778,6 +783,63 @@ pub(crate) fn configuration_object_classes(
         .into_iter()
         .filter_map(|(object, class)| Some((object, class?)))
         .collect())
+}
+
+/// The length parameters of the `Contents/Config-N` streams that stand outside
+/// a feature object, each a name and a length in metres.
+pub(crate) fn configuration_parameters(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+) -> Result<Vec<(String, f64)>, cadmpeg_core::CodecError> {
+    let mut parameters = Vec::new();
+    for source in scan.sections() {
+        let section = source
+            .name()
+            .filter(|name| legacy_feature_input_section(name));
+        let Some(section) = section else {
+            continue;
+        };
+        let payload = source.payload();
+        let parent = format!("sldprt:feature-input:config-objects#{}", source.ordinal());
+        let names = object_names(ctx, payload, &parent)?;
+        let loose = names.iter();
+        let loose = loose.filter(|name| super::scalars::is_loose(payload, name));
+        let loose = loose
+            .map(|name| (name.id.clone(), name.value.clone()))
+            .collect::<HashMap<_, _>>();
+        if loose.is_empty() {
+            continue;
+        }
+        let lane = FeatureInputLane {
+            configuration: configuration(section),
+            native_payload: payload.to_vec().into(),
+            classes: class_declarations(payload, &parent)?,
+            scalars: named_scalars(payload, &parent, &names)?,
+            names,
+            id: parent,
+            relation_bindings: Vec::new(),
+            relation_instances: Vec::new(),
+            body_selections: Vec::new(),
+            edge_selections: Vec::new(),
+            surface_selections: Vec::new(),
+            generated_surface_identities: Vec::new(),
+            references: Vec::new(),
+            sketch_entities: Vec::new(),
+        };
+        let stated = stated_parameters(&lane, None);
+        parameters.extend(lane.scalars.iter().filter_map(|scalar| {
+            let name = loose.get(&scalar.name)?;
+            let stated = match stated.get(scalar.id.as_str())? {
+                Statement::Parameter(stated) | Statement::Assumed(stated) => stated,
+                Statement::Contested => return None,
+            };
+            let StatedParameter::Length(length) = stated else {
+                return None;
+            };
+            Some((name.clone(), *length))
+        }));
+    }
+    Ok(parameters)
 }
 
 pub(crate) fn supplemental_config_lanes(

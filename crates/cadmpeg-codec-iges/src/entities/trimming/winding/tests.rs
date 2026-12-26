@@ -5,17 +5,22 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, TorusSurface};
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
-use cadmpeg_ir::geometry::{PlacedSurface, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::{
+    CurveGeometry, PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::topology::Sense;
 
 use crate::test_support::with_service_context;
 
 use super::{
-    closed_parameter_area, pcurve_extremes, strip_windings, support_oriented_area, support_turn,
-    turn_of, unwrap_periodic_parameter_image, winding_from_area, BoundaryWinding, Extremes,
-    SignedArea, Turn, Turning, BOUNDARY_AREA_DEGENERATE_FRACTION, PARAMETER_RING_CLOSURE_FRACTION,
+    closed_parameter_area, model_loop_winding, pcurve_extremes, strip_windings,
+    support_oriented_area, support_turn, turn_of, unwrap_periodic_parameter_image,
+    winding_from_area, BoundaryWinding, Extremes, SignedArea, Turn, Turning,
+    BOUNDARY_AREA_DEGENERATE_FRACTION, PARAMETER_RING_CLOSURE_FRACTION,
 };
 
 const SQUARE: [[f64; 2]; 5] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]];
@@ -711,4 +716,357 @@ fn the_extremes_of_each_knot_shape_with_and_without_weights_contain_the_curve() 
             }
         }
     }
+}
+
+/// The closed polyline through `corners`, parameterized by corner position.
+fn polyline(corners: &[Point3]) -> (CurveGeometry, [f64; 2]) {
+    let last = f64::from(u32::try_from(corners.len() - 1).unwrap());
+    let mut knots = vec![0.0];
+    knots.extend((0..corners.len()).map(|index| f64::from(u32::try_from(index).unwrap())));
+    knots.push(last);
+    let curve =
+        NurbsCurve::from_lanes(1, knots, corners.to_vec(), None, false).expect("polyline carrier");
+    (
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+        [0.0, last],
+    )
+}
+
+fn loop_winding(
+    corners: &[Point3],
+    sense: Sense,
+    outer: bool,
+    support: &SolvedSurfaceGeometry,
+) -> BoundaryWinding {
+    let (curve, range) = polyline(corners);
+    with_service_context(&[], |ctx| {
+        model_loop_winding(&[(&curve, range, sense)], outer, support, 1.0e-3, ctx)
+            .expect("the loop evaluates")
+    })
+}
+
+#[test]
+fn a_model_loop_winds_about_the_normal_of_an_open_spline_support() {
+    let square = [
+        Point3::new(0.5, 0.25, 0.0),
+        Point3::new(2.5, 0.25, 0.0),
+        Point3::new(2.5, 0.75, 0.0),
+        Point3::new(0.5, 0.75, 0.0),
+        Point3::new(0.5, 0.25, 0.0),
+    ];
+    let (up, down) = (bilinear_patch(false, false), bilinear_patch(false, true));
+    let winding = |sense, outer, support| loop_winding(&square, sense, outer, support);
+
+    assert_eq!(winding(Sense::Forward, true, &up), BoundaryWinding::Kept);
+    assert_eq!(
+        winding(Sense::Reversed, true, &up),
+        BoundaryWinding::Reversed
+    );
+    assert_eq!(
+        winding(Sense::Forward, false, &up),
+        BoundaryWinding::Reversed
+    );
+    assert_eq!(
+        winding(Sense::Forward, true, &down),
+        BoundaryWinding::Reversed
+    );
+}
+
+#[test]
+fn a_model_loop_apart_from_its_support_winds_while_its_area_is_plain() {
+    let up = bilinear_patch(false, false);
+    // The first loop is 2.06 across, so the fit bound is near 0.0041.
+    let rectangle = |width: f64, lift: f64| {
+        let corner = |x, y| Point3::new(x, y, lift);
+        loop_winding(
+            &[
+                corner(0.5, 0.25),
+                corner(2.5, 0.25),
+                corner(2.5, 0.25 + width),
+                corner(0.5, 0.25 + width),
+                corner(0.5, 0.25),
+            ],
+            Sense::Forward,
+            true,
+            &up,
+        )
+    };
+    assert_eq!(rectangle(0.5, 0.003), BoundaryWinding::Kept);
+    assert!(matches!(
+        rectangle(0.5, 0.005),
+        BoundaryWinding::Unresolved(_)
+    ));
+    // The distance times the perimeter covers the area of the thin loop.
+    assert_eq!(rectangle(0.005, 0.0), BoundaryWinding::Kept);
+    assert!(matches!(
+        rectangle(0.005, 0.003),
+        BoundaryWinding::Unresolved(_)
+    ));
+}
+
+/// A square tube along `z`, closed on `u`, whose ends have the half widths
+/// `ends`.
+fn tube(ends: [f64; 2]) -> SolvedSurfaceGeometry {
+    let row = |x: f64, y: f64| {
+        vec![
+            Point3::new(x * ends[0], y * ends[0], 0.0),
+            Point3::new(x * ends[1], y * ends[1], 4.0),
+        ]
+    };
+    SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceLanes::new(
+                vec![
+                    row(-1.0, -1.0),
+                    row(1.0, -1.0),
+                    row(1.0, 1.0),
+                    row(-1.0, 1.0),
+                    row(-1.0, -1.0),
+                ],
+                None,
+            ),
+            false,
+        )
+        .expect("tube"),
+    )
+}
+
+#[test]
+fn a_model_loop_on_a_closed_spline_winds_unless_both_ends_are_points() {
+    // On the side y = -1 of the tube, with x along u and z along v.
+    let square = [
+        Point3::new(-0.5, -1.0, 1.0),
+        Point3::new(0.5, -1.0, 1.0),
+        Point3::new(0.5, -1.0, 3.0),
+        Point3::new(-0.5, -1.0, 3.0),
+        Point3::new(-0.5, -1.0, 1.0),
+    ];
+    assert_eq!(
+        loop_winding(&square, Sense::Forward, true, &tube([1.0, 1.0])),
+        BoundaryWinding::Kept
+    );
+    assert_eq!(
+        loop_winding(&square, Sense::Reversed, true, &tube([1.0, 1.0])),
+        BoundaryWinding::Reversed
+    );
+
+    let spindle = SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0], false),
+            NurbsSurfaceLanes::new(
+                [
+                    [-1.0, -1.0],
+                    [1.0, -1.0],
+                    [1.0, 1.0],
+                    [-1.0, 1.0],
+                    [-1.0, -1.0],
+                ]
+                .map(|[x, y]| {
+                    vec![
+                        Point3::new(0.0, 0.0, -1.0),
+                        Point3::new(x, y, 0.0),
+                        Point3::new(x, y, 4.0),
+                        Point3::new(0.0, 0.0, 5.0),
+                    ]
+                })
+                .to_vec(),
+                None,
+            ),
+            false,
+        )
+        .expect("spindle"),
+    );
+    assert!(matches!(
+        loop_winding(&square, Sense::Forward, true, &spindle),
+        BoundaryWinding::Unresolved(_)
+    ));
+}
+
+#[test]
+fn a_model_loop_on_a_support_that_closes_on_itself_has_no_winding() {
+    let torus = SolvedSurfaceGeometry::Torus(
+        TorusSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+            1.0,
+        )
+        .expect("torus"),
+    );
+    let triangle = [
+        Point3::new(11.0, 0.0, 0.0),
+        Point3::new(10.0, 0.0, 1.0),
+        Point3::new(0.0, 11.0, 0.0),
+        Point3::new(11.0, 0.0, 0.0),
+    ];
+    assert!(matches!(
+        loop_winding(&triangle, Sense::Forward, true, &torus),
+        BoundaryWinding::Unresolved(_)
+    ));
+}
+
+#[test]
+fn affine_nurbs_plane_matches_general_nurbs_foot_and_loop_winding() {
+    use super::AffineNurbsPlane;
+
+    // Clamped cubic (3x3) flat planar NURBS over [2, 8] x [-1, 5] in z = 3.0 plane.
+    let u_knots = vec![2.0, 2.0, 2.0, 2.0, 8.0, 8.0, 8.0, 8.0];
+    let v_knots = vec![-1.0, -1.0, -1.0, -1.0, 5.0, 5.0, 5.0, 5.0];
+    let u_grev = [2.0, 4.0, 6.0, 8.0];
+    let v_grev = [-1.0, 1.0, 3.0, 5.0];
+    let poles: Vec<Vec<Point3>> = u_grev
+        .iter()
+        .map(|&u| {
+            v_grev
+                .iter()
+                .map(|&v| Point3::new(1.5 + 2.0 * u - 0.5 * v, -3.0 + 0.5 * u + 1.5 * v, 3.0))
+                .collect()
+        })
+        .collect();
+    let cubic_flat = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(3, u_knots.clone(), false),
+        NurbsSurfaceAxis::new(3, v_knots.clone(), false),
+        NurbsSurfaceLanes::new(poles.clone(), None),
+        false,
+    )
+    .expect("cubic flat");
+    let affine = AffineNurbsPlane::try_from(&cubic_flat).expect("recognized as affine plane");
+    assert!(affine.is_open_at_resolution(1.0e-6));
+
+    // Curved cubic NURBS must NOT be recognized as affine plane.
+    let mut curved_poles = poles.clone();
+    curved_poles[1][1] = Point3::new(
+        curved_poles[1][1].x,
+        curved_poles[1][1].y,
+        curved_poles[1][1].z + 0.25,
+    );
+    let cubic_curved = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(3, u_knots, false),
+        NurbsSurfaceAxis::new(3, v_knots, false),
+        NurbsSurfaceLanes::new(curved_poles, None),
+        false,
+    )
+    .expect("cubic curved");
+    assert!(AffineNurbsPlane::try_from(&cubic_curved).is_none());
+
+    // Compare foot() against general nurbs_surface_parameter_and_point_near_point on
+    // interior, boundary, and out-of-domain points.
+    let probes = [
+        affine.eval(3.2, 0.7),
+        affine.eval(2.0, 2.5),
+        affine.eval(8.0, 5.0),
+        Point3::new(affine.eval(5.0, 2.0).x, affine.eval(5.0, 2.0).y, 3.05),
+        Point3::new(affine.eval(10.0, 2.0).x, affine.eval(10.0, 2.0).y, 3.0),
+    ];
+    with_service_context(&[], |ctx| {
+        for point in probes {
+            let (fast_uv, fast_dist) = affine.foot(point);
+            let (ref_uv, ref_pt) = cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+                &cubic_flat,
+                point,
+                None,
+            )
+            .expect("eval")
+            .expect("foot");
+            assert!(
+                (fast_uv[0] - ref_uv.u).abs() < 1.0e-9,
+                "{fast_uv:?} vs {ref_uv:?}"
+            );
+            assert!(
+                (fast_uv[1] - ref_uv.v).abs() < 1.0e-9,
+                "{fast_uv:?} vs {ref_uv:?}"
+            );
+            assert!((fast_dist - ref_pt.get().distance(point)).abs() < 1.0e-9);
+        }
+    });
+
+    // Verify model_loop_winding for both normal_reversed = false and true.
+    let ring = [
+        affine.eval(3.0, 0.0),
+        affine.eval(7.0, 0.0),
+        affine.eval(7.0, 4.0),
+        affine.eval(3.0, 4.0),
+        affine.eval(3.0, 0.0),
+    ];
+    let normal_forward = SolvedSurfaceGeometry::Nurbs(cubic_flat.clone());
+    assert_eq!(
+        loop_winding(&ring, Sense::Forward, true, &normal_forward),
+        BoundaryWinding::Kept
+    );
+    assert_eq!(
+        loop_winding(&ring, Sense::Reversed, true, &normal_forward),
+        BoundaryWinding::Reversed
+    );
+    let cubic_flat_rev = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(3, cubic_flat.u_knots().as_slice().to_vec(), false),
+        NurbsSurfaceAxis::new(3, cubic_flat.v_knots().as_slice().to_vec(), false),
+        NurbsSurfaceLanes::new(poles, None),
+        true,
+    )
+    .expect("cubic flat reversed");
+    let normal_rev = SolvedSurfaceGeometry::Nurbs(cubic_flat_rev);
+    assert_eq!(
+        loop_winding(&ring, Sense::Forward, true, &normal_rev),
+        BoundaryWinding::Reversed
+    );
+    assert_eq!(
+        loop_winding(&ring, Sense::Reversed, true, &normal_rev),
+        BoundaryWinding::Kept
+    );
+
+    // Curved micro-patch must NOT be misclassified as an affine plane.
+    let micro_curved = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(0.0, 0.5e-12, 0.0),
+                    Point3::new(0.0, 1.0e-12, 0.0),
+                ],
+                vec![
+                    Point3::new(0.5e-12, 0.0, 0.0),
+                    Point3::new(0.5e-12, 0.5e-12, 0.9e-12),
+                    Point3::new(0.5e-12, 1.0e-12, 0.0),
+                ],
+                vec![
+                    Point3::new(1.0e-12, 0.0, 0.0),
+                    Point3::new(1.0e-12, 0.5e-12, 0.0),
+                    Point3::new(1.0e-12, 1.0e-12, 0.0),
+                ],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("micro curved");
+    assert!(AffineNurbsPlane::try_from(&micro_curved).is_none());
+
+    // Large knot offset must retain full precision via (u0, v0)-anchored evaluation.
+    let big_u0 = 1.0e10;
+    let big_v0 = -2.0e10;
+    let shifted_flat = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![big_u0, big_u0, big_u0 + 2.0, big_u0 + 2.0], false),
+        NurbsSurfaceAxis::new(1, vec![big_v0, big_v0, big_v0 + 4.0, big_v0 + 4.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 4.0, 0.0)],
+                vec![Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 4.0, 0.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("shifted flat");
+    let shifted_affine = AffineNurbsPlane::try_from(&shifted_flat).expect("shifted affine");
+    let (uv, dist) = shifted_affine.foot(Point3::new(0.75, 2.25, 0.0));
+    assert!((uv[0] - (big_u0 + 0.75)).abs() < 1.0e-12);
+    assert!((uv[1] - (big_v0 + 2.25)).abs() < 1.0e-12);
+    assert!(dist < 1.0e-12);
 }

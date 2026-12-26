@@ -32,11 +32,9 @@ use super::names::{Names, Stated};
 use super::operands::{listed_reads, sketch_curves, BodyIdentities, Open, Reader};
 use super::placements::{Placements, Sketched};
 use super::tree::{Item, SetKind, Tree};
-use super::{classes, Records};
-use crate::appearance::SelectedFaces;
+use super::{classes, pattern_runs, Records, Selections};
 use crate::formula::record::Parameter;
 use crate::ids::neutral_history_id;
-use crate::native::display::record_key;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::CatiaNative;
@@ -82,7 +80,7 @@ pub(super) struct Read {
     pub(super) facts: BTreeMap<FeatureId, FeatureFacts>,
     pub(super) owners: BTreeMap<ParameterId, FeatureId>,
     pub(super) names: NameTable,
-    pub(super) selected: SelectedFaces,
+    pub(super) selections: Selections,
 }
 
 pub(super) fn read<'n>(
@@ -185,20 +183,26 @@ pub(super) fn read<'n>(
         };
         facts.insert(feature, built);
     }
-    let selected = reader
-        .names
-        .selected_faces()?
-        .into_iter()
-        .map(|(entity_id, faces)| (record_key(tree.graph_offset, entity_id), faces))
-        .collect();
+    let selections = reader.names.selections(geometry)?;
     let names = reader.names.current()?;
+    let stated = pattern_runs::state(&mut facts, &names, geometry);
+    reader.open.settle_senses(
+        &entities
+            .iter()
+            .filter(|entity| {
+                feature_id(tree.graph_offset, entity.entity_id).is_ok_and(|id| stated.contains(&id))
+            })
+            .filter_map(|entity| named.record(graph, entity.entity_id))
+            .map(|record| record.object.id.as_str())
+            .collect(),
+    );
     reader.open.push_to(losses);
     reader.names.push_to(losses);
     Ok(Read {
         facts,
         owners,
         names,
-        selected,
+        selections,
     })
 }
 

@@ -22,6 +22,7 @@ use crate::layout::{
     construction_operand_extended_path_prefix as extended_path,
     indexed_design_record_header as indexed_header, split_body_compact_group_prefix as split_group,
 };
+use crate::loss::named_records::NamedRecords;
 use crate::metastream::{next_indexed_record_offset_with_index, IndexedRecordOffsets};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{index_from_u32, View};
@@ -1068,10 +1069,10 @@ pub(crate) fn decode_construction_operand_identities(
     scan: &ContainerScan,
     groups: &[DesignConstructionOperandGroup],
     headers: &[DesignRecordHeader],
-) -> Result<(Vec<DesignConstructionOperandIdentity>, usize), CodecError> {
+) -> Result<(Vec<DesignConstructionOperandIdentity>, NamedRecords), CodecError> {
     let headers = indexed_operand_headers(headers);
     let mut registries = HashMap::new();
-    let mut untyped = 0;
+    let mut untyped = NamedRecords::default();
     let mut out = Vec::new();
     for group in groups {
         let Some(stream) = native_stream(&group.id) else {
@@ -1101,7 +1102,7 @@ pub(crate) fn decode_construction_operand_identities(
                 .tracking_path()
                 .is_some_and(|path| !registry.is_some_and(|registry| registry.supports(path)))
             {
-                untyped += 1;
+                untyped.push(&group.id);
                 continue;
             }
             identity.id = design_record_id(
@@ -1116,6 +1117,17 @@ pub(crate) fn decode_construction_operand_identities(
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out.dedup_by(|left, right| left.id == right.id);
     Ok((out, untyped))
+}
+
+pub(crate) fn untyped_tracking_path_loss(
+    groups: &NamedRecords,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    (!groups.is_empty()).then(|| {
+        crate::loss::F3dLossCode::ConstructionTrackingPathUntyped.note_records(
+            groups,
+            "construction tracking path reference(s) remain source-only because no matching indexed registration was admitted.",
+        )
+    })
 }
 
 pub(crate) fn bind_lost_edge_groups(

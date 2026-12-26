@@ -33,7 +33,6 @@ use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection,
 };
-use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole;
 use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
@@ -246,9 +245,7 @@ fn limits(
             _ if group.extrude_face_role().is_none() => {
                 body_recipe_faces(scope, group, sources.bodies)
             }
-            Some(target)
-                if group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination) =>
-            {
+            Some(target) if target.group == group.id => {
                 target.face.map(|(state_id, slot)| (state_id, vec![slot]))
             }
             _ => group_faces(scope, group, sources.faces),
@@ -328,6 +325,9 @@ impl OperandSources<'_> {
             ProfileRef::SpatialSketchEntities { entities, .. } => Some(
                 DesignSelectedProfile::SpatialEntities(entities.iter().cloned().collect()),
             ),
+            ProfileRef::SpatialSketchPieces { pieces, .. } => Some(
+                DesignSelectedProfile::SpatialPieces(pieces.as_slice().to_vec()),
+            ),
             ProfileRef::SpatialSketchSelection { sketch, .. } => {
                 Some(DesignSelectedProfile::WithinSpatialSketch(sketch.clone()))
             }
@@ -382,14 +382,20 @@ impl OperandSources<'_> {
     }
 }
 
-/// The boundary curves of the profiles of a spatial Sketch that `profile`
-/// selects, profile by profile.
+/// The boundary curves that `profile` selects in a spatial Sketch, profile by
+/// profile, or the stated pieces around its regions.
 fn spatial_profile_curves(
     profile: &ProfileRef,
     spatial_sketches: &[SpatialSketch],
 ) -> Option<DesignSelectedProfile> {
-    let ProfileRef::SpatialSketchProfiles { sketch, profiles } = profile else {
-        return None;
+    let (sketch, profiles) = match profile {
+        ProfileRef::SpatialSketchProfiles { sketch, profiles } => (sketch, profiles),
+        ProfileRef::SpatialSketchPieces { pieces, .. } => {
+            return Some(DesignSelectedProfile::SpatialPieces(
+                pieces.as_slice().to_vec(),
+            ));
+        }
+        _ => return None,
     };
     let held = spatial_sketches
         .iter()
