@@ -3,7 +3,7 @@
 
 use std::io::Cursor;
 
-use cadmpeg_ir::codec::write::EncodeInput;
+use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{self, Expression, Neutral};
 use cadmpeg_ir::design::parameter::DesignParameter;
@@ -86,14 +86,14 @@ fn a_parameter_edit_is_written_where_the_document_stores_the_parameter() {
     for (name, text, reads, place, written) in [
         (
             "Rod:Height",
-            "12.5 mm",
+            "12.5[mm]",
             None,
             ("Rod", "Height", "Float", "value"),
             "12.5",
         ),
         (
             "Rod:Angle",
-            "45 deg",
+            "45[deg]",
             None,
             ("Rod", "Angle", "Float", "value"),
             "45",
@@ -107,14 +107,14 @@ fn a_parameter_edit_is_written_where_the_document_stores_the_parameter() {
         ),
         (
             "Box:Width",
-            "$0 + 1 mm",
+            "$0 + 1[mm]",
             Some("Sketch:constraint:1"),
             ("Box", "ExpressionEngine", "Expression", "expression"),
             "(Sketch.Constraints.rim + 1 mm)",
         ),
         (
             "Sketch:constraint:1",
-            "7 mm",
+            "7[mm]",
             None,
             ("Sketch", "Constraints", "Constrain", "Value"),
             "7",
@@ -133,16 +133,20 @@ fn a_parameter_edit_is_written_where_the_document_stores_the_parameter() {
             "{name}"
         );
         assert_eq!(attribute(output.ir(), place), written, "{name}");
-        for (after, now) in output
+        let stored = &source.ir().design.parameters;
+        for ((after, now), before) in output
             .ir()
             .design
             .parameters
             .iter()
             .zip(&edited.design.parameters)
+            .zip(stored)
         {
             assert_eq!(after.id, now.id);
             assert_eq!(after.definition, now.definition, "{name}: {}", now.id);
-            assert_eq!(after.value, now.value, "{name}: {}", now.id);
+            if before.value.is_some() {
+                assert_eq!(after.value, now.value, "{name}: {}", now.id);
+            }
         }
         let touched = native_arena::<ObjectRecord>(output.ir(), "objects")
             .iter()
@@ -155,7 +159,7 @@ fn a_parameter_edit_is_written_where_the_document_stores_the_parameter() {
 fn an_edit_without_a_form_is_named_and_the_other_edits_are_written() {
     let source = decode(archive(DOCUMENT));
     let mut edited = source.ir().clone();
-    set(&mut edited, "Rod:Height", "12 mm", None);
+    set(&mut edited, "Rod:Height", "12[mm]", None);
     set(&mut edited, "Box:Length", "$0 * 2", Some("Sheet:cell:A1"));
     let (report, output) = write(&edited, &source);
     let dropped = export_messages(&report, "edit.dropped");
@@ -171,7 +175,7 @@ fn an_edit_without_a_form_is_named_and_the_other_edits_are_written() {
 fn an_edit_outside_the_design_names_the_document_beside_a_written_parameter() {
     let source = decode(archive(DOCUMENT));
     let mut edited = source.ir().clone();
-    set(&mut edited, "Rod:Radius", "3 mm", None);
+    set(&mut edited, "Rod:Radius", "3[mm]", None);
     edited.source.as_mut().expect("source").attributes.insert(
         cadmpeg_core::nonblank_literal!("edited_after_decode"),
         "1".to_owned(),

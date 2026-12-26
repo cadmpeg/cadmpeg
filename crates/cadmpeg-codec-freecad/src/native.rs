@@ -1978,7 +1978,7 @@ pub(crate) struct Binding<'a> {
 }
 
 impl PropertyRecord {
-    fn payload_error(&self) -> Option<&str> {
+    pub(crate) fn unreadable(&self) -> Option<&str> {
         match &self.body {
             PropertyBody::Unreadable(detail) => Some(detail),
             _ => None,
@@ -2122,7 +2122,7 @@ impl Serialize for PropertyRecord {
             family: self.family,
             status: self.status,
             transient: self.is_transient(),
-            payload_error: self.payload_error(),
+            payload_error: self.unreadable(),
             dynamic: self.dynamic(),
             order: self.order,
             values: self.values(),

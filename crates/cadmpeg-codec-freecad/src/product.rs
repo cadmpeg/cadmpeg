@@ -5,7 +5,7 @@ use crate::enumeration::Enumeration;
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
 use crate::native::joint::JointRecord;
-use crate::placement::{own_placement_matrix, placement_components};
+use crate::placement::{own_placement_matrix, placement_components, placement_matrix};
 use crate::real_list;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NamedCount;
@@ -135,6 +135,20 @@ pub(crate) fn readable<'a, T>(
         Ok(value) => Ok(Some(value)),
         Err(error) => give_up(losses, property, error, None).map(|()| None),
     }
+}
+
+/// The frame of the placement property `name`. One that the file does not save is
+/// given up, because nothing restores its value.
+pub(crate) fn stored_frame(
+    losses: &mut Vec<LossNote>,
+    owned: &[&PropertyRecord],
+    name: &str,
+) -> Result<Option<FiniteFrame>, CodecError> {
+    let property = owned
+        .iter()
+        .copied()
+        .find(|property| property.name == name && property.unreadable().is_none());
+    Ok(readable(losses, property, placement_matrix)?.flatten())
 }
 
 /// Reports property `property`, given up for `error`, and the record

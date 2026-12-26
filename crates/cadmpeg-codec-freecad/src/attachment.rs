@@ -6,7 +6,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::enumeration::Enumeration;
 use crate::native::{stored_property, AttachmentRecord, LinkTarget, ObjectRecord, PropertyRecord};
-use crate::product::readable;
+use crate::product::{readable, stored_frame};
 
 pub(crate) const SUPPORT_NAMES: [&str; 2] = ["AttachmentSupport", "Support"];
 
@@ -146,12 +146,7 @@ pub(crate) fn transfer(
             .and_then(crate::placement::placement_matrix_unreported);
         let supports = readable(losses, support, support_links)?;
         let map_mode = readable(losses, mode, map_mode_value)?;
-        let offset = readable(
-            losses,
-            stored_property(owned, "AttachmentOffset"),
-            crate::placement::placement_matrix,
-        )?
-        .flatten();
+        let offset = stored_frame(losses, owned, "AttachmentOffset")?;
         if supports.is_none() && map_mode.is_none() && placement.is_none() && offset.is_none() {
             continue;
         }

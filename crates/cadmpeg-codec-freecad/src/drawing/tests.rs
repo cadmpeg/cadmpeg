@@ -764,14 +764,14 @@ fn a_view_states_each_stored_property_once() {
   <Property name="X" type="App::PropertyDistance"><Float value="25"/></Property>
   <Property name="Y" type="App::PropertyDistance"><Float value="40"/></Property>
   <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="2"/></Property>
-  <Property name="ScaleType" type="App::PropertyEnumeration"><Integer value="1"/><CustomEnumList count="2"><Enum value="Page"/><Enum value="Custom"/></CustomEnumList></Property>
+  <Property name="ScaleType" type="App::PropertyEnumeration"><Integer value="1" CustomEnum="true"/><CustomEnumList count="2"><Enum value="Page"/><Enum value="Custom"/></CustomEnumList></Property>
   <Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="1"/></Property>
   <Property name="XDirection" type="App::PropertyVector"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property>
   <Property name="Rotation" type="App::PropertyAngle"><Float value="15"/></Property>
   <Property name="Caption" type="App::PropertyString"><String value="VIEW"/></Property>
   <Property name="LockPosition" type="App::PropertyBool"><Bool value="false"/></Property>
   <Property name="Perspective" type="App::PropertyBool"><Bool value="true"/></Property>
-  <Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/><CustomEnumList count="1"><Enum value="Normal"/></CustomEnumList></Property>
+  <Property name="Type" type="App::PropertyEnumeration"><Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="Normal"/></CustomEnumList></Property>
   <Property name="FormatSpecOverTolerance" type="App::PropertyString"><String value="+0.1"/></Property>
   <Property name="FormatSpecUnderTolerance" type="App::PropertyString"><String value="-0.1"/></Property>
  </Properties></Object>
@@ -992,7 +992,7 @@ fn techdraw_dimension_custom_categories() {
         ("Angle3Pt", Kind::Angular),
     ] {
         let document = format!(
-            r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawViewDimension" name="Dimension"/></Objects><ObjectData Count="1"><Object name="Dimension"><Properties Count="1"><Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/><CustomEnumList count="1"><Enum value="{label}"/></CustomEnumList></Property></Properties></Object></ObjectData></Document>"#
+            r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawViewDimension" name="Dimension"/></Objects><ObjectData Count="1"><Object name="Dimension"><Properties Count="1"><Property name="Type" type="App::PropertyEnumeration"><Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="{label}"/></CustomEnumList></Property></Properties></Object></ObjectData></Document>"#
         );
         let result = FcstdCodec
             .decode(

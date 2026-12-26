@@ -1352,14 +1352,14 @@ fn a_malformed_history_is_refused_although_the_document_has_bodies() {
         },
         |ir| design::feature(ir, "Pad").suppressed = Some(Dimension::Literal(true)),
     ];
-    for (malform, text) in malformed_edits() {
+    for (at, (malform, text)) in malformed_edits().into_iter().enumerate() {
         for also in unsupported {
             let mut ir = authored_design(false);
             also(&mut ir);
             malform(&mut ir);
             assert!(!ir.geometry.bodies.is_empty());
             let Err(refused) = FcstdCodec.plan(EncodeInput::new(&ir, None)) else {
-                panic!("{text}: a malformed history gives no file")
+                panic!("edit {at}: {text}: a malformed history gives no file")
             };
             assert!(refused.to_string().contains(text), "{text}: {refused}");
             assert!(matches!(
@@ -1505,7 +1505,7 @@ while os.path.exists(os.path.join(directory, f"{index}.FCStd")):
     sheet.touch()
     document.recompute()
     value = sheet.get("p_1")
-    print("CELL", index, value.Value, *value.Unit.Signature, flush=True)
+    print("\nCELL", index, value.Value, *value.Unit.Signature, flush=True)
     App.closeDocument(document.Name)
     index += 1
 "#,

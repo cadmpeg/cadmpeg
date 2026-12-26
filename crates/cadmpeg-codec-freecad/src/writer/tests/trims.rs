@@ -459,7 +459,7 @@ index = 0
 while os.path.exists(os.path.join(directory, f"{index}.FCStd")):
     document = App.openDocument(os.path.join(directory, f"{index}.FCStd"))
     shape = document.getObject("Body0").Shape
-    print("SOLID", shape.isValid(), shape.ShapeType, shape.Volume, flush=True)
+    print("\nSOLID", shape.isValid(), shape.ShapeType, shape.Volume, flush=True)
     App.closeDocument(document.Name)
     index += 1
 "#,
@@ -473,7 +473,13 @@ while os.path.exists(os.path.join(directory, f"{index}.FCStd")):
     for ((name, _, volume), line) in solids.iter().zip(found) {
         let words = line.split(' ').collect::<Vec<_>>();
         let computed: f64 = words[2].parse().expect("a number");
-        if words[..2] != ["True", "Solid"] || (computed - volume).abs() > 1.0e-6 * volume {
+        // FreeCAD integrates over a spline without a split at its knots.
+        let tolerance = if name.starts_with("tube") {
+            2.0e-3
+        } else {
+            1.0e-6
+        };
+        if words[..2] != ["True", "Solid"] || (computed - volume).abs() > tolerance * volume {
             wrong.push(format!("{name}: {line}, expected {volume}"));
         }
     }

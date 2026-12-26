@@ -162,7 +162,9 @@ fn a_body_with_an_edge_without_a_carrier_keeps_its_other_faces() {
     let omitted = |face: &cadmpeg_ir::topology::Face| {
         report.losses.iter().any(|loss| {
             loss.code.local_code() == "writer.record-omitted"
-                && loss.message.contains(face.id.as_str())
+                && loss
+                    .message
+                    .contains(face.loops.stated().next().expect("a loop").as_str())
         })
     };
     assert_eq!(

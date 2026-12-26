@@ -11,8 +11,7 @@ use crate::native::joint::{
     JointBody, JointConnectorRecord, JointParameter, JointRecord, PairedJointFamily, ParameterKind,
 };
 use crate::native::{stored_property, LinkTarget, ObjectRecord, PropertyRecord};
-use crate::placement::placement_matrix;
-use crate::product::{give_up, readable};
+use crate::product::{give_up, readable, stored_frame};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -48,9 +47,7 @@ pub(crate) fn transfer(
             }
         };
         let mut frame = |name| -> Result<FiniteFrame, CodecError> {
-            let property = stored_property(owned, name);
-            let frame = readable(losses, property, placement_matrix)?;
-            Ok(frame.flatten().unwrap_or_default())
+            Ok(stored_frame(losses, owned, name)?.unwrap_or_default())
         };
         let body = match kind {
             Kind::Grounded(reference) => JointBody::Grounded {

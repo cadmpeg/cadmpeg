@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ids::{ContainerId, FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::ops::sketch::Sketch;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::design::walk::{Named, Reference, Visit, Walk};
 use cadmpeg_ir::document::CadIr;
 
@@ -132,6 +133,24 @@ struct Held<'a> {
 }
 
 impl<'a> Visit<'a> for Held<'_> {
+    fn selection<O: MemberOrder>(&mut self, selection: &'a Selection<O>) -> Result<(), CodecError> {
+        let Picks::Named(picks) = &selection.picks else {
+            return Ok(());
+        };
+        for pick in picks.as_slice() {
+            if let PickTarget::Sketch(sketch)
+            | PickTarget::SketchRegion { sketch, .. }
+            | PickTarget::SketchLoopRegion { sketch, .. } = &pick.target
+            {
+                self.reference(Reference {
+                    kind: Named::Sketch,
+                    id: sketch.as_str(),
+                })?;
+            }
+        }
+        Ok(())
+    }
+
     fn reference(&mut self, reference: Reference<'a>) -> Result<(), CodecError> {
         let Reference { kind, id } = reference;
         let (held, name) = match kind {

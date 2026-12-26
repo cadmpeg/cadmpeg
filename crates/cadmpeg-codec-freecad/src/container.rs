@@ -977,14 +977,12 @@ pub(crate) fn byte_coverage<E: EntryFacts>(
                 .or_default()
                 .push(span.span);
         }
-        logical_exact = entries.iter().all(|entry| {
-            let spans = spans_by_entry.remove(entry.name()).unwrap_or_default();
-            if entry.byte_len() == 0 {
-                spans.is_empty()
-            } else {
-                is_exact_chain(spans, Some(entry.byte_len()))
-            }
-        });
+        logical_exact = entries
+            .iter()
+            .all(|entry| match spans_by_entry.get(entry.name()) {
+                None => entry.byte_len() == 0,
+                Some(spans) => is_exact_chain(spans.iter().copied(), Some(entry.byte_len())),
+            });
     }
     let mut opaque_entries = Vec::new();
     opaque_entries.extend(named_opaque_entries);

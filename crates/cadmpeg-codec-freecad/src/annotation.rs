@@ -295,7 +295,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn rejects_noncanonical_annotation_value_roots_and_attributes() {
+    fn a_noncanonical_annotation_value_is_the_only_property_given_up() {
         fn app_annotation_document(label_text: &str, position: &str) -> String {
             format!(
                 r#"<Document SchemaVersion="4" FileVersion="1">
@@ -316,7 +316,7 @@ pub(crate) mod tests {
             format!(
                 r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="TechDraw::DrawRichAnno" name="Rich"/></Objects>
-<ObjectData Count="1"><Object name="Rich"><Properties Count="3"><Property name="AnnoText" type="App::PropertyString">{text}</Property><Property name="X" type="App::PropertyDistance"><Float value="10"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="20"/></Property></Properties></ObjectData></Document>"#
+<ObjectData Count="1"><Object name="Rich"><Properties Count="3"><Property name="AnnoText" type="App::PropertyString">{text}</Property><Property name="X" type="App::PropertyDistance"><Float value="10"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="20"/></Property></Properties></Object></ObjectData></Document>"#
             )
         }
 
@@ -354,13 +354,6 @@ pub(crate) mod tests {
                 "string list wrong direct child",
                 app_annotation_document(
                     r#"<StringList count="1"><Float value="1"/></StringList>"#,
-                    r#"<PropertyVector valueX="1" valueY="2" valueZ="3"/>"#,
-                ),
-            ),
-            (
-                "property significant text",
-                app_annotation_document(
-                    r#"prefix<StringList count="1"><String value="NOTE"/></StringList>"#,
                     r#"<PropertyVector valueX="1" valueY="2" valueZ="3"/>"#,
                 ),
             ),
@@ -413,37 +406,61 @@ pub(crate) mod tests {
             ),
         ];
         for (case, document) in documents {
-            assert!(
-                matches!(
-                    FcstdCodec.decode(
-                        &mut Cursor::new(archive(&document)),
-                        &DecodeOptions::default(),
-                    ),
-                    Err(cadmpeg_ir::DecodeFailure::Codec(
-                        cadmpeg_core::CodecError::Malformed(_)
-                    ))
-                ),
+            let result = FcstdCodec
+                .decode(
+                    &mut Cursor::new(archive(&document)),
+                    &DecodeOptions::default(),
+                )
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
+            let name = match case.split_once(' ').expect("case").0 {
+                "vector" => "Note:Position",
+                "scalar" => "Note:X",
+                "string" if case == "string uppercase attribute" => "Rich:AnnoText",
+                "format" => "Dimension:FormatSpec",
+                _ => "Note:LabelText",
+            };
+            assert_eq!(
+                crate::test_support::charged_properties(&result, "decode/record.unreadable"),
+                [name],
                 "{case}"
             );
+            assert_valid_document(result.ir());
         }
     }
 
     #[test]
-    fn rejects_incomplete_annotation_position_carriers() {
+    fn text_beside_the_value_of_a_property_is_skipped() {
+        let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="App::Annotation" name="Note"/></Objects>
+<ObjectData Count="1"><Object name="Note"><Properties Count="1"><Property name="LabelText" type="App::PropertyStringList">prefix<StringList count="1"><String value="NOTE"/></StringList></Property></Properties></Object></ObjectData></Document>"#;
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(document)),
+                &DecodeOptions::default(),
+            )
+            .expect("an annotation");
+        let (_, shown) = presentation(result.ir(), "Note");
+        assert_eq!(shown.text.as_deref(), Some("NOTE"));
+    }
+
+    #[test]
+    fn a_lone_annotation_coordinate_is_no_position() {
         let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="TechDraw::DrawViewAnnotation" name="Note"/></Objects>
 <ObjectData Count="1"><Object name="Note"><Properties Count="2">
 <Property name="Text" type="App::PropertyStringList"><StringList count="1"><String value="NOTE"/></StringList></Property>
 <Property name="X" type="App::PropertyDistance"><Float value="10"/></Property>
 </Properties></Object></ObjectData></Document>"#;
-        let message = crate::test_support::test_archive::malformed_document_message(
-            "rejects_incomplete_annotation_position_carriers",
-            document,
-        );
-        assert!(
-            message.contains("position requires both X and Y"),
-            "{message}"
-        );
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(document)),
+                &DecodeOptions::default(),
+            )
+            .expect("annotation without Y");
+        let (annotation, shown) = presentation(result.ir(), "Note");
+        assert_eq!(shown.placement, None);
+        assert_eq!(shown.text.as_deref(), Some("NOTE"));
+        assert_eq!(option(annotation, "X")["value"]["value"], 10.0);
     }
 
     #[test]
