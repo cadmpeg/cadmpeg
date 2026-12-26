@@ -84,6 +84,7 @@ impl RewriteIdentities for AttributeTarget {
 rewrite_enum!(AttributeValue, []; {
     Integer(field0),
     Float(field0),
+    Quantity {value, quantity},
     String(field0),
     Boolean(field0),
     Reference(field0),

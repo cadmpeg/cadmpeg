@@ -19,7 +19,7 @@ const FORMAT: [u8; 16] = [
 ];
 const DENSITY: f64 = 7850.0;
 
-fn text(value: &str) -> Vec<u8> {
+pub(crate) fn text(value: &str) -> Vec<u8> {
     let units: Vec<u16> = value.encode_utf16().chain([0]).collect();
     let mut bytes = 31_u32.to_le_bytes().to_vec();
     bytes.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
@@ -34,7 +34,7 @@ fn real(value: f64) -> Vec<u8> {
     bytes
 }
 
-fn property_set(properties: &[(u32, Vec<u8>)]) -> Vec<u8> {
+pub(crate) fn property_set(properties: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let mut entries = Vec::new();
     let mut values = Vec::new();
     let first = 8 + 8 * properties.len();
