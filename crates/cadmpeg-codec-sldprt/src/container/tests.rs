@@ -899,7 +899,8 @@ fn a_wrapped_compound_stream_joins_its_frames_in_order() {
 #[test]
 fn a_wrapped_compound_stream_with_an_unreadable_later_frame_is_not_read_in_part() {
     let partition = parasolid_with_body("partition body", "SCH_SW_33103_11000", &triangle_body());
-    let whole = crate::test_support::container::scan(&wrapped_compound(&[&partition], &[0; 8]));
+    let source = wrapped_compound(&[&partition], &[0; 8]);
+    let whole = crate::test_support::container::scan(&source);
     assert_eq!(whole.compound_streams[0].ps_streams.len(), 1);
     // A second frame that declares four bytes and holds no zlib member.
     let mut broken = Vec::new();
@@ -909,7 +910,8 @@ fn a_wrapped_compound_stream_with_an_unreadable_later_frame_is_not_read_in_part(
     // One that runs past the stream.
     let past = [4_u32.to_le_bytes(), 9_000_u32.to_le_bytes()].concat();
     for tail in [broken, past] {
-        let scan = crate::test_support::container::scan(&wrapped_compound(&[&partition], &tail));
+        let source = wrapped_compound(&[&partition], &tail);
+        let scan = crate::test_support::container::scan(&source);
         let [stream] = scan.compound_streams.as_slice() else {
             panic!("one CFB stream");
         };
