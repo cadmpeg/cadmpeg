@@ -196,8 +196,14 @@ pub(super) fn transfer_and_record_scanned_geometry(
         transfer_active_datum_cylinders(ctx, scan, ir, annotations, source_carriers)?;
     let circular_sweep_cylinder_count =
         transfer_circular_sweep_cylinders(ctx, scan, ir, annotations, source_carriers)?;
-    let positional_cylinders =
-        transfer_positional_cylinders(ctx, scan, ir, annotations, source_carriers)?;
+    let positional_cylinders = transfer_positional_cylinders(
+        ctx,
+        scan,
+        ir,
+        annotations,
+        transfer_losses,
+        source_carriers,
+    )?;
     let positional_cone_count =
         transfer_positional_cones(ctx, scan, ir, annotations, source_carriers)?;
     let _periodic_twin_surface_count = transfer_periodic_twin_surfaces(

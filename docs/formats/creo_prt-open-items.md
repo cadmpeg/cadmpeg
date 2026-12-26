@@ -410,7 +410,7 @@ nonzero finite endpoints or complete cap charts are promoted.
 
 **Question.** Where does a positional `srf_array` row with a packed `c0..df XX YY` `geom_id` begin when it follows a row body without a row-close `e3`?
 
-**Known.** `creo_prt.md` §3 defines the packed tier of `geom_id`, `feat_id`, and `next_geom_ptr`. The positional scan finds a row from its type byte and reads the identifier backwards. The decoder reads each payload twice: with the one- and two-byte tiers, and with the packed tier where it applies. In the packed reading, a positional packed `geom_id` lies inside a counted frame, starts at the frame start or after an `e3` byte, and no one- or two-byte identifier that ends at the same type byte starts at such a position. A packed field ends before the next frame label and before its namespace end, and its two value bytes hold no `e3` and start no named-record header. A positional `feat_id` whose packed reading is not followed by valid discriminators, and a named field or a positional `feat_id` or `next_geom_ptr` with no packed reading, take the one- or two-byte reading, which reads a lone `c0..ff` byte as its own value. The payload keeps the packed reading when, with every boundary type and with boundary types `00` and `06`, it keeps at least as many rows as the one- and two-byte reading in every counted frame and outside the frames. Otherwise the payload keeps the one- and two-byte reading, and a named datum plane reads its identifiers as reference identifiers. `geometry.surface-row-packed-reading` counts, per frame and outside the frames, the kept rows of the one- and two-byte reading that the packed reading replaces, and `geometry.surface-row-compact-reading` counts the kept rows of the packed reading that the one- and two-byte reading replaces.
+**Known.** `creo_prt.md` §3 defines the packed tier of `geom_id`, `feat_id`, and `next_geom_ptr`. The positional scan finds a row from its type byte and reads the identifier backwards. The decoder reads each payload twice: with the one- and two-byte tiers, and with the packed tier where it applies. In the packed reading, a positional packed `geom_id` lies inside a counted frame, starts at the frame start or after an `e3` byte, and no one- or two-byte identifier that ends at the same type byte starts at such a position. A packed field ends before the next frame label and before its namespace end, and its two value bytes hold no `e3` and start no named-record header. Such a header has a complete name and its null terminator; a packed value can end in `e0`. A positional `feat_id` whose packed reading is not followed by valid discriminators, and a named field or a positional `feat_id` or `next_geom_ptr` with no packed reading, take the one- or two-byte reading, which reads a lone `c0..ff` byte as its own value. The payload keeps the packed reading when, with every boundary type and with boundary types `00` and `06`, it keeps at least as many rows as the one- and two-byte reading in every counted frame and outside the frames. Otherwise the payload keeps the one- and two-byte reading, and a named datum plane reads its identifiers as reference identifiers. `geometry.surface-row-packed-reading` counts, per frame and outside the frames, the kept rows of the one- and two-byte reading that the packed reading replaces, and `geometry.surface-row-compact-reading` counts the kept rows of the packed reading that the one- and two-byte reading replaces.
 
 **Need.** A row-body grammar that bounds every body, so that each row start is known before its identifier is read.
 
@@ -687,9 +687,10 @@ stored envelope?
   complete field admission (`geometry.plane-angular-frame-unresolved`).
 - Angular endpoint bodies contain full-width subunit literals whose signed
   ownership is unresolved (`geometry.angular-endpoint-literal-unresolved`).
-- Rotation-cylinder records carry a complete signed frame and radius that
-  disagree with the stored bounded envelope
-  (`geometry.cylinder-rotation-envelope-unresolved`).
+- Rotation-cylinder records can have a frame and radius whose patch conflicts
+  with the stored bounded envelope (`geometry.cylinder-rotation-envelope-unresolved`).
+  The complete-row production resolves rows whose per-layout scalar lanes
+  misread the frame. One-point outlines remain the subject of GS-4065E.
 
 **Need.** Controlled saves varying only the plane orientation, endpoint angle,
 or cylinder axis sign and comparing the local-system slots, endpoint scalar
@@ -704,7 +705,9 @@ fields select a unique circle parameter interval on a revolution face?
 **Known.** Unresolved cylinder rows fail the agreeing rotation-field,
 positive-radius, and bounded-envelope gate
 (`geometry.revolution-carrier-unresolved`), leaving their source records
-native. On revolution faces, boundary curves can have no unique circle interval
+native. The complete-row production reads the limits, outline, frame, origin,
+and radius in one scalar lane. Unread cylinder tokens remain in GS-4065F.
+On revolution faces, boundary curves can have no unique circle interval
 inside the stored revolution domains
 (`geometry.revolution-boundary-interval-unresolved`).
 
@@ -743,6 +746,38 @@ transfers no reference ellipses from it.
 **Need.** Save a model containing an elliptical reference curve with its flip
 state reversed between saves, and compare the bytes immediately preceding the
 ellipse frame in `MdlRefInfo`.
+
+### GS-4065E. One-point cylinder outlines
+
+**Question.** What does a cylinder outline whose two XYZ corners are equal store?
+
+**Known.** `creo_prt.md` §3.2 "A cylinder row of the model surface arrays also"
+reads the ten envelope slots and the following frame and radius in one scalar
+lane. Two identical corners state no patch extent. A half-turn row admits its
+stored frame and radius under the
+`geometry.cylinder-point-outline-assumed` assumption. The point can lie off
+the cylinder axis and off the cylinder. Other one-point rows store angular
+spans of pi/4 or pi/8; their frames have no outline confirmation.
+
+**Need.** Save a drilled hole with its hidden construction rows. Change the
+hole diameter, entry plane, depth, and angular span separately. Compare each
+one-point outline with the visible bore outline and the boundary charts.
+
+### GS-4065F. Unread tokens in complete cylinder rows
+
+**Question.** Which values do the remaining scalar forms store in complete
+cylinder rows?
+
+**Known.** `creo_prt.md` §3.2 "A cylinder row of the model surface arrays also"
+defines one scalar lane for limits, outline, frame, origin, and radius. Tokens
+`07`, `09`, `0a`, `0c`, `17`, `ee`, and the fourth form of each grouped lattice
+have no reading in this production. A repeat stays within its enclosing slot
+run. Other scalar lanes assign values to some of these prefixes; the cylinder
+lane has no independent confirmation of those values.
+
+**Need.** Save one cylinder with a known radius, origin, and tilted axis.
+Change one component at a time until each unread form occurs. Compare the
+complete scalar images and patch outlines between saves.
 
 ## 3. Section solving and feature placement
 
