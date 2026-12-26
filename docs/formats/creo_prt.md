@@ -2471,6 +2471,63 @@ Plane row bodies contain envelope/domain data, `local_sys f9 04 03`, and a row/t
 The next `srf_array` row of any surface family bounds the plane row. Compound
 closes after that row do not terminate the plane envelope or local-system body.
 
+A complete positional plane row stores two scalar groups. The first group has
+exactly ten finite slots: `u0, v0, u1, v1`, XYZ minima, and XYZ maxima. An
+optional `f7 <nonzero-canonical-reference>` follows these slots. The reference
+occupies no scalar slot. An `e3` closes the envelope. The second group has
+exactly twelve finite slots: a row-major 3x3 rotation and its XYZ origin.
+Its field ends with `e3`, `e1 e3`, `e1 f7 <nonzero-canonical-reference> e3`,
+or `e1 e1` before an `e3` or a named record. Scalar payload bytes retain their
+full width when they contain a control-byte value.
+
+The first positional instance can instead store
+`e0 00 "srf_prim_ptr(plane)" 00 e3 e0 02 "local_sys" 00 f9 04 03`
+between its envelope slots and its frame slots. The frame then ends with
+`f1 f7 <nonzero-canonical-reference> e3`.
+
+The complete row uses the following scalar tokens in both groups:
+
+| Token | Value |
+| --- | --- |
+| `04` | Largest binary64 value below one |
+| `0d`, `0e`, `0f`, `10`, `18` | 0.25, 0.5, 1, -1, 0 |
+| `19..31` | Positive five-head lattice |
+| `32..4a` | Negative five-head lattice |
+| `4b..a3`, `a5..df` | Signed DICT high word and six payload bytes (§2.3) |
+| `e4`, `e5`, `e6` | Previous value one, two, or three times |
+| `e7 <count>` | Previous value a positive canonical compact count of times |
+
+For a lattice head, divide its distance from `19` or `32` by five. The quotient
+adds to the first IEEE byte, `3c` or `bc`. Remainder zero reads seven payload
+bytes. Remainder one reads two bytes and repeats the second through the end of
+the IEEE image. Remainders two, three, and four read two, three, and six bytes;
+the remaining IEEE bytes are zero. The image is big-endian binary64. Thus `41`
+stores `bf <tail7>` and `28` stores `3f <tail7>` in this complete row grammar.
+A leading `0e` is the first parameter bound. Each repeat has a preceding value
+in its own group and ends within that group.
+
+The matrix columns are unit vectors and are mutually orthogonal within
+`1e-9`; `(U × V) · N` differs from one by at most `1e-9`. Column zero is the
+first parameter direction, column one is the second, and column two is the
+plane normal. Mapping the four rectangle corners through the frame reproduces
+the stored XYZ minima and maxima within `1e-9 * max(1, |stored|)` per coordinate.
+The frame origin places the plane and defines the chart origin. The face
+outward normal is column two for row orientation `01` and its opposite for `f6`.
+
+Boundary types `06` and `f6` also permit a point box: all three stored minima
+equal their corresponding maxima, independently of the mapped rectangle.
+The frame origin places this plane. The point box supplies no plane offset.
+A complete row keeps its envelope values through literal reconciliation.
+A competing complete chart must agree with this chart or fail the envelope
+check. Different complete charts that pass the check leave the plane unknown
+with `geometry.plane-angular-frame-unresolved`. For a point box, different
+complete frame readings also leave the plane unknown. An unresolved angular
+sign group retains the same refusal. Topology recovery does not replace a
+plane refused for conflicting complete row readings.
+
+The following envelope-only productions apply to rows without a complete
+admitted envelope and rotation pair.
+
 A standard positional envelope is exactly ten contiguous scalar slots: four
 two-dimensional domain bounds followed by two model-space corner triples. A
 leading-compact envelope is `0e` followed by exactly nine contiguous scalar

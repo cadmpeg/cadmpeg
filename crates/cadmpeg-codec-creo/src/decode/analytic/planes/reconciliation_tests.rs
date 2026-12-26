@@ -1016,3 +1016,35 @@ fn fc05_strict_cap_pair_accepts_a_reference_frame_when_tangency_improves() {
 }
 
 mod branch_witnesses;
+
+#[test]
+fn stored_complete_row_chart_places_a_point_box_and_conflict_blocks_outline_recovery() {
+    let mut scan = framed_plane_scan(
+        [[Some(0.0); 3]; 2],
+        [Some(true); 3],
+        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 3.0, 4.0, 8.0].map(Some),
+        crate::scalar::PlaneSupportFrameLayout::RotationColumns,
+    );
+    let system = scan.planes.local_systems.first_mut().expect("one system");
+    system.classification = LocalSystemClassification::StoredRow;
+    let placed = super::placed_plane_surfaces(&scan).expect("stored chart");
+    let plane = placed.get(&42).expect("stored plane");
+    assert_eq!(plane.plane.origin, [3.0, 4.0, 8.0]);
+    assert_eq!(plane.plane.normal, [0.0, 0.0, 1.0]);
+    assert_eq!(plane.u_axis, [1.0, 0.0, 0.0]);
+
+    let system = scan.planes.local_systems.first_mut().expect("one system");
+    system.classification = LocalSystemClassification::ConflictingRow;
+    system.slots = [None; 12];
+    system.layout = None;
+    scan.planes.outlines.push(OutlinePlane {
+        surface_id: 42,
+        origin: [0.0; 3],
+        normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
+        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        offset: 20,
+    });
+    assert!(!plane_candidates(&scan)
+        .expect("conflicting chart")
+        .contains_key(&42));
+}
