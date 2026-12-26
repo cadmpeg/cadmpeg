@@ -315,6 +315,45 @@ fn project_history(
             members: unplaced,
         });
     }
+    let mut folders = BTreeMap::<_, BTreeSet<_>>::new();
+    for block in &reads.sketches.blocks {
+        let Some(folder) = &block.folder else {
+            continue;
+        };
+        ctx.charge_entities(1, "project Inventor v11 sketch block feature")?;
+        folders
+            .entry(folder)
+            .or_default()
+            .insert(Member::Feature(block.owner.clone()));
+        ir.design.features.push(Feature {
+            unstated: None,
+            id: block.owner.clone(),
+            name: block.name.clone(),
+            suppressed: None,
+            definition: FeatureDefinition {
+                operation: FeatureOperation::Sketch(block.id.clone()),
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            native_ref: native_record_id(block.native_ref.clone()),
+        });
+    }
+    for (folder, members) in folders {
+        ctx.charge_entities(1, "project Inventor v11 sketch block folder")?;
+        let id = ContainerId::mint(format!("inventor:document:group#{}", folder.key))
+            .map_err(CodecError::malformed)?;
+        roots.push(id.clone());
+        ir.design.containers.push(Container::Unordered {
+            name: folder.name.clone(),
+            id,
+            kind: UnorderedKind::Group,
+            members,
+        });
+    }
     for node in ordered {
         ctx.charge_entities(1, "project Inventor v11 feature")?;
         if matches!(&node.kind, NodeKind::WorkPlane(Some(plane)) if !plane.is_orthonormal(&ir.tolerances))

@@ -3,6 +3,7 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::{
@@ -10,9 +11,9 @@ use cadmpeg_ir::pmi::{
     TextAnchor, TextStyle, VerticalAnchor,
 };
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveLength};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 
-use super::{AnnotationKind, AnnotationRecord, TextDotRecord};
+use super::{AnnotationArrowRecord, AnnotationKind, AnnotationRecord, TextDotRecord};
 use crate::history::v11::options::Options;
 use crate::rich_text;
 use crate::settings::Plane;
@@ -21,6 +22,9 @@ use crate::views::layouts::{Layouts, Space};
 pub(crate) struct Note {
     pub(crate) source_order: usize,
     pub(crate) annotation: PmiAnnotation,
+    /// The line the annotation draws in model space, which no 2D member of its
+    /// presentation can hold.
+    pub(crate) stroke: Option<NurbsCurve>,
     pub(crate) unstated: Vec<&'static str>,
 }
 
@@ -118,6 +122,39 @@ impl Source<'_> {
         Ok(note)
     }
 
+    /// An arrow is a leader whose tip is its head. On a page its path lies in
+    /// the sheet. In model space it lies in no stated plane, so the leader
+    /// stands at its tip and draws a line from tail to head.
+    pub(super) fn arrow(&self, record: &AnnotationArrowRecord) -> Result<Note, CodecError> {
+        let mut unstated = Vec::new();
+        let [tail, head] = [record.tail, record.head].map(|point| point.map(FiniteReal::get));
+        let mut path = Vec::new();
+        let mut stroke = None;
+        let placement = match self.space {
+            Space::Model => {
+                stroke = segment(tail, head)?;
+                FinitePoint3::new(Point3::from(head)).map(Placement::Point)
+            }
+            Space::Page(viewport) => self.layouts.on_page(viewport, [head[0], head[1]]),
+            Space::Unknown => None,
+        };
+        match &placement {
+            None => unstated.push("its placement"),
+            Some(_) if head == tail => unstated.push("its direction"),
+            Some(Placement::Drawing { .. }) => path.extend(
+                [head, tail]
+                    .into_iter()
+                    .filter_map(|point| FiniteVector::new([point[0], point[1]])),
+            ),
+            Some(_) => {}
+        }
+        let mut presentation = Presentation::new(None, placement, Vec::new());
+        presentation.form = Some(PresentationForm::Leader { path });
+        let mut note = self.note(&record.id, presentation, unstated)?;
+        note.stroke = stroke;
+        Ok(note)
+    }
+
     fn note(
         &self,
         record: &str,
@@ -135,9 +172,29 @@ impl Source<'_> {
         Ok(Note {
             source_order: self.order,
             annotation,
+            stroke: None,
             unstated,
         })
     }
+}
+
+/// The line from `tail` to `head` over its length, or nothing where the two
+/// are one point.
+fn segment(tail: [f64; 3], head: [f64; 3]) -> Result<Option<NurbsCurve>, CodecError> {
+    let [tail, head] = [tail, head].map(Point3::from);
+    let length = tail.distance(head);
+    if length == 0.0 {
+        return Ok(None);
+    }
+    NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, length, length],
+        vec![tail, head],
+        None,
+        false,
+    )
+    .map(Some)
+    .map_err(|error| CodecError::malformed(error.to_string()))
 }
 
 fn text(plain: Option<String>, unstated: &mut Vec<&'static str>) -> Option<String> {

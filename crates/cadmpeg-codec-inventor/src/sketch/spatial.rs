@@ -44,6 +44,10 @@ pub(crate) const FIXED_TYPE: [u8; 16] = [
     0x1c, 0x0e, 0x24, 0x4f, 0xd9, 0x45, 0xb8, 0xfa, 0xb2, 0x3a, 0xd5, 0xaf, 0x63, 0xdb, 0x21, 0xa5,
 ];
 
+pub(crate) const CENTER_POINT_TYPE: [u8; 16] = [
+    0x05, 0xc5, 0x74, 0x25, 0x39, 0x45, 0x68, 0xb8, 0x3e, 0xf5, 0xd1, 0xb5, 0x0c, 0x90, 0x88, 0x1b,
+];
+
 pub(crate) const POINT_TYPE: [u8; 16] = crate::feature::WORK_POINT_TYPE;
 
 pub(crate) const LINE_TYPE: [u8; 16] = crate::feature::WORK_AXIS_TYPE;
@@ -115,6 +119,7 @@ impl RecordPayload for ArcPayload {
 pub(crate) enum ConstraintKind {
     PointOnCurve,
     Fixed,
+    CenterPoint,
 }
 
 /// A spatial sketch relation with the plain envelope.
@@ -430,11 +435,13 @@ pub(crate) fn inventory(
                             )
                         })
                     }
-                    POINT_ON_CURVE_TYPE | FIXED_TYPE => {
+                    POINT_ON_CURVE_TYPE | FIXED_TYPE | CENTER_POINT_TYPE => {
                         let kind = if member.type_id == POINT_ON_CURVE_TYPE {
                             ConstraintKind::PointOnCurve
-                        } else {
+                        } else if member.type_id == FIXED_TYPE {
                             ConstraintKind::Fixed
+                        } else {
+                            ConstraintKind::CenterPoint
                         };
                         parse_constraint(member.payload, version, kind).and_then(|payload| {
                             push_record(
