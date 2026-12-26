@@ -34,7 +34,6 @@ use cadmpeg_f3d_native::records::topology::construction::{
 use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, ParameterId};
 use cadmpeg_ir::design::names::{NameKind, NativeNameValue, TopoName};
@@ -2477,7 +2476,7 @@ impl ScopeMeta {
 
 impl<'a> ScopeStates<'a> {
     fn build(
-        base: &'a BaseGeometry<'a>,
+        base: &'a BaseGeometry<'_>,
         scopes: &[cadmpeg_ir::design::scope::DesignScope],
         evals: &'a [cadmpeg_ir::design::evaluation::Evaluation],
         scope_def: &ProductDefinitionId,
@@ -2494,7 +2493,7 @@ impl<'a> ScopeStates<'a> {
     }
 
     fn build_with_workers(
-        base: &'a BaseGeometry<'a>,
+        base: &'a BaseGeometry<'_>,
         scopes: &[cadmpeg_ir::design::scope::DesignScope],
         evals: &'a [cadmpeg_ir::design::evaluation::Evaluation],
         scope_def: &ProductDefinitionId,
@@ -2557,78 +2556,32 @@ impl<'a> ScopeStates<'a> {
             }
         }
 
-        let eval_by_id: FastMap<&str, usize> = scope_evals
+        let limits = cadmpeg_core::decode::ResourceLimits::default();
+        let mut chains = cadmpeg_ir::design::edit::state_view::StateChains::new(
+            scope_evals.iter().copied(),
+            scope
+                .current
+                .iter()
+                .map(|state| (&scope.definition, &state.at, &state.at)),
+        );
+        let starts = scope_evals
             .iter()
             .enumerate()
-            .map(|(idx, eval)| (eval.id.as_str(), idx))
-            .collect();
-        let parent: Vec<Option<usize>> = scope_evals
-            .iter()
-            .map(|eval| {
-                eval.content
-                    .as_ref()
-                    .and_then(|content| match &content.base {
-                        StateBase::Evaluation(base_id) => eval_by_id.get(base_id.as_str()).copied(),
-                        _ => None,
-                    })
-            })
-            .collect();
-        let mut visit_state = vec![0u8; scope_evals.len()];
-        let mut resolvable = vec![false; scope_evals.len()];
-        let mut order = Vec::with_capacity(scope_evals.len());
-        let mut stack = Vec::new();
-        for start in 0..scope_evals.len() {
-            if !matches!(scope_evals[start].of, Evaluated::State(_)) || visit_state[start] != 0 {
-                continue;
-            }
-            stack.push((start, false));
-            while let Some((idx, expanded)) = stack.pop() {
-                if expanded {
-                    if visit_state[idx] == 1 {
-                        let can_resolve = match &scope_evals[idx].content {
-                            Some(content) => match &content.base {
-                                StateBase::Empty | StateBase::Current(_) => true,
-                                StateBase::Evaluation(_) => {
-                                    parent[idx].is_some_and(|p| resolvable[p])
-                                }
-                            },
-                            None => false,
-                        };
-                        resolvable[idx] = can_resolve;
-                        visit_state[idx] = 2;
-                        if can_resolve {
-                            order.push(idx);
-                        }
-                    }
-                    continue;
-                }
-                if visit_state[idx] != 0 {
-                    continue;
-                }
-                visit_state[idx] = 1;
-                stack.push((idx, true));
-                if let Some(p) = parent[idx] {
-                    if visit_state[p] == 0 {
-                        stack.push((p, false));
-                    }
-                }
-            }
-        }
+            .filter_map(|(idx, eval)| matches!(eval.of, Evaluated::State(_)).then_some(idx));
+        let order = chains.bottom_up(starts, &limits);
         let mut remaining_uses = vec![0usize; scope_evals.len()];
-        for &idx in &order {
-            if let Some(p) = parent[idx] {
+        for &(_, base, _) in &order {
+            if let Some(p) = base {
                 remaining_uses[p] += 1;
             }
         }
         let mut resolved_evals: Vec<Option<LiveState>> = vec![None; scope_evals.len()];
-        for idx in order {
+        for (idx, base, root) in order {
             let Some(content) = &scope_evals[idx].content else {
                 continue;
             };
-            let base_state = match &content.base {
-                StateBase::Empty => Some(LiveState::default()),
-                StateBase::Current(pos) => extents.get(&PosKey::of(pos)).cloned(),
-                StateBase::Evaluation(_) => parent[idx].and_then(|bidx| {
+            let base_state = match base {
+                Some(bidx) => {
                     remaining_uses[bidx] -= 1;
                     let want_output = matches!(scope_evals[bidx].of, Evaluated::State(_));
                     if remaining_uses[bidx] == 0 && !want_output {
@@ -2636,7 +2589,11 @@ impl<'a> ScopeStates<'a> {
                     } else {
                         resolved_evals[bidx].clone()
                     }
-                }),
+                }
+                None => match root {
+                    Some(at) => extents.get(&PosKey::of(at)).cloned(),
+                    None => Some(LiveState::default()),
+                },
             };
             let Some(mut live) = base_state else {
                 continue;

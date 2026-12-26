@@ -138,3 +138,28 @@ fn a_state_that_leads_to_a_cycle_counts_the_cycle_in_its_depth() {
         StateResolutionError::Cycle(id("evaluation", 0))
     );
 }
+
+#[test]
+fn bottom_up_orders_bases_first_uses_first_id_wins_and_caps_depth() {
+    let dup = id::<crate::design::ids::EvaluationId>("evaluation", 10);
+    let mut first = state(10, StateBase::Empty);
+    first.id = dup.clone();
+    let mut second = state(11, StateBase::Empty);
+    second.id = dup.clone();
+    let child = state(12, StateBase::Evaluation(dup));
+    let cyc_a = state(20, StateBase::Evaluation(id("evaluation", 21)));
+    let cyc_b = state(21, StateBase::Evaluation(id("evaluation", 20)));
+    let evaluations = [first, second, child, cyc_a, cyc_b];
+
+    let mut chains = StateChains::<()>::new(&evaluations, []);
+    let limits = ResourceLimits::default();
+    let order = chains.bottom_up([2, 3, 4], &limits);
+    assert_eq!(order, [(0, None, None), (2, Some(0), None)]);
+
+    let tight = ResourceLimits {
+        max_state_chain_depth: 1,
+        ..ResourceLimits::default()
+    };
+    let mut chains = StateChains::<()>::new(&evaluations, []);
+    assert!(chains.bottom_up([2], &tight).is_empty());
+}
