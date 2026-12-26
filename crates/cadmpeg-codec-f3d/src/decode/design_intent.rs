@@ -1913,6 +1913,26 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_construction_operand_groups,
         &group_places.limits,
     );
+    let other_components = crate::history::extrude_target::other_component::Inputs {
+        sketches: &sketches.planar,
+        groups: &design.design_construction_operand_groups,
+        places: &group_places.limits,
+        withdrawn: &withdrawn,
+        naming_spaces: &prereqs.design_component_naming_spaces,
+        scopes: &design.design_parameter_scopes,
+        timelines,
+        histories: &design.asm_histories,
+        scope_histories: &scope_histories,
+        linear_tolerance: geometry.tolerances.linear.get(),
+        angular_tolerance: geometry.tolerances.angular.get(),
+    };
+    let profile_faces = crate::history::extrude_target::other_component::profile::bind(
+        &mut extrusions,
+        &mut design.design_face_operands,
+        &group_places.recipe_profiles,
+        &other_components,
+        &mut losses,
+    )?;
     let mut limits = crate::history::extrude_target::Inputs {
         groups: &design.design_construction_operand_groups,
         places: &group_places.limits,
@@ -1978,19 +1998,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let limit_faces = crate::history::extrude_target::other_component::bind(
         &extrusions,
         &mut design.design_face_operands,
-        &crate::history::extrude_target::other_component::Inputs {
-            sketches: &sketches.planar,
-            groups: &design.design_construction_operand_groups,
-            places: &group_places.limits,
-            withdrawn: &withdrawn,
-            naming_spaces: &prereqs.design_component_naming_spaces,
-            scopes: &design.design_parameter_scopes,
-            timelines,
-            histories: &design.asm_histories,
-            scope_histories: &scope_histories,
-            linear_tolerance: geometry.tolerances.linear.get(),
-            angular_tolerance: geometry.tolerances.angular.get(),
-        },
+        &other_components,
     )?;
     let opposed_normals = crate::history::extrude_target::opposed_normal::read(
         scan,
@@ -2044,7 +2052,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         placements: &design.design_sketch_placements,
     };
     crate::design::decode::operands::native_profiles::charge_native_profiles(
-        &extrusions,
+        extrusions.iter().filter(|extrusion| {
+            !profile_faces
+                .iter()
+                .any(|(id, _)| *id == extrusion.scope.id)
+        }),
         &member_records,
         &mut losses,
     );
@@ -2075,6 +2087,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     crate::history::extrude_target::other_component::state(
         &mut design.design_parameter_scopes,
         limit_faces,
+    );
+    crate::history::extrude_target::other_component::profile::state(
+        &mut design.design_parameter_scopes,
+        profile_faces,
     );
     crate::history::extrude_target::opposed_normal::state(
         &mut design.design_parameter_scopes,
@@ -2302,19 +2318,21 @@ fn settle_companion_payloads(
         &bounds,
         followers,
     );
-    for (stream, count) in
+    for (stream, passing) in
         companions::companions_past_a_parameter(&design.design_parameter_companions, &bounds)
     {
-        losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note(format!(
-            "{count} parameter companion(s) in {stream} keep the records after a parameter with the null owner in their payload (f3d-open-items.md DR-4322)."
-        )));
+        losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note_records(
+            &passing,
+            &format!("parameter companion(s) in {stream} keep the records after a parameter with the null owner in their payload (f3d-open-items.md DR-4322)."),
+        ));
     }
-    for (stream, count) in
+    for (stream, passing) in
         companions::companions_past_a_position(&design.design_parameter_companions, &bounds)
     {
-        losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note(format!(
-            "{count} parameter companion(s) in {stream} keep a Position scope without ordered references and the records after it in their payload (f3d-open-items.md DR-4471)."
-        )));
+        losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note_records(
+            &passing,
+            &format!("parameter companion(s) in {stream} keep a Position scope without ordered references and the records after it in their payload (f3d-open-items.md DR-4471)."),
+        ));
     }
 }
 

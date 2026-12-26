@@ -11,7 +11,7 @@ use cadmpeg_ir::design::options::{
     BodyForm, NativeOption, NativeOptions, Targets, Thickness, ThinWall, WallSide,
 };
 use cadmpeg_ir::design::selection::OrderedSelection;
-use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, PositiveLength};
 
 use super::body::{names_bodies, output, Source, MM_PER_CM, TARGET_BODIES};
@@ -163,6 +163,14 @@ pub(super) fn sweep(
         .is_some_and(|extent| extent.along.is_none() || extent.against.is_none())
     {
         source.unstated("a fraction of the guide rail");
+    }
+    if let Some([_, _, twist, taper]) = turn {
+        for ((value, record), operand) in [(twist, "twist angle"), (taper, "taper angle")] {
+            if value.get() == 0.0 {
+                let parameter = source.owner(record, &ValueKind::Quantity(Quantity::ANGLE));
+                source.charge_zero(parameter, operand);
+            }
+        }
     }
     let angle = |(value, record): Lane, source: &Source<'_>| {
         let value = value.get();

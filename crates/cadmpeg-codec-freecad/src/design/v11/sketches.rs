@@ -195,6 +195,11 @@ impl Targets {
         }
     }
 
+    pub(super) fn container(&self, object: &str) -> Option<&ContainerId> {
+        let (feature, _) = self.features.get(object)?;
+        self.order.get(feature).map(|(container, _)| container)
+    }
+
     pub(super) fn origin(&self, object: &str) -> Option<&PickTarget> {
         self.origins.get(object)
     }
@@ -2108,7 +2113,7 @@ fn support(
         )
     };
     let unproven = if attached_geometry::needs_geometry(mode) {
-        match attached_geometry::roles(scope, attached, links, mode)
+        match attached_geometry::roles(scope, targets, attached, links, mode)
             .and_then(|roles| proven_inputs(scope, targets, attached, links, roles, losses))
         {
             Ok(inputs) => return inputs,
@@ -2271,7 +2276,7 @@ fn proven_inputs(
                 .ok_or("a role has no reference")?;
             Ok(ConstructionInput {
                 role: Some(InputRole {
-                    subject: Subject::Whole,
+                    subject: role.subject,
                     relation: role.relation,
                 }),
                 reference: Some(InputReference::Picks(selection.clone())),
