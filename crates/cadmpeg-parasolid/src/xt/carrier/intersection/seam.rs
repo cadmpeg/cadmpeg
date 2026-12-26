@@ -25,6 +25,13 @@ pub(crate) struct ArcEnd {
     pub(crate) allowance: f64,
 }
 
+/// One end of a trimmed curve on a chart, and the chart parameter it states.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TrimLimit {
+    pub(crate) end: ArcEnd,
+    pub(crate) parameter: f64,
+}
+
 pub(crate) fn curve_arcs(
     graph: &Graph,
     reversed_curves: &BTreeSet<u32>,
@@ -143,20 +150,89 @@ pub(crate) fn move_seam(
             parameter >= start || parameter <= end
         }
     };
-    let clearance = |parameter: f64| {
-        arcs.iter()
-            .flatten()
+    let limits = arcs.iter().flatten().copied().collect::<Vec<_>>();
+    let seam = clearest_node(&parameters, &limits, |parameter| {
+        !arcs.iter().any(|arc| covers(arc, parameter))
+    })?;
+    rotated(curve, seam)
+}
+
+/// The inner node of a closed chart that `admits` holds for and that is
+/// farthest in parameter from each of `limits`.
+fn clearest_node(
+    parameters: &[f64],
+    limits: &[f64],
+    admits: impl Fn(f64) -> bool,
+) -> Option<usize> {
+    let period = parameters.last()? - parameters.first()?;
+    let clearance = |node: usize| {
+        limits
+            .iter()
             .map(|&limit| {
-                let apart = (parameter - limit).rem_euclid(period);
+                let apart = (parameters[node] - limit).rem_euclid(period);
                 apart.min(period - apart)
             })
             .fold(period, f64::min)
     };
-    let seam = (1..points.len() - 1)
-        .filter(|&node| !arcs.iter().any(|arc| covers(arc, parameters[node])))
-        .max_by(|&left, &right| {
-            clearance(parameters[left]).total_cmp(&clearance(parameters[right]))
-        })?;
+    (1..parameters.len() - 1)
+        .filter(|&node| admits(parameters[node]))
+        .max_by(|&left, &right| clearance(left).total_cmp(&clearance(right)))
+}
+
+/// `curve` from a start at which the parameters that its trimmed curves state
+/// all lie in its interval, when one of them lies past its end. `limits` holds
+/// the ends of the trimmed curves, and `arcs` the edges without one. `None` when
+/// no chart point is such a start, or when one of those edges ends at the start
+/// that the chart has: it can read the whole chart.
+///
+/// The chart can still have chord lengths as its parameters here, so the point
+/// of an end gives its place, and its parameter only the turn.
+pub(crate) fn move_seam_to_trims(
+    curve: &IntersectionCurve,
+    limits: &[TrimLimit],
+    arcs: &[[ArcEnd; 2]],
+) -> Option<IntersectionCurve> {
+    if !is_closed(curve) {
+        return None;
+    }
+    let points = curve.samples.points();
+    let parameters = curve.samples.parameters();
+    let fit = curve.fit_tolerance.map_or(0.0, FitTolerance::get);
+    let [low, high] = curve.samples.parameter_range();
+    let period = high - low;
+    if period <= 0.0 {
+        return None;
+    }
+    let [start, _] = curve.samples.endpoints();
+    if arcs
+        .iter()
+        .flatten()
+        .any(|end| start.distance(end.position) <= end.allowance.max(fit))
+    {
+        return None;
+    }
+    let (mut first_turn, mut second_turn) = (Vec::new(), Vec::new());
+    for limit in limits {
+        let place = parameter_on(&points, &parameters, limit.end, fit)?;
+        let turn = ((limit.parameter - place) / period).round();
+        if turn == 0.0 {
+            first_turn.push(place);
+        } else if turn == 1.0 && place == low {
+            first_turn.push(high);
+        } else if turn == 1.0 {
+            second_turn.push(place);
+        } else {
+            return None;
+        }
+    }
+    if second_turn.is_empty() {
+        return None;
+    }
+    let places = [&first_turn[..], &second_turn].concat();
+    let seam = clearest_node(&parameters, &places, |parameter| {
+        first_turn.iter().all(|&place| parameter <= place)
+            && second_turn.iter().all(|&place| parameter >= place)
+    })?;
     rotated(curve, seam)
 }
 
@@ -171,6 +247,7 @@ fn rotated(curve: &IntersectionCurve, seam: usize) -> Option<IntersectionCurve> 
     };
     Some(IntersectionCurve {
         samples,
+        point_chart: curve.point_chart.clone().map(|chart| chart.read_from(seam)),
         support_uv: rotate(&curve.support_uv),
         ext_support_uv: rotate(&curve.ext_support_uv),
         ..curve.clone()

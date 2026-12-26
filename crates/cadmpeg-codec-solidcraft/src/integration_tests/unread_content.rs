@@ -141,3 +141,63 @@ fn a_document_read_below_design_depth_holds_its_design_unread() {
         [ArenaClass::Design].into()
     );
 }
+
+#[test]
+fn timeline_groups_and_color_counter_decode_cleanly_and_flag_unrepresented_entries() {
+    use cadmpeg_ir::design::container::{Container, Folder};
+
+    let mut document = box_document("solidcraft/87");
+    document["next_component_color_index"] = json!(3);
+    document["timeline_groups"] = json!([
+        {"id": 10, "name": "Body", "features": [1], "parent": null}
+    ]);
+    let result = decoded(&serde_json::to_vec(&document).unwrap(), DecodeDepth::Design);
+    assert_eq!(marks(&result, "timeline_groups"), BTreeSet::new());
+    assert_eq!(
+        marks(&result, "next_component_color_index"),
+        BTreeSet::new()
+    );
+    assert!(result.report().losses.iter().all(|loss| !loss
+        .code
+        .to_string()
+        .ends_with("document.section-undecoded")));
+    let Container::Ordered { folders, .. } = &result.ir().design.containers[0] else {
+        panic!("expected ordered timeline container");
+    };
+    assert_eq!(
+        folders,
+        &[Folder {
+            name: Some("Body".to_owned()),
+            first: 0,
+            last: 0,
+        }]
+    );
+
+    // Empty timeline group and non-integer color counter are flagged honestly.
+    document["next_component_color_index"] = json!("bad");
+    document["timeline_groups"] = json!([
+        {"id": 10, "name": "Body", "features": [1], "parent": null},
+        {"id": 11, "name": "Empty", "features": [], "parent": null}
+    ]);
+    let flagged = decoded(&serde_json::to_vec(&document).unwrap(), DecodeDepth::Design);
+    assert_eq!(
+        marks(&flagged, "timeline_groups"),
+        [ArenaClass::Design].into()
+    );
+    assert_eq!(
+        marks(&flagged, "next_component_color_index"),
+        [ArenaClass::Model].into()
+    );
+    assert_eq!(
+        flagged
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss
+                .code
+                .to_string()
+                .ends_with("document.section-undecoded"))
+            .count(),
+        2
+    );
+}
