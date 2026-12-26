@@ -725,6 +725,39 @@ fn kernel_stats_report_reduced_surfaces_and_unread_records() {
 }
 
 #[test]
+fn a_refused_vertex_or_edge_tolerance_has_its_own_loss() {
+    let mut brep = cadmpeg_asm::brep::AsmBrep::default();
+    let cases = [
+        (
+            "inventor:brep:tvertex#1",
+            InventorLossCode::GeometryVertexToleranceUnresolved,
+        ),
+        (
+            "inventor:brep:tedge#2",
+            InventorLossCode::GeometryEdgeToleranceUnresolved,
+        ),
+        (
+            "inventor:brep:shell#3",
+            InventorLossCode::KernelRecordsUnread,
+        ),
+    ];
+    for (id, _) in &cases {
+        brep.unknowns
+            .push(cadmpeg_ir::unknown::UnknownRecord::retained(
+                cadmpeg_ir::ids::UnknownId::try_from(*id).unwrap(),
+                0,
+                Vec::new(),
+                Vec::new(),
+            ));
+    }
+    let losses = cadmpeg_asm::brep::loss::settle_losses(brep.losses(), &[], super::kernel_loss);
+    assert!(losses
+        .iter()
+        .map(|loss| &loss.code)
+        .eq(cases.map(|(_, code)| code.kind()).iter()));
+}
+
+#[test]
 fn unmapped_support_chart_charges_support_chart_loss() {
     let ir = cadmpeg_test_support::intersection::unbound_support(false, true);
     let losses = cadmpeg_asm::brep::loss::settle_losses(

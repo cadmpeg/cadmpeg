@@ -10,7 +10,7 @@ use cadmpeg_ir::native::{native_record_id, NativeToken};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::brep::annotations::annotate;
-use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss};
+use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKind};
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_container::property_set::value::Value;
@@ -4048,9 +4048,14 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
             InventorLossCode::GeometryProceduralSurfaceFieldsUnprojected
         }
         AsmLoss::BlendSupportPartial { .. } => InventorLossCode::GeometryBlendSupportPartial,
-        AsmLoss::RecordRetained(_) | AsmLoss::RecordsUnread(_) => {
-            InventorLossCode::KernelRecordsUnread
+        AsmLoss::RecordRetained(RetainedKind::Vertex) => {
+            InventorLossCode::GeometryVertexToleranceUnresolved
         }
+        AsmLoss::RecordRetained(RetainedKind::Edge) => {
+            InventorLossCode::GeometryEdgeToleranceUnresolved
+        }
+        AsmLoss::RecordRetained(RetainedKind::Shell | RetainedKind::Unnamed)
+        | AsmLoss::RecordsUnread(_) => InventorLossCode::KernelRecordsUnread,
         AsmLoss::UnmappedSupportChart { .. } => {
             return InventorLossCode::GeometrySupportChartUnresolved.note(loss.to_string())
         }

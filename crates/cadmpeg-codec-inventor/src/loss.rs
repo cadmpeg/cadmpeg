@@ -36,6 +36,8 @@ pub(crate) enum InventorLossCode {
     GeometryProceduralCurveApproximated,
     GeometryPcurveUndecoded,
     GeometryUseCurveIntervalInvalid,
+    GeometryVertexToleranceUnresolved,
+    GeometryEdgeToleranceUnresolved,
     GeometrySupportChartUnresolved,
     SurfaceTorusSheetUnresolved,
     SurfaceTorusSheetAssumed,
@@ -374,6 +376,8 @@ impl InventorLossCode {
             Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
             Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
             Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
+            Self::GeometryVertexToleranceUnresolved => "geometry.vertex-tolerance-unresolved",
+            Self::GeometryEdgeToleranceUnresolved => "geometry.edge-tolerance-unresolved",
             Self::GeometrySupportChartUnresolved => "geometry.support-chart-unresolved",
             Self::SurfaceTorusSheetUnresolved => "surface.torus-sheet-unresolved",
             Self::SurfaceTorusSheetAssumed => "surface.torus-sheet-assumed",
@@ -749,6 +753,8 @@ impl InventorLossCode {
             | Self::GeometryProceduralSurfaceNotTransferred
             | Self::GeometryPcurveUndecoded
             | Self::GeometryUseCurveIntervalInvalid
+            | Self::GeometryVertexToleranceUnresolved
+            | Self::GeometryEdgeToleranceUnresolved
             | Self::GeometrySupportChartUnresolved
             | Self::SurfaceTorusSheetUnresolved
             | Self::AssemblyChangedSolidNative
@@ -1069,6 +1075,8 @@ mod tests {
                 "geometry.procedural-curve-approximated",
                 "geometry.pcurve-undecoded",
                 "geometry.use-curve-interval-invalid",
+                "geometry.vertex-tolerance-unresolved",
+                "geometry.edge-tolerance-unresolved",
                 "geometry.support-chart-unresolved",
                 "surface.torus-sheet-unresolved",
                 "surface.torus-sheet-assumed",
