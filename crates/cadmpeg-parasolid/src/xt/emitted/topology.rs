@@ -57,7 +57,7 @@ pub(crate) const LAYOUT: CompactLayout = CompactLayout {
         refs: layout::face_bare::REFS,
         sense: layout::face_bare::SENSE,
         surface_front_refs: layout::face_bare::SURFACE_FRONT_REFS,
-        node_id: 0,
+        node_id: layout::face_bare::NODE_ID,
         owner: 0,
         xyz: 0,
     },
@@ -68,7 +68,7 @@ pub(crate) const LAYOUT: CompactLayout = CompactLayout {
         refs: layout::face_tripled::REFS,
         sense: layout::face_tripled::SENSE,
         surface_front_refs: layout::face_tripled::SURFACE_FRONT_REFS,
-        node_id: 0,
+        node_id: layout::face_tripled::NODE_ID,
         owner: 0,
         xyz: 0,
     },
@@ -79,7 +79,7 @@ pub(crate) const LAYOUT: CompactLayout = CompactLayout {
         refs: layout::edge_bare::REFS,
         sense: 0,
         surface_front_refs: 0,
-        node_id: 0,
+        node_id: layout::edge_bare::NODE_ID,
         owner: 0,
         xyz: 0,
     },
@@ -90,7 +90,7 @@ pub(crate) const LAYOUT: CompactLayout = CompactLayout {
         refs: layout::edge_tripled::REFS,
         sense: 0,
         surface_front_refs: 0,
-        node_id: 0,
+        node_id: layout::edge_tripled::NODE_ID,
         owner: 0,
         xyz: 0,
     },
@@ -101,7 +101,7 @@ pub(crate) const LAYOUT: CompactLayout = CompactLayout {
         refs: layout::loop_bare::REFS,
         sense: 0,
         surface_front_refs: 0,
-        node_id: 0,
+        node_id: layout::loop_bare::NODE_ID,
         owner: 0,
         xyz: 0,
     },
@@ -112,7 +112,7 @@ pub(crate) const LAYOUT: CompactLayout = CompactLayout {
         refs: layout::loop_tripled::REFS,
         sense: 0,
         surface_front_refs: 0,
-        node_id: 0,
+        node_id: layout::loop_tripled::NODE_ID,
         owner: 0,
         xyz: 0,
     },
@@ -167,7 +167,7 @@ pub(crate) const LAYOUT: CompactLayout = CompactLayout {
         refs: layout::point_bare::REFS,
         sense: 0,
         surface_front_refs: 0,
-        node_id: 0,
+        node_id: layout::point_bare::NODE_ID,
         owner: 0,
         xyz: layout::point_bare::XYZ,
     },
@@ -178,7 +178,7 @@ pub(crate) const LAYOUT: CompactLayout = CompactLayout {
         refs: layout::point_tripled::REFS,
         sense: 0,
         surface_front_refs: 0,
-        node_id: 0,
+        node_id: layout::point_tripled::NODE_ID,
         owner: 0,
         xyz: layout::point_tripled::XYZ,
     },
@@ -202,6 +202,7 @@ pub(crate) fn word_at(bytes: &[u8], at: usize) -> Option<u32> {
 mod face_body {
     use super::LAYOUT;
     pub(crate) const LEN: usize = LAYOUT.face_bare.len;
+    pub(crate) const NODE_ID: usize = LAYOUT.face_bare.node_id;
     pub(crate) const ATTRIBUTES_HEAD: usize = LAYOUT.face_bare.attributes_head;
     pub(crate) const TOLERANCE: usize = LAYOUT.face_bare.tolerance;
     pub(crate) const REFS: usize = LAYOUT.face_bare.refs;
@@ -212,6 +213,7 @@ mod face_body {
 mod face_delta {
     use super::LAYOUT;
     pub(crate) const LEN: usize = LAYOUT.face_tripled.len;
+    pub(crate) const NODE_ID: usize = LAYOUT.face_tripled.node_id;
     pub(crate) const ATTRIBUTES_HEAD: usize = LAYOUT.face_tripled.attributes_head;
     pub(crate) const TOLERANCE: usize = LAYOUT.face_tripled.tolerance;
     pub(crate) const REFS: usize = LAYOUT.face_tripled.refs;
@@ -222,6 +224,7 @@ mod face_delta {
 mod edge_body {
     use super::LAYOUT;
     pub(crate) const LEN: usize = LAYOUT.edge_bare.len;
+    pub(crate) const NODE_ID: usize = LAYOUT.edge_bare.node_id;
     pub(crate) const ATTRIBUTES_HEAD: usize = LAYOUT.edge_bare.attributes_head;
     pub(crate) const TOLERANCE: usize = LAYOUT.edge_bare.tolerance;
     pub(crate) const REFS: usize = LAYOUT.edge_bare.refs;
@@ -230,6 +233,7 @@ mod edge_body {
 mod edge_delta {
     use super::LAYOUT;
     pub(crate) const LEN: usize = LAYOUT.edge_tripled.len;
+    pub(crate) const NODE_ID: usize = LAYOUT.edge_tripled.node_id;
     pub(crate) const ATTRIBUTES_HEAD: usize = LAYOUT.edge_tripled.attributes_head;
     pub(crate) const TOLERANCE: usize = LAYOUT.edge_tripled.tolerance;
     pub(crate) const REFS: usize = LAYOUT.edge_tripled.refs;
@@ -238,12 +242,14 @@ mod edge_delta {
 mod loop_body {
     use super::LAYOUT;
     pub(crate) const LEN: usize = LAYOUT.loop_bare.len;
+    pub(crate) const NODE_ID: usize = LAYOUT.loop_bare.node_id;
     pub(crate) const REFS: usize = LAYOUT.loop_bare.refs;
 }
 
 mod loop_delta {
     use super::LAYOUT;
     pub(crate) const LEN: usize = LAYOUT.loop_tripled.len;
+    pub(crate) const NODE_ID: usize = LAYOUT.loop_tripled.node_id;
     pub(crate) const REFS: usize = LAYOUT.loop_tripled.refs;
 }
 
@@ -282,6 +288,7 @@ mod vertex_delta {
 mod world_pt {
     use super::LAYOUT;
     pub(crate) const LEN: usize = LAYOUT.point_bare.len;
+    pub(crate) const NODE_ID: usize = LAYOUT.point_bare.node_id;
     pub(crate) const REFS: usize = LAYOUT.point_bare.refs;
     pub(crate) const XYZ: usize = LAYOUT.point_bare.xyz;
 }
@@ -289,34 +296,41 @@ mod world_pt {
 mod world_pt_delta {
     use super::LAYOUT;
     pub(crate) const LEN: usize = LAYOUT.point_tripled.len;
+    pub(crate) const NODE_ID: usize = LAYOUT.point_tripled.node_id;
     pub(crate) const REFS: usize = LAYOUT.point_tripled.refs;
     pub(crate) const XYZ: usize = LAYOUT.point_tripled.xyz;
 }
 
 const _: () = {
     assert!(face_body::LEN == LAYOUT.face_bare.len);
+    assert!(face_body::NODE_ID == LAYOUT.face_bare.node_id);
     assert!(face_body::ATTRIBUTES_HEAD == LAYOUT.face_bare.attributes_head);
     assert!(face_body::TOLERANCE == LAYOUT.face_bare.tolerance);
     assert!(face_body::REFS == LAYOUT.face_bare.refs);
     assert!(face_body::SENSE == LAYOUT.face_bare.sense);
     assert!(face_body::SURFACE_FRONT_REFS == LAYOUT.face_bare.surface_front_refs);
     assert!(face_delta::LEN == LAYOUT.face_tripled.len);
+    assert!(face_delta::NODE_ID == LAYOUT.face_tripled.node_id);
     assert!(face_delta::ATTRIBUTES_HEAD == LAYOUT.face_tripled.attributes_head);
     assert!(face_delta::TOLERANCE == LAYOUT.face_tripled.tolerance);
     assert!(face_delta::REFS == LAYOUT.face_tripled.refs);
     assert!(face_delta::SENSE == LAYOUT.face_tripled.sense);
     assert!(face_delta::SURFACE_FRONT_REFS == LAYOUT.face_tripled.surface_front_refs);
     assert!(edge_body::LEN == LAYOUT.edge_bare.len);
+    assert!(edge_body::NODE_ID == LAYOUT.edge_bare.node_id);
     assert!(edge_body::ATTRIBUTES_HEAD == LAYOUT.edge_bare.attributes_head);
     assert!(edge_body::TOLERANCE == LAYOUT.edge_bare.tolerance);
     assert!(edge_body::REFS == LAYOUT.edge_bare.refs);
     assert!(edge_delta::LEN == LAYOUT.edge_tripled.len);
+    assert!(edge_delta::NODE_ID == LAYOUT.edge_tripled.node_id);
     assert!(edge_delta::ATTRIBUTES_HEAD == LAYOUT.edge_tripled.attributes_head);
     assert!(edge_delta::TOLERANCE == LAYOUT.edge_tripled.tolerance);
     assert!(edge_delta::REFS == LAYOUT.edge_tripled.refs);
     assert!(loop_body::LEN == LAYOUT.loop_bare.len);
+    assert!(loop_body::NODE_ID == LAYOUT.loop_bare.node_id);
     assert!(loop_body::REFS == LAYOUT.loop_bare.refs);
     assert!(loop_delta::LEN == LAYOUT.loop_tripled.len);
+    assert!(loop_delta::NODE_ID == LAYOUT.loop_tripled.node_id);
     assert!(loop_delta::REFS == LAYOUT.loop_tripled.refs);
     assert!(fin_body::LEN == LAYOUT.fin_bare.len);
     assert!(fin_body::REFS == LAYOUT.fin_bare.refs);
@@ -335,9 +349,11 @@ const _: () = {
     assert!(vertex_delta::TOLERANCE == LAYOUT.vertex_tripled.tolerance);
     assert!(vertex_delta::OWNER == LAYOUT.vertex_tripled.owner);
     assert!(world_pt::LEN == LAYOUT.point_bare.len);
+    assert!(world_pt::NODE_ID == LAYOUT.point_bare.node_id);
     assert!(world_pt::REFS == LAYOUT.point_bare.refs);
     assert!(world_pt::XYZ == LAYOUT.point_bare.xyz);
     assert!(world_pt_delta::LEN == LAYOUT.point_tripled.len);
+    assert!(world_pt_delta::NODE_ID == LAYOUT.point_tripled.node_id);
     assert!(world_pt_delta::REFS == LAYOUT.point_tripled.refs);
     assert!(world_pt_delta::XYZ == LAYOUT.point_tripled.xyz);
 };

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{moved_face_selection, selection_among, FaceChanges};
+use super::{moved_face_selection, selected_in_topologies, selection_among, FaceChanges};
 use crate::history::face_motion::FaceMotion;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
@@ -410,15 +410,19 @@ fn offset_selection_reads_held_topologies_without_materialized_history() {
     );
     let operand = member(21, "bounded_face", &[]);
     assert_eq!(
-        crate::history::face_motion::offset_face_selection(
-            Length::new(2.0).unwrap(),
+        selected_in_topologies(
+            &[21],
+            &FaceMotion::Offset {
+                distance: Length::new(2.0).unwrap(),
+            },
             &history,
             (&history.states()[1], &history.states()[0]),
             (&input(), &top_moves_up()),
-            &[21],
-            &operand,
+            &[&operand],
         ),
         Some(vec![10])
     );
     assert_eq!(operand.record_index(), 21);
 }
+
+mod merged_pieces;
