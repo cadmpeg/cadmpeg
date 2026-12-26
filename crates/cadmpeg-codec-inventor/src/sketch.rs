@@ -18,6 +18,7 @@ use cadmpeg_ir::design::stated_relation::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
+use cadmpeg_ir::transform::Transform2;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
 
@@ -3595,27 +3596,18 @@ pub(crate) fn read_geometry(
     entity: &PmDcSketchEntity,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Option<read::ReadCurve> {
-    read_placed_geometry(entity, entities, &BlockPlacement::IDENTITY)
+    read_placed_geometry(entity, entities, Transform2::identity())
 }
 
 fn place_nurbs_curve(
     mut curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs,
-    placement: &BlockPlacement,
+    placement: Transform2,
 ) -> Option<PlanarCurve> {
     curve
         .try_map_control_points(|_, point| {
-            let point = point.get();
-            let placed = placement
-                .point([
-                    FiniteReal::new(point.u).ok_or(())?,
-                    FiniteReal::new(point.v).ok_or(())?,
-                ])
-                .ok_or(())?;
-            cadmpeg_ir::units::FinitePoint2::new(Point2::new(
-                placed[0].get() * 10.0,
-                placed[1].get() * 10.0,
-            ))
-            .ok_or(())
+            let placed = placement.apply_point(point.get());
+            cadmpeg_ir::units::FinitePoint2::new(Point2::new(placed.u * 10.0, placed.v * 10.0))
+                .ok_or(())
         })
         .ok()?;
     Some(PlanarCurve::Nurbs(curve))
@@ -3624,10 +3616,12 @@ fn place_nurbs_curve(
 fn read_placed_geometry(
     entity: &PmDcSketchEntity,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
-    placement: &BlockPlacement,
+    placement: Transform2,
 ) -> Option<read::ReadCurve> {
+    let place = |point: [FiniteReal; 2]| finite_pair(placement.apply_point(sketch_point(point)));
+    let turn = |vector: [FiniteReal; 2]| finite_pair(placement.apply_vector(sketch_point(vector)));
     let resolve_point =
-        |token: &str, reference: u32| placement.point(resolve_point(token, reference, entities)?);
+        |token: &str, reference: u32| place(resolve_point(token, reference, entities)?);
     match &entity.kind {
         PmDcSketchEntityKind::Spline { .. } => {
             let Some(curve) = spline::resolved_curve(entity, entities) else {
@@ -3651,7 +3645,7 @@ fn read_placed_geometry(
         }
         PmDcSketchEntityKind::Point { position, .. } => Some(read::ReadCurve::geometric(
             cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(
-                cadmpeg_ir::units::FinitePoint2::new(neutral_point(placement.point(*position)?))?,
+                cadmpeg_ir::units::FinitePoint2::new(neutral_point(place(*position)?))?,
             ),
         )),
         PmDcSketchEntityKind::Line {
@@ -3666,8 +3660,8 @@ fn read_placed_geometry(
             let start = resolve_point(entity.identity.segment_token.as_str(), start.index())?;
             let end = resolve_point(entity.identity.segment_token.as_str(), end.index())?;
             if !line_carrier_matches(
-                placement.point(*origin)?.map(FiniteReal::get),
-                placement.direction(*direction)?.map(FiniteReal::get),
+                place(*origin)?.map(FiniteReal::get),
+                turn(*direction)?.map(FiniteReal::get),
                 start.map(FiniteReal::get),
                 end.map(FiniteReal::get),
             ) {
@@ -3699,7 +3693,7 @@ fn read_placed_geometry(
                 (CurveEnds::Bounded(start, end), CIRCLE_STATE_ARC) => {
                     let start = resolve_point(token, start.index())?;
                     let end = resolve_point(token, end.index())?;
-                    let (start, end) = if placement.mirrored() {
+                    let (start, end) = if mirrored(placement) {
                         (end, start)
                     } else {
                         (start, end)
@@ -3738,7 +3732,7 @@ fn read_placed_geometry(
             }
             let token = entity.identity.segment_token.as_str();
             let center = resolve_point(token, center.index())?;
-            let major_direction = placement.direction(*major_direction)?;
+            let major_direction = turn(*major_direction)?;
             let norm = major_direction[0].get().hypot(major_direction[1].get());
             if !norm.is_finite() || norm <= f64::EPSILON {
                 return None;
@@ -3749,7 +3743,7 @@ fn read_placed_geometry(
                 };
                 let start = resolve_point(token, start.index())?;
                 let end = resolve_point(token, end.index())?;
-                let (start, end) = if placement.mirrored() {
+                let (start, end) = if mirrored(placement) {
                     (end, start)
                 } else {
                     (start, end)
@@ -4035,13 +4029,13 @@ pub(crate) fn entity_endpoint_refs(
     entity: &PmDcSketchEntity,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Vec<String> {
-    placed_endpoint_refs(entity, entities, &BlockPlacement::IDENTITY)
+    placed_endpoint_refs(entity, entities, Transform2::identity())
 }
 
 fn placed_endpoint_refs(
     entity: &PmDcSketchEntity,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
-    placement: &BlockPlacement,
+    placement: Transform2,
 ) -> Vec<String> {
     let ends: Vec<PmDcReference> = match &entity.kind {
         PmDcSketchEntityKind::Spline { data }
@@ -4079,7 +4073,7 @@ fn placed_endpoint_refs(
         entity.kind,
         PmDcSketchEntityKind::Circle { .. } | PmDcSketchEntityKind::Ellipse { .. }
     );
-    if placement.mirrored() && round {
+    if mirrored(placement) && round {
         endpoint_refs.reverse();
     }
     endpoint_refs
@@ -4185,54 +4179,29 @@ fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
     profiles.into_iter().map(|(_, uses)| uses).collect()
 }
 
-#[derive(Debug, Clone, Copy)]
-struct BlockPlacement {
-    linear: [[f64; 2]; 2],
-    offset: [f64; 2],
+fn block_placement(matrix: &[[FiniteReal; 3]; 3]) -> Option<Transform2> {
+    let [x, y, bottom] = matrix;
+    let near = |value: FiniteReal, expected: f64| {
+        (value.get() - expected).abs() <= EPS_SKETCH_BLOCK_PLACEMENT_RIGID
+    };
+    let placement = Transform2::from_finite_rows([*x, *y]);
+    (near(bottom[0], 0.0)
+        && near(bottom[1], 0.0)
+        && near(bottom[2], 1.0)
+        && placement.rigid_deviation() <= 2.0 * EPS_SKETCH_BLOCK_PLACEMENT_RIGID)
+        .then_some(placement)
 }
 
-impl BlockPlacement {
-    const IDENTITY: Self = Self {
-        linear: [[1.0, 0.0], [0.0, 1.0]],
-        offset: [0.0, 0.0],
-    };
+fn mirrored(placement: Transform2) -> bool {
+    placement.orientation().is_some_and(|sign| sign < 0.0)
+}
 
-    fn new(matrix: &[[FiniteReal; 3]; 3]) -> Option<Self> {
-        let m = matrix.map(|row| row.map(FiniteReal::get));
-        let near = |value: f64, expected: f64| {
-            (value - expected).abs() <= EPS_SKETCH_BLOCK_PLACEMENT_RIGID
-        };
-        let rigid = near(m[2][0], 0.0)
-            && near(m[2][1], 0.0)
-            && near(m[2][2], 1.0)
-            && near(m[0][0].hypot(m[1][0]), 1.0)
-            && near(m[0][1].hypot(m[1][1]), 1.0)
-            && near(m[0][0].mul_add(m[0][1], m[1][0] * m[1][1]), 0.0);
-        rigid.then_some(Self {
-            linear: [[m[0][0], m[0][1]], [m[1][0], m[1][1]]],
-            offset: [m[0][2], m[1][2]],
-        })
-    }
+fn sketch_point([x, y]: [FiniteReal; 2]) -> Point2 {
+    Point2::new(x.get(), y.get())
+}
 
-    fn mirrored(&self) -> bool {
-        self.linear[0][0].mul_add(self.linear[1][1], -(self.linear[0][1] * self.linear[1][0])) < 0.0
-    }
-
-    fn direction(&self, value: [FiniteReal; 2]) -> Option<[FiniteReal; 2]> {
-        let [x, y] = value.map(FiniteReal::get);
-        Some([
-            FiniteReal::new(self.linear[0][0].mul_add(x, self.linear[0][1] * y))?,
-            FiniteReal::new(self.linear[1][0].mul_add(x, self.linear[1][1] * y))?,
-        ])
-    }
-
-    fn point(&self, value: [FiniteReal; 2]) -> Option<[FiniteReal; 2]> {
-        let [x, y] = self.direction(value)?.map(FiniteReal::get);
-        Some([
-            FiniteReal::new(x + self.offset[0])?,
-            FiniteReal::new(y + self.offset[1])?,
-        ])
-    }
+fn finite_pair(point: Point2) -> Option<[FiniteReal; 2]> {
+    Some([FiniteReal::new(point.u)?, FiniteReal::new(point.v)?])
 }
 
 #[cfg(test)]
@@ -4340,7 +4309,7 @@ fn place_block_curves(
     let PmDcSketchEntityKind::BlockInstance { placement, .. } = &instance.kind else {
         return None;
     };
-    let placement = BlockPlacement::new(placement)?;
+    let placement = block_placement(placement)?;
     let mut placed = Vec::new();
     let mut native = Vec::new();
     for &curve in curves {
@@ -4349,14 +4318,14 @@ fn place_block_curves(
             native.push(decision);
             continue;
         }
-        let read_curve = read_placed_geometry(curve, entities, &placement)?;
+        let read_curve = read_placed_geometry(curve, entities, placement)?;
         let read_entity = read::ReadEntity {
             id: block_curve_id(instance, curve)?,
             sketch: sketch.clone(),
             curve: read_curve,
             construction: marks_construction(curve),
             native_ref: Some(curve.id()),
-            endpoint_refs: placed_endpoint_refs(curve, entities, &placement),
+            endpoint_refs: placed_endpoint_refs(curve, entities, placement),
         };
         placed.push(read_entity);
     }
@@ -4453,9 +4422,9 @@ pub(crate) mod tests {
     mod profile_loops;
     pub(crate) mod repeated_blocks;
     use super::{
-        block_curve_offsets, block_definition_curves, entity_endpoint_refs, inventory, json_wire,
-        parse_constraint, parse_direction, parse_entity, parse_sketch, parse_transform,
-        placed_endpoint_refs, read_placed_geometry, BlockPlacement, PmDcSketchConstraint,
+        block_curve_offsets, block_definition_curves, block_placement, entity_endpoint_refs,
+        inventory, json_wire, parse_constraint, parse_direction, parse_entity, parse_sketch,
+        parse_transform, placed_endpoint_refs, read_placed_geometry, PmDcSketchConstraint,
         PmDcSketchEntity, PmDcSketchEntityKind, PmDcSketchEntityPayload, PmDcSketchPayload,
         PmDcTransformPayload, SketchConstraintTag, SketchEntityTag, SketchInventory,
         BLOCK_INSTANCE_TYPE, CIRCLE_TYPE, COINCIDENT_TYPE, DIRECTION_TYPE, HORIZONTAL_TYPE,
@@ -5279,9 +5248,9 @@ pub(crate) mod tests {
         }));
         let arc = &inventory.entities[4];
         let mirror = [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]].map(|row| row.map(real));
-        let placement = BlockPlacement::new(&mirror).expect("rigid placement");
+        let placement = block_placement(&mirror).expect("rigid placement");
         let geometry =
-            read_placed_geometry(arc, &entities, &placement).expect("placed arc geometry");
+            read_placed_geometry(arc, &entities, placement).expect("placed arc geometry");
         assert!(matches!(
             geometry.planar,
             Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Arc { start, end, .. })
@@ -5289,14 +5258,14 @@ pub(crate) mod tests {
                     && end.get() == std::f64::consts::TAU
         ));
         assert_eq!(
-            placed_endpoint_refs(arc, &entities, &placement),
+            placed_endpoint_refs(arc, &entities, placement),
             entity_endpoint_refs(arc, &entities)
                 .into_iter()
                 .rev()
                 .collect::<Vec<_>>()
         );
         let shear = [[1.0, 0.5, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|row| row.map(real));
-        assert!(BlockPlacement::new(&shear).is_none());
+        assert!(block_placement(&shear).is_none());
     }
 
     #[test]
