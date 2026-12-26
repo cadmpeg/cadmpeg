@@ -7,12 +7,6 @@ use crate::loss::F3dLossCode;
 const EPS_DENSIFICATION_REGION: f64 = 1.0e-6;
 const EPS_SHARED_ARRANGEMENT: f64 = 1.0e-6;
 
-fn densification_loss_message(selections: usize) -> String {
-    format!(
-        "{selections} extrude profile selection(s) skipped a certified profile test because a curve span needed more than MAX_SUBDIVISIONS ({MAX_SUBDIVISIONS}) tubes."
-    )
-}
-
 fn assert_one_densification_loss(work: &ProfileGeometryWork) {
     let losses = work.losses();
     let [loss] = losses.as_slice() else {
@@ -22,7 +16,7 @@ fn assert_one_densification_loss(work: &ProfileGeometryWork) {
         loss.code,
         F3dLossCode::FeatureProfileDensificationCapped.kind()
     );
-    assert_eq!(loss.message, densification_loss_message(1));
+    assert_eq!(work.densification_skipped_selections.get(), 1);
 }
 
 #[test]
@@ -410,7 +404,7 @@ fn shared_region_selections(
     nurbs_weights: Option<Vec<f64>>,
     rational: bool,
     point: Point3,
-) -> (Vec<Option<SketchProfileRegion>>, Vec<String>) {
+) -> (Vec<Option<SketchProfileRegion>>, Vec<LossNote>, usize) {
     let (sketch, entities) = spline_triangle_sketch(nurbs_weights, rational);
     let work = super::local_profile_work();
     let regions = crate::test_support::with_decode_context(|decode_ctx| {
@@ -432,24 +426,34 @@ fn shared_region_selections(
                 .collect()
         })
     });
-    let losses = work.losses().into_iter().map(|loss| loss.message).collect();
-    (regions, losses)
+    (
+        regions,
+        work.losses(),
+        work.densification_skipped_selections.get(),
+    )
 }
 
 #[test]
 fn shared_profile_layouts_answer_and_flag_each_selection_as_its_own_layout() {
-    let (regions, losses) = shared_region_selections(None, false, Point3::new(3.0, 1.0, 0.0));
+    let (regions, losses, count) =
+        shared_region_selections(None, false, Point3::new(3.0, 1.0, 0.0));
+    assert_eq!(count, 0);
     let region = Some(SketchProfileRegion::loops(0, Vec::new()).unwrap());
     assert_eq!(regions, vec![region.clone(), region]);
     assert!(losses.is_empty());
 
-    let (regions, losses) = shared_region_selections(
+    let (regions, losses, count) = shared_region_selections(
         Some(vec![1.0, 1.0e-9, 1.0]),
         true,
         Point3::new(1.0, 0.5, 0.0),
     );
     assert_eq!(regions, vec![None, None]);
-    assert_eq!(losses, vec![densification_loss_message(2)]);
+    assert_eq!(count, 2);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        F3dLossCode::FeatureProfileDensificationCapped.kind()
+    );
 }
 
 #[test]
@@ -554,7 +558,10 @@ fn an_open_selection_counts_its_own_flags_and_leaves_none_to_the_next_one() {
         loss.code,
         F3dLossCode::FeatureProfilePiecePartitionAssumed.kind()
     );
-    assert!(loss.message.starts_with("1 "), "{}", loss.message);
+    assert_eq!(
+        work.counted_features.borrow()[10],
+        ["Feature a"].into_iter().collect()
+    );
 
     // A second selection of the same owner adds no second loss.
     assert!(select("Feature a", true).is_none());
@@ -577,4 +584,63 @@ fn an_open_selection_counts_its_own_flags_and_leaves_none_to_the_next_one() {
             loss.message
         );
     }
+}
+
+#[test]
+fn a_selection_count_names_its_features_across_forks() {
+    let select = |work: &ProfileGeometryWork, feature: &str, assumed: bool| {
+        let coincident = RefCell::new(Vec::new());
+        let _selection = work.open_selection(feature.to_owned(), &coincident);
+        if assumed {
+            work.note_cut_regions_assumed();
+        }
+    };
+    let work = ProfileGeometryWork::new();
+    work.sharing_arrangements(&[], &[], || {
+        select(&work, "first", true);
+        select(&work, "plain", false);
+        let forks = work.forks(2).unwrap();
+        let local = forks.local();
+        select(&local, "forked", true);
+        work.merge(&local.completed(&forks).unwrap());
+    });
+    assert_eq!(work.cut_regions_assumed_selections.get(), 2);
+    assert_eq!(
+        work.counted_features.borrow()[7],
+        ["first", "forked"].into_iter().collect()
+    );
+    let losses = work.losses();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        F3dLossCode::FeatureProfileCutRegionsAssumed.kind()
+    );
+}
+
+#[test]
+fn a_join_envelope_cap_names_its_selections_across_forks() {
+    let work = ProfileGeometryWork::new();
+    work.sharing_arrangements(&[], &[], || {
+        let forks = work.forks(2).unwrap();
+        for feature in ["first", "second"] {
+            let local = forks.local();
+            let coincident = RefCell::new(Vec::new());
+            {
+                let _selection = local.open_selection(feature.to_owned(), &coincident);
+                local.note_join_envelope_capped(7);
+            }
+            work.merge(&local.completed(&forks).unwrap());
+        }
+    });
+    assert_eq!(work.join_envelope_limit.get(), Some(7));
+    assert_eq!(
+        *work.join_envelope_features.borrow(),
+        ["first", "second"].into_iter().collect()
+    );
+    let losses = work.losses();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        F3dLossCode::FeatureProfileJoinEnvelopeCapped.kind()
+    );
 }
