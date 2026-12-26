@@ -13,7 +13,7 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{Presence, ProductDefinition};
+use cadmpeg_ir::products::{Presence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
@@ -276,6 +276,16 @@ impl AssemblyPlan {
         })
     }
 
+    /// Whether the design is one part: each definition but the root is an
+    /// external document that no occurrence places.
+    pub(super) fn is_part(&self, ir: &CadIr) -> bool {
+        ir.model.occurrences.is_empty()
+            && ir.model.product_definitions.iter().all(|product| {
+                matches!(product.storage, Storage::External(_))
+                    || self.components.get(&product.id) == Some(&0)
+            })
+    }
+
     pub(super) fn has_omissions(&self) -> bool {
         !self.omitted_occurrences.is_empty()
     }
@@ -530,7 +540,7 @@ pub(super) fn body_appearances(ir: &CadIr, bodies: &BTreeMap<BodyId, String>) ->
 mod tests {
     use super::*;
     use cadmpeg_ir::design::ops::shared::JointKind;
-    use cadmpeg_ir::products::Occurrence;
+    use cadmpeg_ir::products::{ExternalDocument, Occurrence};
 
     fn assembly_ir() -> CadIr {
         displaced_ir(false, [0.0, 0.0], 0.0, 0.0)
@@ -647,6 +657,44 @@ mod tests {
         let plan = AssemblyPlan::build(&ir).unwrap();
         assert_eq!(plan.components[&root], 0);
         assert_ne!(plan.components[&component], 0);
+    }
+
+    /// Only external documents that no occurrence places leave a part one part.
+    #[test]
+    fn a_placed_or_an_embedded_definition_makes_a_part_an_assembly() {
+        let is_part = |ir: &CadIr| AssemblyPlan::build(ir).unwrap().is_part(ir);
+        let definition = |storage| {
+            ProductDefinition::new("test:model:definition#other".try_into().unwrap(), storage)
+        };
+        let assembly = assembly_ir();
+        assert!(!is_part(&assembly));
+        let mut part = assembly.clone();
+        part.model.occurrences.clear();
+        part.model
+            .product_definitions
+            .retain(ProductDefinition::is_root);
+        part.model.product_definitions[0].occurrences.clear();
+        assert!(is_part(&part));
+        let mut embedded = part.clone();
+        let mut external = part;
+        embedded
+            .model
+            .product_definitions
+            .push(definition(Storage::Embedded));
+        assert!(!is_part(&embedded));
+        let source = definition(Storage::External(ExternalDocument::default()));
+        let placed = Occurrence::new(
+            "test:model:occurrence#other".try_into().unwrap(),
+            source.id.clone(),
+            Some(cadmpeg_ir::transform::Transform::default()),
+        );
+        external.model.product_definitions.push(source);
+        assert!(is_part(&external));
+        external.model.product_definitions[0]
+            .occurrences
+            .push(placed.id.clone());
+        external.model.occurrences.push(placed);
+        assert!(!is_part(&external));
     }
 
     #[test]

@@ -7,7 +7,7 @@ use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::binary_support::{cadmpeg, report_on_stdout, run_in};
-use crate::support::configuration;
+use crate::support::{configuration, corpus};
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::json;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
@@ -36,6 +36,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::topology::ParameterInterval;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
@@ -278,6 +279,43 @@ fn f3d_parametric_extrude_converts_to_solidcraft_v87() {
             );
             assert_eq!(value["features"][1]["extent"]["distance"], "d");
         }
+    }
+}
+
+/// The features of a part whose one feature makes several bodies do not depend
+/// on an external document that no occurrence places.
+#[test]
+fn an_unplaced_external_document_adds_only_its_component_to_a_decoded_part() {
+    let export = |ir: &CadIr| {
+        let mut bytes = Vec::new();
+        cadmpeg_codec_solidcraft::SolidcraftCodec
+            .plan(
+                EncodeInput::new(ir, None)
+                    .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+            )
+            .unwrap()
+            .write_to(&mut bytes)
+            .unwrap();
+        cadmpeg_core::serde_erase::json::from_slice::<serde_json::Value>(&bytes).unwrap()
+    };
+    for name in ["region_D.f3d", "combine_cut_split.f3d"] {
+        let bytes = std::fs::read(corpus(&format!("f3d/{name}"))).unwrap();
+        let decoded = cadmpeg_codec_f3d::F3dCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .unwrap();
+        let mut ir = decoded.into_parts().0;
+        let part = export(&ir);
+        let mut source = ProductDefinition::new(
+            "synthetic:test:product#source".try_into().unwrap(),
+            Storage::External(ExternalDocument::default()),
+        );
+        source.label = Some("Source".to_owned());
+        ir.model.product_definitions.push(source);
+        let mut document = export(&ir);
+        let components = document.as_object_mut().unwrap().remove("components");
+        let expected = json!([{"id": 1, "name": "Source", "parent": 0}]);
+        assert_eq!(components, Some(expected), "{name}");
+        assert_eq!(document, part, "{name}");
     }
 }
 

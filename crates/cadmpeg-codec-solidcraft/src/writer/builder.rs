@@ -694,6 +694,9 @@ struct SerializedFeatures {
     sources: Vec<FeatureId>,
     blobs: Vec<super::import::Blob>,
     stored_imports: usize,
+    /// Each written feature that can make or change a body, with the number of
+    /// bodies that the writer counts after it.
+    body_counts: Vec<(FeatureId, usize)>,
 }
 
 #[cfg(test)]
@@ -794,6 +797,7 @@ fn serialize_features(
     let mut blobs = Vec::new();
     let mut stored_imports = 0usize;
     let mut sources = Vec::new();
+    let mut body_counts = Vec::new();
     let records = lowered
         .features
         .iter()
@@ -1258,6 +1262,9 @@ fn serialize_features(
                         }
                     }
                 }
+                if !makes_no_body(&item.feature.definition.operation) {
+                    body_counts.push((source.clone(), lowered.lineage.active_bodies.len()));
+                }
                 sources.push(source);
                 record
             }))
@@ -1276,6 +1283,7 @@ fn serialize_features(
         sources,
         blobs,
         stored_imports,
+        body_counts,
     })
 }
 
@@ -1390,6 +1398,35 @@ fn assembly_body_groups<'a>(
     Ok(groups)
 }
 
+/// Whether the current states of the design have each body of `ir`. A body that
+/// no feature makes is `unproduced`, and no current state has it.
+fn history_makes_each_body(ir: &CadIr) -> bool {
+    let current = ir.design.scopes.iter().flat_map(|scope| &scope.current);
+    let made: BTreeSet<_> = current.flat_map(|state| &state.bodies).collect();
+    ir.geometry
+        .bodies
+        .iter()
+        .all(|body| made.contains(&body.id))
+}
+
+/// Whether each state before the last of `counts` has the number of bodies that
+/// the writer counts there. The writer gives one name to all the bodies that one
+/// feature makes, so a feature after them can name the wrong body.
+fn states_have_the_counted_bodies(
+    ir: &CadIr,
+    lowered: &LoweredDesign,
+    counts: &[(FeatureId, usize)],
+) -> bool {
+    let (Some(scope), Some((_, earlier))) = (&lowered.scope, counts.split_last()) else {
+        return false;
+    };
+    earlier.iter().all(|(feature, count)| {
+        let position = Position::After(Member::Feature(feature.clone()));
+        super::lower::identity_state(ir, scope, lowered.configuration.as_ref(), &position)
+            .is_some_and(|state| state.records().bodies.len() == *count)
+    })
+}
+
 fn written_body_groups<'a>(
     ir: &'a CadIr,
     assembly: &AssemblyPlan,
@@ -1499,6 +1536,7 @@ fn assembly_imports(
         sources: Vec::new(),
         blobs,
         stored_imports: 0,
+        body_counts: Vec::new(),
     })
 }
 
@@ -2038,7 +2076,11 @@ fn build_document(
                     }
                 }
                 for (component, product) in groups {
-                    if produced.get(&component).copied().unwrap_or(0) < product.bodies.len() {
+                    if produced.get(&component).copied().unwrap_or(0) < product.bodies.len()
+                        && !(assembly.is_part(ir)
+                            && history_makes_each_body(ir)
+                            && states_have_the_counted_bodies(ir, &lowered, &done.body_counts))
+                    {
                         return Err(refuse(format!(
                             "component {} has bodies without a producing feature",
                             product.id
@@ -3796,6 +3838,7 @@ mod tests {
     }
 
     mod assembly_unlock;
+    mod external_documents;
     mod lowering;
     mod native_unlock;
     mod profile_correctness;

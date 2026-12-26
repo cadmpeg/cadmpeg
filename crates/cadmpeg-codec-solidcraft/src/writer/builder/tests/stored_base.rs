@@ -35,7 +35,11 @@ fn stored(bodies: Vec<cadmpeg_ir::ids::BodyId>) -> FeatureOperation {
     }
 }
 
-fn remember_records(ir: &mut CadIr, feature: &str, records: cadmpeg_ir::document::Topology) {
+pub(super) fn remember_records(
+    ir: &mut CadIr,
+    feature: &str,
+    records: cadmpeg_ir::document::Topology,
+) {
     ir.design.evaluations.push(Evaluation {
         id: format!("synthetic:test:evaluation#{feature}")
             .try_into()
@@ -61,7 +65,7 @@ fn remember_after(ir: &mut CadIr, feature: &str) {
     remember_records(ir, feature, ir.geometry.clone());
 }
 
-fn box_geometry(size: [f64; 3], origin: [f64; 3]) -> cadmpeg_ir::document::Topology {
+pub(super) fn box_geometry(size: [f64; 3], origin: [f64; 3]) -> cadmpeg_ir::document::Topology {
     let [sx, sy, sz] = size;
     let [ox, oy, oz] = origin;
     let corners = [
@@ -81,7 +85,10 @@ fn box_geometry(size: [f64; 3], origin: [f64; 3]) -> cadmpeg_ir::document::Topol
         .geometry
 }
 
-fn retarget(geometry: &mut cadmpeg_ir::document::Topology, body: &cadmpeg_ir::ids::BodyId) {
+pub(super) fn retarget(
+    geometry: &mut cadmpeg_ir::document::Topology,
+    body: &cadmpeg_ir::ids::BodyId,
+) {
     let old = geometry.bodies[0].id.clone();
     geometry.bodies[0].id = body.clone();
     for region in &mut geometry.regions {
@@ -91,7 +98,7 @@ fn retarget(geometry: &mut cadmpeg_ir::document::Topology, body: &cadmpeg_ir::id
     }
 }
 
-fn append_body(
+pub(super) fn append_body(
     ir: &mut CadIr,
     mut geometry: cadmpeg_ir::document::Topology,
 ) -> cadmpeg_ir::ids::BodyId {
