@@ -141,7 +141,7 @@ pub(super) fn transfer(
                 continue;
             }
             let key = (element.owner, element.owner_type);
-            cadmpeg_core::decode::insert_unique_btree(&mut owners, key, (element, name));
+            cadmpeg_core::decode::insert_unique(&mut owners, key, (element, name));
         }
         element_tables.push((name, elements));
     }

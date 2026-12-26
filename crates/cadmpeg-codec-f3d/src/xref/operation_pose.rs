@@ -478,7 +478,7 @@ fn stream_numbers(
         else {
             continue;
         };
-        cadmpeg_core::decode::insert_unique_btree(numbers, number, occurrence);
+        cadmpeg_core::decode::insert_unique(numbers, number, occurrence);
     }
     Ok(())
 }

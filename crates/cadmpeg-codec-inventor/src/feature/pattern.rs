@@ -134,7 +134,7 @@ impl Operands {
             let key = (record.token.as_str().to_owned(), record.ordinal);
             operands.lengths.insert(key.clone(), record.payload_len());
             let type_id = hex_type(&record.type_id);
-            cadmpeg_core::decode::insert_unique_option(&mut operands.raw, key, type_id);
+            cadmpeg_core::decode::insert_unique_with(&mut operands.raw, key, || type_id);
         }
         for record in records {
             let key = (
@@ -149,7 +149,7 @@ impl Operands {
             } else {
                 None
             };
-            cadmpeg_core::decode::insert_unique_option(&mut operands.records, key, value);
+            cadmpeg_core::decode::insert_unique_with(&mut operands.records, key, || value);
         }
         operands
     }
@@ -197,10 +197,10 @@ impl Operands {
         };
         ctx.charge_entities(1, "admit Inventor pattern count binding")?;
         let parameter = parameter.record_ordinal().map(|_| parameter);
-        cadmpeg_core::decode::insert_unique_option(
+        cadmpeg_core::decode::insert_unique_with(
             &mut self.count_bindings,
             (token.to_owned(), ordinal),
-            parameter,
+            || parameter,
         );
         Ok(())
     }

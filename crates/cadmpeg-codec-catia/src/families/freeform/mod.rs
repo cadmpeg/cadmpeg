@@ -1963,7 +1963,7 @@ fn standard_carrier_surface_ids(ir: &CadIr) -> HashMap<u32, Option<SurfaceId>> {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
         ))
         .then(|| surface.id.clone());
-        cadmpeg_core::decode::insert_unique_option(&mut by_tag, tag, candidate);
+        cadmpeg_core::decode::insert_unique_with(&mut by_tag, tag, || candidate);
     }
     by_tag
 }

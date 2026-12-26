@@ -713,7 +713,7 @@ pub(crate) fn surface_alias_tag_map(
     );
     let mut tags = HashMap::<u32, Option<u32>>::new();
     for (row, canonical) in rows.iter().zip(canonical) {
-        cadmpeg_core::decode::insert_unique_option(&mut tags, row.tag(), canonical);
+        cadmpeg_core::decode::insert_unique_with(&mut tags, row.tag(), || canonical);
     }
     tags
 }

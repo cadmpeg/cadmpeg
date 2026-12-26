@@ -3739,11 +3739,9 @@ fn operation_header_block_identities(
     let mut identities = BTreeMap::<u32, Option<String>>::new();
     for block in data_blocks(container)? {
         if block.role == DataBlockRole::Column {
-            cadmpeg_core::decode::insert_unique_btree_option(
-                &mut identities,
-                block.block_ordinal,
-                block.stable_identity,
-            );
+            cadmpeg_core::decode::insert_unique_with(&mut identities, block.block_ordinal, || {
+                block.stable_identity
+            });
         }
     }
     Ok(identities)
@@ -4994,7 +4992,7 @@ pub(super) fn feature_body_data_block_uses(
     let mut by_ordinal = BTreeMap::new();
     for block in blocks {
         section_by_id.insert(&block.id, block.section_ordinal);
-        cadmpeg_core::decode::insert_unique_btree(
+        cadmpeg_core::decode::insert_unique(
             &mut by_ordinal,
             (block.section_ordinal, block.block_ordinal),
             block,
@@ -5147,7 +5145,7 @@ fn column_slots_by_block<'a>(
             .chain(table.rows.target_rows().iter().map(String::as_str))
             .chain(table.rows.linked_rows().iter().map(String::as_str))
         {
-            cadmpeg_core::decode::insert_unique_btree(&mut row_tables, row, table.id.as_str());
+            cadmpeg_core::decode::insert_unique(&mut row_tables, row, table.id.as_str());
         }
     }
     let mut slots = BTreeMap::<&str, Vec<_>>::new();
@@ -5306,7 +5304,7 @@ fn sole_by_key<'a, T, K: Ord>(
 ) -> BTreeMap<K, Option<&'a T>> {
     let mut sole = BTreeMap::new();
     for record in records {
-        cadmpeg_core::decode::insert_unique_btree(&mut sole, key(record), record);
+        cadmpeg_core::decode::insert_unique(&mut sole, key(record), record);
     }
     sole
 }

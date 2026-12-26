@@ -1300,7 +1300,7 @@ impl Graph {
                 continue;
             };
 
-            cadmpeg_core::decode::insert_unique_btree(&mut candidates, (role, node.xmt()), node);
+            cadmpeg_core::decode::insert_unique(&mut candidates, (role, node.xmt()), node);
         }
         let mut required = BTreeSet::new();
         for target in self

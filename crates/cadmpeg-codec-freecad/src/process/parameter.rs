@@ -245,7 +245,7 @@ impl<'a> Parameters<'a> {
                 .chain(stage);
             for key in keys {
                 cadmpeg_core::decode::insert_unique_with(&mut design, key, || {
-                    (parameter.id.clone(), parameter.kind.clone())
+                    Some((parameter.id.clone(), parameter.kind.clone()))
                 });
             }
         }

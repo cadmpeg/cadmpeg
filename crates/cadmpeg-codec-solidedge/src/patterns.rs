@@ -806,7 +806,7 @@ impl CopyIndex {
     fn record(&mut self, owner: u32, kind: &'static str, copies: BTreeSet<u32>) {
         let index = self.owners.len();
         for &part_id in &copies {
-            cadmpeg_core::decode::insert_unique_btree(&mut self.by_part, part_id, index);
+            cadmpeg_core::decode::insert_unique(&mut self.by_part, part_id, index);
         }
         self.owners.push((owner, kind, copies));
     }

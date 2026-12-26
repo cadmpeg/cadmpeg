@@ -44,11 +44,7 @@ impl<'a> Timeline<'a> {
             }
             for (position, member) in members.iter().enumerate() {
                 if let Member::Feature(id) = member {
-                    cadmpeg_core::decode::insert_unique_btree(
-                        &mut place,
-                        id,
-                        (container, position),
-                    );
+                    cadmpeg_core::decode::insert_unique(&mut place, id, (container, position));
                 }
             }
         }

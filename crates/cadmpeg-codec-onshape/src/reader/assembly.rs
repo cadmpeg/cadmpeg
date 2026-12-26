@@ -235,16 +235,14 @@ pub(super) fn read<'a>(
                 continue;
             }
             own_bodies.push(body.id.clone());
-            cadmpeg_core::decode::insert_unique_btree_with(
-                &mut single_bodies,
-                eid.to_owned(),
-                || body.id.clone(),
-            );
+            cadmpeg_core::decode::insert_unique_with(&mut single_bodies, eid.to_owned(), || {
+                Some(body.id.clone())
+            });
             if !eid.starts_with("external/") {
-                cadmpeg_core::decode::insert_unique_btree_with(
+                cadmpeg_core::decode::insert_unique_with(
                     &mut bodies,
                     (eid.to_owned(), body.name.clone().unwrap_or_default()),
-                    || body.id.clone(),
+                    || Some(body.id.clone()),
                 );
             }
         }

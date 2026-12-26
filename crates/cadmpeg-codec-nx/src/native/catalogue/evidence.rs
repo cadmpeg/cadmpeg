@@ -120,11 +120,11 @@ fn writes(model: &NativeModel) -> Vec<WriteWithEvidence<'_>> {
     let features = &model.features;
     let mut records = BTreeMap::new();
     for record in &features.feature_operation_records {
-        cadmpeg_core::decode::insert_unique_btree(&mut records, record.id.as_str(), record);
+        cadmpeg_core::decode::insert_unique(&mut records, record.id.as_str(), record);
     }
     let mut labels = BTreeMap::new();
     for label in &features.feature_operation_labels {
-        cadmpeg_core::decode::insert_unique_btree(&mut labels, label.id.as_str(), label);
+        cadmpeg_core::decode::insert_unique(&mut labels, label.id.as_str(), label);
     }
     let mut matches = BTreeMap::new();
     features

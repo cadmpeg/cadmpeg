@@ -285,10 +285,10 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
     let mut results_by_record: HashMap<(&str, u32), Option<ResultGeometry<'_>>> = HashMap::new();
     let mut store_result = |id, record, geometry| {
         if let Some(stream) = native_stream(id) {
-            cadmpeg_core::decode::insert_unique_option(
+            cadmpeg_core::decode::insert_unique_with(
                 &mut results_by_record,
                 (stream, record),
-                geometry,
+                || geometry,
             );
         }
     };

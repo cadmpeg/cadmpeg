@@ -164,7 +164,7 @@ fn joined(
         .filter(|occurrence| native_stream(&occurrence.id) == Some(stream))
     {
         cadmpeg_core::decode::insert_unique_with(&mut carriers, occurrence.record_index, || {
-            occurrence.occurrence_guid.identity_key()
+            Some(occurrence.occurrence_guid.identity_key())
         });
     }
     let mut placed = HashMap::<IdentityKey, u32>::new();

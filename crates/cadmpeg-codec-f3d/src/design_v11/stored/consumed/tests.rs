@@ -123,11 +123,9 @@ fn run(ir: &mut CadIr, scope: &Scope, pairs: &[(u64, &str)]) -> (Restated, Vec<L
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut held = PairBodies::new();
     for (suffix, key) in pairs {
-        cadmpeg_core::decode::insert_unique_btree_with(
-            &mut held,
-            (STREAM.to_owned(), *suffix),
-            || body(key),
-        );
+        cadmpeg_core::decode::insert_unique_with(&mut held, (STREAM.to_owned(), *suffix), || {
+            Some(body(key))
+        });
     }
     let mut found = Vec::new();
     let restated = restate(&ctx, ir, scope, &held, &mut found).unwrap();

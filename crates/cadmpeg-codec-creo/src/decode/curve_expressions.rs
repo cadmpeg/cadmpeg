@@ -255,7 +255,7 @@ fn curve_expression_assignment_indices(
         };
         let mut key = name.to_owned();
         key.make_ascii_lowercase();
-        cadmpeg_core::decode::insert_unique_btree(&mut by_name, key, ordinal);
+        cadmpeg_core::decode::insert_unique(&mut by_name, key, ordinal);
     }
     let mut unique = BTreeMap::new();
     for (name, index) in &by_name {

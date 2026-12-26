@@ -30,10 +30,10 @@ pub(super) fn project(
     let mut freedoms = HashMap::new();
     for motion in motions {
         if let Some(stream) = native_stream(&motion.id) {
-            cadmpeg_core::decode::insert_unique_option(
+            cadmpeg_core::decode::insert_unique_with(
                 &mut freedoms,
                 (stream, motion.joint_record_index),
-                match motion.freedoms.as_slice() {
+                || match motion.freedoms.as_slice() {
                     [freedom] => Some(freedom.value),
                     _ => None,
                 },

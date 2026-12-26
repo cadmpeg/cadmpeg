@@ -2046,11 +2046,9 @@ pub(super) fn surface_prototype_records<'a>(
     use crate::surface::SurfacePrototypeFamily;
     let mut unique_knots = BTreeMap::new();
     for record in prototypes {
-        cadmpeg_core::decode::insert_unique_btree_option(
-            &mut unique_knots,
-            record.offset,
-            record.tabulated_cylinder_cubic_knots(),
-        );
+        cadmpeg_core::decode::insert_unique_with(&mut unique_knots, record.offset, || {
+            record.tabulated_cylinder_cubic_knots()
+        });
     }
     let mut records = Vec::new();
     for record in prototypes {

@@ -171,7 +171,7 @@ fn collect_occurrence_paths(
         chain.extend(owners.records);
         chain.reverse();
         cadmpeg_core::decode::insert_unique_with(&mut paths, (stream.to_owned(), chain), || {
-            o.id.clone()
+            Some(o.id.clone())
         });
     }
     paths

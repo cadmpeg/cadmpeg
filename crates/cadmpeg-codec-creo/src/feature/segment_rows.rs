@@ -80,7 +80,7 @@ impl SegmentRows {
     pub(crate) fn from_parsed_rows(rows: Vec<SegmentRow>, rows_end: usize) -> Self {
         let mut identities = BTreeMap::new();
         for (ordinal, row) in rows.iter().enumerate() {
-            cadmpeg_core::decode::insert_unique_btree(&mut identities, row.external_id(), ordinal);
+            cadmpeg_core::decode::insert_unique(&mut identities, row.external_id(), ordinal);
         }
         Self {
             rows,

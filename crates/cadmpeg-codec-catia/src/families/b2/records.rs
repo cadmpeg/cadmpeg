@@ -2348,7 +2348,7 @@ pub(crate) fn b2_resolved_revolutions_from_records(
             circle.range.lower().to_bits(),
             circle.range.upper().to_bits(),
         );
-        cadmpeg_core::decode::insert_unique_btree(&mut profiles, key, circle);
+        cadmpeg_core::decode::insert_unique(&mut profiles, key, circle);
     }
     b2_revolutions_from_records(data, records)
         .enumerate()

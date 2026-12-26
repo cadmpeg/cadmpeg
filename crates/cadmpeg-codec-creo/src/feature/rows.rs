@@ -874,7 +874,7 @@ pub(crate) fn affected_ids(
     for table in entity_tables {
         if let [entry] = table.entries.as_slice() {
             if table.table_class_id == 64 && entry.class_id() == 0 {
-                cadmpeg_core::decode::insert_unique_btree(
+                cadmpeg_core::decode::insert_unique(
                     &mut generated,
                     table.feature_id,
                     entry.entity_id,
@@ -882,7 +882,7 @@ pub(crate) fn affected_ids(
             }
         }
         if let Some(datum) = table.single_generated_datum() {
-            cadmpeg_core::decode::insert_unique_btree(&mut datums, table.feature_id, datum);
+            cadmpeg_core::decode::insert_unique(&mut datums, table.feature_id, datum);
         }
     }
     let mut parent_offsets = BTreeMap::<u32, Vec<usize>>::new();

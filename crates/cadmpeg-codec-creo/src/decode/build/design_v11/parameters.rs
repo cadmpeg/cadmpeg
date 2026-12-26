@@ -436,7 +436,7 @@ fn named(
     let mut targets = BTreeMap::<String, Option<&ParameterId>>::new();
     for dependency in dependencies {
         if let Some(target) = parameters.get(dependency) {
-            cadmpeg_core::decode::insert_unique_btree(
+            cadmpeg_core::decode::insert_unique(
                 &mut targets,
                 target.name.to_ascii_lowercase(),
                 dependency,

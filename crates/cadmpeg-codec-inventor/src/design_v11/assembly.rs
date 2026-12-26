@@ -28,7 +28,7 @@ fn occurrence_index<T>(ir: &CadIr, value: impl Fn(&Occurrence) -> T) -> HashMap<
         let Ok(id) = key.parse::<u32>() else {
             continue;
         };
-        cadmpeg_core::decode::insert_unique_with(&mut index, id, || value(occurrence));
+        cadmpeg_core::decode::insert_unique_with(&mut index, id, || Some(value(occurrence)));
     }
     index
 }

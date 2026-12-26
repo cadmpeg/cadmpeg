@@ -37,7 +37,7 @@ pub(crate) fn apply(history: &mut Value, response: &Value, report: &mut Report) 
             .iter()
             .filter_map(|row| Some((row.get("sketchEntityId")?.as_str()?, row)))
             .collect();
-        cadmpeg_core::decode::insert_unique_btree(&mut solved, native, entities);
+        cadmpeg_core::decode::insert_unique(&mut solved, native, entities);
     }
     let Some(features) = history.get_mut("features").and_then(Value::as_array_mut) else {
         return;

@@ -496,7 +496,7 @@ pub(super) fn boolean_offset_store_resolution(
         .iter()
         .filter(|block| block.role == DataBlockRole::Column)
     {
-        cadmpeg_core::decode::insert_unique_btree(&mut columns, block.block_ordinal, block);
+        cadmpeg_core::decode::insert_unique(&mut columns, block.block_ordinal, block);
     }
     let mut complete = BTreeMap::new();
     for object_index in participants {

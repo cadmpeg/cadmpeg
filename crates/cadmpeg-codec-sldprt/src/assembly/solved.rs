@@ -40,7 +40,7 @@ impl DisplayPlacements {
                 continue;
             };
             ctx.charge_entities(1, "read SolidWorks display instance placement")?;
-            cadmpeg_core::decode::insert_unique_btree(&mut records, path, pose);
+            cadmpeg_core::decode::insert_unique(&mut records, path, pose);
         }
         Ok(Self { records })
     }

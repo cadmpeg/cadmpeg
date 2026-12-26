@@ -610,7 +610,7 @@ fn arrays(bytes: &[u8]) -> Arrays<'_> {
                 ArrayValues::U16(_) => &mut u16s,
                 ArrayValues::F64(_) => &mut f64s,
             };
-            cadmpeg_core::decode::insert_unique_btree(index, record.reference, record.values);
+            cadmpeg_core::decode::insert_unique(index, record.reference, record.values);
         }
     }
     Arrays { u16s, f64s }

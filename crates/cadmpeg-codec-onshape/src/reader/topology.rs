@@ -196,7 +196,7 @@ fn sketch_planes<'a>(
         let Some(native) = row.get("featureId").and_then(Value::as_str) else {
             continue;
         };
-        cadmpeg_core::decode::insert_unique_btree(&mut index, native, row);
+        cadmpeg_core::decode::insert_unique(&mut index, native, row);
     }
     Ok(index)
 }

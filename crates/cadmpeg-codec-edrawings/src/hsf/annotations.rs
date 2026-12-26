@@ -183,7 +183,7 @@ pub(super) fn apply<'a>(
     for (idx, node) in structure.nodes.iter().enumerate() {
         node_ids.insert(node.seg_id, idx);
         if let Some(axis) = node.axis_line_seg {
-            cadmpeg_core::decode::insert_unique_btree(&mut axis_to_node, axis, idx);
+            cadmpeg_core::decode::insert_unique(&mut axis_to_node, axis, idx);
         }
     }
     let images = collect_images(tree);

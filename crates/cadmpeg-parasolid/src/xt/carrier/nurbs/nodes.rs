@@ -63,7 +63,7 @@ pub(super) fn lanes<'a>(bytes: &'a [u8], primary: &PrimaryRecords<'_>) -> Lanes<
             KNOT_SET => (&mut f64s, reals(&node, "knots").map(ArrayValues::F64)),
             _ => continue,
         };
-        cadmpeg_core::decode::insert_unique_btree_option(index, node.index(), values);
+        cadmpeg_core::decode::insert_unique_with(index, node.index(), || values);
     }
     Lanes {
         arrays: Arrays { u16s, f64s },

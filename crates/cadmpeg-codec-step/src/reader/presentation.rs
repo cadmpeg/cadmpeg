@@ -132,7 +132,7 @@ pub(super) fn decode(
         if let Some(rel_id) = named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 0)
             .and_then(ValueExt::reference)
         {
-            cadmpeg_core::decode::insert_unique_btree(&mut cdsr_by_relationship, rel_id, id);
+            cadmpeg_core::decode::insert_unique(&mut cdsr_by_relationship, rel_id, id);
         }
     }
     let mut appearance_ids = BTreeMap::<(u64, u64), AppearanceId>::new();

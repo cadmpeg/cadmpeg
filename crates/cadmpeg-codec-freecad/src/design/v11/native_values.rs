@@ -37,7 +37,7 @@ pub(super) fn project(
         else {
             continue;
         };
-        cadmpeg_core::decode::insert_unique_btree(&mut by_owner, (owner, name.as_str()), parameter);
+        cadmpeg_core::decode::insert_unique(&mut by_owner, (owner, name.as_str()), parameter);
     }
     let stored_parameters = stored_parameters
         .iter()

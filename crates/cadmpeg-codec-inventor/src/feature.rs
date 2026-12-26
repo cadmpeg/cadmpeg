@@ -836,7 +836,7 @@ pub(crate) fn inventory(
             .any(|record| record.type_id == CIRCULAR_PATTERN_FEATURE_TYPE);
         for record in &table.records {
             cadmpeg_core::decode::insert_unique_with(record_types, record.ordinal, || {
-                type_id_string(record.type_id)
+                Some(type_id_string(record.type_id))
             });
             if has_rectangular_pattern {
                 inventory.pattern_operands.note_record(

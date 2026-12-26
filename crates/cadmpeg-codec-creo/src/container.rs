@@ -2949,7 +2949,7 @@ pub(crate) fn scan_bytes<'a>(
                 let mut by_id =
                     BTreeMap::<u32, Option<crate::legacy_geometry::LegacyQuiltEntry>>::new();
                 for entry in &legacy_geometry.quilt_entries {
-                    cadmpeg_core::decode::insert_unique_btree(&mut by_id, entry.quilt_id, *entry);
+                    cadmpeg_core::decode::insert_unique(&mut by_id, entry.quilt_id, *entry);
                 }
                 let mut visited_quilts = BTreeSet::new();
                 let mut quilt_chains = Vec::new();

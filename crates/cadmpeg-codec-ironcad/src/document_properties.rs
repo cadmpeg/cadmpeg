@@ -110,7 +110,7 @@ fn dictionary_entries(
             return Err(Fault::Unterminated.reason());
         }
         let name = text(name, left)?;
-        cadmpeg_core::decode::insert_unique_btree(names, id, name);
+        cadmpeg_core::decode::insert_unique(names, id, name);
     }
     Ok(())
 }

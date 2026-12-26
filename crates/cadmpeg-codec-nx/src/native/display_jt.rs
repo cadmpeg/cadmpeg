@@ -4143,7 +4143,7 @@ pub(super) fn display_jt_shape_lod_bindings(
     const SHAPE_IMPLEMENTATION_KEY: &str = "JT_LLPROP_SHAPEIMPL";
     let mut targets = BTreeMap::new();
     for segment in segments.iter().filter(|s| s.segment_type == 7) {
-        cadmpeg_core::decode::insert_unique_btree(
+        cadmpeg_core::decode::insert_unique(
             &mut targets,
             (segment.document.as_str(), segment.segment_id.into_inner()),
             segment,

@@ -142,7 +142,7 @@ fn owner_rosters(
         else {
             return BTreeMap::new();
         };
-        cadmpeg_core::decode::insert_unique_btree(
+        cadmpeg_core::decode::insert_unique(
             &mut roster_by_component,
             links.component(),
             frame.entity_id,
@@ -171,7 +171,7 @@ fn owner_rosters(
                 .contains(&links.component())
                 .then(|| links.proof(*roster, ordinal))
                 .flatten();
-            cadmpeg_core::decode::insert_unique_btree_option(&mut owners, *owner, proof);
+            cadmpeg_core::decode::insert_unique_with(&mut owners, *owner, || proof);
         }
     }
     owners
@@ -206,7 +206,7 @@ fn join_rosters(
     let mut joined: BTreeMap<u64, Option<&SegmentTypeData>> = BTreeMap::new();
     for data in meta.types.iter().filter(|data| roster_type(data)) {
         for entity in data.entities.values() {
-            cadmpeg_core::decode::insert_unique_btree(&mut joined, *entity, data);
+            cadmpeg_core::decode::insert_unique(&mut joined, *entity, data);
         }
     }
     let lookup = |entity| {
@@ -422,7 +422,7 @@ fn owners_with_frames(
                     "Fusion component ownership type index",
                 )?;
             }
-            cadmpeg_core::decode::insert_unique_btree(&mut registered, *entity, data);
+            cadmpeg_core::decode::insert_unique(&mut registered, *entity, data);
         }
     }
     let lookup = |entity| registered.get(&entity).copied().flatten();
@@ -433,7 +433,7 @@ fn owners_with_frames(
             continue;
         }
         let record = &bytes[frame.start..frame.end];
-        cadmpeg_core::decode::insert_unique_btree(&mut container_frames, frame.entity_id, record);
+        cadmpeg_core::decode::insert_unique(&mut container_frames, frame.entity_id, record);
         let Some(start) = terminal_membership_for_bodies(record, |body| {
             lookup(body).is_some_and(|data| {
                 data.type_guid.as_str().eq_ignore_ascii_case(

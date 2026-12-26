@@ -266,7 +266,7 @@ pub(crate) fn read(
 ) -> Result<Vec<Option<Equation>>, CodecError> {
     let mut names = Names::new();
     for (at, parameter) in parameters.iter().enumerate() {
-        cadmpeg_core::decode::insert_unique_btree(&mut names, parameter.name.as_str(), at);
+        cadmpeg_core::decode::insert_unique(&mut names, parameter.name.as_str(), at);
     }
     let at_id: BTreeMap<&ParameterId, usize> =
         ids.iter().enumerate().map(|(at, id)| (id, at)).collect();

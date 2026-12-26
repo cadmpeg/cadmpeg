@@ -110,8 +110,8 @@ impl NativeAssembly {
         };
         for placement in &self.placements {
             if let (true, Some(name)) = (placement.owner == root.id, &placement.name) {
-                cadmpeg_core::decode::insert_unique_btree_with(&mut names, name.clone(), || {
-                    placement.id.clone()
+                cadmpeg_core::decode::insert_unique_with(&mut names, name.clone(), || {
+                    Some(placement.id.clone())
                 });
             }
         }

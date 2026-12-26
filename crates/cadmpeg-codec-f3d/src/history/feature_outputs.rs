@@ -238,7 +238,7 @@ pub(crate) fn bind_source_outputs(
                 cadmpeg_core::decode::insert_unique_with(
                     &mut state_outputs,
                     (*history_index, state_id),
-                    || outputs,
+                    || Some(outputs),
                 );
             }
             state_outputs

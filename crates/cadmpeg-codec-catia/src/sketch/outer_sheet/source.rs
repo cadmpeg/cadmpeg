@@ -502,7 +502,7 @@ fn components(
     for (index, line) in lines.iter().enumerate() {
         if let Some(line) = line {
             let (start, end) = ports(line);
-            cadmpeg_core::decode::insert_unique_btree(&mut outgoing, start, index);
+            cadmpeg_core::decode::insert_unique(&mut outgoing, start, index);
             *incoming.entry(end).or_insert(0usize) += 1;
         }
     }
@@ -677,7 +677,7 @@ pub(super) fn plans(
     let records = |id: &str| by_graph.get(id).into_iter().flatten().copied();
     let mut catalogs = std::collections::BTreeMap::new();
     for item in &native.catalogs {
-        cadmpeg_core::decode::insert_unique_btree(&mut catalogs, item.id.as_str(), item);
+        cadmpeg_core::decode::insert_unique(&mut catalogs, item.id.as_str(), item);
     }
     let mut graph_counts = std::collections::BTreeMap::new();
     for graph in &native.object_graphs {

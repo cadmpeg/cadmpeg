@@ -879,7 +879,7 @@ fn retain_value(
     family: ValueFamily,
     value: AttributeFieldValue,
 ) {
-    cadmpeg_core::decode::insert_unique_btree(
+    cadmpeg_core::decode::insert_unique(
         families,
         u32::from(xmt),
         IndexedValue {
