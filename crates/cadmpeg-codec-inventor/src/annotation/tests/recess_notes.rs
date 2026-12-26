@@ -2,6 +2,7 @@
 //! Hole notes that show the recess diameter of a counterbore or countersink.
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance as DimensionTolerance};
 use cadmpeg_ir::pmi::{PmiQuantity, PmiValue};
@@ -138,5 +139,5 @@ fn the_version_28_prefix_stores_its_extension_before_the_hole_kind() {
             extent: EXTENT_AT,
         })
     );
-    assert!(shown(false).is_err());
+    assert!(matches!(shown(false), Err(CodecError::Malformed(_))));
 }
