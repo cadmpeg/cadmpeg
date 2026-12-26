@@ -456,7 +456,7 @@ pub(super) fn planar_regions<'a>(
     for lp in loops {
         let mut polygon: Vec<[f64; 2]> = Vec::new();
         for edge in lp.half_edges() {
-            let Some(ends) = boundary.ends(edge) else {
+            let Some(ends) = boundary.ends(*edge) else {
                 return Ok(None);
             };
             let [Some(start), Some(end)] = ends.map(project) else {
@@ -496,7 +496,7 @@ pub(super) fn planar_regions<'a>(
                 polygon.push(start);
                 polygon.extend_from_slice(&samples[1..samples.len() - 1]);
             } else {
-                boundary.push_edge(ctx, edge, ends, &mut polygon, start)?;
+                boundary.push_edge(ctx, *edge, ends, &mut polygon, start)?;
             }
         }
         if !simple_polygon(&polygon) {
