@@ -146,8 +146,8 @@ pub(super) fn transfer_and_record_scanned_geometry(
     )?;
     let _fillet_surface_count =
         transfer_fillet_surfaces(ctx, scan, ir, annotations, source_carriers)?;
-    transfer_fc05_cap_circles(ctx, scan, ir, annotations, source_carriers)?;
-    transfer_cap_pair_cylinders(ctx, scan, ir, annotations, source_carriers)?;
+    transfer_fc05_cap_circles(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;
+    transfer_cap_pair_cylinders(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;
     let saved_spline_curve_count =
         transfer_saved_spline_curves(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;
     let sketch_segment_coverage =

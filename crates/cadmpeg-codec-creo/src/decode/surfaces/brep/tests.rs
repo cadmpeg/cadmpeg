@@ -1661,3 +1661,106 @@ fn chart_polygon_hole_loops_admit_a_circle_outer_boundary() {
     assert_eq!(ordered[0].half_edges().len(), 2);
     assert_eq!(ordered[1].half_edges().len(), 4);
 }
+
+#[test]
+fn cap_edges_whose_values_form_no_carrier_are_charged() {
+    use crate::loss::CreoLossCode;
+    let mut scan = crate::test_support::empty_container_scan();
+    for (id, kind) in [
+        (1, crate::surface::SurfaceKind::Plane),
+        (2, crate::surface::SurfaceKind::Plane),
+        (7, crate::surface::SurfaceKind::Cylinder),
+    ] {
+        let row = crate::test_support::surface_row(id, kind, 4, 0);
+        scan.surfaces.rows.push(row);
+    }
+    let heights = [(11, 1, 0.0), (12, 2, 38.0)];
+    scan.planes.outlines = heights
+        .map(|(_, plane, height)| crate::surface::OutlinePlane {
+            surface_id: plane,
+            origin: [0.0, height, 0.0],
+            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            offset: 0,
+        })
+        .to_vec();
+    scan.curves.topology_rows = heights
+        .map(|(curve, plane, _)| crate::curve::CurveTopologyRow {
+            id: curve,
+            type_byte: 5,
+            feature_id: 4,
+            directions: [0; 2],
+            faces: [
+                std::num::NonZeroU32::new(7),
+                std::num::NonZeroU32::new(plane),
+            ],
+            next_edges: [0; 2],
+            offset: 0,
+        })
+        .to_vec();
+    scan.curves.fc05_circles = heights
+        .map(|(curve_id, _, height)| crate::curve::Fc05Circle {
+            curve_id,
+            center_row_frame: [2.0, 3.0],
+            radius_mm: 0.0,
+            sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2::normalized_with_length(
+                [1.0, 0.0],
+            )
+            .expect("unit sample direction")
+            .0,
+            angle_parameter: crate::curve::Fc05AngleParameterRelation::Inconsistent,
+            cap_ordinate_row_frame: Some(height),
+            point_count: 8,
+            max_residual: 0.0,
+            offset: 0,
+        })
+        .to_vec();
+    scan.curves
+        .fc05_cylinder_cap_pairs
+        .push(crate::curve::Fc05CylinderCapPair {
+            surface_id: 7,
+            cap_edges: heights
+                .map(
+                    |(curve_id, cap_plane_id, height)| crate::curve::Fc05CapEdge {
+                        curve_id,
+                        cap_plane_id,
+                        cap_ordinate_row_frame: height,
+                    },
+                )
+                .to_vec(),
+            center_row_frame: [2.0, 3.0],
+            radius_mm: 0.0,
+            reference_direction_row_frame: [1.0, 0.0],
+            parameter_sense: crate::curve::ParameterSense::Increasing,
+            cap_ordinates_row_frame: vec![0.0, 38.0],
+            offset: 0,
+        });
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        let annotations = &mut AnnotationBuilder::new();
+        let carriers = &mut crate::decode::source_carriers::SourceUnitCarriers::default();
+        crate::decode::surfaces::transfer_fc05_cap_circles(
+            ctx,
+            &scan,
+            &mut ir,
+            annotations,
+            &mut losses,
+            carriers,
+        )?;
+        super::transfer_cap_pair_cylinders(ctx, &scan, &mut ir, annotations, &mut losses, carriers)
+    })
+    .expect("transfer cap edges");
+    assert!(ir.geometry.surfaces.is_empty() && ir.geometry.curves.is_empty());
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>(),
+        [
+            CreoLossCode::VisibGeomCurveUntransferred.kind(),
+            CreoLossCode::VisibGeomCurveUntransferred.kind(),
+            CreoLossCode::VisibGeomSurfaceUntransferred.kind(),
+        ]
+    );
+}

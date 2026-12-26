@@ -5271,6 +5271,7 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<(), cadmpeg_core::CodecError> {
     for pair in &scan.curves.fc05_cylinder_cap_pairs {
@@ -5284,11 +5285,16 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
         if source_carriers.holds_surface(&id) {
             continue;
         }
-        let Ok(cylinder_surface) = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::from(frame.origin),
-            Vector3::from(frame.unit_vector()),
-            Vector3::from(frame.ref_direction),
-            pair.radius_mm,
+        let Some(cylinder_surface) = super::stated_carrier(
+            losses,
+            crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred,
+            format_args!("surface row {}", pair.surface_id),
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::from(frame.origin),
+                Vector3::from(frame.unit_vector()),
+                Vector3::from(frame.ref_direction),
+                pair.radius_mm,
+            ),
         ) else {
             continue;
         };
@@ -5334,11 +5340,16 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
             if source_carriers.holds_curve(&id) {
                 continue;
             }
-            let Ok(circle_curve) = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::from(center),
-                Vector3::from(frame.unit_vector()),
-                Vector3::from(frame.ref_direction),
-                pair.radius_mm,
+            let Some(circle_curve) = super::stated_carrier(
+                losses,
+                crate::loss::CreoLossCode::VisibGeomCurveUntransferred,
+                format_args!("curve row {curve_id}"),
+                cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                    Point3::from(center),
+                    Vector3::from(frame.unit_vector()),
+                    Vector3::from(frame.ref_direction),
+                    pair.radius_mm,
+                ),
             ) else {
                 continue;
             };

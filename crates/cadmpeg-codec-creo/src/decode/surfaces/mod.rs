@@ -412,11 +412,28 @@ pub(super) fn fc05_cap_pair_model_frame(
     })
 }
 
+/// The carrier that a cap edge states, or a loss when its values form none.
+fn stated_carrier<T, E: std::fmt::Display>(
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    code: crate::loss::CreoLossCode,
+    row: std::fmt::Arguments<'_>,
+    carrier: Result<T, E>,
+) -> Option<T> {
+    carrier
+        .map_err(|error| {
+            losses.push(code.note(format!(
+                "VisibGeom {row} states a cap circle that forms no carrier: {error}"
+            )));
+        })
+        .ok()
+}
+
 pub(super) fn transfer_fc05_cap_circles(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<(), cadmpeg_core::CodecError> {
     for circle in &scan.curves.fc05_circles {
@@ -498,11 +515,16 @@ pub(super) fn transfer_fc05_cap_circles(
             circle.curve_id,
         )?;
         if !source_carriers.holds_curve(&id) {
-            let Ok(circle_curve) = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::from(center),
-                Vector3::from(axis),
-                Vector3::from(ref_direction),
-                circle.radius_mm,
+            let Some(circle_curve) = stated_carrier(
+                losses,
+                crate::loss::CreoLossCode::VisibGeomCurveUntransferred,
+                format_args!("curve row {}", circle.curve_id),
+                cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                    Point3::from(center),
+                    Vector3::from(axis),
+                    Vector3::from(ref_direction),
+                    circle.radius_mm,
+                ),
             ) else {
                 continue;
             };
@@ -527,11 +549,16 @@ pub(super) fn transfer_fc05_cap_circles(
         if source_carriers.holds_surface(&surface_id) {
             continue;
         }
-        let Ok(cylinder_surface) = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::from(surface_origin),
-            Vector3::from(axis),
-            Vector3::from(ref_direction),
-            circle.radius_mm,
+        let Some(cylinder_surface) = stated_carrier(
+            losses,
+            crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred,
+            format_args!("surface row {cylinder_id}"),
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::from(surface_origin),
+                Vector3::from(axis),
+                Vector3::from(ref_direction),
+                circle.radius_mm,
+            ),
         ) else {
             continue;
         };
