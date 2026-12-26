@@ -126,11 +126,8 @@ pub(crate) fn open<'a>(
     let sqlite_header = probe_workspace_header(ctx, root, entry)?;
 
     let mut losses = Vec::new();
-    if let Some(reason) = snapshot.recovery_reason() {
-        losses.push(
-            Shapr3dLossCode::ContainerNoncanonical
-                .note(format!("ZIP directory recovered: {reason}")),
-        );
+    if let Some(note) = snapshot.recovery_note() {
+        losses.push(Shapr3dLossCode::ContainerNoncanonical.note(note));
     }
 
     let metadata = read_metadata(ctx, &snapshot, &mut losses)?;
