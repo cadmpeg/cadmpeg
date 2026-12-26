@@ -329,6 +329,17 @@ fn an_occurrence_with_a_registered_and_an_unregistered_frame_takes_the_registere
     assert_eq!(occurrences[0].occurrence_ordinal(), 2);
     assert_eq!(occurrences[0].transform(), None);
     assert_eq!(codes(&losses), [Refusal::YieldedToRegistered]);
+}
+
+#[test]
+fn like_frames_of_one_occurrence_give_one_occurrence_and_unlike_ones_none() {
+    let mut unregistered = frame(false);
+    header(&mut unregistered, b"257", 254);
+    let mut upper = unregistered.clone();
+    let guid_at = 51 + 76 + 4;
+    for unit in upper[guid_at..guid_at + 72].chunks_mut(2) {
+        unit[0] = unit[0].to_ascii_uppercase();
+    }
 
     let mut first = frame(false);
     header(&mut first, b"256", 253);

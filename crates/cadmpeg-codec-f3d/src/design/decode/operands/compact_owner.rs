@@ -143,7 +143,7 @@ mod tests {
     );
 
     #[test]
-    fn a_wrapper_chain_that_ends_at_an_owner_selects_the_blob_of_its_body() {
+    fn a_wrapper_chain_that_ends_at_an_owner_binds_the_scope_to_the_history_of_its_body() {
         const GROUP: u32 = 7000;
         const SUFFIX: u64 = 1234;
         let mut types = generated_design_types(GeneratedDesignMetastreamVariant::Base);

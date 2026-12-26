@@ -2849,7 +2849,7 @@ mod tests {
     }
 
     #[test]
-    fn joint_motion_selects_the_projected_joint_kind() {
+    fn joint_motion_selects_the_joint_kind_also_of_a_compact_as_built_joint() {
         use cadmpeg_ir::design::construction::FrameAxis;
         use cadmpeg_ir::design::ops::shared::JointMotion;
 
