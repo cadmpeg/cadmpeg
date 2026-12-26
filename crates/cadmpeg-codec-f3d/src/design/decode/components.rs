@@ -2370,7 +2370,10 @@ mod tests {
 
             let source = std::num::NonZeroU64::new(90).unwrap();
             let wire = json::to_value(&without).unwrap();
-            assert!(without.with_source_record(source).is_err());
+            assert_eq!(
+                without.with_source_record(source).unwrap_err(),
+                "a frame with this source reference stores a GUID key and no name"
+            );
             let sourced = with_source_reference(plain_fixed_frame(true), 196);
             let sourced = exact_component_occurrence(&sourced, 0, STREAM).unwrap();
             let mut refused = json::to_value(&sourced).unwrap();
@@ -2382,7 +2385,12 @@ mod tests {
             refused["owner_entity_offset"] =
                 cadmpeg_core::json!(refused["owner_entity_offset"].as_u64().unwrap() + 10);
             assert!(json::from_value::<super::DesignComponentOccurrence>(refused).is_err());
-            assert!(name.is_empty() || sourced.with_instance_name(name.to_owned()).is_err());
+            if !name.is_empty() {
+                assert_eq!(
+                    sourced.with_instance_name(name.to_owned()).unwrap_err(),
+                    "a fixed frame with a source reference stores no instance name"
+                );
+            }
         }
     }
 
@@ -2690,7 +2698,10 @@ mod tests {
         }
         let plain = json::from_value::<super::DesignComponentOccurrence>(plain).unwrap();
         let source = std::num::NonZeroU64::new(90).unwrap();
-        assert!(plain.with_source_record(source).is_err());
+        assert_eq!(
+            plain.with_source_record(source).unwrap_err(),
+            "component occurrence offsets overflow byte_offset"
+        );
     }
 
     #[test]

@@ -380,5 +380,8 @@ fn a_class_256_leading_flag_frame_stores_a_matrix_only_after_ordinal_one() {
 fn a_leading_flag_frame_states_no_source_record() {
     let record = parse(&frame(true)).unwrap();
     let source = std::num::NonZeroU64::new(90).unwrap();
-    assert!(record.with_source_record(source).is_err());
+    assert_eq!(
+        record.with_source_record(source).unwrap_err(),
+        "only a fixed untyped frame stores this source reference"
+    );
 }
