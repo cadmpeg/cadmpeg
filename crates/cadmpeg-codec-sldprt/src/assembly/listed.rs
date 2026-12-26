@@ -16,6 +16,20 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 
 use crate::framed_string::{text_at, text_range, MARKER};
+use crate::layout::listed_assembly_class as assembly_class;
+use crate::layout::listed_component_box as stored_box;
+use crate::layout::listed_component_box_absent as box_absent;
+use crate::layout::listed_component_comment_tail as comment_tail;
+use crate::layout::listed_component_comment_tail_short as short_comment_tail;
+use crate::layout::listed_component_name_tail as name_tail;
+use crate::layout::listed_component_name_tail_short as short_name_tail;
+use crate::layout::listed_component_placement as straight;
+use crate::layout::listed_component_placement_turned as turned;
+use crate::layout::listed_component_reference as reference;
+use crate::layout::listed_component_reference_wide as wide_reference;
+use crate::layout::managed_component_name_tail as managed_tail;
+use crate::layout::managed_component_name_tail_short as short_managed_tail;
+use crate::layout::managed_component_state as stored_state;
 use crate::loss::{named, SldprtLossCode};
 
 use super::native::{
@@ -24,10 +38,7 @@ use super::native::{
 use super::{EPS_PLACEMENT_SIMILARITY, METRES_TO_MILLIMETRES};
 
 pub(super) const MANAGER_SECTION: &str = "Contents/CMgr";
-const ASSEMBLY_CLASS: &[u8] = b"moAssembly_c";
 const REFERENCE_CLASS: &[u8] = b"moReference_c";
-/// The class declaration that opens the stream: tag, schema and name length.
-const ASSEMBLY_CLASS_AT: usize = 6;
 const ROOT_MODEL: &str = "root";
 /// The longest name or path that is read, in UTF-16 code units.
 const LONGEST_TEXT: usize = 1024;
@@ -36,34 +47,13 @@ const LONGEST_TEXT: usize = 1024;
 /// as up to three.
 const PATH_COPIES: usize = 5;
 
-const NODE_HEAD: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0x40];
-const NODE_ID: usize = 8;
-/// From the end of the instance name to the comment, by layout.
-const NODE_COMMENTS: [usize; 2] = [71, 67];
-/// What precedes the rotation flag, and its distance from the comment.
-const PLACEMENT_HEADS: [(usize, &[u8]); 3] = [
-    (54, &[2, 0, 1]),
-    (54, &[0, 0, 1]),
-    (42, &[0xff, 0xff, 0xff, 0xff, 1]),
-];
-/// Whether ten f64 follow the placement.
-const BOX_FLAGS: [([u8; 2], usize); 2] = [([0, 0], 0), ([0, 1], 80)];
-const LONG_REFERENCE: [u8; 2] = [0xff, 0x7f];
-
-const EMPTY_STRING: [u8; 4] = [0xff, 0xfe, 0xff, 0];
-const MANAGED_COMMENTS: [usize; 2] = [10, 8];
-const MANAGED_TAIL: [u8; 4] = [0xff; 4];
-const STATE_WORDS: usize = 10;
-const STATE_END: [u32; 4] = [0, 6, 1, 0];
 /// What precedes the state words: the high byte of a class reference, or the
 /// end of a class declaration.
 const STATE_HEADS: [&[u8]; 2] = [&[0x80], b"moConfig_c"];
 
 /// Whether a configuration stream is the stream of an assembly document.
 pub(super) fn is_assembly_stream(payload: &[u8]) -> bool {
-    payload
-        .get(ASSEMBLY_CLASS_AT..)
-        .is_some_and(|rest| rest.starts_with(ASSEMBLY_CLASS))
+    has(payload, assembly_class::NAME, &assembly_class::NAME_VALUE)
 }
 
 struct Component {
@@ -302,6 +292,31 @@ fn has(payload: &[u8], at: usize, bytes: &[u8]) -> bool {
         .is_some_and(|rest| rest.starts_with(bytes))
 }
 
+/// Whether a name that ends at `end` has the tail of a component record. Both
+/// layouts start alike.
+fn has_name_tail(payload: &[u8], end: usize) -> bool {
+    View::u32_le_at(payload, end + name_tail::ZERO) == Some(name_tail::ZERO_VALUE)
+        && View::u32_le_at(payload, end + name_tail::MARK) == Some(name_tail::MARK_VALUE)
+}
+
+/// Where the placement starts behind a comment that ends at `end`, for each
+/// layout of the comment tail that the bytes have.
+fn placement_starts(payload: &[u8], end: usize) -> [Option<usize>; 2] {
+    let byte = |offset: usize| payload.get(end + offset).copied();
+    let long = matches!(byte(comment_tail::MARK), Some(0 | 2))
+        && byte(comment_tail::ZERO) == Some(comment_tail::ZERO_VALUE)
+        && byte(comment_tail::ONE) == Some(comment_tail::ONE_VALUE);
+    let short = has(
+        payload,
+        end + short_comment_tail::MARK,
+        &short_comment_tail::MARK_VALUE,
+    ) && byte(short_comment_tail::ONE) == Some(short_comment_tail::ONE_VALUE);
+    [
+        long.then_some(end + comment_tail::LEN),
+        short.then_some(end + short_comment_tail::LEN),
+    ]
+}
+
 fn components(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -310,14 +325,14 @@ fn components(
     let mut found = Vec::new();
     for string in strings(ctx, payload, start) {
         let (_, name, end) = string?;
-        if !is_instance_name(&name) || !has(payload, end, &NODE_HEAD) {
+        if !is_instance_name(&name) || !has_name_tail(payload, end) {
             continue;
         }
-        let Some(id) = View::u32_le_at(payload, end + NODE_ID) else {
+        let Some(id) = View::u32_le_at(payload, end + name_tail::SOURCE_ID) else {
             continue;
         };
         let mut comment = None;
-        for distance in NODE_COMMENTS {
+        for distance in [name_tail::LEN, short_name_tail::LEN] {
             if comment.is_none() {
                 comment = text(ctx, payload, end + distance)?.map(|(_, end)| end);
             }
@@ -327,10 +342,10 @@ fn components(
         };
         let mut headed = false;
         let mut placed = None;
-        for (distance, head) in PLACEMENT_HEADS {
-            if placed.is_none() && has(payload, comment + distance, head) {
-                headed = true;
-                placed = placed_configuration(ctx, payload, comment + distance + head.len())?;
+        for at in placement_starts(payload, comment).into_iter().flatten() {
+            headed = true;
+            if placed.is_none() {
+                placed = placed_configuration(ctx, payload, at)?;
             }
         }
         if !headed {
@@ -358,39 +373,44 @@ fn placed_configuration(
     let Some((Some(placement), after)) = placement(payload, at) else {
         return Ok(None);
     };
-    let Some((flag, extent)) = BOX_FLAGS
-        .into_iter()
-        .find(|(flag, _)| has(payload, after, flag))
-    else {
-        return Ok(None);
-    };
-    let reference = after + flag.len() + extent;
-    let reference_end = reference
-        + if has(payload, reference, &LONG_REFERENCE) {
-            6
+    let reference = after
+        + if has(payload, after, &box_absent::FLAG_VALUE) {
+            box_absent::LEN
+        } else if has(payload, after, &stored_box::FLAG_VALUE) {
+            stored_box::LEN
         } else {
-            2
+            return Ok(None);
         };
-    Ok(text(ctx, payload, reference_end + 8)?.map(|(name, _)| (placement, name)))
+    let name = reference
+        + if has(payload, reference, &wide_reference::CLASS_LEAD_VALUE) {
+            wide_reference::LEN
+        } else {
+            reference::LEN
+        };
+    Ok(text(ctx, payload, name)?.map(|(name, _)| (placement, name)))
 }
 
 /// A rotation flag, the rotation of the row-vector matrix when it is set, the
 /// translation in metres and the scale `1`.
 fn placement(payload: &[u8], at: usize) -> Option<(Option<Transform>, usize)> {
-    let mut view = View::over_retained(payload);
-    view.seek(at + 1)?;
-    let mut rotation = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
-    match payload.get(at)? {
-        0 => {}
-        1 => {
-            for value in &mut rotation {
-                *value = view.f64_le()?;
-            }
-        }
+    let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    let (rotation, translation, scale, len) = match *payload.get(at)? {
+        straight::TURNED_VALUE => (
+            identity,
+            straight::TRANSLATION,
+            straight::SCALE,
+            straight::LEN,
+        ),
+        turned::TURNED_VALUE => (
+            View::f64s_le_at(payload, at + turned::ROTATION)?,
+            turned::TRANSLATION,
+            turned::SCALE,
+            turned::LEN,
+        ),
         _ => return None,
-    }
-    let translation = [view.f64_le()?, view.f64_le()?, view.f64_le()?];
-    let scale = view.f64_le()?;
+    };
+    let translation = View::f64s_le_at::<3>(payload, at + translation)?;
+    let [scale] = View::f64s_le_at(payload, at + scale)?;
     let mut rows = [[0.0_f64; 4]; 3];
     for (i, row) in rows.iter_mut().enumerate() {
         for (j, cell) in row.iter_mut().take(3).enumerate() {
@@ -402,7 +422,7 @@ fn placement(payload: &[u8], at: usize) -> Option<(Option<Transform>, usize)> {
     let placed = Transform::affine(rows)
         .filter(|_| one)
         .and_then(|transform| transform.component_placement(EPS_PLACEMENT_SIMILARITY));
-    Some((placed, view.position()))
+    Some((placed, at + len))
 }
 
 /// The state of every component that the configuration manager names, `None`
@@ -419,10 +439,20 @@ fn states(
         if let Some(found) = state_words(manager, at) {
             words = Some(found);
         }
-        let managed = MANAGED_COMMENTS.iter().any(|distance| {
-            has(manager, end + distance, &EMPTY_STRING)
-                && has(manager, end + distance + EMPTY_STRING.len(), &MANAGED_TAIL)
-        });
+        let managed = has(
+            manager,
+            end + managed_tail::COMMENT,
+            &managed_tail::COMMENT_VALUE,
+        ) && has(manager, end + managed_tail::END, &managed_tail::END_VALUE)
+            || has(
+                manager,
+                end + short_managed_tail::COMMENT,
+                &short_managed_tail::COMMENT_VALUE,
+            ) && has(
+                manager,
+                end + short_managed_tail::END,
+                &short_managed_tail::END_VALUE,
+            );
         if !is_instance_name(&name) || !managed {
             continue;
         }
@@ -441,26 +471,46 @@ fn states(
     Ok(states)
 }
 
-fn state_words(manager: &[u8], end: usize) -> Option<[u32; STATE_WORDS]> {
-    let start = end.checked_sub(STATE_WORDS * 4)?;
+/// The words of a component state.
+#[derive(Clone, Copy)]
+struct StateWords {
+    visibility: (u32, u32),
+    resolution: (u32, u32),
+}
+
+/// The state words that end at `end`, `None` where no state object ends there.
+fn state_words(manager: &[u8], end: usize) -> Option<StateWords> {
+    let start = end.checked_sub(stored_state::LEN)?;
     let before = manager.get(..start)?;
     if !STATE_HEADS.iter().any(|head| before.ends_with(head)) {
         return None;
     }
-    let mut words = [0; STATE_WORDS];
-    for (index, word) in words.iter_mut().enumerate() {
-        *word = View::u32_le_at(manager, start + index * 4)?;
+    let word = |offset: usize| View::u32_le_at(manager, start + offset);
+    let ends = word(stored_state::ZERO)? == stored_state::ZERO_VALUE
+        && word(stored_state::SIX)? == stored_state::SIX_VALUE
+        && word(stored_state::ONE)? == stored_state::ONE_VALUE
+        && word(stored_state::END)? == stored_state::END_VALUE;
+    if !ends {
+        return None;
     }
-    (words[STATE_WORDS - STATE_END.len()..] == STATE_END).then_some(words)
+    Some(StateWords {
+        visibility: (word(stored_state::VISIBILITY)?, word(stored_state::SHOWN)?),
+        resolution: (
+            word(stored_state::RESOLUTION)?,
+            word(stored_state::SUPPRESSED)?,
+        ),
+    })
 }
 
-fn state(words: [u32; STATE_WORDS]) -> Option<State> {
-    let visible = match (words[0], words[2]) {
+/// The state that the words give, `None` where they have no established
+/// reading.
+fn state(words: StateWords) -> Option<State> {
+    let visible = match words.visibility {
         (2, 1) => true,
         (1, 0) => false,
         _ => return None,
     };
-    let suppressed = match (words[4], words[5]) {
+    let suppressed = match words.resolution {
         (0, 0) | (2, 1) => true,
         (1 | 2, 0) => false,
         _ => return None,

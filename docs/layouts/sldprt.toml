@@ -22802,3 +22802,479 @@ offset = 32
 type = "f64[7]"
 source = "spec"
 anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line"
+
+[[record]]
+name = "listed_assembly_class"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed.rs"
+kind = "byte"
+section = "11.9"
+anchor = "The stream opens with the class declaration `moAssembly_c`"
+size = 18
+endianness = "little"
+
+[[record.gap]]
+offset = 0
+size = 6
+note = "The class lead, schema and name length of a class declaration."
+
+[[record.field]]
+name = "name"
+offset = 6
+type = "bytes[12]"
+source = "spec"
+anchor = "the class declaration `moAssembly_c`"
+value = "moAssembly_c"
+
+[[record]]
+name = "listed_component_name_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed.rs"
+kind = "byte"
+section = "11.9"
+anchor = "The name tail ends where the comment starts"
+size = 71
+endianness = "little"
+note = "Offsets are from the end of the instance name."
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "a u32 zero"
+value = 0
+
+[[record.field]]
+name = "mark"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the u32 `0x40000000`"
+value = 1073741824
+
+[[record.field]]
+name = "source_id"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "the u32 component identifier"
+
+[[record.gap]]
+offset = 12
+size = 59
+note = "The spec gives no field here."
+
+[[record]]
+name = "listed_component_name_tail_short"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed.rs"
+kind = "byte"
+section = "11.9"
+anchor = "the short name tail"
+size = 67
+endianness = "little"
+note = "Offsets are from the end of the instance name."
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "a u32 zero"
+value = 0
+
+[[record.field]]
+name = "mark"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the u32 `0x40000000`"
+value = 1073741824
+
+[[record.field]]
+name = "source_id"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "the u32 component identifier"
+
+[[record.gap]]
+offset = 12
+size = 55
+note = "The spec gives no field here."
+
+[[record]]
+name = "listed_component_comment_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed.rs"
+kind = "byte"
+section = "11.9"
+anchor = "The comment tail ends where the placement starts"
+size = 57
+endianness = "little"
+note = "Offsets are from the end of the comment."
+
+[[record.gap]]
+offset = 0
+size = 54
+note = "The spec gives no field here."
+
+[[record.field]]
+name = "mark"
+offset = 54
+type = "u8"
+source = "spec"
+anchor = "a mark byte `0` or `2`"
+
+[[record.field]]
+name = "zero"
+offset = 55
+type = "u8"
+source = "spec"
+anchor = "a zero byte"
+value = 0
+
+[[record.field]]
+name = "one"
+offset = 56
+type = "u8"
+source = "spec"
+anchor = "and a byte `1`"
+value = 1
+
+[[record]]
+name = "listed_component_comment_tail_short"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed.rs"
+kind = "byte"
+section = "11.9"
+anchor = "the short comment tail"
+size = 47
+endianness = "little"
+note = "Offsets are from the end of the comment."
+
+[[record.gap]]
+offset = 0
+size = 42
+note = "The spec gives no field here."
+
+[[record.field]]
+name = "mark"
+offset = 42
+type = "bytes[4]"
+source = "spec"
+anchor = "with four `ff` bytes"
+value = [0xff, 0xff, 0xff, 0xff]
+
+[[record.field]]
+name = "one"
+offset = 46
+type = "u8"
+source = "spec"
+anchor = "and a byte `1`"
+value = 1
+
+[[record]]
+name = "listed_component_placement"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed.rs"
+kind = "byte"
+section = "11.9"
+anchor = "With the rotation flag `0`"
+size = 33
+endianness = "little"
+
+[[record.field]]
+name = "turned"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "With the rotation flag `0`"
+value = 0
+
+[[record.field]]
+name = "translation"
+offset = 1
+type = "f64[3]"
+source = "spec"
+anchor = "the translation (three f64) in metres"
+
+[[record.field]]
+name = "scale"
+offset = 25
+type = "f64"
+source = "spec"
+anchor = "the f64 scale `1`"
+
+[[record]]
+name = "listed_component_placement_turned"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed.rs"
+kind = "byte"
+section = "11.9"
+anchor = "With the rotation flag `1`"
+size = 105
+endianness = "little"
+
+[[record.field]]
+name = "turned"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "With the rotation flag `1`"
+value = 1
+
+[[record.field]]
+name = "rotation"
+offset = 1
+type = "f64[9]"
+source = "spec"
+anchor = "nine f64 come first"
+
+[[record.field]]
+name = "translation"
+offset = 73
+type = "f64[3]"
+source = "spec"
+anchor = "the translation (three f64) in metres"
+
+[[record.field]]
+name = "scale"
+offset = 97
+type = "f64"
+source = "spec"
+anchor = "the f64 scale `1`"
+
+[[record]]
+name = "listed_component_box_absent"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed.rs"
+kind = "byte"
+section = "11.9"
+anchor = "the bytes `00 00`"
+size = 2
+endianness = "little"
+
+[[record.field]]
+name = "flag"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "the bytes `00 00`"
+value = [0, 0]
+
+[[record]]
+name = "listed_component_box"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed.rs"
+kind = "byte"
+section = "11.9"
+anchor = "or `00 01` and ten f64"
+size = 82
+endianness = "little"
+
+[[record.field]]
+name = "flag"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "or `00 01` and ten f64"
+value = [0, 1]
+
+[[record.field]]
+name = "values"
+offset = 2
+type = "f64[10]"
+source = "spec"
+anchor = "or `00 01` and ten f64"
+
+[[record]]
+name = "listed_component_reference"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed.rs"
+kind = "byte"
+section = "11.9"
+anchor = "a class reference of two bytes"
+size = 10
+endianness = "little"
+note = "The configuration name follows."
+
+[[record.field]]
+name = "class_reference"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "a class reference of two bytes"
+
+[[record.gap]]
+offset = 2
+size = 8
+note = "The spec gives no field here."
+
+[[record]]
+name = "listed_component_reference_wide"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed.rs"
+kind = "byte"
+section = "11.9"
+anchor = "or of six when it begins with `ff 7f`"
+size = 14
+endianness = "little"
+note = "The configuration name follows."
+
+[[record.field]]
+name = "class_lead"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "when it begins with `ff 7f`"
+value = [0xff, 0x7f]
+
+[[record.field]]
+name = "class_index"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "or of six when it begins with `ff 7f`"
+
+[[record.gap]]
+offset = 6
+size = 8
+note = "The spec gives no field here."
+
+[[record]]
+name = "managed_component_name_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed.rs"
+kind = "byte"
+section = "11.9"
+anchor = "The name tail there holds"
+size = 18
+endianness = "little"
+note = "Offsets are from the end of the instance name in Contents/CMgr."
+
+[[record.gap]]
+offset = 0
+size = 10
+note = "The spec gives no field here."
+
+[[record.field]]
+name = "comment"
+offset = 10
+type = "bytes[4]"
+source = "spec"
+anchor = "an empty framed string"
+value = [0xff, 0xfe, 0xff, 0]
+
+[[record.field]]
+name = "end"
+offset = 14
+type = "bytes[4]"
+source = "spec"
+anchor = "then four `ff` bytes"
+value = [0xff, 0xff, 0xff, 0xff]
+
+[[record]]
+name = "managed_component_name_tail_short"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed.rs"
+kind = "byte"
+section = "11.9"
+anchor = "eight in an earlier layout"
+size = 16
+endianness = "little"
+note = "Offsets are from the end of the instance name in Contents/CMgr."
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The spec gives no field here."
+
+[[record.field]]
+name = "comment"
+offset = 8
+type = "bytes[4]"
+source = "spec"
+anchor = "an empty framed string"
+value = [0xff, 0xfe, 0xff, 0]
+
+[[record.field]]
+name = "end"
+offset = 12
+type = "bytes[4]"
+source = "spec"
+anchor = "then four `ff` bytes"
+value = [0xff, 0xff, 0xff, 0xff]
+
+[[record]]
+name = "managed_component_state"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed.rs"
+kind = "byte"
+section = "11.9"
+anchor = "ten little-endian u32"
+size = 40
+endianness = "little"
+note = "A framed string follows the words."
+
+[[record.field]]
+name = "visibility"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the visibility words"
+
+[[record.gap]]
+offset = 4
+size = 4
+note = "Word 1 is open (AS-5315)."
+
+[[record.field]]
+name = "shown"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "the visibility words"
+
+[[record.gap]]
+offset = 12
+size = 4
+note = "Word 3 is open (AS-5315)."
+
+[[record.field]]
+name = "resolution"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "The resolution word"
+
+[[record.field]]
+name = "suppressed"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "the suppression word"
+
+[[record.field]]
+name = "zero"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "The last four are `0`, `6`, `1`, `0`"
+value = 0
+
+[[record.field]]
+name = "six"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "The last four are `0`, `6`, `1`, `0`"
+value = 6
+
+[[record.field]]
+name = "one"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "The last four are `0`, `6`, `1`, `0`"
+value = 1
+
+[[record.field]]
+name = "end"
+offset = 36
+type = "u32"
+source = "spec"
+anchor = "The last four are `0`, `6`, `1`, `0`"
+value = 0
+
+[[record.code]]
+path = "crates/cadmpeg-codec-sldprt/src/assembly/listed.rs"
+contains = 'const STATE_HEADS: [&[u8]; 2] = [&[0x80], b"moConfig_c"];'
+note = "The words follow a class reference, whose high byte is 0x80, or the class declaration."

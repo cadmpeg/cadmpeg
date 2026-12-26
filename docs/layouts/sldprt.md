@@ -6981,6 +6981,246 @@ Parsed by:
 | 16 | 16 | `zeros` | `bytes[16]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line |
 | 32 | 56 | `line` | `f64[7]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line |
 
+## `listed_assembly_class`
+
+Spec §11.9 · layout: byte offsets · size: 18 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 6 | 12 | `name` | `bytes[12]` | little | spec | the class declaration `moAssembly_c` · value `"moAssembly_c"` |
+
+Unstated regions:
+
+- `0..6` (6 B): The class lead, schema and name length of a class declaration.
+
+## `listed_component_name_tail`
+
+Spec §11.9 · layout: byte offsets · size: 71 B
+
+Offsets are from the end of the instance name.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `zero` | `u32` | little | spec | a u32 zero · value `0` |
+| 4 | 4 | `mark` | `u32` | little | spec | the u32 `0x40000000` · value `1073741824` |
+| 8 | 4 | `source_id` | `u32` | little | spec | the u32 component identifier |
+
+Unstated regions:
+
+- `12..71` (59 B): The spec gives no field here.
+
+## `listed_component_name_tail_short`
+
+Spec §11.9 · layout: byte offsets · size: 67 B
+
+Offsets are from the end of the instance name.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `zero` | `u32` | little | spec | a u32 zero · value `0` |
+| 4 | 4 | `mark` | `u32` | little | spec | the u32 `0x40000000` · value `1073741824` |
+| 8 | 4 | `source_id` | `u32` | little | spec | the u32 component identifier |
+
+Unstated regions:
+
+- `12..67` (55 B): The spec gives no field here.
+
+## `listed_component_comment_tail`
+
+Spec §11.9 · layout: byte offsets · size: 57 B
+
+Offsets are from the end of the comment.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 54 | 1 | `mark` | `u8` | little | spec | a mark byte `0` or `2` |
+| 55 | 1 | `zero` | `u8` | little | spec | a zero byte · value `0` |
+| 56 | 1 | `one` | `u8` | little | spec | and a byte `1` · value `1` |
+
+Unstated regions:
+
+- `0..54` (54 B): The spec gives no field here.
+
+## `listed_component_comment_tail_short`
+
+Spec §11.9 · layout: byte offsets · size: 47 B
+
+Offsets are from the end of the comment.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 42 | 4 | `mark` | `bytes[4]` | little | spec | with four `ff` bytes · value `[255, 255, 255, 255]` |
+| 46 | 1 | `one` | `u8` | little | spec | and a byte `1` · value `1` |
+
+Unstated regions:
+
+- `0..42` (42 B): The spec gives no field here.
+
+## `listed_component_placement`
+
+Spec §11.9 · layout: byte offsets · size: 33 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `turned` | `u8` | little | spec | With the rotation flag `0` · value `0` |
+| 1 | 24 | `translation` | `f64[3]` | little | spec | the translation (three f64) in metres |
+| 25 | 8 | `scale` | `f64` | little | spec | the f64 scale `1` |
+
+## `listed_component_placement_turned`
+
+Spec §11.9 · layout: byte offsets · size: 105 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `turned` | `u8` | little | spec | With the rotation flag `1` · value `1` |
+| 1 | 72 | `rotation` | `f64[9]` | little | spec | nine f64 come first |
+| 73 | 24 | `translation` | `f64[3]` | little | spec | the translation (three f64) in metres |
+| 97 | 8 | `scale` | `f64` | little | spec | the f64 scale `1` |
+
+## `listed_component_box_absent`
+
+Spec §11.9 · layout: byte offsets · size: 2 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `flag` | `bytes[2]` | little | spec | the bytes `00 00` · value `[0, 0]` |
+
+## `listed_component_box`
+
+Spec §11.9 · layout: byte offsets · size: 82 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `flag` | `bytes[2]` | little | spec | or `00 01` and ten f64 · value `[0, 1]` |
+| 2 | 80 | `values` | `f64[10]` | little | spec | or `00 01` and ten f64 |
+
+## `listed_component_reference`
+
+Spec §11.9 · layout: byte offsets · size: 10 B
+
+The configuration name follows.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `class_reference` | `u16` | little | spec | a class reference of two bytes |
+
+Unstated regions:
+
+- `2..10` (8 B): The spec gives no field here.
+
+## `listed_component_reference_wide`
+
+Spec §11.9 · layout: byte offsets · size: 14 B
+
+The configuration name follows.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `class_lead` | `bytes[2]` | little | spec | when it begins with `ff 7f` · value `[255, 127]` |
+| 2 | 4 | `class_index` | `u32` | little | spec | or of six when it begins with `ff 7f` |
+
+Unstated regions:
+
+- `6..14` (8 B): The spec gives no field here.
+
+## `managed_component_name_tail`
+
+Spec §11.9 · layout: byte offsets · size: 18 B
+
+Offsets are from the end of the instance name in Contents/CMgr.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 10 | 4 | `comment` | `bytes[4]` | little | spec | an empty framed string · value `[255, 254, 255, 0]` |
+| 14 | 4 | `end` | `bytes[4]` | little | spec | then four `ff` bytes · value `[255, 255, 255, 255]` |
+
+Unstated regions:
+
+- `0..10` (10 B): The spec gives no field here.
+
+## `managed_component_name_tail_short`
+
+Spec §11.9 · layout: byte offsets · size: 16 B
+
+Offsets are from the end of the instance name in Contents/CMgr.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `comment` | `bytes[4]` | little | spec | an empty framed string · value `[255, 254, 255, 0]` |
+| 12 | 4 | `end` | `bytes[4]` | little | spec | then four `ff` bytes · value `[255, 255, 255, 255]` |
+
+Unstated regions:
+
+- `0..8` (8 B): The spec gives no field here.
+
+## `managed_component_state`
+
+Spec §11.9 · layout: byte offsets · size: 40 B
+
+A framed string follows the words.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `visibility` | `u32` | little | spec | the visibility words |
+| 8 | 4 | `shown` | `u32` | little | spec | the visibility words |
+| 16 | 4 | `resolution` | `u32` | little | spec | The resolution word |
+| 20 | 4 | `suppressed` | `u32` | little | spec | the suppression word |
+| 24 | 4 | `zero` | `u32` | little | spec | The last four are `0`, `6`, `1`, `0` · value `0` |
+| 28 | 4 | `six` | `u32` | little | spec | The last four are `0`, `6`, `1`, `0` · value `6` |
+| 32 | 4 | `one` | `u32` | little | spec | The last four are `0`, `6`, `1`, `0` · value `1` |
+| 36 | 4 | `end` | `u32` | little | spec | The last four are `0`, `6`, `1`, `0` · value `0` |
+
+Unstated regions:
+
+- `4..8` (4 B): Word 1 is open (AS-5315).
+- `12..16` (4 B): Word 3 is open (AS-5315).
+
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed.rs` — The words follow a class reference, whose high byte is 0x80, or the class declaration.
+
 ## Not tabulated
 
 | Area | Spec | Reason |
