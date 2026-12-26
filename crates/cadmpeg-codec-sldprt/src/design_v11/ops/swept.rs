@@ -188,7 +188,7 @@ impl Reader<'_> {
         }
     }
 
-    fn boolean(&mut self, op: Option<&BooleanOp>, adds: bool) -> Option<Boolean> {
+    pub(super) fn boolean(&mut self, op: Option<&BooleanOp>, adds: bool) -> Option<Boolean> {
         match op {
             Some(BooleanOp::Join) if !self.body => Some(self.first_body()),
             Some(op) => Some(Boolean::Apply {

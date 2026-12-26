@@ -15,7 +15,7 @@ use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, FaceId, ProductDefinitionId};
 use cadmpeg_ir::index::FastBuildHasher;
-use cadmpeg_ir::topology::{Face, Unstated};
+use cadmpeg_ir::topology::{Body, BodyKind, Face, Unstated};
 
 use super::super::ops::UNREAD_BOOLEAN;
 
@@ -50,11 +50,7 @@ pub(in crate::design_v11) fn settle(
             continue;
         }
         let own = after.get(&feature.id);
-        let earlier = features[..index].iter().rev().find(|earlier| {
-            let curve = matches!(earlier.definition.operation, FeatureOperation::Curve(_));
-            !earlier.is_stateless() && (!curve || after.contains_key(&earlier.id))
-        });
-        let before = earlier.and_then(|earlier| after.get(&earlier.id));
+        let before = state_before(&features[..index], &after);
         let stored = before
             .zip(own)
             .and_then(|(before, own)| combination(before, own, &feature.id, states.faces));
@@ -79,6 +75,60 @@ pub(in crate::design_v11) fn settle(
         stated.push(feature.id.clone());
     }
     stated
+}
+
+/// Makes a body of its own of each thicken that joins a solid where the stored state before it holds
+/// none, and gives these thickens.
+pub(in crate::design_v11) fn separate_thickens(
+    features: &mut [Feature],
+    states: &Settled<'_>,
+    limits: &ResourceLimits,
+    bodies: &[Body],
+) -> Vec<FeatureId> {
+    let after = states_after(states, limits);
+    let stored = states.evaluations.iter();
+    let stored = stored.filter_map(|evaluation| evaluation.content.as_ref());
+    let stored = stored.flat_map(|content| &content.delta.records.bodies);
+    let solids = bodies.iter().chain(stored);
+    let solids = solids.filter(|body| body.kind == BodyKind::Solid);
+    let solids = solids.map(|body| body.id.as_str()).collect::<HashSet<_>>();
+    let mut separate = Vec::new();
+    for (index, feature) in features.iter().enumerate() {
+        let FeatureOperation::Thicken(thicken) = &feature.definition.operation else {
+            continue;
+        };
+        let joins = matches!(
+            thicken.boolean,
+            Some(Boolean::Apply {
+                op: BooleanOp::Join,
+                ..
+            })
+        );
+        let before = state_before(&features[..index], &after).filter(|_| joins);
+        if before.is_some_and(|before| before.bodies.iter().all(|body| !solids.contains(body))) {
+            separate.push(index);
+        }
+    }
+    let separate = separate.into_iter().map(|index| {
+        let feature = &mut features[index];
+        if let FeatureOperation::Thicken(thicken) = &mut feature.definition.operation {
+            thicken.boolean = Some(Boolean::NewBody);
+        }
+        feature.id.clone()
+    });
+    separate.collect()
+}
+
+/// The stored state after the last of the features `earlier` that changes a state.
+fn state_before<'s, 'a>(
+    earlier: &[Feature],
+    after: &'s HashMap<&'a FeatureId, After<'a>>,
+) -> Option<&'s After<'a>> {
+    let last = earlier.iter().rev().find(|earlier| {
+        let curve = matches!(earlier.definition.operation, FeatureOperation::Curve(_));
+        !earlier.is_stateless() && (!curve || after.contains_key(&earlier.id))
+    });
+    after.get(&last?.id)
 }
 
 fn combination(
