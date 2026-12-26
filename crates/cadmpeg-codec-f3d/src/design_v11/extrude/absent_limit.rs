@@ -8,7 +8,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeOrigin};
-use cadmpeg_ir::design::selection::{Picked, Picks};
+use cadmpeg_ir::design::selection::{Members, Picked, Picks};
 use cadmpeg_ir::document::Design;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
@@ -196,10 +196,15 @@ fn limit_picks(extrude: &Extrude) -> Vec<&Picked> {
             Limit::ToGeometry { target, .. } => Some(&target.picks),
             _ => None,
         })
-        .filter_map(|picks| match picks {
-            Picks::Named(members) => Some(members.as_slice()),
-            _ => None,
+        .flat_map(|picks| match picks {
+            Picks::Named(members) => vec![members],
+            Picks::Rule {
+                terms,
+                resolved: None,
+                ..
+            } => terms.iter().map(|term| &term.seeds).collect(),
+            _ => Vec::new(),
         })
-        .flatten()
+        .flat_map(Members::as_slice)
         .collect()
 }

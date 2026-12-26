@@ -273,6 +273,23 @@ const UP: Vector3 = Vector3 {
     z: 1.0,
 };
 
+/// The faces that `target` selects, before the faces that adjoin them.
+fn selected(target: &SetSelection) -> &[Picked] {
+    match &target.picks {
+        Picks::Rule {
+            terms,
+            resolved: None,
+            ..
+        } => {
+            let [term] = terms.as_slice() else {
+                panic!("expected one term")
+            };
+            term.seeds.as_slice()
+        }
+        _ => picks(target),
+    }
+}
+
 fn target(limit: &Limit<Length>) -> (&SetSelection, Option<&LimitOffset>) {
     let Limit::ToGeometry { target, offset, .. } = limit else {
         panic!("expected a target")
@@ -519,12 +536,7 @@ fn a_body_target_names_the_operand_and_the_faces_that_it_selects() {
 #[test]
 fn start_and_target_faces_carry_the_witness_of_their_input_face() {
     let surface = |faces: &SetSelection| {
-        let picks = match &faces.picks {
-            Picks::Rule { terms, .. } => &terms[0].seeds,
-            Picks::Named(picks) => picks,
-            Picks::Unread => panic!("expected picks"),
-        };
-        picks.as_slice()[0]
+        selected(faces)[0]
             .witness
             .as_ref()
             .map(|w| w.surface.clone())
