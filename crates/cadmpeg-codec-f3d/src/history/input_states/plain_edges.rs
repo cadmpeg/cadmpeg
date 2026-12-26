@@ -7,6 +7,7 @@ use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::sync::OnceLock;
 
 use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_ir::design::regions::linear_form;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -62,9 +63,8 @@ impl Side {
     }
 
     fn is_ahead_of(&self, points: &[Point3]) -> bool {
-        let heights = || points.iter().map(|point| self.height(*point));
-        heights().all(|height| height <= EPS_IN_PLANE_MM)
-            && heights().any(|height| height < -EPS_IN_PLANE_MM)
+        let heights = points.iter().map(|point| self.height(*point));
+        linear_form::Side::of_values(heights, EPS_IN_PLANE_MM) == linear_form::Side::Negative
     }
 }
 

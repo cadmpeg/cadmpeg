@@ -7,6 +7,7 @@
 //! the material narrows, and against it where the material widens. The walls
 //! of a cut bound the removed volume from the other side.
 
+use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Face, Sense};
@@ -69,14 +70,11 @@ pub(super) fn leans_by_side(
         let heights = points
             .iter()
             .map(|point| point.vector_from(origin).dot(*travel.as_raw()));
-        let (low, high) = heights.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), at| {
-            (low.min(at), high.max(at))
-        });
         let lean = face_lean(reader, face, travel)?;
-        match (low >= -EPS_SIDE, high <= EPS_SIDE) {
-            (true, false) => sides[0].push(lean),
-            (false, true) => sides[1].push(-lean),
-            _ => return None,
+        if Side::of_values(heights, EPS_SIDE).positive()? {
+            sides[0].push(lean);
+        } else {
+            sides[1].push(-lean);
         }
     }
     Some(sides)

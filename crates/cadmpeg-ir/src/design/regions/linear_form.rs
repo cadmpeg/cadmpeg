@@ -47,6 +47,14 @@ impl Side {
         }
     }
 
+    /// The side of all `values` together, by the rule of [`Self::of`].
+    pub fn of_values(values: impl IntoIterator<Item = f64>, tolerance: f64) -> Self {
+        values
+            .into_iter()
+            .map(|value| Self::of([value; 2], tolerance))
+            .fold(Self::On, Self::and)
+    }
+
     /// Whether the one sign is positive. `None` for no sign and for both.
     pub fn positive(self) -> Option<bool> {
         match self {

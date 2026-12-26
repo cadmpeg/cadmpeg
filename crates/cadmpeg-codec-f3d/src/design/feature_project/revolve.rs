@@ -282,12 +282,10 @@ pub(crate) fn runs_against_plane(
         return None;
     }
     let across = normal.cross(direction);
-    let side = points
+    let offsets = points
         .into_iter()
-        .map(|point| point.vector_from(axis_origin).dot(across))
-        .map(|offset| Side::of([offset; 2], linear_tolerance))
-        .fold(Side::On, Side::and);
-    turns_against(side, reversed)
+        .map(|point| point.vector_from(axis_origin).dot(across));
+    turns_against(Side::of_values(offsets, linear_tolerance), reversed)
 }
 
 pub(crate) fn face_axis(

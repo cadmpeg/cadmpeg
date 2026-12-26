@@ -438,27 +438,6 @@ fn key_point_limit(
     }))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PlaneOrder {
-    Stored,
-    Reversed,
-    Unproved,
-}
-
-fn plane_order(low: f64, high: f64) -> Option<PlaneOrder> {
-    let above = high > EPS_LIMIT_DISTANCE;
-    let below = low < -EPS_LIMIT_DISTANCE;
-    if !low.is_finite() || !high.is_finite() {
-        return Some(PlaneOrder::Unproved);
-    }
-    match (above, below) {
-        (true, false) => Some(PlaneOrder::Stored),
-        (false, true) => Some(PlaneOrder::Reversed),
-        (true, true) => Some(PlaneOrder::Unproved),
-        (false, false) => None,
-    }
-}
-
 /// The pick of the end operand of extent kind `15`, and the loss of its
 /// reading. A whole-body pick is named by its body identifier and resolves
 /// through `keys` (§7.6).
@@ -587,14 +566,21 @@ fn between_planes(
                 include(range);
             }
         }
-        let order = plane_order(low, high).ok_or("the limiting planes coincide in the profile")?;
-        let note = (order == PlaneOrder::Unproved).then(|| {
+        let side = if low.is_finite() && high.is_finite() {
+            Side::of([low, high], EPS_LIMIT_DISTANCE)
+        } else {
+            Side::Both
+        };
+        if side == Side::On {
+            return Err("the limiting planes coincide in the profile".into());
+        }
+        let note = (side == Side::Both).then(|| {
             SolidEdgeLossCode::FeatureLimitOrderAssumed.note(format!(
                 "feature object {:#x}: the profile curves do not establish the order of the limiting planes; the extent is assumed to run from the stored start plane to the stored end plane",
                 object.id
             ))
         });
-        (Limit::ToPlane(plane), order == PlaneOrder::Reversed, note)
+        (Limit::ToPlane(plane), side == Side::Negative, note)
     } else {
         let face = named_of_class(
             cluster,

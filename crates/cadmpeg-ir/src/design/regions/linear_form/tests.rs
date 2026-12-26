@@ -123,6 +123,9 @@ fn a_turn_moves_its_left_side_toward_the_normal() {
 #[test]
 fn sides_join_to_the_signs_of_all_curves() {
     assert_eq!(Side::of([-1.0e-9, 2.0], 1.0e-6), Side::Positive);
+    assert_eq!(Side::of_values([1.0e-9, -2.0], 1.0e-6), Side::Negative);
+    assert_eq!(Side::of_values([1.0, -2.0], 1.0e-6), Side::Both);
+    assert_eq!(Side::of_values([], 1.0e-6), Side::On);
     assert_eq!(Side::On.and(Side::Negative), Side::Negative);
     assert_eq!(Side::Positive.and(Side::Positive), Side::Positive);
     assert_eq!(Side::Positive.and(Side::Negative), Side::Both);

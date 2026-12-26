@@ -3,6 +3,7 @@
 //! ray of a closed convex line profile meets. Face footprints are line boundaries;
 //! no sample, area or bounding box decides coverage.
 use cadmpeg_ir::design::regions::chains::{chains, Chain, Link};
+use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use serde_json::Value;
@@ -833,7 +834,7 @@ pub(super) fn prove(
                 other_time.range_over(&profile.shape)[1] > tolerance
                     && other_time.minus(time).range_over(&profile.shape)[0] < -tolerance
             }
-            None => other.parallel_side[0] < -tolerance && other.parallel_side[1] > tolerance,
+            None => Side::of(other.parallel_side, tolerance) == Side::Both,
         };
         let mut first = true;
         for other in &faces {

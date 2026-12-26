@@ -16,6 +16,7 @@ use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{nurbs::NurbsSurface, parallel, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
@@ -1012,14 +1013,12 @@ pub(in super::super) fn directed_blind_extrusion_span(
     extrusion_direction: [f64; 3],
     length: f64,
 ) -> Option<ExtrusionSpan> {
-    let profile_direction = normalize(profile_direction)?;
-    let extrusion_direction = normalize(extrusion_direction)?;
-    let alignment = dot(profile_direction, extrusion_direction);
-    (alignment.abs() >= 1.0 - EPS_SWEEP_EXTENT_GEOMETRY).then_some(())?;
-    if alignment.is_sign_positive() {
-        ExtrusionSpan::new(0.0, length)
-    } else {
+    let [travel, normal] = [extrusion_direction, profile_direction]
+        .map(|direction| UnitVector3::normalized(Vector3::from(direction)));
+    if ExtrudeDirection::reversal_against_normal(travel?, normal?)? {
         ExtrusionSpan::new(-length, 0.0)
+    } else {
+        ExtrusionSpan::new(0.0, length)
     }
 }
 

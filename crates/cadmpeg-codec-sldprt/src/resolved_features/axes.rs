@@ -1360,9 +1360,7 @@ fn profile_generated_surface_axis(
     let mut endpoint_ids = HashSet::new();
     let mut observed_one = false;
     let mut observed_two = false;
-    let mut off_axis = false;
-    let mut positive = false;
-    let mut negative = false;
+    let mut points = Side::On;
     for curve in markers
         .iter()
         .copied()
@@ -1388,18 +1386,13 @@ fn profile_generated_surface_axis(
             else {
                 return None;
             };
-            let side = form.at(Point2::new(u_cells * QUANTUM, v_cells * QUANTUM));
+            let height = form.at(Point2::new(u_cells * QUANTUM, v_cells * QUANTUM));
             observed_two |= observed_one;
             observed_one = true;
-            off_axis |= side.abs() > LINE_TOLERANCE;
-            positive |= side > LINE_TOLERANCE;
-            negative |= side < -LINE_TOLERANCE;
+            points = points.and(Side::of([height; 2], LINE_TOLERANCE));
         }
     }
-    if !observed_two || !off_axis || (positive && negative) {
-        return None;
-    }
-    Some(axis)
+    (observed_two && points.positive().is_some()).then_some(axis)
 }
 
 fn common_generated_surface_axis(surfaces: &[Surface]) -> Option<AxisValue> {
@@ -1768,12 +1761,11 @@ fn bounded_profile_axis_coordinates(
     if !length.is_finite() || length <= TOLERANCE_M {
         return false;
     }
-    let tangent_u = delta_u / length;
-    let tangent_v = delta_v / length;
-    let mut minimum_side = f64::INFINITY;
-    let mut maximum_side = f64::NEG_INFINITY;
-    let mut observed = false;
-    for [u, v] in markers.iter().filter_map(|marker| {
+    let left = LinearForm::left_of(
+        Point2::new(start_u, start_v),
+        [delta_u / length, delta_v / length],
+    );
+    let points = markers.iter().filter_map(|marker| {
         (marker.feature_ref.as_deref() == Some(profile_native)
             && matches!(
                 marker.kind(),
@@ -1787,15 +1779,9 @@ fn bounded_profile_axis_coordinates(
                 .map(cadmpeg_ir::units::FiniteVector::get),
         )
         .flatten()
-    }) {
-        let relative_u = u - start_u;
-        let relative_v = v - start_v;
-        let side = relative_u * -tangent_v + relative_v * tangent_u;
-        observed = true;
-        minimum_side = minimum_side.min(side);
-        maximum_side = maximum_side.max(side);
-    }
-    observed && (minimum_side >= -TOLERANCE_M || maximum_side <= TOLERANCE_M)
+    });
+    left.hull(points.map(|[u, v]| Point2::new(u, v)))
+        .is_some_and(|range| Side::of(range, TOLERANCE_M) != Side::Both)
 }
 
 #[cfg(test)]

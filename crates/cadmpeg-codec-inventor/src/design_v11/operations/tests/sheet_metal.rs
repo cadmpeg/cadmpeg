@@ -39,6 +39,34 @@ fn a_wall_with_an_unread_attachment_keeps_its_dimensions() {
 }
 
 #[test]
+fn a_contour_whose_direction_is_rounded_reads_its_span() {
+    for reversed in [false, true] {
+        let extent = |tilt: f64| {
+            let (mut recorded, sketch) = contour_fixture(reversed);
+            let operation::Operation::Contour { direction, .. } = &mut recorded else {
+                panic!("contour");
+            };
+            *direction = unit(tilt, 0.0, if reversed { -1.0 } else { 1.0 });
+            let mut ir = part(&recorded);
+            let losses = project_sketched(&mut ir, recorded, vec![sketch]);
+            let kind = match &ir.design.features[0].definition.operation {
+                FeatureOperation::SheetMetal(sheet) => sheet.kind.clone(),
+                other => panic!("sheet metal: {other:?}"),
+            };
+            let extent = match kind {
+                SheetMetalKind::ContourFlange { extent, .. } => extent,
+                _ => None,
+            };
+            (extent, losses.len())
+        };
+        let square = extent(0.0);
+        assert!(square.0.is_some());
+        assert_eq!(extent(1.0e-9), square);
+        assert_eq!(extent(1.0e-3).0, None);
+    }
+}
+
+#[test]
 fn an_attached_contour_keeps_selector_order_without_a_setback() {
     let (mut recorded, sketch) = contour_fixture(false);
     let operation::Operation::Contour { attachment, .. } = &mut recorded else {

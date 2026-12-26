@@ -4,6 +4,7 @@
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal as sheet;
+use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::options::{Thickness, WallSide};
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, Picked, Picks};
 use cadmpeg_ir::scalar::{Length, PositiveLength};
@@ -325,13 +326,8 @@ fn contour_extent(
     let travel = swept::direction(NonzeroVector3::from(direction))?
         .resolved
         .ok_or("the contour direction is unresolved")?;
-    let reversed = if travel == normal {
-        false
-    } else if travel == normal.reversed() {
-        true
-    } else {
-        return Err("the contour direction differs from both senses of its sketch normal");
-    };
+    let reversed = ExtrudeDirection::reversal_against_normal(travel, normal)
+        .ok_or("the contour direction differs from both senses of its sketch normal")?;
     let amount = Length::new(distance.get()).ok_or("the contour span is invalid")?;
     let span = Span::one_side(Limit::Amount(Dimension::Literal(amount)));
     Ok(if reversed { span.turned() } else { span })
