@@ -7,6 +7,7 @@ mod collapsed_edges;
 mod cones;
 mod construction_carriers;
 mod drawings;
+mod external_products;
 mod helix;
 mod item_names;
 mod layers;

@@ -110,6 +110,9 @@ const THROUGH_NEXT_LIMIT: i32 = 6;
 /// The kind of a limit that ends at the last material.
 const LAST_LIMIT: i32 = 3;
 const ELEMENT_LIMITS: [i32; 2] = [4, 5];
+/// The properties of a draft that select a form other than one angle on one
+/// side of its neutral element.
+const DRAFT_VARIANTS: [&str; 4] = ["BothSidesType", "Mode", "Mode2", "Variation"];
 const FULL_TURN_DEGREES: f64 = 360.0;
 const FULL_TURN_EPS: f64 = 1.0e-9;
 
@@ -225,6 +228,12 @@ impl Open {
         sheet_readings.truncate(marks[15]);
         profile_identities.truncate(marks[16]);
         profile_marks.truncate(marks[17]);
+    }
+
+    /// Removes the sense charges of the records that `stated` names.
+    pub(super) fn settle_senses(&mut self, stated: &BTreeSet<&str>) {
+        self.senses
+            .retain(|record| !stated.contains(record.as_str()));
     }
 
     pub(super) fn push_to(self, losses: &mut Vec<LossNote>) {
@@ -1030,12 +1039,11 @@ impl<'r, 'a> Reader<'r, 'a> {
             return Ok(None);
         }
         if properties.integer("NeutralFiber") != Some(1) {
-            return self.offsets(record, "ThickThin2", "ThickThin1");
+            let thickness = self.offsets(record, "ThickThin2", "ThickThin1")?;
+            return Ok(self.assumed_side(record, thickness));
         }
         let thickness = self.positive(record, "ThickThin1")?;
-        if thickness.is_some() {
-            self.open.sides.push(record.object.id.clone());
-        }
+        let thickness = self.assumed_side(record, thickness);
         Ok(thickness.map(|id| Thickness::Symmetric(Dimension::Parameter(id))))
     }
 
@@ -1775,8 +1783,16 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(StoredSize::Stored { size, complete })
     }
 
+    /// `thickness`, charged with an assumed side where the record states one.
+    fn assumed_side<T>(&mut self, record: &NamedRecord<'a>, thickness: Option<T>) -> Option<T> {
+        if thickness.is_some() {
+            self.open.sides.push(record.object.id.clone());
+        }
+        thickness
+    }
+
     fn offsets(
-        &mut self,
+        &self,
         record: &NamedRecord<'a>,
         outside: &str,
         inside: &str,
@@ -1787,7 +1803,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         if stored(&outside) + stored(&inside) <= 0.0 {
             return Ok(None);
         }
-        self.open.sides.push(record.object.id.clone());
         Ok(Some(Thickness::Offsets {
             outside: outside.map(|value| Dimension::Parameter(value.id)),
             inside: inside.map(|value| Dimension::Parameter(value.id)),
@@ -1795,16 +1810,22 @@ impl<'r, 'a> Reader<'r, 'a> {
     }
 
     fn shell(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
+        let mut thickness = self.offsets(record, "ExtOffset", "IntOffset")?;
+        let outside = self.value(record, "ExtOffset", ScalarKind::Length)?;
+        if outside.is_some_and(|outside| outside.stored != 0.0) {
+            thickness = self.assumed_side(record, thickness);
+        }
         Ok(Operands {
-            thickness: self.offsets(record, "ExtOffset", "IntOffset")?,
+            thickness,
             faces: self.targets(record, "FaceList")?,
             ..Operands::default()
         })
     }
 
     fn thick_surface(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
+        let thickness = self.offsets(record, "TopOffset", "BotOffset")?;
         Ok(Operands {
-            thickness: self.offsets(record, "TopOffset", "BotOffset")?,
+            thickness: self.assumed_side(record, thickness),
             tool: self.only(record, "Surface")?,
             ..Operands::default()
         })
@@ -1815,13 +1836,17 @@ impl<'r, 'a> Reader<'r, 'a> {
             .value(record, "Angle", ScalarKind::Angle)?
             .filter(|value| SlopeAngle::new(degrees_to_radians(value.stored)).is_some())
             .map(|value| Dimension::Parameter(value.id));
-        if angle.is_some() {
-            self.open.senses.push(record.object.id.clone());
-        }
         let pull = self.select(record, "PullDir").and_then(|pull| {
             let [x, y, z] = reals(pull, ["XVector", "YVector", "ZVector"])?;
             UnitVector3::normalized(Vector3::new(x, y, z))
         });
+        let properties = record.properties();
+        let one_sided = DRAFT_VARIANTS
+            .iter()
+            .all(|name| properties.integer(name).is_none_or(|value| value == 0));
+        if angle.is_some() && !(one_sided && pull.is_some()) {
+            self.open.senses.push(record.object.id.clone());
+        }
         Ok(Operands {
             faces: self.targets(record, "SupportToDraft")?,
             slope: Some(Slope {
@@ -1892,6 +1917,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         };
         Ok(Some(DirectedRun {
             direction,
+            measured: None,
             run: self.steps(record, fields, ScalarKind::Length)?,
         }))
     }
@@ -1953,6 +1979,16 @@ impl<'r, 'a> Reader<'r, 'a> {
         self.pattern(record, Layout::Rectangular { first, second })
     }
 
+    /// Whether the angular copies divide a full turn, so that both senses give
+    /// the same copies.
+    fn full_turn(&self, record: &NamedRecord<'a>) -> Result<bool, CodecError> {
+        let count = self.value(record, "AngularNumber", ScalarKind::Integer)?;
+        let step = self.value(record, "AngularStep", ScalarKind::Angle)?;
+        Ok(count.zip(step).is_some_and(|(count, step)| {
+            ((count.stored * step.stored).abs() - FULL_TURN_DEGREES).abs() <= FULL_TURN_EPS
+        }))
+    }
+
     fn circular(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let Some(axis) = self.only(record, "Direction")? else {
             return Ok(Operands::default());
@@ -1966,7 +2002,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             angular.spacing = Spacing::Fit {
                 count: self.count(record, "AngularNumber")?,
             };
-        } else {
+        } else if !self.full_turn(record)? {
             self.open.senses.push(record.object.id.clone());
         }
         let radial = self.steps::<Length>(

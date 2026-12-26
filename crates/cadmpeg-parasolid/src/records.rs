@@ -70,7 +70,7 @@ impl SchemaBase {
 pub enum AssumedFieldLists {
     /// Base schema 11004.
     V11004,
-    /// Schema 16100: base 13006 with the schema-30100 LIST list.
+    /// Schemas 14000 to 16100: base 13006 with the schema-30100 LIST list.
     V16100,
     /// Schema 26105: base 13006 with the schema-26105 edits and an assumed
     /// part-list type.
@@ -86,7 +86,7 @@ impl AssumedFieldLists {
     pub(crate) const fn for_schema(schema: u32) -> Option<Self> {
         match schema {
             11004..13006 => Some(Self::V11004),
-            16100 => Some(Self::V16100),
+            14000..=16100 => Some(Self::V16100),
             26105 => Some(Self::V26105),
             30000 => Some(Self::V30000),
             30100..=32001 => Some(Self::V30100),

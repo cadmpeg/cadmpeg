@@ -172,8 +172,8 @@ branch point and the singularity with the chord.
 **Question.** Which field lists does a direct schema token
 `SCH_<modeller>_<schema>` state when its schema number has no established
 field lists, such as pre-11004 schemas (`1012`, `3000`, `4035`, `4039`, `5041`,
-`5054`, `5059`, `7007`, `9003`, `9008`, `10004`), `12102`, `16004`, `16100`,
-`18007`, `19008`, or `31001`? Which field lists do the node
+`5054`, `5059`, `7007`, `9003`, `9008`, `10004`), `12102`, `14000`, `16004`,
+`16100`, `18007`, `19008`, or `31001`? Which field lists do the node
 type 176 of schema 26105 and the mesh and polyline types of schema 30000
 state?
 
@@ -183,22 +183,24 @@ base-13006, schema-30100, schema-26105, and schema-30000 field lists. Schema
 that both declare. A direct stream whose schema number is below 13006 and at
 least 11004 frames to its terminator under the base-11004 lists, and one whose
 schema number is from 30100 to 32001 frames to its terminator under the
-schema-30100 lists. Pre-11004 direct schemas and direct schemas `16004`,
-`18007` (including bare-binary streams), and `19008` have no established field
-lists; text and bare-binary readers stop before their node sequences and charge
+schema-30100 lists. Pre-11004 direct schemas and direct schemas `18007`
+(including bare-binary streams) and `19008` have no established field lists;
+text and bare-binary readers stop before their node sequences and charge
 `kernel.schema-base-unestablished`, `source.text-stream-stopped`, or
-`source.bare-stream-unframed`. A schema-16100 stream frames to its terminator
-under the base-13006 lists with
-the schema-30100 LIST list. A direct schema-26105 stream that transmits several
-bodies starts with a type-176 node of u32 `n_entries`, u32
-`index_map_offset`, pointers `next_block` 176 and `reference` 1001, and a
+`source.bare-stream-unframed`. A direct stream whose schema number is 14000,
+16004, or 16100 frames to its terminator under the base-13006 lists with the
+schema-30100 LIST list; under the base-11004 or the plain base-13006 lists a
+schema-14000 stream stops at the node after its first LIST node. The reader
+takes those lists for each schema number from 14000 to 16100. A direct
+schema-26105 stream that transmits several bodies starts with a type-176 node
+of u32 `n_entries`, u32 `index_map_offset`, pointers `next_block` 176 and `reference` 1001, and a
 variable pointer array `entries` 1001. The entries name the BODY nodes of the
 stream. The schema-30000 mesh and polyline types 185, 189 to 193, 200, and 201
 frame under their schema-30100 lists.
 
 **Need.** One model with an assembly, several bodies, a mesh, and a polyline,
-transmitted with each of the schemas 12102, 16100, 26105, 30000, and 31001 in
-the embedded form. Compare the declared field lists with the node lengths of
+transmitted with each of the schemas 12102, 14000, 16100, 26105, 30000, and
+31001 in the embedded form. Compare the declared field lists with the node lengths of
 the same model transmitted in the direct form.
 
 **Conflict.** None.
@@ -298,13 +300,12 @@ points at known `(t,s)` with the `R` canal law.
 surface parameter to the revolution angle?
 
 **Known.** `parasolid.md` §6.1 gives the SPUN_SURF record: `x_axis:v` at
-`+133` and `scale:f64` at `+157`. Null `start`, `end`, `start_param`, and
-`end_param` values select a full revolution. A record with null angular
-limits states a finite `scale` and a unit `x_axis`. The decoder reads a record
-with angular limits as the same axis revolution of its profile.
+`+133` and `scale:f64` at `+157`. Finite `start_param` and `end_param`
+values bound the profile curve. A record with null profile limits can state
+a finite `scale` and a unit `x_axis`.
 
 **Need.** A revolved face saved with a full revolution and with a partial
-revolution at two start angles. Compare `x_axis`, `scale`, and the angular
+revolution at two start angles. Compare `x_axis`, `scale`, and the profile
 limits with a surface point at a known parameter.
 
 **Conflict.** None.
