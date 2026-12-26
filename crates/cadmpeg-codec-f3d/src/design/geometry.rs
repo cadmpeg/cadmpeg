@@ -510,7 +510,9 @@ impl ProfileGeometryWork {
             self.join_envelope_features.borrow_mut().push(feature);
         }
         let mut counted_features = self.counted_features.borrow_mut();
-        for ((features, count), before) in counted_features.iter_mut().zip(self.counts()).zip(before) {
+        for ((features, count), before) in
+            counted_features.iter_mut().zip(self.counts()).zip(before)
+        {
             if count > before {
                 features.push(feature);
             }
