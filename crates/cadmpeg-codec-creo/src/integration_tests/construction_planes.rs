@@ -140,13 +140,12 @@ fn named_construction_plane_records_require_agreeing_complete_frames() {
                     )
                 })
                 .count();
-            assert_eq!(count, usize::from(placed || section == "ND:0:NovisGeom:0"));
-            assert_eq!(
-                result.report().losses.iter().any(|loss| {
-                    loss.code == CreoLossCode::ConstructionPlaneEnvelopeAssumed.kind()
-                }),
-                !placed && section == "ND:0:NovisGeom:0"
-            );
+            assert_eq!(count, usize::from(placed));
+            assert!(!result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == CreoLossCode::ConstructionPlaneEnvelopeAssumed.kind()));
             if !placed {
                 assert!(result
                     .report()

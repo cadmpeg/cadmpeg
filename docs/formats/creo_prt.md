@@ -6528,7 +6528,7 @@ construction carrier unread with the same code. The disagreement note names the 
 local frame and stored outline. Hidden and active-datum planes supply reference
 carriers. Their section namespace does not grant them solid-face ownership.
 
-CADIR assumption: when a hidden plane has no admitted complete stored row,
+CADIR assumption: when a positional hidden row has no admitted complete stored row,
 two complete outline corners with exactly one held coordinate define an
 axis-aligned reference plane at that coordinate. The other two coordinates
 must differ. The carrier retains the first outline corner as its origin and
