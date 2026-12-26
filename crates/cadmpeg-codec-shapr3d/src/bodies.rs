@@ -29,6 +29,7 @@ use cadmpeg_parasolid::deltas::replay::MainLine;
 use cadmpeg_parasolid::records::deltas::DeltasEnd;
 use cadmpeg_parasolid::records::node_type::{ATTRIB_DEF, ATT_DEF_ID};
 use cadmpeg_parasolid::records::{DeltasRecords, PrimaryRecords};
+use cadmpeg_parasolid::xt::attribute::{attribute_facts_with_primary, AttributeUnresolved};
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
 use cadmpeg_parasolid::xt::emitted::project::site::BoundaryCompletion;
 use cadmpeg_parasolid::xt::emitted::project::EdgeAdmission;
@@ -46,6 +47,9 @@ use cadmpeg_parasolid::xt::policy::{
 };
 use cadmpeg_parasolid::xt::stream::{
     self, description_kind, holds_no_node, DescriptionKind, TransmitForm,
+};
+use cadmpeg_parasolid::xt::transfer::attribute::{
+    attach_attributes, stream_attributes, StreamAttributes,
 };
 use cadmpeg_parasolid::xt::{XtKind, XtOrigin, XtStream};
 use cadmpeg_parasolid::Carrier;
@@ -782,6 +786,8 @@ struct BodyHost {
     admitted_entities: u64,
     retained: bool,
     face_node_ids: BTreeMap<String, i64>,
+    attributes: Vec<StreamAttributes>,
+    unresolved_attributes: Vec<AttributeUnresolved>,
     collect_topology: bool,
     topology: Option<PartitionTopology>,
 }
@@ -814,7 +820,8 @@ impl XtHostHooks for BodyHost {
         _ctx: &DecodeContext<'_>,
         parsed: &mut ParsedStreams<'_>,
     ) -> Result<(), CodecError> {
-        let graph = &parsed.stream(0).graph;
+        let stream = parsed.stream(0);
+        let graph = &stream.graph;
         if let Ok(scope) = XtIdScope::new("shapr3d", &self.scope) {
             for node in graph.nodes() {
                 if node.kind() == NodeKind::Face {
@@ -832,6 +839,8 @@ impl XtHostHooks for BodyHost {
             let topo_scope = format!("shapr3d:{}", self.scope);
             self.topology = Some(PartitionTopology::from_graph(graph, &topo_scope, None));
         }
+        let facts = attribute_facts_with_primary(stream.source, parsed.primary(0))?;
+        self.attributes.push(stream_attributes(graph, 0, facts));
         Ok(())
     }
 
@@ -842,10 +851,25 @@ impl XtHostHooks for BodyHost {
     fn attach_native(
         &mut self,
         _ctx: &DecodeContext<'_>,
-        _ir: &mut CadIr,
-        _annotations: &mut AnnotationBuilder,
+        ir: &mut CadIr,
+        annotations: &mut AnnotationBuilder,
         _unknowns: &mut Vec<UnknownRecord>,
     ) -> Result<(), CodecError> {
+        let identity = Shapr3dIdentity {
+            scope: self.scope.clone(),
+        };
+        let profiles = XtProfiles::new(&identity, &ParasolidAnnotationProfile);
+        let labels = BTreeMap::from([(0, self.scope.clone())]);
+        let unresolved = attach_attributes(
+            ir,
+            annotations,
+            profiles,
+            &labels,
+            std::mem::take(&mut self.attributes),
+            &BTreeMap::new(),
+        )?;
+        self.unresolved_attributes
+            .extend(unresolved.into_iter().map(|(_, fact)| fact));
         Ok(())
     }
 
@@ -992,6 +1016,8 @@ fn decode_one_body(
         admitted_entities: 0,
         retained: false,
         face_node_ids: BTreeMap::new(),
+        attributes: Vec::new(),
+        unresolved_attributes: Vec::new(),
         collect_topology,
         topology: None,
     };
@@ -1079,6 +1105,9 @@ fn decode_one_body(
     for text in completion_messages(completion) {
         losses.push(Shapr3dLossCode::BodyPartial.note(format!("{label}: {text}")));
     }
+    for fact in &host.unresolved_attributes {
+        losses.push(Shapr3dLossCode::BodyPartial.note(format!("{label}: {}", fact.message())));
+    }
 
     let geometry = &mut decoded.ir.geometry;
     for body in &mut geometry.bodies {
@@ -1164,6 +1193,7 @@ fn decode_one_body(
         .append(&mut geometry.procedural_curves);
     ir.geometry.pcurves.append(&mut geometry.pcurves);
     ir.geometry.subds.append(&mut geometry.subds);
+    ir.model.attributes.append(&mut decoded.ir.model.attributes);
     unknowns.extend(decoded.unknowns);
     source_fidelity.annotations.append(decoded.annotations)?;
     Ok(())
@@ -1228,4 +1258,167 @@ fn completion_messages(completion: BoundaryCompletion) -> Vec<String> {
     }
     messages.extend(completion.derived.refusals);
     messages
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::topology::Color;
+    use cadmpeg_ir::SourceFidelity;
+    use cadmpeg_parasolid::records::node_type::{BODY, FACE};
+    use cadmpeg_parasolid::records::PrimaryRecords;
+    use cadmpeg_parasolid::test_support::encoded_xmt;
+    use cadmpeg_parasolid::test_support::transmit::counted_node;
+
+    use super::{decode_one_body, BodySource, DecodeSink};
+    use crate::items::{apply_to_ir, BodyItem, WorkspaceItems};
+    use crate::material::MaterialColor;
+
+    fn attributed_cube_stream() -> Vec<u8> {
+        let mut bytes = crate::test_support::cube_stream();
+        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+        let body_xmt = records.nodes().find(|n| n.kind() == BODY).unwrap().index();
+        let face_xmt = records.nodes().find(|n| n.kind() == FACE).unwrap().index();
+        let max_xmt = records.nodes().map(|n| n.index()).max().unwrap();
+        let end = [0_u8, 1, 0, 1];
+        assert!(bytes.ends_with(&end));
+        bytes.truncate(bytes.len() - end.len());
+
+        let id_col = max_xmt + 1;
+        let def_col = max_xmt + 2;
+        let id_name = max_xmt + 3;
+        let def_name = max_xmt + 4;
+        let attr_col = max_xmt + 5;
+        let val_col = max_xmt + 6;
+        let attr_name = max_xmt + 7;
+        let val_name = max_xmt + 8;
+
+        let col_name = b"SDL/TYSA_COLOUR";
+        bytes.extend(counted_node(
+            79,
+            u32::try_from(col_name.len()).unwrap(),
+            id_col,
+            col_name,
+        ));
+        let mut col_def = encoded_xmt(1);
+        col_def.extend(encoded_xmt(id_col));
+        col_def.extend(8001_u32.to_be_bytes());
+        col_def.extend([0; 8]);
+        col_def.extend(encoded_xmt(1));
+        col_def.extend([1; 14]);
+        col_def.push(2); // real field
+        bytes.extend(counted_node(80, 1, def_col, &col_def));
+
+        let nm_key = b"SDL/TYSA_NAME";
+        bytes.extend(counted_node(
+            79,
+            u32::try_from(nm_key.len()).unwrap(),
+            id_name,
+            nm_key,
+        ));
+        let mut nm_def = encoded_xmt(1);
+        nm_def.extend(encoded_xmt(id_name));
+        nm_def.extend(8002_u32.to_be_bytes());
+        nm_def.extend([0; 8]);
+        nm_def.extend(encoded_xmt(1));
+        nm_def.extend([1; 14]);
+        nm_def.push(3); // char field
+        bytes.extend(counted_node(80, 1, def_name, &nm_def));
+
+        let mut col_attr = 1_u32.to_be_bytes().to_vec();
+        for ptr in [def_col, face_xmt, 1, 1, 1, 1, val_col] {
+            col_attr.extend(encoded_xmt(ptr));
+        }
+        bytes.extend(counted_node(81, 1, attr_col, &col_attr));
+        let mut rgb = Vec::new();
+        for c in [0.25_f64, 0.5, 0.75] {
+            rgb.extend(c.to_be_bytes());
+        }
+        bytes.extend(counted_node(83, 3, val_col, &rgb));
+
+        let mut nm_attr = 2_u32.to_be_bytes().to_vec();
+        for ptr in [def_name, body_xmt, 1, 1, 1, 1, val_name] {
+            nm_attr.extend(encoded_xmt(ptr));
+        }
+        bytes.extend(counted_node(81, 1, attr_name, &nm_attr));
+        let body_label = b"KernelBlock";
+        bytes.extend(counted_node(
+            84,
+            u32::try_from(body_label.len()).unwrap(),
+            val_name,
+            body_label,
+        ));
+
+        bytes.extend(end);
+        bytes
+    }
+
+    #[test]
+    fn attaches_parasolid_face_color_and_body_name_with_shapr3d_precedence() {
+        let stream = attributed_cube_stream();
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&stream, &arena, &DecodePolicy::default()).unwrap();
+        let source = BodySource {
+            label: "shape[0]".to_owned(),
+            scope: "s0".to_owned(),
+            bytes: stream.clone().into(),
+            visible: None,
+            transform: None,
+            partition_id: None,
+            instance_tag: None,
+            shape_id: Some("0".to_owned()),
+            import_body_id: None,
+        };
+        let mut ir = CadIr::empty();
+        let mut fidelity = SourceFidelity::for_root(root);
+        let mut sink = DecodeSink {
+            unknowns: Vec::new(),
+            given_up: Vec::new(),
+            body_sources: Vec::new(),
+            partition_topologies: std::collections::BTreeMap::new(),
+            imported_bodies: std::collections::BTreeMap::new(),
+            collect_history_topology: false,
+            losses: Vec::new(),
+        };
+        decode_one_body(&ctx, &source, &mut ir, &mut fidelity, &mut sink).unwrap();
+        assert_eq!(ir.geometry.bodies.len(), 1);
+        assert_eq!(ir.geometry.bodies[0].name.as_deref(), Some("KernelBlock"));
+        assert!(ir
+            .geometry
+            .faces
+            .iter()
+            .any(|f| f.color == Color::new(0.25, 0.5, 0.75, 1.0)));
+        assert!(ir
+            .model
+            .attributes
+            .iter()
+            .any(|a| a.name.starts_with("SDL/TYSA_COLOUR")));
+        assert!(ir
+            .model
+            .attributes
+            .iter()
+            .any(|a| a.name.starts_with("SDL/TYSA_NAME")));
+
+        // Explicit Shapr3D name overrides Parasolid SDL/TYSA_NAME; DefaultGrey leaves colors intact.
+        let mut ws = WorkspaceItems::default();
+        ws.body_items_by_shape.insert(
+            "0".to_owned(),
+            BodyItem {
+                name: Some("ShaprBlock".to_owned()),
+                color: Some(MaterialColor::DefaultGrey),
+                ..BodyItem::default()
+            },
+        );
+        let mut losses = Vec::new();
+        apply_to_ir(&ws, &sink.body_sources, &mut ir, &mut losses).unwrap();
+        assert_eq!(ir.geometry.bodies[0].name.as_deref(), Some("ShaprBlock"));
+        assert!(ir
+            .geometry
+            .faces
+            .iter()
+            .any(|f| f.color == Color::new(0.25, 0.5, 0.75, 1.0)));
+        ctx.finish_session().unwrap();
+    }
 }

@@ -706,7 +706,7 @@ pub(crate) fn apply_to_ir(
 
         if let Some(item) = resolved {
             if let Some(body) = ir.geometry.bodies.get_mut(b_idx) {
-                if body.name.is_none() {
+                if item.name.is_some() {
                     body.name.clone_from(&item.name);
                 }
                 if item.visible.is_some() {
