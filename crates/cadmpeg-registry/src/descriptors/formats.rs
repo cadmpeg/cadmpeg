@@ -173,6 +173,13 @@ reader!(
 reader!(VWX, cadmpeg_ir::format_id!("vwx"), &["vwx"], || Box::new(
     cadmpeg_codec_vwx::VwxCodec
 ));
+#[cfg(feature = "wire")]
+reader!(
+    WIRE,
+    cadmpeg_ir::format_id!("wire"),
+    &["wire"],
+    || Box::new(cadmpeg_codec_wire::WireCodec)
+);
 #[cfg(feature = "xt")]
 writable!(
     XT,
@@ -254,6 +261,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &super::USD,
     #[cfg(feature = "vwx")]
     &VWX,
+    #[cfg(feature = "wire")]
+    &WIRE,
     #[cfg(feature = "xt")]
     &XT,
     #[cfg(feature = "zw3d")]
