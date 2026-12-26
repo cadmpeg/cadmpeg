@@ -255,7 +255,8 @@ impl InputCatalog {
                             feature = "shapr3d",
                             feature = "vwx",
                             feature = "3dxml",
-                            feature = "skp"
+                            feature = "skp",
+                            feature = "prc"
                         ))]
                         crate::descriptors::FormatKind::Native(native) => InputKind::Native {
                             native,
@@ -508,6 +509,7 @@ mod tests {
 
     #[cfg(any(
         feature = "edrawings",
+        feature = "prc",
         feature = "pvz",
         feature = "shapr3d",
         feature = "skp",
@@ -703,6 +705,17 @@ mod tests {
             .expect("registry loads")
             .is_none());
         assert!(crate::Format::from_name("sketchup")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "prc")]
+    #[test]
+    fn prc_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "prc", &["prc", "pdf"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("prc")
             .expect("registry loads")
             .is_none());
     }
