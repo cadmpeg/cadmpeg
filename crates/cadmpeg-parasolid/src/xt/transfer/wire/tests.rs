@@ -80,3 +80,49 @@ fn a_ring_edge_on_a_closed_b_curve_starts_at_its_first_knot() {
     assert_eq!(range, Some([3.0, 6.0]));
     assert_eq!(position.get(), start);
 }
+
+#[test]
+fn standalone_wire_ring_edge_with_two_null_loop_partner_fins_is_recognized() {
+    use crate::test_support::fixed_record::{put_ref, record};
+    use crate::xt::layout_profile::ParasolidFixedLayout;
+    use crate::xt::topology::Graph;
+
+    let mut stream = Vec::new();
+    let mut edge = record(16, 32);
+    put_ref(&mut edge, 2, 15);
+    put_ref(&mut edge, 18, 19);
+    stream.extend(edge);
+
+    let make_fin = |xmt: u16, other: u16, sense: u8| {
+        let mut fin = record(17, 23);
+        put_ref(&mut fin, 2, xmt);
+        for field in [6, 8, 10, 12, 18] {
+            put_ref(&mut fin, field, 1);
+        }
+        put_ref(&mut fin, 14, other);
+        put_ref(&mut fin, 16, 15);
+        fin[22] = sense;
+        fin
+    };
+
+    let mut paired = stream.clone();
+    paired.extend(make_fin(19, 24, b'+'));
+    paired.extend(make_fin(24, 19, b'-'));
+    let graph = Graph::parse(&paired, &ParasolidFixedLayout);
+    assert!(graph.closed_wire_ring_edge(19));
+    assert!(graph.closed_wire_ring_edge(24));
+
+    let mut same_sense = stream.clone();
+    same_sense.extend(make_fin(19, 24, b'+'));
+    same_sense.extend(make_fin(24, 19, b'+'));
+    let graph = Graph::parse(&same_sense, &ParasolidFixedLayout);
+    assert!(!graph.closed_wire_ring_edge(19));
+
+    let mut looped = stream;
+    let mut fin = make_fin(19, 24, b'+');
+    put_ref(&mut fin, 6, 9);
+    looped.extend(fin);
+    looped.extend(make_fin(24, 19, b'-'));
+    let graph = Graph::parse(&looped, &ParasolidFixedLayout);
+    assert!(!graph.closed_wire_ring_edge(19));
+}

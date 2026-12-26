@@ -304,6 +304,7 @@ mod tests {
             slot1_frame: None,
             frames: Vec::new(),
             partitions: Vec::new(),
+            partition_states: Vec::new(),
             record_first_names: Vec::new(),
             record_entries: Vec::new(),
             touched: Vec::new(),
