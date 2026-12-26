@@ -225,6 +225,46 @@ fn decode_measuring(
     (offsets, frame_offset)
 }
 
+fn unread(frame_type: &str, count: u32, read: &[u64]) -> Vec<u64> {
+    const START: usize = 32;
+    let mut bytes = vec![0; START];
+    annotation_frame(&mut bytes);
+    bytes[START + 4..START + 7].copy_from_slice(b"256");
+    bytes[START + 20..START + 24].copy_from_slice(&count.to_le_bytes());
+    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
+        &[(frame_type, FRAME_BASE_TYPE, 3, "Fusion", &[FRAME])],
+        &[(FRAME, u64::try_from(START).unwrap())],
+    );
+    let archive = super::registered_null_locus::archive_with_metastream(&bytes, Some(&meta));
+    let scope = cadmpeg_f3d_native::ids::native_scope(STREAM);
+    let read = read.iter().map(|at| (scope.as_str(), *at)).collect();
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        super::super::unread_dimension_frames(scan, &read)
+            .unwrap()
+            .into_iter()
+            .flat_map(|(stream, offsets)| {
+                assert_eq!(stream, scope);
+                offsets
+            })
+            .collect()
+    })
+}
+
+#[test]
+fn a_registered_dimension_frame_that_no_record_reads_is_reported() {
+    assert_eq!(unread(LINEAR_FRAME_TYPE, 1, &[]), [32]);
+    assert_eq!(unread(LINEAR_FRAME_TYPE, 1, &[31]), [32]);
+    assert!(unread(LINEAR_FRAME_TYPE, 1, &[32]).is_empty());
+}
+
+#[test]
+fn a_record_of_another_type_or_without_a_frame_head_is_not_reported() {
+    assert!(unread(OTHER_TYPE, 1, &[]).is_empty());
+    for count in [0, 65] {
+        assert!(unread(LINEAR_FRAME_TYPE, count, &[]).is_empty());
+    }
+}
+
 #[test]
 fn a_registered_dimension_frame_outside_the_companion_intervals_is_read() {
     let (offsets, frame_offset) = decode(LINEAR_FRAME_TYPE, true);

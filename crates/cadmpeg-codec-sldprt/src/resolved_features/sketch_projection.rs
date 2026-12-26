@@ -208,9 +208,13 @@ pub(crate) fn sketches(
             )
         };
         let workers = cadmpeg_core::parallelism().min(MAX_STREAM_WORKERS);
-        let mut forked = ctx
-            .fork_each(workers, streams, |ctx, stream| decode(ctx, stream).ok())
-            .into_iter();
+        let mut forked = (workers > 1 && streams.len() >= 4)
+            .then(|| {
+                ctx.fork_each(workers, streams, |ctx, stream| decode(ctx, stream).ok())
+                    .into_iter()
+            })
+            .into_iter()
+            .flatten();
         let mut committing = true;
         for (stream_ordinal, stream) in streams.iter().enumerate() {
             let committed = forked

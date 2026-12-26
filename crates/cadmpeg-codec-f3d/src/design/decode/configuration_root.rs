@@ -4,6 +4,7 @@
 use crate::container::ContainerScan;
 use crate::layout::configuration_root_prefix as root;
 use crate::layout::indexed_design_record_header as header;
+use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -15,7 +16,7 @@ pub(crate) const ROOT_KEY: &str = "DesignConfigurationRoot";
 #[derive(Debug, Default)]
 pub(crate) struct ConfigurationRoots {
     pub(crate) rows: Vec<DesignConfigurationActiveRow>,
-    pub(crate) unparsed: usize,
+    pub(crate) unparsed: NamedRecords,
 }
 
 pub(crate) fn decode_configuration_roots(
@@ -41,7 +42,11 @@ pub(crate) fn decode_configuration_roots(
             if is_root_record(record) {
                 match active_row(record) {
                     Some(row) => roots.rows.push(row),
-                    None => roots.unparsed += 1,
+                    None => roots.unparsed.push(&format!(
+                        "{} record {}",
+                        cadmpeg_f3d_native::ids::native_scope(&entry.name),
+                        frame.entity_id
+                    )),
                 }
             }
         }
