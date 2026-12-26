@@ -145,6 +145,15 @@ fn a_search_leaves_a_pole_along_the_partial_that_it_has() {
 }
 
 #[test]
+fn a_search_from_far_outside_a_sphere_does_not_run_to_and_fro() {
+    let target = Point3::new(1.2, 1.6, 0.5);
+    let foot = sphere_foot(target, [0.0, 0.0]);
+    let reach = target.x.hypot(target.y).hypot(target.z);
+    assert!(foot.settled);
+    assert!((foot.distance - (reach - 1.0)).abs() < 1.0e-12, "{foot:?}");
+}
+
+#[test]
 fn a_pole_without_a_nearer_place_along_its_partial_is_not_settled() {
     let foot = sphere_foot(Point3::new(0.0, 2.0, 0.0), [0.0, FRAC_PI_2]);
     assert!(!foot.settled);

@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use super::admission;
 use super::admit_point;
+use super::canal::section_turn;
 use super::edge_range::closure;
 use super::foot::{surface_foot, FootAxis, FootSearch, SecondOrderJet};
 use super::minor_circular_arc_point;
@@ -18,6 +19,7 @@ use super::normal_pair::NormalPair;
 use super::offset;
 use super::surface_first_order;
 use super::surface_jet;
+use super::swept::{SweepMotion, SweptSurface};
 use super::EvaluationFailure;
 use super::UNREACHED_POINT;
 use crate::geometry::analytic::Nappe;
@@ -746,7 +748,7 @@ fn section_parameter(section: RollingBallSection, point: Point3) -> Option<f64> 
     let axis = unit(normal)?;
     let sweep = normal.norm().portable_atan2(first.dot(second));
     let angle = axis.dot(first.cross(arm)).portable_atan2(first.dot(arm));
-    (sweep > 0.0).then_some(angle / sweep)
+    (sweep > 0.0).then(|| section_turn(angle, sweep, 0.5))
 }
 
 fn unwrapped(parameters: &[f64], period: f64) -> Vec<f64> {
@@ -839,26 +841,21 @@ pub fn support_geometry<'ir>(
         .map_err(EvaluationFailure::from)?
         .ok_or(EvaluationFailure::NoValue)?;
     if owner.geometry.solved().is_none() {
-        use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition as Definition;
-        let mut definition = procedural.map(crate::geometry::ProceduralSurface::definition);
-        let mut distance = 0.0;
-        if let Some(Definition::Offset(payload)) = definition {
-            distance = payload.distance().get();
-            definition = index
-                .procedural_surface_for_surface(payload.support().as_str(), admission)
-                .map_err(EvaluationFailure::from)?
-                .map(crate::geometry::ProceduralSurface::definition);
-        }
-        if let Some(Definition::LinearSweep(payload)) = definition {
+        if let Some(SweptSurface {
+            directrix,
+            motion: SweepMotion::Line(direction),
+            offset: distance,
+        }) = SweptSurface::of(index, surface)
+        {
             let curve = index
-                .curves(payload.directrix().as_str(), admission)
+                .curves(directrix.as_str(), admission)
                 .map_err(EvaluationFailure::from)?
                 .and_then(|curve| curve.geometry.solved())
                 .ok_or(EvaluationFailure::NoValue)?;
             return Ok(SectionSupport::Sweep {
                 geometry: &owner.geometry,
                 curve,
-                direction: unit(payload.direction().get()).ok_or(EvaluationFailure::NoValue)?,
+                direction: unit(direction).ok_or(EvaluationFailure::NoValue)?,
                 distance,
             });
         }

@@ -88,6 +88,7 @@ pub mod normal_pair;
 mod analytic_partials;
 mod basis;
 mod bezier;
+pub mod canal;
 pub(crate) mod composition_bounds;
 mod contact_track;
 mod depth;
@@ -116,6 +117,7 @@ pub use spine_rolling_ball::{
     SmoothChart,
 };
 mod sweep_law;
+pub mod swept;
 #[cfg(test)]
 mod test_support;
 use admission::EvaluationRefusal;

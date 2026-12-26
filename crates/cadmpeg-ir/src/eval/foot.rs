@@ -3,8 +3,10 @@
 //! a surface, or on a pcurve lifted through a surface.
 //!
 //! Each search takes Gauss-Newton steps and halves each step until it comes
-//! strictly closer to the target, so a step that lands at an equal distance
-//! does not end the search. Near the foot the distance changes by less than
+//! closer to the target by a fair share of what the step promises. A step far
+//! past the nearest place on its way comes only a little closer, and a search
+//! that took it would run to and fro. Where no step is fair, the nearest place
+//! of the trials counts, and only a place without a nearer one ends the search. Near the foot the distance changes by less than
 //! its rounding and cannot tell which place is nearer; there the search
 //! follows its steps while they contract, so the parameters are those of the
 //! foot to rounding. On a surface that gives its second partial derivatives
@@ -25,6 +27,11 @@ use crate::topology::ParameterInterval;
 use crate::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use std::iter::successors;
+
+/// The least share of the gain that the slope at a place promises for a step
+/// from there. A step that ends at its nearest place brings half of it, a step
+/// that goes twice as far brings nothing.
+const FAIR_SHARE: f64 = 0.125;
 
 /// How far a search may go along one parameter.
 #[derive(Clone, Copy, Debug)]
@@ -460,11 +467,27 @@ pub fn bounded_pcurve_foot(
     })
 }
 
+/// The `most` starts with the least distances, the nearest first. Of equal
+/// distances the first given comes first.
+pub fn nearest_starts<S>(starts: impl IntoIterator<Item = (f64, S)>, most: usize) -> Vec<S> {
+    let mut nearest = Vec::with_capacity(most + 1);
+    for (distance, start) in starts {
+        let place = nearest.partition_point(|(known, _)| *known <= distance);
+        if place < most && !distance.is_nan() {
+            nearest.insert(place, (distance, start));
+            nearest.truncate(most);
+        }
+    }
+    nearest.into_iter().map(|(_, start)| start).collect()
+}
+
 struct Place<const N: usize> {
     foot: Foot<N>,
     step: Option<[FiniteReal; N]>,
     /// The length of the step on the carrier.
     way: f64,
+    /// How fast half the squared distance falls where the step starts.
+    slope: f64,
     noise: f64,
 }
 
@@ -481,6 +504,7 @@ impl<const N: usize> Place<N> {
         let step = jet
             .partials
             .and_then(|partials| Some((partials, step_of(partials, residual)?)));
+        let way = step.map(|(partials, step)| moved(&partials, &step));
         Self {
             foot: Foot {
                 parameters,
@@ -490,9 +514,8 @@ impl<const N: usize> Place<N> {
                 settled: false,
             },
             step: step.map(|(_, step)| step),
-            way: step.map_or(f64::INFINITY, |(partials, step)| {
-                length_of(&partials, &step)
-            }),
+            way: way.map_or(f64::INFINITY, |way| way.norm()),
+            slope: way.map_or(0.0, |way| way.dot(residual)),
             noise,
         }
     }
@@ -550,21 +573,31 @@ fn foot<const N: usize, E>(
                 search.trials
             },
         );
+        let mut nearer: Option<Place<N>> = None;
         let next = loop {
             let Some(scale) = scales.next() else {
-                break None;
+                break nearer;
             };
             let Some(parameters) = stepped(&search.axes, here.foot.parameters, scale, step)
                 .filter(|parameters| *parameters != here.foot.parameters)
             else {
                 continue;
             };
-            let next = place_at(parameters, limit)?.filter(|next| {
-                next.foot.distance < distance
-                    || (next.foot.distance <= limit && next.way < contraction)
-            });
-            if next.is_some() {
-                break next;
+            let limit = nearer.as_ref().map_or(limit, |nearer| nearer.foot.distance);
+            let Some(next) = place_at(parameters, limit)? else {
+                continue;
+            };
+            let gained = 0.5 * (distance - next.foot.distance) * (distance + next.foot.distance);
+            let fair = flat || gained >= FAIR_SHARE * scale.get() * here.slope;
+            let closer = nearer
+                .as_ref()
+                .map_or(distance, |nearer| nearer.foot.distance)
+                > next.foot.distance;
+            if (closer && fair) || (next.foot.distance <= limit && next.way < contraction) {
+                break Some(next);
+            }
+            if closer {
+                nearer = Some(next);
             }
         };
         let Some(next) = next else {
@@ -582,14 +615,14 @@ fn foot<const N: usize, E>(
 }
 
 #[inline]
-fn length_of<const N: usize>(partials: &[FiniteVector3; N], step: &[FiniteReal; N]) -> f64 {
+fn moved<const N: usize>(partials: &[FiniteVector3; N], step: &[FiniteReal; N]) -> Vector3 {
     let mut way = Vector3::new(0.0, 0.0, 0.0);
     for (partial, step) in partials.iter().zip(step) {
         way.x += partial.x * step.get();
         way.y += partial.y * step.get();
         way.z += partial.z * step.get();
     }
-    way.norm()
+    way
 }
 
 /// The rounding of a computed point and of its distance from a near one.
