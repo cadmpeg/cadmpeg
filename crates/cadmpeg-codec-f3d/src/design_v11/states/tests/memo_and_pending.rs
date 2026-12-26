@@ -1655,3 +1655,456 @@ fn t25_early_history_invalidates_later_wave_and_evicts_later_forks() {
     assert_eq!(proj_tight.evaluations, proj_1t.evaluations);
     assert_eq!(proj_tight.losses, proj_1t.losses);
 }
+
+/// Regression for Blocker 1 (`on_pressure` mid-pass spill) & `HistoryWalkMemo::insert`
+/// key-overwrite FIFO cleanliness:
+/// 1. Overwriting an existing `HistoryWalkKey` in `HistoryWalkMemo` removes the old
+///    queue entry so subsequent FIFO evictions never prematurely evict the replacement
+///    or double-subtract bytes.
+/// 2. During Pass 2 under a tight `MemoryLedger`, hitting `on_pressure` spills Pass 1
+///    (`Resident -> Spilled(receipt)`), frees Pass-1-only walks from `WalkArena`/`memo`,
+///    and strictly preserves already-committed Pass-2 `WalkId`s so Pass 2 completes
+///    bit-identically to unlimited `1T`.
+#[test]
+fn t25_pass2_pressure_spill_preserves_committed_walks_and_memo_overwrite_clean() {
+    // Part A: `HistoryWalkMemo::insert` overwrite + FIFO eviction integrity.
+    let ledger = MemoryLedger::unlimited();
+    let mut arena = WalkArena::new();
+    let make_sized_walk = |point_count: usize| {
+        let mut d = StateDelta::default();
+        for i in 0..point_count {
+            d.records.points.push(point(
+                &format!("p{i}"),
+                f64::from(u32::try_from(i).expect("small index")),
+            ));
+        }
+        let outcome = Ok(StoredWalkSteps {
+            read: Read {
+                head: 2,
+                head_consumed: BTreeMap::new(),
+                head_unnamed: BTreeSet::new(),
+                head_working: BTreeSet::new(),
+                head_key_lost: BTreeSet::new(),
+                head_unread: None,
+            },
+            first: StoredTargetMeta::default(),
+            unnamed: false,
+            changes: vec![StoredChange::Stepped {
+                delta: Some(Arc::new(d)),
+                target: StoredTargetMeta::default(),
+            }],
+            stops_at: None,
+        });
+        let da = DecodeArena::new();
+        let pol = DecodePolicy::default();
+        let (c, _) = DecodeContext::from_root_bytes(&[], &da, &pol).expect("ctx");
+        let trace = c.record_trace(|| ()).1;
+        let bytes = estimate_walk_bytes(&outcome, &trace);
+        let reservation = ledger.reserve_mandatory(bytes);
+        StoredWalk {
+            outcome,
+            state_work_used: 1,
+            rev_work_used: 1,
+            trace,
+            reservation,
+        }
+    };
+    let w_a = arena.insert(make_sized_walk(2)).expect("w_a");
+    let w_b = arena.insert(make_sized_walk(2)).expect("w_b");
+    let w_c = arena.insert(make_sized_walk(2)).expect("w_c");
+    let w_d = arena.insert(make_sized_walk(2)).expect("w_d");
+    let each_bytes =
+        usize::try_from(arena.get(w_a).expect("w_a").reservation.bytes()).expect("usize");
+    // Cap holds exactly 2 walks.
+    let mut memo = HistoryWalkMemo::with_cap(each_bytes * 2);
+    let key_for = |h: usize| HistoryWalkKey {
+        history_index: h,
+        physical_wanted: vec![RankedWant::empty(1)],
+        effective_targets: vec![Some(RankedWant::empty(1))],
+        early_skip: false,
+        head_bodies: HeadBodiesKey {
+            prefix: String::new(),
+            current: BTreeSet::new(),
+            keys: BTreeSet::new(),
+            unnamed: false,
+            unconsumed: BTreeSet::new(),
+            ordinal_keys: false,
+            null_keys: false,
+        },
+        unlisted_scope: false,
+    };
+    let k0 = key_for(0);
+    let k1 = key_for(1);
+    let k2 = key_for(2);
+    assert!(memo.insert(k0.clone(), w_a, &arena));
+    assert!(memo.insert(k1.clone(), w_c, &arena));
+    // Overwrite k0 with w_b (moves k0 to back of FIFO queue behind k1!).
+    assert!(memo.insert(k0.clone(), w_b, &arena));
+    assert_eq!(memo.get(&k0), Some(w_b));
+    assert_eq!(memo.len(), 2);
+    // Insert k2 -> must evict oldest (k1), NOT the freshly overwritten k0!
+    assert!(memo.insert(k2.clone(), w_d, &arena));
+    assert_eq!(
+        memo.get(&k0),
+        Some(w_b),
+        "overwritten key k0 must survive FIFO eviction of older k1"
+    );
+    assert_eq!(memo.get(&k1), None, "older k1 must be evicted first");
+    assert_eq!(memo.get(&k2), Some(w_d));
+
+    // Part B: Pass 2 mid-pass ledger pressure spills Pass 1 without deleting
+    // already-committed Pass-2 walks and produces bit-exact output vs unlimited 1T.
+    let (zip, _smbh) = make_multi_blob_archive(4, 3);
+    let geometry = decode_archive_geometry(&zip);
+    let mut design = super::design(&["a", "b", "pcb", "c"], "c", geometry.bodies.clone());
+    design.ir.geometry = geometry;
+    for (stream, _) in design.scope.items.values_mut() {
+        *stream = BULK.to_owned();
+    }
+    let a_rec = design.scope.items[&feature_id("a")].1;
+    let b_rec = design.scope.items[&feature_id("b")].1;
+    let pcb_rec = design.scope.items[&feature_id("pcb")].1;
+    let c_rec = design.scope.items[&feature_id("c")].1;
+
+    let arena_dec = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (scan_ctx, root) =
+        DecodeContext::from_root_bytes(&zip, &arena_dec, &policy).expect("scan ctx");
+    let scan = crate::container::scan(&scan_ctx, root).expect("scan");
+    let h_list = super::super::histories(HistorySource::Member(&scan))
+        .expect("histories")
+        .expect("ok");
+    let h_names: Vec<String> = h_list
+        .iter()
+        .map(|h| format!("f3d:Breps/{}:asm-history", h.name))
+        .collect();
+    let h_states: Vec<Vec<i64>> = h_list
+        .iter()
+        .map(|h| h.states.keys().copied().collect())
+        .collect();
+
+    let pcb_u32 = u32::try_from(pcb_rec).expect("u32");
+    let records = super::owned_states::document(
+        vec![super::owned_states::component(
+            80,
+            (h_states[3][0], h_states[3][1]),
+            pcb_u32,
+            40,
+        )],
+        &[pcb_rec],
+    );
+    let scope_id = records.design_parameter_scopes[0].id.clone();
+    let scope_histories = HashMap::from([(scope_id, h_names[3].clone())]);
+    let history_owners = HashMap::new();
+    let fidelity = no_fidelity();
+    let walk = Inputs {
+        histories: HistorySource::Member(&scan),
+        scope_histories: &scope_histories,
+        history_owners: &history_owners,
+        fidelity: &fidelity,
+    };
+    let tail = |h: usize, state: i64, prev: Option<i64>| Tail {
+        state: Some(state),
+        previous: prev,
+        flags: None,
+        history: Some(h_names[h].as_str()),
+        linked: &[],
+    };
+    let tails = Tails::from([
+        ((BULK, a_rec), tail(0, h_states[0][1], Some(h_states[0][0]))),
+        ((BULK, b_rec), tail(1, h_states[1][1], Some(h_states[1][0]))),
+        ((BULK, c_rec), tail(2, h_states[2][2], Some(h_states[2][1]))),
+    ]);
+    let shared_ids =
+        SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
+
+    // Unlimited baseline.
+    let (base_ctx, _) =
+        DecodeContext::from_root_bytes(&zip, &arena_dec, &policy).expect("base ctx");
+    let MemberOutcome::Complete(Ok(base_p1)) = prepare_pending_projection(
+        &base_ctx,
+        &design.ir,
+        &records,
+        &walk,
+        (&design.scope, &tails),
+        (1, &shared_ids),
+        PendingOptions {
+            authority: ExecutionAuthority::GlobalCoordinator,
+            scan_mode: MemberScanMode::Standalone,
+            member_path: None,
+            memo_enabled: true,
+            ledger: MemoryLedger::unlimited(),
+        },
+    )
+    .expect("base p1") else {
+        panic!("expected Complete(Ok)");
+    };
+    let base_settled = add_owned_states_pending(
+        &base_ctx,
+        &design.ir,
+        &records,
+        &walk,
+        (&design.scope, &tails),
+        (1, &shared_ids),
+        (Some(0), *base_p1),
+    )
+    .expect("base p2");
+    let PreparedOutcome::Projected(base_proj) = base_settled
+        .materialize(|_, _| panic!("resident"))
+        .expect("mat base")
+        .outcome
+    else {
+        panic!("expected Projected");
+    };
+
+    // Tight ledger that forces `on_pressure` mid-Pass-2 (after committing earlier Pass-2
+    // walks, including an un-memoized cap-exceeding scenario via tiny tight_ledger).
+    let tight_ledger = MemoryLedger::with_budget(128);
+    let (tight_ctx, _) =
+        DecodeContext::from_root_bytes(&zip, &arena_dec, &policy).expect("tight ctx");
+    let MemberOutcome::Complete(Ok(tight_p1)) = prepare_pending_projection(
+        &tight_ctx,
+        &design.ir,
+        &records,
+        &walk,
+        (&design.scope, &tails),
+        (1, &shared_ids),
+        PendingOptions {
+            authority: ExecutionAuthority::GlobalCoordinator,
+            scan_mode: MemberScanMode::Standalone,
+            member_path: None,
+            memo_enabled: true,
+            ledger: tight_ledger,
+        },
+    )
+    .expect("tight p1") else {
+        panic!("expected Complete(Ok)");
+    };
+    let mut tight_p1 = *tight_p1;
+    // Also verify `on_pressure` frees Pass-1-only walks in `WalkArena` while preserving
+    // already-committed Pass-2 walks (`current_out`) when Pass 1 walks are in `memo`.
+    assert!(tight_p1.is_resident());
+    assert!(tight_p1.arena.live_count() >= 4);
+    let pass1_live_before = tight_p1.ledger.live_bytes();
+    assert!(pass1_live_before > 0);
+    // Shrink memo cap to 0 so Pass-2 walks are NOT in memo — proving `on_pressure`
+    // protects `current_out` directly and never deletes already-committed Pass-2 walks!
+    tight_p1.memo = HistoryWalkMemo::with_cap(0);
+    let tight_settled = add_owned_states_pending(
+        &tight_ctx,
+        &design.ir,
+        &records,
+        &walk,
+        (&design.scope, &tails),
+        (1, &shared_ids),
+        (Some(0), tight_p1),
+    )
+    .expect("tight p2");
+    assert!(
+        tight_settled.arena.live_count() <= 4,
+        "Pass-1-only walks must be swept during on_pressure + settle (live={})",
+        tight_settled.arena.live_count()
+    );
+    let PreparedOutcome::Projected(tight_proj) = tight_settled
+        .materialize(|_, _| panic!("winning Pass 2 must be Resident"))
+        .expect("mat tight")
+        .outcome
+    else {
+        panic!("expected Projected");
+    };
+    assert_eq!(tight_proj.evaluations, base_proj.evaluations);
+    assert_eq!(tight_proj.losses, base_proj.losses);
+}
+
+/// Regression for Blocker 2: 1 heavy miss (`>= 4 MiB`) + `>= 2` normal misses must
+/// NOT call `fork_each_with` on a 1-item heavy batch (which returned empty and falsely
+/// set `wave_aborted_by_refusal = true`), keeping normal histories running in parallel
+/// waves across multiple waves (`wave_launches() >= 2`) with exact `1T` parity.
+#[test]
+fn t25_single_heavy_plus_normal_misses_keeps_normal_waves_parallel() {
+    let _perf_guard = lock_perf_counters();
+    let (zip, _smbh) = make_multi_blob_archive(4, 3);
+    let geometry = decode_archive_geometry(&zip);
+    let mut design = super::design(&["a", "b", "c", "d"], "d", geometry.bodies.clone());
+    design.ir.geometry = geometry;
+    for (stream, _) in design.scope.items.values_mut() {
+        *stream = BULK.to_owned();
+    }
+
+    let arena_dec = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (scan_ctx, root) =
+        DecodeContext::from_root_bytes(&zip, &arena_dec, &policy).expect("scan ctx");
+    let scan = crate::container::scan(&scan_ctx, root).expect("scan");
+    let mut h_list = super::super::histories(HistorySource::Member(&scan))
+        .expect("histories")
+        .expect("ok");
+    assert_eq!(h_list.len(), 4);
+
+    // Prepend 1 heavy history (5 MiB >= HEAVY_BYTES = 4 MiB) before the 4 normal ones.
+    let heavy_blob = Arc::<[u8]>::from(vec![0_u8; 5 << 20]);
+    let heavy_history = History {
+        blob: HistoryBlob {
+            stream: "FusionAssetName[Active]/Breps.BlobParts/BREP.heavy.smbh",
+            width: RefWidth::Eight,
+            namespace: Some("heavy"),
+            history_boundary: 0,
+            source: BlobSource::Owned(heavy_blob),
+        },
+        name: "BREP.heavy.smbh",
+        space: "f3d:brep/heavy/".to_owned(),
+        states: BTreeMap::from([(1_i64, "f3d:heavy:state#1".to_owned())]),
+    };
+    let mut all_histories = Vec::with_capacity(5);
+    all_histories.push(heavy_history);
+    all_histories.append(&mut h_list);
+
+    let heads: Vec<Option<i64>> = all_histories
+        .iter()
+        .map(|h| h.states.keys().next_back().copied())
+        .collect();
+    let spaces: Vec<&str> = all_histories.iter().map(|h| h.space.as_str()).collect();
+    let (held_bodies, _) = held(&design.scope.bodies, &spaces);
+    let mut consumed_list: Vec<Consumed> = (0..5).map(|_| Consumed::default()).collect();
+    // Mark heavy history 0 as unlisted_scope so it is NOT early-skipped and enters remaining_heavy.
+    consumed_list[0].unlisted_scope = true;
+
+    let timelines: Vec<super::super::consumed::ConsumedTimeline> = (0..5)
+        .map(|i| {
+            super::super::consumed::ConsumedTimeline::try_new(
+                u32::try_from(i).expect("u32"),
+                &BTreeMap::new(),
+            )
+            .expect("timeline")
+        })
+        .collect();
+    let rows = vec![vec![
+        heads[0].map(RankedWant::empty),
+        all_histories[1]
+            .states
+            .keys()
+            .next()
+            .copied()
+            .map(RankedWant::empty),
+        all_histories[2]
+            .states
+            .keys()
+            .next()
+            .copied()
+            .map(RankedWant::empty),
+        all_histories[3]
+            .states
+            .keys()
+            .next()
+            .copied()
+            .map(RankedWant::empty),
+        all_histories[4]
+            .states
+            .keys()
+            .next()
+            .copied()
+            .map(RankedWant::empty),
+    ]];
+    let planned_wants = PlannedWants { timelines, rows };
+    let current_index =
+        super::super::ScopeCurrentIndex::build(&design.ir, &design.scope).expect("scope index");
+    let current_view = current_index.view(&design.ir);
+    let empty_records = Records::default();
+    let owned_items = super::super::owned::Items::stateless(&empty_records);
+    let tails = Tails::new();
+    let pairs = HashMap::new();
+    let fidelity = no_fidelity();
+    let shared_ids =
+        SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
+    let body_states = BTreeSet::new();
+
+    // Run with workers=2 on 1 heavy + 4 normal misses: wave 1 = [0, 1], wave 2 = [2, 3, 4].
+    // Must launch >= 2 waves (proving 1 heavy miss does NOT abort waves!).
+    reset_wave_counters();
+    let (ctx_par, _) = DecodeContext::from_root_bytes(&zip, &arena_dec, &policy).expect("par ctx");
+    let mut unread = BTreeMap::new();
+    let mut losses = Vec::new();
+    let mut head_consumed = BTreeMap::new();
+    let reader = Reader {
+        workers: 2,
+        projected_ends: 0,
+        ctx: &ctx_par,
+        ir: &design.ir,
+        fidelity: &fidelity,
+        scope: &design.scope,
+        tails: &tails,
+        owned: &owned_items,
+        unread: &mut unread,
+        pairs: &pairs,
+        bindings: &[],
+        body_states: &body_states,
+        shared_ids: &shared_ids,
+        digests: DigestCache::default(),
+        losses: &mut losses,
+        head_consumed: &mut head_consumed,
+    };
+    let walks_par = reader
+        .reads(
+            &all_histories,
+            &held_bodies,
+            &heads,
+            &consumed_list,
+            &planned_wants,
+            &current_view,
+        )
+        .expect("parallel reads succeed");
+    assert!(
+        wave_launches() >= 2,
+        "1 heavy + 4 normal misses at workers=2 must keep launching parallel waves (got {})",
+        wave_launches()
+    );
+    assert_eq!(walks_par.len(), 5);
+    assert!(
+        walks_par[0].is_err(),
+        "dummy 5 MiB heavy blob fails cleanly"
+    );
+    for (idx, walk) in walks_par.iter().enumerate().skip(1) {
+        assert!(walk.is_ok(), "normal history {idx} must decode cleanly");
+    }
+
+    // Compare against 1T serial.
+    let (ctx_1t, _) = DecodeContext::from_root_bytes(&zip, &arena_dec, &policy).expect("1t ctx");
+    let mut unread_1t = BTreeMap::new();
+    let mut losses_1t = Vec::new();
+    let mut head_consumed_1t = BTreeMap::new();
+    let reader_1t = Reader {
+        workers: 1,
+        projected_ends: 0,
+        ctx: &ctx_1t,
+        ir: &design.ir,
+        fidelity: &fidelity,
+        scope: &design.scope,
+        tails: &tails,
+        owned: &owned_items,
+        unread: &mut unread_1t,
+        pairs: &pairs,
+        bindings: &[],
+        body_states: &body_states,
+        shared_ids: &shared_ids,
+        digests: DigestCache::default(),
+        losses: &mut losses_1t,
+        head_consumed: &mut head_consumed_1t,
+    };
+    let walks_1t = reader_1t
+        .reads(
+            &all_histories,
+            &held_bodies,
+            &heads,
+            &consumed_list,
+            &planned_wants,
+            &current_view,
+        )
+        .expect("serial reads succeed");
+    assert_eq!(walks_par.len(), walks_1t.len());
+    for (a, b) in walks_par.iter().zip(&walks_1t) {
+        assert_eq!(a.is_ok(), b.is_ok());
+        if let (Ok(wa), Ok(wb)) = (a, b) {
+            assert_eq!(wa.steps, wb.steps);
+        }
+    }
+}

@@ -539,15 +539,16 @@ impl HistoryWalkMemo {
         if entry_bytes > self.cap_bytes {
             return false;
         }
-        if let Some(&existing) = self.entries.get(&key) {
-            if existing == walk_id {
-                return true;
-            }
+        if self.entries.get(&key) == Some(&walk_id) {
+            return true;
+        }
+        if let Some(existing) = self.entries.remove(&key) {
             let old_bytes = arena
                 .get(existing)
                 .and_then(|walk| usize::try_from(walk.reservation.bytes()).ok())
                 .unwrap_or(0);
             self.memo_bytes = self.memo_bytes.saturating_sub(old_bytes);
+            self.order.retain(|queued| queued != &key);
         }
         while self.memo_bytes.saturating_add(entry_bytes) > self.cap_bytes {
             let Some(evicted_key) = self.order.pop_front() else {

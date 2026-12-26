@@ -613,7 +613,7 @@ pub(crate) fn prepare_pending_projection(
     let mut arena = WalkArena::new();
     let mut memo = HistoryWalkMemo::new();
     let empty_protected = FastSet::default();
-    let mut no_pressure = |_: &mut WalkArena, _: &mut HistoryWalkMemo| false;
+    let mut no_pressure = |_: &mut WalkArena, _: &mut HistoryWalkMemo, _: &FastSet<WalkId>| false;
     let pre_checkpoint = ctx.checkpoint();
     let read = match attempt_deferred(
         ctx,
@@ -631,6 +631,7 @@ pub(crate) fn prepare_pending_projection(
             memo_enabled: options.memo_enabled,
             protected_roots: &empty_protected,
             protected_max_changes: None,
+            pass1_spilled: false,
             on_pressure: &mut no_pressure,
         },
     ) {
@@ -726,7 +727,10 @@ pub(crate) fn add_owned_states_pending(
             PendingOutcome::Spilled(_) | PendingOutcome::Unread(_) => None,
         };
         let mut spilled_pass1 = false;
-        let mut on_pressure = |arena: &mut WalkArena, memo: &mut HistoryWalkMemo| -> bool {
+        let mut on_pressure = |arena: &mut WalkArena,
+                               memo: &mut HistoryWalkMemo,
+                               current_out: &FastSet<WalkId>|
+         -> bool {
             if spilled_pass1 {
                 return false;
             }
@@ -739,9 +743,11 @@ pub(crate) fn add_owned_states_pending(
                 } = std::mem::replace(&mut pending.outcome, placeholder)
                 {
                     drop(projection);
-                    let empty_roots = FastSet::default();
+                    // Evict Pass-1-only memo entries and sweep Pass-1-only walks
+                    // while strictly preserving already-committed Pass-2 walks (`current_out`).
+                    memo.evict_unrooted(current_out, arena);
                     let memo_roots = memo.rooted_walks();
-                    arena.sweep(&empty_roots, &memo_roots);
+                    arena.sweep(current_out, &memo_roots);
                     pending.outcome = PendingOutcome::Spilled(receipt);
                     spilled_pass1 = true;
                     return true;
@@ -766,6 +772,7 @@ pub(crate) fn add_owned_states_pending(
                 memo_enabled: true,
                 protected_roots: &protected_roots,
                 protected_max_changes: protected_max_changes.as_ref(),
+                pass1_spilled: false,
                 on_pressure: &mut on_pressure,
             },
         ) {
@@ -1044,7 +1051,8 @@ struct ReadsConfig<'a> {
     memo_enabled: bool,
     protected_roots: &'a FastSet<WalkId>,
     protected_max_changes: Option<&'a FastMap<WalkId, usize>>,
-    on_pressure: &'a mut dyn FnMut(&mut WalkArena, &mut HistoryWalkMemo) -> bool,
+    pass1_spilled: bool,
+    on_pressure: &'a mut dyn FnMut(&mut WalkArena, &mut HistoryWalkMemo, &FastSet<WalkId>) -> bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4044,10 +4052,14 @@ impl<'r> Reader<'r, '_> {
         for (at, &walk_id) in walk_ids.iter().enumerate() {
             arena.trim_past_stops_at(walk_id);
             let used_here = consumed_changes[at];
-            let protected_need = config
-                .protected_max_changes
-                .and_then(|map| map.get(&walk_id).copied())
-                .unwrap_or(0);
+            let protected_need = if config.pass1_spilled {
+                0
+            } else {
+                config
+                    .protected_max_changes
+                    .and_then(|map| map.get(&walk_id).copied())
+                    .unwrap_or(0)
+            };
             let min_keep = used_here.max(protected_need);
             if stopped_emit
                 && arena.get(walk_id).is_some_and(|walk| {
@@ -4673,7 +4685,8 @@ impl<'r> Reader<'r, '_> {
         let mut arena = WalkArena::new();
         let mut memo = HistoryWalkMemo::new();
         let protected = FastSet::default();
-        let mut no_pressure = |_: &mut WalkArena, _: &mut HistoryWalkMemo| false;
+        let mut no_pressure =
+            |_: &mut WalkArena, _: &mut HistoryWalkMemo, _: &FastSet<WalkId>| false;
         let walk_ids = match self.reads_into_arena(
             histories,
             held,
@@ -4689,6 +4702,7 @@ impl<'r> Reader<'r, '_> {
                 memo_enabled: false,
                 protected_roots: &protected,
                 protected_max_changes: None,
+                pass1_spilled: false,
                 on_pressure: &mut no_pressure,
             },
         ) {
@@ -4986,7 +5000,7 @@ impl<'r> Reader<'r, '_> {
             outer_workers.max(1)
         };
         let use_heavy_first =
-            workers > 1 && !remaining_heavy.is_empty() && !remaining_normal.is_empty();
+            workers > 1 && remaining_heavy.len() > 1 && !remaining_normal.is_empty();
         let active_pool = crate::history::archive_pool::active_pool();
 
         let mut held_heavy: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
@@ -5374,8 +5388,11 @@ impl<'r> Reader<'r, '_> {
                     }
                     continue;
                 }
-                let mut protected = config.protected_roots.clone();
-                protected.extend(out.iter().copied());
+                let current_out: FastSet<WalkId> = out.iter().copied().collect();
+                let mut protected = current_out.clone();
+                if !config.pass1_spilled {
+                    protected.extend(config.protected_roots.iter().copied());
+                }
                 if memo.evict_unrooted(&protected, arena) > 0 {
                     continue;
                 }
@@ -5384,7 +5401,8 @@ impl<'r> Reader<'r, '_> {
                         return Err(ReadAbort::ReservationDenied);
                     }
                     ExecutionAuthority::GlobalCoordinator => {
-                        if (config.on_pressure)(arena, memo) {
+                        if (config.on_pressure)(arena, memo, &current_out) {
+                            config.pass1_spilled = true;
                             if let Some(res) = config.ledger.try_reserve(needed_bytes) {
                                 break res;
                             }
