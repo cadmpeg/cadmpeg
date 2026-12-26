@@ -396,3 +396,24 @@ fn the_feature_that_holds_a_sketch_is_found_by_the_entity_of_the_sketch() {
     assert!(of_first(&[listed], unresolved_sketch(FIRST)));
     assert!(!of_first(&[sketch_feature()], unresolved_sketch(FIRST)));
 }
+
+#[test]
+fn entities_and_relations_of_absent_sketches_are_charged_once() {
+    let mut model = model();
+    for spatial in [false, true] {
+        if spatial {
+            model.spatial_entities = spatial_length(None).0.spatial_entities;
+            model.spatial_constraints = spatial_length(None).0.spatial_constraints;
+        } else {
+            model.planar.clear();
+        }
+        let mut losses = Vec::new();
+        let records = super::super::Records::new(&model, &[], &mut losses);
+        assert!(records.planar.is_empty());
+        assert!(records.spatial.is_empty());
+        assert_eq!(
+            crate::test_support::loss_codes(&losses),
+            [F3dLossCode::SketchPlacementUnprojected.kind()]
+        );
+    }
+}

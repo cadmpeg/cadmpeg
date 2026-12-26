@@ -273,6 +273,23 @@ const UP: Vector3 = Vector3 {
     z: 1.0,
 };
 
+/// The faces that `target` selects, before the faces that adjoin them.
+fn selected(target: &SetSelection) -> &[Picked] {
+    match &target.picks {
+        Picks::Rule {
+            terms,
+            resolved: None,
+            ..
+        } => {
+            let [term] = terms.as_slice() else {
+                panic!("expected one term")
+            };
+            term.seeds.as_slice()
+        }
+        _ => picks(target),
+    }
+}
+
 fn target(limit: &Limit<Length>) -> (&SetSelection, Option<&LimitOffset>) {
     let Limit::ToGeometry { target, offset, .. } = limit else {
         panic!("expected a target")
@@ -518,8 +535,12 @@ fn a_body_target_names_the_operand_and_the_faces_that_it_selects() {
 
 #[test]
 fn start_and_target_faces_carry_the_witness_of_their_input_face() {
-    let surface =
-        |faces: &SetSelection| picks(faces)[0].witness.as_ref().map(|w| w.surface.clone());
+    let surface = |faces: &SetSelection| {
+        selected(faces)[0]
+            .witness
+            .as_ref()
+            .map(|w| w.surface.clone())
+    };
     let plane = Some(Some(InlineSurface::Plane(
         PlaneSurface::try_new(Point3::new(0.0, 0.0, 8.0), UP, Vector3::new(0.0, 1.0, 0.0)).unwrap(),
     )));
@@ -1693,6 +1714,7 @@ mod absent_limits;
 mod curve_selection_plane;
 mod cut_taper;
 mod direction_to_target;
+mod face_extend;
 mod mixed_profile_walls;
 mod opaque_walls;
 mod opposed_normal;

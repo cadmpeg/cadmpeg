@@ -1001,6 +1001,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         mut own_names,
         given_up: related_given_up,
         mut scope_histories,
+        mut inferred_histories,
         scope_history_losses,
         shell_wall_selections,
     } = extend_related_design_records(
@@ -1520,6 +1521,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 &scope_histories,
             );
             pre_group_losses.extend(fillet_bindings.notes);
+            inferred_histories.extend(
+                fillet_bindings
+                    .inferred_scope_histories
+                    .iter()
+                    .map(|(scope, _)| scope.clone()),
+            );
             scope_histories.extend(fillet_bindings.inferred_scope_histories);
             crate::history::fragment_fallback::apply(
                 &mut edge_groups.treatments,
@@ -1548,6 +1555,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 &ordinals,
                 &cadmpeg_f3d_native::records::bodies::by_entity::BodyRows::new(body_bindings_ref),
             );
+            // A derived base group is one feature.
+            for producer in &producers {
+                let mut group = producer.group.iter().flatten();
+                if group.any(|scope| inferred_histories.contains(&scope.id)) {
+                    inferred_histories.insert(producer.scope.id.clone());
+                }
+            }
             let bound_outputs = crate::history::feature_outputs::bind_source_outputs(
                 &producers,
                 asm_histories_mut,
@@ -2074,6 +2088,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     );
     for scope in &mut design.design_parameter_scopes {
         scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
+        scope.unbound_outputs = bound_outputs.unbound.remove(&scope.id).unwrap_or_default();
+        scope.history_inferred = inferred_histories.contains(&scope.id);
         if timeline_scopes.contains(&scope.id) {
             continue;
         }
@@ -2286,6 +2302,8 @@ struct RelatedDesignOutcome {
     own_names: Vec<crate::history::face_operand_history::OwnNameFace>,
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     scope_histories: HashMap<String, String>,
+    /// The scopes whose history in `scope_histories` is an inference.
+    inferred_histories: std::collections::HashSet<String>,
     scope_history_losses: Vec<LossNote>,
     shell_wall_selections: Vec<crate::history::shell_walls::ShellWallSelection>,
 }
@@ -3111,7 +3129,10 @@ fn extend_related_design_records(
     profile_losses.extend(body_recipe_res?.into_iter().map(|(_, loss)| loss));
     design.design_edge_operands = edge_res?;
     let mut scope_history_losses = Vec::new();
-    let mut scope_histories = crate::history::scope_histories::bind_scope_histories(
+    let crate::history::scope_histories::ScopeHistories {
+        bound: mut scope_histories,
+        inferred: mut inferred_histories,
+    } = crate::history::scope_histories::read_scope_histories(
         &design.design_parameter_scopes,
         &prereqs.design_body_bindings,
         &design.design_body_recipe_operands,
@@ -3137,6 +3158,7 @@ fn extend_related_design_records(
         },
         &mut scope_histories,
     );
+    inferred_histories.extend(lineage_scopes.iter().cloned());
     crate::history::selection::bind_circular_pattern_axes(
         &mut design.design_parameter_scopes,
         &design.asm_histories,
@@ -3384,6 +3406,7 @@ fn extend_related_design_records(
         own_names: face_history_losses.own_names,
         given_up,
         scope_histories,
+        inferred_histories,
         scope_history_losses,
         shell_wall_selections,
     })

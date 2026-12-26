@@ -247,7 +247,7 @@ from a conformant file.
 
 **Question.** What pins writer output for targets other than IGES 5.3?
 
-**Known.** The encode golden decodes each fixture and re-encodes through the semantic writer with an explicit IGES 5.3 target only (`golden_tests.rs:87-92`). Targets 4.0, 5.0, 5.1, and 5.2 have no encode golden. `iges.md` states all five target profiles.
+**Known.** The encode golden decodes each fixture and re-encodes through the semantic writer with an explicit IGES 5.3 target only. Readback tests in `integration_tests/write_targets.rs` cover the declared version and permitted entity forms at all five targets, and check topology and geometry for supported constructions. Targets 4.0, 5.0, 5.1, and 5.2 have no encode golden.
 
 **Need.** Encode goldens for the remaining targets, or a settled statement that the 5.3 golden pins the shared writer path, must establish coverage.
 

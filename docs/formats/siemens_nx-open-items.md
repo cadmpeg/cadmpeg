@@ -791,7 +791,12 @@ The decoder reads four other states by assumption, and charges `history.body-rec
 - `disposition` as a direct token other than `02`: the same as `02`.
 - A body image that no record names: a historical or tool body.
 
-**Need.** Confirm the four assumed readings. Identify the member that `disposition` serializes and the meaning of its one-byte values, of `81 0f`, and of other values. Identify the meaning of `blank` values other than `00` and `04`, and of `body_kind` values other than 2, 3, and 4.
+A `color` token of a body or face record holds a palette index plus one. The decoder
+gives no color for index zero, the background entry. The one-byte color token of an
+`RMFastLoad` row (§7.1) is read as the index itself, which differs from the token of
+these records by one.
+
+**Need.** Confirm the four assumed readings. Identify the member that `disposition` serializes and the meaning of its one-byte values, of `81 0f`, and of other values. Identify the meaning of `blank` values other than `00` and `04`, and of `body_kind` values other than 2, 3, and 4. Give a body and a face the background color, and a body a color with an index below 127, and compare the stored tokens of the model section and of the `RMFastLoad` rows.
 
 **Conflict.** The terminal-lineage statuses can mark plain-stream bodies as terminal, also in parts whose NX-written STEP exports omit those bodies. §7.2 states that historical and tool bodies can own partition streams, so a partition stream does not by itself mark a body as current.
 

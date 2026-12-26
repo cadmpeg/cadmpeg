@@ -42,7 +42,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hash};
 use std::sync::Arc;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 fn service_decode_context() -> cadmpeg_core::decode::DecodeContext<'static> {
     let arena = Box::leak(Box::new(cadmpeg_core::decode::DecodeArena::new()));
     cadmpeg_core::decode::DecodeContext::new(

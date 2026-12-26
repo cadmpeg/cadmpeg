@@ -402,6 +402,23 @@ mod validated {
     }
 
     #[test]
+    fn a_pick_of_a_linked_base_resolves_as_one_of_a_base_without_a_link() {
+        use crate::design_v11::derived_context::{derived_origin, LinkSource};
+        let (mut ir, scope) = document(Some(true));
+        let FeatureOperation::Stored { origin, .. } =
+            &mut ir.design.features[0].definition.operation
+        else {
+            panic!("a stored base");
+        };
+        *origin = derived_origin(LinkSource::Document(scope.definition.clone()), None, None);
+        crate::test_support::with_decode_context(|ctx| {
+            resolve(ctx, &mut ir, &scope, &mut Vec::new(), &mut Vec::new()).unwrap();
+        });
+        assert_eq!(picks(&ir), picks(&resolve_and_validate(Some(true)).0));
+        assert!(picks(&ir)[0].resolved.is_some());
+    }
+
+    #[test]
     fn a_state_without_stored_content_leaves_the_pick_unresolved() {
         let (ir, losses, findings) = resolve_and_validate(Some(false));
         assert_eq!(findings, 0);

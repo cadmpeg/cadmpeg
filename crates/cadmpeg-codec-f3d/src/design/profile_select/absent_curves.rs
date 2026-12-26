@@ -540,6 +540,15 @@ fn enclosed(
     ))
 }
 
+/// The Sketch that the stored profile of `scope` names curves of.
+pub(super) fn stored_sketch<'a>(
+    scope: &'a DesignParameterScope,
+    selection: &SketchCurveSelectionResolution<'a>,
+) -> Option<&'a Sketch> {
+    let stored = StoredProfile::of(scope, selection.groups, selection.profile_curves)?;
+    HeldCurves::of(&stored, selection).map(|held| held.sketch)
+}
+
 pub(super) fn from_outlines(
     scope: &DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'_>,

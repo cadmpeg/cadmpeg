@@ -196,6 +196,7 @@ fn local_nurbs_surface_foot_settles_far_from_origin_and_at_skew_corner() {
         Point2::new(0.7, 0.2),
         &mut span_hint,
         true,
+        super::CollapsedNormal::Shared,
     )
     .unwrap()
     .expect("far-from-origin foot should settle in float rounding");
@@ -225,6 +226,7 @@ fn local_nurbs_surface_foot_settles_far_from_origin_and_at_skew_corner() {
         Point2::new(1.0, 0.0),
         &mut skew_hint,
         false,
+        super::CollapsedNormal::Shared,
     )
     .unwrap()
     .expect("corner foot should project along free edge");
@@ -232,4 +234,159 @@ fn local_nurbs_surface_foot_settles_far_from_origin_and_at_skew_corner() {
         (skew_uv.u - 1.0).abs() < 1.0e-9 && (skew_uv.v - 0.54).abs() < 1.0e-9,
         "expected (1.0, 0.54), got {skew_uv:?}"
     );
+}
+
+/// The foot of `(-0.2, -0.7, 0.4)` on a degree-one surface whose rows along v
+/// are `rows`, at the parameters `knots`, and its normal.
+fn foot_on_rows(
+    rows: Vec<Vec<Point3>>,
+    knots: Vec<f64>,
+) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceAxis::new(1, knots, false),
+            NurbsSurfaceLanes::new(rows, None),
+            false,
+        )
+        .unwrap(),
+    ));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let point = Point3::new(-0.2, -0.7, 0.4);
+    super::nurbs_surface_foot_seeded_hinted(
+        &ctx,
+        &surface,
+        point,
+        None,
+        &mut None,
+        super::CollapsedNormal::Shared,
+    )
+    .unwrap()
+    .map(|(foot, normal, _)| (foot, normal))
+}
+
+#[test]
+fn a_surface_foot_at_a_collapsed_edge_takes_the_limit_normal() {
+    // A triangle in z = 0 whose edge v = 0 collapses to the origin, to within
+    // rounding that leaves the plane: the partial along u there points out of
+    // it at 45 degrees.
+    let noise = 1.0e-13;
+    let (foot, normal) = foot_on_rows(
+        vec![
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 3.0, 0.0)],
+            vec![Point3::new(noise, 0.0, noise), Point3::new(3.0, 3.0, 0.0)],
+        ],
+        vec![0.0, 0.0, 1.0, 1.0],
+    )
+    .expect("the foot has a normal");
+    assert!(foot.distance(Point3::new(0.0, 0.0, 0.0)) < 1e-9, "{foot:?}");
+    assert!((normal.z - 1.0).abs() < 1e-9, "{normal:?}");
+}
+
+#[test]
+fn a_surface_foot_at_a_pinch_between_two_sheets_has_no_normal() {
+    // Two triangles meet at the origin, where v = 1 collapses between the
+    // ends of the domain. The first lies in the plane x = 0 and the second in
+    // z = 0, so the origin has two limit normals.
+    let found = foot_on_rows(
+        vec![
+            vec![
+                Point3::new(0.0, 3.0, 3.0),
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(0.0, 3.0, 0.0),
+            ],
+            vec![
+                Point3::new(0.0, 6.0, 3.0),
+                Point3::new(1.0e-13, 0.0, 1.0e-13),
+                Point3::new(3.0, 3.0, 0.0),
+            ],
+        ],
+        vec![0.0, 0.0, 1.0, 2.0, 2.0],
+    );
+    assert!(found.is_none(), "{found:?}");
+}
+
+/// The normal at `uv` of the B-spline surface with these axes and rows along v.
+fn normal_at(
+    [u_axis, v_axis]: [cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis; 2],
+    rows: Vec<Vec<Point3>>,
+    weights: Option<Vec<Vec<f64>>>,
+    uv: (f64, f64),
+    collapse: super::CollapsedNormal,
+) -> Option<cadmpeg_ir::math::Vector3> {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceLanes};
+    let lanes = NurbsSurfaceLanes::new(rows, weights);
+    let surface = NurbsSurface::from_lanes(u_axis, v_axis, lanes, false).unwrap();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let partials = super::nurbs_surface_partials(&ctx, &surface, uv.0, uv.1)
+        .unwrap()
+        .unwrap();
+    let (du, dv) = (partials.du.get(), partials.dv.get());
+    super::nurbs_surface_normal(&ctx, &surface, uv, du, dv, collapse).unwrap()
+}
+
+#[test]
+fn the_apex_of_a_cone_has_a_normal_only_along_one_ruling() {
+    use super::CollapsedNormal;
+    use cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis;
+    // A quarter of the cone z = r, whose edge v = 0 collapses to its apex.
+    let apex = Point3::new(0.0, 0.0, 0.0);
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let cone = |uv, collapse| {
+        normal_at(
+            [
+                NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            ],
+            vec![
+                vec![apex, Point3::new(3.0, 0.0, 3.0)],
+                vec![apex, Point3::new(3.0, 3.0, 3.0)],
+                vec![apex, Point3::new(0.0, 3.0, 3.0)],
+            ],
+            Some(vec![vec![1.0; 2], vec![half; 2], vec![1.0; 2]]),
+            uv,
+            collapse,
+        )
+    };
+    for u in [0.0, 0.3, 0.5, 1.0] {
+        assert_eq!(cone((u, 0.0), CollapsedNormal::Shared), None, "{u}");
+        // Each ruling has one normal along its whole length.
+        let along = cone((u, 0.0), CollapsedNormal::AlongFoot).expect("the ruling's normal");
+        let on = cone((u, 0.5), CollapsedNormal::Shared).expect("a regular point");
+        assert!((along - on).norm() < 1e-9, "{u}: {along:?} {on:?}");
+    }
+}
+
+#[test]
+fn the_limit_normal_is_read_in_the_knot_span_at_the_collapsed_end() {
+    use cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis;
+    // The short span v < 1 lies in z = 0 and the long one after it turns up
+    // into y = 3.
+    let sheet = |pinch: bool, v: f64| {
+        let middle = |x: f64| Point3::new(if pinch { 0.0 } else { x }, 3.0, 0.0);
+        let first = |x: f64| Point3::new(if pinch { x } else { 0.0 }, 0.0, 0.0);
+        normal_at(
+            [
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0e6, 2.0e6], false),
+            ],
+            vec![
+                vec![first(0.0), middle(0.0), Point3::new(0.0, 3.0, 3.0)],
+                vec![first(3.0), middle(3.0), Point3::new(3.0, 3.0, 3.0)],
+            ],
+            None,
+            (0.5, v),
+            super::CollapsedNormal::Shared,
+        )
+    };
+    let normal = sheet(false, 0.0).expect("the limit in the first span");
+    assert!((normal.z - 1.0).abs() < 1e-9, "{normal:?}");
+    // A pinch between the two spans has a normal on each side.
+    assert_eq!(sheet(true, 1.0), None);
 }
