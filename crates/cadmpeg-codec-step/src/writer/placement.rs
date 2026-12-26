@@ -44,8 +44,8 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, RedrawnPcurves};
 
+use crate::dialect::StepSchema;
 use crate::loss::StepLossCode;
-use crate::options::StepSchema;
 
 /// The placement of `body` where it is a similarity that no two frames state.
 fn stated_in_geometry(body: &Body) -> Option<Transform> {
@@ -56,7 +56,7 @@ fn stated_in_geometry(body: &Body) -> Option<Transform> {
 
 /// `ir` with each body under a scale or a reflection replaced by its image,
 /// and the losses of that.
-pub(super) fn placed_bodies<'ir>(
+pub(crate) fn placed_bodies<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
     schema: StepSchema,
