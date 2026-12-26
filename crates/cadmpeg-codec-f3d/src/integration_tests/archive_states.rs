@@ -363,7 +363,7 @@ fn an_archive_proves_the_held_states_that_its_documents_prove_alone() {
 /// state ids.
 #[test]
 fn a_document_with_an_unread_history_proves_no_held_state() {
-    let mut archive = zip::ZipArchive::new(Cursor::new(PROVEN)).expect("the corpus archive");
+    let archive = zip::ZipArchive::new(Cursor::new(PROVEN)).expect("the corpus archive");
     let name = archive
         .file_names()
         .map(|name| name.expect("a member name").into_owned())
@@ -373,14 +373,7 @@ fn a_document_with_an_unread_history_proves_no_held_state() {
                 .is_some_and(|kind| kind == "smb")
         })
         .expect("a snapshot blob");
-    let mut bytes = Vec::new();
-    archive
-        .by_name(&name)
-        .expect("the blob")
-        .read_to_end(&mut bytes)
-        .expect("its bytes");
-    bytes[0] ^= 1;
-    let damaged = super::configuration_wire::replaced(PROVEN, &name, &bytes);
+    let damaged = super::configuration_wire::replaced(PROVEN, &name, b"no BREP header");
     let (read, unread) = (decode(PROVEN), decode(&damaged));
     assert_eq!(
         read.ir().design.evaluations.len(),
