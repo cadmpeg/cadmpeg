@@ -79,6 +79,36 @@ pub(crate) fn parse(
     let entity_flags = cursor.u32("member curve entity flags")?;
     let sketch = cursor.reference("member curve sketch reference")?;
     let points = reference_list(&mut cursor, 2, "member curve point list")?;
+    if version == 16 && cursor.remaining() == 9 {
+        let state = cursor.u32("member curve state")?;
+        if state != 1 {
+            return Err(CodecError::NotImplemented(
+                "Inventor segment-major-16 member curve state is not 1".into(),
+            ));
+        }
+        let tag = cursor.u8("member curve reference tag")?;
+        if tag != 0 {
+            return Err(CodecError::NotImplemented(
+                "Inventor segment-major-16 member curve tag is not 0".into(),
+            ));
+        }
+        let value = cursor.u32("member curve reference value")?;
+        cursor.finish("member curve")?;
+        return Ok(PmDcSketchEntityPayload {
+            save_version_major: version,
+            header,
+            entity_flags,
+            sketch,
+            kind: PmDcSketchEntityKind::MemberCurve {
+                data: Box::new(MemberCurveRecord {
+                    points,
+                    auxiliary: Vec::new(),
+                    state,
+                    body: MemberCurveBody::Reference { value },
+                }),
+            },
+        });
+    }
     let auxiliary = auxiliary_lists(&mut cursor)?;
     let kind = cursor.u32("member curve body kind")?;
     let state = cursor.u32("member curve state")?;
