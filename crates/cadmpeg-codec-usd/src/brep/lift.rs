@@ -13,32 +13,25 @@
 //! as the curve allows.
 
 use cadmpeg_core::convert::f64_from_index;
+use cadmpeg_ir::geometry::nurbs::bezier::{split, HomogeneousBezierSpan};
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::solve::solve_dense;
 
 use super::convert::{surface_homogeneous, surface_point};
 use super::nurbs::Nurbs;
 use super::{Form, NurbsCurveRecord, NurbsSurfaceRecord};
 
-/// The highest degree of a lifted curve.
 // resource-cap: MAX_DEGREE = 4
 const MAX_DEGREE: usize = 30;
-/// The most pieces of one lifted curve.
 // resource-cap: MAX_PIECES = 4
 const MAX_PIECES: usize = 4096;
-/// The most piece fits, over all degrees and weight powers, for one curve.
 // resource-cap: MAX_FITS = 4
 const MAX_FITS: usize = 100_000;
-/// Halvings of a Bézier segment that isolate a knot-line crossing.
 const CROSSING_DEPTH: usize = 52;
-/// Parameters closer than this fraction of the pcurve domain are one break.
 const BREAK_MERGE: f64 = 1e-12;
-/// Points of each piece where a fit is compared with the composition.
 const CHECK_POINTS: usize = 9;
-/// Agreement of a fitted piece with the composition, as a fraction of the
-/// extent of the surface control net.
 const FIT_AGREEMENT: f64 = 1e-9;
 
-/// The weight of `curve` as a polynomial spline of its parameter.
 fn weight_curve(curve: &Nurbs<2>) -> Nurbs<1> {
     Nurbs {
         degree: curve.degree,
@@ -48,27 +41,10 @@ fn weight_curve(curve: &Nurbs<2>) -> Nurbs<1> {
     }
 }
 
-/// Splits Bernstein coefficients at the middle of their interval.
-fn halves(coefficients: &[f64]) -> (Vec<f64>, Vec<f64>) {
-    let mut work = coefficients.to_vec();
-    let mut left = Vec::with_capacity(work.len());
-    let mut right = Vec::with_capacity(work.len());
-    while let Some(first) = work.first() {
-        left.push(*first);
-        right.push(*work.last().unwrap_or(first));
-        work = work
-            .windows(2)
-            .map(|pair| 0.5 * (pair[0] + pair[1]))
-            .collect();
-    }
-    right.reverse();
-    (left, right)
-}
-
 /// Pushes to `out` the parameters in `[low, high]` where the polynomial of
 /// Bernstein coefficients `coefficients` vanishes or changes sign.
-fn sign_changes(coefficients: &[f64], low: f64, high: f64, depth: usize, out: &mut Vec<f64>) {
-    let (Some(first), Some(last)) = (coefficients.first(), coefficients.last()) else {
+fn sign_changes(coefficients: &[[f64; 1]], low: f64, high: f64, depth: usize, out: &mut Vec<f64>) {
+    let (Some([first]), Some([last])) = (coefficients.first(), coefficients.last()) else {
         return;
     };
     if *first == 0.0 {
@@ -77,7 +53,7 @@ fn sign_changes(coefficients: &[f64], low: f64, high: f64, depth: usize, out: &m
     if *last == 0.0 {
         out.push(high);
     }
-    let signed = || coefficients.iter().filter(|value| **value != 0.0);
+    let signed = || coefficients.iter().flatten().filter(|value| **value != 0.0);
     if signed().all(|value| *value > 0.0) || signed().all(|value| *value < 0.0) {
         return;
     }
@@ -86,12 +62,11 @@ fn sign_changes(coefficients: &[f64], low: f64, high: f64, depth: usize, out: &m
         out.push(middle);
         return;
     }
-    let (left, right) = halves(coefficients);
+    let [left, right] = split(coefficients, 0.5);
     sign_changes(&left, low, middle, depth - 1, out);
     sign_changes(&right, middle, high, depth - 1, out);
 }
 
-/// The distinct interior knots of a surface direction.
 fn interior_knots(knots: &[f64], order: usize, count: usize) -> Vec<f64> {
     let (Some(low), Some(high)) = (knots.get(order - 1), knots.get(count)) else {
         return Vec::new();
@@ -105,39 +80,30 @@ fn interior_knots(knots: &[f64], order: usize, count: usize) -> Vec<f64> {
     values
 }
 
-/// The parameters of `curve` on `[start, end]` that bound polynomial pieces
-/// of its composition with `surface`, in increasing order.
 fn breaks(
     surface: &NurbsSurfaceRecord,
     curve: &Nurbs<2>,
     [start, end]: [f64; 2],
 ) -> Option<Vec<f64>> {
-    let mut values = vec![start, end];
-    values.extend(
-        curve
-            .knots
-            .iter()
-            .copied()
-            .filter(|knot| start < *knot && *knot < end),
-    );
-    let mut spans: Vec<f64> = values.clone();
-    spans.sort_by(f64::total_cmp);
-    spans.dedup();
+    let spans = curve.bezier_spans(start, end)?;
+    let mut values = vec![start];
+    values.extend(spans.iter().map(|span| span.domain[1]));
     let lines = [
         interior_knots(&surface.u_knots, surface.u_order, surface.u_count),
         interior_knots(&surface.v_knots, surface.v_order, surface.v_count),
     ];
-    for pair in spans.windows(2) {
-        let bezier = curve.segment(pair[0], pair[1])?;
+    for HomogeneousBezierSpan {
+        domain: [from, to],
+        controls,
+    } in &spans
+    {
         for (axis, knots) in lines.iter().enumerate() {
             for knot in knots {
-                let coefficients: Vec<f64> = bezier
-                    .points
+                let coefficients: Vec<[f64; 1]> = controls
                     .iter()
-                    .zip(&bezier.weights)
-                    .map(|(point, weight)| weight * (point[axis] - knot))
+                    .map(|row| [row[3] * (row[axis] / row[3] - knot)])
                     .collect();
-                sign_changes(&coefficients, pair[0], pair[1], CROSSING_DEPTH, &mut values);
+                sign_changes(&coefficients, *from, *to, CROSSING_DEPTH, &mut values);
                 if values.len() > MAX_PIECES {
                     return None;
                 }
@@ -174,48 +140,6 @@ fn bernstein(degree: usize, s: f64) -> Vec<f64> {
     values
 }
 
-/// Solves `matrix · x = rhs` by elimination with partial pivoting.
-fn solve(mut matrix: Vec<Vec<f64>>, mut rhs: Vec<[f64; 4]>) -> Option<Vec<[f64; 4]>> {
-    let size = matrix.len();
-    for column in 0..size {
-        let pivot = (column..size).max_by(|a, b| {
-            matrix[*a][column]
-                .abs()
-                .total_cmp(&matrix[*b][column].abs())
-        })?;
-        if matrix[pivot][column] == 0.0 {
-            return None;
-        }
-        matrix.swap(column, pivot);
-        rhs.swap(column, pivot);
-        let (pivot_rows, rows) = matrix.split_at_mut(column + 1);
-        let pivot_row = &pivot_rows[column];
-        let (pivot_rhs, rest) = rhs.split_at_mut(column + 1);
-        let pivot_value = pivot_rhs[column];
-        for (row, target) in rows.iter_mut().zip(rest.iter_mut()) {
-            let factor = row[column] / pivot_row[column];
-            for (entry, value) in row.iter_mut().zip(pivot_row).skip(column) {
-                *entry -= factor * value;
-            }
-            for (entry, value) in target.iter_mut().zip(pivot_value) {
-                *entry -= factor * value;
-            }
-        }
-    }
-    let mut out = rhs.clone();
-    for row in (0..size).rev() {
-        for axis in 0..4 {
-            let mut value = rhs[row][axis];
-            for entry in row + 1..size {
-                value -= matrix[row][entry] * out[entry][axis];
-            }
-            out[row][axis] = value / matrix[row][row];
-        }
-    }
-    Some(out)
-}
-
-/// The Euclidean point of a homogeneous Bézier piece at `s`.
 fn bezier_point(coefficients: &[[f64; 4]], s: f64) -> Option<[f64; 3]> {
     let basis = bernstein(coefficients.len() - 1, s);
     let mut sum = [0.0; 4];
@@ -227,17 +151,13 @@ fn bezier_point(coefficients: &[[f64; 4]], s: f64) -> Option<[f64; 3]> {
     (sum[3] > 0.0).then(|| [sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3]])
 }
 
-/// The composition of `surface` and `curve`.
 struct Composition<'a> {
     surface: &'a NurbsSurfaceRecord,
     curve: &'a Nurbs<2>,
-    /// The pcurve weight, or `None` when every weight of both is one.
     weight: Option<Nurbs<1>>,
 }
 
 impl Composition<'_> {
-    /// The composition at `t` in homogeneous form, scaled by the pcurve
-    /// weight to the power `power`.
     fn homogeneous(&self, t: f64, power: i32) -> Option<[f64; 4]> {
         let uv = self.curve.point_at(t)?;
         let mut point = surface_homogeneous(self.surface, uv)?;
@@ -258,9 +178,6 @@ impl Composition<'_> {
         surface_point(self.surface, self.curve.point_at(t)?)
     }
 
-    /// The Bézier piece of degree `degree` on `[low, high]` of the
-    /// composition scaled by the pcurve weight to the power `power`, when it
-    /// reproduces the composition within `agreement`.
     fn fit(
         &self,
         [low, high]: [f64; 2],
@@ -281,7 +198,8 @@ impl Composition<'_> {
             matrix.push(bernstein(degree, s));
             rhs.push(self.homogeneous(low + s * (high - low), power)?);
         }
-        let coefficients = solve(matrix, rhs)?;
+        solve_dense(&mut matrix, &mut rhs, 0.0)?;
+        let coefficients = rhs;
         for check in 0..CHECK_POINTS {
             let s = (f64_from_index(check)? + 0.5) / f64_from_index(CHECK_POINTS)?;
             let fitted = bezier_point(&coefficients, s)?;
@@ -301,7 +219,6 @@ impl Composition<'_> {
     }
 }
 
-/// The diagonal of the bounding box of the control points of `surface`.
 fn extent(surface: &NurbsSurfaceRecord) -> f64 {
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];
@@ -317,7 +234,6 @@ fn extent(surface: &NurbsSurfaceRecord) -> f64 {
         .sqrt()
 }
 
-/// The space curve of `curve` on `surface`, over the domain of `curve`.
 pub(crate) fn lifted(
     surface: &NurbsSurfaceRecord,
     curve: &Nurbs<2>,

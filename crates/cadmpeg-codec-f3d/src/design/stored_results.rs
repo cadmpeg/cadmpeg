@@ -6,38 +6,36 @@ use std::collections::HashSet;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::BodyId;
 
-use crate::ids::{native_stream, DEFAULT_STREAM};
 use crate::record_ids::neutral_feature_id;
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
-use crate::records::feature::derived_base::{projected_derived_base_group, timeline_items};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::ids::{native_stream, DEFAULT_STREAM};
+use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
+use cadmpeg_f3d_native::records::feature::derived_base::{
+    projected_derived_base_group, timeline_items,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 use super::feature_project::scope_order::ScopeOrder;
 
 #[cfg(test)]
 mod tests;
 
-/// A feature of a timeline, with the bodies that its records state as its
-/// results. The body history states the results of the others.
 #[derive(Debug)]
 pub(crate) struct Producer<'a> {
     pub(crate) scope: &'a DesignParameterScope,
     pub(crate) id: FeatureId,
-    /// The derived base scopes that are one feature, in record-index order.
     pub(crate) group: Option<Vec<&'a DesignParameterScope>>,
     pub(crate) results: Option<Vec<BodyId>>,
     pub(crate) history_bindings: Option<Vec<&'a DesignBodyBinding>>,
 }
 
-/// The producer of each scope that `ordinals` positions, in the order of
-/// `scopes`.
 pub(crate) fn read<'a>(
     scopes: &'a [DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
     ordinals: &ScopeOrder<'_>,
-    bindings: &'a [DesignBodyBinding],
+    rows: &BodyRows<'a>,
 ) -> Vec<Producer<'a>> {
     let items = timeline_items(timelines);
     scopes
@@ -54,24 +52,22 @@ pub(crate) fn read<'a>(
             Producer {
                 scope,
                 id: neutral_feature_id(scope),
-                results: results(scope, group.as_deref(), bindings),
-                history_bindings: history_bindings(scope, bindings),
+                results: results(scope, group.as_deref(), rows),
+                history_bindings: history_bindings(scope, rows),
                 group,
             }
         })
         .collect()
 }
 
-/// The features whose records state a result body or to which the body
-/// history binds one.
-pub(crate) fn body_producers(native: &crate::native::F3dNative) -> HashSet<FeatureId> {
+pub(crate) fn body_producers(native: &cadmpeg_f3d_native::native::F3dNative) -> HashSet<FeatureId> {
     let scopes = &native.design_parameter_scopes;
     let timelines = &native.design_feature_timelines;
     read(
         scopes,
         timelines,
         &super::features::ordinals(scopes, timelines),
-        &native.design_body_bindings,
+        &BodyRows::new(&native.design_body_bindings),
     )
     .into_iter()
     .filter(|producer| {
@@ -88,27 +84,23 @@ pub(crate) fn body_producers(native: &crate::native::F3dNative) -> HashSet<Featu
 fn results(
     scope: &DesignParameterScope,
     group: Option<&[&DesignParameterScope]>,
-    bindings: &[DesignBodyBinding],
+    rows: &BodyRows<'_>,
 ) -> Option<Vec<BodyId>> {
     if let Some(suffixes) = group.and_then(derived_results) {
-        return bound_bodies(scope, suffixes.into_iter(), bindings);
+        return bound_bodies(scope, suffixes.into_iter(), rows);
     }
     match scope.kind() {
         DesignFeatureKind::CopyPasteBodies => {
             let operation = scope.copy_paste_bodies_operation()?;
             let copies = operation.bodies().iter();
-            bound_bodies(
-                scope,
-                copies.map(|body| u64::from(body.copied.value)),
-                bindings,
-            )
+            bound_bodies(scope, copies.map(|body| u64::from(body.copied.value)), rows)
         }
         DesignFeatureKind::BaseFeature => {
             let construction = scope.base_feature_construction()?;
-            same_component_copies(scope, construction, bindings)
+            same_component_copies(scope, construction, rows)
                 .map(|(_, copies)| copies)
-                .or_else(|| cross_component_copies(scope, construction, bindings))
-                .or_else(|| bound_bodies(scope, construction.body_entity_suffixes(), bindings))
+                .or_else(|| cross_component_copies(scope, construction, rows))
+                .or_else(|| bound_bodies(scope, construction.body_entity_suffixes(), rows))
         }
         _ => None,
     }
@@ -116,19 +108,20 @@ fn results(
 
 pub(crate) fn history_bindings<'a>(
     scope: &DesignParameterScope,
-    bindings: &'a [DesignBodyBinding],
+    rows: &BodyRows<'a>,
 ) -> Option<Vec<&'a DesignBodyBinding>> {
     let construction = scope.base_feature_construction()?;
-    let rows = construction
+    let stream = scope_stream(scope);
+    let named = construction
         .body_entity_suffixes()
-        .map(|suffix| scope_binding(scope, bindings, suffix))
+        .map(|suffix| rows.row(stream, suffix))
         .collect::<Option<Vec<_>>>()?;
-    rows.iter()
+    named
+        .iter()
         .any(|row| row.history_only && row.body.is_none())
-        .then_some(rows)
+        .then_some(named)
 }
 
-/// The result body that each scope of a derived base group names.
 pub(crate) fn derived_results(group: &[&DesignParameterScope]) -> Option<Vec<u64>> {
     group
         .iter()
@@ -136,55 +129,34 @@ pub(crate) fn derived_results(group: &[&DesignParameterScope]) -> Option<Vec<u64
         .collect()
 }
 
-/// The one body binding of `suffix` in the stream of `scope`.
-fn scope_binding<'a>(
-    scope: &DesignParameterScope,
-    bindings: &'a [DesignBodyBinding],
-    suffix: u64,
-) -> Option<&'a DesignBodyBinding> {
-    let stream = native_stream(&scope.id).unwrap_or(DEFAULT_STREAM);
-    let mut matches = bindings.iter().filter(|binding| {
-        native_stream(binding.id()) == Some(stream) && binding.entity_suffix == suffix
-    });
-    let binding = matches.next()?;
-    matches.next().is_none().then_some(binding)
+fn scope_stream(scope: &DesignParameterScope) -> &str {
+    native_stream(&scope.id).unwrap_or(DEFAULT_STREAM)
 }
 
 fn distinct(bodies: &[BodyId]) -> bool {
     bodies.iter().collect::<HashSet<_>>().len() == bodies.len()
 }
 
-/// The distinct current bodies that the entities `suffixes` of the stream of
-/// `scope` bind.
 pub(crate) fn bound_bodies(
     scope: &DesignParameterScope,
     suffixes: impl Iterator<Item = u64>,
-    bindings: &[DesignBodyBinding],
+    rows: &BodyRows<'_>,
 ) -> Option<Vec<BodyId>> {
-    let stream = native_stream(&scope.id).unwrap_or(DEFAULT_STREAM);
+    let stream = scope_stream(scope);
     let bodies = suffixes
-        .map(|suffix| {
-            let mut matches = bindings.iter().filter(|binding| {
-                native_stream(binding.id()) == Some(stream) && binding.entity_suffix == suffix
-            });
-            let body = matches.next()?.body.as_ref()?;
-            matches
-                .all(|binding| binding.body.as_ref() == Some(body))
-                .then(|| body.clone())
-        })
+        .map(|suffix| rows.row(stream, suffix)?.body.clone())
         .collect::<Option<Vec<_>>>()?;
     distinct(&bodies).then_some(bodies)
 }
 
-/// The sources and the copies of a paste of distinct copies whose every source
-/// and copy are current bodies of one component.
 pub(crate) fn same_component_copies(
     scope: &DesignParameterScope,
     construction: &DesignBaseFeatureConstruction,
-    bindings: &[DesignBodyBinding],
+    rows: &BodyRows<'_>,
 ) -> Option<(Vec<BodyId>, Vec<BodyId>)> {
+    let stream = scope_stream(scope);
     let current_body = |suffix: u64| {
-        let binding = scope_binding(scope, bindings, suffix)?;
+        let binding = rows.row(stream, suffix)?;
         let component = binding.component_owner.as_ref()?.component_for(suffix)?;
         Some((binding.body.as_ref()?, component))
     };
@@ -213,14 +185,13 @@ pub(crate) fn same_component_copies(
     .then_some((source_bodies, copy_bodies))
 }
 
-/// The copies of a paste of distinct copies into one component that holds none
-/// of their sources.
 pub(crate) fn cross_component_copies(
     scope: &DesignParameterScope,
     construction: &DesignBaseFeatureConstruction,
-    bindings: &[DesignBodyBinding],
+    rows: &BodyRows<'_>,
 ) -> Option<Vec<BodyId>> {
-    let binding = |suffix: u64| scope_binding(scope, bindings, suffix);
+    let stream = scope_stream(scope);
+    let binding = |suffix: u64| rows.row(stream, suffix);
     let sources = construction.copy_source_suffixes();
     let copies = construction.body_entity_suffixes();
     if sources.len() == 0 || sources.len() != copies.len() {

@@ -19,22 +19,14 @@ use crate::scalar::Angle;
 
 use super::dimensions::{value_type, ValueType};
 
-/// What one walk reaches.
 #[derive(Default)]
 pub(super) struct Collect<'a> {
-    /// The selections, construction references included, in walk order.
     pub(super) selections: Vec<SelectionView<'a>>,
-    /// The constructions, nested ones included, in walk order.
     pub(super) constructions: Vec<ConstructionView<'a>>,
-    /// Native option frames, including frames in lists.
     pub(super) native_frames: Vec<&'a FrameValue>,
-    /// The dimensions that bind a parameter.
     pub(super) dimensions: Vec<BoundDimension<'a>>,
-    /// The operands an operation needs and the record does not state.
     pub(super) unread: Vec<&'static str>,
-    /// The keys that both maps of one record hold.
     pub(super) repeated_keys: Vec<&'a str>,
-    /// The records the walked value names.
     pub(super) references: Vec<Reference<'a>>,
 }
 
@@ -113,7 +105,6 @@ impl<'a> Visit<'a> for Collect<'a> {
     }
 }
 
-/// The expressions held inside a feature operation or a sheet-metal rule.
 #[derive(Default)]
 pub(super) struct Expressions<'a>(pub(super) Vec<(ExpressionPlace<'a>, &'a Expression)>);
 
@@ -128,55 +119,33 @@ impl<'a> Visit<'a> for Expressions<'a> {
     }
 }
 
-/// One dimension that binds a parameter, with its value type.
 pub(super) struct BoundDimension<'a> {
-    /// The bound parameter.
     pub(super) parameter: &'a ParameterId,
-    /// Whether the binding is `Negated`.
     pub(super) negated: bool,
-    /// The dimension's value type.
     pub(super) value: ValueType,
-    /// Whether the dimension is the angle of a rotation step, which a turn
-    /// more or less leaves the same.
     pub(super) rotation: bool,
 }
 
-/// One selection, with its order marker erased.
 pub(super) struct SelectionView<'a> {
-    /// The state the picks resolve in.
     pub(super) at: &'a Anchor,
-    /// The picks, or the rule that gives them.
     pub(super) picks: PicksView<'a>,
-    /// Whether the picks preserve source order.
     pub(super) ordered: bool,
-    /// Whether the selection is one of an assembly context's participants.
     pub(super) participants: bool,
 }
 
-/// The members of a selection, with the order marker erased.
 pub(super) enum PicksView<'a> {
-    /// The decoder did not read the members.
     Unread,
-    /// A list of picks.
     Named(&'a [Picked]),
-    /// A rule.
     Rule {
-        /// The united terms.
         terms: Vec<TermView<'a>>,
-        /// The removed terms.
         excluded: Vec<TermView<'a>>,
-        /// The rule's cached result.
         resolved: Option<&'a [Picked]>,
     },
 }
 
-/// One rule term, with the order marker erased.
 pub(super) struct TermView<'a> {
-    /// The rule.
     pub(super) rule: &'a SelectionRule,
-    /// The seeds.
     pub(super) seeds: &'a [Picked],
-    /// The propagation.
     pub(super) propagation: Option<&'a Propagation>,
 }
 
@@ -203,8 +172,6 @@ impl<'a> SelectionView<'a> {
         }
     }
 
-    /// Every pick of the selection: listed picks, seeds, the picks a rule
-    /// names, its cached result, and the limiting picks of each domain.
     pub(super) fn picks(&self) -> Vec<&'a Picked> {
         let mut stack: Vec<&'a Picked> = Vec::new();
         match &self.picks {
@@ -226,8 +193,6 @@ impl<'a> SelectionView<'a> {
     }
 }
 
-/// `picks` with the limiting picks of each domain, each before the pick it
-/// limits.
 pub(super) fn with_limits(mut picks: Vec<&Picked>) -> Vec<&Picked> {
     let mut all = Vec::with_capacity(picks.len());
     while let Some(pick) = picks.pop() {
@@ -241,7 +206,6 @@ pub(super) fn with_limits(mut picks: Vec<&Picked>) -> Vec<&Picked> {
     all
 }
 
-/// The picks a rule names beside its seeds.
 pub(super) fn rule_picks(rule: &SelectionRule) -> impl Iterator<Item = &Picked> {
     let (one, many): (Option<&Picked>, &[Picked]) = match rule {
         SelectionRule::Chain { end } => (end.as_deref(), &[]),

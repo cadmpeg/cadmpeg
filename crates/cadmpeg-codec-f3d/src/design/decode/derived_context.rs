@@ -9,16 +9,16 @@ use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
 
-use crate::bytes::{lp_utf16_bounded, take_reference, Reference};
 use crate::container::ContainerScan;
 use crate::design::decode::external_derive::{
     external_element, BODY_TYPE, EXTERNAL_DERIVE_TYPE, SKETCH_TYPE,
 };
 use crate::layout::indexed_design_record_header;
 use crate::metastream::RecordIndex;
-use crate::records::body_ownership::COMPONENT_GUID;
-use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
-use crate::records::feature::derived_context::{
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference, Reference};
+use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
+use cadmpeg_f3d_native::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
+use cadmpeg_f3d_native::records::feature::derived_context::{
     DerivedContextForm, DesignDerivedContext, DesignDerivedContextScope, DesignDerivedIdentity,
     DesignDerivedSource, DesignDerivedSourceKind, Wire, ZERO_GUID,
 };

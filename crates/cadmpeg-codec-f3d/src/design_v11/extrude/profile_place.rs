@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The profile of an Extrude, and the profile and the axis of a Revolve, in
+//! another component (f3d.md §3.1).
+
+use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
+use cadmpeg_ir::design::names::NativeNameValue;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::selection::{
+    Members, OrderedSelection, PickContext, Picked, Picks, Witness,
+};
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::transform::Transform;
+
+use super::super::body::Source;
+use super::super::read::{LimitReach, ProfileReach};
+use super::other_component::{frame, POSE_ROTATION, POSE_TRANSLATION_MM};
+use crate::design::decode::operands::limit_places::selects_profile;
+use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::ids::document_prefix;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+
+const HOLDER: &str = "the component that holds the profile selection";
+const OPERAND_HOLDER: &str = "the component that holds a selection of the feature";
+
+pub(super) fn state(
+    profile: &mut OrderedSelection,
+    native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
+) {
+    let stored = source.scope.extrude_profile_places();
+    let Picks::Named(members) = &profile.picks else {
+        return;
+    };
+    let picks = members.as_slice();
+    if stored.is_empty() || !document_prefix(&source.scope.id).is_empty() {
+        return;
+    }
+    let groups = source.read.groups(source.scope).iter();
+    let sole = groups.filter(|group| selects_profile(group)).count() == 1;
+    let reach = match stored {
+        [places] if sole => source.read.profile_reach(places, source.component, picks),
+        _ => None,
+    };
+    let Some(reach) = reach else {
+        if !source
+            .read
+            .profiles_stand(stored, source.component, picks, agree)
+        {
+            source.unread.push(HOLDER);
+        }
+        return;
+    };
+    if let Some(context) = place(&reach, HOLDER, native_options, source) {
+        reached(profile, &context);
+    }
+}
+
+/// The record that names `pick`.
+fn picked_record(pick: &Picked) -> Option<u32> {
+    let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
+        return None;
+    };
+    let [record] = values.as_slice() else {
+        return None;
+    };
+    u32::try_from(*record).ok()
+}
+
+/// The witness of `face`, whose plane has the outward normal of the face.
+fn outward_witness(face: &DesignInputEntity) -> Witness {
+    let mut witness = face.witness.clone();
+    if let Some(InlineSurface::Plane(plane)) = &mut witness.surface {
+        if face.reversed {
+            *plane = PlaneSurface::new(plane.origin(), plane.frame().with_axis_reversed());
+        }
+    }
+    witness
+}
+
+/// State the faces of another component that the picks of `profile` select: the
+/// occurrence that holds them, and their outward surfaces in its frame. Returns whether
+/// each pick has one.
+pub(super) fn state_faces(
+    profile: &mut OrderedSelection,
+    native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
+) -> bool {
+    let faces = source.scope.extrude_profile_faces();
+    let Some(first) = faces.first() else {
+        return false;
+    };
+    let Some(LimitReach {
+        context,
+        placement,
+        own_confirmed,
+    }) = source.read.profile_face_reach(first, source.component)
+    else {
+        return false;
+    };
+    let picks = named(profile)
+        .iter()
+        .map(|pick| {
+            let record = picked_record(pick)?;
+            let face = faces.iter().find(|face| face.record_index == record)?;
+            Some(Picked {
+                context: context.clone(),
+                witness: Some(outward_witness(&face.face)),
+                ..pick.clone()
+            })
+        })
+        .collect::<Option<Vec<_>>>();
+    let Some(members) = picks.and_then(|picks| Members::new(picks).ok()) else {
+        return false;
+    };
+    profile.picks = Picks::Named(members);
+    let slots = faces.iter().map(|face| face.face.slot).collect::<Vec<_>>();
+    source.assume(
+        F3dLossCode::FeatureFaceRecipeOwnNameAssumed,
+        format_args!(
+            "the profile selects the faces {slots:?} of state {} of BREP stream {} by the persistent names of its recipes; they lie in another component (DR-335)",
+            first.state_id, first.brep_source
+        ),
+    );
+    let Some(picked) = first.target.placement_in(&first.own) else {
+        source.unread.push(HOLDER);
+        return true;
+    };
+    if own_confirmed && placement.is_some_and(|present| agree(present, picked)) {
+        return true;
+    }
+    if !own_confirmed || !state_placement(picked, native_options, source) {
+        source.unread.push(HOLDER);
+    }
+    true
+}
+
+/// Charge the profile whose faces in another component [`state_faces`] does not
+/// state.
+pub(super) fn charge_unplaced_faces(source: &Source<'_>, losses: &mut Vec<LossNote>) {
+    if !source.scope.extrude_profile_faces().is_empty() {
+        losses.push(F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
+            "Feature {} keeps its profile as a native pick: the occurrence of the component that holds its faces does not read.",
+            source.feature
+        )));
+    }
+}
+
+pub(in crate::design_v11) fn state_revolve(
+    profile: &mut OrderedSelection,
+    axis: &mut ConstructionInput,
+    native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
+) {
+    let stored = source.scope.operand_places.as_slice();
+    if stored.is_empty() || !document_prefix(&source.scope.id).is_empty() {
+        return;
+    }
+    let of = |role: DesignOperandRole| {
+        let group = source.group(role)?.record_index;
+        stored
+            .iter()
+            .find(|places| places.group_record_index == group)
+    };
+    let of_profile = of(DesignOperandRole::PROFILE);
+    let of_axis = of(DesignOperandRole::ROLE_0X21);
+    let profile_picks = named(profile);
+    let axis_picks = match &axis.reference {
+        Some(InputReference::Picks(selection)) => named(selection),
+        _ => &[],
+    };
+    let picks = [profile_picks, axis_picks].concat();
+    let reach = match (of_profile, of_axis) {
+        (Some(places), Some(other))
+            if places.own == other.own
+                && places.source == other.source
+                && !profile_picks.is_empty()
+                && !axis_picks.is_empty()
+                && axis_picks.iter().all(|pick| pick.witness.is_none()) =>
+        {
+            source.read.profile_reach(places, source.component, &picks)
+        }
+        _ => None,
+    };
+    let held = of_profile
+        .into_iter()
+        .chain(of_axis)
+        .cloned()
+        .collect::<Vec<_>>();
+    let stands = match &reach {
+        Some(_) => stored
+            .iter()
+            .filter(|places| !held.contains(places))
+            .all(|places| stands(places, source)),
+        None => {
+            stored.iter().all(|places| stands(places, source))
+                && (held.is_empty()
+                    || picks.is_empty()
+                    || source
+                        .read
+                        .profiles_stand(&held, source.component, &picks, agree))
+        }
+    };
+    if !stands {
+        source.unread.push(OPERAND_HOLDER);
+    }
+    let context = reach.and_then(|reach| place(&reach, OPERAND_HOLDER, native_options, source));
+    if let Some(context) = context {
+        reached(profile, &context);
+        if let Some(InputReference::Picks(selection)) = &mut axis.reference {
+            reached(selection, &context);
+        }
+    }
+}
+
+pub(in crate::design_v11) fn charge(source: &mut Source<'_>) {
+    let stored = source.scope.operand_places.as_slice();
+    if document_prefix(&source.scope.id).is_empty()
+        && !stored.iter().all(|places| stands(places, source))
+    {
+        source.unread.push(OPERAND_HOLDER);
+    }
+}
+
+fn stands(places: &DesignProfilePlaces, source: &Source<'_>) -> bool {
+    source
+        .read
+        .place_stands(places, (source.component, None), agree)
+}
+
+fn named(selection: &OrderedSelection) -> &[Picked] {
+    match &selection.picks {
+        Picks::Named(members) => members.as_slice(),
+        _ => &[],
+    }
+}
+
+fn place(
+    reach: &ProfileReach,
+    holder: &'static str,
+    native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
+) -> Option<PickContext> {
+    if reach
+        .present
+        .is_some_and(|present| agree(present, reach.picked))
+    {
+        return None;
+    }
+    if !state_placement(reach.picked, native_options, source) {
+        source.unread.push(holder);
+        return None;
+    }
+    Some(reach.context.clone())
+}
+
+/// Keep the placement `picked` of the component of the profile at the pick.
+/// Returns whether it is rigid; no other one is kept.
+fn state_placement(
+    picked: Transform,
+    native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
+) -> bool {
+    let rigid = picked.is_proper_rigid();
+    let Some(placement) = rigid.then(|| frame(picked)).flatten() else {
+        return false;
+    };
+    source
+        .unread
+        .push("the placement of the component of the profile at the pick, which f3d:ProfilePlacement holds");
+    native_options.insert(
+        cadmpeg_ir::codec_name!("f3d:ProfilePlacement"),
+        NativeOption::Frame(placement),
+    );
+    true
+}
+
+fn reached(selection: &mut OrderedSelection, context: &PickContext) {
+    let picks = named(selection).iter().map(|pick| Picked {
+        context: Some(context.clone()),
+        ..pick.clone()
+    });
+    if let Ok(members) = Members::new(picks.collect()) {
+        selection.picks = Picks::Named(members);
+    }
+}
+
+fn agree(present: Transform, picked: Transform) -> bool {
+    present.agrees_with(picked, POSE_TRANSLATION_MM, POSE_ROTATION)
+}

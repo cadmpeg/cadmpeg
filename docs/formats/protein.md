@@ -359,3 +359,11 @@ Appearance twin of the body (value block 288 bytes):
 | `version` | `CommonSchema` | Integer | 4 |
 
 A design with several bodies and one appearance has the same package; only the reference counts of the Protein asset manager change. The GUIDs (basename, folder, package identifier, instance identifiers, and the base asset identifier of each `Opaque(R,G,B)` definition), the package time, and the colours of the per-face appearances vary between packages. The table-of-contents order follows from the instance identifiers, and the page indices follow from that order and the record lengths. Open item DR-906 in [`f3d-open-items.md`](f3d-open-items.md) holds a second form of the body's appearance, and open item DR-909 the values of the separator `<s>` of the `PrismMaterial-022` preview path.
+
+## 10. Base colour and opacity
+
+The rules of this section apply to the asset records of each host format.
+
+The neutral base-colour member is selected by shader role, not by property serialization order. A Boolean `common_Tint_toggle` value of true selects `common_Tint_color`; false or absence of the toggle excludes that member. Without an enabled tint, `GenericSchema` selects `generic_diffuse`; `MetalSchema` selects `metal_color`; `MetallicPaintSchema` selects `metallicpaint_base_color`; `PlasticVinylSchema` selects `plasticvinyl_color`; `PrismOpaqueSchema` selects `opaque_albedo`; `PrismMetalSchema` selects `metal_f0`; `PrismTransparentSchema` selects `transparent_color`; and `PrismLayeredSchema` selects `layered_diffuse`. Other `PrismCommonSchema` descendants select the inherited `surface_albedo`. A record with an enabled tint and no valid `common_Tint_color` has no neutral base colour.
+
+`GenericSchema` stores `generic_transparency` as one finite little-endian f64 in the closed interval `[0, 1]`, followed by the property's connection block. Zero is opaque, and one is fully transparent. Its position follows the schema property order and the lengths of preceding carriers. `PrismTransparentSchema` stores `transparent_color` as four f64 channels, `transparent_distance` as a u32 length-unit tag followed by one f64, and `transparent_ior` as one f64. Attenuation distance and index of refraction are separate from scalar transparency. Definition-iterator records carry catalog metadata, not instance shader values.

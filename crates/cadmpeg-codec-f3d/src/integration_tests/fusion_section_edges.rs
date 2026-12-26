@@ -7,7 +7,6 @@ use serde_json::Value;
 use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{rows, sole_operation, wire};
 
-/// The one entity that the sole pick of `selection` resolves to, an edge.
 fn picked_edge(selection: &Value) -> &str {
     let [pick] = rows(&selection["picks"]["value"]) else {
         panic!("one pick: {selection}")
@@ -19,7 +18,6 @@ fn picked_edge(selection: &Value) -> &str {
     entity["value"].as_str().expect("an edge id")
 }
 
-/// The positions of the ends of the edge `id`.
 fn ends(ir: &cadmpeg_ir::CadIr, id: &str) -> [[f64; 3]; 2] {
     let geometry = &ir.geometry;
     let edge = geometry
@@ -53,7 +51,6 @@ fn assert_near(point: [f64; 3], expected: [f64; 3]) {
     assert!(near, "{point:?} is not {expected:?}");
 }
 
-/// The edge `id` is the edge of the sheet at `z = 20` mm.
 fn assert_top_edge(ir: &cadmpeg_ir::CadIr, id: &str) {
     let mut ends = ends(ir, id);
     ends.sort_by(|left, right| left[0].total_cmp(&right[0]));

@@ -19,52 +19,21 @@ use crate::report::{
 
 const NAMESPACE: LossNamespace<'static> = crate::loss_namespace!("decode");
 
-/// A stable, machine-readable identifier for one wrapper-charged decode loss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DecodeLossCode {
-    /// The document lacks a content class the requested depth names, or
-    /// one the source holds beyond the delivered depth.
-    DepthNotDelivered {
-        /// The class the document does not hold.
-        class: ArenaClass,
-    },
-    /// The decoder skipped a product the source holds, which the caller's
-    /// demand does not read.
-    DemandNotDelivered {
-        /// The product the document does not hold.
-        product: Product,
-    },
-    /// A decoder emitted one id more than once in an arena, and the copies
-    /// differ. The wrapper states no copy and gives the id up as a part.
+    DepthNotDelivered { class: ArenaClass },
+    DemandNotDelivered { product: Product },
     IdRepeated,
-    /// The normalizer gave up records part way, which keep spellings the
-    /// decoder stated.
     NormalizeIncomplete,
-    /// A decoder dropped a record only because it needs a given-up record.
-    /// The wrapper names the record in that give-up's loss and removes the
-    /// note.
     RecordDroppedWith,
-    /// The wrapper stated the tolerance of vertices the source stores
-    /// farther from a compared position than the coincidence allowance.
     VertexToleranceWidened,
-    /// The wrapper's vertex tolerance pass met a resource ceiling of its own
-    /// session and widened no vertex tolerance in the geometry or resolved
-    /// states it had not measured, or still widened a geometry at its bound
-    /// of measures.
     VertexToleranceUnmeasured,
-    /// An XML text's DOCTYPE names an external subset, whose declarations
-    /// the decoder does not read.
     XmlExternalSubsetUnread,
-    /// An XML text's internal subset declares attribute defaults, which the
-    /// decoder does not apply.
     XmlAttributeDefaultsUnapplied,
-    /// XML entity references with an unread declaration or external
-    /// replacement expand to empty text.
     XmlExternalEntityUnexpanded,
 }
 
 impl DecodeLossCode {
-    /// The stable string identifier. This is the gating contract.
     const fn code(self) -> &'static str {
         match self {
             Self::DepthNotDelivered { .. } => "depth.not-delivered",
@@ -96,7 +65,6 @@ impl DecodeLossCode {
         }
     }
 
-    /// Shared category of the content the shallower depth left out.
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
             Self::DepthNotDelivered {
@@ -139,7 +107,6 @@ impl DecodeLossCode {
             .into()
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }

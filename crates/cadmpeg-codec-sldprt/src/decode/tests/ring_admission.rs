@@ -82,6 +82,25 @@ fn decreasing_full_ring_bounds_keep_the_face_boundary() {
 }
 
 #[test]
+fn full_ring_bounds_with_rounded_ends_keep_the_face_boundary() {
+    use std::f64::consts::{PI, TAU};
+    let range = [PI - 4.0 * f64::EPSILON, 3.0 * PI - 4.0 * f64::EPSILON];
+    assert_ne!(range[1] - range[0], TAU);
+    for range in [range, [range[1], range[0]]] {
+        let mut nodes = ellipse_sheet(true);
+        bound_ellipse(&mut nodes, range);
+        let out = decode(&nodes);
+        assert_eq!(
+            (out.faces.len(), out.edges.len(), out.vertices.len()),
+            (1, 1, 1)
+        );
+        assert!(!out.faces[0].loops.is_partial());
+        let ends = out.edges[0].ends.as_ref().unwrap();
+        assert_eq!(ends.start, ends.end);
+    }
+}
+
+#[test]
 fn decreasing_bounds_require_a_full_traversal_and_reciprocal_fins() {
     for (range, partner, same_sense) in [
         ([std::f64::consts::PI, 0.0], true, false),

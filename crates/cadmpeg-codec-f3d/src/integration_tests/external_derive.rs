@@ -26,9 +26,6 @@ const ROOT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const BODY_TYPE: &str = "D3937028-C20C-4E65-B010-94AD418A5C20";
 const SKETCH_TYPE: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
 
-/// A design whose one timeline item is a derive record with the source
-/// elements `elements`, and whose manifest names the source document with the
-/// asset GUID `referenced`.
 fn design(elements: &[(u64, &str)], referenced: &str) -> Vec<u8> {
     design_of(elements, referenced, "Bracket.f3d")
 }
@@ -71,11 +68,10 @@ pub(super) fn body_derive(path: &str) -> Vec<u8> {
     design_of(&[(275, BODY_TYPE)], ASSET, path)
 }
 
-/// `bytes` with the reference extension `extension` in its manifest.
 fn with_references(bytes: &[u8], extension: &[u8]) -> Vec<u8> {
     let mut source = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for index in 0..source.len() {
         let mut entry = source.by_index(index).unwrap();
         let name = entry.name().unwrap().into_owned();

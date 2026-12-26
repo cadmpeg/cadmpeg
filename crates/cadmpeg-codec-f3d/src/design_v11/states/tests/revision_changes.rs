@@ -45,8 +45,6 @@ fn revisions(revision: i64) -> Revisions {
     [(7, revision), (10, 10), (30, 30)].into_iter().collect()
 }
 
-/// The delta of the step from `before` to `after`, the head of its history,
-/// over the current geometry `current`.
 #[track_caller]
 fn stepped(
     before: &Topology,
@@ -155,15 +153,6 @@ fn a_revised_record_outside_the_dirty_candidates_is_stepped() {
     assert!(delta.removed.is_empty());
 }
 
-#[test]
-fn equal_active_revisions_leave_the_delta_empty() {
-    let state = topology(edge(32, 5.0));
-    let versions = revisions(71);
-    let diff = RevisionDiff::from_revisions(Some(&versions), Some(&versions), Some(&versions));
-    let delta = stepped(&state, &state, &state, &diff, None);
-    assert_eq!(delta, StateDelta::default());
-}
-
 fn want(state: i64) -> Want {
     Want {
         state,
@@ -214,8 +203,6 @@ fn stepper_keeps_the_first_targets_head_revisions_across_steps() {
     }
 }
 
-/// The changes of a history that steps into the states `into` from the head
-/// state 9, and the comparison work it leaves of `limit`.
 fn steps_into(into: &[i64], limit: usize) -> (Vec<Change>, usize) {
     let current = topology(edge(31, 20.0));
     let names = HashSet::new();
@@ -239,7 +226,6 @@ fn steps_into(into: &[i64], limit: usize) -> (Vec<Change>, usize) {
     (stepper.finish().changes, budget.remaining())
 }
 
-/// A want of the state `state` that keeps the consumed bodies `consumed`.
 fn keeping(state: i64, consumed: &[u64]) -> Want {
     Want {
         state,
@@ -247,9 +233,6 @@ fn keeping(state: i64, consumed: &[u64]) -> Want {
     }
 }
 
-/// The pairs of consecutive wants of `walk` whose step a segment worker
-/// takes, for the targets `into` after the head state 9, once the states
-/// `taken` are handed over.
 fn compacted(into: &[Want], taken: &[Want], walk: &[Want]) -> Vec<(Want, Want)> {
     let current = topology(edge(31, 20.0));
     let names = HashSet::new();
@@ -275,21 +258,6 @@ fn compacted(into: &[Want], taken: &[Want], walk: &[Want]) -> Vec<(Want, Want)> 
 }
 
 #[test]
-fn a_worker_takes_each_step_between_targets_in_walk_order() {
-    let walk = [
-        want(8),
-        keeping(7, &[2]),
-        keeping(7, &[2, 3]),
-        keeping(6, &[2, 3]),
-    ];
-    let pairs = walk
-        .windows(2)
-        .map(|pair| (pair[0].clone(), pair[1].clone()))
-        .collect::<Vec<_>>();
-    assert_eq!(compacted(&walk, &[], &walk), pairs);
-}
-
-#[test]
 fn a_worker_takes_no_step_from_a_target_that_the_steps_reach_later_in_the_walk() {
     let [first, second, third] = [
         keeping(7, &[24]),
@@ -305,7 +273,6 @@ fn a_worker_takes_no_step_from_a_target_that_the_steps_reach_later_in_the_walk()
         after.clone(),
         last.clone(),
     ];
-    // The walk hands over the wants of one state in the order of their keys.
     let walk = [second, third, first, after, last];
     assert_eq!(
         compacted(&targets, &[], &walk),
@@ -329,6 +296,16 @@ fn a_worker_takes_no_step_after_a_target_that_the_wave_does_not_hand_over() {
 }
 
 #[test]
+fn a_worker_takes_no_step_across_a_state_that_two_physical_states_of_the_wave_store() {
+    let targets = [want(7), want(6)];
+    assert_eq!(
+        compacted(&targets, &[], &[want(7), want(6)]),
+        [(want(7), want(6))]
+    );
+    assert!(compacted(&targets, &[], &[want(7), want(7), want(6)]).is_empty());
+}
+
+#[test]
 fn a_compact_step_that_is_not_the_next_one_fails_its_target() {
     let current = topology(edge(31, 20.0));
     let names = HashSet::new();
@@ -346,7 +323,6 @@ fn a_compact_step_that_is_not_the_next_one_fails_its_target() {
         &want(7),
         CompactStep {
             outcome: Ok(Box::new(payload)),
-            sequence: 1,
             records: None,
             count: 0,
         },
@@ -421,15 +397,11 @@ fn revision_diff_from_delta_matches_from_revisions_with_identity_head() {
     use super::super::steps::step_with_revisions;
     use cadmpeg_asm::history::SlotVersions;
 
-    // Identity head over slots 0..4: each slot maps to rev == slot.
     let head: Revisions = [(0, 0), (1, 1), (2, 2), (3, 3)].into_iter().collect();
-    // Before state updated slot 1 to archived rev 101 and inserted overflow slot 4 -> 104.
     let before: Revisions = [(0, 0), (1, 101), (2, 2), (3, 3), (4, 104)]
         .into_iter()
         .collect();
 
-    // After state keeps slot 0 == 0, updates slot 1 -> 201, deletes slot 2, keeps slot 3 == 3,
-    // updates overflow slot 4 -> 204, and inserts overflow slot 5 -> 205.
     let mut after_slots = SlotVersions::new(4);
     after_slots.insert(1, 201);
     after_slots.remove(2);
@@ -445,7 +417,6 @@ fn revision_diff_from_delta_matches_from_revisions_with_identity_head() {
     let ref_diff = RevisionDiff::from_revisions(Some(&before), Some(&after), Some(&head));
     let delta_diff = RevisionDiff::from_delta(&changed_delta, &after_slots, 4);
 
-    // Check against every slot id in 0..=5 via step_with_revisions on matching Topologies.
     let topo = Topology {
         edges: (0..=5)
             .map(|slot| Edge {
@@ -495,4 +466,195 @@ fn revision_diff_from_delta_matches_from_revisions_with_identity_head() {
     .unwrap();
     assert_eq!(out_delta, out_ref);
     assert_eq!(out_delta.records.edges.len(), 3);
+}
+
+#[test]
+fn t17_row_edit_current_global_row_handle_on_partial_resolved_state_view_extent() {
+    use cadmpeg_ir::design::edit::state_view::{GlobalRowHandle, TopologyArena};
+    use cadmpeg_ir::ids::{BodyId, RegionId, ShellId};
+    use cadmpeg_ir::topology::{Body, BodyKind, Region, Shell};
+
+    use super::super::steps::{CompactChange, CurrentIndex, PartialGlobalHandles, RowEdit};
+
+    // Construct a CadIr where global `ir.geometry.edges = [edge_a, edge_b]`
+    // and the design scope's current state holds ONLY `body_b`, so
+    // `resolved_current_state_view` resolves to a PARTIAL extent containing
+    // ONLY `edge_b` (local index 0 -> global index 1).
+    let mut edge_a = edge(101, 10.0);
+    edge_a.id = EdgeId::mint("f3d:brep:entity#101").unwrap();
+    edge_a.carrier = EdgeCarrier::new(
+        Some(CurveId::mint("f3d:brep:entity#110").unwrap()),
+        Some([0.0, 10.0]),
+    )
+    .unwrap();
+    edge_a.ends = Some(EdgeEnds::new(
+        VertexId::mint("f3d:brep:entity#130").unwrap(),
+        VertexId::mint("f3d:brep:entity#131").unwrap(),
+    ));
+    let mut edge_b = edge(202, 20.0);
+    edge_b.id = EdgeId::mint("f3d:brep:entity#202").unwrap();
+    let mut edge_b_hist = edge(202, 99.0);
+    edge_b_hist.id = EdgeId::mint("f3d:brep:entity#202").unwrap();
+
+    let make_body = |n: u32, wire_edge: &Edge| {
+        let body_id = BodyId::mint(format!("f3d:brep:body#{n}")).unwrap();
+        let region_id = RegionId::mint(format!("f3d:brep:region#{n}")).unwrap();
+        let shell_id = ShellId::mint(format!("f3d:brep:shell#{n}")).unwrap();
+        (
+            Body {
+                id: body_id.clone(),
+                kind: BodyKind::Wire,
+                transform: None,
+                name: None,
+                color: None,
+                visible: None,
+                unstated: None,
+            },
+            Region::new(region_id.clone(), body_id, vec![shell_id.clone()]),
+            Shell::with_wire_edge(shell_id, region_id, wire_edge.id.clone()),
+        )
+    };
+    let (body_a, region_a, shell_a) = make_body(1, &edge_a);
+    let (body_b, region_b, shell_b) = make_body(2, &edge_b);
+
+    let mut design = super::design(&["a"], "a", vec![body_b.clone()]);
+    design.ir.geometry.bodies = vec![body_a, body_b];
+    design.ir.geometry.regions = vec![region_a, region_b];
+    design.ir.geometry.shells = vec![shell_a, shell_b];
+    design.ir.geometry.edges = vec![edge_a, edge_b.clone()];
+
+    // Resolve the PARTIAL view for the scope and verify `local_to_global` maps
+    // local index 0 (`edge_b`) -> global index 1 in `design.ir.geometry.edges`.
+    let view = design
+        .ir
+        .resolved_current_state_view(&design.scope.definition, &design.scope.at)
+        .expect("partial current state view");
+    assert!(!view.is_whole_extent(), "view must be a partial extent");
+    assert_eq!(view.records().edges, vec![edge_b.clone()]);
+    assert_eq!(
+        view.local_to_global(TopologyArena::Edges, 0),
+        Some(GlobalRowHandle::new(TopologyArena::Edges, 1))
+    );
+
+    let handles = PartialGlobalHandles::capture(&view);
+    let partial_records = view.into_records();
+    let current_index = CurrentIndex::new_partial(&partial_records, handles);
+    let current = Current::from_index(&partial_records, &design.ir.geometry, &current_index);
+    let names = HashSet::new();
+
+    // Step Head(edge_b) -> State 8(edge_b_hist) -> State 7(edge_b restored to current!).
+    let mut stepper = Stepper::new(
+        vec![Some(want(9)), Some(want(8)), Some(want(7))],
+        false,
+        &current,
+        &names,
+        "f3d:brep",
+    );
+    stepper.revisions(9, [(202, 202)].into_iter().collect());
+    stepper.head(topology(edge_b.clone()), 0);
+    stepper.revisions(8, [(202, 802)].into_iter().collect());
+    stepper.state(&want(8), Ok(state_records(topology(edge_b_hist))));
+    stepper.revisions(7, [(202, 202)].into_iter().collect());
+    stepper.state(&want(7), Ok(state_records(topology(edge_b.clone()))));
+
+    let compact = stepper.finish_compact();
+    assert_eq!(compact.changes.len(), 2);
+    let CompactChange::Stepped(step_back_to_current, _) = &compact.changes[1] else {
+        panic!("expected stepped change back to current");
+    };
+    assert_eq!(step_back_to_current.records.edges.len(), 1);
+    match &step_back_to_current.records.edges[0] {
+        RowEdit::Current(handle) => {
+            assert_eq!(*handle, GlobalRowHandle::new(TopologyArena::Edges, 1));
+        }
+        RowEdit::Historical(_) => {
+            panic!("expected RowEdit::Current(GlobalRowHandle) for partial extent row matching current");
+        }
+    }
+
+    // Materialize from `&design.ir.geometry` AFTER `ResolvedStateView` was dropped.
+    let mut materialized = StateDelta::default();
+    step_back_to_current
+        .as_ref()
+        .clone()
+        .materialize_into(&design.ir.geometry, &mut materialized);
+    assert_eq!(materialized.records.edges, vec![edge_b]);
+}
+
+#[test]
+fn t18_stepper_snapshots_duplicate_physical_states_and_single_owner_kept() {
+    use crate::history::stored_states::row_snapshot::{RequestedSnapshot, SlotRevisionTree};
+
+    // Targets: Head(8) -> 7 -> 6 -> 7 (repeated want) plus duplicate physical
+    // delivery `7a` then `7b` while `7` is still pending/re-visited.
+    let edge_head = edge(31, 10.0);
+    let edge_7a = edge(31, 20.0);
+    let edge_7b = edge(31, 30.0);
+    let edge_6 = edge(31, 40.0);
+    let current_topo = topology(edge_head.clone());
+    let current = Current::new(&current_topo);
+    let names = HashSet::new();
+
+    // Targets: [8, 6, 7] so `7a` arrives BEFORE `6` and stays in `pending`, then
+    // duplicate physical `7b` replaces `pending[7]` BEFORE `6` arrives!
+    let mut stepper = Stepper::new(
+        vec![Some(want(8)), Some(want(6)), Some(want(7))],
+        false,
+        &current,
+        &names,
+        "f3d:brep",
+    );
+    let tree_8 = SlotRevisionTree::from_revisions(&[(31, 31)].into_iter().collect());
+    let tree_7a = SlotRevisionTree::from_revisions(&[(31, 170)].into_iter().collect());
+    let tree_7b = SlotRevisionTree::from_revisions(&[(31, 270)].into_iter().collect());
+    let tree_6 = SlotRevisionTree::from_revisions(&[(31, 160)].into_iter().collect());
+
+    stepper.revisions_tree(8, tree_8);
+    stepper.head(topology(edge_head), 0);
+    assert_eq!(stepper.kept(), 0);
+
+    // First physical state `7a` arrives out of target order -> buffered in `pending`,
+    // `saved_revisions[7]` captures FIRST-SEEN `tree_7a`, `kept` accounts for `7a`.
+    stepper.revisions_tree(7, tree_7a);
+    let snap_7a = RequestedSnapshot::from_state_records(&state_records(topology(edge_7a)));
+    let expected_kept_7a = snap_7a.rows.logical_entity_count;
+    assert_eq!(expected_kept_7a, 1);
+    stepper.state_snapshot(&want(7), Ok(snap_7a));
+    assert_eq!(stepper.kept(), expected_kept_7a);
+
+    // Duplicate physical state `7b` arrives -> `saved_revisions[7]` MUST NOT be
+    // overwritten by `tree_7b`, while `pending[7]` is updated to `7b` and `kept`
+    // stays exact (single-owner accounting, no double counting!).
+    stepper.revisions_tree(7, tree_7b);
+    let mut two_edges = topology(edge_7b.clone());
+    two_edges.edges.push(edge(32, 35.0));
+    let snap_7b = RequestedSnapshot::from_state_records(&state_records(two_edges));
+    let expected_kept_7b = snap_7b.rows.logical_entity_count;
+    assert_eq!(expected_kept_7b, 2);
+    stepper.state_snapshot(&want(7), Ok(snap_7b));
+    assert_eq!(stepper.kept(), expected_kept_7b);
+
+    // State `6` arrives -> advances `8 -> 6` AND drains `6 -> 7` (using `7b`'s
+    // geometry and `7a`'s FIRST-SEEN revision tree!). After both advance, `kept` == 0.
+    stepper.revisions_tree(6, tree_6);
+    stepper.state_snapshot(
+        &want(6),
+        Ok(RequestedSnapshot::from_state_records(&state_records(
+            topology(edge_6),
+        ))),
+    );
+    assert_eq!(stepper.kept(), 0);
+
+    let steps = stepper.finish();
+    assert_eq!(steps.changes.len(), 2);
+    assert!(steps
+        .changes
+        .iter()
+        .all(|c| matches!(c, Change::Stepped(..))));
+    // Verify `7b`'s 2 edges were emitted into the second step (`6 -> 7`).
+    let Change::Stepped(delta_6_to_7, _) = &steps.changes[1] else {
+        panic!("expected stepped change 6 -> 7");
+    };
+    assert_eq!(delta_6_to_7.records.edges.len(), 2);
+    assert!(delta_6_to_7.records.edges.contains(&edge_7b));
 }

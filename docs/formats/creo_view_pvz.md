@@ -182,13 +182,17 @@ A placement maps the child definition coordinate system into the parent definiti
 | pz |   | xz yz zz |   | cz |   | tz |
 ```
 
-`c` is a point in child coordinates and `p` is the same point in parent coordinates. An encoding without a basis has the identity basis. An encoding without a translation has the zero translation. The three basis vectors are mutually perpendicular, have one common length `s`, and form a right-handed set. `s` = 1 gives a rigid placement; another `s` gives a rigid placement combined with the uniform scale `s`. Translations use the length unit of §8.21.
+`c` is a point in child coordinates and `p` is the same point in parent coordinates. An encoding without a basis has the identity basis. An encoding without a translation has the zero translation. The three basis vectors are mutually perpendicular, have one common length `s`, and form a right-handed set. `s` = 1 gives a rigid placement; another `s` gives a rigid placement combined with the uniform scale `s`. The stored digits round the vectors, so the decoder states the rotation nearest to `basis / s`. A basis that is not such a set, a mirrored one included, is kept as it is with a loss. An occurrence whose placement holds a value that is not finite states no placement. Translations use the length unit of §8.21.
+
+The decoder keeps a finite basis that does not have these properties as a general affine transform. The loss `pvz/structure.placement-not-similarity` names each such occurrence and says if its basis is mirrored, skewed, flat, or has axes of unequal length. It also states the error of a target that stores only a rotation, a translation, and one scale factor per placement.
 
 ### 3.11 Hierarchy and root
 
 The definitions and child occurrences form a directed acyclic graph. Exactly one definition is not the target of a child occurrence; it is the root. Several occurrences can target one definition, which then has several instances. A world transform of an occurrence path is the product of the placements from the root to the leaf.
 
 The number of occurrence paths can grow exponentially with the depth of the graph. When the decoder reaches its occurrence limit, it gives up the occurrence at which it stops, by the occurrence id that the occurrence would hold (§9). The loss lists as dropped, by the same ids, each other occurrence that the expansion reaches and does not place, root placements included.
+
+A definition cycle breaks the format. The decoder leaves out the child occurrence that closes the cycle. When the structure has a root definition but none leads to a child occurrence, because the occurrence lies on a cycle or below one, the decoder gives up the occurrence and keeps its definition. When the structure has no root definition, the one loss `pvz/structure.root-ambiguous` applies to all its occurrences.
 
 When the package carries illustrations, the root is a definition of type `0x01` (§3.12), and one of its child occurrences places the top model definition.
 
@@ -213,6 +217,8 @@ A property stream (type 3) is one element with family 3 and descriptor `0x80`. I
 A property is a descriptor-`0x02` element whose payload is two atoms: the property name, then the property value. A descriptor-`0x12` property with type `0x05` has three bytes after the two atoms; their meaning is an open item.
 
 Each property set applies to one definition. A cursor starts at definition index −1. A descriptor-`0x80` set advances the cursor by 1. A descriptor-`0x92` set with type `0x01` has a ULEB128 payload `step` and advances the cursor by `step`. The set applies to the definition at the cursor after the advance. The cursor stays less than the number of definitions. A definition without a set in a stream has no properties in that stream.
+
+The decoder states the `Title` property of the general stream as the title of the definition. Every other property is a source attribute of the definition with the stored text. A property of a named stream is named `<stream>/<name>`. Each different value under one name is one attribute.
 
 ### 3.14 XML encoding
 
@@ -313,7 +319,9 @@ Tag 5 with a 56-byte payload holds 14 `f32` values:
 | 10–12 | Emissive RGB. |
 | 13 | Opacity, 1 for opaque. |
 
-Opacity is in the range 0 to 1.
+Opacity and the base colour components are in the range 0 to 1.
+
+The decoder judges each value by itself. A base colour with a component outside the range is not transferred. For an opacity outside the range, the decoder assumes opacity 1 and keeps the base colour. Each finite value stays a property of the appearance with its stored value. The loss `pvz/attributes.appearance-color-rejected` names the appearance and each such value.
 
 ### 5.2 Appearance reference
 
@@ -332,7 +340,7 @@ The `tail` fields are an open item.
 
 The tag-7 records, in stored order, form the appearance table. A table index is the zero-based position of a tag-7 record among the tag-7 records of the stream.
 
-A tag-5 record followed by a tag-7 record defines the appearance for that record's `base_index`. Between the two records there is no record, or one tag-6 texture record (§5.4). Each `base_index` has at most one definition. A tag-7 record without a preceding tag-5 record refers to the appearance that an earlier pair defined for its `base_index`.
+A tag-5 record followed by a tag-7 record defines the appearance for that record's `base_index`. Between the two records there is no record, or one tag-6 texture record (§5.4). Each `base_index` has at most one definition. A tag-7 record without a preceding tag-5 record refers to the appearance that an earlier pair defined for its `base_index`. A tag-7 record that does not follow the layout of §5.2 still takes one table index. The decoder gives up that table entry only (§9).
 
 A tessellation patch header (§6.2) stores a table index. The appearance of table entry `i` is the appearance defined for `base_index[i]`. The value `0xffffffff` means no appearance.
 
@@ -470,6 +478,8 @@ terminator
 
 A face is one surface record and the loop, coedge, singular-use, and terminator records that follow it up to the next surface record or the first curve record. Edge records and pcurve records can alternate in the curve section. A face index is the zero-based ordinal of its surface record. A pcurve index is the zero-based ordinal of its record among all pcurve records. Edge indexes use two spaces. A composite edge record (§8.15) and the `edge_index` of an edge-tessellation header (§7.2) give the zero-based ordinal of the edge record among all edge records. A coedge record gives the zero-based ordinal of the edge record among the edge records that no composite edge record lists; a composite edge record itself counts in this space. In a stream without composite edge records the two spaces are equal. The stream ends with one terminator that closes no loop and no singular use. Every pcurve index and composite member index is less than the record count of its section, and every coedge edge index is less than the number of edge records that no composite lists.
 
+The frame of a record gives its length, so a surface, edge-curve, or pcurve record that does not follow its layout has no effect on the records after it. The decoder gives up that record (§9), keeps its place in its section, and reads the other records. The face, edge, or coedge that uses the record stays in the model without the geometry. The decoder gives up the whole stream in three cases: the record is a composite edge record, whose members decide the edge index of every coedge; the record has no type byte; or no surface record of the stream reads.
+
 ### 8.3 Surface record head
 
 Every surface record begins with three bytes:
@@ -489,7 +499,9 @@ Every surface record begins with three bytes:
 | 8 | Sphere | §8.7 |
 | 9 | Torus | §8.8 |
 
-Bit 7 of `flags` (`0x80`) adds a u-range pair `u_min, u_max`. Bit 0 of `marker` adds a v-range pair `v_min, v_max`. The pairs are scalars; the u-range pair comes first. A pair that is absent leaves that direction unbounded by the record. Bits 3 and 4 of `flags` of a B-spline surface record are defined in §8.9. The other `flags` bits are open items.
+Bit 7 of `flags` (`0x80`) adds a u-range pair `u_min, u_max`. Bit 0 of `marker` adds a v-range pair `v_min, v_max`. The pairs are scalars; the u-range pair comes first. A pair that is absent leaves that direction unbounded by the record. Bits 3 and 4 of `flags` of a B-spline surface record are defined in §8.9. The other `flags` bits, and the `marker` bits other than bit 0, are open items.
+
+The decoder reads a surface, edge-curve, or pcurve record that sets a bit with no stated use under the assumption that the bit is 0. It names the record, its offset, and the bits in the loss `pvz/exact.head-bits-unknown`.
 
 An analytic surface record (types 1, 2, 5, 8, 9) is:
 
@@ -602,6 +614,8 @@ Tag `0x01000010` has a 4-byte payload `marker` (`i32`). It starts a loop on the 
 
 The first loop of a face has marker −2. A face can have several outer loops, and inner loops can stand between them. The marker of an inner loop does not name the outer loop that contains it; §8.19 assigns each inner loop to an outer loop. Other negative values are open items.
 
+The decoder leaves out a face that has a loop with another negative marker, or a loop with no coedge record, and keeps the other faces of the stream. The loops of the face keep their global indexes. The loss (§9) names the face, the marker, and the offset of the loop record. It also names the body that is open because the face is missing. The edges of the face that another face uses then have one coedge use, so §8.20 makes the shell open.
+
 ### 8.12 Coedge record
 
 Tag `0x11` has a 13-byte payload:
@@ -637,7 +651,7 @@ A tag-0 record with length 0 closes the open loop or the open singular use. A co
 
 ### 8.15 Edge curve records
 
-Tag `0x14` holds one 3D curve. Every edge curve record begins with `curve_type` (`u8`) and `flags` (`u8`), and every record ends with one `0x00` byte. Bit 3 of `flags` (`0x08`) adds a parameter-range pair `t_start, t_end` to a conic. The other `flags` bits are open items.
+Tag `0x14` holds one 3D curve. Every edge curve record begins with `curve_type` (`u8`) and `flags` (`u8`), and every record ends with one `0x00` byte. Bit 3 of `flags` (`0x08`) adds a parameter-range pair `t_start, t_end` to a conic. Bit 1 (`0x02`) occurs on composite curves, B-spline curves, and conics without a range pair. The other `flags` bits, and the meaning of bit 1, are open items.
 
 | `curve_type` | Curve | Layout after the two head bytes |
 | -----------: | ----- | ------------------------------- |
@@ -665,7 +679,7 @@ A type-2 record lists other edge records by their ordinal among all edge records
 
 ### 8.16 Pcurve records
 
-Tag `0x15` holds one 2D curve in a surface parameter domain. Every pcurve record begins with `curve_type` (`u8`) and `flags` (`u8`) and ends with one `0x00` byte. Bit 3 of `flags` adds a parameter-range pair. The other `flags` bits are open items.
+Tag `0x15` holds one 2D curve in a surface parameter domain. Every pcurve record begins with `curve_type` (`u8`) and `flags` (`u8`) and ends with one `0x00` byte. Bit 3 of `flags` adds a parameter-range pair to an ellipse or a B-spline. Bit 1 (`0x02`) occurs as in §8.15, and bit 2 (`0x04`) occurs on pcurves of all types. The other `flags` bits, and the meaning of bits 1 and 2, are open items.
 
 | `curve_type` | Curve | Layout after the two head bytes |
 | -----------: | ----- | ------------------------------- |
@@ -687,21 +701,23 @@ The coedge sense is forward when the first condition holds and reversed when the
 
 The coedges of a loop, in stored order, form a closed chain: each coedge shares one end with the coedge before it and its other end with the coedge after it, and the last coedge shares an end with the first. Each pcurve runs along the stored order or against it, independently of its neighbours. The directions of the pcurves of a loop are the choice that closes every junction of the chain, in model space and in the pcurve domain. The edge curve of a coedge runs along the stored order when the pcurve does and the sense is forward, and when the pcurve runs against it and the sense is reversed. The ends of a loop of one or two coedges do not give a direction to the stored order. A closed edge curve, whose ends are one point, gets its direction from the pcurve-domain junctions.
 
+The edge curves of a loop form the same closed chain. When a coedge has no sense, because its surface or its pcurve does not evaluate, the junctions of the edge curves give the direction of its edge curve. When an edge has no curve that evaluates, the pcurve images of its coedges give its ends, and the two coedges agree on which of the two ends is the start.
+
 ### 8.19 Face regions and nesting
 
-Each outer loop (§8.11) is the outer boundary of one face region. A face without a loop bounds no face region; the meaning of such a face record is an open item. Each inner loop is a hole of the face region whose outer loop contains it in the parameter domain of the face; when several outer loops contain it, the innermost one owns it. A face with several outer loops has several face regions.
+Each outer loop (§8.11) is the outer boundary of one face region. A face without a loop bounds no face region; the meaning of such a face record is an open item. The decoder does not transfer it and names the face, its surface type, and its offset in the loss `pvz/exact.face-unbounded-omitted`. Each inner loop is a hole of the face region whose outer loop contains it in the parameter domain of the face; when several outer loops contain it, the innermost one owns it. A face with several outer loops has several face regions.
 
 On a periodic surface (cylinder, cone, sphere in u; torus in u and v) containment is tested modulo the period of 2π.
 
 ### 8.20 Vertices and shells
 
-The stream has no vertex records and no shell records. A vertex is the common point of the coedge ends that meet in a loop chain (§8.18), and of both ends of a singular edge (§8.13). An edge is shared when coedges of two faces reference it.
+The stream has no vertex records and no shell records. A vertex is the common point of the coedge ends that meet in a loop chain (§8.18), and of both ends of a singular edge (§8.13). The ends of the edge curves give its position. When no edge at a vertex has a curve that evaluates, the pcurve images of the coedge ends give the position. An edge is shared when coedges of two faces reference it.
 
 A stream can also store a model edge as one edge record per coedge use. The two records of such an edge are not shared: each has one coedge use, and the two faces meet along their coincident curves. The two curves have the same ends and the same point set. Such a pair joins the two faces as a shared edge does.
 
 A shell is a set of face regions connected through shared edges and coincident edge pairs. A shell is closed when it has at least one edge and each non-singular edge in it has exactly two coedge uses, counting both records of a coincident pair as one edge; otherwise it is open.
 
-The stream stores no face side. In an oriented shell the two coedges of a shared edge, or of a coincident pair, traverse it in opposite directions, so the stored loop directions give the side of each face relative to its neighbours.
+The stream stores no face side. In an oriented shell the two coedges of a shared edge, or of a coincident pair, traverse it in opposite directions, so the stored loop directions give the side of each face relative to its neighbours. The winding of an outer loop in the parameter domain relates the loop direction to the surface normal. When the outer loops wrap around the one periodic direction of the domain, the signed area between all loops of the face gives the winding. When neither an outer loop that closes in the domain nor such a band gives it, the decoder assumes counter-clockwise loops and reports the face side in `pvz/exact.face-side-gauge`. When a pcurve of the only outer loop does not evaluate, the decoder assumes the winding from the other pcurves of the loop and reports the face side in `pvz/exact.face-side-gauge`.
 
 ### 8.21 Units and tolerances
 
@@ -709,15 +725,18 @@ Lengths in OL members and in PVS placements and bounds are in metres. Angles are
 
 ## 9. Given-up units and strict floors
 
-The decoder gives up a unit that it does not transfer with one loss. The loss is `record.undecoded` when the unit holds a form, a version, or a value above a decoder bound that the decoder has no reading for, and `record.unreadable` when the bytes of the unit break the format. A resource refusal scoped to one unit is `record.undecoded`. Only `record.unreadable` refuses a pinned decode.
+The decoder gives up a unit that it does not transfer with one loss. The loss is `record.undecoded` when the unit holds a form, a version, or a value above a decoder bound that the decoder has no reading for, and `record.unreadable` when the bytes of the unit break the format. A resource refusal scoped to one unit is `record.undecoded`. The unit is the smallest one of the table that the refused work belongs to: a property stream with elements nested past the limit costs that stream, and a geometry stream that expands past the limit for one stream costs that stream. Only `record.unreadable` refuses a pinned decode.
 
 | Unit | `record.undecoded` | `record.unreadable` |
 | ---- | ------------------ | ------------------- |
 | Structure member, an `archive-entry` part | An encrypted member, a compression method other than 0 or 8 (§1), an element descriptor outside §3.4, or a stream codec other than 1 (§3.3). | Any other structure member that does not decode. |
 | Property stream, a `pvs-stream` part | An element descriptor outside §3.4, or a stream codec other than 1 (§3.3). | Any other property stream that does not decode. |
 | Geometry member, an `archive-entry` part | An encrypted member, a compression method other than 0 or 8 (§1), a signature outside §4.1, or a header `version` other than 1. | Any other geometry member that does not open or decode. |
-| Geometry stream, an `ol-stream` part | A vertex block `layout` with a bit outside §6.3, a loop `marker` below 0 other than −2 (§8.11), a B-spline degree above 20, or a member with more than one exact-geometry stream (§4.5). | Any other stream that does not decode. |
-| Child occurrence | An occurrence at the occurrence limit or past the recursion depth limit (§3.11). | An occurrence that closes a definition cycle (§3.11). |
+| Geometry stream, an `ol-stream` part | A vertex block `layout` with a bit outside §6.3, a member with more than one exact-geometry stream (§4.5), or an exact stream with a vertex that no edge curve and no pcurve image places (§8.20). | Any other stream that does not decode. |
+| Exact surface, edge-curve, or pcurve record | A B-spline degree above 20. | Any other record of a defined type that does not follow its layout (§8.3, §8.15, §8.16). |
+| Exact face | A face that has a loop with a `marker` below 0 other than −2, or a loop with no coedge record (§8.11). | |
+| Appearance table entry | | A tag-7 record that does not follow the layout of §5.2. |
+| Child occurrence | An occurrence at the occurrence limit or past the recursion depth limit (§3.11). | An occurrence that closes a definition cycle, or to which none of the root definitions leads (§3.11). |
 | Tessellation | | A mesh with a position or a normal that is not finite, or with a triangle index outside its vertices. |
 
 `pvz/container.directory-recovered` carries strict floor Warning (CADIR §3.2): the decoder reads the members from their local headers when the ZIP central directory does not read. No other PVZ code carries a strict floor.

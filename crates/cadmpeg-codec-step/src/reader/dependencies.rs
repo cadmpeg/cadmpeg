@@ -1,137 +1,73 @@
 // SPDX-License-Identifier: Apache-2.0
 //! External document and source dependency decoding.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, Value};
 
 use super::decode_text;
+use super::product::ProductData;
 use super::StageOutcome;
-use super::{first_partial, RecordExt, ValueExt};
+use super::{RecordExt, ValueExt};
 
-pub(super) fn decode(exchange: &Exchange) -> Result<StageOutcome<()>, CodecError> {
-    let mut losses = Vec::new();
-    let mut documents = BTreeMap::new();
+mod documents;
+
+/// Reads the documents and external sources that the exchange refers to, and
+/// attaches each document link to the product definition it applies to.
+pub(super) fn decode(
+    exchange: &Exchange,
+    product: &ProductData,
+    ir: &mut CadIr,
+    ctx: &DecodeContext<'_>,
+    admitted_ir_entities: &mut u64,
+) -> Result<StageOutcome<()>, CodecError> {
+    let mut outcome = documents::decode(exchange, product, ir, ctx, admitted_ir_entities)?;
     let mut sources = BTreeMap::new();
-    for (&id, record) in exchange.records() {
-        if let Some(parameters) = first_partial(record, &["DOCUMENT", "DOCUMENT_FILE"])
-            .map(|partial| partial.parameters.as_slice())
-        {
-            let identifier = parameters
-                .first()
-                .and_then(|value| {
-                    decode_text(
-                        exchange,
-                        value,
-                        &mut losses,
-                        id,
-                        "document identifier",
-                        StepLossCode::MetadataStringInvalid,
-                    )
-                })
-                .unwrap_or_default();
-            let name = parameters
-                .get(1)
-                .and_then(|value| {
-                    decode_text(
-                        exchange,
-                        value,
-                        &mut losses,
-                        id,
-                        "document name",
-                        StepLossCode::MetadataStringInvalid,
-                    )
-                })
-                .unwrap_or_default();
-            documents.insert(
-                id,
-                (
-                    identifier,
-                    name,
-                    parameters.get(3).and_then(ValueExt::reference),
-                ),
-            );
-        }
-        if let Some(partial) = record.partial("EXTERNAL_SOURCE") {
-            let parameters = partial.parameters.as_slice();
-            if let Some(source) = parameters
-                .first()
-                .map(|value| source_text(exchange, value, &mut losses, id, "external source"))
-                .transpose()?
-                .flatten()
-            {
-                sources.insert(id, source);
-            }
+    for (id, record) in exchange.entities("EXTERNAL_SOURCE") {
+        let source = record
+            .partial("EXTERNAL_SOURCE")
+            .and_then(|partial| partial.parameters.first())
+            .and_then(|value| {
+                source_text(exchange, value, &mut outcome.losses, id, "external source")
+            });
+        if let Some(source) = source {
+            sources.insert(id, source);
         }
     }
-    let mut typed = HashSet::new();
     let mut notes = BTreeSet::new();
-
-    for (&id, record) in exchange.records() {
-        if let Some(parameters) = first_partial(
-            record,
-            &["DOCUMENT_REFERENCE", "APPLIED_DOCUMENT_REFERENCE"],
-        )
-        .map(|partial| partial.parameters.as_slice())
-        {
-            let Some(document_id) = parameters.first().and_then(ValueExt::reference) else {
-                continue;
-            };
-            let Some((identifier, name, kind)) = documents.get(&document_id) else {
-                continue;
-            };
-            let source = parameters
-                .get(1)
-                .and_then(|value| {
-                    decode_text(
-                        exchange,
-                        value,
-                        &mut losses,
-                        id,
-                        "document reference source",
-                        StepLossCode::MetadataStringInvalid,
-                    )
-                })
-                .unwrap_or_default();
-            notes.insert(document_note(identifier, name, &source));
-            typed.insert(id);
-            typed.insert(document_id);
-            if let Some(kind) = kind {
-                typed.insert(*kind);
-            }
-        }
-        if let Some(partial) = record.partial("EXTERNALLY_DEFINED_ITEM") {
-            let Some(source_id) = partial.parameters.get(1).and_then(ValueExt::reference) else {
-                continue;
-            };
-            let Some(source) = sources.get(&source_id) else {
-                continue;
-            };
-            let item = partial
-                .parameters
-                .first()
-                .map(|value| source_text(exchange, value, &mut losses, id, "external item"))
-                .transpose()?
-                .flatten()
-                .unwrap_or_default();
-            notes.insert(["external source ", source, " item ", &item].join(""));
-            typed.insert(id);
-            typed.insert(source_id);
-        }
+    for (id, record) in exchange.entities("EXTERNALLY_DEFINED_ITEM") {
+        let Some(partial) = record.partial("EXTERNALLY_DEFINED_ITEM") else {
+            continue;
+        };
+        let Some(source_id) = partial.parameters.get(1).and_then(ValueExt::reference) else {
+            continue;
+        };
+        let Some(source) = sources.get(&source_id) else {
+            continue;
+        };
+        let item = partial
+            .parameters
+            .first()
+            .and_then(|value| {
+                source_text(exchange, value, &mut outcome.losses, id, "external item")
+            })
+            .unwrap_or_default();
+        outcome
+            .losses
+            .push(StepLossCode::DocumentLinkNotRepresented.note(format!(
+                "EXTERNALLY_DEFINED_ITEM #{id} names item '{item}' of external source '{source}', \
+                 which no model record carries"
+            )));
+        notes.insert(["external source ", source, " item ", &item].concat());
     }
-
-    let mut ordered_notes = Vec::new();
-    ordered_notes.extend(notes);
-    Ok(StageOutcome {
-        value: (),
-        claims: typed.into(),
-        notes: ordered_notes,
-        losses,
-    })
+    outcome.notes.extend(notes);
+    Ok(outcome)
 }
 
 fn source_text(
@@ -140,35 +76,18 @@ fn source_text(
     losses: &mut Vec<LossNote>,
     record_id: u64,
     field: &str,
-) -> Result<Option<String>, CodecError> {
+) -> Option<String> {
     match value {
-        Value::String(_) => Ok(decode_text(
+        Value::Typed(_, value) => source_text(exchange, value, losses, record_id, field),
+        value => decode_text(
             exchange,
             value,
             losses,
             record_id,
             field,
             StepLossCode::MetadataStringInvalid,
-        )),
-        Value::Typed(_, value) => source_text(exchange, value, losses, record_id, field),
-        _ => Ok(None),
+        ),
     }
-}
-
-fn document_note(identifier: &str, name: &str, source: &str) -> String {
-    let identity: &[&str] = match (identifier.is_empty(), name.is_empty()) {
-        (false, false) => &[identifier, " (", name, ")"],
-        (false, true) => &[identifier],
-        (true, false) => &[name],
-        (true, true) => &["unnamed"],
-    };
-    let mut parts = Vec::new();
-    parts.push("external document ");
-    parts.extend_from_slice(identity);
-    if !source.is_empty() {
-        parts.extend([" from ", source]);
-    }
-    parts.concat()
 }
 
 #[cfg(test)]

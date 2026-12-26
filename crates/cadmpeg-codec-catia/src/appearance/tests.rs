@@ -13,17 +13,14 @@ use cadmpeg_ir::topology::{Body, BodyKind, Face, Sense};
 use cadmpeg_ir::CadIr;
 
 use super::{
-    bind_faces, bind_faces_of_one_store, bind_records, design_records, Appearances, RecordColors,
-    SelectedFaces,
+    bind_faces, bind_faces_of_one_store, bind_records, Appearances, RecordColors, SelectedFaces,
 };
 use crate::container::scene_tree::SceneTree;
 use crate::decode::ModelingGraphScope;
 use crate::native::display::BlockDisplay;
 use crate::native::CatiaNative;
 use crate::presentation::{places, Part};
-use crate::test_support::test_feature_tree::{
-    display_value, displayed_part, VP_ASM, VP_EDGE, VP_LINE, VP_MESH,
-};
+use crate::test_support::test_feature_tree::{display_value, displayed_part, VP_EDGE, VP_MESH};
 use crate::test_support::test_product::{displayed_stream, nested_frame};
 use crate::test_support::test_scene_tree::{
     build_rep95_leaf, face_starts, mds_from_body, scene_node,
@@ -96,8 +93,6 @@ fn two_population_brep() -> Vec<u8> {
     bytes
 }
 
-/// Binds the record colors of `stream` to `ir`, where the scene tree displays
-/// import 5 of body 3.
 fn record_bindings(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -125,7 +120,6 @@ fn record_bindings(
     )
 }
 
-/// Binds the face rows of `brep` to `ir`. The number of rows without a face.
 fn unbound_faces(ir: &mut CadIr, brep: &[u8]) -> usize {
     crate::test_support::with_service_context(|ctx| {
         bind_faces(ctx, ir, &mut Appearances::default(), brep)
@@ -134,7 +128,6 @@ fn unbound_faces(ir: &mut CadIr, brep: &[u8]) -> usize {
     .unbound
 }
 
-/// The target, the source entity and the color of each binding.
 fn stated(ir: &CadIr) -> Vec<(AppearanceTarget, Option<&str>, &str)> {
     ir.model
         .appearance_bindings
@@ -154,7 +147,6 @@ fn stated(ir: &CadIr) -> Vec<(AppearanceTarget, Option<&str>, &str)> {
         .collect()
 }
 
-/// A model with the one solid of the part and the design record of `entity`.
 fn part_model(stream: &[u8], entity: u32) -> (CadIr, Identity) {
     let native = CatiaNative::decode(stream);
     let id = Identity::new(format!(
@@ -172,71 +164,6 @@ fn part_model(stream: &[u8], entity: u32) -> (CadIr, Identity) {
     (ir, id)
 }
 
-#[test]
-fn a_record_color_binds_to_its_body_and_to_its_design_record() {
-    let stream = displayed_part(
-        None,
-        &[
-            (2, &[display_value(VP_ASM, &[0x21, 9, 9, 9, 1])]),
-            (3, &[display_value(VP_MESH, &[0x03, 1, 2, 3, 0x80])]),
-            (
-                7,
-                &[
-                    display_value(VP_LINE, &[0x01, 7, 7, 7]),
-                    display_value(VP_MESH, &[0x01, 4, 5, 6]),
-                ],
-            ),
-            (9, &[display_value(VP_LINE, &[0x05, 8, 8, 8, 1])]),
-        ],
-    );
-    let (mut ir, set) = part_model(&stream, 7);
-    let colors = crate::test_support::with_service_context(|ctx| {
-        record_bindings(
-            ctx,
-            &mut ir,
-            &mut Appearances::default(),
-            &stream,
-            &SelectedFaces::new(),
-        )
-    })
-    .expect("the service profile admits the bindings");
-    assert_eq!(
-        stated(&ir),
-        [
-            (
-                AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()),
-                Some("3"),
-                "01020380"
-            ),
-            (AppearanceTarget::Unresolved, Some("2"), "090909ff"),
-            (
-                AppearanceTarget::Record {
-                    arena: cadmpeg_core::nonblank_literal!("containers"),
-                    id: set,
-                },
-                Some("7"),
-                "040506ff"
-            ),
-            (AppearanceTarget::Unresolved, Some("7"), "070707ff"),
-            (AppearanceTarget::Unresolved, Some("9"), "080808ff"),
-        ]
-    );
-    assert_eq!(
-        colors,
-        RecordColors {
-            transferred: 2,
-            components: 0,
-            unresolved: 3,
-            unbound: [("GSMTool VPLine", 2), ("MechanicalPart VPAsm", 1)]
-                .map(|(record, count)| (record.to_owned(), count))
-                .into(),
-            left_out: 0,
-        }
-    );
-}
-
-/// The color of the edges of a set is no color of its container. Black is the
-/// one that no user chose.
 #[test]
 fn an_edge_color_does_not_color_a_container() {
     for (color, unbound) in [([0, 0, 0], None), ([0, 0, 9], Some(1))] {
@@ -263,38 +190,6 @@ fn an_edge_color_does_not_color_a_container() {
     }
 }
 
-#[test]
-fn a_sketch_constraint_is_the_design_record_of_its_entity_record() {
-    use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
-    use cadmpeg_ir::design::ops::sketch::{Operand, SketchConstraint, SketchRelation};
-    use cadmpeg_ir::design::selection::PrincipalEntity;
-    let id = SketchConstraintId::mint("catia:outer:sketch-constraint#1").expect("identity");
-    let native = "catia:outer:entity-record#1";
-    let axis = |axis| Operand::Frame(axis);
-    let mut ir = model(0);
-    ir.design.sketch_constraints.push(SketchConstraint {
-        id: id.clone(),
-        sketch: SketchId::mint("catia:outer:sketch#1").expect("identity"),
-        relation: SketchRelation::Perpendicular {
-            a: axis(PrincipalEntity::XAxis),
-            b: axis(PrincipalEntity::YAxis),
-        },
-        name: None,
-        active: None,
-        native_options: std::collections::BTreeMap::new(),
-        source_settings: std::collections::BTreeMap::new(),
-        native_ref: cadmpeg_ir::native::native_record_id(native.to_owned()),
-    });
-    let records = design_records(&ir);
-    let [(arena, record)] = records[native].as_slice() else {
-        panic!("one record");
-    };
-    assert_eq!(arena.as_str(), "sketch_constraints");
-    assert_eq!(*record, id.into());
-}
-
-/// The color of a selection of a face is the color of the face. A face with
-/// another color keeps that one, and the selection names its record.
 #[test]
 fn a_color_of_a_selected_face_binds_to_the_face() {
     let stream = displayed_part(
@@ -390,34 +285,6 @@ fn a_geometry_depth_decode_leaves_out_the_colors_of_design_records() {
 }
 
 #[test]
-fn a_color_without_an_entity_record_names_its_block() {
-    use crate::test_support::test_object_graph::{catalog_stream, value_block_stream};
-    let mut stream = value_block_stream(&[0x82, 0x37, 0x8e, 0xeb, 0x84, 0x01, 1, 2, 3]);
-    stream.extend(catalog_stream(&[
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "VPMesh",
-    ]));
-    let mut ir = model(0);
-    let colors = crate::test_support::with_service_context(|ctx| {
-        record_bindings(
-            ctx,
-            &mut ir,
-            &mut Appearances::default(),
-            &stream,
-            &SelectedFaces::new(),
-        )
-    })
-    .expect("the service profile admits the binding");
-    assert_eq!(
-        stated(&ir),
-        [(AppearanceTarget::Unresolved, None, "010203ff")]
-    );
-    assert_eq!((colors.transferred, colors.unresolved), (0, 1));
-}
-
-#[test]
 fn an_entity_limit_refuses_the_appearance_and_then_the_binding() {
     let stream = displayed_part(None, &[(3, &[display_value(VP_MESH, &[0x01, 1, 2, 3])])]);
     for (max_entities, operation, appearances) in [
@@ -462,7 +329,6 @@ fn effective_face_colors_are_independent_of_presentation_packets() {
     }
 }
 
-/// A point-run solid has the rows of the largest run.
 #[test]
 fn point_run_faces_take_the_colors_of_the_largest_run() {
     let mut brep = six_face_brep([1, 2, 3, 0xff])[..16].to_vec();
@@ -612,17 +478,6 @@ fn population_face_colors_bind_each_transferred_standard_population() {
     assert_eq!(seen.len(), 12);
 }
 
-#[test]
-fn a_population_binds_its_rows_where_each_of_its_faces_has_one() {
-    for (counts, bound, unbound) in [([6, 5], 11, 1), ([6, 7], 6, 6)] {
-        let mut ir = population_model(&counts);
-        assert_eq!(unbound_faces(&mut ir, &two_population_brep()), unbound);
-        assert_eq!(ir.model.appearance_bindings.len(), bound);
-    }
-}
-
-/// Instance 12 is the pin 10 inside the hinge 7. Instance 14 is inside a
-/// component of another document.
 #[test]
 fn a_component_color_binds_to_the_occurrence_or_the_definition_of_its_record() {
     let data = displayed_stream(

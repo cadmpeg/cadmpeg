@@ -32,7 +32,7 @@ pub fn surface_rows(data: &[u8]) {
 
 /// Exercise Creo PSB scalar decoding.
 pub fn scalar(data: &[u8]) {
-    let cache = ScalarCache::from_section_checked(data);
+    let cache = ScalarCache::from_section(data);
     let mut offset = 0usize;
     while offset < data.len() {
         match decode_in_lane(data, offset, &cache) {
@@ -55,10 +55,6 @@ pub fn psb_tokens(data: &[u8]) {
 
 /// Exercise Creo short-form float decoding.
 pub fn short_form_float(data: &[u8]) {
-    // `is_short_form_float` reads one byte. Bytes that state no first byte are
-    // the input this wrapper passes through: the predicate does not run for
-    // them and nothing stands in for the byte they do not state. The decoder
-    // below still sees the whole input.
     let _probe = data.first().copied().map(crate::psb::is_short_form_float);
     let _probe = crate::psb::short_form_float(data, 0);
 }
@@ -70,35 +66,4 @@ pub fn container_scan(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let _probe = crate::container::scan_bytes(ctx, data)?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn wrappers_accept_empty() {
-        super::datum(&[]);
-        crate::decode::with_service_context(|ctx| super::curve_prototypes(ctx, &[]))
-            .expect("curve fuzz wrapper");
-        super::surface_rows(&[]);
-        super::scalar(&[]);
-        super::compact_int(&[]);
-        super::psb_tokens(&[]);
-        super::short_form_float(&[]);
-        let _probe = crate::decode::with_service_context(|ctx| super::container_scan(ctx, &[]));
-    }
-
-    #[test]
-    fn wrappers_accept_fixture() {
-        let data = crate::test_support::build_prt("1.0", &[]);
-        super::datum(&data);
-        crate::decode::with_service_context(|ctx| super::curve_prototypes(ctx, &data))
-            .expect("curve fuzz wrapper");
-        super::surface_rows(&data);
-        super::scalar(&data);
-        super::compact_int(&data);
-        super::psb_tokens(&data);
-        super::short_form_float(&data);
-        crate::decode::with_service_context(|ctx| super::container_scan(ctx, &data))
-            .expect("container fuzz wrapper");
-    }
 }

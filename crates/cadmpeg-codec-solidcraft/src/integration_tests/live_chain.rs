@@ -62,18 +62,10 @@ fn saved(ir: &CadIr, name: &str) -> Value {
 }
 
 fn parameter(ir: &CadIr, name: &str) -> Value {
-    let parameter = ir
-        .design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|item| item.as_str() == name)
-        })
-        .unwrap_or_else(|| panic!("missing {name}"));
-    cadmpeg_core::serde_erase::json::to_value(parameter).unwrap()
+    cadmpeg_core::serde_erase::json::to_value(cadmpeg_test_support::design::parameter_named(
+        ir, name,
+    ))
+    .unwrap()
 }
 
 fn set_method(ir: &mut CadIr, method: Option<PatternMethod>) {
@@ -510,7 +502,6 @@ fn circular_parameters_write_their_names() {
     );
 }
 
-/// An 8 mm square cut in a plate and `Pattern1` over it.
 fn cut_pattern(name: &str, extent: &Value) -> Value {
     let mut features = plate(40.0, 30.0, "10 mm");
     features.push(rectangle(
@@ -529,7 +520,6 @@ fn cut_pattern(name: &str, extent: &Value) -> Value {
     document(name, json!([]), features)
 }
 
-/// A simple hole down from the top face at `x` on the centre line.
 fn hole(id: u64, name: &str, x: f64, diameter: &str, depth: &str) -> Value {
     json!({
         "id": id, "name": name, "suppressed": false, "type": "hole",
@@ -538,7 +528,6 @@ fn hole(id: u64, name: &str, x: f64, diameter: &str, depth: &str) -> Value {
     })
 }
 
-/// `Pattern1`, two instances of `seed` along X.
 fn pair_pattern(id: u64, seed: u64, spacing: &str) -> Value {
     json!({
         "id": id, "name": "Pattern1", "suppressed": false, "type": "pattern",

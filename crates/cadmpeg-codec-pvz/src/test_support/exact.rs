@@ -4,10 +4,8 @@
 use crate::layout::token;
 use cadmpeg_test_support::polyhedron::cross;
 
-/// Index value that names no record.
 pub(crate) const NONE: u32 = u32::MAX;
 
-/// Scalar-aware payload bytes of one record.
 #[derive(Debug, Clone)]
 pub(crate) struct Payload {
     double: bool,
@@ -15,7 +13,6 @@ pub(crate) struct Payload {
 }
 
 impl Payload {
-    /// An empty payload with `f64` scalars when `double`.
     pub(crate) fn new(double: bool) -> Self {
         Self {
             double,
@@ -38,7 +35,6 @@ impl Payload {
         self
     }
 
-    /// One scalar of the stream width.
     pub(crate) fn scalar(mut self, value: f64) -> Self {
         if self.double {
             self.bytes.extend_from_slice(&value.to_le_bytes());
@@ -60,7 +56,6 @@ impl Payload {
     }
 }
 
-/// An exact stream under construction.
 #[derive(Debug, Clone)]
 pub(crate) struct Stream {
     double: bool,
@@ -68,8 +63,6 @@ pub(crate) struct Stream {
 }
 
 impl Stream {
-    /// A stream with its stream index record: version 4 for `f64`
-    /// scalars, version 3 for `f32`.
     pub(crate) fn new(double: bool) -> Self {
         let mut stream = Self {
             double,
@@ -80,7 +73,6 @@ impl Stream {
         stream
     }
 
-    /// The stream identity matching the scalar width.
     pub(crate) fn id(&self) -> u32 {
         if self.double {
             token::STREAM_EXACT_F64
@@ -127,7 +119,6 @@ impl Stream {
         self.record(token::EXACT_COEDGE, &payload)
     }
 
-    /// A record of `head` bytes, the scalars of `values`, and no range pairs.
     fn analytic(&mut self, tag: u8, head: &[u8], values: &[&[f64]]) -> &mut Self {
         let payload = head
             .iter()
@@ -140,7 +131,6 @@ impl Stream {
         self.record(tag, &payload)
     }
 
-    /// A plane record `O + u·U + v·V` with normal `N` and no range pairs.
     pub(crate) fn plane(
         &mut self,
         origin: [f64; 3],
@@ -155,12 +145,10 @@ impl Stream {
         )
     }
 
-    /// A line edge curve `O + t·D`.
     pub(crate) fn line_edge(&mut self, origin: [f64; 3], direction: [f64; 3]) -> &mut Self {
         self.analytic(token::EXACT_EDGE_CURVE, &[5, 0], &[&origin, &direction])
     }
 
-    /// A line pcurve `O + t·D`.
     pub(crate) fn line_pcurve(&mut self, origin: [f64; 2], direction: [f64; 2]) -> &mut Self {
         self.analytic(token::EXACT_PCURVE, &[5, 0], &[&origin, &direction])
     }
@@ -236,17 +224,14 @@ impl Stream {
         self.terminator()
     }
 
-    /// A full circle edge curve `C + cos(t)·X + sin(t)·Y`, `t` in `[0, 2π]`.
     pub(crate) fn circle_edge(&mut self, center: [f64; 3], x: [f64; 3], y: [f64; 3]) -> &mut Self {
         self.analytic(token::EXACT_EDGE_CURVE, &[1, 0], &[&center, &x, &y])
     }
 
-    /// A point edge curve.
     pub(crate) fn point_edge(&mut self, point: [f64; 3]) -> &mut Self {
         self.analytic(token::EXACT_EDGE_CURVE, &[3, 0], &[&point])
     }
 
-    /// A full ellipse pcurve `C + cos(t)·X + sin(t)·Y`, `t` in `[0, 2π]`.
     pub(crate) fn ellipse_pcurve(
         &mut self,
         center: [f64; 2],
@@ -256,14 +241,52 @@ impl Stream {
         self.analytic(token::EXACT_PCURVE, &[4, 0], &[&center, &x, &y])
     }
 
-    /// The stream payload with its closing stream terminator.
-    pub(crate) fn finish(mut self) -> Vec<u8> {
-        self.terminator();
-        self.bytes
+    pub(crate) fn set_loop_marker(&mut self, index: usize, marker: i32) -> &mut Self {
+        self.replace_record(token::EXACT_LOOP, index, &marker.to_le_bytes())
     }
 
-    /// The stream payload without a closing stream terminator.
-    pub(crate) fn unterminated(self) -> Vec<u8> {
+    pub(crate) fn replace_record(
+        &mut self,
+        tag: impl Into<u32>,
+        index: usize,
+        replacement: &[u8],
+    ) -> &mut Self {
+        let wanted = tag.into();
+        let mut cursor = cadmpeg_core::decode::View::over_retained(&self.bytes);
+        let mut seen = 0_usize;
+        let mut found = None;
+        while !cursor.is_empty() {
+            let at = cursor.position();
+            let tag = cursor.req_u32_le().expect("record tag");
+            let length = usize::try_from(cursor.req_u32_le().expect("record length"))
+                .expect("record length fits an index");
+            let body = cursor.req_take_child(length).expect("record payload");
+            if tag == wanted {
+                if seen == index {
+                    found = Some((at, body.start(), body.end()));
+                    break;
+                }
+                seen = seen.checked_add(1).expect("record count");
+            }
+        }
+        if let Some((at, payload, end)) = found {
+            let stated = u32::try_from(replacement.len()).expect("record length");
+            let length_at = at.checked_add(4).expect("length offset");
+            self.bytes
+                .get_mut(length_at..payload)
+                .expect("record length bytes")
+                .copy_from_slice(&stated.to_le_bytes());
+            let tail = self.bytes.split_off(end);
+            self.bytes.truncate(payload);
+            self.bytes.extend_from_slice(replacement);
+            self.bytes.extend(tail);
+            return self;
+        }
+        panic!("the stream has {seen} records of tag {wanted:#x}, not more than {index}");
+    }
+
+    pub(crate) fn finish(mut self) -> Vec<u8> {
+        self.terminator();
         self.bytes
     }
 }
@@ -276,14 +299,10 @@ pub(crate) struct Patch {
     pub(crate) orders: [u32; 2],
     pub(crate) knots: [Vec<f64>; 2],
     pub(crate) counts: [u32; 2],
-    /// Homogeneous poles `(w·x, w·y, w·z, w)`.
     pub(crate) poles: Vec<[f64; 4]>,
 }
 
 impl Patch {
-    /// The bilinear patch over `[u0, u1] × [v0, v1]` whose point at
-    /// `(u, v)` is `point(u, v)` when `point` is affine. A rational patch
-    /// gives every pole the weight `weight`; otherwise every weight is 1.
     pub(crate) fn bilinear(
         [u0, u1]: [f64; 2],
         [v0, v1]: [f64; 2],
@@ -308,7 +327,6 @@ impl Patch {
         }
     }
 
-    /// `payload` followed by this body.
     fn body(&self, payload: Payload) -> Payload {
         let mut payload = payload.u8(u8::from(self.rational));
         for (order, knots) in self.orders.iter().zip(&self.knots) {
@@ -328,7 +346,6 @@ fn version_payload(version: u32) -> Vec<u8> {
     version.to_le_bytes().to_vec()
 }
 
-/// Corners of the cube `[0, s]³`, `s` = 0.01 m.
 pub(crate) const CUBE_SIZE: f64 = 0.01;
 
 /// Cube corner `index` with bit 0 = x, bit 1 = y, bit 2 = z.
@@ -362,8 +379,6 @@ pub(crate) fn cube_stream(double: bool, inward: [bool; 6], reversed_pcurve: [boo
     cube_with_sheet(double, inward, reversed_pcurve, false)
 }
 
-/// The closed cube of [`cube_stream`] followed by one open square face of
-/// side [`CUBE_SIZE`] in the plane `z = 2s`, which bounds no volume.
 pub(crate) fn cube_and_sheet_stream(double: bool) -> Stream {
     cube_with_sheet(double, [false; 6], [false; 6], true)
 }
@@ -465,9 +480,6 @@ fn cube_with_sheet(
     stream
 }
 
-/// Stores every edge of `model` that two coedges use once per use: the
-/// second use names a new record with the same curve, reversed when
-/// `reverse`. Returns the new record of each shared edge.
 pub(crate) fn split_shared_edges(
     model: &mut crate::brep::model::ExactModel,
     reverse: bool,

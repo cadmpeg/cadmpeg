@@ -202,11 +202,9 @@ impl<'a> ScanBudget<'a> {
     pub fn bytes_read(&self) -> u64 {
         self.source.get()
     }
-    /// Remaining expansion capacity.
     pub(crate) fn expansion_available(&self) -> u64 {
         self.limits.expanded_bytes - self.expanded.get()
     }
-    /// Reserves output capacity before an inflate step.
     pub(crate) fn expand(&self, bytes: u64) -> Result<(), StopReason> {
         self.charge(
             &self.expanded,
@@ -215,7 +213,6 @@ impl<'a> ScanBudget<'a> {
             StopReason::ExpandedBytes,
         )
     }
-    /// Returns unused capacity from a completed bounded step.
     pub(crate) fn release_expansion(&self, bytes: u64) {
         self.expanded.set(self.expanded.get() - bytes);
     }

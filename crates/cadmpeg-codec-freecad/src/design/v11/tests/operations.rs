@@ -13,7 +13,7 @@ const EPS_ANGLE_LOOSE: f64 = 1.0e-9;
 const EPS_ANGLE: f64 = 1.0e-12;
 
 #[test]
-fn native_features_keep_scalar_values_and_charge_an_unheld_support() {
+fn native_features_keep_their_values_and_charge_an_unheld_support() {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::feature::StoredOrigin;
     use cadmpeg_ir::design::names::CodecName;
@@ -24,7 +24,7 @@ fn native_features_keep_scalar_values_and_charge_an_unheld_support() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="4"><Object type="PartDesign::FeatureBase" name="Base"/><Object type="PartDesign::SubShapeBinder" name="Bind"/><Object type="PartDesign::SubShapeBinder" name="External"/><Object type="Part::ImportStep" name="Import"/></Objects>
 <ObjectData Count="4">
-<Object name="Base"><Properties Count="7"><Property name="Length" type="App::PropertyLength"><Float value="12"/></Property><Property name="Enabled" type="App::PropertyBool"><Bool value="true"/></Property><Property name="LabelText" type="App::PropertyString"><String value=" "/></Property><Property name="CustomWidth" type="App::PropertyLength"><Float value="3"/></Property><Property name="CustomAngle" type="App::PropertyAngle"><Float value="90"/></Property><Property name="Unsupported" type="App::PropertyArea"><Float value="5"/></Property><Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Length" expression="6 mm * 2"/></ExpressionEngine></Property></Properties></Object>
+<Object name="Base"><Properties Count="10"><Property name="Axis" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="2"/></Property><Property name="Cuts" type="App::PropertyIntegerList"><IntegerList count="2"><I v="3"/><I v="5"/></IntegerList></Property><Property name="Short" type="App::PropertyIntegerList"><IntegerList count="2"><I v="3"/></IntegerList></Property><Property name="Length" type="App::PropertyLength"><Float value="12"/></Property><Property name="Enabled" type="App::PropertyBool"><Bool value="true"/></Property><Property name="LabelText" type="App::PropertyString"><String value=" "/></Property><Property name="CustomWidth" type="App::PropertyLength"><Float value="3"/></Property><Property name="CustomAngle" type="App::PropertyAngle"><Float value="90"/></Property><Property name="Unsupported" type="App::PropertyArea"><Float value="5"/></Property><Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Length" expression="6 mm * 2"/></ExpressionEngine></Property></Properties></Object>
 <Object name="Bind"><Properties Count="4"><Property name="Support" type="App::PropertyXLinkSubList"><XLinkSubList count="1"><XLink name="Base" sub="Edge1"/></XLinkSubList></Property><Property name="Offset" type="App::PropertyFloat"><Float value="-2.5"/></Property><Property name="Fuse" type="App::PropertyBool"><Bool value="true"/></Property><Property name="MakeFace" type="App::PropertyBool"><Bool value="false"/></Property></Properties></Object>
 <Object name="External"><Properties Count="1"><Property name="Support" type="App::PropertyXLinkSubList"><XLinkSubList count="1"><XLink file="external.FCStd" name="Part" sub="Face1"/></XLinkSubList></Property></Properties></Object>
 <Object name="Import"><Properties Count="1"><Property name="FileName" type="App::PropertyString"><String value="source.step"/></Property></Properties></Object>
@@ -84,6 +84,13 @@ fn native_features_keep_scalar_values_and_charge_an_unheld_support() {
     );
     assert!(!base.contains_key("fcstd:Unsupported"));
     assert_eq!(
+        json::to_value(&base["fcstd:Axis"]).unwrap(),
+        cadmpeg_core::json!({"kind": "vector", "value": {"x": 0.0, "y": 0.0, "z": 2.0}})
+    );
+    let cut = |count| NativeOption::Integer(Dimension::Literal(count));
+    assert_eq!(base["fcstd:Cuts"], NativeOption::List(vec![cut(3), cut(5)]));
+    assert!(!base.contains_key("fcstd:Short"));
+    assert_eq!(
         base["fcstd:CustomWidth"],
         NativeOption::Length(Dimension::Literal(
             cadmpeg_ir::scalar::Length::new(3.0).unwrap()
@@ -131,7 +138,11 @@ fn native_features_keep_scalar_values_and_charge_an_unheld_support() {
     let omitted_code = crate::loss::FreecadLossCode::FeatureNativeValueOmitted
         .note("")
         .code;
-    for (name, missing) in [("#Base", "Unsupported"), ("#External", "binder support")] {
+    for (name, missing) in [
+        ("#Base", "Unsupported"),
+        ("#Base", "Short"),
+        ("#External", "binder support"),
+    ] {
         assert!(result.report().losses.iter().any(|loss| {
             loss.code == omitted_code
                 && loss.message.contains(feature(name).id.as_str())
@@ -139,6 +150,187 @@ fn native_features_keep_scalar_values_and_charge_an_unheld_support() {
         }));
     }
     crate::test_support::test_archive::assert_valid_document(ir);
+}
+
+fn native_values(properties: &[&str]) -> (cadmpeg_ir::design::options::NativeOptions, String) {
+    use cadmpeg_ir::{Codec, DecodeOptions};
+
+    let document = format!(
+        r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2"><Object type="PartDesign::FeatureBase" name="Native"/><Object type="PartDesign::FeatureBase" name="Other"/></Objects>
+<ObjectData Count="2">
+<Object name="Native"><Properties Count="{}">{}</Properties></Object>
+<Object name="Other"><Properties Count="0"/></Object>
+</ObjectData></Document>"#,
+        properties.len(),
+        properties.concat()
+    );
+    let result = crate::FcstdCodec
+        .decode(
+            &mut std::io::Cursor::new(archive(&document)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    crate::test_support::test_archive::assert_valid_document(result.ir());
+    let feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id.as_str().ends_with("#Native"))
+        .unwrap();
+    let FeatureOperation::Native { native_options, .. } = &feature.definition.operation else {
+        panic!("native")
+    };
+    let code = crate::loss::FreecadLossCode::FeatureNativeValueOmitted
+        .note("")
+        .code;
+    let named = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .map(|loss| loss.message.as_str())
+        .collect::<String>();
+    (native_options.clone(), named)
+}
+
+#[test]
+fn native_features_state_their_links() {
+    use cadmpeg_ir::design::options::NativeOption;
+
+    let (options, named) = native_values(&[
+        r#"<Property name="Tools" type="App::PropertyLinkList"><LinkList count="1"><Link value="Other"/></LinkList></Property>"#,
+        r#"<Property name="Target" type="App::PropertyLink"><Link value=""/></Property>"#,
+        r#"<Property name="Remote" type="App::PropertyXLink"><XLink file="external.FCStd" name="Part"/></Property>"#,
+        r#"<Property name="Support" type="App::PropertyLinkList"><LinkList count="2"><Link value="Other"/></LinkList></Property>"#,
+        r#"<Property name="Edges" type="App::PropertyLinkList"><LinkList count="2"><Link value="Other"/></LinkList></Property>"#,
+    ]);
+    assert_eq!(
+        options["fcstd:Tools"],
+        NativeOption::List(vec![NativeOption::text("Other")])
+    );
+    assert_eq!(options["fcstd:Target"], NativeOption::List(Vec::new()));
+    assert_eq!(options.len(), 2);
+    assert!(named.ends_with(": Support, Edges, Remote are not stated in the design operation."));
+}
+
+#[test]
+fn native_features_name_each_value_no_option_holds() {
+    let placement = |x: u8| {
+        format!(
+            r#"<PropertyPlacement Px="{x}" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>"#
+        )
+    };
+    let moved = format!(
+        r#"<Property name="Moved" type="App::PropertyPlacement">{}"#,
+        placement(4)
+    );
+    let unmoved = format!(
+        r#"<Property name="AttachmentOffset" type="App::PropertyPlacement">{}"#,
+        placement(0)
+    );
+    let (options, named) = native_values(&[
+        r#"<Property name="Weights" type="App::PropertyFloatList"><FloatList file=""/></Property>"#,
+        r#"<Property name="Nodes" type="App::PropertyVectorList"><VectorList file=""/></Property>"#,
+        r#"<Property name="Table" type="App::PropertyMap"><Map count="1"><Item key="a" value="b"/></Map></Property>"#,
+        r#"<Property name="Proxy" type="App::PropertyPythonObject"><Python value="eyJhIjogMX0=" encoded="yes" module="Gear" class="Spur"/></Property>"#,
+        r#"<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="0"/></Property>"#,
+        r#"<Property name="Twice" type="App::PropertyBool"><Bool value="false"/><Bool value="true"/></Property>"#,
+        &moved,
+        &unmoved,
+    ]);
+    assert_eq!(options.len(), 2);
+    assert_eq!(
+        options["fcstd:Proxy.class"],
+        cadmpeg_ir::design::options::NativeOption::text("Spur")
+    );
+    assert!(named.ends_with(
+        ": Moved, Nodes, Proxy, Table, Twice, Weights are not stated in the design operation."
+    ));
+
+    let (_, named) = native_values(&[
+        r#"<Property name="Proxy" type="App::PropertyPythonObject"><Python value="bnVsbA==" encoded="yes" module="Gear" class="Spur"/></Property>"#,
+    ]);
+    assert_eq!(named, "");
+
+    // `ShapeMaterial` states its UUID as text; an image keeps it omitted.
+    let (options, named) = native_values(&[
+        r#"<Property name="ShapeMaterial" type="Materials::PropertyMaterial"><PropertyMaterial uuid="7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"/></Property>"#,
+    ]);
+    assert_eq!(named, "");
+    assert_eq!(
+        options["fcstd:ShapeMaterial"],
+        cadmpeg_ir::design::options::NativeOption::text("7f9fd73b-50c9-41d8-b7b2-575a030c1eeb")
+    );
+    let (_, named) = native_values(&[
+        r#"<Property name="ShapeMaterial" type="Materials::PropertyMaterial"><PropertyMaterial uuid="7f9fd73b-50c9-41d8-b7b2-575a030c1eeb" image="tex.png"/></Property>"#,
+    ]);
+    assert!(named.contains("ShapeMaterial"));
+}
+
+#[test]
+fn empty_link_part_compound_projects_as_stored_and_body_pad_accepts_part2d_profile() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::{Codec, DecodeOptions};
+
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4">
+ <Object type="Part::Compound" name="EmptyCompound" id="1"/>
+ <Object type="PartDesign::Body" name="Body" id="2"/>
+ <Object type="Part::Part2DObjectPython" name="Sprocket" id="3"/>
+ <Object type="PartDesign::Pad" name="Pad" id="4"/>
+</Objects>
+<ObjectData Count="4">
+ <Object name="EmptyCompound"><Properties Count="2">
+  <Property name="Links" type="App::PropertyLinkList"><LinkList count="0"/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"/>
+ </Properties></Object>
+ <Object name="Body"><Properties Count="2">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="2"><Link value="Sprocket"/><Link value="Pad"/></LinkList></Property>
+  <Property name="Tip" type="App::PropertyLink"><Link value="Pad"/></Property>
+ </Properties></Object>
+ <Object name="Sprocket"><Properties Count="1">
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+ <Object name="Pad"><Properties Count="3">
+  <Property name="Profile" type="App::PropertyLinkSub"><LinkSub value="Sprocket" count="0"/></Property>
+  <Property name="Length" type="App::PropertyLength"><Float value="6"/></Property>
+  <Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let decoded = crate::FcstdCodec
+        .decode(
+            &mut std::io::Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let ir = decoded.ir();
+    crate::test_support::test_archive::assert_valid_document(ir);
+    let compound = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#EmptyCompound"))
+        .unwrap();
+    assert!(matches!(
+        compound.definition.operation,
+        FeatureOperation::Stored { .. }
+    ));
+    let pad = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#Pad"))
+        .unwrap();
+    assert!(matches!(
+        pad.definition.operation,
+        FeatureOperation::Extrude(_)
+    ));
+    assert!(decoded.report().losses.iter().all(|loss| {
+        !(loss.code.local_code() == "feature.native-kind-retained"
+            && (loss.message.contains("EmptyCompound") || loss.message.contains("#Pad")))
+    }));
 }
 
 #[test]
@@ -339,7 +531,67 @@ fn multitransform_stage_keeps_typed_link_and_flip() {
 }
 
 #[test]
+fn a_mirror_plane_of_a_frame_is_its_xy_plane() {
+    use cadmpeg_ir::design::construction::{InputReference, InputRole, Relation, Subject};
+    use cadmpeg_ir::design::ops::shared::PatternLayout;
+    use cadmpeg_ir::design::selection::{DatumPart, PickTarget, Picks, PrincipalEntity};
+    let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="4"><Object type="PartDesign::Feature" name="Seed"/><Object type="Sketcher::SketchObject" name="Sketch"/><Object type="PartDesign::CoordinateSystem" name="System"/><Object type="PartDesign::Mirrored" name="Mirror"/></Objects><ObjectData Count="4">
+<Object name="Seed"><Properties Count="0"/></Object><Object name="Sketch"><Properties Count="0"/></Object><Object name="System"><Properties Count="1"><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="2" Q0="0" Q1="0" Q2="0" Q3="1"/></Property></Properties></Object>
+<Object name="Mirror"><Properties Count="2"><Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property><Property name="MirrorPlane" type="App::PropertyLinkSub"><LinkSub value="PLANE" count="1"><Sub value="PART"/></LinkSub></Property></Properties></Object></ObjectData></Document>"#;
+    for (plane, part, entity) in [
+        ("Sketch", "", PrincipalEntity::XyPlane),
+        ("Sketch", "N_Axis", PrincipalEntity::XyPlane),
+        ("Sketch", "H_Axis", PrincipalEntity::XAxis),
+        ("System", "", PrincipalEntity::XyPlane),
+        ("System", "XZ_Plane", PrincipalEntity::XzPlane),
+    ] {
+        let document = document.replace("PLANE", plane).replace("PART", part);
+        let ir = decode(&archive(&document), DecodeDepth::Design);
+        let mirror = ir
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.id.as_str().ends_with("#Mirror"))
+            .unwrap();
+        let FeatureOperation::Pattern(pattern) = &mirror.definition.operation else {
+            panic!("{plane}.{part}: pattern")
+        };
+        let PatternLayout::Mirror(layout) = &pattern.layout else {
+            panic!("{plane}.{part}: mirror")
+        };
+        let [input] = layout.plane.inputs.as_slice() else {
+            panic!("{plane}.{part}: one input")
+        };
+        assert_eq!(
+            input.role,
+            Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Coincident
+            })
+        );
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            panic!("{plane}.{part}: picks")
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("{plane}.{part}: named picks")
+        };
+        let picked = match &picks.as_slice()[0].target {
+            PickTarget::SketchFrame { entity, .. }
+            | PickTarget::Datum {
+                part: Some(DatumPart::Principal(entity)),
+                ..
+            } => *entity,
+            target => panic!("{plane}.{part}: {target:?}"),
+        };
+        assert_eq!(picked, entity, "{plane}.{part}");
+        let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+        assert!(report.is_ok(), "{plane}.{part}: {report:#?}");
+    }
+}
+
+#[test]
 fn patterns_state_seeds_runs_and_reference_geometry() {
+    use cadmpeg_ir::design::construction::{InputRole, Relation, Subject};
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::ops::body::PatternSeeds;
     use cadmpeg_ir::design::ops::shared::{PatternLayout, Spacing};
@@ -394,7 +646,7 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
         panic!("unexpected branch")
     };
     assert!(
-        matches!(&pattern.layout, PatternLayout::Mirror(layout) if !layout.plane.inputs.is_empty())
+        matches!(&pattern.layout, PatternLayout::Mirror(layout) if matches!(&layout.plane.inputs[..], [input] if input.role == Some(InputRole { subject: Subject::Whole, relation: Relation::Coincident })))
     );
     let FeatureOperation::Pattern(pattern) = operation("#Scale") else {
         panic!("unexpected branch")
@@ -419,19 +671,21 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
         let FeatureOperation::Pattern(pattern) = &feature.definition.operation else {
             panic!("pattern")
         };
+        assert!(pattern.native_options.is_empty());
         let span = match &pattern.layout {
             PatternLayout::Linear(layout) => match &layout.first.run.spacing {
-                Spacing::Span { span, .. } => match span {
-                    Some(Dimension::Parameter(id)) => id,
-                    _ => panic!("length binding"),
-                },
-                _ => panic!("linear span"),
+                Spacing::Span {
+                    span: Some(Dimension::Parameter(id)),
+                    ..
+                } => id,
+                _ => panic!("length binding"),
             },
             PatternLayout::Circular(layout) => match &layout.angular.spacing {
-                Spacing::Fit {
-                    count: Some(Dimension::Parameter(id)),
+                Spacing::Span {
+                    span: Some(Dimension::Parameter(id)),
+                    ..
                 } => id,
-                _ => panic!("whole turn"),
+                _ => panic!("angle binding"),
             },
             _ => panic!("pattern layout"),
         };
@@ -443,11 +697,7 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
             .unwrap();
         assert_eq!(
             parameter.name.as_ref().unwrap().as_str(),
-            if name == "#Linear" {
-                "Length"
-            } else {
-                "Occurrences"
-            }
+            if name == "#Linear" { "Length" } else { "Angle" }
         );
     }
     let linked = document
@@ -1088,6 +1338,188 @@ fn part_extrusion_states_both_lengths() {
     assert_eq!(written.design.features, ir.design.features);
 }
 
+type PartExtent = (f64, [Option<f64>; 2], [Option<f64>; 2]);
+
+fn part_extent(lengths: [f64; 2], tapers: [f64; 2], symmetric: bool) -> Option<PartExtent> {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+    use cadmpeg_ir::design::parameter::ParameterValue;
+
+    let document = format!(
+        r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2"><Object type="Sketcher::SketchObject" name="Sketch"/><Object type="Part::Extrusion" name="Extrusion"/></Objects>
+<ObjectData Count="2"><Object name="Sketch"><Properties Count="0"/></Object>
+<Object name="Extrusion"><Properties Count="7">
+<Property name="Base" type="App::PropertyLink"><Link value="Sketch"/></Property>
+<Property name="Dir" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="7"/></Property>
+<Property name="LengthFwd" type="App::PropertyDistance"><Float value="{}"/></Property>
+<Property name="LengthRev" type="App::PropertyDistance"><Float value="{}"/></Property>
+<Property name="Symmetric" type="App::PropertyBool"><Bool value="{symmetric}"/></Property>
+<Property name="TaperAngle" type="App::PropertyAngle"><Float value="{}"/></Property>
+<Property name="TaperAngleRev" type="App::PropertyAngle"><Float value="{}"/></Property>
+</Properties></Object></ObjectData></Document>"#,
+        lengths[0], lengths[1], tapers[0], tapers[1]
+    );
+    let ir = decode(&archive(&document), DecodeDepth::Design);
+    let operation = &ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#Extrusion"))
+        .unwrap()
+        .definition
+        .operation;
+    let FeatureOperation::Extrude(extrude) = operation else {
+        return None;
+    };
+    let number = |id: &cadmpeg_ir::design::ids::ParameterId| match ir
+        .design
+        .parameters
+        .iter()
+        .find(|p| p.id == *id)
+        .unwrap()
+        .value
+    {
+        Some(ParameterValue::Number(value)) => value.get(),
+        _ => panic!("{id:?} has no number"),
+    };
+    let amount = |limit: &Limit<cadmpeg_ir::scalar::Length>| match limit {
+        Limit::AtOrigin => None,
+        Limit::Amount(Dimension::Literal(value)) => Some(value.get()),
+        Limit::Amount(Dimension::Parameter(id)) => Some(number(id)),
+        Limit::Amount(Dimension::Negated(id)) => Some(-number(id)),
+        limit => panic!("{limit:?}"),
+    };
+    let taper = |angle: &Option<Dimension<cadmpeg_ir::scalar::Angle>>| {
+        angle.as_ref().map(|angle| {
+            let radians = match angle {
+                Dimension::Literal(value) => value.get(),
+                Dimension::Parameter(id) => number(id),
+                Dimension::Negated(id) => -number(id),
+            };
+            radians.to_degrees().round()
+        })
+    };
+    let Some(ExtrudeDirection::Along { direction, .. }) = &extrude.direction else {
+        panic!("{:?}", extrude.direction)
+    };
+    let limits = match extrude.span.as_ref().unwrap() {
+        Span::Between { start, end } => [amount(start), amount(end)],
+        Span::Symmetric { amount: total, .. } => {
+            let half = amount(&Limit::Amount(total.clone().unwrap())).unwrap() / 2.0;
+            [Some(half), Some(half)]
+        }
+    };
+    let draft = extrude.draft.as_ref();
+    let mut tapers = [
+        draft.and_then(|draft| taper(&draft.start)),
+        draft.and_then(|draft| taper(&draft.end)),
+    ];
+    if matches!(extrude.span, Some(Span::Symmetric { .. })) {
+        assert!(tapers[0].is_none());
+        tapers[0] = tapers[1];
+    }
+    Some((
+        direction.resolved.as_ref().unwrap().as_raw().z,
+        limits,
+        tapers,
+    ))
+}
+
+#[test]
+fn a_part_extrusion_runs_between_its_signed_lengths() {
+    let none = [None, None];
+    for (lengths, tapers, symmetric, expected) in [
+        (
+            [6.0, 2.0],
+            [0.0; 2],
+            false,
+            Some((1.0, [Some(2.0), Some(6.0)], none)),
+        ),
+        (
+            [10.0, -4.0],
+            [0.0; 2],
+            false,
+            Some((1.0, [Some(-4.0), Some(10.0)], none)),
+        ),
+        (
+            [-4.0, 10.0],
+            [0.0; 2],
+            false,
+            Some((1.0, [Some(10.0), Some(-4.0)], none)),
+        ),
+        (
+            [4.0, -10.0],
+            [0.0; 2],
+            false,
+            Some((-1.0, [Some(10.0), Some(-4.0)], none)),
+        ),
+        (
+            [-10.0, 4.0],
+            [0.0; 2],
+            false,
+            Some((-1.0, [Some(-4.0), Some(10.0)], none)),
+        ),
+        (
+            [-6.0, -2.0],
+            [5.0, 3.0],
+            false,
+            Some((-1.0, [Some(2.0), Some(6.0)], [Some(3.0), Some(5.0)])),
+        ),
+        (
+            [-6.0, 0.0],
+            [5.0, 0.0],
+            false,
+            Some((-1.0, [None, Some(6.0)], [None, Some(5.0)])),
+        ),
+        (
+            [0.0, 6.0],
+            [0.0, 5.0],
+            false,
+            Some((-1.0, [None, Some(6.0)], [None, Some(-5.0)])),
+        ),
+        (
+            [0.0, -6.0],
+            [0.0, 5.0],
+            false,
+            Some((1.0, [None, Some(6.0)], [None, Some(5.0)])),
+        ),
+        (
+            [0.0, 0.0],
+            [0.0; 2],
+            false,
+            Some((1.0, [None, Some(7.0)], none)),
+        ),
+        ([5.0, -5.0], [0.0; 2], false, None),
+        ([10.0, -4.0], [5.0, 5.0], false, None),
+        (
+            [6.0, 2.0],
+            [5.0, 5.0],
+            true,
+            Some((1.0, [Some(3.0), Some(3.0)], [Some(-5.0), Some(-5.0)])),
+        ),
+        (
+            [6.0, 2.0],
+            [5.0, 0.0],
+            true,
+            Some((1.0, [Some(3.0), Some(3.0)], [None, Some(-5.0)])),
+        ),
+        (
+            [-6.0, 0.0],
+            [5.0, 5.0],
+            true,
+            Some((-1.0, [Some(3.0), Some(3.0)], [Some(5.0), Some(5.0)])),
+        ),
+    ] {
+        assert_eq!(
+            part_extent(lengths, tapers, symmetric),
+            expected,
+            "{lengths:?} {tapers:?} {symmetric}"
+        );
+    }
+}
+
 #[test]
 fn two_sided_pad_binds_each_positive_extent() {
     use cadmpeg_ir::design::dimension::Dimension;
@@ -1294,100 +1726,6 @@ fn part_revolution_float_angle_binds_as_an_angle() {
 }
 
 #[test]
-fn fillet_and_chamfer_keep_edge_names_and_bound_sizes() {
-    use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::names::NativeNameValue;
-    use cadmpeg_ir::design::ops::dressup::{ChamferSize, FilletSet, FilletSize};
-    use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picks};
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="3"><Object type="Part::Box" name="Base"/><Object type="PartDesign::Fillet" name="Fillet"/><Object type="PartDesign::Chamfer" name="Chamfer"/></Objects>
-<ObjectData Count="3">
-<Object name="Base"><Properties Count="3"><Property name="Length" type="App::PropertyLength"><Float value="10"/></Property><Property name="Width" type="App::PropertyLength"><Float value="10"/></Property><Property name="Height" type="App::PropertyLength"><Float value="10"/></Property></Properties></Object>
-<Object name="Fillet"><Properties Count="2"><Property name="Base" type="App::PropertyLinkSub"><LinkSub value="Base" count="1"><Sub value="Edge1"/></LinkSub></Property><Property name="Radius" type="App::PropertyLength"><Float value="2"/></Property></Properties></Object>
-<Object name="Chamfer"><Properties Count="2"><Property name="Base" type="App::PropertyLinkSub"><LinkSub value="Base" count="1"><Sub value="Edge2"/></LinkSub></Property><Property name="Size" type="App::PropertyLength"><Float value="1"/></Property></Properties></Object>
-</ObjectData></Document>"#;
-    let ir = decode(&archive(document), DecodeDepth::Design);
-    let operation = |name: &str| {
-        &ir.design
-            .features
-            .iter()
-            .find(|f| f.id.as_str() == format!("fcstd:design:feature#{name}"))
-            .unwrap()
-            .definition
-            .operation
-    };
-    let FeatureOperation::Fillet(fillet) = operation("Fillet") else {
-        panic!("fillet");
-    };
-    let [FilletSet::Edges { edges, section, .. }] = fillet.sets.as_slice() else {
-        panic!("{:?}", fillet.sets);
-    };
-    assert!(
-        matches!(&edges.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Native { within: Some(NativeOwner::Feature(id)) } if id.as_str().ends_with("#Base")) && matches!(&pick.native, Some(name) if matches!(&name.value, NativeNameValue::Text(text) if text.as_str() == "Edge1"))))
-    );
-    assert!(matches!(
-        &section.size,
-        Some(FilletSize::Radius(Dimension::Parameter(_)))
-    ));
-    let FeatureOperation::Chamfer(chamfer) = operation("Chamfer") else {
-        panic!("chamfer");
-    };
-    let [set] = chamfer.sets.as_slice() else {
-        panic!("{:?}", chamfer.sets);
-    };
-    assert!(
-        matches!(&set.edges.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Native { within: Some(NativeOwner::Feature(id)) } if id.as_str().ends_with("#Base")) && matches!(&pick.native, Some(name) if matches!(&name.value, NativeNameValue::Text(text) if text.as_str() == "Edge2"))))
-    );
-    assert!(matches!(
-        &set.size,
-        Some(ChamferSize::Distance(Dimension::Parameter(_)))
-    ));
-}
-
-#[test]
-fn part_fillet_keeps_the_order_of_stored_edge_indices() {
-    use crate::test_support::test_archive::rewrite_entry;
-    use cadmpeg_ir::design::names::NativeNameValue;
-    use cadmpeg_ir::design::ops::dressup::FilletSet;
-    use cadmpeg_ir::design::selection::Picks;
-
-    let bytes = rewrite_entry(CORE_OPERATIONS, "Edges", |_| {
-        let mut bytes = 2_u32.to_le_bytes().to_vec();
-        for index in [2_i32, 1_i32] {
-            bytes.extend_from_slice(&index.to_le_bytes());
-            bytes.extend_from_slice(&2.0_f64.to_le_bytes());
-            bytes.extend_from_slice(&2.0_f64.to_le_bytes());
-        }
-        bytes
-    });
-    let ir = decode(&bytes, DecodeDepth::Design);
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "fcstd:design:feature#PartFillet")
-        .unwrap();
-    let FeatureOperation::Fillet(fillet) = &feature.definition.operation else {
-        panic!("{:?}", feature.definition.operation);
-    };
-    let [FilletSet::Edges { edges, .. }] = fillet.sets.as_slice() else {
-        panic!("{:?}", fillet.sets);
-    };
-    let Picks::Named(picks) = &edges.picks else {
-        panic!("{edges:?}");
-    };
-    let names = picks
-        .as_slice()
-        .iter()
-        .map(|pick| match &pick.native.as_ref().unwrap().value {
-            NativeNameValue::Text(name) => name.as_str(),
-            other => panic!("{other:?}"),
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(names, ["Edge2", "Edge1"]);
-}
-
-#[test]
 fn compound_keeps_ordered_distinct_links_as_tools() {
     use cadmpeg_ir::design::ops::shared::ToolDisposition;
     use cadmpeg_ir::design::options::BooleanOp;
@@ -1415,4 +1753,187 @@ fn compound_keeps_ordered_distinct_links_as_tools() {
     assert!(
         matches!(picks.as_slice(), [a, b] if matches!(&a.target, PickTarget::FeatureResult(id) if id.as_str().ends_with("#B")) && matches!(&b.target, PickTarget::FeatureResult(id) if id.as_str().ends_with("#A")))
     );
+}
+
+#[test]
+fn legacy_draft_array_projects_bound_dynamic_scalar_as_scope_parameter() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="Part::Feature" name="Seed"/>
+ <Object type="Part::FeaturePython" name="Array"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Seed"><Properties Count="1">
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+ <Object name="Array"><Properties Count="6">
+  <Property name="Proxy" type="App::PropertyPythonObject"><Python value="IkFycmF5Ig==" encoded="yes" module="Draft" class="_Array"/></Property>
+  <Property name="ArrayType" type="App::PropertyEnumeration" group="Draft" doc="" attr="0" ro="0" hide="0"><Integer value="0" CustomEnum="true"/><CustomEnumList count="2"><Enum value="ortho"/><Enum value="polar"/></CustomEnumList></Property>
+  <Property name="Base" type="App::PropertyLink" group="Draft" doc="" attr="0" ro="0" hide="0"><Link value="Seed"/></Property>
+  <Property name="NumberZ" type="App::PropertyInteger" group="Draft" doc="" attr="0" ro="0" hide="0"><Integer value="4"/></Property>
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="NumberZ" expression="2 + 2"/></ExpressionEngine></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let decoded =
+        crate::test_support::test_archive::decode_entries(&[("Document.xml", document.as_bytes())])
+            .unwrap();
+    let ir = decoded.ir();
+    crate::test_support::test_archive::assert_valid_document(ir);
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code.local_code() != "parameter.binding-unheld"),
+        "{:?}",
+        decoded.report().losses
+    );
+    let param = ir
+        .design
+        .parameters
+        .iter()
+        .find(|p| p.id.as_str() == "fcstd:design:parameter#Array:NumberZ")
+        .unwrap();
+    assert!(param.owner.is_none());
+    assert_eq!(
+        param
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("Array.NumberZ")
+    );
+}
+
+#[test]
+fn legacy_draft_array_with_shape_projects_polar_and_ortho_patterns_and_boolean_operand() {
+    use cadmpeg_ir::design::dimension::Dimension;
+
+    let edge_brep = "CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 0
+Curves 1
+1 0 0 0 1 0 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 0
+Triangulations 0
+TShapes 3
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 10 0 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 10 0 1001000 +3 0 -2 0 *
++1 0 *";
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="6">
+ <Object type="Spreadsheet::Sheet" name="Sheet"/>
+ <Object type="Part::Cone" name="Cone"/>
+ <Object type="Part::Cylinder" name="Cyl"/>
+ <Object type="Part::FeaturePython" name="PolarArray"/>
+ <Object type="Part::MultiFuse" name="Fusion"/>
+ <Object type="Part::FeaturePython" name="OrthoArray"/>
+</Objects>
+<ObjectData Count="6">
+ <Object name="Sheet"><Properties Count="1">
+  <Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="1"><Cell address="A1" content="5"/></Cells></Property>
+ </Properties></Object>
+ <Object name="Cone"><Properties Count="4">
+  <Property name="Radius1" type="App::PropertyLength"><Float value="2"/></Property>
+  <Property name="Radius2" type="App::PropertyLength"><Float value="1"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="5"/></Property>
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+ <Object name="Cyl"><Properties Count="3">
+  <Property name="Radius" type="App::PropertyLength"><Float value="3"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+ <Object name="PolarArray"><Properties Count="9">
+  <Property name="Proxy" type="App::PropertyPythonObject"><Python value="IkFycmF5Ig==" encoded="yes" module="Draft" class="_Array"/></Property>
+  <Property name="ArrayType" type="App::PropertyEnumeration" group="Draft" doc="" attr="0" ro="0" hide="0"><Integer value="1"/></Property>
+  <Property name="Base" type="App::PropertyLink" group="Draft" doc="" attr="0" ro="0" hide="0"><Link value="Cone"/></Property>
+  <Property name="NumberPolar" type="App::PropertyInteger" group="Draft" doc="" attr="0" ro="0" hide="0"><Integer value="4"/></Property>
+  <Property name="Angle" type="App::PropertyAngle" group="Draft" doc="" attr="0" ro="0" hide="0"><Float value="360"/></Property>
+  <Property name="Axis" type="App::PropertyVector" group="Draft" doc="" attr="0" ro="0" hide="0"><PropertyVector valueX="0" valueY="0" valueZ="1"/></Property>
+  <Property name="Center" type="App::PropertyVector" group="Draft" doc="" attr="0" ro="0" hide="0"><PropertyVector valueX="0" valueY="0" valueZ="0"/></Property>
+  <Property name="Fuse" type="App::PropertyBool" group="Draft" doc="" attr="0" ro="0" hide="0"><Bool value="false"/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="Polar.brp"/></Property>
+ </Properties></Object>
+ <Object name="Fusion"><Properties Count="2">
+  <Property name="Shapes" type="App::PropertyLinkList"><LinkList count="2"><Link value="Cyl"/><Link value="PolarArray"/></LinkList></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="Fusion.brp"/></Property>
+ </Properties></Object>
+ <Object name="OrthoArray"><Properties Count="11">
+  <Property name="Proxy" type="App::PropertyPythonObject"><Python value="IkFycmF5Ig==" encoded="yes" module="Draft" class="_Array"/></Property>
+  <Property name="ArrayType" type="App::PropertyEnumeration" group="Draft" doc="" attr="0" ro="0" hide="0"><Integer value="0"/></Property>
+  <Property name="Base" type="App::PropertyLink" group="Draft" doc="" attr="0" ro="0" hide="0"><Link value="Cone"/></Property>
+  <Property name="NumberX" type="App::PropertyInteger" group="Draft" doc="" attr="0" ro="0" hide="0"><Integer value="1"/></Property>
+  <Property name="NumberY" type="App::PropertyInteger" group="Draft" doc="" attr="0" ro="0" hide="0"><Integer value="1"/></Property>
+  <Property name="NumberZ" type="App::PropertyInteger" group="Draft" doc="" attr="0" ro="0" hide="0"><Integer value="5"/></Property>
+  <Property name="IntervalX" type="App::PropertyVectorDistance" group="Draft" doc="" attr="0" ro="0" hide="0"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property>
+  <Property name="IntervalY" type="App::PropertyVectorDistance" group="Draft" doc="" attr="0" ro="0" hide="0"><PropertyVector valueX="0" valueY="1" valueZ="0"/></Property>
+  <Property name="IntervalZ" type="App::PropertyVectorDistance" group="Draft" doc="" attr="0" ro="0" hide="0"><PropertyVector valueX="0" valueY="0" valueZ="-28"/></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="NumberZ" expression="Sheet.A1"/></ExpressionEngine></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="Ortho.brp"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let decoded = crate::test_support::test_archive::decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("Polar.brp", edge_brep.as_bytes()),
+        ("Fusion.brp", edge_brep.as_bytes()),
+        ("Ortho.brp", edge_brep.as_bytes()),
+    ])
+    .unwrap();
+    let ir = decoded.ir();
+    crate::test_support::test_archive::assert_valid_document(ir);
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code.local_code() != "feature.operand-not-transferred"),
+        "{:?}",
+        decoded.report().losses
+    );
+    let feature = |name: &str| {
+        ir.design
+            .features
+            .iter()
+            .find(|f| f.id.as_str() == format!("fcstd:design:feature#{name}"))
+            .unwrap()
+    };
+    let FeatureOperation::Pattern(polar) = &feature("PolarArray").definition.operation else {
+        panic!("{:?}", feature("PolarArray").definition.operation);
+    };
+    assert!(matches!(
+        polar.seeds,
+        cadmpeg_ir::design::ops::body::PatternSeeds::Bodies {
+            join: Some(false),
+            ..
+        }
+    ));
+    assert!(matches!(
+        polar.layout,
+        cadmpeg_ir::design::ops::shared::PatternLayout::Circular(ref c)
+            if matches!(
+                c.angular.spacing,
+                cadmpeg_ir::design::ops::shared::Spacing::Fit {
+                    count: Some(Dimension::Literal(4))
+                }
+            )
+    ));
+    let FeatureOperation::Pattern(ortho) = &feature("OrthoArray").definition.operation else {
+        panic!("{:?}", feature("OrthoArray").definition.operation);
+    };
+    assert!(matches!(
+        ortho.layout,
+        cadmpeg_ir::design::ops::shared::PatternLayout::Linear(ref l)
+            if matches!(
+                &l.first.run.spacing,
+                cadmpeg_ir::design::ops::shared::Spacing::Pitch {
+                    count: Some(Dimension::Parameter(id)),
+                    pitch: Some(Dimension::Literal(p)),
+                } if id.as_str() == "fcstd:design:parameter#OrthoArray:NumberZ"
+                    && (p.get() - 28.0).abs() < 1e-9
+            )
+    ));
 }

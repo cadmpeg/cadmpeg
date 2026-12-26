@@ -25,6 +25,6 @@ fn body_reference_tail_replays_exactly_and_unsupported_edits_regenerate() {
     crate::test_support::assert_patch_declined(
         &edited,
         Some(decoded.source_fidelity()),
-        "modified F3D IR contains edits beyond supported",
+        "a field that the F3D patch does not write",
     );
 }

@@ -17,13 +17,18 @@ mod brep;
 mod chart;
 mod construction_features;
 mod container;
+mod coord_system;
 mod decode;
 mod dialect;
 mod dimension;
+mod display;
+mod draft_move;
 mod drawing;
 mod dressup;
 mod embedded;
+mod extent_proofs;
 mod extents;
+mod face_names;
 mod family;
 mod features;
 mod geometry;
@@ -34,6 +39,7 @@ mod layout;
 mod lofts;
 mod loss;
 mod material;
+mod packed;
 mod partition;
 mod parts_lite;
 mod patterns;
@@ -44,8 +50,12 @@ mod settings;
 mod sheet_metal;
 mod sketches;
 mod sp_curve;
+mod spatial_sketch;
+mod stored_body;
 mod sweeps;
+mod thread;
 mod trace;
+mod variables;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -86,9 +96,9 @@ impl CodecBackend for SolidEdgeCodec {
     }
 }
 
+mod scale;
+
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]
 mod test_support;
-
-mod scale;

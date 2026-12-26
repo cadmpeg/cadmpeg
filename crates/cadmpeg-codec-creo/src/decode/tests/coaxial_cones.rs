@@ -201,3 +201,31 @@ fn coaxial_cone_components_respect_axis_orientation_and_coincidence() {
         assert!(point_on_carrier(point, reciprocal_swapped));
     }
 }
+
+#[test]
+fn a_section_of_cones_that_are_wider_across_the_reference_is_an_ellipse() {
+    let cone = |radius: f64, slope: f64| {
+        CarrierEquation::Cone(
+            ConeEquation::new(
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                radius,
+                2.0,
+                slope.atan(),
+            )
+            .expect("valid test cone"),
+        )
+    };
+    let candidates = coaxial_cones_section_candidates(cone(1.0, 1.0), cone(4.0, 0.5));
+    let Some((CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)), _)) =
+        select_unique_curve_candidate(candidates, [[7.0, 0.0, 6.0], [0.0, 14.0, 6.0]])
+    else {
+        panic!("the section at z = 6 is an ellipse");
+    };
+    assert!((ellipse.center().get().z - 6.0).abs() < EPS_CONIC_INTERSECTION);
+    assert!((ellipse.major_radius().get() - 14.0).abs() < EPS_CONIC_INTERSECTION);
+    assert!((ellipse.minor_radius().get() - 7.0).abs() < EPS_CONIC_INTERSECTION);
+    let major = ellipse.frame().reference().as_raw();
+    assert!((major.y.abs() - 1.0).abs() < EPS_CONIC_INTERSECTION);
+}

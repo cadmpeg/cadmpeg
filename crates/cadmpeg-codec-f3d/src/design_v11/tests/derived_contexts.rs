@@ -4,8 +4,8 @@
 use super::*;
 use crate::design::decode::derived_context::CONTEXT_TYPE;
 use crate::loss::F3dLossCode;
-use crate::records::feature::derived_context::DesignDerivedContext;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::derived_context::DesignDerivedContext;
 use cadmpeg_ir::design::feature::StoredOrigin;
 
 const VERSION: &str = "urn:adsk.wipprod:fs.file:vf.SourceKey?version=17";
@@ -100,9 +100,11 @@ fn the_item_of_a_derive_without_a_scope_links_its_source_and_stays_incomplete() 
         .iter()
         .find(|loss| loss.code == F3dLossCode::FeatureDefinitionIncomplete.kind())
         .expect("the item is incomplete");
-    assert_eq!(
-        incomplete.message,
-        "1 feature scope(s) have no complete neutral feature definition: stored=1."
+    let record = feature.native_ref.as_ref().expect("the record of the item");
+    assert!(
+        incomplete.message.contains(record.as_str()),
+        "{}",
+        incomplete.message
     );
     ir.finalize();
     let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();

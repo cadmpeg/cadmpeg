@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+
+fn edge(id: &str, range: [f64; 2], reversed: bool) -> SketchProfileBoundaryUse {
+    SketchProfileBoundaryUse {
+        entity: SketchEntityId::mint(format!("synthetic:test:edge#{id}")).unwrap(),
+        parameter_range: DirectedParameterRange::new(range).unwrap(),
+        reversed,
+    }
+}
+
+fn region(edges: Vec<SketchProfileBoundaryUse>) -> SketchProfileRegion {
+    SketchProfileRegion::trimmed(edges, Vec::new()).unwrap()
+}
+
+fn divided_rectangle() -> (Vec<SketchProfileRegion>, Vec<SketchProfileRegion>) {
+    let whole = vec![region(
+        ["a", "b", "c", "d"]
+            .map(|id| edge(id, [0.0, 1.0], false))
+            .into(),
+    )];
+    let divided = vec![
+        region(vec![
+            edge("a", [0.0, 0.5], false),
+            edge("divider", [0.0, 1.0], false),
+            edge("c", [0.5, 1.0], false),
+            edge("d", [0.0, 1.0], false),
+        ]),
+        region(vec![
+            edge("a", [0.5, 1.0], false),
+            edge("b", [0.0, 1.0], false),
+            edge("c", [0.0, 0.5], false),
+            edge("divider", [0.0, 1.0], true),
+        ]),
+    ];
+    (whole, divided)
+}
+
+#[test]
+fn subdivision_cancels_internal_uses_and_preserves_complete_curve_intervals() {
+    let (whole, divided) = divided_rectangle();
+    assert!(boundaries_agree(&whole, &divided));
+    assert!(!boundaries_agree(&whole, &divided[..1]));
+}
+
+#[test]
+fn interval_gaps_overlaps_and_traversal_conflicts_refuse_the_certificate() {
+    let (whole, divided) = divided_rectangle();
+    for (range, reversed) in [([0.6, 1.0], false), ([0.4, 1.0], false), ([0.5, 1.0], true)] {
+        let mut changed = divided.clone();
+        let SketchProfileRegion::Trimmed { outer_boundary, .. } = &mut changed[1] else {
+            panic!("trimmed region")
+        };
+        outer_boundary[0] = edge("a", range, reversed);
+        assert!(!boundaries_agree(&whole, &changed));
+    }
+    let mut duplicate = divided.clone();
+    duplicate.push(divided[0].clone());
+    assert!(!boundaries_agree(&whole, &duplicate));
+}
+
+#[test]
+fn pieces_of_one_curve_join_against_its_parameter_too() {
+    let whole = [region(vec![
+        edge("arc", [2.0, 0.0], false),
+        edge("chord", [0.0, 1.0], false),
+    ])];
+    let divided = [
+        region(vec![
+            edge("arc", [2.0, 1.5], false),
+            edge("divider", [0.0, 1.0], false),
+        ]),
+        region(vec![
+            edge("divider", [0.0, 1.0], true),
+            edge("arc", [1.5, 0.0], false),
+            edge("chord", [0.0, 1.0], false),
+        ]),
+    ];
+    assert!(boundaries_agree(&whole, &divided));
+    let turned = [region(vec![
+        edge("arc", [0.0, 2.0], false),
+        edge("chord", [0.0, 1.0], false),
+    ])];
+    assert!(!boundaries_agree(&whole, &turned));
+}
+
+#[test]
+fn stored_rings_are_whole_boundaries_of_one_region() {
+    let ring = |outer| DesignProfileCurveLoop {
+        entries: Vec::new(),
+        outer,
+    };
+    let members = |names: &[&str]| -> Vec<SketchEntityUse> {
+        let use_ = |name: &&str| SketchEntityUse {
+            entity: edge(name, [0.0, 1.0], false).entity,
+            reversed: false,
+        };
+        names.iter().map(use_).collect()
+    };
+    let boundary = |names: [&str; 2]| Vec::from(names.map(|name| edge(name, [0.0, 1.0], false)));
+    let holed =
+        [SketchProfileRegion::trimmed(boundary(["a", "b"]), vec![boundary(["c", "d"])]).unwrap()];
+    let outer_then_hole = [ring(true), ring(false)];
+    let whole = [members(&["a", "b"]), members(&["d", "c"])];
+    assert!(rings_are_boundaries(&outer_then_hole, &whole, &holed));
+    let hole_then_outer = [ring(false), ring(true)];
+    assert!(!rings_are_boundaries(&hole_then_outer, &whole, &holed));
+    let partial = [members(&["a"]), members(&["d", "c"])];
+    assert!(!rings_are_boundaries(&outer_then_hole, &partial, &holed));
+    let twice = [holed[0].clone(), holed[0].clone()];
+    assert!(!rings_are_boundaries(&outer_then_hole, &whole, &twice));
+}

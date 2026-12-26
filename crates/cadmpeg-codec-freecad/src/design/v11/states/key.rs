@@ -12,11 +12,8 @@ use super::IdMap;
 use cadmpeg_core::CodecError;
 use serde::ser::{self, Serialize};
 
-/// Resolves a string that names an open record to that record's node.
 pub(super) type Open<'a> = &'a dyn Fn(&str) -> Option<usize>;
 
-/// The key of one value, and the nodes of the open records it names in the
-/// order it names them.
 pub(super) struct Key<'a> {
     out: Vec<u8>,
     map: &'a IdMap,
@@ -26,7 +23,7 @@ pub(super) struct Key<'a> {
     depth: usize,
     skip_value: bool,
     raw: bool,
-    /// The strings the map held no image for, where the key records them.
+    unsigned_zero: bool,
     missed: Option<Vec<String>>,
 }
 
@@ -41,12 +38,16 @@ impl<'a> Key<'a> {
             depth: 0,
             skip_value: false,
             raw: false,
+            unsigned_zero: false,
             missed: None,
         }
     }
 
-    /// A key that also records each string the map holds no image for: the
-    /// key stays the same until the map gains an image for one of them.
+    pub(super) fn equating_zeros(mut self) -> Self {
+        self.unsigned_zero = true;
+        self
+    }
+
     pub(super) fn recording_misses(map: &'a IdMap) -> Self {
         Self {
             missed: Some(Vec::new()),
@@ -54,7 +55,6 @@ impl<'a> Key<'a> {
         }
     }
 
-    /// Append a string under the replacements.
     pub(super) fn string(&mut self, text: &str) {
         if !self.raw {
             if let Some(node) = self.open.and_then(|open| open(text)) {
@@ -73,7 +73,6 @@ impl<'a> Key<'a> {
         self.literal(text);
     }
 
-    /// Append `value` without its top-level fields `skip`.
     pub(super) fn value(
         &mut self,
         value: &impl Serialize,
@@ -86,7 +85,6 @@ impl<'a> Key<'a> {
             .map_err(|error| CodecError::malformed(error.to_string()))
     }
 
-    /// Append a tag that separates the parts of a key.
     pub(super) fn tag(&mut self, tag: u8) {
         self.out.push(tag);
     }
@@ -95,7 +93,6 @@ impl<'a> Key<'a> {
         (self.out, self.held)
     }
 
-    /// The key, and the strings it records as missed.
     pub(super) fn finish_with_misses(self) -> (Vec<u8>, Vec<String>) {
         (self.out, self.missed.unwrap_or_default())
     }
@@ -114,6 +111,11 @@ impl<'a> Key<'a> {
     fn float(&mut self, value: f64) {
         if value.is_finite() {
             self.out.push(b'e');
+            let value = if self.unsigned_zero {
+                value + 0.0
+            } else {
+                value
+            };
             self.out.extend_from_slice(&value.to_bits().to_le_bytes());
         } else {
             self.out.push(b'n');

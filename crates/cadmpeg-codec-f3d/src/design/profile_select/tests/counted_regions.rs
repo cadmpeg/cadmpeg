@@ -2,18 +2,20 @@
 //! The regions of a counted profile-region selection.
 
 use super::*;
-use crate::records::feature::emboss::{DesignEmbossConstruction, DesignEmbossControlWords};
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::emboss::{
+    DesignEmbossConstruction, DesignEmbossControlWords,
+};
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignBaseFlangeScope, DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
     DesignScopePayloadMut, DesignSweepScope,
 };
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
-/// A scope of each kind that holds a sketch profile operand.
 fn scopes(operand: &DesignSketchProfileOperand) -> [DesignParameterScope; 4] {
-    let scope =
-        |payload: DesignScopePayload| DesignParameterScope::empty("stream:scope", payload, 7);
-    let owner = |value| crate::records::identity::Located { value, offset: 0 };
+    let scope = |payload: DesignScopePayload| {
+        DesignParameterScope::try_empty("stream:scope", payload, 7).unwrap()
+    };
+    let owner = |value| cadmpeg_f3d_native::records::identity::Located { value, offset: 0 };
     let mut emboss = scope(DesignScopePayload::Emboss(None));
     if let DesignScopePayloadMut::Emboss(slot) = emboss.payload_mut() {
         *slot = Some(DesignEmbossConstruction {
@@ -90,14 +92,18 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
         native_ref: None,
     };
     let operand = DesignSketchProfileOperand::try_new(
-        crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
+        cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent: false,
+            text_record_index: None,
+            selection_unread: false,
             scope_reference_ordinal: 0,
             record_index: 10,
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned())
-                .unwrap(),
-            asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "300".to_owned(),
+            )
+            .unwrap(),
+            asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                 "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
             )
             .unwrap(),
@@ -109,8 +115,10 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
                 atomic_regions: Vec::new(),
                 record_index: 11,
                 byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned())
-                    .unwrap(),
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "301".to_owned(),
+                )
+                .unwrap(),
                 region_count_offset: 0,
                 regions: vec![
                     DesignSketchProfileRegion {
@@ -126,13 +134,14 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
                         members: vec![profile_region_member(100)],
                     },
                 ],
-                companion_class_tag: crate::records::references::DesignClassTag::try_from(
-                    "302".to_owned(),
-                )
-                .unwrap(),
+                companion_class_tag:
+                    cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                        "302".to_owned(),
+                    )
+                    .unwrap(),
                 companion_byte_offset: 0,
             }),
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "303".to_owned(),
             )
             .unwrap(),
@@ -148,7 +157,7 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
             &source,
             &curves,
             &sketch_entities,
-            false
+            1.0e-7
         ),
         Some(vec![
             SketchProfileRegion::loops(1, vec![]).unwrap(),
@@ -210,7 +219,7 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
             &source,
             &curves,
             &sketch_entities,
-            false,
+            1.0e-7,
         )
     };
     assert_eq!(
@@ -286,7 +295,7 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
         &source,
         &curves,
         &sketch_entities,
-        false
+        1.0e-7
     )
     .is_none());
 
@@ -304,7 +313,7 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
         &source,
         &curves,
         &sketch_entities,
-        false
+        1.0e-7
     )
     .is_none());
 }
@@ -322,8 +331,10 @@ fn region_member(
         curve_secondary_id: None,
         incidence_flag: reversed,
         incidence_values: piece.map(|value| {
-            crate::records::topology::sketch_profile::DesignRegionIncidence::try_from(value)
-                .unwrap()
+            cadmpeg_f3d_native::records::topology::sketch_profile::DesignRegionIncidence::try_from(
+                value,
+            )
+            .unwrap()
         }),
         incidence_words_offset: 0,
     }
@@ -332,17 +343,23 @@ fn region_member(
 fn sheet_metal_profile_operand(
     placement: &DesignSketchPlacement,
     regions: Vec<DesignSketchProfileRegion>,
-    atomic_regions: Vec<crate::records::topology::sketch_profile::DesignSketchProfileAtomicRegion>,
+    atomic_regions: Vec<
+        cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileAtomicRegion,
+    >,
 ) -> DesignSketchProfileOperand {
     DesignSketchProfileOperand::try_new(
-        crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
+        cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent: false,
+            text_record_index: None,
+            selection_unread: false,
             scope_reference_ordinal: 0,
             record_index: 10,
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned())
-                .unwrap(),
-            asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "300".to_owned(),
+            )
+            .unwrap(),
+            asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                 "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
             )
             .unwrap(),
@@ -354,17 +371,20 @@ fn sheet_metal_profile_operand(
                 atomic_regions,
                 record_index: 11,
                 byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned())
-                    .unwrap(),
-                region_count_offset: 0,
-                regions,
-                companion_class_tag: crate::records::references::DesignClassTag::try_from(
-                    "302".to_owned(),
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "301".to_owned(),
                 )
                 .unwrap(),
+                region_count_offset: 0,
+                regions,
+                companion_class_tag:
+                    cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                        "302".to_owned(),
+                    )
+                    .unwrap(),
                 companion_byte_offset: 0,
             }),
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "303".to_owned(),
             )
             .unwrap(),
@@ -372,6 +392,98 @@ fn sheet_metal_profile_operand(
         },
     )
     .unwrap()
+}
+
+#[test]
+fn a_ring_around_a_part_of_a_crossing_loop_is_not_the_loop() {
+    let placement = placement();
+    let sketch_id = neutral_sketch_id(&placement);
+    let curves = [
+        stream_sketch_curve(30, 100, 0),
+        stream_sketch_curve(31, 101, 0),
+        stream_sketch_curve(32, 102, 0),
+        stream_sketch_curve(33, 103, 0),
+    ];
+    let side = |primary: u64, geometry: SketchGeometry| {
+        SketchEntity::new(
+            neutral_sketch_curve_id(&sketch_id, primary, 0),
+            sketch_id.clone(),
+            geometry,
+        )
+    };
+    let line = |start: (f64, f64), end: (f64, f64)| {
+        SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap()
+    };
+    let half_ellipse =
+        SketchGeometry::Curve(cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse {
+            center: cadmpeg_ir::units::FinitePoint2::new(Point2::new(2.0, 2.0)).unwrap(),
+            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            radii: [8.0_f64.sqrt(); 2]
+                .map(|radius| cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap()),
+            range: Some([-0.75, 0.25].map(|half_turns| {
+                cadmpeg_ir::scalar::Angle::new(half_turns * std::f64::consts::PI).unwrap()
+            })),
+        });
+    let source = Sketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        frame: crate::design::test_support::sketch_frame(),
+        origin: None,
+        profiles: vec![(100..104)
+            .map(|primary| SketchEntityUse {
+                entity: neutral_sketch_curve_id(&sketch_id, primary, 0),
+                reversed: false,
+            })
+            .collect()],
+        native_ref: None,
+    };
+    let selects_loop = |first: &SketchGeometry, ring: &[(u32, [u32; 2])]| {
+        let entities = [
+            side(100, first.clone()),
+            side(101, line((4.0, 4.0), (4.0, 0.0))),
+            side(102, line((4.0, 0.0), (0.0, 4.0))),
+            side(103, line((0.0, 4.0), (0.0, 0.0))),
+        ];
+        let members = ring
+            .iter()
+            .map(|(primary, piece)| region_member(*primary, false, *piece))
+            .collect();
+        let operand = sheet_metal_profile_operand(
+            &placement,
+            vec![DesignSketchProfileRegion {
+                member_count_offset: 0,
+                region_ordinal: 0,
+                hole: false,
+                members,
+            }],
+            Vec::new(),
+        );
+        let regions = resolved_sketch_profile_regions(
+            "stream", &operand, &source, &curves, &entities, 1.0e-7,
+        );
+        let whole = vec![SketchProfileRegion::loops(0, vec![]).unwrap()];
+        assert!(regions.is_none() || regions == Some(whole), "{regions:?}");
+        regions.is_some()
+    };
+    let straight = line((0.0, 0.0), (4.0, 4.0));
+
+    let part = [(100, [2, 2]), (101, [1, 1]), (102, [1, 2])];
+    assert!(!selects_loop(&straight, &part));
+    assert!(!selects_loop(&half_ellipse, &part));
+
+    let every_piece = [
+        (100, [1, 2]),
+        (100, [2, 2]),
+        (101, [1, 1]),
+        (102, [1, 2]),
+        (102, [2, 2]),
+    ];
+    assert!(selects_loop(&straight, &every_piece));
+    let every_curve = [(100, [2, 2]), (101, [1, 1]), (102, [1, 2]), (103, [1, 1])];
+    assert!(selects_loop(&straight, &every_curve));
+    let older_count = [(100, [2, 2]), (101, [1, 1])];
+    assert!(selects_loop(&straight, &older_count));
 }
 
 type ScopeProfileBinder =
@@ -383,8 +495,6 @@ type ScopeProfileBinder =
         &SketchProfileResolution<'_>,
     ) -> Result<super::super::BoundSketchSelections, cadmpeg_core::CodecError>;
 
-/// Bind a square whose sides cross past its corners as the profile of the scope
-/// at `scope_index`, and check that it resolves to one trimmed region.
 #[track_caller]
 fn assert_trimmed_square_region(scope_index: usize, bind: ScopeProfileBinder, feature: &str) {
     let placement = placement();
@@ -498,182 +608,4 @@ fn base_flange_profile_bounded_by_intersecting_lines_resolves_to_sketch_region()
         super::super::bind_sheet_metal_sketch_profiles,
         "BaseFlange",
     );
-}
-
-#[test]
-fn sheet_metal_full_circle_hole_cut_across_zero_resolves() {
-    let placement = placement();
-    let sketch_id = neutral_sketch_id(&placement);
-    let curves = [
-        stream_sketch_curve(30, 100, 0),
-        stream_sketch_curve(31, 101, 0),
-        stream_sketch_curve(32, 102, 0),
-        stream_sketch_curve(33, 103, 0),
-        stream_sketch_curve(34, 104, 0),
-        stream_sketch_curve(35, 105, 0),
-        stream_sketch_curve(36, 106, 0),
-    ];
-    let circle_id = neutral_sketch_curve_id(&sketch_id, 104, 0);
-    let entities = [
-        SketchEntity::new(
-            neutral_sketch_curve_id(&sketch_id, 100, 0),
-            sketch_id.clone(),
-            SketchGeometry::line(Point2::new(-10.0, -10.0), Point2::new(10.0, -10.0)).unwrap(),
-        ),
-        SketchEntity::new(
-            neutral_sketch_curve_id(&sketch_id, 101, 0),
-            sketch_id.clone(),
-            SketchGeometry::line(Point2::new(10.0, -10.0), Point2::new(10.0, 10.0)).unwrap(),
-        ),
-        SketchEntity::new(
-            neutral_sketch_curve_id(&sketch_id, 102, 0),
-            sketch_id.clone(),
-            SketchGeometry::line(Point2::new(10.0, 10.0), Point2::new(-10.0, 10.0)).unwrap(),
-        ),
-        SketchEntity::new(
-            neutral_sketch_curve_id(&sketch_id, 103, 0),
-            sketch_id.clone(),
-            SketchGeometry::line(Point2::new(-10.0, 10.0), Point2::new(-10.0, -10.0)).unwrap(),
-        ),
-        SketchEntity::new(
-            circle_id.clone(),
-            sketch_id.clone(),
-            SketchGeometry::circle(
-                Point2::new(0.0, 0.0),
-                cadmpeg_ir::scalar::Length::new(5.0).unwrap(),
-            )
-            .unwrap(),
-        ),
-        SketchEntity::new(
-            neutral_sketch_curve_id(&sketch_id, 105, 0),
-            sketch_id.clone(),
-            SketchGeometry::line(Point2::new(-4.0, 3.0), Point2::new(4.0, 3.0)).unwrap(),
-        ),
-        SketchEntity::new(
-            neutral_sketch_curve_id(&sketch_id, 106, 0),
-            sketch_id.clone(),
-            SketchGeometry::line(Point2::new(-4.0, -3.0), Point2::new(4.0, -3.0)).unwrap(),
-        ),
-    ];
-    let source = Sketch {
-        id: sketch_id,
-        name: None,
-        visible: None,
-        frame: crate::design::test_support::sketch_frame(),
-        origin: None,
-        profiles: Vec::new(),
-        native_ref: None,
-    };
-    let operand = sheet_metal_profile_operand(
-        &placement,
-        vec![
-            DesignSketchProfileRegion {
-                member_count_offset: 0,
-                region_ordinal: 0,
-                hole: false,
-                members: vec![
-                    region_member(100, false, [1, 1]),
-                    region_member(101, false, [1, 1]),
-                    region_member(102, false, [1, 1]),
-                    region_member(103, false, [1, 1]),
-                ],
-            },
-            DesignSketchProfileRegion {
-                member_count_offset: 0,
-                region_ordinal: 0,
-                hole: true,
-                members: vec![region_member(104, true, [1, 1])],
-            },
-        ],
-        Vec::new(),
-    );
-    let base_flange = scopes(&operand)[1].clone();
-    crate::test_support::with_decode_context(|ctx| {
-        let profile_work = ProfileGeometryWork::new();
-        let placements = [placement];
-        let resolution = super::planar_resolution(
-            &[],
-            &placements,
-            &curves,
-            std::slice::from_ref(&source),
-            &entities,
-        );
-        let bound = super::super::bind_sheet_metal_sketch_profiles(
-            ctx,
-            &profile_work,
-            &[base_flange],
-            &[],
-            &resolution,
-        )
-        .unwrap();
-        assert!(bound.losses.is_empty(), "{:?}", bound.losses);
-        let Some(crate::design::profiles::PlanarProfileRef::SketchRegions { regions, .. }) =
-            bound.profiles.get(&("stream".to_owned(), 10))
-        else {
-            panic!("expected resolved circle-hole BaseFlange region");
-        };
-        assert_eq!(regions.len(), 1);
-    });
-}
-
-#[test]
-fn unresolved_base_flange_profile_emits_region_unresolved_loss() {
-    let placement = placement();
-    let sketch_id = neutral_sketch_id(&placement);
-    let curves = [stream_sketch_curve(30, 100, 0)];
-    let entities = [SketchEntity::new(
-        neutral_sketch_curve_id(&sketch_id, 100, 0),
-        sketch_id.clone(),
-        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
-    )];
-    let source = Sketch {
-        id: sketch_id,
-        name: None,
-        visible: None,
-        frame: crate::design::test_support::sketch_frame(),
-        origin: None,
-        profiles: Vec::new(),
-        native_ref: None,
-    };
-    let operand = sheet_metal_profile_operand(
-        &placement,
-        vec![DesignSketchProfileRegion {
-            member_count_offset: 0,
-            region_ordinal: 0,
-            hole: false,
-            members: vec![region_member(999, false, [1, 1])],
-        }],
-        Vec::new(),
-    );
-    let base_flange = scopes(&operand)[1].clone();
-    crate::test_support::with_decode_context(|ctx| {
-        let profile_work = ProfileGeometryWork::new();
-        let placements = [placement];
-        let resolution = super::planar_resolution(
-            &[],
-            &placements,
-            &curves,
-            std::slice::from_ref(&source),
-            &entities,
-        );
-        let bound = super::super::bind_sheet_metal_sketch_profiles(
-            ctx,
-            &profile_work,
-            &[base_flange],
-            &[],
-            &resolution,
-        )
-        .unwrap();
-        assert!(bound.profiles.is_empty());
-        assert_eq!(bound.losses.len(), 1);
-        assert_eq!(
-            bound.losses[0].code,
-            crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.kind()
-        );
-    });
-}
-
-#[test]
-fn sweep_sketch_profile_selection_binds_trimmed_region() {
-    assert_trimmed_square_region(2, super::super::bind_sweep_sketch_profiles, "Sweep");
 }

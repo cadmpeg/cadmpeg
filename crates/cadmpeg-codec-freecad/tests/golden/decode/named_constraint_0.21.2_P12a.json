@@ -3301,8 +3301,11 @@
           "id": "fcstd:appearance:object#Body",
           "name": "Body shape appearance",
           "properties": {
+            "ambient_packed": 858993663.0,
+            "emissive_packed": 255.0,
             "material_transparency": 0.0,
-            "shininess": 0.2000000029802322
+            "shininess": 0.2000000029802322,
+            "specular_packed": 255.0
           },
           "schema": "FCStd ViewProvider ShapeMaterial",
           "textures": []
@@ -3317,8 +3320,11 @@
           "id": "fcstd:appearance:object#Pad",
           "name": "Pad shape appearance",
           "properties": {
+            "ambient_packed": 858993663.0,
+            "emissive_packed": 255.0,
             "material_transparency": 0.0,
-            "shininess": 0.2000000029802322
+            "shininess": 0.2000000029802322,
+            "specular_packed": 255.0
           },
           "schema": "FCStd ViewProvider ShapeMaterial",
           "textures": []
@@ -3333,8 +3339,11 @@
           "id": "fcstd:appearance:object#Sketch",
           "name": "Sketch shape appearance",
           "properties": {
+            "ambient_packed": 858993663.0,
+            "emissive_packed": 255.0,
             "material_transparency": 0.0,
-            "shininess": 0.2000000029802322
+            "shininess": 0.2000000029802322,
+            "specular_packed": 255.0
           },
           "schema": "FCStd ViewProvider ShapeMaterial",
           "textures": []
@@ -3349,8 +3358,11 @@
           "id": "fcstd:appearance:object#XY_Plane",
           "name": "XY_Plane shape appearance",
           "properties": {
+            "ambient_packed": 858993663.0,
+            "emissive_packed": 255.0,
             "material_transparency": 0.0,
-            "shininess": 0.2000000029802322
+            "shininess": 0.2000000029802322,
+            "specular_packed": 255.0
           },
           "schema": "FCStd ViewProvider ShapeMaterial",
           "textures": []
@@ -3365,8 +3377,11 @@
           "id": "fcstd:appearance:object#XZ_Plane",
           "name": "XZ_Plane shape appearance",
           "properties": {
+            "ambient_packed": 858993663.0,
+            "emissive_packed": 255.0,
             "material_transparency": 0.0,
-            "shininess": 0.2000000029802322
+            "shininess": 0.2000000029802322,
+            "specular_packed": 255.0
           },
           "schema": "FCStd ViewProvider ShapeMaterial",
           "textures": []
@@ -3381,8 +3396,11 @@
           "id": "fcstd:appearance:object#X_Axis",
           "name": "X_Axis shape appearance",
           "properties": {
+            "ambient_packed": 858993663.0,
+            "emissive_packed": 255.0,
             "material_transparency": 0.0,
-            "shininess": 0.2000000029802322
+            "shininess": 0.2000000029802322,
+            "specular_packed": 255.0
           },
           "schema": "FCStd ViewProvider ShapeMaterial",
           "textures": []
@@ -3397,8 +3415,11 @@
           "id": "fcstd:appearance:object#YZ_Plane",
           "name": "YZ_Plane shape appearance",
           "properties": {
+            "ambient_packed": 858993663.0,
+            "emissive_packed": 255.0,
             "material_transparency": 0.0,
-            "shininess": 0.2000000029802322
+            "shininess": 0.2000000029802322,
+            "specular_packed": 255.0
           },
           "schema": "FCStd ViewProvider ShapeMaterial",
           "textures": []
@@ -3413,8 +3434,11 @@
           "id": "fcstd:appearance:object#Y_Axis",
           "name": "Y_Axis shape appearance",
           "properties": {
+            "ambient_packed": 858993663.0,
+            "emissive_packed": 255.0,
             "material_transparency": 0.0,
-            "shininess": 0.2000000029802322
+            "shininess": 0.2000000029802322,
+            "specular_packed": 255.0
           },
           "schema": "FCStd ViewProvider ShapeMaterial",
           "textures": []
@@ -3429,8 +3453,11 @@
           "id": "fcstd:appearance:object#Z_Axis",
           "name": "Z_Axis shape appearance",
           "properties": {
+            "ambient_packed": 858993663.0,
+            "emissive_packed": 255.0,
             "material_transparency": 0.0,
-            "shininess": 0.2000000029802322
+            "shininess": 0.2000000029802322,
+            "specular_packed": 255.0
           },
           "schema": "FCStd ViewProvider ShapeMaterial",
           "textures": []
@@ -3853,7 +3880,16 @@
                   1.0
                 ]
               ],
-              "supports": []
+              "supports": [
+                {
+                  "document": null,
+                  "document_attribute": null,
+                  "object": "fcstd:native:object#XY_Plane",
+                  "subelements": [
+                    ""
+                  ]
+                }
+              ]
             },
             {
               "effective_frame": [
@@ -4035,21 +4071,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -4065,21 +4101,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -4094,21 +4130,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -4124,21 +4160,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -4153,21 +4189,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
+                  1.0,
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
+                  0.0,
                   0.0
                 ],
                 [
@@ -4183,21 +4219,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
+                  1.0,
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
+                  0.0,
                   0.0
                 ],
                 [

@@ -1,180 +1,295 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{has_record_form, node_kind, CLASS_ID, KIND, NULL_SLOTS, PROPERTY_COUNT};
-use crate::feature::node::NodeKind;
-use crate::feature::tests::{label_payload, segment};
-use crate::feature::PmDcFeature;
-use crate::feature::{ClassId, PmDcFeatureLabel, FEATURE_LABEL_TYPE};
-use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
+use super::*;
+use crate::design::ParameterValue;
+use crate::feature::node::{Node, NodeKind};
+use crate::feature::operation::NO_OPERATIONS;
+use crate::feature::tests::{
+    raw_parameter, reference, reference_list, segment, test_feature, test_header,
+    test_projection_index, test_property,
+};
+use crate::feature::{PmDcWorkPlane, PmDcWorkPlanePayload, WORK_PLANE_TYPE};
 use crate::record_identity::{Located, RecordTypeId};
-use cadmpeg_core::serde_erase::json;
+use crate::test_support::split::{boolean, face_item};
+use crate::test_support::test_fixtures::parse;
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::{Angle, FiniteReal};
 
-/// A feature record of `type_id` with property `marker`, a counted list of
-/// `count`, and `references` (packed: bit 31 qualifies).
-fn feature(type_id: &str, marker: u16, count: u32, references: &[u32]) -> PmDcFeature {
-    let references = references
-        .iter()
-        .copied()
-        .map(PmDcReference::from_packed)
-        .collect::<Vec<_>>();
-    json::from_value(cadmpeg_core::json!({
-        "id": "inventor:pmdc:feature#synthetic-0",
-        "segment_token": "synthetic", "record_ordinal": 0,
-        "type_id": type_id,
-        "save_version_major": 29,
-        "header": {
-            "header_value": 0, "header_id": 0,
-            "next": PmDcReference::from_packed(0), "flags": 0,
-            "context": PmDcReference::from_packed(0), "source_index": 1
-        },
-        "state": 0, "outline_value": 0,
-        "properties": PmDcReferenceList::new(
-            marker,
-            Some(PmDcListMetadata::U32([count, 0])),
-            references,
-        )
-        .expect("slots"),
-        "value": 0
-    }))
-    .expect("feature")
+const DIRECTION: u32 = 1;
+const FACES: u32 = 2;
+const EDGES: u32 = 3;
+const ANGLE: u32 = 4;
+const SELECTION: u32 = 5;
+const DIMENSIONS: u32 = 6;
+const FACE: u32 = 7;
+const PLANE: u32 = 8;
+const BODY: u32 = 9;
+
+fn property_ordinal(slot: usize) -> u32 {
+    100 + u32::try_from(slot).expect("slot")
 }
 
-const FEATURE_TYPE: &str = "914d8790d011f8d10008cabc0663dc09";
-
-#[test]
-fn the_test_feature_type_is_the_feature_record_type() {
-    assert_eq!(
-        crate::record_identity::RecordTypeId::from_bytes(crate::feature::FEATURE_TYPE).as_str(),
-        FEATURE_TYPE
-    );
+#[derive(Clone)]
+struct Fixture {
+    selectors: [(u16, u16); 3],
+    held: Option<(usize, u32)>,
+    faces: Vec<u32>,
+    bodies: Vec<u32>,
+    controls: [(usize, bool); 5],
+    control_16: u16,
+    overrides: Vec<(usize, u32)>,
+    slots: usize,
 }
 
-/// The 21 slots of the record form: null at the null slots, a qualified
-/// reference elsewhere.
-fn form_slots() -> Vec<u32> {
-    (0..PROPERTY_COUNT)
-        .map(|slot| {
-            if NULL_SLOTS.contains(&slot) {
-                0
-            } else {
-                0x8000_0000 | (100 + u32::try_from(slot).expect("slot"))
-            }
+impl Fixture {
+    fn new(selectors: [u16; 3], held: (usize, u32)) -> Self {
+        Self {
+            selectors: [(3, selectors[0]), (4, selectors[1]), (4, selectors[2])],
+            held: Some(held),
+            faces: vec![21, 22],
+            bodies: vec![BODY + 1],
+            controls: [(7, false), (14, true), (17, false), (18, true), (20, true)],
+            control_16: 0,
+            overrides: Vec::new(),
+            slots: 21,
+        }
+    }
+
+    fn edges() -> Self {
+        Self::new([0, 0, 0], (2, EDGES))
+    }
+
+    fn source(&self) -> PmDcFeature {
+        let mut slots = vec![
+            (0, DIRECTION),
+            (1, FACES),
+            (3, ANGLE),
+            (4, SELECTION),
+            (5, DIMENSIONS),
+        ];
+        slots.extend([6, 7, 9, 14, 15, 16, 17, 18, 20].map(|slot| (slot, property_ordinal(slot))));
+        slots.extend(self.held);
+        slots.extend(&self.overrides);
+        slots.retain(|(slot, _)| *slot < self.slots);
+        test_feature(0, self.slots, &slots)
+    }
+
+    fn properties(&self) -> Vec<PmDcFeatureProperty> {
+        let list = |family, items: &[u32]| PmDcFeaturePropertyKind::References {
+            family,
+            items: reference_list(items),
+        };
+        let wide = |(type_value, value): (u16, u16)| PmDcFeaturePropertyKind::WideEnumeration {
+            type_value: u32::from(type_value) | u32::from(value) << 16,
+            value: 0,
+        };
+        let [construction, hold, (mode_type, mode)] = self.selectors;
+        let mut kinds = vec![
+            (
+                FACES,
+                list(PmDcFeatureReferenceFamily::FaceCollection, &self.faces),
+            ),
+            (
+                EDGES,
+                list(PmDcFeatureReferenceFamily::EdgeCollection, &[31]),
+            ),
+            (
+                SELECTION,
+                list(PmDcFeatureReferenceFamily::BodySelection, &self.bodies),
+            ),
+            (
+                DIMENSIONS,
+                list(PmDcFeatureReferenceFamily::FeatureDimensions, &[]),
+            ),
+            (FACE, face_item(&[667])),
+            (
+                BODY,
+                PmDcFeaturePropertyKind::SurfaceBody { body: reference(1) },
+            ),
+            (106, wide(construction)),
+            (109, wide(hold)),
+            (
+                115,
+                PmDcFeaturePropertyKind::Enumeration {
+                    family: PmDcFeatureEnumFamily::Auxiliary,
+                    type_value: i16::try_from(mode_type).expect("type"),
+                    value: mode,
+                },
+            ),
+            (116, wide((2, self.control_16))),
+        ];
+        kinds.extend(
+            self.controls
+                .map(|(slot, value)| (property_ordinal(slot), boolean(value))),
+        );
+        kinds
+            .into_iter()
+            .map(|(ordinal, kind)| test_property(ordinal, kind))
+            .collect()
+    }
+
+    fn read_at(&self, angle: f64) -> Option<(Operation, Vec<String>)> {
+        let (source, properties) = (self.source(), self.properties());
+        let (direction, plane) = (direction(), plane());
+        let (parameters, token) = ([raw_parameter(ANGLE)], segment());
+        let parameter = parameters[0].id();
+        let directions = [direction];
+        let mut index = test_projection_index(
+            &properties,
+            &parameters,
+            &[],
+            &[],
+            &[],
+            &directions,
+            &[],
+            &[],
+        );
+        index.parameter_values.insert(
+            parameter.as_str(),
+            ParameterValue::Angle(Angle::new(angle).expect("angle")),
+        );
+        index
+            .work_planes
+            .insert((token.as_str(), PLANE), Some(&plane));
+        parse(&[], |ctx, _| {
+            let result = project(ctx, &source, &index)?.expect("project the draft");
+            let operation = index
+                .operations
+                .borrow_mut()
+                .remove(&source.id())
+                .expect("operation");
+            let bodies = result.bodies.iter().map(|id| id.as_str().to_owned());
+            Some((operation, bodies.collect()))
         })
-        .collect()
+    }
+
+    fn read(&self) -> Option<(Operation, Vec<String>)> {
+        self.read_at(-0.25)
+    }
 }
 
-#[test]
-fn the_face_draft_record_form_is_exact() {
-    let slots = form_slots();
-    assert!(has_record_form(&feature(FEATURE_TYPE, 2, 21, &slots)));
-
-    assert!(!has_record_form(&feature(
-        "924d8790d011f8d10008cabc0663dc09",
-        2,
-        21,
-        &slots
-    )));
-    assert!(!has_record_form(&feature(FEATURE_TYPE, 3, 21, &slots)));
-    assert!(!has_record_form(&feature(FEATURE_TYPE, 2, 20, &slots)));
-    assert!(!has_record_form(&feature(
-        FEATURE_TYPE,
-        2,
-        20,
-        &slots[..20]
-    )));
-
-    let mut filled = slots.clone();
-    filled[NULL_SLOTS[0]] = 0x8000_0001;
-    assert!(!has_record_form(&feature(FEATURE_TYPE, 2, 21, &filled)));
-
-    let mut emptied = slots.clone();
-    emptied[0] = 0;
-    assert!(!has_record_form(&feature(FEATURE_TYPE, 2, 21, &emptied)));
-
-    let mut unqualified = slots;
-    unqualified[0] = 100;
-    assert!(!has_record_form(&feature(
-        FEATURE_TYPE,
-        2,
-        21,
-        &unqualified
-    )));
+fn reals(values: [f64; 3]) -> [FiniteReal; 3] {
+    values.map(|value| FiniteReal::new(value).expect("finite"))
 }
 
-/// A feature label named `name` of class `class_id`.
-fn label(name: &str, class_id: ClassId) -> PmDcFeatureLabel {
+fn direction() -> crate::sketch::PmDcDirection {
     Located::new(
-        label_payload(19, 0, 0, &[], name.to_owned(), class_id),
-        RecordTypeId::from_bytes(FEATURE_LABEL_TYPE),
+        crate::sketch::PmDcDirectionPayload {
+            save_version_major: 16,
+            header: test_header(),
+            entity_flags: 0,
+            parameter: FiniteReal::ZERO,
+            extension: None,
+            direction: reals([0.0, -2.0, 0.0]),
+        },
+        RecordTypeId::try_from("40df52ced011d0d20008ccbc0663dc09".to_owned()).expect("type"),
         segment(),
-        1,
+        DIRECTION,
     )
 }
 
-#[test]
-fn the_class_and_record_form_decide_the_face_draft_and_the_label_name_does_not() {
-    let form = feature(FEATURE_TYPE, 2, 21, &form_slots());
-    let mut other_slots = form_slots();
-    other_slots[0] = 0;
-    let other_form = feature(FEATURE_TYPE, 2, 21, &other_slots);
-    let face_draft = Some(NodeKind::Feature(KIND.to_owned()));
+fn plane() -> PmDcWorkPlane {
+    Located::new(
+        PmDcWorkPlanePayload {
+            save_version_major: 16,
+            header: test_header(),
+            entity_flags: 0,
+            values: vec![0; 3],
+            marker: false,
+            origin: reals([0.0, 2.0, 0.0]),
+            u_axis: reals([-1.0, 0.0, 0.0]),
+            v_axis: reals([0.0, 0.0, 1.0]),
+        },
+        RecordTypeId::from_bytes(WORK_PLANE_TYPE),
+        segment(),
+        PLANE,
+    )
+}
 
-    for name in ["FaceDraft1", "Taper", ""] {
-        assert_eq!(
-            node_kind(Some(&label(name, CLASS_ID)), &form),
-            face_draft,
-            "{name}"
-        );
-    }
-    assert_eq!(
-        node_kind(Some(&label("FaceDraft1", CLASS_ID)), &other_form),
-        None
-    );
-    assert_eq!(
-        node_kind(
-            Some(&label("FaceDraft1", crate::feature::EXTRUSION_CLASS_ID)),
-            &form
-        ),
-        None
-    );
-    assert_eq!(node_kind(None, &form), None);
+fn id(fixture: &Fixture, ordinal: u32) -> String {
+    fixture
+        .properties()
+        .iter()
+        .find(|property| property.identity.record_ordinal == ordinal)
+        .expect("property")
+        .id()
 }
 
 #[test]
-fn each_face_draft_node_reports_the_assumed_family() {
-    let record = feature(FEATURE_TYPE, 2, 21, &form_slots());
-    let node = |kind| {
-        crate::feature::node::Node::new(&record.identity, record.id(), 0, None, kind).expect("node")
+fn a_fixed_edge_draft_reads_its_faces_edges_direction_angle_and_body() {
+    let fixture = Fixture::edges();
+    for stored in [-0.25, 0.25] {
+        let (operation, bodies) = fixture.read_at(stored).expect("fixed-edge draft");
+        let Operation::Draft {
+            faces,
+            hold,
+            pull,
+            angle,
+        } = operation
+        else {
+            panic!("draft")
+        };
+        assert_eq!(faces, FaceRead::Native(id(&fixture, FACES)));
+        assert_eq!(
+            hold,
+            DraftHold::Edges(EdgeRead::Native(id(&fixture, EDGES)))
+        );
+        assert_eq!(*pull.as_raw(), Vector3::new(0.0, -1.0, 0.0));
+        assert_eq!(angle.get(), stored);
+        assert_eq!(bodies, [id(&fixture, BODY)]);
+    }
+}
+
+#[test]
+fn a_fixed_plane_draft_reads_its_work_plane() {
+    let (operation, _) = Fixture::new([1, 1, 2], (11, PLANE))
+        .read()
+        .expect("fixed-plane draft");
+    let Operation::Draft {
+        hold: DraftHold::Plane(target),
+        ..
+    } = operation
+    else {
+        panic!("fixed plane")
     };
-    let nodes = [
-        node(NodeKind::Feature(KIND.to_owned())),
-        node(NodeKind::Feature(format!("InventorClass:{CLASS_ID}"))),
-    ];
-    let losses = super::assumed_family_losses(crate::feature::node::Nodes {
-        nodes: &nodes,
-        operations: &crate::feature::operation::NO_OPERATIONS,
+    assert_eq!(target.native.as_str(), plane().id());
+    assert_eq!(target.source, PlaneSource::WorkPlane);
+    assert_eq!(target.plane.origin.as_raw().y, 20.0);
+    assert_eq!(target.plane.normal.as_raw().y.abs(), 1.0);
+}
+
+#[test]
+fn unread_drafts_and_native_selections_each_have_one_note() {
+    let source = Fixture::edges().source();
+    let node = Node::new(
+        &source.identity,
+        source.id(),
+        0,
+        None,
+        NodeKind::Feature(KIND.to_owned()),
+    )
+    .expect("node");
+    let unread = native_losses(Nodes {
+        nodes: std::slice::from_ref(&node),
+        operations: &NO_OPERATIONS,
     });
-    let [loss] = losses.as_slice() else {
-        panic!("one assumed-family loss: {losses:?}");
+    let [unread] = unread.as_slice() else {
+        panic!("one note: {unread:?}")
     };
-    assert_eq!(loss.code.local_code(), "feature.class-family-assumed");
     assert_eq!(
-        loss.code,
-        crate::loss::InventorLossCode::FeatureClassFamilyAssumed.kind()
+        unread.code.local_code(),
+        "feature.face-draft-operands-native"
     );
-    assert!(loss.message.contains(&CLASS_ID.to_string()), "{loss:?}");
-    assert!(loss.message.contains(nodes[0].id.as_str()), "{loss:?}");
-    let unrecognized = crate::feature::unrecognized_class_losses(crate::feature::node::Nodes {
-        nodes: &nodes,
-        operations: &crate::feature::operation::NO_OPERATIONS,
+
+    let (operation, _) = Fixture::edges().read().expect("draft");
+    let operations = [(source.id(), operation)].into_iter().collect();
+    let selection = native_losses(Nodes {
+        nodes: &[node],
+        operations: &operations,
     });
-    let [other_form] = unrecognized.as_slice() else {
-        panic!("one unrecognized-class loss: {unrecognized:?}");
+    let [selection] = selection.as_slice() else {
+        panic!("one note: {selection:?}")
     };
-    assert!(
-        other_form.message.contains(&format!(
-            "Retained 1 feature(s) of unrecognized feature-label class {CLASS_ID} "
-        )),
-        "{other_form:?}"
-    );
+    assert_eq!(selection.code, unread.code);
+    assert_ne!(selection.message, unread.message);
 }

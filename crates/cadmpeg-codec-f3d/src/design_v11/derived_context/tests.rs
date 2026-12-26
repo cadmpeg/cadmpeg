@@ -22,14 +22,16 @@ use super::super::exactness::{Mark, MarkOwner};
 use super::super::timeline::Projected;
 use super::{define, definition, definition_id, index, link_items, linked, unite, Context, Linked};
 use crate::loss::F3dLossCode;
-use crate::records::feature::derived_base::{DesignDerivedBaseOwner, DesignDerivedBaseSource};
-use crate::records::feature::derived_context::{
+use cadmpeg_f3d_native::records::feature::derived_base::{
+    DesignDerivedBaseOwner, DesignDerivedBaseSource,
+};
+use cadmpeg_f3d_native::records::feature::derived_context::{
     DesignDerivedContext, DesignDerivedContextScope, DesignDerivedSource,
     DesignDerivedSourceKind::{self, Body, Sketch},
     Wire,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::Located;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const ASSET: &str = "11111111-2222-4333-8444-555555555555";
@@ -316,11 +318,12 @@ fn the_scopes_of_a_feature_stay_in_the_order_of_the_record() {
 }
 
 fn derived_scope(stream: &str, record: u32) -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#{record}"),
         DesignFeatureKind::native("Derived Base Feature"),
         record,
     )
+    .unwrap()
 }
 
 /// A source-pair scope that no history captures and that stores no state.

@@ -9,15 +9,12 @@ use cadmpeg_ir::units::FinitePoint3;
 use super::*;
 use crate::design_v11::body::ruled;
 use crate::design_v11::body::tests::{edge_at, group, scope, state, Document, Stated};
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::construction::DesignGroupEntity;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::construction::DesignGroupEntity;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const HELD: &[(i64, f64)] = &[(7, 1.0), (8, 2.0)];
 
-/// A fillet of a group whose one member selects the edge 7, and which selects
-/// `slots` together in a state that holds the edges of `held`, each a slot with
-/// the place of its middle.
 fn fillet(slots: &[i64], inferred: bool, held: &[(i64, f64)]) -> Stated {
     let mut scope = scope(DesignFeatureKind::Fillet);
     scope
@@ -43,7 +40,6 @@ fn fillet(slots: &[i64], inferred: bool, held: &[(i64, f64)]) -> Stated {
     Document::new([scope]).groups([edges]).stated()
 }
 
-/// The last step of each marked path, with its exactness.
 fn fields(stated: &Stated) -> Vec<(&str, Exactness)> {
     assert_eq!(stated.inexact().len(), stated.marks.len());
     let marks = stated.marks.iter();
@@ -86,11 +82,9 @@ fn a_set_that_the_operation_leaves_out_is_charged() {
     let lost = fillet(&[7, 8], false, &HELD[..1]);
     assert!(lost.marks.is_empty());
     assert!(omits(&lost));
-    // Two entities with one witness are no list of members.
     let alike = fillet(&[7, 8], false, &[(7, 1.0), (8, 1.0)]);
     assert!(alike.marks.is_empty());
     assert!(omits(&alike));
-    // Members that select no set are picks of their own.
     assert!(!omits(&fillet(&[], false, HELD)));
 }
 
@@ -121,7 +115,6 @@ fn a_mark_names_the_field_of_the_feature() {
     );
 }
 
-/// A fillet of the edges of its picks states the same set under another rule.
 #[test]
 fn the_set_is_marked_under_each_rule_of_its_members() {
     let mut operation = fillet(&[7, 8], false, HELD).operation;

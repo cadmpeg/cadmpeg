@@ -26,14 +26,12 @@ pub(crate) fn usdc_header(version: [u8; 3]) -> Vec<u8> {
     bytes
 }
 
-/// Decodes `text` as a layer.
 pub(crate) fn decode(text: &str) -> DecodeResult {
     UsdCodec
         .decode(&mut Cursor::new(text.as_bytes()), &DecodeOptions::default())
         .unwrap_or_else(|error| panic!("decode failed: {error}\n{text}"))
 }
 
-/// Companion layers by path, each anchored at the directory of the input.
 #[derive(Debug)]
 pub(crate) struct Files(pub(crate) Vec<(&'static str, &'static [u8])>);
 
@@ -43,7 +41,7 @@ impl cadmpeg_core::decode::Companions for Files {
         _anchor: Option<&str>,
         path: &str,
         _max_bytes: u64,
-    ) -> Result<cadmpeg_core::decode::Companion, String> {
+    ) -> Result<cadmpeg_core::decode::Companion, cadmpeg_core::decode::CompanionError> {
         let name = path.strip_prefix("./").unwrap_or(path);
         self.0
             .iter()
@@ -52,20 +50,23 @@ impl cadmpeg_core::decode::Companions for Files {
                 id: (*candidate).to_owned(),
                 bytes: bytes.to_vec(),
             })
-            .ok_or_else(|| "not found".to_owned())
+            .ok_or(cadmpeg_core::decode::CompanionError::NotFound)
     }
 
-    fn locate(&self, _anchor: Option<&str>, path: &str) -> Result<String, String> {
+    fn locate(
+        &self,
+        _anchor: Option<&str>,
+        path: &str,
+    ) -> Result<String, cadmpeg_core::decode::CompanionError> {
         let name = path.strip_prefix("./").unwrap_or(path);
         self.0
             .iter()
             .find(|(candidate, _)| *candidate == name)
             .map(|(candidate, _)| (*candidate).to_owned())
-            .ok_or_else(|| "not found".to_owned())
+            .ok_or(cadmpeg_core::decode::CompanionError::NotFound)
     }
 }
 
-/// Decodes `text` with the companion files of `files`.
 pub(crate) fn decode_with(
     text: &str,
     files: &dyn cadmpeg_core::decode::Companions,
@@ -74,11 +75,8 @@ pub(crate) fn decode_with(
         .unwrap_or_else(|failure| panic!("decode failed: {failure:?}\n{text}"))
 }
 
-/// A written layer and its report.
 pub(crate) type Written = (String, cadmpeg_ir::report::export::ExportReport);
 
-/// Writes `ir` as a USDA layer of the target `request` resolves; for a
-/// package target, the text is its root layer.
 pub(crate) fn try_encode(
     ir: &cadmpeg_ir::CadIr,
     request: TargetRequest<'_>,
@@ -87,7 +85,6 @@ pub(crate) fn try_encode(
     let mut bytes = Vec::new();
     let report = plan.write_to(&mut bytes)?;
     if bytes.starts_with(b"PXR-USDC") {
-        // A crate layer is written from the text layer of the same model.
         let text = try_encode(ir, TargetRequest::Explicit("usda-1.0"))?.0;
         return Ok((text, report));
     }
@@ -106,7 +103,6 @@ pub(crate) fn try_encode(
     ))
 }
 
-/// The USDA 1.0 text that `ir` writes with the scene options `scene`.
 pub(crate) fn encode_with(
     ir: &cadmpeg_ir::CadIr,
     scene: cadmpeg_ir::codec::write::SceneOptions,
@@ -126,7 +122,6 @@ pub(crate) fn encode_with(
     )
 }
 
-/// The bytes that `ir` writes as for the target `request` resolves.
 pub(crate) fn encode_bytes(ir: &cadmpeg_ir::CadIr, request: TargetRequest<'_>) -> Vec<u8> {
     let plan = UsdCodec
         .plan(EncodeInput::new(ir, None).with_target(request))
@@ -136,20 +131,16 @@ pub(crate) fn encode_bytes(ir: &cadmpeg_ir::CadIr, request: TargetRequest<'_>) -
     bytes
 }
 
-/// Decodes `bytes`: a layer or a package.
 pub(crate) fn decode_bytes(bytes: &[u8]) -> DecodeResult {
     UsdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap_or_else(|error| panic!("decode failed: {error}"))
 }
 
-/// Writes `ir` as a USDA 1.0 layer.
 pub(crate) fn encode(ir: &cadmpeg_ir::CadIr) -> Written {
     try_encode(ir, TargetRequest::Explicit("usda-1.0")).expect("write the layer")
 }
 
-/// Runs `run` with a decode context and the root view over `bytes`, and
-/// finishes the session.
 pub(crate) fn with_root<T>(
     bytes: &[u8],
     run: impl for<'a> FnOnce(&DecodeContext<'a>, cadmpeg_core::decode::View<'a>) -> T,
@@ -162,7 +153,6 @@ pub(crate) fn with_root<T>(
     value
 }
 
-/// Runs `run` with a decode context over `bytes` and finishes the session.
 pub(crate) fn with_context<T>(bytes: &[u8], run: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
@@ -172,7 +162,6 @@ pub(crate) fn with_context<T>(bytes: &[u8], run: impl FnOnce(&DecodeContext<'_>)
     value
 }
 
-/// A layer with one prim body, `body`, under `def Xform "A"`.
 pub(crate) fn prim_layer(body: &str) -> String {
     format!("#usda 1.0\ndef Xform \"A\"\n{{\n{body}\n}}\n")
 }
@@ -215,7 +204,6 @@ pub(crate) fn usdc_compressed_ints(values: &[i32]) -> Vec<u8> {
     out
 }
 
-/// The export loss codes and messages of the USD write of `ir`.
 pub(crate) fn losses(ir: &CadIr) -> Vec<(String, String)> {
     UsdCodec
         .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("usda-1.0")))
@@ -231,14 +219,12 @@ pub(crate) fn has(losses: &[(String, String)], code: &str) -> bool {
     losses.iter().any(|(found, _)| found.ends_with(code))
 }
 
-/// `ir` written to USD under `target` and read back.
 pub(crate) fn round_trip(ir: &CadIr, target: &str) -> CadIr {
     decode_bytes(&encode_bytes(ir, TargetRequest::Explicit(target)))
         .ir()
         .clone()
 }
 
-/// The area of the body of `ir`.
 pub(crate) fn area(ir: &CadIr) -> f64 {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
@@ -264,10 +250,7 @@ pub(crate) fn area(ir: &CadIr) -> f64 {
         .get()
 }
 
-/// Relative agreement of a source area with its closed form.
 const RATIO: f64 = 1e-6;
-/// Agreement of a written angle knot with the end it covers, over the slack
-/// the writer adds to a parameter box.
 const KNOT_SLACK: f64 = 1e-5;
 
 /// The domain of parameter `axis` (`0` for `u`, `1` for `v`) of the one
@@ -289,9 +272,6 @@ fn angle_domain(ir: &CadIr, axis: usize) -> [f64; 2] {
     [knots[degree], knots[knots.len() - 1 - degree]]
 }
 
-/// The face is written, the source face has area `expected_area`, and read
-/// back the written surface spans `range` of parameter `axis`, with each
-/// trim curve inside it.
 #[track_caller]
 pub(crate) fn assert_written_on(ir: &CadIr, expected_area: f64, axis: usize, range: [f64; 2]) {
     let losses = losses(ir);
@@ -328,7 +308,6 @@ pub(crate) fn assert_written_on(ir: &CadIr, expected_area: f64, axis: usize, ran
     assert!(trims > 0);
 }
 
-/// The value of `name` in the solver settings of `schema`.
 pub(crate) fn solver_value(ir: &CadIr, schema: &str, name: &str) -> Option<SolverValue> {
     ir.model
         .solver_settings

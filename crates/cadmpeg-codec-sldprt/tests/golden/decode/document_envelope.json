@@ -187,21 +187,6 @@
               "value": 0
             }
           ]
-        },
-        {
-          "id": "sldprt:metadata:source_linear_unit_name#247:414",
-          "name": "source_linear_unit_name",
-          "target": {
-            "entity": {
-              "kind": "document"
-            }
-          },
-          "values": [
-            {
-              "kind": "string",
-              "value": "IN"
-            }
-          ]
         }
       ],
       "colliders": [],
@@ -483,17 +468,17 @@
           "tag": "compact_surface"
         },
         "sldprt:file:block#247": {
-          "offset": 247,
+          "offset": 0,
           "stream": "SWObjects",
           "tag": "unknown"
         },
         "sldprt:file:block#492": {
-          "offset": 492,
+          "offset": 0,
           "stream": "Units",
           "tag": "unknown"
         },
         "sldprt:file:block#8": {
-          "offset": 8,
+          "offset": 0,
           "stream": "Contents/Config-0-Partition",
           "tag": "parasolid"
         },
@@ -521,11 +506,6 @@
           "offset": 10,
           "stream": "Units",
           "tag": "SW_UnitsLinear"
-        },
-        "sldprt:metadata:source_linear_unit_name#247:414": {
-          "offset": 414,
-          "stream": "SWObjects",
-          "tag": "moLengthUserUnits_c"
         }
       }
     },

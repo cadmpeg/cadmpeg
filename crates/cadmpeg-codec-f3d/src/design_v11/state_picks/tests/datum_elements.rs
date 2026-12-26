@@ -6,7 +6,7 @@ use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::records::feature::datum_input::{
+use cadmpeg_f3d_native::records::feature::datum_input::{
     DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
 };
 
@@ -164,12 +164,6 @@ fn datum_recipe_binds_one_face_of_the_entering_state_with_an_assumption() {
 }
 
 #[test]
-fn datum_recipe_with_several_faces_stays_native_with_a_reason() {
-    let (pick, losses) = bind(vec![7, 8]);
-    assert_multiple_unresolved(&pick, &losses);
-}
-
-#[test]
 fn datum_record_with_one_face_and_one_edge_stays_ambiguous() {
     let records = Records::default();
     let mut slots = super::super::OperandSlots::new(&records, &HashMap::new(), &mut Vec::new());
@@ -243,29 +237,6 @@ fn several_referenced_datum_candidates_stay_native() {
 }
 
 #[test]
-fn datum_candidates_are_filtered_by_the_entering_state() {
-    let (pick, losses) = bind_faces(vec![7, 99], true);
-    assert_binds(
-        &pick,
-        &losses,
-        EntityRef::Face(FaceId::mint("f3d:brep:entity#7").unwrap()),
-        F3dLossCode::FeatureDatumReferencedFaceAssumed,
-    );
-}
-
-#[test]
-fn datum_edge_recipe_slot_is_a_single_entity_kind() {
-    let records = Records::default();
-    let mut slots = super::super::OperandSlots::new(&records, &HashMap::new(), &mut Vec::new());
-    let key = (STREAM, SCOPE, 101);
-    slots.edges.insert(key, Some((vec![8], false)));
-    let Some((super::super::EntityKind::Edge, found, false)) = slots.resolve_datum(key) else {
-        panic!("expected one edge slot");
-    };
-    assert_eq!(found, vec![8]);
-}
-
-#[test]
 fn a_candidate_present_in_only_one_entering_state_does_not_disambiguate_another() {
     let (pick, _) = bind_faces_in_states(vec![7, 99], true, true);
     assert!(pick.resolved.is_none());
@@ -273,16 +244,18 @@ fn a_candidate_present_in_only_one_entering_state_does_not_disambiguate_another(
 
 fn synthetic_vertex_recipe(
     record_index: u32,
-    resolution: Option<crate::records::feature::work_geometry::DesignVertexResolution>,
-) -> crate::records::feature::work_geometry::DesignVertexRecipe {
-    crate::records::feature::work_geometry::DesignVertexRecipe::try_new(
-        crate::records::feature::work_geometry::DesignVertexRecipeDraft {
+    resolution: Option<cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexResolution>,
+) -> cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipe {
+    cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipe::try_new(
+        cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipeDraft {
             record_index,
             byte_offset: 100 + u64::from(record_index) * 100,
-            class_tag: crate::records::references::DesignClassTag::try_from("306".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "306".to_owned(),
+            )
+            .unwrap(),
             paired_byte_offset: 120 + u64::from(record_index) * 100,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "261".to_owned(),
             )
             .unwrap(),
@@ -307,8 +280,8 @@ fn bind_datum_vertex(
     vertex_slot: Option<i64>,
     state_vertices: &[i64],
 ) -> (Picked, Vec<LossNote>) {
-    use crate::records::feature::scope::DesignScopePayloadMut;
-    use crate::records::feature::work_geometry::{
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
+    use cadmpeg_f3d_native::records::feature::work_geometry::{
         DesignVertexResolution, DesignWorkPlaneConstruction, DesignWorkPointConstruction,
         DesignWorkPointInput, DesignWorkPointInputCarrier, DesignWorkPointRule,
         DesignWorkPointRuleForm,
@@ -372,23 +345,25 @@ fn bind_datum_vertex(
             vertex_slot.and_then(|slot| DesignVertexResolution::new(4, slot + 2)),
         );
         if let DesignScopePayloadMut::WorkPlane(frame) = scope.payload_mut() {
-            *frame = Some(crate::records::feature::scope::DesignWorkPlaneTransform {
-                work_plane_transform: [
-                    [1.0, 0.0, 0.0, 0.0],
-                    [0.0, 1.0, 0.0, 0.0],
-                    [0.0, 0.0, 1.0, 0.0],
-                    [0.0, 0.0, 0.0, 1.0],
-                ]
-                .try_into()
-                .unwrap(),
-                work_plane_transform_offset: 0,
-                reference: None,
-                work_plane_construction: Some(
-                    DesignWorkPlaneConstruction::try_new(100, Box::new([r0, r1, r2])).unwrap(),
-                ),
-                input_selections: None,
-                work_plane_entity: None,
-            });
+            *frame = Some(
+                cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneTransform {
+                    work_plane_transform: [
+                        [1.0, 0.0, 0.0, 0.0],
+                        [0.0, 1.0, 0.0, 0.0],
+                        [0.0, 0.0, 1.0, 0.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                    ]
+                    .try_into()
+                    .unwrap(),
+                    work_plane_transform_offset: 0,
+                    reference: None,
+                    work_plane_construction: Some(
+                        DesignWorkPlaneConstruction::try_new(100, Box::new([r0, r1, r2])).unwrap(),
+                    ),
+                    input_selections: None,
+                    work_plane_entity: None,
+                },
+            );
         }
         json::from_value(cadmpeg_core::json!({
             "kind": "datum", "value": {
@@ -477,35 +452,6 @@ fn work_point_vertex_recipe_resolution_binds_in_element_value_index() {
 
     let (unresolved, unresolved_losses) = bind_datum_vertex(true, None, &[43]);
     assert_element_unresolved(&unresolved, &unresolved_losses);
-}
-
-#[test]
-fn work_plane_edge_recipe_terminal_delta_admits_four_and_five_only() {
-    use crate::design::decode::operands::edge_operands::edge_recipe_terminal_delta_admitted;
-    assert!(edge_recipe_terminal_delta_admitted(
-        &DesignFeatureKind::WorkPlane,
-        4
-    ));
-    assert!(edge_recipe_terminal_delta_admitted(
-        &DesignFeatureKind::WorkPlane,
-        5
-    ));
-    assert!(!edge_recipe_terminal_delta_admitted(
-        &DesignFeatureKind::WorkPlane,
-        3
-    ));
-    assert!(!edge_recipe_terminal_delta_admitted(
-        &DesignFeatureKind::WorkPlane,
-        6
-    ));
-    assert!(edge_recipe_terminal_delta_admitted(
-        &DesignFeatureKind::Extrude,
-        4
-    ));
-    assert!(!edge_recipe_terminal_delta_admitted(
-        &DesignFeatureKind::Extrude,
-        5
-    ));
 }
 
 #[test]

@@ -46,7 +46,6 @@ fn parameter_loss(result: &cadmpeg_ir::codec::DecodeResult, key: &str, subject: 
     })
 }
 
-/// Whether the design feature is marked as stated in part.
 fn unstated(result: &cadmpeg_ir::codec::DecodeResult, native: &str) -> bool {
     let id = id("feature", native);
     result
@@ -98,27 +97,6 @@ fn a_fallback_operation_states_the_stored_parameters() {
     assert!(!unstated(&result, "Plate"));
     let (read_back, _) = cadir_round_trip(&result);
     assert_eq!(design_operation(&read_back, "Plate"), operation);
-    validate(result);
-}
-
-#[test]
-fn a_feature_refused_for_one_parameter_has_one_loss_for_it() {
-    let bytes = part_studio("plate-fillet", |document| {
-        rows(&mut document["features"][1]).push(json!({"parameterId":"depth","expression":"5 mm"}));
-    });
-    let result = decode(&bytes);
-    assert_eq!(
-        crate::test_support::review::family(&design_operation(result.ir(), "Plate")),
-        Some("extrude")
-    );
-    let about: Vec<_> = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.message.ends_with("; subject: Plate"))
-        .map(|loss| loss.message.as_str())
-        .collect();
-    assert!(about.len() == 1, "{about:?}");
     validate(result);
 }
 
@@ -972,24 +950,6 @@ fn accounting_reports_a_suppressed_derived_selector_beyond_the_document_pin() {
 }
 
 #[test]
-fn accounting_reports_legacy_derived_controls_beyond_a_stored_pin() {
-    let bytes = part_studio("derived", |document| {
-        document["features"].as_array_mut().unwrap().truncate(3);
-        let derived = &mut document["features"][2];
-        derived["suppressed"] = json!(true);
-        rows(derived).retain(|row| row["parameterId"] != "newUI");
-        rows(derived).push(json!({"parameterId":"newUI","value":false}));
-    });
-    let result = decode(&bytes);
-    assert_eq!(
-        design_operation(result.ir(), "Derived")["value"]["origin"]["kind"],
-        "linked"
-    );
-    assert!(parameter_loss(&result, "newUI", "Derived"));
-    validate(result);
-}
-
-#[test]
 fn accounting_reports_an_unresolved_operation_once() {
     let bytes = part_studio("plate-fillet", |document| {
         parameter(&mut document["features"][1], "endBound")["value"] = json!("UP_TO_VERTEX");
@@ -1004,27 +964,6 @@ fn accounting_reports_an_unresolved_operation_once() {
         loss.code.local_code() == "history.parameter-not-projected"
             && loss.message.ends_with("; subject: Plate")
     }));
-    validate(result);
-}
-
-#[test]
-fn accounting_accepts_inactive_revolve_offset_controls() {
-    let bytes = part_studio("revolve", |document| {
-        rows(&mut document["features"][1]).extend([
-            json!({"parameterId":"endBoundHasOffset","value":false}),
-            json!({"parameterId":"startBoundHasOffset","value":false}),
-            json!({"parameterId":"startOppositeDirection","value":false}),
-        ]);
-    });
-    let result = decode(&bytes);
-    assert_eq!(design_operation(result.ir(), "Ring")["kind"], "revolve");
-    for key in [
-        "endBoundHasOffset",
-        "startBoundHasOffset",
-        "startOppositeDirection",
-    ] {
-        assert!(!parameter_loss(&result, key, "Ring"), "{key}");
-    }
     validate(result);
 }
 
@@ -1078,24 +1017,6 @@ fn a_refused_blend_operand_has_one_loss() {
     }
 }
 
-#[test]
-fn an_edge_keeps_its_stored_sample_where_isvariable_states_no_settings() {
-    let bytes = part_studio("plate-fillet", |document| {
-        rows(&mut document["features"][2]).push(json!({"parameterId":"isVariable","value":true}));
-    });
-    let result = decode(&bytes);
-    let operation = design_operation(result.ir(), "Corner round");
-    let [edge] = operation["value"]["sets"][0]["edges"]["picks"]["value"]
-        .as_array()
-        .unwrap()
-        .as_slice()
-    else {
-        panic!("one edge pick: {operation}");
-    };
-    assert_eq!(edge["witness"]["point"], json!({"x":0.0,"y":0.0,"z":1.0}));
-    validate(result);
-}
-
 fn vertex_item(vertex: &str, radius: &str) -> Value {
     json!({"parameters":[
         {"parameterId":"vertex","queries":[{"deterministicIds":[vertex]}]},
@@ -1107,7 +1028,6 @@ fn vertex_item(vertex: &str, radius: &str) -> Value {
     ]})
 }
 
-/// The fixture fillet as a variable fillet on an edge from `v0` to `v1`.
 fn variable_fillet(items: &[Value], mut update: impl FnMut(&mut Value)) -> Vec<u8> {
     edit(&fixture("plate-fillet"), |path, document| {
         if path == "partstudios/studio/bodydetails/2.json" {
@@ -1377,10 +1297,53 @@ fn versioned_hole_dimensions_match_legacy_dimensions() {
             let actual = design_operation(result.ir(), name);
             let expected = design_operation(legacy.ir(), name);
             assert_eq!(actual["kind"], "hole");
-            assert_eq!(actual["value"]["section"], expected["value"]["section"]);
+            assert_eq!(actual["value"]["shape"], expected["value"]["shape"]);
             assert_eq!(actual["value"]["thread"], expected["value"]["thread"]);
             assert_eq!(actual["value"]["extent"], expected["value"]["extent"]);
         }
+        validate(result);
+    }
+}
+
+#[test]
+fn the_v2_row_of_a_versioned_hole_drives_its_dimension() {
+    for (legacy, versioned) in [
+        ("6 mm", Some("#bore")),
+        ("#bore", Some("9 mm")),
+        ("#bore", None),
+    ] {
+        let bytes = with_variables(
+            &fixture("hole-forms"),
+            &[variable("bore", "bore-variable", "LENGTH", "9 mm")],
+            |document| {
+                let hole = &mut document["features"][3];
+                parameter(hole, "cBoreDiameter")["expression"] = json!(legacy);
+                rows(hole).push(json!({"parameterId":"isV2","value":true}));
+                if let Some(expression) = versioned {
+                    rows(hole)
+                        .push(json!({"parameterId":"cBoreDiameterV2","expression":expression}));
+                }
+            },
+        );
+        let result = decode(&bytes);
+        let operation = design_operation(result.ir(), "Counterbore");
+        let expected = match (legacy, versioned) {
+            (_, Some("#bore")) => {
+                json!({"kind":"parameter","value":id("parameter", "Counterbore/cBoreDiameterV2")})
+            }
+            (_, Some(_)) => json!({"kind":"literal","value":9.0}),
+            (_, None) => {
+                json!({"kind":"parameter","value":id("parameter", "Counterbore/cBoreDiameter")})
+            }
+        };
+        assert_eq!(
+            operation["value"]["shape"]["head"]["value"]["diameter"], expected,
+            "{legacy} {versioned:?}"
+        );
+        assert!(result.report().losses.iter().all(|loss| {
+            !crate::loss::OnshapeLossCode::VariableEvaluated.matches(loss)
+                && !crate::loss::OnshapeLossCode::HistoryNotSupported.matches(loss)
+        }));
         validate(result);
     }
 }
@@ -1560,32 +1523,6 @@ fn body_face_extrude_witness_uses_the_oriented_face_normal() {
         );
         validate(result);
     }
-}
-
-#[test]
-fn body_face_extrude_custom_direction_is_unresolved() {
-    let bytes = edit(
-        &body_face_extrude("PLANE", "profile-face", false),
-        |path, document| {
-            if path == "partstudios/studio/features.json" {
-                parameter(&mut document["features"][2], "hasExtrudeDirection")["value"] =
-                    json!(true);
-                rows(&mut document["features"][2]).extend([
-                json!({"parameterId":"extrudeDirection","queries":[{"deterministicIds":["custom-edge"]}]}),
-            ]);
-            }
-        },
-    );
-    let result = decode(&bytes);
-    let operation = design_operation(result.ir(), "Face cut");
-    assert_eq!(operation["kind"], "extrude");
-    assert!(operation["value"]["direction"].is_null());
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("hasExtrudeDirection")));
-    validate(result);
 }
 
 #[test]

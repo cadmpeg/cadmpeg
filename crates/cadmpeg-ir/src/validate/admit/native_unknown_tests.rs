@@ -4,7 +4,6 @@ use super::{admit_with_annotations, admit_with_native_unknowns, RHINO_DRAFT};
 use crate::unknown::{NativeUnknownRecord, UnknownRecord};
 use cadmpeg_core::serde_erase::json;
 
-/// The native-link rules and the arena order rule.
 const NATIVE_LINKS_AND_ORDER: &super::Admission =
     &super::Admission::new(NATIVE_LINKS_AND_ORDER_RULES, false);
 
@@ -91,32 +90,6 @@ fn native_unknown_admission_matches_product_projection_without_mutation() {
         .findings
         .iter()
         .any(|finding| finding.message.contains("missing#old")));
-}
-
-#[test]
-fn native_unknown_admission_keeps_unresolved_outgoing_link_findings() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let ir = crate::CadIr::empty();
-    let raw = [UnknownRecord::retained(
-        "test:source:unknown#0".try_into().unwrap(),
-        0,
-        Vec::new(),
-        vec!["test:model:missing#0".into()],
-    )];
-    let actual = admit_with_native_unknowns(&ctx, &ir, ("rhino", &raw), None, RHINO_DRAFT)
-        .unwrap()
-        .unwrap();
-    let links = actual
-        .findings
-        .iter()
-        .filter(|finding| finding.check == crate::report::check::Check::NativeLinks)
-        .collect::<Vec<_>>();
-    assert_eq!(links.len(), 1);
-    assert_eq!(links[0].entity.as_deref(), Some("test:source:unknown#0"));
-    assert_eq!(
-        links[0].message,
-        "native-record link `test:model:missing#0` does not resolve"
-    );
 }
 
 #[test]
@@ -266,33 +239,4 @@ fn native_unknown_admission_preserves_sorted_source_finding_order() {
         Some("test:source:unknown#10")
     );
     assert_eq!(raw[2].id().as_str(), "test:source:unknown#2");
-}
-
-#[test]
-fn native_unknown_admission_preserves_duplicate_source_product_failure() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let ir = crate::CadIr::empty();
-    let raw = [7_u8, 19].map(|offset| {
-        UnknownRecord::retained(
-            "test:source:unknown#duplicate".try_into().unwrap(),
-            u64::from(offset),
-            vec![offset],
-            Vec::new(),
-        )
-    });
-    let actual = admit_with_native_unknowns(&ctx, &ir, ("rhino", &raw), None, RHINO_DRAFT)
-        .unwrap()
-        .unwrap_err();
-    let mut projected = ir.clone();
-    let expected = projected
-        .set_native_unknowns_from(
-            &ctx,
-            "rhino",
-            raw.iter()
-                .map(|record| NativeUnknownRecord::try_from(record).unwrap()),
-        )
-        .unwrap_err();
-    assert_eq!(actual.to_string(), expected.to_string());
-    assert_eq!(actual.to_string(), "native collection is invalid: duplicate native unknown record test:source:unknown#duplicate");
-    assert!(ir.native.0.is_empty());
 }

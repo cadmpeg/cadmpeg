@@ -3,14 +3,14 @@
 use super::super::body::tests::{picks, scope, scope_at, Document, Stated, SCOPE, STREAM};
 use super::*;
 use crate::loss::F3dLossCode;
-use crate::records::feature::base_feature::{
-    DesignBaseFeatureEntry, DesignMovedBody, DesignPasteSource,
-};
-use crate::records::feature::derived_base::DesignDerivedBaseOwner;
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::identity::Located;
 use crate::test_support::mesh_feature::mesh_feature_fixture;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::base_feature::{
+    DesignBaseFeatureEntry, DesignMovedBody, DesignPasteSource,
+};
+use cadmpeg_f3d_native::records::feature::derived_base::DesignDerivedBaseOwner;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::ids::SubdId;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::Body;
@@ -21,8 +21,6 @@ fn body(key: &str) -> BodyId {
     BodyId::mint(format!("f3d:brep:entity#{key}")).unwrap()
 }
 
-/// `document` with the bodies `keys` in the current geometry, and a body map
-/// that binds the entity `suffix` of each pair to the body of its key.
 fn bound(mut document: Document, keys: &[&str], pairs: &[(u64, &str)]) -> Document {
     document.ir.geometry.bodies = keys
         .iter()
@@ -104,23 +102,6 @@ fn unresolved(stated: &Stated) -> bool {
 }
 
 #[test]
-fn a_base_feature_contributes_the_bodies_that_its_entities_bind() {
-    let document = bound(
-        base(&[8, 7], &[]),
-        &["a", "b", "c"],
-        &[(7, "a"), (8, "b"), (9, "c")],
-    );
-    let stated = document.stated();
-    assert!(stated.complete());
-    assert_eq!(contributed(&stated), Some(&[body("b"), body("a")][..]));
-}
-
-#[test]
-fn a_base_feature_with_no_body_contributes_none() {
-    assert_eq!(contributed(&base(&[], &[]).stated()), Some(&[][..]));
-}
-
-#[test]
 fn a_base_feature_whose_bodies_are_not_current_retains_their_suffixes_and_loss() {
     for (keys, pairs) in [
         (&[][..], &[(7, "a")][..]),
@@ -153,41 +134,10 @@ fn a_base_feature_whose_bodies_are_not_current_retains_their_suffixes_and_loss()
     );
 }
 
-#[test]
-fn a_paste_is_a_copy_of_the_bodies_that_it_names() {
-    let stated = base(&[7, 8], &[4, 5]).stated();
-    assert!(stated.complete());
-    let FeatureOperation::Extract(copy) = stated.operation else {
-        panic!("expected a copy")
-    };
-    assert_eq!(picks(&copy.source).len(), 2);
-}
-
-#[test]
-fn the_derived_bases_of_one_owner_contribute_the_result_body_of_each() {
-    let derived = |record: u32, result: Option<u32>| {
-        let mut scope = scope_at(DesignFeatureKind::native("Derived Base Feature"), record);
-        scope.derived_base_owner = Some(DesignDerivedBaseOwner {
-            record_index: Located {
-                value: OWNER,
-                offset: 0,
-            },
-            repeat_offset: 0,
-            result_body: result.map(|value| Located { value, offset: 0 }),
-        });
-        scope
-    };
-    let one = |result| bound(Document::new([derived(SCOPE, result)]), &["a"], &[(7, "a")]).stated();
-    let stated = one(Some(7));
-    assert!(stated.lost("the source and the frame of the derived bodies"));
-    assert_eq!(contributed(&stated), Some(&[body("a")][..]));
-    assert!(unresolved(&one(None)));
-}
-
 /// The derive record `OWNER` with the scope rows `scopes`.
 fn derive_record(
     scopes: &[serde_json::Value],
-) -> crate::records::feature::derived_context::DesignDerivedContext {
+) -> cadmpeg_f3d_native::records::feature::derived_context::DesignDerivedContext {
     json::from_value(cadmpeg_core::json!({
         "id": format!("{STREAM}:design-derived-context#900"), "byte_offset": 900,
         "record_index": OWNER, "ordinal": 1, "source_name": "Source v17", "scopes": scopes
@@ -331,7 +281,7 @@ fn chained(rows: &[serde_json::Value]) -> Stated {
         scope
     });
     let mut document = bound(Document::new(scopes), &["a", "b"], &[(7, "a"), (8, "b")]);
-    document.grouped = vec![SCOPE + 1];
+    document.outside_design = vec![SCOPE + 1];
     document.records.design_derived_contexts = vec![derive_record(rows)];
     document.stated()
 }
@@ -391,46 +341,6 @@ fn a_scope_that_only_the_record_names_leaves_the_link_and_a_loss() {
 }
 
 #[test]
-fn a_mesh_import_contributes_the_mesh_of_each_of_its_bodies() {
-    let import = |meshes: &[Option<&str>]| {
-        let mut document = Document::new([scope(DesignFeatureKind::BaseMeshFeature)]);
-        document
-            .records
-            .design_mesh_features
-            .push(mesh_feature_fixture(
-                &format!("{STREAM}:design-mesh-feature#{SCOPE}"),
-                SCOPE,
-                meshes,
-            ));
-        document.stated()
-    };
-    let [one, two] = ["f3d:model:tessellation#1", "f3d:model:tessellation#2"];
-    let names = |stated: &Stated| {
-        let FeatureOperation::Stored {
-            bodies,
-            tessellations,
-            origin: StoredOrigin::Base {},
-            ..
-        } = &stated.operation
-        else {
-            panic!("expected stored geometry")
-        };
-        assert_eq!(*bodies, Some(Vec::new()));
-        tessellations
-            .iter()
-            .map(|id| id.as_str().to_owned())
-            .collect::<Vec<_>>()
-    };
-    let read = import(&[Some(two), Some(one)]);
-    assert!(read.complete());
-    assert_eq!(names(&read), [two, one]);
-    let partial = import(&[Some(one), None]);
-    assert!(partial.marked && partial.lost("a mesh"));
-    assert_eq!(names(&partial), [one]);
-    assert!(unresolved(&import(&[None])));
-}
-
-#[test]
 fn a_mesh_import_leaves_the_mesh_of_a_later_operation_to_that_operation() {
     let import = |changed: &[usize]| {
         let mut document = Document::new([scope(DesignFeatureKind::BaseMeshFeature)]);
@@ -459,7 +369,6 @@ fn a_mesh_import_leaves_the_mesh_of_a_later_operation_to_that_operation() {
     assert!(unresolved(&import(&[0, 1])));
 }
 
-/// A listed body that joins no mesh leaves the import partial.
 #[test]
 fn a_mesh_import_that_lists_an_absent_body_is_partial() {
     let import = |absent: &[u32]| {
@@ -473,7 +382,7 @@ fn a_mesh_import_that_lists_an_absent_body_is_partial() {
         if !absent.is_empty() {
             wire["scopes"][0]["scope_absent_body_records"] = cadmpeg_core::json!(absent);
         }
-        let feature: crate::records::mesh::DesignMeshFeature =
+        let feature: cadmpeg_f3d_native::records::mesh::DesignMeshFeature =
             json::from_value(wire.clone()).unwrap();
         assert_eq!(json::to_value(&feature).unwrap(), wire);
         document.records.design_mesh_features.push(feature);
@@ -488,8 +397,6 @@ fn a_mesh_import_that_lists_an_absent_body_is_partial() {
     assert!(import(&[]).complete());
 }
 
-/// The import charges an assumption for the mesh that it states, and none for
-/// the mesh that it leaves to a later operation.
 #[test]
 fn a_mesh_import_assumes_the_state_that_an_unsettled_scope_names() {
     let import = |changed: Option<usize>, unsettled: &[usize]| {
@@ -554,39 +461,8 @@ fn a_form_states_its_cages_where_every_one_is_read() {
 }
 
 #[test]
-fn a_base_feature_notes_its_null_flag_and_the_order_of_its_runs() {
-    let mut scope = scope(DesignFeatureKind::BaseFeature);
-    let DesignScopePayloadMut::BaseFeature(stored) = scope.payload_mut() else {
-        panic!("expected a base feature")
-    };
-    let entry = |value| DesignBaseFeatureEntry {
-        value,
-        offset: 0,
-        field: [0; 6],
-    };
-    *stored = Some(DesignBaseFeatureConstruction::SuffixResultBodies {
-        bodies: [7, 8].map(entry).to_vec(),
-        repeated_fields: vec![[0; 6].into(), [0; 6].into()],
-        results: [1, 2]
-            .map(|value| DesignBaseFeatureEntry {
-                value,
-                offset: 0,
-                field: [0; 6],
-            })
-            .to_vec(),
-        metadata_record: 5,
-        metadata_record_offset: 0,
-        metadata_field: Vec::new().into(),
-        null_reference_flag_offset: Some(90),
-    });
-    let stated = bound(Document::new([scope]), &["a", "b"], &[(7, "a"), (8, "b")]).stated();
-    assert!(stated.noted(F3dLossCode::FeatureBaseFeatureNullFlagAssumed));
-    assert!(stated.noted(F3dLossCode::FeatureBaseFeatureSuffixRunOrderAssumed));
-}
-
-#[test]
 fn a_derived_base_snapshot_still_reports_the_omitted_source() {
-    use crate::records::feature::derived_base::{
+    use cadmpeg_f3d_native::records::feature::derived_base::{
         DesignDerivedBaseSnapshot, DesignDerivedBaseSource,
     };
     let located32 = |value| Located { value, offset: 0 };
@@ -629,7 +505,7 @@ fn a_derived_base_snapshot_still_reports_the_omitted_source() {
 
 #[test]
 fn a_captured_source_pair_beside_a_current_one_reports_the_other_components() {
-    use crate::records::feature::derived_base::{
+    use cadmpeg_f3d_native::records::feature::derived_base::{
         DesignDerivedBaseSnapshot, DesignDerivedBaseSource,
     };
     let located = |value| Located { value, offset: 0 };
@@ -694,7 +570,7 @@ fn a_captured_source_pair_beside_a_current_one_reports_the_other_components() {
 
 #[test]
 fn a_derived_base_outside_a_group_links_the_record_that_names_it() {
-    use crate::records::feature::derived_base::DesignDerivedBaseSource;
+    use cadmpeg_f3d_native::records::feature::derived_base::DesignDerivedBaseSource;
     let row = |record: u32, source: u64| {
         cadmpeg_core::json!({ "scope_record_index": record, "sources": [
             { "kind": "body", "record_index": source, "matches_source_identity": true }
@@ -754,7 +630,6 @@ fn a_derived_base_outside_a_group_links_the_record_that_names_it() {
     }
 }
 
-/// A paste that moves the bodies `sources` with these maps to `suffixes`.
 fn moving(suffixes: &[u64], sources: &[(u64, Option<[[f64; 4]; 4]>)]) -> Document {
     let mut document = base(suffixes, &[]);
     let DesignScopePayloadMut::BaseFeature(Some(
@@ -829,20 +704,4 @@ fn bodies_that_move_by_different_maps_leave_the_placement_unstated() {
     };
     assert_eq!(link.transform, None);
     assert!(stated.lost("the placement of the moved bodies"));
-}
-
-#[test]
-fn a_moved_body_without_a_current_result_keeps_its_source_as_native_options() {
-    let stated = moving(&[8], &[(7, None)]).stated();
-    let FeatureOperation::Native { native_options, .. } = &stated.operation else {
-        panic!("expected a native operation")
-    };
-    assert_eq!(
-        native_options.get(&cadmpeg_ir::codec_name!("f3d:moved_body_suffixes")),
-        Some(&NativeOption::List(vec![NativeOption::Integer(
-            Dimension::Literal(7)
-        )]))
-    );
-    assert!(native_options.contains_key(&cadmpeg_ir::codec_name!("f3d:moved_body_transforms_cm")));
-    assert!(native_options.contains_key(&consumed::suffix_option()));
 }

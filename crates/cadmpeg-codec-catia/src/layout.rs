@@ -32,6 +32,34 @@ pub(crate) mod outer_header {
     pub(crate) const FILL_FF: usize = 16;
 }
 
+/// Byte offsets for the `preview_stream_prefix` record.
+///
+/// Spec §3.3. Record length 4 B.
+///
+/// ```text
+/// Four-byte prefix preceding a JPEG preview in the outer `CATPreview` stream.
+/// ```
+pub(crate) mod preview_stream_prefix {
+    /// Stated value of `reserved` (`bytes[4]`). Spec §3.3.
+    pub(crate) const RESERVED_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
+}
+
+/// Byte offsets for the `property_sets_header` record.
+///
+/// Spec §3.3. Record length 7 B.
+///
+/// ```text
+/// Header of an outer `CATPropertySets` stream. `byte_order` selects little-endian (`01 01 00`) or big-endian (`00 00 01`) encoding for `set_count` and every multi-byte integer in the stream.
+/// ```
+pub(crate) mod property_sets_header {
+    /// Record length in bytes. Spec §3.3.
+    pub(crate) const LEN: usize = 7;
+    /// Offset of `byte_order` (`bytes[3]`). Spec §3.3.
+    pub(crate) const BYTE_ORDER: usize = 0;
+    /// Offset of `set_count` (`u32`, endianness unstated). Spec §3.3.
+    pub(crate) const SET_COUNT: usize = 3;
+}
+
 /// Byte offsets for the `inner_header` record.
 ///
 /// Spec §3.2. Record length 16 B.
@@ -1417,14 +1445,6 @@ pub(crate) mod consolidated_vertex_wide_roster {
     pub(crate) const TERMINAL_VALUE: u8 = 0;
 }
 
-/// Byte offsets for the `sheet_plane_implicit_v_payload` record.
-///
-/// Spec §6.4. Record length 74 B.
-pub(crate) mod sheet_plane_implicit_v_payload {
-    /// Record length in bytes. Spec §6.4.
-    pub(crate) const LEN: usize = 74;
-}
-
 /// Byte offsets for the `sheet_plane_explicit_v_a0_payload` record.
 ///
 /// Spec §6.4. Record length 82 B.
@@ -1553,6 +1573,20 @@ pub(crate) mod mds_line_symbol {
     pub(crate) const END: usize = 71;
 }
 
+/// Byte offsets for the `compact_definition_prefix_header` record.
+///
+/// Spec §7.3.2. Record length 2 B.
+///
+/// ```text
+/// First two bytes of a compact `7C06` definition prefix before the class and second field tokens.
+/// ```
+pub(crate) mod compact_definition_prefix_header {
+    /// Record length in bytes. Spec §7.3.2.
+    pub(crate) const LEN: usize = 2;
+    /// Offset of `flags` (`u8`). Spec §7.3.2.
+    pub(crate) const FLAGS: usize = 1;
+}
+
 /// Byte offsets for the `b2_unbounded_bitmask_plane_header` record.
 ///
 /// Spec §6.5. Record length 3 B.
@@ -1577,23 +1611,6 @@ pub(crate) mod b2_axis_mask_cylinder_header {
     pub(crate) const LEN: usize = 25;
     /// Offset of `zero_mask` (`u8`). Spec §5.11.
     pub(crate) const ZERO_MASK: usize = 24;
-}
-
-/// Byte offsets for the `constraint_type_name` record.
-///
-/// Spec §3.7.7. Record length 18 B.
-///
-/// ```text
-/// The record is the name of a stored identity (section 7.3.4).
-/// ```
-pub(crate) mod constraint_type_name {
-    /// Record length in bytes. Spec §3.7.7.
-    pub(crate) const LEN: usize = 18;
-    /// Stated value of `prefix` (`bytes[16]`). Spec §3.7.7.
-    pub(crate) const PREFIX_VALUE: [u8; 16] = [
-        0x02, 0x10, 0x80, 0x94, 0x19, 0xd2, 0x00, 0x00, 0x42, 0x8a, 0x37, 0x80, 0xbb, 0x56, 0x00,
-        0x04,
-    ];
 }
 
 /// Byte offsets for the `connector_proxy_point` record.
@@ -1674,6 +1691,24 @@ pub(crate) mod stored_identity_time {
     ];
     /// Offset of `time` (`u32`, little-endian). Spec §7.3.4.
     pub(crate) const TIME: usize = 12;
+}
+
+/// Byte offsets for the `stored_identity_prefixed_name` record.
+///
+/// Spec §7.3.4. Record length 18 B.
+///
+/// ```text
+/// The record is the name of a stored identity (section 7.3.4).
+/// ```
+pub(crate) mod stored_identity_prefixed_name {
+    /// Record length in bytes. Spec §7.3.4.
+    pub(crate) const LEN: usize = 18;
+    /// Stated value of `opening` (`bytes[2]`). Spec §7.3.4.
+    pub(crate) const OPENING_VALUE: [u8; 2] = [0x02, 0x10];
+    /// Offset of `prefix` (`bytes[12]`). Spec §7.3.4.
+    pub(crate) const PREFIX: usize = 2;
+    /// Offset of `number` (`u32`, big-endian). Spec §7.3.4.
+    pub(crate) const NUMBER: usize = 14;
 }
 
 /// Byte offsets for the `naming_report_row` record.

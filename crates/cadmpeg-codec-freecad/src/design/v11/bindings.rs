@@ -1,19 +1,178 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The `ExpressionEngine` entries whose target no design parameter holds.
+//! The `ExpressionEngine` entries whose target no design parameter holds or no
+//! feature reads, the hand of a helix whose `LeftHanded` property an expression
+//! binds, and the suppression that an expression binds.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
+use cadmpeg_ir::design::expr::{self, Expression, Neutral};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ops::sketch::Sketch;
+use cadmpeg_ir::design::parameter::{
+    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+};
+use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::design::stored::StoredParameter;
+use crate::design::feature::ReadFeature;
+use crate::design::operation::ReadOperation;
+use crate::design::stored::{StoredParameter, StoredValue};
 use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, PropertyRecord};
 
-/// The loss of each object with a binding that no parameter of `parameters`
-/// holds, by the object, naming each such path and its expression. A joint's
-/// entries and a sketch's `AttachmentOffset` entries are charged where those
-/// are projected, and a Body's enumeration entries as its configuration
-/// tables. The bindings of a manufacturing object are not known here.
+pub(super) const LEFT_HANDED: &str = "LeftHanded";
+
+pub(super) fn hand(flag: &ParameterId) -> Option<ParameterId> {
+    ParameterId::mint(format!("{}:hand", flag.as_str())).ok()
+}
+
+/// Adds the hand parameter of each helical sweep's Boolean `LeftHanded`
+/// parameter: a text, `left` or `right`, whose expression reads the Boolean. A
+/// hand takes a text (§5.14), so the parameter is not the source's own.
+pub(super) fn append_hands(
+    parameters: &mut Vec<DesignParameter>,
+    read: &BTreeMap<&FeatureId, &ReadFeature>,
+) {
+    let hands = parameters
+        .iter()
+        .filter_map(|flag| {
+            let Some(ParameterValue::Boolean(left)) = flag.value else {
+                return None;
+            };
+            let Some(ParameterOwner::Feature(owner)) = &flag.owner else {
+                return None;
+            };
+            if flag.name.as_ref()?.as_str() != LEFT_HANDED
+                || !matches!(read.get(owner)?.operation, ReadOperation::HelicalSweep(_))
+            {
+                return None;
+            }
+            let reference = ParameterRef {
+                target: RefTarget::Parameter(flag.id.clone()),
+                through: None,
+            };
+            let tree = expr::parse("if($0, \"left\", \"right\")", &[reference], &[]).ok()?;
+            Some(DesignParameter {
+                id: hand(&flag.id)?,
+                position: None,
+                name: NonBlankString::new(format!("{LEFT_HANDED}.hand")),
+                kind: Some(ValueKind::Text),
+                definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(tree))),
+                value: Some(ParameterValue::Text(
+                    if left { "left" } else { "right" }.to_owned(),
+                )),
+                ..flag.clone()
+            })
+        })
+        .collect::<Vec<_>>();
+    parameters.extend(hands);
+    parameters.sort_by(|a, b| a.id.cmp(&b.id));
+}
+
+pub(super) fn bind_suppression(features: &mut [Feature], parameters: &[DesignParameter]) {
+    let flags = parameters
+        .iter()
+        .filter_map(|parameter| {
+            let (Some(ParameterOwner::Feature(owner)), Some(ParameterValue::Boolean(value))) =
+                (&parameter.owner, &parameter.value)
+            else {
+                return None;
+            };
+            (parameter.name.as_ref()?.as_str() == "Suppressed")
+                .then_some((owner, (*value, &parameter.id)))
+        })
+        .collect::<BTreeMap<_, _>>();
+    for feature in features {
+        let Some(Dimension::Literal(stated)) = feature.suppressed else {
+            continue;
+        };
+        if let Some((_, id)) = flags.get(&feature.id).filter(|(value, _)| *value == stated) {
+            feature.suppressed = Some(Dimension::Parameter((*id).clone()));
+        }
+    }
+}
+
+pub(super) fn charge_unread_flags(
+    stored: &[StoredParameter],
+    parameters: &[DesignParameter],
+    features: &[Feature],
+    sketches: &[Sketch],
+    properties: &[PropertyRecord],
+    losses: &mut Vec<LossNote>,
+) {
+    let dynamic_properties = properties
+        .iter()
+        .filter(|property| {
+            matches!(
+                property.body,
+                crate::native::PropertyBody::Persisted {
+                    dynamic: Some(_),
+                    ..
+                }
+            )
+        })
+        .map(|property| property.id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    let held = parameters
+        .iter()
+        .map(|parameter| (&parameter.id, &parameter.owner))
+        .collect::<BTreeMap<_, _>>();
+    let mut flags = BTreeMap::<&FeatureId, Vec<&StoredParameter>>::new();
+    for parameter in stored {
+        if parameter
+            .native_ref
+            .as_deref()
+            .is_some_and(|id| dynamic_properties.contains(id))
+        {
+            continue;
+        }
+        let (Some(owner), Some(object), Some(StoredValue::Boolean(_))) =
+            (held.get(&parameter.id), &parameter.owner, &parameter.value)
+        else {
+            continue;
+        };
+        let owner = match owner {
+            Some(ParameterOwner::Feature(feature)) => feature,
+            _ => object,
+        };
+        flags.entry(owner).or_default().push(parameter);
+    }
+    for (owner, flags) in flags {
+        let feature = features.iter().find(|feature| feature.id == *owner);
+        let sketch = feature.and_then(|feature| match &feature.definition.operation {
+            FeatureOperation::Sketch(id) => sketches.iter().find(|sketch| sketch.id == *id),
+            _ => None,
+        });
+        let stated = [
+            feature.and_then(|feature| json::to_string(feature).ok()),
+            sketch.and_then(|sketch| json::to_string(sketch).ok()),
+        ];
+        let reads = |id: &ParameterId| {
+            json::to_string(id)
+                .is_ok_and(|id| stated.iter().flatten().any(|text| text.contains(&id)))
+        };
+        for flag in flags {
+            if reads(&flag.id) || hand(&flag.id).is_some_and(|hand| reads(&hand)) {
+                continue;
+            }
+            let subject = if value(flag, "expression_native_ref").is_some() {
+                format!("the binding {} = {}", flag.name, flag.expression)
+            } else {
+                format!("the property {}", flag.name)
+            };
+            losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
+                "feature {owner}: {subject} has no place in the design operation; the parameter {} \
+                 holds it and the feature keeps the stored value",
+                flag.id
+            )));
+        }
+    }
+}
+
 pub(super) fn unheld(
     parameters: [&[StoredParameter]; 2],
     objects: &[ObjectRecord],
@@ -77,8 +236,6 @@ pub(super) fn unheld(
     losses
 }
 
-/// Whether `parameter` is the target that `path` binds: the property or
-/// component it is named by, or its sketch constraint by name or by index.
 fn holds(parameter: &StoredParameter, path: &str) -> bool {
     let plain = path.strip_prefix('.').unwrap_or(path);
     parameter.name == plain
@@ -95,3 +252,6 @@ fn value<'a>(parameter: &'a StoredParameter, key: &str) -> Option<&'a str> {
         .find(|(name, _)| name.as_str() == key)
         .map(|(_, value)| value.as_str())
 }
+
+#[cfg(test)]
+mod tests;

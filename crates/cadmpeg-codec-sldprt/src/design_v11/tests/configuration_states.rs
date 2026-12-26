@@ -5,14 +5,10 @@ use super::*;
 use crate::loss::SldprtLossCode;
 use crate::test_support::history::with_history;
 
-/// The losses of a part whose configuration `Long` has no partition, with
-/// `swConfigurationNeedsUpdate` set to `needs_update`.
 fn without_partition(needs_update: &str) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
     with_damaged(needs_update, None)
 }
 
-/// The losses of the part [`without_partition`] gives, with `damaged` added
-/// to the source and its last byte changed after the envelope is built.
 fn with_damaged(
     needs_update: &str,
     damaged: Option<&[u8]>,
@@ -195,6 +191,40 @@ fn a_configuration_without_a_partition_or_a_flag_charges_a_loss_naming_it() {
     };
     assert!(message.contains("\"Long\""), "{message}");
     assert!(!message.contains("stale"), "{message}");
+}
+
+#[test]
+fn a_configuration_that_shares_a_current_body_keeps_its_geometry_and_charges_a_loss() {
+    let (ir, _) = without_partition("NO");
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let histories = &native.feature_histories;
+    let current = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect::<Vec<_>>();
+    assert!(!current.is_empty());
+    let mut stored = crate::design_read::configurations::read(histories).unwrap();
+    let long = stored
+        .iter_mut()
+        .find(|configuration| configuration.name.as_deref() == Some("Long"))
+        .unwrap();
+    long.bodies = Some(current.clone().try_into().unwrap());
+    let mut losses = Vec::new();
+    let retired =
+        super::super::states::retired_records(&ir, &stored, histories, &current, &mut losses)
+            .unwrap();
+    assert!(retired.is_empty(), "{retired:?}");
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(loss.code, SldprtLossCode::ConfigStateUnstated.kind());
+    assert!(
+        loss.message.contains(current[0].as_str()),
+        "{}",
+        loss.message
+    );
 }
 
 #[test]

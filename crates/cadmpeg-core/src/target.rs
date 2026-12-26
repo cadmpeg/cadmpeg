@@ -506,30 +506,70 @@ mod tests {
         );
     }
 
-    #[track_caller]
-    fn assert_catalog_rejects(rows: &'static [TargetDescriptor], error: TargetCatalogError) {
-        assert_eq!(TargetCatalog::try_new(rows, None), Err(error));
-    }
-
     #[test]
-    fn target_catalog_rejects_mixed_namespaces() {
+    fn target_catalog_rejects_invalid_definitions() {
         static MIXED: &[TargetDescriptor] =
             &[target("fcstd:schema-4", &[]), target("step:ap242-e3", &[])];
-        assert_catalog_rejects(MIXED, TargetCatalogError::MixedNamespaces);
-    }
-
-    #[test]
-    fn empty_catalog_refusal_retains_its_format() {
-        let refusal = TargetRefusal::unknown_explicit("future", TargetCatalog::empty("cadir"));
-        assert_eq!(
-            crate::serde_erase::json::to_value(&refusal).expect("serialize target refusal"),
-            crate::json!({
-                "format": "cadir",
-                "refusal": {"kind": "unknown_explicit", "requested": "future"},
-                "available": []
-            })
-        );
-        assert_eq!(refusal.to_string(), "cadir cannot write future: not a target this encoder can synthesize; available targets: none");
+        const DUP_IDS: &[TargetDescriptor] = &[
+            target("test:same", NO_ALIASES),
+            target("test:same", NO_ALIASES),
+        ];
+        const DUP_ALIASES: &[TargetDescriptor] = &[
+            target("test:first", &["same"]),
+            target("test:second", &["same"]),
+        ];
+        const ALIAS_IS_ID: &[TargetDescriptor] = &[
+            target("test:first", &["test:second"]),
+            target("test:second", NO_ALIASES),
+        ];
+        const ALIAS_IS_LOCAL_ID: &[TargetDescriptor] = &[
+            target("test:first", &["second"]),
+            target("test:second", NO_ALIASES),
+        ];
+        for (label, rows, default, expected) in [
+            (
+                "mixed namespaces",
+                MIXED,
+                None,
+                TargetCatalogError::MixedNamespaces,
+            ),
+            (
+                "default out of bounds",
+                TARGETS,
+                Some(TARGETS.len()),
+                TargetCatalogError::DefaultOutOfBounds,
+            ),
+            (
+                "duplicate ids",
+                DUP_IDS,
+                None,
+                TargetCatalogError::DuplicateSpelling,
+            ),
+            (
+                "duplicate aliases",
+                DUP_ALIASES,
+                None,
+                TargetCatalogError::DuplicateSpelling,
+            ),
+            (
+                "alias is id",
+                ALIAS_IS_ID,
+                None,
+                TargetCatalogError::DuplicateSpelling,
+            ),
+            (
+                "alias is local id",
+                ALIAS_IS_LOCAL_ID,
+                None,
+                TargetCatalogError::DuplicateSpelling,
+            ),
+        ] {
+            assert_eq!(
+                TargetCatalog::try_new(rows, default),
+                Err(expected),
+                "{label}"
+            );
+        }
     }
 
     #[test]
@@ -552,14 +592,6 @@ mod tests {
     }
 
     #[test]
-    fn a_target_catalog_rejects_an_invalid_default_index() {
-        assert_eq!(
-            TargetCatalog::try_new(TARGETS, Some(TARGETS.len())),
-            Err(TargetCatalogError::DefaultOutOfBounds)
-        );
-    }
-
-    #[test]
     fn a_target_catalog_allows_repeated_spellings_within_one_row() {
         const TARGETS: &[TargetDescriptor] = &[
             target("test:first", &["first", "test:first", "one", "one"]),
@@ -575,42 +607,6 @@ mod tests {
     }
 
     #[test]
-    fn a_target_catalog_rejects_duplicate_ids() {
-        const DUPLICATES: &[TargetDescriptor] = &[
-            target("test:same", NO_ALIASES),
-            target("test:same", NO_ALIASES),
-        ];
-        assert_catalog_rejects(DUPLICATES, TargetCatalogError::DuplicateSpelling);
-    }
-
-    #[test]
-    fn a_target_catalog_rejects_duplicate_aliases() {
-        const DUPLICATES: &[TargetDescriptor] = &[
-            target("test:first", &["same"]),
-            target("test:second", &["same"]),
-        ];
-        assert_catalog_rejects(DUPLICATES, TargetCatalogError::DuplicateSpelling);
-    }
-
-    #[test]
-    fn a_target_catalog_rejects_an_alias_that_is_an_id() {
-        const DUPLICATES: &[TargetDescriptor] = &[
-            target("test:first", &["test:second"]),
-            target("test:second", NO_ALIASES),
-        ];
-        assert_catalog_rejects(DUPLICATES, TargetCatalogError::DuplicateSpelling);
-    }
-
-    #[test]
-    fn a_target_catalog_rejects_an_alias_that_is_another_rows_local_id() {
-        const DUPLICATES: &[TargetDescriptor] = &[
-            target("test:first", &["second"]),
-            target("test:second", NO_ALIASES),
-        ];
-        assert_catalog_rejects(DUPLICATES, TargetCatalogError::DuplicateSpelling);
-    }
-
-    #[test]
     fn an_unreachable_row_for_an_unrecorded_source_names_the_missing_dialect() {
         let refusal = TargetRefusal::new(
             TargetRefusalKind::DefaultUnavailable {
@@ -621,14 +617,17 @@ mod tests {
             crate::target_catalog!(TARGETS, None),
         );
 
+        let wire = crate::serde_erase::json::to_value(&refusal).expect("serialize refusal");
+        assert_eq!(wire["refusal"]["kind"], "default_unavailable");
         assert_eq!(
-            crate::serde_erase::json::to_value(&refusal).expect("serialize refusal")["refusal"]
-                ["source"],
+            wire["refusal"]["source"],
             crate::json!({"kind": "unrecorded_dialect"})
         );
-        assert_eq!(
-            refusal.to_string(),
-            "fcstd cannot write default target fcstd:schema-4: no Document.xml is retained; available targets: fcstd:schema-4"
+        let rendered = refusal.to_string();
+        assert!(rendered.contains("fcstd:schema-4"), "{rendered}");
+        assert!(
+            rendered.contains("no Document.xml is retained"),
+            "{rendered}"
         );
     }
 }

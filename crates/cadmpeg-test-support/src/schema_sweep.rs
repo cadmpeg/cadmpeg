@@ -71,7 +71,6 @@ pub struct SchemaSweepReport {
     pub reads: usize,
 }
 
-/// Reads a document's text and writes the document back.
 pub(crate) type Read<'r> = &'r dyn Fn(&str) -> Result<Value, serde_json::Error>;
 
 /// Sweeps the schema targets through the document reader and writer.
@@ -130,13 +129,10 @@ pub fn sweep(
     report
 }
 
-/// The distinct accepted values kept for each location.
 const KNOWN_VALUES: usize = 3;
 
-/// The JSON values a known value may hold.
 const KNOWN_NODES: usize = 256;
 
-/// Whether `value` holds at most `budget` JSON values.
 fn within(value: &Value, budget: &mut usize) -> bool {
     if *budget == 0 {
         return false;
@@ -149,11 +145,8 @@ fn within(value: &Value, budget: &mut usize) -> bool {
     }
 }
 
-/// One target a document reaches: its location, the instance path, and the
-/// members of the value at that path the target does not own.
 type Hit = (String, Vec<Step>, Vec<String>);
 
-/// The accepted sample of each target reached so far.
 #[derive(Default)]
 struct Reached {
     samples: BTreeMap<String, Sample>,
@@ -161,8 +154,6 @@ struct Reached {
 }
 
 impl Reached {
-    /// Records every target `document` reaches, each in the smallest graft
-    /// that reads back.
     fn seed(
         &mut self,
         schema: &Schema<'_>,
@@ -198,8 +189,6 @@ impl Reached {
         }
     }
 
-    /// Keeps the value at `path` of an accepted `document` as a known value
-    /// of `location`, without the members the target does not own.
     fn learn(&mut self, location: &str, document: &Value, path: &[Step], foreign: &[String]) {
         let known = self.known.entry(location.to_owned()).or_default();
         if known.len() >= KNOWN_VALUES {
@@ -223,10 +212,6 @@ impl Reached {
         }
     }
 
-    /// Builds each unreached target below a reached one, along routes of one
-    /// schema edge first and of up to [`ROUTE_EDGES`] edges when the shorter
-    /// routes reach nothing new; a longer route lets the build replace the
-    /// members beside the target that its reader checks it against.
     fn expand(
         &mut self,
         schema: &Schema<'_>,
@@ -240,7 +225,6 @@ impl Reached {
                 parents.entry(to).or_default().push((from.clone(), route));
             }
         }
-        // A failed route is tried once more, after more targets are reached.
         let mut tried = BTreeMap::<String, (usize, usize)>::new();
         let mut edges = 1;
         while edges <= ROUTE_EDGES {
@@ -284,7 +268,6 @@ impl Reached {
         }
     }
 
-    /// Records every target an accepted built document reaches.
     fn record(&mut self, schema: &Schema<'_>, targets: &BTreeSet<String>, document: &Value) {
         for (location, path, foreign) in hits(schema, targets, document) {
             self.learn(&location, document, &path, &foreign);
@@ -298,7 +281,6 @@ impl Reached {
     }
 }
 
-/// Every target of `targets` that `document` reaches.
 fn hits(schema: &Schema<'_>, targets: &BTreeSet<String>, document: &Value) -> Vec<Hit> {
     let mut found = Vec::new();
     schema.walk(
@@ -315,24 +297,16 @@ fn hits(schema: &Schema<'_>, targets: &BTreeSet<String>, document: &Value) -> Ve
     found
 }
 
-/// The edges into each target: the target one edge above, and the route.
 type Parents = BTreeMap<String, Vec<(String, Vec<Edge>)>>;
 
-/// The schema edges a route to an unreached target may span.
 const ROUTE_EDGES: usize = 3;
 
-/// The searches one route may run.
 const ROUTE_TRIES: usize = 2;
 
-/// The reads one search along a one-edge route may spend; a longer route
-/// spends a quarter of it.
 const SEARCH_BUDGET: usize = 1500;
 
-/// The routes of one length tried for one target.
 const ROUTES_PER_TARGET: usize = 64;
 
-/// Every route of `edges` target-to-target edges that ends at `target`, with
-/// the target it starts from.
 fn routes_to(parents: &Parents, target: &str, edges: usize) -> Vec<(String, Vec<Edge>)> {
     let direct = parents.get(target).map_or(&[][..], Vec::as_slice);
     if edges <= 1 {
@@ -351,8 +325,6 @@ fn routes_to(parents: &Parents, target: &str, edges: usize) -> Vec<(String, Vec<
     found
 }
 
-/// The key one graft's acceptance is cached under: the grafted member the
-/// path passes through.
 fn anchor(graft_path: &[Step], path: &[Step]) -> String {
     let depth = graft_path
         .iter()
@@ -361,14 +333,6 @@ fn anchor(graft_path: &[Step], path: &[Step]) -> String {
     pointer(&path[..depth.min(path.len())])
 }
 
-/// Reads the struct position at `location` after each edit of its sample: a
-/// key no member declares, `null` for each member, each member left out, and
-/// each key stated twice.
-///
-/// An undeclared or repeated key must be refused. A different written value
-/// after the other edits states a second spelling. An `Option` left out writes back left
-/// out, and a collection left out writes back as an empty one. A sample that
-/// does not write back as itself is reported and not edited.
 fn probe(
     schema: &Schema<'_>,
     location: &str,

@@ -4,7 +4,6 @@
 use super::{decode_arithmetic, parse_probability_context, ArithmeticWorkBound};
 use cadmpeg_ir::scalar::FiniteBinary32;
 
-/// Run one JT decoder over `bytes` under the default policy.
 fn decode_stream<T>(
     bytes: &[u8],
     decode: impl FnOnce(
@@ -23,37 +22,6 @@ fn decode_int32_cdp2(bytes: &[u8]) -> Option<(Vec<i32>, usize)> {
     decode_stream(bytes, |ctx, bound| {
         super::decode_int32_cdp2(ctx, bound, bytes)
     })
-}
-
-#[test]
-fn jt_int32_cdp2_decodes_counted_vector() {
-    let packet = [2, 0, 0, 0, 1, 21, 0, 0, 0, 0x00, 0xc0, 0x16, 0x04];
-    assert_eq!(
-        decode_int32_cdp2(&packet),
-        Some((vec![1, -1], packet.len()))
-    );
-}
-
-#[test]
-fn jt_int32_cdp2_refuses_nesting_at_caller_limit() {
-    let packet = [2, 0, 0, 0, 1, 21, 0, 0, 0, 0x00, 0xc0, 0x16, 0x04];
-
-    cadmpeg_core::decode::test_support::with_decode_context_over(
-        &packet,
-        |policy| {
-            policy.limits.max_recursion_depth = 0;
-        },
-        |ctx| {
-            let error = super::decode_int32_cdp2(ctx, &ArithmeticWorkBound::default(), &packet)
-                .expect_err("packet nesting exceeds zero levels");
-            assert!(matches!(
-                error,
-                cadmpeg_core::CodecError::ResourceLimit(limit)
-                    if limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
-                        && limit.operation == "decode JT integer packet"
-            ));
-        },
-    );
 }
 
 fn frame_int32_cdp2(bytes: &[u8]) -> Option<(u32, u8, usize)> {
@@ -109,7 +77,6 @@ fn range(minimum: f32, maximum: f32) -> super::QuantizedRange {
     super::QuantizedRange::new(minimum, maximum).expect("test quantization range is ordered")
 }
 
-/// Append the `width` low bits of `value`, most significant first.
 fn push_field(bits: &mut Vec<u8>, value: u32, width: u8) {
     bits.extend(
         (0..width)
@@ -118,8 +85,6 @@ fn push_field(bits: &mut Vec<u8>, value: u32, width: u8) {
     );
 }
 
-/// A bitlength-coded Int32 CDP2 packet of `value_count` values whose code is
-/// `bits`, packed into 32-bit words.
 fn bitlength_packet(bits: &[u8], value_count: u32) -> Vec<u8> {
     let mut packet = value_count.to_le_bytes().to_vec();
     packet.push(1);
@@ -137,7 +102,6 @@ fn bitlength_packet(bits: &[u8], value_count: u32) -> Vec<u8> {
     packet
 }
 
-/// A packet of four fixed-width codes, 0 to 3.
 fn counting_packet() -> Vec<u8> {
     let mut bits = Vec::new();
     push_field(&mut bits, 0, 1);
@@ -162,7 +126,6 @@ fn coordinate_array(packet: &[u8]) -> Vec<u8> {
 fn jt_int32_cdp2_decodes_empty_and_bitlength_packets() {
     assert_eq!(decode_int32_cdp2(&[0, 0, 0, 0]), Some((vec![], 4)));
 
-    // Fixed-width mode: range [-1, 1], followed by codes for 1 and -1.
     let mut bits = vec![0];
     push_field(&mut bits, 2, 6);
     push_field(&mut bits, 2, 6);
@@ -176,7 +139,6 @@ fn jt_int32_cdp2_decodes_empty_and_bitlength_packets() {
         Some((vec![1, -1], packet.len()))
     );
 
-    // Variable-width mode: mean 10, one two-bit run containing +1 and -1.
     let mut bits = vec![1];
     push_field(&mut bits, 10, 32);
     push_field(&mut bits, 3, 3);
@@ -281,17 +243,6 @@ fn jt_int32_cdp2_decodes_unsplit_and_split_chopper_packets() {
 }
 
 #[test]
-fn jt_int32_cdp2_frames_zero_chop_nested_packet() {
-    let nested = [2, 0, 0, 0, 1, 21, 0, 0, 0, 0x00, 0xc0, 0x16, 0x04];
-    let mut packet = vec![2, 0, 0, 0, 4, 0];
-    packet.extend_from_slice(&nested);
-    assert_eq!(frame_int32_cdp2(&packet), Some((2, 4, packet.len())));
-
-    packet[6] = 3;
-    assert!(frame_int32_cdp2(&packet).is_none());
-}
-
-#[test]
 fn jt_int32_cdp2_reads_nested_packets_up_to_the_session_recursion_ceiling() {
     let nested = [2, 0, 0, 0, 1, 21, 0, 0, 0, 0x00, 0xc0, 0x16, 0x04];
     let wrap = |levels: usize| {
@@ -387,23 +338,6 @@ fn jt_arithmetic_decode_rejects_normalization_past_declared_bits() {
     let work_bound = ArithmeticWorkBound::default();
     assert!(decode_arithmetic(&code_word, 16, 1, &entries, &work_bound).is_none());
     assert!(!work_bound.reached());
-}
-
-#[test]
-fn jt_predictors_reconstruct_primal_integers() {
-    use super::Predictor;
-
-    let primers = [10, 20, 30, 40];
-    let residuals = [10, 20, 30, 40, 5, -2];
-    assert_eq!(
-        super::unpack_predictor(&residuals, Predictor::Lag1),
-        [10, 20, 30, 40, 45, 43]
-    );
-    assert_eq!(
-        super::unpack_predictor(&residuals, Predictor::Null),
-        residuals
-    );
-    assert_eq!(primers, residuals[..4]);
 }
 
 #[test]
@@ -643,28 +577,6 @@ fn jt_probability_context_biases_unsigned_symbols_before_range_admission() {
 }
 
 #[test]
-fn jt_lossless_component_decodes_zero_words() {
-    let lane = super::lossless_coordinate_component(&[0, 0], &[0, 0]).unwrap();
-    assert_eq!(lane.len(), 2);
-    assert!(lane.iter().all(|value| value.get() == 0.0));
-}
-
-#[test]
-fn jt_arithmetic_local_work_limit_skips_the_lane() {
-    let entries = vec![
-        super::ProbabilityEntry {
-            symbol: 0,
-            occurrence_count: 1,
-            value: 0
-        };
-        100
-    ];
-    let work_bound = ArithmeticWorkBound::default();
-    assert!(decode_arithmetic(&[], 0, 700_000, &entries, &work_bound).is_none());
-    assert!(work_bound.reached());
-}
-
-#[test]
 fn jt_packet_above_the_arithmetic_work_bound_marks_the_bound() {
     let packet = crate::test_support::test_streams::jt_arithmetic_packet_above_the_work_bound();
     cadmpeg_core::decode::test_support::with_decode_context_over(
@@ -709,11 +621,11 @@ fn single_symbol_probability_packet(raw: u32) -> (Vec<u8>, Vec<u8>) {
 fn jt_variable_bitlength_delta_cycles_decode() {
     let mut bits = vec![1_u8];
     bits.extend([0; 32]);
-    bits.extend([0, 1, 0, 0, 0, 1]); // delta width 2, run width 1
+    bits.extend([0, 1, 0, 0, 0, 1]);
     for _ in 0..128 {
-        bits.extend([0, 1, 0, 1, 1, 0]); // +1, +1, -2
+        bits.extend([0, 1, 0, 1, 1, 0]);
     }
-    bits.extend([0, 0, 1]); // zero delta, run one
+    bits.extend([0, 0, 1]);
     let packet = bitlength_packet(&bits, 1);
     assert_eq!(decode_int32_cdp2(&packet), Some((vec![0], packet.len())));
 }

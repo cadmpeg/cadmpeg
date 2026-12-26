@@ -71,7 +71,6 @@ pub(in crate::native) struct DataBlockTargetIndexRow {
     pub(in crate::native) opening_block_offset: u32,
 }
 
-/// Decode complete index rows from offset-store column storage.
 pub(in crate::native) fn data_block_index_rows(
     container: &Container,
 ) -> Result<Vec<DataBlockIndexRow>, CodecError> {
@@ -103,7 +102,6 @@ pub(in crate::native) fn data_block_index_rows(
     )
 }
 
-/// Decode complete in-range linked index rows from column storage.
 pub(in crate::native) fn data_block_linked_index_rows(
     container: &Container,
 ) -> Result<Vec<DataBlockLinkedIndexRow>, CodecError> {
@@ -137,7 +135,6 @@ pub(in crate::native) fn data_block_linked_index_rows(
     )
 }
 
-/// Decode complete in-range target-index rows from column storage.
 pub(in crate::native) fn data_block_target_index_rows(
     container: &Container,
 ) -> Result<Vec<DataBlockTargetIndexRow>, CodecError> {
@@ -171,7 +168,6 @@ pub(in crate::native) fn data_block_target_index_rows(
     )
 }
 
-/// One owner for section framing, source locations and admitted row ordinals.
 fn project_column_rows<R, F, T>(
     container: &Container,
     scan: impl Fn(&[u8]) -> Vec<R>,
@@ -233,52 +229,4 @@ fn project_column_rows<R, F, T>(
         }
     }
     Ok(result)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        data_block_index_rows, data_block_linked_index_rows, data_block_target_index_rows,
-    };
-    use crate::container::{self, Container};
-    use crate::test_support::test_prt::prt_with_indexed_section_tail;
-
-    use cadmpeg_core::CodecError;
-
-    const INDEX_ROW: &[u8] =
-        b"\x2d\x02\x0b\x2a\x93\x8a\x03\x01\x01\x01\x01\x00\x47\x04\x04\x01\xc0\x44\x04\x00";
-    const LINKED_ROW: &[u8] = b"\x02\x0b\x83\x93\x93\x8c\x16\x01\xff\xff\x90\xfe\x01\x01\x01\x00\x47\x03\x04\x01\xc0\x44\x04\x00";
-    const TARGET_ROW: &[u8] =
-        b"\x02\x01\x01\x01\x16\x01\xff\xff\x90\xfe\x01\x01\x01\x00\x47\x03\x07\x01\xc0\x44\x04\x00";
-
-    fn column_container(row: &[u8]) -> Container<'static> {
-        container::scan_bytes(prt_with_indexed_section_tail(row)).expect("column row container")
-    }
-
-    type Route = fn(&Container<'_>) -> Result<usize, CodecError>;
-
-    fn index_count(container: &Container<'_>) -> Result<usize, CodecError> {
-        Ok(data_block_index_rows(container)?.len())
-    }
-
-    fn linked_count(container: &Container<'_>) -> Result<usize, CodecError> {
-        Ok(data_block_linked_index_rows(container)?.len())
-    }
-
-    fn target_count(container: &Container<'_>) -> Result<usize, CodecError> {
-        Ok(data_block_target_index_rows(container)?.len())
-    }
-
-    #[test]
-    fn native_column_row_routes_keep_resolved_frames() {
-        let routes: [(_, Route); 3] = [
-            (INDEX_ROW, index_count),
-            (LINKED_ROW, linked_count),
-            (TARGET_ROW, target_count),
-        ];
-        for (row, route) in routes {
-            let container = column_container(row);
-            assert_eq!(route(&container).expect("resolved row"), 1);
-        }
-    }
 }

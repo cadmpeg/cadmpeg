@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{InstanceBodies, ProductDefinition, Storage};
@@ -24,52 +23,47 @@ use crate::container::DocStreams;
 use crate::layout::{external_reference, inter_part_node, reference_engine, weld_part_tail};
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::counted_name_end;
-use crate::psm::{Cluster, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
+use crate::psm::{open_cluster_maps, Cluster, SpaceMap, TypeTable, TYPE_TABLE_STREAM};
 use crate::settings::CLUSTER_STREAM;
 
-/// The class of the object that names the site of the embedded document.
 const ENGINE_CLASS: &str = "CLSID_JReferenceEngine";
-/// The class that links an external reference to an occurrence.
 const NODE_CLASS: &str = "CLSID_JInterPartNode";
-/// The class of a reference of the embedded document into the assembly.
 const EXTERNAL_CLASS: &str = "CLSID_JExtRefObject";
-/// The class of the feature that creates the copy of an occurrence body.
 const PART_CLASS: &str = "CLSID_JMPart";
-/// The function name of that feature.
 const PART_FUNCTION: &[u8] = b"JMWeldMPartAssocFunction\0";
 
-/// The occurrence whose body a body of the embedded document copies.
 struct Link {
     occurrence: OccurrenceId,
-    /// The map from the assembly to the referenced document.
     to_prototype: Transform,
 }
 
-/// One embedded document of an assembly.
 pub(crate) struct Embedded<'s, 'a> {
     site: u32,
-    /// The streams of the embedded document.
     pub(crate) streams: DocStreams<'s, 'a>,
-    /// The links by body identifier.
     links: BTreeMap<u32, Link>,
 }
 
-/// The parsed streams of an object store, which a [`Cluster`] borrows.
 struct Store<'a> {
     cluster: View<'a>,
-    map: SpaceMap,
+    maps: Vec<(u32, SpaceMap)>,
     types: TypeTable,
+    cluster_table_assumed: Option<String>,
 }
 
 impl<'a> Store<'a> {
-    /// The object store of `streams`, or `None` where a stream is absent or
-    /// does not read.
     fn open(
         ctx: &DecodeContext<'a>,
         streams: &DocStreams<'_, 'a>,
     ) -> Result<Option<Self>, CodecError> {
+        let Ok(cluster_maps) = open_cluster_maps(
+            |path| streams.stream(path),
+            |entry| streams.open(ctx, entry),
+        )?
+        else {
+            return Ok(None);
+        };
         let mut views = Vec::new();
-        for path in [CLUSTER_STREAM, SPACE_MAP_STREAM, TYPE_TABLE_STREAM] {
+        for path in [CLUSTER_STREAM, TYPE_TABLE_STREAM] {
             let Some(entry) = streams.stream(path) else {
                 return Ok(None);
             };
@@ -79,34 +73,31 @@ impl<'a> Store<'a> {
                 Err(_) => return Ok(None),
             }
         }
-        let [cluster, map, types] = views[..] else {
+        let [cluster, types] = views[..] else {
             return Ok(None);
         };
-        Ok(SpaceMap::parse(map.window())
-            .zip(TypeTable::parse(types.window()))
-            .map(|(map, types)| Self {
-                cluster,
-                map,
-                types,
-            }))
+        Ok(TypeTable::parse(types.window()).map(|types| Self {
+            cluster,
+            maps: cluster_maps.maps,
+            types,
+            cluster_table_assumed: cluster_maps.cluster_table_assumed,
+        }))
     }
 
     fn objects(&self) -> Option<Objects<'_>> {
         Some(Objects {
-            cluster: Cluster::parse(self.cluster.window(), &self.map)?,
+            cluster: Cluster::parse_many(self.cluster.window(), &self.maps)?,
             types: &self.types,
         })
     }
 }
 
-/// The objects of a store with their classes.
 struct Objects<'o> {
     cluster: Cluster<'o>,
     types: &'o TypeTable,
 }
 
 impl<'o> Objects<'o> {
-    /// The bytes of the object `id`, when its class is one of `classes`.
     fn of_class(&self, id: u32, classes: &[&str]) -> Option<&'o [u8]> {
         let object = self.cluster.object(id)?;
         self.types
@@ -115,7 +106,6 @@ impl<'o> Objects<'o> {
             .then_some(object.bytes)
     }
 
-    /// The identifier and bytes of every object of class `class`.
     fn all<'q>(&'q self, class: &'q str) -> impl Iterator<Item = (u32, &'o [u8])> + 'q {
         self.cluster
             .objects()
@@ -124,17 +114,18 @@ impl<'o> Objects<'o> {
     }
 }
 
-/// The embedded documents that the reference engines of the assembly `member`
-/// name, each once.
 pub(crate) fn documents<'s, 'a>(
     ctx: &DecodeContext<'a>,
     member: &DocStreams<'s, 'a>,
+    root_psm: Option<(&Cluster<'_>, &TypeTable)>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Embedded<'s, 'a>>, CodecError> {
-    let Some(store) = Store::open(ctx, member)? else {
+    let Some((cluster, types)) = root_psm else {
         return Ok(Vec::new());
     };
-    let Some(assembly) = store.objects() else {
-        return Ok(Vec::new());
+    let assembly = Objects {
+        cluster: cluster.clone(),
+        types,
     };
     let sites: BTreeSet<u32> = assembly
         .all(ENGINE_CLASS)
@@ -149,8 +140,16 @@ pub(crate) fn documents<'s, 'a>(
         let embedded = Store::open(ctx, &streams)?;
         let links = embedded
             .as_ref()
-            .and_then(Store::objects)
-            .map(|objects| links(&assembly, &objects))
+            .and_then(|store| {
+                let objects = store.objects()?;
+                if let Some(reason) = &store.cluster_table_assumed {
+                    losses.push(
+                        SolidEdgeLossCode::ContainerClusterTableAssumed
+                            .note(format!("embedded document JSite{site}: {reason}")),
+                    );
+                }
+                Some(links(&assembly, &objects))
+            })
             .unwrap_or_default();
         found.push(Embedded {
             site,
@@ -161,8 +160,6 @@ pub(crate) fn documents<'s, 'a>(
     Ok(found)
 }
 
-/// The link of each occurrence body copy of the embedded document `embedded`,
-/// by body identifier.
 fn links(assembly: &Objects<'_>, embedded: &Objects<'_>) -> BTreeMap<u32, Link> {
     embedded
         .all(PART_CLASS)
@@ -170,8 +167,6 @@ fn links(assembly: &Objects<'_>, embedded: &Objects<'_>) -> BTreeMap<u32, Link> 
         .collect()
 }
 
-/// The link of the body that the part feature `part` creates. The external
-/// reference and the node of the assembly name each other.
 fn link(assembly: &Objects<'_>, embedded: &Objects<'_>, part: &[u8]) -> Option<Link> {
     let tail = counted_name_end(part, PART_FUNCTION)?;
     let external_id = View::u32_le_at(part, tail.checked_add(weld_part_tail::REFERENCE)?)?;
@@ -193,8 +188,7 @@ fn link(assembly: &Objects<'_>, embedded: &Objects<'_>, part: &[u8]) -> Option<L
     )
     .ok()?
     .try_inverse_affine()
-    .ok()
-    .filter(Transform::is_proper_rigid)?;
+    .ok()?;
     Some(Link {
         occurrence: occurrence_id(occurrence),
         to_prototype,
@@ -202,8 +196,6 @@ fn link(assembly: &Objects<'_>, embedded: &Objects<'_>, part: &[u8]) -> Option<L
 }
 
 impl Embedded<'_, '_> {
-    /// State the admitted `bodies` of the embedded document on `ir`. `keys`
-    /// maps the body identifiers of its partitions to the bodies.
     pub(crate) fn state(
         &self,
         ctx: &DecodeContext<'_>,
@@ -237,10 +229,7 @@ impl Embedded<'_, '_> {
         for (occurrence, bodies) in shown {
             ctx.charge_entities(1, "project Solid Edge instance bodies")?;
             root.instance_bodies.push(InstanceBodies {
-                occurrence: OccurrencePath(vec![PathStep {
-                    occurrence: StepRef::Occurrence(occurrence.clone()),
-                    configuration: None,
-                }]),
+                occurrence: std::iter::once(occurrence.clone()).collect(),
                 bodies,
             });
         }

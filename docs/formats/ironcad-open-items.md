@@ -1,14 +1,44 @@
 # IronCAD open items
 
-### DR-1063. Kernel record roles in the record tree
+### DR-5236. Slots of the sweep definition without a known meaning
 
-**Question.** Which part, feature, or result body does each kernel record of `Brep Data` hold, and how does `Shape Data` refer to it?
+**Question.** What do the slots `3`, `4`, `13`, `14`, `16`, `38`, `42`, `47`, `62`, `75`, and `78` of table 13 store, and in which direction does a revolution of less than a full turn go?
 
-**Known.** The `Brep Data` payload is a tree of length-prefixed nodes and kernel records (`ironcad.md` §3). The root node holds a sequence of pairs, each a child node followed by a record, then twelve empty nodes. The child node of a pair holds one or more groups of a 16-byte node (which holds one empty node) and a record; a child node with several groups ends with one empty node. A pair can also be a node that holds further pairs and no trailing empty nodes. The record inside a child node and the record that follows the child node hold different Parasolid or ACIS streams of the same kernel. A scene with one block part holds one pair.
+**Known.** Table 13 of a sweep holds the depths of an extrusion in slots `55` and `56`, the angle of a revolution in slot `37`, and `1` in slot `1` where the shape removes material (`ironcad.md` §6.2). Slot `47` holds an angle in shapes whose kernel record has side faces that are not parallel to the profile normal. Slots `13`, `14`, `16`, `38`, and `42` have a value in shapes whose kernel record holds two ACIS SAT streams in place of one, and have no value in other shapes. Slots `62`, `75`, and `78` of a modern table hold the integers `3`, `1`, and `2`. A shape with a value in one of the other slots stays an extrusion or a revolution without operands, and a revolution whose slot `37` is not a full turn stays a revolution without operands. Their kernel records are retained with `ironcad/body.feature-shape-retained`.
 
-The two ACIS streams of a one-block pair hold the same closed body. The body of the record inside the child node has box corners `(0, 0, 0)` and `(10, 5, 2)` cm and no transform. The body of the record that follows the child node has vertices from `(-5, -2.5, 1.2424559257230936e-27)` to `(5, 2.5, 2)` cm and an identity transform. A one-cylinder pair stores the same relation: corners `(0, 0, 0)` and `(5, 5, 5)` cm inside the child node, and corners `(-2.5, -2.5, 0)` and `(2.5, 2.5, 5)` cm after it. A part whose child node holds three groups is followed by one record. An assembly is a node that holds two pairs. A one-box Parasolid pair stores the same relation: corners `(0, 0, 0)` and `(0.05, 0.04, 0.025)` m inside the child node, and corners `(-0.025, -0.02, 0)` and `(0.025, 0.02, 0.025)` m after it. In a part whose child node holds three groups, the three inner records hold a 50 × 40 × 25 mm block, a cylinder of height 50 mm, and a cylinder of diameter 24 mm and height 40 mm. The record after that node holds one body of ten faces: seven planes, two cylinders, and one torus. `Shape Data` stores one matrix for each feature (`ironcad.md` §5). Its translation is the offset from the body of the feature record to the part frame: a 50 × 40 × 25 mm block feature whose body spans `(0, 0, 0)` to `(0.05, 0.04, 0.025)` m stores the identity rotation and the translation `(-0.025, -0.02, 0)` m, and a hole feature stores the rows `(1, 0, 0)`, `(0, 0, -1)`, and `(0, 1, 0)`. The decoder reads the record that follows a child node as the part result in the part frame and transfers its body. It reads each record inside a child node as a feature shape of that part, retains the kernel record, and charges `ironcad/body.feature-shape-retained`.
+**Need.** Save one extruded block, then save it again after a draft of the side faces, after a blend of the start face, after a chamfer of the end face, and after a shell. Save one revolved shape with a turn of 90° and of 270°. Compare table 13 and the kernel record of the shape after each change.
 
-**Need.** Save a part with one block feature, then the same part after a second block is added, then after a hole is added. Compare the record trees and the `Shape Data` object graph to bind each record to a feature or to the part result.
+### DR-5236A. Edges and form of an edge treatment
+
+**Question.** Which record of an edge treatment names the edges that it changes, and which value selects a blend of one radius, a blend of two radii, or a chamfer?
+
+**Known.** Item 13 of an edge treatment stores table 17. Slot `1` holds `3` for a blend and `4` for a chamfer, or no value. Where slot `1` has no value, slot `5` can hold `2`. Slots `3` and `4` hold two lengths (`ironcad.md` §6.2). An edge treatment has no kernel record. The decoder states the sizes and no edge.
+
+**Need.** Save a block with a blend on one edge, then on two edges, then with two radii, then with a chamfer in its place. Compare table 17 and the items of the edge treatment with the edges of the part result.
+
+### DR-5236B. Source of a linked shape
+
+**Question.** Which record names the shape that a linked shape repeats?
+
+**Known.** A linked shape of a legacy `Shape Contents` stream has no first item list. Its identifier, its name, and its second item list with the kinds `5` and `4` follow directly after the second item list of the object before it (`ironcad.md` §6.1). It stores its own anchor and placement, and no offset of a kernel record. The decoder states it as a native operation.
+
+**Need.** Save a part with one hole, then add one linked copy and one copy that is not linked. Compare the objects of `Shape Contents` and the nodes of `Public Access`.
+
+### DR-5236C. Kernel records that are not the full sweep, and the order of the shapes
+
+**Question.** Which rule shortens the kernel record of a shape below its stored depth, and in which order do the shapes of a part apply when the first stored shape removes material?
+
+**Known.** The kernel record of most shapes is the solid that the profile and the stored depths bound (`ironcad.md` §6.3). The kernel record of a shape can end before the stored depth. The first stored shape of a part can have `1` in slot `1` of table 13, although no shape before it adds material. The decoder types neither shape and retains its kernel record with `ironcad/body.feature-shape-retained`.
+
+**Need.** Save a block with a hole whose depth is larger than the block, then increase the depth of the hole only. Save a part to which the hole is added before the block that it cuts. Compare table 13, the kernel record of the hole, and the order of the objects of `Shape Contents`.
+
+### DR-5236D. Shapes of a version `0x11` scene
+
+**Question.** Where does a version `0x11` scene store the solid of a shape?
+
+**Known.** `Shape Contents` of version `0x88` lists the shapes of a part with the item kinds of `ironcad.md` §6.2, and their parameter tables have the marker `-2` and store lengths in centimetres. The part item embeds the ACIS SAT stream of the part result. No item of a shape holds a SAT stream or an offset of one, so no stored solid confirms the sweep. The decoder does not read these shapes.
+
+**Need.** Save a version `0x11` scene with one block, then with a second block that overlaps the first one and changes its faces. Compare the items of the two shapes with the faces of the part result.
 
 ### DR-1262. Other forms of the `Preview` bitmap
 
@@ -30,7 +60,7 @@ The two ACIS streams of a one-block pair hold the same closed body. The body of 
 
 **Question.** What does the lead byte `0x41` of a native binary transmit mean, and is the description length always a `u16`?
 
-**Known.** A native binary transmit starts with `0x41`, a little-endian `u16` description length, the description, a little-endian `u32` schema-token length, and the token (`parasolid.md` §5). The neutral-binary header of `parasolid.md` §1 starts with `PS` and a big-endian `u32` description length. Each Parasolid kernel record of `Brep Data` stores a native binary transmit whose description is 51 bytes long.
+**Known.** A native binary transmit starts with `0x41`, a little-endian `u16` description length, the description, a little-endian `u32` schema-token length, and the token (`parasolid.md` §9). The neutral-binary header of `parasolid.md` §1 starts with `PS` and a big-endian `u32` description length. Each Parasolid kernel record of `Brep Data` stores a native binary transmit whose description is 51 bytes long.
 
 **Need.** Save a scene whose kernel transmit has a description longer than 255 bytes, or a scene from another IronCAD release, and compare the leading bytes.
 
@@ -42,19 +72,19 @@ The two ACIS streams of a one-block pair hold the same closed body. The body of 
 
 **Need.** Save the same part from two IronCAD releases and compare the markers. Save a part with several bodies, and a part whose reserved word is nonzero, then compare the record headers with the scene browser.
 
-### DR-1067. Correspondence of `Public Access` records to `Shape Contents` objects
+### DR-1067. Copy paths and visibility flags in `Public Access` and `Shape Contents`
 
-**Question.** Which field ties a `Public Access` record to its `Shape Contents` object (`ironcad.md` §§5, 6)? Which object does an object marker open when the first member of an assembly follows it? What do the copy paths after the first one in a copy record name, and which field marks a scene object that a STEP export omits?
+**Question.** What do the copy paths after the first one in a copy record name, and which field marks a hidden or suppressed scene object that a STEP export omits?
 
-**Known.** The `end` of a `Shape Contents` object binds the object to its part result record or assembly node of `Brep Data` (`ironcad.md` §6). The bytes `ff ff ff ff e1 ff` and a `u32` identifier come before the records of a scene object. The first marker after a part or assembly record carries the identifier of the next object, or of the assembly whose first member follows; the first member of an assembly has no marker of its own. A record with an empty name and a version `2` part copy header can be the first member of an assembly. Identifiers repeat between objects of different parents. A copy record holds up to four copy paths before its name; the first names the object whose body the copy places, and a later path can end in the identifier of a feature of that object. The records of the members of an assembly copy repeat the records of the source assembly, with the source identifiers. `Shape Contents` can list a part, after its feature records, whose body `Brep Data` stores and that a STEP export of the scene omits. The decoder binds each record to an unused object of its name and identifier, and of the kind that its role prefers; it binds by name alone when no object of that kind, name, and identifier exists, takes the first candidate after the last bound object, and reads a record whose objects are all bound as a repeat. It charges `ironcad/placement.bound-by-identity`. A record with an empty name and no candidate of its identifier takes the next unused object. When the assembly identifiers of a copy path match no result record of the source identifier, the decoder places a source of the copy's name, else the first source, and charges `ironcad/placement.copy-path-unmatched`. When `Shape Contents` is absent, its frame cannot be read, or it holds no object, the decoder binds the records by rank and charges `ironcad/placement.bound-by-order`.
+**Known.** Modern `Public Access` streams store a recursive `0xffe1`-tagged node tree (`ironcad.md` §5) whose root (`id = 0`) and branch nodes carry explicit `u32` child counts and part/assembly flags; each container node's own record follows its children in post-order, giving every non-copy part and assembly its exact root-to-node identifier path for deterministic structural binding to `Shape Contents` (§6) and `Brep Data` (§3). The bytes `ff ff ff ff e1 ff` seen in linear scans occur only where a sibling `0xffe1` node immediately follows a preceding node's `0xffffffff` trailer, which is why the first child of an assembly lacked that 6-byte prefix. Copy records can still hold up to four copy paths before their name; the first names the object whose body the copy places, and a later path can end in the identifier of a feature of that object. The records of the members of an assembly copy repeat the records of the source assembly, with the source identifiers. `Shape Contents` can list a part, after its feature records, whose body `Brep Data` stores and that a STEP export of the scene omits. When a stream has no complete `0xffe1` tree or contains copy records, the decoder falls back to identity/name binding and charges `ironcad/placement.bound-by-identity` (and `ironcad/placement.copy-path-unmatched` when a copy path matches no result record). When `Shape Contents` is absent, its frame cannot be read, or it holds no object, the decoder binds by rank and charges `ironcad/placement.bound-by-order`.
 
-**Need.** Save a scene with two assemblies whose first members carry the same identifier, then an assembly copy, then a hidden part and a suppressed part. Compare the object markers of `Public Access` with the `Shape Contents` objects, and the hidden and suppressed parts with a visible part.
+**Need.** Save a scene with a part copy, an assembly copy, a hidden part, and a suppressed part, and compare the `0xffe1` node headers and `Shape Contents` items with a visible uncopied part.
 
 ### DR-1068. Role of the second length entry of `Document Data`
 
 **Question.** What does the second length entry of `Document Data` select?
 
-**Known.** `Document Data` stores a length entry, an angle entry, a second length entry, and a mass entry (`ironcad.md` §4). The first length entry is the scene length unit. The second length entry stores the f64 `1.0` and the name `Centimeters` in a millimetre scene and in an inch scene; the SI scale of a centimetre is `0.01`. ACIS kernel lengths are centimetres (`ironcad.md` §3.2).
+**Known.** `Document Data` stores a length entry, an angle entry, a second length entry, and a mass entry (`ironcad.md` §4). The first length entry is the scene length unit. The second length entry stores `Centimeters` with scale `1.0` or `1000.0`, or `Inches` with scale `2540.0` (consistent with `1000 × cm/unit`). ACIS kernel lengths are centimetres (`ironcad.md` §3.2).
 
 **Need.** Change each length unit setting of the scene that does not change the first entry, save after each change, and compare the second length entry of `Document Data`.
 
@@ -66,34 +96,23 @@ The two ACIS streams of a one-block pair hold the same closed body. The body of 
 
 **Need.** Save the same one-part scene from two IronCAD releases, then save it again after a change of the part material, and compare the bytes between the `ModelGUID` text and the matrix.
 
-### DR-4065. Legacy `0x10000`-block stream frame and unframed scene streams
+### DR-4065. Legacy `0x10000`-block stream frame high-water `payload_length`
 
-**Question.** What framing rules govern older compressed `Brep Data` and `Shape Contents` streams whose header declares `block_size` `0x10000`, and how are unframed `Public Access` and `Shape Contents` streams laid out?
+**Question.** Under what save operations does IronCAD leave an older `payload_length` high-water mark and stale trailing records in legacy `0x10000`-block streams and unframed `Public Access` streams?
 
-**Known.** `ironcad.md` §2 specifies frame magic `0x3de3de00` with `block_size` `0x40000` and inflated blocks that cover `payload_length` exactly. Older scenes declare `block_size` `0x10000` (65,536 bytes) in `Brep Data` and `Shape Contents`. The compressed zlib blocks consume the stream to its end with zero trailing bytes, while the total inflated byte count can be either greater than or strictly less than `payload_length` (causing `record.unreadable` truncated-input failures). In the same legacy form, `Public Access` carries no `0x3de3de00` frame header and opens with `fb ff 00 00` or `fd ff 00 00`. In files without `Brep Data`, `Shape Contents` is also unframed and opens with `88 00 00 00`.
+**Known.** `ironcad.md` §2 and §6.1 document the `0x10000`-block frame, unframed `Public Access` (`0xfffb`/`0xfffd`), and legacy `Shape Contents` (`0x88`, `0x9c`, `0x9d`) layouts. When a legacy scene is re-saved after objects are deleted, the stream can end cleanly on a `0x10000` block boundary before `payload_length`, while the active `Public Access` tree, `Shape Contents` objects, and active part B-rep records lie within the written blocks. The decoder inflates all present blocks and binds active parts through `Public Access`, `Shape Contents`, and `Shape Data`.
 
-**Need.** Save minimal scenes from legacy IronCAD versions that write `block_size` `0x10000` and unframed `Public Access` streams, then re-save in a current release. Compare the frame headers, `payload_length` semantics when blocks stop short, and the unframed record headers of `Public Access` and `Shape Contents`.
+**Need.** Save a multi-part legacy scene, delete all but one part, and re-save to confirm whether any other stream flags record the active end offset.
 
-### DR-4065A. Legacy ACIS SAT kernel records in `Brep Data`
+### DR-4065C. Unread legacy streams and VBA host values
 
-**Question.** What do the header words, optional prefix words, and paired SAT payloads of legacy `Brep Data` kernel records encode?
+**Question.** What do the `Facet Data` and `Contents` streams store when they are not empty? What do the unknown host values of the VBA project mean, and which values do the host records take in a project with macros, a signature, or controls?
 
-**Known.** `ironcad.md` §3 documents a 28-byte kernel record header with marker low byte `0x01` and kernel tag `0x80000001` (ACIS) or `0x80000002` (Parasolid). Older `Brep Data` payloads store `u32`-length-prefixed records whose header holds three `u32` words `(1, 1, 1)` or `(1, 1, 2)` (no `0x01` marker byte and no `0x80000001` tag). A `u32` byte length and an ACIS save-format `500` SAT text stream ending at `End-of-ACIS-data #` follow the header; some records hold two consecutive length-prefixed SAT streams inside one record. Another variant precedes the record length with `u32` words `(4, 1)` followed by a `(1, 1, 1)` SAT record. The decoder reports `ironcad/record.header-unrecognized` and `ironcad/record.kernel-unrecognized` (for kernel tag `0x00000001`) or fails with `record.unreadable` (`kernel record at 0 is shorter than its header`), transferring no body.
+**Known.** `ironcad.md` §1.1 identifies scenes both with `Brep Data` and without `Brep Data` (where `Shape Contents` version `0x88` points to ACIS SAT bodies embedded in `Shape Data`). Legacy scenes can also carry empty `Facet Data` and `Contents` streams, and a VBA project (`ironcad.md` §1.8). The decoder reads a project without macro source. It leaves two host parts unread:
 
-**Need.** Save one-part and multi-part legacy scenes containing a single block, a cylinder, and a multi-feature part, and compare the record headers, the `(4, 1)` prefix, the third word (`1` versus `2`), and the difference between the two SAT streams inside one record.
+- Record `0x01CC` of `VBA Project Data` holds a `u32` that differs between scenes. Several scenes with different project identifiers, names, and paths hold the same value.
+- `Host Project Items` holds the record `0x01F4` = `1` and then seven records, each after a 10-byte prefix: a `u16`, the `u32` `1`, and a `u32`. The records are `0x0208` (the UTF-16LE name `ThisDocument`), `0x021C` (`u32` `1`), `0x021E` (the class `{3DE05005-922D-11CF-AC2E-00A024581E5C}`), `0x0220` (the class `{3DE03008-922D-11CF-AC2E-00A024581E5C}`), `0x0222` (`u16` `3`), `0x0224` (`u16` `0`), and `0x0226` (`u32` `0`). The first word of a prefix has one value for each record. The last word differs between scenes and between records, and is a multiple of 16.
 
-### DR-4065B. Legacy `Document Data` header and ASCII unit entries
+Each stream that is not empty and not read is reported as `ironcad/scene.decode-pending`.
 
-**Question.** What do the leading `u32` version word, preceding binary fields, and ASCII unit entries of legacy `Document Data` streams encode?
-
-**Known.** `ironcad.md` §4 specifies unit entries using the `ff ff fe <u8> <UTF-16LE>` record-name string encoding. Older `Document Data` streams open with a `u32` version word (`0x11` or `0x14`) followed by binary values and unit entries whose strings use `<u8 length><ASCII bytes>`. Each entry stores an `f64` SI scale followed by a length-prefixed name and abbreviation, and an optional precision string (for example, `Millimeters`, `mm`, precision text, then `Degrees`, `deg`, and `Centimeters`). Because the decoder searches only for `ff ff fe` markers, it reports `ironcad/units.unrecognized` (`the stream holds no unit entry`).
-
-**Need.** Save legacy scenes in millimetres, inches, and centimetres, changing only the length unit and display precision between saves. Compare the version word, header doubles, and ASCII unit entries.
-
-### DR-4065C. Additional compound streams and scenes without `Brep Data`
-
-**Question.** What do the `Facet Data`, `Contents`, `Vba`, and `apc` compound entries store, and how are `.ics` files without a `Brep Data` stream classified and represented?
-
-**Known.** `ironcad.md` §1.1 identifies an IronCAD scene by its root CLSID and the presence of `Brep Data`, `Shape Data`, and `Document Data`, and §1.2 does not list `Facet Data`, `Contents`, `Vba`, or `apc`. Legacy scenes carry empty `Facet Data` and `Contents` streams, a 4-byte `Vba` stream, and an `apc` storage holding a VBA project (`apc/The VBA Project/...`); each unread stream is reported as `ironcad/scene.decode-pending`. Other `.ics` compound files omit `Brep Data` (and `Facet Data`, `Contents`, `Vba`, `apc`) while retaining `Document Data`, `Public Access`, `Shape Contents`, `Shape Data`, `Shared Objects`, `Animation`, `View`, and optional `Image Data`; format detection rejects these files as unrecognized.
-
-**Need.** Save a legacy empty scene, a scene with display facets only or external links, and a scene with a macro project. Compare the root CLSID, presence of `Brep Data`, and payloads of `Facet Data`, `Contents`, `Vba`, and `apc`.
+**Need.** Save a legacy scene with display facets only, and compare the payloads of `Facet Data` and `Contents`. Save one legacy scene without a macro, with one macro module, with a signed project, and with a control on the scene, and compare the host streams of `apc/The VBA Project`. Save the same scene twice in one session and once in a new session, and compare record `0x01CC` and the prefixes in `Host Project Items`.

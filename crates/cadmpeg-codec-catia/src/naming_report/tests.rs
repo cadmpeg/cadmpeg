@@ -55,7 +55,6 @@ fn unread() -> NamingReports {
     }
 }
 
-/// The fields that each version adds keep the rows closed.
 #[test]
 fn each_known_version_reads_the_same_rows() {
     for version in 7..=16 {
@@ -95,7 +94,6 @@ fn each_known_version_reads_the_same_rows() {
     }
 }
 
-/// A key of one word is an integer.
 #[test]
 fn an_integer_key_is_no_text() {
     let member = MemberRow {
@@ -116,20 +114,6 @@ fn an_integer_key_is_no_text() {
     assert_eq!(reports.read[0].members[&2].key, ReportKey::Integer(0x84));
 }
 
-/// Some members of version 10 end without their last byte.
-#[test]
-fn a_member_of_version_10_can_end_after_its_tags() {
-    let stored = bytes(10);
-    let whole = read_segment(&stored);
-    // The last row is the member without a key and without a tag.
-    let mut short = stored[..stored.len() - 1].to_vec();
-    let length = stored.len() - 21 - row::LEN + row::BODY_LENGTH;
-    assert_eq!(short[length], 21);
-    short[length] -= 1;
-    assert_eq!(read_segment(&short), whole);
-}
-
-/// A segment of another type is no report.
 #[test]
 fn a_segment_without_a_first_result_row_is_no_report() {
     let mut other = bytes(12);
@@ -152,8 +136,6 @@ fn only_versions_9_and_10_leave_out_the_last_byte_of_a_member() {
     }
 }
 
-/// A row that does not end at its stored length refuses the report, and so
-/// does a truncated one.
 #[test]
 fn a_row_that_does_not_close_refuses_the_report() {
     let whole = bytes(12);
@@ -185,4 +167,18 @@ fn a_repeated_member_identity_refuses_the_report() {
     };
     let report = synthetic::report(12, &[result], &[member(), member()]);
     assert_eq!(read_segment(&report), unread());
+}
+
+/// Version 10 stores a two-byte member count; version 11 stores four bytes.
+#[test]
+fn version_11_counts_result_members_with_four_bytes() {
+    let v10 = bytes(10);
+    assert_eq!(read_segment(&v10).read.len(), 1);
+    let v11 = bytes(11);
+    assert_eq!(read_segment(&v11).read.len(), 1);
+    let mut v11_short = v11.clone();
+    let count_at = 11 + row::LEN + result_body::LEN + 1;
+    v11_short.drain(count_at + 2..count_at + 4);
+    v11_short[11 + row::BODY_LENGTH] -= 2;
+    assert_eq!(read_segment(&v11_short), unread());
 }

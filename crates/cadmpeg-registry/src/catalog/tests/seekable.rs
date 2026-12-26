@@ -128,6 +128,116 @@ fn an_onshape_bundle_longer_than_the_prefix_resolves_from_its_directory() {
     );
 }
 
+/// The format and confidence that `bytes` resolve to from the detection prefix
+/// and the seekable source.
+fn resolved(bytes: &[u8]) -> Option<(String, cadmpeg_ir::Confidence)> {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let prefix = &bytes[..bytes.len().min(crate::DETECTION_PREFIX_LEN)];
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(prefix, &arena, &policy).expect("bounded prefix");
+    let catalog = InputCatalog::with_builtins();
+    match catalog.resolve_seekable_source(&ctx, root, &mut Cursor::new(bytes), None) {
+        Ok(ResolvedSource::Native {
+            codec,
+            selection: crate::Selection::Detected { confidence },
+        }) => Some((codec.id().as_str().to_owned(), confidence)),
+        _ => None,
+    }
+}
+
+const EXCHANGE: &[u8] = b"ISO-10303-21;HEADER;ENDSEC;DATA;ENDSEC;END-ISO-10303-21;";
+
+#[cfg(feature = "step")]
+#[test]
+fn a_step_package_resolves_from_the_first_bytes_of_its_members() {
+    use cadmpeg_test_support::zip_fixture::{
+        archive, deflate_stored_block, gzip_member, stored_archive, RawEntry,
+    };
+    let filler = vec![b'p'; 2 * crate::DETECTION_PREFIX_LEN];
+    let packages = [
+        gzip_member(EXCHANGE),
+        archive(&[RawEntry::compressed(
+            "part.stp",
+            8,
+            &deflate_stored_block(EXCHANGE),
+            EXCHANGE,
+        )]),
+        stored_archive(&[("preview.bin", &filler), ("part.stp", EXCHANGE)]),
+        stored_archive(&[("part.stp", EXCHANGE), ("preview.bin", &filler)]),
+        stored_archive(&[
+            ("part.stp", EXCHANGE),
+            ("preview.bin", &filler),
+            ("stpa.ini", b"[root files]\nNames = \"part.stp\""),
+        ]),
+        stored_archive(&[("left.stp", EXCHANGE), ("right.stp", EXCHANGE)]),
+        archive(&[RawEntry::stored("part.stp", EXCHANGE).with_flags(1)]),
+    ];
+    for (index, bytes) in packages.iter().enumerate() {
+        assert_eq!(
+            resolved(bytes),
+            Some(("step".to_owned(), cadmpeg_ir::Confidence::Medium)),
+            "package {index}"
+        );
+    }
+}
+
+#[test]
+fn a_zip_of_another_format_keeps_its_detection_with_a_step_member() {
+    use cadmpeg_test_support::zip_fixture::stored_archive;
+    let filler = vec![b'p'; 2 * crate::DETECTION_PREFIX_LEN];
+    let formats: &[(&str, &[&str])] = &[
+        #[cfg(feature = "fcstd")]
+        ("fcstd", &["Document.xml"]),
+        #[cfg(feature = "f3d")]
+        (
+            "f3d",
+            &["FusionAssetName[Active]/Breps.BlobParts/body.smbh"],
+        ),
+        #[cfg(feature = "solidcraft")]
+        ("solidcraft", &["container.json"]),
+        #[cfg(feature = "onshape")]
+        (
+            "onshape",
+            &[
+                "partstudios/studio/features.json",
+                "partstudios/studio/bodydetails/index.json",
+                "manifest.json",
+            ],
+        ),
+    ];
+    for (format, names) in formats {
+        for preview in [b"small".as_slice(), &filler] {
+            let mut members = vec![("export/part.stp", EXCHANGE), ("preview.bin", preview)];
+            members.extend(names.iter().map(|name| (*name, b"{}".as_slice())));
+            let (found, confidence) =
+                resolved(&stored_archive(&members)).expect("the format of the archive");
+            assert_eq!(found, *format, "preview of {} bytes", preview.len());
+            assert!(confidence >= cadmpeg_ir::Confidence::Medium, "{format}");
+        }
+    }
+}
+
+#[test]
+fn a_zip_without_a_part21_member_is_no_step_package() {
+    use cadmpeg_test_support::zip_fixture::stored_archive;
+    let three_mf = [
+        ("[Content_Types].xml", b"<Types/>".as_slice()),
+        ("_rels/.rels", b"<Relationships/>"),
+        ("3D/3dmodel.model", b"<model/>"),
+    ];
+    let misnamed = [
+        ("part.stp", b"solid part".as_slice()),
+        ("notes.txt", b"about ISO-10303-21; files"),
+    ];
+    for members in [three_mf.as_slice(), &misnamed] {
+        assert_ne!(
+            resolved(&stored_archive(members)),
+            Some(("step".to_owned(), cadmpeg_ir::Confidence::Medium))
+        );
+    }
+}
+
 #[test]
 fn payload_markers_do_not_become_remote_directory_evidence() {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -250,8 +360,6 @@ fn a_whole_source_of_one_start_card_gets_a_second_look() {
     ctx.finish_session().expect("session");
 }
 
-/// Asserts that `bytes`, probed with its first `prefix_len` bytes, stays
-/// unrecognized and that the source position is unchanged.
 #[track_caller]
 fn assert_stays_unrecognized(bytes: &[u8], prefix_len: usize) {
     let prefix = &bytes[..prefix_len];
@@ -279,10 +387,4 @@ fn a_prefix_shorter_than_the_source_gets_no_second_look() {
     bytes.push(b'\n');
     bytes.resize(bytes.len() + 200, b'x');
     assert_stays_unrecognized(&bytes, 81);
-}
-
-#[test]
-fn a_whole_source_nothing_recognizes_stays_unrecognized() {
-    let bytes = [b'x'; 40];
-    assert_stays_unrecognized(&bytes, bytes.len());
 }

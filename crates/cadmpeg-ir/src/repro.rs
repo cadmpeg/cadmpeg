@@ -107,8 +107,6 @@ pub struct BundleMetadata {
     pub incomplete_reason: Option<NonBlankString>,
 }
 
-/// A JSON value as the typed value a bundle's `context` holds: an integer
-/// that fits `i64` as `Integer`, a larger one as `Unsigned`.
 fn typed_json(value: &Value) -> AttributeJson {
     match value {
         Value::Null => AttributeJson::Null,
@@ -135,7 +133,6 @@ fn typed_json(value: &Value) -> AttributeJson {
     }
 }
 
-/// The JSON value a typed `context` value holds.
 fn plain_json(value: &AttributeJson) -> Value {
     match value {
         AttributeJson::Null => Value::Null,
@@ -197,8 +194,6 @@ impl<'de> Deserialize<'de> for Bundle {
     }
 }
 
-/// The codec whose document a finding is in: the source's codec, or
-/// `cadir` for a document with no source.
 fn finding_codec(document: &Document) -> CodecId {
     document.source.as_ref().map_or_else(
         || crate::codec_id!("cadir"),
@@ -320,7 +315,6 @@ fn project(document: &Document, options: &CutOptions) -> Result<Vec<u8>, CodecEr
     compact_json(document, options.max_serialized_bytes)
 }
 
-/// The bytes `serde_json::to_writer` writes for `value`, refused past `limit`.
 fn compact_json<T: Serialize + ?Sized>(value: &T, limit: usize) -> Result<Vec<u8>, CodecError> {
     let mut projection = CompactProjection {
         bytes: Vec::new(),
@@ -369,7 +363,7 @@ pub fn cut_with_native(
     document: &Document,
     finding: &Finding,
     options: &CutOptions,
-    native_enum_fields: &crate::native::privacy::EnumFields,
+    native_fields: &crate::native::privacy::NativeFields,
     native_text_replacements: &BTreeMap<String, String>,
 ) -> Result<Bundle, CodecError> {
     let projection = project(document, options)?;
@@ -393,7 +387,7 @@ pub fn cut_with_native(
     let (value, roots) = privacy::strip(
         value,
         roots,
-        native_enum_fields,
+        native_fields,
         native_text_replacements,
         document
             .source
@@ -469,7 +463,6 @@ impl Bundle {
 #[cfg(test)]
 mod tests;
 
-/// Counts the bytes written into it.
 struct ByteCount(usize);
 impl std::io::Write for ByteCount {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -481,8 +474,6 @@ impl std::io::Write for ByteCount {
     }
 }
 
-/// Compact JSON kept from the pretty JSON text written into it: the bytes
-/// outside string literals, less spaces and line feeds.
 struct CompactProjection {
     bytes: Vec<u8>,
     limit: usize,

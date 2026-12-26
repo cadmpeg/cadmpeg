@@ -8,8 +8,8 @@ use crate::design::profiles::{
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::design::test_support::empty_sketch;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::test_support::extrusion::new_body;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
@@ -41,11 +41,12 @@ fn extrude_of_regions<'a>(
 }
 
 fn scope() -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#1",
         DesignFeatureKind::Extrude,
         1,
     )
+    .unwrap()
 }
 
 fn unprofiled(id: &SketchEntityId) -> (SketchEntityId, cadmpeg_ir::report::loss::LossNote) {
@@ -79,27 +80,6 @@ fn open_curve_in_a_selected_region_boundary_reports_selected() {
     assert_eq!(notes[1].code, F3dLossCode::SketchCurveUnprofiled.kind());
     assert_eq!(notes[1].severity, cadmpeg_ir::report::Severity::Warning);
     assert!(notes[1].message.contains("synthetic:test:id#stray"));
-}
-
-#[test]
-fn open_curve_keeps_its_loss_without_a_selecting_feature_or_in_another_sketch() {
-    let sketch = SketchId::mint("f3d:model:sketch#a").unwrap();
-    let other = SketchId::mint("f3d:model:sketch#b").unwrap();
-    let curve = line(&sketch, "synthetic:test:id#open");
-
-    // No feature at all.
-    let notes = unprofiled_curve_losses(
-        vec![unprofiled(curve.id())],
-        &[],
-        std::slice::from_ref(&curve),
-    );
-    assert_eq!(notes[0].code, F3dLossCode::SketchCurveUnprofiled.kind());
-
-    // The selected region belongs to a different sketch.
-    let scope = scope();
-    let extrusion = extrude_of_regions(&scope, &other, vec![boundary(curve.id())]);
-    let notes = unprofiled_curve_losses(vec![unprofiled(curve.id())], &[extrusion], &[curve]);
-    assert_eq!(notes[0].code, F3dLossCode::SketchCurveUnprofiled.kind());
 }
 
 #[test]

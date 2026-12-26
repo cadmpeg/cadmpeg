@@ -15,9 +15,7 @@ use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
 use crate::design::ids::ConfigurationId;
 use crate::design::ops::body::TransformStep;
-use crate::design::parameter::{
-    DesignParameter, Deviations, FitDeviations, ParameterDefinition, Tolerance,
-};
+use crate::design::parameter::{DesignParameter, ParameterDefinition, Tolerance};
 use crate::design::refs::ConfigurationRef;
 use crate::design::scope::DesignScope;
 use crate::design::selection::Anchor;
@@ -30,12 +28,9 @@ use crate::validate::products::definitions::{
     check_representation, last_prototype, settled_prototype,
 };
 
-/// What holds a set of overrides.
 #[derive(Clone, Copy)]
 enum Holder {
-    /// A configuration, and whether it states a parent.
     Configuration { has_parent: bool },
-    /// An arrangement.
     Arrangement,
 }
 
@@ -257,8 +252,6 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
     }
 }
 
-/// A `ConfigurationRef::Local` names a configuration of the prototype's
-/// scope; `Named` occurs only where that scope is absent or lacks the name.
 pub(in crate::validate) fn check_configuration_ref(
     index: &DesignRecords<'_>,
     configuration: &ConfigurationRef,
@@ -307,8 +300,6 @@ pub(in crate::validate) fn check_configuration_ref(
     }
 }
 
-/// An occurrence's arrangements name at most one of each kind, and a `Local`
-/// one names an arrangement of the prototype's scope.
 fn check_arrangement_refs(
     index: &DesignRecords<'_>,
     arrangements: &[ArrangementRef],
@@ -351,8 +342,6 @@ fn check_arrangement_refs(
     }
 }
 
-/// `active_arrangements` names arrangements of the scope, at most one of each
-/// kind.
 fn check_active_arrangements(
     index: &DesignRecords<'_>,
     entity: &str,
@@ -392,8 +381,6 @@ fn check_active_arrangements(
     }
 }
 
-/// An arrangement that names a configuration is in force in no other
-/// configuration's resolved set.
 fn check_arrangements_in_force(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     for configuration in &index.ir.design.configurations {
         let mut in_force: Vec<&Arrangement> = Vec::new();
@@ -759,10 +746,6 @@ fn check_spanned_owner(
     }
 }
 
-/// The prototype of `occurrence` under the overrides of `holder`: the one the
-/// nearest configuration of its parent chain states, else the base one. `None`
-/// where `holder` is an arrangement and a configuration replaces the
-/// prototype, which the configuration in force then decides.
 fn settled_override_prototype<'a>(
     index: &DesignRecords<'a>,
     holder: &str,
@@ -947,9 +930,6 @@ fn check_definition_override(
     }
 }
 
-/// A parameter's `tolerance` occurs only with a `Quantity`
-/// kind; a `Fit` only with a length; every `Deviations` has its lower below
-/// its upper.
 fn check_parameter_tolerance(parameter: &DesignParameter, findings: &mut Vec<Finding>) {
     let id = parameter.id.as_str();
     let quantity = match parameter.kind {
@@ -970,42 +950,29 @@ fn check_parameter_tolerance(parameter: &DesignParameter, findings: &mut Vec<Fin
             ),
         );
     }
-    let deviations = match tolerance {
-        Tolerance::Deviations(deviations) => Some(deviations),
-        Tolerance::Fit {
-            fit,
-            mate,
-            deviations,
-        } => {
-            fits::check_mate_zone(id, fit, mate.as_ref(), findings);
-            if quantity != Some(Quantity::LENGTH) {
-                super::error(
-                    findings,
-                    id,
-                    crate::rule!(
-                        "design.parameter-states-fit-kind-no-length",
-                        "parameter states a fit but its kind is no length"
-                    ),
-                );
-            }
-            deviations.as_ref().map(|deviations| match deviations {
-                FitDeviations::Cell(deviations)
-                | FitDeviations::Own(deviations)
-                | FitDeviations::Unchecked(deviations) => deviations,
-            })
+    if let Tolerance::Fit { fit, mate, .. } = tolerance {
+        fits::check_mate_zone(id, fit, mate.as_ref(), findings);
+        if quantity != Some(Quantity::LENGTH) {
+            super::error(
+                findings,
+                id,
+                crate::rule!(
+                    "design.parameter-states-fit-kind-no-length",
+                    "parameter states a fit but its kind is no length"
+                ),
+            );
         }
-        Tolerance::General | Tolerance::Basic | Tolerance::SingleLimit(_) => None,
-    };
-    if let Some(Deviations { lower, upper }) = deviations {
-        if lower.get() >= upper.get() {
+    }
+    if let Some(deviations) = tolerance.deviations() {
+        if !deviations.is_ordered() {
             super::error(
                 findings,
                 id,
                 crate::rule!(
                     "design.parameter-lower-deviation-not-below-upper",
                     "parameter's lower deviation {} is not below its upper deviation {}",
-                    lower.get(),
-                    upper.get()
+                    deviations.lower.get(),
+                    deviations.upper.get()
                 ),
             );
         }

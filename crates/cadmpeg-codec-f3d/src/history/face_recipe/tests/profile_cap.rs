@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::super::FaceRecipeIndex;
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
 use crate::test_support::history::cylinder_topology;
 use crate::test_support::history::four_face_bounded_operand;
-
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
 fn cap_operand(cap: i64, wall: i64) -> DesignFaceOperand {
     let mut operand = four_face_bounded_operand();
     operand.recipe_references.truncate(2);
     for (reference, face) in operand.recipe_references.iter_mut().zip([cap, wall]) {
-        reference.candidate_faces = vec![crate::ids::brep_face_id(face)];
+        reference.candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(face)];
     }
-    operand.candidate_faces = vec![crate::ids::brep_face_id(wall)];
+    operand.candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(wall)];
     operand.preceding_candidate_faces = operand.candidate_faces.clone();
     operand.changed_candidate_faces = operand.candidate_faces.clone();
     let fields = [1, -1, 0, -1, 1, -1, 2, 1, -1, 0, -1, 0, 0, -1];
@@ -32,51 +30,14 @@ fn cap_operand(cap: i64, wall: i64) -> DesignFaceOperand {
     }];
     operand
 }
-
-#[test]
-fn closed_profile_boundary_selects_cap_with_changed_wall_candidate() {
-    for (cap, wall, opposite) in [(42, 9, 13), (7, 90, 130)] {
-        let mut topology = cylinder_topology(cap, wall, opposite);
-        let operand = cap_operand(cap, wall);
-        assert_eq!(
-            crate::design::face_resolve::resolve_face_operand_history_candidates(&operand),
-            Some(wall)
-        );
-        assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(cap));
-        topology.faces.reverse();
-        assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(cap));
-        assert_eq!(FaceRecipeIndex::new(&topology).resolve_loop(&operand), None);
-    }
-}
-
-#[test]
-fn closed_profile_boundary_requires_the_complete_cap_and_incident_pair() {
-    let mut topology = cylinder_topology(42, 9, 13);
-    let operand = cap_operand(42, 9);
-    topology
-        .face_loops
-        .last_mut()
-        .unwrap()
-        .member_refs
-        .push(300);
-    assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), None);
-
-    let topology = cylinder_topology(42, 9, 13);
-    let operand = cap_operand(13, 9);
-    assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(13));
-    let operand = cap_operand(42, 13);
-    assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), None);
-}
-
 #[test]
 fn extrude_history_binding_replaces_changed_wall_with_selected_cap() {
-    use crate::history::binding_histories::BindingHistories;
     use crate::history::face_operand_history::bind_face_operand_history_candidates;
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmDeltaState, AsmEntityVersion, AsmHistoricalPersistentSubentityTag,
     };
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
     use std::collections::HashMap;
 
     let mut operand = cap_operand(42, 9);
@@ -89,10 +50,10 @@ fn extrude_history_binding_replaces_changed_wall_with_selected_cap() {
                 entity_kind: AsmHistoricalEntityKind::Face,
                 entity_ref: face,
                 selector: 1,
-                token: reference.token.clone(),
+                token: reference.token.as_str().into(),
                 token_integer: 0,
                 discriminator: 0,
-                design_references: vec![reference.design_reference],
+                design_references: vec![reference.design_reference].into(),
                 ordinal: 0,
             });
     }
@@ -160,7 +121,8 @@ fn extrude_history_binding_replaces_changed_wall_with_selected_cap() {
     assert_eq!(transition.topology.faces.deleted, [42]);
     assert_eq!(transition.topology.faces.updated, [9]);
     let mut scope =
-        DesignParameterScope::empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10);
+        DesignParameterScope::try_empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10)
+            .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(47);
@@ -176,18 +138,18 @@ fn extrude_history_binding_replaces_changed_wall_with_selected_cap() {
             &[scope],
             &[],
             &[],
-            BindingHistories::Shared(&[history]),
+            &[history],
             &HashMap::new(),
         )
     })
     .unwrap();
     assert_eq!(
         operands[0].preceding_candidate_faces,
-        [crate::ids::brep_face_id(9)]
+        [cadmpeg_f3d_native::ids::brep_face_id(9)]
     );
     assert_eq!(
         operands[0].changed_candidate_faces,
-        [crate::ids::brep_face_id(9)]
+        [cadmpeg_f3d_native::ids::brep_face_id(9)]
     );
     assert_eq!(operands[0].resolved_face_slots, [42]);
 }

@@ -2,7 +2,7 @@
 //! Lofts in the v11 design layer (§6.3).
 
 use cadmpeg_ir::design::construction::Construction;
-use cadmpeg_ir::design::construction::{Relation, Subject};
+use cadmpeg_ir::design::construction::ConstructionInput;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{
@@ -11,26 +11,25 @@ use cadmpeg_ir::design::ops::swept::{
 use cadmpeg_ir::design::options::{NativeOptions, SectionCondition};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
-use super::body::{input, names_bodies, output, Source, TARGET_BODIES};
+use super::body::{names_bodies, output, Source, TARGET_BODIES};
 use crate::design::feature_project::sweep_loft::{loft_groups, LoftGroups};
 use crate::loss::F3dLossCode;
-use crate::records::feature::path_features::{DesignLoftConstruction, DesignLoftEndCondition};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::path_features::{
+    DesignLoftConstruction, DesignLoftEndCondition,
+};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
-/// A loft whose lists name a group for each section and each rail, and whose
-/// marked reference before the scope body names the centerline.
 pub(super) fn loft(
     stored: &DesignLoftConstruction,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
     let groups = source.read.groups(source.scope);
-    // The timeline charges the loss of groups that the lists do not assign.
     let LoftGroups {
         sections,
         rails,
         centerline,
-    } = loft_groups(stored, groups).ok()?;
+    } = loft_groups(stored, groups, &[]).ok()?;
     let is_point =
         |group: &DesignConstructionOperandGroup| group.role() == DesignOperandRole::ROLE_0X21;
     let (start, sections) = match sections.as_slice() {
@@ -80,7 +79,7 @@ pub(super) fn loft(
     let body = source.stored_form(stored.operation, stored.solid_flag);
     let closed = match stored
         .closed_flag
-        .map(crate::records::feature::path_features::DesignStoredFlag::set)
+        .map(cadmpeg_f3d_native::records::feature::path_features::DesignStoredFlag::set)
     {
         Some(Some(closed)) => Some(Dimension::Literal(closed)),
         Some(None) => {
@@ -162,14 +161,12 @@ const LAST_CONDITION: &str = "the end condition of its last section (DR-331)";
 
 const MERGE_SETTING: &str = "the tangent-edge merge setting (DR-331)";
 
-/// Charge an edge alignment other than the default.
 fn alignment(stored: Option<DesignLoftEndCondition>, source: &mut Source<'_>) {
     if stored.is_some_and(|stored| stored.alignment != 0) {
         source.unstated("the edge alignment of a section (DR-331)");
     }
 }
 
-/// The parameter of `quantity` that the owner record `record` holds.
 fn owned<T>(
     record: Option<u32>,
     quantity: Quantity,
@@ -185,7 +182,6 @@ fn owned<T>(
     parameter
 }
 
-/// The condition of a profile section, whose lost condition is `operand`.
 fn section_condition(
     stored: Option<DesignLoftEndCondition>,
     operand: &'static str,
@@ -232,7 +228,6 @@ fn section_condition(
     }
 }
 
-/// The condition of a point section, whose lost condition is `operand`.
 fn point_condition(
     stored: Option<DesignLoftEndCondition>,
     operand: &'static str,
@@ -265,13 +260,7 @@ fn point(
     let selection = source.members(Some(group), "a point section");
     let resolved = source.read.point_position(&selection);
     PointSection {
-        point: Construction::new(
-            vec![input(
-                selection,
-                Some((Subject::Whole, Relation::Coincident)),
-            )],
-            resolved,
-        ),
+        point: Construction::new(vec![ConstructionInput::coincident(selection)], resolved),
         condition: point_condition(condition, operand, source),
     }
 }

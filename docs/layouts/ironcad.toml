@@ -131,162 +131,6 @@ type = "u32"
 source = "spec"
 anchor = "| 50 | 4 | `colours_important` |"
 
-# --- §1.4 Document properties ---------------------------------------------
-
-[[record]]
-name = "property_set_stream_header"
-kind = "byte"
-section = "1.4"
-anchor = "starts with a 28-byte header:"
-size = 28
-parsed_by = "crates/cadmpeg-codec-ironcad/src/document_properties.rs"
-
-[[record.field]]
-name = "byte_order"
-offset = 0
-type = "u16"
-source = "spec"
-anchor = "| 0 | 2 | `byte_order` | `FFFE`. |"
-value = 0xfffe
-
-[[record.field]]
-name = "version"
-offset = 2
-type = "u16"
-source = "spec"
-anchor = "| 2 | 2 | `version` |"
-
-[[record.field]]
-name = "system_identifier"
-offset = 4
-type = "u32"
-source = "spec"
-anchor = "| 4 | 4 | `system_identifier` |"
-
-[[record.field]]
-name = "clsid"
-offset = 8
-type = "bytes[16]"
-source = "spec"
-anchor = "| 8 | 16 | `clsid` |"
-
-[[record.field]]
-name = "section_count"
-offset = 24
-type = "u32"
-source = "spec"
-anchor = "| 24 | 4 | `section_count` |"
-
-[[record]]
-name = "property_set_section_entry"
-kind = "byte"
-section = "1.4"
-anchor = "Each section entry is 20 bytes"
-size = 20
-parsed_by = "crates/cadmpeg-codec-ironcad/src/document_properties.rs"
-
-[[record.field]]
-name = "fmtid"
-offset = 0
-type = "bytes[16]"
-source = "spec"
-anchor = "the 16-byte format identifier (FMTID) of the"
-
-[[record.field]]
-name = "section_offset"
-offset = 16
-type = "u32"
-source = "spec"
-anchor = "then the `u32` offset of the section from the start of the stream"
-
-[[record]]
-name = "property_set_section_header"
-kind = "byte"
-section = "1.4"
-anchor = "A section starts with an 8-byte header"
-size = 8
-parsed_by = "crates/cadmpeg-codec-ironcad/src/document_properties.rs"
-
-[[record.field]]
-name = "size"
-offset = 0
-type = "u32"
-source = "spec"
-anchor = "its `u32` byte size"
-
-[[record.field]]
-name = "property_count"
-offset = 4
-type = "u32"
-source = "spec"
-anchor = "its `u32` property count"
-
-[[record]]
-name = "property_set_property_entry"
-kind = "byte"
-section = "1.4"
-anchor = "One 8-byte property entry follows for each property"
-size = 8
-parsed_by = "crates/cadmpeg-codec-ironcad/src/document_properties.rs"
-
-[[record.field]]
-name = "property_id"
-offset = 0
-type = "u32"
-source = "spec"
-anchor = "the `u32` property identifier, then the `u32` offset of the value"
-
-[[record.field]]
-name = "value_offset"
-offset = 4
-type = "u32"
-source = "spec"
-anchor = "the `u32` offset of the value from the start of the section"
-
-[[record]]
-name = "property_set_value_header"
-kind = "byte"
-section = "1.4"
-anchor = "A value starts with a 4-byte header"
-size = 4
-parsed_by = "crates/cadmpeg-codec-ironcad/src/document_properties.rs"
-
-[[record.field]]
-name = "type"
-offset = 0
-type = "u16"
-source = "spec"
-anchor = "its `u16` type"
-
-[[record.field]]
-name = "padding"
-offset = 2
-type = "bytes[2]"
-source = "spec"
-anchor = "two padding bytes"
-
-[[record]]
-name = "property_set_dictionary_entry"
-kind = "byte"
-section = "1.4"
-anchor = "A dictionary entry starts with an 8-byte prefix"
-size = 8
-parsed_by = "crates/cadmpeg-codec-ironcad/src/document_properties.rs"
-
-[[record.field]]
-name = "property_id"
-offset = 0
-type = "u32"
-source = "spec"
-anchor = "the `u32` property identifier and the `u32` name length"
-
-[[record.field]]
-name = "name_length"
-offset = 4
-type = "u32"
-source = "spec"
-anchor = "the `u32` name length in code units"
-
 # --- §2 Compressed stream frame --------------------------------------------
 
 [[record]]
@@ -310,8 +154,7 @@ name = "block_size"
 offset = 4
 type = "u32"
 source = "spec"
-anchor = "| 4 | 4 | `block_size` | `0x40000`."
-value = 0x40000
+anchor = "| 4 | 4 | `block_size` | `0x40000` or `0x10000`."
 
 [[record.field]]
 name = "payload_length"
@@ -513,7 +356,10 @@ kind = "byte"
 section = "6"
 anchor = "A **scene object entry** is a 20-byte"
 size = 20
-parsed_by = "crates/cadmpeg-codec-ironcad/src/shape_contents.rs"
+parsed_by = [
+    "crates/cadmpeg-codec-ironcad/src/shape_contents.rs",
+    "crates/cadmpeg-codec-ironcad/src/feature_objects.rs",
+]
 
 [[record.field]]
 name = "version"
@@ -549,7 +395,10 @@ kind = "byte"
 section = "6"
 anchor = "An item has this form:"
 size = 56
-parsed_by = "crates/cadmpeg-codec-ironcad/src/shape_contents.rs"
+parsed_by = [
+    "crates/cadmpeg-codec-ironcad/src/shape_contents.rs",
+    "crates/cadmpeg-codec-ironcad/src/feature_objects.rs",
+]
 
 [[record.field]]
 name = "tag"
@@ -600,7 +449,7 @@ name = "size_tag"
 offset = 32
 type = "u32"
 source = "spec"
-anchor = "| 32 | 4 | `size_tag` | `16`. |"
+anchor = "| 32 | 4 | `size_tag` | `16` where the item data lie in `Shape Data`"
 
 [[record.field]]
 name = "data_size"
@@ -629,3 +478,61 @@ offset = 52
 type = "u32"
 source = "spec"
 anchor = "| 52 | 4 | `trailer` | `0`. |"
+
+# --- §6.2 Parameter tables --------------------------------------------------
+
+[[record]]
+name = "parameter_table_header"
+kind = "byte"
+section = "6.2"
+anchor = "A **parameter table** holds the parameters of an item."
+size = 24
+parsed_by = "crates/cadmpeg-codec-ironcad/src/parameter_table.rs"
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "i32"
+source = "spec"
+anchor = "| 0 | 4 | `marker` | `i32` `-4`. |"
+
+[[record.field]]
+name = "length"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "| 4 | 4 | `length` | Byte count of the table after this field. |"
+
+[[record.field]]
+name = "version"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | 4 | `version` | Table version. |"
+
+[[record.field]]
+name = "table"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | 4 | `table` | Table number. |"
+
+[[record.field]]
+name = "reserved"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| 16 | 4 | `reserved` | `0`. |"
+
+[[record.field]]
+name = "slot_count"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "| 20 | 4 | `slot_count` | Count of the slots that follow. |"
+
+[[not_applicable]]
+area = "Parameter table slots"
+reason = "A slot holds a variable count of formulas with texts before its value type, so the offset of its value depends on them."
+section = "6.2"
+anchor = "A slot has this form:"

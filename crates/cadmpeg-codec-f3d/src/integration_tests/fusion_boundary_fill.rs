@@ -9,8 +9,6 @@ use crate::test_support::design_facts::{
 };
 use crate::test_support::native_fixture::decode_full_valid;
 
-/// The Boundary Fill of a corpus file, after checking that its cells are
-/// charged as native and that no tool is assumed.
 fn fill(bytes: &[u8]) -> Value {
     let result = decode_full_valid(bytes);
     let charged = |code: F3dLossCode| {
@@ -26,7 +24,6 @@ fn fill(bytes: &[u8]) -> Value {
     operation(feature(&wire, "BoundaryFill1"), "boundary_fill").clone()
 }
 
-/// The records of the cells, none of which resolves to an entity.
 fn cells(fill: &Value) -> Vec<Vec<Vec<u64>>> {
     let cells = rows(&fill["cells"]);
     for pick in cells.iter().flat_map(picks) {
@@ -38,7 +35,6 @@ fn cells(fill: &Value) -> Vec<Vec<Vec<u64>>> {
 
 #[test]
 fn a_fill_between_solid_bodies_names_the_bodies_as_tools() {
-    // Fusion: boxes T and B overlap; the fill keeps the part of B above T.
     let fill = fill(include_bytes!(
         "../../../../corpus/f3d/boundary_fill_solids.f3d"
     ));
@@ -51,8 +47,6 @@ fn a_fill_between_solid_bodies_names_the_bodies_as_tools() {
 
 #[test]
 fn a_fill_between_planes_names_the_planes_and_each_cell() {
-    // Fusion: an open box surface and three offset planes bound two cells that
-    // touch; the fill keeps both and makes one body.
     let fill = fill(include_bytes!(
         "../../../../corpus/f3d/boundary_fill_two_cells.f3d"
     ));

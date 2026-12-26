@@ -3,44 +3,40 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
+use cadmpeg_core::decode::ResourceLimits;
 
 use super::StateResolutionError;
-use crate::design::evaluation::{CurrentState, Evaluation, StateBase, StateDelta};
+use crate::design::evaluation::{
+    CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+};
 use crate::design::refs::{Position, RecordRef};
+use crate::design::state_chain::{Chain, ChainWalk, StateLink};
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::index::FastBuildHasher;
 use crate::CadIr;
 
-/// The most body sets that a [`StateBodies`] holds.
 // resource-cap: MAX_HELD_STATES = N
 const MAX_HELD_STATES: usize = 64;
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 
-/// The deltas between the start of a base chain and one stored state.
+/// The evaluations between the start of a base chain and one stored state.
 #[derive(Debug, Clone)]
 pub struct StateChain<'a, C> {
     /// The current state that the chain starts from. `None` is the empty state.
     pub root: Option<C>,
+    /// The evaluations in the order in which their deltas apply to the root.
+    /// Each has content.
+    pub evaluations: Vec<&'a Evaluation>,
+}
+
+impl<'a, C> StateChain<'a, C> {
     /// The deltas in the order in which they apply to the root.
-    pub deltas: Vec<&'a StateDelta>,
-}
-
-/// What the walk of a chain found for one evaluation.
-#[derive(Debug, Clone)]
-struct Walked<C> {
-    /// The number of evaluations from this one to the end of the walk.
-    depth: u64,
-    root: Result<Option<C>, StateResolutionError>,
-    base: Option<usize>,
-}
-
-#[derive(Debug, Clone)]
-enum Mark<C> {
-    Unvisited,
-    OnPath(usize),
-    Walked(Walked<C>),
+    pub fn deltas(&self) -> impl DoubleEndedIterator<Item = &'a StateDelta> + '_ {
+        self.evaluations
+            .iter()
+            .filter_map(|evaluation| Some(&evaluation.content.as_ref()?.delta))
+    }
 }
 
 /// The base chains of a set of evaluations, each walked once.
@@ -53,7 +49,8 @@ pub struct StateChains<'a, C> {
     evaluations: Vec<&'a Evaluation>,
     by_id: FastMap<&'a str, usize>,
     current: FastMap<&'a str, Vec<(&'a Position, C)>>,
-    marks: Vec<Mark<C>>,
+    walked: ChainWalk,
+    up_to_date: Vec<Option<bool>>,
     followed: usize,
 }
 
@@ -78,7 +75,8 @@ impl<'a, C: Copy> StateChains<'a, C> {
                 .push((at, state));
         }
         Self {
-            marks: vec![Mark::Unvisited; evaluations.len()],
+            walked: ChainWalk::new(&evaluations),
+            up_to_date: vec![None; evaluations.len()],
             evaluations,
             by_id,
             current: by_scope,
@@ -106,44 +104,107 @@ impl<'a, C: Copy> StateChains<'a, C> {
         limits: &ResourceLimits,
     ) -> Result<StateChain<'a, C>, StateResolutionError> {
         let (_, root) = self.root(index, limits)?;
-        let mut deltas = Vec::new();
+        let mut evaluations = Vec::new();
         let mut next = Some(index);
         while let Some(at) = next {
-            deltas.extend(self.delta(at));
-            next = self.base(at);
+            evaluations.push(self.evaluations[at]);
+            next = self.walk(at).base;
         }
-        deltas.reverse();
-        Ok(StateChain { root, deltas })
+        evaluations.reverse();
+        Ok(StateChain { root, evaluations })
     }
 
-    /// The number of evaluations in the chain of the evaluation at `index`,
-    /// and the current state that it starts from.
-    pub(super) fn root(
+    /// The number of evaluations with content in the chain of the evaluation at
+    /// `index`. `None` where the chain returns to itself, and where it ends at
+    /// an evaluation that the chains do not hold.
+    pub fn depth(&mut self, index: usize) -> Option<u64> {
+        let chain = self.walk(index);
+        match self.root_of(chain) {
+            Err(StateResolutionError::Cycle(_) | StateResolutionError::MissingEvaluation(_)) => {
+                None
+            }
+            _ => Some(chain.depth),
+        }
+    }
+
+    /// Whether the evaluation at `index` and every evaluation that its base
+    /// chain names are [`EvaluationStatus::Current`]. False where the chain
+    /// returns to itself. The status of a current state at its start is not
+    /// read.
+    pub fn is_current(&mut self, index: usize) -> bool {
+        if self.walk(index).returns {
+            return false;
+        }
+        let mut path = Vec::new();
+        let mut next = Some(index);
+        let current = loop {
+            let Some(at) = next else { break true };
+            if let Some(known) = self.up_to_date[at] {
+                break known;
+            }
+            path.push(at);
+            if self.evaluations[at].status != EvaluationStatus::Current {
+                break false;
+            }
+            next = self.walk(at).base;
+        };
+        for at in path {
+            self.up_to_date[at] = Some(current);
+        }
+        current
+    }
+
+    pub(in crate::design::edit) fn root(
         &mut self,
         index: usize,
         limits: &ResourceLimits,
     ) -> Result<(u64, Option<C>), StateResolutionError> {
         let limit = limits.max_state_chain_depth;
-        let walked = self.walk(index);
-        if walked.depth > limit {
+        let chain = self.walk(index);
+        if chain.depth > limit {
             return Err(StateResolutionError::ChainDepthExceeded { limit });
         }
-        Ok((walked.depth, walked.root?))
+        Ok((chain.depth, self.root_of(chain)?))
     }
 
-    /// The evaluation that a walked evaluation is based on.
-    pub(super) fn base(&self, index: usize) -> Option<usize> {
-        match &self.marks[index] {
-            Mark::Walked(walked) => walked.base,
-            Mark::Unvisited | Mark::OnPath(_) => None,
+    pub(in crate::design::edit) fn walk(&mut self, index: usize) -> Chain {
+        let (by_id, evaluations, followed) = (&self.by_id, &self.evaluations, &mut self.followed);
+        self.walked
+            .chain(index, |at| match &evaluations[at].content {
+                None => StateLink::Unstored,
+                Some(StateContent {
+                    base: StateBase::Evaluation(base),
+                    ..
+                }) => {
+                    *followed += 1;
+                    by_id
+                        .get(base.as_str())
+                        .map_or(StateLink::Below(0), |&index| StateLink::Within(index))
+                }
+                Some(_) => StateLink::Below(0),
+            })
+    }
+
+    fn root_of(&self, chain: Chain) -> Result<Option<C>, StateResolutionError> {
+        let last = self.evaluations[chain.last];
+        if chain.returns {
+            return Err(StateResolutionError::Cycle(last.id.clone()));
         }
-    }
-
-    /// The number of evaluations in the chain of a walked evaluation.
-    pub(super) fn depth(&self, index: usize) -> u64 {
-        match &self.marks[index] {
-            Mark::Walked(walked) => walked.depth,
-            Mark::Unvisited | Mark::OnPath(_) => 0,
+        let Some(content) = &last.content else {
+            return Err(StateResolutionError::MissingContent(last.id.clone()));
+        };
+        match &content.base {
+            StateBase::Empty => Ok(None),
+            StateBase::Current(position) => self
+                .current_at(&last.scope, position)
+                .map(Some)
+                .ok_or_else(|| StateResolutionError::MissingCurrentState {
+                    scope: last.scope.clone(),
+                    at: position.clone(),
+                }),
+            StateBase::Evaluation(base) => {
+                Err(StateResolutionError::MissingEvaluation(base.clone()))
+            }
         }
     }
 
@@ -151,100 +212,8 @@ impl<'a, C: Copy> StateChains<'a, C> {
         Some(&self.evaluations[index].content.as_ref()?.delta)
     }
 
-    /// The number of links to a base evaluation that the walks followed
-    /// since the last call.
     pub(super) fn take_followed(&mut self) -> usize {
         std::mem::take(&mut self.followed)
-    }
-
-    fn walk(&mut self, start: usize) -> Walked<C> {
-        if let Mark::Walked(walked) = &self.marks[start] {
-            return walked.clone();
-        }
-        let mut path = Vec::new();
-        let mut at = start;
-        let mut end = loop {
-            match &self.marks[at] {
-                Mark::Walked(walked) => {
-                    break Walked {
-                        base: Some(at),
-                        ..walked.clone()
-                    };
-                }
-                Mark::OnPath(first) => break self.close_cycle(&path, *first),
-                Mark::Unvisited => {}
-            }
-            let evaluation = self.evaluations[at];
-            let Some(content) = &evaluation.content else {
-                let missing = Walked {
-                    depth: 0,
-                    root: Err(StateResolutionError::MissingContent(evaluation.id.clone())),
-                    base: None,
-                };
-                self.marks[at] = Mark::Walked(missing.clone());
-                break missing;
-            };
-            self.marks[at] = Mark::OnPath(path.len());
-            path.push(at);
-            let root = match &content.base {
-                StateBase::Empty => Ok(None),
-                StateBase::Current(position) => self
-                    .current_at(&evaluation.scope, position)
-                    .map(Some)
-                    .ok_or_else(|| StateResolutionError::MissingCurrentState {
-                        scope: evaluation.scope.clone(),
-                        at: position.clone(),
-                    }),
-                StateBase::Evaluation(base) => {
-                    self.followed += 1;
-                    if let Some(index) = self.index(base.as_str()) {
-                        at = index;
-                        continue;
-                    }
-                    Err(StateResolutionError::MissingEvaluation(base.clone()))
-                }
-            };
-            break Walked {
-                depth: 0,
-                root,
-                base: None,
-            };
-        };
-        let mut found = end.clone();
-        for index in path.into_iter().rev() {
-            if let Mark::Walked(own) = &self.marks[index] {
-                found = own.clone();
-                continue;
-            }
-            end.depth += 1;
-            found = end.clone();
-            self.marks[index] = Mark::Walked(found.clone());
-            end.base = Some(index);
-        }
-        found
-    }
-
-    /// Marks the cycle that `path` closes at its member `first`, each member
-    /// as its own ancestor, and gives the end of the states that lead to it.
-    fn close_cycle(&mut self, path: &[usize], first: usize) -> Walked<C> {
-        let cycle = &path[first..];
-        let depth = u64_from_index(cycle.len());
-        let ancestor = |index: usize| Walked {
-            depth,
-            root: Err(StateResolutionError::Cycle(
-                self.evaluations[index].id.clone(),
-            )),
-            base: None,
-        };
-        let end = ancestor(cycle[0]);
-        let walked = cycle
-            .iter()
-            .map(|&index| (index, ancestor(index)))
-            .collect::<Vec<_>>();
-        for (index, walked) in walked {
-            self.marks[index] = Mark::Walked(walked);
-        }
-        end
     }
 
     fn current_at(&self, scope: &ProductDefinitionId, at: &Position) -> Option<C> {
@@ -319,9 +288,7 @@ impl<'a> StateBodies<'a> {
         Ok(&self.held[&index])
     }
 
-    /// The bodies of the nearest held base of the state at `index`, or of
-    /// `root`, with the deltas between them applied.
-    fn applied(&self, index: usize, root: Option<usize>) -> HashSet<&'a str, FastBuildHasher> {
+    fn applied(&mut self, index: usize, root: Option<usize>) -> HashSet<&'a str, FastBuildHasher> {
         let mut deltas = Vec::new();
         let mut next = Some(index);
         let mut bodies = loop {
@@ -334,7 +301,7 @@ impl<'a> StateBodies<'a> {
                 break held.clone();
             }
             deltas.extend(self.chains.delta(at));
-            next = self.chains.base(at);
+            next = self.chains.walk(at).base;
         };
         for delta in deltas.into_iter().rev() {
             for removed in &delta.removed {

@@ -2,9 +2,7 @@
 //! The `Keywords` text of an edited parameter expression.
 
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::expr::{
-    Expression, ExpressionDialect, ExpressionToken, Neutral, Node, UnaryOp,
-};
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
@@ -14,20 +12,16 @@ use cadmpeg_ir::document::Design;
 
 use super::{Patcher, Unwritable};
 use crate::design_v11::parameters::LITERAL_UNITS;
+use crate::equation::{self, quoted};
 use crate::history::literals::{dimension_display, parse_parameter_literal};
 
-/// The text of an edited expression, before the value it has is known.
 #[derive(Debug, Clone)]
 pub(super) enum Text {
-    /// A literal in the unit the edit states.
     Literal(String),
-    /// Source text.
     Source(String),
 }
 
 impl Patcher<'_> {
-    /// The text that states `expression` in place of `stored`, the text the
-    /// record of `parameter` holds.
     pub(super) fn expression_text(
         &self,
         parameter: &DesignParameter,
@@ -37,7 +31,7 @@ impl Patcher<'_> {
         let spell = |reference: &ParameterRef| self.reference_text(parameter, reference);
         match expression {
             Expression::Neutral(Neutral(node)) => {
-                if let Some((value, unit)) = literal(node) {
+                if let Some((value, unit)) = node.as_literal() {
                     return literal_text(value, unit, stored)
                         .map(Text::Literal)
                         .ok_or_else(|| "SolidWorks text has no literal in its unit".into());
@@ -55,6 +49,13 @@ impl Patcher<'_> {
                 tokens,
                 unplaced,
             } => {
+                if let ([ExpressionToken::Text(name)], [reference]) =
+                    (tokens.as_slice(), unplaced.as_slice())
+                {
+                    if is_one_name(name) {
+                        return spell(reference).map(Text::Source);
+                    }
+                }
                 if tokens.is_empty() || !unplaced.is_empty() {
                     return Err("it is source text that is not read, or not read whole".into());
                 }
@@ -71,9 +72,6 @@ impl Patcher<'_> {
         }
     }
 
-    /// The text by which `parameter`'s record refers to `reference`: as a
-    /// stored text of the same owner spells it, else by the quoted name with
-    /// its owner's name.
     fn reference_text(
         &self,
         parameter: &DesignParameter,
@@ -111,11 +109,16 @@ impl Patcher<'_> {
             Some(owner) => format!("{name}@{owner}"),
             None => name.as_str().to_owned(),
         };
-        Ok(format!("\"{}\"", name.replace('"', "\"\"")))
+        Ok(quoted(&name))
     }
 }
 
-/// The name of the feature that owns `parameter`.
+fn is_one_name(text: &str) -> bool {
+    equation::names(text).is_some_and(
+        |names| matches!(names.as_slice(), [name] if &text[name.at.clone()] == text.trim()),
+    )
+}
+
 fn owner_name<'a>(design: &'a Design, parameter: &DesignParameter) -> Option<&'a str> {
     let Some(ParameterOwner::Feature(owner)) = &parameter.owner else {
         return None;
@@ -128,15 +131,11 @@ fn owner_name<'a>(design: &'a Design, parameter: &DesignParameter) -> Option<&'a
         .as_deref()
 }
 
-/// The parameters a definition refers to, in the order of its text.
 pub(super) enum References<'a> {
-    /// The text is one reference.
     One(&'a ParameterRef),
-    /// The text holds references among other text.
     Tokens(&'a [ExpressionToken<ParameterRef>]),
 }
 
-/// The references of `parameter`'s definition.
 pub(super) fn references(parameter: &DesignParameter) -> Option<References<'_>> {
     match &parameter.definition {
         ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Reference(
@@ -150,8 +149,6 @@ pub(super) fn references(parameter: &DesignParameter) -> Option<References<'_>> 
 }
 
 impl<'a> References<'a> {
-    /// Each parameter the definition refers to, with the part of `text`, the
-    /// stored text of the definition, that names it.
     fn spelled<'t>(&self, text: &'t str) -> Option<Vec<(&'a ParameterId, &'t str)>> {
         let mut spelled = Vec::new();
         match self {
@@ -195,23 +192,6 @@ impl<'a> References<'a> {
     }
 }
 
-/// The signed number and unit of a literal node.
-fn literal<R>(node: &Node<R>) -> Option<(f64, &Unit)> {
-    match node {
-        Node::Number { value, unit } => Some((value.get(), unit)),
-        Node::Unary {
-            op: UnaryOp::Negate,
-            operand,
-        } => match operand.as_ref() {
-            Node::Number { value, unit } => Some((-value.get(), unit)),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-/// The text of the literal `value` in `unit`, with the display sign of the
-/// text `stored` it replaces.
 fn literal_text(value: f64, unit: &Unit, stored: &str) -> Option<String> {
     let suffix = match unit.0.as_slice() {
         [] => "",
@@ -240,14 +220,8 @@ fn literal_text(value: f64, unit: &Unit, stored: &str) -> Option<String> {
     )
 }
 
-/// The relative difference up to which a stored dimension text states its
-/// parameter's value.
 const STORED_SCALE_TOLERANCE: f64 = 1.0e-9;
 
-/// `value` in the scale of `stored`, where `stored` is a number with no unit
-/// after an optional radius or diameter sign, and states `before`. A record
-/// stores such a number in the part's display unit and the value in its
-/// scalar. `None` where `stored` is no such text.
 pub(super) fn stored_scale(
     stored: &str,
     before: Option<&ParameterValue>,

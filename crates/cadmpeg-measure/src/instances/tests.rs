@@ -7,6 +7,7 @@ use cadmpeg_ir::products::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::assembly::push_placing_timeline;
 
 use super::enumerate_instances;
 use crate::reason::UnavailableReason;
@@ -85,11 +86,21 @@ fn enumerates_nested_instances_in_source_order_with_overrides_and_suppression() 
 }
 
 #[test]
+fn skips_an_occurrence_placed_after_the_rollback() {
+    for (built, count) in [(false, 1), (true, 2)] {
+        let mut ir = two_level_assembly();
+        push_placing_timeline(&mut ir, &occ("owner_b"), built);
+        let instances = enumerate_instances(&ir).unwrap();
+        assert_eq!(instances.len(), count);
+        assert_eq!(instances[0].chain[0], &occ("owner_a"));
+    }
+}
+
+#[test]
 fn skips_external_and_inactive_and_uses_instance_bodies() {
     let mut ir = two_level_assembly();
     let body = ir.geometry.bodies[0].id.clone();
 
-    // Add an external occurrence under root that must be skipped without failing.
     let ext_def =
         ProductDefinition::new(prod("ext"), Storage::External(ExternalDocument::default()));
     ir.model.product_definitions.push(ext_def);
@@ -104,7 +115,6 @@ fn skips_external_and_inactive_and_uses_instance_bodies() {
         .unwrap();
     root.occurrences.push(occ("ext_occ"));
 
-    // Override instance_bodies for owner_b -> insert to show no bodies.
     root.instance_bodies.push(InstanceBodies {
         occurrence: OccurrencePath(vec![
             PathStep {
@@ -124,7 +134,6 @@ fn skips_external_and_inactive_and_uses_instance_bodies() {
     assert_eq!(instances[0].body, &body);
     assert_eq!(instances[0].chain, vec![&occ("owner_a"), &occ("insert")]);
 
-    // Deactivating the part suppresses its remaining instance.
     ir.model
         .product_definitions
         .iter_mut()
@@ -137,7 +146,6 @@ fn skips_external_and_inactive_and_uses_instance_bodies() {
 #[test]
 fn cycle_reports_occurrence_chain_broken() {
     let mut ir = two_level_assembly();
-    // Make `owner` also place `owner_a`, creating a cycle.
     ir.model
         .product_definitions
         .iter_mut()

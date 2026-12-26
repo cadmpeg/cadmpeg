@@ -22,19 +22,15 @@ use cadmpeg_ir::scalar::Angle;
 use self::bends::bend_faces;
 use super::{millimetres, option_key};
 use crate::extents::{named, slot};
-use crate::features::{feature_id, part_functions, Listed};
+use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::unfold_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// The function of an unfold.
 const UNFOLD_FUNCTION: &str = "JMUnfoldFunction";
-/// The function of a refold.
 const REFOLD_FUNCTION: &str = "JMRefoldFunction";
 
-/// The native options the bends proxy of an unfold states. Empty where the
-/// slot does not hold a readable bends proxy.
 fn bend_options(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -75,7 +71,6 @@ fn bend_options(
     options
 }
 
-/// State each unfold and refold feature, without operands.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -83,6 +78,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let feature_indices = feature_indices(&ir.design.features);
     for (function, name) in [(UNFOLD_FUNCTION, "unfold"), (REFOLD_FUNCTION, "refold")] {
         for (entry, _, object, end) in
             part_functions(cluster, types, listed, |name| name == function)
@@ -105,10 +101,14 @@ pub(crate) fn project(
                 NativeOptions::new()
             };
             let id = feature_id(entry);
-            if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+            if let Some(feature) = feature_indices
+                .get(&id)
+                .and_then(|&index| ir.design.features.get_mut(index))
+            {
                 feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 feature.definition.operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
                     kind,
+                    allowance: None,
                     native_options,
                     source_settings: NativeOptions::new(),
                 }));

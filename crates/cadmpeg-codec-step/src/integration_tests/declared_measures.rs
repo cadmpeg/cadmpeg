@@ -18,24 +18,16 @@ const CUBE: PartBody = PartBody::Solid {
     max: [10.0; 3],
 };
 
-/// The box `20..40 × 0..10 × 0..10`: volume 2000, area 1000, centroid
-/// `(30, 5, 5)`.
 const SLAB: PartBody = PartBody::Solid {
     min: [20.0, 0.0, 0.0],
     max: [40.0, 10.0, 10.0],
 };
 
-/// The faces of the box `20..30 × 0..10 × 0..10` but its face at `z = 10`,
-/// as a sheet: five faces of area 100 centred at `(20, 5, 5)`,
-/// `(30, 5, 5)`, `(25, 0, 5)`, `(25, 10, 5)` and `(25, 5, 0)`, so area 500
-/// and area centroid `(25, 5, 4)`.
 const SHEET: PartBody = PartBody::Sheet {
     min: [20.0, 0.0, 0.0],
     max: [30.0, 10.0, 10.0],
 };
 
-/// The declared-measure findings of `part` with one validation property on
-/// `definition` holding `items`, and `extra` records.
 fn findings(part: &Part, definition: u64, items: &[Item], extra: &str) -> Vec<Finding> {
     let validation = validation_property(part, 1000, definition, items);
     let result = decode_inline(&format!("{}{extra}{validation}", part.records));

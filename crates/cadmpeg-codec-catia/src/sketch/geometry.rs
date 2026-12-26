@@ -19,7 +19,7 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
-use super::record::{SketchCurve, SketchProjection, SketchRecord, SketchSpline};
+use super::record::{ProfileMarks, SketchCurve, SketchProjection, SketchRecord, SketchSpline};
 use super::SketchRecords;
 use crate::checked::RelaxedUnitVector2;
 use crate::design_feature::DesignFeatureTransfer;
@@ -28,13 +28,10 @@ use crate::ids::neutral_history_id;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 
-/// A spline bound within this fraction of the chord length is its end.
 const CHORD_PARAMETER_REL: f64 = 1.0e-6;
 const FULL_TURN: f64 = std::f64::consts::TAU;
-/// A stored span within this of one full turn is the full curve.
 const FULL_TURN_EPS: f64 = 1.0e-9;
 
-/// Read the roster curves of each admitted compact sketch.
 pub(super) fn transfer(
     ctx: &DecodeContext<'_>,
     records: &SketchRecords<'_, '_>,
@@ -63,6 +60,7 @@ fn read_roster(
     let mut seen = HashSet::new();
     let mut curves = Vec::new();
     let mut splines = Vec::new();
+    let mut unread_profile_marks = false;
     let mut projected = Projected::default();
     for record in &roster {
         if !seen.insert(record.entity.id.as_str()) {
@@ -72,13 +70,31 @@ fn read_roster(
             projected.read(ctx, &sketch.id, (record, &mode), named)?;
         } else if record.class() == SPLINE_CLASS {
             splines.push((*record, fit_points(ctx, record, named)?));
-        } else {
-            curves.extend(sketch_curve(&sketch.id, record));
+        } else if let Some(curve) = sketch_curve(&sketch.id, record) {
+            unread_profile_marks |=
+                has_unread_mark(record.properties().octets("MngFlgs"), &curve.curve);
+            curves.push(curve);
         }
     }
     for record in splines.iter().flat_map(|(_, fits)| fits) {
         if seen.insert(record.entity.id.as_str()) {
-            curves.extend(sketch_curve(&sketch.id, record));
+            if let Some(curve) = sketch_curve(&sketch.id, record) {
+                curves.push(curve);
+            }
+        }
+    }
+    if let Some(center_line) = named.target(record, "CurrentCenterLine") {
+        let target = center_line.entity.id.as_str();
+        if let Some(curve) = curves.iter_mut().find(|curve| {
+            curve.native_ref == target && matches!(curve.curve, PlanarCurve::Line { .. })
+        }) {
+            curve.construction = Some(true);
+            curve.centerline = Some(true);
+        } else if let Some(element) = projected.elements.iter_mut().find(|element| {
+            element.native_ref == target && matches!(element.curve, Some(PlanarCurve::Line { .. }))
+        }) {
+            element.construction = Some(true);
+            element.centerline = Some(true);
         }
     }
     let points = curves
@@ -89,6 +105,17 @@ fn read_roster(
             }
             _ => None,
         })
+        .chain(
+            projected
+                .elements
+                .iter()
+                .filter_map(|element| match element.curve.as_ref()? {
+                    PlanarCurve::Point(position) => {
+                        Some((element.native_ref.as_str(), (&element.id, position.get())))
+                    }
+                    _ => None,
+                }),
+        )
         .collect::<HashMap<_, _>>();
     sketch.splines = splines
         .iter()
@@ -108,13 +135,16 @@ fn read_roster(
         is_element(record.class(), early) && !read.contains(record.entity.id.as_str())
     });
     sketch.unread_entities = unread || projected.unread;
+    sketch.profile_marks = if unread_profile_marks || projected.unread_profile_marks {
+        ProfileMarks::Unread
+    } else {
+        ProfileMarks::Settled
+    };
     sketch.projections = projected.elements;
     sketch.curves = curves;
     Ok(())
 }
 
-/// Whether a roster member of `class` is an element of the sketch. An `early`
-/// sketch gives its elements no common name.
 fn is_element(class: &str, early: bool) -> bool {
     if !early {
         return class.starts_with(ELEMENT_PREFIX);
@@ -125,16 +155,13 @@ fn is_element(class: &str, early: bool) -> bool {
         || projection_mode(class).is_some())
 }
 
-/// Whether a record of `class` is a point or a curve of a sketch.
 pub(crate) fn is_drawn_class(class: &str) -> bool {
     class.starts_with(ELEMENT_PREFIX)
         || matches!(class, "Point" | "Line" | "Circle" | "Ellipse")
         || PROJECTED_CLASSES.contains(&class)
 }
 
-/// How the elements of a roster member of `class` come from model geometry.
-/// `None` where the member holds no such elements.
-pub(super) fn projection_mode(class: &str) -> Option<DerivationMode> {
+pub(crate) fn projection_mode(class: &str) -> Option<DerivationMode> {
     Some(match class {
         "R21ProjectedGeometrySet"
         | "R7ProjectedGeometrySet"
@@ -146,6 +173,7 @@ pub(super) fn projection_mode(class: &str) -> Option<DerivationMode> {
         | "R6IntersectedGeometrySet"
         | "Intersected3DGeometrySet"
         | "IntersectedGeomSet" => DerivationMode::Intersect,
+        "R6SilhouetteGeometrySet" | "SilhouetteGeomSet" => DerivationMode::Silhouette,
         "OffsetGeometrySet" | "Offset" => {
             DerivationMode::Native(nonblank_literal!("catia:OffsetGeometrySet"))
         }
@@ -153,7 +181,6 @@ pub(super) fn projection_mode(class: &str) -> Option<DerivationMode> {
     })
 }
 
-/// The classes of the elements that a set of projected elements lists.
 pub(crate) const PROJECTED_CLASSES: [&str; 4] = [
     "R7Imported3DGeometry",
     "Imported3DGeometry",
@@ -161,18 +188,15 @@ pub(crate) const PROJECTED_CLASSES: [&str; 4] = [
     "Imported3DArc",
 ];
 
-/// The elements that a sketch computes from model geometry.
 #[derive(Default)]
 struct Projected {
     elements: Vec<SketchProjection>,
-    /// The entities of the elements that a set lists.
     listed: HashSet<u32>,
-    /// A source, an offset, an element, or its curve has no reading.
     unread: bool,
+    unread_profile_marks: bool,
 }
 
 impl Projected {
-    /// Add the elements that `set` lists.
     fn read(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -204,9 +228,13 @@ impl Projected {
             };
             let curve = projected_curve(record);
             self.unread |= curve.is_none();
-            let (construction, centerline) = curve.as_ref().map_or((None, None), |curve| {
-                marks(record.properties().octets("MngFlgs"), curve)
-            });
+            let octets = record.properties().octets("MngFlgs");
+            let (construction, centerline) = curve
+                .as_ref()
+                .map_or((None, None), |curve| marks(octets, curve));
+            self.unread_profile_marks |= curve
+                .as_ref()
+                .is_some_and(|curve| has_unread_mark(octets, curve));
             self.elements.push(SketchProjection {
                 id,
                 native_ref: record.entity.id.clone(),
@@ -216,20 +244,18 @@ impl Projected {
                 mode: mode.clone(),
                 source,
                 piece: (elements.len() > 1).then_some(index),
+                roles: Vec::new(),
             });
         }
         Ok(())
     }
 }
 
-/// The scalars of the curve of an element.
 fn scalars(record: &NamedRecord<'_>) -> Option<Vec<FiniteReal>> {
     let reals = record.properties().reals("DataBloc")?;
     reals.into_iter().map(FiniteReal::new).collect()
 }
 
-/// The curve of a projected element. `DataType` names the layout of the
-/// scalars.
 fn projected_curve(record: &NamedRecord<'_>) -> Option<PlanarCurve> {
     let scalars = scalars(record)?;
     match record.properties().integer("DataType")? {
@@ -241,14 +267,17 @@ fn projected_curve(record: &NamedRecord<'_>) -> Option<PlanarCurve> {
     }
 }
 
-/// The mark of a curve that no profile uses.
 pub(crate) const CONSTRUCTION_MARK: u8 = 0x02;
-/// The mark of a line that is a rotation axis.
 pub(crate) const CENTERLINE_MARK: u8 = 0x01;
+const KNOWN_PROFILE_MARKS: u8 = CONSTRUCTION_MARK | CENTERLINE_MARK | 0x08 | 0x40;
 
-/// The construction and centerline marks that the `MngFlgs` octets of a curve
-/// state. A curve without octets has no mark. A point has a mark that is not
-/// settled.
+pub(crate) fn has_unread_mark(octets: &[u8], curve: &PlanarCurve) -> bool {
+    !matches!(curve, PlanarCurve::Point(_))
+        && octets.first().is_some_and(|&bits| {
+            bits & (CONSTRUCTION_MARK | CENTERLINE_MARK) == 0 && bits & !KNOWN_PROFILE_MARKS != 0
+        })
+}
+
 pub(crate) fn marks(octets: &[u8], curve: &PlanarCurve) -> (Option<bool>, Option<bool>) {
     let marks = octets.first().copied().unwrap_or(0) & (CONSTRUCTION_MARK | CENTERLINE_MARK);
     match curve {
@@ -264,8 +293,6 @@ pub(crate) fn marks(octets: &[u8], curve: &PlanarCurve) -> (Option<bool>, Option
     }
 }
 
-/// The fit points of a spline record. The list is empty when it holds a
-/// member that is no control point.
 fn fit_points<'n, 'a>(
     ctx: &DecodeContext<'_>,
     record: &NamedRecord<'_>,
@@ -281,7 +308,6 @@ fn fit_points<'n, 'a>(
 
 const SPLINE_CLASS: &str = "2DSplineCurve";
 pub(crate) const FIT_POINT_CLASS: &str = "2DCstPoint";
-/// The names of the element classes of a `PRTSketch` start with this.
 const ELEMENT_PREFIX: &str = "2D";
 
 fn sketch_curve(sketch: &SketchId, record: &NamedRecord<'_>) -> Option<SketchCurve> {
@@ -294,10 +320,10 @@ fn sketch_curve(sketch: &SketchId, record: &NamedRecord<'_>) -> Option<SketchCur
         curve,
         construction,
         centerline,
+        roles: Vec::new(),
     })
 }
 
-/// The curve that `scalars` state for a roster member of `class`.
 fn element_curve(class: &str, scalars: Vec<FiniteReal>) -> Option<PlanarCurve> {
     match class {
         "2DPoint" | "Point" | FIT_POINT_CLASS => Some(point_of(scalars.try_into().ok()?)),
@@ -324,7 +350,6 @@ fn point_of([origin_u, origin_v]: [FiniteReal; 2]) -> PlanarCurve {
     PlanarCurve::Point(FinitePoint2::from_coordinates(origin_u, origin_v))
 }
 
-/// The line that a sketch line's seven scalars state.
 pub(crate) fn line_of(scalars: [FiniteReal; 7]) -> Option<PlanarCurve> {
     let [origin_u, origin_v, dir_u, dir_v, bound0, bound1, marker] = scalars;
     RelaxedUnitVector2::from_hypot([dir_u.get(), dir_v.get()])?;
@@ -338,7 +363,6 @@ pub(crate) fn line_of(scalars: [FiniteReal; 7]) -> Option<PlanarCurve> {
     })
 }
 
-/// The circle or the arc that a sketch circle's seven scalars state.
 pub(crate) fn circle_of(scalars: [FiniteReal; 7]) -> Option<PlanarCurve> {
     let [center_u, center_v, rotation, radius, bound0, bound1, sense] = scalars;
     let radius = PositiveLength::from_assigned_real(radius)?;
@@ -354,7 +378,6 @@ pub(crate) fn circle_of(scalars: [FiniteReal; 7]) -> Option<PlanarCurve> {
     })
 }
 
-/// The ellipse or the elliptic arc that a sketch ellipse's eight scalars state.
 pub(crate) fn ellipse_of(scalars: [FiniteReal; 8]) -> Option<PlanarCurve> {
     let [center_u, center_v, rotation, radius0, radius1, bound0, bound1, sense] = scalars;
     let axes = EllipseAxes {
@@ -380,8 +403,6 @@ pub(crate) fn ellipse_of(scalars: [FiniteReal; 8]) -> Option<PlanarCurve> {
     })
 }
 
-/// The scalars bound a chord-length parameter over the fit points. A spline
-/// that ends inside its fit points stays native.
 fn spline(
     sketch: &SketchId,
     record: &NamedRecord<'_>,
@@ -418,8 +439,6 @@ fn spline(
     })
 }
 
-/// A polyline is a degree-one curve through its vertices. Its parameter is
-/// the vertex index, and a closed polyline returns to its first vertex.
 fn polyline_of(scalars: &[FiniteReal]) -> Option<PlanarCurve> {
     let (head, rest) = scalars.split_at_checked(2)?;
     let (coordinates, tail) = rest.split_at_checked(rest.len().checked_sub(3)?)?;
@@ -481,7 +500,6 @@ enum Turn {
     Range([f64; 2]),
 }
 
-/// Equal bounds and a span of one turn are the full curve.
 fn turn(bound0: FiniteReal, bound1: FiniteReal, sense: FiniteReal) -> Option<Turn> {
     let trace = trace(sense)?;
     let (bound0, bound1) = (bound0.get(), bound1.get());

@@ -18,35 +18,22 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::geometry::unit_scale_mm;
+use super::geometry::{assigned_units_of, context_unit_scales, unit_scale_mm};
 use super::{RecordExt, ValueExt};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
-/// Two ratios of a dimension to its connector distance agree within this
-/// fraction. Plant coordinates are stated to about single precision (a
-/// relative step near 6e-8); the bound keeps a wide margin above it.
 const RATIO_AGREEMENT_RELATIVE_TOLERANCE: f64 = 1.0e-6;
 
-/// A common ratio contradicts the declared unit when it lies beyond this
-/// factor of one. The closest pair of common length units, the inch and the
-/// centimetre, differs by 2.54; dimension rounding stays far below 10%.
 const CONTRADICTION_MIN_FACTOR: f64 = 1.1;
 
-/// The fraction of a context's compared dimensions that must agree on the
-/// common ratio.
 const CLEAR_MAJORITY_FRACTION: f64 = 0.75;
 
-/// One end-to-end length and the distance between its connect points.
 struct Comparison {
-    /// The length in millimetres by its own unit.
     length_mm: f64,
-    /// The connector distance in the context's declared unit, in millimetres.
     distance_mm: f64,
 }
 
-/// One loss for each plant geometry context whose items agree that their
-/// end-to-end lengths measure the connector distances in another unit.
 pub(super) fn check(
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
@@ -149,9 +136,6 @@ pub(super) fn check(
     Ok(losses)
 }
 
-/// The ratio of length to distance that a clear majority of `compared`
-/// shares, with its count, where it lies beyond [`CONTRADICTION_MIN_FACTOR`]
-/// of one.
 fn common_ratio(compared: &[Comparison]) -> Option<(f64, usize)> {
     let mut ratios: Vec<f64> = compared
         .iter()
@@ -174,7 +158,6 @@ fn reference(record: &RawRecord, index: usize) -> Option<u64> {
     record.parameter(index).and_then(Value::reference)
 }
 
-/// The items of a representation record.
 fn items(exchange: &Exchange, representation: u64) -> Vec<u64> {
     exchange
         .records()
@@ -190,7 +173,6 @@ fn has_name(exchange: &Exchange, value: Option<&Value>, name: &str) -> bool {
         .is_ok_and(|text| text.trim() == name))
 }
 
-/// The stated coordinates of a `CARTESIAN_POINT` named `'connect point'`.
 fn connect_point(exchange: &Exchange, item: u64) -> Option<[f64; 3]> {
     let record = exchange.records().get(item)?;
     if record.simple_name() != Some("CARTESIAN_POINT")
@@ -205,8 +187,6 @@ fn connect_point(exchange: &Exchange, item: u64) -> Option<[f64; 3]> {
     Some([x.number()?, y.number()?, z.number()?])
 }
 
-/// The `'end to end length'` measure of a dimension representation, in
-/// millimetres by its own unit.
 fn end_to_end_length(
     exchange: &Exchange,
     representation: u64,
@@ -240,7 +220,6 @@ fn end_to_end_length(
     Ok(None)
 }
 
-/// A shape with conflicting geometry contexts stays ambiguous.
 fn shape_contexts(exchange: &Exchange) -> BTreeMap<u64, Option<u64>> {
     let mut contexts = BTreeMap::new();
     for (_, record) in exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
@@ -267,30 +246,19 @@ fn shape_contexts(exchange: &Exchange) -> BTreeMap<u64, Option<u64>> {
     contexts
 }
 
-/// The length unit a context assigns and its scale in millimetres.
 fn context_length_unit(
     exchange: &Exchange,
     context: u64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(u64, f64)>, CodecError> {
-    let Some(units) = exchange
-        .records()
-        .get(context)
-        .and_then(|record| record.partial("GLOBAL_UNIT_ASSIGNED_CONTEXT"))
-        .and_then(|partial| partial.parameters.first())
-        .and_then(Value::list)
-    else {
+    let Some(record) = exchange.records().get(context) else {
         return Ok(None);
     };
-    for unit in units.iter().filter_map(Value::reference) {
-        let is_length = exchange
-            .records()
-            .get(unit)
-            .is_some_and(|record| record.partial("LENGTH_UNIT").is_some());
-        if !is_length {
-            continue;
-        }
-        if let Some(scale) = unit_scale_mm(unit, exchange, &mut BTreeSet::new(), ctx)? {
+    let (Some(scale), _) = context_unit_scales(context, exchange, ctx)? else {
+        return Ok(None);
+    };
+    for unit in assigned_units_of(record, "LENGTH_UNIT", exchange) {
+        if unit_scale_mm(unit, exchange, &mut BTreeSet::new(), ctx)?.is_some() {
             return Ok(Some((unit, scale.get())));
         }
     }

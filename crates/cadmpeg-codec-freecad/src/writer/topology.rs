@@ -4,13 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use crate::topology_transfer::occt_parabola_range;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::topology::{Body, BodyKind, LoopBoundary, Sense};
+use cadmpeg_ir::topology::{Body, BodyKind, Face, LoopBoundary, Sense};
 use cadmpeg_ir::units::OrthonormalFrame3;
 
 #[derive(Default)]
@@ -26,13 +26,40 @@ pub(super) struct Index<'a> {
     faces: BTreeMap<&'a str, Vec<usize>>,
     regions: BTreeMap<&'a str, Vec<usize>>,
 }
+/// A shape of the text B-rep: the record it states, its data, and its
+/// children with their senses.
+struct Shape {
+    id: String,
+    data: String,
+    children: Vec<(usize, Sense)>,
+}
+
 struct Shapes<'a> {
     index: &'a Index<'a>,
-    records: Vec<(String, Vec<(usize, Sense)>)>,
+    records: Vec<Shape>,
     ids: BTreeMap<String, usize>,
-    held: BTreeSet<String>,
+    /// The records without a shape of their own that the text holds.
+    held: Vec<String>,
     curves: Vec<String>,
     surfaces: Vec<String>,
+    omitted: Vec<OmittedMember>,
+    /// The region being added lacks a face.
+    open: bool,
+}
+
+/// A face, or another member of a shell, that the text B-rep of its body
+/// leaves out.
+pub(super) struct OmittedMember {
+    pub(super) id: String,
+    pub(super) reason: CodecError,
+}
+
+/// The text B-rep of a body.
+pub(super) struct WrittenBody {
+    pub(super) bytes: Vec<u8>,
+    /// The records that the text holds.
+    pub(super) held: BTreeSet<String>,
+    pub(super) omitted: Vec<OmittedMember>,
 }
 
 fn unsupported(message: &str) -> CodecError {
@@ -42,10 +69,29 @@ fn unsupported(message: &str) -> CodecError {
 impl Shapes<'_> {
     fn add(&mut self, id: &str, data: String, children: Vec<(usize, Sense)>) -> usize {
         let index = self.records.len();
-        self.records.push((data, children));
+        self.records.push(Shape {
+            id: id.to_owned(),
+            data,
+            children,
+        });
         self.ids.insert(id.to_owned(), index);
-        self.held.insert(id.to_owned());
         index
+    }
+
+    /// Adds `face`, or nothing where a part of it has no text form.
+    fn whole_face(&mut self, ir: &CadIr, face: &Face) -> Result<(usize, Sense), CodecError> {
+        let (records, held) = (self.records.len(), self.held.len());
+        let (curves, surfaces) = (self.curves.len(), self.surfaces.len());
+        let added = self.face(ir, face);
+        if added.is_err() {
+            for shape in self.records.drain(records..) {
+                self.ids.remove(&shape.id);
+            }
+            self.held.truncate(held);
+            self.curves.truncate(curves);
+            self.surfaces.truncate(surfaces);
+        }
+        added
     }
 
     fn vertex(&mut self, ir: &CadIr, id: &str) -> Result<usize, CodecError> {
@@ -64,7 +110,7 @@ impl Shapes<'_> {
             .get(vertex.point.as_str())
             .map(|&i| &ir.geometry.points[i])
             .ok_or_else(|| unsupported("missing point"))?;
-        self.held.insert(point.id.to_string());
+        self.held.push(point.id.to_string());
         let p = point.position().get();
         let tolerance = vertex.tolerance.unwrap_or(ir.tolerances.linear).get();
         Ok(self.add(
@@ -93,7 +139,7 @@ impl Shapes<'_> {
             .get(curve_id.as_str())
             .map(|&i| &ir.geometry.curves[i])
             .ok_or_else(|| unsupported("missing curve"))?;
-        let CurveGeometry::Solved(geometry) = &curve.geometry else {
+        let Some(geometry) = curve.geometry.solved() else {
             return Err(unsupported("procedural edge curve"));
         };
         let (text, default_range) = match geometry {
@@ -178,8 +224,13 @@ impl Shapes<'_> {
             .map(cadmpeg_ir::units::FiniteVector::get)
             .or(default_range)
             .ok_or_else(|| unsupported("edge parameter interval is absent"))?;
+        let range = match geometry {
+            SolvedCurveGeometry::Parabola(parabola) => occt_parabola_range(parabola, range)
+                .ok_or_else(|| unsupported("parabola parameter outside the finite range"))?,
+            _ => range,
+        };
         self.curves.push(text);
-        self.held.insert(curve.id.to_string());
+        self.held.push(curve.id.to_string());
         let mut children = Vec::new();
         if edge.ends.is_none() {
             return Err(unsupported("edge has no endpoint vertices"));
@@ -201,148 +252,165 @@ impl Shapes<'_> {
         ))
     }
 
-    fn shell(&mut self, ir: &CadIr, id: &str, reversed: bool) -> Result<usize, CodecError> {
-        let shell = self
-            .index
+    /// Adds the shell `id` with each of its faces that has a text form, or
+    /// nothing where it has no such face.
+    fn shell(&mut self, ir: &CadIr, id: &str, reversed: bool) -> Result<Option<usize>, CodecError> {
+        let index = self.index;
+        let shell = index
             .shells_by_id
             .get(id)
             .map(|&i| &ir.geometry.shells[i])
             .ok_or_else(|| unsupported("missing shell"))?;
-        if shell.unstated.is_some() || !shell.members.is_empty() {
-            return Err(unsupported("partial shell or non-face shell members"));
-        }
+        self.omitted
+            .extend(shell.members.iter().map(|member| OmittedMember {
+                id: member.as_str().to_owned(),
+                reason: unsupported("shell member other than a face"),
+            }));
         let mut faces = Vec::new();
-        let index = self.index;
         for &i in index.faces.get(shell.id.as_str()).into_iter().flatten() {
             let face = &ir.geometry.faces[i];
-            if face.loops.is_partial() {
-                return Err(unsupported("partial face boundary"));
+            match self.whole_face(ir, face) {
+                Ok((shape, sense)) => {
+                    faces.push((shape, if reversed { sense.reversed() } else { sense }));
+                }
+                Err(reason @ CodecError::NotImplemented(_)) => {
+                    self.open = true;
+                    self.omitted.push(OmittedMember {
+                        id: face.id.to_string(),
+                        reason,
+                    });
+                }
+                Err(error) => return Err(error),
             }
-            let surface = self
-                .index
-                .surfaces_by_id
-                .get(face.surface.as_str())
-                .map(|&i| &ir.geometry.surfaces[i])
-                .ok_or_else(|| unsupported("missing surface"))?;
-            let text = match &surface.geometry {
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(p)) => {
-                    format!("1 {}\n", frame(p.origin().get(), p.frame()))
-                }
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(c)) => format!(
-                    "2 {} {}\n",
+        }
+        Ok((!faces.is_empty()).then(|| self.add(id, "Sh\n".to_owned(), faces)))
+    }
+
+    /// Adds `face` and its sense against the positive chart of its surface.
+    fn face(&mut self, ir: &CadIr, face: &Face) -> Result<(usize, Sense), CodecError> {
+        let surface = self
+            .index
+            .surfaces_by_id
+            .get(face.surface.as_str())
+            .map(|&i| &ir.geometry.surfaces[i])
+            .ok_or_else(|| unsupported("missing surface"))?;
+        let solved = surface
+            .geometry
+            .solved()
+            .ok_or_else(|| unsupported("surface family"))?;
+        // The kernel refuses a negative radius and has no reversed torus.
+        let (geometry, chart) = solved.unsigned();
+        let sense = if chart.is_some_and(UnsignedChart::reverses_normal) {
+            face.sense.reversed()
+        } else {
+            face.sense
+        };
+        let text = match geometry.as_ref() {
+            SolvedSurfaceGeometry::Plane(p) => {
+                format!("1 {}\n", frame(p.origin().get(), p.frame()))
+            }
+            SolvedSurfaceGeometry::Cylinder(c) => format!(
+                "2 {} {}\n",
+                frame(c.origin().get(), c.frame()),
+                c.radius().get()
+            ),
+            SolvedSurfaceGeometry::Cone(c) if c.ratio().get() == 1.0 => {
+                format!(
+                    "3 {} {} {}\n",
                     frame(c.origin().get(), c.frame()),
-                    c.radius().get()
-                ),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(c))
-                    if c.ratio().get() == 1.0 =>
-                {
-                    format!(
-                        "3 {} {} {}\n",
-                        frame(c.origin().get(), c.frame()),
-                        c.radius().get(),
-                        c.half_angle().get()
-                    )
-                }
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(c)) => format!(
-                    "4 {} {}\n",
-                    frame(c.center().get(), c.frame()),
-                    c.radius().get()
-                ),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(c)) => format!(
-                    "5 {} {} {}\n",
-                    frame(c.center().get(), c.frame()),
-                    c.major_radius().get(),
-                    c.minor_radius().get()
-                ),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))
-                    if !surface.u_periodic()
-                        && !surface.v_periodic()
-                        && !surface.normal_reversed() =>
-                {
-                    let (u_knots, u_count) = knots(surface.u_knots().as_slice());
-                    let (v_knots, v_count) = knots(surface.v_knots().as_slice());
-                    let rational = surface.weight(0, 0).is_some();
-                    let mut text = format!(
-                        "9 {} {} 0 0 {} {} {} {} {u_count} {v_count}\n",
-                        u8::from(rational),
-                        u8::from(rational),
-                        surface.u_degree(),
-                        surface.v_degree(),
-                        surface.u_count(),
-                        surface.v_count()
-                    );
-                    for u in 0..surface.u_count() {
-                        for v in 0..surface.v_count() {
-                            let p = surface
-                                .pole(u, v)
-                                .ok_or_else(|| unsupported("missing surface pole"))?
-                                .get();
-                            write!(text, "{} {} {} ", p.x, p.y, p.z)
+                    c.radius().get(),
+                    c.half_angle().get()
+                )
+            }
+            SolvedSurfaceGeometry::Sphere(c) => format!(
+                "4 {} {}\n",
+                frame(c.center().get(), c.frame()),
+                c.radius().get()
+            ),
+            SolvedSurfaceGeometry::Torus(c) => format!(
+                "5 {} {} {}\n",
+                frame(c.center().get(), c.frame()),
+                c.major_radius().get(),
+                c.minor_radius().get()
+            ),
+            SolvedSurfaceGeometry::Nurbs(surface)
+                if !surface.u_periodic() && !surface.v_periodic() && !surface.normal_reversed() =>
+            {
+                let (u_knots, u_count) = knots(surface.u_knots().as_slice());
+                let (v_knots, v_count) = knots(surface.v_knots().as_slice());
+                let rational = surface.weight(0, 0).is_some();
+                let mut text = format!(
+                    "9 {} {} 0 0 {} {} {} {} {u_count} {v_count}\n",
+                    u8::from(rational),
+                    u8::from(rational),
+                    surface.u_degree(),
+                    surface.v_degree(),
+                    surface.u_count(),
+                    surface.v_count()
+                );
+                for u in 0..surface.u_count() {
+                    for v in 0..surface.v_count() {
+                        let p = surface
+                            .pole(u, v)
+                            .ok_or_else(|| unsupported("missing surface pole"))?
+                            .get();
+                        write!(text, "{} {} {} ", p.x, p.y, p.z)
+                            .map_err(|_| unsupported("BREP text"))?;
+                        if let Some(weight) = surface.weight(u, v) {
+                            write!(text, "{} ", weight.get())
                                 .map_err(|_| unsupported("BREP text"))?;
-                            if let Some(weight) = surface.weight(u, v) {
-                                write!(text, "{} ", weight.get())
-                                    .map_err(|_| unsupported("BREP text"))?;
-                            }
                         }
                     }
-                    text.push_str(&u_knots);
-                    text.push_str(&v_knots);
-                    text.push('\n');
-                    text
                 }
-                _ => return Err(unsupported("surface family")),
-            };
-            self.surfaces.push(text);
-            self.held.insert(surface.id.to_string());
-            let surface_index = self.surfaces.len();
-            let mut wires = Vec::new();
-            for loop_id in face.loops.stated() {
-                let boundary = self
-                    .index
-                    .loops_by_id
-                    .get(loop_id.as_str())
-                    .map(|&i| &ir.geometry.loops[i])
-                    .ok_or_else(|| unsupported("missing loop"))?;
-                let LoopBoundary::Ring(ring) = &boundary.boundary else {
-                    return Err(unsupported("vertex loop"));
-                };
-                if !ring.vertex_uses().is_empty() {
-                    return Err(unsupported("anchored pole"));
-                }
-                let mut edges = Vec::new();
-                for id in ring.coedges() {
-                    let coedge = self
-                        .index
-                        .coedges_by_id
-                        .get(id.as_str())
-                        .map(|&i| &ir.geometry.coedges[i])
-                        .ok_or_else(|| unsupported("missing coedge"))?;
-                    if coedge.use_curve.is_some() {
-                        return Err(unsupported("coedge-local curve"));
-                    }
-                    edges.push((self.edge(ir, coedge.edge.as_str())?, coedge.sense));
-                    self.held.insert(coedge.id.to_string());
-                }
-                wires.push((
-                    self.add(loop_id.as_str(), "Wi\n".to_owned(), edges),
-                    face.sense,
-                ));
+                text.push_str(&u_knots);
+                text.push_str(&v_knots);
+                text.push('\n');
+                text
             }
-            let tolerance = face.tolerance.unwrap_or(ir.tolerances.linear).get();
-            faces.push((
-                self.add(
-                    face.id.as_str(),
-                    format!("Fa\n0 {tolerance} {surface_index} 0\n"),
-                    wires,
-                ),
-                if reversed {
-                    face.sense.reversed()
-                } else {
-                    face.sense
-                },
-            ));
+            _ => return Err(unsupported("surface family")),
+        };
+        self.surfaces.push(text);
+        self.held.push(surface.id.to_string());
+        let surface_index = self.surfaces.len();
+        let mut wires = Vec::new();
+        for loop_id in face.loops.stated() {
+            let boundary = self
+                .index
+                .loops_by_id
+                .get(loop_id.as_str())
+                .map(|&i| &ir.geometry.loops[i])
+                .ok_or_else(|| unsupported("missing loop"))?;
+            let LoopBoundary::Ring(ring) = &boundary.boundary else {
+                return Err(unsupported("vertex loop"));
+            };
+            if !ring.vertex_uses().is_empty() {
+                return Err(unsupported("anchored pole"));
+            }
+            let mut edges = Vec::new();
+            for id in ring.coedges() {
+                let coedge = self
+                    .index
+                    .coedges_by_id
+                    .get(id.as_str())
+                    .map(|&i| &ir.geometry.coedges[i])
+                    .ok_or_else(|| unsupported("missing coedge"))?;
+                if coedge.use_curve.is_some() {
+                    return Err(unsupported("coedge-local curve"));
+                }
+                edges.push((self.edge(ir, coedge.edge.as_str())?, coedge.sense));
+                self.held.push(coedge.id.to_string());
+            }
+            wires.push((self.add(loop_id.as_str(), "Wi\n".to_owned(), edges), sense));
         }
-        Ok(self.add(id, "Sh\n".to_owned(), faces))
+        let tolerance = face.tolerance.unwrap_or(ir.tolerances.linear).get();
+        Ok((
+            self.add(
+                face.id.as_str(),
+                format!("Fa\n0 {tolerance} {surface_index} 0\n"),
+                wires,
+            ),
+            sense,
+        ))
     }
 }
 
@@ -468,40 +536,42 @@ pub(super) fn index(ir: &CadIr) -> Index<'_> {
             .collect(),
     }
 }
-pub(super) fn body(
-    index: &Index<'_>,
-    ir: &CadIr,
-    body: &Body,
-) -> Result<(Vec<u8>, BTreeSet<String>), CodecError> {
-    if body.unstated.is_some() {
-        return Err(unsupported("partial body"));
-    }
+/// The text B-rep of `body`, whose topology is complete, with each of its faces
+/// that has a text form. A region that lacks a face is written as a compound
+/// of its shells.
+pub(super) fn body(index: &Index<'_>, ir: &CadIr, body: &Body) -> Result<WrittenBody, CodecError> {
     let mut shapes = Shapes {
         index,
         records: Vec::new(),
         ids: BTreeMap::new(),
-        held: BTreeSet::new(),
+        held: Vec::new(),
         curves: Vec::new(),
         surfaces: Vec::new(),
+        omitted: Vec::new(),
+        open: false,
     };
     let mut regions = Vec::new();
     for &i in index.regions.get(body.id.as_str()).into_iter().flatten() {
         let region = &ir.geometry.regions[i];
-        if region.unstated.is_some() {
-            return Err(unsupported("partial region"));
-        }
+        shapes.open = false;
         let mut shells = Vec::new();
         for (index, id) in region.stated_shells().enumerate() {
-            shells.push((
-                shapes.shell(ir, id.as_str(), index != 0)?,
-                if index == 0 {
-                    Sense::Forward
-                } else {
-                    Sense::Reversed
-                },
-            ));
+            let Some(shell) = shapes.shell(ir, id.as_str(), index != 0)? else {
+                // Void shells bound no solid without the outer one.
+                shapes.open |= index == 0;
+                continue;
+            };
+            let sense = if index == 0 {
+                Sense::Forward
+            } else {
+                Sense::Reversed
+            };
+            shells.push((shell, sense));
         }
-        let index = if body.kind == BodyKind::Solid {
+        if shells.is_empty() {
+            continue;
+        }
+        let index = if body.kind == BodyKind::Solid && !shapes.open {
             shapes.add(region.id.as_str(), "So\n".to_owned(), shells)
         } else {
             shapes.add(region.id.as_str(), "Co\n".to_owned(), shells)
@@ -509,14 +579,17 @@ pub(super) fn body(
         regions.push((index, Sense::Forward));
     }
     if regions.is_empty() {
-        return Err(unsupported("body has no regions"));
+        return Err(match shapes.omitted.into_iter().next() {
+            Some(member) => member.reason,
+            None => unsupported("body has no face"),
+        });
     }
     let root = if regions.len() == 1 {
         regions[0].0
     } else {
         shapes.add(body.id.as_str(), "Co\n".to_owned(), regions)
     };
-    shapes.held.insert(body.id.to_string());
+    shapes.held.push(body.id.to_string());
     let count = shapes.records.len();
     let (locations, root_location) = body.transform.map_or_else(
         || ("0\n".to_owned(), 0),
@@ -538,7 +611,9 @@ pub(super) fn body(
         shapes.surfaces.len(),
         shapes.surfaces.concat()
     );
-    for (data, children) in shapes.records {
+    let mut held: BTreeSet<String> = shapes.held.into_iter().collect();
+    for Shape { id, data, children } in shapes.records {
+        held.insert(id);
         text.push_str(&data);
         text.push_str("0101000\n");
         for (index, sense) in children {
@@ -553,5 +628,9 @@ pub(super) fn body(
     text.push(' ');
     text.push_str(&root_location.to_string());
     text.push('\n');
-    Ok((text.into_bytes(), shapes.held))
+    Ok(WrittenBody {
+        bytes: text.into_bytes(),
+        held,
+        omitted: shapes.omitted,
+    })
 }

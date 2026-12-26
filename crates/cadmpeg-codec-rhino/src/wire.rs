@@ -4,6 +4,7 @@
 use std::fmt;
 use std::hash::Hash;
 
+use cadmpeg_core::text::{hex_value, swap_guid_fields};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
@@ -13,54 +14,47 @@ use crate::curves::GeometryError;
 use crate::layout::uuid_wire_form as uuid_wire;
 use crate::settings::MillimeterScale;
 
-/// A UUID in canonical textual byte order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Uuid {
     bytes: [u8; uuid_wire::LEN],
 }
 
 impl Uuid {
-    /// Creates a UUID from bytes in canonical textual order.
     pub(crate) const fn from_canonical(bytes: [u8; uuid_wire::LEN]) -> Self {
         Self { bytes }
     }
 
+    pub(crate) fn from_text(text: &str) -> Option<Self> {
+        let mut digits = text
+            .trim()
+            .trim_matches(['{', '}'])
+            .bytes()
+            .filter(|byte| *byte != b'-')
+            .map(hex_value);
+        let mut bytes = [0; uuid_wire::LEN];
+        for byte in &mut bytes {
+            *byte = (digits.next()?? << 4) | digits.next()??;
+        }
+        digits.next().is_none().then_some(Self { bytes })
+    }
+
     /// Parses the mixed-endian UUID wire representation.
     pub(crate) fn from_wire(bytes: [u8; uuid_wire::LEN]) -> Self {
-        let mut canonical = [0; uuid_wire::LEN];
-        for index in 0..4 {
-            canonical[index] = bytes[3 - index];
+        Self {
+            bytes: swap_guid_fields(bytes),
         }
-        for index in 0..2 {
-            canonical[uuid_wire::DATA2 + index] = bytes[5 - index];
-            canonical[uuid_wire::DATA3 + index] = bytes[7 - index];
-        }
-        canonical[uuid_wire::DATA4..].copy_from_slice(&bytes[uuid_wire::DATA4..]);
-        Self { bytes: canonical }
     }
 
-    /// Inverse of [`Uuid::from_wire`].
     pub(crate) fn to_wire(self) -> [u8; uuid_wire::LEN] {
-        let mut wire = [0; uuid_wire::LEN];
-        for index in 0..4 {
-            wire[3 - index] = self.bytes[index];
-        }
-        for index in 0..2 {
-            wire[5 - index] = self.bytes[uuid_wire::DATA2 + index];
-            wire[7 - index] = self.bytes[uuid_wire::DATA3 + index];
-        }
-        wire[uuid_wire::DATA4..].copy_from_slice(&self.bytes[uuid_wire::DATA4..]);
-        wire
+        swap_guid_fields(self.bytes)
     }
 
-    /// Returns the nil UUID.
     pub(crate) const fn nil() -> Self {
         Self {
             bytes: [0; uuid_wire::LEN],
         }
     }
 
-    /// Returns whether this UUID is nil.
     pub(crate) fn is_nil(self) -> bool {
         self == Self::nil()
     }
@@ -97,20 +91,15 @@ pub(crate) fn uuid(reader: &mut BoundedReader<'_>) -> Result<Uuid, FramingError>
     Ok(Uuid::from_wire(reader.array()?))
 }
 
-/// Reads one archive boolean stored as a 32-bit integer flag.
 pub(crate) fn flag_i32(reader: &mut BoundedReader<'_>) -> Result<bool, FramingError> {
     Ok(reader.i32()? != 0)
 }
 
-/// Admits a finite `f64` and refuses a non-finite one at `offset`, the first
-/// byte of the value.
 pub(crate) fn finite(offset: usize, value: f64, label: &str) -> Result<FiniteReal, FramingError> {
     FiniteReal::new(value)
         .ok_or_else(|| FramingError::structural(offset, format!("{label} is not finite")))
 }
 
-/// Reads one `f64` and admits it finite, refusing a non-finite value at the
-/// value's first byte.
 pub(crate) fn read_finite(
     reader: &mut BoundedReader<'_>,
     label: &str,
@@ -120,18 +109,13 @@ pub(crate) fn read_finite(
     finite(offset, value, label)
 }
 
-/// Converts archive vector components to the model vector type.
 pub(crate) fn vector(value: [f64; 3]) -> Vector3 {
     Vector3::new(value[0], value[1], value[2])
 }
 
-/// Why a scaled archive coordinate has no finite millimetre value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unscaled {
-    /// The archive value is not finite.
     NonFinite,
-    /// The archive value is finite, and its product with the unit scale
-    /// passes the range of an f64.
     Overflow,
 }
 
@@ -146,7 +130,6 @@ impl Unscaled {
     }
 }
 
-/// A refusal that a decoder bound, and no broken rule, can cause.
 pub(crate) trait DecoderBound {
     /// The refusal restated as a decoder bound.
     fn decoder_bound(self) -> Self;
@@ -168,8 +151,6 @@ pub(crate) fn scaled_coordinate(
     })
 }
 
-/// Multiplies the three archive coordinates of a point by a unit scale and
-/// admits the product when every coordinate is finite.
 pub(crate) fn scaled_point(
     value: [f64; 3],
     scale: MillimeterScale,
@@ -186,14 +167,12 @@ pub(crate) fn scaled_point(
     })
 }
 
-/// Whether two vectors agree on every component within a tolerance.
 pub(crate) fn close_vector(left: Vector3, right: Vector3, tolerance: f64) -> bool {
     (left.x - right.x).abs() <= tolerance
         && (left.y - right.y).abs() <= tolerance
         && (left.z - right.z).abs() <= tolerance
 }
 
-/// Reads a `width`-byte element count proven against the remaining window.
 pub(crate) fn element_count(
     reader: &mut BoundedReader<'_>,
     width: usize,
@@ -209,8 +188,6 @@ pub(crate) fn element_count(
     Ok(bytes / width)
 }
 
-/// Frames the anonymous chunk at `offset` and reads its version. Returns the
-/// body reader, the offset after the chunk, and the major and minor version.
 pub(crate) fn anonymous_record<'a>(
     data: &'a [u8],
     offset: usize,

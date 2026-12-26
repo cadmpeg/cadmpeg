@@ -9,21 +9,13 @@ use super::super::holes::drilled::{
     is_counterbore_hole, simple_drilled_hole_axis_placement, simple_drilled_hole_dimensions,
     simple_drilled_hole_envelope_spans, simple_drilled_hole_placement, simple_drilled_hole_recipe,
 };
-use super::super::holes::placement::hole_placement;
 use super::super::holes::sweep::{
     circular_sweep_geometry, circular_sweep_operation, compact_simple_hole_cylinder_id,
-    compact_simple_hole_geometry, extrusion_extent_and_direction, simple_hole_geometry,
+    compact_simple_hole_geometry, extrusion_extent, hole_placement, simple_hole_geometry,
 };
 use super::super::sketch::equations_coordinate::approximately_equal;
 use super::super::sketch_ids::{feature_sketch_record_id_in_scan, model_sketch_id};
-use super::super::sweep::extent::{
-    generated_bounded_cylinder_extent, generated_nurbs_translation_extent,
-    generated_rectilinear_plane_extent,
-};
-use super::super::sweep::planes::{
-    feature_outline_planes, feature_plane_equations, generated_arc_cylinder_extent,
-    generated_cap_plane_extent, start_cap_lies_on_section,
-};
+use super::super::sweep::extent::{generated_extrusion_travel, GeneratedTravel, SectionPlacement};
 use super::super::uniqueness::{
     exactly_one, unique_feature_datum_plane, unique_feature_definition_for_transform,
     unique_feature_section_transform, unique_owned_feature_definition,
@@ -31,8 +23,7 @@ use super::super::uniqueness::{
 use super::axes::{model_feature_ids, section_profile_ref};
 use super::knit::{
     draft_neutral_plane_selection, feature_result_surface_ids_by_feature,
-    feature_surface_transitions, fill_operation, generated_surface_face_refs, merge_operation,
-    thicken_plane_offset,
+    feature_surface_transitions, fill_operation, merge_operation, thicken_plane_offset,
 };
 use super::named::{
     extrude_operation, named_or_referenced_operation, reference_named_operation, revolve_operation,
@@ -42,7 +33,7 @@ use super::outputs::{
     sweep_output_kind, sweep_solid, CommaList,
 };
 use super::round::{chamfer_constant_distance, round_constant_radius};
-use super::selections::feature_edge_selection;
+use super::selections::{faces_by_id, feature_edge_selection, generated_entity_refs};
 use crate::container::ContainerScan;
 use crate::decode::analytic::planes::{
     placed_plane_surfaces, placed_planes, reconciled_model_plane,
@@ -57,7 +48,6 @@ use crate::decode::sketch_transfer::recipe::{
     FeatureSchemaClasses,
 };
 use crate::feature::schema::SchemaClass;
-use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::document::CadIr;
@@ -67,9 +57,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 use std::collections::{BTreeMap, BTreeSet};
-
-/// Agreement of independently inferred sweep travel directions.
-const EPS_SWEEP_DIRECTION_AGREEMENT: f64 = 1.0e-9;
 
 pub(super) fn thicken_operation(
     scan: &ContainerScan,
@@ -109,15 +96,15 @@ pub(super) fn thicken_operation(
                 entities: faces,
                 native,
             }
-        } else if let Some(faces) = generated_surface_face_refs(
+        } else if let Some(faces) = generated_entity_refs(
             &source_ids,
             &scan.surfaces.rows,
-            &result_surface_ids,
             &available_features,
+            &result_surface_ids,
         )? {
             Faces::generated(faces, native)
         } else {
-            Faces::Native(native)
+            faces_by_id(scan, feature_id, &source_ids, native)
         }
     } else {
         Faces::Unread
@@ -162,11 +149,11 @@ fn hole_face_selection(
     {
         return Ok(Faces::Native(native));
     }
-    if let Some(faces) = generated_surface_face_refs(
+    if let Some(faces) = generated_entity_refs(
         &[surface_id],
         &scan.surfaces.rows,
-        result_surface_ids,
         available_features,
+        result_surface_ids,
     )? {
         return Ok(Faces::generated(faces, native));
     }
@@ -184,81 +171,29 @@ pub(super) fn linear_extrusion_extent_and_direction(
         .section_transforms
         .iter()
         .filter(|transform| transform.feature_id == Some(feature_id));
-    let first = transforms.next();
-    let unique_transform = transforms.next().is_none().then_some(first);
-    let definition = match unique_transform {
-        Some(Some(transform)) => {
-            unique_feature_definition_for_transform(&scan.features.definitions, transform)
-        }
-        Some(None) => unique_owned_feature_definition(&scan.features.definitions, feature_id),
-        None => None,
+    let (placement, definition) = match (transforms.next(), transforms.next()) {
+        (Some(transform), None) => (
+            SectionPlacement::Placed(transform),
+            unique_feature_definition_for_transform(&scan.features.definitions, transform),
+        ),
+        (None, _) => (
+            SectionPlacement::Unplaced,
+            unique_owned_feature_definition(&scan.features.definitions, feature_id),
+        ),
+        (Some(_), Some(_)) => (SectionPlacement::Ambiguous, None),
     };
-    let section = definition.and_then(|definition| definition.section_3d.as_ref());
-    if let (Some(Some(transform)), Some(definition)) = (unique_transform, definition) {
-        let mut extent =
-            generated_arc_cylinder_extent(scan, ir, source_carriers, definition, transform);
-        if extent.is_none() {
-            extent =
-                feature_plane_equations(scan, ir, source_carriers, feature_id).and_then(|planes| {
-                    extrusion_extent_and_direction(
-                        transform.origin(),
-                        transform.normal(),
-                        planes.into_iter().map(|plane| (plane.origin, plane.normal)),
-                    )
-                });
-        }
-        if let Some(extent) = extent {
-            return Ok(Some(((Some(extent.0), extent.1), true)));
-        }
-    }
-    let cap = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
-    let mut extent = cap.and_then(|(extent, direction)| extent.map(|extent| (extent, direction)));
-    let mut measured_from_section = match (extent, unique_transform) {
-        (Some((_, direction)), Some(Some(transform))) => {
-            start_cap_lies_on_section(scan, feature_id, transform, direction)
-        }
-        _ => false,
-    };
-    if extent.is_none() {
-        if let Some(transform) = unique_transform {
-            extent = generated_bounded_cylinder_extent(
-                scan,
-                ir,
-                source_carriers,
-                feature_id,
-                transform,
-            )?;
-            measured_from_section = extent.is_some() && transform.is_some();
-        }
-    }
-    if extent.is_none() {
-        if let Some(transform) = unique_transform {
-            extent = generated_nurbs_translation_extent(
-                scan,
-                ir,
-                source_carriers,
-                feature_id,
-                transform,
-            )?;
-            measured_from_section = extent.is_some() && transform.is_some();
-        }
-    }
-    if extent.is_none() && matches!(unique_transform, Some(None)) {
-        extent =
-            generated_rectilinear_plane_extent(scan, ir, source_carriers, feature_id, section)?;
-    }
-    match (cap, extent) {
-        (Some((None, cap_direction)), Some((extent, direction)))
-            if dot(cap_direction, direction) >= 1.0 - EPS_SWEEP_DIRECTION_AGREEMENT =>
-        {
-            Ok(Some(((Some(extent), direction), measured_from_section)))
-        }
-        (Some((None, direction)), _) => Ok(Some(((None, direction), false))),
-        (_, Some((extent, direction))) => {
-            Ok(Some(((Some(extent), direction), measured_from_section)))
-        }
-        _ => Ok(None),
-    }
+    let travel =
+        generated_extrusion_travel(scan, ir, source_carriers, feature_id, definition, placement)?;
+    Ok(travel.and_then(|travel| match travel {
+        GeneratedTravel::Interval { span, normal } => extrusion_extent(span, normal)
+            .map(|(extent, direction)| ((Some(extent), direction), span.meets_section())),
+        GeneratedTravel::Extent {
+            extent,
+            direction,
+            from_section,
+        } => Some(((Some(extent), direction), from_section)),
+        GeneratedTravel::Direction(direction) => Some(((None, direction), false)),
+    }))
 }
 
 fn section_datum_frame(
@@ -375,7 +310,7 @@ pub(in super::super) fn schema_operation(
             &scan.surfaces.rows,
         );
         let stepped_dimensions = if counterbore {
-            counterbore_dimensions(scan, ir, feature_id)
+            counterbore_dimensions(scan, ir, source_carriers, feature_id)
         } else {
             None
         };
@@ -385,7 +320,7 @@ pub(in super::super) fn schema_operation(
             None
         };
         let stepped_axis = if counterbore && stepped_directed.is_none() {
-            counterbore_axis_placement(scan, ir, feature_id)
+            counterbore_axis_placement(scan, ir, source_carriers, feature_id)
         } else {
             None
         };
@@ -434,7 +369,7 @@ pub(in super::super) fn schema_operation(
                 simple_drilled_hole_placement(scan, recipe.table, diameter, depth)
             },
         );
-        let placement = feature_outline_planes(scan, feature_id).and_then(hole_placement);
+        let placement = hole_placement(scan, feature_id);
         let compact_cylinder_id = compact_simple_hole_cylinder_id(
             feature_id,
             &scan.features.entity_tables,
@@ -841,10 +776,6 @@ pub(in super::super) fn schema_operation(
     })
 }
 
-/// The placed plane of a datum feature that owns exactly one plane row of the
-/// nonvisible surface namespace, from the complete local system of that row's
-/// prototype. Several owned plane rows, a duplicate row identifier, a row
-/// without a unique prototype, or an incomplete local system state no plane.
 fn nonvisible_datum_plane_frame(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -977,9 +908,6 @@ pub(in super::super) fn feature_is_sheet_extrusion_with(
             .is_some_and(|name| numbered_feature_name_has_family(name, "Extrude"))
 }
 
-/// A chamfer's setback and whether it comes from the dimension table: the
-/// generated cone measurement takes precedence, and the stated distance is
-/// read only when there is no measurement.
 fn chamfer_setback(
     measured: Option<PositiveLength>,
     stated: impl FnOnce() -> Option<PositiveLength>,
@@ -992,14 +920,6 @@ fn chamfer_setback(
             (stated, from_dimension)
         }
     }
-}
-
-#[cfg(test)]
-pub(in super::super) fn feature_allows_linear_extrusion(
-    scan: &ContainerScan,
-    feature_id: u32,
-) -> bool {
-    feature_allows_linear_extrusion_with(scan, &FeatureSchemaClasses::new(scan), feature_id)
 }
 
 pub(in super::super) fn feature_allows_linear_extrusion_with(
@@ -1045,7 +965,6 @@ pub(in super::super) fn feature_allows_additive_linear_extrusion_with(
         })
 }
 
-/// Whether a feature before the next one is read to leave a body.
 pub(in super::super) fn preceding_features_establish_body(features: &[FeatureRecord]) -> bool {
     features.iter().any(|feature| {
         !feature.outputs.is_empty()

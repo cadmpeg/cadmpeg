@@ -5,60 +5,41 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{work_units, WorkBudget};
+use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
+use cadmpeg_ir::geometry::periods::{joint, LoopWalk};
+use cadmpeg_ir::math::{planar, Point3};
+use cadmpeg_ir::topology::Sense;
 
 use super::eval::{bspline_surface_point, curve_ends, curve_interval, curve_point, distance};
 use super::model::{CurveGeometry, ExactModel, Face, SurfaceGeometry, Vec2, Vec3};
 
+/// Smallest area of a band around a periodic direction, relative to its
+/// bounding rectangle, that gives the winding of a face.
+const BAND_AREA_FLOOR: f64 = 1.0e-6;
 /// Agreement band of PVZ-42 for the equalities of §8.13, §8.17, and §8.20,
 /// in metres. The stream states no tolerance (§8.21).
 pub(crate) const ENDPOINT_TOLERANCE: f64 = 2.0e-5;
-/// Interior fraction of a closed edge sampled to decide its sense.
 const CLOSED_EDGE_PROBE: f64 = 0.25;
-/// Pcurve samples per coedge in a loop polygon.
 const POLYGON_SAMPLES: usize = 16;
-/// Junction gap in the pcurve domain below which two pcurve ends meet.
 const DOMAIN_JOIN_TOLERANCE: f64 = 1.0e-9;
 
-/// Parameter domain a coedge pcurve lies in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PcurveSlot {
-    /// Native pcurve in the native domain of the face surface.
     Native,
-    /// Secondary pcurve in the domain of the embedded B-spline.
     Secondary,
 }
 
-/// Coedge sense relative to its edge curve (§8.17).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Sense {
-    /// The pcurve start maps to the edge start.
-    Forward,
-    /// The pcurve start maps to the edge end.
-    Reversed,
-}
-
-/// Geometry of one coedge, resolved against its face.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CoedgeGeometry {
-    /// Pcurve used for the coedge and its domain.
     pub(crate) pcurve: Option<(usize, PcurveSlot)>,
-    /// Pcurve parameter interval, start to end.
     pub(crate) interval: Option<Vec2>,
-    /// Native or embedded uv of the pcurve start and end.
     pub(crate) uv_ends: Option<[Vec2; 2]>,
-    /// Model-space start and end of the coedge in pcurve direction.
     pub(crate) ends: Option<[Vec3; 2]>,
-    /// Model-space start and end of the edge curve.
     pub(crate) edge_ends: Option<[Vec3; 2]>,
-    /// Sense against the edge curve, when both curves evaluate.
     pub(crate) sense: Option<Sense>,
-    /// Larger endpoint distance of the chosen sense, in metres.
     pub(crate) residual: Option<f64>,
 }
 
-/// Pcurve domain used for every coedge of a face: the native domain when
-/// each coedge has a native pcurve, otherwise the embedded B-spline domain
-/// when each coedge has a secondary pcurve.
 pub(crate) fn face_slot(model: &ExactModel, face: usize) -> Option<PcurveSlot> {
     let record = model.faces.get(face)?;
     let coedges = || {
@@ -81,7 +62,6 @@ pub(crate) fn face_slot(model: &ExactModel, face: usize) -> Option<PcurveSlot> {
     }
 }
 
-/// Point of the domain surface of `slot` on `face`.
 pub(crate) fn domain_point(face: &Face, slot: PcurveSlot, uv: Vec2) -> Option<Vec3> {
     match slot {
         PcurveSlot::Native => super::eval::surface_point(&face.surface.geometry, uv),
@@ -93,8 +73,6 @@ pub(crate) fn domain_point(face: &Face, slot: PcurveSlot, uv: Vec2) -> Option<Ve
     }
 }
 
-/// Resolves the pcurve, ends, and sense of every coedge of `loop_index` in
-/// the pcurve domain `slot`.
 pub(crate) fn coedge_geometry(
     model: &ExactModel,
     loop_index: usize,
@@ -157,34 +135,24 @@ fn sense_from_ends(
     probe: Option<Vec3>,
     edge: &CurveGeometry<3>,
 ) -> (Sense, f64) {
-    let [start, end] = ends;
-    let [edge_start, edge_end] = edge_ends;
-    let forward = distance(start, edge_start).max(distance(end, edge_end));
-    let reversed = distance(start, edge_end).max(distance(end, edge_start));
-    if forward <= ENDPOINT_TOLERANCE && reversed <= ENDPOINT_TOLERANCE {
-        let interior = probe
+    let misses = EndMisses::new(ends.map(Point3::from), edge_ends.map(Point3::from));
+    let sense = if misses.within(ENDPOINT_TOLERANCE) == Some(EndOrder::Either) {
+        probe
             .zip(curve_interval(edge))
             .and_then(|(probe, [low, high])| {
                 let early = curve_point(edge, low + (high - low) * CLOSED_EDGE_PROBE)?;
                 let late = curve_point(edge, high - (high - low) * CLOSED_EDGE_PROBE)?;
-                Some(distance(probe, early) <= distance(probe, late))
-            });
-        return match interior {
-            Some(false) => (Sense::Reversed, reversed),
-            _ => (Sense::Forward, forward),
-        };
-    }
-    if forward <= reversed {
-        (Sense::Forward, forward)
+                sense_from_inside(probe.into(), [early.into(), late.into()])
+            })
     } else {
-        (Sense::Reversed, reversed)
+        misses.nearer()
+    };
+    match sense {
+        Some(Sense::Reversed) => (Sense::Reversed, misses.against),
+        Some(Sense::Forward) | None => (Sense::Forward, misses.along),
     }
 }
 
-/// Cost of one choice of pcurve directions: the model-space junction gaps
-/// above the endpoint tolerance, the domain junction gaps above
-/// [`DOMAIN_JOIN_TOLERANCE`], and the coedges whose direction disagrees with
-/// their `orientation` byte, compared in that order.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 struct DirectionCost(f64, f64, usize);
 
@@ -298,8 +266,6 @@ pub(crate) fn pcurve_directions(orientations: &[u8], coedges: &[CoedgeGeometry])
     best.map_or(by_byte, |(_, directions)| directions)
 }
 
-/// Largest distance between consecutive coedge ends along the stored order,
-/// with each pcurve taken in its direction from [`pcurve_directions`].
 pub(crate) fn closure_gap(coedges: &[CoedgeGeometry], directions: &[bool]) -> Option<f64> {
     let count = coedges.len();
     let oriented = |position: usize| -> Option<[Vec3; 2]> {
@@ -319,26 +285,18 @@ pub(crate) fn closure_gap(coedges: &[CoedgeGeometry], directions: &[bool]) -> Op
     Some(worst)
 }
 
-/// A loop sampled in its pcurve domain, in stored order.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LoopPolygon {
-    /// Samples; each pcurve after the first is shifted by whole periods so
-    /// that it starts at the previous end.
     pub(crate) points: Vec<Vec2>,
-    /// Offset from the first sample to the end of the last pcurve: zero for
-    /// a loop that closes in the domain, a whole period for a loop that wraps
-    /// around a periodic direction.
     pub(crate) wrap: Vec2,
 }
 
 impl LoopPolygon {
-    /// Whether the loop closes in the domain without wrapping.
     pub(crate) fn closes(&self, periods: [Option<f64>; 2]) -> bool {
         (0..2).all(|axis| periods[axis].is_none_or(|period| self.wrap[axis].abs() < period / 2.0))
     }
 }
 
-/// Samples a loop in stored order from its pcurves.
 pub(crate) fn loop_polygon(
     model: &ExactModel,
     coedges: &[CoedgeGeometry],
@@ -346,40 +304,25 @@ pub(crate) fn loop_polygon(
     periods: [Option<f64>; 2],
 ) -> Option<LoopPolygon> {
     let mut points: Vec<Vec2> = Vec::new();
-    let mut last = None;
+    let mut walk = LoopWalk::new(periods);
+    let mut wrap = [0.0; 2];
     for (coedge, forward) in coedges.iter().zip(directions) {
         let (index, _) = coedge.pcurve?;
         let pcurve = &model.pcurves.get(index)?.geometry;
         let [low, high] = coedge.interval?;
         let [start, end] = if *forward { [low, high] } else { [high, low] };
-        let first = curve_point(pcurve, start)?;
-        let shift = last.map_or([0.0, 0.0], |previous| {
-            period_shift(previous, first, periods)
-        });
+        let last = curve_point(pcurve, end)?;
+        let shift = walk.step([curve_point(pcurve, start)?, last]).shift;
         for step in 0..POLYGON_SAMPLES {
             let fraction = cadmpeg_core::convert::f64_from_index(step)?
                 / cadmpeg_core::convert::f64_from_index(POLYGON_SAMPLES)?;
             let point = curve_point(pcurve, start + (end - start) * fraction)?;
             points.push([point[0] + shift[0], point[1] + shift[1]]);
         }
-        let end = curve_point(pcurve, end)?;
-        last = Some([end[0] + shift[0], end[1] + shift[1]]);
+        let first = *points.first()?;
+        wrap = std::array::from_fn(|axis| last[axis] + shift[axis] - first[axis]);
     }
-    let first = *points.first()?;
-    let end = last?;
-    Some(LoopPolygon {
-        points,
-        wrap: [end[0] - first[0], end[1] - first[1]],
-    })
-}
-
-/// Whole-period shift that moves `point` nearest to `target`.
-fn period_shift(target: Vec2, point: Vec2, periods: [Option<f64>; 2]) -> Vec2 {
-    std::array::from_fn(|axis| {
-        periods[axis].map_or(0.0, |period| {
-            ((target[axis] - point[axis]) / period).round() * period
-        })
-    })
+    (!points.is_empty()).then_some(LoopPolygon { points, wrap })
 }
 
 /// Signed area of a closed polygon; positive for counter-clockwise order.
@@ -393,6 +336,42 @@ pub(crate) fn signed_area(polygon: &[Vec2]) -> f64 {
         })
         .sum::<f64>()
         / 2.0
+}
+
+/// Winding of a face whose loops wrap around the one periodic direction of
+/// its domain: `+1` when the loops leave the face on their left. The wraps of
+/// all loops cancel, so the enclosed area does not depend on the period in
+/// which each loop starts. `None` when a loop has no polygon, the wraps do not
+/// cancel, or both directions are periodic.
+pub(crate) fn band_winding(
+    polygons: &[Option<LoopPolygon>],
+    periods: [Option<f64>; 2],
+) -> Option<f64> {
+    let (around, across, period, handedness) = match periods {
+        [Some(period), None] => (0, 1, period, -1.0),
+        [None, Some(period)] => (1, 0, period, 1.0),
+        _ => return None,
+    };
+    let mut wrap = 0.0;
+    let mut wraps = false;
+    let mut area = 0.0;
+    let mut low = f64::INFINITY;
+    let mut high = f64::NEG_INFINITY;
+    for polygon in polygons {
+        let polygon = polygon.as_ref()?;
+        let first = *polygon.points.first()?;
+        let end = [first[0] + polygon.wrap[0], first[1] + polygon.wrap[1]];
+        let ends = polygon.points.iter().skip(1).chain([&end]);
+        for (a, b) in polygon.points.iter().zip(ends) {
+            area += f64::midpoint(a[across], b[across]) * (b[around] - a[around]);
+            low = low.min(a[across]);
+            high = high.max(a[across]);
+        }
+        wrap += polygon.wrap[around];
+        wraps |= !polygon.closes(periods);
+    }
+    let decides = area.abs() > BAND_AREA_FLOOR * period * (high - low);
+    (wraps && wrap.abs() < period / 2.0 && decides).then(|| (handedness * area).signum())
 }
 
 /// Periods of the pcurve domain `slot` of a surface (§8.19). The embedded
@@ -412,31 +391,77 @@ pub(crate) fn domain_periods(surface: &SurfaceGeometry, slot: PcurveSlot) -> [Op
     }
 }
 
-/// Whether the edge curve of each coedge runs along the stored order: the
-/// pcurve direction composed with the coedge sense, or the `orientation`
-/// byte when the sense is not derived.
 pub(crate) fn edges_along(
     orientations: &[u8],
     coedges: &[CoedgeGeometry],
     directions: &[bool],
 ) -> Vec<bool> {
-    coedges
+    let derived: Vec<Option<bool>> = coedges
         .iter()
         .zip(directions)
-        .zip(orientations)
-        .map(|((coedge, forward), byte)| match coedge.sense {
-            Some(sense) => *forward == (sense == Sense::Forward),
-            None => *byte == 1,
+        .map(|(coedge, forward)| {
+            coedge
+                .sense
+                .map(|sense| *forward == (sense == Sense::Forward))
+        })
+        .collect();
+    let chained = coedges
+        .iter()
+        .zip(&derived)
+        .any(|(coedge, along)| along.is_none() && coedge.edge_ends.is_some())
+        .then(|| edge_chain(orientations, coedges, &derived));
+    derived
+        .iter()
+        .enumerate()
+        .map(|(position, along)| {
+            along
+                .or_else(|| chained.as_ref()?.get(position).copied())
+                .or_else(|| Some(*orientations.get(position)? == 1))
+                .unwrap_or(true)
         })
         .collect()
 }
 
-/// Loops of one face region (§8.19), as positions in the face's loop list.
+fn edge_chain(
+    orientations: &[u8],
+    coedges: &[CoedgeGeometry],
+    derived: &[Option<bool>],
+) -> Vec<bool> {
+    let bytes: Vec<u8> = derived
+        .iter()
+        .zip(orientations)
+        .map(|(along, byte)| along.map_or(*byte, u8::from))
+        .collect();
+    let edges: Vec<CoedgeGeometry> = coedges
+        .iter()
+        .map(|coedge| CoedgeGeometry {
+            pcurve: None,
+            interval: None,
+            uv_ends: None,
+            ends: coedge.edge_ends,
+            edge_ends: None,
+            sense: None,
+            residual: None,
+        })
+        .collect();
+    let mut chain = pcurve_directions(&bytes, &edges);
+    // Both directions of a chain of two edges close it.
+    let ambiguous = edges.len() == 2 && edges.iter().all(|edge| edge.ends.is_some());
+    let contradicted = chain
+        .iter()
+        .zip(derived)
+        .any(|(along, known)| known.is_some_and(|known| known != *along));
+    if ambiguous && contradicted {
+        for along in &mut chain {
+            *along = !*along;
+        }
+    }
+    chain
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RegionLoops {
-    /// Member loops; the first is the outer loop when `classified`.
     pub(crate) loops: Vec<usize>,
-    /// Whether the first loop is the outer loop and the others its holes.
     pub(crate) classified: bool,
 }
 
@@ -518,8 +543,6 @@ pub(crate) fn face_regions(
     Some(regions)
 }
 
-/// Even-odd point-in-polygon test, with `point` moved by whole periods next
-/// to the polygon.
 pub(crate) fn encloses(polygon: &[Vec2], point: Vec2, periods: [Option<f64>; 2]) -> bool {
     let Some(first) = polygon.first() else {
         return false;
@@ -533,21 +556,11 @@ pub(crate) fn encloses(polygon: &[Vec2], point: Vec2, periods: [Option<f64>; 2])
             ]
         });
     let centre = [low[0].midpoint(high[0]), low[1].midpoint(high[1])];
-    let shift = period_shift(centre, point, periods);
-    let [u, v] = [point[0] + shift[0], point[1] + shift[1]];
-    let count = polygon.len();
-    let mut inside = false;
-    for index in 0..count {
-        let a = polygon[index];
-        let b = polygon[(index + 1) % count];
-        if (a[1] > v) != (b[1] > v) {
-            let crossing = a[0] + (v - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
-            if u < crossing {
-                inside = !inside;
-            }
-        }
-    }
-    inside
+    let shift = joint(centre, point, periods).shift;
+    planar::encloses(
+        polygon.iter().copied(),
+        [point[0] + shift[0], point[1] + shift[1]],
+    )
 }
 
 #[cfg(test)]

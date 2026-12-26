@@ -2,12 +2,14 @@
 
 use std::io::Cursor;
 
+use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{Codec, DecodeOptions};
+use cadmpeg_test_support::appearance::bind_color;
 
 use crate::FcstdCodec;
 
@@ -190,6 +192,64 @@ fn topology_export_round_trips_two_bodies_assembly_and_colors() {
 }
 
 #[test]
+fn an_occurrence_that_mirrors_is_left_out_of_the_export_with_a_loss() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    ir.model.product_definitions.clear();
+    let part_id = ProductDefinitionId::mint("test:model:product_definition#part").unwrap();
+    let mut part = ProductDefinition::new(part_id.clone(), Storage::Embedded);
+    part.bodies = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect();
+    let mut assembly = ProductDefinition::new(
+        ProductDefinitionId::mint("test:model:product_definition#assembly").unwrap(),
+        Storage::Embedded,
+    );
+    for (key, x) in [("mirrored", -1.0), ("plain", 1.0)] {
+        let id = OccurrenceId::mint(format!("test:model:occurrence#{key}")).unwrap();
+        let transform = Transform::affine([
+            [x, 0.0, 0.0, 25.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ]);
+        ir.model
+            .occurrences
+            .push(Occurrence::new(id.clone(), part_id.clone(), transform));
+        assembly.occurrences.push(id);
+    }
+    ir.model.product_definitions.extend([part, assembly]);
+    let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+    let mut bytes = Vec::new();
+    let report = plan.write_to(&mut bytes).unwrap();
+    let omitted =
+        cadmpeg_test_support::losses::charged_local(&report.losses, "writer.record-omitted");
+    let omits = |id: &str| {
+        omitted
+            .iter()
+            .any(|note| note.contains(id) && note.contains("mirrors"))
+    };
+    assert!(omits("test:model:occurrence#mirrored"));
+    assert!(!omits("test:model:occurrence#plain"));
+
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let written = |index: usize| {
+        let id = format!("fcstd:model:occurrence#Occurrence{index}:instance");
+        decoded
+            .ir()
+            .model
+            .occurrences
+            .iter()
+            .any(|occurrence| occurrence.id.as_str() == id)
+    };
+    assert!(!written(0));
+    assert!(written(1));
+}
+
+#[test]
 fn topology_export_reports_unwritten_arenas_and_geometry() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let curve = ir.geometry.edges[0].curve().cloned();
@@ -272,4 +332,25 @@ fn topology_export_reports_unwritten_arenas_and_geometry() {
             .any(|loss| loss.code.local_code() == "writer.record-omitted"
                 && loss.message.contains(face.id.as_str())));
     }
+}
+
+#[test]
+fn topology_export_states_the_display_of_a_bound_appearance() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    ir.geometry.bodies[0].color = None;
+    ir.geometry.bodies[0].visible = None;
+    let body = AppearanceTarget::Body(ir.geometry.bodies[0].id.clone());
+    let red = Color::new(1.0, 0.0, 0.0, 1.0);
+    bind_color(&mut ir, body, "red", red).visible = Some(false);
+    let mut bytes = Vec::new();
+    FcstdCodec
+        .plan(EncodeInput::new(&ir, None))
+        .unwrap()
+        .write_to(&mut bytes)
+        .unwrap();
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(decoded.ir().geometry.bodies[0].color, red);
+    assert_eq!(decoded.ir().geometry.bodies[0].visible, Some(false));
 }

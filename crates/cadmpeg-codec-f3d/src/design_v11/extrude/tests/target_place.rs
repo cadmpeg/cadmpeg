@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+
+const CHARGE: F3dLossCode = F3dLossCode::FeatureExtrudeTargetOffsetAssumed;
+const DIRECTION: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
+
+fn past_face(form: Form, offset: f64) -> Document {
+    let document = over_face(form, UP, false).groups([end(1, 120, 121)]);
+    length(document, "Side1Offset", offset)
+}
+
+#[test]
+fn an_offset_target_that_ends_behind_the_start_is_charged() {
+    for (offset, charge, back) in [
+        (2.0, false, false),
+        (-7.0, false, false),
+        (-8.0, true, false),
+        (-9.0, true, true),
+    ] {
+        let stated = past_face(to(DesignExtrudeExtent::OneSidedToFace), offset).stated();
+        assert_eq!(stated.noted(CHARGE), charge, "{offset}");
+        assert_eq!(stated.noted(DIRECTION), charge, "{offset}");
+        assert_eq!(
+            target(limits(&stated).1).1,
+            Some(&LimitOffset::Distance(if back {
+                negated(0)
+            } else {
+                parameter(0)
+            }))
+        );
+        assert_eq!(reversed(&stated), Some(back), "{offset}");
+    }
+    let form = Form {
+        reversed: true,
+        ..to(DesignExtrudeExtent::OneSidedToFace)
+    };
+    assert!(!past_face(form, 0.0).stated().noted(CHARGE));
+}
+
+#[test]
+fn a_target_lies_ahead_of_the_offset_profile_plane() {
+    let form = Form {
+        start: DesignExtrudeStart::OffsetProfilePlane,
+        ..to(DesignExtrudeExtent::OneSidedToFace)
+    };
+    for (start, charge, back) in [
+        (6.0, false, false),
+        (-3.0, false, false),
+        (8.0, true, false),
+        (12.0, false, true),
+    ] {
+        let stated = length(past_face(form, 2.0), "ProfileOffset", start).stated();
+        assert_eq!(stated.noted(CHARGE), charge, "{start}");
+        assert_eq!(stated.noted(DIRECTION), charge, "{start}");
+        assert_eq!(reversed(&stated), Some(back), "{start}");
+    }
+    assert!(past_face(form, 2.0).stated().noted(CHARGE));
+}
+
+#[test]
+fn the_second_side_measures_its_target_against_the_first() {
+    for (reversed, distance, charge) in
+        [(false, 5.0, true), (false, -5.0, false), (true, -5.0, true)]
+    {
+        let form = Form {
+            reversed,
+            ..to(DesignExtrudeExtent::TwoSidedDistanceToFace)
+        };
+        let document = over_face(form, UP, false).groups([end(1, 120, 121)]);
+        let document = length(document, "AlongDistance", distance);
+        let stated = length(document, "Side2Offset", 2.0).stated();
+        assert_eq!(stated.noted(CHARGE), charge, "{reversed} {distance}");
+        assert!(target(limits(&stated).0).1.is_some());
+    }
+}
+
+#[test]
+fn a_start_offset_without_a_stated_direction_is_charged() {
+    let inclined = Vector3::new(0.8, 0.0, 0.6);
+    for normal in [UP, inclined] {
+        for reversed in [false, true] {
+            let form = Form {
+                start: DesignExtrudeStart::FromFace,
+                reversed,
+                ..DISTANCE
+            };
+            let start = faces(1, 120, 121, DesignExtrudeFaceRole::Start);
+            let document = over_face(form, normal, false).groups([start]);
+            let document = length(document, "ProfileOffset", 2.0);
+            let stated = length(document, "AlongDistance", 8.0).stated();
+            assert_eq!(
+                stated.noted(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed),
+                reversed
+            );
+        }
+    }
+}

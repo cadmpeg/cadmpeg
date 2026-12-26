@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::ParameterOverride;
-use cadmpeg_ir::design::edit::{evaluate, kind_value, Value};
-use cadmpeg_ir::design::expr::{Expression, ExpressionToken, Neutral, Node};
+use cadmpeg_ir::design::edit::{cache_value, evaluate, kind_value, Value};
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -17,27 +17,23 @@ use super::expression::{self, Reading};
 use super::knowledge::{count_external, relation_name, Drivers, Knowledge, OPTION_TEXT_OPERATION};
 use super::record::{Row, Table};
 use super::FormulaTransfer;
-use super::{agree_numbers, native_integer, native_text, source_expression, Candidates};
+use super::{agree, native_integer, native_text, Candidates};
 use crate::native::named_records::NamedRecord;
 
 const TABLE: &str = "DesignTable";
 const CELL_TEXT_OPERATION: &str = "read CATIA design table cell text";
 
-/// A column of a table and the parameter that it binds.
 struct Column<'a> {
     name: &'a str,
     parameter: ParameterId,
 }
 
-/// The cells that a sheet stores, a header row first.
 struct Sheet<'a> {
     cells: Vec<&'a str>,
     width: usize,
 }
 
 impl<'a> Knowledge<'_, '_, '_, 'a> {
-    /// Reads each active table that binds a parameter. The rows of the one
-    /// table of the part configure it.
     pub(super) fn tables(
         &self,
         candidates: &mut Candidates,
@@ -70,8 +66,6 @@ impl<'a> Knowledge<'_, '_, '_, 'a> {
                 read.extend(table(self.ctx, record, &sheet, &columns, row, candidates)?);
             }
         }
-        // Several tables are several selectors, and no row of one of them is a
-        // configuration of the part.
         transfer.table = read.pop().filter(|_| bound == 1);
         if transfer.table.is_none() {
             transfer.unstated_table_count += bound;
@@ -79,8 +73,6 @@ impl<'a> Knowledge<'_, '_, '_, 'a> {
         Ok(())
     }
 
-    /// The columns of `record`, where each one binds a parameter that only the
-    /// table drives. Each bound parameter names its column.
     fn columns(
         &self,
         record: &NamedRecord<'_>,
@@ -130,7 +122,6 @@ impl<'a> Knowledge<'_, '_, '_, 'a> {
         Ok((columns.len() == names.len()).then_some(columns))
     }
 
-    /// The sheet of `record`, where it stores its cells.
     fn sheet(&self, record: &NamedRecord<'_>) -> Option<Sheet<'a>> {
         let sheet = self.named.target(record, "sheet")?;
         let properties = sheet.properties();
@@ -142,9 +133,6 @@ impl<'a> Knowledge<'_, '_, '_, 'a> {
     }
 }
 
-/// The rows of `sheet`. `None` where a column has no header cell, or where a
-/// cell of the row in force, counted from one below the header, is not the
-/// stored value of its parameter. Several columns can read one sheet column.
 fn table(
     ctx: &DecodeContext<'_>,
     record: &NamedRecord<'_>,
@@ -207,13 +195,17 @@ fn table(
             .cells
             .get(&parameter.id)
             .and_then(|cell| cell.value.as_ref());
-        match (read, &parameter.value) {
-            (Some(ParameterValue::Number(read)), Some(ParameterValue::Number(stored))) => {
-                agree_numbers(read.get(), stored.get())
-            }
-            (Some(read), Some(stored)) => read == stored,
-            _ => false,
-        }
+        let value = |value: &_| match (&parameter.kind, value) {
+            (ValueKind::Native(_), ParameterValue::Number(value)) => Some(Value::Number {
+                value: *value,
+                quantity: Quantity::REAL,
+            }),
+            (kind, value) => cache_value(kind, value),
+        };
+        let read = read.and_then(value);
+        let stored = parameter.value.as_ref().and_then(value);
+        read.zip(stored)
+            .is_some_and(|(read, stored)| agree(&stored, &read))
     });
     Ok(agrees.then(|| Table {
         native_ref: record.entity.id.clone(),
@@ -226,7 +218,6 @@ fn text_length<'t>(texts: impl Iterator<Item = &'t &'t str>) -> u64 {
     texts.map(|text| u64_from_index(text.len())).sum()
 }
 
-/// The name and the unit of the header `<name> (<unit>)`.
 fn header_parts(header: &str) -> (&str, Option<&str>) {
     header
         .strip_suffix(')')
@@ -234,9 +225,6 @@ fn header_parts(header: &str) -> (&str, Option<&str>) {
         .map_or((header, None), |(name, unit)| (name, Some(unit)))
 }
 
-/// The value of a cell as a value of `kind`. A number can have a decimal comma
-/// and a unit. The unit of a number without one is that of its column, or the
-/// millimetre or the degree.
 fn cell(text: &str, unit: Option<&str>, kind: &ValueKind) -> Option<ParameterOverride> {
     let (expression, value) = match kind {
         ValueKind::Text => (
@@ -245,9 +233,8 @@ fn cell(text: &str, unit: Option<&str>, kind: &ValueKind) -> Option<ParameterOve
         ),
         ValueKind::Native(_) => {
             let number = decimal(text).parse::<f64>().ok()?;
-            let tokens = vec![ExpressionToken::Text(text.to_owned())];
             (
-                source_expression(tokens, Vec::new()),
+                Expression::source(ExpressionDialect::Catia, text, [], []),
                 ParameterValue::Number(FiniteReal::new(number)?),
             )
         }
@@ -276,7 +263,6 @@ fn cell(text: &str, unit: Option<&str>, kind: &ValueKind) -> Option<ParameterOve
     })
 }
 
-/// `text` with its decimal comma as a point.
 fn decimal(text: &str) -> String {
     text.trim().replacen(',', ".", 1)
 }

@@ -23,14 +23,14 @@ use cadmpeg_ir::{CadIr, Exactness};
 
 use super::exactness::{Mark, MarkOwner};
 use super::timeline::Projected;
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::derived_base::derived_base_owners;
-use crate::records::feature::derived_context::{
+use crate::xref::message_name;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::derived_base::derived_base_owners;
+use cadmpeg_f3d_native::records::feature::derived_context::{
     DesignDerivedContext, DesignDerivedContextScope, DesignDerivedSourceKind,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::xref::message_name;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 /// The operand that every link of a derive record leaves unread, except where
 /// a history holds the derived body.

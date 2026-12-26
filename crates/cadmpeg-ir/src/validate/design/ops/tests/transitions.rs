@@ -4,9 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::super::fixture::{design_findings, id, parameter};
-use super::{
-    assert_finding, assert_no_finding_containing, assert_warning, edge_set, fillet, positive, with,
-};
+use super::{assert_finding, assert_no_finding, assert_warning, edge_set, fillet, positive, with};
 use crate::design::dimension::Dimension;
 use crate::design::ops::dressup::{FilletSize, Transition, TransitionKind};
 use crate::design::parameter::ParameterValue;
@@ -15,9 +13,9 @@ use crate::document::CadIr;
 use crate::report::Severity;
 use crate::scalar::{FiniteReal, PositiveLength};
 
-const LARGEST: &str = "no single largest piece";
+const LARGEST: &str = "design.bounded-value";
+const LARGEST_WARNING: &str = "design.cached-values-parameters-dimensions-bind";
 
-/// The fillet whose transition is a `SweptAround` between sets of `radii`.
 fn swept(radii: Vec<Dimension<PositiveLength>>) -> CadIr {
     let between = (0..u32::try_from(radii.len()).unwrap()).collect();
     let sets = radii
@@ -62,8 +60,8 @@ fn a_swept_around_of_three_members_has_one_largest_piece() {
         };
         with(fillet(sets, vec![transition]))
     };
-    let message = "no single largest piece";
-    assert_no_finding_containing(&swept([1.0, 3.0, 2.0]), message);
+    let message = "design.bounded-value";
+    assert_no_finding(&swept([1.0, 3.0, 2.0]), message);
     assert_finding(&swept([3.0, 1.0, 3.0]), message);
 }
 
@@ -74,13 +72,13 @@ fn a_swept_around_through_parameters_with_no_largest_piece_is_a_warning() {
     let mut cached = parameter("radius", ValueKind::Quantity(Quantity::LENGTH));
     cached.value = Some(ParameterValue::Number(FiniteReal::new(3.0).unwrap()));
     ir.design.parameters.push(cached);
-    assert_warning(&ir, LARGEST);
+    assert_warning(&ir, LARGEST_WARNING);
     assert!(design_findings(&ir)
         .iter()
-        .all(|finding| finding.severity != Severity::Error || !finding.message.contains(LARGEST)));
+        .all(|finding| finding.severity != Severity::Error || finding.rule.as_str() != LARGEST));
 }
 
 #[test]
 fn a_swept_around_of_two_members_has_no_largest_piece_to_judge() {
-    assert_no_finding_containing(&swept(vec![literal(3.0), literal(3.0)]), LARGEST);
+    assert_no_finding(&swept(vec![literal(3.0), literal(3.0)]), LARGEST);
 }

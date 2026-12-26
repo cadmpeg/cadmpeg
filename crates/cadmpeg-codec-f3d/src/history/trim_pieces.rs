@@ -2,66 +2,120 @@
 //! The faces that `SurfaceTrim` operations divide, and the numbers of their
 //! pieces.
 
-use crate::history_records::states::{histories_of_scope, scope_state_pair};
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology, AsmHistory,
 };
-use crate::ids::native_stream;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::feature::surface_ops::{
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::surface_ops::{
     DesignSurfaceTrimOperation, DesignSurfaceTrimPartition, DesignSurfaceTrimPiece,
 };
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use std::collections::{BTreeSet, HashMap};
 
-/// State the partition of the face that each removed piece names.
-pub(crate) fn bind(
-    operations: &mut [DesignSurfaceTrimOperation],
+pub(super) struct TrimPieceJob {
+    operation_index: usize,
+    pub(super) state_index: usize,
+    removed_pieces: Vec<DesignSurfaceTrimPiece>,
+}
+
+pub(super) struct TrimPieceOutcome {
+    operation_index: usize,
+    partitions: Vec<Option<DesignSurfaceTrimPartition>>,
+}
+
+pub(super) fn prepare_trim_pieces(
+    operations: &[DesignSurfaceTrimOperation],
     scopes: &[DesignParameterScope],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
-) {
-    for operation in operations {
-        let partitions = {
-            let mut owners = scopes.iter().filter(|scope| {
-                scope.kind() == DesignFeatureKind::SurfaceTrim
-                    && scope.record_index == operation.scope_record_index
-                    && native_stream(&scope.id) == native_stream(&operation.id)
-            });
-            let Some(scope) = owners.next().filter(|_| owners.next().is_none()) else {
-                continue;
-            };
-            let held = histories_of_scope(&scope.id, scope_histories, histories);
-            let states = scope_state_pair(scope, held).and_then(|(history, state, previous)| {
-                Some((history.topology(previous)?, history.topology(state)?))
-            });
-            let Some((before, after)) = states else {
-                continue;
-            };
-            operation
-                .removed_pieces
-                .iter()
-                .map(|piece| partition(piece, &operation.removed_pieces, &before, &after))
-                .collect::<Vec<_>>()
+) -> Vec<(usize, usize, TrimPieceJob)> {
+    let mut jobs = Vec::new();
+    for (operation_index, operation) in operations.iter().enumerate() {
+        let mut owners = scopes.iter().filter(|scope| {
+            scope.kind() == DesignFeatureKind::SurfaceTrim
+                && scope.record_index == operation.scope_record_index
+                && native_stream(&scope.id) == native_stream(&operation.id)
+        });
+        let Some(scope) = owners.next().filter(|_| owners.next().is_none()) else {
+            continue;
         };
-        for (piece, partition) in operation.removed_pieces.iter_mut().zip(partitions) {
-            piece.partition = partition;
+        let held = histories_of_scope(&scope.id, scope_histories, histories);
+        let Some((history, state, previous)) = scope_state_pair(scope, held) else {
+            continue;
+        };
+        let Some((history_index, previous_index)) =
+            super::binding_histories::history_state_indexes(histories, history, previous)
+        else {
+            continue;
+        };
+        let Some(state_index) = history
+            .states()
+            .iter()
+            .position(|candidate| std::ptr::eq(candidate, state))
+        else {
+            continue;
+        };
+        jobs.push((
+            history_index,
+            previous_index,
+            TrimPieceJob {
+                operation_index,
+                state_index,
+                removed_pieces: operation.removed_pieces.clone(),
+            },
+        ));
+    }
+    jobs
+}
+
+pub(super) fn visit_trim_piece_job(
+    history: &AsmHistory,
+    before: &AsmHistoricalTopology,
+    after_opt: Option<&AsmHistoricalTopology>,
+    job: &TrimPieceJob,
+) -> Option<TrimPieceOutcome> {
+    let owned;
+    let after = match after_opt {
+        Some(topo) => topo,
+        None => {
+            owned = history.topology(history.states().get(job.state_index)?)?;
+            &owned
+        }
+    };
+    let partitions = job
+        .removed_pieces
+        .iter()
+        .map(|piece| partition(piece, &job.removed_pieces, before, after))
+        .collect::<Vec<_>>();
+    Some(TrimPieceOutcome {
+        operation_index: job.operation_index,
+        partitions,
+    })
+}
+
+pub(super) fn finish_trim_pieces(
+    outcomes: impl IntoIterator<Item = TrimPieceOutcome>,
+    operations: &mut [DesignSurfaceTrimOperation],
+) {
+    for outcome in outcomes {
+        if let Some(operation) = operations.get_mut(outcome.operation_index) {
+            for (piece, partition) in operation.removed_pieces.iter_mut().zip(outcome.partitions) {
+                piece.partition = partition;
+            }
         }
     }
 }
 
-/// Whether `name` is a name of the face that `piece` divides or of one of its
-/// pieces. A negative Design reference marks a face that the feature changed
-/// and names none.
 fn names_piece(piece: &DesignSurfaceTrimPiece, name: &AsmHistoricalPersistentSubentityTag) -> bool {
-    name.token == piece.token
+    name.token.as_ref() == piece.token
         && name
             .design_references
             .iter()
             .any(|reference| *reference >= 0 && piece.design_references.contains(reference))
 }
 
-/// The faces of `topology` that carry a name of `piece`.
 fn named_faces(piece: &DesignSurfaceTrimPiece, topology: &AsmHistoricalTopology) -> BTreeSet<i64> {
     topology
         .persistent_subentity_tags
@@ -75,7 +129,6 @@ fn named_faces(piece: &DesignSurfaceTrimPiece, topology: &AsmHistoricalTopology)
         .collect()
 }
 
-/// The names of `face` in stored order.
 fn face_names(
     topology: &AsmHistoricalTopology,
     face: i64,
@@ -96,9 +149,6 @@ fn face_names(
     names
 }
 
-/// The numbers of the pieces that make up `face`, which the trim leaves. When
-/// the divided face has the names `further` after its first name, each piece
-/// keeps them, and only the first name of the piece has its number.
 fn left_numbers(
     piece: &DesignSurfaceTrimPiece,
     further: &[&AsmHistoricalPersistentSubentityTag],
@@ -131,10 +181,6 @@ fn left_numbers(
     .then(|| vec![first.token_integer])
 }
 
-/// The partition of the face that `piece` names. One face of the state before
-/// the trim carries the name; its token integer is the number that an earlier
-/// division gave it. The numbers of the removed pieces and of the pieces that
-/// the trim leaves are the numbers from one to the piece count, each once.
 fn partition(
     piece: &DesignSurfaceTrimPiece,
     removed: &[DesignSurfaceTrimPiece],

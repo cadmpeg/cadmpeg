@@ -80,8 +80,8 @@
 //! [`cadmpeg_ir::unknown::UnknownRecord`] values.
 
 mod act;
+pub(crate) mod archive_pool;
 mod brep;
-mod bytes;
 mod cam;
 mod clock;
 mod container;
@@ -92,22 +92,17 @@ mod dialect;
 mod f3z;
 mod f3z_observer;
 mod geometry_admission;
-mod scoped;
 pub use f3z::{F3zDecodedMember, F3zMember, F3zMemberKind, F3zSession};
 pub use f3z_observer::{observe_f3z_members, F3zMemberObserver, F3zPhase};
 mod history;
-mod history_records;
-mod ids;
 /// Byte-offset constants generated from `docs/layouts/f3d.toml`.
 mod layout;
 mod loss;
 mod manifest;
 mod materials;
 mod metastream;
-mod native;
 mod paramesh;
 mod record_ids;
-mod records;
 mod report;
 mod repro;
 mod scan;
@@ -120,7 +115,6 @@ mod xref;
 mod xref_compose;
 mod zip_write;
 
-use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
@@ -134,9 +128,6 @@ use cadmpeg_ir::ContainerSummary;
 
 #[cfg(test)]
 use crate::loss::F3dLossCode;
-
-/// The ZIP local-file-header magic.
-const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
 
 /// The Autodesk Fusion `.f3d` container codec.
 #[derive(Debug, Default, Clone, Copy)]
@@ -207,27 +198,11 @@ impl CodecBackend for F3dCodec {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         prefix: cadmpeg_core::decode::View<'_>,
     ) -> Result<Confidence, cadmpeg_core::CodecError> {
-        let prefix = prefix.window();
-        if !prefix.starts_with(ZIP_MAGIC) {
-            if cadmpeg_container::ArchiveSnapshot::footer_lists(ctx, prefix, |name| {
-                container::DETECT_MARKERS
-                    .iter()
-                    .chain(container::F3Z_DETECT_MARKERS)
-                    .any(|marker| contains(name.as_bytes(), marker))
-            })? {
-                return Ok(Confidence::Medium);
-            }
-            return Ok(Confidence::No);
-        }
-        for marker in container::DETECT_MARKERS
-            .iter()
-            .chain(container::F3Z_DETECT_MARKERS)
-        {
-            if contains(prefix, marker) {
-                return Ok(Confidence::High);
-            }
-        }
-        Ok(Confidence::Low)
+        container::confidence(ctx, prefix.window())
+    }
+
+    fn is_package(members: &[&str]) -> bool {
+        members.iter().any(|name| container::is_marker_name(name))
     }
 
     fn inspect_impl(
@@ -255,8 +230,6 @@ impl CodecBackend for F3dCodec {
 impl EncoderBackend for F3dCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "F3D";
-    /// Patches the retained source, so it plans from the history and design
-    /// records it rewrites.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::UnverifiedHistory;

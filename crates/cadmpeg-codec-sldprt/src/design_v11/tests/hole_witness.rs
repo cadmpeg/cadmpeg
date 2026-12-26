@@ -6,49 +6,44 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::dressup::{CenterSource, Hole, HolePositions};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_test_support::ids::mint;
 
 use super::{objects, part_with_history, timeline_feature, typed_timeline_with_ids};
 use crate::brep::attrib::NativeIdentity;
+use crate::carchive::reader::WalkedEntity;
 use crate::records::{FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind};
 use crate::test_support::hops::Class::Declared;
 use crate::test_support::hops::EdgeLane;
 
 const UNSURE: &str = "which points of the position sketch are holes";
 
-/// A face that the position sketch selects.
 #[derive(Clone, Copy)]
 enum Selected {
-    /// A plane parallel to the sketch, below it.
     Plane,
-    /// A cylinder across the sketch normal.
     Cylinder,
 }
 
-/// A part with a position sketch, on the plane z = 5 with its first axis
-/// along model y, that holds the points (10, 0), (0, 0) and (0, 20); the
-/// hole `Hole1`; and, where stated, a later feature of the class `later`.
 #[derive(Default)]
 struct Case<'a> {
-    /// The model points (x, y) that a concave cylinder of the solid drills.
     drilled: &'a [[f64; 2]],
-    /// Whether those cylinders carry the identity of the hole.
     own: bool,
     later: Option<&'a str>,
-    /// How many leading features the solid builds; all where `None`.
     built: Option<usize>,
-    /// The configuration of the sketch.
     configuration: Option<&'a str>,
     selected: Option<Selected>,
-    /// The helper kind of the point record at sketch (0, 0).
     helper: Option<crate::design_read::sketches::Helper>,
+    line: bool,
+    /// The identifiers of the points whose hole faces references name.
+    named: &'a [u32],
+    /// Whether these references stand in the lane of another configuration.
+    named_elsewhere: bool,
+    /// The slot of the active configuration.
+    active: Option<usize>,
 }
 
-/// What the decoder reads of the hole of a case.
 struct Seen {
     hole: Hole,
-    /// Whether the hole is noted for points with no face of its own.
     witnessed: bool,
-    /// Whether the hole is noted for point records of type 8.
     point_type: bool,
     unread: String,
 }
@@ -88,7 +83,6 @@ fn seen(case: &Case<'_>) -> Seen {
             .unwrap(),
         )
     };
-    // Each face: its surface, its sense and its stored list.
     let mut faces = case
         .drilled
         .iter()
@@ -139,7 +133,7 @@ fn seen(case: &Case<'_>) -> Seen {
         });
         ir.geometry.faces.push(Face {
             id: face.clone(),
-            shell: ShellId::mint("sldprt:test:shell#0").unwrap(),
+            shell: mint::<ShellId>("sldprt:test:shell#0"),
             surface,
             sense,
             loops: FaceLoops::unspecified(Vec::new()),
@@ -196,7 +190,7 @@ fn seen(case: &Case<'_>) -> Seen {
         .unwrap(),
         ..Default::default()
     };
-    let id = SketchId::mint("synthetic:test:sketch#position").unwrap();
+    let id = mint::<SketchId>("synthetic:test:sketch#position");
     read.nodes
         .iter_mut()
         .find(|node| node.native_ref == record("Position").id)
@@ -215,10 +209,23 @@ fn seen(case: &Case<'_>) -> Seen {
         profiles: SketchProfiles::default(),
         native_ref: None,
     });
-    for (key, [u, v]) in [[10.0, 0.0], [0.0, 0.0], [0.0, 20.0]]
-        .into_iter()
-        .enumerate()
-    {
+    let points = [[10.0, 0.0], [0.0, 0.0], [0.0, 20.0], [30.0, 0.0]];
+    let points = &points[..if case.line { 4 } else { 3 }];
+    let native_point = |key: usize| format!("sldprt:native:marker#{key}");
+    if case.line {
+        let mut line = SketchEntity::new(
+            mint::<SketchEntityId>("synthetic:test:sketch-entity#line"),
+            id.clone(),
+            SketchGeometry::try_from(SketchGeometryDefinition::Line {
+                start: Point2::new(0.0, 0.0),
+                end: Point2::new(30.0, 0.0),
+            })
+            .unwrap(),
+        );
+        line.endpoint_refs = vec![native_point(1), native_point(3)];
+        read.sketch_entities.push(line);
+    }
+    for (key, &[u, v]) in points.iter().enumerate() {
         let mut entity = SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:sketch-entity#{key}")).unwrap(),
             id.clone(),
@@ -227,12 +234,30 @@ fn seen(case: &Case<'_>) -> Seen {
             })
             .unwrap(),
         );
+        entity.native_ref = Some(native_point(key));
         if [u, v] == [0.0, 0.0] {
             entity.helper = case.helper;
         }
         read.sketch_entities.push(entity);
     }
+    let own = native.feature_input_lanes[0].id.clone();
+    let mut other = native.feature_input_lanes[0].clone();
+    other.id = "other-lane".into();
+    other.configuration = Some("7".into());
+    native.feature_input_lanes[0].configuration = Some("0".into());
+    native.feature_input_lanes.insert(0, other);
+    let named_in = if case.named_elsewhere {
+        "other-lane"
+    } else {
+        &own
+    };
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+    let hole_face = |point: &u32| vec![49, 9, 100, 0, 2, *point];
+    let named = case.named.iter().map(hole_face);
+    let named = named.map(|list| WalkedEntity::Edge(vec![list, vec![74, 5, 100, 0, 1]]));
+    exact.insert_entities(named_in, named.map(|entity| (1, Some(entity))).collect());
+    objects.witnessed.exact_profiles = &exact;
     objects
         .hole_positions
         .insert(record("Hole1").id.clone(), record("Position"));
@@ -242,8 +267,15 @@ fn seen(case: &Case<'_>) -> Seen {
         bodies: &[],
     };
     let built = case.built.unwrap_or(classes.len());
-    let (timeline, _, typed) =
-        typed_timeline_with_ids(&ir, &native, None, objects, &read, Some(built), persistent);
+    let (timeline, _, typed) = typed_timeline_with_ids(
+        &ir,
+        &native,
+        case.active,
+        objects,
+        &read,
+        Some(built),
+        persistent,
+    );
     let feature = timeline_feature(&timeline, "Hole1");
     let FeatureOperation::Hole(hole) = &feature.definition.operation else {
         panic!("hole")
@@ -262,7 +294,6 @@ fn seen(case: &Case<'_>) -> Seen {
     }
 }
 
-/// Whether `positions` keep every point of the sketch.
 fn whole_sketch(positions: &HolePositions) -> bool {
     let HolePositions::Points { points, centers } = positions else {
         panic!("points")
@@ -272,12 +303,8 @@ fn whole_sketch(positions: &HolePositions) -> bool {
             if matches!(&picks.as_slice()[0].target, PickTarget::Sketch(_)))
 }
 
-// Sketch (10, 0) lies at model (0, 10); sketch (0, 20) at model (-20, 0).
-// The convex cylinder through sketch (0, 0) is a boss, no bore.
 const TWO_OF_THREE: &[[f64; 2]] = &[[0.0, 10.0], [-20.0, 0.0]];
 
-/// Asserts that the hole of `case` keeps its whole sketch as positions, and
-/// whether it is noted for points with no face and whether it is unsure.
 #[track_caller]
 fn assert_whole_sketch(case: &Case<'_>, witnessed: bool, unsure: bool) {
     let seen = seen(case);
@@ -299,10 +326,6 @@ fn points_with_no_face_of_the_last_hole_stay_positions_and_are_noted() {
     );
 }
 
-/// A helper point record and a point record of type 8 are no positions of
-/// the hole, so the solid drills every position; a point record of type 6 is
-/// a position that no face of the hole passes through. No one of them leaves
-/// a position of the hole unread.
 #[test]
 fn a_helper_point_with_no_face_of_the_hole_is_no_position() {
     use crate::design_read::sketches::Helper;
@@ -336,6 +359,35 @@ fn a_later_body_feature_leaves_a_partly_drilled_sketch_unsure() {
         false,
         true,
     );
+}
+
+#[test]
+fn references_to_the_hole_at_every_point_make_each_point_a_hole() {
+    for (named, named_elsewhere, active, unsure) in [
+        (&[0, 3, 6][..], false, Some(0), false),
+        (&[0, 3, 6][..], true, Some(0), true),
+        (&[0, 3, 3][..], false, Some(0), true),
+        (&[0, 3, 6, 9][..], false, Some(0), true),
+        // No lane is that of the active configuration, or none is known to be active.
+        (&[0, 3, 6][..], true, Some(3), true),
+        (&[0, 3, 6][..], false, None, true),
+    ] {
+        let slot = active.unwrap_or_default().to_string();
+        assert_whole_sketch(
+            &Case {
+                drilled: TWO_OF_THREE,
+                own: true,
+                later: Some("moICE_c"),
+                named,
+                named_elsewhere,
+                active,
+                configuration: active.map(|_| slot.as_str()),
+                ..Case::default()
+            },
+            !unsure,
+            unsure,
+        );
+    }
 }
 
 #[test]
@@ -408,4 +460,28 @@ fn a_selected_face_starts_the_hole_only_where_it_is_a_parallel_plane() {
     });
     assert!(cylinder.hole.start.is_none());
     assert!(cylinder.unread.contains("the start face of a hole"));
+}
+
+#[test]
+fn the_free_points_that_the_hole_drills_are_its_positions() {
+    for (drilled, free) in [(TWO_OF_THREE, true), (&TWO_OF_THREE[..1], false)] {
+        let seen = seen(&Case {
+            drilled,
+            own: true,
+            later: Some("moICE_c"),
+            line: true,
+            ..Case::default()
+        });
+        assert_eq!(whole_sketch(&seen.hole.positions), !free);
+        assert_eq!(seen.witnessed, free);
+        assert_eq!(seen.unread.contains(UNSURE), !free);
+        let HolePositions::Points { points, centers } = &seen.hole.positions else {
+            panic!("points")
+        };
+        assert_eq!(centers.is_none(), free);
+        let Picks::Named(picks) = &points.picks else {
+            panic!("named points")
+        };
+        assert_eq!(picks.as_slice().len(), if free { 2 } else { 1 });
+    }
 }

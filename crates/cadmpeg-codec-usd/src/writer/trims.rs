@@ -4,23 +4,20 @@
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::topology::{Face, FaceBoundary, LoopBoundary, PcurveUse, Sense};
 
-use super::records::pcurve_nurbs;
+use super::records::{pcurve_nurbs, use_range};
 use super::text::{real, tuple};
 use super::Writer;
 use crate::brep::nurbs::Nurbs;
 use crate::brep::patch::{reversed_loop, winding};
 
-/// The parameter-space curve of a pcurve use, in the direction of its coedge.
 fn use_curve(
     index: &ModelIndex<'_>,
     use_: &PcurveUse,
+    sense: Sense,
     edge_range: Option<[f64; 2]>,
 ) -> Option<Nurbs<2>> {
     let pcurve = index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
-    let range = use_
-        .parameter_range
-        .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
-        .or(edge_range);
+    let range = use_range(use_, pcurve, sense, edge_range);
     pcurve_nurbs(&pcurve.geometry, range)
 }
 
@@ -43,20 +40,27 @@ pub(super) fn trim_loops_of(index: &ModelIndex<'_>, face: &Face) -> Option<Vec<V
         for coedge_id in ring.coedges() {
             let coedge = index.coedges(coedge_id.as_str(), StandardIndex)?;
             let edge = index.edges(coedge.edge.as_str(), StandardIndex)?;
-            let edge_range = edge.carrier.param_range().map(|range| {
-                if coedge.sense == Sense::Forward {
-                    [range[0], range[1]]
-                } else {
-                    [range[1], range[0]]
-                }
-            });
-            curves.push(use_curve(index, coedge.pcurves.first()?, edge_range)?);
+            let edge_range = edge
+                .carrier
+                .param_range()
+                .map(cadmpeg_ir::units::FiniteVector::get);
+            curves.push(use_curve(
+                index,
+                coedge.pcurves.first()?,
+                coedge.sense,
+                edge_range,
+            )?);
             for pole in ring
                 .vertex_uses()
                 .iter()
                 .filter(|pole| pole.after == *coedge_id)
             {
-                curves.push(use_curve(index, pole.pcurves.first()?, None)?);
+                curves.push(use_curve(
+                    index,
+                    pole.pcurves.first()?,
+                    Sense::Forward,
+                    None,
+                )?);
             }
         }
         let counterclockwise = winding(&curves) > 0.0;
@@ -77,7 +81,6 @@ impl Writer<'_, '_> {
         trim_loops_of(&self.index, face)
     }
 
-    /// Writes `loops` as the trim-curve attributes of a `NurbsPatch` prim.
     pub(super) fn trim_attributes(&mut self, loops: &[Vec<Nurbs<2>>]) {
         let mut counts = Vec::new();
         let mut orders = Vec::new();

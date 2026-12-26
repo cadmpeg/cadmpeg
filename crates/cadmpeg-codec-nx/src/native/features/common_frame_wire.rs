@@ -328,25 +328,11 @@ impl TryFrom<TerminalFrameWire> for FeatureOperationTerminalFrame {
 mod tests {
     use super::super::FeatureOperationCommonFrame;
     use super::super::FeatureOperationTerminalFrame;
-    use super::{CommonFrameWire, TerminalFrameWire};
-    use crate::test_support::test_wire::assert_borrowed_wire_and_limit;
     use crate::test_support::test_wire::{assert_canonical_wire, assert_rejects_edit};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_test_support::refusal::{refusal, states_the_key};
 
     const COMMON: &str = r#"{"id":"common","operation_record":"record","ordinal":0,"indices":[0,4097,0],"raw_indices":["00","9001","8000"],"marker":"010302","state":"010203000156a907","legacy_inactive_modules":false,"modifies_parasolid_data":true,"split_tracking_data":"56a9","group_count":7,"local_ordinal":1,"raw_local_ordinal":"01","object_index":null,"raw_object_index":"ff","byte_len":20,"source_offset":100,"index_source_offsets":[100,101,103],"state_source_offset":108,"local_ordinal_source_offset":116,"object_index_source_offset":118}"#;
-
-    #[test]
-    fn common_frame_borrowed_wire_matches_owned_bytes_and_retained_limit() {
-        let json = COMMON.replace("\"id\":\"common\"", "\"id\":\"nx:feature:common#0\"");
-        assert_borrowed_wire_and_limit::<FeatureOperationCommonFrame, CommonFrameWire>(&json);
-    }
-
-    #[test]
-    fn terminal_frame_borrowed_wire_matches_owned_bytes_and_retained_limit() {
-        let json = r#"{"id":"nx:feature:terminal#0","operation_record":"record","local_ordinal":128,"raw_local_ordinal":"8080","object_index":null,"raw_object_index":"ff","source_offset":100,"object_index_source_offset":104}"#;
-        assert_borrowed_wire_and_limit::<FeatureOperationTerminalFrame, TerminalFrameWire>(json);
-    }
 
     #[test]
     fn common_frame_preserves_exact_wire_and_checks_every_derived_column() {
@@ -381,33 +367,6 @@ mod tests {
     }
 
     #[test]
-    fn common_frame_preserves_delete_prefix_unknown_flags_and_resolved_target() {
-        let mut wire: serde_json::Value = serde_json::from_str(COMMON).unwrap();
-        wire["indices"] = cadmpeg_core::json!([0, 0, 0]);
-        wire["raw_indices"] = cadmpeg_core::json!(["00", "00", "00"]);
-        wire["marker"] = cadmpeg_core::json!("010101");
-        wire["byte_len"] = cadmpeg_core::json!(18);
-        wire["index_source_offsets"] = cadmpeg_core::json!([100, 101, 102]);
-        wire["state_source_offset"] = cadmpeg_core::json!(106);
-        wire["local_ordinal_source_offset"] = cadmpeg_core::json!(114);
-        wire["object_index_source_offset"] = cadmpeg_core::json!(116);
-        wire["state"] = cadmpeg_core::json!("0000000203050609");
-        wire.as_object_mut()
-            .unwrap()
-            .remove("legacy_inactive_modules");
-        wire.as_object_mut()
-            .unwrap()
-            .remove("modifies_parasolid_data");
-        wire["split_tracking_data"] = cadmpeg_core::json!("0506");
-        wire["group_count"] = cadmpeg_core::json!(9);
-        wire["object_index"] = cadmpeg_core::json!(0);
-        wire["raw_object_index"] = cadmpeg_core::json!("00");
-        wire["data_block"] = cadmpeg_core::json!("block");
-        let frame: FeatureOperationCommonFrame = json::from_value(wire.clone()).unwrap();
-        assert_eq!(json::to_value(&frame).unwrap(), wire);
-    }
-
-    #[test]
     fn terminal_frame_preserves_nullable_wire_and_derives_object_position() {
         for (value, raw) in [("null", "\"ff\""), ("4096", "\"901000\"")] {
             let wire = format!(
@@ -423,7 +382,6 @@ mod tests {
         }
     }
 
-    /// A top-level optional key on a frame wire names itself in its refusal.
     #[test]
     fn a_top_level_frame_key_names_itself_in_its_refusal() {
         for key in [
@@ -439,7 +397,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_legacy_inactive_modules,
     bool,

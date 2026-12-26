@@ -14,11 +14,11 @@ use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
 use crate::design::decode::derived_context::CONTEXT_TYPE;
 use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
 use crate::loss::F3dLossCode;
-use crate::records::feature::derived_context::ZERO_GUID;
 use crate::test_support::assembly_fixture::{f3z_archive, redirections_json};
 use crate::test_support::record_archive::RecordArchive;
 use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::feature::derived_context::ZERO_GUID;
 
 const RECORD: u32 = 470;
 const GUID: &str = "1111abcd-2222-4333-8444-555555555555";
@@ -198,7 +198,8 @@ fn a_decode_without_the_modeling_history_reports_no_derive_source() {
 /// `design` with the reference table `table`.
 fn with_references(design: Vec<u8>, table: &str) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new_append(Cursor::new(design)).unwrap();
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     zip.start_file("RedirectionsStream.dat", stored).unwrap();
     zip.write_all(table.as_bytes()).unwrap();
     zip.finish().unwrap().into_inner()
@@ -209,7 +210,8 @@ fn with_references(design: Vec<u8>, table: &str) -> Vec<u8> {
 fn with_design_stream(design: Vec<u8>, other: &[u8]) -> Vec<u8> {
     let mut source = zip::ZipArchive::new(Cursor::new(other)).unwrap();
     let mut zip = zip::ZipWriter::new_append(Cursor::new(design)).unwrap();
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     let utf16 = |text: &str| {
         text.encode_utf16()
             .flat_map(u16::to_le_bytes)

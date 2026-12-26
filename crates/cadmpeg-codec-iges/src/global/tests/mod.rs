@@ -7,7 +7,6 @@ use crate::loss::IgesLossCode;
 use crate::test_support::test_cards::fixed_ascii_with_global;
 use crate::test_support::test_curves_and_surfaces::point_file_with_global;
 
-mod declaration_text;
 mod dialect;
 mod inspection;
 mod parsing;
@@ -105,7 +104,6 @@ fn strict_options(depth: cadmpeg_core::decode::DecodeDepth) -> DecodeOptions {
     options
 }
 
-/// The loss code that makes a pinned decode refuse `bytes`.
 fn pinned_refusal(bytes: Vec<u8>) -> String {
     strict_rejection(
         bytes,

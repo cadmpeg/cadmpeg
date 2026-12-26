@@ -8,11 +8,24 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
+/// The string pointers of one native record that its reader constrains.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct RecordFields {
+    /// Pointers of strings that the reader admits as tokens.
+    pub tokens: BTreeSet<String>,
+    /// Pointers of [`super::bytes::NativeBytes`] payloads.
+    pub payloads: BTreeSet<String>,
+}
+
 /// Codec-constrained string pointers, indexed by native record identity.
-pub type EnumFields = BTreeMap<String, BTreeSet<String>>;
+pub type NativeFields = BTreeMap<String, RecordFields>;
+
+const PROBE: &str = "__cadmpeg_repro_probe__";
 
 struct Capture {
-    fields: EnumFields,
+    fields: NativeFields,
+    /// A byte payload reader refused the probe that is in progress.
+    payload: bool,
     probes: usize,
     limit: usize,
     exceeded: bool,
@@ -36,10 +49,11 @@ impl Drop for Restore {
 pub fn collect<T>(
     limit: usize,
     operation: impl FnOnce() -> Result<T, CodecError>,
-) -> Result<EnumFields, CodecError> {
+) -> Result<NativeFields, CodecError> {
     let preceding = CAPTURE.with(|capture| {
         capture.replace(Some(Capture {
-            fields: EnumFields::new(),
+            fields: NativeFields::new(),
+            payload: false,
             probes: 0,
             limit,
             exceeded: false,
@@ -64,6 +78,17 @@ pub fn collect<T>(
 
 pub(super) fn capturing() -> bool {
     CAPTURE.with(|capture| capture.borrow().is_some())
+}
+
+/// Classifies the probed string as a byte payload.
+pub(super) fn refused_payload(text: &str) {
+    if text == PROBE {
+        CAPTURE.with(|capture| {
+            if let Some(capture) = capture.borrow_mut().as_mut() {
+                capture.payload = true;
+            }
+        });
+    }
 }
 
 pub(super) fn observe<T: DeserializeOwned>(id: &str, json: &str) {
@@ -95,11 +120,16 @@ pub(super) fn observe<T: DeserializeOwned>(id: &str, json: &str) {
                 let Some(target) = probe.pointer_mut(&path) else {
                     continue;
                 };
-                *target = Value::String("__cadmpeg_repro_probe__".into());
+                *target = Value::String(PROBE.into());
                 if cadmpeg_core::serde_erase::from_json_value::<T>(&probe).is_err() {
                     CAPTURE.with(|capture| {
                         if let Some(capture) = capture.borrow_mut().as_mut() {
-                            capture.fields.entry(id.into()).or_default().insert(path);
+                            let fields = capture.fields.entry(id.into()).or_default();
+                            if capture.payload {
+                                fields.payloads.insert(path);
+                            } else {
+                                fields.tokens.insert(path);
+                            }
                         }
                     });
                 }
@@ -129,6 +159,7 @@ fn take_probe(bytes: usize) -> bool {
         }
         capture.work_bytes = work_bytes;
         capture.probes += 1;
+        capture.payload = false;
         true
     })
 }

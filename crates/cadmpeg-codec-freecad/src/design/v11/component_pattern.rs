@@ -40,14 +40,6 @@ use crate::product::array_layout::{CopyLayout, CopyPattern, CopyRun};
 
 const AXES: [&str; 3] = ["x", "y", "z"];
 
-/// One parameter for each number of an array of `patterns` that its
-/// `ExpressionEngine` binds, named by the path of the number below the object
-/// (`NumberX`, `IntervalX.x`) and holding the expression and the stored value.
-/// An expression that binds no one number is reported to `losses`.
-///
-/// # Errors
-///
-/// An identity that the object's name does not form.
 pub(super) fn parameters(
     patterns: &[CopyPattern],
     objects: &[ObjectRecord],
@@ -71,18 +63,11 @@ pub(super) fn parameters(
         };
         let owner = feature_id(object)?;
         let mut stated = BTreeSet::new();
-        let bindings = engine
-            .values()
-            .iter()
-            .filter(|value| value.tag == "Expression");
-        for (position, binding) in (0_u32..).zip(bindings) {
-            let (Some(path), Some(expression)) = (
-                binding.attributes.get("path"),
-                binding.attributes.get("expression"),
-            ) else {
+        for (position, binding) in (0_u32..).zip(engine.bindings()) {
+            let Some(expression) = binding.expression else {
                 continue;
             };
-            let path = path.strip_prefix('.').unwrap_or(path);
+            let path = binding.path;
             let (name, component) = path
                 .split_once('.')
                 .map_or((path, None), |(name, component)| (name, Some(component)));
@@ -112,7 +97,7 @@ pub(super) fn parameters(
                 owner: Some(owner.clone()),
                 position,
                 name: path.to_owned(),
-                expression: expression.clone(),
+                expression: expression.to_owned(),
                 value: Some(value),
                 properties: BTreeMap::from([(
                     cadmpeg_core::nonblank_literal!("expression_native_ref"),
@@ -125,7 +110,6 @@ pub(super) fn parameters(
     Ok(parameters)
 }
 
-/// The number that `property`, or its component `component`, stores.
 fn value(property: &PropertyRecord, component: Option<&str>) -> Option<StoredValue> {
     let stored = property.values().first()?;
     let number = |name: &str| stored.attributes.get(name)?.parse::<f64>().ok();
@@ -157,7 +141,6 @@ fn value(property: &PropertyRecord, component: Option<&str>) -> Option<StoredVal
 }
 
 impl CopyLayout {
-    /// Whether an array of this type takes its layout from property `name`.
     fn reads(&self, name: &str) -> bool {
         match self {
             Self::Ortho(_) => ["Number", "Interval"].iter().any(|stem| {
@@ -169,9 +152,6 @@ impl CopyLayout {
     }
 }
 
-/// Restates the `PlaceSet` of each array of `patterns` as its pattern, bound
-/// to `parameters`. A bound number that the pattern does not follow is
-/// reported to `losses`.
 pub(super) fn project(
     ir: &CadIr,
     patterns: &[CopyPattern],
@@ -273,8 +253,6 @@ fn operation(
     )))
 }
 
-/// The feature that a layout is stated for, and its bound numbers that the
-/// layout follows.
 struct Stating<'a> {
     feature: &'a FeatureId,
     parameters: &'a Parameters<'a>,
@@ -302,10 +280,13 @@ impl Stating<'_> {
                 let angle = Angle::new(degrees.to_radians())?;
                 return Some(PatternLayout::Circular(CircularLayout {
                     axis: self.axis(*axis, *center)?,
-                    angular: run(Spacing::Span {
-                        count: Some(self.dimension("NumberPolar", *count, f64::from(*count))),
-                        span: Some(self.dimension("Angle", angle, angle.get())),
-                    }),
+                    angular: PatternRun::new(
+                        Spacing::Span {
+                            count: Some(self.dimension("NumberPolar", *count, f64::from(*count))),
+                            span: Some(self.dimension("Angle", angle, angle.get())),
+                        },
+                        Some(RunSides::One),
+                    ),
                     radial: None,
                     orientation: Some(InstanceOrientation::Follow),
                 }));
@@ -336,8 +317,6 @@ impl Stating<'_> {
         })
     }
 
-    /// The pitch follows an expression only along an axis: the length of
-    /// another interval is no one number of the array.
     fn linear_run(&mut self, read: &CopyRun) -> Option<LinearRun> {
         let interval = read.interval;
         let components = [interval.x, interval.y, interval.z];
@@ -354,27 +333,21 @@ impl Stating<'_> {
             _ => Dimension::Literal(Length::new(interval.norm())?),
         };
         Some(LinearRun {
-            direction: Construction {
-                inputs: Vec::new(),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: Some(UnitVector3::normalized(interval)?),
-                resolved_in: BTreeMap::new(),
-            },
-            run: run(Spacing::Pitch {
-                count: Some(self.dimension(
-                    &format!("Number{}", read.name),
-                    read.count,
-                    f64::from(read.count),
-                )),
-                pitch: Some(pitch),
-            }),
+            direction: Construction::new(Vec::new(), Some(UnitVector3::normalized(interval)?)),
+            run: PatternRun::new(
+                Spacing::Pitch {
+                    count: Some(self.dimension(
+                        &format!("Number{}", read.name),
+                        read.count,
+                        f64::from(read.count),
+                    )),
+                    pitch: Some(pitch),
+                },
+                Some(RunSides::One),
+            ),
         })
     }
 
-    /// The axis along `axis` through `center`, by their components where an
-    /// expression binds one.
     fn axis(&mut self, axis: Vector3, center: Vector3) -> Option<Construction<kinds::Axis>> {
         let origin = FinitePoint3::new(Point3::new(center.x, center.y, center.z))?;
         let followed = self.followed.len();
@@ -403,39 +376,18 @@ impl Stating<'_> {
         let inputs = if self.followed.len() == followed {
             Vec::new()
         } else {
-            let point = Construction {
-                inputs: vec![input(Relation::Coordinates, None, Some(position))],
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: Some(origin),
-                resolved_in: BTreeMap::new(),
-            };
+            let coordinates = input(Relation::Coordinates, None, Some(position));
+            let point = Construction::new(vec![coordinates], Some(origin));
             let point = InputReference::Built(Box::new(AnyConstruction::Point(point)));
             vec![
                 input(Relation::Coincident, Some(point), None),
                 input(Relation::Coordinates, None, Some(components)),
             ]
         };
-        Some(Construction {
+        let direction = UnitVector3::normalized(axis)?;
+        Some(Construction::new(
             inputs,
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved: Some(AxisValue {
-                origin,
-                direction: UnitVector3::normalized(axis)?,
-            }),
-            resolved_in: BTreeMap::new(),
-        })
-    }
-}
-
-fn run<Q>(spacing: Spacing<Q>) -> PatternRun<Q> {
-    PatternRun {
-        spacing,
-        sides: Some(RunSides::One),
-        seed: None,
-        increments: Vec::new(),
+            Some(AxisValue { origin, direction }),
+        ))
     }
 }

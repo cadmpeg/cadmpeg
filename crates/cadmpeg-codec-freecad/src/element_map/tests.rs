@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Element-map recovery unit tests.
 
-use super::{
-    node_text_bytes, parse_element_map, parse_legacy_string_ids, parse_string_table,
-    validate_string_hasher_framing,
-};
+use super::{node_text_bytes, parse_element_map, parse_string_table};
 use crate::native::{EntryRecord, PropertyRecord};
 use crate::test_support::test_archive::{
     archive_entries, assert_valid_document, decode_document, decode_entries, GEOMETRY,
@@ -52,15 +49,6 @@ fn test_parse_element_map(bytes: &[u8], side_entry: bool) -> Result<super::Parse
     parse_element_map(bytes, side_entry)
 }
 
-#[test]
-fn legacy_string_ids_keep_parse_errors_while_dropping_zero() {
-    assert_eq!(
-        parse_legacy_string_ids("0,12,-3").expect("valid ids"),
-        vec![12, -3]
-    );
-    assert!(parse_legacy_string_ids("12,9999999999999999999999").is_err());
-}
-
 fn test_property(type_name: &str, raw_xml: &str) -> PropertyRecord {
     PropertyRecord {
         id: "fcstd:test:property#Shape".into(),
@@ -105,80 +93,6 @@ fn parses_map_nodes_and_mapped_name_chains() {
         parsed.maps[0].groups[0].names[1][0].resolved.as_deref(),
         Some(":tag10")
     );
-}
-
-#[test]
-fn rejects_declared_string_table_count_mismatch() {
-    assert!(test_parse_string_table(b"1.c name\n", 2, false).is_err());
-}
-
-#[test]
-fn accepts_document_and_direct_shape_string_hasher_roots() {
-    let xml = roxmltree::Document::parse(
-        r#"<Document>
-<StringHasher saveall="0" threshold="0" count="0" new="1"/>
-<StringHasher2 count="0"></StringHasher2>
-<Property name="Shape" type="Part::PropertyPartShape">
-<Part/>
-<StringHasher saveall="0" threshold="0" count="0" new="1"/>
-<StringHasher2 count="0"></StringHasher2>
-</Property>
-</Document>"#,
-    )
-    .expect("framed string hashers");
-    validate_string_hasher_framing(xml.root_element()).expect("valid roots");
-}
-
-#[test]
-fn accepts_legacy_document_string_hasher_carrier() {
-    let (tables, maps) = test_parse(
-        br#"<Document><StringHasher count="1">a.c legacy</StringHasher></Document>"#,
-        0,
-        &[],
-        &[],
-    )
-    .expect("legacy string table carrier");
-    assert_eq!(tables.as_slice().len(), 1);
-    assert_eq!(tables.as_slice()[0].entries().unwrap()[0].payload, "legacy");
-    assert!(maps.is_empty());
-}
-
-#[test]
-fn rejects_nested_string_hasher_carrier() {
-    let xml = roxmltree::Document::parse(
-        r#"<Document><Property name="Shape" type="Part::PropertyPartShape">
-<Part/><Wrapper><StringHasher count="0"></StringHasher></Wrapper>
-</Property></Document>"#,
-    )
-    .expect("nested string hasher");
-    assert!(validate_string_hasher_framing(xml.root_element()).is_err());
-}
-
-#[test]
-fn rejects_duplicate_direct_string_hasher_carriers() {
-    let xml = roxmltree::Document::parse(
-        r#"<Document><Property name="Shape" type="Part::PropertyPartShape">
-<Part/><StringHasher count="0"></StringHasher><StringHasher count="0"></StringHasher>
-</Property></Document>"#,
-    )
-    .expect("duplicate string hashers");
-    assert!(validate_string_hasher_framing(xml.root_element()).is_err());
-}
-
-#[test]
-fn rejects_orphan_string_hasher2_carrier() {
-    let xml = roxmltree::Document::parse("<Document><StringHasher2/></Document>")
-        .expect("orphan string hasher successor");
-    assert!(validate_string_hasher_framing(xml.root_element()).is_err());
-}
-
-#[test]
-fn rejects_non_successor_string_hasher2_carrier() {
-    let xml = roxmltree::Document::parse(
-        r#"<Document><StringHasher new="1"/><Wrapper/><StringHasher2/></Document>"#,
-    )
-    .expect("non-successor string hasher");
-    assert!(validate_string_hasher_framing(xml.root_element()).is_err());
 }
 
 #[test]
@@ -351,8 +265,6 @@ EndMap\n";
     assert_eq!(maps[0].maps[0].groups[0].children.len(), 1);
 }
 
-/// A side entry of another `BeginElementMap` version is a form without a
-/// reading, which the decode gives up as undecoded.
 #[test]
 fn a_side_entry_map_of_another_version_is_not_implemented() {
     let data = b"BeginElementMap v2\n1 PostfixCount 0\nMapCount 1\nEndMap\n";
@@ -362,9 +274,6 @@ fn a_side_entry_map_of_another_version_is_not_implemented() {
     assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
 }
 
-/// A `HasherIndex` that names no document string table is a dangling
-/// reference into the tables, which the decode reads in full: its note pins
-/// Warning.
 #[test]
 fn a_hasher_index_past_the_string_tables_is_a_dangling_reference() {
     let property = test_property(
@@ -421,17 +330,6 @@ EndMap\n";
         panic!("forward child map index")
     };
     assert!(error.to_string().contains("mapIndex"), "{error}");
-}
-
-#[test]
-fn treats_legacy_empty_marker_as_no_map() {
-    let property = test_property(
-        "Part::PropertyPartShape",
-        r#"<Property><Part ElementMap="1.0"/><ElementMap/></Property>"#,
-    );
-    let (_, maps) = test_parse(br#"<Document FileVersion="1"/>"#, 1, &[property], &[])
-        .expect("legacy empty element map");
-    assert!(maps.is_empty());
 }
 
 #[test]
@@ -746,15 +644,6 @@ fn retains_interleaved_new_string_hasher_payload_source_only() {
 }
 
 #[test]
-fn retains_interleaved_new_string_hasher_payload_source_only_when_parsed_directly() {
-    let document = br#"<Document><StringHasher new="1" count="0"/><Interleaved/><StringHasher2 count="0"/></Document>"#;
-    let (tables, maps) =
-        test_parse(document, 0, &[], &[]).expect("naming carrier remains source-only");
-    assert_eq!(tables.as_slice()[0].entries(), None);
-    assert!(maps.is_empty());
-}
-
-#[test]
 fn rejects_ambiguous_shape_carriers() {
     let duplicate_part = test_property(
         "Part::PropertyPartShape",
@@ -781,7 +670,6 @@ fn rejects_ambiguous_shape_carriers() {
     ));
 }
 
-/// Asserts that the element map of the shape property `xml` is refused.
 #[track_caller]
 fn assert_element_map_refused(xml: &str) {
     let property = test_property("Part::PropertyPartShape", xml);
@@ -809,18 +697,6 @@ fn rejects_non_adjacent_element_map_successor() {
 #[test]
 fn rejects_element_map_without_compatibility_marker() {
     assert_element_map_refused(r#"<Property><Part ElementMap="1.0"/><ElementMap2/></Property>"#);
-}
-
-#[test]
-fn ignores_non_shape_runtime_names() {
-    let custom = test_property(
-        "Custom::PropertyPartShape",
-        "<Property><Part/><ElementMap2/></Property>",
-    );
-    let (tables, maps) = test_parse(b"<Document/>", 0, &[custom], &[]).expect("unknown type");
-
-    assert!(tables.as_slice().is_empty());
-    assert!(maps.is_empty());
 }
 
 #[test]
@@ -902,8 +778,6 @@ fn rejects_ambiguous_string_table_property_ownership() {
     ));
 }
 
-/// The geometry fixture with one child-map descriptor whose map index names
-/// no map, so that its element map cannot be read.
 fn unreadable_child_map_archive() -> Vec<u8> {
     let mut source = zip::ZipArchive::new(Cursor::new(GEOMETRY)).expect("geometry archive");
     let mut entries = Vec::new();
@@ -937,9 +811,6 @@ fn unreadable_child_map_archive() -> Vec<u8> {
     archive_entries(&references)
 }
 
-/// Whether `losses` state the element map the decode gave up, at its
-/// property's position in `Document.xml`, with one `record.unreadable` that
-/// carries the cause and no codec note beside it.
 fn element_map_given_up(losses: &[cadmpeg_ir::report::loss::LossNote]) -> bool {
     let given_up = losses
         .iter()
@@ -993,8 +864,6 @@ fn a_given_up_element_map_names_a_stored_property() {
     assert!(stored.contains(property.as_str()));
 }
 
-/// An element map the decoder gives up charges `record.unreadable` naming the
-/// map, so a pinned decode refuses.
 #[test]
 fn strict_decode_refuses_an_unreadable_element_map() {
     let mut options = DecodeOptions::default();

@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Profiles in another component.
+
+use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, PickContext, StepRef};
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::transform::Transform;
+
+use super::*;
+use crate::design_v11::body::tests::{noted_with, occurrence};
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+
+const PLACEMENT: &str = "f3d:ProfilePlacement";
+const OMITTED: F3dLossCode = F3dLossCode::FeatureDesignOperandOmitted;
+
+pub(in crate::design_v11) fn component(name: &str) -> ProductDefinitionId {
+    ProductDefinitionId::mint(format!("f3d:model:component#{name}")).unwrap()
+}
+
+pub(in crate::design_v11) fn place(keys: &[&str], z: f64) -> DesignOccurrencePlace {
+    let mut rows = SketchPlacementMatrix::IDENTITY.rows();
+    rows[2][3] = z;
+    DesignOccurrencePlace {
+        keys: keys
+            .iter()
+            .map(|key| (*key).to_owned().try_into().unwrap())
+            .collect(),
+        placement: rows.try_into().unwrap(),
+    }
+}
+
+pub(in crate::design_v11) fn path(keys: &[&str]) -> OccurrencePath {
+    OccurrencePath(
+        keys.iter()
+            .map(|key| PathStep {
+                occurrence: StepRef::Occurrence(occurrence(key)),
+                configuration: None,
+            })
+            .collect(),
+    )
+}
+
+fn of_root_sketch(z: f64) -> Document {
+    let mut document = over_face(DISTANCE, UP, false).occurrences(&["1"]);
+    document.occurrences[0].prototype = component("n");
+    document.occurrences[0].transform = raised(z);
+    document.component = Some(component("n"));
+    let sketch = add_sketch(&mut document);
+    document
+        .sketch_components
+        .insert(sketch, crate::tree::file_root_id());
+    places(&mut document, place(&["1"], 1.0), place(&[], 0.0));
+    document
+}
+
+pub(in crate::design_v11) fn raised(z: f64) -> Option<Transform> {
+    Transform::affine([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, z],
+    ])
+}
+
+fn places(document: &mut Document, own: DesignOccurrencePlace, source: DesignOccurrencePlace) {
+    let extrude = document.records.design_parameter_scopes[0].extrude_mut();
+    extrude.unwrap().extrude_profile_places = vec![DesignProfilePlaces {
+        group_record_index: 100,
+        own,
+        source,
+    }];
+}
+
+fn context(stated: &Stated) -> Option<&PickContext> {
+    let [pick] = picks(&extrude(stated).profile) else {
+        panic!("one pick")
+    };
+    assert!(matches!(pick.target, PickTarget::Sketch(_)), "{pick:?}");
+    pick.context.as_ref()
+}
+
+fn height(stated: &Stated) -> Option<f64> {
+    let options = &extrude(stated).native_options;
+    let (_, option) = options
+        .iter()
+        .find(|(name, _)| name.as_str() == PLACEMENT)?;
+    let NativeOption::Frame(frame) = option else {
+        panic!("a frame: {option:?}")
+    };
+    Some(frame.origin.get().z)
+}
+
+fn reaches_root(stated: &Stated, own: &[&str]) -> bool {
+    let Some(PickContext::InContext {
+        assembly,
+        own: Some(held),
+        target: None,
+    }) = context(stated)
+    else {
+        return false;
+    };
+    assembly.definition == crate::tree::file_root_id() && *held == path(own)
+}
+
+fn silent(stated: &Stated) -> bool {
+    context(stated).is_none()
+        && height(stated).is_none()
+        && !noted_with(stated, OMITTED, PLACEMENT)
+        && !noted_with(stated, OMITTED, "profile")
+}
+
+fn assert_charged_alone(stated: &Stated, charged: bool) {
+    let picks = picks(&extrude(stated).profile);
+    assert!(picks.iter().all(|pick| pick.context.is_none()), "{picks:?}");
+    assert_eq!(height(stated), None);
+    assert!(!noted_with(stated, OMITTED, PLACEMENT));
+    assert_eq!(
+        noted_with(stated, OMITTED, "profile"),
+        charged,
+        "{:?}",
+        stated.losses
+    );
+}
+
+fn paste(document: &mut Document) {
+    let mut holder = ProductDefinition::new(component("holder"), Storage::Embedded);
+    holder.occurrences = std::mem::replace(
+        &mut document.definitions[0].occurrences,
+        vec![occurrence("2")],
+    );
+    document
+        .occurrences
+        .push(Occurrence::new(occurrence("2"), holder.id.clone(), None));
+    document.definitions.push(holder);
+}
+
+#[test]
+fn a_profile_whose_component_stands_as_at_the_pick_states_nothing() {
+    let mut document = of_root_sketch(10.0);
+    assert!(silent(&document.stated()));
+    paste(&mut document);
+    assert!(silent(&document.stated()));
+}
+
+#[test]
+fn a_component_that_moved_since_the_pick_states_the_placement_at_the_pick() {
+    let stated = of_root_sketch(30.0).stated();
+    assert!(reaches_root(&stated, &["1"]), "{:?}", context(&stated));
+    assert_eq!(height(&stated), Some(-10.0));
+    assert!(noted_with(&stated, OMITTED, PLACEMENT));
+}
+
+#[test]
+fn a_component_pasted_into_another_one_since_the_pick_is_named_where_it_is() {
+    let mut document = of_root_sketch(30.0);
+    places(&mut document, place(&["1"], 0.0), place(&[], 0.0));
+    paste(&mut document);
+    let stated = document.stated();
+    assert!(reaches_root(&stated, &["2", "1"]), "{:?}", context(&stated));
+    assert_eq!(height(&stated), Some(0.0));
+    assert!(noted_with(&stated, OMITTED, PLACEMENT));
+}
+
+#[test]
+fn a_profile_in_a_child_component_that_moved_states_the_occurrence() {
+    let mut document = of_root_sketch(10.0);
+    document.component = None;
+    for held in document.sketch_components.values_mut() {
+        *held = component("n");
+    }
+    places(&mut document, place(&[], 0.0), place(&["1"], 1.0));
+    assert!(silent(&document.stated()));
+
+    document.occurrences[0].transform = raised(30.0);
+    let stated = document.stated();
+    let Some(PickContext::Occurrence(held)) = context(&stated) else {
+        panic!("an occurrence: {:?}", context(&stated))
+    };
+    assert_eq!(*held, path(&["1"]));
+    assert_eq!(height(&stated), Some(10.0));
+}
+
+#[test]
+fn an_extrude_without_a_component_takes_none_from_its_path() {
+    let root: &[&str] = &[];
+    for source in [root, &["2"]] {
+        for (z, charged) in [(10.0, false), (30.0, true)] {
+            let mut document = of_root_sketch(z);
+            document.component = None;
+            document.sketch_components.clear();
+            let mut other = Occurrence::new(occurrence("2"), component("other"), None);
+            other.transform = raised(20.0);
+            document.definitions[0].occurrences.push(other.id.clone());
+            document.occurrences.push(other);
+            let height = if source.is_empty() { 0.0 } else { 2.0 };
+            places(&mut document, place(&["1"], 1.0), place(source, height));
+            assert_charged_alone(&document.stated(), charged);
+        }
+    }
+}
+
+#[test]
+fn a_sketch_without_a_component_takes_none_from_its_path() {
+    for (z, charged) in [(10.0, false), (30.0, true)] {
+        let mut document = of_root_sketch(z);
+        document.component = None;
+        document.sketch_components.clear();
+        places(&mut document, place(&[], 0.0), place(&["1"], 1.0));
+        assert_charged_alone(&document.stated(), charged);
+    }
+}
+
+#[test]
+fn a_profile_that_also_selects_in_the_component_of_the_feature_states_no_placement() {
+    for (z, charged) in [(10.0, false), (30.0, true)] {
+        let mut document = of_root_sketch(z);
+        let root = document.sketches.entities[0].id.clone();
+        let mut own = document.sketches.entities[0].clone();
+        own.id = SketchEntityId::mint("f3d:model:sketch-entity#own").unwrap();
+        own.sketch = SketchId::mint("f3d:model:sketch#own").unwrap();
+        document
+            .sketch_components
+            .insert(own.sketch.clone(), component("n"));
+        let selected = DesignSelectedProfile::Entities(vec![root, own.id.clone()]);
+        document.sketches.entities.push(own);
+        document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
+            profile: Some(selected),
+            ..DesignSweptSelection::default()
+        });
+        let stated = document.stated();
+        assert_eq!(picks(&extrude(&stated).profile).len(), 2);
+        assert_charged_alone(&stated, charged);
+    }
+}
+
+type Change = fn(&mut Document);
+
+#[test]
+fn a_component_that_the_design_does_not_confirm_is_charged_where_one_moved() {
+    let unknown = |document: &mut Document| {
+        places(document, place(&["3"], 1.0), place(&[], 0.0));
+    };
+    let elsewhere = |document: &mut Document| {
+        for held in document.sketch_components.values_mut() {
+            *held = component("n");
+        }
+    };
+    let feature = |document: &mut Document| {
+        document.component = Some(component("other"));
+        let mut other = Occurrence::new(occurrence("4"), component("other"), None);
+        other.transform = raised(10.0);
+        document.definitions[0].occurrences.push(other.id.clone());
+        document.occurrences.push(other);
+    };
+    let cases: [(Change, f64, bool); 6] = [
+        (unknown, 10.0, false),
+        (unknown, 30.0, true),
+        (elsewhere, 10.0, false),
+        (elsewhere, 30.0, true),
+        (feature, 10.0, false),
+        (feature, 30.0, true),
+    ];
+    for (change, z, charged) in cases {
+        let mut document = of_root_sketch(z);
+        change(&mut document);
+        assert_charged_alone(&document.stated(), charged);
+    }
+}

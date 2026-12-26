@@ -4,13 +4,13 @@ use super::{base_form, parse, Parsed, BODY_TYPE, COMPONENT_GUID, CONTEXT_TYPE, K
 use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
 use crate::design::test_support::design_type;
 use crate::layout::indexed_design_record_header;
-use crate::records::feature::derived_context::{
-    DerivedContextForm, DesignDerivedContext, DesignDerivedContextScope, DesignDerivedIdentity,
-    DesignDerivedSource, DesignDerivedSourceKind, ZERO_GUID,
-};
 use crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets;
 use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::{indexed_header, lp_ascii, lp_utf16, push_reference_u64};
+use cadmpeg_f3d_native::records::feature::derived_context::{
+    DerivedContextForm, DesignDerivedContext, DesignDerivedContextScope, DesignDerivedIdentity,
+    DesignDerivedSource, DesignDerivedSourceKind, ZERO_GUID,
+};
 
 const RECORD: u32 = 470;
 /// The entity that the type table lists for `RECORD`.
