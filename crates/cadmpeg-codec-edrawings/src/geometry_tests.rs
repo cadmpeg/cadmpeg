@@ -1691,7 +1691,7 @@ fn the_child_of_a_placed_instance_stays_in_its_sub_assembly() {
         .iter()
         .find(|def| def.occurrences.contains(&occurrence("assempart1").id))
         .unwrap();
-    assert_eq!(owner.id, sub.definition);
+    assert_eq!(owner.id, sub.prototype);
     assert_valid(ir);
 }
 

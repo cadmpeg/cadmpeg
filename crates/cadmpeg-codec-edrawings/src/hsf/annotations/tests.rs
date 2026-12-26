@@ -1504,6 +1504,7 @@ fn annotations_take_the_length_unit_of_the_stream() {
                 [p.x, p.y, p.z]
             }
             Placement::Plane { plane, .. } => plane.affine_rows().map(|row| row[3]),
+            other => panic!("placement in model space: {other:?}"),
         })
         .collect();
     assert_eq!(origins.len(), 2);
