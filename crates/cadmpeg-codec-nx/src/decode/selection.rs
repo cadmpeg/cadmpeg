@@ -245,7 +245,7 @@ pub(super) fn select_terminal_feature_bodies(
 }
 
 fn prune_inactive_topology(ir: &mut CadIr, selected: &BTreeSet<BodyId>) {
-    let used: HashSet<String, FastBuildHasher> = {
+    let mut used: HashSet<String, FastBuildHasher> = {
         let index = BodyIndex::new(&ir.geometry);
         let mut reached = ReachedIds::default();
         for body in &ir.geometry.bodies {
@@ -257,12 +257,31 @@ fn prune_inactive_topology(ir: &mut CadIr, selected: &BTreeSet<BodyId>) {
         }
         reached.into_iter().map(str::to_owned).collect()
     };
-    macro_rules! retain {
-        ($($arena:ident),*) => {
-            $(ir.geometry.$arena.retain(|record| used.contains(record.id.as_str()));)*
-        };
-    }
-    retain!(bodies, regions, shells, faces, loops, coedges, edges, vertices, points);
+    used.extend(
+        ir.geometry
+            .surfaces
+            .iter()
+            .map(|record| record.id.as_str().to_owned()),
+    );
+    used.extend(
+        ir.geometry
+            .curves
+            .iter()
+            .map(|record| record.id.as_str().to_owned()),
+    );
+    used.extend(
+        ir.geometry
+            .procedural_surfaces
+            .iter()
+            .map(|record| record.id.as_str().to_owned()),
+    );
+    used.extend(
+        ir.geometry
+            .procedural_curves
+            .iter()
+            .map(|record| record.id.as_str().to_owned()),
+    );
+    ir.geometry.cut_to(|id| used.contains(id));
 }
 
 #[cfg(test)]
