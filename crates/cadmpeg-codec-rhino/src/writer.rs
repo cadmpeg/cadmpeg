@@ -39,6 +39,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::tessellation::MeshProperty;
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
+use cadmpeg_ir::topology::shell_volume::ShellVolume;
 use cadmpeg_ir::topology::{Loop, LoopBoundaryRole, PcurveUse};
 use sha2::{Digest, Sha256};
 
@@ -2526,40 +2527,28 @@ fn planar_solid_orientation(model: &WritableModel<'_>) -> i32 {
     }
     let local = |point: cadmpeg_ir::math::Point3| {
         let delta = point.vector_from(reference);
-        cadmpeg_ir::math::Vector3::new(delta.x / scale, delta.y / scale, delta.z / scale)
+        cadmpeg_ir::math::Point3::new(delta.x / scale, delta.y / scale, delta.z / scale)
     };
-    let mut correction = 0.0;
-    let mut volume6 = 0.0;
-    for loop_ in &model.loops {
-        let sign = if model.faces[loop_.face].source.sense == cadmpeg_ir::topology::Sense::Reversed
-        {
-            -1.0
-        } else {
-            1.0
-        };
-        let ring = loop_
-            .coedges
+    let mut volume = ShellVolume::default();
+    for face in &model.faces {
+        let rings = face
+            .loops
             .iter()
             .map(|coedge| model.vertices[model.endpoints(*coedge).0].point)
             .collect::<Vec<_>>();
-        if let Some(origin) = ring.first() {
-            for triangle in ring[1..].windows(2) {
-                let a = local(triangle[0]);
-                let b = local(triangle[1]);
-                let term = sign * local(*origin).dot(a.cross(b));
-                let adjusted = term - correction;
-                let total = volume6 + adjusted;
-                correction = (total - volume6) - adjusted;
-                volume6 = total;
-            }
+        if volume.add_face(&rings, None).is_none() {
+            return 0;
         }
     }
-    if volume6 > 0.0 {
-        1
-    } else if volume6 < 0.0 {
-        2
-    } else {
-        0
+    match volume.signed() {
+        Some(signed) if !volume.is_flat() => {
+            if signed > 0.0 {
+                1
+            } else {
+                2
+            }
+        }
+        _ => 0,
     }
 }
 
