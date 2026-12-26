@@ -116,6 +116,22 @@ pub(in crate::history) fn names_other_faces(
             .any(|slot| slot == face)
 }
 
+/// Whether the first prefix operand of `operand` names a face that `admits`
+/// accepts.
+pub(in crate::history) fn own_operand_names(
+    operand: &DesignFaceOperand,
+    admits: impl Fn(i64) -> bool,
+) -> bool {
+    OwnOperand::read(operand).is_some_and(|own| {
+        own.references
+            .iter()
+            .copied()
+            .flat_map(effective_faces)
+            .filter_map(|face| stable_ref(face.as_str()))
+            .any(admits)
+    })
+}
+
 fn own_names<'a>(references: &[&'a DesignRecipeReference]) -> Vec<OwnName<'a>> {
     let mut names = Vec::<OwnName<'a>>::new();
     for reference in references {
