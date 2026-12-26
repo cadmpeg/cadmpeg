@@ -22,8 +22,9 @@ pub(crate) const FACE_GUID: &str = "9a771b97-502c-4105-8693-54105a75c1dc";
 const APPEARANCE_RECORD: u64 = 1985;
 const MATERIAL_RECORD: u64 = 1986;
 
-/// The list entity of a snapshot body map.
-const LIST_RECORD: u64 = 1987;
+const SNAPSHOT_MAP: u64 = 1987;
+/// The list entity of the snapshot body map, which follows the map.
+const LIST_RECORD: u64 = SNAPSHOT_MAP + 1;
 /// The generated Body container.
 const CONTAINER: u64 = 7;
 /// The BREP blob that a snapshot body map names.
@@ -140,10 +141,10 @@ impl Design {
             .iter_mut()
             .find(|row| row.0 == BODY_MAP_CARRIER_TYPE_GUID)
             .expect("the generated body map");
-        (row.0, row.2) = (SNAPSHOT_BODY_MAP_CARRIER_TYPE_GUID, 1);
         let [carrier] = *row.4 else {
             panic!("one generated body map")
         };
+        (row.0, row.2, row.4) = (SNAPSHOT_BODY_MAP_CARRIER_TYPE_GUID, 1, &[SNAPSHOT_MAP]);
         let list = (
             SNAPSHOT_BODY_LIST_TYPE_GUID,
             "",
@@ -153,10 +154,11 @@ impl Design {
         );
         self.types.push(list);
         assert_eq!(self.records[0], (carrier, 0));
+        self.records[0].0 = SNAPSHOT_MAP;
         let end = usize::try_from(self.records[1].1).expect("record offset");
         // The class tag and the entity.
         let mut map = self.bulk[..7].to_vec();
-        map.extend_from_slice(&carrier.to_le_bytes());
+        map.extend_from_slice(&SNAPSHOT_MAP.to_le_bytes());
         map.extend_from_slice(&[0; 6]);
         push_reference_u64(&mut map, LIST_RECORD);
         map.extend_from_slice(&1_u32.to_le_bytes());

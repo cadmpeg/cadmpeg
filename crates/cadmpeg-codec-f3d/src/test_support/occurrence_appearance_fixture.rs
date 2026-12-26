@@ -2,13 +2,16 @@
 //! Occurrence-appearance records, and a generated design that stores them.
 
 use super::body_map_fixture::f3d_with_breps_design_and_assets;
-use super::component_design::{nested_local_component_design_with, BodyMapForm, ExtraRecord};
+use super::component_design::{
+    nested_local_component_design_with_body, BodyMapForm, ComponentBody, ExtraRecord,
+};
 use super::protein_fixture::generated_instance_properties_for;
 use super::smbh_geometry_fixture::synthetic_geometry_smbh;
 use super::zip_fixture::protein_asset;
 use super::{lp_utf16, push_reference_u64};
 use cadmpeg_f3d_native::records::presentation::{
-    APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID,
+    APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID,
+    BODY_SCENE_NODE_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
 };
 
 const TYPE_GUID: &str = "10506394-5BEB-4090-9B33-CF4AC5EBF26D";
@@ -104,37 +107,78 @@ pub(crate) struct BodyRecord {
     pub(crate) material: &'static str,
     pub(crate) visual: &'static str,
     pub(crate) library: &'static str,
-    /// Whether the record has the named-owner form with a colour, which states
-    /// a material assignment.
-    pub(crate) named: bool,
+    pub(crate) form: BodyRecordForm,
 }
+
+/// How a body-presentation record stores the appearance of its body.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BodyRecordForm {
+    /// Strings that no field of the record ties to its body.
+    Strings,
+    /// The appearance entry that ends the record.
+    Entry,
+    /// The named-owner form with a colour, which states a material assignment.
+    Named,
+}
+
+/// The Body container that lists body `350`.
+const CONTAINER: u64 = 501;
+/// The scene node of body `350`.
+const SCENE_NODE: u32 = 351;
+const COLOR: [f32; 4] = [0.2, 0.4, 0.6, 1.0];
 
 impl BodyRecord {
     /// The bytes after the indexed header of the record of body `350`.
     fn payload(self) -> Vec<u8> {
         let mut bytes = Vec::new();
-        if self.named {
-            bytes.extend_from_slice(&[0; 10]);
-            lp_utf16(&mut bytes, "0_350");
-            for channel in [0.2_f32, 0.4, 0.6, 1.0] {
+        let colored_asset_manager = |bytes: &mut Vec<u8>| {
+            for channel in COLOR {
                 bytes.extend_from_slice(&channel.to_le_bytes());
             }
-            bytes.extend_from_slice(&[1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            push_reference_u64(bytes, 1);
+        };
+        if self.form == BodyRecordForm::Named {
+            bytes.extend_from_slice(&[0; 10]);
+            lp_utf16(&mut bytes, "0_350");
+            colored_asset_manager(&mut bytes);
             lp_utf16(&mut bytes, "22222222-2222-3333-4444-555555555551");
         }
         lp_utf16(&mut bytes, PHYSICAL_MATERIAL_LIBRARY_ID);
         lp_utf16(&mut bytes, self.material);
-        if self.named {
-            push_reference_u64(&mut bytes, 7);
-            bytes.push(0);
-            push_reference_u64(&mut bytes, 351);
-            lp_utf16(&mut bytes, "Plate");
-            bytes.extend_from_slice(&1.0_f32.to_le_bytes());
-            bytes.extend_from_slice(&[1, 1]);
+        match self.form {
+            BodyRecordForm::Strings => {}
+            BodyRecordForm::Entry => {
+                colored_asset_manager(&mut bytes);
+                bytes.push(0);
+            }
+            BodyRecordForm::Named => {
+                push_reference_u64(&mut bytes, CONTAINER);
+                bytes.push(0);
+                push_reference_u64(&mut bytes, u64::from(SCENE_NODE));
+                lp_utf16(&mut bytes, "Plate");
+                bytes.extend_from_slice(&1.0_f32.to_le_bytes());
+                bytes.extend_from_slice(&[1, 1]);
+            }
         }
         lp_utf16(&mut bytes, self.visual);
         lp_utf16(&mut bytes, self.library);
+        if self.form == BodyRecordForm::Entry {
+            lp_utf16(&mut bytes, "");
+            lp_utf16(&mut bytes, "Prism-256");
+            bytes.extend_from_slice(&0.0_f32.to_le_bytes());
+            bytes.extend_from_slice(&1.0_f32.to_le_bytes());
+            bytes.extend_from_slice(&[0; 5]);
+            push_reference_u64(&mut bytes, CONTAINER);
+        }
         bytes
+    }
+
+    /// The version of the record type.
+    fn version(self) -> u32 {
+        match self.form {
+            BodyRecordForm::Strings | BodyRecordForm::Entry => 15,
+            BodyRecordForm::Named => BODY_PRESENTATION_TYPE_VERSION,
+        }
     }
 }
 
@@ -143,7 +187,19 @@ pub(crate) fn f3d_with_occurrence_appearances(
     own: Option<BodyRecord>,
     appearances: &[Record],
 ) -> Vec<u8> {
-    let body = own.map_or_else(Vec::new, BodyRecord::payload);
+    let payload = own.map_or_else(Vec::new, BodyRecord::payload);
+    let body = ComponentBody {
+        map,
+        version: own.map_or(15, BodyRecord::version),
+        payload: &payload,
+    };
+    let scene_node = ExtraRecord {
+        type_guid: BODY_SCENE_NODE_TYPE_GUID,
+        version: BODY_SCENE_NODE_TYPE_VERSION,
+        module: "Scene",
+        entity: SCENE_NODE,
+        payload: Vec::new(),
+    };
     let extra = (600_u32..)
         .zip(appearances)
         .map(|(entity, record)| ExtraRecord {
@@ -153,8 +209,9 @@ pub(crate) fn f3d_with_occurrence_appearances(
             entity,
             payload: record.payload(),
         })
+        .chain([scene_node])
         .collect::<Vec<_>>();
-    let (bulk, meta) = nested_local_component_design_with(&[300], map, &body, &extra);
+    let (bulk, meta) = nested_local_component_design_with_body(&[300], body, &extra);
     let mut visuals = appearances
         .iter()
         .map(|record| record.visual)

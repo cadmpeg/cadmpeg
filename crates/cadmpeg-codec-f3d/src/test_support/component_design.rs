@@ -9,7 +9,7 @@ use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::{indexed_header, lp_ascii, lp_utf16, push_reference_u64};
 
 pub(crate) fn nested_local_component_design(body_owners: &[u64]) -> (Vec<u8>, Vec<u8>) {
-    component_design(body_owners, true, BodyMapForm::Modern, &[], &[])
+    nested_local_component_design_with(body_owners, &[], &[])
 }
 
 /// The carrier of the body map of a component design.
@@ -29,6 +29,16 @@ impl BodyMapForm {
     }
 }
 
+/// The body-presentation record of a component design, and its body map.
+#[derive(Clone, Copy)]
+pub(crate) struct ComponentBody<'a> {
+    pub(crate) map: BodyMapForm,
+    /// The version of the record type.
+    pub(crate) version: u32,
+    /// The bytes after the indexed header of the record.
+    pub(crate) payload: &'a [u8],
+}
+
 pub(crate) struct ExtraRecord {
     pub(crate) type_guid: &'static str,
     pub(crate) version: u32,
@@ -39,20 +49,37 @@ pub(crate) struct ExtraRecord {
 
 pub(crate) fn nested_local_component_design_with(
     body_owners: &[u64],
-    map: BodyMapForm,
     body_payload: &[u8],
     extra: &[ExtraRecord],
 ) -> (Vec<u8>, Vec<u8>) {
-    component_design(body_owners, true, map, body_payload, extra)
+    let body = ComponentBody {
+        map: BodyMapForm::Modern,
+        version: body_type().2,
+        payload: body_payload,
+    };
+    nested_local_component_design_with_body(body_owners, body, extra)
+}
+
+pub(crate) fn nested_local_component_design_with_body(
+    body_owners: &[u64],
+    body: ComponentBody<'_>,
+    extra: &[ExtraRecord],
+) -> (Vec<u8>, Vec<u8>) {
+    component_design(body_owners, true, body, extra)
 }
 
 fn component_design(
     body_owners: &[u64],
     placements: bool,
-    map: BodyMapForm,
-    body_payload: &[u8],
+    ComponentBody {
+        map,
+        version,
+        payload: body_payload,
+    }: ComponentBody<'_>,
     extra: &[ExtraRecord],
 ) -> (Vec<u8>, Vec<u8>) {
+    let mut body_row = body_type();
+    body_row.2 = version;
     let mut bulk = Vec::new();
     let mut records = Vec::new();
     for (record, root, context) in [
@@ -222,7 +249,7 @@ fn component_design(
             &[101, 201, 301],
         ),
         container_type(&containers),
-        body_type(),
+        body_row,
     ];
     for (record, entities) in extra.iter().zip(&entities) {
         records.push((entities[0], u64_from_index(bulk.len())));

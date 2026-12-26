@@ -11,7 +11,7 @@ use cadmpeg_test_support::EditableDecodeResult;
 use super::decode;
 use crate::test_support::component_design::BodyMapForm;
 use crate::test_support::occurrence_appearance_fixture::{
-    f3d_with_occurrence_appearances, BodyRecord, Record, StoredPath,
+    f3d_with_occurrence_appearances, BodyRecord, BodyRecordForm, Record, StoredPath,
 };
 use cadmpeg_f3d_native::records::presentation::{
     APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID,
@@ -174,7 +174,7 @@ fn an_appearance_of_a_body_holds_over_that_of_an_occurrence_in_each_body_map_for
             material: "PrismMaterial-018",
             visual: BLUE,
             library: APPEARANCE_LIBRARY_ID,
-            named: false,
+            form: BodyRecordForm::Entry,
         }));
         assert_eq!(bound(&own), [at(&[], BLUE)], "{map:?}");
         assert_eq!(count_losses(&own, "material.body-appearance-unread"), 0);
@@ -195,7 +195,7 @@ fn an_undecoded_appearance_of_a_body_yields_to_an_occurrence_in_a_snapshot_map_a
                 material: "PrismMaterial-018",
                 visual: BLUE,
                 library,
-                named: false,
+                form: BodyRecordForm::Strings,
             };
             design_with_body_map(map, Some(own), &[Record::set(&[401], RED)])
         };
@@ -219,7 +219,7 @@ fn an_undecoded_assignment_of_a_snapshot_map_yields_to_an_occurrence() {
         material: "PrismMaterial-018",
         visual: BLUE,
         library: APPEARANCE_LIBRARY_ID,
-        named: true,
+        form: BodyRecordForm::Named,
     };
     let identifiers = at(&[], BLUE);
     let shown = vec![
@@ -247,7 +247,7 @@ fn a_body_with_an_appearance_of_the_material_library_charges_the_assumption() {
                 material,
                 visual: BLUE,
                 library: PHYSICAL_MATERIAL_LIBRARY_ID,
-                named: false,
+                form: BodyRecordForm::Strings,
             };
             let result = design_with_body_map(map, Some(own), &[Record::set(&[401], RED)]);
             let shown = [at(&["401", "402"], RED), at(&["401", "403"], RED)];

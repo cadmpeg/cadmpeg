@@ -7,6 +7,7 @@ use crate::test_support::rgba_owner_fixture::{
     synthetic_rgba_f3d_with_maps, synthetic_rgba_f3d_with_owner_members,
     synthetic_rgba_f3d_with_owner_version, synthetic_rgba_protein_zip, RgbaBodyMaps, RgbaOwnerSpec,
 };
+use cadmpeg_test_support::appearance::stated_color;
 
 fn assert_two_rgba_owners_bind(maps: &RgbaBodyMaps<'_>) {
     let snapshot = maps.snapshot.is_some();
@@ -187,7 +188,7 @@ fn the_opacity_of_a_body_fades_the_appearance_that_a_snapshot_map_joins() {
             .geometry
             .bodies
             .iter()
-            .filter_map(|body| body.color);
+            .filter_map(|body| stated_color(result.ir(), &body.id));
         let color = colors.next().expect("a joined body with a colour");
         assert_eq!(colors.next(), None);
         color
