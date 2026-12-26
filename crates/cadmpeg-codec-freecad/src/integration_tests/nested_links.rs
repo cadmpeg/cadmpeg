@@ -568,3 +568,98 @@ fn a_content_cycle_with_transform_following_disabled_keeps_the_stored_transforms
         assert_valid_document(result.ir());
     }
 }
+
+fn element_count(count: u32) -> String {
+    format!(
+        r#"<Property name="ElementCount" type="App::PropertyIntegerConstraint"><Integer value="{count}"/></Property>"#
+    )
+}
+
+#[test]
+fn inactive_array_carriers_do_not_make_a_middle_link_an_array() {
+    let scale = r#"<Property name="ScaleVector" type="App::PropertyVector"><PropertyVector valueX="2" valueY="3" valueZ="4"/></Property>"#;
+    for carriers in [
+        vec![element_count(2)],
+        vec![flag("ShowElement", true), element_count(2)],
+        vec![
+            flag("ShowElement", false),
+            link_list_property("ElementList", &["Stale"]),
+        ],
+        vec![
+            flag("ShowElement", false),
+            element_count(0),
+            link_list_property("ElementList", &["Stale"]),
+        ],
+    ] {
+        let case = carriers.concat();
+        let mut inner = linked("Shape", [10.0, 0.0, 0.0], true);
+        inner.push(scale.to_owned());
+        inner.extend(carriers);
+        let result = decode_result(
+            &[
+                ("Shape", "Part::Feature", source()),
+                (
+                    "Stale",
+                    "App::LinkElement",
+                    linked("Shape", [1.0, 0.0, 0.0], true),
+                ),
+                ("Inner", "App::Link", inner),
+                (
+                    "Outer",
+                    "App::Link",
+                    linked("Inner", [0.0, 20.0, 0.0], true),
+                ),
+            ],
+            &payloads(),
+        );
+        assert_use(
+            &result,
+            "Outer",
+            "Shape",
+            [
+                [2.0, 0.0, 0.0, 20.0],
+                [0.0, 3.0, 0.0, 20.0],
+                [0.0, 0.0, 4.0, 0.0],
+            ],
+        );
+        assert!(
+            !has_loss(&result, FreecadLossCode::FeatureLinkContentUnresolved),
+            "{case}"
+        );
+        assert_valid_document(result.ir());
+    }
+}
+
+#[test]
+fn a_content_cycle_through_a_subelement_link_does_not_depend_on_object_order() {
+    let mut first = linked("Second", [1.0, 0.0, 0.0], false);
+    first[0] = r#"<Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Second" count="1"><Sub value="Face1"/></XLink></Property>"#.to_owned();
+    let mut objects = vec![
+        ("First", "App::Link", first),
+        (
+            "Second",
+            "App::Link",
+            linked("First", [0.0, 2.0, 0.0], true),
+        ),
+    ];
+    for _ in 0..2 {
+        let result = decode_result(&objects, &payloads());
+        for (name, position) in [("First", [1.0, 0.0, 0.0]), ("Second", [1.0, 2.0, 0.0])] {
+            let occurrence = occurrence(&result, name);
+            assert!(occurrence.prototype.as_str().ends_with(":unresolved"));
+            assert_eq!(
+                occurrence
+                    .transform
+                    .expect("stored transform")
+                    .affine_rows(),
+                translation(position)
+            );
+        }
+        assert!(has_loss(
+            &result,
+            FreecadLossCode::FeatureLinkContentUnresolved
+        ));
+        assert_valid_document(result.ir());
+        objects.reverse();
+    }
+}

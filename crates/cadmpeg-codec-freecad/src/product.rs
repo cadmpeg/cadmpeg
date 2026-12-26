@@ -1086,6 +1086,7 @@ fn project(
         .chain(&mesh_owners)
         .copied()
         .collect::<HashSet<_>>();
+    let content_cycles = content_cycle_nodes(&record_by_object, &shape_owners);
     let mut charged_links = HashSet::new();
     let mut transforms = HashMap::new();
     let mut occurrences = Vec::new();
@@ -1123,12 +1124,13 @@ fn project(
                 unknown_prototypes: &nodes.unknown_prototypes,
                 followed_cycles: &followed_cycles,
                 dropped_elements: &nodes.dropped_elements,
+                content_cycles: &content_cycles,
                 shape_owners: &shape_owners,
                 objects: &object_by_id,
+                properties: &properties_by_owner,
             },
             &mut Links {
                 transforms: &mut transforms,
-                active: &mut HashSet::new(),
                 losses,
                 depth: 0,
                 charged: &mut charged_links,
@@ -1570,13 +1572,14 @@ struct Placements<'a> {
     unknown_prototypes: &'a HashSet<String>,
     followed_cycles: &'a HashSet<&'a str>,
     dropped_elements: &'a HashMap<String, String>,
+    content_cycles: &'a HashSet<&'a str>,
     shape_owners: &'a HashSet<&'a str>,
     objects: &'a HashMap<&'a str, &'a ObjectRecord>,
+    properties: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
 }
 
 struct Links<'a> {
     transforms: &'a mut HashMap<String, (ResolvedPrototype, u64)>,
-    active: &'a mut HashSet<String>,
     losses: &'a mut Vec<LossNote>,
     depth: u64,
     charged: &'a mut HashSet<String>,
@@ -1593,7 +1596,6 @@ enum Prototype {
 struct ResolvedPrototype {
     object: Option<String>,
     transform: Prototype,
-    cacheable: bool,
 }
 
 fn linked_prototype(
@@ -1610,27 +1612,11 @@ fn linked_prototype(
             return Ok(value.clone());
         }
     }
-    if !links.active.insert(record.object.clone()) {
-        links
-            .losses
-            .push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
-                "link {} has a cyclic content chain; no content is selected",
-                record.object
-            )));
-        return Ok(ResolvedPrototype {
-            object: None,
-            transform: Prototype::Unknown(record.object.clone()),
-            cacheable: false,
-        });
-    }
     links.depth = 0;
     let result = compose_prototype(ctx, record, records, placements, links)?;
-    links.active.remove(&record.object);
-    if result.cacheable {
-        links
-            .transforms
-            .insert(record.object.clone(), (result.clone(), links.depth));
-    }
+    links
+        .transforms
+        .insert(record.object.clone(), (result.clone(), links.depth));
     Ok(result)
 }
 
@@ -1645,7 +1631,6 @@ fn compose_prototype(
     let mut resolved = ResolvedPrototype {
         object: record.prototype().map(str::to_owned),
         transform: Prototype::At(Transform::identity()),
-        cacheable: true,
     };
     if record.external_document().is_some() {
         resolved.object = None;
@@ -1665,12 +1650,31 @@ fn compose_prototype(
 
     let target = records.get(prototype).copied();
     let own_shape = placements.shape_owners.contains(prototype);
+    let cyclic = placements.content_cycles.contains(record.object.as_str());
+    if cyclic {
+        resolved.object = None;
+        links
+            .losses
+            .push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
+                "link {} has a cyclic content chain; no content is selected",
+                record.object
+            )));
+    }
     let mut nested = Prototype::At(Transform::identity());
     let mut scale = [1.0; 3];
     if let Some(target) = target {
-        let unstated = if own_shape {
+        let owned = placements
+            .properties
+            .get(prototype)
+            .map_or(&[][..], Vec::as_slice);
+        let array = matches!(target.node, ProductNode::Occurrence(_))
+            && matches!(
+                restored_cardinality(target, owned),
+                LinkArrayCardinality::Elements(_)
+            );
+        let unstated = if own_shape || cyclic {
             None
-        } else if copies::is_link_array(target) {
+        } else if array {
             Some("array link")
         } else if target.linked_subelements().is_empty() {
             None
@@ -1686,13 +1690,16 @@ fn compose_prototype(
                     record.object
                 )));
         }
-        if matches!(target.node, ProductNode::Occurrence(_)) && !own_shape {
+        // A cyclic chain is followed for its placement only, which ends at a link that does not
+        // follow its linked object.
+        if matches!(target.node, ProductNode::Occurrence(_)) && !own_shape && (follows || !cyclic) {
             let content = linked_prototype(ctx, target, records, placements, links)?;
             links.depth += 1;
             nested = content.transform;
-            resolved.cacheable = !follows || content.cacheable;
-            if unstated.is_none() {
+            if !cyclic && unstated.is_none() {
                 resolved.object = content.object;
+            }
+            if unstated.is_none() {
                 scale = target.scale().unwrap_or([1.0; 3]);
             }
             if target.external_document().is_some() {
@@ -2436,6 +2443,22 @@ pub(crate) fn product_cycle_nodes<'a>(
         (object, named.map(String::as_str).chain(prototype))
     });
     keyed_cycles(placed).members().collect()
+}
+
+/// The links whose content chain returns to them. A chain ends at a shape of its own.
+fn content_cycle_nodes<'a>(
+    nodes: &HashMap<&'a str, &'a ProductNodeRecord>,
+    shape_owners: &HashSet<&str>,
+) -> HashSet<&'a str> {
+    let linked = nodes.iter().map(|(&object, &node)| {
+        let prototype = node.prototype().filter(|prototype| {
+            matches!(node.node, ProductNode::Occurrence(_))
+                && node.external_document().is_none()
+                && !shape_owners.contains(prototype)
+        });
+        (object, prototype)
+    });
+    keyed_cycles(linked).members().collect()
 }
 
 fn followed_link_cycle_nodes<'a>(
