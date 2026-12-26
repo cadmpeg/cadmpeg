@@ -5,15 +5,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::text::is_decimal_digits;
 
-/// Tracks SolidCraft's implicit `BodyN` naming counter along an ordered
-/// timeline.
-///
-/// A suppressed feature never advances or invalidates the counter. An
-/// unsuppressed body-creating feature records explicit names (raising the
-/// counter for any explicit `BodyN`) or allocates the next unused `BodyN`
-/// while implicit counting remains valid. An unsuppressed unnamed import,
-/// body split, copy move, or pattern/mirror over bodies or body-creating
-/// features invalidates subsequent implicit `BodyN` counting.
+/// Tracks SolidCraft's implicit `BodyN` counter along an ordered timeline.
 #[derive(Debug, Clone)]
 pub(crate) struct BodyCounter<Id = u64> {
     makers: BTreeMap<String, Id>,
@@ -32,7 +24,6 @@ impl<Id> Default for BodyCounter<Id> {
 }
 
 impl<Id> BodyCounter<Id> {
-    /// Creates a counter already advanced past `Body1..=Body{count}`.
     #[must_use]
     pub(crate) fn from_count(count: u64) -> Self {
         Self {
@@ -42,27 +33,21 @@ impl<Id> BodyCounter<Id> {
         }
     }
 
-    /// The highest `BodyN` number allocated or observed so far.
     #[must_use]
     pub(crate) const fn last(&self) -> u64 {
         self.last
     }
 
-    /// Whether an earlier unsuppressed feature allocated untracked bodies,
-    /// invalidating subsequent implicit `BodyN` counting.
     #[must_use]
     pub(crate) const fn is_uncounted(&self) -> bool {
         self.uncounted
     }
 
-    /// The map from body name to creating feature identifier.
-    #[must_use]
+    #[cfg(test)]
     pub(crate) const fn makers(&self) -> &BTreeMap<String, Id> {
         &self.makers
     }
 
-    /// Previews the next `count` implicit `BodyN` names without advancing the
-    /// counter, returning `None` when counting is invalidated.
     #[must_use]
     pub(crate) fn preview_implicit(&self, count: usize) -> Option<Vec<String>> {
         if self.uncounted {
@@ -80,31 +65,8 @@ impl<Id> BodyCounter<Id> {
         Some(names)
     }
 
-    /// Allocates and returns the next unused implicit `BodyN` name, or `None`
-    /// when counting is invalidated.
-    pub(crate) fn next_implicit(&mut self) -> Option<String> {
-        if self.uncounted {
-            return None;
-        }
-        loop {
-            self.last += 1;
-            let name = format!("Body{}", self.last);
-            if !self.makers.contains_key(&name) {
-                return Some(name);
-            }
-        }
-    }
-
-    /// Records a `split_body` feature.
-    pub(crate) fn step_split_body(&mut self, suppressed: bool) {
-        if !suppressed {
-            self.uncounted = true;
-        }
-    }
-
-    /// Records a `move` feature; copy mode invalidates implicit body counting.
-    pub(crate) fn step_move(&mut self, suppressed: bool, copy: bool) {
-        if !suppressed && copy {
+    pub(crate) fn step_untracked(&mut self, suppressed: bool, allocates: bool) {
+        if !suppressed && allocates {
             self.uncounted = true;
         }
     }
@@ -113,7 +75,11 @@ impl<Id> BodyCounter<Id> {
         if self.makers.contains_key(&name) {
             return false;
         }
-        if let Some(number) = counted_body_number(&name) {
+        if let Some(number) = name
+            .strip_prefix("Body")
+            .filter(|rest| is_decimal_digits(rest))
+            .and_then(|rest| rest.parse::<u64>().ok())
+        {
             self.last = self.last.max(number);
         }
         self.makers.insert(name, id);
@@ -122,22 +88,17 @@ impl<Id> BodyCounter<Id> {
 }
 
 impl<Id: PartialEq> BodyCounter<Id> {
-    /// Whether `id` created at least one recorded body earlier in the timeline.
     #[must_use]
     pub(crate) fn is_maker(&self, id: &Id) -> bool {
         self.makers.values().any(|maker| maker == id)
     }
 
-    /// The feature whose sole recorded output is `name`.
     #[must_use]
     pub(crate) fn sole_maker(&self, name: &str) -> Option<&Id> {
         let id = self.makers.get(name)?;
-        let alone = self.makers.values().filter(|maker| *maker == id).count() == 1;
-        alone.then_some(id)
+        (self.makers.values().filter(|maker| *maker == id).count() == 1).then_some(id)
     }
 
-    /// Records a `pattern` or `mirror` feature, returning whether it
-    /// invalidated implicit body counting.
     pub(crate) fn step_pattern<'a>(
         &mut self,
         suppressed: bool,
@@ -151,16 +112,12 @@ impl<Id: PartialEq> BodyCounter<Id> {
             return false;
         }
         let invalidates = targets_bodies || seed_ids.into_iter().any(|seed| self.is_maker(seed));
-        if invalidates {
-            self.uncounted = true;
-        }
+        self.uncounted |= invalidates;
         invalidates
     }
 }
 
 impl<Id: Clone> BodyCounter<Id> {
-    /// Records a body-creating feature (either an `import` or a `new_body`
-    /// maker) and returns the body names registered for it.
     pub(crate) fn step_maker(
         &mut self,
         suppressed: bool,
@@ -181,36 +138,28 @@ impl<Id: Clone> BodyCounter<Id> {
                 self.uncounted = true;
                 return Vec::new();
             }
-            let mut allocated = Vec::new();
-            for name in names {
-                if self.register(name.clone(), id.clone()) {
-                    allocated.push(name);
-                }
-            }
-            return allocated;
+            return names
+                .into_iter()
+                .filter(|name| self.register(name.clone(), id.clone()))
+                .collect();
         }
-        let named = explicit_names.into_iter().next();
-        if let Some(name) = named {
+        if let Some(name) = explicit_names.into_iter().next() {
             if self.register(name.clone(), id.clone()) {
                 return vec![name];
             }
         }
-        if let Some(name) = self.next_implicit() {
-            self.makers.insert(name.clone(), id);
-            return vec![name];
+        if self.uncounted {
+            return Vec::new();
         }
-        Vec::new()
+        loop {
+            self.last += 1;
+            let name = format!("Body{}", self.last);
+            if !self.makers.contains_key(&name) {
+                self.makers.insert(name.clone(), id);
+                return vec![name];
+            }
+        }
     }
-}
-
-/// Parses `N` from an explicit `BodyN` name.
-#[must_use]
-pub(crate) fn counted_body_number(name: &str) -> Option<u64> {
-    let rest = name.strip_prefix("Body")?;
-    if !is_decimal_digits(rest) {
-        return None;
-    }
-    rest.parse().ok()
 }
 
 #[cfg(test)]
@@ -245,13 +194,15 @@ mod tests {
         );
         assert_eq!(counter.last(), 5);
 
-        counter.step_move(true, true);
+        counter.step_untracked(true, true);
         assert!(!counter.is_uncounted());
-        counter.step_move(false, false);
+        counter.step_untracked(false, false);
         assert!(!counter.is_uncounted());
-        counter.step_move(false, true);
+        counter.step_untracked(false, true);
         assert!(counter.is_uncounted());
-        assert_eq!(counter.next_implicit(), None);
+        assert!(counter
+            .step_maker(false, Some(5), std::iter::empty(), false)
+            .is_empty());
         assert_eq!(counter.preview_implicit(1), None);
     }
 

@@ -484,7 +484,7 @@ pub(super) fn motion(
         for body in &selected {
             lineage.seal_body(body);
         }
-        lineage.body_counter.step_move(false, copy);
+        lineage.body_counter.step_untracked(false, copy);
     }
     Ok(output)
 }

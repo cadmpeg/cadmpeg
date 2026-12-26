@@ -231,13 +231,13 @@ impl BodyNames {
         if !MAKERS.contains(&kind) {
             match kind {
                 "split_body" => {
-                    self.counter.step_split_body(false);
+                    self.counter.step_untracked(false, true);
                     let body = record.get("body").and_then(Value::as_str);
                     self.split.extend(body.map(str::to_owned));
                 }
                 "move" => {
                     let copy = record.get("copy").and_then(Value::as_bool) == Some(true);
-                    self.counter.step_move(false, copy);
+                    self.counter.step_untracked(false, copy);
                 }
                 "pattern" | "mirror" => {
                     let list = |key: &str| {
