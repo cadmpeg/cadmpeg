@@ -278,6 +278,11 @@ fn rule(
             )));
             None
         }
+        (None, Some(factor))
+            if values[BEND_DEDUCTION].is_none() && values[BEND_ALLOWANCE].is_none() =>
+        {
+            FiniteReal::new(factor).map(|factor| BendAllowance::KFactor(Dimension::Literal(factor)))
+        }
         (None, _) => {
             losses.push(
                 SolidEdgeLossCode::SheetMetalBendMethodUnread

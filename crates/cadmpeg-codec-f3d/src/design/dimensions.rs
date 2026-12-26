@@ -33,7 +33,7 @@ use cadmpeg_f3d_native::records::{
     parameters::{
         DesignParameter, DesignParameterCompanion, DesignParameterKind, DesignParameterOwner,
     },
-    sketch_geometry::{SketchCurveIdentity, SketchPoint},
+    sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity, SketchPoint},
     sketch_placement::DesignSketchPlacement,
     sketch_relations::{SketchConstraintKind, SketchRelation, SketchRelationOperand},
 };
@@ -53,6 +53,10 @@ pub(super) mod measure;
 use measure::{angle_matches, linear_measurement_matches, separated_by, separation};
 
 const ANGULAR_DIMENSION_KIND: &str = "Angular Dimension";
+
+/// Native property that holds which side of a circular curve a dimension
+/// measures to.
+const TANGENT_SIDE: &str = "tangent_side";
 
 const DRIVEN_TEXT_STYLE: u8 = 1;
 
@@ -1975,13 +1979,23 @@ fn presentation_dimension_definition(
             })
         }),
         [first, second] if parameter.source_kind_str().starts_with("Tangent Dimension") => {
-            tangent_entity_distance_definition(
-                first,
-                second,
+            match tangent_side(
+                &first.geometry,
+                &second.geometry,
                 evaluated_mm,
-                parameter_id,
                 linear_tolerance,
-            )
+            )? {
+                TangentSide::Near => (first.id() != second.id()).then(|| Definition::Distance {
+                    entities: vec![first.id().clone(), second.id().clone()],
+                    parameter: parameter_id.clone(),
+                }),
+                TangentSide::Far => Some(far_tangent_definition(
+                    &frame.operands,
+                    [*first, *second],
+                    parameter,
+                    parameter_id,
+                )),
+            }
         }
         [first, second] if parameter.source_kind_str().starts_with("Linear Dimension") => {
             linear_dimension_definition(
@@ -2025,22 +2039,30 @@ fn tangent_radius_dimension_definition(
     })
 }
 
-fn tangent_entity_distance_definition(
-    first: &crate::design::sketches::SketchEntity,
-    second: &crate::design::sketches::SketchEntity,
-    evaluated_mm: f64,
-    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
-    linear_tolerance: f64,
-) -> Option<crate::design::sketches::SketchConstraintDefinition> {
-    use crate::design::sketches::SketchConstraintDefinition as Definition;
+/// Which side of a circular curve a tangent dimension measures to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TangentSide {
+    /// The smallest boundary distance of the two members.
+    Near,
+    /// Another boundary distance.
+    Far,
+}
 
-    let shape =
-        |entity: &crate::design::sketches::SketchEntity| Shape::of_planar(entity.geometry.curve()?);
-    let candidates = match (shape(first)?, shape(second)?) {
+/// The side whose boundary distance between two solved members is `value_mm`:
+/// a line and a circular curve, or two circular curves. Members of which two
+/// boundary distances equal the value have no side.
+fn tangent_side(
+    first: &SketchGeometry,
+    second: &SketchGeometry,
+    value_mm: f64,
+    linear_tolerance: f64,
+) -> Option<TangentSide> {
+    let shape = |geometry: &SketchGeometry| Shape::of_planar(geometry.curve()?);
+    let (near, far) = match (shape(first)?, shape(second)?) {
         (Shape::Line(line), Shape::Circle { center, radius, .. })
         | (Shape::Circle { center, radius, .. }, Shape::Line(line)) => {
             let to_center = separation(Shape::Line(line), Shape::Point(center))?;
-            vec![to_center + radius, (to_center - radius).abs()]
+            ((to_center - radius).abs(), vec![to_center + radius])
         }
         (
             Shape::Circle {
@@ -2054,27 +2076,65 @@ fn tangent_entity_distance_definition(
                 ..
             },
         ) => {
-            let center_distance = (first_center - second_center).norm();
-            vec![
-                center_distance + first_radius + second_radius,
-                (center_distance - first_radius - second_radius).abs(),
-                (center_distance + first_radius - second_radius).abs(),
-                (center_distance - first_radius + second_radius).abs(),
-            ]
+            let distance = (first_center - second_center).norm();
+            let sum = first_radius + second_radius;
+            let difference = (first_radius - second_radius).abs();
+            if distance <= difference {
+                (
+                    difference - distance,
+                    vec![distance + sum, sum - distance, distance + difference],
+                )
+            } else {
+                (
+                    (distance - sum).abs(),
+                    vec![distance + sum, distance + difference, distance - difference],
+                )
+            }
         }
         _ => return None,
     };
-    let matches = candidates
-        .into_iter()
-        .filter(|candidate| linear_measurement_matches(*candidate, evaluated_mm, linear_tolerance))
-        .count();
-    if matches != 1 {
-        return None;
+    let matches =
+        |candidate: f64| linear_measurement_matches(candidate, value_mm, linear_tolerance);
+    match (
+        matches(near),
+        far.into_iter().filter(|far| matches(*far)).count(),
+    ) {
+        (true, 0) => Some(TangentSide::Near),
+        (false, 1) => Some(TangentSide::Far),
+        _ => None,
     }
-    Some(Definition::Distance {
+}
+
+/// The native form of a tangent dimension that measures to the far side of a
+/// circular curve.
+fn far_tangent_definition(
+    operands: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationOperand],
+    [first, second]: [&crate::design::sketches::SketchEntity; 2],
+    parameter: &DesignParameter,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
+) -> crate::design::sketches::SketchConstraintDefinition {
+    let mut native_properties = dimension_instance_properties(parameter);
+    native_properties.insert(TANGENT_SIDE.to_owned(), "far".to_owned());
+    crate::design::sketches::SketchConstraintDefinition::Native {
+        native_kind: parameter.dimension_kind(),
+        native_state: None,
+        native_properties,
         entities: vec![first.id().clone(), second.id().clone()],
-        parameter: parameter_id.clone(),
-    })
+        parameter: Some(parameter_id.clone()),
+        operands: operands
+            .iter()
+            .zip([first, second])
+            .map(|(operand, entity)| SketchNativeOperand {
+                native_kind: cadmpeg_core::nonblank_literal!("curve"),
+                field: Some(NativeOperandField {
+                    name: cadmpeg_core::nonblank_literal!("locus"),
+                    role: Some(operand.role),
+                }),
+                object_index: Some(operand.geometry_record_index.get()),
+                native_ref: entity.native_ref.clone(),
+            })
+            .collect(),
+    }
 }
 
 fn linear_dimension_definition(
@@ -3579,6 +3639,35 @@ fn radial_measure(
     };
     (expected > 0.0 && linear_measurement_matches(measured, expected, linear_tolerance))
         .then_some(measure)
+}
+
+/// Whether two or more circles or arcs of the sketch entity `owner_reference`
+/// have the size that a radial `parameter` states. The companion reading then
+/// relates all of them (DR-1285).
+pub(crate) fn repeats_a_radial_size<'a>(
+    parameter: &DesignParameter,
+    owner_reference: u32,
+    curves: impl Iterator<Item = &'a SketchCurveIdentity>,
+) -> bool {
+    /// The largest difference of two sizes that one dimension can state, in
+    /// millimetres.
+    const SAME_SIZE: f64 = 1e-3;
+    curves
+        .filter(|curve| curve.owner_reference == Some(owner_reference))
+        .filter(|curve| {
+            let Some(SketchCurveGeometry::Arc { radius, .. }) = &curve.geometry else {
+                return false;
+            };
+            radial_measure(
+                parameter.source_kind_str(),
+                radius.get(),
+                parameter.evaluated_value().get() * MM_PER_CM,
+                SAME_SIZE,
+            )
+            .is_some()
+        })
+        .nth(1)
+        .is_some()
 }
 
 fn repeated_linear_dimension(
