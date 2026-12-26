@@ -882,36 +882,16 @@ fn names_folders_colors() -> Vec<u8> {
         mp::write_array_len(b, 6);
         mp::write_i64(b, 0);
         write_mp_i64_array(b, &[0]);
-        mp::write_array_len(b, 2);
-        mp::write_bool(b, true);
-        mp::write_array_len(b, 3);
-        mp::write_array_len(b, 0);
-        mp::write_array_len(b, 1);
-        mp::write_array_len(b, 2);
-        mp::write_i64(b, 200);
-        mp::write_array_len(b, 2);
-        mp::write_bool(b, true);
-        mp::write_array_len(b, 7);
-        mp::write_i64(b, 0);
-        mp::write_array_len(b, 1);
-        mp::write_bool(b, true);
-        write_mp_i64_array(b, &[0]);
-        write_mp_i64_array(b, &[2]);
-        mp::write_array_len(b, 0);
-        mp::write_array_len(b, 0);
-        mp::write_array_len(b, 0);
-        mp::write_array_len(b, 1);
-        write_mp_i64_array(b, &[0, 0]);
-        for _ in 0..2 {
+        for _ in 0..3 {
             mp::write_array_len(b, 2);
             mp::write_bool(b, false);
-            mp::write_array_len(b, 0);
+            mp::write_nil(b);
         }
         mp::write_array_len(b, 2);
         mp::write_bool(b, true);
         mp::write_array_len(b, 1);
         mp::write_array_len(b, 1);
-        write_mp_i64_array(b, &[5, 200, 0, 1]);
+        write_mp_i64_array(b, &[5, 200, 3, 1]);
     });
     let mat_face_mp = encode_mp(|b| {
         mp::write_array_len(b, 7);
