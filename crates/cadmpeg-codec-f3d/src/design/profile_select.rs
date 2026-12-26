@@ -576,6 +576,27 @@ fn own_ring_profile(
     Ok(own)
 }
 
+/// The losses of a profile that is read from its stored rings with the
+/// assumptions of `coincident`.
+fn own_ring_losses(
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
+    coincident: own_rings::Coincident,
+    contradiction: &str,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let mut losses = Vec::new();
+    if coincident.lines_against_flags() {
+        losses.push(crate::loss::F3dLossCode::FeatureProfileLineDirectionAssumed.note(
+            format!("Feature {feature_id} takes its profile from its stored rings; the traversal flags of some lines run against the loops that the rings close and are not used (DR-124).{contradiction}")
+        ));
+    }
+    if coincident.changed_curves() {
+        losses.push(crate::loss::F3dLossCode::FeatureProfileChangedCurveAssumed.note(
+            format!("Feature {feature_id} takes its profile from its stored rings, of which fewer than half of the curves have another number of pieces now than the rings count; the profile is the only area that the rings close when each of these curves bounds it with adjacent pieces of today or not at all, and none of these curves divides it (DR-4294).{contradiction}")
+        ));
+    }
+    losses
+}
+
 fn native_profile_reason(
     profile: &crate::design::profiles::ProfileRef,
     scope: &DesignParameterScope,
@@ -1933,45 +1954,25 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
-        if matches!(
-            &*profile,
-            ProfileRef::Planar(
-                PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
-            )
-        ) {
-            if let Some(selected) = own_ring_profile(
-                scope,
-                false,
-                curve_resolution,
-                &resolution,
-                own_rings::Coincident::AssumedWithLinesAgainstFlags,
-            )? {
-                *profile = ProfileRef::Planar(selected);
-                *inferred = true;
-                losses.push(crate::loss::F3dLossCode::FeatureProfileLineDirectionAssumed.note(
-                    format!("Feature {feature_id} takes its profile from its stored rings, which their named pieces close; the traversal flags of fewer than half of the edges of a ring, all of them lines, run against it and are not used (DR-124).{contradiction}")
-                ));
+        for coincident in [
+            own_rings::Coincident::AssumedWithLinesAgainstFlags,
+            own_rings::Coincident::AssumedWithChangedCurves,
+            own_rings::Coincident::AssumedWithChangedCurvesAndLinesAgainstFlags,
+        ] {
+            if !matches!(
+                &*profile,
+                ProfileRef::Planar(
+                    PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+                )
+            ) {
+                break;
             }
-        }
-
-        if matches!(
-            &*profile,
-            ProfileRef::Planar(
-                PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
-            )
-        ) {
-            if let Some(selected) = own_ring_profile(
-                scope,
-                false,
-                curve_resolution,
-                &resolution,
-                own_rings::Coincident::AssumedWithChangedCurves,
-            )? {
+            if let Some(selected) =
+                own_ring_profile(scope, false, curve_resolution, &resolution, coincident)?
+            {
                 *profile = ProfileRef::Planar(selected);
                 *inferred = true;
-                losses.push(crate::loss::F3dLossCode::FeatureProfileChangedCurveAssumed.note(
-                    format!("Feature {feature_id} takes its profile from its stored rings, of which fewer than half of the curves have another number of pieces now than the rings count; the profile is the only area that the rings close when each of these curves bounds it with adjacent pieces of today or not at all, and none of these curves divides it (DR-4294).{contradiction}")
-                ));
+                losses.extend(own_ring_losses(feature_id, coincident, contradiction));
             }
         }
 

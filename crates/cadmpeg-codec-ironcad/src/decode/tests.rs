@@ -331,6 +331,7 @@ fn scene_record(name: &str, has_features: bool, z: f64) -> crate::placement::Sce
             Role::Assembly
         },
         id: None,
+        tree_path: None,
         copy: false,
         paths: Vec::new(),
         matrix_searched: false,

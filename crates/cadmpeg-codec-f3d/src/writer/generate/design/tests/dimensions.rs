@@ -9,7 +9,8 @@ use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{MulOp, Node};
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DefiningRole, DistanceAxis, Planar, PlanarCurve, RadialMeasure, SketchRelation,
+    AngleOperands, AngleSector, DefiningRole, DistanceAxis, Planar, PlanarCurve, RadialMeasure,
+    SketchRelation,
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::refs::Member;
@@ -350,6 +351,116 @@ fn dimensions_decode_back_by_kind() {
     }
 }
 
+/// The fixture on `plane` whose `tilt` states `sector`.
+fn with_sector((plane, x, y): (PrincipalEntity, [f64; 3], [f64; 3]), stated: AngleSector) -> CadIr {
+    let mut ir = dimensioned(plane, x, y);
+    let SketchRelation::Angle { sector, .. } = tilt_relation(&mut ir) else {
+        panic!("the tilt angle");
+    };
+    *sector = Some(stated);
+    ir
+}
+
+/// The relation of the `tilt` dimension of the fixture.
+fn tilt_relation(ir: &mut CadIr) -> &mut SketchRelation<Planar> {
+    let tilt = constraint_id(SKETCH, "tilt");
+    ir.design
+        .sketch_constraints
+        .iter_mut()
+        .find(|constraint| constraint.id == tilt)
+        .map(|constraint| &mut constraint.relation)
+        .expect("the tilt dimension")
+}
+
+/// Bind the `tilt` angle of the fixture to `stated`.
+fn set_tilt(ir: &mut CadIr, stated: Dimension<Angle>) {
+    let SketchRelation::Angle { value, .. } = tilt_relation(ir) else {
+        panic!("the tilt angle");
+    };
+    *value = stated;
+}
+
+#[test]
+fn a_directed_angle_of_at_most_a_half_turn_is_written_with_its_sector() {
+    let xy = (PrincipalEntity::XyPlane, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let counter_clockwise = AngleSector::Directed {
+        second_reversed: false,
+        clockwise: false,
+    };
+    let (report, _) = write(&with_sector(xy, counter_clockwise));
+    let tilt = constraint_id(SKETCH, "tilt");
+    assert!(!omitted(&report).contains(tilt.as_str()));
+    let supplement = AngleSector::Directed {
+        second_reversed: true,
+        clockwise: true,
+    };
+    let mut ir = with_sector(xy, supplement);
+    set_tilt(
+        &mut ir,
+        Dimension::Literal(Angle::new(std::f64::consts::PI - TILT).expect("an angle")),
+    );
+    let (report, _) = write(&ir);
+    assert!(!omitted(&report).contains(tilt.as_str()));
+    for (second_reversed, clockwise) in [(false, true), (true, true), (true, false)] {
+        let (report, _) = write(&with_sector(
+            xy,
+            AngleSector::Directed {
+                second_reversed,
+                clockwise,
+            },
+        ));
+        assert!(
+            omitted(&report).contains(tilt.as_str()),
+            "{second_reversed} {clockwise}"
+        );
+    }
+}
+
+#[test]
+fn the_arc_point_and_the_text_lie_between_the_rays_of_the_quadrant() {
+    use std::f64::consts::PI;
+    let xy = (PrincipalEntity::XyPlane, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let mut supplement = with_sector(
+        xy,
+        AngleSector::Directed {
+            second_reversed: true,
+            clockwise: true,
+        },
+    );
+    set_tilt(
+        &mut supplement,
+        Dimension::Literal(Angle::new(PI - TILT).expect("an angle")),
+    );
+    for (ir, quadrant, first_sign, value) in
+        [(on_xy(), 0, 1.0, TILT), (supplement, 1, -1.0, PI - TILT)]
+    {
+        let (_, _, bytes) = write_bytes(&ir);
+        let frame = written_frames(&segment(&bytes, "FusionDesignSegmentType1"))
+            .into_iter()
+            .find(|frame| frame.mask == 0x8000)
+            .expect("the angular frame");
+        let stored = &frame.measurement;
+        assert_eq!(u32_at(stored, 8), quadrant);
+        let point = |at: usize| [f64_at(stored, at), f64_at(stored, at + 8)];
+        let less = |a: [f64; 2], b: [f64; 2]| [a[0] - b[0], a[1] - b[1]];
+        let between = |a: [f64; 2], b: [f64; 2]| {
+            (a[0] * b[1] - a[1] * b[0])
+                .atan2(a[0] * b[0] + a[1] * b[1])
+                .abs()
+        };
+        let first = less(point(18), point(42)).map(|component| first_sign * component);
+        let second = less(point(66), point(90));
+        // The tilted line starts where the two carriers meet.
+        let vertex = point(90);
+        for at in [point(114), frame.text_position] {
+            let arm = less(at, vertex);
+            assert!((arm[0].hypot(arm[1]) - f64_at(stored, 138)).abs() <= TOLERANCE);
+            assert!((between(first, arm) - value / 2.0).abs() <= TOLERANCE);
+            assert!((between(second, arm) - value / 2.0).abs() <= TOLERANCE);
+        }
+    }
+}
+
 #[test]
 fn a_dimension_parameter_is_owned_by_its_sketch() {
     let (_, decoded) = write(&on_xy());
@@ -419,6 +530,9 @@ struct WrittenFrame {
     prefix: String,
     text: String,
     measurement: Vec<u8>,
+    /// The text position in the sketch, in centimetres.
+    text_position: [f64; 2],
+    /// The text frame's style byte and four style values.
     style: (u8, [f32; 4]),
 }
 
@@ -464,6 +578,7 @@ fn written_frames(design: &Segment) -> Vec<WrittenFrame> {
             let text = utf16(bytes, &mut at);
             frames.push(WrittenFrame {
                 mask: u64_at(bytes, at + kind - 8),
+                text_position: [f64_at(bytes, at), f64_at(bytes, at + 8)],
                 prefix,
                 text,
                 measurement: measured,
