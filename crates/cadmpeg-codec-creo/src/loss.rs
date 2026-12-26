@@ -25,6 +25,7 @@ pub(crate) enum CreoLossCode {
     CompressedSectionUnexpanded,
     PhysicalGeometryOwnerUnresolved,
     SurfaceRowRepeated,
+    ConstructionPlaneUnread,
     ReferenceConicPrefixUnresolved,
     SourceDialectUnverified,
     HeaderControlsOmitted,
@@ -198,6 +199,7 @@ impl CreoLossCode {
             Self::ContainerCensus => "container.census",
             Self::CompressedSectionUnexpanded => "container.compressed-section-unexpanded",
             Self::PhysicalGeometryOwnerUnresolved => "container.physical-geometry-owner-unresolved",
+            Self::ConstructionPlaneUnread => "geometry.construction-plane-unread",
             Self::SurfaceRowRepeated => "container.surface-row-repeated",
             Self::ReferenceConicPrefixUnresolved => "reference.conic-prefix-unresolved",
             Self::SourceDialectUnverified => "source.dialect-unverified",
@@ -443,6 +445,7 @@ impl CreoLossCode {
             | Self::SectionSplineUnresolved
             | Self::CompressedSectionUnexpanded
             | Self::PhysicalGeometryOwnerUnresolved
+            | Self::ConstructionPlaneUnread
             | Self::SurfaceRowRepeated
             | Self::ReferenceConicPrefixUnresolved
             | Self::SurfacePrototypeFieldRetained
@@ -595,6 +598,7 @@ impl CreoLossCode {
             | Self::SurfaceRowCompactReading => LossTaxonomy::DecodeDiagnostic,
             Self::CompressedSectionUnexpanded
             | Self::PhysicalGeometryOwnerUnresolved
+            | Self::ConstructionPlaneUnread
             | Self::SurfaceRowRepeated
             | Self::ReferenceConicPrefixUnresolved
             | Self::TocScanCapped
@@ -770,6 +774,7 @@ mod tests {
                 "container.compressed-section-unexpanded",
                 "container.physical-geometry-owner-unresolved",
                 "container.surface-row-repeated",
+                "geometry.construction-plane-unread",
                 "reference.conic-prefix-unresolved",
                 "source.dialect-unverified",
                 "metadata.header-controls-omitted",

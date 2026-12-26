@@ -459,22 +459,31 @@ fn transfer_datum_plane_surfaces(
             &crate::identity::ACTDATUM_SURFACE,
             plane.id,
         )?;
+        let (origin, axis, reference) = if let Some(frame) = plane.stored_frame() {
+            (
+                Point3::from(frame.origin()),
+                Vector3::from(frame.axis()),
+                Vector3::from(frame.ref_direction()),
+            )
+        } else {
+            (
+                Point3::new(
+                    normal[0] * plane.plane().offset(),
+                    normal[1] * plane.plane().offset(),
+                    normal[2] * plane.plane().offset(),
+                ),
+                Vector3::from(normal),
+                cadmpeg_ir::geometry::derive_reference_direction(Vector3::from(normal)),
+            )
+        };
         source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
             id,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(
-                        normal[0] * plane.plane().offset(),
-                        normal[1] * plane.plane().offset(),
-                        normal[2] * plane.plane().offset(),
-                    ),
-                    Vector3::from(normal),
-                    cadmpeg_ir::geometry::derive_reference_direction(Vector3::from(normal)),
-                )
-                .map_err(CodecError::malformed)?,
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin, axis, reference)
+                    .map_err(CodecError::malformed)?,
             )),
             SurfaceRecord {
                 section: "ActDatums",

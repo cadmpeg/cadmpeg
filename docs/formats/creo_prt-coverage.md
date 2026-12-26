@@ -571,8 +571,15 @@ that gate.
 - `ActDatums` positional datum promotion is limited to counted `srf_array`
   rows with compact-width identifiers, `geom_type = 22`, `boundary_type = 01`,
   and `next_geom_ptr = 0`; each row body is bounded at the next validated row
-  or its containing frame boundary. Named and positional outline coordinates
-  use the same bounded model-coordinate scalar lane.
+  or its containing frame boundary. Named and positional envelopes and complete
+  stored frames use the surface scalar stream. The stored normal and outline
+  must define the same plane. The carrier retains the stored parameter frame.
+- `NovisGeom` planes with complete counted rows retain their stored frame when
+  its parameter rectangle reproduces the outline box, including tilted planes.
+  A one-point outline must lie in the frame plane. Missing frames and conflicting
+  outlines remain unread with `geometry.construction-plane-unread`. Construction
+  planes do not supply solid faces. Datum placement instructions, axes, points,
+  and curves are outside this extension.
 - Unique feature-owned materialized table surfaces emit feature-result topology
   face identities, including class-203 caps and class-210 transition results.
   Hole placement, thicken inputs, and knit inputs use generated face references

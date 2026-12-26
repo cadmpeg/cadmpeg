@@ -1079,14 +1079,6 @@ No reading that the bytes prove selects the in-plane axes. A reading that takes 
 
 **Need.** Save one model for each case with a single changed control: (1) a blind extrusion on a standard datum, with the orientation reference set to each of the three standard datums in turn, saved with and without the reference (the "default" orientation); compare the section record, the placement record, and the reference rows; (2) the same extrusion on a sketch created by choosing no orientation reference explicitly; (3) a standalone sketch on a standard datum, rotated by 90 degrees about its normal between saves, with no feature consuming it. Compare the section header, every `local_sys` and `transf` field, and the saved entity coordinates between saves. The save pair that changes a stored field with the rotation names the orientation field.
 
-### SP-24. `ActDatums` outline tokens
-
-**Question.** What scalar value does each `5c` and `45` token encode in an `ActDatums` outline?
-
-**Known.** `creo_prt.md` §6 "`ActDatums` stores datum-plane geometry as `act_datum_geoms → srf_array` records. Each section" defines the two-corner outline and its held-coordinate plane rule. Named and positional outlines use the same bounded model-coordinate lane. A `5c` or `45` token consumes one seven-byte coordinate slot without supplying a numeric value.
-
-**Need.** We must know the values to construct nonzero datum offsets and extents.
-
 ### SP-25. Partial revolution direction and side values
 
 **Question.** Which stored field selects the standard direction of a partial
@@ -2257,9 +2249,9 @@ the placement instructions, `moved_comp`, and `bom_count`.
 
 **Question.** Which bytes place a class-923 datum plane whose `NovisGeom` plane row states no prototype or a prototype `local_sys` that the plane-frame rule does not admit, or whose feature owns no plane row?
 
-**Known.** `creo_prt.md` §6 places a class-923 datum from an owned plane row, a complete definition `local_sys`, or the prototype `local_sys` of its `NovisGeom` plane row. A later `NovisGeom` plane row of a datum feature can hold two scalar slots and no prototype. Some datum features own no plane row at all. A parent table can identify more than one resolved plane with different normals. Two zero scalar slots do not select a normal or identify a signed distance constraint. A body plane through the origin does not supply that reference selector. A prototype outside a complete counted row bound has no unique row association; a bound prototype still requires an admitted `local_sys` frame.
+**Known.** `creo_prt.md` §6 places a class-923 datum from an owned plane row, a complete definition `local_sys`, or the prototype `local_sys` of its `NovisGeom` plane row. A later `NovisGeom` plane row of a datum feature can hold two scalar runs and a positional frame. The ten expanded envelope slots can all be zero while the frame has a nonzero origin. Such an outline and frame do not state one agreed plane. A complete counted plane row with a valid matrix and an agreeing outline supplies its stored plane directly. Some datum features own no plane row at all. A parent table can identify more than one resolved plane with different normals. Two zero scalar slots do not select a normal or identify a signed distance constraint. A body plane through the origin does not supply that reference selector. A prototype outside a complete counted row bound has no unique row association; a bound prototype still requires an admitted `local_sys` frame.
 
-**Need.** Separate controlled saves for an absent owned plane row, a two-slot `NovisGeom` row without a prototype, and a prototype frame outside the admitted plane-frame grammar. Build one datum parallel to one resolved parent plane. Save at zero offset and at two distinct signed offsets with the parent fixed. Then translate only the parent and save again. Compare the datum definition, dimension owner, parent-reference table, counted plane-row bounds, prototype frame, and body-face plane equations. Repeat with the datum normal reversed and with a second parent constraint. These changes must distinguish an absolute plane coordinate from a signed parent-relative distance and identify the reference that selects the parent and its orientation.
+**Need.** Separate controlled saves for an absent owned plane row, an all-zero `NovisGeom` envelope with a nonzero frame origin, and a prototype frame outside the admitted plane-frame grammar. Build one datum parallel to one resolved parent plane. Save at zero offset and at two distinct signed offsets with the parent fixed. Then translate only the parent and save again. Compare the datum definition, dimension owner, parent-reference table, counted plane-row bounds, prototype frame, and body-face plane equations. Repeat with the datum normal reversed and with a second parent constraint. These changes must distinguish an absolute plane coordinate from a signed parent-relative distance and identify the reference that selects the parent and its orientation.
 
 ### DE-52. Depth, direction and end condition of a protrusion that has only an operation state
 

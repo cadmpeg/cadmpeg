@@ -1617,35 +1617,38 @@ fn plane_candidates(
         };
         options.push(candidate);
     }
-    for envelope in &scan.planes.nonvisible_envelopes {
+    for stored in &scan.planes.nonvisible_frames {
+        let row = &stored.row;
         if scan
             .surfaces
             .rows
             .iter()
-            .any(|row| row.id == envelope.surface_id)
+            .any(|visible| visible.id == row.id)
+            || crate::surface::unique_surface_row(&scan.surfaces.nonvisible_rows, row.id)
+                != Some(row)
+            || scan
+                .planes
+                .nonvisible_frames
+                .iter()
+                .filter(|p| p.row.id == row.id)
+                .count()
+                != 1
         {
             continue;
         }
-        let Some(equation) = held_coordinate_plane(envelope) else {
-            continue;
-        };
-        let neutral = cadmpeg_ir::geometry::derive_reference_direction(
-            cadmpeg_ir::math::Vector3::from(equation.normal),
-        );
-        let candidate = PlaneCandidate {
-            equation,
+        let frame = stored.frame;
+        candidates.entry(row.id).or_default().push(PlaneCandidate {
+            equation: PlaneEquation {
+                origin: frame.origin(),
+                normal: frame.axis(),
+            },
             chart: Some(PlaneChart {
-                origin: equation.origin,
-                normal: equation.normal,
-                u_axis: neutral.into(),
+                origin: frame.origin(),
+                normal: frame.axis(),
+                u_axis: frame.ref_direction(),
             }),
-            offset: envelope.offset,
-        };
-        let options = match candidates.entry(envelope.surface_id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(Vec::new()),
-        };
-        options.push(candidate);
+            offset: row.offset,
+        });
     }
     for envelope in &scan.planes.envelopes {
         if matrix_frame_ids.contains(&envelope.surface_id) {
