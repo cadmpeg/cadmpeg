@@ -43,7 +43,7 @@ use crate::shape_contents::{self, SceneObject};
 use crate::tree::{Kernel, KernelRecord};
 use crate::{
     acis, appearance, container, dialect, document_properties, frame, image_data, kernel, legacy,
-    parasolid, placement, pmi_draft, preview, shared_objects, tree, units,
+    parasolid, placement, pmi_draft, preview, shared_objects, tree, units, vba,
 };
 use cadmpeg_ir::design::units::UnitSystem;
 use cadmpeg_ir::ids::MassPropertiesId;
@@ -271,7 +271,8 @@ fn optional_last(
     pmi_draft::project(ctx, snapshot, &mut decoded.body.losses)?;
     preview::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)?;
     image_data::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)?;
-    document_properties::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)
+    document_properties::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)?;
+    vba::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)
 }
 
 #[derive(Default)]
@@ -1480,7 +1481,8 @@ fn scene_streams(snapshot: &CompoundSnapshot<'_>, losses: &mut Vec<LossNote>) {
             DOCUMENT_SUMMARY_INFORMATION,
         ]
         .iter()
-        .any(|name| stream.path().eq_ignore_ascii_case(name));
+        .any(|name| stream.path().eq_ignore_ascii_case(name))
+            || vba::reads(stream.path());
         if read || stream.logical_size() == 0 || stream.chain_error().is_some() {
             continue;
         }
