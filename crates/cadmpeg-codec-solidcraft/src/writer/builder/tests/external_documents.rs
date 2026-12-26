@@ -22,7 +22,7 @@ fn with_source(base: &CadIr) -> CadIr {
 }
 
 fn build(ir: &CadIr) -> Result<BuiltDocument, CodecError> {
-    build_document(ir, Encoding::Json, Some(test_step_exporter))
+    built_document(ir, Encoding::Json, Some(test_step_exporter))
 }
 
 /// The document of `built` without its components.

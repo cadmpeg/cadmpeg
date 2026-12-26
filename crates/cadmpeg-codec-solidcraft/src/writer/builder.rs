@@ -3838,6 +3838,7 @@ mod tests {
     }
 
     mod assembly_unlock;
+    mod external_documents;
     mod lowering;
     mod native_unlock;
     mod profile_correctness;
