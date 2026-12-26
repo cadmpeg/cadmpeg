@@ -28,6 +28,9 @@ pub(crate) struct Binding {
     pub(crate) places: Vec<Option<Place>>,
     pub(crate) repeats: Vec<bool>,
     pub(crate) unmatched_paths: Vec<bool>,
+    /// Every record bound unambiguously by its `0xffe1` tree identifier path
+    /// to its `Shape Contents` object and `Brep Data` node without fallback.
+    pub(crate) structural: bool,
 }
 
 pub(crate) fn bind(
@@ -62,6 +65,7 @@ pub(crate) fn bind(
         places: vec![None; records.len()],
         repeats: vec![false; records.len()],
         unmatched_paths: vec![false; records.len()],
+        structural: false,
     };
     let mut ending = HashMap::<_, Vec<usize>>::new();
     let mut objects_by_end = HashMap::<_, Vec<u32>>::new();
@@ -84,6 +88,9 @@ pub(crate) fn bind(
                 .copied(),
         );
         bucket.push(at);
+    }
+    if let Some(structural) = bind_structural(records, &scene, results, assemblies, &ending, &ids) {
+        return structural;
     }
     let mut taken = HashMap::new();
     let mut bound = HashMap::new();
@@ -142,6 +149,86 @@ pub(crate) fn bind(
         };
     }
     binding
+}
+
+fn bind_structural(
+    records: &[SceneRecord],
+    scene: &[&SceneObject],
+    results: &[ResultSpan],
+    assemblies: &[Assembly],
+    ending: &HashMap<u64, Vec<usize>>,
+    tree_ids: &[Option<u32>],
+) -> Option<Binding> {
+    if records.is_empty()
+        || records
+            .iter()
+            .any(|record| record.copy || record.tree_path.is_none())
+    {
+        return None;
+    }
+    let mut used_scene = vec![false; scene.len()];
+    let mut used_assembly = vec![false; assemblies.len()];
+    let mut places = Vec::with_capacity(records.len());
+    for record in records {
+        let path = record.tree_path.as_deref()?;
+        let (&id, ancestors) = path.split_last()?;
+        let expected_kind = match record.role {
+            Role::Part => ObjectKind::Body,
+            Role::Assembly => ObjectKind::Assembly,
+        };
+        let mut matched: Option<(usize, Place)> = None;
+        for (at, object) in scene.iter().enumerate() {
+            if used_scene[at]
+                || object.kind != expected_kind
+                || object.id != id
+                || object.name != record.name
+            {
+                continue;
+            }
+            let place = match expected_kind {
+                ObjectKind::Body => {
+                    let result = result_at(results, object.end)?;
+                    if ancestry(results[result].assembly, tree_ids, assemblies) != ancestors {
+                        continue;
+                    }
+                    Place::Part(result)
+                }
+                ObjectKind::Assembly => {
+                    let trees = ending.get(&object.end).map_or(&[][..], Vec::as_slice);
+                    let mut found_tree = None;
+                    for &tree in trees {
+                        if used_assembly[tree] {
+                            continue;
+                        }
+                        if ancestry(assemblies[tree].parent, tree_ids, assemblies) == ancestors {
+                            if found_tree.is_some() {
+                                return None;
+                            }
+                            found_tree = Some(tree);
+                        }
+                    }
+                    Place::Assembly(found_tree?)
+                }
+                ObjectKind::Other => continue,
+            };
+            if matched.is_some() {
+                return None;
+            }
+            matched = Some((at, place));
+        }
+        let (at, place) = matched?;
+        used_scene[at] = true;
+        if let Place::Assembly(tree) = place {
+            used_assembly[tree] = true;
+        }
+        places.push(Some(place));
+    }
+    Some(Binding {
+        places,
+        repeats: vec![false; records.len()],
+        unmatched_paths: vec![false; records.len()],
+        structural: true,
+    })
 }
 
 #[derive(Default)]

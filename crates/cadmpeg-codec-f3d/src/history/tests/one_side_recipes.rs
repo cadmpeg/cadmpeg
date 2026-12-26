@@ -326,6 +326,24 @@ fn a_one_clause_recipe_binds_the_closed_edge_whose_vertex_fan_it_stores() {
 }
 
 #[test]
+fn the_topology_entries_of_a_clause_do_not_change_the_edge_that_it_binds() {
+    for entry in [[0, 6, 4, 4, 4, 3, 2, 3], [0, 6, 4, 2, 5, 6, 6, 1]] {
+        let mut program = vec![-1, -1, 2, 0, -1, 1, -1, 1, -1, 2, 0, -1, 1, -1, 0, 1];
+        program.extend(entry);
+        program.push(-1);
+        let (operand, notes) = bind_recipe(
+            DesignFeatureKind::Fillet,
+            &program,
+            &[&[("first", &[50])], &[("second", &[50])]],
+            topology(&[(30, &[10], 6, 6), (TREATED, &FACES, 5, 5)]),
+            topology(&[(30, &[10], 6, 6), (32, &[20], 7, 7)]),
+        );
+        assert_eq!(operand.resolved_edge_slot, Some(TREATED), "{entry:?}");
+        assert_eq!(notes, Vec::<String>::new());
+    }
+}
+
+#[test]
 fn a_one_clause_recipe_whose_fan_the_edge_does_not_match_stays_assumed() {
     let open = topology(&[(30, &[10], 6, 6), (TREATED, &FACES, 5, 8)]);
     let met_by_another_edge =

@@ -210,6 +210,15 @@ pub(super) fn move_bodies(
     let motion = motion(stored, source);
     if motion.resolved.is_some() {
         let scope = source.scope;
+        if stored.scope_body_group.is_some()
+            && source.component.is_some()
+            && !source.read.in_root_component(scope)
+        {
+            source.assume(
+                F3dLossCode::FeatureMoveTransformAssumed,
+                "the matrix that the scope stores is read in the coordinates of the component that owns the feature (DR-306)",
+            );
+        }
         let owners = scope
             .reference_members()
             .values()
