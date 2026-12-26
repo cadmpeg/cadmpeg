@@ -14,9 +14,12 @@ use cadmpeg_core::decode::unique_entries;
 use cadmpeg_ir::topology::BodyKind;
 use std::cell::OnceCell;
 
-fn unique_slot(cell: &OnceCell<FastMap<i64, ()>>, slots: &PagedSlots, slot: i64) -> bool {
-    cell.get_or_init(|| unique_entries(slots.into_iter().map(|&id| (id, ()))))
-        .contains_key(&slot)
+fn unique_slot(cell: &OnceCell<FastSet<i64>>, slots: &PagedSlots, slot: i64) -> bool {
+    let unique = || {
+        let once: FastMap<_, _> = unique_entries(slots.into_iter().map(|&id| (id, ())));
+        once.into_keys().collect()
+    };
+    cell.get_or_init(unique).contains(&slot)
 }
 
 struct LazyRelation<'a> {
@@ -60,10 +63,10 @@ struct SolidRows<'a> {
 
 pub struct CompleteBodyIndex<'a> {
     topology: &'a AsmHistoricalTopology,
-    unique_bodies: OnceCell<FastMap<i64, ()>>,
-    unique_regions: OnceCell<FastMap<i64, ()>>,
-    unique_shells: OnceCell<FastMap<i64, ()>>,
-    unique_faces: OnceCell<FastMap<i64, ()>>,
+    unique_bodies: OnceCell<FastSet<i64>>,
+    unique_regions: OnceCell<FastSet<i64>>,
+    unique_shells: OnceCell<FastSet<i64>>,
+    unique_faces: OnceCell<FastSet<i64>>,
     body_regions: LazyRelation<'a>,
     region_shells: LazyRelation<'a>,
     shell_faces: LazyRelation<'a>,
