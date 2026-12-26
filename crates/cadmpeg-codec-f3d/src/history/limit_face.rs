@@ -6,7 +6,7 @@
 use super::body_closures::stable_ref;
 use super::extrude_target::{changed_faces, exact_plane, profile_frame, Inputs};
 use super::face_boundaries::face_changes_across_state_chain;
-use super::face_operand_history::OwnNameFace;
+use super::face_operand_history::{FaceNames, OwnNameFace};
 use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
@@ -310,6 +310,7 @@ fn bind_limit(
         input.own_names.push(OwnNameFace {
             operand: operand.id.clone(),
             face: own,
+            names: FaceNames::FirstOperand,
         });
     }
 }

@@ -161,7 +161,7 @@ fn a_move_selects_no_bound_face_that_it_leaves_unchanged() {
 /// The recipe of face 100 with the Design references `references`, and
 /// `topology` with a tag under the same name on each face. The faces 104 to 107
 /// of a second body carry the names of the faces 100 to 103.
-fn named_by_references(
+pub(super) fn named_by_references(
     mut topology: AsmHistoricalTopology,
     references: [i64; 4],
 ) -> (DesignFaceOperand, AsmHistoricalTopology) {

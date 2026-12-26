@@ -2844,13 +2844,13 @@ integer, a real and a boolean: after the name in a simple instance, and in a
 complex one in the item's own partial or in its `INT_LITERAL`,
 `REAL_LITERAL`, `LITERAL_NUMBER` or `BOOLEAN_LITERAL` partial. A
 `MEASURE_REPRESENTATION_ITEM` states a number and its unit after the name, or
-in its `MEASURE_WITH_UNIT` partial. A property named `semantic text` is PMI semantic
-text. An `attribute validation property` of the product definition states,
+in its `MEASURE_WITH_UNIT` partial. A property named `semantic text` is a PMI note
+(see the notes below). An `attribute validation property` of the product definition states,
 in an `INTEGER_REPRESENTATION_ITEM` or `VALUE_REPRESENTATION_ITEM` named
 `part user attributes`, the number of the part's user-defined attributes.
 
 The decoder reads each such attribute with a name that is not blank, other
-than semantic text, as a source attribute with the property name and its one
+than a note, as a source attribute with the property name and its one
 value. Its target is the product definition or the occurrence, or each entity
 that the aspect identifies: one source attribute for each, in the order of the
 aspect's items (see the shape aspects below). A
@@ -3326,6 +3326,32 @@ target that names it and reports `pmi.aspect-unresolved`. An item that does not
 decode as topology, a carrier or a mesh reports the same code, and its usage remains
 a named opaque record.
 
+A note is a `PROPERTY_DEFINITION` named `semantic text` (CAx-IF AP242 PMI
+Recommended Practices 4.1 §7.4). Its definition is what the note applies to: a
+`SHAPE_ASPECT`, or a `PRODUCT_DEFINITION_SHAPE` for a note on the part. A
+`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation whose
+`DESCRIPTIVE_REPRESENTATION_ITEM`s each state a line, or several lines with line
+feeds, and a `GENERAL_PROPERTY_ASSOCIATION` relates it to a `GENERAL_PROPERTY`
+of the same name. An older form has no property name, and its definition is a
+`SHAPE_ASPECT` with the description `NOTE`. A source also writes the parts of a
+dimension in this form, with the name of the dimension, such as
+`Oriented Linear Dimension.1`, as the name of each item.
+
+CADIR decision: a note is a `Note` annotation. Its text is the items in the order
+of the file with a line feed between them, and symbols such as `#{diameter}` and
+private-use characters stay as they are stated. `REPRESENTATION.items` is a set,
+so `pmi.note-line-order-assumed` reports the order of a note with several items
+(open item AP-20).
+The name of the annotation is the one name that all the items have. Items with
+different names give no name and remain named opaque records. The targets are
+those of the aspect, or the product definition, or the occurrence whose
+`PRODUCT_DEFINITION_SHAPE` the property names. A definition that is none of these
+is one unresolved target and reports `pmi.aspect-unresolved`. Items named as a
+dimension are not a note: the records remain named opaque records, and
+`pmi.dimension-text-unread` reports the dimension. A property with no single
+representation, with an item of another type, or with no text reports
+`pmi.note-unread`.
+
 ISO 10303-47 defines `DATUM` as a `SHAPE_ASPECT` subtype with the
 explicit `identification` attribute. A simple `DATUM` instance lists the
 inherited `name`, `description`, `of_shape`, and `product_definitional`
@@ -3770,6 +3796,13 @@ element. An annotation with targets is not written where none of them has an
 item, or a side of a dimension or its path has none. An annotation that states
 no target is on an aspect of its own.
 
+A note is written in the form that the reader reads, with one item for each line
+and the name of the annotation as the name of each item. A note whose targets are
+only a product definition is on the shape of that definition. A note that states
+no target is on the part, and a name that is that of a dimension is not written.
+`pmi.annotation-reduced` reports both. A schema other than an AP242 edition has
+no semantic text, and `pmi.annotation-not-written` reports each note.
+
 The records satisfy these rules of the long form. The entities of angularity,
 circular and total runout, coaxiality, concentricity, parallelism,
 perpendicularity and symmetry require a datum system, and a tolerance of those
@@ -3978,8 +4011,8 @@ same definition, draughting model, and callout links plus its annotation
 placeholder occurrence. Complex association instances read these attributes
 from their inherited `ITEM_IDENTIFIED_REPRESENTATION_USAGE` partial.
 `DRAUGHTING_CALLOUT` carries a set of callout contents. CADIR decision: an
-association with a dimension, a tolerance, a datum, a datum target or a datum
-system is a semantic link of the presentation of each identified item, one with
+association with a dimension, a tolerance, a datum, a datum target, a datum
+system or the property of a note is a semantic link of the presentation of each identified item, one with
 a `DATUM_FEATURE` is a link to the datum it establishes, and one with another
 shape aspect or with a product is a set of targets of it. An association with a
 record that states neither leaves the members of the presentation unstated and
