@@ -269,6 +269,135 @@ source = "spec"
 anchor = "type_code:u32 subtype_code:u32 value:u32"
 
 [[record]]
+name = "segment_table_header"
+parsed_by = "crates/cadmpeg-codec-nx/src/decode/current_bodies.rs"
+kind = "byte"
+section = "2"
+anchor = "version:u32 = 2  row_count:u32  next_segment_id:u32"
+size = 12
+endianness = "little"
+
+[[record.field]]
+name = "version"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "version:u32 = 2  row_count:u32  next_segment_id:u32"
+value = 2
+
+[[record.field]]
+name = "row_count"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "version:u32 = 2  row_count:u32  next_segment_id:u32"
+
+[[record.field]]
+name = "next_segment_id"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "version:u32 = 2  row_count:u32  next_segment_id:u32"
+
+[[record]]
+name = "segment_table_row"
+parsed_by = "crates/cadmpeg-codec-nx/src/decode/current_bodies.rs"
+kind = "byte"
+section = "2"
+anchor = "segment_id:u32  segment_type:u32  offset:u64  reference:u32"
+size = 20
+endianness = "little"
+
+[[record.field]]
+name = "segment_id"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "segment_id:u32  segment_type:u32  offset:u64  reference:u32"
+
+[[record.field]]
+name = "segment_type"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "segment_id:u32  segment_type:u32  offset:u64  reference:u32"
+
+[[record.field]]
+name = "offset"
+offset = 8
+type = "u64"
+source = "spec"
+anchor = "segment_id:u32  segment_type:u32  offset:u64  reference:u32"
+
+[[record.field]]
+name = "reference"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "segment_id:u32  segment_type:u32  offset:u64  reference:u32"
+
+[[record]]
+name = "segment_table_end"
+parsed_by = "crates/cadmpeg-codec-nx/src/decode/current_bodies.rs"
+kind = "byte"
+section = "2"
+anchor = "c0 d1 f1 ed"
+size = 4
+endianness = "little"
+note = "The four bytes immediately after the last row of the counted segment table."
+
+[[record.field]]
+name = "magic"
+offset = 0
+type = "bytes[4]"
+endianness = "n/a"
+source = "spec"
+anchor = "c0 d1 f1 ed"
+value = [192, 209, 241, 237]
+
+[[record]]
+name = "segment_shared_wrapper"
+parsed_by = "crates/cadmpeg-codec-nx/src/decode/current_bodies.rs"
+kind = "byte"
+section = "2"
+anchor = "A body segment with the wrapper marker `40000000` has no stream of its own."
+size = 33
+endianness = "little"
+note = "The prefix of the wrapper up to the owner. The wrapper has no compressed stream."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "A body segment with the wrapper marker `40000000` has no stream of its own."
+value = 1073741824
+
+[[record.gap]]
+offset = 4
+size = 20
+note = "Bytes +4..+24. The spec states nothing for these bytes."
+
+[[record.field]]
+name = "share_kind"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "`share_kind:u32 LE` at `+24`"
+
+[[record.gap]]
+offset = 28
+size = 1
+note = "Byte +28. The spec states nothing for this byte."
+
+[[record.field]]
+name = "owner_segment_id"
+offset = 29
+type = "u32"
+source = "spec"
+anchor = "`owner_segment_id:u32 LE` at `+29`"
+
+[[record]]
 name = "segment_stream_wrapper"
 parsed_by = "crates/cadmpeg-codec-nx/src/container.rs"
 kind = "byte"

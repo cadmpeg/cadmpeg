@@ -590,7 +590,7 @@ fn own_ring_losses(
     }
     if coincident.changed_curves() {
         losses.push(crate::loss::F3dLossCode::FeatureProfileChangedCurveAssumed.note(
-            format!("Feature {feature_id} takes its profile from its stored rings, of which fewer than half of the curves have another number of pieces now than the rings count; the profile is the only area that the rings close when each of these curves bounds it with adjacent pieces of today or not at all, and none of these curves divides it (DR-4294).{contradiction}")
+            format!("Feature {feature_id} takes its profile from its stored rings, of which some curves have another number of pieces now than the rings count; the profile is the only area that the rings close when each of these curves bounds it with pieces of today or not at all, and none of these curves divides it (DR-4294).{contradiction}")
         ));
     }
     losses
@@ -879,24 +879,6 @@ fn parallel_to_sketch_plane(
                 (across.abs() - 1.0).abs() <= cap_regions::PARALLEL_CAP
             })
     })
-}
-
-fn height_over_sketch_plane(
-    sketch: &crate::design::sketches::SpatialSketch,
-    index: u32,
-    placement: &DesignSketchPlacement,
-) -> Option<f64> {
-    let profile = sketch.profiles.get(usize::try_from(index).ok()?)?;
-    let normal = placement.normal()?;
-    let origin = crate::design::face_resolve::placement_origin(placement, false);
-    Some(
-        profile
-            .origin
-            .get()
-            .vector_from(origin)
-            .dot(*normal.as_raw())
-            .abs(),
-    )
 }
 
 fn spatial_profile_reason(
@@ -1336,14 +1318,6 @@ fn bind_one_extrude_profile_selection_indexed(
                     if spatial_group.is_some() && !curves_state_profiles {
                         break 'feature_edit;
                     }
-                    // Stated profiles lie on one plane.
-                    let height = profiles
-                        .first()
-                        .zip(placement)
-                        .filter(|_| curves_state_profiles)
-                        .and_then(|(index, placement)| {
-                            height_over_sketch_plane(spatial_sketch, *index, placement)
-                        });
                     let selected = if profiles.len() == 1 {
                         "a profile"
                     } else {
@@ -1357,13 +1331,6 @@ fn bind_one_extrude_profile_selection_indexed(
                             *inferred = true;
                             losses.push(crate::loss::F3dLossCode::FeatureSpatialProfileTransitionAssumed.note(format!(
                                 "Feature {feature_id} selects {selected} of a spatial Sketch that its stored selection names, or the one profile of the Sketch; its stored transition does not certify the profile (DR-780)."
-                            )));
-                        }
-                        if height.is_some_and(|height| height > resolution.linear_tolerance)
-                            && travel.follows_profile_plane()
-                        {
-                            losses.push(crate::loss::F3dLossCode::FeatureExtrudeSpatialProfileStartAssumed.note(format!(
-                                "Feature {feature_id} is assumed to start at the plane of the curves that it selects in a spatial Sketch; this plane is not the plane of the Sketch (DR-4750)."
                             )));
                         }
                     }

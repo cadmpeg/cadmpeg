@@ -79,6 +79,7 @@ rewrite_enum!(PmiDefinition, []; {
     DatumTarget {form, identification, datum, placement, movable, basis},
     GeometricTolerance {tolerance, magnitude, defined_unit, defined_area_unit, defined_area_second_unit, datum_system, modifiers, displacement, maximum_upper, composite_of, zones},
     Dimension(field0),
+    Note {text},
     Presentation(field0),
 });
 rewrite_record!(PmiDimension, []; {dimension, nominal, tolerance, decimals, modifiers, measured, along, angle_selection, first_side});

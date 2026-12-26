@@ -366,15 +366,13 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
         &[],
         &recipe_scopes,
         BindingHistories::Release(&mut release_histories),
-    )
-    .unwrap();
+    );
     bind_body_recipe_operand_history_candidates(
         &mut serial_recipes,
         &[],
         &recipe_scopes,
         BindingHistories::Shared(&histories),
-    )
-    .unwrap();
+    );
     assert_eq!(parallel_recipes, serial_recipes);
     assert!(parallel_recipes
         .iter()
