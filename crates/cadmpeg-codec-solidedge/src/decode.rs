@@ -21,7 +21,6 @@ use crate::{
     features, loss::SolidEdgeLossCode, material, partition, parts_lite, psm, settings, sheet_metal,
     variables,
 };
-use cadmpeg_container::compound::ledger::unopened;
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::xt::stream::{self, TransmitForm};
@@ -49,10 +48,14 @@ pub(crate) fn decode(
     > = std::collections::BTreeMap::new();
     let mut design_bodies = Vec::new();
     let mut stored_resolutions = std::collections::BTreeMap::new();
-    let drawing = crate::drawing::is_drawing(ctx, &snapshot)?;
+    let root = container::DocStreams::root(&snapshot);
+    let drawing = crate::drawing::is_drawing(ctx, &root)?;
     if !ctx.container_only() && drawing {
-        crate::drawing::project(ctx, &snapshot, &mut ir, &mut body.losses)?;
+        crate::drawing::project(ctx, &root, &mut ir, &mut body.losses)?;
         ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
+        if let Some(loss) = root.undecoded_streams_loss() {
+            body.losses.push(loss);
+        }
     }
     if !ctx.container_only() && !drawing {
         let member = container::DocStreams::select(ctx, &snapshot, &mut body.losses)?;
@@ -154,7 +157,7 @@ pub(crate) fn decode(
                         ));
                     }
                     mass_per_volume = material::mass_per_volume(stream.window());
-                    parts_lite::entries(stream.window())
+                    parts_lite::entries(stream.window(), &mut body.losses)
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(_) => {
@@ -183,7 +186,7 @@ pub(crate) fn decode(
             let delta = delta_partner(&member, &stream);
             found = true;
             let source = Source {
-                snapshot: &snapshot,
+                streams: &member,
                 entry,
                 ordinal,
                 displays: &displays,
@@ -240,7 +243,7 @@ pub(crate) fn decode(
                 all_design_bodies_read = false;
                 let delta = delta_partner(&embedded.streams, &stream);
                 let source = Source {
-                    snapshot: &snapshot,
+                    streams: &embedded.streams,
                     entry,
                     ordinal,
                     displays: &std::collections::BTreeMap::new(),
@@ -376,6 +379,9 @@ pub(crate) fn decode(
                 SolidEdgeLossCode::AttributesPending
                     .note("no body or appearance style binding is transferred"),
             );
+        }
+        if let Some(loss) = member.undecoded_streams_loss() {
+            body.losses.push(loss);
         }
     }
     let mut precisions = Vec::new();
@@ -540,6 +546,7 @@ fn scan_streams<'s, 'a>(
                 partition::Kind::Transmit => slot.transmit = Some((candidate, path)),
             }
         } else if let Some(kind) = partition::classify_other(path) {
+            member.account_for(entry.id());
             other_partitions.push((path, kind));
         }
     }
@@ -547,7 +554,8 @@ fn scan_streams<'s, 'a>(
     let mut superseded = Vec::new();
     for slot in chosen.into_values() {
         match (slot.partition, slot.transmit) {
-            (Some((partition, partition_path)), Some((_, transmit_path))) => {
+            (Some((partition, partition_path)), Some((transmit, transmit_path))) => {
+                member.account_for(transmit.entry.id());
                 selected.push(partition);
                 superseded.push(SupersededTransmit {
                     partition_path,
@@ -569,7 +577,9 @@ fn delta_partner<'s>(
     member: &container::DocStreams<'s, '_>,
     stream: &partition::Stream<'_>,
 ) -> Option<&'s CompoundStreamEntry> {
-    member.stream(&format!("PARASOLID/STREAM{}.D_B", stream.index))
+    let delta = member.stream(&format!("PARASOLID/STREAM{}.D_B", stream.index))?;
+    member.account_for(delta.id());
+    Some(delta)
 }
 
 fn superseded_transmit_losses(
@@ -602,7 +612,7 @@ fn superseded_transmit_losses(
 }
 
 struct Source<'s, 'a> {
-    snapshot: &'s CompoundSnapshot<'a>,
+    streams: &'s container::DocStreams<'s, 'a>,
     entry: &'s CompoundStreamEntry,
     ordinal: usize,
     displays: &'s std::collections::BTreeMap<u32, parts_lite::Entry>,
@@ -647,7 +657,7 @@ impl Partitions {
         losses: &mut Vec<LossNote>,
     ) -> Result<Option<Admitted>, CodecError> {
         let Source {
-            snapshot,
+            streams,
             entry,
             ordinal,
             displays,
@@ -662,10 +672,10 @@ impl Partitions {
             Part::at("solidedge", "partition", 0, bytes, [ArenaClass::Model])
                 .in_stream(stream_name.clone())
         };
-        let source = match ctx.run_part(|| snapshot.open_part(ctx, entry))? {
+        let source = match streams.open_part(ctx, entry)? {
             Ok(source) => source,
             Err(error) => {
-                let outcome = unopened(snapshot, entry, part, &error)?;
+                let outcome = streams.unopened(entry, part, &error)?;
                 self.given_up.extend(outcome.give_up(ctx, false)?);
                 return Ok(None);
             }
@@ -675,7 +685,7 @@ impl Partitions {
             if primary {
                 let assumption = match (kind, delta) {
                     (partition::Kind::Partition, Some(delta_entry)) => {
-                        match ctx.run_part(|| snapshot.open_part(ctx, delta_entry))? {
+                        match streams.open_part(ctx, delta_entry)? {
                             Ok(view) => {
                                 match ctx.run_part(|| partition::delta_state_assumption(view))? {
                                     Ok(reason) => reason,
@@ -842,4 +852,23 @@ fn root_definition() -> ProductDefinitionId {
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "product-definition"),
         cadmpeg_ir::identity_key!("root"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::loss::SolidEdgeLossCode;
+    use crate::test_support::{decode, document};
+
+    #[test]
+    fn extra_non_partition_stream_is_named_in_report() {
+        let result = decode(document(&[("CustomExtraStream", vec![1, 2, 3, 4])]));
+        let expected_code = SolidEdgeLossCode::ContainerStreamsUndecoded.note("").code;
+        assert!(
+            result.report().losses.iter().any(
+                |loss| loss.code == expected_code && loss.message.contains("CustomExtraStream")
+            ),
+            "expected report loss naming CustomExtraStream, got: {:?}",
+            result.report().losses
+        );
+    }
 }

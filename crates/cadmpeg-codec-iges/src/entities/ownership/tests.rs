@@ -64,10 +64,7 @@ fn declared_counts_cannot_make_support_scanning_escape_the_primary_span() {
     let tokens = values
         .into_iter()
         .enumerate()
-        .map(|(index, value)| Token {
-            value: TokenValue::Integer(value),
-            span: index..index + 1,
-        })
+        .map(|(index, value)| Token::from_test(TokenValue::Integer(value), index..index + 1))
         .collect();
     let record =
         ParameterRecord::from_test_tokens(5, 1..2, Vec::new(), values.len(), tokens, Vec::new());

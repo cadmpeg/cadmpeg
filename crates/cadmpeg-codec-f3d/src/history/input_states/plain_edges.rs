@@ -318,10 +318,11 @@ impl<'a> PlainEdges<'a> {
             std::hash::BuildHasherDefault::default(),
         );
         for binding in &topology.face_surfaces {
-            faces_of_surface
-                .entry(binding.carrier)
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(binding.entity));
+            cadmpeg_core::decode::insert_unique(
+                &mut faces_of_surface,
+                binding.carrier,
+                binding.entity,
+            );
         }
         let mut alone = FastSet::with_capacity_and_hasher(
             topology.faces.len(),

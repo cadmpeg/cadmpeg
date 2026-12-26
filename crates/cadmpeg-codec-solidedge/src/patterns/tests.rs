@@ -1024,4 +1024,26 @@ fn mirror_collapses_all_copies_of_an_earlier_smart_pattern() {
     }
 }
 
+#[test]
+fn malformed_pattern_feature_marks_unstated_members() {
+    let result = older(99, "Rectangular Pattern Object");
+    assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
+    let pat = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|f| {
+            matches!(
+                f.definition.operation,
+                FeatureOperation::Unresolved {
+                    family: OperationFamily::Pattern,
+                    ..
+                }
+            )
+        })
+        .expect("unresolved pattern feature");
+    assert_eq!(pat.unstated, Some(cadmpeg_ir::topology::Unstated::Members));
+}
+
 mod links;
