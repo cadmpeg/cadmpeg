@@ -7,7 +7,6 @@
 mod caps;
 mod hole_start;
 mod join;
-mod name_order;
 mod radius_law;
 mod resolved;
 
@@ -464,7 +463,6 @@ pub(in crate::design_v11) fn states(
         }
     }
 
-    let timeline = name_order::Timeline::new(scope.features);
     for evaluation in latest.evaluations.iter_mut() {
         let (Some(configuration), Some(content)) = (&evaluation.configuration, &evaluation.content)
         else {
@@ -537,12 +535,8 @@ pub(in crate::design_v11) fn states(
             section,
             qualifier: Some(section.site_key()),
         };
-        let start = output.between.evaluations.len();
         let unread = reader.site(&site, stored, &end, joined, &mut output)?;
         output.losses.extend(unread.note(end.configuration));
-        output
-            .losses
-            .extend(timeline.project(evaluation, &mut output.between.evaluations[start..]));
     }
     between.prove_corners(
         latest.corner_breaks,

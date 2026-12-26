@@ -22,6 +22,7 @@ use std::collections::BTreeMap;
 /// Narrow admissibility predicates as documented `Check` subsets.
 #[doc(hidden)]
 pub mod admit;
+pub use design::StateDependencies;
 pub use pmi::PmiContexts;
 mod annotations_native;
 mod appearance_attributes;
