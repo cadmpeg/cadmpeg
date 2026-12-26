@@ -21,6 +21,15 @@ enum Shape<R = f64> {
     Mid { value: R },
 }
 
+#[derive(serde::Serialize, cadmpeg_derive::StructuralOrd)]
+struct ConditionalSkip {
+    #[cfg_attr(all(), serde(skip))]
+    #[allow(dead_code)]
+    omitted: u32,
+    #[cfg_attr(any(), serde(skip))]
+    written: u32,
+}
+
 #[test]
 fn numbers_compare_by_value_with_one_zero() {
     assert_eq!((-0.0_f64).structural_cmp(&0.0), Ordering::Equal);
@@ -76,4 +85,26 @@ fn an_enum_compares_variants_in_declared_order_then_payload() {
         Shape::Alpha(1.0).structural_cmp(&Shape::Alpha(2.0)),
         Ordering::Less
     );
+}
+
+#[test]
+fn cfg_attr_serde_skip_matches_serde_visibility() {
+    let first = ConditionalSkip {
+        omitted: 1,
+        written: 5,
+    };
+    let second = ConditionalSkip {
+        omitted: 9,
+        written: 5,
+    };
+    let third = ConditionalSkip {
+        omitted: 1,
+        written: 6,
+    };
+    assert_eq!(
+        serde_json::to_value(&first).expect("writes"),
+        serde_json::to_value(&second).expect("writes")
+    );
+    assert_eq!(first.structural_cmp(&second), Ordering::Equal);
+    assert_eq!(first.structural_cmp(&third), Ordering::Less);
 }
