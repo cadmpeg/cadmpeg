@@ -21,6 +21,7 @@ use super::profile_face_groups::bind_profile_face_group_cardinality;
 use super::projection_was_finalized;
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::topology_cache::TopologyQueryCache;
+use crate::design::decode::own_reference::precedes_closing_table;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::states::StateLookup;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
@@ -930,7 +931,7 @@ where
     if projection_was_finalized(histories) {
         return None;
     }
-    let recipe_record_indices = recipes
+    let mut recipe_record_indices = recipes
         .iter()
         .filter_map(|recipe| Some((recipe.id.as_str(), recipe.record_index?.value)))
         .collect::<cadmpeg_f3d_native::history_records::fast_map::FastMap<_, _>>();
@@ -951,6 +952,12 @@ where
         operand.resolved_face_slots.clear();
         operand.resolved_active_face = None;
         operand.recipe_face_bindings = None;
+        if precedes_closing_table(&operand.recipe_prefix_bytes) {
+            recipe_record_indices.remove(operand.recipe_id.as_str());
+            operand.candidate_faces.clear();
+            operand.unreferenced_candidate_faces.clear();
+            operand.alternate_selector_candidate_faces.clear();
+        }
     }
     let resolve_job = |operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand| {
         let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);

@@ -16,6 +16,7 @@ fn group(role: u64, member: u32, scope: u32) -> DesignConstructionOperandGroup {
     }))
     .unwrap()
 }
+mod closing_table;
 mod deleted_group;
 mod drafted_face;
 mod every_name;

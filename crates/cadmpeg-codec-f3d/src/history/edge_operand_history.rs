@@ -22,6 +22,7 @@ use super::treatment_candidates::{
     terminal_edge_recipe_faces, terminal_edge_recipe_reference_faces, treatment_radius_candidates,
 };
 use super::treatment_index::TreatmentCache;
+use crate::design::decode::own_reference::precedes_closing_table;
 use crate::design::edge_resolve::shared_edge::primary_side_shared_edge;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -317,7 +318,7 @@ impl EdgeOperandPlan<'_> {
                 result_topology,
                 topology,
             };
-            match bind_historical_edge_operand(
+            match bind_edge_operand(
                 operand,
                 &transition,
                 &self.recipe_record_indices,
@@ -532,6 +533,43 @@ pub(super) struct EdgeOperandCaches<'a> {
     pub(super) topology_queries: TopologyQueryCache<'a>,
     pub(super) recipe_topologies: RecipeTopologyCache<'a>,
     transition_edge_sets: FastMap<*const AsmDeltaState, Option<TransitionEdgeSets>>,
+}
+
+/// The persistent names of a recipe with a closing table select its edge
+/// before its own Design reference does.
+fn bind_edge_operand<'a>(
+    operand: &mut cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand,
+    transition: &EdgeOperandTransition<'_, 'a>,
+    recipe_record_indices: &FastMap<&str, i32>,
+    caches: &mut EdgeOperandCaches<'a>,
+    face_boundaries: &mut FaceBoundaryArena,
+) -> Result<EdgeReading, cadmpeg_core::CodecError> {
+    if precedes_closing_table(&operand.recipe_prefix_bytes) {
+        let mut named = operand.clone();
+        named.candidate_faces.clear();
+        let mut boundaries = FaceBoundaryArena::default();
+        let reading = bind_historical_edge_operand(
+            &mut named,
+            transition,
+            &FastMap::default(),
+            caches,
+            &mut boundaries,
+        )?;
+        if !named.clause_edge_slots.is_empty()
+            || crate::design::edge_resolve::resolved_edge_operand(&named).is_some()
+        {
+            *operand = named;
+            face_boundaries.absorb(boundaries);
+            return Ok(reading);
+        }
+    }
+    bind_historical_edge_operand(
+        operand,
+        transition,
+        recipe_record_indices,
+        caches,
+        face_boundaries,
+    )
 }
 
 pub(super) fn bind_historical_edge_operand<'a>(

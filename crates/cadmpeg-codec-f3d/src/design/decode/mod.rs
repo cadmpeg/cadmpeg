@@ -29,6 +29,7 @@ pub(crate) mod mesh_operations;
 pub(crate) mod meta;
 pub(crate) mod new_component;
 pub(crate) mod operands;
+pub(crate) mod own_reference;
 pub(crate) mod parameters;
 mod patch;
 pub(crate) mod placement_construction;
