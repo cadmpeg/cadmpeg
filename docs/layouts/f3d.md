@@ -16147,6 +16147,32 @@ Parsed by:
 | 114 | 24 | `arc_point` | `f64[3]` | little | spec | the arc point, and the f64 arc radius |
 | 138 | 8 | `arc_radius` | `f64` | little | spec | the arc point, and the f64 arc radius |
 
+## `sketch_item_dimension_frame_tangent`
+
+Spec §Records of a Sketch item · layout: byte offsets · size: 251 B
+
+Offsets are relative to the first byte after the property block. The 129 bytes from 122 have the layout of a linear measurement.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/dimensions.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `prefix_count` | `u32` | little | spec | starts with u32 `2` · value `2` |
+| 4 | 8 | `prefix_first` | `f64` | little | spec | starts with u32 `2`, the f64 values `0` and `1` · value `0.0` |
+| 12 | 8 | `prefix_second` | `f64` | little | spec | starts with u32 `2`, the f64 values `0` and `1` · value `1.0` |
+| 20 | 4 | `prefix_count_2` | `u32` | little | spec | the f64 values `0` and `1`, and u32 `1` · value `1` |
+| 24 | 96 | `curve_payload` | `f64[12]` | little | spec | the 96-byte analytic payload of the measured circular curve |
+| 120 | 1 | `zero` | `u8` | little | spec | a zero byte, and the byte `1` · value `0` |
+| 121 | 1 | `marker` | `u8` | little | spec | a zero byte, and the byte `1` · value `1` |
+| 122 | 24 | `dimension_line_start` | `f64[3]` | little | spec | the dimension-line ends `P0` and `P1` |
+| 146 | 24 | `dimension_line_end` | `f64[3]` | little | spec | the dimension-line ends `P0` and `P1` |
+| 170 | 24 | `second_anchor` | `f64[3]` | little | spec | the second anchor `A2` |
+| 194 | 24 | `fourth_point` | `f64[3]` | little | spec | a fourth point, the offset flag |
+| 218 | 1 | `offset_flag` | `u8` | little | spec | a fourth point, the offset flag |
+| 219 | 8 | `value` | `f64` | little | spec | the f64 measured value, and the first anchor `A1` |
+| 227 | 24 | `first_anchor` | `f64[3]` | little | spec | the f64 measured value, and the first anchor `A1` |
+
 ## `sketch_item_dimension_frame_text`
 
 Spec §Records of a Sketch item · layout: byte offsets · size: 91 B

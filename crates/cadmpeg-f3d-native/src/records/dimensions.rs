@@ -855,6 +855,10 @@ impl DesignDimensionAnnotationFrame {
         self.annotation_bytes.as_ref()
     }
 
+    pub fn return_members(&self) -> &[NonZeroU32] {
+        &self.return_members
+    }
+
     pub fn kind_mask(&self) -> Option<u64> {
         let bytes = self.annotation_bytes();
         View::u64_le_at(bytes, bytes.len().checked_sub(KIND_MASK_LENGTH)?)
