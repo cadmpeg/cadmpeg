@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer of carrier intersection curves and NURBS boundary curves.
 
+use crate::decode::source_carriers::CarrierRecord;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -12,11 +13,10 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::AnnotationBuilder;
 
 use crate::container::ContainerScan;
 
-use super::super::native::annotate;
 use super::super::uniqueness::exactly_one;
 use crate::decode::analytic::carriers::placed_carriers;
 use crate::decode::analytic::edges::nonperiodic_nurbs_endpoint_points;
@@ -435,14 +435,6 @@ fn one_plane([first, second]: [PlaneEquation; 2]) -> bool {
     offset.abs() <= EPS_COPLANAR_OFFSET * scale
 }
 
-fn model_curve_ids(ir: &CadIr) -> BTreeSet<CurveId> {
-    ir.geometry
-        .curves
-        .iter()
-        .map(|curve| curve.id.clone())
-        .collect()
-}
-
 pub(in super::super) fn transfer_carrier_intersection_curves(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -531,7 +523,6 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
             }
         }
     }
-    let mut curve_ids = model_curve_ids(ir);
     for row in crate::identity::uniquely_identified_rows(&joined_topology_rows, |row| row.id) {
         let [Some(first_face), Some(second_face)] = row.faces else {
             continue;
@@ -603,40 +594,21 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
             continue;
         };
         let id = curve_id;
-        if !curve_ids.insert(id.clone()) {
-            continue;
-        }
-        annotate(
-            annotations,
-            &id,
-            section_name,
-            cadmpeg_core::decode::u64_from_index(row.offset),
-            tag,
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model curves")?;
-        source_carriers.admit_curve(
+        if source_carriers.admit_row_curve(
             ctx,
             ir,
-            Curve {
-                parameter_range: None,
-                id: crate::identity::copy_checked_id(id.as_str())?,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                        "{section_name}:{}",
-                        row.id
-                    ))
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            crate::identity::copy_checked_id(id.as_str())?,
+            geometry,
+            CarrierRecord {
+                section: section_name,
+                offset: row.offset,
+                tag,
+                object: format_args!("{section_name}:{}", row.id),
             },
-        )?;
-        transferred.insert(id);
+        )? {
+            transferred.insert(id);
+        }
     }
     Ok(transferred)
 }
@@ -1382,7 +1354,6 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
     };
     let surface_positions = ModelSurfacePositions::new(&ir.geometry.surfaces);
     let joined_topology_rows: Vec<_> = scan.curves.joined_topology_rows().cloned().collect();
-    let mut curve_ids = model_curve_ids(ir);
     for row in crate::identity::uniquely_identified_rows(&joined_topology_rows, |row| row.id) {
         let geometry = |surface_id| {
             surface_positions
@@ -1539,46 +1510,30 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
         };
         let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
         let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
-        if !curve_ids.insert(id.clone()) {
-            continue;
-        }
-        annotate(
-            annotations,
-            &id,
-            section_name,
-            cadmpeg_core::decode::u64_from_index(row.offset),
-            match kind {
-                NurbsBoundaryKind::ExtrusionPlane => "extrusion_plane_nurbs_boundary",
-                NurbsBoundaryKind::ExtrusionPlaneSectionGenerator => {
-                    "extrusion_plane_nurbs_section_generator"
-                }
-                NurbsBoundaryKind::SharedExtrusionGenerator => "shared_extrusion_nurbs_generator",
-                NurbsBoundaryKind::SampledIsoline => "sampled_nurbs_isoline",
-            },
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model curves")?;
-        source_carriers.admit_curve(
+        if !source_carriers.admit_row_curve(
             ctx,
             ir,
-            Curve {
-                parameter_range: None,
-                id: crate::identity::copy_checked_id(id.as_str())?,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                        "{section_name}:{}",
-                        row.id
-                    ))
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            crate::identity::copy_checked_id(id.as_str())?,
+            geometry,
+            CarrierRecord {
+                section: section_name,
+                offset: row.offset,
+                tag: match kind {
+                    NurbsBoundaryKind::ExtrusionPlane => "extrusion_plane_nurbs_boundary",
+                    NurbsBoundaryKind::ExtrusionPlaneSectionGenerator => {
+                        "extrusion_plane_nurbs_section_generator"
+                    }
+                    NurbsBoundaryKind::SharedExtrusionGenerator => {
+                        "shared_extrusion_nurbs_generator"
+                    }
+                    NurbsBoundaryKind::SampledIsoline => "sampled_nurbs_isoline",
+                },
+                object: format_args!("{section_name}:{}", row.id),
             },
-        )?;
+        )? {
+            continue;
+        }
         if matches!(kind, NurbsBoundaryKind::SampledIsoline) {
             cadmpeg_ir::report::loss::withdraw(
                 losses,

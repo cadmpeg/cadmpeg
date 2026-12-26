@@ -375,7 +375,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 "extrusion_cap_plane",
                 Exactness::Derived,
             )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
             source_carriers.admit_surface(
                 ctx,
                 ir,
@@ -536,7 +535,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(translated))
                         }
                     };
-                    ctx.charge_entities(1, "admit Creo model curves")?;
                     source_carriers.admit_curve(
                         ctx,
                         ir,
@@ -588,7 +586,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 let curve_id = extrusion_id!(CurveId, "curve:{}:{}:vertical", profile_index, index);
                 let edge_id = extrusion_id!(EdgeId, "edge:{}:{}:vertical", profile_index, index);
                 let origin = section_point_in_model(transform, start);
-                ctx.charge_entities(1, "admit Creo model curves")?;
                 source_carriers.admit_curve(
                     ctx,
                     ir,
@@ -769,7 +766,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 let Some(surface_geometry) = surface_geometry else {
                     break;
                 };
-                ctx.charge_entities(1, "admit Creo model surfaces")?;
                 source_carriers.admit_surface(
                     ctx,
                     ir,

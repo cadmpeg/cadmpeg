@@ -15,22 +15,22 @@ pub(super) mod prototypes;
 pub(super) mod transfer_curves;
 
 use crate::axis::{Axis, Sign};
-use crate::decode::source_carriers::SurfaceRecord;
+use crate::decode::native::annotate;
+use crate::decode::source_carriers::CarrierRecord;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ProductDefinitionId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
 
-use super::native::annotate;
 use super::uniqueness::UniqueById;
 
 fn apex_cone(
@@ -500,7 +500,7 @@ pub(super) fn transfer_fc05_cap_circles(
             &crate::identity::VISIBGEOM_CURVE,
             circle.curve_id,
         )?;
-        if !ir.geometry.curves.iter().any(|curve| curve.id == id) {
+        if !source_carriers.holds_curve(&id) {
             let Ok(circle_curve) = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                 Point3::from(center),
                 Vector3::from(axis),
@@ -509,36 +509,17 @@ pub(super) fn transfer_fc05_cap_circles(
             ) else {
                 continue;
             };
-            annotate(
-                annotations,
-                &id,
-                "VisibGeom",
-                cadmpeg_core::decode::u64_from_index(circle.offset),
-                "fc05_cap_circle",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model curves")?;
-            source_carriers.admit_curve(
+            source_carriers.admit_row_curve(
                 ctx,
                 ir,
-                Curve {
-                    parameter_range: None,
-                    id,
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                            "VisibGeom:{}",
-                            circle.curve_id
-                        ))
-                        .ok_or_else(|| {
-                            cadmpeg_core::CodecError::malformed(
-                                "source object_id must not be empty",
-                            )
-                        })?,
-                        instance_path: Vec::new(),
-                    }),
+                annotations,
+                id,
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)),
+                CarrierRecord {
+                    section: "VisibGeom",
+                    offset: circle.offset,
+                    tag: "fc05_cap_circle",
+                    object: format_args!("VisibGeom:{}", circle.curve_id),
                 },
             )?;
         }
@@ -546,12 +527,7 @@ pub(super) fn transfer_fc05_cap_circles(
             &crate::identity::VISIBGEOM_SURFACE,
             cylinder_id,
         )?;
-        if ir
-            .geometry
-            .surfaces
-            .iter()
-            .any(|surface| surface.id == surface_id)
-        {
+        if source_carriers.holds_surface(&surface_id) {
             continue;
         }
         let Ok(cylinder_surface) = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
@@ -568,7 +544,7 @@ pub(super) fn transfer_fc05_cap_circles(
             annotations,
             surface_id,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
-            SurfaceRecord {
+            CarrierRecord {
                 section: "VisibGeom",
                 offset: circle.offset,
                 tag: "fc05_axis_cylinder",

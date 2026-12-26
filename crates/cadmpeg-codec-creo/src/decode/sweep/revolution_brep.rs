@@ -297,7 +297,6 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             let edge_id: EdgeId =
                 revolution_identity(feature_id, format_args!("edge:vertex:{index}"))?;
             let position = section_point_in_model(transform, entity.start());
-            ctx.charge_entities(1, "admit Creo model curves")?;
             source_carriers.admit_curve(
                 ctx,
                 ir,
@@ -353,7 +352,6 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             let surface_id: SurfaceId =
                 revolution_identity(feature_id, format_args!("surface:{index}"))?;
             let face_id: FaceId = revolution_identity(feature_id, format_args!("face:{index}"))?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
             source_carriers.admit_surface(
                 ctx,
                 ir,

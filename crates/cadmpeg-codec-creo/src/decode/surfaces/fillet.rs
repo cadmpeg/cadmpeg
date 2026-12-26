@@ -12,7 +12,7 @@ use crate::container::ContainerScan;
 use crate::surface::{unique_surface_parameter, SurfaceKind};
 
 use super::super::coverage::source_section_ref;
-use super::super::source_carriers::{SourceUnitCarriers, SurfaceRecord};
+use super::super::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use super::super::sweep::nurbs::rolling_ball_fillet_nurbs_surface;
 
 /// Transfer decoded `fillet_srf` (`0x29`) visible surface rows as rational
@@ -39,7 +39,7 @@ pub(in super::super) fn transfer_fillet_surfaces(
             &crate::identity::VISIBGEOM_SURFACE,
             row.id,
         )?;
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
+        if source_carriers.holds_surface(&id) {
             continue;
         }
         let Some(nurbs) = rolling_ball_fillet_nurbs_surface(ctx, carrier)? else {
@@ -55,7 +55,7 @@ pub(in super::super) fn transfer_fillet_surfaces(
             annotations,
             id,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-            SurfaceRecord {
+            CarrierRecord {
                 section: source_section_ref(scan, row.offset),
                 offset: row.offset,
                 tag: annotation_kind,

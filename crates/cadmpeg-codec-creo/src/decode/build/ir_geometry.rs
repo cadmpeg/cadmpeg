@@ -59,7 +59,7 @@ use crate::decode::analytic::pcurves::{
     reconcile_support_apex_cone_parameter_branches, transfer_analytic_pcurve_carriers,
 };
 use crate::decode::sketch_transfer::transfer::transfer_sketches;
-use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
+use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 
 fn append_borrowed_curve_ids<'a>(
     target: &mut BTreeSet<CurveId>,
@@ -947,22 +947,21 @@ fn transfer_periodic_twin_surfaces(
             &crate::identity::VISIBGEOM_SURFACE,
             twin,
         )?;
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-            continue;
-        }
-        source_carriers.admit_row_surface(
+        if !source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
             id,
             geometry,
-            SurfaceRecord {
+            CarrierRecord {
                 section: "VisibGeom",
                 offset: partner_offset,
                 tag: "periodic_twin_face",
                 object: format_args!("VisibGeom:{twin}"),
             },
-        )?;
+        )? {
+            continue;
+        }
         transfer_losses.push(
             crate::loss::CreoLossCode::PeriodicTwinCarrierAssumed.note(format!(
                 "Face {twin} takes its carrier, orientation and body owner from periodic seam partner face {partner}"

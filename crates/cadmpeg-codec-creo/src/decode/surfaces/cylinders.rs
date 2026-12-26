@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hole, split, round, and positional cylinders and cones.
 
-use crate::decode::source_carriers::SurfaceRecord;
+use crate::decode::source_carriers::CarrierRecord;
 use crate::feature::schema::SchemaClass;
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
@@ -105,17 +105,8 @@ pub(in super::super) fn transfer_active_datum_cylinders(
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let mut transferred = 0;
     let namespaces = super::NativeSurfaceNamespaces::new(scan);
-    let mut surface_ids = crate::decode::uniqueness::ExactIdPositions::new(
-        ir.geometry
-            .surfaces
-            .iter()
-            .map(|surface| surface.id.as_str()),
-    );
     for datum in &scan.planes.datum_cylinders {
         let id = namespaces.surface_id(datum.id)?;
-        if surface_ids.contains(id.as_str()) {
-            continue;
-        }
         let frame = datum.frame;
         let radius = frame.radius();
         let cylinder_surface = cadmpeg_ir::geometry::analytic::CylinderSurface::new(
@@ -123,25 +114,19 @@ pub(in super::super) fn transfer_active_datum_cylinders(
             frame.frame().orthonormal_frame(),
             radius,
         );
-        let surface_position = ir.geometry.surfaces.len();
-        source_carriers.admit_row_surface(
+        transferred += usize::from(source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
             id,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
-            SurfaceRecord {
+            CarrierRecord {
                 section: "ActDatums",
                 offset: datum.offset_in_payload,
                 tag: "active_datum_cylinder",
                 object: format_args!("ActDatums:{}", datum.id),
             },
-        )?;
-        surface_ids.admit(
-            ir.geometry.surfaces[surface_position].id.as_str(),
-            surface_position,
-        );
-        transferred += 1;
+        )?);
     }
     Ok(transferred)
 }
@@ -193,25 +178,21 @@ pub(in super::super) fn transfer_constrained_slot_fillet_cylinders(
         let Some(cylinder) = slot_fillet_cylinder(cap_planes, &planes[cap_ids.len()..]) else {
             continue;
         };
-        let Some(row) =
-            crate::decode::uniqueness::exactly_one(scan.surfaces.rows.iter().filter(|row| {
-                row.feature_id == feature_id
-                    && row.kind == crate::surface::SurfaceKind::Cylinder
-                    && !ir.geometry.surfaces.iter().any(|surface| {
-                        crate::identity::matches_numbered_identity(
-                            surface.id.as_str(),
-                            "creo:visibgeom:surface#",
-                            row.id,
-                        )
-                    })
-            }))
-        else {
+        let mut free_rows = Vec::new();
+        for row in scan.surfaces.rows.iter().filter(|row| {
+            row.feature_id == feature_id && row.kind == crate::surface::SurfaceKind::Cylinder
+        }) {
+            let id = crate::identity::compose_checked::<SurfaceId>(
+                &crate::identity::VISIBGEOM_SURFACE,
+                row.id,
+            )?;
+            if !source_carriers.holds_surface(&id) {
+                free_rows.push((row, id));
+            }
+        }
+        let Some((row, id)) = crate::decode::uniqueness::exactly_one(free_rows.into_iter()) else {
             continue;
         };
-        let id = crate::identity::compose_checked::<SurfaceId>(
-            &crate::identity::VISIBGEOM_SURFACE,
-            row.id,
-        )?;
         let Ok(cylinder_surface) = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
             Point3::from(cylinder.origin),
             Vector3::from(cylinder.axis),
@@ -220,20 +201,19 @@ pub(in super::super) fn transfer_constrained_slot_fillet_cylinders(
         ) else {
             continue;
         };
-        source_carriers.admit_row_surface(
+        transferred += usize::from(source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
             id,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
-            SurfaceRecord {
+            CarrierRecord {
                 section: "AllFeatur",
                 offset: row.offset,
                 tag: "constrained_slot_fillet_cylinder",
                 object: format_args!("AllFeatur:{}:{}", feature_id, row.id),
             },
-        )?;
-        transferred += 1;
+        )?);
     }
     Ok(transferred)
 }
@@ -287,23 +267,19 @@ fn admit_cap_outline_cylinder(
         &crate::identity::VISIBGEOM_SURFACE,
         cylinder_id,
     )?;
-    if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-        return Ok(false);
-    }
     source_carriers.admit_row_surface(
         ctx,
         ir,
         annotations,
         id,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(geometry)),
-        SurfaceRecord {
+        CarrierRecord {
             section: "AllFeatur",
             offset: row.offset,
             tag,
             object: format_args!("VisibGeom:{cylinder_id}"),
         },
-    )?;
-    Ok(true)
+    )
 }
 
 pub(in super::super) fn transfer_hole_cylinders(
@@ -447,24 +423,20 @@ pub(in super::super) fn transfer_split_outline_cylinders(
                 &crate::identity::VISIBGEOM_SURFACE,
                 cylinder_id,
             )?;
-            if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-                continue;
-            }
             let row = rows[&cylinder_id];
-            source_carriers.admit_row_surface(
+            transferred += usize::from(source_carriers.admit_row_surface(
                 ctx,
                 ir,
                 annotations,
                 id,
                 geometry.clone(),
-                SurfaceRecord {
+                CarrierRecord {
                     section: "VisibGeom",
                     offset: row.offset,
                     tag: "split_outline_cylinder",
                     object: format_args!("VisibGeom:{cylinder_id}"),
                 },
-            )?;
-            transferred += 1;
+            )?);
         }
     }
     Ok(transferred)
@@ -1162,7 +1134,7 @@ pub(in super::super) fn transfer_positional_cylinders(
             &crate::identity::VISIBGEOM_SURFACE,
             record.surface_id,
         )?;
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
+        if source_carriers.holds_surface(&id) {
             if named_matrix_cylinders.contains(&record.surface_id)
                 && ir.geometry.surfaces.iter().any(|surface| {
                     surface.id == id
@@ -1213,7 +1185,7 @@ pub(in super::super) fn transfer_positional_cylinders(
             annotations,
             id,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
-            SurfaceRecord {
+            CarrierRecord {
                 section: "VisibGeom",
                 offset: row.offset,
                 tag: mechanism.label(),
@@ -1438,24 +1410,20 @@ pub(in super::super) fn transfer_positional_cones(
             &crate::identity::VISIBGEOM_SURFACE,
             record.surface_id,
         )?;
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-            continue;
-        }
         let cone_surface = super::apex_cone(frame.frame(), frame.half_angle());
-        source_carriers.admit_row_surface(
+        transferred += usize::from(source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
             id,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)),
-            SurfaceRecord {
+            CarrierRecord {
                 section: "VisibGeom",
                 offset: row.offset,
                 tag: "positional_cone_frame",
                 object: format_args!("VisibGeom:{}", record.surface_id),
             },
-        )?;
-        transferred += 1;
+        )?);
     }
     Ok(transferred)
 }
@@ -1530,9 +1498,6 @@ pub(in super::super) fn transfer_cross_section_planes(
             &crate::identity::CROSS_SECTION_GEOMETRY_SURFACE,
             frame.surface_id,
         )?;
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-            continue;
-        }
         let Ok(plane_surface) = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
             Point3::from(origin),
             Vector3::from(normal),
@@ -1540,29 +1505,25 @@ pub(in super::super) fn transfer_cross_section_planes(
         ) else {
             continue;
         };
-        source_carriers.admit_row_surface(
+        transferred += usize::from(source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
             id,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
-            SurfaceRecord {
+            CarrierRecord {
                 section: "Xsections",
                 offset: frame.offset,
                 tag: "cross_section_plane_local_system",
                 object: format_args!("Xsections:{}", frame.surface_id),
             },
-        )?;
-        transferred += 1;
+        )?);
     }
     for plane in &scan.planes.cross_section_outlines {
         let id = crate::identity::compose_checked::<SurfaceId>(
             &crate::identity::CROSS_SECTION_GEOMETRY_SURFACE,
             plane.surface_id,
         )?;
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-            continue;
-        }
         let Ok(plane_surface) = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
             Point3::from(plane.origin),
             Vector3::from(plane.normal),
@@ -1570,20 +1531,19 @@ pub(in super::super) fn transfer_cross_section_planes(
         ) else {
             continue;
         };
-        source_carriers.admit_row_surface(
+        transferred += usize::from(source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
             id,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
-            SurfaceRecord {
+            CarrierRecord {
                 section: "Xsections",
                 offset: plane.offset,
                 tag: "cross_section_plane_outline_held_coordinate",
                 object: format_args!("Xsections:{}", plane.surface_id),
             },
-        )?;
-        transferred += 1;
+        )?);
     }
     Ok(transferred)
 }

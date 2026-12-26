@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId, UnknownId};
 use cadmpeg_ir::math::period::nearest_turn;
@@ -16,10 +16,10 @@ use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
-use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
+use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use crate::legacy_geometry::LegacySurfaceNamespace;
 use crate::topology::HalfEdgeId;
 use crate::vecmath::{dot, normalize, unit_length};
@@ -28,7 +28,7 @@ use super::super::native::annotate;
 use super::super::sketch_transfer::recipe::FeatureSchemaClasses;
 use super::super::surfaces::NativeSurfaceNamespaces;
 
-use super::super::uniqueness::{exactly_one, ExactIdPositions, UniqueById};
+use super::super::uniqueness::{exactly_one, UniqueById};
 use super::equations::{
     CarrierEquation, ConeEquation, CylinderEquation, PlaneEquation, SphereEquation, TorusEquation,
 };
@@ -187,7 +187,7 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
             annotations,
             id,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
-            SurfaceRecord {
+            CarrierRecord {
                 section: "VisibGeom",
                 offset: row.offset,
                 tag: "plane_topology_boundary",
@@ -332,21 +332,15 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
             ) else {
                 continue;
             };
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
             source_carriers.admit_surface(
                 ctx,
                 ir,
                 Surface {
                     id: id.clone(),
                     geometry,
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
-                            "VisibGeom:{face_id}"
-                        ))?,
-                        instance_path: Vec::new(),
-                    }),
+                    source_object: Some(crate::identity::source_object(format_args!(
+                        "VisibGeom:{face_id}"
+                    ))?),
                 },
             )?;
             reversed
@@ -676,12 +670,6 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut surface_ids = ExactIdPositions::new(
-        ir.geometry
-            .surfaces
-            .iter()
-            .map(|surface| surface.id.as_str()),
-    );
     for (rows, namespace) in [
         (&scan.surfaces.rows, LegacySurfaceNamespace::Visible),
         (
@@ -695,90 +683,60 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
                 LegacySurfaceNamespace::NonVisible => &crate::identity::NOVISGEOM_SURFACE,
             };
             let id = crate::identity::compose_checked::<SurfaceId>(identity_namespace, row.id)?;
-            if surface_ids.contains(id.as_str()) {
+            if source_carriers.holds_surface(&id) {
                 continue;
             }
-            annotate(
-                annotations,
-                &id,
-                if namespace.is_visible() {
-                    "VisibGeom"
-                } else {
-                    "NovisGeom"
-                },
-                cadmpeg_core::decode::u64_from_index(row.offset),
-                if namespace.is_visible() {
-                    "unresolved_visible_surface_carrier"
-                } else {
-                    "unresolved_nonvisible_surface_carrier"
-                },
-                Exactness::Unknown,
-            )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
-            surface_ids.admit(id.as_str(), ir.geometry.surfaces.len());
-            source_carriers.admit_surface(
+
+            source_carriers.admit_row_surface(
                 ctx,
                 ir,
-                Surface {
-                    id,
-                    geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                        record: geometry_section_record(scan, row.offset)?,
-                    }),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
-                            "{}{}",
-                            namespace.source_prefix(),
-                            row.id
-                        ))?,
-                        instance_path: Vec::new(),
-                    }),
+                annotations,
+                id,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                    record: geometry_section_record(scan, row.offset)?,
+                }),
+                CarrierRecord {
+                    section: if namespace.is_visible() {
+                        "VisibGeom"
+                    } else {
+                        "NovisGeom"
+                    },
+                    offset: row.offset,
+                    tag: if namespace.is_visible() {
+                        "unresolved_visible_surface_carrier"
+                    } else {
+                        "unresolved_nonvisible_surface_carrier"
+                    },
+                    object: format_args!("{}{}", namespace.source_prefix(), row.id),
                 },
             )?;
         }
     }
-    let mut curve_ids =
-        ExactIdPositions::new(ir.geometry.curves.iter().map(|curve| curve.id.as_str()));
     let joined_topology_rows: Vec<_> = scan.curves.joined_topology_rows().cloned().collect();
     for row in crate::identity::uniquely_identified_rows(&joined_topology_rows, |row| row.id) {
         let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
         let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
-        if curve_ids.contains(id.as_str()) {
+        if source_carriers.holds_curve(&id) {
             continue;
         }
-        annotate(
-            annotations,
-            &id,
-            section_name,
-            cadmpeg_core::decode::u64_from_index(row.offset),
-            if section_name == "NovisGeom" {
-                "unresolved_nonvisible_curve_carrier"
-            } else {
-                "unresolved_visible_curve_carrier"
-            },
-            Exactness::Unknown,
-        )?;
-        ctx.charge_entities(1, "admit Creo model curves")?;
-        curve_ids.admit(id.as_str(), ir.geometry.curves.len());
-        source_carriers.admit_curve(
+
+        source_carriers.admit_row_curve(
             ctx,
             ir,
-            Curve {
-                parameter_range: None,
-                id,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-                    record: geometry_section_record(scan, row.offset)?,
-                }),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "{section_name}:{}",
-                        row.id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
+                record: geometry_section_record(scan, row.offset)?,
+            }),
+            CarrierRecord {
+                section: section_name,
+                offset: row.offset,
+                tag: if section_name == "NovisGeom" {
+                    "unresolved_nonvisible_curve_carrier"
+                } else {
+                    "unresolved_visible_curve_carrier"
+                },
+                object: format_args!("{section_name}:{}", row.id),
             },
         )?;
     }

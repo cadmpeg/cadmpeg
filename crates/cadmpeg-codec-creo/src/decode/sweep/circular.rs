@@ -214,7 +214,6 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                     cadmpeg_core::CodecError::malformed("extrusion pcurve geometry is invalid")
                 })?,
             )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
             source_carriers.admit_surface(
                 ctx,
                 ir,
@@ -224,7 +223,6 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                     source_object: None,
                 },
             )?;
-            ctx.charge_entities(1, "admit Creo model curves")?;
             source_carriers.admit_curve(
                 ctx,
                 ir,
@@ -341,7 +339,6 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
         }
         let side_face: FaceId = circular_identity(feature_id, "face:side")?;
         let mut side_loops = Vec::new();
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
         source_carriers.admit_surface(
             ctx,
             ir,

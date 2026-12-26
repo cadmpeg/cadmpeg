@@ -481,7 +481,6 @@ pub(super) fn transfer_curve_expression_features(
                 "curve_expression_helix",
                 Exactness::Derived,
             )?;
-            ctx.charge_entities(1, "admit Creo model curves")?;
             source_carriers.admit_curve(
                 ctx,
                 ir,

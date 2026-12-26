@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native B-rep transfer and FC05 cap-pair cylinders.
 
-use crate::decode::source_carriers::SurfaceRecord;
+use crate::decode::source_carriers::CarrierRecord;
 use crate::vecmath::points_agree_within;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,7 +9,7 @@ use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     pcurve::{Pcurve, PcurveGeometry},
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, Identity, LoopId, PcurveId, PointId, RegionId,
@@ -21,7 +21,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop as IrLoop, PcurveUse, Point, Region, Sense, Shell,
     Vertex,
 };
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
 use crate::topology::{HalfEdgeId, Side};
@@ -3903,7 +3903,6 @@ pub(in super::super) fn transfer_native_brep(
                     source_carriers.replace_curve_geometry(ctx, candidate, geometry)?;
                     candidate.parameter_range = range;
                 } else {
-                    ctx.charge_entities(1, "admit Creo model curves")?;
                     model_curves.admit(id.as_str(), ir.geometry.curves.len());
                     source_carriers.admit_curve(
                         ctx,
@@ -3912,14 +3911,10 @@ pub(in super::super) fn transfer_native_brep(
                             id: id.clone(),
                             geometry,
                             parameter_range: range,
-                            source_object: Some(SourceObjectAssociation {
-                                geometry_role: None,
-                                format: cadmpeg_ir::codec_id!("creo"),
-                                object_id: crate::identity::source_object_id_checked(
-                                    format_args!("{section_name}:{}", row.id),
-                                )?,
-                                instance_path: Vec::new(),
-                            }),
+                            source_object: Some(crate::identity::source_object(format_args!(
+                                "{section_name}:{}",
+                                row.id
+                            ))?),
                         },
                     )?;
                 }
@@ -4001,7 +3996,6 @@ pub(in super::super) fn transfer_native_brep(
                             generator,
                         )?;
                     } else {
-                        ctx.charge_entities(1, "admit Creo model curves")?;
                         model_curves.admit(id.as_str(), ir.geometry.curves.len());
                         source_carriers.admit_curve(
                             ctx,
@@ -4010,14 +4004,10 @@ pub(in super::super) fn transfer_native_brep(
                                 id: id.clone(),
                                 geometry: generator,
                                 parameter_range: None,
-                                source_object: Some(SourceObjectAssociation {
-                                    geometry_role: None,
-                                    format: cadmpeg_ir::codec_id!("creo"),
-                                    object_id: crate::identity::source_object_id_checked(
-                                        format_args!("{section_name}:{}", row.id),
-                                    )?,
-                                    instance_path: Vec::new(),
-                                }),
+                                source_object: Some(crate::identity::source_object(format_args!(
+                                    "{section_name}:{}",
+                                    row.id
+                                ))?),
                             },
                         )?;
                     }
@@ -4383,17 +4373,8 @@ pub(in super::super) fn transfer_native_brep(
             vertex_id,
         )?;
         annotations.exactness(&point_id, Exactness::Derived);
-        let source_object = SourceObjectAssociation {
-            geometry_role: None,
-            format: cadmpeg_ir::codec_id!("creo"),
-            object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                "topology:vertex#{vertex_id}"
-            ))
-            .ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-            })?,
-            instance_path: Vec::new(),
-        };
+        let source_object =
+            crate::identity::source_object(format_args!("topology:vertex#{vertex_id}"))?;
         let position = cadmpeg_ir::units::FinitePoint3::new(Point3::from(*position))
             .ok_or(Point::NON_FINITE_POSITION)
             .map_err(cadmpeg_core::CodecError::malformed)?;
@@ -4684,42 +4665,24 @@ pub(in super::super) fn transfer_native_brep(
         numbered_edges.admit(ir.geometry.edges[edge_position].id.as_str(), edge_position);
         if !exact_curves.contains(curve.as_str()) {
             let offset = row_offsets.get(curve_id).copied().unwrap_or(0);
-            annotate(
-                annotations,
-                &curve,
-                curve_section_name,
-                cadmpeg_core::decode::u64_from_index(offset),
-                if curve_section_name == "NovisGeom" {
-                    "opaque_native_nonvisible_curve_carrier"
-                } else {
-                    "opaque_native_curve_carrier"
-                },
-                Exactness::Unknown,
-            )?;
-            ctx.charge_entities(1, "admit Creo model curves")?;
             let curve_position = ir.geometry.curves.len();
-            source_carriers.admit_curve(
+            source_carriers.admit_row_curve(
                 ctx,
                 ir,
-                Curve {
-                    parameter_range: None,
-                    id: curve,
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-                        record: geometry_section_record(scan, offset)?,
-                    }),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                            "{curve_section_name}:{curve_id}"
-                        ))
-                        .ok_or_else(|| {
-                            cadmpeg_core::CodecError::malformed(
-                                "source object_id must not be empty",
-                            )
-                        })?,
-                        instance_path: Vec::new(),
-                    }),
+                annotations,
+                curve,
+                CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
+                    record: geometry_section_record(scan, offset)?,
+                }),
+                CarrierRecord {
+                    section: curve_section_name,
+                    offset,
+                    tag: if curve_section_name == "NovisGeom" {
+                        "opaque_native_nonvisible_curve_carrier"
+                    } else {
+                        "opaque_native_curve_carrier"
+                    },
+                    object: format_args!("{curve_section_name}:{curve_id}"),
                 },
             )?;
             let admitted = ir.geometry.curves[curve_position].id.as_str();
@@ -4865,36 +4828,19 @@ pub(in super::super) fn transfer_native_brep(
             let surface = namespaces.surface_id(*face_id)?;
             let surface_prefix = namespaces.prefix(*face_id);
             if surface_positions.named(surface_prefix, *face_id).is_none() {
-                annotate(
-                    annotations,
-                    &surface,
-                    face_source_namespace,
-                    cadmpeg_core::decode::u64_from_index(face_offset),
-                    "opaque_native_surface_carrier",
-                    Exactness::Unknown,
-                )?;
-                ctx.charge_entities(1, "admit Creo model surfaces")?;
-                source_carriers.admit_surface(
+                source_carriers.admit_row_surface(
                     ctx,
                     ir,
-                    Surface {
-                        id: crate::identity::copy_checked_id(surface.as_str())?,
-                        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                            record: geometry_section_record(scan, face_offset)?,
-                        }),
-                        source_object: Some(SourceObjectAssociation {
-                            geometry_role: None,
-                            format: cadmpeg_ir::codec_id!("creo"),
-                            object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                                "{face_source_namespace}:{face_id}"
-                            ))
-                            .ok_or_else(|| {
-                                cadmpeg_core::CodecError::malformed(
-                                    "source object_id must not be empty",
-                                )
-                            })?,
-                            instance_path: Vec::new(),
-                        }),
+                    annotations,
+                    crate::identity::copy_checked_id(surface.as_str())?,
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                        record: geometry_section_record(scan, face_offset)?,
+                    }),
+                    CarrierRecord {
+                        section: face_source_namespace,
+                        offset: face_offset,
+                        tag: "opaque_native_surface_carrier",
+                        object: format_args!("{face_source_namespace}:{face_id}"),
                     },
                 )?;
                 surface_positions.admit(&ir.geometry.surfaces, ir.geometry.surfaces.len() - 1);
@@ -5327,14 +5273,6 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut surface_ids = ExactIdPositions::new(
-        ir.geometry
-            .surfaces
-            .iter()
-            .map(|surface| surface.id.as_str()),
-    );
-    let mut curve_ids =
-        ExactIdPositions::new(ir.geometry.curves.iter().map(|curve| curve.id.as_str()));
     for pair in &scan.curves.fc05_cylinder_cap_pairs {
         let Some(frame) = fc05_cap_pair_model_frame(scan, pair) else {
             continue;
@@ -5343,7 +5281,7 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
             &crate::identity::VISIBGEOM_SURFACE,
             pair.surface_id,
         )?;
-        if surface_ids.contains(id.as_str()) {
+        if source_carriers.holds_surface(&id) {
             continue;
         }
         let Ok(cylinder_surface) = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
@@ -5354,24 +5292,19 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
         ) else {
             continue;
         };
-        let surface_position = ir.geometry.surfaces.len();
         source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
             id,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
-            SurfaceRecord {
+            CarrierRecord {
                 section: "VisibGeom",
                 offset: pair.offset,
                 tag: "fc05_cap_pair_cylinder",
                 object: format_args!("VisibGeom:{}", pair.surface_id),
             },
         )?;
-        surface_ids.admit(
-            ir.geometry.surfaces[surface_position].id.as_str(),
-            surface_position,
-        );
         for crate::curve::Fc05CapEdge {
             curve_id,
             cap_plane_id,
@@ -5398,7 +5331,7 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
                 &crate::identity::VISIBGEOM_CURVE,
                 curve_id,
             )?;
-            if curve_ids.contains(id.as_str()) {
+            if source_carriers.holds_curve(&id) {
                 continue;
             }
             let Ok(circle_curve) = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
@@ -5409,43 +5342,24 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
             ) else {
                 continue;
             };
-            annotate(
+            source_carriers.admit_row_curve(
+                ctx,
+                ir,
                 annotations,
-                &id,
-                "VisibGeom",
-                cadmpeg_core::decode::u64_from_index(
-                    scan.curves
+                id,
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)),
+                CarrierRecord {
+                    section: "VisibGeom",
+                    offset: scan
+                        .curves
                         .fc05_circles
                         .iter()
                         .find(|circle| circle.curve_id == *curve_id)
                         .map_or(pair.offset, |circle| circle.offset),
-                ),
-                "fc05_cap_circle",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model curves")?;
-            let curve_position = ir.geometry.curves.len();
-            source_carriers.admit_curve(
-                ctx,
-                ir,
-                Curve {
-                    parameter_range: None,
-                    id,
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
-                            "VisibGeom:{curve_id}"
-                        ))?,
-                        instance_path: Vec::new(),
-                    }),
+                    tag: "fc05_cap_circle",
+                    object: format_args!("VisibGeom:{curve_id}"),
                 },
             )?;
-            curve_ids.admit(
-                ir.geometry.curves[curve_position].id.as_str(),
-                curve_position,
-            );
         }
     }
     Ok(())

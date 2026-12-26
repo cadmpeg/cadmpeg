@@ -8,6 +8,7 @@ use std::fmt::Display;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{IdentityError, IdentityNamespace};
+use cadmpeg_ir::SourceObjectAssociation;
 
 pub(crate) fn section_namespace(name: &str) -> Option<IdentityNamespace> {
     match name {
@@ -74,9 +75,18 @@ where
         .map_err(|_| CodecError::malformed("copied Creo identity is invalid"))
 }
 
-pub(crate) fn source_object_id_checked(value: impl Display) -> Result<NonBlankString, CodecError> {
+fn source_object_id_checked(value: impl Display) -> Result<NonBlankString, CodecError> {
     NonBlankString::new(format!("{value}"))
         .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))
+}
+
+pub(crate) fn source_object(object: impl Display) -> Result<SourceObjectAssociation, CodecError> {
+    Ok(SourceObjectAssociation {
+        geometry_role: None,
+        format: cadmpeg_ir::codec_id!("creo"),
+        object_id: source_object_id_checked(object)?,
+        instance_path: Vec::new(),
+    })
 }
 
 pub(crate) fn uniquely_identified_rows<T>(rows: &[T], id: impl Fn(&T) -> u32) -> Vec<&T> {

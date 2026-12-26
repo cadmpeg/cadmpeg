@@ -3,7 +3,7 @@
 
 use super::generator::{chart_paths, shared_generator, CylinderPatch};
 use crate::container::ContainerScan;
-use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
+use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::{
     document::CadIr,
@@ -64,7 +64,7 @@ pub(in crate::decode) fn transfer_active_boundary_planes(
             annotations,
             id,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(geometry)),
-            SurfaceRecord {
+            CarrierRecord {
                 section: "ActDatums",
                 offset: plane.row.offset,
                 tag: "active_boundary_plane_chart",

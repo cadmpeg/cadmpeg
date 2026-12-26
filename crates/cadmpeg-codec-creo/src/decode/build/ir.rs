@@ -7,7 +7,7 @@ use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -20,10 +20,9 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
-use cadmpeg_ir::{Exactness, SourceObjectAssociation};
+use cadmpeg_ir::Exactness;
 
 use crate::container::ContainerScan;
-use crate::identity::source_object_id_checked;
 
 use super::super::expanded::attach_expanded_sections;
 use super::super::native::annotate;
@@ -36,7 +35,7 @@ use super::meta::source_meta;
 use super::passthrough::{emit_legacy_arenas, preserve_passthrough_sections};
 use super::report::has_transferred_geometry;
 use crate::decode::analytic::planes::placed_plane_surfaces;
-use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
+use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 
 pub(in super::super) struct BuiltIr {
     pub(in super::super) ir: CadIr,
@@ -82,53 +81,24 @@ fn entity_row_counts(entity_ids: impl Iterator<Item = u32>) -> BTreeMap<u32, usi
     counts
 }
 
+/// The identity of a reference curve and the name of its entity in the source.
+/// A row whose entity id is not unique is named with its offset.
 fn reference_curve_identity(
     namespace: &cadmpeg_ir::ids::IdentityNamespace,
     family: &str,
     entity_id: u32,
     offset: usize,
     unique: bool,
-) -> Result<(CurveId, cadmpeg_core::text::NonBlankString), CodecError> {
-    Ok(if unique {
-        (
-            crate::identity::compose_checked::<CurveId>(namespace, entity_id)?,
-            source_object_id_checked(format_args!("MdlRefInfo:{family}:{entity_id}"))?,
-        )
+) -> Result<(CurveId, String), CodecError> {
+    let row = if unique {
+        entity_id.to_string()
     } else {
-        (
-            crate::identity::compose_checked::<CurveId>(
-                namespace,
-                format_args!("{entity_id}@{offset}"),
-            )?,
-            source_object_id_checked(format_args!("MdlRefInfo:{family}:{entity_id}@{offset}"))?,
-        )
-    })
-}
-
-fn admit_reference_curve(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &mut CadIr,
-    source_carriers: &mut SourceUnitCarriers,
-    id: CurveId,
-    object_id: cadmpeg_core::text::NonBlankString,
-    geometry: CurveGeometry,
-) -> Result<(), CodecError> {
-    source_carriers.admit_curve(
-        ctx,
-        ir,
-        Curve {
-            parameter_range: None,
-            id,
-            geometry,
-            source_object: Some(SourceObjectAssociation {
-                geometry_role: None,
-                format: cadmpeg_ir::codec_id!("creo"),
-                object_id,
-                instance_path: Vec::new(),
-            }),
-        },
-    )?;
-    Ok(())
+        format!("{entity_id}@{offset}")
+    };
+    Ok((
+        crate::identity::compose_checked::<CurveId>(namespace, &row)?,
+        format!("MdlRefInfo:{family}:{row}"),
+    ))
 }
 
 fn transfer_reference_lines(
@@ -163,7 +133,7 @@ fn transfer_reference_lines(
                     &crate::identity::MDL_REF_INFO_LINE,
                     line.offset,
                 )?,
-                source_object_id_checked(format_args!("MdlRefInfo:line:{}", line.offset))?,
+                format!("MdlRefInfo:line:{}", line.offset),
             ),
             crate::reference::ReferenceLineKind::Line3d { entity_id, .. } => {
                 reference_curve_identity(
@@ -175,24 +145,20 @@ fn transfer_reference_lines(
                 )?
             }
         };
-        annotate(
-            annotations,
-            &id,
-            "MdlRefInfo",
-            cadmpeg_core::decode::u64_from_index(line.offset),
-            "reference_line",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model curves")?;
-        admit_reference_curve(
+        source_carriers.admit_row_curve(
             ctx,
             ir,
-            source_carriers,
+            annotations,
             id,
-            object_id,
             CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::new(line.start(), direction),
             )),
+            CarrierRecord {
+                section: "MdlRefInfo",
+                offset: line.offset,
+                tag: "reference_line",
+                object: format_args!("{object_id}"),
+            },
         )?;
     }
     Ok(())
@@ -225,27 +191,17 @@ fn transfer_reference_circles(
             circle.offset,
             circle_id_counts.get(&circle.entity_id) == Some(&1),
         )?;
-        annotate(
-            annotations,
-            &id,
-            "MdlRefInfo",
-            cadmpeg_core::decode::u64_from_index(circle.offset),
-            "reference_circle",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model curves")?;
         let frame = cadmpeg_ir::units::OrthonormalFrame3::from_units(circle.axis(), reference)
             .ok_or_else(|| {
                 CodecError::malformed(
                     "CircleCurve.axis/ref_direction must form an orthonormal frame",
                 )
             })?;
-        admit_reference_curve(
+        source_carriers.admit_row_curve(
             ctx,
             ir,
-            source_carriers,
+            annotations,
             id,
-            object_id,
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                 cadmpeg_ir::geometry::analytic::CircleCurve::new(
                     circle.center(),
@@ -253,6 +209,12 @@ fn transfer_reference_circles(
                     circle.radius(),
                 ),
             )),
+            CarrierRecord {
+                section: "MdlRefInfo",
+                offset: circle.offset,
+                tag: "reference_circle",
+                object: format_args!("{object_id}"),
+            },
         )?;
     }
     Ok(())
@@ -279,21 +241,11 @@ fn transfer_reference_ellipses(
             ellipse.offset,
             ellipse_id_counts.get(&ellipse.source_entity_id) == Some(&1),
         )?;
-        annotate(
-            annotations,
-            &id,
-            "MdlRefInfo",
-            cadmpeg_core::decode::u64_from_index(ellipse.offset),
-            "reference_ellipse",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model curves")?;
-        admit_reference_curve(
+        source_carriers.admit_row_curve(
             ctx,
             ir,
-            source_carriers,
+            annotations,
             id,
-            object_id,
             CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
                 cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_parts(
                     ellipse.center(),
@@ -311,6 +263,12 @@ fn transfer_reference_ellipses(
                 )
                 .map_err(CodecError::malformed)?,
             )),
+            CarrierRecord {
+                section: "MdlRefInfo",
+                offset: ellipse.offset,
+                tag: "reference_ellipse",
+                object: format_args!("{object_id}"),
+            },
         )?;
     }
     Ok(())
@@ -476,7 +434,7 @@ fn transfer_datum_plane_surfaces(
                 )
                 .map_err(CodecError::malformed)?,
             )),
-            SurfaceRecord {
+            CarrierRecord {
                 section: "ActDatums",
                 offset: plane.offset_in_payload,
                 tag: "datum_plane_outline",
@@ -539,7 +497,7 @@ fn transfer_placed_planes(
         } else {
             "VisibGeom"
         };
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
+        if source_carriers.holds_surface(&id) {
             continue;
         }
         let positional = scan
@@ -584,7 +542,7 @@ fn transfer_placed_planes(
                 )
                 .map_err(CodecError::malformed)?,
             )),
-            SurfaceRecord {
+            CarrierRecord {
                 section: section_name,
                 offset,
                 tag,
