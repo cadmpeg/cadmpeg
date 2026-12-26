@@ -322,9 +322,12 @@ fn a_member_component_that_contradicts_its_path_states_no_placement() {
         }
     };
     for change in [feature, sketch] {
-        let mut document = of_member(10.0);
-        change(&mut document);
-        assert_charged_alone(&document.stated(), true);
+        for source in [0.0, 1.0] {
+            let mut document = of_member(10.0);
+            places(&mut document, place(&["1"], 1.0), place(&[], source));
+            change(&mut document);
+            assert_charged_alone(&document.stated(), true);
+        }
     }
 }
 

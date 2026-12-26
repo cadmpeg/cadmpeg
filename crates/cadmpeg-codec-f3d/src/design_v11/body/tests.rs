@@ -54,6 +54,7 @@ pub(in crate::design_v11) mod unclosed_groups;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;
+const MEMBER: &str = "part.f3d@";
 
 pub(in crate::design_v11) fn place_last_parameter(
     mut document: Document,
@@ -182,6 +183,8 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) outside_design: Vec<u32>,
     pub(in crate::design_v11) occurrences: Vec<Occurrence>,
     pub(in crate::design_v11) component: Option<ProductDefinitionId>,
+    /// Whether the document is a member of an archive that has a definition.
+    member: bool,
     /// The model owner of a feature of an archive member.
     pub(in crate::design_v11) member_owner: Option<ProductDefinitionId>,
     pub(in crate::design_v11) sketch_components:
@@ -219,6 +222,7 @@ impl Document {
             outside_design: Vec::new(),
             occurrences: Vec::new(),
             component: None,
+            member: false,
             member_owner: None,
             sketch_components: HashMap::new(),
         }
@@ -327,8 +331,9 @@ impl Document {
                     .map(|placement| &mut placement.id),
             );
         for id in ids {
-            *id = id.replacen("f3d:", "f3d:part.f3d@", 1);
+            *id = id.replacen("f3d:", &format!("f3d:{MEMBER}"), 1);
         }
+        self.member = true;
         self.member_owner = self.component.take();
         self
     }
@@ -389,9 +394,10 @@ impl Document {
             .map(crate::record_ids::neutral_feature_id)
             .collect::<BTreeSet<_>>();
         let root = crate::tree::file_root_id();
-        let document =
-            cadmpeg_f3d_native::ids::document_prefix(&self.records.design_parameter_scopes[0].id);
-        let definitions = BTreeMap::from([(document.to_owned(), root.clone())]);
+        let definitions = std::iter::once("")
+            .chain(self.member.then_some(MEMBER))
+            .map(|document| (document.to_owned(), root.clone()))
+            .collect::<BTreeMap<_, _>>();
         let mut spanned = BTreeSet::from([root.clone()]);
         spanned.extend(self.definitions.iter().map(|held| held.id.clone()));
         let places = Places::new(
