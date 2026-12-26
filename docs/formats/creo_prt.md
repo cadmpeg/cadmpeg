@@ -5828,16 +5828,43 @@ The four consecutive triples are the local x axis, local y axis, local z axis,
 and origin. A frame belongs to the record that encloses it. The
 `place_rec_ptr` placement record opens with its own `local_sys` field. The
 section-location `local_sys` of `gsec2d_ptr` follows the section's
-`p_saved_result` and immediately precedes its `rigid_data` record; it maps
+`p_saved_result` and precedes its `rigid_data` record, with an optional
+`entities_to_hide` array between the two fields; it maps
 section coordinates into the model. When a definition contains exactly one
 complete section-location `local_sys`, its local z axis and origin define the
 section-plane equation. A placement-record frame or a frame of another owner
 does not define the section location, and it is not a substitute when the
 section-location frame is absent or incomplete. A zero-length local
 z axis does not define a plane. Three stored right-handed orthonormal axes and
-a finite origin define the complete section-to-model frame. This frame takes
-precedence over plane-reference reconstruction and already includes placement
-flips. A rank-two local system supplies an in-plane reference equation through
+a finite origin define the complete section-to-model frame. This frame already
+includes placement flips. A stored section frame takes
+precedence over a reconstructed frame. Two complete stored frames must agree
+in origin, both axes, and normal within relative tolerance `1e-9`. Competing
+section-location fields, a contradictory datum plane equation, or disagreement
+with the complete chart of the named hidden plane leaves the section unplaced.
+A compact rotation that states an invalid basis or incomplete origin keeps that
+refusal; the same body is not retried as a support-triple frame.
+
+A section that names a datum plane can use the uniquely owned definition of
+that plane. The datum owner comes from the active datum row or from its
+`dtm_id_tab` joined to a class-923 feature. The definition's one complete
+`local_sys` supplies the stored origin,
+x direction, and normal. The y direction follows the frame convention
+`y = normal × x`. All directions must form an orthonormal frame. A section
+location and a datum definition that both state frames must agree. A plane
+equation or an envelope point box alone supplies neither the section origin
+nor its in-plane turn. Feature placement and copy-transform records require
+their own owner join. The loss `section.frame-unresolved` identifies a refused
+section and the missing or contradictory frame fields.
+
+An enclosing positional feature record stores its identifier, model fields
+`f6 02`, a null or member-type-49 group record, and a placement body closed
+by `f6 00`. A transform-array row beginning `e3 14 f6 00` marks a copy.
+The copy's section frame requires the enclosing feature transform. A section
+with no placement header also requires that transform. These forms retain the
+feature placement body separately and leave its section placement unresolved.
+
+A rank-two local system supplies an in-plane reference equation through
 its origin when its local-x and local-z axes are nonzero and perpendicular.
 
 A class-923 feature with exactly one owned plane row defines that datum plane
@@ -6680,6 +6707,17 @@ frame. A bounded positional definition beginning `e3 S2D<digits> 00` also admits
 this unique complete frame when the placement header is absent. The search
 then starts at the definition boundary. A labelled section-location frame
 supplies the section location in preference to the unlabelled form.
+The same class-reference and compact-frame production occurs after a
+`07 S2D<digits> 00` placement header. Four null fields `e1 e1 e1 e1` can
+close the frame. An optional `entities_to_hide` class reference and its compact
+entity identifiers precede these fields. The four successor fields are
+`rigid_data`, `p_dg_data`, `p_cosm_data`, and `draft_setup_ptr`; the second
+and fourth can instead open with `e3`. One `f0` or `f1` framing token can
+precede each successor. Every admitted frame stays a separate record, so two
+competing frames cannot select one placement.
+The positional sketch-plane identifier also admits `c0 <high> <low>` for
+values from `0x4000` through `0xffff`. A truncated or noncanonical image
+states no identifier.
 
 A frame read from a definition that stores no `07 S2D<N> 00` or `07 NONAME 00`
 placement record states no sketch plane, plane flip or reference row. It is

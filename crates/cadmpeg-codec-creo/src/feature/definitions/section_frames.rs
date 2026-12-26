@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Section-location fields bounded by their successor records.
+
+use super::{
+    compact_section_location_frame, find_bytes, FeatureParameterFrame, FeatureParameterFrameKind,
+    FeatureParameterFrameOwner, NAMELESS_PLACEMENT_HEADER,
+};
+use crate::{psb, scalar};
+
+pub(super) fn plane_id(bytes: &[u8], offset: usize) -> (Option<u32>, usize) {
+    let read = || {
+        let end = offset.checked_add(3)?;
+        let &[0xc0, high, low] = bytes.get(offset..end)? else {
+            return None;
+        };
+        let id = (u32::from(high) << 8) | u32::from(low);
+        (id >= 0x4000).then_some((Some(id), end))
+    };
+    if bytes.get(offset) == Some(&0xc0) {
+        read().unwrap_or((None, offset))
+    } else {
+        super::segment_int(bytes, offset)
+    }
+}
+
+fn after_group(bytes: &[u8]) -> Option<&[u8]> {
+    if let Some(tail) = bytes.strip_prefix(&[0xe1]) {
+        return Some(tail);
+    }
+    let mut tail = bytes.strip_prefix(&[0xe3])?;
+    if tail.starts_with(b"\xe0\x01id\0") {
+        tail = tail.strip_prefix(b"\xe0\x01id\0")?;
+        matches!(tail.first(), Some(0 | 1)).then_some(())?;
+        tail = tail
+            .get(1..)?
+            .strip_prefix(b"\xe0\x01type\0\x49\xe0\x01head_feat_id\0")?;
+        let (id, end) = plane_id(tail, 0);
+        id?;
+        return tail.get(end..)?.strip_prefix(b"\xe0\x00more_info\0\xe1");
+    }
+    if tail.first() == Some(&psb::token::ENTITY_REF) {
+        let (_, end) = psb::reference_id(tail, 1).ok()?;
+        tail = tail.get(end..)?;
+    }
+    matches!(tail.first(), Some(0 | 1)).then_some(())?;
+    let tail = tail.get(1..)?.strip_prefix(&[0x49])?;
+    let (id, end) = plane_id(tail, 0);
+    id?;
+    tail.get(end..)?.strip_prefix(&[0xe1])
+}
+
+pub(super) fn enclosing_placement(
+    payload: &[u8],
+    previous: usize,
+    start: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<(FeatureParameterFrame, bool)> {
+    let region = payload.get(..start)?;
+    (previous..start).rev().find_map(|offset| {
+        let feature = match region.get(offset)? {
+            0xe3 => offset.checked_add(1)?,
+            0xf7 => psb::reference_id(region, offset.checked_add(1)?).ok()?.1,
+            _ => return None,
+        };
+        let (id, model) = plane_id(region, feature);
+        id?;
+        let fields = region.get(model..)?.strip_prefix(&[0xf6, 2])?;
+        let tail = after_group(fields)?;
+        let mut cursor = 0usize;
+        if matches!(tail.get(cursor), Some(0xf0 | 0xf1)) {
+            cursor = cursor.checked_add(1)?;
+        }
+        if tail.get(cursor) == Some(&psb::token::ENTITY_REF) {
+            cursor = psb::reference_id(tail, cursor.checked_add(1)?).ok()?.1;
+        }
+        (tail.get(cursor) == Some(&0xe3)).then_some(())?;
+        let body = tail.get(cursor.checked_add(1)?..)?;
+        let length = scalar::decode_compact_plane_rotation_prefix(body, cache)
+            .map(|(_, length)| length)
+            .or_else(|| {
+                let length = cadmpeg_core::bytes::find_in(body, &[0xf6, 0], 0, body.len())?;
+                scalar::decode_compact_plane_rotation(body.get(..length)?, cache)?.err()?;
+                Some(length)
+            })?;
+        let after = body.get(length..)?;
+        after.strip_prefix(&[0xf6, 0])?;
+        let copied =
+            cadmpeg_core::bytes::find_in(after, &[0xe3, 20, 0xf6, 0], 0, after.len()).is_some();
+        Some((
+            FeatureParameterFrame {
+                kind: FeatureParameterFrameKind::Transform,
+                owner: FeatureParameterFrameOwner::PlacementRecord,
+                decoded_values: None,
+                body: body.get(..length)?.to_vec(),
+                offset,
+            },
+            copied,
+        ))
+    })
+}
+
+pub(super) fn labelled_successors(bytes: &[u8], offset: usize) -> bool {
+    let read = || {
+        let tail = bytes.get(offset..)?;
+        let tail = tail.strip_prefix(b"\xe0\x01entities_to_hide\0")?;
+        let mut cursor = 0usize;
+        if matches!(tail.get(cursor), Some(0xf1..=0xf3)) {
+            cursor = cursor.checked_add(1)?;
+        }
+        match tail.get(cursor) {
+            Some(0xe1) => cursor = cursor.checked_add(1)?,
+            Some(&psb::token::ARRAY_OPEN) => {
+                let (count, next) = psb::reference_id(tail, cursor.checked_add(1)?).ok()?;
+                cursor = next;
+                (usize::try_from(count).ok()? <= tail.len().checked_sub(cursor)?).then_some(())?;
+                for _ in 0..count {
+                    let (_, next) = psb::reference_id(tail, cursor).ok()?;
+                    (next > cursor).then_some(())?;
+                    cursor = next;
+                }
+            }
+            _ => return None,
+        }
+        tail.get(cursor..)?
+            .starts_with(b"\xe0\x00rigid_data\0")
+            .then_some(())
+    };
+    read().is_some()
+}
+
+fn successors(bytes: &[u8], mut cursor: usize) -> Option<()> {
+    if bytes.get(cursor) == Some(&psb::token::ENTITY_REF) {
+        let (_, next) = psb::reference_id(bytes, cursor.checked_add(1)?).ok()?;
+        cursor = next;
+        for _ in cursor..bytes.len() {
+            let Ok((_, next)) = psb::reference_id(bytes, cursor) else {
+                break;
+            };
+            (next > cursor).then_some(())?;
+            cursor = next;
+        }
+    }
+    for can_open in [false, true, false, true] {
+        if matches!(bytes.get(cursor), Some(0xf0 | 0xf1)) {
+            cursor = cursor.checked_add(1)?;
+        }
+        match bytes.get(cursor) {
+            Some(0xe1) => {}
+            Some(0xe3) if can_open => {}
+            _ => return None,
+        }
+        cursor = cursor.checked_add(1)?;
+    }
+    Some(())
+}
+
+pub(super) fn unlabelled(
+    payload: &[u8],
+    start: usize,
+    end: usize,
+    cache: &scalar::ScalarCache,
+) -> Vec<FeatureParameterFrame> {
+    let header = find_bytes(payload, NAMELESS_PLACEMENT_HEADER, start, end)
+        .or_else(|| find_bytes(payload, b"\x07S2D", start, end))
+        .or_else(|| {
+            let name = payload.get(start..end)?.strip_prefix(b"\xe3S2D")?;
+            let length = name.iter().position(|byte| *byte == 0)?;
+            (length > 0 && name.get(..length)?.iter().all(u8::is_ascii_digit)).then_some(start)
+        });
+    let Some(header) = header else {
+        return Vec::new();
+    };
+    let Some(region) = payload.get(..end) else {
+        return Vec::new();
+    };
+    (header..end)
+        .filter_map(|offset| {
+            (region.get(offset) == Some(&psb::token::ENTITY_REF)).then_some(())?;
+            let (_, body_start) = psb::reference_id(region, offset.checked_add(1)?).ok()?;
+            let tail = region.get(body_start..)?;
+            let (_, length) = scalar::decode_compact_plane_rotation_prefix(tail, cache)?;
+            successors(tail, length)?;
+            let body = tail.get(..length)?;
+            Some(FeatureParameterFrame {
+                kind: FeatureParameterFrameKind::LocalSystem,
+                owner: FeatureParameterFrameOwner::SectionLocation,
+                decoded_values: compact_section_location_frame(body, cache),
+                body: body.to_vec(),
+                offset,
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

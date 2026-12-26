@@ -893,6 +893,12 @@ placement-record frame, and the section-location frame. A frame that follows a
 saved section result and precedes `entities_to_hide` does not define the
 section plane.
 
+**Note.** A complete section-location field is bounded by `rigid_data` or
+by the `entities_to_hide` array followed by `rigid_data`. Named and nameless
+compact section frames also admit the four positional successor fields.
+Feature placement and copy-transform frames still require their own owner
+join; they cannot replace the section-location record.
+
 **Need.** Identify the enclosing record of each such frame before a consumer
 uses it.
 
@@ -1044,6 +1050,10 @@ retain native geometry instead of selecting a same-valued datum or class ID.
 **Question.** Which complete owner-qualified frame or generated carrier places a section when its typed orientation reference is parallel to the sketch normal?
 
 **Known.** A parallel plane normal has no nonzero projection into the sketch plane and supplies no in-plane direction. The existing resolver can use a fully established generated carrier or a unique complete definition local frame, with owner, finite/nonzero axes, and perpendicular-axis guards. A bounded named orientation reference perpendicular to the sketch normal does not establish an authored parallel-case selector. In such a section, the direct placement origin can differ from the saved local-frame origin; those frames are not interchangeable. `SP-08` retains the distinct placement/transform/saved-result owner problem, and `SP-17` retains qualified typed reference-row ownership.
+
+**Note.** A complete stored section frame and a complete frame of its named
+datum must agree in origin and axes. Disagreement leaves the sketch unplaced.
+An equation of the plane alone leaves the origin and in-plane turn unread.
 
 **Need.** An authored parallel-reference witness with complete frame ownership and independent placed geometry must establish the eligible fallback. Do not select another table member, reinterpret a PSB table class as a model datum, or choose the first/last nearby local frame.
 

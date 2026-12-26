@@ -20,6 +20,7 @@ use super::operations::FeatureOperation;
 use super::rows::FeatureGeometryTable;
 use super::segment_rows::{SegmentRow, SegmentRows};
 
+mod section_frames;
 mod table_header;
 
 use table_header::TableHeader;
@@ -3577,7 +3578,7 @@ pub(crate) fn positional_section_3d(
     if next_nullable_segment_int(payload, &mut cursor).is_err() {
         return Some(result);
     }
-    let (sketch_plane_entity_id, next) = segment_int(payload, cursor);
+    let (sketch_plane_entity_id, next) = section_frames::plane_id(payload, cursor);
     if next <= cursor {
         return Some(result);
     }
@@ -6088,9 +6089,16 @@ fn parameter_frame_owner(
 ) -> FeatureParameterFrameOwner {
     const PLACEMENT_RECORD_OPEN: &[u8] = b"\xe0\x00place_rec_ptr\0\xe3\xe0\x02";
     const SECTION_LOCATION_SUCCESSOR: &[u8] = b"\xe0\x00rigid_data\0";
-    if payload[..label].ends_with(PLACEMENT_RECORD_OPEN) {
+    if payload
+        .get(..label)
+        .is_some_and(|head| head.ends_with(PLACEMENT_RECORD_OPEN))
+    {
         FeatureParameterFrameOwner::PlacementRecord
-    } else if payload[body_end..].starts_with(SECTION_LOCATION_SUCCESSOR) {
+    } else if payload
+        .get(body_end..)
+        .is_some_and(|tail| tail.starts_with(SECTION_LOCATION_SUCCESSOR))
+        || section_frames::labelled_successors(payload, body_end)
+    {
         FeatureParameterFrameOwner::SectionLocation
     } else {
         FeatureParameterFrameOwner::Other
@@ -6109,94 +6117,20 @@ fn compact_section_location_frame(
     let supports = scalar::decode_compact_plane_rotation(body, cache)?
         .ok()?
         .get();
-    let u_axis = [supports[0], supports[1], supports[2]];
-    let v_axis = [supports[6], supports[7], supports[8]];
-    let normal = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(u_axis).cross(cadmpeg_ir::math::Vector3::from(v_axis)),
-    );
-    cadmpeg_ir::units::FiniteVector::new([
-        u_axis[0],
-        u_axis[1],
-        u_axis[2],
-        v_axis[0],
-        v_axis[1],
-        v_axis[2],
-        normal[0],
-        normal[1],
-        normal[2],
-        supports[9],
-        supports[10],
-        supports[11],
-    ])
+    let [ux, uy, uz, _, _, _, vx, vy, vz, x, y, z] = supports;
+    let [nx, ny, nz] = crate::vecmath::cross([ux, uy, uz], [vx, vy, vz]);
+    cadmpeg_ir::units::FiniteVector::new([ux, uy, uz, vx, vy, vz, nx, ny, nz, x, y, z])
 }
 
 fn section_location_values(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
-    if scalar::decode_compact_plane_rotation(body, cache)
-        .and_then(Result::ok)
-        .is_some_and(|frame| {
-            frame.get() == [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
-        })
-    {
-        return cadmpeg_ir::units::FiniteVector::new([
-            1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
-        ]);
+    match scalar::decode_compact_plane_rotation(body, cache) {
+        Some(Ok(_)) => compact_section_location_frame(body, cache),
+        Some(Err(_)) => None,
+        None => scalar::decode_feature_local_system_slots(body, cache),
     }
-    scalar::decode_feature_local_system_slots(body, cache)
-        .or_else(|| compact_section_location_frame(body, cache))
-}
-
-pub(crate) fn unlabelled_section_location_frame(
-    payload: &[u8],
-    start: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> Option<FeatureParameterFrame> {
-    const CLOSE: &[u8] = b"\xe1\xe3\xe1\xe3";
-    const BODY_WINDOW: usize = 48;
-    let header = find_bytes(payload, NAMELESS_PLACEMENT_HEADER, start, end).or_else(|| {
-        find_bytes(payload, b"\x07S2D", start, end)
-            .is_none()
-            .then_some(())?;
-        let body = payload.get(start..end)?;
-        let name = body.strip_prefix(b"\xe3S2D")?;
-        let length = name.iter().position(|byte| *byte == 0)?;
-        (length > 0 && name.get(..length)?.iter().all(u8::is_ascii_digit)).then_some(start)
-    })?;
-    let mut found = Vec::new();
-    for close in cadmpeg_core::bytes::find_iter(&payload[header..end], CLOSE) {
-        let close = header + close;
-        for class_offset in close.checked_sub(BODY_WINDOW).unwrap_or(header).max(header)..close {
-            if class_offset < header || payload[class_offset] != psb::token::ENTITY_REF {
-                continue;
-            }
-            let Ok((_, body_start)) = psb::reference_id(payload, class_offset + 1) else {
-                continue;
-            };
-            if body_start >= close {
-                continue;
-            }
-            let body = &payload[body_start..close];
-            if scalar::decode_compact_plane_rotation(body, cache)
-                .and_then(Result::ok)
-                .is_some()
-            {
-                found.push((class_offset, body));
-            }
-        }
-    }
-    let [(class_offset, body)] = found.as_slice() else {
-        return None;
-    };
-    Some(FeatureParameterFrame {
-        kind: FeatureParameterFrameKind::LocalSystem,
-        owner: FeatureParameterFrameOwner::SectionLocation,
-        decoded_values: section_location_values(body, cache),
-        body: body.to_vec(),
-        offset: *class_offset,
-    })
 }
 
 fn definitions_in_ranges(
@@ -6213,6 +6147,8 @@ fn definitions_in_ranges(
     let mut replay_trim_entity_classes: Option<TrimTableClasses> = None;
     let mut replay_trim_vertex_classes: Option<TrimTableClasses> = None;
     let mut replay_order_class = None;
+    let mut enclosing_placement = None;
+    let mut previous_start = 0;
     let mut next_schema_start = vec![payload.len(); starts.len()];
     let mut next_non_positional = payload.len();
     for i in (0..starts.len()).rev() {
@@ -6235,6 +6171,13 @@ fn definitions_in_ranges(
             .get(index + 1)
             .map_or(payload.len(), |entry| entry.offset);
         let schema_end = next_schema_start[index];
+        enclosing_placement = if positional {
+            section_frames::enclosing_placement(payload, previous_start, start, &cache)
+                .or(enclosing_placement)
+        } else {
+            None
+        };
+        previous_start = start;
         let mut parameter_frames = Vec::new();
         for &(needle, kind) in &[
             (
@@ -6275,14 +6218,18 @@ fn definitions_in_ranges(
                 from = body_start;
             }
         }
-        if positional
-            && !parameter_frames
-                .iter()
-                .any(|frame| frame.owner == FeatureParameterFrameOwner::SectionLocation)
+        if !parameter_frames
+            .iter()
+            .any(|frame| frame.owner == FeatureParameterFrameOwner::SectionLocation)
         {
-            parameter_frames.extend(unlabelled_section_location_frame(
-                payload, start, end, &cache,
-            ));
+            parameter_frames.extend(section_frames::unlabelled(payload, start, end, &cache));
+        }
+        let own_placement = find_bytes(payload, NAMELESS_PLACEMENT_HEADER, start, end).is_some()
+            || find_bytes(payload, b"\x07S2D", start, end).is_some();
+        if let Some((frame, copied)) = &enclosing_placement {
+            if *copied || !own_placement {
+                parameter_frames.push(frame.clone());
+            }
         }
         parameter_frames
             .as_mut_slice()
