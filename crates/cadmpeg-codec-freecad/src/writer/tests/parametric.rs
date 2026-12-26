@@ -13,7 +13,9 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference, SourceMode};
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
+use cadmpeg_ir::design::evaluation::{
+    CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+};
 use cadmpeg_ir::design::expr::{
     self, Expression, ExpressionDialect, ExpressionToken, Neutral, Node as ExprNode, UnaryOp,
 };
@@ -32,7 +34,7 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::parameter::{
     DimensionDisplay, ParameterDefinition, ParameterOwner, Tolerance,
 };
-use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::selection::{
     Anchor, BoundaryUse, Fragment, PickTarget, Picks, PrincipalEntity, Selection, SketchRegion,
     Unordered,
@@ -93,7 +95,11 @@ fn output_directory(test_name: &str) -> PathBuf {
 }
 
 fn set_parameter_sheet(ir: &mut cadmpeg_ir::CadIr) -> Dimension<Length> {
-    let height = design::push_length::<Length>(ir, "Parameters", "Height", 10.0);
+    set_parameter_sheet_of(ir, 10.0)
+}
+
+fn set_parameter_sheet_of(ir: &mut cadmpeg_ir::CadIr, millimetres: f64) -> Dimension<Length> {
+    let height = design::push_length::<Length>(ir, "Parameters", "Height", millimetres);
     let Dimension::Parameter(parameter_id) = &height else {
         panic!("a test parameter has an identity")
     };
@@ -1145,6 +1151,188 @@ fn bodies_are_written_without_each_unsupported_history() {
         targets: None,
     });
     expect_bodies_without_history(&two_bodies, "Cut needs one resolved target body");
+}
+
+/// A drafted pad of 10 mm, which has no `FreeCAD` form, and a pocket in it
+/// whose depth a parameter drives. The document stores the cube that the pad
+/// makes.
+fn pocket_in_a_stored_pad() -> cadmpeg_ir::CadIr {
+    let mut ir = design::cube();
+    let depth = set_parameter_sheet_of(&mut ir, 5.0);
+    add_rectangle(&mut ir, "Sketch", 0.0, 10.0, 10.0);
+    add_pad(
+        &mut ir,
+        "Pad",
+        "Sketch",
+        Dimension::Literal(Length::new(10.0).unwrap()),
+    );
+    design::extrude(&mut ir, "Pad").draft = Some(ExtrudeDraft {
+        end: None,
+        start: None,
+        neutral: None,
+        holes: None,
+    });
+    store_cube_after(&mut ir, "Pad", EvaluationStatus::Current);
+    design::push_sketch(
+        &mut ir,
+        "Sketch001",
+        frame_at_z(10.0),
+        vec![design::circle([6.0, 5.0], 2.0)],
+    );
+    add_pocket(&mut ir, Some(design::feature_id("Pad")));
+    let Some(Span::Between { end, .. }) = &mut design::extrude(&mut ir, "Pocket").span else {
+        panic!("test pocket has a blind span")
+    };
+    **end = Limit::Amount(depth);
+    ir
+}
+
+/// Stores the geometry of the document as the state after `feature`.
+fn store_cube_after(ir: &mut cadmpeg_ir::CadIr, feature: &str, status: EvaluationStatus) {
+    let records = ir.geometry.clone();
+    ir.design.evaluations.push(Evaluation {
+        id: format!("synthetic:test:evaluation#{feature}")
+            .try_into()
+            .expect("an id"),
+        scope: ir.design.scopes[0].definition.clone(),
+        configuration: None,
+        of: Evaluated::State(Position::After(Member::Feature(design::feature_id(
+            feature,
+        )))),
+        status,
+        content: Some(StateContent {
+            base: StateBase::Empty,
+            delta: StateDelta {
+                records,
+                ..Default::default()
+            },
+        }),
+        native_ref: None,
+    });
+}
+
+#[test]
+fn features_behind_a_stored_state_stay_live() {
+    let ir = pocket_in_a_stored_pad();
+    let plan = FcstdCodec
+        .plan(EncodeInput::new(&ir, None))
+        .expect("the pocket is written over the stored pad");
+    let report = plan.report();
+    assert!(losses_of(report, "writer.history-omitted").is_empty());
+    let frozen = losses_of(report, "writer.history-frozen");
+    assert_eq!(frozen.len(), 1, "{frozen:?}");
+    assert!(
+        frozen[0].contains(design::feature_id("Pad").as_str()) && frozen[0].contains("draft"),
+        "{frozen:?}"
+    );
+    assert!(
+        !frozen[0].contains(design::feature_id("Pocket").as_str()),
+        "{frozen:?}"
+    );
+    let lowering = report.lowering().expect("a row per feature");
+    let outcome = |key: &str| {
+        lowering
+            .features
+            .iter()
+            .find(|row| row.source_feature == design::feature_id(key))
+            .map(|row| row.outcome.clone())
+            .expect("a row")
+    };
+    assert_ne!(outcome("Pocket"), LoweringOutcome::Omitted);
+    assert_ne!(outcome("Sketch001"), LoweringOutcome::Omitted);
+    assert_eq!(lowering.freeze_boundaries.len(), 1);
+
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).expect("write the document");
+    let xml = xml_text(&bytes);
+    let document = roxmltree::Document::parse(&xml).unwrap();
+    let types: Vec<_> = document
+        .descendants()
+        .filter(|node| node.has_tag_name("Object"))
+        .filter_map(|node| node.attribute("type"))
+        .collect();
+    for (kind, count) in [
+        ("Part::Feature", 1),
+        ("PartDesign::FeatureBase", 1),
+        ("PartDesign::Body", 1),
+        ("PartDesign::Pocket", 1),
+        ("PartDesign::Pad", 0),
+    ] {
+        assert_eq!(
+            types.iter().filter(|held| **held == kind).count(),
+            count,
+            "{kind}: {types:?}"
+        );
+    }
+    let bases: Vec<_> = document
+        .descendants()
+        .filter(|node| node.attribute("name") == Some("BaseFeature"))
+        .filter(|node| node.has_tag_name("Property"))
+        .map(|node| {
+            (
+                object_name(node).unwrap(),
+                node.first_element_child().unwrap().attribute("value"),
+            )
+        })
+        .collect();
+    assert!(bases.contains(&("BaseFeature", Some("StoredGeometry"))));
+    assert!(bases.contains(&("Body", Some("StoredGeometry"))));
+    assert!(
+        bases.contains(&("Pocket", Some("BaseFeature"))),
+        "{bases:?}"
+    );
+}
+
+#[test]
+fn a_state_that_stands_for_nothing_does_not_carry_a_history() {
+    let mut stale = pocket_in_a_stored_pad();
+    stale.design.evaluations[0].status = EvaluationStatus::Stale;
+    expect_bodies_without_history(&stale, "stale state");
+
+    let mut last = pocket_in_a_stored_pad();
+    last.design.evaluations.clear();
+    store_cube_after(&mut last, "Pocket", EvaluationStatus::Current);
+    expect_bodies_without_history(&last, "no feature is left behind the state");
+}
+
+#[test]
+fn parametric_live_stored_base_rebuilds_and_takes_parameter_edits() {
+    let Some(cli) = freecad_cli_path().expect("valid FreeCAD CLI selection") else {
+        return;
+    };
+    let archive = output_directory("stored-base").join("stored-base.FCStd");
+    fs::write(&archive, encoded(&pocket_in_a_stored_pad())).expect("write the archive");
+    let shape = |depth: f64| {
+        let hole = std::f64::consts::PI * 4.0 * depth;
+        let volume = 1000.0 - hole;
+        cadmpeg_core::json!({"Body": {
+            "solids": 1,
+            "faces": 8,
+            "volume": volume,
+            "bounds": [0.0, 0.0, 0.0, 10.0, 10.0, 10.0],
+            "center_of_mass": [
+                (5000.0 - hole * 6.0) / volume,
+                5.0,
+                (5000.0 - hole * (10.0 - depth / 2.0)) / volume
+            ]
+        }})
+    };
+    let expectations = cadmpeg_core::json!({
+        "stored": ["StoredGeometry"],
+        "dependencies": {"Body": ["StoredGeometry", "BaseFeature"]},
+        "shapes": shape(5.0),
+        "edit": {
+            "sheet": "Parameters",
+            "alias": "p_1",
+            "before": "=5 mm",
+            "value": "=8 mm",
+            "dependent_object": "Pocket",
+            "dependent_property": "Length",
+            "dependent_expression": "Parameters.p_1",
+            "after": {"shapes": shape(8.0)}
+        }
+    });
+    assert_verifier_success(&run_verifier(&cli, &archive, &expectations));
 }
 
 fn single_profile() -> cadmpeg_ir::CadIr {

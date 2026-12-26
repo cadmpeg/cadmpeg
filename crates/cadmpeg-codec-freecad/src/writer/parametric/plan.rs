@@ -30,6 +30,20 @@ pub(super) struct Plan<'a> {
     pub(super) steps: Vec<Step<'a>>,
 }
 
+/// Why a history has no `FreeCAD` form.
+pub(super) struct Refused {
+    /// The place of the refused feature in the timeline, or `None` where the
+    /// history as a whole has no form.
+    pub(super) at: Option<usize>,
+    pub(super) error: CodecError,
+}
+
+impl From<CodecError> for Refused {
+    fn from(error: CodecError) -> Self {
+        Self { at: None, error }
+    }
+}
+
 pub(super) struct Step<'a> {
     pub(super) sketch_feature: &'a Feature,
     pub(super) sketch_label: Option<&'a str>,
@@ -94,8 +108,8 @@ fn scope(ir: &CadIr) -> Result<&DesignScope, CodecError> {
     Ok(scope)
 }
 
-struct Entry<'a> {
-    feature: &'a Feature,
+pub(super) struct Entry<'a> {
+    pub(super) feature: &'a Feature,
     body: Option<&'a ContainerId>,
 }
 
@@ -226,7 +240,33 @@ fn selection_metadata<O: MemberOrder>(selection: &Selection<O>) -> bool {
         || matches!(&selection.picks, Picks::Named(picks) if picks.as_slice().iter().any(|pick| pick.native.is_some() || pick.resolved.is_some() || pick.witness.is_some()))
 }
 
-pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Plan<'a>, CodecError> {
+/// The features of the one scope of `ir` in the order in which they build it.
+pub(super) fn timeline(ir: &CadIr) -> Result<(&DesignScope, Vec<Entry<'_>>), CodecError> {
+    let Records {
+        containers,
+        features,
+        ..
+    } = Records::read(ir)?;
+    let scope = scope(ir)?;
+    let parameters = Parameters::lower(&ir.design.parameters, &scope.definition, &mut Vec::new())?;
+    let order = history(
+        ir,
+        scope,
+        &containers,
+        &features,
+        &parameters,
+        &mut Vec::new(),
+    )?;
+    Ok((scope, order))
+}
+
+/// Lowers the history of `ir`. Stored geometry of one body replaces the first
+/// `stored` features.
+pub(super) fn lower<'a>(
+    ir: &'a CadIr,
+    stored: usize,
+    losses: &mut Vec<LossNote>,
+) -> Result<Plan<'a>, Refused> {
     let Records {
         containers,
         features,
@@ -240,98 +280,117 @@ pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Pla
     let mut lineage = Bodies::default();
     let mut steps = Vec::new();
     let mut sheet = None;
-    for Entry { feature, body } in order {
+    for (at, Entry { feature, body }) in order.into_iter().enumerate() {
         let id = &feature.id;
-        let refuse = |reason: &str| unsupported(format!("feature {id}: {reason}"));
-        if !matches!(feature.suppressed, None | Some(Dimension::Literal(false))) {
-            return Err(refuse("suppressed or conditional feature"));
-        }
-        if feature
-            .component
-            .as_ref()
-            .is_some_and(|c| c != &scope.definition)
-            || feature
-                .beside_operation(&feature.definition)
-                .any(|beside| match beside {
-                    BesideOperation::Unstated
-                    | BesideOperation::Placement
-                    | BesideOperation::DrivenBy
-                    | BesideOperation::Assembly => true,
-                    BesideOperation::FuzzyTolerance(tolerance) => {
-                        *tolerance != FuzzyTolerance::KernelDefault
-                    }
-                    BesideOperation::Refine(_) => false,
-                })
-        {
-            return Err(refuse(
-                "unresolved operands, placement, assembly context or custom tolerance",
-            ));
-        }
-        omitted_fields(
-            losses,
-            id.as_str(),
-            &[
-                (feature.native_ref.is_some(), "feature native reference"),
-                (feature.component.is_some(), "explicit component ownership"),
-                (
-                    feature.definition.fuzzy_tolerance.is_some(),
-                    "explicit kernel tolerance setting",
-                ),
-                (
-                    feature.definition.refine.is_some()
-                        && !matches!(feature.definition.operation, FeatureOperation::Extrude(_)),
-                    "refine setting",
-                ),
-            ],
-        );
-        match &feature.definition.operation {
-            FeatureOperation::Sketch(sketch) => {
-                if sketches.get(sketch).is_none_or(|(s, _)| &s.owner != id)
-                    || available.insert(sketch, (body, feature)).is_some()
-                {
-                    return Err(refuse("unresolved sketch or conflicting owner"));
+        if at < stored {
+            match &feature.definition.operation {
+                FeatureOperation::Sketch(sketch) => {
+                    available.insert(sketch, (body, feature));
+                    continue;
+                }
+                FeatureOperation::Spreadsheet(_) => {}
+                _ => {
+                    lineage.hold(id, body);
+                    continue;
                 }
             }
-            FeatureOperation::Extrude(extrude) => {
-                let context = |error: CodecError| match error {
-                    CodecError::NotImplemented(reason) => refuse(&reason),
-                    other => other,
-                };
-                let boundary;
-                let (profile, region) = match features::profile(extrude).map_err(context)? {
-                    PickTarget::Sketch(id) => (id, None),
-                    PickTarget::SketchRegion { sketch, region } => (sketch, Some(region)),
-                    PickTarget::SketchLoopRegion {
-                        sketch,
-                        outer,
-                        holes,
-                    } => {
-                        let (source, _) = sketches
-                            .get(sketch)
-                            .ok_or_else(|| refuse("missing profile sketch"))?;
-                        boundary = source.loop_region(*outer, holes).map_err(refuse)?;
-                        (sketch, Some(&boundary))
+        }
+        let mut lower_feature = || -> Result<(), CodecError> {
+            let refuse = |reason: &str| unsupported(format!("feature {id}: {reason}"));
+            if !matches!(feature.suppressed, None | Some(Dimension::Literal(false))) {
+                return Err(refuse("suppressed or conditional feature"));
+            }
+            if feature
+                .component
+                .as_ref()
+                .is_some_and(|c| c != &scope.definition)
+                || feature
+                    .beside_operation(&feature.definition)
+                    .any(|beside| match beside {
+                        BesideOperation::Unstated
+                        | BesideOperation::Placement
+                        | BesideOperation::DrivenBy
+                        | BesideOperation::Assembly => true,
+                        BesideOperation::FuzzyTolerance(tolerance) => {
+                            *tolerance != FuzzyTolerance::KernelDefault
+                        }
+                        BesideOperation::Refine(_) => false,
+                    })
+            {
+                return Err(refuse(
+                    "unresolved operands, placement, assembly context or custom tolerance",
+                ));
+            }
+            omitted_fields(
+                losses,
+                id.as_str(),
+                &[
+                    (feature.native_ref.is_some(), "feature native reference"),
+                    (feature.component.is_some(), "explicit component ownership"),
+                    (
+                        feature.definition.fuzzy_tolerance.is_some(),
+                        "explicit kernel tolerance setting",
+                    ),
+                    (
+                        feature.definition.refine.is_some()
+                            && !matches!(
+                                feature.definition.operation,
+                                FeatureOperation::Extrude(_)
+                            ),
+                        "refine setting",
+                    ),
+                ],
+            );
+            match &feature.definition.operation {
+                FeatureOperation::Sketch(sketch) => {
+                    if sketches.get(sketch).is_none_or(|(s, _)| &s.owner != id)
+                        || available.insert(sketch, (body, feature)).is_some()
+                    {
+                        return Err(refuse("unresolved sketch or conflicting owner"));
                     }
-                    _ => return Err(refuse("Extrude requires a sketch or sketch region")),
-                };
-                let Some((owner, sketch_feature)) = available.remove(profile) else {
-                    return Err(refuse("missing, shared or out-of-order profile sketch"));
-                };
-                let (source, members) = sketches
-                    .remove(profile)
-                    .ok_or_else(|| refuse("missing profile sketch"))?;
-                let (index, sweep) = lineage
-                    .lower(id, body, extrude, source.plane.normal(), &parameters)
-                    .map_err(context)?;
-                let sketch_label = source.name.as_deref().or(sketch_feature.name.as_deref());
-                if sketch_feature.name.is_some() && sketch_label != sketch_feature.name.as_deref() {
-                    dropped(
-                        losses,
-                        sketch_feature.id.as_str(),
-                        "feature name replaced by sketch name",
-                    );
                 }
-                omitted_fields(
+                FeatureOperation::Extrude(extrude) => {
+                    let context = |error: CodecError| match error {
+                        CodecError::NotImplemented(reason) => refuse(&reason),
+                        other => other,
+                    };
+                    let boundary;
+                    let (profile, region) = match features::profile(extrude).map_err(context)? {
+                        PickTarget::Sketch(id) => (id, None),
+                        PickTarget::SketchRegion { sketch, region } => (sketch, Some(region)),
+                        PickTarget::SketchLoopRegion {
+                            sketch,
+                            outer,
+                            holes,
+                        } => {
+                            let (source, _) = sketches
+                                .get(sketch)
+                                .ok_or_else(|| refuse("missing profile sketch"))?;
+                            boundary = source.loop_region(*outer, holes).map_err(refuse)?;
+                            (sketch, Some(&boundary))
+                        }
+                        _ => return Err(refuse("Extrude requires a sketch or sketch region")),
+                    };
+                    let Some((owner, sketch_feature)) = available.remove(profile) else {
+                        return Err(refuse("missing, shared or out-of-order profile sketch"));
+                    };
+                    let (source, members) = sketches
+                        .remove(profile)
+                        .ok_or_else(|| refuse("missing profile sketch"))?;
+                    let (index, sweep) = lineage
+                        .lower(id, body, extrude, source.plane.normal(), &parameters)
+                        .map_err(context)?;
+                    let sketch_label = source.name.as_deref().or(sketch_feature.name.as_deref());
+                    if sketch_feature.name.is_some()
+                        && sketch_label != sketch_feature.name.as_deref()
+                    {
+                        dropped(
+                            losses,
+                            sketch_feature.id.as_str(),
+                            "feature name replaced by sketch name",
+                        );
+                    }
+                    omitted_fields(
                     losses,
                     id.as_str(),
                     &[
@@ -361,60 +420,80 @@ pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Pla
                         ),
                     ],
                 );
-                let sketch = sketch::lower(ir, source, members, region, &parameters, owner, losses)
-                    .map_err(context)?;
-                steps.push(Step {
-                    body: index,
-                    sketch,
-                    sweep,
-                    sketch_feature,
-                    sketch_label,
-                    feature,
-                });
-            }
-            FeatureOperation::Spreadsheet(sheet_id) => {
-                let [record] = design.spreadsheets.as_slice() else {
-                    return Err(refuse("expected one parameter spreadsheet"));
-                };
-                let owner = ParameterOwner::Feature(id.clone());
-                let owned: BTreeSet<_> = design
-                    .parameters
-                    .iter()
-                    .filter(|p| p.owner.as_ref() == Some(&owner))
-                    .map(|p| &p.id)
-                    .collect();
-                if sheet.is_some()
-                    || &record.id != sheet_id
-                    || record.cells().is_empty()
-                    || record
-                        .cells()
-                        .iter()
-                        .any(|cell| !owned.contains(&cell.parameter))
-                {
-                    return Err(refuse("unresolved spreadsheet or cell"));
+                    let sketch =
+                        sketch::lower(ir, source, members, region, &parameters, owner, losses)
+                            .map_err(context)?;
+                    steps.push(Step {
+                        body: index,
+                        sketch,
+                        sweep,
+                        sketch_feature,
+                        sketch_label,
+                        feature,
+                    });
                 }
-                parameters.report_sheet(record, losses);
-                sheet = Some(feature);
+                FeatureOperation::Spreadsheet(sheet_id) => {
+                    let [record] = design.spreadsheets.as_slice() else {
+                        return Err(refuse("expected one parameter spreadsheet"));
+                    };
+                    let owner = ParameterOwner::Feature(id.clone());
+                    let owned: BTreeSet<_> = design
+                        .parameters
+                        .iter()
+                        .filter(|p| p.owner.as_ref() == Some(&owner))
+                        .map(|p| &p.id)
+                        .collect();
+                    if sheet.is_some()
+                        || &record.id != sheet_id
+                        || record.cells().is_empty()
+                        || record
+                            .cells()
+                            .iter()
+                            .any(|cell| !owned.contains(&cell.parameter))
+                    {
+                        return Err(refuse("unresolved spreadsheet or cell"));
+                    }
+                    parameters.report_sheet(record, losses);
+                    sheet = Some(feature);
+                }
+                operation => {
+                    let kind = match operation {
+                        FeatureOperation::Native { kind, .. } => kind.to_string(),
+                        FeatureOperation::Unresolved { family, .. } => {
+                            format!("unresolved {family:?}")
+                        }
+                        other => format!("{other:?}")
+                            .split(['(', '{', ' '])
+                            .next()
+                            .unwrap_or("operation")
+                            .to_owned(),
+                    };
+                    return Err(refuse(&format!("unsupported {kind}")));
+                }
             }
-            operation => {
-                let kind = match operation {
-                    FeatureOperation::Native { kind, .. } => kind.to_string(),
-                    FeatureOperation::Unresolved { family, .. } => format!("unresolved {family:?}"),
-                    other => format!("{other:?}")
-                        .split(['(', '{', ' '])
-                        .next()
-                        .unwrap_or("operation")
-                        .to_owned(),
-                };
-                return Err(refuse(&format!("unsupported {kind}")));
+            Ok(())
+        };
+        lower_feature().map_err(|error| Refused {
+            at: Some(at),
+            error,
+        })?;
+    }
+    if stored > 0 {
+        for (sketch, (_, owner)) in available {
+            if sketches.remove(sketch).is_some() {
+                dropped(
+                    losses,
+                    owner.id.as_str(),
+                    "sketch of features that stored geometry replaces",
+                );
             }
         }
     }
     if let Some(id) = sketches.keys().next() {
-        return Err(unsupported(format!("sketch {id} has no sweep")));
+        return Err(unsupported(format!("sketch {id} has no sweep")).into());
     }
     if sheet.is_none() && !design.spreadsheets.is_empty() {
-        return Err(unsupported("spreadsheet outside the history"));
+        return Err(unsupported("spreadsheet outside the history").into());
     }
     let current: BTreeSet<_> = scope
         .current
@@ -428,10 +507,10 @@ pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Pla
             .iter()
             .any(|id| !current.contains(id))
     {
-        return Err(unsupported("body without a resolved history result"));
+        return Err(unsupported("body without a resolved history result").into());
     }
-    if steps.is_empty() && parameters.is_empty() {
-        return Err(unsupported("empty construction history"));
+    if steps.is_empty() && (parameters.is_empty() || stored > 0) {
+        return Err(unsupported("empty construction history").into());
     }
     dropped(
         losses,
