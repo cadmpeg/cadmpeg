@@ -410,20 +410,24 @@ pub(crate) struct PreparedScope {
 impl PreparedScope {
     fn projected(
         projection: PreparedScopeProjection,
-        _scope_index: Option<Arc<ScopeCurrentIndex>>,
+        scope_index: Option<Arc<ScopeCurrentIndex>>,
     ) -> Self {
+        #[cfg(not(test))]
+        drop(scope_index);
         Self {
             outcome: PreparedOutcome::Projected(projection),
             #[cfg(test)]
-            scope_index: _scope_index,
+            scope_index: scope_index,
         }
     }
 
-    fn unread(loss: LossNote, _scope_index: Option<Arc<ScopeCurrentIndex>>) -> Self {
+    fn unread(loss: LossNote, scope_index: Option<Arc<ScopeCurrentIndex>>) -> Self {
+        #[cfg(not(test))]
+        drop(scope_index);
         Self {
             outcome: PreparedOutcome::Unread(loss),
             #[cfg(test)]
-            scope_index: _scope_index,
+            scope_index: scope_index,
         }
     }
 
