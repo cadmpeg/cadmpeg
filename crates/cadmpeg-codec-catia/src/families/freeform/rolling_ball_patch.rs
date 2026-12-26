@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded polynomial approximation of a native rolling-ball face carrier.
 
-use super::bezier::{quintic_poles, segment_knots, BezierPatch};
+use super::bezier::{quintic_poles, segment_knots};
 use super::interval_parameter;
 use super::parameter_cache::memoize;
 
@@ -9,7 +9,7 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::nurbs::bezier::value;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::index::ModelIndex;
@@ -17,9 +17,6 @@ use cadmpeg_ir::math::Point3;
 
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
 
-const HOLDOUT_STEPS: u8 = 20;
-// resource-cap: MAX_FIT_ERROR_MM = N
-const MAX_FIT_ERROR_MM: f64 = 0.001;
 const LOOP_CLOSURE_MM: f64 = 0.001;
 const LOOP_ORIENTATION_SAMPLES: usize = 40;
 const MIN_LOOP_UV_AREA: f64 = 1.0e-10;
@@ -132,48 +129,6 @@ fn chart_v(value: f64, bounds: Option<[f64; 2]>) -> Option<f64> {
         return None;
     }
     Some(value.clamp(lower, upper))
-}
-
-pub(super) fn fit(
-    ir: &CadIr,
-    carrier: &SurfaceGeometry,
-    u_range: [f64; 2],
-    v_range: [f64; 2],
-) -> Option<NurbsSurface> {
-    if !u_range
-        .iter()
-        .chain(v_range.iter())
-        .all(|value| value.is_finite())
-        || u_range[0] >= u_range[1]
-        || v_range[0] >= v_range[1]
-    {
-        return None;
-    }
-    let evaluate = &surface_evaluator(ir, carrier);
-    let row = |step: u8, steps: u8| {
-        let u = interval_parameter(u_range, f64::from(step) / f64::from(steps));
-        move |v| evaluate(u, v).map(Point3::from)
-    };
-    let rows = [row(0, 3), row(1, 3), row(2, 3), row(3, 3)];
-    let patch = BezierPatch::through(&rows, v_range, quintic_poles)?;
-    for i in 0..=HOLDOUT_STEPS {
-        let row = row(i, HOLDOUT_STEPS);
-        for j in 0..=HOLDOUT_STEPS {
-            let [s, t] = [i, j].map(|step| f64::from(step) / f64::from(HOLDOUT_STEPS));
-            let error = row(interval_parameter(v_range, t))?.distance(patch.point(s, t));
-            if !error.is_finite() || error > MAX_FIT_ERROR_MM {
-                return None;
-            }
-        }
-    }
-    let rows = patch.0.map(|row| row.map(Point3::from).to_vec()).to_vec();
-    NurbsSurface::new(
-        NurbsSurfaceAxis::new(3, segment_knots(&u_range, 3), false),
-        NurbsSurfaceAxis::new(5, segment_knots(&v_range, 5), false),
-        NurbsPoleGrid::Polynomial { rows },
-        false,
-    )
-    .ok()
 }
 
 pub(super) fn fit_edge(

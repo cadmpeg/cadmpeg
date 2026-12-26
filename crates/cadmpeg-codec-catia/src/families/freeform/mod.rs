@@ -2221,9 +2221,10 @@ fn append_a5_rolling_ball_pools(
                 Some([0.0, 1.0]),
                 refusal,
             ) {
-                if let Some(patch) =
-                    rolling_ball_patch::fit(ir, carrier, closed.u_range, closed.v_range)
-                {
+                let chart = [closed.u_range, closed.v_range];
+                if let Some(patch) = jet.definition().and_then(|definition| {
+                    owned_patch::surface_fit::rolling(&definition, false, chart)
+                }) {
                     if let [Some(first), Some(second)] = closed.edges.each_ref().map(|edge| {
                         rolling_ball_patch::fit_edge(ir, carrier, edge, Some([0.0, 1.0]))
                     }) {
