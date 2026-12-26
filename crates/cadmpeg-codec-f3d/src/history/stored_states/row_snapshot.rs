@@ -1158,6 +1158,7 @@ impl SlotRevisionTree {
                     if let Some(next_bytes) = res.bytes().checked_add(delta_bytes) {
                         let target = next_bytes.min(cap);
                         if target > res.bytes() {
+                            // discarded-value: best-effort memory reservation growth; mutation does not depend on ledger acceptance
                             let _ = res.resize(target);
                         }
                     }
