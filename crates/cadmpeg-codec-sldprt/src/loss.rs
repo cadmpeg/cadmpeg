@@ -2025,6 +2025,7 @@ mod tests {
                 "sketch.text-dropped",
                 "sketch.point-coordinates-subnormal",
                 "sketch.relation-point-place-unsettled",
+                "sketch.relation-line-unplaced",
                 "sketch.plane-binding-assumed",
                 "sketch.reuse-contours-assumed",
                 "sketch.point-record-index-basis-assumed",

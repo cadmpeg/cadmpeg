@@ -10,6 +10,7 @@ use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
 use crate::test_support::records::history_feature;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_test_support::bytes::push_fields;
 
 fn matrix_rows(x: f64, normal: [f64; 3], rows: [[f64; 3]; 3]) -> [u8; matrix_plane::LEN] {
     let mut frame = [0; matrix_plane::LEN];
@@ -97,7 +98,7 @@ fn plane_of(lanes: &[FeatureInputLane], active: Option<usize>) -> Plane {
 
 fn ambiguous_tagged_plane() -> Vec<u8> {
     let (mut payload, _) = tagged_plane_object(0x816d, &matrix_only(0.0125));
-    payload.extend([0xaa; 16]);
+    push_fields(&mut payload, "00*24 f64:1.0 aa*16");
     payload.extend_from_slice(&matrix_only(0.5));
     payload.extend([0xaa; 16]);
     payload
@@ -221,7 +222,7 @@ fn a_plane_takes_the_frame_of_the_active_configuration() {
 
 fn ambiguous_plane_with(frame: &[u8]) -> Vec<u8> {
     let (mut payload, _) = tagged_plane_object(0x816d, frame);
-    payload.extend([0xaa; 40]);
+    push_fields(&mut payload, "00*24 f64:1.0 aa*8");
     payload.extend_from_slice(&matrix_only(0.5));
     payload.extend([0xaa; 16]);
     payload

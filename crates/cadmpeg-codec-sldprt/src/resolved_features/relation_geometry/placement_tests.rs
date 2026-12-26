@@ -377,6 +377,7 @@ fn a_spatial_distance_that_cannot_draw_its_line_draws_no_point() {
     .collect();
     let mut lane = solver_line_lane(FeatureInputRelationFamily::PointLineDistance, markers);
     lane.native_payload = payload.into();
+    lane.relation_instances[0].id = "synthetic:test:id#relation".into();
     let distance = dimension(ParameterValue::Length(Length::new(3.0).unwrap()));
     let owned = SpatialSketchEntity::new(
         mint::<SpatialSketchEntityId>("synthetic:test:id#owned-line"),

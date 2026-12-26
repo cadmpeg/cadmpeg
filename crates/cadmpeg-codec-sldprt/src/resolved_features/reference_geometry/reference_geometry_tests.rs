@@ -284,6 +284,7 @@ fn ambiguous_reference_plane_frame_encodings_are_withheld() {
             (97, -1.0),
             (105, 0.0),
             (113, 0.0),
+            (145, 1.0),
         ],
     );
     payload[matrix + 48] = 1;

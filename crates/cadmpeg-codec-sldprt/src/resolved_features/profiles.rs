@@ -5043,7 +5043,7 @@ mod detached_legacy_sketch_tests {
             let offset = constructed_reference_plane_matrix_frame::BASIS_MATRIX + index * 8;
             payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
         }
-        payload.extend(4u16.to_le_bytes());
+        push_fields(&mut payload, "00*24 f64:1.0 u16:4");
         for address in [3u32, 2, 1, 4] {
             payload.extend(address.to_le_bytes());
         }

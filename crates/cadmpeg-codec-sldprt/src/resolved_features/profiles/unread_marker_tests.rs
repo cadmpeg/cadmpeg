@@ -378,7 +378,7 @@ fn rectangle_side_record(start: u16, end: u16) -> Vec<u8> {
 }
 
 #[test]
-fn a_rectangle_corner_outside_the_coordinate_range_leaves_out_only_the_rectangle() {
+fn a_rectangle_corner_outside_the_coordinate_range_leaves_out_only_the_sides_that_reach_it() {
     const POINTS: u64 = 200;
     const SIDES: usize = 300;
     let drawn = |far: f64| {
@@ -438,7 +438,7 @@ fn a_rectangle_corner_outside_the_coordinate_range_leaves_out_only_the_rectangle
     };
 
     assert_eq!(drawn(0.01), (4, false));
-    assert_eq!(drawn(1.0e8), (0, true));
+    assert_eq!(drawn(1.0e8), (1, true));
 }
 
 #[test]
