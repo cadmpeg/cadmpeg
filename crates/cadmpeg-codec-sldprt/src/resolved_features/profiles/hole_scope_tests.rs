@@ -1,4 +1,25 @@
 use super::ExactProfiles;
+use crate::carchive::reader::{WalkedEntity, WalkedFaceHop};
+
+/// The number of the feature that makes the face that names `body`.
+fn producer(body: &WalkedEntity) -> u32 {
+    match body {
+        WalkedEntity::Body(Some(list)) => list[1],
+        WalkedEntity::BodyBy(hop) => hop.fid,
+        other => panic!("a body, got {other:?}"),
+    }
+}
+
+/// A body by a face of the feature `producer` that has no list.
+fn unlisted(producer: u32) -> WalkedEntity {
+    WalkedEntity::BodyBy(Box::new(WalkedFaceHop {
+        class: "moDerivedSurfIdRep_c".to_owned(),
+        fid: producer,
+        ts: 7,
+        own: Vec::new(),
+        wraps: None,
+    }))
+}
 
 fn reference(start: usize, fid: u32) -> crate::carchive::reader::WalkedFaceReference {
     crate::carchive::reader::WalkedFaceReference {
@@ -57,8 +78,6 @@ fn a_span_gives_the_one_face_of_this_part_that_its_references_name() {
 
 #[test]
 fn a_span_gives_the_first_run_of_its_bodies() {
-    use crate::carchive::reader::WalkedEntity;
-
     let body = |producer: u32| Some(WalkedEntity::Body(Some(vec![81, producer, 7, 0])));
     let mut exact = ExactProfiles::default();
     exact.insert_entities(
@@ -73,14 +92,18 @@ fn a_span_gives_the_first_run_of_its_bodies() {
             (60, body(8)),
             (120, body(9)),
             (130, Some(WalkedEntity::Body(None))),
+            (210, body(3)),
+            (220, Some(unlisted(4))),
         ],
     );
     let producers = |span: std::ops::Range<usize>| {
         let bodies = exact.bodies("lane", &span)?;
-        Some(bodies.iter().map(|list| list[1]).collect::<Vec<_>>())
+        Some(bodies.into_iter().map(producer).collect::<Vec<_>>())
     };
     assert_eq!(producers(10..100), Some(vec![5, 6]));
     assert_eq!(producers(50..100), Some(vec![8]));
+    // A face without a list names its body by its feature.
+    assert_eq!(producers(200..300), Some(vec![3, 4]));
     assert_eq!(producers(10..29), None);
     assert_eq!(producers(100..200), None);
 
