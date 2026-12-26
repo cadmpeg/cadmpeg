@@ -721,7 +721,7 @@ sweep.
 | 3 | Radius of a rounded corner. For a circle, `x` of a vector from the centre to a point of the circle. |
 | 4 | Not `0` for an arc. For a circle, `y` of that vector. |
 | 9 | Bulge of the edge that ends at the point: the height of the arc over the length of its chord. It is positive where the arc lies to the left of the chord, so the arc turns clockwise. |
-| 10 | Code of the point. The first point of a construction line has `4` in a modern and `2` in a legacy scene. The first point of a construction circle has `1`. |
+| 10 | Code of the point. The first point of a construction line has `4` in a modern and `2` in a legacy scene. In a legacy scene, the first point of a construction circle has `1` and of a profile circle `0`. In a modern scene, the first point of a profile circle has `1`. |
 
 After the table come a `u32` edge count `n` and the edges. The curve has the
 points `0` to `n`; the arrays can hold more elements, which have no meaning. The
