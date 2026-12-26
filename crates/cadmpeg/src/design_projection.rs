@@ -25,6 +25,7 @@ use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, Parameter
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
+use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
 use cadmpeg_ir::ids::{AttributeId, ProductDefinitionId};
 use cadmpeg_ir::CadIr;
@@ -271,17 +272,22 @@ fn first_by_id<'a, I: Eq + std::hash::Hash, T>(
     index
 }
 
+/// The position as `start:<container>` or `after:<member>`.
+pub(crate) fn position_text(position: &Position) -> String {
+    match position {
+        Position::Start(id) => format!("start:{id}"),
+        Position::After(Member::Feature(id)) => format!("after:{id}"),
+        Position::After(Member::Container(id)) => format!("after:{id}"),
+    }
+}
+
 pub(crate) fn definition_name(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
     let definition = ir
         .model
         .product_definitions
         .iter()
         .find(|definition| &definition.id == id)?;
-    [&definition.label, &definition.source_name]
-        .into_iter()
-        .flatten()
-        .find(|name| !name.trim().is_empty())
-        .cloned()
+    definition.name().map(str::to_owned)
 }
 
 fn parameter_names(owners: &DesignIndex<'_>, record: &DesignParameter) -> Vec<String> {

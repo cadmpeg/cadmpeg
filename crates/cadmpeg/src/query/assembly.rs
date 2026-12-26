@@ -94,10 +94,6 @@ fn render(ir: &CadIr, args: &AssemblyArgs) -> Result<()> {
         .map(|request| select_configuration(ir, "--config", request, scope.as_ref()))
         .transpose()
         .map_err(anyhow::Error::msg)?;
-    let roots = match scope {
-        Some(scope) => vec![scope],
-        None => roots(ir),
-    };
     let mut definitions = BTreeMap::new();
     let mut owners = BTreeMap::new();
     for definition in &ir.model.product_definitions {
@@ -121,8 +117,13 @@ fn render(ir: &CadIr, args: &AssemblyArgs) -> Result<()> {
         rolled_back: ir.rolled_back_occurrences(),
         rows: Vec::new(),
     };
-    for root in &roots {
-        walk.definition(root, &[], &mut BTreeSet::new())?;
+    match &scope {
+        Some(scope) => walk.definition(scope)?,
+        None => {
+            for root in walk.roots() {
+                walk.definition(root)?;
+            }
+        }
     }
     let table = if args.bom {
         bom_table(&walk.rows)?
@@ -130,6 +131,20 @@ fn render(ir: &CadIr, args: &AssemblyArgs) -> Result<()> {
         instance_table(walk.rows)
     };
     semantic::emit(args.json, &table)
+}
+
+// resource-cap: MAX_ASSEMBLY_ROWS = N
+const MAX_ASSEMBLY_ROWS: usize = 1 << 20;
+
+/// Components that repeat at each level multiply the paths, so a small
+/// document can hold more of them than a table can.
+fn admit_row(listed: usize) -> Result<()> {
+    anyhow::ensure!(
+        listed < MAX_ASSEMBLY_ROWS,
+        "the assembly has more than {MAX_ASSEMBLY_ROWS} placed occurrences; \
+         pass --scope to list one product definition"
+    );
+    Ok(())
 }
 
 struct Instance {
@@ -155,81 +170,86 @@ struct Walk<'a> {
     rows: Vec<Instance>,
 }
 
-fn roots(ir: &CadIr) -> Vec<ProductDefinitionId> {
-    let mut used: BTreeSet<&ProductDefinitionId> = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| &occurrence.prototype)
-        .collect();
-    let overrides = ir
-        .design
-        .configurations
-        .iter()
-        .map(|configuration| &configuration.overrides)
-        .chain(
-            ir.design
-                .arrangements
-                .iter()
-                .map(|arrangement| &arrangement.overrides),
-        );
-    for overrides in overrides {
-        used.extend(
-            overrides
-                .occurrences
-                .values()
-                .filter_map(|entry| entry.prototype.as_ref()),
-        );
-    }
-    let mut ids: Vec<_> = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| !used.contains(&definition.id))
-        .map(|definition| definition.id.clone())
-        .collect();
-    ids.sort();
-    if !ids.is_empty() {
-        return ids;
-    }
-    let mut owners: Vec<_> = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| !definition.occurrences.is_empty())
-        .map(|definition| definition.id.clone())
-        .collect();
-    owners.sort();
-    owners.truncate(1);
-    owners
-}
-
-impl Walk<'_> {
-    fn definition(
-        &mut self,
-        id: &ProductDefinitionId,
-        ancestors: &[OccurrenceId],
-        seen: &mut BTreeSet<ProductDefinitionId>,
-    ) -> Result<()> {
-        if !seen.insert(id.clone()) {
-            return Ok(());
+impl<'a> Walk<'a> {
+    /// The definitions that no other places, and one of each cycle that
+    /// none of them reaches.
+    fn roots(&self) -> Vec<&'a ProductDefinitionId> {
+        let mut placed: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for occurrence in &self.ir.model.occurrences {
+            placed
+                .entry(&occurrence.id)
+                .or_default()
+                .push(&occurrence.prototype);
         }
-        let listed = self
-            .definitions
-            .get(id)
-            .copied()
-            .map_or(&[][..], |d| d.occurrences.as_slice());
-        for occurrence in listed {
-            let mut path = ancestors.to_vec();
+        let design = &self.ir.design;
+        let overrides = design
+            .configurations
+            .iter()
+            .map(|configuration| &configuration.overrides)
+            .chain(
+                design
+                    .arrangements
+                    .iter()
+                    .map(|arrangement| &arrangement.overrides),
+            );
+        for (occurrence, entry) in overrides.flat_map(|overrides| &overrides.occurrences) {
+            placed
+                .entry(occurrence)
+                .or_default()
+                .extend(&entry.prototype);
+        }
+        // The ids that no id before them reaches.
+        let unreached = |ids: Vec<&'a ProductDefinitionId>| {
+            let mut reached = BTreeSet::new();
+            let mut heads = Vec::new();
+            for id in ids {
+                if !reached.insert(id) {
+                    continue;
+                }
+                heads.push(id);
+                let mut open = vec![id];
+                while let Some(next) = open.pop() {
+                    let listed = self.definitions.get(next).map(|d| &d.occurrences);
+                    let targets = listed.into_iter().flatten().filter_map(|id| placed.get(id));
+                    open.extend(targets.flatten().copied().filter(|id| reached.insert(*id)));
+                }
+            }
+            heads
+        };
+        let mut heads = unreached(self.definitions.keys().copied().collect());
+        // A later head can reach an earlier one, and never the reverse.
+        heads.reverse();
+        let mut roots = unreached(heads);
+        roots.sort();
+        roots
+    }
+
+    /// Adds the occurrences below `root` in order. An occurrence that places
+    /// a definition of its own path is the last of its path.
+    fn definition(&mut self, root: &ProductDefinitionId) -> Result<()> {
+        let mut path = Vec::new();
+        let mut open = vec![(root.clone(), 0)];
+        while let Some((id, next)) = open.last_mut() {
+            let listed = self.definitions.get(id).map(|d| &d.occurrences);
+            let Some(occurrence) = listed.and_then(|listed| listed.get(*next)) else {
+                open.pop();
+                path.pop();
+                continue;
+            };
+            *next += 1;
             path.push(occurrence.clone());
             let prototype = self.visit(&path)?;
-            self.definition(&prototype, &path, seen)?;
+            if open.iter().any(|(id, _)| *id == prototype) {
+                path.pop();
+            } else {
+                open.push((prototype, 0));
+            }
         }
-        seen.remove(id);
         Ok(())
     }
 
     fn visit(&mut self, path: &[OccurrenceId]) -> Result<ProductDefinitionId> {
+        admit_row(self.rows.len())?;
         let ir = self.ir;
         let id = path.last().context("an occurrence path is empty")?;
         let steps = path.iter().cloned().collect();
@@ -255,9 +275,8 @@ impl Walk<'_> {
                 .map(|at| path[at].as_str().to_owned()),
             prototype: last.prototype.as_str().to_owned(),
             prototype_name: definition
-                .and_then(|d| d.label.as_ref().or(d.source_name.as_ref()))
-                .filter(|name| !name.trim().is_empty())
-                .cloned(),
+                .and_then(ProductDefinition::name)
+                .map(str::to_owned),
             external_doc: definition.and_then(|definition| external_doc(&definition.storage)),
             suppressed: if path.iter().any(|id| self.rolled_back.contains(id)) {
                 Some(true)
@@ -414,6 +433,12 @@ mod tests {
 
     fn kind(rows: [[f64; 4]; 3]) -> &'static str {
         Transform::affine(rows).map_or("invalid", transform_kind)
+    }
+
+    #[test]
+    fn the_table_refuses_the_row_after_its_last() {
+        admit_row(MAX_ASSEMBLY_ROWS - 1).unwrap();
+        admit_row(MAX_ASSEMBLY_ROWS).unwrap_err();
     }
 
     #[test]
