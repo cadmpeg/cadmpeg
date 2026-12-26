@@ -40,6 +40,7 @@ pub(super) fn read(
             name,
             compression: ZipCompression::of(header.method),
             encrypted: header.flags & 1 != 0,
+            flags: header.flags,
             crc32: header.crc32,
             compressed_size: extent.compressed,
             uncompressed_size: extent.expanded,

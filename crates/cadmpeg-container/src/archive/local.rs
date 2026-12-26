@@ -56,6 +56,7 @@ fn read(walk: &mut View<'_>) -> Option<EntryRecord> {
         name,
         compression: ZipCompression::of(local.method),
         encrypted: local.flags & 1 != 0,
+        flags: local.flags,
         crc32: local.crc32,
         compressed_size: u64::from(local.compressed),
         uncompressed_size: u64::from(local.expanded),

@@ -92,18 +92,15 @@ impl<'a> Bundle<'a> {
         let mut remaining = EXPANDED_BYTES;
         let mut losses = Vec::new();
         let mut given_up = Vec::new();
-        let mut first_stored = BTreeMap::<&str, Option<(ZipCompression, &[u8])>>::new();
+        let mut first_entry = BTreeMap::<&str, &EntryRecord>::new();
         let mut entries: Vec<_> = snapshot.entries().iter().collect();
         entries.sort_by_key(|entry| !reference_manifest(&entry.name));
         for entry in entries.into_iter().filter(|entry| !entry.is_folder()) {
             let name = &entry.name;
-            let stored = entry
-                .evidence(root)
-                .map(|view| (entry.compression, view.window()));
-            let repeated = match first_stored.get(name.as_str()) {
-                Some(first) => Some(first.is_some() && *first == stored),
+            let repeated = match first_entry.get(name.as_str()) {
+                Some(first) => Some(first.same_member_as(entry, root)),
                 None => {
-                    first_stored.insert(name.as_str(), stored);
+                    first_entry.insert(name.as_str(), entry);
                     None
                 }
             };
