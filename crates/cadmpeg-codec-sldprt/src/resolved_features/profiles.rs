@@ -19,13 +19,12 @@ use super::endpoints::{
     auxiliary_profile_record, compact_legacy_code_one_line_endpoint_indices,
     compact_legacy_curve_endpoint_indices, compact_legacy_profile_full_circle,
     compact_legacy_terminal_diameter_circle, compact_profile_full_circle, coordinate_circle_radius,
-    coordinate_ellipse_axes, coordinate_roster_arc_center, coordinate_roster_full_circle,
-    current_compact_roster_selected_axis, current_indexed_arc_reverses_center_sweep,
-    current_profile_circle_dimension, equal_index_coordinate_roster_full_circle,
-    extended_declared_inline_line_endpoints, extended_geometry_full_circle,
+    coordinate_ellipse_axes, coordinate_roster_arc_center, current_compact_roster_selected_axis,
+    current_indexed_arc_reverses_center_sweep, current_long_full_circle,
+    extended_declared_inline_line_endpoints, extended_dimensioned_full_circle,
     extended_identity_inline_line_endpoints, extended_linked_inline_line_endpoints,
     extended_wide_construction_line_roster_indices, implicit_coordinate_roster_curve_endpoints,
-    indexed_arc_uses_coordinate_center, inferred_point_coordinates_by_index,
+    indexed_arc_uses_coordinate_center, indexed_full_circle, inferred_point_coordinates_by_index,
     legacy_compact_diameter_arc_center, legacy_coordinate_circle_radius,
     legacy_direct_compact_selected_axis_endpoint_indices, legacy_marker104_arc_center,
     legacy_profile_radial_circle, legacy_undetailed_profile_line, legacy_unlocated_geometry_handle,
@@ -3646,21 +3645,21 @@ fn read_circle(
 
 type CircleReader = fn(&[u8], &SketchInputEntity, &[&SketchInputEntity]) -> Option<([f64; 2], f64)>;
 
-const LINE_OR_CIRCLE_READERS: [CircleReader; 8] = [
+const LINE_OR_CIRCLE_READERS: [CircleReader; 7] = [
+    indexed_full_circle,
     legacy_profile_radial_circle,
     compact_profile_full_circle,
-    current_profile_circle_dimension,
     compact_legacy_terminal_diameter_circle,
     compact_legacy_profile_full_circle,
-    extended_geometry_full_circle,
-    coordinate_roster_full_circle,
+    current_long_full_circle,
     wide_coordinate_roster_full_circle,
 ];
 
-const ARC_READERS: [CircleReader; 4] = [
-    equal_index_coordinate_roster_full_circle,
+const ARC_READERS: [CircleReader; 5] = [
+    indexed_full_circle,
+    extended_dimensioned_full_circle,
     compact_profile_full_circle,
-    coordinate_roster_full_circle,
+    current_long_full_circle,
     wide_coordinate_roster_full_circle,
 ];
 
@@ -4916,6 +4915,7 @@ fn legacy_config_collinear_sketch(
 
 #[cfg(test)]
 mod detached_legacy_sketch_tests {
+    use super::super::grid::NATIVE_TO_IR;
     use super::{
         assemble_sketch_block_copies, assemble_sketch_block_profile, compact_linear_dimensions,
         HeldMarkerGeometry, MarkerSketchEntities, SketchBlockInstancePlacement,
@@ -5156,7 +5156,6 @@ mod detached_legacy_sketch_tests {
 
     #[test]
     fn indexed_linear_dimensions_match_the_per_feature_scan() {
-        const NATIVE_TO_IR: f64 = 1000.0;
         let families = [
             FeatureInputRelationFamily::CircleDiameter,
             FeatureInputRelationFamily::LineLineDistance,

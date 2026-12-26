@@ -208,55 +208,63 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
     .unwrap();
     assert_eq!(missing.len(), 1);
 
+    let implicit_markers = |stream: &str| {
+        let center = format!("{stream}implicit-center");
+        [
+            {
+                lane_marker(
+                    &center,
+                    feature_ref,
+                    1,
+                    20,
+                    SketchInputKind::Point,
+                    Some([0.0, 0.0]),
+                )
+                .with_test_identity(Some(1), Some(0))
+            },
+            {
+                let mut constructed_marker = lane_marker(
+                    &format!("{stream}implicit-relation"),
+                    feature_ref,
+                    2,
+                    25,
+                    SketchInputKind::Relation(SketchRelationKind::Distance),
+                    None,
+                )
+                .with_test_identity(Some(1), None);
+                constructed_marker.links = crate::records::SketchInputLinks::new(
+                    0,
+                    vec![
+                        SketchInputLink {
+                            local_id: 0,
+                            entity_ref: center.clone(),
+                        },
+                        SketchInputLink {
+                            local_id: 0,
+                            entity_ref: center.clone(),
+                        },
+                    ],
+                );
+                constructed_marker
+            },
+            lane_marker(
+                &format!("{stream}implicit-radial"),
+                feature_ref,
+                3,
+                30,
+                SketchInputKind::Point,
+                Some([0.002, 0.0]),
+            )
+            .with_test_identity(Some(2), None),
+        ]
+    };
     let mut implicit_lane = lane.clone();
     implicit_lane.relation_instances[0].operands[0].entity_ref = None;
-    implicit_lane.sketch_entities.extend([
-        {
-            lane_marker(
-                "implicit-center",
-                feature_ref,
-                1,
-                20,
-                SketchInputKind::Point,
-                Some([0.0, 0.0]),
-            )
-            .with_test_identity(Some(1), Some(0))
-        },
-        {
-            let mut constructed_marker = lane_marker(
-                "implicit-relation",
-                feature_ref,
-                2,
-                25,
-                SketchInputKind::Relation(SketchRelationKind::Distance),
-                None,
-            )
-            .with_test_identity(Some(1), None);
-            constructed_marker.links = crate::records::SketchInputLinks::new(
-                0,
-                vec![
-                    SketchInputLink {
-                        local_id: 0,
-                        entity_ref: "implicit-center".into(),
-                    },
-                    SketchInputLink {
-                        local_id: 0,
-                        entity_ref: "implicit-center".into(),
-                    },
-                ],
-            );
-            constructed_marker
-        },
-        lane_marker(
-            "implicit-radial",
-            feature_ref,
-            3,
-            30,
-            SketchInputKind::Point,
-            Some([0.002, 0.0]),
-        )
-        .with_test_identity(Some(2), None),
-    ]);
+    implicit_lane.sketch_entities.extend(implicit_markers(""));
+    let other_stream = FeatureInputLane {
+        sketch_entities: implicit_markers("other-").into(),
+        ..bare_lane("other-lane")
+    };
     let mut implicit_entities = vec![SketchEntity::new(
         mint::<SketchEntityId>("synthetic:test:id#implicit-center"),
         entities[0].sketch.clone(),
@@ -271,7 +279,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
         &mut implicit_entities,
         std::slice::from_ref(&feature),
         std::slice::from_ref(&parameter),
-        std::slice::from_ref(&implicit_lane),
+        &[implicit_lane, other_stream],
     )
     .unwrap();
     assert!(matches!(

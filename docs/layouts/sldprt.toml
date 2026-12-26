@@ -1709,7 +1709,7 @@ section = "2"
 anchor = "An extended-prefix kind `1` geometry-locus 104-byte record carries a full circle"
 size = 104
 endianness = "little"
-note = "Equal radial indices use the explicit center index in the complete coordinate-bearing geometry roster."
+note = "The equal radial indices and the center index are zero-based positions in the points of the feature."
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/endpoints.rs"
 
 [[record.field]]
@@ -1855,7 +1855,7 @@ section = "2"
 anchor = "A 104-byte compact profile-locus full circle uses the extended prefix"
 size = 104
 endianness = "little"
-note = "The repeated radial index uses the unique direct-object or one-based point-roster resolution rule."
+note = "The repeated radial index and the center index at +76 are zero-based positions in the points of the feature."
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/endpoints.rs"
 
 [[record.field]]
@@ -1951,11 +1951,11 @@ source = "spec"
 anchor = "signed selector `1` or `-1`"
 
 [[record.field]]
-name = "auxiliary_index"
+name = "center_index"
 offset = 76
 type = "u16"
 source = "spec"
-anchor = "four `fe ff ff ff` sentinels"
+anchor = "Marker +76 stores the index of the center"
 
 [[record.field]]
 name = "reference_sentinels"
@@ -2002,7 +2002,7 @@ section = "2"
 anchor = "A current-prefix kind `1` profile-locus circle-dimension record"
 size = 145
 endianness = "little"
-note = "The repeated one-based point-roster index selects the radial point; the first point is the center."
+note = "The repeated radial index and the center index at +76 are zero-based positions in the points of the feature."
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/endpoints.rs"
 
 [[record.field]]
@@ -2098,11 +2098,11 @@ source = "spec"
 anchor = "signed selector `1` or `-1` at marker +72"
 
 [[record.field]]
-name = "auxiliary_index"
+name = "center_index"
 offset = 76
 type = "u16"
 source = "spec"
-anchor = "marker +78 through marker +93 store four `fe ff ff ff` sentinels"
+anchor = "the center index at marker +76"
 
 [[record.field]]
 name = "reference_sentinels"
@@ -3020,7 +3020,7 @@ section = "2"
 anchor = "An equal-index geometry-locus circle uses a terminal dimension tail"
 size = 160
 endianness = "little"
-note = "The equal-index circle uses the preceding entry in the complete coordinate-bearing geometry roster as its center."
+note = "The repeated radial index and the center index at +76 are zero-based positions in the points of the feature."
 
 [[record.field]]
 name = "marker"
@@ -3076,14 +3076,14 @@ name = "endpoint_first"
 offset = 56
 type = "u16"
 source = "spec"
-anchor = "Marker +56 and marker +58 contain the same nonzero one-based index in the complete coordinate-bearing geometry roster"
+anchor = "Marker +56 and marker +58 contain the same nonzero index of the radial point"
 
 [[record.field]]
 name = "endpoint_second"
 offset = 58
 type = "u16"
 source = "spec"
-anchor = "Marker +56 and marker +58 contain the same nonzero one-based index in the complete coordinate-bearing geometry roster"
+anchor = "Marker +56 and marker +58 contain the same nonzero index of the radial point"
 
 [[record.field]]
 name = "endpoint_selector"
@@ -3107,11 +3107,11 @@ source = "spec"
 anchor = "marker +72 stores signed selector `1` or `-1`"
 
 [[record.field]]
-name = "auxiliary_index"
+name = "center_index"
 offset = 76
 type = "u16"
 source = "spec"
-anchor = "Marker +76 stores u16 auxiliary index"
+anchor = "Marker +76 stores the u16 index of the center"
 
 [[record.field]]
 name = "reference_sentinels"

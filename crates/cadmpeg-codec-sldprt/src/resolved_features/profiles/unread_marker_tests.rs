@@ -364,3 +364,180 @@ fn a_later_line_on_a_marker_whose_record_is_not_a_line_charges_the_conflict() {
     assert!(loss.message.contains(entities[1].id().as_str()));
     assert!(loss.message.contains("does not compare the record"));
 }
+
+/// A profile line in the 84-byte extended layout from roster entry `start` to `end`.
+fn rectangle_side_record(start: u16, end: u16) -> Vec<u8> {
+    let mut payload = marker_payload(super::super::LEGACY_EXTENDED_SKETCH_MARKER, 84);
+    set_fields(
+        &mut payload,
+        "@17 u32:1 @23 04 00 02 00 u16:1 u16:1 00 00 80 bf 00 00 04 00 @48 f64:1.0 @60 u32:1 f64:-1.0",
+    );
+    payload[56..58].copy_from_slice(&start.to_le_bytes());
+    payload[58..60].copy_from_slice(&end.to_le_bytes());
+    payload
+}
+
+#[test]
+fn a_rectangle_corner_outside_the_coordinate_range_leaves_out_only_the_rectangle() {
+    const POINTS: u64 = 200;
+    const SIDES: usize = 300;
+    let drawn = |far: f64| {
+        let mut payload = inline_arc_record([0.0, 0.0], [0.001, 0.0], [0.0, 0.001]);
+        payload.resize(SIDES, 0);
+        let mut markers = vec![input_marker(
+            "arc",
+            0,
+            SketchInputKind::Arc,
+            Some([0.0, 0.0]),
+        )];
+        for (corner, at) in (0_u32..).zip([[0.0, 0.0], [far, 0.0], [far, 0.02], [0.0, 0.02]]) {
+            markers.push(marker_at(
+                &format!("corner-{corner}"),
+                1 + corner,
+                POINTS + u64::from(corner),
+                SketchInputKind::Point,
+                Some(at),
+            ));
+        }
+        for (side, [start, end]) in (0_u32..).zip([[1, 2], [2, 3], [3, 4], [4, 1]]) {
+            markers.push(marker_at(
+                &format!("side-{side}"),
+                5 + side,
+                u64::try_from(payload.len()).unwrap(),
+                SketchInputKind::LineOrCircle,
+                None,
+            ));
+            payload.extend(rectangle_side_record(start, end));
+        }
+        let mut losses = Vec::new();
+        let (sketches, entities, _) = charged_projection(markers, payload, &mut losses);
+        assert_eq!(sketches.len(), 1, "the sketch stays");
+        assert!(
+            entities.iter().any(|entity| {
+                entity.native_ref.as_deref() == Some("arc")
+                    && matches!(
+                        entity.geometry.definition(),
+                        SketchGeometryDefinition::Arc { .. }
+                    )
+            }),
+            "the arc beside the rectangle stays"
+        );
+        let lines = entities
+            .iter()
+            .filter(|entity| {
+                matches!(
+                    entity.geometry.definition(),
+                    SketchGeometryDefinition::Line { .. }
+                )
+            })
+            .count();
+        let unread = losses
+            .iter()
+            .any(|loss| loss.code == SldprtLossCode::SketchMarkerRecordUnread.kind());
+        (lines, unread)
+    };
+
+    assert_eq!(drawn(0.01), (4, false));
+    assert_eq!(drawn(1.0e8), (0, true));
+}
+
+#[test]
+fn a_u_axis_that_leans_out_of_the_plane_is_levelled() {
+    use cadmpeg_ir::math::{Point3, Vector3};
+    const LEAN: f64 = 1.0e-6;
+    let origin = Point3::new(1.0, 2.0, 3.0);
+    let normal = Vector3::new(0.0, LEAN.sin(), LEAN.cos());
+    let u_axis = Vector3::new(0.0, 1.0, 0.0);
+    assert!(super::SketchPlacement::try_resolved(origin, normal, u_axis).is_err());
+
+    let sketch = super::empty_sketch(
+        mint::<SketchId>("synthetic:test:id#sketch"),
+        &crate::test_support::history::bare_feature("feature"),
+        &bare_lane("lane"),
+        Some((origin, normal, u_axis)),
+        false,
+    );
+    let (placed, stored_normal, level) = sketch
+        .resolved_placement()
+        .expect("the frame gives a plane");
+    assert_eq!((placed.get(), stored_normal.get()), (origin, normal));
+    assert!(level.get().dot(normal).abs() < 1.0e-15);
+    assert!((level.get().dot(u_axis) - 1.0).abs() < 1.0e-11);
+}
+
+/// The full circle of a compact indexed record of `prefix` through point `rim` about point `center`.
+fn drawn_circle(
+    prefix: &[u8],
+    (code, locus): (u32, [u8; 4]),
+    kind: SketchInputKind,
+    (rim, center): (u16, u16),
+    points: &[[f64; 2]],
+) -> Option<([f64; 2], f64)> {
+    let mut payload = marker_payload(prefix, 104 + 17);
+    payload[17..21].copy_from_slice(&code.to_le_bytes());
+    payload[23..27].copy_from_slice(&locus);
+    set_fields(
+        &mut payload,
+        "@27 u16:1 u16:1 00 00 80 bf 00 00 04 00 @48 f64:1.0 @60 u32:1 f64:-1.0 u32:1 @78 i32:-2 i32:-2 i32:-2 i32:-2",
+    );
+    for (at, index) in [(56, rim), (58, rim), (76, center)] {
+        payload[at..at + 2].copy_from_slice(&index.to_le_bytes());
+    }
+    crate::test_support::sketch_records::put_marker_head(&mut payload, 104, prefix);
+    let mut markers = vec![input_marker("circle", 0, kind, None)];
+    for (ordinal, at) in (1_u32..).zip(points) {
+        markers.push(marker_at(
+            &format!("point-{ordinal}"),
+            ordinal,
+            200 + u64::from(ordinal),
+            SketchInputKind::Point,
+            Some(*at),
+        ));
+    }
+    let (entities, _) = projected_entities(markers, payload);
+    entities.iter().find_map(|entity| {
+        let SketchGeometryDefinition::Circle { center, radius } = *entity.geometry.definition()
+        else {
+            return None;
+        };
+        (entity.native_ref.as_deref() == Some("circle"))
+            .then(|| ([center.get().u, center.get().v], radius.get()))
+    })
+}
+
+#[test]
+fn a_full_circle_takes_its_center_from_the_stored_index() {
+    use crate::resolved_features::{LEGACY_EXTENDED_SKETCH_MARKER, SKETCH_MARKER};
+    const PROFILE: [u8; 4] = [4, 0, 2, 0];
+    const GEOMETRY: [u8; 4] = [5, 0, 1, 0];
+    let points = [[0.0, 0.0], [0.01, 0.0], [0.02, 0.0], [0.02, 0.005]];
+    for (prefix, record, kind) in [
+        (
+            LEGACY_EXTENDED_SKETCH_MARKER,
+            (0, GEOMETRY),
+            SketchInputKind::Arc,
+        ),
+        (
+            LEGACY_EXTENDED_SKETCH_MARKER,
+            (0, GEOMETRY),
+            SketchInputKind::LineOrCircle,
+        ),
+        (
+            LEGACY_EXTENDED_SKETCH_MARKER,
+            (1, PROFILE),
+            SketchInputKind::LineOrCircle,
+        ),
+        (SKETCH_MARKER, (2, PROFILE), SketchInputKind::Arc),
+    ] {
+        assert_eq!(
+            drawn_circle(prefix, record, kind, (3, 2), &points),
+            Some(([20.0, 0.0], 5.0)),
+            "{prefix:?} {record:?} {kind:?}"
+        );
+        assert_eq!(
+            drawn_circle(prefix, record, kind, (3, 1), &points[..]).map(|(center, _)| center),
+            Some([10.0, 0.0]),
+            "{prefix:?} {record:?} {kind:?}"
+        );
+    }
+}

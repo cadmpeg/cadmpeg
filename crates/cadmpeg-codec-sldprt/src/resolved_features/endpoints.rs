@@ -42,9 +42,7 @@ use crate::layout::compact_legacy_96_profile_roster_curve as legacy_96_roster;
 use crate::layout::compact_legacy_terminal_diameter_circle as diam_circ;
 use crate::layout::current_extended_zero_tail_92_profile_curve as zero_tail_92;
 use crate::layout::current_profile_104_indexed_circle as profile_circle_104;
-use crate::layout::current_profile_circle_dimension as profile_circle_dim;
 use crate::layout::extended_geometry_104_indexed_arc as geom_104;
-use crate::layout::extended_geometry_104_indexed_circle as geom_circle_104;
 use crate::layout::extended_geometry_locus_96_construction_line as locus_96;
 use crate::layout::extended_profile_104_indexed_arc as profile_arc_104;
 use crate::layout::extended_profile_terminal_102_indexed_arc as profile_arc_terminal_102;
@@ -2488,117 +2486,72 @@ pub(super) fn legacy_coordinate_circle_radius(
     (radius.is_finite() && radius > 0.0).then_some(radius)
 }
 
-pub(super) fn coordinate_roster_full_circle(
+/// The full circle of a compact indexed record whose two endpoint indices are equal. The endpoint
+/// index and the centre index at +76 are zero-based positions in the points of the feature; where a
+/// position is past the last point, both name the object of index + 1.
+pub(super) fn indexed_full_circle(
     payload: &[u8],
     circle: &SketchInputEntity,
     markers: &[&SketchInputEntity],
 ) -> Option<([f64; 2], f64)> {
-    let eligibility = (|| {
-        let offset = usize::try_from(circle.offset()).ok()?;
-        let radial_index =
-            if let Some(index) = current_long_full_circle_radial_index(payload, offset) {
-                index
-            } else {
-                if payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-                    != Some(LEGACY_EXTENDED_SKETCH_MARKER)
-                    || marker_native_code(payload, offset) != Some(0)
-                    || payload.get(offset + 23..offset + 27) != Some(&[0x05, 0x00, 0x01, 0x00])
-                    || marker_profile_curve_role(payload, offset) != Some(1)
-                    || payload.get(offset + 29..offset + 31) != Some(&1u16.to_le_bytes())
-                    || payload.get(offset + 31..offset + 39)
-                        != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-                    || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
-                    || payload.get(offset + 60..offset + 64) != Some(&1u32.to_le_bytes())
-                    || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
-                    || payload.get(offset + 72..offset + 76) != Some(&1i32.to_le_bytes())
-                    || payload.get(offset + 78..offset + 94) != Some(&MINUS_TWO_QUAD)
-                    || payload.get(offset + 94..offset + 96) != Some(&[0; 2])
-                    || !matches!(
-                        compact_indexed_curve_record_end(payload, offset),
-                        Some(
-                            CompactIndexedCurveRecordEnd::Marker104
-                                | CompactIndexedCurveRecordEnd::Terminal102
-                        )
-                    )
-                {
-                    return None;
-                }
-                let index = usize::from(View::u16_le_at(payload, offset + 56)?);
-                if index == 0
-                    || payload.get(offset + 58..offset + 60)
-                        != Some(&u16::try_from(index).ok()?.to_le_bytes())
-                {
-                    return None;
-                }
-                index
-            };
-        Some(radial_index)
-    })();
-    let radial_index = eligibility?;
+    let offset = usize::try_from(circle.offset()).ok()?;
+    if ![
+        SKETCH_MARKER,
+        LEGACY_EXTENDED_SKETCH_MARKER,
+        LEGACY_SKETCH_MARKER,
+    ]
+    .iter()
+    .any(|prefix| marker_head(payload, offset, prefix))
+        || !matches!(
+            payload.get(offset + 23..offset + 27),
+            Some([0x04, 0x00, 0x02, 0x00] | [0x05, 0x00, 0x01, 0x00])
+        )
+        || marker_profile_curve_role(payload, offset) != Some(1)
+        || payload.get(offset + 29..offset + 31) != Some(&1u16.to_le_bytes())
+        || !matches!(
+            payload.get(offset + 31..offset + 39),
+            Some([0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x01 | 0x04, 0x00])
+        )
+        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
+        || !matches!(
+            compact_indexed_curve_record_end(payload, offset),
+            Some(
+                CompactIndexedCurveRecordEnd::Marker104 | CompactIndexedCurveRecordEnd::Terminal102
+            )
+        )
+    {
+        return None;
+    }
+    let index = |relative: usize| View::u16_le_at(payload, offset + relative);
+    let (rim, center) = (index(56)?, index(76)?);
+    if index(58)? != rim {
+        return None;
+    }
     let points = point_roster(markers, circle);
-    circle_between(points.first()?, points.get(radial_index)?)
+    let at = |index: u16| points.get(usize::from(index)).copied();
+    let (center, rim) = at(center).zip(at(rim)).or_else(|| {
+        let object = |index: u16| {
+            sole(
+                points
+                    .iter()
+                    .copied()
+                    .filter(|point| point.object_index() == Some(u32::from(index) + 1)),
+            )
+        };
+        object(center).zip(object(rim))
+    })?;
+    circle_between(center, rim)
 }
 
-pub(super) fn extended_geometry_full_circle(
+pub(super) fn current_long_full_circle(
     payload: &[u8],
     circle: &SketchInputEntity,
     markers: &[&SketchInputEntity],
 ) -> Option<([f64; 2], f64)> {
-    let eligibility = (|| {
-        let offset = usize::try_from(circle.offset()).ok()?;
-        if circle.kind() != SketchInputKind::LineOrCircle
-            || !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
-            || marker_native_code(payload, offset) != Some(1)
-            || !marker_is_geometry_locus(payload, offset)
-            || marker_profile_curve_role(payload, offset) != Some(1)
-            || payload.get(offset + 29..offset + 31) != Some(&1u16.to_le_bytes())
-            || payload.get(offset + 31..offset + 39)
-                != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-            || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
-            || payload.get(
-                offset + geom_circle_104::ENDPOINT_SELECTOR
-                    ..offset + geom_circle_104::ENDPOINT_SELECTOR + 4,
-            ) != Some(&1u32.to_le_bytes())
-            || payload.get(
-                offset + geom_circle_104::SIGNED_RADIUS_SELECTOR
-                    ..offset + geom_circle_104::SIGNED_RADIUS_SELECTOR + 8,
-            ) != Some(&(-1.0f64).to_le_bytes())
-            || View::i32_le_at(payload, offset + geom_circle_104::ARC_SELECTOR)
-                .is_none_or(|selector| !matches!(selector, -1 | 1))
-            || payload.get(
-                offset + geom_circle_104::REFERENCE_SENTINELS
-                    ..offset + geom_circle_104::REFERENCE_SENTINELS + 16,
-            ) != Some(&MINUS_TWO_QUAD)
-            || payload
-                .get(offset + geom_circle_104::TERMINATOR..offset + geom_circle_104::TERMINATOR + 2)
-                != Some(&[0; 2])
-            || !sketch_marker_prefix_at(payload, offset + geom_circle_104::LEN)
-        {
-            return None;
-        }
-        let radial_index = usize::from(View::u16_le_at(
-            payload,
-            offset + geom_circle_104::RADIAL_INDEX,
-        )?);
-        let radial_repeat = usize::from(View::u16_le_at(
-            payload,
-            offset + geom_circle_104::RADIAL_INDEX_REPEAT,
-        )?);
-        if radial_index == 0 || radial_repeat != radial_index {
-            return None;
-        }
-        let center_index = usize::from(View::u16_le_at(
-            payload,
-            offset + geom_circle_104::CENTER_INDEX,
-        )?);
-        Some((center_index, radial_index))
-    })();
-    let (center_index, radial_index) = eligibility?;
-    let coordinates = locus_roster(markers, circle);
-    circle_between(
-        coordinates.get(center_index)?,
-        coordinates.get(radial_index)?,
-    )
+    let offset = usize::try_from(circle.offset()).ok()?;
+    let radial_index = current_long_full_circle_radial_index(payload, offset)?;
+    let points = point_roster(markers, circle);
+    circle_between(points.first()?, points.get(radial_index)?)
 }
 
 fn current_long_full_circle_radial_index(payload: &[u8], offset: usize) -> Option<usize> {
@@ -2646,189 +2599,38 @@ fn extended_dimensioned_roster_full_circle_tail(payload: &[u8], offset: usize) -
         && payload.get(offset + 114..offset + 116) == Some(&[0xff, 0x06])
 }
 
-fn extended_geometry_terminal_full_circle_tail(payload: &[u8], offset: usize) -> bool {
-    extended_geometry_indexed_arc_header(payload, offset)
-        && payload.get(offset + 94..offset + 128) == Some(&[0; 34])
-        && payload.get(offset + 128..offset + 130) == Some(&4u16.to_le_bytes())
-        && payload
-            .get(offset + 130..offset + 134)
-            .is_some_and(|identity| identity != [0; 4] && identity != [0xff; 4])
-        && payload.get(offset + 134..offset + 136) == Some(&[0; 2])
-        && payload
-            .get(offset + 136..offset + 140)
-            .is_some_and(|value| value != [0; 4] && value != [0xff; 4])
-        && payload.get(offset + 140..offset + 148)
-            == Some(&[0xff, 0xfe, 0xff, 0x02, 0x44, 0x00, 0x31, 0x00])
-        && payload.get(offset + 148..offset + 156) == Some(&2.0f64.to_le_bytes())
-        && payload.get(offset + 156..offset + 160) == Some(&[0xff; 4])
-}
-
-pub(super) fn equal_index_coordinate_roster_full_circle(
+pub(super) fn extended_dimensioned_full_circle(
     payload: &[u8],
     circle: &SketchInputEntity,
     markers: &[&SketchInputEntity],
 ) -> Option<([f64; 2], f64)> {
-    let eligibility = (|| {
-        let offset = usize::try_from(circle.offset()).ok()?;
-        let prefix = payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())?;
-        let extended_layout = prefix == LEGACY_EXTENDED_SKETCH_MARKER
-            && marker_native_code(payload, offset) == Some(0)
-            && marker_is_geometry_locus(payload, offset)
-            && matches!(
-                payload.get(offset + 31..offset + 39),
-                Some([0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x01 | 0x04, 0x00])
-            );
-        let legacy_layout = prefix == LEGACY_SKETCH_MARKER
-            && marker_native_code(payload, offset) == Some(2)
-            && marker_is_geometry_locus(payload, offset)
-            && payload.get(offset + 31..offset + 39)
-                == Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-        let current_profile_layout = prefix == SKETCH_MARKER
-            && marker_native_code(payload, offset) == Some(2)
-            && payload.get(offset + 23..offset + 27) == Some(&[0x04, 0x00, 0x02, 0x00])
-            && payload.get(offset + 31..offset + 39)
-                == Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-        let dimensioned_terminal = extended_layout
-            && (class_declaration_at(payload, offset + 72)
-                || extended_dimensioned_roster_full_circle_tail(payload, offset)
-                || extended_geometry_terminal_full_circle_tail(payload, offset));
-        let standard_indexed_terminal =
-            matches!(View::i32_le_at(payload, offset + 72), Some(-1 | 1))
-                && payload.get(offset + 78..offset + 94) == Some(&MINUS_TWO_QUAD)
-                && payload.get(offset + 94..offset + 96) == Some(&[0; 2])
-                && matches!(
-                    compact_indexed_curve_record_end(payload, offset),
-                    Some(
-                        CompactIndexedCurveRecordEnd::Marker104
-                            | CompactIndexedCurveRecordEnd::Terminal102
-                    )
-                );
-        let indexed_terminal =
-            standard_indexed_terminal || extended_geometry_116_indexed_arc(payload, offset);
-        if circle.kind() != SketchInputKind::Arc
-            || !(extended_layout || legacy_layout || current_profile_layout)
-            || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-            || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
-            || marker_profile_curve_role(payload, offset) != Some(1)
-            || payload.get(offset + 29..offset + 31) != Some(&1u16.to_le_bytes())
-            || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
-            || payload.get(offset + 60..offset + 64) != Some(&1u32.to_le_bytes())
-            || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
-            || !(dimensioned_terminal || indexed_terminal)
-        {
-            return None;
-        }
-        let center_index = View::u16_le_at(payload, offset + 56)?;
-        if center_index == 0
-            || payload.get(offset + 58..offset + 60) != Some(&center_index.to_le_bytes())
-        {
-            return None;
-        }
-        Some((
-            center_index,
-            extended_geometry_terminal_full_circle_tail(payload, offset),
-        ))
-    })();
-    let (center_index, terminal) = eligibility?;
-    if terminal {
-        let radial_index = usize::from(center_index);
-        let coordinates = locus_roster(markers, circle);
-        let candidate = radial_index
-            .checked_sub(1)
-            .and_then(|index| coordinates.get(index))
-            .zip(coordinates.get(radial_index))
-            .and_then(|(center, radial)| circle_between(center, radial));
-        if candidate.is_some() {
-            return candidate;
-        }
+    let offset = usize::try_from(circle.offset()).ok()?;
+    if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
+        || marker_native_code(payload, offset) != Some(0)
+        || !marker_is_geometry_locus(payload, offset)
+        || !matches!(
+            payload.get(offset + 31..offset + 39),
+            Some([0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x01 | 0x04, 0x00])
+        )
+        || !(class_declaration_at(payload, offset + 72)
+            || extended_dimensioned_roster_full_circle_tail(payload, offset))
+        || marker_profile_curve_role(payload, offset) != Some(1)
+        || payload.get(offset + 29..offset + 31) != Some(&1u16.to_le_bytes())
+        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
+        || payload.get(offset + 60..offset + 64) != Some(&1u32.to_le_bytes())
+        || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
+    {
+        return None;
     }
-    let points = point_roster(markers, circle);
-    let center_index = usize::from(center_index.checked_sub(1)?);
-    circle_between(
-        points.get(center_index)?,
-        points.get(center_index.checked_add(1)?)?,
-    )
-}
-
-pub(super) fn current_profile_circle_dimension(
-    payload: &[u8],
-    circle: &SketchInputEntity,
-    markers: &[&SketchInputEntity],
-) -> Option<([f64; 2], f64)> {
-    let eligibility = (|| {
-        let offset = usize::try_from(circle.offset()).ok()?;
-        if circle.kind() != SketchInputKind::LineOrCircle
-            || payload.get(offset..offset + SKETCH_MARKER.len()) != Some(SKETCH_MARKER)
-            || marker_native_code(payload, offset) != Some(profile_circle_dim::NATIVE_KIND_VALUE)
-            || payload.get(
-                offset + profile_circle_dim::PROFILE_LOCUS
-                    ..offset + profile_circle_dim::PROFILE_LOCUS + 4,
-            ) != Some(&profile_circle_dim::PROFILE_LOCUS_VALUE)
-            || marker_profile_curve_role(payload, offset) != Some(profile_circle_dim::ROLE_VALUE)
-            || View::u16_le_at(payload, offset + profile_circle_dim::STATE)
-                != Some(profile_circle_dim::STATE_VALUE)
-            || payload.get(
-                offset + profile_circle_dim::SELECTOR
-                    ..offset
-                        + profile_circle_dim::SELECTOR
-                        + profile_circle_dim::SELECTOR_VALUE.len(),
-            ) != Some(&profile_circle_dim::SELECTOR_VALUE)
-            || View::f64_le_at(payload, offset + profile_circle_dim::STATE_SCALAR)
-                != Some(profile_circle_dim::STATE_SCALAR_VALUE)
-            || View::u32_le_at(payload, offset + profile_circle_dim::ENDPOINT_SELECTOR)
-                != Some(profile_circle_dim::ENDPOINT_SELECTOR_VALUE)
-            || View::f64_le_at(payload, offset + profile_circle_dim::SIGNED_RADIUS_SELECTOR)
-                != Some(profile_circle_dim::SIGNED_RADIUS_SELECTOR_VALUE)
-            || View::i32_le_at(payload, offset + profile_circle_dim::ARC_SELECTOR)
-                .is_none_or(|selector| !matches!(selector, -1 | 1))
-            || payload.get(
-                offset + profile_circle_dim::REFERENCE_SENTINELS
-                    ..offset
-                        + profile_circle_dim::REFERENCE_SENTINELS
-                        + profile_circle_dim::REFERENCE_SENTINELS_VALUE.len(),
-            ) != Some(&profile_circle_dim::REFERENCE_SENTINELS_VALUE)
-            || payload.get(
-                offset + profile_circle_dim::ZERO_TRAILER
-                    ..offset
-                        + profile_circle_dim::ZERO_TRAILER
-                        + profile_circle_dim::ZERO_TRAILER_VALUE.len(),
-            ) != Some(&profile_circle_dim::ZERO_TRAILER_VALUE)
-            || !matches!(
-                View::u16_le_at(payload, offset + profile_circle_dim::DIMENSION_KIND),
-                Some(2 | 4)
-            )
-            || payload.get(
-                offset + profile_circle_dim::CLASS_MARKER
-                    ..offset
-                        + profile_circle_dim::CLASS_MARKER
-                        + profile_circle_dim::CLASS_MARKER_VALUE.len(),
-            ) != Some(&profile_circle_dim::CLASS_MARKER_VALUE)
-            || View::u16_le_at(payload, offset + profile_circle_dim::CLASS_LENGTH)
-                != Some(profile_circle_dim::CLASS_LENGTH_VALUE)
-            || payload.get(
-                offset + profile_circle_dim::CLASS_NAME
-                    ..offset
-                        + profile_circle_dim::CLASS_NAME
-                        + profile_circle_dim::CLASS_NAME_VALUE.len(),
-            ) != Some(&profile_circle_dim::CLASS_NAME_VALUE)
-        {
-            return None;
-        }
-        let radial_index = View::u16_le_at(payload, offset + profile_circle_dim::RADIAL_INDEX)?;
-        if radial_index == 0
-            || View::u16_le_at(payload, offset + profile_circle_dim::RADIAL_INDEX_REPEAT)
-                != Some(radial_index)
-        {
-            return None;
-        }
-        circle.feature_ref.as_ref()?;
-        Some(radial_index)
-    })();
-    let radial_index = eligibility?;
+    let radial_index = View::u16_le_at(payload, offset + 56)?;
+    if View::u16_le_at(payload, offset + 58)? != radial_index {
+        return None;
+    }
+    let radial_index = usize::from(radial_index);
     let points = point_roster(markers, circle);
     circle_between(
-        points.first()?,
-        points.get(usize::from(radial_index).checked_sub(1)?)?,
+        points.get(radial_index.checked_sub(1)?)?,
+        points.get(radial_index)?,
     )
 }
 
@@ -2868,10 +2670,9 @@ pub(super) fn compact_profile_full_circle(
                 != Some(profile_circle_104::ENDPOINT_SELECTOR_VALUE)
             || View::f64_le_at(payload, offset + profile_circle_104::SIGNED_RADIUS_SELECTOR)
                 != Some(profile_circle_104::SIGNED_RADIUS_SELECTOR_VALUE)
-            || payload.get(
-                offset + profile_circle_104::ARC_SELECTOR
-                    ..offset + profile_circle_104::ARC_SELECTOR + 4,
-            ) != Some(&1i32.to_le_bytes())
+            || View::i32_le_at(payload, offset + profile_circle_104::ARC_SELECTOR)
+                .is_none_or(|selector| !matches!(selector, -1 | 1))
+            || View::u16_le_at(payload, offset + 76) != Some(0)
             || payload.get(
                 offset + profile_circle_104::REFERENCE_SENTINELS
                     ..offset
