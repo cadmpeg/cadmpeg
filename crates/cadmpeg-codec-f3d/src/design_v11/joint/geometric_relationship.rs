@@ -346,7 +346,10 @@ pub(super) fn project_feature(
                 return false;
             };
             picks.as_slice().iter().any(|pick| {
-                matches!(&pick.context, Some(PickContext::InContext { own: None, .. }))
+                matches!(
+                    &pick.context,
+                    Some(PickContext::InContext { own: None, .. })
+                )
             })
         });
     if unplaced_owner {

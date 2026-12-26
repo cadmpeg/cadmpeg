@@ -566,7 +566,10 @@ fn limits_that_stay_native_charge_one_loss_and_keep_the_stated_range() {
         );
         assert_eq!(
             crate::test_support::loss_codes(&losses),
-            charged.into_iter().map(F3dLossCode::kind).collect::<Vec<_>>(),
+            charged
+                .into_iter()
+                .map(F3dLossCode::kind)
+                .collect::<Vec<_>>(),
             "{scope:?} {flags:?}"
         );
     }

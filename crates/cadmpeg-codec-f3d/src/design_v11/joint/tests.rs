@@ -814,7 +814,10 @@ fn a_group_member_without_an_occurrence_path_is_listed_by_its_record() {
     for (ordinal, record) in [(2, 50), (3, 51)] {
         for (key, value) in [
             ("unresolved_member", format!("record {record}")),
-            ("locator", format!("record {record}: 1 0 0 0 0 1 0 0 0 0 1 0")),
+            (
+                "locator",
+                format!("record {record}: 1 0 0 0 0 1 0 0 0 0 1 0"),
+            ),
         ] {
             assert_eq!(
                 group
@@ -1389,8 +1392,7 @@ fn a_root_operand_of_a_component_feature_picks_in_that_component() {
         assert_eq!(
             crate::test_support::loss_codes(&losses),
             Vec::from_iter(
-                (owner_count != 1)
-                    .then_some(F3dLossCode::AssemblyOperandDescentUnresolved.kind())
+                (owner_count != 1).then_some(F3dLossCode::AssemblyOperandDescentUnresolved.kind())
             ),
             "{owner_count}"
         );
@@ -1412,13 +1414,13 @@ fn a_root_operand_of_a_component_feature_picks_in_that_component() {
         assert_eq!(cached_x - placed_at[0][3], 2.0);
         let root = only_pick(root);
         assert_eq!(root.target, PickTarget::Native { within: None });
-        let own = if owner_count != 1 {
+        let own = if owner_count == 1 {
+            through(Some(path(&["a"])))
+        } else {
             Some(PickContext::Definition(DefinitionRef {
                 definition: definition("part-a"),
                 configuration: None,
             }))
-        } else {
-            through(Some(path(&["a"])))
         };
         assert_eq!(root.context, own);
         assert_eq!(

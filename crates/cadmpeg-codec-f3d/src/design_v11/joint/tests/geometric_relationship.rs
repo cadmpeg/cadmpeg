@@ -620,8 +620,7 @@ fn an_unplaced_geometric_relationship_component_is_charged_once() {
         assert_eq!(
             crate::test_support::loss_codes(&losses),
             Vec::from_iter(
-                (owner_count != 1)
-                    .then_some(F3dLossCode::AssemblyOperandDescentUnresolved.kind())
+                (owner_count != 1).then_some(F3dLossCode::AssemblyOperandDescentUnresolved.kind())
             ),
             "{owner_count}"
         );
