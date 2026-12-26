@@ -693,6 +693,110 @@ fn witnessed_cylinder_circle_edge_uses_complementary_angular_range() {
     assert!(((range[1] - range[0]).abs() - 3.0 * std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
 }
 
+#[test]
+fn standard_freeform_e5_swept_association_joins_direct_extrusion_and_skips_resolved() {
+    use crate::families::standard::decode::{
+        associate_standard_freeform_e5_swept_surfaces, StandardSurfaceProcedure,
+    };
+    use crate::families::standard::records::{StandardFaceBounds, StandardSurfaceRecord};
+    use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
+
+    let append_e5 = |stream: &mut Vec<u8>, class: u8, id: u32, payload: &[u8]| {
+        stream.extend_from_slice(&[0xe5, 0x0d, 0x03, class, 0x00]);
+        stream.extend_from_slice(&u16::try_from(payload.len()).expect("len").to_le_bytes());
+        stream.extend_from_slice(&[0x00, 0x00]);
+        stream.extend_from_slice(&id.to_le_bytes());
+        stream.extend_from_slice(payload);
+    };
+    let f64s =
+        |values: &[f64]| -> Vec<u8> { values.iter().flat_map(|v| v.to_le_bytes()).collect() };
+
+    // Class 0x66 3D ellipse profile (id = 5)
+    let mut ellipse = vec![0x80];
+    ellipse.extend_from_slice(&f64s(&[
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        4.0,
+        2.0,
+        0.0,
+        std::f64::consts::TAU,
+        1.0,
+        0.0,
+    ]));
+    // Class 0xd2 extrusion (id = 6) referencing profile 5
+    let mut extrusion = vec![0x81, 0x80 + 5];
+    extrusion.extend_from_slice(&f64s(&[0.0, 0.0, 1.0, 0.0, 10.0, 1.0, 0.0, 0.0, 1.0]));
+    extrusion.extend_from_slice(&[0u8; 8]);
+    // Class 0x00 face (id = 10) directly referencing extrusion 6; face (id = 11) also referencing 6
+    let face_payload = vec![0x82, 0x80 + 6, 0x80 + 99, 0x01, 0x00];
+
+    let mut stream = Vec::new();
+    append_e5(&mut stream, 0x66, 5, &ellipse);
+    append_e5(&mut stream, 0xd2, 6, &extrusion);
+    append_e5(&mut stream, 0x00, 10, &face_payload);
+    append_e5(&mut stream, 0x00, 11, &face_payload);
+
+    let bounds = StandardFaceBounds {
+        aabb_center: [FiniteReal::ZERO; 3],
+        aabb_half_extents: [NonNegativeLength::ZERO; 3],
+        sphere_center: [FiniteReal::ZERO; 3],
+        sphere_radius: NonNegativeLength::ZERO,
+    };
+    let records = [
+        StandardSurfaceRecord::Freeform {
+            pos: 0,
+            tag: 10,
+            bounds,
+            forward: true,
+        },
+        StandardSurfaceRecord::Freeform {
+            pos: 64,
+            tag: 11,
+            bounds,
+            forward: true,
+        },
+    ];
+    let mut resolved_geometries = HashMap::new();
+    resolved_geometries.insert(
+        11,
+        cylinder_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        ),
+    );
+    let resolved_procedures = HashMap::new();
+    let associated = crate::test_support::with_service_context(|ctx| {
+        associate_standard_freeform_e5_swept_surfaces(
+            ctx,
+            &records,
+            &stream,
+            &resolved_geometries,
+            &resolved_procedures,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
+    .expect("associate E5 swept surfaces");
+
+    assert_eq!(associated.len(), 1);
+    assert!(!associated.contains_key(&11));
+    assert!(matches!(
+        associated.get(&10),
+        Some(StandardSurfaceProcedure::E5Swept {
+            carrier_object_id: 6,
+            ..
+        })
+    ));
+}
+
 mod face_evidence;
 mod surface_intersections;
 

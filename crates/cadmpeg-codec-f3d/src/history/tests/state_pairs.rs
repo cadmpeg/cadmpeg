@@ -1136,6 +1136,7 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
                 cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeTriplet {
                     outer: std::num::NonZeroU32::new(1).unwrap(),
                     middle: 0,
+                    outer_end: None,
                     incident: Some(cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncident {
                         ordinal: boundary_edge_count - 1,
                         side: cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncidentSide::Preceding,
@@ -1144,6 +1145,7 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
                 cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeTriplet {
                     outer: std::num::NonZeroU32::new(1).unwrap(),
                     middle: 1,
+                    outer_end: None,
                     incident: Some(cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncident {
                         ordinal: 0,
                         side: cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncidentSide::Following,

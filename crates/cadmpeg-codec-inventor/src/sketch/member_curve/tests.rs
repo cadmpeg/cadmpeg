@@ -256,3 +256,53 @@ fn unequal_weight_and_pole_counts_keep_both_lanes_native() {
         }
     }
 }
+
+#[test]
+fn segment_major_16_reference_form_parses_and_rejects_invalid_shapes() {
+    let build = |points: &[u32], state: u32, tag: u8, value: u32| {
+        let mut bytes = content_at(8, 16, &[]);
+        word(&mut bytes, 0x40);
+        word(&mut bytes, 0x8000_0021);
+        point_list(&mut bytes, points);
+        word(&mut bytes, state);
+        bytes.push(tag);
+        word(&mut bytes, value);
+        bytes
+    };
+    for (points, value) in [(&[4, 5][..], 3738_u32), (&[4, 5, 6][..], 3623_u32)] {
+        let mut bytes = build(points, 1, 0, value);
+        let parsed = record_at(&bytes, 16).expect("v16 member curve");
+        assert_eq!(parsed.save_version_major, 16);
+        let PmDcSketchEntityKind::MemberCurve { data } = parsed.kind else {
+            panic!("member curve");
+        };
+        assert_eq!(data.points.references().len(), points.len());
+        assert!(data.auxiliary.is_empty());
+        assert_eq!(data.state, 1);
+        assert_eq!(data.body, MemberCurveBody::Reference { value });
+        assert_eq!(
+            data.native_loss_code(),
+            crate::loss::InventorLossCode::SketchMemberCurveNative
+        );
+        for end in 0..bytes.len() {
+            assert!(record_at(&bytes[..end], 16).is_err(), "prefix {end}");
+        }
+        bytes.push(0);
+        assert!(matches!(
+            record_at(&bytes, 16),
+            Err(CodecError::NotImplemented(_))
+        ));
+    }
+    assert!(matches!(
+        record_at(&build(&[4, 5], 2, 0, 100), 16),
+        Err(CodecError::NotImplemented(_))
+    ));
+    assert!(matches!(
+        record_at(&build(&[4, 5], 1, 1, 100), 16),
+        Err(CodecError::NotImplemented(_))
+    ));
+    assert!(matches!(
+        record_at(&build(&[4, 5], 1, 0, 100), 17),
+        Err(CodecError::NotImplemented(_))
+    ));
+}
