@@ -1390,6 +1390,8 @@ fn push_body_map_bindings(
                 source_bodies.push(key);
             }
         }
+        let mut pairs = Vec::new();
+        let mut lowest = HashMap::new();
         for (ordinal, binding) in (0..pair_count).zip(&record.bindings) {
             let owner = memberships.owners.get(&binding.entity_suffix);
             let cluster_owner = components
@@ -1418,40 +1420,45 @@ fn push_body_map_bindings(
                 )
                 .unwrap_or_else(|two| Some(two.first))
             };
+            if let Some(body) = body {
+                let first = lowest.entry(body.clone()).or_insert(binding.asm_key);
+                *first = binding.asm_key.min(*first);
+            }
             let id = design_record_id(
                 stream_name,
                 ":design-body-binding#",
                 u64_from_index(binding.asm_key_offset),
             );
-            let record = DesignBodyBinding::try_from(
-                cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
-                    id,
-                    stream: stream_name.to_owned(),
-                    pair_count,
-                    pair_ordinal: ordinal,
-                    asm_body_key: binding.asm_key,
-                    asm_body_key_offset: u64_from_index(binding.asm_key_offset),
-                    entity_suffix: binding.entity_suffix,
-                    entity_suffix_offset: u64_from_index(binding.entity_suffix_offset()),
-                    blob_name: record.blob_name.clone(),
-                    blob_name_offset: u64_from_index(record.blob_name_offset),
-                    body: body.cloned(),
-                    component_owner: effective_owner
-                        .and_then(super::component_bodies::OwnerResolution::admitted)
-                        .cloned(),
-                    component_owner_unresolved: effective_owner
-                        .is_some_and(|owner| owner.admitted().is_none()),
-                    history_only,
-                    selector_ordinal,
-                    consumers: consumers
-                        .filter(|_| history_only)
-                        .map(|consumers| consumers.iter().copied().collect())
-                        .unwrap_or_default(),
-                },
-            )
-            .map_err(CodecError::Malformed)?;
-
-            out.push(record);
+            pairs.push(cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
+                id,
+                stream: stream_name.to_owned(),
+                pair_count,
+                pair_ordinal: ordinal,
+                asm_body_key: binding.asm_key,
+                asm_body_key_offset: u64_from_index(binding.asm_key_offset),
+                entity_suffix: binding.entity_suffix,
+                entity_suffix_offset: u64_from_index(binding.entity_suffix_offset()),
+                blob_name: record.blob_name.clone(),
+                blob_name_offset: u64_from_index(record.blob_name_offset),
+                body: body.cloned(),
+                component_owner: effective_owner
+                    .and_then(super::component_bodies::OwnerResolution::admitted)
+                    .cloned(),
+                component_owner_unresolved: effective_owner
+                    .is_some_and(|owner| owner.admitted().is_none()),
+                history_only,
+                selector_ordinal,
+                consumers: consumers
+                    .filter(|_| history_only)
+                    .map(|consumers| consumers.iter().copied().collect())
+                    .unwrap_or_default(),
+            });
+        }
+        for mut pair in pairs {
+            // A body that two selectors name belongs to the lower one.
+            pair.body
+                .take_if(|body| lowest.get(body) != Some(&pair.asm_body_key));
+            out.push(DesignBodyBinding::try_from(pair).map_err(CodecError::Malformed)?);
         }
     }
     Ok(())
