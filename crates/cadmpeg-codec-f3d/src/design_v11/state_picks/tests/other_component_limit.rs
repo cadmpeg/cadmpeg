@@ -17,6 +17,7 @@ use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignScop
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 const FACE: &str = "f3d:brep/a.smbh/brep:entity#7";
+const OWN_FACE: &str = "f3d:brep/a.smbh/brep:entity#8";
 
 fn place(key: &str) -> DesignOccurrencePlace {
     DesignOccurrencePlace {
@@ -25,7 +26,9 @@ fn place(key: &str) -> DesignOccurrencePlace {
     }
 }
 
-fn resolved(reached: bool) -> (Picked, usize) {
+/// component. The pick has the witness of the face where `reached`. The operand
+/// keeps the faces `own` of the component of the Extrude.
+fn resolved(reached: bool, own: Vec<i64>) -> (Picked, usize) {
     let plane = PlaneSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
@@ -90,9 +93,11 @@ fn resolved(reached: bool) -> (Picked, usize) {
     let extrude = feature("f3d:model:feature#extrude-2", Some(&scope.id), operation);
     let mut topology = Topology::default();
     topology.faces.push(bare_face(FACE));
+    topology.faces.push(bare_face(OWN_FACE));
     let (mut ir, definition) = base_ir(vec![base, extrude], Some((&base_id, topology)));
     let mut records = Records::default();
     records.design_parameter_scopes.push(scope);
+    records.design_face_operands.push(face_operand(101, 0, own));
     let mut losses = Vec::new();
     resolve(
         &mut ir,
@@ -129,13 +134,22 @@ fn resolved(reached: bool) -> (Picked, usize) {
 
 #[test]
 fn a_limit_in_the_component_of_the_feature_resolves_in_the_input_state() {
-    let (pick, charged) = resolved(true);
-    let face = EntityRef::Face(FaceId::mint(FACE).unwrap());
-    assert_eq!((pick.resolved, charged), (Some(vec![face]), 0));
+    for own in [vec![], vec![8]] {
+        let (pick, charged) = resolved(true, own);
+        let face = EntityRef::Face(FaceId::mint(FACE).unwrap());
+        assert_eq!((pick.resolved, charged), (Some(vec![face]), 0));
+    }
 }
 
 #[test]
 fn a_limit_in_an_occurrence_that_the_design_does_not_hold_stays_native() {
-    let (pick, charged) = resolved(false);
+    let (pick, charged) = resolved(false, vec![]);
     assert_eq!((pick.resolved, charged), (None, 1));
+}
+
+#[test]
+fn a_pick_without_the_witness_of_its_limit_takes_the_face_that_its_operand_keeps() {
+    let (pick, charged) = resolved(false, vec![8]);
+    let face = EntityRef::Face(FaceId::mint(OWN_FACE).unwrap());
+    assert_eq!((pick.resolved, charged), (Some(vec![face]), 0));
 }

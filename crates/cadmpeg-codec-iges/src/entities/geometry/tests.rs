@@ -752,34 +752,23 @@ fn decode_preserves_actual_weights_when_polynomial_claim_disagrees() {
 
 #[test]
 fn decode_clamps_bspline_parameter_range_within_declared_real_significance() {
-    for (range_start, decoded) in [("0.12345695", true), ("0.12", false)] {
+    for (range_start, expected_start, extended) in
+        [("0.12345695", 0.123_457, false), ("0.12", 0.12, true)]
+    {
         let parameters =
             format!("126,1,1,1,0,1,0,0.123457,0.123457,1,1,1,1,0,0,0,2,0,0,{range_start},1,0,0,1;");
         let result = decode(polynomial_nurbs_curve_file(parameters.as_bytes()));
 
         assert_eq!(
-            result.ir().geometry.edges.len(),
-            usize::from(decoded),
-            "{range_start}"
+            result.ir().geometry.edges[0]
+                .param_range()
+                .map(cadmpeg_ir::units::FiniteVector::get),
+            Some([expected_start, 1.0])
         );
-        if decoded {
-            assert_eq!(
-                result.ir().geometry.edges[0]
-                    .param_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get),
-                Some([0.123_457, 1.0])
-            );
-            assert!(result.report().losses.is_empty());
+        if extended {
+            assert_single_loss(&result, IgesLossCode::SplineDomainExtended);
         } else {
-            assert_eq!(
-                result.report().losses[0].code,
-                cadmpeg_ir::unknown::part::Cause::Unreadable.kind()
-            );
-            assert!(
-                result.report().losses[0].message.contains("knot domain"),
-                "{:?}",
-                result.report().losses
-            );
+            assert_lossless(&result);
         }
     }
 }
@@ -806,7 +795,7 @@ fn decode_gives_up_transform_roundoff_beyond_its_declared_precision_as_undecoded
         .decode(
             &mut Cursor::new(transformed_circular_arc_file(
                 b"124,1.0000051,0,0,0,0,1,0,0,0,0,1,0;",
-                b"100,0,0,0,1,0,0,1;",
+                b"100,0,1000,0,1001,0,1000,1;",
             )),
             &pinned,
         )
@@ -824,8 +813,8 @@ fn decode_applies_declared_double_precision_to_transform_coefficients() {
     let result = decode(transformed_circular_arc_file_with_global(
         0,
         b"124,.8D0,-.6000001D0,0,0,.6D0,.8D0,0,0,0,0,1,0;",
-        b"100,0,0,0,1,0,0,1;",
-        &matrix_resolution::global("0.001", "0.0"),
+        b"100,0,1000,0,1001,0,1000,1;",
+        &matrix_resolution::global("0.00001", "0.0"),
     ));
 
     assert!(result.ir().geometry.curves.is_empty());

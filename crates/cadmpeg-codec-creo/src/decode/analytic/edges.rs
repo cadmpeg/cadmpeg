@@ -217,7 +217,27 @@ fn nonperiodic_nurbs_edge_parameters(
     Ok(match point_pair_alignments([first, second], [start, end]) {
         [true, false] => Some(range),
         [false, true] => Some([range[1], range[0]]),
-        _ => None,
+        _ => {
+            let forward =
+                model_points_agree_within(first, start, super::stored_samples::EPS_STORED_SAMPLE)
+                    && model_points_agree_within(
+                        second,
+                        end,
+                        super::stored_samples::EPS_STORED_SAMPLE,
+                    );
+            let reversed =
+                model_points_agree_within(first, end, super::stored_samples::EPS_STORED_SAMPLE)
+                    && model_points_agree_within(
+                        second,
+                        start,
+                        super::stored_samples::EPS_STORED_SAMPLE,
+                    );
+            match (forward, reversed) {
+                (true, false) => Some(range),
+                (false, true) => Some([range[1], range[0]]),
+                _ => None,
+            }
+        }
     })
 }
 

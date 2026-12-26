@@ -1368,7 +1368,7 @@ fn parse_legacy_design_parameter(
         let source_kind_at = expression_end + 5;
         let (source_kind, source_kind_end) = parameter_text!(payload, source_kind_at, 1..=256);
         let unit_at = source_kind_end;
-        let (unit, unit_end) = parameter_text!(payload, unit_at, 1..=64);
+        let (unit, unit_end) = parameter_text!(payload, unit_at, 0..=64);
         let name_at = unit_end;
         let (name, name_end) = parameter_text!(payload, name_at, 0..=256);
         let evaluated_value = View::f64_le_at(payload, name_end)?;
@@ -1387,7 +1387,7 @@ fn parse_legacy_design_parameter(
             expression,
             expression_offset: FrameRelative(i128::from(u64_from_index(expression_at + 4))),
             source_kind_offset: FrameRelative(i128::from(u64_from_index(source_kind_at + 4))),
-            unit: Some(ParsedParameterUnit {
+            unit: (!unit.is_empty()).then(|| ParsedParameterUnit {
                 value: unit,
                 offset: FrameRelative(i128::from(u64_from_index(unit_at + 4))),
             }),
@@ -1649,9 +1649,9 @@ const LAST_THREAD_OWNER_ORDINAL: u32 = 1;
 /// each with its compact-trailer flag.
 ///
 /// An owner frame is admitted when its entity has one type registration, it
-/// parses as a 103- or 104-byte parameter owner, it is the only indexed frame
-/// with that extent, and its owning scope is uniquely registered with
-/// one primary frame.
+/// parses as a 103- or 104-byte parameter owner, or as the 303-byte owner of a
+/// Pipe scope with typed references, it is the only indexed frame with that
+/// extent, and its owning scope is uniquely registered with one primary frame.
 fn standalone_scalar_owners(
     scan: &ContainerScan,
     entry_name: &str,
@@ -1699,7 +1699,7 @@ fn standalone_scalar_owners(
         let Some(&(1, thread)) = scope_frames.get(&u64::from(parsed.scope_record_index)) else {
             continue;
         };
-        if !matches!(parsed.frame_length, 103 | 104)
+        if !(matches!(parsed.frame_length, 103 | 104) || (!thread && parsed.frame_length == 303))
             || (thread && parsed.local_ordinal > LAST_THREAD_OWNER_ORDINAL)
             || records
                 .frames(parsed.record_index)
@@ -1935,7 +1935,7 @@ fn parse_parameter_owner_with(
                     f64::from(View::u32_le_at(frame, scalar_start + 2)?),
                     scalar_start + 2,
                 ),
-                5 if scalar.first() == Some(&0) && variant.is_none() => (
+                5 if scalar.first() == Some(&0) => (
                     f64::from(View::u32_le_at(frame, scalar_start + 1)?),
                     scalar_start + 1,
                 ),

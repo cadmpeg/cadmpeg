@@ -28,6 +28,7 @@ use crate::resolved_features::lofts::LoftOperands;
 use crate::resolved_features::sweeps::SweepOperands;
 use crate::resolved_features::terminations::CombineSelection;
 
+mod body_moves;
 mod class_operations;
 mod deleted_faces;
 mod extensions;
@@ -35,6 +36,7 @@ mod fillet_sizes;
 mod helix;
 mod patches;
 mod projected_curves;
+mod split_lines;
 mod sweep_paths;
 mod thin_cuts;
 mod thread_ends;

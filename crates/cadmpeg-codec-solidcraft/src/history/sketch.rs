@@ -38,6 +38,19 @@ pub(super) struct Frame {
     pub(super) y: V3,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) struct AxisLine {
+    pub(super) origin: V3,
+    pub(super) direction: V3,
+}
+
+const AXIS_EPSILON: f64 = 1.0e-12;
+
+fn unit3(v: V3) -> Option<V3> {
+    let norm = dot(v, v).sqrt();
+    (norm.is_finite() && norm > AXIS_EPSILON).then(|| scaled(v, 1.0 / norm))
+}
+
 pub(super) fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
@@ -166,6 +179,45 @@ pub(super) fn plane(
                     ..base
                 }
             })
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn plane_operand(value: &Value) -> Option<&Value> {
+    if value.get("type").and_then(Value::as_str) == Some("plane") {
+        value.get("plane")
+    } else {
+        Some(value)
+    }
+}
+
+pub(super) fn construction_axis(
+    def: &Value,
+    scope: &Scope,
+    planes: &std::collections::BTreeMap<u64, Frame>,
+) -> Option<AxisLine> {
+    match def.get("type")?.as_str()? {
+        "two_planes" => {
+            let a = plane(plane_operand(def.get("a")?)?, scope, planes, 0)?;
+            let b = plane(plane_operand(def.get("b")?)?, scope, planes, 0)?;
+            let n1 = unit3(a.normal())?;
+            let n2 = unit3(b.normal())?;
+            let direction = unit3(cross(n1, n2))?;
+            let d1 = dot(n1, a.origin);
+            let d2 = dot(n2, b.origin);
+            let c = dot(n1, n2);
+            let denom = 1.0 - c * c;
+            if !denom.is_finite() || denom.abs() <= AXIS_EPSILON {
+                return None;
+            }
+            let c1 = (d1 - d2 * c) / denom;
+            let c2 = (d2 - d1 * c) / denom;
+            let origin = plus(scaled(n1, c1), scaled(n2, c2));
+            if !origin.iter().all(|v| v.is_finite()) {
+                return None;
+            }
+            Some(AxisLine { origin, direction })
         }
         _ => None,
     }

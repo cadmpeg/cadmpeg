@@ -13,7 +13,7 @@ pub(in crate::families) mod records;
 mod ruled;
 mod select;
 pub(crate) mod support;
-mod sweeps;
+pub(in crate::families) mod sweeps;
 
 fn finite_f64_le(view: &mut View<'_>) -> Option<FiniteReal> {
     FiniteReal::new(view.f64_le()?)
