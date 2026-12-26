@@ -48,7 +48,9 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, SetSelection,
 };
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, InlineCurve, SolvedCurveGeometry};
-use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, IdentityKey, PointId, RegionId, ShellId, VertexId};
+use cadmpeg_ir::ids::{
+    BodyId, CurveId, EdgeId, IdentityKey, PointId, ProductDefinitionId, RegionId, ShellId, VertexId,
+};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
@@ -77,6 +79,18 @@ struct StepGroup {
     stem: String,
     members: Vec<Member>,
     result_bodies: Vec<BodyId>,
+}
+
+#[derive(Default)]
+struct ScopeBucket {
+    members: Vec<Member>,
+    step_groups: Vec<StepGroup>,
+}
+
+impl ScopeBucket {
+    fn is_empty(&self) -> bool {
+        self.members.is_empty() && self.step_groups.is_empty()
+    }
 }
 
 /// Record type for `Vectorworks` roof objects (`83`).
@@ -108,7 +122,6 @@ struct ShapesStats {
     damaged_shapes: usize,
     unverified_shapes: BTreeMap<&'static str, usize>,
     damaged_steps: usize,
-    symdef_steps_skipped: usize,
     missing_extrude_bodies: usize,
     missing_sweep_bodies: usize,
     missing_mxtrd_bodies: usize,
@@ -152,12 +165,6 @@ impl ShapesStats {
             let detail = fmt_counts(&self.unverified_steps);
             losses.push(VwxLossCode::StepUnverified.note(format!(
                 "modelling step type(s) decoded with limited cross-group verification: {detail}"
-            )));
-        }
-        if self.symdef_steps_skipped > 0 {
-            losses.push(VwxLossCode::StepUnverified.note(format!(
-                "{} modelling step(s) inside symbol definitions skipped rather than placed on the document timeline",
-                self.symdef_steps_skipped
             )));
         }
         if emit_missing_body
@@ -252,8 +259,10 @@ pub(crate) fn decode_shapes_and_steps(
         work,
         ab: body_offset_rel(format_version),
         stats: ShapesStats::default(),
-        members: Vec::new(),
-        step_groups: Vec::new(),
+        active_members: Vec::new(),
+        root_bucket: ScopeBucket::default(),
+        symdef_buckets: Vec::new(),
+        symdef_bucket_idx: HashMap::new(),
         features: Vec::new(),
         sketches: Vec::new(),
         sketch_entities: Vec::new(),
@@ -269,14 +278,14 @@ pub(crate) fn decode_shapes_and_steps(
             continue;
         }
         for child_idx in tree.children(layer.record_index) {
-            decoder.visit_design_child(child_idx, layer.elevation_mm, false, 0, ir)?;
+            decoder.visit_design_child(child_idx, layer.elevation_mm, None, 0, ir)?;
         }
     }
 
-    for rec in tree.iter() {
-        if rec.rec_type() == kind::SYMBOL_DEFINITION {
-            for child_idx in tree.children(rec.index()) {
-                decoder.visit_design_child(child_idx, 0.0, true, 0, ir)?;
+    if format_version >= 195 {
+        for rec in tree.iter() {
+            if rec.rec_type() == kind::SYMBOL_DEFINITION {
+                decoder.visit_design_child(rec.index(), 0.0, None, 0, ir)?;
             }
         }
     }
@@ -289,7 +298,7 @@ pub(crate) fn decode_shapes_and_steps(
 
     let wire_bodies = decoder.stats.wire_bodies;
     let sketches = decoder.stats.sketches;
-    if !decoder.features.is_empty() {
+    if decoder.has_timeline_work() {
         decoder.install_timeline(ir)?;
     }
 
@@ -303,38 +312,49 @@ pub(crate) fn decode_shapes_and_steps(
     })
 }
 
-/// Populates the root design scope's `unproduced` body set after `structure`
+/// Populates every design scope's `unproduced` body set after `structure`
 /// has finished assigning every body to its owning product definition.
 pub(crate) fn reconcile_scope_bodies(ir: &mut CadIr) {
     if ir.design.scopes.is_empty() {
         return;
     }
     let valid_bodies: BTreeSet<BodyId> = ir.geometry.bodies.iter().map(|b| b.id.clone()).collect();
-    let scope_def = ir.design.scopes[0].definition.clone();
-    let spanned: BTreeSet<String> = ir
-        .spanned_definitions(&scope_def)
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    let owned_in_span: BTreeSet<BodyId> = ir
+    let existing_defs: BTreeSet<String> = ir
         .model
         .product_definitions
         .iter()
-        .filter(|d| spanned.contains(d.id.as_str()))
-        .flat_map(ProductDefinition::listed_bodies)
-        .cloned()
+        .map(|d| d.id.as_str().to_owned())
         .collect();
     let mut seen = BTreeSet::new();
-    for state in &mut ir.design.scopes[0].current {
-        state.bodies.retain(|b| {
-            valid_bodies.contains(b) && owned_in_span.contains(b) && seen.insert(b.clone())
-        });
+    for scope_idx in 0..ir.design.scopes.len() {
+        let scope_def = ir.design.scopes[scope_idx].definition.clone();
+        if !existing_defs.contains(scope_def.as_str()) {
+            continue;
+        }
+        let spanned: BTreeSet<String> = ir
+            .spanned_definitions(&scope_def)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let owned_in_span: BTreeSet<BodyId> = ir
+            .model
+            .product_definitions
+            .iter()
+            .filter(|d| spanned.contains(d.id.as_str()))
+            .flat_map(ProductDefinition::listed_bodies)
+            .cloned()
+            .collect();
+        for state in &mut ir.design.scopes[scope_idx].current {
+            state.bodies.retain(|b| {
+                valid_bodies.contains(b) && owned_in_span.contains(b) && seen.insert(b.clone())
+            });
+        }
+        ir.design.scopes[scope_idx]
+            .current
+            .retain(|state| !state.bodies.is_empty());
+        let unproduced = ir.unproduced_bodies(&ir.design.scopes[scope_idx]);
+        ir.design.scopes[scope_idx].unproduced = unproduced;
     }
-    ir.design.scopes[0]
-        .current
-        .retain(|state| !state.bodies.is_empty());
-    let unproduced = ir.unproduced_bodies(&ir.design.scopes[0]);
-    ir.design.scopes[0].unproduced = unproduced;
 }
 
 struct ShapesDecoder<'a, 'b, 'c> {
@@ -344,8 +364,10 @@ struct ShapesDecoder<'a, 'b, 'c> {
     work: &'a WorkBudget,
     ab: usize,
     stats: ShapesStats,
-    members: Vec<Member>,
-    step_groups: Vec<StepGroup>,
+    active_members: Vec<Member>,
+    root_bucket: ScopeBucket,
+    symdef_buckets: Vec<(String, ProductDefinitionId, ScopeBucket)>,
+    symdef_bucket_idx: HashMap<u32, usize>,
     features: Vec<Feature>,
     sketches: Vec<Sketch>,
     sketch_entities: Vec<SketchEntity<Planar>>,
@@ -363,11 +385,28 @@ enum PioKind {
 }
 
 impl ShapesDecoder<'_, '_, '_> {
+    fn has_timeline_work(&self) -> bool {
+        !self.root_bucket.is_empty() || self.symdef_buckets.iter().any(|(_, _, b)| !b.is_empty())
+    }
+
+    fn ensure_symdef_bucket(&mut self, rec: Record<'_>) -> usize {
+        if let Some(&pos) = self.symdef_bucket_idx.get(&rec.index()) {
+            return pos;
+        }
+        let stem = solids::object_scope(rec);
+        let def_id = crate::structure::symdef_product_id(&stem);
+        let pos = self.symdef_buckets.len();
+        self.symdef_buckets
+            .push((stem, def_id, ScopeBucket::default()));
+        self.symdef_bucket_idx.insert(rec.index(), pos);
+        pos
+    }
+
     fn visit_design_child(
         &mut self,
         idx: u32,
         z_elev: f64,
-        in_symdef: bool,
+        owner_symdef: Option<u32>,
         depth: usize,
         ir: &mut CadIr,
     ) -> Result<(), CodecError> {
@@ -381,12 +420,22 @@ impl ShapesDecoder<'_, '_, '_> {
         if rt == kind::END || rt == kind::VIEWPORT {
             return Ok(());
         }
+        if rt == kind::SYMBOL_DEFINITION {
+            if self.format_version < 195 {
+                return Ok(());
+            }
+            self.ensure_symdef_bucket(rec);
+            for child_idx in self.tree.children(idx) {
+                self.visit_design_child(child_idx, 0.0, Some(idx), depth + 1, ir)?;
+            }
+            return Ok(());
+        }
         if rt == kind::GROUP {
             if self.is_skip_group(rec) {
                 return Ok(());
             }
             for child_idx in self.tree.children(idx) {
-                self.visit_design_child(child_idx, z_elev, in_symdef, depth + 1, ir)?;
+                self.visit_design_child(child_idx, z_elev, owner_symdef, depth + 1, ir)?;
             }
             return Ok(());
         }
@@ -398,26 +447,7 @@ impl ShapesDecoder<'_, '_, '_> {
             self.emit_standalone_shape(rec, z_elev, ir)?;
             return Ok(());
         }
-        if in_symdef
-            && matches!(
-                rt,
-                kind::EXTRUDE
-                    | kind::SWEEP
-                    | kind::MULTIPLE_EXTRUDE
-                    | kind::CSG_SOLID
-                    | KIND_ROOF
-                    | KIND_ROOF_FACE
-            )
-        {
-            // Keep symbol-definition modelling steps off the root document timeline.
-            self.stats.symdef_steps_skipped += 1;
-            return Ok(());
-        }
-        if in_symdef && rt == kind::PLUG_IN_OBJECT && self.pio_kind_of(idx).is_some() {
-            self.stats.symdef_steps_skipped += 1;
-            return Ok(());
-        }
-        let start_members = self.members.len();
+        let start_members = self.active_members.len();
         match rt {
             kind::EXTRUDE => {
                 self.emit_extrude(rec, false)?;
@@ -455,14 +485,21 @@ impl ShapesDecoder<'_, '_, '_> {
             }
             _ => {}
         }
-        if self.members.len() > start_members {
-            let members = self.members.split_off(start_members);
+        if self.active_members.len() > start_members {
+            let members = self.active_members.split_off(start_members);
             let result_bodies = self.bodies_by_rec.get(&idx).cloned().unwrap_or_default();
-            self.step_groups.push(StepGroup {
+            let group = StepGroup {
                 stem: solids::object_scope(rec),
                 members,
                 result_bodies,
-            });
+            };
+            if let Some(pos) =
+                owner_symdef.and_then(|sym_idx| self.symdef_bucket_idx.get(&sym_idx).copied())
+            {
+                self.symdef_buckets[pos].2.step_groups.push(group);
+            } else {
+                self.root_bucket.step_groups.push(group);
+            }
         }
         Ok(())
     }
@@ -1298,7 +1335,7 @@ impl ShapesDecoder<'_, '_, '_> {
             feat_id.clone(),
             FeatureOperation::Sketch(sketch_id.clone()),
         ));
-        self.members.push(Member::Feature(feat_id));
+        self.active_members.push(Member::Feature(feat_id));
         self.stats.sketches += 1;
         Ok(sketch_id)
     }
@@ -1340,7 +1377,7 @@ impl ShapesDecoder<'_, '_, '_> {
             key,
         );
         self.features.push(make_feature(id.clone(), op));
-        self.members.push(Member::Feature(id.clone()));
+        self.active_members.push(Member::Feature(id.clone()));
         id
     }
 
@@ -1366,25 +1403,20 @@ impl ShapesDecoder<'_, '_, '_> {
         }
     }
 
-    fn install_timeline(&mut self, ir: &mut CadIr) -> Result<(), CodecError> {
-        let def_id = if let Some(root) = ir.model.product_definitions.iter().find(|d| d.is_root()) {
-            root.id.clone()
-        } else {
-            let root_id = crate::decode::root_definition_id();
-            ir.model.product_definitions.push(ProductDefinition::root(
-                root_id.clone(),
-                ExternalDocument::default(),
-            ));
-            root_id
-        };
+    fn install_scope_bucket(
+        def_id: ProductDefinitionId,
+        timeline_key: &str,
+        bucket: ScopeBucket,
+        ir: &mut CadIr,
+        used_containers: &mut BTreeSet<String>,
+        seen_current_bodies: &mut BTreeSet<BodyId>,
+        seq: &mut usize,
+    ) -> Result<bool, CodecError> {
         let mut roots = Vec::new();
         let mut current = Vec::new();
-        let mut loose_members = std::mem::take(&mut self.members);
-        let mut used_containers = BTreeSet::new();
-        let mut seen_current_bodies = BTreeSet::new();
-        let mut seq = 0_usize;
+        let mut loose_members = bucket.members;
 
-        for group in std::mem::take(&mut self.step_groups) {
+        for group in bucket.step_groups {
             let bodies: BTreeSet<BodyId> = group
                 .result_bodies
                 .into_iter()
@@ -1396,7 +1428,7 @@ impl ShapesDecoder<'_, '_, '_> {
             }
             let mut key = format!("vwx:design:container#{}", group.stem);
             if !used_containers.insert(key.clone()) {
-                seq += 1;
+                *seq += 1;
                 key = format!("vwx:design:container#{}-{seq}", group.stem);
                 used_containers.insert(key.clone());
             }
@@ -1422,7 +1454,13 @@ impl ShapesDecoder<'_, '_, '_> {
         }
 
         if !loose_members.is_empty() {
-            let container_id = ContainerId::mint("vwx:design:container#timeline")
+            let mut key = format!("vwx:design:container#{timeline_key}");
+            if !used_containers.insert(key.clone()) {
+                *seq += 1;
+                key = format!("vwx:design:container#{timeline_key}-{seq}");
+                used_containers.insert(key.clone());
+            }
+            let container_id = ContainerId::mint(key)
                 .map_err(|err| CodecError::malformed(format!("invalid timeline id: {err:?}")))?;
             ir.design.containers.push(Container::Ordered {
                 id: container_id.clone(),
@@ -1436,6 +1474,71 @@ impl ShapesDecoder<'_, '_, '_> {
             roots.push(container_id);
         }
         if roots.is_empty() {
+            return Ok(false);
+        }
+        if let Some(scope) = ir.design.scopes.iter_mut().find(|s| s.definition == def_id) {
+            scope.roots.extend(roots);
+            scope.current.extend(current);
+        } else {
+            let mut scope = DesignScope::new(def_id);
+            scope.roots.extend(roots);
+            scope.current.extend(current);
+            ir.design.scopes.push(scope);
+        }
+        Ok(true)
+    }
+
+    fn install_timeline(&mut self, ir: &mut CadIr) -> Result<(), CodecError> {
+        let mut root_bucket = std::mem::take(&mut self.root_bucket);
+        root_bucket.members.append(&mut self.active_members);
+        let symdef_buckets = std::mem::take(&mut self.symdef_buckets);
+        self.symdef_bucket_idx.clear();
+
+        let mut used_containers = BTreeSet::new();
+        let mut seen_current_bodies = BTreeSet::new();
+        let mut seq = 0_usize;
+        let mut installed_any = false;
+
+        if !root_bucket.is_empty() {
+            let def_id =
+                if let Some(root) = ir.model.product_definitions.iter().find(|d| d.is_root()) {
+                    root.id.clone()
+                } else {
+                    let root_id = crate::decode::root_definition_id();
+                    ir.model.product_definitions.push(ProductDefinition::root(
+                        root_id.clone(),
+                        ExternalDocument::default(),
+                    ));
+                    root_id
+                };
+            installed_any |= Self::install_scope_bucket(
+                def_id,
+                "timeline",
+                root_bucket,
+                ir,
+                &mut used_containers,
+                &mut seen_current_bodies,
+                &mut seq,
+            )?;
+        }
+
+        for (stem, def_id, bucket) in symdef_buckets {
+            if bucket.is_empty() {
+                continue;
+            }
+            let timeline_key = format!("{stem}.timeline");
+            installed_any |= Self::install_scope_bucket(
+                def_id,
+                &timeline_key,
+                bucket,
+                ir,
+                &mut used_containers,
+                &mut seen_current_bodies,
+                &mut seq,
+            )?;
+        }
+
+        if !installed_any {
             return Ok(());
         }
         ir.design.features.append(&mut self.features);
@@ -1447,15 +1550,6 @@ impl ShapesDecoder<'_, '_, '_> {
                 names.entry(entity).or_insert(entry);
             }
             ir.design.names = NameTable::from(names);
-        }
-        if let Some(scope) = ir.design.scopes.iter_mut().find(|s| s.definition == def_id) {
-            scope.roots.extend(roots);
-            scope.current.extend(current);
-        } else {
-            let mut scope = DesignScope::new(def_id);
-            scope.roots.extend(roots);
-            scope.current.extend(current);
-            ir.design.scopes.push(scope);
         }
         Ok(())
     }
@@ -1946,8 +2040,10 @@ mod tests {
             work: &work,
             ab: 0x38,
             stats: ShapesStats::default(),
-            members: Vec::new(),
-            step_groups: Vec::new(),
+            active_members: Vec::new(),
+            root_bucket: ScopeBucket::default(),
+            symdef_buckets: Vec::new(),
+            symdef_bucket_idx: HashMap::new(),
             features: Vec::new(),
             sketches: Vec::new(),
             sketch_entities: Vec::new(),
@@ -1996,8 +2092,10 @@ mod tests {
             work: &work2,
             ab: 0x3c,
             stats: ShapesStats::default(),
-            members: Vec::new(),
-            step_groups: Vec::new(),
+            active_members: Vec::new(),
+            root_bucket: ScopeBucket::default(),
+            symdef_buckets: Vec::new(),
+            symdef_bucket_idx: HashMap::new(),
             features: Vec::new(),
             sketches: Vec::new(),
             sketch_entities: Vec::new(),

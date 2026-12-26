@@ -1628,3 +1628,330 @@ fn combine_with_two_pio_operands_assigns_distinct_native_names_and_validates() {
         .collect();
     assert!(errors.is_empty(), "validation errors: {errors:#?}");
 }
+
+#[test]
+fn legacy_186_2d_shapes_are_owned_by_root_definition() {
+    let layout = RecordHeaderLayout::V182;
+    let doc = build_legacy_doc_header(0x8a8, 0x116, 0x658, 25.4, "Millimeters", 0);
+    let mut records = Vec::new();
+    records.extend_from_slice(&build_ref_table(layout, 186, &[(0, 0), (0x2000, 0)]));
+    records.extend_from_slice(&build_name_list_legacy(
+        layout,
+        186,
+        &[(0, ""), (2, "None")],
+    ));
+    records.extend_from_slice(&build_class_record_for_version(
+        layout, 186, 2, 0x1000, 0x80, 0,
+    ));
+    records.extend_from_slice(&build_layer_record(
+        layout, 186, 1, 0x1000, 1, 0, 100.0, 0.0, "Design-1", "", "",
+    ));
+    let mut line_pl = vec![0_u8; 0x18];
+    for v in [0.0_f64, 0.0, 0.0, 10.0] {
+        line_pl.extend_from_slice(&v.to_le_bytes());
+    }
+    line_pl.extend_from_slice(&0_u32.to_le_bytes());
+    records.extend_from_slice(&build_record(
+        layout,
+        kind::LINE,
+        0,
+        2,
+        0x2000,
+        [0; 16],
+        &line_pl,
+    ));
+    records.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x2000, [0; 16], &[]));
+    records.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x1000, [0; 16], &[]));
+
+    let vwx = build_vwx(&VwxFixtureSpec {
+        version_banner: "VectorWorks 186",
+        format_version: 186,
+        compression: 0,
+        doc_header_override: Some(&doc),
+        body_bytes: &records,
+        ..VwxFixtureSpec::default()
+    });
+    let decoded = VwxCodec
+        .decode(&mut Cursor::new(&vwx), &DecodeOptions::default())
+        .unwrap();
+    let ir = decoded.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    let root = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|d| d.is_root())
+        .expect("root definition must exist");
+    assert_eq!(root.bodies.len(), 1);
+    assert_eq!(root.bodies[0], ir.geometry.bodies[0].id);
+}
+
+#[test]
+fn symbol_definition_steps_get_per_definition_scopes_and_do_not_repeat_for_instances() {
+    let layout = RecordHeaderLayout::V200;
+    let ab = 0x3c_usize;
+    let push_yx = |out: &mut Vec<u8>, x: f64, y: f64| {
+        out.extend_from_slice(&y.to_le_bytes());
+        out.extend_from_slice(&x.to_le_bytes());
+    };
+    let make_layer = || {
+        let mut p = vec![0_u8; 0x242];
+        p[0x1ec] = 1;
+        let name: Vec<u8> = "L".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        p.extend_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
+        p.extend_from_slice(&name);
+        p.extend_from_slice(&[0_u8; 8]);
+        p
+    };
+    let make_rect = |ox: f64, oy: f64, w: f64, h: f64| {
+        let mut p = vec![0_u8; ab];
+        push_yx(&mut p, ox, oy);
+        push_yx(&mut p, 1.0, 0.0);
+        p.extend_from_slice(&w.to_le_bytes());
+        p.extend_from_slice(&h.to_le_bytes());
+        p
+    };
+    let id_mat = [
+        1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+    ];
+    let make_ext = |bot: f64, top: f64| {
+        let mut p = vec![0_u8; ab + 0xb8];
+        for (i, val) in id_mat.into_iter().enumerate() {
+            let off = ab + 0x40 + i * 8;
+            p[off..off + 8].copy_from_slice(&val.to_le_bytes());
+        }
+        p[ab + 0xa4..ab + 0xac].copy_from_slice(&bot.to_le_bytes());
+        p[ab + 0xac..ab + 0xb4].copy_from_slice(&top.to_le_bytes());
+        p
+    };
+    let mut csg_sub = vec![0_u8; ab + 0xf6];
+    csg_sub[ab + 0xf1] = 0x03;
+
+    let mut body = Vec::new();
+    let push = |out: &mut Vec<u8>, rt: u8, ref_num: u32, paddr: u64, uuid_seed: u8, pay: &[u8]| {
+        out.extend_from_slice(&build_record(
+            layout,
+            rt,
+            ref_num,
+            0,
+            paddr,
+            [uuid_seed; 16],
+            pay,
+        ));
+    };
+
+    body.extend_from_slice(&build_name_list_v200(&[(0, ""), (1, "SymA"), (2, "SymB")]));
+    // Design layer with one root extrude and two instances of SymA.
+    push(&mut body, kind::LAYER, 1, 0x1000, 1, &make_layer());
+    push(
+        &mut body,
+        kind::EXTRUDE,
+        10,
+        0x2000,
+        10,
+        &make_ext(0.0, 5.0),
+    );
+    push(
+        &mut body,
+        kind::RECTANGLE,
+        11,
+        0x2100,
+        11,
+        &make_rect(0.0, 0.0, 10.0, 10.0),
+    );
+    push(&mut body, kind::END, 0, 0x2100, 0, &[]);
+    push(&mut body, kind::SYMBOL, 1, 0x2000, 20, &[]);
+    push(&mut body, kind::SYMBOL, 1, 0x2000, 21, &[]);
+    push(&mut body, kind::END, 0, 0x2000, 0, &[]);
+
+    // SymA containing an extrude, a CSG subtract, an instance of SymB, and nested SymB.
+    push(&mut body, kind::SYMBOL_DEFINITION, 1, 0x1000, 30, &[]);
+    push(
+        &mut body,
+        kind::EXTRUDE,
+        31,
+        0x3000,
+        31,
+        &make_ext(0.0, 8.0),
+    );
+    push(
+        &mut body,
+        kind::RECTANGLE,
+        32,
+        0x3100,
+        32,
+        &make_rect(0.0, 0.0, 6.0, 6.0),
+    );
+    push(&mut body, kind::END, 0, 0x3100, 0, &[]);
+    push(&mut body, kind::CSG_SOLID, 33, 0x3000, 33, &csg_sub);
+    push(
+        &mut body,
+        kind::EXTRUDE,
+        34,
+        0x3200,
+        34,
+        &make_ext(0.0, 4.0),
+    );
+    push(
+        &mut body,
+        kind::RECTANGLE,
+        35,
+        0x3300,
+        35,
+        &make_rect(0.0, 0.0, 4.0, 4.0),
+    );
+    push(&mut body, kind::END, 0, 0x3300, 0, &[]);
+    push(
+        &mut body,
+        kind::EXTRUDE,
+        36,
+        0x3200,
+        36,
+        &make_ext(0.0, 4.0),
+    );
+    push(
+        &mut body,
+        kind::RECTANGLE,
+        37,
+        0x3400,
+        37,
+        &make_rect(1.0, 1.0, 2.0, 2.0),
+    );
+    push(&mut body, kind::END, 0, 0x3400, 0, &[]);
+    push(&mut body, kind::END, 0, 0x3200, 0, &[]);
+    push(&mut body, kind::SYMBOL, 2, 0x3000, 38, &[]);
+    push(&mut body, kind::SYMBOL_DEFINITION, 2, 0x3000, 40, &[]);
+    push(
+        &mut body,
+        kind::EXTRUDE,
+        41,
+        0x4000,
+        41,
+        &make_ext(0.0, 3.0),
+    );
+    push(
+        &mut body,
+        kind::RECTANGLE,
+        42,
+        0x4100,
+        42,
+        &make_rect(2.0, 2.0, 5.0, 5.0),
+    );
+    push(&mut body, kind::END, 0, 0x4100, 0, &[]);
+    push(&mut body, kind::END, 0, 0x4000, 0, &[]);
+    push(&mut body, kind::END, 0, 0x3000, 0, &[]);
+    push(&mut body, kind::END, 0, 0x1000, 0, &[]);
+
+    let vwx = build_vwx(&VwxFixtureSpec {
+        format_version: 210,
+        body_bytes: &body,
+        ..VwxFixtureSpec::default()
+    });
+    let decoded = VwxCodec
+        .decode(&mut Cursor::new(&vwx), &DecodeOptions::default())
+        .unwrap();
+    let ir = decoded.ir();
+
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .all(|l| !l.message.contains("inside symbol definitions skipped")),
+        "unexpected symdef skipped loss: {:?}",
+        decoded.report().losses
+    );
+
+    let root_def = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|d| d.is_root())
+        .expect("root def");
+    let sym_a_def = format!("vwx:symdef:product#u{}", "1e".repeat(16));
+    let sym_b_def = format!("vwx:symdef:product#u{}", "28".repeat(16));
+    assert_eq!(ir.design.scopes.len(), 3, "scopes: {:?}", ir.design.scopes);
+
+    let scope_member_ids = |def_id: &str| -> Vec<String> {
+        let scope = ir
+            .design
+            .scopes
+            .iter()
+            .find(|s| s.definition.as_str() == def_id)
+            .unwrap_or_else(|| panic!("missing scope for {def_id}"));
+        let mut out = Vec::new();
+        for cid in &scope.roots {
+            let cont = ir
+                .design
+                .containers
+                .iter()
+                .find(|c| c.id() == cid)
+                .expect("container");
+            if let cadmpeg_ir::design::container::Container::Ordered { members, .. } = cont {
+                for m in members {
+                    if let cadmpeg_ir::design::refs::Member::Feature(fid) = m {
+                        out.push(fid.as_str().to_owned());
+                    }
+                }
+            }
+        }
+        out
+    };
+
+    let root_feats = scope_member_ids(root_def.id.as_str());
+    let sym_a_feats = scope_member_ids(&sym_a_def);
+    let sym_b_feats = scope_member_ids(&sym_b_def);
+
+    let root_stem = format!("u{}", "0a".repeat(16));
+    let sym_a_ext = format!("u{}", "1f".repeat(16));
+    let sym_a_csg = format!("u{}", "21".repeat(16));
+    let sym_b_ext = format!("u{}", "29".repeat(16));
+
+    assert!(root_feats.iter().all(|f| f.contains(&root_stem)));
+    assert_eq!(root_feats.len(), 2, "root feats: {root_feats:?}");
+    assert!(sym_a_feats.iter().any(|f| f.contains(&sym_a_ext)));
+    assert!(sym_a_feats.iter().any(|f| f.contains(&sym_a_csg)));
+    assert!(sym_a_feats
+        .iter()
+        .all(|f| !f.contains(&sym_b_ext) && !f.contains(&root_stem)));
+    assert!(sym_b_feats.iter().all(|f| f.contains(&sym_b_ext)));
+    assert_eq!(sym_b_feats.len(), 2, "symB feats: {sym_b_feats:?}");
+
+    // Instances must not repeat symbol-definition steps.
+    assert_eq!(
+        ir.design.features.len(),
+        root_feats.len() + sym_a_feats.len() + sym_b_feats.len()
+    );
+
+    // Rebuilt result bodies land in each scope's own current state.
+    let scope_bodies = |def_id: &str| -> Vec<String> {
+        let scope = ir
+            .design
+            .scopes
+            .iter()
+            .find(|s| s.definition.as_str() == def_id)
+            .expect("scope");
+        scope
+            .current
+            .iter()
+            .flat_map(|st| st.bodies.iter().map(|b| b.as_str().to_owned()))
+            .collect()
+    };
+    assert!(scope_bodies(root_def.id.as_str())
+        .iter()
+        .any(|b| b.contains(&root_stem)));
+    assert!(scope_bodies(&sym_a_def)
+        .iter()
+        .any(|b| b.contains(&sym_a_ext)));
+    assert!(scope_bodies(&sym_b_def)
+        .iter()
+        .any(|b| b.contains(&sym_b_ext)));
+
+    let report = cadmpeg_ir::validate::validate_neutral(ir).expect("validation runs");
+    let errors: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.severity == cadmpeg_ir::report::Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "validation errors: {errors:#?}");
+}

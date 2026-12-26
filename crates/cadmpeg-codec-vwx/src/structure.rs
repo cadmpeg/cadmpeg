@@ -277,6 +277,7 @@ pub(crate) fn decode_structure(
             "structure decoding layout for format version {} is not verified",
             inputs.format_version
         )));
+        ensure_root_body_ownership(ir);
         return Ok(StructureOutcome::default());
     };
 
@@ -296,19 +297,34 @@ pub(crate) fn decode_structure(
     })
 }
 
+/// Builds the stable product definition ID for a `SYMBOL_DEFINITION` record key.
+pub(crate) fn symdef_product_id(key: &str) -> ProductDefinitionId {
+    ProductDefinitionId::from(Identity::compose(
+        &cadmpeg_ir::identity_namespace!("vwx", "symdef", "product"),
+        IdentityKey::encode_key_text(key),
+    ))
+}
+
 /// Ensures every body in `ir.geometry.bodies` belongs to exactly one product
 /// definition when `ir.model` is populated.
 pub(crate) fn ensure_root_body_ownership(ir: &mut CadIr) {
     if ir.geometry.bodies.is_empty() {
         return;
     }
-    let Some(root_idx) = ir
+    let root_idx = if let Some(idx) = ir
         .model
         .product_definitions
         .iter()
         .position(ProductDefinition::is_root)
-    else {
-        return;
+    {
+        idx
+    } else {
+        let idx = ir.model.product_definitions.len();
+        ir.model.product_definitions.push(ProductDefinition::root(
+            crate::decode::root_definition_id(),
+            ExternalDocument::default(),
+        ));
+        idx
     };
     let mut owned = BTreeSet::new();
     for def in &ir.model.product_definitions {
@@ -1219,10 +1235,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                 continue;
             };
             let key = record_key(rec);
-            let def_id = ProductDefinitionId::from(Identity::compose(
-                &cadmpeg_ir::identity_namespace!("vwx", "symdef", "product"),
-                IdentityKey::encode_key_text(&key),
-            ));
+            let def_id = symdef_product_id(&key);
             let mut def = ProductDefinition::new(def_id.clone(), Storage::Embedded);
             def.kind = Some(ProductDefinitionKind::Part);
             def.source_name = self
