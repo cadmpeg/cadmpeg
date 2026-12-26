@@ -444,10 +444,12 @@ fn a_swept_path_whose_one_end_names_no_face_takes_the_edge_of_its_other_end() {
     const CLAUSES: [&[i32]; 2] = [&[0, 2, 1], &[1, 3, 0]];
     const REFERENCE: &[i64] = &[50];
     let named = |faces: &[(i64, &'static str)]| {
-        faces
+        let mut names = faces
             .iter()
             .map(|&(face, token)| (face, token, REFERENCE))
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        names
     };
     let sides = [(TOP, "top"), (FRONT, "front")];
     let walls = [(WALLS[0], "wall"), (WALLS[1], "wall")];
