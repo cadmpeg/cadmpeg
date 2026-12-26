@@ -8,7 +8,6 @@ use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize, Serializer};
 
-use super::Family;
 use crate::layout::{
     drawing_alternate_view_fixed as alternate_fixed, drawing_cached_view_prefix as cache_prefix,
     drawing_main_view_fixed as view_fixed, drawing_model_reference_prefix as model_prefix,
@@ -21,6 +20,7 @@ use crate::pmdc::{reference_list, PmDcReference, PmDcReferenceList};
 use crate::reader::Cursor;
 use crate::record_identity::RecordTypeId;
 use crate::records::RseRecordFrame;
+use crate::rse::Family;
 
 const SHEET: [u8; 16] = [
     0xcd, 0x90, 0x7c, 0xd3, 0xd0, 0x11, 0x16, 0xfa, 0x60, 0x00, 0x0d, 0xbd, 0x86, 0x1c, 0x3c, 0xb0,
@@ -284,7 +284,7 @@ fn parse(
     let mut view = payload;
     if type_id == CACHED_VIEW {
         let prefix = crate::reader::array(&mut view, "cached drawing view prefix")?.into();
-        let reference = crate::reader::pmdc_reference(&mut view, "cached drawing view definition")?;
+        let reference = crate::pmdc::pmdc_reference(&mut view, "cached drawing view definition")?;
         if reference.qualified() || reference.index() == 0 {
             return Err(CodecError::malformed(
                 "cached drawing view requires an external reference",
