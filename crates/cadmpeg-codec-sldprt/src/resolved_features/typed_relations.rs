@@ -20,8 +20,8 @@ use super::measure;
 use super::relation_geometry::RELATION_POINT_PREFIX;
 use super::relation_loci::{
     find_profile_entity, linked_midpoint_operands, linked_single_arc_entity,
-    linked_single_ellipse_entity, linked_single_entities, marker_point_locus, profile_locus_point,
-    relation_operand_loci, same_dimension_angle, same_dimension_length,
+    linked_single_ellipse_entity, linked_single_entities, profile_locus_point,
+    relation_operand_loci, same_dimension_angle, same_dimension_length, MarkerLoci,
 };
 use super::roster::SketchRelationEntities;
 use super::scalars::operand_kind;
@@ -226,7 +226,7 @@ pub(super) fn typed_marker_relation_definition(
     ctx: &DecodeContext<'_>,
     marker: &SketchInputEntity,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
 ) -> Result<Option<SketchConstraintDefinitionInput>, CodecError> {
     typed_marker_relation_definition_in_sketch(
         ctx,
@@ -244,7 +244,7 @@ fn unique_entity_from_link_intersection(
     sketch: &SketchId,
     sketch_entities: &[SketchEntity],
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
 ) -> Result<Option<SketchEntityId>, CodecError> {
     let mut links = marker
         .links()
@@ -302,7 +302,7 @@ pub(super) fn native_marker_relation_definition(
     ctx: &DecodeContext<'_>,
     marker: &SketchInputEntity,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
 ) -> Result<SketchConstraintDefinitionInput, CodecError> {
     let mut entities = Vec::new();
     for link in marker.links() {
@@ -362,7 +362,7 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
     sketch: &SketchId,
     sketch_entities: &[SketchEntity],
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
 ) -> Result<Option<SketchConstraintDefinitionInput>, CodecError> {
     macro_rules! marker_resolved_or_none {
         ($candidate:expr) => {
@@ -445,9 +445,7 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
                         if let Some(identity) = selected {
                             return Ok(Some(SketchLocus::Entity(identity.clone())));
                         }
-                        let Some(locus) =
-                            marker_point_locus(&link.entity_ref, markers_by_id, loci_by_marker)
-                        else {
+                        let Some(locus) = loci_by_marker.point(&link.entity_ref) else {
                             return Ok(None);
                         };
                         for entity in sketch_entities {
@@ -1040,7 +1038,7 @@ pub(super) fn unique_axis_aligned_linked_loci(
     sketch: &SketchId,
     sketch_entities: &[SketchEntity],
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
     axis: ProfileAxis,
 ) -> Option<Vec<SketchLocus>> {
     let mut links = [None, None];
@@ -1058,8 +1056,8 @@ pub(super) fn unique_axis_aligned_linked_loci(
     let [Some(first_link), Some(second_link)] = links else {
         return None;
     };
-    let first = marker_point_locus(&first_link.entity_ref, markers_by_id, loci_by_marker);
-    let second = marker_point_locus(&second_link.entity_ref, markers_by_id, loci_by_marker);
+    let first = loci_by_marker.point(&first_link.entity_ref);
+    let second = loci_by_marker.point(&second_link.entity_ref);
     let (known, known_is_first) = match (first, second) {
         (Some(known), None) => (known, true),
         (None, Some(known)) => (known, false),
@@ -1102,7 +1100,7 @@ fn axis_relation_point_loci(
     sketch: &SketchId,
     sketch_entities: &[SketchEntity],
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
 ) -> Result<Option<[SketchLocus; 2]>, CodecError> {
     if !relation.links().iter().any(|link| {
         !relation_link_identifies_owner(relation, link)
@@ -1150,7 +1148,7 @@ struct AxisRelationScope<'s, 'a> {
     sketch: &'s SketchId,
     sketch_entities: &'s [SketchEntity],
     markers_by_id: &'s HashMap<&'s str, &'a SketchInputEntity>,
-    loci_by_marker: &'s HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &'s MarkerLoci,
 }
 
 fn collect_axis_relation_point_loci<'a>(
@@ -1185,7 +1183,6 @@ fn collect_axis_relation_point_loci<'a>(
                     linked.id(),
                     sketch,
                     sketch_entities,
-                    markers_by_id,
                     loci_by_marker,
                     collection,
                 );
@@ -1212,7 +1209,6 @@ fn collect_axis_relation_point_loci<'a>(
                     owner.id(),
                     sketch,
                     sketch_entities,
-                    markers_by_id,
                     loci_by_marker,
                     collection,
                 );
@@ -1226,11 +1222,10 @@ fn append_axis_relation_point_locus(
     marker_id: &str,
     sketch: &SketchId,
     sketch_entities: &[SketchEntity],
-    markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
     collection: &mut AxisRelationPointCollection<'_>,
 ) {
-    if let Some(locus) = marker_point_locus(marker_id, markers_by_id, loci_by_marker) {
+    if let Some(locus) = loci_by_marker.point(marker_id) {
         collection.append(locus);
         return;
     }
@@ -1361,7 +1356,7 @@ fn relation_owner_curve_entities(
     ctx: &DecodeContext<'_>,
     relation: &SketchInputEntity,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
 ) -> Result<Vec<SketchEntityId>, CodecError> {
     let mut entities = Vec::new();
     for owner in relation_owner_markers(relation, markers_by_id) {

@@ -7,6 +7,7 @@ use crate::records::{
     FeatureInputScalarRole, SketchInputKind, SketchInputLink, SketchRelationKind,
 };
 use crate::resolved_features::endpoints::inferred_point_coordinates_by_index;
+use crate::resolved_features::relation_loci::MarkerLoci;
 use crate::resolved_features::typed_relations::marker_owns_constraint;
 use crate::resolved_features::typed_relations::typed_marker_relation_definition;
 use crate::test_support::history::bare_lane;
@@ -34,7 +35,7 @@ fn self_link_does_not_make_a_relation_operand_bearing() {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &relation,
             &markers,
-            &HashMap::new()
+            &MarkerLoci::default()
         )
         .unwrap(),
         None
@@ -67,7 +68,7 @@ fn self_link_does_not_make_a_relation_operand_bearing() {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &relation,
             &markers,
-            &HashMap::new()
+            &MarkerLoci::default()
         )
         .unwrap(),
         None

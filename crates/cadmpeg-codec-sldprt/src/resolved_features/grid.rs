@@ -51,6 +51,20 @@ impl GridPoint {
             _ => None,
         }
     }
+    /// The cell and the eight cells around it.
+    pub(super) fn near(self) -> impl Iterator<Item = Self> {
+        let around = self.cells().into_iter().flat_map(|(u, v)| {
+            let steps = (-1..=1).flat_map(|du| (-1..=1).map(move |dv| (du, dv)));
+            steps.filter_map(move |(du, dv)| Some((u.checked_add(du)?, v.checked_add(dv)?)))
+        });
+        std::iter::once(self).chain(around.map(Self::from))
+    }
+
+    /// Whether the two cells can hold one point that was rounded twice.
+    pub(super) fn touches(self, other: Self) -> bool {
+        self.near().any(|cell| cell == other)
+    }
+
     pub(super) fn point(self, quantum: f64) -> Option<Point2> {
         Some(Point2::new(
             self.0.coordinate(quantum)?,

@@ -1,6 +1,6 @@
 //! Tests for the `relation_loci` module.
 
-use super::{relation_contradicts_geometry, typed_relation_definition};
+use super::{relation_contradicts_geometry, typed_relation_definition, MarkerLoci};
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
@@ -102,7 +102,7 @@ fn marked_definition(
         sketch,
         entities,
         &markers_by_id,
-        loci_by_marker,
+        &MarkerLoci::new(loci_by_marker.clone(), &markers_by_id),
     )
     .unwrap()
 }

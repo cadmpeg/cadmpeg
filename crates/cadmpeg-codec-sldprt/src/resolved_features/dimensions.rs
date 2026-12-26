@@ -453,6 +453,7 @@ fn dimensioned_relation_carrier<'a>(
     radius: f64,
 ) -> Option<DimensionedRelationCarrier<'a>> {
     indexed_relation_carrier(
+        lanes.first()?,
         lanes,
         &vec![LaneRecords::new(); lanes.len()],
         markers_by_id,
@@ -463,6 +464,7 @@ fn dimensioned_relation_carrier<'a>(
 }
 
 fn indexed_relation_carrier<'a>(
+    lane: &'a FeatureInputLane,
     lanes: &'a [FeatureInputLane],
     records: &[LaneRecords],
     markers_by_id: &HashMap<&str, &'a SketchInputEntity>,
@@ -586,13 +588,7 @@ fn indexed_relation_carrier<'a>(
                 (marker, None, None)
             }
             _ => {
-                let (marker, radius) = implicit_circle_marker(
-                    lanes,
-                    feature,
-                    operand.kind,
-                    operand.entity_index,
-                    radius,
-                )?;
+                let (marker, radius) = implicit_circle_marker(lane, feature, operand, radius)?;
                 (marker, Some(radius), None)
             }
         }
@@ -752,7 +748,11 @@ pub(crate) fn project_dimensioned_sketch_geometry(
     let mut transforms = HashMap::<&str, _>::new();
     for (feature, sketch_id) in &sketches_by_feature {
         let mut circles = Vec::new();
-        for relation in lanes.iter().flat_map(|lane| &lane.relation_instances) {
+        let relations = lanes.iter().flat_map(|lane| {
+            let relations = lane.relation_instances.iter();
+            relations.map(move |relation| (lane, relation))
+        });
+        for (lane, relation) in relations {
             if relation.feature_ref != *feature
                 || relation.family != FeatureInputRelationFamily::CircleDiameter
             {
@@ -768,6 +768,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
                 continue;
             };
             let Some(carrier) = indexed_relation_carrier(
+                lane,
                 lanes,
                 &records,
                 &markers_by_id,
@@ -830,6 +831,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
                 continue;
             };
             let carrier = indexed_relation_carrier(
+                lane,
                 lanes,
                 &records,
                 &markers_by_id,
@@ -993,14 +995,8 @@ pub(crate) fn project_relation_point_dimensioned_circles(
             let marker_id = if let Some(reference) = operand.entity_ref.as_deref() {
                 Some(reference)
             } else {
-                implicit_circle_marker(
-                    lanes,
-                    relation.feature_ref.as_str(),
-                    operand.kind,
-                    operand.entity_index,
-                    radius,
-                )
-                .map(|(marker, _)| marker.id())
+                implicit_circle_marker(lane, &relation.feature_ref, operand, radius)
+                    .map(|(marker, _)| marker.id())
             };
             let Some(marker_id) = marker_id else {
                 continue;

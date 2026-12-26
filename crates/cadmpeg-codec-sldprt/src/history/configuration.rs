@@ -577,7 +577,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             &nodes,
             &parameters,
             scoped_lanes,
-        )?;
+        );
         crate::resolved_features::relation_geometry::project_relation_solved_point_geometry(
             ctx,
             &mut read.sketch_entities,

@@ -239,19 +239,29 @@ pub(super) const MARKER_SKETCH_KIND: &str = "markers";
 pub(super) const COMPACT_SKETCH_KIND: &str = "compact";
 pub(super) const LEGACY_CONFIG_SKETCH_KIND: &str = "legacy-config";
 
+fn sketch_kind<'a>(id: &'a str, arena: &str) -> Option<&'a str> {
+    let (kind, _) = id.strip_prefix(arena)?.split_once(':')?;
+    Some(kind)
+}
+
+pub(super) fn is_compact_sketch(sketch: &cadmpeg_ir::design::ids::SketchId) -> bool {
+    sketch_kind(sketch.as_str(), "sldprt:model:sketch#") == Some(COMPACT_SKETCH_KIND)
+}
+
+pub(super) fn is_compact_sketch_entity(entity: &SketchEntityId) -> bool {
+    sketch_kind(entity.as_str(), "sldprt:model:sketch-entity#") == Some(COMPACT_SKETCH_KIND)
+}
+
 fn support_plane_sketch_kind(sketch: &cadmpeg_ir::design::ids::SketchId) -> bool {
-    sketch
-        .as_str()
-        .strip_prefix("sldprt:model:sketch#")
-        .and_then(|rest| rest.split_once(':'))
-        .is_some_and(|(kind, _)| {
-            [
-                MARKER_SKETCH_KIND,
-                COMPACT_SKETCH_KIND,
-                LEGACY_CONFIG_SKETCH_KIND,
-            ]
-            .contains(&kind)
-        })
+    let kind = sketch_kind(sketch.as_str(), "sldprt:model:sketch#");
+    kind.is_some_and(|kind| {
+        [
+            MARKER_SKETCH_KIND,
+            COMPACT_SKETCH_KIND,
+            LEGACY_CONFIG_SKETCH_KIND,
+        ]
+        .contains(&kind)
+    })
 }
 
 /// The model-component reading of the feature-input marker pair on a frame the

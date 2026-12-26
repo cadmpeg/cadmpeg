@@ -57,8 +57,8 @@ use super::stream_readings::{
 };
 use super::terminations::WalkedFace;
 use super::transforms::{
-    sketch_frame_marker_transform, MarkerTransform, COMPACT_SKETCH_KIND, LEGACY_CONFIG_SKETCH_KIND,
-    MARKER_SKETCH_KIND,
+    is_compact_sketch, sketch_frame_marker_transform, MarkerTransform, COMPACT_SKETCH_KIND,
+    LEGACY_CONFIG_SKETCH_KIND, MARKER_SKETCH_KIND,
 };
 use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
@@ -1878,7 +1878,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             let project = |marker: &SketchInputEntity| project_point(marker.coordinates_m?.get());
             let line_id = |index: usize| {
                 SketchEntityId::mint(format!(
-                    "sldprt:model:sketch-entity#compact:{lane_key}:{}:{index}",
+                    "sldprt:model:sketch-entity#{COMPACT_SKETCH_KIND}:{lane_key}:{}:{index}",
                     native_feature.ordinal
                 ))
                 .ok()
@@ -3062,7 +3062,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             if stream_reading.is_none()
                 && bound_sketch
                     .as_ref()
-                    .is_some_and(|sketch| !sketch.as_str().contains("sketch#compact:"))
+                    .is_some_and(|sketch| !is_compact_sketch(sketch))
             {
                 continue;
             }
