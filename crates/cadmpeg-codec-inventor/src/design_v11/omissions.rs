@@ -122,6 +122,15 @@ pub(crate) fn charge(
         .flatten()
         .map(cadmpeg_ir::native::NativeRecord::id)
         .collect::<HashSet<_>>();
+    let body_records = ir
+        .native
+        .own(token)
+        .and_then(|namespace| namespace.arenas().get("pm_dc_kernel_entity_links"))
+        .into_iter()
+        .flatten()
+        .map(cadmpeg_ir::native::NativeRecord::id)
+        .chain(properties.iter().copied())
+        .collect::<HashSet<_>>();
     let mut picked = HashSet::new();
     for (node, operation) in reads.nodes.stated() {
         let Some(feature) = features.get(&node.id) else {
@@ -150,7 +159,7 @@ pub(crate) fn charge(
         let missing_members = result
             .bodies
             .iter()
-            .any(|body| !properties.contains(body.as_str()))
+            .any(|body| !body_records.contains(body.as_str()))
             || result
                 .edges
                 .iter()

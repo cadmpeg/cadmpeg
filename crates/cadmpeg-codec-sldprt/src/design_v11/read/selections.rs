@@ -17,6 +17,7 @@ use crate::resolved_features::component_paths::{
     compact_edge_path_value, compact_edge_selection_set_value, component_path_terminal_feature,
 };
 use crate::resolved_features::hops::selection_hops_with;
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::projections::{
     chamfer_record_edges, operand_selections, variable_fillet_radius_groups, RadiusStation,
 };
@@ -307,22 +308,28 @@ impl Read<'_> {
     }
 
     pub(in crate::design_v11) fn thread_pitch(&self, record: &records::Feature) -> Option<f64> {
-        let (lane, span) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        let values = exact.thread_values(&lane.id, &span)?;
+        let values = self.held(record, |exact, lane, span| {
+            exact.thread_values(&lane.id, span)
+        })?;
         (values.per_mm.to_bits() != 1.0_f64.to_bits()).then(|| values.per_mm.recip())
     }
 
     pub(in crate::design_v11) fn turn_end(&self, record: &records::Feature) -> Option<u32> {
-        let (lane, span) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        exact.turn_end(&lane.id, &span)
+        self.held(record, |exact, lane, span| exact.turn_end(&lane.id, span))
+    }
+
+    /// The motion that the object of `record`, a move or copy of bodies, states.
+    pub(in crate::design_v11) fn body_motion(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::BodyMotion> {
+        self.held(record, |exact, lane, span| {
+            exact.body_motion(&lane.id, span)
+        })
     }
 
     pub(in crate::design_v11) fn thin_wall(&self, record: &records::Feature) -> Option<u32> {
-        let (lane, span) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        exact.thin_wall(&lane.id, &span)
+        self.held(record, |exact, lane, span| exact.thin_wall(&lane.id, span))
     }
 
     pub(in crate::design_v11) fn walked_chamfer(
@@ -359,9 +366,9 @@ impl Read<'_> {
         &self,
         record: &records::Feature,
     ) -> &[crate::carchive::references::ReferenceList] {
-        let exact = self.objects.witnessed.exact_profiles;
-        self.object_span(record)
-            .map_or(&[], |(lane, span)| exact.reference_lists(&lane.id, &span))
+        self.listed(record, |exact, lane, span| {
+            exact.reference_lists(&lane.id, span)
+        })
     }
 
     pub(in crate::design_v11) fn mesh_source(
@@ -377,34 +384,41 @@ impl Read<'_> {
         &self,
         record: &records::Feature,
     ) -> &[crate::carchive::reader::WalkedLine] {
-        let exact = self.objects.witnessed.exact_profiles;
-        self.object_span(record)
-            .map_or(&[], |(lane, span)| exact.lines(&lane.id, &span))
+        self.listed(record, |exact, lane, span| exact.lines(&lane.id, span))
     }
 
     pub(in crate::design_v11) fn combine_word(&self, record: &records::Feature) -> Option<u32> {
-        let (lane, span) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        exact.combine_word(&lane.id, &span)
+        self.held(record, |exact, lane, span| {
+            exact.combine_word(&lane.id, span)
+        })
     }
 
     pub(in crate::design_v11) fn curve_contacts(
         &self,
         record: &records::Feature,
     ) -> &[crate::carchive::reader::WalkedCurveContact] {
-        let exact = self.objects.witnessed.exact_profiles;
-        self.object_span(record)
-            .map_or(&[], |(lane, span)| exact.curve_contacts(&lane.id, &span))
+        self.listed(record, |exact, lane, span| {
+            exact.curve_contacts(&lane.id, span)
+        })
     }
 
     /// The bodies that the object of `record` selects, each by a face of it.
+    /// The form, the tools and the faces of the split line `record`.
+    pub(in crate::design_v11) fn split_line(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedSplitLine> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let feature = record.source_value()?;
+        let mut lanes = self.lanes.iter();
+        lanes.find_map(|lane| exact.split_line(&lane.id, feature))
+    }
+
     pub(in crate::design_v11) fn walked_bodies(
         &self,
         record: &records::Feature,
     ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
-        let (lane, span) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        exact.bodies(&lane.id, &span)
+        self.held_list(record, |exact, lane, span| exact.bodies(&lane.id, span))
     }
 
     pub(in crate::design_v11) fn walked_children(&self, record: &records::Feature) -> Vec<u32> {
@@ -422,9 +436,9 @@ impl Read<'_> {
         &self,
         record: &records::Feature,
     ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
-        let (lane, span) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        let faces = exact.entities_in(&lane.id, &span)?;
+        let faces = self.held_list(record, |exact, lane, span| {
+            exact.entities_in(&lane.id, span)
+        })?;
         faces.iter().all(|face| face.names_face()).then_some(faces)
     }
 
@@ -443,27 +457,23 @@ impl Read<'_> {
         &self,
         record: &records::Feature,
     ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
-        let (lane, span) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        exact.edges_in(&lane.id, &span)
+        self.held_list(record, |exact, lane, span| exact.edges_in(&lane.id, span))
     }
 
     pub(in crate::design_v11) fn edge_radii(
         &self,
         record: &records::Feature,
     ) -> &[crate::carchive::reader::WalkedRadius] {
-        let exact = self.objects.witnessed.exact_profiles;
-        self.object_span(record)
-            .map_or(&[], |(lane, span)| exact.edge_radii(&lane.id, &span))
+        self.listed(record, |exact, lane, span| exact.edge_radii(&lane.id, span))
     }
 
     pub(in crate::design_v11) fn fillet_lists(
         &self,
         record: &records::Feature,
     ) -> Option<Vec<&[Option<crate::carchive::reader::WalkedEntity>]>> {
-        let (lane, span) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        exact.fillet_lists(&lane.id, &span)
+        self.held_list(record, |exact, lane, span| {
+            exact.fillet_lists(&lane.id, span)
+        })
     }
 
     pub(in crate::design_v11) fn untrim_percentage(
@@ -485,24 +495,20 @@ impl Read<'_> {
         &crate::carchive::reader::WalkedExtension,
         Option<&crate::carchive::reader::WalkedEntity>,
     )> {
-        let (lane, span) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        exact.extension(&lane.id, &span)
+        self.held(record, |exact, lane, span| exact.extension(&lane.id, span))
     }
 
     pub(in crate::design_v11) fn object_face(&self, record: &records::Feature) -> Option<Vec<u32>> {
-        let (lane, span) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        exact.sole_face(&lane.id, &span)
+        self.held(record, |exact, lane, span| exact.sole_face(&lane.id, span))
     }
 
     pub(in crate::design_v11) fn plane_foreign_face(
         &self,
         record: &records::Feature,
     ) -> Option<WalkedFace> {
-        let (lane, span) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        exact.sole_foreign_face(&lane.id, &span)
+        self.held(record, |exact, lane, span| {
+            exact.sole_foreign_face(&lane.id, span)
+        })
     }
 
     fn hops(&self, vector: &str) -> &[Vec<u32>] {
@@ -773,10 +779,69 @@ impl Read<'_> {
         self.plane_face_marker_start(position, lane, span)
     }
 
+    /// The bytes from the name of the object of `record` to the start of the
+    /// next object, which can be one that stands in place in it, and the lane
+    /// that holds them.
     fn object_span(&self, record: &records::Feature) -> Option<(&FeatureInputLane, Range<usize>)> {
         let lane = self.lane(|lane| FeatureObjectNames::new(&lane.names).of(record).is_some())?;
         let span = FeatureObjects::new(self.histories, lane).span(record)?;
         Some((lane, span))
+    }
+
+    /// The bytes of the object of `record` itself, before, between and after
+    /// the features that stand in place in it, and the lane that holds them.
+    fn object_spans(
+        &self,
+        record: &records::Feature,
+    ) -> Option<(&FeatureInputLane, Vec<Range<usize>>)> {
+        let (lane, span) = self.object_span(record)?;
+        let objects = FeatureObjects::new(self.histories, lane);
+        let next = |at| objects.next_start(at).unwrap_or(lane.native_payload.len());
+        let exact = self.objects.witnessed.exact_profiles;
+        let own = |source| exact.own_spans(&lane.id, source, span.clone(), next);
+        let spans = record.source_value().map(own);
+        Some((lane, spans.unwrap_or_else(|| vec![span])))
+    }
+
+    /// What `read` gives for the first span of the object of `record` that
+    /// holds it.
+    fn held<'s, T>(
+        &'s self,
+        record: &records::Feature,
+        read: impl Fn(&'s ExactProfiles, &'s FeatureInputLane, &Range<usize>) -> Option<T>,
+    ) -> Option<T> {
+        let (lane, spans) = self.object_spans(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        spans.iter().find_map(|span| read(exact, lane, span))
+    }
+
+    /// The first list with a member that `read` gives for the spans of the
+    /// object of `record`, else what it gives for the first span.
+    fn held_list<'s, T>(
+        &'s self,
+        record: &records::Feature,
+        read: impl Fn(&'s ExactProfiles, &'s FeatureInputLane, &Range<usize>) -> Option<Vec<T>>,
+    ) -> Option<Vec<T>> {
+        let (lane, spans) = self.object_spans(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        let lists = spans.iter().map(|span| read(exact, lane, span));
+        let mut lists = lists.collect::<Vec<_>>();
+        let filled = |list: &Option<Vec<T>>| list.as_ref().is_some_and(|list| !list.is_empty());
+        let place = lists.iter().position(filled).unwrap_or(0);
+        lists.swap_remove(place)
+    }
+
+    /// The first list that `read` gives for the spans of the object of
+    /// `record` and that has a member.
+    fn listed<'s, T>(
+        &'s self,
+        record: &records::Feature,
+        read: impl Fn(&'s ExactProfiles, &'s FeatureInputLane, &Range<usize>) -> &'s [T],
+    ) -> &'s [T] {
+        let read = |exact: &'s ExactProfiles, lane: &'s FeatureInputLane, span: &Range<usize>| {
+            Some(read(exact, lane, span)).filter(|list| !list.is_empty())
+        };
+        self.held(record, read).unwrap_or_default()
     }
 
     fn plane_face_marker_start(

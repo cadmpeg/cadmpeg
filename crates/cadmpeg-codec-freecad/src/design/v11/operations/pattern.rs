@@ -43,7 +43,7 @@ pub(super) fn state(
             };
             (seeds, Center::Centroid(first))
         }
-        ReadSeeds::WholeShape { base, .. } => {
+        ReadSeeds::WholeShape { base, join, .. } => {
             let held = base.as_ref().and_then(|base| stating.result(base));
             if held.is_none() {
                 dropped.push("pattern seed");
@@ -60,7 +60,7 @@ pub(super) fn state(
             }
             let seeds = PatternSeeds::Bodies {
                 bodies,
-                join: Some(true),
+                join: Some(*join),
             };
             (seeds, Center::Placement(base.clone()))
         }
@@ -269,6 +269,8 @@ impl Layout<'_> {
         let spacing = self.spacing(
             read.spacing.as_ref(),
             read.count,
+            read.count_name,
+            read.offset_name,
             ("Length", suffix),
             Length::new,
         )?;
@@ -280,7 +282,14 @@ impl Layout<'_> {
 
     fn polar(&mut self, read: &ReadPolar) -> Option<CircularLayout> {
         let angle = |degrees: f64| Angle::new(degrees.to_radians());
-        let spacing = self.spacing(read.spacing.as_ref(), read.count, ("Angle", ""), angle)?;
+        let spacing = self.spacing(
+            read.spacing.as_ref(),
+            read.count,
+            read.count_name,
+            Some("Offset"),
+            ("Angle", ""),
+            angle,
+        )?;
         let mut axis = Construction::<kinds::Axis>::new(
             self.reference(&read.reference, Relation::Coincident),
             Some(AxisValue {
@@ -305,15 +314,21 @@ impl Layout<'_> {
         &mut self,
         read: Option<&ReadSpacing>,
         count: u32,
+        count_name: Option<&'static str>,
+        offset_name: Option<&'static str>,
         (extent, suffix): (&str, &str),
         value: impl Fn(f64) -> Option<Q>,
     ) -> Option<Spacing<Q>> {
         let stated = |layout: &Self| {
-            let name = format!("Occurrences{suffix}");
+            let name = count_name.map_or_else(|| format!("Occurrences{suffix}"), str::to_owned);
             Some(layout.dimension(&name, count, f64::from(count)))
         };
         let gap = |layout: &Self, stored: f64| {
-            Some(layout.held(&format!("Offset{suffix}"), value(stored)?))
+            let val = value(stored)?;
+            Some(match offset_name {
+                Some(name) => layout.held(name, val),
+                None => Dimension::Literal(val),
+            })
         };
         Some(match read {
             None => {
@@ -323,6 +338,9 @@ impl Layout<'_> {
                     span: None,
                 }
             }
+            Some(ReadSpacing::Fit) => Spacing::Fit {
+                count: stated(self),
+            },
             Some(ReadSpacing::Extent(stored)) => Spacing::Span {
                 count: stated(self),
                 span: Some(self.held(&format!("{extent}{suffix}"), value(stored.get())?)),
@@ -332,7 +350,7 @@ impl Layout<'_> {
                 pitch: Some(gap(self, gaps.offset.get())?),
             },
             Some(ReadSpacing::Gaps(gaps)) => {
-                let name = format!("Occurrences{suffix}");
+                let name = count_name.map_or_else(|| format!("Occurrences{suffix}"), str::to_owned);
                 let number = self.dimension(&name, i64::from(count), f64::from(count));
                 if matches!(number, Dimension::Parameter(_)) {
                     self.native_options

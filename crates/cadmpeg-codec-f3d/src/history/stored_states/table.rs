@@ -3,12 +3,52 @@
 //! the table of the last decoded state by the slots that the boards of the
 //! states walked since then change.
 
+use std::sync::Arc;
+
 use cadmpeg_asm::brep::units::TableDelta;
+use cadmpeg_asm::history::{
+    ArchiveLease, ArchivedRecord, DeltaStateView, ExecutionAuthority, MemoryLedger, SlotVersions,
+};
 use cadmpeg_asm::sab::{Record, Token, TokenSlice};
 
-use cadmpeg_asm::history::{DeltaStateView, SlotVersions};
 use cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+
+/// Backing archive for [`RecordTable`] and [`super::StateDecoder`].
+#[derive(Clone, Copy)]
+pub(super) enum StateArchive<'a> {
+    Lease {
+        lease: ArchiveLease<'a>,
+        ledger: &'a MemoryLedger,
+        authority: ExecutionAuthority,
+    },
+    Legacy(&'a HistoricalRecordArchive),
+}
+
+/// One live record held by [`RecordTable`], either materialized on demand from
+/// an [`ArchiveLease`] or borrowed from a legacy [`HistoricalRecordArchive`].
+#[derive(Clone)]
+pub(super) enum TableRecord<'a> {
+    Archived(Arc<ArchivedRecord>),
+    Borrowed(&'a Record),
+}
+
+impl AsRef<Record> for TableRecord<'_> {
+    #[inline]
+    fn as_ref(&self) -> &Record {
+        match self {
+            Self::Archived(rec) => rec.as_record(),
+            Self::Borrowed(rec) => rec,
+        }
+    }
+}
+
+impl TableRecord<'_> {
+    #[inline]
+    fn index(&self) -> usize {
+        self.as_ref().index
+    }
+}
 
 pub(super) trait VersionMap {
     fn is_empty(&self) -> bool;
@@ -70,7 +110,7 @@ const ABSENT_POS: u32 = u32::MAX;
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 pub(super) struct RecordTable<'a> {
-    records: Vec<&'a Record>,
+    records: Vec<TableRecord<'a>>,
     unread: Vec<i64>,
     /// Persistent slot-to-position index for `0 <= slot < DENSE_SLOT_LIMIT`.
     slot_to_pos: Vec<u32>,
@@ -84,7 +124,7 @@ pub(super) struct RecordTable<'a> {
     changed: Option<Vec<i64>>,
     unreported: Option<Vec<i64>>,
     delta_buf: Vec<i64>,
-    scratch: Vec<&'a Record>,
+    scratch: Vec<TableRecord<'a>>,
     /// Reusable lookup buffer of held positions matching `slots`.
     held_buf: Vec<Option<usize>>,
     /// Reusable liveness flags matching `slots`.
@@ -92,7 +132,7 @@ pub(super) struct RecordTable<'a> {
     /// Reusable removed-position buffer matching `patch`.
     removed_buf: Vec<usize>,
     /// Reusable placed-record buffer matching `patch`.
-    placed_buf: Vec<&'a Record>,
+    placed_buf: Vec<TableRecord<'a>>,
 }
 
 impl<'a> RecordTable<'a> {
@@ -215,16 +255,16 @@ impl<'a> RecordTable<'a> {
         &mut self,
         versions: &V,
         archive: &'a HistoricalRecordArchive,
-    ) -> Option<&[&'a Record]> {
-        self.records_and_changes(versions, archive)
+    ) -> Option<&[TableRecord<'a>]> {
+        self.records_and_changes_from(versions, StateArchive::Legacy(archive))
             .map(|(records, _)| records)
     }
 
-    pub(super) fn records_and_changes<V: VersionMap>(
+    pub(super) fn records_and_changes_from<V: VersionMap>(
         &mut self,
         versions: &V,
-        archive: &'a HistoricalRecordArchive,
-    ) -> Option<(&[&'a Record], TableDelta<'_>)> {
+        archive: StateArchive<'a>,
+    ) -> Option<(&[TableRecord<'a>], TableDelta<'_>)> {
         match self.changed.replace(Vec::new()) {
             None => {
                 let slots = versions.sorted_slots();
@@ -270,12 +310,7 @@ impl<'a> RecordTable<'a> {
         Some((self.records.as_slice(), delta))
     }
 
-    fn patch<V: VersionMap>(
-        &mut self,
-        slots: &[i64],
-        versions: &V,
-        archive: &'a HistoricalRecordArchive,
-    ) {
+    fn patch<V: VersionMap>(&mut self, slots: &[i64], versions: &V, archive: StateArchive<'a>) {
         if slots.is_empty() {
             return;
         }
@@ -291,11 +326,14 @@ impl<'a> RecordTable<'a> {
             was_live.push(pos.is_some() || self.unread.binary_search(&slot).is_ok());
         }
         // A slot outside `slots` holds the same revision before and after.
+        let mut old_targets = Vec::new();
         for &pos in &held {
             let Some(position) = pos else {
                 continue;
             };
-            for target in references(&self.records[position].tokens) {
+            old_targets.clear();
+            old_targets.extend(references(&self.records[position].as_ref().tokens));
+            for &target in &old_targets {
                 self.dec_ref(target);
                 let live_before = match slots.binary_search(&target) {
                     Ok(at) => was_live[at],
@@ -322,19 +360,51 @@ impl<'a> RecordTable<'a> {
             if let Ok(pos) = self.unread.binary_search(&slot) {
                 self.unread.remove(pos);
             }
-            let record = versions.get_revision(slot).map(|revision| {
-                archive
+            let record = versions.get_revision(slot).map(|revision| match archive {
+                StateArchive::Lease {
+                    lease,
+                    ledger,
+                    authority,
+                } => {
+                    let raw = lease.archive();
+                    let key = raw.record_key(revision)?;
+                    if raw.slot_of(key)?.get() != slot {
+                        return None;
+                    }
+                    let materialized = lease.materialize_as(key, ledger, authority).ok()?;
+                    Some((
+                        TableRecord::Archived(Arc::new(materialized)),
+                        Some(raw.nonneg_refs(key)),
+                    ))
+                }
+                StateArchive::Legacy(archive) => archive
                     .get(revision)
                     .filter(|record| i64::try_from(record.index).ok() == Some(slot))
+                    .map(|record| (TableRecord::Borrowed(record), None)),
             });
-            if let Some(Some(record)) = record {
-                for target in references(&record.tokens) {
-                    self.inc_ref(target);
-                    if !versions.contains_slot(target) {
-                        self.dangling += 1;
+            let record = match record {
+                Some(Some((rec, precomputed_refs))) => {
+                    if let Some(refs) = precomputed_refs {
+                        for &target in refs {
+                            let target = target.get();
+                            self.inc_ref(target);
+                            if !versions.contains_slot(target) {
+                                self.dangling += 1;
+                            }
+                        }
+                    } else {
+                        for target in references(&rec.as_ref().tokens) {
+                            self.inc_ref(target);
+                            if !versions.contains_slot(target) {
+                                self.dangling += 1;
+                            }
+                        }
                     }
+                    Some(Some(rec))
                 }
-            }
+                Some(None) => Some(None),
+                None => None,
+            };
             match (held_pos, record) {
                 (Some(position), Some(Some(record))) => self.records[position] = record,
                 (Some(position), other) => {
@@ -362,13 +432,13 @@ impl<'a> RecordTable<'a> {
             return;
         }
         for &rem_pos in &removed {
-            let slot = i64::try_from(self.records[rem_pos].index).unwrap_or(-1);
+            let slot = i64::try_from(self.records[rem_pos].index()).unwrap_or(-1);
             self.set_pos(slot, None);
         }
         let first_rem = removed.first().copied().unwrap_or(self.records.len());
         let first_ins = placed.first().map_or(self.records.len(), |record| {
             self.records
-                .partition_point(|existing| existing.index < record.index)
+                .partition_point(|existing| existing.index() < record.index())
         });
         let first_pos = first_rem.min(first_ins);
         let old_len = self.records.len();
@@ -383,7 +453,7 @@ impl<'a> RecordTable<'a> {
                     rem_idx += 1;
                 } else {
                     if write != read {
-                        self.records[write] = self.records[read];
+                        self.records.swap(write, read);
                     }
                     write += 1;
                 }
@@ -393,17 +463,18 @@ impl<'a> RecordTable<'a> {
         } else if removed.len() == 1 && placed.len() == 1 {
             // Single delete + single insert: shift only the span between them.
             let rem_pos = removed[0];
-            let record = placed[0];
-            let ins_pos = self
-                .records
-                .partition_point(|existing| existing.index < record.index);
-            if ins_pos <= rem_pos {
-                self.records[ins_pos..=rem_pos].rotate_right(1);
-                self.records[ins_pos] = record;
-            } else {
-                let target = ins_pos - 1;
-                self.records[rem_pos..=target].rotate_left(1);
-                self.records[target] = record;
+            if let Some(record) = placed.pop() {
+                let ins_pos = self
+                    .records
+                    .partition_point(|existing| existing.index() < record.index());
+                if ins_pos <= rem_pos {
+                    self.records[ins_pos..=rem_pos].rotate_right(1);
+                    self.records[ins_pos] = record;
+                } else {
+                    let target = ins_pos - 1;
+                    self.records[rem_pos..=target].rotate_left(1);
+                    self.records[target] = record;
+                }
             }
         } else {
             // Single-pass tail rebuild starting at `first_pos` only.
@@ -413,40 +484,52 @@ impl<'a> RecordTable<'a> {
             if self.scratch.capacity() < cap {
                 self.scratch.reserve(cap - self.scratch.capacity());
             }
+            let mut tail = self.records.split_off(first_pos).into_iter();
             let mut old_idx = first_pos;
             let mut rem_idx = 0_usize;
-            for &record in &placed {
-                while old_idx < old_len {
-                    let rem_pos = removed.get(rem_idx).copied().unwrap_or(old_len);
-                    let span = &self.records[old_idx..rem_pos];
-                    let keep = span.partition_point(|existing| existing.index < record.index);
-                    self.scratch.extend_from_slice(&span[..keep]);
-                    old_idx += keep;
-                    if old_idx == rem_pos && rem_idx < removed.len() {
+            let mut next_old = tail.next();
+            let mut placed_iter = placed.drain(..);
+            let mut next_placed = placed_iter.next();
+            loop {
+                if let Some(rem_pos) = removed.get(rem_idx).copied() {
+                    if old_idx == rem_pos && next_old.is_some() {
+                        next_old = tail.next();
                         old_idx += 1;
                         rem_idx += 1;
                         continue;
                     }
-                    break;
                 }
-                self.scratch.push(record);
-            }
-            while old_idx < old_len {
-                let rem_pos = removed.get(rem_idx).copied().unwrap_or(old_len);
-                self.scratch
-                    .extend_from_slice(&self.records[old_idx..rem_pos]);
-                old_idx = rem_pos;
-                if rem_idx < removed.len() {
-                    old_idx += 1;
-                    rem_idx += 1;
+                match (next_old.take(), next_placed.take()) {
+                    (Some(old_rec), Some(ins_rec)) => {
+                        if old_rec.index() < ins_rec.index() {
+                            self.scratch.push(old_rec);
+                            next_old = tail.next();
+                            next_placed = Some(ins_rec);
+                            old_idx += 1;
+                        } else {
+                            self.scratch.push(ins_rec);
+                            next_old = Some(old_rec);
+                            next_placed = placed_iter.next();
+                        }
+                    }
+                    (Some(old_rec), None) => {
+                        self.scratch.push(old_rec);
+                        next_old = tail.next();
+                        old_idx += 1;
+                    }
+                    (None, Some(ins_rec)) => {
+                        self.scratch.push(ins_rec);
+                        next_placed = placed_iter.next();
+                    }
+                    (None, None) => break,
                 }
             }
-            self.records.truncate(first_pos);
+            drop(placed_iter);
             self.records.append(&mut self.scratch);
         }
         let new_len = self.records.len();
         for pos in first_pos..new_len {
-            let slot = i64::try_from(self.records[pos].index).unwrap_or(-1);
+            let slot = i64::try_from(self.records[pos].index()).unwrap_or(-1);
             self.set_pos(slot, Some(pos));
         }
         self.removed_buf = removed;
@@ -525,14 +608,16 @@ mod persistent_tests {
         archive: &'a HistoricalRecordArchive,
         label: &str,
     ) {
-        let patched = table
-            .records(versions, archive)
-            .map(|recs| recs.iter().copied().map(Identity::of).collect::<Vec<_>>());
+        let patched = table.records(versions, archive).map(|recs| {
+            recs.iter()
+                .map(|r| Identity::of(r.as_ref()))
+                .collect::<Vec<_>>()
+        });
         let fresh = crate::history::history_bodies::materialize_hashed_table(versions, archive)
             .map(|recs| recs.iter().copied().map(Identity::of).collect::<Vec<_>>());
         assert_eq!(patched, fresh, "{label}");
         for (pos, rec) in table.records.iter().enumerate() {
-            let slot = i64::try_from(rec.index).unwrap();
+            let slot = i64::try_from(rec.index()).unwrap();
             assert_eq!(
                 table.pos_of(slot),
                 Some(pos),

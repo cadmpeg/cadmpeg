@@ -73,11 +73,11 @@ fn hold(limits: Vec<DesignExtrudeLimitFace>, usage: DesignExtrudeFaceRole) -> bo
 }
 
 #[test]
-fn a_limit_face_names_the_member_of_a_termination_group_and_another_occurrence() {
+fn a_limit_face_names_the_member_of_a_limit_group_and_another_occurrence() {
     use DesignExtrudeFaceRole::{Start, Termination};
 
     assert!(hold(vec![limit()], Termination));
-    assert!(!hold(vec![limit()], Start));
+    assert!(hold(vec![limit()], Start));
     assert!(!hold(vec![limit(), limit()], Termination));
     for change in [
         |limit: &mut DesignExtrudeLimitFace| limit.group_record_index = 44,

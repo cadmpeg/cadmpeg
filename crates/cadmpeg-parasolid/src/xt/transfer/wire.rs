@@ -286,7 +286,7 @@ fn resolve_wire_edge(
     };
     let curve_xmt = fields.curve.map(u32::from).filter(|xmt| *xmt > 1);
     let curve = curve_xmt.and_then(|xmt| curves.carrier(xmt));
-    let resolved = if graph.closed_null_fin_edge(fin_xmt) {
+    let resolved = if graph.closed_null_fin_edge(fin_xmt) || graph.closed_wire_ring_edge(fin_xmt) {
         match curve {
             Some((curve, geometry, limits)) => whole_curve(ctx, curve, geometry, limits)?
                 .map(|(carrier, start)| (carrier, WireEnds::Ring(start))),

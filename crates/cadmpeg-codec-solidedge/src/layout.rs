@@ -886,8 +886,6 @@ pub(crate) mod references_collection {
 ///
 /// Spec §9.2. Record length 229 B.
 pub(crate) mod assembly_reference {
-    /// Offset of `role` (`u8`). Spec §9.2.
-    pub(crate) const ROLE: usize = 14;
     /// Offset of `state` (`u32`, little-endian). Spec §9.2.
     pub(crate) const STATE: usize = 16;
     /// Offset of `site` (`u32`, little-endian). Spec §9.2.
@@ -3045,8 +3043,6 @@ pub(crate) mod part_owner_body_record {
     pub(crate) const KIND: usize = 2;
     /// Offset of `marker` (`u8`). Spec §12.3.
     pub(crate) const MARKER: usize = 3;
-    /// Stated value of `marker` (`u8`). Spec §12.3.
-    pub(crate) const MARKER_VALUE: u8 = 132;
     /// Offset of `form` (`u32`, little-endian). Spec §12.3.
     pub(crate) const FORM: usize = 4;
 }

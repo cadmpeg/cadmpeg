@@ -24,6 +24,7 @@ mod dense;
 pub mod emit;
 pub mod geometry;
 pub mod given_up;
+pub mod incremental;
 pub mod key_maps;
 mod line_pcurves;
 pub mod loss;
@@ -38,7 +39,7 @@ pub mod transfer;
 pub mod units;
 
 use crate::asm_header;
-use crate::ids::IdFormat;
+use crate::ids::{BrepIdScope, IdFormat};
 use crate::nurbs;
 use crate::nurbs::proc_curve::ProceduralCurveConstruction;
 use crate::nurbs::proc_surface::DecodedProceduralSurface;
@@ -439,6 +440,98 @@ impl AsmBrep {
             approximated_procedural_curve_edges,
         );
         self.stats.merge(&other.stats);
+    }
+}
+
+/// An ASM graph whose ids are unqualified: `<format>:brep:<kind>#<key>`.
+///
+/// Decoding a state stream gives one, as does decoding without a valid
+/// [`BrepIdScope`]; the caller qualifies its ids, if at all, where its
+/// baseline qualification runs.
+#[derive(Default)]
+pub struct LocalAsmBrep(AsmBrep);
+
+impl LocalAsmBrep {
+    /// Wraps a graph decoded with unqualified ids.
+    #[must_use]
+    pub fn from_unqualified(brep: AsmBrep) -> Self {
+        Self(brep)
+    }
+
+    /// The graph.
+    #[must_use]
+    pub fn as_brep(&self) -> &AsmBrep {
+        &self.0
+    }
+
+    /// The graph, for edits that keep its ids unqualified.
+    pub fn as_brep_mut(&mut self) -> &mut AsmBrep {
+        &mut self.0
+    }
+
+    /// The graph, leaving the qualification of its ids to the caller.
+    #[must_use]
+    pub fn into_inner(self) -> AsmBrep {
+        self.0
+    }
+}
+
+impl AsRef<AsmBrep> for LocalAsmBrep {
+    fn as_ref(&self) -> &AsmBrep {
+        &self.0
+    }
+}
+
+/// An ASM graph whose ids were minted directly in one [`BrepIdScope`], so
+/// they need no second qualification pass.
+pub struct ScopedAsmBrep {
+    brep: AsmBrep,
+    scope: BrepIdScope,
+}
+
+impl ScopedAsmBrep {
+    /// Wraps a graph whose ids were minted in `scope`.
+    #[must_use]
+    pub fn minted_in(scope: &BrepIdScope, brep: AsmBrep) -> Self {
+        Self {
+            brep,
+            scope: scope.clone(),
+        }
+    }
+
+    /// The scope the ids were minted in.
+    #[must_use]
+    pub fn scope(&self) -> &BrepIdScope {
+        &self.scope
+    }
+
+    /// The graph.
+    #[must_use]
+    pub fn as_brep(&self) -> &AsmBrep {
+        &self.brep
+    }
+
+    /// The graph, for edits that keep its ids in the same scope.
+    pub fn as_brep_mut(&mut self) -> &mut AsmBrep {
+        &mut self.brep
+    }
+
+    /// The graph, with ids already qualified by [`Self::scope`].
+    #[must_use]
+    pub fn into_inner(self) -> AsmBrep {
+        self.brep
+    }
+
+    /// The graph and the scope its ids were minted in.
+    #[must_use]
+    pub fn into_parts(self) -> (AsmBrep, BrepIdScope) {
+        (self.brep, self.scope)
+    }
+}
+
+impl AsRef<AsmBrep> for ScopedAsmBrep {
+    fn as_ref(&self) -> &AsmBrep {
+        &self.brep
     }
 }
 

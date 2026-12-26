@@ -86,9 +86,16 @@ pub(crate) fn attach(
                 paired.push((&run.run, Some(rows)));
             } else {
                 let stored = row_bits(rows);
+                let all_tables = tables.is_from_main().then(|| tables.tables());
                 paired.extend(runs.iter().map(|run| {
-                    let reads_table = holds_most_vertices(&stored, run);
-                    (&run.run, reads_table.then_some(rows))
+                    let chosen = if holds_most_vertices(&stored, run) {
+                        Some(rows)
+                    } else {
+                        all_tables
+                            .filter(|all| all.len() > 1)
+                            .and_then(|all| select_table(run, all).map(|i| all[i].rows.as_slice()))
+                    };
+                    (&run.run, chosen)
                 }));
             }
             let foreign: usize = paired
@@ -2176,5 +2183,50 @@ mod tests {
             ]
         );
         assert_eq!(decoded.ir.model.appearance_bindings.len(), 2 * FACE_COUNT);
+    }
+
+    #[test]
+    fn multi_run_falls_back_to_counted_table_when_one_wide_table_covers_another_run() {
+        let first = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
+        let second = [[100.0, 0.0, 0.0], [110.0, 0.0, 0.0], [100.0, 10.0, 0.0]];
+        let unmatched = [[500.0, 0.0, 0.0], [510.0, 0.0, 0.0], [500.0, 10.0, 0.0]];
+
+        let mut main = mode1(&first);
+        main.extend_from_slice(&spine(&[triangle([0, 1, 2])], None, &first));
+        main.extend_from_slice(&counted_mode1(&second));
+        main.extend_from_slice(&spine(&[triangle([0, 1, 2])], None, &second));
+
+        let mut ir = CadIr::empty();
+        let mut body = report();
+        attach(
+            &VisualizationTables::select(&main, Some(&main)),
+            &main,
+            &mut ir,
+            &mut body,
+            &crate::face_family::FaceFamilies::default(),
+        );
+        assert!(body.losses.is_empty(), "{:?}", body.losses);
+        assert_eq!(ir.model.tessellations.len(), 2);
+        assert!(ir.model.tessellations[1]
+            .vertices()
+            .iter()
+            .any(|point| point.x == 110.0 && point.y == 0.0 && point.z == 0.0));
+
+        // A third run matching neither the wide table nor any counted table is omitted and charged.
+        main.extend_from_slice(&spine(&[triangle([0, 1, 2])], None, &unmatched));
+        let mut ir_unmatched = CadIr::empty();
+        let mut unmatched_body = report();
+        attach(
+            &VisualizationTables::select(&main, Some(&main)),
+            &main,
+            &mut ir_unmatched,
+            &mut unmatched_body,
+            &crate::face_family::FaceFamilies::default(),
+        );
+        assert_eq!(ir_unmatched.model.tessellations.len(), 2);
+        assert!(unmatched_body
+            .losses
+            .iter()
+            .any(|loss| loss.code == CatiaLossCode::GeometryDisplayMeshFacesUnmapped.kind()));
     }
 }

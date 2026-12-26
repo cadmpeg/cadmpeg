@@ -5705,7 +5705,7 @@ const ROLLING_BALL_JET_PINCH_ANGLE_TOLERANCE: f64 = 1e-12;
 /// The interpolated limiting points then define the circular section whose
 /// fixed radius is taken from the first stored station.
 ///
-/// A definition that is not a quintic jet with triple or sextuple interior knots, a
+/// A definition that is not a quintic jet with simple, triple, or sextuple interior knots, a
 /// parameter that is not finite or lies outside the jet, stations whose
 /// radii disagree, and a section whose first limiting direction vanishes or
 /// whose second is parallel to it have no point unless the rails coincide at
