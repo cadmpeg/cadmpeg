@@ -46930,6 +46930,61 @@ source = "spec"
 anchor = "The owner-marked extended Thread prefix has the owner-marked prologue through offset 32."
 
 [[record]]
+name = "work_axis_scope_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/work_axes.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A `WorkAxis` scope stores the property-block presence byte at offset 20 and a property block"
+size = 21
+note = "Offsets are relative to the scope's primary indexed header. The property block follows the presence byte, then `work_axis_scope_body`."
+
+[[record.gap]]
+offset = 0
+size = 11
+note = "The indexed Design record header (indexed_design_record_header)."
+
+[[record.gap]]
+offset = 11
+size = 9
+note = "The specification states no field in this range."
+
+[[record.field]]
+name = "property_presence"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "A `WorkAxis` scope stores the property-block presence byte at offset 20"
+
+[[record]]
+name = "work_axis_scope_body"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/work_axes.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A u32 and a non-null same-segment marked reference follow the property block"
+size = 13
+note = "Offsets are relative to the end of the property block that follows `work_axis_scope_prefix`: offset 21 when the presence byte is `0`, and 25 for an empty block."
+
+[[record.gap]]
+offset = 0
+size = 4
+note = "A u32 with no settled meaning."
+
+[[record.field]]
+name = "axis_entity_marker"
+offset = 4
+type = "u8"
+value = 1
+source = "spec"
+anchor = "A u32 and a non-null same-segment marked reference follow the property block"
+
+[[record.field]]
+name = "axis_entity"
+offset = 5
+type = "u64"
+source = "spec"
+anchor = "The reference names the constructed axis entity of the scope"
+
+[[record]]
 name = "constructed_plane_entity_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/placement_construction/work_planes.rs"
 kind = "byte"
