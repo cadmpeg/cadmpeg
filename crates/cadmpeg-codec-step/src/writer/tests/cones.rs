@@ -587,7 +587,9 @@ fn an_elliptical_cone_net_holds_the_peak_of_a_spline_edge() {
 
     const PEAK: f64 = 9.0;
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    ir.geometry.surfaces[0].geometry = elliptical_cone();
+    let bottom = ir.geometry.surfaces.iter_mut();
+    let mut bottom = bottom.filter(|surface| surface.id.as_str().ends_with("#bottom"));
+    bottom.next().expect("the bottom face").geometry = elliptical_cone();
     let edge = ir
         .geometry
         .edges
@@ -599,9 +601,12 @@ fn an_elliptical_cone_net_holds_the_peak_of_a_spline_edge() {
                 let points = &mut ir.geometry.points.iter();
                 points.find(|at| at.id == *point).expect("vertex point")
             });
-            ends.all(|point| point.position().get().z == 0.0)
+            ends.all(|point| {
+                let at = point.position().get();
+                at.y == 0.0 && at.z == 0.0
+            })
         })
-        .expect("an edge of the bottom face");
+        .expect("the front edge of the bottom face");
     let curve = CurveId::mint("test:model:curve#peak").expect("identity grammar");
     let poles = [(0.0, 0.0), (1.25, PEAK), (2.0, 0.0), (10.0, 0.0)];
     let spline = NurbsCurve::from_lanes(
