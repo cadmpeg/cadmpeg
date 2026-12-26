@@ -45,7 +45,13 @@ pub(super) fn state(
         _ => None,
     };
     if source.is_of_member() {
-        state_in_member((stored, sole), picks, HOLDER, native_options, source);
+        state_in_member(
+            stored,
+            sole.as_slice(),
+            picks,
+            (HOLDER, native_options),
+            source,
+        );
         return;
     }
     let reach = sole.and_then(|places| source.read.profile_reach(places, source.component, picks));
@@ -66,15 +72,16 @@ pub(super) fn state(
 /// Keep the placement at the pick for a selection of an archive member. Neither
 /// the feature nor its Sketch states a component there, so the present
 /// placements reach no reader, and a component that stands as at the pick needs
-/// the placement as well. `sole` is the one entry of `stored` that places
-/// `picks`.
+/// the placement as well. `covered` are the entries of `stored` for the groups
+/// of `picks`; they give one placement.
 fn state_in_member(
-    (stored, sole): (&[DesignProfilePlaces], Option<&DesignProfilePlaces>),
+    stored: &[DesignProfilePlaces],
+    covered: &[&DesignProfilePlaces],
     picks: &[Picked],
-    holder: &'static str,
-    native_options: &mut NativeOptions,
+    (holder, native_options): (&'static str, &mut NativeOptions),
     source: &mut Source<'_>,
 ) {
+    let sole = covered.first();
     let confirmed = sole.and_then(|places| {
         source
             .read
@@ -84,11 +91,9 @@ fn state_in_member(
         .filter(|places| confirmed != Some(false) && !coincides(places))
         .and_then(|places| places.source.placement_in(&places.own));
     let stated = picked.is_some_and(|picked| state_placement(picked, native_options, source));
-    let placed = stored.iter().all(|places| {
-        coincides(places)
-            || stated
-                && sole.is_some_and(|sole| sole.own == places.own && sole.source == places.source)
-    });
+    let placed = stored
+        .iter()
+        .all(|places| coincides(places) || stated && covered.contains(&places));
     if !placed || confirmed == Some(false) || stated && confirmed.is_none() {
         source.unread.push(holder);
     }
@@ -176,10 +181,12 @@ pub(super) fn state_faces(
         source.unread.push(HOLDER);
         return true;
     };
-    if own_stated && placement.is_some_and(|present| agree(present, picked)) {
+    let stands = placement.is_some_and(|present| agree(present, picked));
+    if stands && own_stated && own_confirmed == Some(true) {
         return true;
     }
-    if !own_confirmed || !state_placement(picked, native_options, source) {
+    let stated = own_confirmed != Some(false) && state_placement(picked, native_options, source);
+    if !stated || own_confirmed.is_none() {
         source.unread.push(HOLDER);
     }
     true
@@ -228,21 +235,26 @@ pub(in crate::design_v11) fn state_revolve(
                 && !axis_picks.is_empty()
                 && axis_picks.iter().all(|pick| pick.witness.is_none()) =>
         {
-            Some(places)
+            Some([places, other])
         }
         _ => None,
     };
     if source.is_of_member() {
+        let covered: &[_] = match &pair {
+            Some(pair) => pair,
+            None => &[],
+        };
         state_in_member(
-            (stored, pair),
+            stored,
+            covered,
             &picks,
-            OPERAND_HOLDER,
-            native_options,
+            (OPERAND_HOLDER, native_options),
             source,
         );
         return;
     }
-    let reach = pair.and_then(|places| source.read.profile_reach(places, source.component, &picks));
+    let reach =
+        pair.and_then(|[places, _]| source.read.profile_reach(places, source.component, &picks));
     let held = of_profile
         .into_iter()
         .chain(of_axis)

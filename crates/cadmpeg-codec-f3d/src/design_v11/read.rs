@@ -288,8 +288,9 @@ pub(super) struct LimitReach {
     pub(super) context: Option<PickContext>,
     pub(super) placement: Option<Transform>,
     /// Whether the first path leads to the component that the feature works in.
-    pub(super) own_confirmed: bool,
-    /// Whether the feature states that component.
+    /// `None` where that component does not read.
+    pub(super) own_confirmed: Option<bool>,
+    /// Whether the path leads to the component that a reader takes for the feature.
     pub(super) own_stated: bool,
 }
 
@@ -1551,6 +1552,10 @@ impl<'a> Read<'a> {
         })
     }
 
+    pub(super) fn definition(&self) -> &'a ProductDefinitionId {
+        self.scope.definition
+    }
+
     pub(super) fn limit_face(
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
@@ -1607,7 +1612,7 @@ impl<'a> Read<'a> {
             .and_then(|(own, target)| own.try_inverse_affine().ok()?.compose(target).ok());
         let home = component.unwrap_or(definition);
         let own_stated = own.definition == home;
-        let own_confirmed = own.definition == owner.unwrap_or(home);
+        let own_confirmed = owner.map(|owner| own.definition == owner);
         let same_place = !own_stated || own.path == target.path;
         let context = if target.definition == home && same_place {
             None

@@ -227,8 +227,13 @@ fn a_member_operand_that_no_placement_covers_is_charged() {
             .operand_places
             .push(places(120, place(&[], 0.5)));
     };
+    let target_in_the_same_frame: Change = |document| {
+        document.records.design_parameter_scopes[0]
+            .operand_places
+            .push(places(120, place(&[], 0.0)));
+    };
     let unread: Change = |document| document.member_owner = None;
-    for change in [target, unread] {
+    for change in [target, target_in_the_same_frame, unread] {
         let mut document = of_member(10.0);
         change(&mut document);
         let stated = document.stated();

@@ -130,10 +130,14 @@ impl<'a> Source<'a> {
     }
 
     /// The component that the feature works in: the one that it states, or the
-    /// model owner of a feature of an archive member, which states none.
+    /// definition of its scope. A feature of an archive member states none, and
+    /// has its model owner, where that reads.
     pub(super) fn home(&self) -> Option<&'a ProductDefinitionId> {
-        self.component
-            .or_else(|| self.read.member_owners.get(self.feature))
+        if self.is_of_member() {
+            self.read.member_owners.get(self.feature)
+        } else {
+            Some(self.component.unwrap_or(self.read.definition()))
+        }
     }
 
     pub(super) fn is_of_member(&self) -> bool {
