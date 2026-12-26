@@ -367,7 +367,11 @@ fn a_document_with_an_unread_history_proves_no_held_state() {
     let name = archive
         .file_names()
         .map(|name| name.expect("a member name").into_owned())
-        .find(|name| name.ends_with(".smb"))
+        .find(|name| {
+            std::path::Path::new(name)
+                .extension()
+                .is_some_and(|kind| kind == "smb")
+        })
         .expect("a snapshot blob");
     let mut bytes = Vec::new();
     archive
