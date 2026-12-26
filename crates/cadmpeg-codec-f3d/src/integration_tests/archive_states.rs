@@ -15,6 +15,7 @@ use cadmpeg_ir::{Codec, DecodeFailure, DecodeOptions, DecodeResult};
 use crate::loss::F3dLossCode;
 use crate::test_support::archive_session::deflated_archive;
 use crate::test_support::assembly_fixture::f3z_archive;
+use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
 
 fn decode(bytes: &[u8]) -> DecodeResult {
@@ -340,11 +341,7 @@ const UNPROVEN: &[u8] = include_bytes!("../../../../corpus/f3d/joint_revolute_li
 /// holds none. The items of the second one stay unproven.
 #[test]
 fn an_archive_proves_the_held_states_that_its_documents_prove_alone() {
-    let root = crate::test_support::assembly_fixture::f3d_without_brep(
-        "assembly-design",
-        "root.f3d",
-        &[("part.f3d", crate::test_support::assembly_fixture::XREF_ROLE)],
-    );
+    let root = f3d_that_places("part.f3d");
     for (document, losses) in [(PROVEN, 0), (UNPROVEN, 1)] {
         let alone = held(&decode(document));
         assert_eq!(alone.len(), losses, "{alone:#?}");
@@ -373,11 +370,26 @@ fn a_document_with_an_unread_history_proves_no_held_state() {
                 .is_some_and(|kind| kind == "smb")
         })
         .expect("a snapshot blob");
-    let damaged = super::configuration_wire::replaced(PROVEN, &name, b"no BREP header");
-    let (read, unread) = (decode(PROVEN), decode(&damaged));
-    assert_eq!(
-        read.ir().design.evaluations.len(),
-        unread.ir().design.evaluations.len()
-    );
-    assert_eq!((held(&read).len(), held(&unread).len()), (0, 1));
+    let with_blob = |bytes: &[u8]| super::configuration_wire::replaced(PROVEN, &name, bytes);
+    let unread = with_blob(b"no BREP header");
+    let root = f3d_that_places("part.f3d");
+    let part = [("root.f3d", root.as_slice()), ("part.f3d", &unread)];
+    let evaluations = decode(PROVEN).ir().design.evaluations.len();
+    for (document, losses) in [
+        (PROVEN.to_vec(), 0),
+        // The history partition of this blob is empty.
+        (with_blob(&synthetic_geometry_smbh()), 0),
+        (unread.clone(), 1),
+        (f3z_archive("root.f3d", &part), 1),
+    ] {
+        let decoded = decode(&document);
+        assert_eq!(decoded.ir().design.evaluations.len(), evaluations);
+        assert_eq!(held(&decoded).len(), losses);
+    }
+}
+
+/// A document without a BREP blob that places the document `part`.
+fn f3d_that_places(part: &str) -> Vec<u8> {
+    let xref = (part, crate::test_support::assembly_fixture::XREF_ROLE);
+    crate::test_support::assembly_fixture::f3d_without_brep("assembly-design", "root.f3d", &[xref])
 }

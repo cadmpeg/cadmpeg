@@ -167,3 +167,16 @@ fn a_state_that_another_history_also_stores_names_no_history() {
         );
     }
 }
+
+/// Two histories store both states of the scope, and the persistent identities
+/// of the scope select one.
+#[test]
+fn the_persistent_identities_of_a_scope_name_its_history() {
+    let histories = [history("a", &[2, 3, 5]), history("b", &[2, 3, 5])];
+    let mut selected = scope(10, 3, 5);
+    for (identities, named) in [(None, None), (Some("b.smbh"), Some(&histories[1].id))] {
+        selected.identity_history = identities.map(str::to_owned);
+        let found = named_by_stored_data(std::slice::from_ref(&selected), &[], &histories);
+        assert_eq!(found.get(&selected.id), named, "{identities:?}");
+    }
+}

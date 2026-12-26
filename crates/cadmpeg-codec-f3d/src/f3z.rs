@@ -576,7 +576,6 @@ fn finalize_result(
                 .unwrap_or_default(),
         };
         records.body_states.clone_from(&root.body_states);
-        records.history_facts.clone_from(&root.history_facts);
         if !reused {
             records
                 .body_slots

@@ -3,7 +3,10 @@
 
 use super::super::unchanged::{Evidence, Proof};
 use super::*;
+use crate::design_v11::records::Records;
 use crate::history::stored_states::UNNUMBERED_HEAD;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 /// What the proof reads beside the items.
 struct Facts<'a> {
@@ -460,4 +463,58 @@ fn a_held_item_that_follows_a_state_of_no_history_keeps_the_loss() {
         assert_eq!(held(stored), None, "{stored:?}");
     }
     assert!(held(Some(2)).is_some());
+}
+
+/// The tail of an item settles it only with the history that the stored data
+/// of its scope names, and with a state that a scope stores in that history.
+#[test]
+fn the_stored_data_settles_an_item_by_the_history_and_the_state_of_a_scope() {
+    let history = |name: &str, chain: [i64; 3]| {
+        let id = format!("f3d:Breps.BlobParts/BREP.{name}:asm-history#0");
+        let linked = |at: usize| {
+            let older = at.checked_sub(1).map(|older| chain[older]);
+            crate::test_support::history::linked_state(chain[at], older)
+        };
+        let states = (0..chain.len()).rev().map(linked).collect();
+        crate::test_support::history::history(id, 0, None, false, states)
+    };
+    let scope = |record: u32, previous: i64, state: i64| {
+        let id = format!("{STREAM}:design-parameter-scope#{record}");
+        let mut scope =
+            DesignParameterScope::try_empty(&id, DesignFeatureKind::Extrude, record).unwrap();
+        scope
+            .try_edit(|draft| {
+                draft.previous_history_state_id = Some(previous);
+                draft.history_state_id = Some(state);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        scope
+    };
+    let histories = vec![history("a", [1, 2, 3]), history("b", [1, 4, 5])];
+    let [a, b] = [0, 1].map(|at: usize| histories[at].id.clone());
+    let records = Records::from(F3dNative {
+        design_parameter_scopes: vec![scope(10, 1, 2), scope(11, 2, 3), scope(12, 1, 4)],
+        asm_histories: histories,
+        ..F3dNative::default()
+    });
+    for (record, state, history, settled) in [
+        (10, Some(2), Some(&a), true),
+        // The state of the scope 11, which continues the scope 10.
+        (10, Some(3), Some(&a), true),
+        (10, Some(4), Some(&b), false),
+        (12, Some(5), Some(&b), false),
+        (10, None, Some(&a), false),
+        (10, Some(2), None, false),
+        (13, Some(2), Some(&a), false),
+    ] {
+        let tail = scope_tail(state, None, history.map(String::as_str));
+        let tails = Tails::from([((STREAM, record), tail)]);
+        let found = Evidence::new(&records, &tails).settled;
+        assert_eq!(
+            found.contains(&(STREAM, record)),
+            settled,
+            "{record} {state:?} {history:?}"
+        );
+    }
 }
