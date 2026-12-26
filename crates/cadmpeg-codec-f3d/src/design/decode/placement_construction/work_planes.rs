@@ -48,14 +48,18 @@ pub(crate) fn unique_placement<'a>(
     candidates.next().is_none().then_some(placement)
 }
 
+/// Placement `refType` of a `WorkPlane` whose sketches with a scope placement
+/// frame measure their coordinates from the foot of the perpendicular from the
+/// design origin to the plane instead of from the plane entity's origin.
 const FOOT_ORIGIN_REF_TYPE: u32 = 5;
 
 /// The ids of the sketch placements whose coordinates are measured from the
 /// foot of the perpendicular from the design origin to the sketch plane: a
-/// placement whose matrix equals the matrix of a `WorkPlane` placement of its
-/// document of the foot-origin `refType`, and a 329-byte explicit scope
+/// scope placement whose matrix equals the matrix of a `WorkPlane` placement of
+/// its document of the foot-origin `refType`, and a 329-byte explicit scope
 /// placement whose origin is the origin of a `WorkPlane` placement of its
-/// document with a parallel normal.
+/// document with a parallel normal. A member-run head stores the sketch's own
+/// frame, so it is never in the set.
 pub(crate) fn foot_origin_placements(
     sketches: &[cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement],
     scopes: &[DesignParameterScope],
@@ -77,6 +81,7 @@ pub(crate) fn foot_origin_placements(
     let close = |a: f64, b: f64| (a - b).abs() <= EPS_FRAME_MATCH;
     sketches
         .iter()
+        .filter(|sketch| !sketch.member_run_head())
         .filter(|sketch| {
             let matrix = sketch.transform();
             let document = native_stream(&sketch.id).map(document_prefix);

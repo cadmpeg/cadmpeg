@@ -453,3 +453,65 @@ fn a_scope_explicit_sketch_at_a_work_plane_origin_measures_from_the_foot() {
         [sketches[0].id.clone()]
     );
 }
+
+#[test]
+fn a_member_run_sketch_on_a_foot_origin_plane_keeps_its_stored_origin() {
+    use crate::test_support::work_plane::{placements, scope};
+    use cadmpeg_f3d_native::records::sketch_placement::{
+        DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement, SketchPlacementMatrix,
+    };
+    let mut placement = placements()
+        .into_iter()
+        .find(|placement| super::super::checked_solved_frame(placement).is_some())
+        .expect("a checked work plane placement");
+    placement.fields.ref_type.value = super::FOOT_ORIGIN_REF_TYPE;
+    let plane = super::super::checked_solved_frame(&placement)
+        .unwrap()
+        .value
+        .rows();
+    let scope = scope(&placement);
+    let sketch = |id: &str, form: DesignSketchFrameForm| DesignSketchPlacement {
+        frame: DesignSketchFrame::new(0, form).unwrap(),
+        id: format!(
+            "{}:design-sketch-placement#{id}",
+            cadmpeg_f3d_native::ids::native_stream(&placement.id).unwrap()
+        ),
+        scope_record_index: Some(10),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "0_100".to_owned(),
+        )
+        .unwrap(),
+        visibility: None,
+        display_name: None,
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "293".to_owned(),
+        )
+        .unwrap(),
+        record_index: 11,
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "261".to_owned(),
+        )
+        .unwrap(),
+    };
+    let matrix = SketchPlacementMatrix::try_from(plane).unwrap();
+    let sketches = [
+        sketch("1", DesignSketchFrameForm::ScopeExplicit(matrix)),
+        sketch(
+            "2",
+            DesignSketchFrameForm::MemberExplicit {
+                paired_byte_offset: 600,
+                transform: matrix,
+                typed_reference: false,
+            },
+        ),
+    ];
+    let foot = super::foot_origin_placements(
+        &sketches,
+        std::slice::from_ref(&scope),
+        std::slice::from_ref(&placement),
+    );
+    assert_eq!(
+        foot.into_iter().collect::<Vec<_>>(),
+        [sketches[0].id.clone()]
+    );
+}
