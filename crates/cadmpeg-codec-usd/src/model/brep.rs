@@ -35,7 +35,7 @@ use cadmpeg_ir::topology::{
     radial_rings, AnchoredVertexUse, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
 use crate::brep::{
     AnalyticSurface, Brep, Catalog, CurveKind, Frame, PcurveKind, Reference, SurfaceKind,
@@ -75,7 +75,7 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 fn unit(values: [f64; 3]) -> Option<[f64; 3]> {
-    let unit = UnitVector3::normalized(vector(values))?;
+    let unit = UnitVector3::normalized_nonzero(FiniteVector3::new(vector(values))?)?;
     let Vector3 { x, y, z } = *unit.as_raw();
     Some([x, y, z])
 }

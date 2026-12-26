@@ -108,7 +108,7 @@ fn a_joint_side_that_names_no_one_body_gives_the_joint_up() {
     };
     let given_up = |result: &DecodeResult| {
         result.report().losses.iter().any(|loss| {
-            cadmpeg_ir::unknown::part::gives_up(&loss.code) && loss.message.contains("J")
+            cadmpeg_ir::unknown::part::gives_up(&loss.code) && loss.message.contains('J')
         })
     };
     for (target, kept) in [("</B>", true), ("None", true), ("[</B>, </C>]", false)] {

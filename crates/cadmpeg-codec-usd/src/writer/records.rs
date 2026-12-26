@@ -137,7 +137,7 @@ fn transform_point(transform: &Transform, value: [f64; 3]) -> Option<[f64; 3]> {
 
 fn transform_direction(transform: &Transform, value: [f64; 3]) -> Option<[f64; 3]> {
     let vector = transform.apply_vector(Vector3::new(value[0], value[1], value[2]))?;
-    Some(raw(UnitVector3::normalized(vector.get())?.as_raw()))
+    Some(raw(UnitVector3::normalized_nonzero(vector)?.as_raw()))
 }
 
 fn place_frame(transform: &Transform, frame: &Frame) -> Option<Frame> {

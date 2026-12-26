@@ -426,12 +426,12 @@ impl super::Builder<'_, '_, '_, '_> {
                 continue;
             };
             let mut rejection = None;
-            for side in 0..2 {
+            for (side, body) in bodies.iter().enumerate() {
                 if self.joint_frame(&data, side).is_none() {
                     rejection = Some(JointRejection::FrameMalformed);
                     break;
                 }
-                if let Some(body) = &bodies[side] {
+                if let Some(body) = body {
                     let occurrence = crate::ids::occurrence(body);
                     if !occurrences.contains(occurrence.as_str()) {
                         rejection = Some(if self.stage.holds_no_prim(body) {
