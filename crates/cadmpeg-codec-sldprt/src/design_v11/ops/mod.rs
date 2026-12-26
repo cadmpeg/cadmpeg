@@ -59,6 +59,8 @@ pub(super) struct Out {
     deformations: Vec<FeatureId>,
     /// The sketches of the circular patterns whose center handle names no point at the center.
     pattern_centers: Vec<FeatureId>,
+    /// The structural members.
+    members: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
@@ -689,6 +691,15 @@ impl Out {
                 "{} deforms and freeforms name the faces that they shape; the curves, points and \
                  control values that state the new shape stay in the native records: {}",
                 self.deformations.len(),
+                NamedCount::of(features),
+            )));
+        }
+        if !self.members.is_empty() {
+            let features = self.members.iter();
+            notes.push(SldprtLossCode::DesignMemberLayoutNative.note(format!(
+                "{} structural members keep the placement of the profile, the words of the segments \
+                 and the trims as native options: {}",
+                self.members.len(),
                 NamedCount::of(features),
             )));
         }

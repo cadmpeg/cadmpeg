@@ -3608,6 +3608,16 @@ The table lists the classes whose bodies this specification describes, the strea
 | `utCharFormat_c` | `ResolvedFeatures` | no | §2 |
 | `VarFillet_c` | `ResolvedFeatures` | yes | §2 |
 
+#### Structural members
+
+A structural member (`moWeldMemberFeat_c`) holds a `moWeldmentContours_c` object with one `moWeldSingleContour_c` for each group of segments. The references of the objects below stand after the object that they belong to:
+
+- `moContourOrientation_c`: two line references (`moLineRef_w`) that place the profile in the group, with one zero byte between them.
+- `moWeldSegment_c`: the reference to the sketch line of the segment, a zero byte and three little-endian u32. The meaning of these words is open (`DI-6169`).
+- `moXPointRef_w`, the place where another segment trims a segment: a reference to the line of the trimmed segment that holds a point, a little-endian f64, a little-endian u32 and the reference to the line of the other segment. The f64 is half of the distance from the start of the line to the point, divided by the length of the line.
+
+A line reference holds its line as an extrusion's reference does. A reference that holds a point writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the point as three f64 in metres, in model coordinates. A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point.
+
 ## 3. Parasolid stream
 
 [`parasolid.md`](parasolid.md) gives the transmit-stream grammar that SLDPRT shares with NX: the binary transmit header, the XMT index encoding, and the schema self-description.
@@ -3836,7 +3846,7 @@ A weldment feature (`moWeldmentFeature_c`) keeps its native kind with the `weldm
 
 The decoder states a mirrored part (`moMirrorStock_c`) as a stored copy that keeps its link to the source part, with no body binding. The link's source part, configuration, mirror plane and placement are unread (`feature.mirrored-part-link-unread`). The decoder states a saved body (`moSavedExtBody_c`), a copy of a body of another part, in the same way; its source part, configuration and placement are unread (`feature.saved-body-link-unread`). An inserted part (`moStock_c`), a copy of the bodies of another part, is stated in the same way (`feature.inserted-part-link-unread`).
 
-The decoder states a structural member (`moWeldMemberFeat_c`) as a sweep whose profile (a weldment library profile), path segments, profile placement, trims and merged segments are unread.
+The decoder states a structural member (`moWeldMemberFeat_c`) as a sweep that makes bodies of its own. Its one child sketch is the profile and the lines of its segments are the path. The segments of one member can stand apart, such as parallel bars, and a sweep has one connected path. The decoder then states them as the spine of an implicit sweep, with the profile as a native option. CADIR has no form for the placement of the profile, the words of a segment and a trim, so the decoder keeps them as native options and charges `design.member-layout-native`. A line that no sketch line equals stays unread.
 
 A later record names the same mark as an earlier record or a mark nearer the current mark.
 

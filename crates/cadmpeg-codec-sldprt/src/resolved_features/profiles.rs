@@ -306,6 +306,18 @@ impl ExactProfiles {
             .map(|held| held.1)
     }
 
+    /// The parts of a structural member in `span` of the lane `lane`, in stream order.
+    pub(crate) fn member_parts(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[(usize, crate::carchive::reader::MemberPart)] {
+        let parts = self.slice(lane, |walk| &walk.member_parts);
+        let [first, last] =
+            [span.start, span.end].map(|at| parts.partition_point(|part| part.0 < at));
+        parts.get(first..last).unwrap_or_default()
+    }
+
     pub(crate) fn lines(
         &self,
         lane: &str,

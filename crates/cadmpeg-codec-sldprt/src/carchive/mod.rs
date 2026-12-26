@@ -109,6 +109,7 @@ pub(crate) struct Walk {
     pub(crate) threads: Vec<reader::WalkedThread>,
     pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
     pub(crate) lines: Vec<reader::WalkedLine>,
+    pub(crate) member_parts: Vec<(usize, reader::MemberPart)>,
     pub(crate) thread_values: Vec<reader::ThreadValues>,
     pub(crate) thin_walls: Vec<(usize, u32)>,
     /// The motions of the moves and copies of bodies.
@@ -505,6 +506,7 @@ fn finish(
         threads: r.threads,
         flat_faces: r.flat_faces,
         lines: r.lines,
+        member_parts: r.member_parts,
         thread_values: r.thread_values,
         reference_lists,
         surfaces,
