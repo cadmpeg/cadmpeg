@@ -177,7 +177,7 @@ pub(crate) fn scan(
                 payload
                     .get(start..end)
                     .ok_or(Refusal::Envelope)
-                    .and_then(|body| positional(body))
+                    .and_then(positional)
             } else {
                 let Some(body) = payload.get(row.offset..end) else {
                     continue;
