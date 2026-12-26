@@ -25,8 +25,6 @@ use crate::topology::body_reach::select_where;
 use crate::transform::Transform;
 use crate::CadIr;
 
-#[cfg(test)]
-
 /// Calls `$apply!` with every arena of `Topology` and its `RecordRef` arm.
 #[macro_export]
 macro_rules! topology_arenas {

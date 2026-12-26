@@ -25,9 +25,6 @@ mod swept;
 mod tests;
 
 use super::{error, warning};
-use std::collections::BTreeSet;
-
-use serde_json::Value;
 
 use super::records::{DesignRecords, MemberKey};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
