@@ -23,6 +23,8 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::{
 };
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
+mod curve_groups;
+
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const TOLERANCE: f64 = 1.0e-6;
 const OWNER: u32 = 42;
@@ -52,7 +54,17 @@ fn fixture() -> (
     Vec<SpatialSketchEntity>,
     Vec<SketchCurveIdentity>,
 ) {
-    let id = SpatialSketchId::mint("f3d:model:spatial-sketch#fixture").unwrap();
+    fixture_of(&SpatialSketchId::mint("f3d:model:spatial-sketch#fixture").unwrap())
+}
+
+/// [`fixture`] as the Sketch `id`.
+fn fixture_of(
+    id: &SpatialSketchId,
+) -> (
+    SpatialSketch,
+    Vec<SpatialSketchEntity>,
+    Vec<SketchCurveIdentity>,
+) {
     let curves: Vec<Curve> = vec![
         ((1, 0), line((0.0, 0.0), (10.0, 0.0))),
         ((2, 0), line((10.0, 0.0), (10.0, 10.0))),
@@ -69,7 +81,7 @@ fn fixture() -> (
     let mut identities = Vec::new();
     for ((primary, secondary), geometry) in curves {
         entities.push(SpatialSketchEntity::new(
-            neutral_spatial_sketch_curve_id(&id, primary, secondary),
+            neutral_spatial_sketch_curve_id(id, primary, secondary),
             id.clone(),
             geometry,
         ));
@@ -99,7 +111,7 @@ fn fixture() -> (
             primaries
                 .iter()
                 .map(|primary| SpatialSketchEntityUse {
-                    entity: neutral_spatial_sketch_curve_id(&id, *primary, 0),
+                    entity: neutral_spatial_sketch_curve_id(id, *primary, 0),
                     reversed: false,
                 })
                 .collect(),
@@ -173,7 +185,7 @@ fn frame<'a>(
 ) -> SpatialFrame<'a> {
     SpatialFrame {
         stream: STREAM,
-        operand,
+        operand: Some(operand),
         sketch,
         curve_identities: identities,
         entities,

@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Deterministic identities for `Shapr3D` history containers, features,
+//! parameters, and linked sketches.
+
+use cadmpeg_ir::codec::FormatId;
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId, ParameterId, SketchId};
+use cadmpeg_ir::ids::{Identity, IdentityComponent, IdentityKey, IdentityNamespace};
+use cadmpeg_ir::{identity_component, identity_key};
+
+const FORMAT: FormatId = cadmpeg_ir::format_id!(crate::dialect::registry_ids::FORMAT);
+const SCOPE_DESIGN: IdentityComponent = identity_component!("design");
+
+fn safe_key(raw: &str) -> IdentityKey {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    if let Ok(key) = IdentityKey::try_new(raw) {
+        return key;
+    }
+    let cap = raw
+        .len()
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(1))
+        .unwrap_or(0);
+    let mut encoded = String::with_capacity(cap);
+    encoded.push('x');
+    for byte in raw.as_bytes() {
+        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    IdentityKey::try_new(encoded).unwrap_or_else(|_| identity_key!("item"))
+}
+
+pub(crate) fn timeline_container_id() -> ContainerId {
+    let ns = IdentityNamespace::from_components(
+        FORMAT,
+        &SCOPE_DESIGN,
+        &identity_component!("container"),
+    );
+    ContainerId::from(Identity::compose(&ns, identity_key!("history")))
+}
+
+pub(crate) fn step_feature_id(node_id: i64) -> FeatureId {
+    let ns =
+        IdentityNamespace::from_components(FORMAT, &SCOPE_DESIGN, &identity_component!("feature"));
+    FeatureId::compose(&ns, safe_key(&format!("step-{node_id}")))
+}
+
+pub(crate) fn parameter_id(node_id: i64) -> ParameterId {
+    let ns = IdentityNamespace::from_components(
+        FORMAT,
+        &SCOPE_DESIGN,
+        &identity_component!("parameter"),
+    );
+    ParameterId::compose(&ns, safe_key(&format!("var-{node_id}")))
+}
+
+/// Sketch identity matching the `sketches` slice (`sketch_id(controller_key)`).
+pub(crate) fn sketch_id_for_controller(controller_id: u64) -> SketchId {
+    let ns =
+        IdentityNamespace::from_components(FORMAT, &SCOPE_DESIGN, &identity_component!("sketch"));
+    SketchId::compose(&ns, safe_key(&controller_id.to_string()))
+}
