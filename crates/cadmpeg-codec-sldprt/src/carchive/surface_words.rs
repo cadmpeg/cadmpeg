@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The words that surface features write at the end of their objects, and the
+//! boxes of the pieces that a feature keeps.
+
+use super::reader::{Reader, Trace};
+
+/// What the closing words of one surface feature state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum SurfaceWords {
+    /// A knit (`moSewRefSurface_c`).
+    Knit {
+        /// Whether a closed result becomes a solid.
+        solid: bool,
+        /// Whether the entities of the result merge.
+        merge: bool,
+        /// The largest gap that the knit closes, in metres.
+        tolerance_m: f64,
+    },
+    /// A face deletion (`moDelFace_c`): whether it closes the gap.
+    Deletion { closes: bool },
+    /// A surface offset (`moOffsetRefSurface_c`): whether it is reversed.
+    Offset { reversed: bool },
+}
+
+/// The box of one piece (`moBBoxCenterData_c`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PieceBox {
+    /// Where the object stands.
+    pub(crate) at: usize,
+    /// The center of the box, in metres.
+    pub(crate) center_m: [f64; 3],
+    /// The `FACE_ID_2001` lists of the faces on the edges around the piece.
+    pub(crate) faces: Vec<Vec<u32>>,
+    /// The number of the body of the result that the piece is part of.
+    pub(crate) number: u32,
+    /// How many pieces the list counts that this one starts.
+    pub(crate) count: Option<u16>,
+}
+
+/// What the walk of one stream read of its surface features.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct WalkedSurfaces {
+    /// The closing words of the features, each with the end of its object.
+    pub(crate) words: Vec<(usize, SurfaceWords)>,
+    /// The boxes of pieces, in stream order.
+    pub(crate) boxes: Vec<PieceBox>,
+}
+
+/// What the walk of `reader` read of the surface features.
+pub(super) fn surfaces(reader: &Reader<'_>) -> WalkedSurfaces {
+    WalkedSurfaces {
+        words: closings(reader),
+        boxes: boxes(reader),
+    }
+}
+
+const KNIT_CLASS: &str = "moSewRefSurface_c";
+const DELETION_CLASS: &str = "moDelFace_c";
+const OFFSET_CLASS: &str = "moOffsetRefSurface_c";
+/// The classes whose closing words are read.
+pub(super) const CLOSED_CLASSES: &[&str] = &[KNIT_CLASS, DELETION_CLASS, OFFSET_CLASS];
+/// The class of the arrays after the words of a face deletion.
+const ARRAY_CLASS: &str = "su_CDWordArray";
+/// The words of a knit before its three f64.
+const KNIT_WORDS: usize = 7;
+/// The bytes from the closing word of a face deletion to its array count.
+const DELETION_WORDS: usize = 16;
+
+/// The closing words that the walk of `reader` read, each with the end of its
+/// object.
+fn closings(reader: &Reader<'_>) -> Vec<(usize, SurfaceWords)> {
+    let read = reader.trace.iter().enumerate();
+    read.filter_map(|(index, object)| {
+        let end = *reader.ends.get(&object.at)?;
+        let nested = reader.trace.get(index + 1..).unwrap_or_default();
+        let words = match &*object.class {
+            KNIT_CLASS => knit(reader, end),
+            DELETION_CLASS => deletion(reader, nested, end),
+            OFFSET_CLASS => offset(reader, end),
+            _ => None,
+        };
+        Some((end, words?))
+    })
+    .collect()
+}
+
+/// Seven u32 and three f64 end a knit: `0`, the solid flag, `0`, the solid
+/// flag, a word, the merge flag, `1`, the tolerance and the range of gaps.
+fn knit(reader: &Reader<'_>, end: usize) -> Option<SurfaceWords> {
+    let gaps = end.checked_sub(24)?;
+    let words = gaps.checked_sub(4 * KNIT_WORDS)?;
+    let word = |index: usize| reader.pu32(words + 4 * index).ok();
+    let [solid, again, merge] = [word(1)?, word(3)?, word(5)?];
+    let gap = |index: usize| reader.pf64(gaps + 8 * index).ok();
+    let (tolerance_m, least, most) = (gap(0)?, gap(1)?, gap(2)?);
+    let fits = [word(0)?, word(2)?, word(6)?] == [0, 0, 1]
+        && solid == again
+        && solid <= 1
+        && merge <= 1
+        && least > 0.0
+        && (least..=most).contains(&tolerance_m);
+    fits.then_some(SurfaceWords::Knit {
+        solid: solid == 1,
+        merge: merge == 1,
+        tolerance_m,
+    })
+}
+
+/// Four u32 and a u16 count of arrays end a face deletion: the closing flag,
+/// `2`, `0` and a flag.
+fn deletion(reader: &Reader<'_>, nested: &[Trace], end: usize) -> Option<SurfaceWords> {
+    let inside = nested.iter().take_while(|object| object.at < end);
+    let mut arrays = inside.filter(|object| &*object.class == ARRAY_CLASS);
+    let first = arrays.next().map(|array| array.at);
+    let count = first.unwrap_or(end).checked_sub(2)?;
+    let stated = usize::from(reader.pu16(count).ok()?);
+    let words = count.checked_sub(DELETION_WORDS)?;
+    let word = |index: usize| reader.pu32(words + 4 * index).ok();
+    let closes = word(0)?;
+    let fits = closes <= 1
+        && [word(1)?, word(2)?] == [2, 0]
+        && word(3)? <= 1
+        && stated == usize::from(first.is_some()) + arrays.count();
+    fits.then_some(SurfaceWords::Deletion {
+        closes: closes == 1,
+    })
+}
+
+/// u32 `0` and the direction flag end a surface offset.
+fn offset(reader: &Reader<'_>, end: usize) -> Option<SurfaceWords> {
+    let word = |back: usize| reader.pu32(end.checked_sub(back)?).ok();
+    let reversed = word(4)?;
+    (word(8)? == 0 && reversed <= 1).then_some(SurfaceWords::Offset {
+        reversed: reversed == 1,
+    })
+}
+
+/// The boxes of pieces that the walk of `reader` read, in stream order: u32
+/// `1`, the center, a size and the number of a body of the result. The u16
+/// before the chooser of the first piece of a list counts the pieces, and u16
+/// `0` stands before the chooser of each other piece. The chooser holds the
+/// edges around the piece, each with its face.
+fn boxes(reader: &Reader<'_>) -> Vec<PieceBox> {
+    let mut count = None;
+    let mut chooser = 0;
+    reader
+        .trace
+        .iter()
+        .filter_map(|object| {
+            if &*object.class == "moPerBodyChooserData_c" {
+                let lead = object.at.checked_sub(2).and_then(|at| reader.pu16(at).ok());
+                count = lead.filter(|count| *count > 0);
+                chooser = object.at;
+            }
+            if &*object.class != "moBBoxCenterData_c" {
+                return None;
+            }
+            let value = |index: usize| {
+                let value = reader.pf64(object.body + 4 + 8 * index).ok();
+                value.filter(|value| value.is_finite())
+            };
+            Some(PieceBox {
+                at: object.at,
+                center_m: [value(0)?, value(1)?, value(2)?],
+                faces: reader.faces_in(chooser..object.at),
+                number: reader.pu32(object.body + 36).ok()?,
+                count: count.take(),
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{deletion, knit, offset, surfaces, PieceBox, SurfaceWords, ARRAY_CLASS};
+    use crate::carchive::reader::Trace;
+    use crate::test_support::carchive::read_with;
+
+    fn words(values: &[u32]) -> Vec<u8> {
+        values.iter().flat_map(|word| word.to_le_bytes()).collect()
+    }
+
+    fn knit_end(values: [u32; 7], gaps: [f64; 3]) -> Option<SurfaceWords> {
+        let mut bytes = words(&values);
+        bytes.extend(gaps.iter().flat_map(|gap| gap.to_le_bytes()));
+        read_with(&bytes, None, |reader| knit(reader, bytes.len()))
+    }
+
+    #[test]
+    fn a_knit_ends_with_its_flags_and_its_gap() {
+        let range = [4.0e-6, 2.5e-6, 1.0e-4];
+        for (values, solid, merge) in [
+            ([0, 1, 0, 1, 0, 1, 1], true, true),
+            ([0, 0, 0, 0, 1, 0, 1], false, false),
+        ] {
+            let stated = SurfaceWords::Knit {
+                solid,
+                merge,
+                tolerance_m: 4.0e-6,
+            };
+            assert_eq!(knit_end(values, range), Some(stated));
+        }
+        assert_eq!(knit_end([0, 1, 0, 0, 0, 1, 1], range), None);
+        assert_eq!(knit_end([0, 0, 0, 0, 0, 0, 1], [1.0, 2.5e-6, 1.0e-4]), None);
+    }
+
+    #[test]
+    fn a_face_deletion_states_its_gap_before_its_arrays() {
+        for (closes, arrays) in [(1, 0), (0, 2)] {
+            let mut bytes = words(&[closes, 2, 0, 0]);
+            bytes.extend(u16::try_from(arrays).unwrap().to_le_bytes());
+            let first = bytes.len();
+            bytes.extend(vec![9; 8 * arrays]);
+            let nested: Vec<_> = (0..arrays)
+                .map(|index| Trace {
+                    class: ARRAY_CLASS.into(),
+                    body: first + 8 * index + 2,
+                    at: first + 8 * index,
+                })
+                .collect();
+            let read = |nested: &[Trace]| {
+                read_with(&bytes, None, |reader| deletion(reader, nested, bytes.len()))
+            };
+            let stated = SurfaceWords::Deletion {
+                closes: closes == 1,
+            };
+            assert_eq!(read(&nested), Some(stated));
+            if arrays > 0 {
+                assert_eq!(read(&nested[..1]), None);
+            }
+        }
+    }
+
+    #[test]
+    fn a_surface_offset_ends_with_its_reversal_flag() {
+        for (values, reversed) in [([0, 1], Some(true)), ([0, 0], Some(false)), ([1, 1], None)] {
+            let bytes = words(&values);
+            let read = read_with(&bytes, None, |reader| offset(reader, bytes.len()));
+            let stated = reversed.map(|reversed| SurfaceWords::Offset { reversed });
+            assert_eq!(read, stated);
+        }
+    }
+
+    #[test]
+    fn a_box_states_its_center_its_number_and_the_faces_of_its_edges() {
+        let mut bytes = vec![3, 0];
+        bytes.extend(words(&[1]));
+        bytes.extend(
+            [0.1, 0.2, 0.3, 5.0_f64]
+                .iter()
+                .flat_map(|value| value.to_le_bytes()),
+        );
+        bytes.extend(words(&[2]));
+        let read = read_with(&bytes, None, |reader| {
+            for (class, at) in [("moPerBodyChooserData_c", 2), ("moBBoxCenterData_c", 4)] {
+                reader.trace.push(Trace {
+                    class: class.into(),
+                    body: 2,
+                    at,
+                });
+            }
+            // Hops before the chooser, in it, and in the object after the box.
+            for (at, entity) in [(2, 8), (4, 9), (5, 7)] {
+                reader.p = at;
+                let own = u32::to_le_bytes(entity).to_vec();
+                reader.note_id_rep("moFromSktEntSurfIdRep_c", 12, 34, own);
+                reader.note_id_rep("moTopEdgeIdRep_c", 12, 34, Vec::new());
+            }
+            surfaces(reader)
+        });
+        let piece = PieceBox {
+            at: 4,
+            center_m: [0.1, 0.2, 0.3],
+            faces: vec![vec![74, 12, 34, 0, 9]],
+            number: 2,
+            count: Some(3),
+        };
+        assert_eq!((read.boxes, read.words), (vec![piece], Vec::new()));
+    }
+}

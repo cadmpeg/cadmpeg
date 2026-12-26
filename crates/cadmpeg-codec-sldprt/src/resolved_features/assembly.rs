@@ -633,6 +633,7 @@ fn keep_reads(
     exact.insert_starts(lane, std::mem::take(&mut walk.starts));
     exact.insert_start_types(lane, std::mem::take(&mut walk.start_types));
     exact.insert_long_tags(lane, std::mem::take(&mut walk.long_tags));
+    exact.insert_surfaces(lane, std::mem::take(&mut walk.surfaces));
     exact.insert_walk_stop(lane, walk.stop());
     if walk.status == crate::carchive::Status::End {
         exact.insert(lane, std::mem::take(&mut walk.sketch_profiles));
