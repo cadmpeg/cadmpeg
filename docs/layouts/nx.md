@@ -145,6 +145,66 @@ Row ordinal 1 has `type_code = 1`, `subtype_code = 1`, and a `value` equal to th
 | 4 | 4 | `subtype_code` | `u32` | little | spec | type_code:u32 subtype_code:u32 value:u32 |
 | 8 | 4 | `value` | `u32` | little | spec | type_code:u32 subtype_code:u32 value:u32 |
 
+## `segment_table_header`
+
+Spec §2 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-nx/src/decode/current_bodies.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `version` | `u32` | little | spec | version:u32 = 2 row_count:u32 next_segment_id:u32 · value `2` |
+| 4 | 4 | `row_count` | `u32` | little | spec | version:u32 = 2 row_count:u32 next_segment_id:u32 |
+| 8 | 4 | `next_segment_id` | `u32` | little | spec | version:u32 = 2 row_count:u32 next_segment_id:u32 |
+
+## `segment_table_row`
+
+Spec §2 · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-nx/src/decode/current_bodies.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `segment_id` | `u32` | little | spec | segment_id:u32 segment_type:u32 offset:u64 reference:u32 |
+| 4 | 4 | `segment_type` | `u32` | little | spec | segment_id:u32 segment_type:u32 offset:u64 reference:u32 |
+| 8 | 8 | `offset` | `u64` | little | spec | segment_id:u32 segment_type:u32 offset:u64 reference:u32 |
+| 16 | 4 | `reference` | `u32` | little | spec | segment_id:u32 segment_type:u32 offset:u64 reference:u32 |
+
+## `segment_table_end`
+
+Spec §2 · layout: byte offsets · size: 4 B
+
+The four bytes immediately after the last row of the counted segment table.
+
+Parsed by:
+- `crates/cadmpeg-codec-nx/src/decode/current_bodies.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `magic` | `bytes[4]` | n/a | spec | c0 d1 f1 ed · value `[192, 209, 241, 237]` |
+
+## `segment_shared_wrapper`
+
+Spec §2 · layout: byte offsets · size: 33 B
+
+The prefix of the wrapper up to the owner. The wrapper has no compressed stream.
+
+Parsed by:
+- `crates/cadmpeg-codec-nx/src/decode/current_bodies.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `marker` | `u32` | little | spec | A body segment with the wrapper marker `40000000` has no stream of its own. · value `1073741824` |
+| 24 | 4 | `share_kind` | `u32` | little | spec | `share_kind:u32 LE` at `+24` |
+| 29 | 4 | `owner_segment_id` | `u32` | little | spec | `owner_segment_id:u32 LE` at `+29` |
+
+Unstated regions:
+
+- `4..24` (20 B): Bytes +4..+24. The spec states nothing for these bytes.
+- `28..29` (1 B): Byte +28. The spec states nothing for this byte.
+
 ## `segment_stream_wrapper`
 
 Spec §2 · layout: byte offsets · size: 8 B

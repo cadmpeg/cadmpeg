@@ -6039,9 +6039,23 @@ anchor = "datums u32[3]"
 [[record.field]]
 name = "datum_modifiers"
 offset = 46
-type = "u8[36]"
+type = "u32[3]"
 source = "spec"
-anchor = "datum_modifiers u8[36]"
+anchor = "datum_modifiers u32[3]"
+
+[[record.field]]
+name = "common_datums"
+offset = 58
+type = "u32[3]"
+source = "spec"
+anchor = "common_datums u32[3]"
+
+[[record.field]]
+name = "common_datum_modifiers"
+offset = 70
+type = "u32[3]"
+source = "spec"
+anchor = "common_datum_modifiers u32[3]"
 
 [[record]]
 name = "pm_dc_frame_row_v28"
@@ -6111,9 +6125,23 @@ anchor = "datums u32[3]"
 [[record.field]]
 name = "datum_modifiers"
 offset = 46
-type = "u8[36]"
+type = "u32[3]"
 source = "spec"
-anchor = "datum_modifiers u8[36]"
+anchor = "datum_modifiers u32[3]"
+
+[[record.field]]
+name = "common_datums"
+offset = 58
+type = "u32[3]"
+source = "spec"
+anchor = "common_datums u32[3]"
+
+[[record.field]]
+name = "common_datum_modifiers"
+offset = 70
+type = "u32[3]"
+source = "spec"
+anchor = "common_datum_modifiers u32[3]"
 
 [[record.field]]
 name = "identifier"
@@ -6244,7 +6272,7 @@ name = "lead"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "u32 0, u32 0, `associative_id:u32`"
+anchor = "u32 0, `second:u32`, `associative_id:u32`"
 value = 0
 
 [[record.field]]
@@ -6252,8 +6280,7 @@ name = "second"
 offset = 4
 type = "u32"
 source = "spec"
-anchor = "u32 0, u32 0, `associative_id:u32`"
-value = 0
+anchor = "u32 0, `second:u32`, `associative_id:u32`"
 
 [[record.field]]
 name = "associative_id"

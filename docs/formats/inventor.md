@@ -538,7 +538,7 @@ values u32[2]
 
 Segment major versions 13 and 14 add 4-byte values to this payload: one u32 after `header_id`, one u32 after `state`, two u32 values after `visibility_state`, and one u32 after `bounds`. Segment major versions 12 and below add the same 4-byte values and store one u32 value after `key` in place of `values`.
 
-The `key` is the graphics face's Design-join key. It joins the face to the unique transferred ASM face whose `face.chunk[1]` has the same nonnegative value. Graphics face records with keys absent from the transferred B-rep do not bind active topology.
+The `key` is the graphics face's Design-join key. It joins the face to the unique transferred ASM face whose `face.chunk[1]` has the same nonnegative value. Graphics face records with keys absent from the transferred B-rep do not bind active topology. Several graphics faces can have one key. When exactly one of them has a non-null `surface_reference`, and every other one has a null `styles_reference` and the same `bounds`, that one displays the face and the others are its outlines. Otherwise the key selects no graphics face.
 
 A `PmGraphics` record with type identifier `0786eb48d2110c076000f99ac5361ab0` stores an object-style collection as one node-reference list. In segment major versions 14 and below, a u32 value precedes the list. A graphics face's non-null `styles_reference` selects this record by its one-based reference in the same segment. An empty node-reference list stores a collection with no style member. The face appearance is the document-default appearance.
 
@@ -2174,7 +2174,7 @@ A retained tail follows. `measure` equals the measure of the owner type. The nom
 
 An uppercase fit text is a hole class and a lowercase fit text is a shaft class; its letters are the fundamental deviation and its digits the grade. `display` 1 marks a basic (theoretical) dimension and 2 a reference (auxiliary) dimension. A limits tolerance whose lower limit exceeds its upper limit transfers without its tolerance. Two equal deviations state no tolerance and stay native; so do the deviations of an ISO 286 class whose `lower` exceeds its `upper`. A basic dimension whose tolerance does not transfer is not stated as basic, and keeps its `display`. One whose tolerance transfers is marked theoretically exact beside it.
 
-A hole value record has the value-record grammar with `tolerance_form` 0. Its four hole parameters are consecutive parameter references after the reference parameter. In the structured plain hole note prefix, the bytes between the reference parameter and the four hole parameters contain `u32[6]`, a qualified reference, a counted UTF-16LE text, `u32[2]`, a zero byte, a type-2 reference list, `u32`, five finite `f32` values, `u32[4]`, and a zero byte. When this prefix ends directly at four qualified parameter references followed by the plain hole flags below, the reader takes those four hole parameters without assumption; otherwise open item DE-15 gives the fallback reading rule. A plain hole note continues with:
+A hole value record has the value-record grammar with `tolerance_form` 0. Its four hole parameters are consecutive parameter references after the reference parameter. In the structured plain hole note prefix, the bytes between the reference parameter and the four hole parameters contain `u32[6]`, a qualified reference, a counted UTF-16LE text, `u32[2]`, a zero byte, a type-2 reference list, `u32`, five finite `f32` values, version 28 only a `u32` and a type-2 reference list, `hole_kind:u32`, `u32[3]`, and a zero byte. `hole_kind` 1 is a countersink hole and 2 is a counterbore hole. When this prefix ends directly at four qualified parameter references followed by the plain hole flags below, the reader takes those four hole parameters without assumption; otherwise open item DE-15 gives the fallback reading rule. A plain hole note continues with:
 
 ```text
 hole flags word_a u32 = 1
@@ -2182,13 +2182,13 @@ hole flags word_b u32 = 0
 hole flags word_c u32 = 0x01000000
 hole flags word_d u32 = 0
 text counted UTF-16LE
-hole_tolerance_form u32
-controls u32[3]
-upper f64
-lower f64
+hole_tolerance_forms u32[4]
+deviations (upper f64, lower f64)[4]
 ```
 
-A text with the field `<HDIA>` displays the hole diameter, whose nominal value is the nominal parameter of the record. `hole_tolerance_form` 0 is the untoleranced form, 3 is equal bilateral ±`abs(upper)`, and 4 is the deviations `lower` and `upper`, in internal centimetres. Counterbore and countersink notes are hole notes of open item DE-15.
+The four tolerance forms and the four deviation pairs belong, in order, to the hole diameter, the recess diameter, the hole or thread depth, and the recess depth or angle. A form 0 is the untoleranced form, 3 is equal bilateral ±`abs(upper)`, and 4 is the deviations `lower` and `upper`, in internal centimetres. The four hole parameters are, in order, the hole depth, the recess diameter, the recess depth or countersink angle, and the thread depth.
+
+A text with the field `<HDIA>` displays the hole diameter, whose nominal value is the nominal parameter of the record. Without that field, a text with `<CBDIA>` in a note of hole kind 2 displays the counterbore diameter, and a text with `<CSDIA>` in a note of hole kind 1 displays the countersink diameter. The nominal value is then the recess-diameter parameter and the tolerance is the second form and deviation pair. The hole diameter and the counterbore depth or the countersink angle stand beside the dimension as native options. A recess field that disagrees with the hole kind, or a recess note without the structured prefix, is outside the grammar.
 
 In a thread hole note, two counted UTF-16LE texts precede the first run of four hole parameters, and the thread fields follow it:
 
@@ -2202,13 +2202,24 @@ class counted UTF-16LE
 byte u8
 value u32
 text counted UTF-16LE
+hole_tolerance_forms u32[4]
+deviations (upper f64, lower f64)[4]
 ```
 
-Its text shows `<THDCD>`. Open item DE-15 gives the reading of its diameter.
+Its text shows `<THDCD>`. The forms, the deviations, and the hole parameters are those of a plain hole note, and the nominal parameter of the record is the diameter of the hole. When the designation is an ISO metric designation `M<d>x<p>`, the dimension is a diameter of `d` millimetres. The basic minor diameter of that thread is `d - (5 * sqrt(3) / 8) * p`. The reading is exact when the hole diameter equals that minor diameter to the thousandth of a millimetre that thread tables state, the first tolerance form is 0, and the first deviation pair is 0. Otherwise open item DE-15 applies. The designation, class, tap-drill text, hole diameter, hole depth, and thread depth stand beside the dimension as native options.
 
 A leader annotation has owner type `a7d4b06f6d472bf657d38bab5ce59050`. Its feature label selects that owner. The leader owner starts with the annotation header, an optional qualified reference to an attached annotation owner (null for a standalone leader), a work-plane reference (`42df52ced011d0d20008ccbc0663dc09`), `value:u32`, an optional intent reference (`b431796169449384e3ad409bdebf7e05`), and a reference to a leader box of type `35db1273d4118cf81000cdab7dd247b5`, followed by a retained layout tail. The leader box stores the content header, 95 retained layout and style bytes, a qualified reference to a text record of type `013cbb1fd2114d68a0009e9a3c3aa076`, and one trailing `u32`. The text record stores the content header, 73 text-style bytes, and a counted UTF-16LE text string. The decoder projects a leader whose text is non-blank as a leader presentation (`form: leader` with an empty path, LF-normalized text, and no placement), linking `semantics` to the attached annotation when that owner was emitted, and resolving targets from its intent relation or owning tolerance feature when present. Any leader outside this grammar or with blank text stays native with `pmi.leader-native`.
 
-A feature control frame owner of type `37e2b7caf54eea9d7f984ba83f1c1ab1` and a datum identifier owner of type `47596f34434bd3ef768f599a02d0efab` start with the annotation header, `first_reference:u32`, a work-plane reference, `value:u32`, and an intent reference, which can be null. The last u32 of a frame owner is an unqualified, non-null reference to its frame row of type `261b9fa9bc4dafc38f0570970a8313ce`. The row has 82 bytes in version 25 and 102 bytes in version 28:
+A feature control frame owner of type `37e2b7caf54eea9d7f984ba83f1c1ab1` and a datum identifier owner of type `47596f34434bd3ef768f599a02d0efab` start with the annotation header, `first_reference:u32`, a work-plane reference, `value:u32`, and an intent reference, which can be null. A frame owner continues to the end of the record with:
+
+```text
+layout reference
+callouts type-2 list
+placement bytes            76 bytes in version 25, 80 bytes in version 28
+rows type-2 list           unqualified references to frame rows
+```
+
+The row list holds one or more distinct frame rows, from top to bottom. Each entry of the list selects its frame row of type `261b9fa9bc4dafc38f0570970a8313ce`. Each row is one geometric tolerance with its own datums, and all rows share the targets of the owner. The row has 82 bytes in version 25 and 102 bytes in version 28:
 
 ```text
 frame header_value u32
@@ -2219,7 +2230,9 @@ zone_modifiers u32[3]
 second_value u32           parameter reference
 third_value u32            parameter reference
 datums u32[3]              datum-feature references, null when absent
-datum_modifiers u8[36]
+datum_modifiers u32[3]
+common_datums u32[3]       second datum-feature references, null when absent
+common_datum_modifiers u32[3]
 frame identifier u8[16]    version 28
 frame_reference u32        version 28, null or a datum reference frame
 ```
@@ -2230,11 +2243,11 @@ The three `zone_modifiers` words encode:
 
 - word 0 (zone form): `0` none, `23` cylindrical or circular (`⌀`), `42` spherical (`S⌀`);
 - word 1 (material condition): `0` none, `15` least material requirement (`Ⓛ`), `16` maximum material requirement (`Ⓜ`);
-- word 2 (extra modifiers): `0` none, `4` statistical tolerance (`<ST>`), `8` projected tolerance zone (`Ⓟ`, whose positive length is the model value of `second_value` in internal centimetres).
+- word 2 (extra modifiers): `0` none, `32` all over, `4` statistical tolerance (`<ST>`), `8` projected tolerance zone (`Ⓟ`, whose positive length is the model value of `second_value` in internal centimetres).
 
-When word 2 is `0` or `4`, `second_value` must have model value 0; `third_value` must have model value 0 in every supported row. Any other word value (including `32` for general/all-over profile or unit-basis flags) keeps the frame native with `pmi.frame-native`.
+When word 2 is `0`, `4`, or `32`, `second_value` must have model value 0; `third_value` must have model value 0 in every supported row. An all-over row applies to the whole part, so its targets are the active bodies. It is a surface profile whose owner has no intent and stands in no tolerance feature. An all-over row outside that form, and a row with any other word value, stays native with `pmi.frame-native`.
 
-In version 25, `datums` holds the primary, secondary, and tertiary datum-feature references in order, and the first 12 bytes of `datum_modifiers` store three little-endian `u32` material-condition codes matching those three slots: `0` none, `15` least material requirement (`Ⓛ`), and `16` maximum material requirement (`Ⓜ`). The remaining 24 bytes of `datum_modifiers` carry compound-datum references and modifiers; rows with nonzero bytes in those 24 bytes, non-contiguous datum slots, or a nonzero modifier on an absent datum slot stay native with `pmi.frame-native`.
+In version 25, `datums` holds the datum-feature references of the primary, secondary, and tertiary compartments in order, and `datum_modifiers` stores their material-condition codes: `0` none, `15` least material requirement (`Ⓛ`), and `16` maximum material requirement (`Ⓜ`). `common_datums` and `common_datum_modifiers` store the second datum of each compartment in the same way. A compartment with two datums is a common datum (`A-B`): both references have the precedence of the compartment, each with its own material condition. Rows with non-contiguous compartments, a second datum without a first, or a nonzero material condition on an absent datum stay native with `pmi.frame-native`.
 
 In version 28, a row with a non-null `frame_reference` names a datum reference frame of type `1184705be740b0fa1b2fceb7098af87d`. That record stores the annotation header, `index:u32`, a counted UTF-16LE identifier, and three qualified references to datum-frame entries of type `7ed84d535d451a94bf0807a41d7d9666`, followed by a retained tail. Each entry is 22 bytes: `header_value:u32`, `header_id:u16`, an optional qualified reference to a datum definition (`7a8f42a5df4cacbda0fbb5922a57cec5`), `prefix:u32 = 0`, `material_condition:u32`, and `suffix:u32 = 0`. A null entry has `material_condition = 0`; a non-null entry precedes any null slot and has `material_condition` `1` (none / RFS) or `2` (maximum material requirement, `Ⓜ`). A datum definition stores the annotation header, an optional qualified owner reference, one qualified reference to its datum feature (`7b023e033049cd9ef91b87a259829c67`), and two zero `u32` words. When the datum reference frame and every referenced datum feature resolve, the decoder emits the ordered datum system with each slot's modifier. Otherwise—when the datum reference frame is unparseable, carries an unknown modifier or nonzero reserved word, or names a datum feature that did not transfer—the tolerance transfers without a datum system, states `unstated: members`, and reports `pmi.datum-system-unresolved`.
 
@@ -2267,7 +2280,7 @@ A member is a tolerance feature or an attachment record of type `1f96e5bede4c9ce
 
 A relation joins an intent to selection items. A relation has the annotation header, `link:u32 = 0`, the intent reference, and further references. The relation types are `3c31133b474a986bd1ea9ba730c7e57c`, `c4f81a38294bd8ee18e90eb91df9b376`, and `8e92d96f62489db9a2b24da66e312298`. Its further references to records of type `6a71439ed211a50f600084b7b035c3b0` or to work axes (`896cf08ed1113c0460007cb801f31bb0`, section 13) are its selection items, in order. A geometry link of type `9711327c5a4b08dd9a4421b65200c25e` has the annotation header and three references: stored geometry (`a4260cf13b48840aa3af85aaadaff65d`), a work plane, and a selection item. It ends the record. It joins the selection item to the stored geometry that a face selector names.
 
-The face selector `6805ba23324611faf6725ebb87bdfd05` has the grammar of the face naming selector of section 13, with `state` 1 or 2. Its face-item reference names stored geometry, and its context reference names a naming table. The edge selector `022da96cd2117c10600084b7b035c3b0` contains:
+The face selector `6805ba23324611faf6725ebb87bdfd05` has the grammar of the face naming selector of section 13, with `state` 1 or 2. Its face-item reference names stored geometry, and its context reference names a naming table. Its `entities` list holds the keys of the edges and vertices that bounded the face when it was selected. The edge selector `022da96cd2117c10600084b7b035c3b0` contains:
 
 ```text
 state header
@@ -2289,6 +2302,8 @@ flag u8                    0 or 1
 
 The `topology` and `naming_form` words of this edge selector each equal the `source_index` of the record that the body reference selects.
 
+The axis selector `b901e98eee4cfae96fef1484ba2c2857` has the grammar of the edge selector without the last flag, and its item is a work axis. Its key names the face that gave the axis. It selects that face when the face lies on a cylinder about the origin and span of the work axis.
+
 A naming table of type `4220e9ccd111c5710008a7ba32a3dc09` contains:
 
 ```text
@@ -2304,13 +2319,16 @@ The identifiers are distinct. A selector key is a table identifier, and its entr
 
 | Name record type | Attribute families | Record tail | Attribute tail |
 | --- | --- | --- | --- |
-| `a5c245062846bbe61da9eda12072ce35`, `205fa956d111af49000887ba32a3dc09` | `NMx_Generated_Brep_tag`, `NMx_Sweep_Generated_Brep_tag`, `INV_NMX_GEN_TAG`, `INV_NMX_SWEEPGENERATED_TAG` | u32 0, u32 0, `associative_id:u32`, `role:u32` | `associative_id`, 0, `role` |
+| `a5c245062846bbe61da9eda12072ce35`, `205fa956d111af49000887ba32a3dc09` | `NMx_Generated_Brep_tag`, `NMx_Sweep_Generated_Brep_tag`, `INV_NMX_GEN_TAG`, `INV_NMX_SWEEPGENERATED_TAG` | u32 0, `second:u32`, `associative_id:u32`, `role:u32` | `associative_id`, `second`, `role` |
 | `7a260eaed211715d60007eb71269f1b0` | `NMx_Hole_Brep_tag`, `INV_NMX_HOLE_TAG` | u32 0, `first:u32`, `role:u16` | `first`, `role` |
 | `98415d8ec341c7a5adc5f990460579a4` | `NMx_blend_tag`, `INV_NMX_BLEND_TAG` | u32 0, `first:u8`, `second:u8`, 3 bytes, `third:u32` | `first`, `second`, `third` |
+| `341b896fc649bafd4aaecf8eec120897` | `NMx_flange_tag` | u32 0, `parts:u8[3]`, `id:u32`, `fifth:u32`, `sixth:u32`, `word:u32` | `parts`, `id`, `sixth`, `fifth`, `word` |
+| `b818701657497c265ef127a0f977a471` | `NMx_BPatch_Tag`, `INV_NMX_BPATCH_TAG` | 21 zero bytes | six zero values |
+| `9c667d35d111b049000887ba32a3dc09` | `NMx_Loft_Surface_Brep_tag`, `INV_NMX_ORDERED_GEN_TAG` | u32 0, type-2 list of sections (`first`, `second`, three further u32) | section count, then `second`, `first`, and the three further values of each section |
 
-The attribute tail follows the pair vector of the generated-name attribute of section 13. A face selector with `state` 1 or 2 selects the face of the active body that carries an attribute of a listed family with the same pairs and tail, when exactly one face carries one. The annotation join reads face selectors with `state` 1 or 2.
+The attribute tail follows the pair vector of the generated-name attribute of section 13. A face selector with `state` 1 or 2 selects the face of the active body that carries an attribute of a listed family with the same pairs and tail. Several faces carry one when a later feature split the named face. The `entities` list of the selector then gives the face: each of its keys that selects an edge name record names the edges between the faces of its two face names. The selected face is the only candidate that every such nonempty edge set bounds. A selector whose list names no edge of the active body, or that leaves several candidates or none, selects no face. The annotation join reads face selectors with `state` 1 or 2.
 
-An edge name record of type `a6e032bfd111464a000888ba32a3dc09` has the prefix of section 4 with `word_a = 1`, two `(context, key)` pairs, a u8 flag, a type-2 list of maker pairs, a count `m` with `m` near entries of `(context, key, role:u8)`, a count `n`, and `n` `(context, key)` pairs. The decoder reads the form with `n = 2`. The two keys are face names of the faces the edge ran between, and the edge selector selects the one edge of the active body that bounds both selected faces. A record with another `n` selects no edge.
+An edge name record of type `a6e032bfd111464a000888ba32a3dc09` has the prefix of section 4 with `word_a = 1`, two `(context, key)` pairs, a u8 flag, a type-2 list of maker pairs, a count `m` with `m` near entries of `(context, key, role:u8)`, a count `n`, and `n` `(context, key)` pairs. The decoder reads the form with `n = 2`. The two keys are face names of the faces the edge ran between, and the edge selector selects the one edge of the active body that bounds a face of the first name and another face of the second name. A record with another `n` selects no edge.
 
 An edge sketch name record of type `1c28b49b02482ca8278b5098fed72ea8` or `180d36f4d111424a000888ba32a3dc09` has the same prefix with `word_a = 1`, two `(context, key)` pairs, a u8 flag, a type-2 list of maker pairs, a count `m` with `m` near entries of `(context, key, role:u8)`, a second type-2 pair list, a `(context, word)` pair, a zero word, the sketch entity `entity:u32`, and the kind `kind:u32`. The record of type `1c28b49b…` retains further bytes after the kind; the record of type `180d36f4…` ends at the kind. The record names an edge by the sketch entity that made it: the maker pairs with the tail `entity`, 0, `kind` form a generated name of the families `NMx_Generated_Brep_tag` and `INV_NMX_GEN_TAG`, and the kind is the role of that name. An edge selector whose key selects this record selects the one edge of the active body that carries a generated-name attribute with those pairs and that tail. The kind values are the edge roles of section 13, and kind 4106 names the far-cap edge of a symmetric extrusion.
 
@@ -2318,7 +2336,7 @@ A name record of type `e096dc0bd111b149000887ba32a3dc09` has the prefix of secti
 
 Each selection item of an intent gives one target. An item gives the target that all of its selectors select, when they agree. An unresolved item has a selector without a selected entity, a malformed selector, or two selectors that select different entities.
 
-The reader gives up an annotation owner, value record, frame row, datum feature, datum owner, relation, geometry link, face selector, edge selector, naming table, or tolerance feature outside its grammar as an `rse-record` part. The reader also gives up a tolerance feature whose attachment records disagree with its membership: a member tolerance feature lists zero attachment records, and any other tolerance feature lists one or more. A relation, geometry link, face selector, edge selector, naming table, or tolerance feature record that it gives up removes targets of the annotation and keeps the annotation. An annotation is dropped with the record that it needs: the owner record, when the owner is outside its grammar, its value reference selects no value record, or its row reference selects no frame row; the value record, when the value is outside its grammar or measures another owner kind; the nominal parameter record, when the reader gives up that parameter record; the magnitude or secondary-value parameter record of a frame row, when the reader gives up that parameter record, with the datum system of the frame; the datum feature record, when its label is empty and no other datum feature of the same owner gives the datum; and the frame row record, when the row is outside its grammar. A datum feature whose owner reference selects no datum owner is given up with no annotation.
+The reader gives up an annotation owner, value record, frame row, datum feature, datum owner, relation, geometry link, face selector, edge selector, axis selector, naming table, or tolerance feature outside its grammar as an `rse-record` part. The reader also gives up a tolerance feature whose attachment records disagree with its membership: a member tolerance feature lists zero attachment records, and any other tolerance feature lists one or more. A relation, geometry link, face selector, edge selector, axis selector, naming table, or tolerance feature record that it gives up removes targets of the annotation and keeps the annotation. An annotation is dropped with the record that it needs: the owner record, when the owner is outside its grammar, its value reference selects no value record, or its row list holds no distinct frame rows; the value record, when the value is outside its grammar or measures another owner kind; the nominal parameter record, when the reader gives up that parameter record; the magnitude or secondary-value parameter record of a frame row, when the reader gives up that parameter record, with the datum system of the frame; the datum feature record, when its label is empty and no other datum feature of the same owner gives the datum; and the frame row record, when the row is outside its grammar. A datum feature whose owner reference selects no datum owner is given up with no annotation.
 
 ### 13.12 Stitch Surface
 

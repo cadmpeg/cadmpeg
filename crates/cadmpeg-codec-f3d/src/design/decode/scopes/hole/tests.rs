@@ -141,6 +141,15 @@ fn with_point_records(
         })
         .unwrap();
 }
+
+const LEGACY: super::ExtentLayout = super::ExtentLayout {
+    leading_word: false,
+    control: false,
+};
+const BARE: super::ExtentLayout = super::ExtentLayout {
+    leading_word: false,
+    control: true,
+};
 const WORDED: super::ExtentLayout = super::ExtentLayout {
     leading_word: true,
     control: true,
@@ -172,6 +181,39 @@ fn extent_payload(controls: &[u8], saved: bool) -> Vec<u8> {
     }
     bytes.extend_from_slice(controls);
     bytes
+}
+
+#[test]
+fn an_older_hole_reads_its_type_and_its_direction_control() {
+    let block = |controls: &[u8], names: &[u8], hole_type: u32, control: u8| {
+        let mut bytes = controls.to_vec();
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.extend_from_slice(names);
+        bytes.extend_from_slice(&hole_type.to_le_bytes());
+        bytes.push(control);
+        extent_payload(&bytes, false)
+    };
+    for (hole_type, control) in [(0, 0), (1, 0), (2, 1)] {
+        for (bytes, layout) in [
+            (block(&[1, 1, 0], &[], hole_type, control), LEGACY),
+            (block(&[1, 1, 0, 0], &[0; 16], hole_type, control), BARE),
+        ] {
+            let extent = super::hole_extent_payload(&bytes, 0, layout).unwrap();
+            let read = extent.hole_type.unwrap();
+            assert_eq!(read.value, hole_type);
+            assert_eq!(usize::try_from(read.offset).unwrap(), bytes.len() - 5);
+            let read = extent.direction_control.unwrap();
+            assert_eq!(read.value, control);
+            assert_eq!(usize::try_from(read.offset).unwrap(), bytes.len() - 1);
+        }
+    }
+    for (bytes, layout) in [
+        (block(&[1, 1, 0], &[], 3, 0), LEGACY),
+        (block(&[1, 1, 0, 0], &[0; 16], 3, 0), BARE),
+    ] {
+        let extent = super::hole_extent_payload(&bytes, 0, layout).unwrap();
+        assert!(extent.hole_type.is_none() && extent.direction_control.is_none());
+    }
 }
 #[test]
 fn hole_type_metadata_roundtrips_and_rejects_an_unknown_type() {
