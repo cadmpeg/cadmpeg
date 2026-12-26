@@ -443,20 +443,27 @@ pub(super) struct Records<'a> {
 }
 
 impl<'a> Records<'a> {
-    pub(super) fn new(sketches: &'a sketches::Sketches, parameters: &'a [Parameter]) -> Self {
+    pub(super) fn new(
+        sketches: &'a sketches::Sketches,
+        parameters: &'a [Parameter],
+        losses: &mut Vec<LossNote>,
+    ) -> Self {
+        let mut stray = Vec::new();
         let mut planar = sketches
             .planar
             .iter()
             .map(|sketch| (&sketch.id, Held::new(sketch)))
             .collect::<HashMap<_, PlanarRecords<'_>>>();
         for entity in &sketches.entities {
-            if let Some(held) = planar.get_mut(&entity.sketch) {
-                held.entities.push(entity);
+            match planar.get_mut(&entity.sketch) {
+                Some(held) => held.entities.push(entity),
+                None => stray.push((entity.id().to_string(), entity.sketch.to_string())),
             }
         }
         for constraint in &sketches.constraints {
-            if let Some(held) = planar.get_mut(&constraint.sketch) {
-                held.constraints.push(constraint);
+            match planar.get_mut(&constraint.sketch) {
+                Some(held) => held.constraints.push(constraint),
+                None => stray.push((constraint.id.to_string(), constraint.sketch.to_string())),
             }
         }
         let mut spatial = sketches
@@ -465,14 +472,22 @@ impl<'a> Records<'a> {
             .map(|sketch| (&sketch.id, Held::new(sketch)))
             .collect::<HashMap<_, SpatialRecords<'_>>>();
         for entity in &sketches.spatial_entities {
-            if let Some(held) = spatial.get_mut(&entity.sketch) {
-                held.entities.push(entity);
+            match spatial.get_mut(&entity.sketch) {
+                Some(held) => held.entities.push(entity),
+                None => stray.push((entity.id().to_string(), entity.sketch.to_string())),
             }
         }
         for constraint in &sketches.spatial_constraints {
-            if let Some(held) = spatial.get_mut(&constraint.sketch) {
-                held.constraints.push(constraint);
+            match spatial.get_mut(&constraint.sketch) {
+                Some(held) => held.constraints.push(constraint),
+                None => stray.push((constraint.id.to_string(), constraint.sketch.to_string())),
             }
+        }
+        if let Some((record, sketch)) = stray.first() {
+            losses.push(F3dLossCode::SketchPlacementUnprojected.note(format!(
+                "{} sketch entities and relations, first {record}, name a sketch that the model does not state, first {sketch}; the model omits them.",
+                stray.len()
+            )));
         }
         Self {
             planar,

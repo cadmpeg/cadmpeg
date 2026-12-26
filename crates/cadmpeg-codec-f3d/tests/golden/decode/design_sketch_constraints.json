@@ -2389,6 +2389,18 @@
           "kind": "namespaced",
           "value": {
             "namespace": "f3d",
+            "code": "sketch.curve-unprojected",
+            "kind": "feature_history_retained"
+          }
+        },
+        "severity": "warning",
+        "message": "1 decoded sketch curve(s) have no neutral sketch entity. 1 of them name(s) no owning sketch."
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "namespace": "f3d",
             "code": "design.sketch-relation-native",
             "kind": "decode_diagnostic"
           }

@@ -1144,7 +1144,7 @@
           }
         },
         "severity": "warning",
-        "message": "1 decoded sketch curve(s) have no neutral sketch entity."
+        "message": "2 decoded sketch curve(s) have no neutral sketch entity. 1 of them name(s) no owning sketch."
       },
       {
         "code": {

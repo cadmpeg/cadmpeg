@@ -376,6 +376,7 @@ struct DesignProjectionGaps {
     unprojected_sketch_points: usize,
     unprojected_sketch_curves: usize,
     unprojected_sketch_surfaces: usize,
+    ownerless_sketch_geometry: [usize; 3],
     unprojected_sketch_texts: usize,
     unprojected_sketch_text_styles: usize,
     unprojected_sketch_relations: usize,
@@ -683,27 +684,38 @@ fn design_projection_gaps(
         unprojected_sketch_points: native
             .sketch_points
             .iter()
-            .filter(|point| {
-                point.owner_reference.is_some()
-                    && !projected_sketch_entity_refs.contains(point.id.as_str())
-            })
+            .filter(|point| !projected_sketch_entity_refs.contains(point.id.as_str()))
             .count(),
         unprojected_sketch_curves: native
             .sketch_curve_identities
             .iter()
-            .filter(|curve| {
-                curve.owner_reference.is_some()
-                    && !projected_sketch_entity_refs.contains(curve.id.as_str())
-            })
+            .filter(|curve| !projected_sketch_entity_refs.contains(curve.id.as_str()))
             .count(),
         unprojected_sketch_surfaces: native
             .sketch_surfaces
             .iter()
-            .filter(|surface| {
-                surface.owner_reference.is_some()
-                    && !projected_sketch_entity_refs.contains(surface.id.as_str())
-            })
+            .filter(|surface| !projected_sketch_entity_refs.contains(surface.id.as_str()))
             .count(),
+        ownerless_sketch_geometry: [
+            native
+                .sketch_points
+                .iter()
+                .filter(|point| point.owner_reference.is_none())
+                .filter(|point| !projected_sketch_entity_refs.contains(point.id.as_str()))
+                .count(),
+            native
+                .sketch_curve_identities
+                .iter()
+                .filter(|curve| curve.owner_reference.is_none())
+                .filter(|curve| !projected_sketch_entity_refs.contains(curve.id.as_str()))
+                .count(),
+            native
+                .sketch_surfaces
+                .iter()
+                .filter(|surface| surface.owner_reference.is_none())
+                .filter(|surface| !projected_sketch_entity_refs.contains(surface.id.as_str()))
+                .count(),
+        ],
         unprojected_sketch_texts: native
             .sketch_texts
             .iter()
@@ -1376,11 +1388,20 @@ fn report_design_projection_gaps(
             gaps.unprojected_sketch_placements
         ),
     )?;
+    let ownerless = |count: usize| {
+        if count == 0 {
+            String::new()
+        } else {
+            format!(" {count} of them name(s) no owning sketch.")
+        }
+    };
+    let [ownerless_points, ownerless_curves, ownerless_surfaces] =
+        gaps.ownerless_sketch_geometry.map(ownerless);
     push(
         F3dLossCode::SketchPointUnprojected,
         gaps.unprojected_sketch_points,
         format_args!(
-            "{} decoded sketch point(s) have no neutral sketch entity.",
+            "{} decoded sketch point(s) have no neutral sketch entity.{ownerless_points}",
             gaps.unprojected_sketch_points
         ),
     )?;
@@ -1388,7 +1409,7 @@ fn report_design_projection_gaps(
         F3dLossCode::SketchCurveUnprojected,
         gaps.unprojected_sketch_curves,
         format_args!(
-            "{} decoded sketch curve(s) have no neutral sketch entity.",
+            "{} decoded sketch curve(s) have no neutral sketch entity.{ownerless_curves}",
             gaps.unprojected_sketch_curves
         ),
     )?;
@@ -1396,7 +1417,7 @@ fn report_design_projection_gaps(
         F3dLossCode::SketchSurfaceUnprojected,
         gaps.unprojected_sketch_surfaces,
         format_args!(
-            "{} decoded sketch surface(s) have no neutral spatial sketch entity.",
+            "{} decoded sketch surface(s) have no neutral spatial sketch entity.{ownerless_surfaces}",
             gaps.unprojected_sketch_surfaces
         ),
     )?;
