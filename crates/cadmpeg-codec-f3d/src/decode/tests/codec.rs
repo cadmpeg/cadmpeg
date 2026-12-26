@@ -785,4 +785,48 @@ fn lazy_brep_sha256_on_demand_fallback_matches_eager_metadata_ir() {
     let lazy_meta = crate::decode::build_metadata_ir(&lazy_scan).unwrap();
     assert_eq!(lazy_meta.unknowns.len(), 1);
     assert_eq!(lazy_meta.unknowns, eager_meta.unknowns);
+
+    // Container-only decode with NativeDemand::None uses lazy BREP facts
+    // and must keep the zero placeholder digest without inflating the BREP entry.
+    let single_brep_bytes = synthetic_f3d(false);
+    let container_demand =
+        cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Container)
+            .with_native(cadmpeg_core::decode::NativeDemand::None);
+    let container_options = DecodeOptions {
+        demand: container_demand,
+        ..DecodeOptions::default()
+    };
+    let container_decoded = F3dCodec
+        .decode(&mut Cursor::new(&single_brep_bytes), &container_options)
+        .unwrap();
+    assert!(container_decoded.ir().geometry.bodies.is_empty());
+    let container_arena = DecodeArena::new();
+    let container_design = DecodeArena::new();
+    let container_ctx =
+        DecodeContext::new(&container_arena, &DecodePolicy::default(), container_demand);
+    let container_root = cadmpeg_core::decode::View::over_retained(&single_brep_bytes);
+    let mut container_buffers = crate::container::ProjectionBuffers {
+        design: &container_design,
+        breps: std::collections::BTreeMap::default(),
+        solved: std::collections::BTreeMap::new(),
+    };
+    let container_scan = crate::container::scan_for_projection(
+        &container_ctx,
+        container_root,
+        &mut container_buffers,
+    )
+    .unwrap();
+    let container_brep = crate::container::select_fallback_brep(&container_scan).unwrap();
+    assert!(container_brep.lazy);
+    assert_eq!(
+        container_brep.sha256,
+        Some(cadmpeg_ir::hash::digest::Sha256Digest::from_bytes([0; 32]))
+    );
+    let container_meta = crate::decode::build_metadata_ir(&container_scan).unwrap();
+    assert_eq!(container_meta.unknowns.len(), 1);
+    assert_eq!(
+        container_ctx.usage().decompressed,
+        0,
+        "container-only lazy BREP fallback must not inflate the BREP entry"
+    );
 }

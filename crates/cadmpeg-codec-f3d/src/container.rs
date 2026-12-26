@@ -1232,42 +1232,48 @@ fn try_open_metadata_brep_prefix(
         return Ok(None);
     }
     archive.validate_member(&file.name)?;
-    let Ok(header_start) = usize::try_from(file.header_start) else {
-        return Ok(None);
-    };
-    let Some(slice) = source_image.window().get(header_start..) else {
-        return Ok(None);
-    };
-    let mut cursor = std::io::Cursor::new(slice);
-    let Ok(Some(mut entry)) = zip::read::read_zipfile_from_stream(&mut cursor) else {
-        return Ok(None);
-    };
-    if entry.name().ok().as_deref() != Some(file.name.as_str())
-        || entry.compression() != zip::CompressionMethod::Deflated
-    {
-        return Ok(None);
-    }
-    let mut writer = ctx.begin_expand(cadmpeg_core::decode::ExpandSpec::Exact(u64_from_index(
-        METADATA_BREP_PREFIX_BYTES,
-    )))?;
-    let mut chunk = [0_u8; 4096];
-    let mut total = 0_usize;
-    while total < METADATA_BREP_PREFIX_BYTES {
-        let want = (METADATA_BREP_PREFIX_BYTES - total).min(chunk.len());
-        match std::io::Read::read(&mut entry, &mut chunk[..want]) {
-            Ok(0) => break,
-            Ok(n) => {
-                writer.write(&chunk[..n])?;
-                total += n;
+    let stored = file.stored(source_image)?;
+    let probe_arena = DecodeArena::new();
+    match ctx.try_transaction(
+        &probe_arena,
+        |tx| -> Result<InspectedBrep, Option<CodecError>> {
+            let mut writer = tx
+                .begin_expand(cadmpeg_core::decode::ExpandSpec::Exact(u64_from_index(
+                    METADATA_BREP_PREFIX_BYTES,
+                )))
+                .map_err(|err| match err {
+                    limit @ CodecError::ResourceLimit(_) => Some(limit),
+                    _ => None,
+                })?;
+            let Some(prefix) = tx
+                .inflate_probe(stored, METADATA_BREP_PREFIX_BYTES, false)
+                .map_err(|err| match err {
+                    limit @ CodecError::ResourceLimit(_) => Some(limit),
+                    _ => None,
+                })?
+            else {
+                return Err(None);
+            };
+            if prefix.len() < METADATA_BREP_PREFIX_BYTES {
+                return Err(None);
             }
-            Err(_) => return Ok(None),
-        }
+            writer.write(&prefix).map_err(|err| match err {
+                limit @ CodecError::ResourceLimit(_) => Some(limit),
+                _ => None,
+            })?;
+            let prefix = writer.finalize_owned().map_err(|err| match err {
+                limit @ CodecError::ResourceLimit(_) => Some(limit),
+                _ => None,
+            })?;
+            Ok(inspect_brep_metadata(&prefix))
+        },
+    ) {
+        Ok(facts) => Ok(Some(facts)),
+        Err(cadmpeg_core::decode::Rollback::Failed(Some(limit))) => Err(limit),
+        Err(
+            cadmpeg_core::decode::Rollback::Failed(None) | cadmpeg_core::decode::Rollback::Unfit,
+        ) => Ok(None),
     }
-    if total < METADATA_BREP_PREFIX_BYTES {
-        return Ok(None);
-    }
-    let prefix = writer.finalize_owned()?;
-    Ok(Some(inspect_brep_metadata(&prefix)))
 }
 
 fn inspect_brep_history(buf: &[u8]) -> InspectedBrep {
@@ -2119,7 +2125,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                     name: name.clone(),
                     uncompressed_len: uncompressed_size,
                     kernel: None,
-                    sha256: None,
+                    sha256: Some(Sha256Digest::from_bytes([0; 32])),
                     empty_history: false,
                     history_boundary: None,
                     cached_history_header: None,
@@ -2691,5 +2697,80 @@ mod tests {
             meta_brep.kernel.as_ref().and_then(|k| k.asm_header()),
             inspect_brep.kernel.as_ref().and_then(|k| k.asm_header())
         );
+    }
+
+    #[test]
+    fn metadata_prefix_inflate_rolls_back_on_corrupt_deflate_under_tight_budget() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        use std::io::Write;
+
+        // Build a synthetic `.smbh` larger than 8 KiB with Huffman-compressible
+        // data so corrupting compressed bytes near offset 256 causes `inflate_probe`
+        // to decode a partial prefix (< 8 KiB) before hitting a DEFLATE error and
+        // rolling back `try_transaction`.
+        let mut payload = Vec::new();
+        for i in 0..1_200_usize {
+            let line = format!("asm-record-{i:04}-payload-data\n");
+            payload.extend_from_slice(line.as_bytes());
+        }
+        assert!(payload.len() > super::METADATA_BREP_PREFIX_BYTES * 2);
+
+        let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+        let deflated = cadmpeg_container::member_options(zip::CompressionMethod::Deflated);
+        let brep_name = "FusionAssetName[Active]/Breps.BlobParts/BREP.corrupt.smbh";
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+        zip.start_file(brep_name, deflated).unwrap();
+        zip.write_all(&payload).unwrap();
+        let mut archive = zip.finish().unwrap().into_inner();
+
+        // Locate the exact central-directory-validated stored span of the BREP
+        // entry and set RFC 1951 reserved block type (`BTYPE=11`, byte `0x06`)
+        // so `inflate_probe` fails and `try_transaction` must roll back cleanly
+        // before falling back to `archive.open`.
+        let data_start = {
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&archive, &arena, &DecodePolicy::default()).unwrap();
+            let snap = cadmpeg_container::ArchiveSnapshot::new(&ctx, root).unwrap();
+            let entry = snap.entry(brep_name).unwrap();
+            let range = entry.stored_range().unwrap();
+            usize::try_from(range.start).unwrap()
+        };
+        archive[data_start] = 0x06;
+
+        // First measure how many bytes `scan_member_metadata` actually charges under
+        // an unlimited budget (this should reflect only the single fallback open,
+        // NOT 8192 + fallback!).
+        let unlimited_arena = DecodeArena::new();
+        let (unlimited_ctx, unlimited_root) =
+            DecodeContext::from_root_bytes(&archive, &unlimited_arena, &DecodePolicy::default())
+                .unwrap();
+        let unlimited_scan =
+            super::scan_member_metadata(&unlimited_ctx, unlimited_root, "corrupt.f3d").unwrap();
+        assert_eq!(unlimited_scan.given_up.len(), 1);
+        let entry = unlimited_scan
+            .entries
+            .iter()
+            .find(|e| e.name == brep_name)
+            .unwrap();
+        assert!(entry.attributes.contains_key("payload_error"));
+        let charged = unlimited_ctx.usage().decompressed;
+
+        // Re-run with `max_decompressed_bytes_total` tight enough to fit the single
+        // fallback `archive.open` charge (`payload.len()`) without room for an extra
+        // leaked 8192-byte prefix charge: must still succeed as a part-level give-up
+        // rather than fusing the session with `ResourceLimit(DecompressedBytes)`!
+        let mut tight = DecodePolicy::desktop();
+        let tight_total = charged.max(u64::try_from(payload.len()).unwrap());
+        tight.limits.max_decompressed_bytes_total = tight_total;
+        let tight_arena = DecodeArena::new();
+        let (tight_ctx, tight_root) =
+            DecodeContext::from_root_bytes(&archive, &tight_arena, &tight).unwrap();
+        let tight_scan =
+            super::scan_member_metadata(&tight_ctx, tight_root, "corrupt.f3d").unwrap();
+        assert_eq!(tight_scan.given_up.len(), 1);
+        assert!(tight_ctx.resource_refusal().is_none());
+        assert_eq!(tight_ctx.usage().decompressed, charged);
     }
 }

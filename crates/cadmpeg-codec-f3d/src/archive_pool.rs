@@ -8,7 +8,7 @@
 //! preserving each stream's [`ArchiveKey`], and rebuilds them on demand with
 //! zero charges against the caller's [`DecodeContext`].
 //!
-//! Header discovery ([`HistoryHeaderCache`]) is maintained independently of
+//! Header discovery (keyed by [`HistoryHeaderKey`]) is maintained independently of
 //! [`RawSabArchive`] outcomes so boundary-`0` and `history_boundary` scans
 //! keep their independent failure semantics.
 
