@@ -13,11 +13,15 @@ use cadmpeg_ir::codec::write::{
     ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput, ExportBody,
     NativeDispositions,
 };
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::products::{Absence, Occurrence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::ProperRigidTransform;
+use cadmpeg_lower::edge_recovery::recover_edge_curves;
 use cadmpeg_lower::lowering::lowering_report;
+use cadmpeg_lower::placed_bodies::placed_bodies;
+use cadmpeg_lower::solved_form_pcurves::with_redrawn_pcurves;
 
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 use crate::loss::FreecadLossCode;
@@ -187,16 +191,43 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
         None => (present, Vec::new()),
     };
     let mut first_refused = losses.first().map(|loss| loss.message.clone());
+    let recovered = recover_edge_curves(&complete, ctx)?;
+    losses.extend(recovered.sampled.losses(
+        |text| FreecadLossCode::EdgePcurveAgreementSampled.note(text),
+        |text| FreecadLossCode::EdgePcurveSampledToBspline.note(text),
+    ));
+    let moved = (recovered.document.geometry.bodies.iter())
+        .filter_map(|body| {
+            let transform = body.transform.filter(|at| !at.is_proper_rigid())?;
+            Some((body.id.clone(), transform))
+        })
+        .collect();
+    let placed = placed_bodies(ctx, &recovered.document, "fcstd:writer", moved)?;
+    for record in &placed.untoleranced {
+        dropped(
+            &mut losses,
+            record,
+            "the scale of its body moves its tolerance out of the finite range",
+        );
+    }
+    let unplaced: BTreeMap<_, _> = placed.kept.into_iter().collect();
+    let (shaped, _) = with_redrawn_pcurves(EvaluationAdmission::Write(ctx), placed.document)?;
     let mut builder = FcstdDocumentBuilder::new("Model");
     let mut held = BTreeSet::new();
     let mut bodies = BTreeMap::new();
     let mut gui = String::new();
-    let topology = super::topology::index(&complete);
+    let topology = super::topology::Source::new(ctx, &shaped);
     for id in &absent.bodies {
         dropped(&mut losses, id.as_str(), OUT_OF_PRODUCT);
     }
-    for (index, body) in complete.geometry.bodies.iter().enumerate() {
-        let written = match super::topology::body(&topology, &complete, body) {
+    for (index, body) in shaped.geometry.bodies.iter().enumerate() {
+        let written = match unplaced.get(&body.id) {
+            Some(reason) => Err(CodecError::NotImplemented(format!(
+                "FreeCAD holds no scaled, mirrored or sheared shape, and {reason}"
+            ))),
+            None => super::topology::body(&topology, body),
+        };
+        let written = match written {
             Ok(result) => result,
             Err(error) => {
                 dropped(&mut losses, body.id.as_str(), &error.to_string());
@@ -207,6 +238,14 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
         for member in &written.omitted {
             dropped(&mut losses, &member.id, &member.reason.to_string());
             first_refused.get_or_insert_with(|| format!("{}: {}", member.id, member.reason));
+        }
+        for face in &written.untrimmed {
+            dropped(
+                &mut losses,
+                face,
+                "its boundary does not close in the parameters of its surface, so FreeCAD must \
+                 repair the face",
+            );
         }
         held.extend(written.held);
         let name = format!("Body{index}");
@@ -358,8 +397,22 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
     topology_coverage!(
         bodies, regions, shells, faces, loops, coedges, edges, vertices, points, curves, surfaces
     );
+    coverage.pcurves = ArenaDisposition::Reported;
+    let unwritten = (ir.geometry.pcurves.iter())
+        .filter(|pcurve| !held.contains(pcurve.id.as_str()))
+        .count();
+    if unwritten > 0 {
+        dropped(
+            &mut losses,
+            &format!("{unwritten} parameter curves"),
+            "FreeCAD computes those of a plane, and the others have no written form",
+        );
+    }
     for edge in &ir.geometry.edges {
-        if held.contains(edge.id.as_str()) && edge.carrier.param_range().is_none() {
+        if edge.curve().is_some()
+            && held.contains(edge.id.as_str())
+            && edge.carrier.param_range().is_none()
+        {
             losses.push(FreecadLossCode::WriterIntervalAssumed.note(format!(
                 "FCStd export uses a full turn for closed conic edge {} without a stated interval",
                 edge.id

@@ -3743,7 +3743,7 @@ No other FreeCAD code carries a strict floor.
 
 The schema-4 target constructs a new document when the input has no retained FCStd
 archive graph, when a geometry-depth decode holds bodies, or when an input of a schema-4
-document changed after its decode in a record that the retained-document path does not write
+document has an edit after its decode that the retained-document path does not write
 and construction holds the complete input: its design history or, without one, each of its
 bodies. Construction uses the
 parametric path when the input carries design history that the path admits, and topology
@@ -3756,17 +3756,15 @@ and a `Spreadsheet::Sheet` (`Parameters`) with `ExpressionEngine` entries for
 non-literal parameter references. Admission requires one resolved product definition
 and one ordered scope with no occurrences, assemblies, configurations, suppression,
 rollback, unstated history, or unproduced bodies; XY-plane sketches with one simple closed loop of
-lines or circles, consistent construction geometry, and supported planar constraints
-(excluding `DistanceAxis::Along`, non-positive Euclidean distances, self-constraints,
-and frame-axis unary orientations); and one-sided, positive, blind, profile-normal
+lines or circles and consistent construction geometry; and one-sided, positive, blind, profile-normal
 solid `NewBody` pads or single-resolved-target `Cut` pockets. Where the design history is
 outside these admission limits, topology synthesis writes the bodies and the product
 structure, and `fcstd/writer.history-omitted` states that the file holds no history and why.
 An edited input with a retained archive graph does not take this fallback.
 `export:evaluation.stale` names each stale or failed current state whose bodies are
 written. Topology synthesis leaves out each face whose surface, boundary, or edge curve
-has no B-rep text form, each wire edge, free vertex, and subdivision cage of a shell, and
-each body of which no face remains. `fcstd/writer.record-omitted` names the record and the
+has no B-rep text form, each subdivision cage of a shell, and each body of which no member
+remains. A wire edge and a free vertex of a shell stand in the compound of their body. `fcstd/writer.record-omitted` names the record and the
 reason. The region of an omitted face is written as a compound of shells, not as a solid;
 `export:face.partial` and `export:solid.partial` name partial topology, which is written in
 the same form. A document written with no body charges `export:output.empty`. The write is
@@ -3777,6 +3775,11 @@ single-sketch history whose unread support has an identity frame and no plane
 modifiers, the writer assumes the origin XY plane and reports
 `fcstd/writer.plane-assumed`. An infinite sketch line becomes a construction line segment
 of 100 mm about its stated point, and `fcstd/writer.line-length-assumed` names it.
+A sketch relation without a FreeCAD form does not end the admission: the sketch is written without
+the relation, and `fcstd/writer.record-omitted` names it with the reason. Such relations are a
+distance along a stated direction, a Euclidean distance that is not positive, a relation of an
+element with itself, an orientation of a frame axis, an equality of more than two members, and each
+relation kind that has no constraint type.
 Omitted metadata fields in the represented design arenas
 (`scopes`, `containers`, `spreadsheets`, `parameters`, `features`, `sketches`,
 `sketch_entities`, and `sketch_constraints`) are reported with
@@ -3802,8 +3805,9 @@ Of a cycle of references, the parameter that closes it becomes a cell with its s
 `export:dependency.cycle-broken` names it. A parameter with neither a FreeCAD form nor a stored
 value, one whose expression has no value of its quantity, and one that is no numeric quantity have
 no cell, and `export:parameter.flattened` names them. A formula that reads such a parameter becomes
-the stored value of its own parameter. A dimension that takes its value from a parameter without a
-cell puts the design history outside the admission limits.
+the stored value of its own parameter. A sketch dimension that takes its value from a parameter
+without a cell is left out, and a feature length that does puts the design history outside the
+admission limits.
 
 Topology synthesis applies when the input has no design history, or a history that the
 parametric path does not admit. Each supported body
@@ -3814,24 +3818,51 @@ definitions become `App::Part` containers; occurrences become `App::Link` object
 transparency, and visibility. RGB channels have eight-bit precision; transparency is a
 percentage.
 
-Topology synthesis supports face shells with analytic surfaces, circular cones, and
-non-periodic NURBS surfaces with forward normals. Edge carriers support lines, conics,
-and non-periodic NURBS curves. Lines and open curves need a stated edge parameter
-interval. Closed circles and ellipses use a full turn when the interval is absent;
-`fcstd/writer.interval-assumed` names that assumption. Partial boundaries, non-face
-shell members, and unsupported carriers omit the affected body with
-`fcstd/writer.record-omitted`. The same code names unwritten topology and geometry,
-product fields, face display fields, and reduced color precision. The export arena
-vocabulary reports omitted features, PMI, materials, drawings, pcurves, and other
+Topology synthesis supports analytic surfaces, circular cones, and NURBS surfaces. A periodic
+NURBS surface is written open over one period that starts at the low corner of its face, and a
+surface whose normal is reversed turns the orientation of the face. Edge carriers support lines,
+conics, and NURBS curves; every other solved curve is written as its NURBS form over the edge
+interval. An edge without a curve takes it from the parameter curves or the surfaces of its faces,
+and `fcstd/geometry.edge-pcurve-agreement-sampled` and
+`fcstd/geometry.edge-pcurve-sampled-to-bspline` name each edge whose curve rests on samples. Lines
+and open curves need a stated edge parameter interval. Closed circles and ellipses use a full turn
+when the interval is absent; `fcstd/writer.interval-assumed` names that assumption. An unsupported
+carrier omits the affected face with `fcstd/writer.record-omitted`. The same code names unwritten
+topology and geometry, product fields, face display fields, and reduced color precision.
+
+A FreeCAD placement is a rotation and a translation, and FreeCAD reads a scaled, mirrored, or sheared
+shape location as an invalid shape. The writer applies such a body placement to the geometry of the
+body. A body whose geometry has no form under its placement is left out.
+
+FreeCAD computes no parameter curves when it reads a text B-rep. A curved face whose edges have none
+has no area and no closed boundary there. The writer states a parameter curve for each use of an
+edge by a curved face: the stated parameter curve of the use or, on a plane, cylinder, cone, sphere,
+or torus, the line in the parameters that maps onto the edge. The `v` parameter of a cone is the
+distance along its generator in the text form and the distance along its axis in CADIR. A boundary
+that goes through a pole gets an edge without length there: a degenerated edge record with one
+parameter curve and two equal vertices. A face whose boundary goes around the surface gets a seam
+edge between vertices on one meridian, with the two parameter curves of its two uses in one record.
+`fcstd/writer.record-omitted` names each face whose boundary does not close in the parameters of its
+surface; the face is written with its edges and without parameter curves.
+
+The export arena vocabulary reports omitted features, PMI, materials, drawings, and other
 unrepresented arenas. Native records from other formats are reported through native
 dispositions.
 
 An input with a retained FCStd archive graph uses the retained-document path. That
 path preserves its target resolution, archive members, property patching, and
-loss accounting. It writes edits of native property values and of archive members. A change of
-another record leaves this path for construction, and the report states the declined patch as the
-synthesis cause. Where construction does not hold the complete input, or the target is schema 2 or
-schema 3, this path holds the changed record as the source stores it and reports
-`export:edit.dropped`. It writes a `deflate` entry record as a compression-method-8 member that holds
+loss accounting. It writes edits of native property values, of archive members, and of design
+parameters. An edited parameter is written where the document stores it: the `content` of its
+spreadsheet cell, the `Value` of its sketch constraint, the `value` of its scalar property, and the
+`expression` of each `ExpressionEngine` entry that binds that value. A constraint angle is in
+radians and a scalar angle property in degrees. A reference is written as the address of a cell of
+the same sheet, or as the object name with the cell address, the property name, or
+`Constraints.` and the constraint name. The object of a changed input gets the recompute mark. A
+formula for a property without an entry, and a reference to a constraint without a name, have no
+written form. An edit that this path does not write leaves it for construction, and the report
+states the declined patch as the synthesis cause. Where construction does not hold the complete
+input, or the target is schema 2 or schema 3, this path writes the edits that it holds, keeps each
+other changed record as the source stores it, and reports `export:edit.dropped` with the design
+record, or with the document for a change outside the design. It writes a `deflate` entry record as a compression-method-8 member that holds
 the retained stream unchanged, with the CRC-32 and sizes of the logical bytes. A document decoded
 below `DecodeDepth::Design` retains no archive entry set, so the writer constructs it. Schema 2 and schema 3 remain retained-document targets.

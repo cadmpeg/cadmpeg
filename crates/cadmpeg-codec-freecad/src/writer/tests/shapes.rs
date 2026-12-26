@@ -18,15 +18,19 @@ use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RAD
 
 use crate::FcstdCodec;
 
-fn read_back(ir: &CadIr) -> Topology {
+pub(super) fn archive_of(ir: &CadIr) -> Vec<u8> {
     let mut bytes = Vec::new();
     FcstdCodec
         .plan(EncodeInput::new(ir, None))
         .expect("the body is written")
         .write_to(&mut bytes)
         .expect("the archive is written");
+    bytes
+}
+
+pub(super) fn read_back(ir: &CadIr) -> Topology {
     let decoded = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .decode(&mut Cursor::new(archive_of(ir)), &DecodeOptions::default())
         .expect("the archive reads back");
     let topology = decoded.ir().geometry.clone();
     assert_eq!(topology.bodies.len(), 1);
@@ -157,7 +161,8 @@ fn a_body_with_an_edge_without_a_carrier_keeps_its_other_faces() {
         .expect("the archive is written");
     let omitted = |face: &cadmpeg_ir::topology::Face| {
         report.losses.iter().any(|loss| {
-            loss.message.contains(face.id.as_str()) && loss.message.contains("edge curve family")
+            loss.code.local_code() == "writer.record-omitted"
+                && loss.message.contains(face.id.as_str())
         })
     };
     assert_eq!(
@@ -175,7 +180,7 @@ fn a_body_with_an_edge_without_a_carrier_keeps_its_other_faces() {
 }
 
 #[test]
-fn a_partial_face_and_a_wire_edge_are_left_out_of_their_body() {
+fn a_partial_face_is_left_out_of_its_body_and_a_wire_edge_stays() {
     use cadmpeg_ir::topology::{BodyKind, FaceLoops, ShellMember};
 
     let mut ir = solid_cylinder();
@@ -189,26 +194,18 @@ fn a_partial_face_and_a_wire_edge_are_left_out_of_their_body() {
     ir.geometry.shells[0].members.push(ShellMember::WireEdge {
         id: wire.id.clone(),
     });
-    let named = [partial, wire.id.to_string()];
     ir.geometry.edges.push(wire);
-    let mut bytes = Vec::new();
-    let report = FcstdCodec
+    let plan = FcstdCodec
         .plan(EncodeInput::new(&ir, None))
-        .expect("the other faces are written")
-        .write_to(&mut bytes)
-        .expect("the archive is written");
-    for (id, code) in named.iter().zip(["face.partial", "writer.record-omitted"]) {
-        assert!(
-            report
-                .losses
-                .iter()
-                .any(|loss| loss.code.local_code() == code && loss.message.contains(id.as_str())),
-            "{id}: {:#?}",
-            report.losses
-        );
-    }
+        .expect("the other faces are written");
+    let charged =
+        cadmpeg_test_support::losses::charged_local(&plan.report().losses, "face.partial");
+    assert!(charged.iter().any(|message| message.contains(&partial)));
     let read = read_back(&ir);
     assert_eq!(read.faces.len(), ir.geometry.faces.len() - 1);
+    assert_eq!(read.edges.len(), ir.geometry.edges.len());
+    let members = read.shells.iter().map(|shell| shell.members.len());
+    assert_eq!(members.sum::<usize>(), 1);
     assert_ne!(read.bodies[0].kind, BodyKind::Solid);
 }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schema-4 construction from a fully resolved design history.
 
+pub(super) mod edits;
 mod features;
 mod parameters;
 mod plan;
