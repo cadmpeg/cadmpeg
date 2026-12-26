@@ -50,7 +50,7 @@ fn places(own: DesignOccurrencePlace, source: DesignOccurrencePlace) -> DesignPr
 }
 
 /// The relative placement moves the Sketch by 3 and 2 millimetres.
-fn moved() -> DesignProfilePlaces {
+pub(super) fn moved() -> DesignProfilePlaces {
     places(place(1.0, 0.0), place(1.3, 0.2))
 }
 
