@@ -44,7 +44,7 @@ pub(super) fn whole(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Confidenc
         )) => return Err(error),
         Err(_) => return prefix(ctx, root),
     };
-    Ok(if crate::archive::is_schema_1(&manifest["schema"]) {
+    Ok(if crate::dialect::is_schema_1(&manifest["schema"]) {
         Confidence::High
     } else {
         Confidence::Low

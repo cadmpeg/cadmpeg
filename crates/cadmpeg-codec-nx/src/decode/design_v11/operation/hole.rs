@@ -141,8 +141,17 @@ pub(super) fn state(
                 if head.is_none() {
                     head = Some(HoleHead::Plain);
                 }
-                if *through && extent.is_none() {
-                    extent = Some(Limit::ThroughAll);
+                if extent.is_none() {
+                    extent = Some(if *through {
+                        Limit::ThroughAll
+                    } else {
+                        Limit::ToGeometry {
+                            target: unread(),
+                            offset: None,
+                            extend: None,
+                            far: None,
+                        }
+                    });
                 }
             }
             ResolvedHoleShape::HeadedBlind {
@@ -181,8 +190,17 @@ pub(super) fn state(
                     head_diameter_expression,
                     head_second_expression,
                 );
-                if *through && extent.is_none() {
-                    extent = Some(Limit::ThroughAll);
+                if extent.is_none() {
+                    extent = Some(if *through {
+                        Limit::ThroughAll
+                    } else {
+                        Limit::ToGeometry {
+                            target: unread(),
+                            offset: None,
+                            extend: None,
+                            far: None,
+                        }
+                    });
                 }
             }
         }

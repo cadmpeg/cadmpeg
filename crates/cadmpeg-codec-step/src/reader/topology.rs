@@ -65,6 +65,7 @@ const EPS_TOPOLOGY_READ_DEGENERATE: f64 = 1.0e-10;
 const EPS_TOPOLOGY_READ_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 mod admissions;
+pub(super) mod outer_bounds;
 mod pcurve_identity;
 pub(super) mod representation_bodies;
 pub(crate) mod roots;
@@ -106,17 +107,7 @@ pub(super) fn retain_noncanonical_face_sources(
             continue;
         };
 
-        let outer_count = info
-            .bounds
-            .iter()
-            .filter(|id| {
-                exchange
-                    .records()
-                    .get(**id)
-                    .is_some_and(|record| record.partial("FACE_OUTER_BOUND").is_some())
-            })
-            .count();
-        if outer_count > 1 {
+        if outer_bounds::count(&info.bounds, exchange) > 1 {
             typed.remove(face_step);
             for id in info.typed.into_iter().chain(info.bounds) {
                 typed.remove(id);
@@ -3227,31 +3218,7 @@ fn build_one(
             if !shell_forward {
                 face_info.reverse();
             }
-            let outer_bound_count = face_info
-                .bounds
-                .iter()
-                .filter(|bound_step| {
-                    exchange
-                        .records()
-                        .get(**bound_step)
-                        .is_some_and(|bound| bound.partial("FACE_OUTER_BOUND").is_some())
-                })
-                .count();
-            if outer_bound_count > 1 {
-                let note = StepLossCode::FaceMultipleOuterBounds.note(format!(
-                    "face #{face_step} declares {outer_bound_count} FACE_OUTER_BOUND loops; keeping all bound loops in source order without outer/inner classification"
-                ));
-                losses.push(
-                    note.with_provenance(
-                        cadmpeg_ir::SourceProvenance::root(
-                            crate::dialect::registry_ids::FORMAT,
-                            u64_from_index(fr.span.start),
-                        )
-                        .with_tag("face"),
-                    ),
-                );
-            }
-            let multiple_outer_bounds = outer_bound_count > 1;
+            let multiple_outer_bounds = outer_bounds::count(&face_info.bounds, exchange) > 1;
             for claim in face_info.typed {
                 typed.insert(claim);
             }

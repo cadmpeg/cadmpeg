@@ -117,9 +117,10 @@ or scalar roles in other fields.
 ### SE-09. Remaining plane-envelope scalar forms
 
 **Question.** Which complete encodings, numeric values, and state transitions
-apply to the remaining positional plane-envelope and bounded outline forms?
+apply to plane envelopes without a complete admitted row rotation, and to
+bounded named outline forms?
 
-**Known.** `creo_prt.md` §3.4 "Plane row bodies contain envelope/domain data" through `creo_prt.md` §3.4 "In the frame-bound held-coordinate outline form" define the standard stateful envelope scalars (with the angular-stream scalar production of §4.1.1 as fallback when that lane does not consume all ten slots, including constant-replacement heads and counted `e7` repeats), the complete literal fallback and four-unit domain compatibility production, the leading-compact and structural-prefix terminal scalar frames, the held-coordinate form, and the planar-envelope plane forms. Section 8.1 defines the bounded datum-outline
+**Known.** `creo_prt.md` §3.4 "A complete positional plane row stores two scalar groups." defines the ten envelope slots, canonical terminal reference, twelve rotation and origin slots, positional first-instance wrapper, scalar widths, bounded repeats, rectangle-to-box check, and point-box placement. `creo_prt.md` §3.4 "Plane row bodies contain envelope/domain data" through `creo_prt.md` §3.4 "In the frame-bound held-coordinate outline form" define the standard stateful envelope scalars (with the angular-stream scalar production of §4.1.1 as fallback when that lane does not consume all ten slots, including constant-replacement heads and counted `e7` repeats), the complete literal fallback and four-unit domain compatibility production, the leading-compact and structural-prefix terminal scalar frames, the held-coordinate form, and the planar-envelope plane forms. Section 8.1 defines the bounded datum-outline
 `73` and `bb` mappings to IEEE high words `3f e8` and `bf e8`. Those two
 mappings do not define every scalar prefix or every envelope field.
 

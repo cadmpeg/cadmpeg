@@ -41,25 +41,6 @@ use cadmpeg_asm::nurbs::reader::LEN_TO_MM as HEADER_SCALE_TO_MM;
 
 const HEADER_SCALE_TOLERANCE: f64 = 1e-9;
 
-pub(crate) fn decode<'a>(
-    ctx: &DecodeContext<'a>,
-    token: NativeToken,
-    root: View<'a>,
-) -> Result<Decoded, CodecError> {
-    let container = AlibreContainer::open(ctx, root)?;
-    match container.kind() {
-        DocumentKind::Part => decode_part(ctx, token, root, &container),
-        DocumentKind::Assembly => crate::expand::decode_assembly(
-            ctx,
-            token,
-            root,
-            &container,
-            None,
-            &mut crate::expand::Expansion::default(),
-        ),
-    }
-}
-
 pub(crate) fn decode_part<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,

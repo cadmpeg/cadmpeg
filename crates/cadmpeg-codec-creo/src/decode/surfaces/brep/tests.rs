@@ -32,6 +32,7 @@ mod eligible_index;
 mod face_references;
 mod loop_ring;
 mod planar_face_transfer;
+mod polar_paths;
 mod semicircle;
 mod split_shells;
 

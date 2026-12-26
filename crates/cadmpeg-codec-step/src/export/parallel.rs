@@ -9,7 +9,7 @@ use std::ops::Range;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ForkOptions};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::approximation::{
+use cadmpeg_ir::eval::approximation::{
     AheadKind, ApproximatorView, BatchCommitOutcome, ExactCurvePeek, SampledCurvePeek, SurfacePeek,
 };
 use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
