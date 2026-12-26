@@ -49,11 +49,13 @@ impl Scalar<'_> {
                 } else {
                     value
                 };
-                let value = source.owned(literal, value, quantity, record);
-                if matches!(value, Dimension::Literal(_))
-                    && source.scope.kind()
-                        != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Fillet
+                if source.scope.kind()
+                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Fillet
                 {
+                    return Some(source.owned(literal, value, quantity, record));
+                }
+                let value = source.linked(literal, value, quantity, record);
+                if matches!(value, Dimension::Literal(_)) {
                     source.cached(record);
                 }
                 Some(value)

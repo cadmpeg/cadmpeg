@@ -327,7 +327,7 @@ fn resolve_pcurve(
         return Ok(None);
     };
     let use_ = (geometry, range);
-    let Some(ends) = mapped_pcurve_ends(index, support.id, &use_, ctx)? else {
+    let Some(ends) = mapped_pcurve_ends(index, support.id, &use_, tolerance, ctx)? else {
         return Ok(None);
     };
     Ok(Some(ResolvedPcurve { use_, ends }))
@@ -925,6 +925,7 @@ fn stage_brep_body<'a, 'entry>(
                                 &model_index,
                                 &surface_id,
                                 &resolved,
+                                shared.tolerance,
                                 ctx,
                             )? == Some(Sense::Forward)
                             {
