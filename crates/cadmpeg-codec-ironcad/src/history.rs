@@ -736,18 +736,16 @@ fn operation(
                 let amount = Length::new(amount).ok_or_else(|| unstated("finite length"))?;
                 Ok::<_, CodecError>(Limit::Amount(Dimension::Literal(amount)))
             };
-            let draft = (swept.draft != 0.0)
-                .then(|| {
-                    let angle =
-                        Angle::new(swept.draft).ok_or_else(|| unstated("finite draft angle"))?;
-                    Ok::<_, CodecError>(ExtrudeDraft {
-                        end: Some(Dimension::Literal(angle)),
-                        start: None,
-                        neutral: Some(DraftNeutral::Origin),
-                        holes: None,
-                    })
-                })
-                .transpose()?;
+            let span = Span::between(limit(behind)?, limit(ahead)?);
+            let angle = Angle::new(swept.draft).ok_or_else(|| unstated("finite draft angle"))?;
+            let draft = ExtrudeDraft::for_span(
+                Some(&span),
+                Some(Dimension::Literal(angle)),
+                None,
+                false,
+                Some(DraftNeutral::Origin),
+                None,
+            );
             FeatureOperation::Extrude(Box::new(Extrude {
                 profile,
                 loops,
@@ -755,7 +753,7 @@ fn operation(
                     reversed: Some(Dimension::Literal(false)),
                 }),
                 origin: Some(ExtrudeOrigin::ProfilePlane),
-                span: Some(Span::between(limit(behind)?, limit(ahead)?)),
+                span: Some(span),
                 draft,
                 fit: None,
                 outside: None,
