@@ -55,7 +55,7 @@ use crate::brep::site::Brep;
 use crate::brep::xt_host::{decode_bodies, decode_bodies_with_solves};
 use crate::container::{self, ActiveParasolidSite, ContainerScan};
 use crate::parasolid::StreamHeader;
-use crate::records::ObjectId;
+use crate::records::{ObjectId, SketchInputEntity};
 use crate::resolved_features::scalars::FeatureObjectNames;
 use crate::resolved_features::stream_votes;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -948,10 +948,9 @@ fn design_losses(
 
     let refused_edge_terminals = match native.as_ref() {
         Some(native) => crate::resolved_features::selections::edge_owners::refused_selection_count(
-            ctx,
             &native.feature_histories,
             &native.feature_input_lanes,
-        )?,
+        ),
         None => 0,
     };
     if refused_edge_terminals > 0 {
@@ -1169,8 +1168,23 @@ fn unprojected_sketch_relation_records(
             }
         }
         let lane_key = lane.key();
+        let of_another_object = lane
+            .sketch_entities
+            .iter()
+            .filter(|marker| {
+                marker
+                    .feature_ref
+                    .as_deref()
+                    .is_some_and(|feature_ref| !sketch_feature_refs.contains(feature_ref))
+            })
+            .map(SketchInputEntity::offset)
+            .collect::<HashSet<_>>();
         let table_rows = relation_table::lane_tables(&lane.native_payload)
             .iter()
+            .filter(|sketch| {
+                let mut points = sketch.points.iter().copied().map(u64_from_index);
+                !points.any(|point| of_another_object.contains(&point))
+            })
             .flat_map(|sketch| &sketch.rows)
             .map(|row| relation_table::row_id(lane_key, row.offset))
             .filter(|id| !constraint_ids.contains(id.as_str()))
@@ -3213,21 +3227,10 @@ fn build_ir(
     let (mut relation_points, unbound_readings, outside_profile) = if let Some(lane_cache) =
         &lane_cache
     {
-        crate::resolved_features::sketch_lists::report_unread_splines(
+        crate::resolved_features::sketch_lists::report_unread_records(
             sketch_lanes,
             lane_cache,
             &|lane| exact_profiles.known_tags(lane),
-            &mut pmi_losses,
-        );
-        crate::resolved_features::sketch_lists::report_assumed_spline_lists(
-            sketch_lanes,
-            lane_cache,
-            &|lane| exact_profiles.known_tags(lane),
-            &mut pmi_losses,
-        );
-        crate::resolved_features::sketch_lists::report_unread_record_heads(
-            sketch_lanes,
-            lane_cache,
             &mut pmi_losses,
         );
         (read.spatial_sketches, read.spatial_sketch_entities) =
@@ -3464,6 +3467,13 @@ fn build_ir(
         pmi_losses.extend(configuration_losses);
         relation_points.extend(configuration_points);
         pmi_losses.extend(relation_points.into_notes());
+        read.sketch_supports = crate::resolved_features::sketch_supports::sketch_supports(
+            &read.nodes,
+            &histories,
+            &all_lanes,
+            lane_cache,
+            &exact_profiles,
+        );
         crate::resolved_features::stream_readings::note_stream_readings(
             &read,
             &unbound_readings,

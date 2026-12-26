@@ -505,7 +505,7 @@ fn combine_body_paths_keep_their_producers_and_local_identifiers() {
         payload[marker - 12..marker - 8].copy_from_slice(&1u32.to_le_bytes());
         payload[marker - 8..marker - 4].copy_from_slice(&[0, 3, 0, 0]);
         payload[marker..marker + 16]
-            .copy_from_slice(&crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER);
+            .copy_from_slice(&crate::layout::identity_reference_header::MARKER_VALUE);
         let entry = marker + 18;
         payload[entry..entry + 4].copy_from_slice(&[0x32, 0x80, 0, 0]);
         payload[entry + 4..entry + 16].fill(1);

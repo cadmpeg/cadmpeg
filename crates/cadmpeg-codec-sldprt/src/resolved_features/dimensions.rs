@@ -1,6 +1,7 @@
 //! Dimensioned sketch geometry and radial circle records.
 
 use super::grid::{native_cell, quantize, GridCoordinate, GridPoint, QUANTUM};
+use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::unique_index;
 
@@ -976,7 +977,7 @@ pub(crate) fn project_relation_point_dimensioned_circles(
             ) {
                 continue;
             }
-            let mut centers = entities.iter().filter(|entity| {
+            let centers = entities.iter().filter(|entity| {
                 entity.sketch == **sketch
                     && entity.native_ref.as_deref() == Some(marker_id)
                     && matches!(
@@ -984,7 +985,7 @@ pub(crate) fn project_relation_point_dimensioned_circles(
                         SketchGeometryDefinition::Point { .. }
                     )
             });
-            let (Some(center_entity), None) = (centers.next(), centers.next()) else {
+            let Some(center_entity) = sole(centers) else {
                 continue;
             };
             let SketchGeometryDefinition::Point { position: center } =

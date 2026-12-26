@@ -91,11 +91,13 @@ pub(crate) enum SldprtLossCode {
     SketchHandleUnresolved,
     SketchPlacementUnread,
     SketchLineDegenerate,
+    SketchEdgeCurveUnplaced,
     SketchArcRecordConflict,
     SketchMarkerRecordUnread,
     SketchSecondReading,
     SketchMarkerReadingUnbound,
     SketchMarkerReadingDropped,
+    SketchMarkerReadingUntested,
     SketchTextDropped,
     /// A relation point marker whose record form reads a coordinate pair
     /// that holds a nonzero subnormal value gives no relation point.
@@ -250,6 +252,7 @@ pub(crate) enum SldprtLossCode {
     /// from such records (DI-86).
     FeatureRevolveAxisRecordPrefixUnread,
     FeatureEdgeTerminalUnresolved,
+    FeatureSelectionDropped,
     FeatureBodyPathAmbiguous,
     GeometryFaceSupportSurfaceUntyped,
     SurfaceTorusSheetUnresolved,
@@ -656,11 +659,13 @@ impl SldprtLossCode {
             Self::SketchHandleUnresolved => "sketch.handle-unresolved",
             Self::SketchPlacementUnread => "sketch.placement-unread",
             Self::SketchLineDegenerate => "sketch.line-degenerate",
+            Self::SketchEdgeCurveUnplaced => "sketch.edge-curve-unplaced",
             Self::SketchArcRecordConflict => "sketch.arc-record-conflict",
             Self::SketchMarkerRecordUnread => "sketch.marker-record-unread",
             Self::SketchSecondReading => "sketch.second-reading",
             Self::SketchMarkerReadingUnbound => "sketch.marker-reading-unbound",
             Self::SketchMarkerReadingDropped => "sketch.marker-reading-dropped",
+            Self::SketchMarkerReadingUntested => "sketch.marker-reading-untested",
             Self::SketchTextDropped => "sketch.text-dropped",
             Self::SketchPointCoordinatesSubnormal => "sketch.point-coordinates-subnormal",
             Self::SketchRelationPointPlaceUnsettled => "sketch.relation-point-place-unsettled",
@@ -761,6 +766,7 @@ impl SldprtLossCode {
                 "feature.revolve-axis-record-prefix-unread"
             }
             Self::FeatureEdgeTerminalUnresolved => "feature.edge-terminal-unresolved",
+            Self::FeatureSelectionDropped => "feature.selection-dropped",
             Self::FeatureBodyPathAmbiguous => "feature.body-path-ambiguous",
             Self::GeometryFaceSupportSurfaceUntyped => "geometry.face-support-surface-untyped",
             Self::SurfaceTorusSheetUnresolved => "surface.torus-sheet-unresolved",
@@ -1152,10 +1158,12 @@ impl SldprtLossCode {
             | Self::SketchHandleUnresolved
             | Self::SketchPlacementUnread
             | Self::SketchLineDegenerate
+            | Self::SketchEdgeCurveUnplaced
             | Self::SketchArcRecordConflict
             | Self::SketchMarkerRecordUnread
             | Self::SketchMarkerReadingUnbound
             | Self::SketchMarkerReadingDropped
+            | Self::SketchMarkerReadingUntested
             | Self::SketchTextDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
@@ -1255,6 +1263,7 @@ impl SldprtLossCode {
             | Self::FeatureRevolveAxisOffProfilePlane
             | Self::FeatureRevolveAxisRecordPrefixUnread
             | Self::FeatureEdgeTerminalUnresolved
+            | Self::FeatureSelectionDropped
             | Self::FeatureBodyPathAmbiguous
             | Self::GeometryFaceSupportSurfaceUntyped
             | Self::SurfaceTorusSheetUnresolved
@@ -1796,11 +1805,13 @@ impl SldprtLossCode {
             | Self::SketchHandleUnresolved
             | Self::SketchPlacementUnread
             | Self::SketchLineDegenerate
+            | Self::SketchEdgeCurveUnplaced
             | Self::SketchArcRecordConflict
             | Self::SketchMarkerRecordUnread
             | Self::SketchSecondReading
             | Self::SketchMarkerReadingUnbound
             | Self::SketchMarkerReadingDropped
+            | Self::SketchMarkerReadingUntested
             | Self::SketchTextDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
@@ -1901,6 +1912,7 @@ impl SldprtLossCode {
             | Self::FeatureRevolveAxisOffProfilePlane
             | Self::FeatureRevolveAxisRecordPrefixUnread
             | Self::FeatureEdgeTerminalUnresolved
+            | Self::FeatureSelectionDropped
             | Self::FeatureBodyPathAmbiguous => LossTaxonomy::FeatureHistoryRetained,
         }
     }
@@ -2022,11 +2034,13 @@ mod tests {
                 "sketch.handle-unresolved",
                 "sketch.placement-unread",
                 "sketch.line-degenerate",
+                "sketch.edge-curve-unplaced",
                 "sketch.arc-record-conflict",
                 "sketch.marker-record-unread",
                 "sketch.second-reading",
                 "sketch.marker-reading-unbound",
                 "sketch.marker-reading-dropped",
+                "sketch.marker-reading-untested",
                 "sketch.text-dropped",
                 "sketch.point-coordinates-subnormal",
                 "sketch.relation-point-place-unsettled",
@@ -2127,6 +2141,7 @@ mod tests {
                 "feature.revolve-axis-off-profile-plane",
                 "feature.revolve-axis-record-prefix-unread",
                 "feature.edge-terminal-unresolved",
+                "feature.selection-dropped",
                 "feature.body-path-ambiguous",
                 "geometry.face-support-surface-untyped",
                 "surface.torus-sheet-unresolved",

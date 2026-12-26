@@ -4,7 +4,7 @@ use super::compact_reference_planes::{
     CompactReferencePlaneIndex, PlaneBinding, PlaneSource, PrincipalPlacement, SourceRoute,
 };
 use super::curves::{lane_sketch_plane_frames, SketchPlaneFrame, SketchPlaneUAxisSource};
-use super::datums::{parallel_plane_offset, PARALLEL_NORMAL_SINE};
+use super::datums::same_plane;
 use super::hole_profile::{
     display_length, drawn_hole, is_hole_profile_construction, DrawnHole, HoleHead, HoleProfile,
     HoleTip, ProfileSizes, Shown,
@@ -18,6 +18,7 @@ use crate::classification::{classify, FeatureClass};
 use crate::design_read::nodes::Node;
 use crate::records::FeatureInputLane;
 use crate::sole::{sole, unanimous};
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{PositiveLength, SlopeAngle};
@@ -28,7 +29,6 @@ use std::ops::Range;
 
 pub(crate) mod catalog;
 
-const EPS_HOLE_POSITION: f64 = 1.0e-8;
 const EPS_HOLE_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 use crate::records::FeatureSource;
@@ -542,10 +542,7 @@ fn inherited_thread_diameters(
                 let Some(diameter) = major else {
                     continue;
                 };
-                inherited
-                    .entry(thread.id.clone())
-                    .and_modify(|kept| *kept = kept.filter(|kept| *kept == diameter))
-                    .or_insert(Some(diameter));
+                insert_consistent(&mut inherited, thread.id.clone(), diameter);
             }
         }
     }
@@ -1165,7 +1162,7 @@ fn resolved_support_component_frame(
         return None;
     }
     let component = plane_index.profile_component_frame(context_start, start, end)?;
-    coplanar_plane_frames(reference.as_tuple(), component).then_some(component)
+    same_plane(reference.as_tuple(), component).then_some(component)
 }
 
 /// The placement that the principal-plane component records of a profile
@@ -1526,13 +1523,13 @@ fn scoped_reference_support_frame(
     };
     match reference {
         Some((reference, binding)) => {
-            let component = component
-                .filter(|component| coplanar_plane_frames(reference.as_tuple(), *component));
+            let component =
+                component.filter(|component| same_plane(reference.as_tuple(), *component));
             if reference.u_axis_source == SketchPlaneUAxisSource::ConstructedMidPlane {
                 match component {
                     Some(component) => Some(SupportFrame::stored(component)),
                     None => explicit()
-                        .filter(|frame| coplanar_plane_frames(reference.as_tuple(), *frame))
+                        .filter(|frame| same_plane(reference.as_tuple(), *frame))
                         .map(SupportFrame::stored),
                 }
             } else {
@@ -1547,28 +1544,6 @@ fn scoped_reference_support_frame(
         }
         None => component.or_else(explicit).map(SupportFrame::stored),
     }
-}
-
-pub(crate) fn coplanar_plane_frames(
-    reference: (Point3, Vector3, Vector3),
-    candidate: (Point3, Vector3, Vector3),
-) -> bool {
-    let scale = reference
-        .0
-        .x
-        .abs()
-        .max(reference.0.y.abs())
-        .max(reference.0.z.abs())
-        .max(candidate.0.x.abs())
-        .max(candidate.0.y.abs())
-        .max(candidate.0.z.abs())
-        .max(1.0);
-    parallel_plane_offset(
-        (reference.0, reference.1),
-        (candidate.0, candidate.1),
-        PARALLEL_NORMAL_SINE,
-    )
-    .is_some_and(|(distance, _)| distance.abs() <= EPS_HOLE_POSITION * scale)
 }
 
 pub(super) struct SketchFeatureFrames {
@@ -1637,7 +1612,7 @@ pub(super) fn sketch_feature_frames_with_cache(
         for feature in histories
             .iter()
             .flat_map(|history| &history.features)
-            .filter(|feature| feature.xml_tag == "Sketch")
+            .filter(|feature| classify(feature) == Some(FeatureClass::Sketch))
         {
             let Some(interval) = profile_interval(objects, feature) else {
                 continue;

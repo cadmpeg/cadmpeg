@@ -10,6 +10,7 @@ use cadmpeg_core::decode::View;
 
 use super::is_class_token;
 use super::parameter_classes::{has_assignment, only_assignments, DECLARATION_PREFIX};
+use super::selections::component_vector_markers;
 use crate::layout::{identity_hop_body as body, identity_reference_header as header};
 use crate::records::FeatureInputLane;
 
@@ -387,7 +388,9 @@ impl<'a> Vectors<'a> {
 
     fn hops(&self) -> BTreeMap<usize, Hop<'a>> {
         let mut hops = BTreeMap::new();
-        for marker in memchr::memmem::find_iter(&self.lane.native_payload, &header::MARKER_VALUE) {
+        for marker in
+            component_vector_markers(&self.lane.native_payload, 0..self.lane.native_payload.len())
+        {
             let mut next = entries(marker);
             for _ in 0..self.count(marker).unwrap_or(0) {
                 let Some((at, hop)) = next.and_then(|at| Some((at, self.hop(at)?))) else {

@@ -45,8 +45,8 @@ use super::relation_geometry::{declared_entity_handle_circular_marker, owned_rel
 use super::relation_loci::{is_circular_at, same_dimension_length};
 use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::sketch_lists::{
-    construction_record, external_record, helper_record, listed_entity, off_chord_arc,
-    point_coordinates, unchecked_record_conflict, ChordConflict, FramedCurve, ListedEntity,
+    construction_record, external_record, helper_record, listed_entity, point_coordinates,
+    unchecked_record_conflict, ChordConflict, ChordTest, FramedCurve, ListedEntity,
     SketchRecordLists, CURVE_RECORD_NOT_LISTED,
 };
 use super::sketch_projection::is_profile_stream_sketch;
@@ -925,6 +925,7 @@ fn unread_curve_records_loss(
                 offset,
                 &|_| true,
                 project,
+                ChordTest::Required,
                 lane.classes,
             ) {
                 Some(Err(ChordConflict::SplineUnread(_))) => return None,
@@ -1669,8 +1670,17 @@ enum MarkerGeometryFailure {
 }
 
 const MARKER_GEOMETRY_PLACEHOLDER: &str = "sldprt:marker-geometry:";
-const DEGENERATE_LINE_PLACEHOLDER: &str = "sldprt:marker-geometry:degenerate-line";
+pub(super) const DEGENERATE_LINE_PLACEHOLDER: &str = "sldprt:marker-geometry:degenerate-line";
 const ARC_POINTS_PLACEHOLDER: &str = "sldprt:marker-geometry:arc-points";
+
+fn marker_placeholder(geometry: &SketchGeometry) -> Option<&str> {
+    let SketchGeometryDefinition::Native { native_kind } = geometry.definition() else {
+        return None;
+    };
+    native_kind
+        .as_str()
+        .strip_prefix(MARKER_GEOMETRY_PLACEHOLDER)
+}
 
 #[derive(Debug)]
 struct HeldListedEntity {
@@ -1770,20 +1780,10 @@ pub(crate) fn finalize_unread_marker_entities(
     } = held;
     sketch_entities.extend(handles);
     for entity in sketch_entities.iter_mut() {
-        let SketchGeometryDefinition::Native { native_kind } = entity.geometry.definition() else {
-            continue;
-        };
-        let Some(placeholder) = native_kind
-            .as_str()
-            .strip_prefix(MARKER_GEOMETRY_PLACEHOLDER)
-        else {
-            continue;
-        };
-        if let Some(read) = entity
-            .native_ref
-            .clone()
-            .and_then(|marker| listed.remove(&(entity.sketch.clone(), marker)))
-        {
+        let listed_read = marker_placeholder(&entity.geometry)
+            .and(entity.native_ref.clone())
+            .and_then(|marker| listed.remove(&(entity.sketch.clone(), marker)));
+        if let Some(read) = listed_read {
             entity.geometry = read.record.geometry;
             entity.construction = read.record.construction.unwrap_or(false);
             if let Some(construction) = read.record.construction {
@@ -1795,14 +1795,14 @@ pub(crate) fn finalize_unread_marker_entities(
                 outside_profile.insert(entity.id().clone());
             }
             losses.extend(read.charges);
-            continue;
         }
+        let Some(placeholder) = marker_placeholder(&entity.geometry) else {
+            continue;
+        };
         let (role, code) = match placeholder {
             "1" => ("line-or-circle", SldprtLossCode::SketchHandleUnresolved),
             "2" | "arc-points" => ("arc", SldprtLossCode::SketchHandleUnresolved),
-            _ if native_kind.as_str() == DEGENERATE_LINE_PLACEHOLDER => {
-                ("line-or-circle", SldprtLossCode::SketchLineDegenerate)
-            }
+            "degenerate-line" => ("line-or-circle", SldprtLossCode::SketchLineDegenerate),
             _ => continue,
         };
         let marker = entity
@@ -1918,10 +1918,8 @@ fn finalizes_planar<'a>(
     entities
         .into_iter()
         .all(|entity| match entity.geometry.definition() {
-            SketchGeometryDefinition::Native { native_kind } => {
-                native_kind
-                    .as_str()
-                    .starts_with(MARKER_GEOMETRY_PLACEHOLDER)
+            SketchGeometryDefinition::Native { .. } => {
+                marker_placeholder(&entity.geometry).is_some()
                     && entity.native_ref.as_deref().is_some_and(&listed)
             }
             _ => true,
@@ -2286,6 +2284,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     offset,
                     &|_| true,
                     &project_coordinates,
+                    ChordTest::Required,
                     classes,
                 )?
                 .ok()
@@ -2402,8 +2401,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     object_markers.push(marker);
                 }
             }
-            let object_markers =
-                super::endpoints::coordinate_rosters::CoordinateRosters::new(object_markers);
+            let object_markers = super::endpoints::coordinate_rosters::CoordinateRosters::new(
+                object_markers,
+                record_lists,
+            );
             let object_marker_ids = object_markers
                 .iter()
                 .map(|marker| (marker.offset(), marker.id()))
@@ -2418,6 +2419,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             offset,
                             &owns,
                             &|[u, v]: [f64; 2]| Some(Point2::new(u, v)),
+                            ChordTest::Required,
                             classes,
                         )
                     })
@@ -2549,7 +2551,8 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                 offset,
                                 &owns,
                                 &|[u, v]: [f64; 2]| Some(Point2::new(u, v)),
-                                classes,
+                                ChordTest::Required,
+                                classes
                             ),
                             Some(Ok(_))
                         )
@@ -2622,7 +2625,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                         is_revolve_profile(nodes, &nodes[feature_index], &stream.id);
                     if !matches!(
                         marker_reading(read, stream, &entities, planar, revolve_profile, solid),
-                        MarkerReading::Binds(_)
+                        MarkerReading::Binds(_) | MarkerReading::Untested(_)
                     ) {
                         continue;
                     }
@@ -2662,6 +2665,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             offset,
                             &owns,
                             &project_coordinates,
+                            ChordTest::Required,
                             classes,
                         )
                     }) {
@@ -2706,6 +2710,13 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             })
                     };
                     let geometry = match marker.kind() {
+                        SketchInputKind::LineOrCircle | SketchInputKind::Arc
+                            if index_from_u64(marker.offset()).is_some_and(|offset| {
+                                record_lists.states_circle(&lane.native_payload, offset)
+                            }) =>
+                        {
+                            SketchGeometry::native(native_kind)
+                        }
                         SketchInputKind::Point | SketchInputKind::ConstrainedPoint => {
                             let point = project(marker).ok_or(MarkerGeometryFailure::Absent)?;
                             SketchGeometry::try_from(SketchGeometryDefinition::Point {
@@ -3097,26 +3108,21 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     {
                         if let Some((offset, mut read)) =
                             index_from_u64(marker.offset()).and_then(|offset| {
-                                let read = if off_chord {
-                                    off_chord_arc(
-                                        &lane.native_payload,
-                                        record_lists,
-                                        offset,
-                                        &project_coordinates,
-                                        classes,
-                                    )
+                                let chord = if off_chord {
+                                    ChordTest::Waived
                                 } else {
-                                    listed_entity(
-                                        &lane.native_payload,
-                                        record_lists,
-                                        offset,
-                                        &|_| true,
-                                        &project_coordinates,
-                                        classes,
-                                    )?
-                                    .ok()
+                                    ChordTest::Required
                                 };
-                                Some((offset, read?))
+                                let read = listed_entity(
+                                    &lane.native_payload,
+                                    record_lists,
+                                    offset,
+                                    &|_| true,
+                                    &project_coordinates,
+                                    chord,
+                                    classes,
+                                )?;
+                                Some((offset, read.ok()?))
                             })
                         {
                             read.construction = read.construction.map(|bit| {
@@ -3283,6 +3289,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     offset,
                     &owns,
                     &project_coordinates,
+                    ChordTest::Required,
                     classes,
                 ) {
                     Some(Ok(listed)) => listed,
@@ -3449,6 +3456,13 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     match reading {
                         MarkerReading::Binds(placement) => {
                             sketch.placement = placement;
+                            None
+                        }
+                        MarkerReading::Untested(placement) => {
+                            sketch.placement = placement;
+                            losses.push(crate::loss::SldprtLossCode::SketchMarkerReadingUntested.note(format!(
+                                "sketch {sketch_id}: feature {feature} takes this sketch from its marker records in place of profile-stream sketch {stream}; the edges of the solid are too many to compare the two with them"
+                            )));
                             None
                         }
                         MarkerReading::Unbound(reason) => Some(reason),
@@ -3782,7 +3796,7 @@ fn draw_rectangle(
         else {
             continue;
         };
-        let mut matching = corners
+        let matching = corners
             .iter()
             .enumerate()
             .filter(|(_, corner)| {
@@ -3790,7 +3804,7 @@ fn draw_rectangle(
                     && same_dimension_length(corner.v, endpoint.v)
             })
             .map(|(index, _)| index);
-        let (Some(index), None) = (matching.next(), matching.next()) else {
+        let Some(index) = sole(matching) else {
             continue;
         };
         if let Ok(geometry) = line_geometry(endpoint, corners[(index + 2) % corners.len()]) {
@@ -3876,14 +3890,9 @@ fn final_definition<'a>(
     entity: &'a SketchEntity,
     listed: impl Fn(&str) -> Option<&'a SketchGeometry>,
 ) -> &'a SketchGeometryKind {
-    let placeholder = matches!(
-        entity.geometry.definition(),
-        SketchGeometryDefinition::Native { native_kind }
-            if native_kind.as_str().starts_with(MARKER_GEOMETRY_PLACEHOLDER)
-    );
-    placeholder
-        .then(|| entity.native_ref.as_deref().and_then(&listed))
-        .flatten()
+    marker_placeholder(&entity.geometry)
+        .and(entity.native_ref.as_deref())
+        .and_then(&listed)
         .map_or_else(|| entity.geometry.definition(), SketchGeometry::definition)
 }
 

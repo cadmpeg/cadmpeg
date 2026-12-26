@@ -1468,6 +1468,9 @@ pub(super) fn marker_curve_endpoint_markers_with<'a>(
 ) -> Vec<&'a SketchInputEntity> {
     let source = markers;
     let markers = source.markers();
+    if let Some(ends) = source.stated_ends(payload, curve) {
+        return ends;
+    }
     if let Some(endpoints) = extended_direct_object_line_endpoints(payload, curve, markers) {
         return endpoints.to_vec();
     }

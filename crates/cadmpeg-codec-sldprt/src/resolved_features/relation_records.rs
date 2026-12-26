@@ -19,7 +19,7 @@ use crate::records::{
     FeatureInputScalar, FeatureInputScalarRole,
 };
 use crate::sole::unanimous;
-use crate::writer::native::streams::MILLIMETRES_PER_METRE;
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
@@ -577,7 +577,7 @@ pub(super) fn relation_instances(
     lane: &FeatureInputLane,
     linear: PositiveLength,
 ) -> Result<LaneRelations, CodecError> {
-    let linear_m = linear.get() / MILLIMETRES_PER_METRE;
+    let linear_m = linear.get() / NATIVE_TO_IR;
     let sketch_features = histories
         .iter()
         .flat_map(|history| &history.features)
@@ -1624,27 +1624,27 @@ fn dynamic_point_matches<'a>(
 ) -> Vec<(&'a str, &'a str)> {
     let mut matches = Vec::<(&str, &str)>::new();
     for first in first_candidates {
-        let Some(first_coordinates) = first
-            .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
-        else {
+        let Some(first_coordinates) = first.coordinates_m else {
             continue;
         };
         for second in second_candidates {
-            if first.id() == second.id() {
-                continue;
-            }
-            let Some(second_coordinates) = second
-                .coordinates_m
-                .map(cadmpeg_ir::units::FiniteVector::get)
-            else {
+            let Some(second_coordinates) = second.coordinates_m else {
                 continue;
             };
+            let pair = (first.id(), second.id());
             // The span between two points has no direction, so both orders are one match.
-            if within(span.measure(first_coordinates, second_coordinates), target)
-                && !matches.contains(&(second.id(), first.id()))
+            let seen = |seen: &(&str, &str)| *seen == pair || *seen == (pair.1, pair.0);
+            if pair.0 != pair.1
+                && within(
+                    span.measure(first_coordinates.get(), second_coordinates.get()),
+                    target,
+                )
+                && !matches.iter().any(seen)
             {
-                matches.push((first.id(), second.id()));
+                matches.push(pair);
+                if matches.len() == 2 {
+                    return matches;
+                }
             }
         }
     }

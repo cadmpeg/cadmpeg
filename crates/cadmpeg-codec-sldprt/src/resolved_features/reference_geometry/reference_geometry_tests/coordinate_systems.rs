@@ -13,48 +13,8 @@ use crate::test_support::name_record;
 use crate::test_support::records::history_feature;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-use cadmpeg_core::CodecError;
-
-#[test]
-fn coordinate_system_enrichment_refuses_path_nesting_limit() {
-    let mut record = coordinate_system_record(
-        "lane",
-        [0.125, -0.25, 0.5],
-        &[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-        [0, 0, 0],
-    );
-    let prefix = record.origin;
-    record.lane.native_payload[prefix + 73..prefix + 80].fill(0xff);
-    record.lane.native_payload[prefix + 80..prefix + 84].copy_from_slice(&1u32.to_le_bytes());
-    record.lane.native_payload[prefix + 84..prefix + 92].fill(0);
-    record.lane.native_payload[prefix + 85] = 2;
-    let marker = prefix + 92;
-    record.lane.native_payload[marker..marker + 16]
-        .copy_from_slice(&crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER);
-    record.lane.native_payload[marker + 16..marker + 18].fill(0);
-    let entry = marker + 18;
-    record.lane.native_payload[entry..entry + 4].copy_from_slice(&[1, 0x80, 0, 0]);
-    record.lane.native_payload[entry + 4..entry + 16]
-        .copy_from_slice(&[0x38, 0x80, 0x3b, 0, 0x68, 1, 0, 0, 0xbc, 2, 0, 0]);
-    record.lane.native_payload[entry + 16..entry + 20].copy_from_slice(&10u32.to_le_bytes());
-    let lanes = [record.lane];
-    let histories = [coordinate_system_history()];
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = 0;
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&lanes[0].native_payload, &arena, &policy).unwrap();
-    let error =
-        coordinate_systems(&ctx, &histories, &lanes, &mut StreamVotes::default()).unwrap_err();
-    assert!(matches!(error, CodecError::ResourceLimit(limit)
-        if limit.dimension == ResourceDimension::RecursionDepth
-            && limit.operation == "decode SLDPRT sparse component path"));
-}
-
 struct CoordinateSystemRecord {
     lane: FeatureInputLane,
-    origin: usize,
     axes: Vec<usize>,
     tail: usize,
 }
@@ -134,7 +94,7 @@ fn coordinate_system_record(
             references: Vec::new(),
             sketch_entities: Vec::new(),
         },
-        origin: origin_offset,
+
         axes: axis_offsets,
         tail,
     }
@@ -162,13 +122,7 @@ fn solved_coordinate_system_projects_orthogonalized_flipped_frame() {
     );
     let histories = vec![coordinate_system_history()];
     let datums = Datums {
-        frames: coordinate_systems(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &histories,
-            &[record.lane],
-            &mut StreamVotes::default(),
-        )
-        .unwrap(),
+        frames: coordinate_systems(&histories, &[record.lane], &mut StreamVotes::default()),
         ..Datums::default()
     };
     let axes = (
@@ -182,13 +136,6 @@ fn solved_coordinate_system_projects_orthogonalized_flipped_frame() {
 
 #[test]
 fn solved_coordinate_system_constructs_y_from_one_offset_line_axis() {
-    let path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
     let mut record =
         coordinate_system_record("lane", [0.0, 0.0, 0.0], &[[1.0, 0.0, 0.0]], [1, 1, 0]);
     let axis = record.axes[0];
@@ -197,7 +144,7 @@ fn solved_coordinate_system_constructs_y_from_one_offset_line_axis() {
         record.lane.native_payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }
     assert_eq!(
-        resolved_coordinate_system(&path_ctx, &record.lane.native_payload).unwrap(),
+        resolved_coordinate_system(&record.lane.native_payload),
         Some((
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(-1.0, 0.0, 0.0),
@@ -210,14 +157,10 @@ fn solved_coordinate_system_constructs_y_from_one_offset_line_axis() {
         .lane
         .native_payload
         .splice(record.tail..record.tail, [0, 0]);
-    assert!(
-        resolved_coordinate_system(&path_ctx, &record.lane.native_payload)
-            .unwrap()
-            .is_some()
-    );
+    assert!(resolved_coordinate_system(&record.lane.native_payload).is_some());
     record.lane.native_payload[record.tail] = 1;
     assert_eq!(
-        resolved_coordinate_system(&path_ctx, &record.lane.native_payload).unwrap(),
+        resolved_coordinate_system(&record.lane.native_payload),
         None
     );
 }
@@ -233,10 +176,10 @@ fn streams_that_place_a_coordinate_system_apart_leave_the_active_one() {
         }
     });
     let mut read = |votes: &mut StreamVotes| {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         lanes.reverse();
-        let frames = coordinate_systems(&ctx, &[coordinate_system_history()], &lanes, votes);
-        frames.unwrap()["coordinate-system"].0.x
+        coordinate_systems(&[coordinate_system_history()], &lanes, votes)["coordinate-system"]
+            .0
+            .x
     };
     for (slot, x) in [(0, 0.0), (1, 1.0)] {
         let mut votes = StreamVotes::new(Some(slot));
@@ -310,7 +253,6 @@ fn numerical_coordinate_system_lane(
 
 #[test]
 fn numerical_coordinate_system_resolves_translation_and_z_rotation() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let histories = vec![coordinate_system_history()];
 
     let translated = numerical_coordinate_system_lane(
@@ -322,8 +264,7 @@ fn numerical_coordinate_system_resolves_translation_and_z_rotation() {
         [0.0, 0.0, 0.0],
         0,
     );
-    let frames =
-        coordinate_systems(&ctx, &histories, &[translated], &mut StreamVotes::default()).unwrap();
+    let frames = coordinate_systems(&histories, &[translated], &mut StreamVotes::default());
     assert_eq!(
         frames["coordinate-system"],
         (
@@ -344,8 +285,7 @@ fn numerical_coordinate_system_resolves_translation_and_z_rotation() {
         [0.0, 0.0, angle],
         0,
     );
-    let frames =
-        coordinate_systems(&ctx, &histories, &[rotated], &mut StreamVotes::default()).unwrap();
+    let frames = coordinate_systems(&histories, &[rotated], &mut StreamVotes::default());
     let (origin, x, y, z) = frames["coordinate-system"];
     assert!((origin.x - 25.0).abs() < 1e-9);
     assert!((origin.y - 15.0).abs() < 1e-9);
@@ -357,29 +297,19 @@ fn numerical_coordinate_system_resolves_translation_and_z_rotation() {
 
 #[test]
 fn numerical_coordinate_system_leaves_unsupported_or_malformed_frames_unresolved() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let histories = vec![coordinate_system_history()];
 
     // Nonzero rx or ry must stay unresolved rather than guessing Euler order.
     let rx_nonzero =
         numerical_coordinate_system_lane("lane", [0.0; 3], [0.0; 3], 1, 1, [0.25, 0.0, 0.0], 0);
-    assert!(
-        coordinate_systems(&ctx, &histories, &[rx_nonzero], &mut StreamVotes::default())
-            .unwrap()
-            .is_empty()
-    );
+    assert!(coordinate_systems(&histories, &[rx_nonzero], &mut StreamVotes::default()).is_empty());
 
     // Zero rotation flag with nonzero angle stays unresolved.
     let flag_mismatch =
         numerical_coordinate_system_lane("lane", [0.0; 3], [0.0; 3], 1, 0, [0.0, 0.0, 0.25], 0);
-    assert!(coordinate_systems(
-        &ctx,
-        &histories,
-        &[flag_mismatch],
-        &mut StreamVotes::default()
-    )
-    .unwrap()
-    .is_empty());
+    assert!(
+        coordinate_systems(&histories, &[flag_mismatch], &mut StreamVotes::default()).is_empty()
+    );
 
     // Mismatched repeated origin stays unresolved.
     let bad_origin = numerical_coordinate_system_lane(
@@ -391,24 +321,15 @@ fn numerical_coordinate_system_leaves_unsupported_or_malformed_frames_unresolved
         [0.0; 3],
         0,
     );
-    assert!(
-        coordinate_systems(&ctx, &histories, &[bad_origin], &mut StreamVotes::default())
-            .unwrap()
-            .is_empty()
-    );
+    assert!(coordinate_systems(&histories, &[bad_origin], &mut StreamVotes::default()).is_empty());
 
     // Truncated record stays unresolved.
     let truncated = numerical_coordinate_system_lane("lane", [0.0; 3], [0.0; 3], 1, 0, [0.0; 3], 8);
-    assert!(
-        coordinate_systems(&ctx, &histories, &[truncated], &mut StreamVotes::default())
-            .unwrap()
-            .is_empty()
-    );
+    assert!(coordinate_systems(&histories, &[truncated], &mut StreamVotes::default()).is_empty());
 }
 
 #[test]
 fn numerical_coordinate_system_unsupported_lane_blocks_combined_frame() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let histories = vec![coordinate_system_history()];
 
     let supported = numerical_coordinate_system_lane(
@@ -430,20 +351,16 @@ fn numerical_coordinate_system_unsupported_lane_blocks_combined_frame() {
         0,
     );
     assert!(coordinate_systems(
-        &ctx,
         &histories,
         &[supported.clone(), unsupported.clone()],
         &mut StreamVotes::default()
     )
-    .unwrap()
     .is_empty());
     assert!(coordinate_systems(
-        &ctx,
         &histories,
         &[unsupported, supported.clone()],
         &mut StreamVotes::default()
     )
-    .unwrap()
     .is_empty());
 
     // A lane whose record does not carry a numerical coordinate system does not block a supported lane.
@@ -464,11 +381,9 @@ fn numerical_coordinate_system_unsupported_lane_blocks_combined_frame() {
         sketch_entities: Vec::new(),
     };
     let combined = coordinate_systems(
-        &ctx,
         &histories,
         &[supported, absent],
         &mut StreamVotes::default(),
-    )
-    .unwrap();
+    );
     assert!(combined.contains_key("coordinate-system"));
 }

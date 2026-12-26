@@ -341,6 +341,35 @@ fn a_placeholder_with_held_record_geometry_charges_the_losses_held_with_it() {
 }
 
 #[test]
+fn a_held_record_line_without_length_is_charged_as_degenerate() {
+    let mut entities = vec![entity("no-length", placeholder("sldprt:marker-geometry:1"))];
+    let mut held = HeldMarkerGeometry::default();
+    held.listed.insert(
+        (entities[0].sketch.clone(), "marker-no-length".to_owned()),
+        HeldListedEntity::new(
+            ListedEntity {
+                geometry: placeholder("sldprt:marker-geometry:degenerate-line"),
+                endpoints: None,
+                center: None,
+                construction: Some(true),
+                outside_profile: false,
+            },
+            |_| None,
+            Vec::new(),
+        ),
+    );
+    let mut losses = Vec::new();
+    finalize_unread_marker_entities(&mut entities, held, &mut losses);
+    assert!(entities[0].construction);
+    assert_eq!(
+        native_kind(&entities[0]),
+        Some("sldprt:line-or-circle-handle")
+    );
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, SldprtLossCode::SketchLineDegenerate.kind());
+}
+
+#[test]
 fn a_later_line_on_a_marker_whose_record_is_not_a_line_charges_the_conflict() {
     let line = SketchGeometry::try_from(SketchGeometryDefinition::Line {
         start: Point2::new(0.0, 0.0),

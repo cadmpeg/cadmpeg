@@ -89,7 +89,7 @@ fn a_datum_takes_the_place_of_the_active_configuration() {
     axis.features[0].input_class = Some("moRefAxis_c".into());
     for (active, z, x) in [(Some(0), 0.0, 1.0), (Some(1), 5.0, 2.0), (None, 0.0, 1.0)] {
         let mut votes = StreamVotes::new(active);
-        let read = reference_points(&[reference_point_history()], &points, &mut votes).unwrap();
+        let read = reference_points(&[reference_point_history()], &points, &mut votes);
         assert_eq!(read["point"], Point3::new(0.0, 0.0, z));
         assert_eq!(votes.loss().is_some(), active.is_none());
 
@@ -101,7 +101,7 @@ fn a_datum_takes_the_place_of_the_active_configuration() {
             &mut votes,
         );
         let line = (Point3::new(x, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
-        assert_eq!(read.unwrap()["point"].line, Some(line));
+        assert_eq!(read["point"].line, Some(line));
         assert_eq!(votes.loss().is_some(), active.is_none());
     }
 }

@@ -887,8 +887,9 @@ pub(crate) fn project_relation_point_geometry(
             markers_by_id.insert(marker.id(), marker);
             marker_roster.push(marker);
         }
+        let lists = super::sketch_lists::SketchRecordLists::new(&lane.native_payload);
         let marker_roster =
-            super::endpoints::coordinate_rosters::CoordinateRosters::new(marker_roster);
+            super::endpoints::coordinate_rosters::CoordinateRosters::new(marker_roster, &lists);
         for marker in &lane.sketch_entities {
             native_refs.extend(
                 entities
@@ -946,14 +947,15 @@ pub(crate) fn project_relation_point_geometry(
                 &markers_by_id,
                 &marker_roster,
             );
-            if endpoints.len() != 2 && linked_curve_handle {
+            let stated = marker_roster.stated_points(&lane.native_payload, marker);
+            if stated.is_none() && endpoints.len() != 2 && linked_curve_handle {
                 endpoints = linked_coordinate_line_endpoints(marker, &markers_by_id)
                     .or_else(|| coordinate_line_endpoints_with_linked_point(marker, &markers_by_id))
                     .into_iter()
                     .flatten()
                     .collect();
             }
-            if endpoints.len() != 2 {
+            if stated.is_none() && endpoints.len() != 2 {
                 endpoints.clear();
                 if self_linked_curve_handle {
                     endpoints.push(marker);
@@ -1136,8 +1138,10 @@ pub(crate) fn project_relation_solved_line_geometry(
     let placement = MarkerPlacement::new(nodes, sketches, entities, lanes);
     let values = RelationValues::new(None, nodes, parameters, lanes);
     for lane in lanes {
+        let lists = super::sketch_lists::SketchRecordLists::new(&lane.native_payload);
         let marker_roster = super::endpoints::coordinate_rosters::CoordinateRosters::new(
             lane.sketch_entities.iter().collect(),
+            &lists,
         );
         let in_lane = |id: &str| lane.sketch_entities.iter().find(|marker| marker.id() == id);
         for relation in &lane.relation_instances {
@@ -1748,14 +1752,12 @@ pub(super) fn declared_slot_handle_dimension_center<'a>(
         .find(|class| class.id == class_ref)
         .filter(|class| class.name == "sgEntHandle")?;
     let bounds = (|| {
-        let mut slot_classes = lane.classes.iter().filter(|class| {
+        let slot_classes = lane.classes.iter().filter(|class| {
             class.name == "sgSlotHandle"
                 && class.offset > entity_class.offset
                 && class.offset < marker.offset()
         });
-        let (Some(slot_class), None) = (slot_classes.next(), slot_classes.next()) else {
-            return None;
-        };
+        let slot_class = sole(slot_classes)?;
         let class_end = lane
             .classes
             .iter()
@@ -2753,15 +2755,12 @@ fn relation_display_scalar<'a>(
             .first_scalar(display_id)
             .filter(|scalar| scalar.role == FeatureInputScalarRole::Display);
     }
-    let mut candidates = relation
-        .scalar_refs()
-        .iter()
-        .filter_map(|scalar_id| ids.first_scalar(scalar_id))
-        .filter(|scalar| scalar.role == FeatureInputScalarRole::Display);
-    let (Some(scalar), None) = (candidates.next(), candidates.next()) else {
-        return None;
-    };
-    Some(scalar)
+    let scalars = relation.scalar_refs().iter();
+    sole(
+        scalars
+            .filter_map(|scalar_id| ids.first_scalar(scalar_id))
+            .filter(|scalar| scalar.role == FeatureInputScalarRole::Display),
+    )
 }
 
 pub(super) fn relation_display_scalar_for_parameter<'a>(

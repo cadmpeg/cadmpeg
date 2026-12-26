@@ -26,15 +26,16 @@ pub(super) fn repeated_class_token(payload: &[u8], name_offset: usize) -> Option
     View::u16_le_at(payload, start)
 }
 
+/// The operation code of the candidate paddings: the declared one, else what all of them read.
 fn consistent_operation_code(
     mut candidates: impl Iterator<Item = u32>,
     padding_declared: bool,
 ) -> Option<u32> {
-    let first = candidates.next()?;
-    if !padding_declared && candidates.any(|candidate| candidate != first) {
-        return None;
+    if padding_declared {
+        candidates.next()
+    } else {
+        unanimous(candidates)
     }
-    Some(first)
 }
 
 fn feature_operation_code(

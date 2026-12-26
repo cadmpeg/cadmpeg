@@ -26,6 +26,7 @@ use crate::resolved_features::operations::{
 };
 use crate::resolved_features::patterns::{pattern_operands, PatternOperands};
 use crate::resolved_features::scalars::named_lanes;
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::sweeps::{self, SweepOperands};
 use crate::resolved_features::terminations::{
     combine_selections, extrusion_end_specs, sweep_reference_paths, CombineSelection, EndSpec,
@@ -75,6 +76,7 @@ impl<'a> Objects<'a> {
         form_padding: Option<usize>,
         witnessed: Witnessed<'a>,
         part_version: Option<u32>,
+        votes: &StreamVotes,
     ) -> Result<Self, CodecError> {
         let lane_names = named_lanes(lanes);
         let positions = HolePositionSketches::new(histories, lanes);
@@ -141,7 +143,7 @@ impl<'a> Objects<'a> {
                 loft_operands.extend(operands.map(|operands| (record.id.clone(), operands)));
             }
             if classify(record) == Some(FeatureClass::Sweep) {
-                let operands = sweeps::operands(record, histories, lanes);
+                let operands = sweeps::operands(record, histories, lanes, votes);
                 sweeps.extend(operands.map(|operands| (record.id.clone(), operands)));
                 if sweep_joins(record, &lane_names, form_padding) {
                     joined_sweeps.insert(record.id.clone());
@@ -199,7 +201,7 @@ impl<'a> Objects<'a> {
             hole_targets,
             body_moves: move_body_translations(histories, lanes),
             combines: combine_selections(histories, lanes).0,
-            drafts: draft_operands_of(histories, lanes)?,
+            drafts: draft_operands_of(histories, lanes),
             face_moves: move_face_directions(histories, lanes, part_version),
             hole_positions,
             hole_profiles,
@@ -207,13 +209,12 @@ impl<'a> Objects<'a> {
             helix_fits: crate::resolved_features::helix::fitted(ctx, histories, lanes)?,
             patterns: pattern_operands(nodes, histories, lanes, part_version)?,
             end_specs: extrusion_end_specs(
-                ctx,
                 histories,
                 lanes,
                 &crate::resolved_features::extrusion_start::WalkedStartTags::of(
                     witnessed.exact_profiles,
                 ),
-            )?,
+            ),
             operations,
             lane_operations,
             assumed_operations,
@@ -259,6 +260,11 @@ impl<'a> Objects<'a> {
         }
         for (record, base) in &base.profiles {
             self.profiles.entry(record).or_insert(base);
+        }
+        for (record, base) in &base.sweeps {
+            let own = self.sweeps.entry(record.clone());
+            own.and_modify(|own| own.inherit(base))
+                .or_insert_with(|| base.clone());
         }
         for (record, base) in &base.revolutions.inputs {
             let own = self.revolutions.inputs.entry(record.clone());

@@ -61,6 +61,15 @@ impl StreamVotes {
         }
     }
 
+    /// The value of the streams that store one, where it needs no assumption.
+    pub(crate) fn stored<'a, T: Clone + PartialEq>(
+        &self,
+        readings: impl Iterator<Item = Reading<'a, T>>,
+    ) -> Option<T> {
+        let stored = readings.filter(|(_, value)| value.is_some());
+        self.decided(&stored.collect::<Vec<_>>()).cloned()
+    }
+
     /// The value of `name`.
     pub(crate) fn settle<T: Clone + PartialEq>(
         &mut self,

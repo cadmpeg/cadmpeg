@@ -370,6 +370,9 @@ pub(super) fn roster_curve_endpoint_markers<'a>(
 ) -> Vec<&'a SketchInputEntity> {
     let source = markers;
     let markers = source.markers();
+    if let Some(ends) = source.stated_ends(payload, curve) {
+        return ends;
+    }
     let Some(offset) = usize::try_from(curve.offset()).ok() else {
         return Vec::new();
     };
@@ -1587,6 +1590,9 @@ pub(super) fn output_curve_endpoint_markers<'a>(
 ) -> Vec<&'a SketchInputEntity> {
     let source = markers;
     let markers = source.markers();
+    if let Some(ends) = source.stated_ends(payload, curve) {
+        return ends;
+    }
     if usize::try_from(curve.offset())
         .ok()
         .is_some_and(|offset| current_compact_roster_selected_axis(payload, offset))
@@ -1939,7 +1945,7 @@ fn point_distance_component_has_solution(
 pub(super) fn implicit_coordinate_roster_curve_endpoints(
     payload: &[u8],
     curve: &SketchInputEntity,
-    markers: &[&SketchInputEntity],
+    markers: &coordinate_rosters::CoordinateRosters<'_, '_>,
     inferred: &HashMap<u32, [f64; 2]>,
 ) -> Option<[[f64; 2]; 2]> {
     let offset = (|| {
@@ -1958,21 +1964,21 @@ pub(super) fn implicit_coordinate_roster_curve_endpoints(
         endpoint_index(endpoint_offset + 2)?,
     ];
     let mut used_inferred = false;
-    let endpoints = indices.map(|index| {
-        if let Some(point) = coordinates
-            .get(usize::try_from(index).ok()?)
-            .and_then(|marker| {
-                marker
-                    .coordinates_m
-                    .map(cadmpeg_ir::units::FiniteVector::get)
-            })
-        {
-            Some(point)
+    let points = markers.stated_points(payload, curve).unwrap_or_else(|| {
+        indices.map(|index| coordinates.get(usize::try_from(index).ok()?).copied())
+    });
+    let mut endpoint = |point: Option<&SketchInputEntity>, index| {
+        if let Some(point) = point.and_then(|marker| marker.coordinates_m) {
+            Some(point.get())
         } else {
             used_inferred = true;
             inferred.get(&index).copied()
         }
-    });
+    };
+    let endpoints = [
+        endpoint(points[0], indices[0]),
+        endpoint(points[1], indices[1]),
+    ];
     used_inferred.then_some([endpoints[0]?, endpoints[1]?])
 }
 
@@ -2483,9 +2489,9 @@ pub(super) fn legacy_coordinate_circle_radius(
     (radius.is_finite() && radius > 0.0).then_some(radius)
 }
 
-/// The full circle of a compact indexed record whose two endpoint indices are equal. The endpoint
-/// index and the centre index at +76 are zero-based positions in the points of the feature; where a
-/// position is past the last point, both name the object of index + 1.
+/// The full circle of a compact indexed record that no sketch lists, whose two endpoint indices are
+/// equal. The endpoint index and the centre index at +76 are zero-based positions in the point
+/// markers of the feature, placed or not.
 pub(super) fn indexed_full_circle(
     payload: &[u8],
     circle: &SketchInputEntity,
@@ -2524,20 +2530,10 @@ pub(super) fn indexed_full_circle(
     if index(58)? != rim {
         return None;
     }
-    let points = point_roster(markers, circle);
+    let mut points = collect_endpoint_markers(markers.iter().copied(), circle, is_point);
+    sort_endpoint_markers(&mut points);
     let at = |index: u16| points.get(usize::from(index)).copied();
-    let (center, rim) = at(center).zip(at(rim)).or_else(|| {
-        let object = |index: u16| {
-            sole(
-                points
-                    .iter()
-                    .copied()
-                    .filter(|point| point.object_index() == Some(u32::from(index) + 1)),
-            )
-        };
-        object(center).zip(object(rim))
-    })?;
-    circle_between(center, rim)
+    circle_between(at(center)?, at(rim)?)
 }
 
 pub(super) fn current_long_full_circle(
@@ -3090,12 +3086,15 @@ pub(super) fn sort_endpoint_markers(markers: &mut [&SketchInputEntity]) {
     markers.sort_unstable_by_key(|left| left.offset());
 }
 
+fn is_point(marker: &SketchInputEntity) -> bool {
+    matches!(
+        marker.kind(),
+        SketchInputKind::Point | SketchInputKind::ConstrainedPoint
+    )
+}
+
 fn is_placed_point(marker: &SketchInputEntity) -> bool {
-    marker.coordinates_m.is_some()
-        && matches!(
-            marker.kind(),
-            SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-        )
+    marker.coordinates_m.is_some() && is_point(marker)
 }
 
 pub(super) fn sole_point_marker<'a>(

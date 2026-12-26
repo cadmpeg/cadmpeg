@@ -84,16 +84,10 @@ fn plane_of(lanes: &[FeatureInputLane], active: Option<usize>) -> Plane {
         source_id: FeatureSource::from_value(2080),
         ..history_feature("plane", "Plane3", "Plane", None)
     }])];
-    reference_planes(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &histories,
-        lanes,
-        None,
-        &mut StreamVotes::new(active),
-    )
-    .unwrap()
-    .remove("plane")
-    .unwrap()
+    reference_planes(&histories, lanes, None, &mut StreamVotes::new(active))
+        .unwrap()
+        .remove("plane")
+        .unwrap()
 }
 
 fn ambiguous_tagged_plane() -> Vec<u8> {

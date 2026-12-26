@@ -214,7 +214,6 @@ fn stored_offset_plane(
     }];
     let mut datums = Datums {
         planes: super::super::reference_planes(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
             &histories,
             &[lane],
             unit,

@@ -1125,7 +1125,6 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let shared_datums = Datums::read(
-        &ctx,
         &native.feature_histories,
         &lanes,
         None,
@@ -1133,7 +1132,6 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
     )
     .unwrap();
     let active_datums = Datums::read(
-        &ctx,
         &native.feature_histories,
         &lanes[0..1],
         None,
@@ -1141,7 +1139,6 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
     )
     .unwrap();
     let second_datums = Datums::read(
-        &ctx,
         &native.feature_histories,
         &lanes[1..2],
         None,
@@ -1149,7 +1146,6 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
     )
     .unwrap();
     let other_datums = Datums::read(
-        &ctx,
         &native.feature_histories,
         &lanes[2..3],
         None,
@@ -1157,7 +1153,6 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
     )
     .unwrap();
     let derived_datums = Datums::read(
-        &ctx,
         &native.feature_histories,
         &lanes[3..4],
         None,

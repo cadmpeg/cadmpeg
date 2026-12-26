@@ -21,7 +21,7 @@ use crate::records::{
     FeatureInputEdgeSelection, FeatureInputLane, FeatureInputRelationFamily,
     FeatureInputRelationInstance, FeatureInputScalar, FeatureInputScalarRole,
 };
-use crate::sole::unanimous_by;
+use crate::sole::{sole, unanimous_by};
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::u64_from_index;
@@ -668,8 +668,7 @@ pub(crate) fn type_display_relation_parameters(
         let Some(families) = families.get(&parameter.id) else {
             continue;
         };
-        let mut families = families.iter();
-        let (Some(&family), None) = (families.next(), families.next()) else {
+        let Some(&family) = sole(families) else {
             continue;
         };
         if matches!(

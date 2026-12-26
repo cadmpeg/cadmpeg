@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::test_support::carchive::{stop_walk, walk_of};
 use crate::test_support::history::with_history;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -316,6 +317,7 @@ fn project_hole<'a>(
         None,
         witnessed,
         None,
+        &StreamVotes::default(),
     )
     .unwrap();
     if let (Some(hole_rec), Some(pos_rec)) = (

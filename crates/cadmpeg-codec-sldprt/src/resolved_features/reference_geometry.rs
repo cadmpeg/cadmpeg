@@ -7,7 +7,7 @@ use super::datums::{
 };
 use super::scalars::FeatureObjects;
 use super::selections::{
-    compact_component_path_end_at, component_face_reference_in_record, COMPACT_EDGE_VECTOR_MARKER,
+    compact_component_path_end_at, component_face_reference_in_record, component_vector_markers,
 };
 use super::{is_class_token, CLASS_MARKER, NAME_MARKER};
 use crate::classification::{
@@ -21,9 +21,7 @@ use crate::records::{
     indexed_features, Feature, FeatureHistory, FeatureInputClass, FeatureInputLane,
     FeatureInputName,
 };
-use crate::sole::{sole, unanimous};
-use crate::stored::{self, finite_f64, NATIVE_TO_IR};
-use cadmpeg_core::decode::{unique_index, DecodeContext, View};
+use cadmpeg_core::decode::{unique_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::section::plane_plane;
@@ -56,6 +54,8 @@ use crate::layout::reference_point_middle_solved_cache as pt_middle;
 use crate::layout::reference_point_short_solved_cache as pt_short;
 use crate::layout::sketch_block_instance_name_tail as instance_tail;
 use crate::records::ObjectId;
+use crate::sole::{sole, unanimous};
+use crate::stored::{self, finite_f64, NATIVE_TO_IR};
 use cadmpeg_core::decode::u64_from_index;
 
 const EPS_PARALLEL_PLANES_SINE: f64 = 1e-9;
@@ -124,7 +124,6 @@ struct PlaneReading {
 }
 
 pub(super) fn reference_planes(
-    ctx: &DecodeContext<'_>,
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
     length_unit: Option<UnitSymbol>,
@@ -232,22 +231,18 @@ pub(super) fn reference_planes(
                         .push((lane, Some(owner.id.clone())));
                 }
             }
-            if let Some((relative_offset, components)) =
-                component_face_reference_in_record(ctx, bytes)?
-            {
-                faces.entry(key).or_default().push((
-                    lane,
-                    Some(PlaneFace {
-                        lane: lane.id.clone(),
-                        at: start + relative_offset,
-                        identity: PlaneFaceIdentity::Components(
-                            components
-                                .iter()
-                                .filter_map(|component| component.local_id)
-                                .collect(),
-                        ),
-                    }),
-                ));
+            if let Some((relative_offset, components)) = component_face_reference_in_record(bytes) {
+                let components = components.iter();
+                let face = PlaneFace {
+                    lane: lane.id.clone(),
+                    at: start + relative_offset,
+                    identity: PlaneFaceIdentity::Components(
+                        components
+                            .filter_map(|component| component.local_id)
+                            .collect(),
+                    ),
+                };
+                faces.entry(key).or_default().push((lane, Some(face)));
             }
             let offset_frames = match stored.or(displayed) {
                 Some(distance) => offset_reference_plane_frame_pair(bytes, distance),
@@ -577,34 +572,30 @@ fn datums_of<T: Clone + PartialEq>(
     lanes: &[FeatureInputLane],
     votes: &mut StreamVotes,
     is_datum: impl Fn(&Feature) -> bool,
-    mut read: impl FnMut(
-        &FeatureInputLane,
-        &FeatureObjects<'_, '_>,
-        &Feature,
-    ) -> Result<Option<Option<T>>, CodecError>,
-) -> Result<HashMap<String, T>, CodecError> {
+    mut read: impl FnMut(&FeatureInputLane, &FeatureObjects<'_, '_>, &Feature) -> Option<Option<T>>,
+) -> HashMap<String, T> {
     let mut readings = BTreeMap::<&str, Vec<Reading<'_, T>>>::new();
     for lane in lanes {
         let objects = FeatureObjects::new(histories, lane);
         let features = histories.iter().flat_map(|history| &history.features);
         for feature in features.filter(|feature| is_datum(feature)) {
-            if let Some(value) = read(lane, &objects, feature)? {
+            if let Some(value) = read(lane, &objects, feature) {
                 let own = readings.entry(&feature.id).or_default();
                 own.push((lane, value));
             }
         }
     }
-    Ok(readings
+    readings
         .into_iter()
         .filter_map(|(id, readings)| Some((id.to_owned(), votes.settle(id, &readings)?)))
-        .collect())
+        .collect()
 }
 
 pub(super) fn reference_points(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
     votes: &mut StreamVotes,
-) -> Result<HashMap<String, Point3>, CodecError> {
+) -> HashMap<String, Point3> {
     let is_point = |feature: &Feature| feature.input_class.as_deref() == Some("moRefPoint_c");
     datums_of(
         histories,
@@ -612,12 +603,8 @@ pub(super) fn reference_points(
         votes,
         is_point,
         |lane, objects, feature| {
-            let object = objects.names().of(feature).zip(objects.span(feature));
-            Ok(object
-                .and_then(|(name, span)| {
-                    resolved_reference_point(&lane.native_payload, name, span.end)
-                })
-                .map(Some))
+            let (name, span) = objects.names().of(feature).zip(objects.span(feature))?;
+            resolved_reference_point(&lane.native_payload, name, span.end).map(Some)
         },
     )
 }
@@ -702,11 +689,10 @@ fn reference_point_key(point: &Point3) -> [u64; 3] {
 }
 
 pub(super) fn coordinate_systems(
-    ctx: &DecodeContext<'_>,
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
     votes: &mut StreamVotes,
-) -> Result<HashMap<String, AxesFrame>, CodecError> {
+) -> HashMap<String, AxesFrame> {
     let is_frame = |feature: &Feature| feature.input_class.as_deref() == Some("moCoordSys_c");
     datums_of(
         histories,
@@ -714,80 +700,66 @@ pub(super) fn coordinate_systems(
         votes,
         is_frame,
         |lane, objects, feature| {
-            let Some(span) = objects.span(feature) else {
-                return Ok(None);
-            };
-            let record = &lane.native_payload[span.clone()];
-            if let Some(frame) = resolved_coordinate_system(ctx, record)? {
-                return Ok(Some(Some(frame)));
+            let span = objects.span(feature)?;
+            if let Some(frame) = resolved_coordinate_system(&lane.native_payload[span.clone()]) {
+                return Some(Some(frame));
             }
-            let Some(name) = objects.names().of(feature) else {
-                return Ok(None);
-            };
-            Ok(
-                match coordinate_system_numerical_frame(&lane.native_payload, name, span.end) {
-                    NumericalFrame::Resolved(frame) => Some(Some(frame)),
-                    NumericalFrame::Unsupported => Some(None),
-                    NumericalFrame::Absent => None,
-                },
-            )
+            let name = objects.names().of(feature)?;
+            match coordinate_system_numerical_frame(&lane.native_payload, name, span.end) {
+                NumericalFrame::Resolved(frame) => Some(Some(frame)),
+                NumericalFrame::Unsupported => Some(None),
+                NumericalFrame::Absent => None,
+            }
         },
     )
 }
 
-fn resolved_coordinate_system(
-    ctx: &DecodeContext<'_>,
-    record: &[u8],
-) -> Result<Option<(Point3, Vector3, Vector3, Vector3)>, CodecError> {
-    if let Some(frame) = coordinate_system_two_point_frame(ctx, record)? {
-        return Ok(Some(frame));
+fn resolved_coordinate_system(record: &[u8]) -> Option<(Point3, Vector3, Vector3, Vector3)> {
+    if let Some(frame) = coordinate_system_two_point_frame(record) {
+        return Some(frame);
     }
-    let Some((origin, generation, origin_end)) = coordinate_system_origin(ctx, record)? else {
-        return Ok(None);
+    let (origin, generation, origin_end) = coordinate_system_origin(record)?;
+    let mut axes = coordinate_system_line_axes(record, generation, origin_end);
+    let Some(first_axis) = axes.next() else {
+        let (x_axis, y_axis) = coordinate_system_ordinal_axes(record, origin_end, origin)?;
+        return Some((origin, x_axis, y_axis, x_axis.cross(y_axis).unit()?));
     };
-    Ok((|| {
-        let mut axes = coordinate_system_line_axes(record, generation, origin_end);
-        let Some(first_axis) = axes.next() else {
-            let (x_axis, y_axis) = coordinate_system_ordinal_axes(record, origin_end, origin)?;
-            return Some((origin, x_axis, y_axis, x_axis.cross(y_axis).unit()?));
-        };
-        let second_axis = axes.next();
-        if axes.next().is_some() {
-            return None;
-        }
-        let (mut x_axis, mut y_axis, tail_offsets) = match (first_axis, second_axis) {
-            ((offset, point, direction), None) => (
-                direction,
-                Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z),
+    let second_axis = axes.next();
+    if axes.next().is_some() {
+        return None;
+    }
+    let (mut x_axis, mut y_axis, tail_offsets) = match (first_axis, second_axis) {
+        ((offset, point, direction), None) => (
+            direction,
+            Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z),
+            [
+                Some((offset.checked_add(line_axis::LEN)?, false)),
+                Some((offset.checked_add(line_axis::LEN + 2)?, true)),
+            ],
+        ),
+        ((first_offset, _, first_direction), Some((last_offset, _, last_direction)))
+            if first_offset < last_offset =>
+        {
+            (
+                first_direction,
+                last_direction,
                 [
-                    Some((offset.checked_add(line_axis::LEN)?, false)),
-                    Some((offset.checked_add(line_axis::LEN + 2)?, true)),
+                    Some((last_offset.checked_add(line_axis::LEN)?, false)),
+                    None,
                 ],
-            ),
-            ((first_offset, _, first_direction), Some((last_offset, _, last_direction)))
-                if first_offset < last_offset =>
-            {
-                (
-                    first_direction,
-                    last_direction,
-                    [
-                        Some((last_offset.checked_add(line_axis::LEN)?, false)),
-                        None,
-                    ],
-                )
-            }
-            _ => return None,
-        };
-        let flips = coordinate_system_tail(record, tail_offsets.into_iter().flatten(), origin)?;
+            )
+        }
+        _ => return None,
+    };
+    let flips = coordinate_system_tail(record, tail_offsets.into_iter().flatten(), origin)?;
 
-        if flips[0] == 1 {
-            x_axis = Vector3::new(-x_axis.x, -x_axis.y, -x_axis.z);
-        }
-        if flips[1] == 1 {
-            y_axis = Vector3::new(-y_axis.x, -y_axis.y, -y_axis.z);
-        }
-        orthonormal_frame(origin, x_axis, y_axis)
-    })())
+    if flips[0] == 1 {
+        x_axis = Vector3::new(-x_axis.x, -x_axis.y, -x_axis.z);
+    }
+    if flips[1] == 1 {
+        y_axis = Vector3::new(-y_axis.x, -y_axis.y, -y_axis.z);
+    }
+    orthonormal_frame(origin, x_axis, y_axis)
 }
 
 /// The frame at `origin` whose x axis points along `x_axis` and whose y axis
@@ -967,385 +939,295 @@ struct CoordinateSystemOrigin {
     extended: bool,
 }
 
-fn coordinate_system_origin(
-    ctx: &DecodeContext<'_>,
-    record: &[u8],
-) -> Result<Option<(Point3, u32, usize)>, CodecError> {
-    let mut candidates = coordinate_system_origins(ctx, record);
-    let candidate = if let Some(candidate) = candidates.next().transpose()? {
-        if candidates.next().transpose()?.is_some() {
-            return Ok(None);
-        }
-        candidate
+fn coordinate_system_origin(record: &[u8]) -> Option<(Point3, u32, usize)> {
+    let mut candidates = coordinate_system_origins(record).peekable();
+    let candidate = if candidates.peek().is_some() {
+        sole(candidates)
     } else {
-        let mut endpoint_candidates = coordinate_system_endpoint_origins(ctx, record);
-        let Some(candidate) = endpoint_candidates.next().transpose()? else {
-            return Ok(None);
-        };
-        if endpoint_candidates.next().transpose()?.is_some() {
-            return Ok(None);
-        }
-        candidate
-    };
-    Ok(Some((candidate.point, candidate.generation, candidate.end)))
+        sole(coordinate_system_endpoint_origins(record))
+    }?;
+    Some((candidate.point, candidate.generation, candidate.end))
 }
 
-fn coordinate_system_endpoint_origins<'a>(
-    ctx: &'a DecodeContext<'_>,
-    record: &'a [u8],
-) -> impl Iterator<Item = Result<CoordinateSystemOrigin, CodecError>> + 'a {
+fn coordinate_system_endpoint_origins(
+    record: &[u8],
+) -> impl Iterator<Item = CoordinateSystemOrigin> + '_ {
     const PREFIX: &[u8] = &[
         0x2f, 0x80, 0x02, 0, 0, 0, 0x40, 0, 0, 0x75, 0, 0, 0, 0x75, 0, 0, 0,
     ];
     const NULL_SLOT: &[u8] = &[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
     const HANDLES: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
-    record
-        .windows(COMPACT_EDGE_VECTOR_MARKER.len())
-        .enumerate()
-        .map(
-            move |(marker, bytes)| -> Result<Option<CoordinateSystemOrigin>, CodecError> {
-                if bytes != COMPACT_EDGE_VECTOR_MARKER {
-                    return Ok(None);
-                }
-                let header = (|| {
-                    let prefix = marker.checked_sub(ep_path_pre::COMPONENT_MARKER)?;
-                    if record.get(prefix..prefix + ep_path_pre::ZERO_HEADER)? != PREFIX
-                        || record.get(
-                            prefix + ep_path_pre::ZERO_HEADER..prefix + ep_path_pre::SENTINEL,
-                        )? != [0; 28]
-                        || record.get(
-                            prefix + ep_path_pre::SENTINEL
-                                ..prefix + ep_path_pre::ZERO_BEFORE_SELECTOR,
-                        )? != [0xff; 16]
-                        || record.get(
-                            prefix + ep_path_pre::ZERO_BEFORE_SELECTOR
-                                ..prefix + ep_path_pre::SELECTOR,
-                        )? != [0; 8]
-                        || record.get(
-                            prefix + ep_path_pre::ZERO_BEFORE_COUNT
-                                ..prefix + ep_path_pre::PATH_ENTRY_COUNT,
-                        )? != [0; 7]
-                    {
-                        return None;
-                    }
-                    let selector = View::u32_le_at(record, prefix + ep_path_pre::SELECTOR)?;
-                    let token = View::u32_le_at(record, prefix + ep_path_pre::TOKEN)?;
-                    if matches!(selector, 0 | u32::MAX) || matches!(token, 0 | u32::MAX) {
-                        return None;
-                    }
-                    Some(prefix)
-                })();
-                let Some(prefix) = header else {
-                    return Ok(None);
-                };
-                let Some(path_end) = compact_component_path_end_at(ctx, record, marker)? else {
-                    return Ok(None);
-                };
-                Ok((|| {
-                    if record.get(path_end..path_end + 8)? != NULL_SLOT {
-                        return None;
-                    }
-                    let trailer = path_end.checked_add(8)?;
-                    if record.get(trailer..trailer + ep_path_suf::ONE)? != [0; 70]
-                        || record.get(
-                            trailer + ep_path_suf::ONE..trailer + ep_path_suf::ZERO_BEFORE_OBJECT,
-                        )? != 1u32.to_le_bytes()
-                        || record.get(
-                            trailer + ep_path_suf::ZERO_BEFORE_OBJECT
-                                ..trailer + ep_path_suf::OBJECT_ID,
-                        )? != [0; 4]
-                        || record.get(
-                            trailer + ep_path_suf::ZERO_BEFORE_HANDLES
-                                ..trailer + ep_path_suf::HANDLES,
-                        )? != [0; 12]
-                    {
-                        return None;
-                    }
-                    let object = View::u32_le_at(record, trailer + ep_path_suf::OBJECT_ID)?;
-                    let handles = trailer.checked_add(ep_path_suf::HANDLES)?;
-                    if matches!(object, 0 | u32::MAX)
-                        || record.get(handles..handles + 8)? != HANDLES
-                        || record.get(
-                            trailer + ep_path_suf::ZERO_BEFORE_GENERATION
-                                ..trailer + ep_path_suf::GENERATION,
-                        )? != [0; 4]
-                        || record.get(
-                            trailer + ep_path_suf::ZERO_BEFORE_ORIGIN
-                                ..trailer + ep_path_suf::ORIGIN,
-                        )? != [0; 8]
-                    {
-                        return None;
-                    }
-                    let generation = View::u32_le_at(record, trailer + ep_path_suf::GENERATION)?;
-                    if matches!(generation, 0 | u32::MAX) {
-                        return None;
-                    }
-                    Some(CoordinateSystemOrigin {
-                        point: stored::point(record, trailer + ep_path_suf::ORIGIN)?,
-                        generation,
-                        start: prefix,
-                        end: trailer.checked_add(ep_path_suf::LEN)?,
-                        extended: false,
-                    })
-                })())
-            },
-        )
-        .filter_map(Result::transpose)
+    component_vector_markers(record, 0..record.len()).filter_map(move |marker| {
+        let prefix = marker.checked_sub(ep_path_pre::COMPONENT_MARKER)?;
+        if record.get(prefix..prefix + ep_path_pre::ZERO_HEADER)? != PREFIX
+            || record.get(prefix + ep_path_pre::ZERO_HEADER..prefix + ep_path_pre::SENTINEL)?
+                != [0; 28]
+            || record
+                .get(prefix + ep_path_pre::SENTINEL..prefix + ep_path_pre::ZERO_BEFORE_SELECTOR)?
+                != [0xff; 16]
+            || record
+                .get(prefix + ep_path_pre::ZERO_BEFORE_SELECTOR..prefix + ep_path_pre::SELECTOR)?
+                != [0; 8]
+            || record.get(
+                prefix + ep_path_pre::ZERO_BEFORE_COUNT..prefix + ep_path_pre::PATH_ENTRY_COUNT,
+            )? != [0; 7]
+        {
+            return None;
+        }
+        let selector = View::u32_le_at(record, prefix + ep_path_pre::SELECTOR)?;
+        let token = View::u32_le_at(record, prefix + ep_path_pre::TOKEN)?;
+        if matches!(selector, 0 | u32::MAX) || matches!(token, 0 | u32::MAX) {
+            return None;
+        }
+        let path_end = compact_component_path_end_at(record, marker)?;
+        if record.get(path_end..path_end + 8)? != NULL_SLOT {
+            return None;
+        }
+        let trailer = path_end.checked_add(8)?;
+        if record.get(trailer..trailer + ep_path_suf::ONE)? != [0; 70]
+            || record.get(trailer + ep_path_suf::ONE..trailer + ep_path_suf::ZERO_BEFORE_OBJECT)?
+                != 1u32.to_le_bytes()
+            || record
+                .get(trailer + ep_path_suf::ZERO_BEFORE_OBJECT..trailer + ep_path_suf::OBJECT_ID)?
+                != [0; 4]
+            || record
+                .get(trailer + ep_path_suf::ZERO_BEFORE_HANDLES..trailer + ep_path_suf::HANDLES)?
+                != [0; 12]
+        {
+            return None;
+        }
+        let object = View::u32_le_at(record, trailer + ep_path_suf::OBJECT_ID)?;
+        let handles = trailer.checked_add(ep_path_suf::HANDLES)?;
+        if matches!(object, 0 | u32::MAX)
+            || record.get(handles..handles + 8)? != HANDLES
+            || record.get(
+                trailer + ep_path_suf::ZERO_BEFORE_GENERATION..trailer + ep_path_suf::GENERATION,
+            )? != [0; 4]
+            || record
+                .get(trailer + ep_path_suf::ZERO_BEFORE_ORIGIN..trailer + ep_path_suf::ORIGIN)?
+                != [0; 8]
+        {
+            return None;
+        }
+        let generation = View::u32_le_at(record, trailer + ep_path_suf::GENERATION)?;
+        if matches!(generation, 0 | u32::MAX) {
+            return None;
+        }
+        Some(CoordinateSystemOrigin {
+            point: stored::point(record, trailer + ep_path_suf::ORIGIN)?,
+            generation,
+            start: prefix,
+            end: trailer.checked_add(ep_path_suf::LEN)?,
+            extended: false,
+        })
+    })
 }
 
-fn coordinate_system_origins<'a>(
-    ctx: &'a DecodeContext<'_>,
-    record: &'a [u8],
-) -> impl Iterator<Item = Result<CoordinateSystemOrigin, CodecError>> + 'a {
+fn coordinate_system_origins(record: &[u8]) -> impl Iterator<Item = CoordinateSystemOrigin> + '_ {
     const PREFIX_SUFFIX: &[u8] = &[0x80, 0x02, 0, 0, 0, 0, 0, 0, 0];
     const HANDLES: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
     record
         .windows(PREFIX_SUFFIX.len() + 1)
         .enumerate()
-        .map(
-            move |(prefix, bytes)| -> Result<Option<CoordinateSystemOrigin>, CodecError> {
-                if !(matches!(bytes[0], 0x2d | 0x2f) && bytes[1..] == *PREFIX_SUFFIX) {
-                    return Ok(None);
+        .filter_map(move |(prefix, bytes)| {
+            if !(matches!(bytes[0], 0x2d | 0x2f) && bytes[1..] == *PREFIX_SUFFIX) {
+                return None;
+            }
+            if record.get(prefix + cs_pt::ZERO_HEADER..prefix + cs_pt::SENTINEL) != Some(&[0; 35])
+                || record.get(prefix + cs_pt::SENTINEL..prefix + cs_pt::ZERO_BEFORE_SOURCE)
+                    != Some(&[0xff; 16])
+                || record.get(prefix + cs_pt::ZERO_BEFORE_SOURCE..prefix + cs_pt::SOURCE_ID)
+                    != Some(&[0; 8])
+            {
+                return None;
+            }
+            let source = View::u32_le_at(record, prefix + cs_pt::SOURCE_ID)?;
+            if source == 0 {
+                return None;
+            }
+            if let Some(candidate) = coordinate_system_component_path_origin(record, prefix) {
+                return Some(CoordinateSystemOrigin {
+                    point: candidate.0,
+                    generation: candidate.1,
+                    start: prefix,
+                    end: candidate.2,
+                    extended: false,
+                });
+            }
+            let stamp = View::u32_le_at(record, prefix + cs_pt::SOURCE_STAMP)?;
+            if stamp == 0 || stamp == u32::MAX {
+                return None;
+            }
+            let (object, generation, origin_offset, record_len, extended) = if record
+                .get(prefix + cs_pt::ZERO_SELECTOR..prefix + cs_pt::ONE_SELECTOR)
+                == Some(&[0; 2])
+                && record.get(prefix + cs_pt::ONE_SELECTOR..prefix + cs_pt::ZERO_BEFORE_OBJECT)
+                    == Some(&1u16.to_le_bytes())
+                && record.get(prefix + cs_pt::ZERO_BEFORE_OBJECT..prefix + cs_pt::OBJECT_ID)
+                    == Some(&[0; 6])
+                && record.get(prefix + cs_pt::ZERO_BEFORE_HANDLES..prefix + cs_pt::HANDLES)
+                    == Some(&[0; 12])
+                && record.get(prefix + cs_pt::HANDLES..prefix + cs_pt::ZERO_BEFORE_GENERATION)
+                    == Some(HANDLES)
+                && record.get(prefix + cs_pt::ZERO_BEFORE_GENERATION..prefix + cs_pt::GENERATION)
+                    == Some(&[0; 4])
+                && record.get(prefix + cs_pt::ZERO_BEFORE_ORIGIN..prefix + cs_pt::ORIGIN)
+                    == Some(&[0; 8])
+            {
+                (
+                    View::u32_le_at(record, prefix + cs_pt::OBJECT_ID)?,
+                    View::u32_le_at(record, prefix + cs_pt::GENERATION)?,
+                    cs_pt::ORIGIN,
+                    cs_pt::LEN,
+                    false,
+                )
+            } else if record.get(prefix + cs_ext::SENTINEL..prefix + cs_ext::ZERO_BEFORE_COUNT)
+                == Some(&[0xff; 4])
+                && record.get(prefix + cs_ext::ZERO_BEFORE_COUNT..prefix + cs_ext::REFERENCE_COUNT)
+                    == Some(&[0; 4])
+                && record.get(prefix + cs_ext::ONE..prefix + cs_ext::ZERO_BEFORE_OBJECT)
+                    == Some(&1u32.to_le_bytes())
+                && record.get(prefix + cs_ext::ZERO_BEFORE_OBJECT..prefix + cs_ext::OBJECT_ID)
+                    == Some(&[0; 4])
+                && record.get(prefix + cs_ext::ZERO_BEFORE_HANDLES..prefix + cs_ext::HANDLES)
+                    == Some(&[0; 12])
+                && record.get(prefix + cs_ext::HANDLES..prefix + cs_ext::ZERO_BEFORE_GENERATION)
+                    == Some(HANDLES)
+                && record.get(prefix + cs_ext::ZERO_BEFORE_GENERATION..prefix + cs_ext::GENERATION)
+                    == Some(&[0; 4])
+                && record.get(prefix + cs_ext::ZERO_BEFORE_ORIGIN..prefix + cs_ext::ORIGIN)
+                    == Some(&[0; 8])
+            {
+                let reference = View::u32_le_at(record, prefix + cs_ext::REFERENCE_ID)?;
+                let count = View::u32_le_at(record, prefix + cs_ext::REFERENCE_COUNT)?;
+                if matches!(reference, 0 | u32::MAX) || matches!(count, 0 | u32::MAX) {
+                    return None;
                 }
-                let header = (|| {
-                    if record.get(prefix + cs_pt::ZERO_HEADER..prefix + cs_pt::SENTINEL)
-                        != Some(&[0; 35])
-                        || record.get(prefix + cs_pt::SENTINEL..prefix + cs_pt::ZERO_BEFORE_SOURCE)
-                            != Some(&[0xff; 16])
-                        || record.get(prefix + cs_pt::ZERO_BEFORE_SOURCE..prefix + cs_pt::SOURCE_ID)
-                            != Some(&[0; 8])
-                    {
-                        return None;
-                    }
-                    let source = View::u32_le_at(record, prefix + cs_pt::SOURCE_ID)?;
-                    if source == 0 {
-                        return None;
-                    }
-                    Some(())
-                })();
-                if header.is_none() {
-                    return Ok(None);
-                }
-                if let Some(candidate) =
-                    coordinate_system_component_path_origin(ctx, record, prefix)?
-                {
-                    return Ok(Some(CoordinateSystemOrigin {
-                        point: candidate.0,
-                        generation: candidate.1,
-                        start: prefix,
-                        end: candidate.2,
-                        extended: false,
-                    }));
-                }
-                Ok((|| {
-                    let stamp = View::u32_le_at(record, prefix + cs_pt::SOURCE_STAMP)?;
-                    if stamp == 0 || stamp == u32::MAX {
-                        return None;
-                    }
-                    let (object, generation, origin_offset, record_len, extended) = if record
-                        .get(prefix + cs_pt::ZERO_SELECTOR..prefix + cs_pt::ONE_SELECTOR)
-                        == Some(&[0; 2])
-                        && record
-                            .get(prefix + cs_pt::ONE_SELECTOR..prefix + cs_pt::ZERO_BEFORE_OBJECT)
-                            == Some(&1u16.to_le_bytes())
-                        && record.get(prefix + cs_pt::ZERO_BEFORE_OBJECT..prefix + cs_pt::OBJECT_ID)
-                            == Some(&[0; 6])
-                        && record.get(prefix + cs_pt::ZERO_BEFORE_HANDLES..prefix + cs_pt::HANDLES)
-                            == Some(&[0; 12])
-                        && record
-                            .get(prefix + cs_pt::HANDLES..prefix + cs_pt::ZERO_BEFORE_GENERATION)
-                            == Some(HANDLES)
-                        && record
-                            .get(prefix + cs_pt::ZERO_BEFORE_GENERATION..prefix + cs_pt::GENERATION)
-                            == Some(&[0; 4])
-                        && record.get(prefix + cs_pt::ZERO_BEFORE_ORIGIN..prefix + cs_pt::ORIGIN)
-                            == Some(&[0; 8])
-                    {
-                        (
-                            View::u32_le_at(record, prefix + cs_pt::OBJECT_ID)?,
-                            View::u32_le_at(record, prefix + cs_pt::GENERATION)?,
-                            cs_pt::ORIGIN,
-                            cs_pt::LEN,
-                            false,
-                        )
-                    } else if record
-                        .get(prefix + cs_ext::SENTINEL..prefix + cs_ext::ZERO_BEFORE_COUNT)
-                        == Some(&[0xff; 4])
-                        && record.get(
-                            prefix + cs_ext::ZERO_BEFORE_COUNT..prefix + cs_ext::REFERENCE_COUNT,
-                        ) == Some(&[0; 4])
-                        && record.get(prefix + cs_ext::ONE..prefix + cs_ext::ZERO_BEFORE_OBJECT)
-                            == Some(&1u32.to_le_bytes())
-                        && record
-                            .get(prefix + cs_ext::ZERO_BEFORE_OBJECT..prefix + cs_ext::OBJECT_ID)
-                            == Some(&[0; 4])
-                        && record
-                            .get(prefix + cs_ext::ZERO_BEFORE_HANDLES..prefix + cs_ext::HANDLES)
-                            == Some(&[0; 12])
-                        && record
-                            .get(prefix + cs_ext::HANDLES..prefix + cs_ext::ZERO_BEFORE_GENERATION)
-                            == Some(HANDLES)
-                        && record.get(
-                            prefix + cs_ext::ZERO_BEFORE_GENERATION..prefix + cs_ext::GENERATION,
-                        ) == Some(&[0; 4])
-                        && record.get(prefix + cs_ext::ZERO_BEFORE_ORIGIN..prefix + cs_ext::ORIGIN)
-                            == Some(&[0; 8])
-                    {
-                        let reference = View::u32_le_at(record, prefix + cs_ext::REFERENCE_ID)?;
-                        let count = View::u32_le_at(record, prefix + cs_ext::REFERENCE_COUNT)?;
-                        if matches!(reference, 0 | u32::MAX) || matches!(count, 0 | u32::MAX) {
-                            return None;
-                        }
-                        (
-                            View::u32_le_at(record, prefix + cs_ext::OBJECT_ID)?,
-                            View::u32_le_at(record, prefix + cs_ext::GENERATION)?,
-                            cs_ext::ORIGIN,
-                            cs_ext::LEN,
-                            true,
-                        )
-                    } else {
-                        return None;
-                    };
-                    if object == 0 || generation == 0 || generation == u32::MAX {
-                        return None;
-                    }
-                    Some(CoordinateSystemOrigin {
-                        point: stored::point(record, prefix + origin_offset)?,
-                        generation,
-                        start: prefix,
-                        end: prefix.checked_add(record_len)?,
-                        extended,
-                    })
-                })())
-            },
-        )
-        .filter_map(Result::transpose)
+                (
+                    View::u32_le_at(record, prefix + cs_ext::OBJECT_ID)?,
+                    View::u32_le_at(record, prefix + cs_ext::GENERATION)?,
+                    cs_ext::ORIGIN,
+                    cs_ext::LEN,
+                    true,
+                )
+            } else {
+                return None;
+            };
+            if object == 0 || generation == 0 || generation == u32::MAX {
+                return None;
+            }
+            Some(CoordinateSystemOrigin {
+                point: stored::point(record, prefix + origin_offset)?,
+                generation,
+                start: prefix,
+                end: prefix.checked_add(record_len)?,
+                extended,
+            })
+        })
 }
 
-fn coordinate_system_two_point_frame(
-    ctx: &DecodeContext<'_>,
-    record: &[u8],
-) -> Result<Option<(Point3, Vector3, Vector3, Vector3)>, CodecError> {
-    let mut origins = coordinate_system_origins(ctx, record);
-    let (Some(origin), Some(axis_point)) =
-        (origins.next().transpose()?, origins.next().transpose()?)
-    else {
-        return Ok(None);
-    };
-    if origins.next().transpose()?.is_some() {
-        return Ok(None);
+fn coordinate_system_two_point_frame(record: &[u8]) -> Option<(Point3, Vector3, Vector3, Vector3)> {
+    let mut origins = coordinate_system_origins(record);
+    let (origin, axis_point) = (origins.next()?, origins.next()?);
+    if origins.next().is_some() {
+        return None;
     }
-    Ok((|| {
-        if !origin.extended || !axis_point.extended || origin.generation != axis_point.generation {
-            return None;
-        }
-        let separator = record.get(origin.end..axis_point.start)?;
-        if separator.len() != two_pt_sep::LEN
-            || separator.get(two_pt_sep::SELECTORS..two_pt_sep::FIRST_TOKEN)? != [2, 0, 1, 0, 0, 0]
-            || separator.get(two_pt_sep::ONE..two_pt_sep::FINAL_TOKENS)? != [1, 0]
-            || [
-                two_pt_sep::FIRST_TOKEN,
-                two_pt_sep::FINAL_TOKENS,
-                two_pt_sep::FINAL_TOKENS + 2,
-            ]
-            .into_iter()
-            .any(|offset| separator.get(offset..offset + 2) == Some(&[0, 0]))
-        {
-            return None;
-        }
-        let tail = record.get(axis_point.end..)?;
-        if tail.len() != two_pt_tail::LEN
-            || tail.get(two_pt_tail::SEPARATOR) != Some(&0)
-            || tail.get(two_pt_tail::ZERO_BEFORE_ORIGIN..two_pt_tail::ORIGIN)? != [0; 3]
-            || tail.get(two_pt_tail::TERMINAL_TOKEN..two_pt_tail::LEN) == Some(&[0, 0])
-        {
-            return None;
-        }
-        let cached_origin = stored::point(tail, two_pt_tail::ORIGIN)?;
-        if reference_point_key(&cached_origin) != reference_point_key(&origin.point)
-            || (finite_f64(tail, two_pt_tail::ORIGIN_YZ)? * NATIVE_TO_IR + 0.0).to_bits()
-                != (origin.point.y + 0.0).to_bits()
-            || (finite_f64(tail, two_pt_tail::ORIGIN_YZ + 8)? * NATIVE_TO_IR + 0.0).to_bits()
-                != (origin.point.z + 0.0).to_bits()
-        {
-            return None;
-        }
-        let x_axis = stored::vector(tail, two_pt_tail::X_DIRECTION)?;
-        let repeated = stored::vector(tail, two_pt_tail::REPEATED_X_DIRECTION)?;
-        if (x_axis.dot(x_axis) - 1.0).abs()
-            > EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_TWO_POINT_FRAME_E9
-            || x_axis != repeated
-        {
-            return None;
-        }
-        let y_source = axis_point.point.vector_from(origin.point);
-        orthonormal_frame(origin.point, x_axis, y_source)
-    })())
+    if !origin.extended || !axis_point.extended || origin.generation != axis_point.generation {
+        return None;
+    }
+    let separator = record.get(origin.end..axis_point.start)?;
+    if separator.len() != two_pt_sep::LEN
+        || separator.get(two_pt_sep::SELECTORS..two_pt_sep::FIRST_TOKEN)? != [2, 0, 1, 0, 0, 0]
+        || separator.get(two_pt_sep::ONE..two_pt_sep::FINAL_TOKENS)? != [1, 0]
+        || [
+            two_pt_sep::FIRST_TOKEN,
+            two_pt_sep::FINAL_TOKENS,
+            two_pt_sep::FINAL_TOKENS + 2,
+        ]
+        .into_iter()
+        .any(|offset| separator.get(offset..offset + 2) == Some(&[0, 0]))
+    {
+        return None;
+    }
+    let tail = record.get(axis_point.end..)?;
+    if tail.len() != two_pt_tail::LEN
+        || tail.get(two_pt_tail::SEPARATOR) != Some(&0)
+        || tail.get(two_pt_tail::ZERO_BEFORE_ORIGIN..two_pt_tail::ORIGIN)? != [0; 3]
+        || tail.get(two_pt_tail::TERMINAL_TOKEN..two_pt_tail::LEN) == Some(&[0, 0])
+    {
+        return None;
+    }
+    let cached_origin = stored::point(tail, two_pt_tail::ORIGIN)?;
+    if reference_point_key(&cached_origin) != reference_point_key(&origin.point)
+        || (finite_f64(tail, two_pt_tail::ORIGIN_YZ)? * NATIVE_TO_IR + 0.0).to_bits()
+            != (origin.point.y + 0.0).to_bits()
+        || (finite_f64(tail, two_pt_tail::ORIGIN_YZ + 8)? * NATIVE_TO_IR + 0.0).to_bits()
+            != (origin.point.z + 0.0).to_bits()
+    {
+        return None;
+    }
+    let x_axis = stored::vector(tail, two_pt_tail::X_DIRECTION)?;
+    let repeated = stored::vector(tail, two_pt_tail::REPEATED_X_DIRECTION)?;
+    if (x_axis.dot(x_axis) - 1.0).abs()
+        > EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_TWO_POINT_FRAME_E9
+        || x_axis != repeated
+    {
+        return None;
+    }
+    let y_source = axis_point.point.vector_from(origin.point);
+    orthonormal_frame(origin.point, x_axis, y_source)
 }
 
 fn coordinate_system_component_path_origin(
-    ctx: &DecodeContext<'_>,
     record: &[u8],
     prefix: usize,
-) -> Result<Option<(Point3, u32, usize)>, CodecError> {
+) -> Option<(Point3, u32, usize)> {
     const HANDLES: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
     const NULL_SLOT: &[u8] = &[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
-    let marker = (|| {
-        let marker = prefix.checked_add(cs_path_pre::COMPONENT_MARKER)?;
-        if record.get(prefix + cs_path_pre::SENTINEL..prefix + cs_path_pre::PATH_ENTRY_COUNT)?
-            != [0xff; 7]
-        {
-            return None;
-        }
-        Some(marker)
-    })();
-    let Some(marker) = marker else {
-        return Ok(None);
+    let marker = prefix.checked_add(cs_path_pre::COMPONENT_MARKER)?;
+    if record.get(prefix + cs_path_pre::SENTINEL..prefix + cs_path_pre::PATH_ENTRY_COUNT)?
+        != [0xff; 7]
+    {
+        return None;
+    }
+    let path_end = compact_component_path_end_at(record, marker)?;
+    let trailer = if record.get(path_end..path_end + NULL_SLOT.len()) == Some(NULL_SLOT) {
+        path_end + NULL_SLOT.len()
+    } else {
+        path_end
     };
-    let Some(path_end) = compact_component_path_end_at(ctx, record, marker)? else {
-        return Ok(None);
-    };
-    Ok((|| {
-        let trailer = if record.get(path_end..path_end + NULL_SLOT.len()) == Some(NULL_SLOT) {
-            path_end + NULL_SLOT.len()
-        } else {
-            path_end
-        };
-        if record.get(trailer..trailer + cs_path_suf::ONE)? != [0; 14]
-            || record.get(trailer + cs_path_suf::ONE..trailer + cs_path_suf::ZERO_BEFORE_OBJECT)?
-                != 1u32.to_le_bytes()
-            || record
-                .get(trailer + cs_path_suf::ZERO_BEFORE_OBJECT..trailer + cs_path_suf::OBJECT_ID)?
-                != [0; 4]
-            || record
-                .get(trailer + cs_path_suf::ZERO_BEFORE_HANDLES..trailer + cs_path_suf::HANDLES)?
-                != [0; 12]
-        {
-            return None;
-        }
-        let object = View::u32_le_at(record, trailer + cs_path_suf::OBJECT_ID)?;
-        let handles = trailer.checked_add(cs_path_suf::HANDLES)?;
-        if matches!(object, 0 | u32::MAX)
-            || record.get(handles..handles + 8)? != HANDLES
-            || record.get(
-                trailer + cs_path_suf::ZERO_BEFORE_GENERATION..trailer + cs_path_suf::GENERATION,
-            )? != [0; 4]
-            || record
-                .get(trailer + cs_path_suf::ZERO_BEFORE_ORIGIN..trailer + cs_path_suf::ORIGIN)?
-                != [0; 8]
-        {
-            return None;
-        }
-        let generation = View::u32_le_at(record, trailer + cs_path_suf::GENERATION)?;
-        if matches!(generation, 0 | u32::MAX) {
-            return None;
-        }
-        Some((
-            stored::point(record, trailer + cs_path_suf::ORIGIN)?,
-            generation,
-            trailer.checked_add(cs_path_suf::LEN)?,
-        ))
-    })())
+    if record.get(trailer..trailer + cs_path_suf::ONE)? != [0; 14]
+        || record.get(trailer + cs_path_suf::ONE..trailer + cs_path_suf::ZERO_BEFORE_OBJECT)?
+            != 1u32.to_le_bytes()
+        || record
+            .get(trailer + cs_path_suf::ZERO_BEFORE_OBJECT..trailer + cs_path_suf::OBJECT_ID)?
+            != [0; 4]
+        || record.get(trailer + cs_path_suf::ZERO_BEFORE_HANDLES..trailer + cs_path_suf::HANDLES)?
+            != [0; 12]
+    {
+        return None;
+    }
+    let object = View::u32_le_at(record, trailer + cs_path_suf::OBJECT_ID)?;
+    let handles = trailer.checked_add(cs_path_suf::HANDLES)?;
+    if matches!(object, 0 | u32::MAX)
+        || record.get(handles..handles + 8)? != HANDLES
+        || record
+            .get(trailer + cs_path_suf::ZERO_BEFORE_GENERATION..trailer + cs_path_suf::GENERATION)?
+            != [0; 4]
+        || record.get(trailer + cs_path_suf::ZERO_BEFORE_ORIGIN..trailer + cs_path_suf::ORIGIN)?
+            != [0; 8]
+    {
+        return None;
+    }
+    let generation = View::u32_le_at(record, trailer + cs_path_suf::GENERATION)?;
+    if matches!(generation, 0 | u32::MAX) {
+        return None;
+    }
+    Some((
+        stored::point(record, trailer + cs_path_suf::ORIGIN)?,
+        generation,
+        trailer.checked_add(cs_path_suf::LEN)?,
+    ))
 }
 
 fn coordinate_system_line_axes(
@@ -1867,7 +1749,7 @@ pub(super) fn reference_axes(
     lanes: &[FeatureInputLane],
     planes: &HashMap<(usize, u32), PlaneFrame>,
     votes: &mut StreamVotes,
-) -> Result<HashMap<String, Axis>, CodecError> {
+) -> HashMap<String, Axis> {
     let mut known_sources = HashSet::new();
     for source in histories
         .iter()
@@ -1886,9 +1768,7 @@ pub(super) fn reference_axes(
         votes,
         is_axis,
         |lane, objects, feature| {
-            let Some(Range { start, end }) = objects.span(feature) else {
-                return Ok(None);
-            };
+            let Range { start, end } = objects.span(feature)?;
             let bytes = &lane.native_payload[start..end];
             let mut axis_data_classes = Vec::new();
             for class in &lane.classes {
@@ -1926,19 +1806,19 @@ pub(super) fn reference_axes(
                 _ if axis_data_classes.is_empty() => explicit_reference_axis_frame(bytes),
                 [frame] => Some(*frame),
                 _ if line_axes_only => explicit_reference_axis_frame(bytes),
-                _ => return Ok(None),
+                _ => return None,
             };
             let planes = match explicit_frame {
                 Some(_) => None,
                 None => plane_intersection_axis_sources(bytes, &known_sources),
             };
             let read = explicit_frame.is_some() || planes.is_some();
-            Ok(read.then_some(Some(Axis {
+            read.then_some(Some(Axis {
                 line: explicit_frame,
                 planes,
-            })))
+            }))
         },
-    )?;
+    );
 
     let triads = histories
         .iter()
@@ -1991,7 +1871,7 @@ pub(super) fn reference_axes(
             .filter(|(_, direction)| valid_direction(*direction));
         axis.line.is_some() || axis.planes.is_some()
     });
-    Ok(axes)
+    axes
 }
 
 fn complete_reference_axis_triad(
