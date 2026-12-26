@@ -756,7 +756,7 @@ fn recorded_outer_owner(
         ]
         .into_iter()
         .collect(),
-        native: Default::default(),
+        native: crate::loss::named_records::NamedRecords::default(),
     };
     let root = RootComponent {
         record: 3,

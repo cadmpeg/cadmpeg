@@ -299,7 +299,7 @@ fn project_with_tables(
         token,
         OperationTables {
             poses,
-            native: Default::default(),
+            native: crate::loss::named_records::NamedRecords::default(),
         },
         components,
         &ir,

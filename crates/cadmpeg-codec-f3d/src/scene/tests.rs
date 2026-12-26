@@ -172,9 +172,9 @@ fn scene_binding_is_exact_and_preserves_all_three_states() {
     assert!(losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::SceneOverrideAmbiguous.kind()));
-    assert_eq!(rows[0].id, "f3d:test:pose#0");
-    assert_eq!(rows[2].id, "f3d:test:pose#2");
-    assert_eq!(rows[3].id, "f3d:test:pose#3");
+    assert!(losses
+        .iter()
+        .any(|loss| loss.message.starts_with("2 display override")));
     assert_eq!(ir.model.occurrences, unchanged);
     for binding in [SceneBinding::Ambiguous {}, SceneBinding::Unbound {}] {
         assert!(json::to_value(binding).unwrap().get("occurrence").is_none());
@@ -351,7 +351,6 @@ fn scene_rows_inside_an_unread_document_have_their_own_loss() {
     ));
     let (rows, mut losses) = decode(&world);
     assert_eq!(rows.len(), 6);
-    let original_ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
     ir.native
         .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(&ctx, "display_poses", &rows)
@@ -375,14 +374,12 @@ fn scene_rows_inside_an_unread_document_have_their_own_loss() {
         .all(|row| row.binding == SceneBinding::Unbound {}));
     assert_eq!(losses.len(), 2);
     assert_eq!(losses[0].code, F3dLossCode::SceneOverrideUnbound.kind());
+    assert!(losses[0].message.starts_with("4 display override"));
     assert_eq!(
         losses[1].code,
         F3dLossCode::SceneOverrideDocumentUnread.kind()
     );
-    assert_eq!(
-        rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>(),
-        original_ids
-    );
+    assert!(losses[1].message.starts_with("2 display override"));
 }
 
 #[test]
