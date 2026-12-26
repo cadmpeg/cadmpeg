@@ -3,6 +3,7 @@
 
 use super::fast_map::FastMap;
 use super::{AsmHistoricalRelation, AsmHistoricalRow, SharedVec, SharedVecIter};
+use std::sync::OnceLock;
 
 struct RankBlock {
     first: usize,
@@ -132,17 +133,11 @@ pub struct KeyedRows<'a, T> {
 
 impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
     pub fn new(rows: &'a SharedVec<T>) -> Self {
-        let sorted = rows.in_key_order();
         let mut source: RowSource<'a, T> = rows.into();
         source.materialize_refs();
-        let order = (!sorted).then(|| {
-            let mut order = (0..source.len()).collect::<Vec<_>>();
-            order.sort_by_key(|&row| source.get(row).key());
-            order
-        });
         Self {
             rows: source,
-            order,
+            order: key_order(rows),
             blocks: Vec::new(),
         }
     }
@@ -279,6 +274,43 @@ impl<'a> KeyedRows<'a, AsmHistoricalRelation> {
     }
 }
 
+/// The places of `rows` by key, rows of one key in table order. `None` where
+/// the table has that order.
+fn key_order<T: AsmHistoricalRow>(rows: &SharedVec<T>) -> Option<Vec<usize>> {
+    (!rows.in_key_order()).then(|| {
+        let mut order: Vec<usize> = (0..rows.len()).collect();
+        order.sort_by_key(|&index| rows[index].key());
+        order
+    })
+}
+
+/// The rows of a table that a cache owns, which it sorts at the first lookup.
+pub struct LazyKeyedRows<T> {
+    rows: SharedVec<T>,
+    order: OnceLock<Option<Vec<usize>>>,
+}
+
+impl<T: AsmHistoricalRow> LazyKeyedRows<T> {
+    pub fn new(rows: &SharedVec<T>) -> Self {
+        Self {
+            rows: rows.clone(),
+            order: OnceLock::new(),
+        }
+    }
+
+    pub fn sole(&self, key: i64) -> Option<&T> {
+        let order = self.order.get_or_init(|| key_order(&self.rows)).as_deref();
+        let at = |rank: usize| &self.rows[order.map_or(rank, |order| order[rank])];
+        let after = match order {
+            Some(order) => order.partition_point(|&row| self.rows[row].key() <= key),
+            None => self.rows.partition_point(|row| row.key() <= key),
+        };
+        let rank = after.checked_sub(1)?;
+        let repeated = rank > 0 && at(rank - 1).key() == key;
+        (at(rank).key() == key && !repeated).then(|| at(rank))
+    }
+}
+
 pub fn unique_rows<K: Eq + std::hash::Hash, V>(
     rows: impl IntoIterator<Item = (K, V)>,
 ) -> FastMap<K, Option<V>> {
@@ -299,7 +331,7 @@ pub fn sized_unique_rows<K: Eq + std::hash::Hash, V>(
 
 #[cfg(test)]
 mod tests {
-    use super::{KeyedRows, Several};
+    use super::{KeyedRows, LazyKeyedRows, Several};
     use crate::history_records::{AsmHistoricalCarrierBinding, SharedVec};
 
     fn binding(entity: i64) -> AsmHistoricalCarrierBinding {
@@ -372,6 +404,18 @@ mod tests {
                 [101, 102]
             );
             assert_eq!(rows.each(12).count(), 0);
+        }
+    }
+
+    #[test]
+    fn a_table_that_a_cache_owns_gives_the_sole_rows_of_the_borrowed_one() {
+        let ordered: SharedVec<_> = [3, 5, 5, 8, 9, 9, 9, 12].map(binding).into_iter().collect();
+        let unordered: SharedVec<_> = [9, 5, 12, 9, 3, 8, 5, 9].map(binding).into_iter().collect();
+        for table in [&ordered, &unordered, &SharedVec::default()] {
+            let (owned, borrowed) = (LazyKeyedRows::new(table), KeyedRows::new(table));
+            for key in 2..=13 {
+                assert_eq!(owned.sole(key), borrowed.sole(key), "{key}");
+            }
         }
     }
 

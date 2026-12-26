@@ -2,7 +2,7 @@
 //! The edges and the vertex positions on the boundary of a face in a
 //! historical state.
 
-use super::keyed_rows::KeyedRows;
+use super::keyed_rows::{KeyedRows, LazyKeyedRows, Several};
 use super::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPoint,
     AsmHistoricalRelation, AsmHistoricalTopology,
@@ -24,6 +24,24 @@ impl<'a> FaceBoundaries<'a> {
         }
     }
 
+    pub fn face_loops(&self, face: i64) -> Result<Option<&'a [i64]>, Several> {
+        Ok(self
+            .face_loops
+            .at_most_one(face)?
+            .map(|relation| relation.member_refs.as_slice()))
+    }
+
+    pub fn loop_coedges(&self, loop_id: i64) -> Result<Option<&'a [i64]>, Several> {
+        Ok(self
+            .loop_coedges
+            .at_most_one(loop_id)?
+            .map(|relation| relation.member_refs.as_slice()))
+    }
+
+    pub fn coedge(&self, coedge: i64) -> Result<Option<&'a AsmHistoricalCoedge>, Several> {
+        self.coedges.at_most_one(coedge)
+    }
+
     pub fn stated_edges(&self, face: i64) -> impl Iterator<Item = i64> + '_ {
         self.face_loops
             .members(face)
@@ -34,13 +52,65 @@ impl<'a> FaceBoundaries<'a> {
             .map(|coedge| coedge.edge)
     }
 
-    pub fn visit_complete_edges(&self, face: i64, mut visit: impl FnMut(i64)) -> Option<()> {
-        for &loop_ in &self.face_loops.sole(face)?.member_refs {
-            for &coedge in &self.loop_coedges.sole(loop_)?.member_refs {
-                visit(self.coedges.sole(coedge)?.edge);
-            }
+    pub fn visit_complete_edges(
+        &self,
+        face: i64,
+        visit: impl FnMut(i64) -> Option<()>,
+    ) -> Option<()> {
+        visit_sole_edges(
+            face,
+            |face| self.face_loops.sole(face),
+            |loop_| self.loop_coedges.sole(loop_),
+            |coedge| self.coedges.sole(coedge),
+            visit,
+        )
+    }
+}
+
+/// Visit the edges of a face whose loops and coedges have one row each.
+fn visit_sole_edges<'t>(
+    face: i64,
+    loops_of: impl Fn(i64) -> Option<&'t AsmHistoricalRelation>,
+    coedges_of: impl Fn(i64) -> Option<&'t AsmHistoricalRelation>,
+    coedge_of: impl Fn(i64) -> Option<&'t AsmHistoricalCoedge>,
+    mut visit: impl FnMut(i64) -> Option<()>,
+) -> Option<()> {
+    for &loop_ in &loops_of(face)?.member_refs {
+        for &coedge in &coedges_of(loop_)?.member_refs {
+            visit(coedge_of(coedge)?.edge)?;
         }
-        Some(())
+    }
+    Some(())
+}
+
+/// Owned, lazily sorted face boundary index for cached topology snapshots.
+pub struct LazyFaceBoundaries {
+    face_loops: LazyKeyedRows<AsmHistoricalRelation>,
+    loop_coedges: LazyKeyedRows<AsmHistoricalRelation>,
+    coedges: LazyKeyedRows<AsmHistoricalCoedge>,
+}
+
+impl LazyFaceBoundaries {
+    pub fn new(topology: &AsmHistoricalTopology) -> Self {
+        Self {
+            face_loops: LazyKeyedRows::new(&topology.face_loops),
+            loop_coedges: LazyKeyedRows::new(&topology.loop_coedges),
+            coedges: LazyKeyedRows::new(&topology.coedge_topology),
+        }
+    }
+
+    pub fn visit_complete_edges(
+        &self,
+        face: i64,
+        visit: impl FnMut(i64) -> Option<()>,
+    ) -> Option<()> {
+        visit_sole_edges(
+            face,
+            |face| self.face_loops.sole(face),
+            |loop_| self.loop_coedges.sole(loop_),
+            |coedge| self.coedges.sole(coedge),
+            visit,
+        )
     }
 }
 
@@ -61,6 +131,26 @@ impl<'a> FacePoints<'a> {
         }
     }
 
+    pub const fn boundaries(&self) -> &FaceBoundaries<'a> {
+        &self.boundaries
+    }
+
+    pub fn edge_vertices(&self, edge: i64) -> Result<Option<&'a AsmHistoricalEdge>, Several> {
+        self.edges.at_most_one(edge)
+    }
+
+    pub fn sole_vertex_point(&self, vertex: i64) -> Option<i64> {
+        Some(self.vertex_points.sole(vertex)?.carrier)
+    }
+
+    pub fn sole_point_position(&self, point: i64) -> Option<Point3> {
+        Some(self.positions.sole(point)?.position)
+    }
+
+    pub fn sole_vertex_position(&self, vertex: i64) -> Option<Point3> {
+        self.sole_point_position(self.sole_vertex_point(vertex)?)
+    }
+
     pub fn stated(&self, face: i64) -> Vec<Point3> {
         let mut points = Vec::new();
         self.visit_edges(face, |edge| {
@@ -78,11 +168,11 @@ impl<'a> FacePoints<'a> {
     pub fn complete(&self, face: i64) -> Option<Vec<Point3>> {
         let mut points = Vec::new();
         let mut closed_edges_only = true;
-        self.visit_edges(face, |edge| {
-            let edge = self.edges.first(edge?)?;
+        self.boundaries.visit_complete_edges(face, |edge| {
+            let edge = self.edges.sole(edge)?;
             closed_edges_only &= edge.start_vertex == edge.end_vertex;
             for vertex in ends(edge) {
-                push_distinct(&mut points, self.position(vertex)?);
+                push_distinct(&mut points, self.sole_vertex_position(vertex)?);
             }
             Some(())
         })?;

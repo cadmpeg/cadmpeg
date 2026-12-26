@@ -285,6 +285,9 @@ fn solid_box_topology(
     };
     AsmHistoricalTopology {
         bodies: vec![body].into(),
+        regions: vec![2].into(),
+        shells: vec![3].into(),
+        faces: vec![4].into(),
         body_regions: vec![AsmHistoricalRelation {
             owner_ref: body,
             member_refs: vec![2],
@@ -370,10 +373,16 @@ fn is_solid_historical_body_single_face_solid_and_sheet_closure() {
 
     let closed_solid =
         solid_box_topology(1, Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 1.0, 1.0));
-    assert!(super::super::historical_index::HistoricalBodyIndex::new(&closed_solid).is_solid(1));
+    assert_eq!(
+        super::super::body_index::CompleteBodyIndex::new(&closed_solid).complete_solid_kind(1),
+        Some(cadmpeg_ir::topology::BodyKind::Solid)
+    );
 
     let open_sheet = AsmHistoricalTopology {
         bodies: vec![1].into(),
+        regions: vec![2].into(),
+        shells: vec![3].into(),
+        faces: vec![4, 5].into(),
         body_regions: vec![AsmHistoricalRelation {
             owner_ref: 1,
             member_refs: vec![2],
@@ -410,7 +419,10 @@ fn is_solid_historical_body_single_face_solid_and_sheet_closure() {
         .into(),
         ..AsmHistoricalTopology::default()
     };
-    assert!(!super::super::historical_index::HistoricalBodyIndex::new(&open_sheet).is_solid(1));
+    assert_ne!(
+        super::super::body_index::CompleteBodyIndex::new(&open_sheet).complete_solid_kind(1),
+        Some(cadmpeg_ir::topology::BodyKind::Solid)
+    );
 }
 
 #[test]
@@ -499,4 +511,218 @@ fn base_feature_output_blob_selects_its_complete_output_chain() {
         note.code == crate::loss::F3dLossCode::FeatureOutputStateChainUnbound.kind()
     }));
     assert_eq!(feature.outputs, [body.id]);
+}
+
+#[test]
+fn combine_deletes_solid_rejects_duplicate_and_shared_owner_relations() {
+    use cadmpeg_f3d_native::history_records::{
+        AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
+    };
+    use std::collections::HashMap;
+
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    let valid_before = AsmHistoricalTopology {
+        bodies: vec![7].into(),
+        regions: vec![8].into(),
+        shells: vec![9].into(),
+        faces: vec![10].into(),
+        loops: vec![11].into(),
+        coedges: vec![12, 13].into(),
+        edges: vec![14].into(),
+        body_regions: vec![relation(7, vec![8])].into(),
+        region_shells: vec![relation(8, vec![9])].into(),
+        shell_faces: vec![relation(9, vec![10])].into(),
+        face_loops: vec![relation(10, vec![11])].into(),
+        loop_coedges: vec![relation(11, vec![12, 13])].into(),
+        coedge_topology: vec![
+            AsmHistoricalCoedge {
+                coedge: 12,
+                owner_loop: 11,
+                edge: 14,
+                next: 13,
+                previous: 13,
+                radial_next: 13,
+            },
+            AsmHistoricalCoedge {
+                coedge: 13,
+                owner_loop: 11,
+                edge: 14,
+                next: 12,
+                previous: 12,
+                radial_next: 12,
+            },
+        ]
+        .into(),
+        ..Default::default()
+    };
+    let scope = scope_between(1, 0);
+    let build_history = |before: AsmHistoricalTopology| {
+        crate::test_support::history::history(
+            "f3d:asm-history#1".into(),
+            0,
+            None,
+            false,
+            vec![
+                state(1, 1, Some(0), AsmHistoricalTopology::default()),
+                state(0, 0, None, before),
+            ],
+        )
+    };
+    let check_history = |history| {
+        super::super::feature_outputs::combine_deletes_solid(&scope, &[history], &HashMap::new())
+    };
+    let valid_history = build_history(valid_before.clone());
+    assert_eq!(check_history(valid_history.clone()), Some(true));
+
+    let mut dup_history = valid_history;
+    dup_history.states_mut()[1]
+        .transition
+        .as_mut()
+        .unwrap()
+        .rows
+        .shell_faces
+        .set
+        .push(relation(9, vec![10]));
+    assert_eq!(check_history(dup_history), None);
+
+    let mut shared_face = valid_before;
+    shared_face.shells.push(99);
+    shared_face.shell_faces.push(relation(99, vec![10]));
+    assert_eq!(check_history(build_history(shared_face)), None);
+}
+
+#[test]
+fn combine_deletes_solid_admits_loopless_closed_sphere_solid() {
+    use cadmpeg_f3d_native::history_records::{
+        AsmHistoricalCarrierBinding, AsmHistoricalRelation, AsmHistoricalSurfaceRadius,
+        AsmHistoricalTopology,
+    };
+    use std::collections::HashMap;
+
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    let sphere_before = AsmHistoricalTopology {
+        bodies: vec![7].into(),
+        regions: vec![8].into(),
+        shells: vec![9].into(),
+        faces: vec![10].into(),
+        surfaces: vec![20].into(),
+        body_regions: vec![relation(7, vec![8])].into(),
+        region_shells: vec![relation(8, vec![9])].into(),
+        shell_faces: vec![relation(9, vec![10])].into(),
+        face_loops: vec![relation(10, Vec::new())].into(),
+        face_surfaces: vec![AsmHistoricalCarrierBinding {
+            entity: 10,
+            carrier: 20,
+        }]
+        .into(),
+        surface_radii: vec![AsmHistoricalSurfaceRadius {
+            surface: 20,
+            radius: 5.0,
+        }]
+        .into(),
+        ..Default::default()
+    };
+    let scope = scope_between(1, 0);
+    let history = crate::test_support::history::history(
+        "f3d:asm-history#1".into(),
+        0,
+        None,
+        false,
+        vec![
+            state(1, 1, Some(0), AsmHistoricalTopology::default()),
+            state(0, 0, None, sphere_before),
+        ],
+    );
+    assert_eq!(
+        super::super::feature_outputs::combine_deletes_solid(&scope, &[history], &HashMap::new()),
+        Some(true)
+    );
+}
+
+#[test]
+fn combine_deletes_solid_rejects_three_use_edge_and_missing_coedge() {
+    use cadmpeg_f3d_native::history_records::{
+        AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
+    };
+    use std::collections::HashMap;
+
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    let three_use = AsmHistoricalTopology {
+        bodies: vec![7].into(),
+        regions: vec![8].into(),
+        shells: vec![9].into(),
+        faces: vec![10].into(),
+        loops: vec![11].into(),
+        coedges: vec![12, 13, 15].into(),
+        edges: vec![14].into(),
+        body_regions: vec![relation(7, vec![8])].into(),
+        region_shells: vec![relation(8, vec![9])].into(),
+        shell_faces: vec![relation(9, vec![10])].into(),
+        face_loops: vec![relation(10, vec![11])].into(),
+        loop_coedges: vec![relation(11, vec![12, 13, 15])].into(),
+        coedge_topology: vec![
+            AsmHistoricalCoedge {
+                coedge: 12,
+                owner_loop: 11,
+                edge: 14,
+                next: 13,
+                previous: 15,
+                radial_next: 13,
+            },
+            AsmHistoricalCoedge {
+                coedge: 13,
+                owner_loop: 11,
+                edge: 14,
+                next: 15,
+                previous: 12,
+                radial_next: 15,
+            },
+            AsmHistoricalCoedge {
+                coedge: 15,
+                owner_loop: 11,
+                edge: 14,
+                next: 12,
+                previous: 13,
+                radial_next: 12,
+            },
+        ]
+        .into(),
+        ..Default::default()
+    };
+    let scope = scope_between(1, 0);
+    let check = |before: AsmHistoricalTopology| {
+        let history = crate::test_support::history::history(
+            "f3d:asm-history#1".into(),
+            0,
+            None,
+            false,
+            vec![
+                state(1, 1, Some(0), AsmHistoricalTopology::default()),
+                state(0, 0, None, before),
+            ],
+        );
+        super::super::feature_outputs::combine_deletes_solid(&scope, &[history], &HashMap::new())
+    };
+    assert_eq!(check(three_use.clone()), Some(false));
+
+    let mut touching = three_use.clone();
+    touching.coedges = vec![12, 13, 15, 16].into();
+    touching.loop_coedges = vec![relation(11, vec![12, 13, 15, 16])].into();
+    let mut fourth = touching.coedge_topology[2].clone();
+    fourth.coedge = 16;
+    touching.coedge_topology.push(fourth);
+    assert_eq!(check(touching), Some(true));
+
+    let mut missing_coedge = three_use;
+    missing_coedge.coedge_topology.pop();
+    assert_eq!(check(missing_coedge), None);
 }

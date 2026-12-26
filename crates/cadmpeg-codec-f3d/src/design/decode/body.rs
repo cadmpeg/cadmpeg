@@ -1736,10 +1736,9 @@ struct ScannedBrowserNodeIdentity {
 
 fn scan_browser_node_identities(bytes: &[u8]) -> Vec<ScannedBrowserNodeIdentity> {
     const GUID_CHARS_U32: u32 = 36;
-    const MIN_BROWSER_NODE_LEN: usize = 4 + 36 * 2 + 2 + 11;
     let mut out = Vec::new();
     let mut at = 0usize;
-    while at + MIN_BROWSER_NODE_LEN <= bytes.len() {
+    while at + 4 + 36 * 2 + 2 + 11 <= bytes.len() {
         if View::u32_le_at(bytes, at) == Some(GUID_CHARS_U32) {
             if let Some(payload) = super::presentation::parse_browser_node_from_guid(bytes, at) {
                 out.push(ScannedBrowserNodeIdentity {

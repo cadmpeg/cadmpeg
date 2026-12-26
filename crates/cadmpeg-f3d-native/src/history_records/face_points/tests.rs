@@ -258,3 +258,109 @@ fn the_points_of_a_face_do_not_depend_on_the_order_of_the_tables() {
         topology.point_positions.reverse();
     }
 }
+
+#[test]
+fn historical_face_points_complete_rejects_duplicate_keys() {
+    use crate::history_records::{
+        AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPoint,
+        AsmHistoricalRelation, AsmHistoricalTopology,
+    };
+
+    let base = AsmHistoricalTopology {
+        faces: vec![10].into(),
+        loops: vec![11].into(),
+        coedges: vec![12].into(),
+        edges: vec![20].into(),
+        vertices: vec![30].into(),
+        points: vec![40].into(),
+        face_loops: vec![AsmHistoricalRelation {
+            owner_ref: 10,
+            member_refs: vec![11],
+        }]
+        .into(),
+        loop_coedges: vec![AsmHistoricalRelation {
+            owner_ref: 11,
+            member_refs: vec![12],
+        }]
+        .into(),
+        coedge_topology: vec![AsmHistoricalCoedge {
+            coedge: 12,
+            owner_loop: 11,
+            edge: 20,
+            next: 12,
+            previous: 12,
+            radial_next: 12,
+        }]
+        .into(),
+        edge_vertices: vec![AsmHistoricalEdge {
+            edge: 20,
+            start_vertex: 30,
+            end_vertex: 30,
+        }]
+        .into(),
+        vertex_points: vec![AsmHistoricalCarrierBinding {
+            entity: 30,
+            carrier: 40,
+        }]
+        .into(),
+        point_positions: vec![AsmHistoricalPoint {
+            point: 40,
+            position: Point3::new(1.0, 2.0, 3.0),
+        }]
+        .into(),
+        ..AsmHistoricalTopology::default()
+    };
+    assert_eq!(
+        FacePoints::new(&base).complete(10),
+        Some(vec![Point3::new(1.0, 2.0, 3.0)])
+    );
+
+    let mut dup_face_loops = base.clone();
+    dup_face_loops.face_loops.push(AsmHistoricalRelation {
+        owner_ref: 10,
+        member_refs: vec![11],
+    });
+    assert_eq!(FacePoints::new(&dup_face_loops).complete(10), None);
+
+    let mut dup_loop_coedges = base.clone();
+    dup_loop_coedges.loop_coedges.push(AsmHistoricalRelation {
+        owner_ref: 11,
+        member_refs: vec![12],
+    });
+    assert_eq!(FacePoints::new(&dup_loop_coedges).complete(10), None);
+
+    let mut dup_coedges = base.clone();
+    dup_coedges.coedge_topology.push(AsmHistoricalCoedge {
+        coedge: 12,
+        owner_loop: 11,
+        edge: 20,
+        next: 12,
+        previous: 12,
+        radial_next: 12,
+    });
+    assert_eq!(FacePoints::new(&dup_coedges).complete(10), None);
+
+    let mut dup_edges = base.clone();
+    dup_edges.edge_vertices.push(AsmHistoricalEdge {
+        edge: 20,
+        start_vertex: 30,
+        end_vertex: 30,
+    });
+    assert_eq!(FacePoints::new(&dup_edges).complete(10), None);
+
+    let mut dup_vertex_points = base.clone();
+    dup_vertex_points
+        .vertex_points
+        .push(AsmHistoricalCarrierBinding {
+            entity: 30,
+            carrier: 40,
+        });
+    assert_eq!(FacePoints::new(&dup_vertex_points).complete(10), None);
+
+    let mut dup_positions = base;
+    dup_positions.point_positions.push(AsmHistoricalPoint {
+        point: 40,
+        position: Point3::new(9.0, 9.0, 9.0),
+    });
+    assert_eq!(FacePoints::new(&dup_positions).complete(10), None);
+}

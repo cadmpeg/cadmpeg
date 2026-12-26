@@ -126,28 +126,6 @@ fn collect_queries_and_run(
     Some(touched)
 }
 
-fn walk_body_faces(
-    topology: &AsmHistoricalTopology,
-    mut reach: impl FnMut(i64, i64),
-) -> Option<()> {
-    let body_regions = KeyedRows::new(&topology.body_regions);
-    let region_shells = KeyedRows::new(&topology.region_shells);
-    let shell_faces = KeyedRows::new(&topology.shell_faces);
-    for &body in &topology.bodies {
-        reach(body, body);
-        for &region in body_regions.members(body)? {
-            reach(body, region);
-            for &shell in region_shells.members(region)? {
-                reach(body, shell);
-                for &face in shell_faces.members(shell)? {
-                    reach(body, face);
-                }
-            }
-        }
-    }
-    Some(())
-}
-
 /// Face-scoped body lookup walking only `body_regions -> region_shells -> shell_faces`.
 ///
 /// Intentionally checks completeness only down to `shell_faces` (not lower loop, coedge,
@@ -157,7 +135,8 @@ pub(super) fn bodies_touching_faces(
     topology: &AsmHistoricalTopology,
     queries: &[&[i64]],
 ) -> Option<Vec<Vec<i64>>> {
-    collect_queries_and_run(queries, |reach| walk_body_faces(topology, reach))
+    let index = super::body_index::CompleteBodyIndex::new(topology);
+    collect_queries_and_run(queries, |reach| index.walk_body_faces(reach))
 }
 
 pub(super) fn bodies_touching(

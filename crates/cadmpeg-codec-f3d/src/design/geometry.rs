@@ -2,9 +2,9 @@
 //! Sketch-arrangement and profile-containment computational geometry.
 
 use crate::design::sketches::{neutral_curve, SketchEntityUse, SketchGeometry};
+use crate::history::body_index::CompleteBodyIndex;
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_core::decode::index_from_u32;
-use cadmpeg_f3d_native::history_records::sole_relation_members;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 use crate::design::trimmed_regions::TrimmedRegions;
@@ -7521,7 +7521,7 @@ fn historical_entity_positions(
         AsmHistoricalEntityKind::Body
         | AsmHistoricalEntityKind::Region
         | AsmHistoricalEntityKind::Shell => {
-            let faces = historical_owned_faces(kind, local_id, topology)?;
+            let faces = CompleteBodyIndex::new(topology).relation_faces(kind, local_id)?;
             let face_points = FacePoints::new(topology);
             for face in faces {
                 let points = face_points.complete(face)?;
@@ -7546,60 +7546,6 @@ fn historical_entity_positions(
         }
     }
     (!positions.is_empty()).then_some(positions)
-}
-
-fn historical_owned_faces(
-    kind: cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind,
-    local_id: i64,
-    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
-) -> Option<Vec<i64>> {
-    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
-
-    let mut faces = Vec::new();
-    match kind {
-        AsmHistoricalEntityKind::Body => {
-            let regions = sole_relation_members(&topology.body_regions, local_id)?;
-            for region in regions {
-                let shells = sole_relation_members(&topology.region_shells, *region)?;
-                for shell in shells {
-                    if !append_historical_shell_faces(*shell, topology, &mut faces) {
-                        return None;
-                    }
-                }
-            }
-        }
-        AsmHistoricalEntityKind::Region => {
-            let shells = sole_relation_members(&topology.region_shells, local_id)?;
-            for shell in shells {
-                if !append_historical_shell_faces(*shell, topology, &mut faces) {
-                    return None;
-                }
-            }
-        }
-        AsmHistoricalEntityKind::Shell => {
-            if !append_historical_shell_faces(local_id, topology, &mut faces) {
-                return None;
-            }
-        }
-        _ => return None,
-    }
-    faces.sort_unstable_by(Ord::cmp);
-    faces.dedup();
-    (!faces.is_empty()).then_some(faces)
-}
-
-fn append_historical_shell_faces(
-    shell: i64,
-    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
-    faces: &mut Vec<i64>,
-) -> bool {
-    let Some(members) = sole_relation_members(&topology.shell_faces, shell) else {
-        return false;
-    };
-    for face in members {
-        faces.push(*face);
-    }
-    true
 }
 
 fn historical_vertex_positions(

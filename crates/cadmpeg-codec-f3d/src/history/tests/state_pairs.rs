@@ -1432,7 +1432,11 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
                 }
             })
             .collect();
-        match historical_loop_boundary(coedges, &crate::history::loop_index::LoopIndex::new(topology), &crate::history::topology_cache::endpoint_index(topology)) {
+        match historical_loop_boundary(
+            coedges,
+            &cadmpeg_f3d_native::history_records::face_points::FacePoints::new(topology),
+            &crate::history::topology_cache::endpoint_index(topology),
+        ) {
             cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopBoundary::Vertices(rows) => Some(
                 rows.into_iter()
                     .map(|row| row.vertex_slot)

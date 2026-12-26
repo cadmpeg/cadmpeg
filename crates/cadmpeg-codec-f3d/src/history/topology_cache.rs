@@ -1,79 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cache the topology indexes used by historical face and edge recipes.
 use super::cache::SnapshotCache;
-use super::loop_index::LoopIndex;
 use super::selection::EdgeContextIndex;
-use cadmpeg_f3d_native::history_records::face_points::FaceBoundaries;
+use cadmpeg_f3d_native::history_records::face_points::{
+    FaceBoundaries, FacePoints, LazyFaceBoundaries,
+};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::unique_rows;
-use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalRow, AsmHistoricalTopology,
-    PagedSlots, SharedVec,
-};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, PagedSlots};
 #[cfg(test)]
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 pub(super) type EdgeEndpoints = FastMap<i64, Option<[i64; 2]>>;
 
-struct SortedBoundaryRows<T> {
-    rows: SharedVec<T>,
-    order: OnceLock<Option<Vec<usize>>>,
-}
-
-impl<T: AsmHistoricalRow> SortedBoundaryRows<T> {
-    fn new(rows: &SharedVec<T>) -> Self {
-        Self {
-            rows: rows.clone(),
-            order: OnceLock::new(),
-        }
-    }
-
-    fn order(&self) -> Option<&[usize]> {
-        self.order
-            .get_or_init(|| {
-                (!self.rows.in_key_order()).then(|| {
-                    let mut order: Vec<usize> = (0..self.rows.len()).collect();
-                    order.sort_by_key(|&index| self.rows[index].key());
-                    order
-                })
-            })
-            .as_deref()
-    }
-
-    fn sole(&self, key: i64) -> Option<&T> {
-        if let Some(order) = self.order() {
-            let pos = order
-                .binary_search_by_key(&key, |&index| self.rows[index].key())
-                .ok()?;
-            let unique = (pos == 0 || self.rows[order[pos - 1]].key() != key)
-                && (pos + 1 == order.len() || self.rows[order[pos + 1]].key() != key);
-            return unique.then(|| &self.rows[order[pos]]);
-        }
-        if let [flat] = self.rows.pages() {
-            let idx = flat
-                .binary_search_by_key(&key, AsmHistoricalRow::key)
-                .ok()?;
-            let unique = (idx == 0 || flat[idx - 1].key() != key)
-                && (idx + 1 == flat.len() || flat[idx + 1].key() != key);
-            return unique.then(|| &flat[idx]);
-        }
-        let idx = self
-            .rows
-            .binary_search_by_key(&key, AsmHistoricalRow::key)
-            .ok()?;
-        let unique = (idx == 0 || self.rows[idx - 1].key() != key)
-            && (idx + 1 == self.rows.len() || self.rows[idx + 1].key() != key);
-        unique.then(|| &self.rows[idx])
-    }
-}
-
 struct LazyBoundarySource {
     faces: PagedSlots,
     faces_order: OnceLock<Option<Vec<usize>>>,
-    face_loops: SortedBoundaryRows<AsmHistoricalRelation>,
-    loop_coedges: SortedBoundaryRows<AsmHistoricalRelation>,
-    coedges: SortedBoundaryRows<AsmHistoricalCoedge>,
+    boundaries: LazyFaceBoundaries,
 }
 
 impl LazyBoundarySource {
@@ -81,9 +25,7 @@ impl LazyBoundarySource {
         Self {
             faces: topology.faces.clone(),
             faces_order: OnceLock::new(),
-            face_loops: SortedBoundaryRows::new(&topology.face_loops),
-            loop_coedges: SortedBoundaryRows::new(&topology.loop_coedges),
-            coedges: SortedBoundaryRows::new(&topology.coedge_topology),
+            boundaries: LazyFaceBoundaries::new(topology),
         }
     }
 
@@ -125,12 +67,10 @@ impl LazyBoundarySource {
 
     fn compute_edges(&self, face: i64) -> Option<Box<[i64]>> {
         let mut edges = Vec::new();
-        let loops = &self.face_loops.sole(face)?.member_refs;
-        for &loop_ in loops {
-            for &coedge in &self.loop_coedges.sole(loop_)?.member_refs {
-                edges.push(self.coedges.sole(coedge)?.edge);
-            }
-        }
+        self.boundaries.visit_complete_edges(face, |edge| {
+            edges.push(edge);
+            Some(())
+        })?;
         edges.sort_unstable();
         edges.dedup();
         Some(edges.into_boxed_slice())
@@ -254,7 +194,7 @@ pub(super) struct TopologyQueryCache<'a> {
     pub(super) vertices: SnapshotCache<'a, AsmHistoricalTopology, VertexBoundaryIndex>,
     pub(super) endpoints: SnapshotCache<'a, AsmHistoricalTopology, EdgeEndpoints>,
     pub(super) boundaries: SnapshotCache<'a, AsmHistoricalTopology, FaceBoundaries<'a>>,
-    pub(super) loops: SnapshotCache<'a, AsmHistoricalTopology, LoopIndex<'a>>,
+    pub(super) loops: SnapshotCache<'a, AsmHistoricalTopology, FacePoints<'a>>,
     pub(super) edge_contexts: SnapshotCache<'a, AsmHistoricalTopology, EdgeContextIndex<'a>>,
     pub(super) face_recipes:
         SnapshotCache<'a, AsmHistoricalTopology, super::face_recipe::FaceRecipeIndex>,
