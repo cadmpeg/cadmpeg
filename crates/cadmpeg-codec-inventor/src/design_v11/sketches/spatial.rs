@@ -465,7 +465,7 @@ fn project_record(
     emit_relations(
         ctx,
         &mut ir.design.spatial_sketch_constraints,
-        &transferred,
+        &mut transferred,
         tolerance,
         counts,
     )?;
@@ -1140,11 +1140,12 @@ fn resolve_roles(
 fn emit_relations(
     ctx: &DecodeContext<'_>,
     arena: &mut Vec<SketchConstraint<Spatial>>,
-    transferred: &TransferredSketch<'_, '_>,
+    transferred: &mut TransferredSketch<'_, '_>,
     tolerance: f64,
     counts: &mut NativeCounts,
 ) -> Result<(), CodecError> {
-    for constraint in &transferred.pending_constraints {
+    let pending = std::mem::take(&mut transferred.pending_constraints);
+    for constraint in pending {
         let member_ordinal = constraint.identity.record_ordinal;
         let Some(constraint_id) = mint_constraint_id(transferred.token, member_ordinal) else {
             counts.relations += 1;
@@ -1222,6 +1223,48 @@ fn emit_relations(
                 SketchRelation::Fixed {
                     of: Operand::Entity(entity),
                 }
+            }
+            ConstraintKind::CenterPoint => {
+                if operands.len() != 2 {
+                    counts.relations += 1;
+                    continue;
+                }
+                let (Some(Operand::Entity(point_id)), Some(Operand::Entity(curve_id))) =
+                    (operand(0), operand(1))
+                else {
+                    counts.relations += 1;
+                    continue;
+                };
+                let point_key = operands[0].map(|ordinal| (transferred.token.to_owned(), ordinal));
+                let curve_key = operands[1].map(|ordinal| (transferred.token.to_owned(), ordinal));
+                let agrees = match (
+                    point_key.and_then(|key| transferred.curves.get(&key)),
+                    curve_key.and_then(|key| transferred.curves.get(&key)),
+                ) {
+                    (
+                        Some(CurveShape::Point(point)),
+                        Some(CurveShape::Arc { center, .. } | CurveShape::Ellipse { center, .. }),
+                    ) => displacement(*point, *center).norm() <= tolerance,
+                    _ => false,
+                };
+                if !agrees {
+                    counts.relations += 1;
+                    continue;
+                }
+                if let Some(entity) = transferred
+                    .entities
+                    .iter_mut()
+                    .find(|entity| entity.id == point_id)
+                {
+                    let role = EntityRole {
+                        of: curve_id,
+                        role: DefiningRole::Center,
+                    };
+                    if !entity.roles.contains(&role) {
+                        entity.roles.push(role);
+                    }
+                }
+                continue;
             }
         };
         ctx.charge_entities(1, "project Inventor v11 spatial sketch constraint")?;

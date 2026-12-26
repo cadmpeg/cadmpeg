@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::history::{
-    selection::bind_mirror_selection_planes, selection::historical_loop_plane,
-    selection::historical_mirror_plane,
+
+use crate::history::selection::{
+    bind_mirror_selection_planes, historical_loop_plane, historical_mirror_plane,
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
-    AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalTopology,
+    AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalTopology, AsmHistory,
 };
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use std::collections::HashMap;
@@ -886,8 +886,9 @@ fn a_construction_plane_identity_names_the_next_work_plane_without_an_assumption
             "paired_class_tag": "261", "paired_byte_offset": 0
         }))
         .expect("mirror plane group");
-    let bound = |types: Vec<cadmpeg_f3d_native::records::entity_header::SegmentType>,
-                 plane_scope: u32| {
+    let bound_in = |histories: &[AsmHistory],
+                    types: Vec<cadmpeg_f3d_native::records::entity_header::SegmentType>,
+                    plane_scope: u32| {
         let mut mirror =
             cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
                 "f3d:Design/BulkStream.dat:scope#42",
@@ -965,7 +966,7 @@ fn a_construction_plane_identity_names_the_next_work_plane_without_an_assumption
             std::slice::from_ref(&operand),
             &[],
             &[],
-            (std::slice::from_ref(&history), &HashMap::new()),
+            (histories, &HashMap::new()),
             &types,
         );
         let construction = scopes[0]
@@ -979,6 +980,7 @@ fn a_construction_plane_identity_names_the_next_work_plane_without_an_assumption
             construction.assumed_plane_scope.is_some(),
         )
     };
+    let bound = |types, plane_scope| bound_in(std::slice::from_ref(&history), types, plane_scope);
     let plane_types = || {
         let mut types = crate::test_support::origin_types::origin_design_types(meta, 39);
         types.push(crate::test_support::origin_types::plane_row(meta, 368));
@@ -989,6 +991,11 @@ fn a_construction_plane_identity_names_the_next_work_plane_without_an_assumption
         types
     };
     assert_eq!(bound(plane_types(), 369), (Some((369, 21)), false, false));
+    // The binding does not need the history states of the Mirror.
+    assert_eq!(
+        bound_in(&[], plane_types(), 369),
+        (Some((369, 21)), false, false)
+    );
     let mut other_types = crate::test_support::origin_types::origin_design_types(meta, 39);
     other_types.extend(
         (363..=368).map(|entity| crate::test_support::origin_types::other_type_row(meta, entity)),

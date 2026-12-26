@@ -52,7 +52,8 @@ macro_rules! require_some {
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_ORTHO: f64 = 1.0e-10;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
-const EPS_SAMPLED_PLANAR_CIRCLE: f64 = 1.0e-7;
+const EPS_SAMPLED_PLANAR_CIRCLE: f64 = EPS_STORED_SAMPLE;
+const SAMPLED_PLANAR_CIRCLE_SAGITTA_RATIO: f64 = 10.0;
 const EPS_ANGULAR_SAMPLE: f64 = 1.0e-5;
 const EPS_CURVE_SAMPLE: f64 = 1.0e-7;
 const SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT: f64 = 1.0e3;
@@ -1434,36 +1435,83 @@ fn sampled_planar_circle_carrier(
     if span <= EPS_NEAR_ZERO {
         return None;
     }
-    let third = points
-        .iter()
-        .copied()
-        .max_by(|left, right| {
-            let area = |point: &[f64; 2]| {
-                ((second[0] - first[0]) * (point[1] - first[1])
-                    - (second[1] - first[1]) * (point[0] - first[0]))
-                    .abs()
-            };
-            area(left).total_cmp(&area(right))
-        })
-        .filter(|point| {
+    let max_area_point = points.iter().copied().max_by(|left, right| {
+        let area = |point: &[f64; 2]| {
             ((second[0] - first[0]) * (point[1] - first[1])
                 - (second[1] - first[1]) * (point[0] - first[0]))
                 .abs()
-                > EPS_NEAR_ZERO * span * span
-        })?;
-    let [first, second, third] = [first, second, third].map(|[u, v]| Point2::new(u, v));
-    let (center, radius) = circle::through(first, second, third)?;
+        };
+        area(left).total_cmp(&area(right))
+    })?;
+    let max_area = ((second[0] - first[0]) * (max_area_point[1] - first[1])
+        - (second[1] - first[1]) * (max_area_point[0] - first[0]))
+        .abs();
+    let sagitta = max_area / span;
+    if !sagitta.is_finite()
+        || max_area <= EPS_NEAR_ZERO * span * span
+        || sagitta <= SAMPLED_PLANAR_CIRCLE_SAGITTA_RATIO * EPS_SAMPLED_PLANAR_CIRCLE
+    {
+        return None;
+    }
+    let third = max_area_point;
+    let [first_pt, second_pt, third_pt] = [first, second, third].map(|[u, v]| Point2::new(u, v));
+    let (three_pt_center, three_pt_radius) = circle::through(first_pt, second_pt, third_pt)?;
     let Point2 {
-        u: center_u,
-        v: center_v,
-    } = center.get();
+        u: mut center_u,
+        v: mut center_v,
+    } = three_pt_center.get();
+    let mut radius = three_pt_radius;
+    let max_radial_error = |cu: f64, cv: f64, r: f64| -> f64 {
+        points
+            .iter()
+            .map(|point| ((point[0] - cu).hypot(point[1] - cv) - r).abs())
+            .fold(0.0_f64, f64::max)
+    };
+    let mut best_error = max_radial_error(center_u, center_v, radius);
+    if let Ok(count_u32) = u32::try_from(points.len()) {
+        let count_f64 = f64::from(count_u32);
+        let mean_u = points.iter().map(|point| point[0]).sum::<f64>() / count_f64;
+        let mean_v = points.iter().map(|point| point[1]).sum::<f64>() / count_f64;
+        let (mut suu, mut suv, mut svv) = (0.0, 0.0, 0.0);
+        let (mut suuu, mut svvv, mut suvv, mut svuu) = (0.0, 0.0, 0.0, 0.0);
+        for point in &points {
+            let du = point[0] - mean_u;
+            let dv = point[1] - mean_v;
+            let uu = du * du;
+            let vv = dv * dv;
+            suu += uu;
+            suv += du * dv;
+            svv += vv;
+            suuu += uu * du;
+            svvv += vv * dv;
+            suvv += du * vv;
+            svuu += dv * uu;
+        }
+        let det = suu * svv - suv * suv;
+        if det.is_finite() && det.abs() > EPS_NEAR_ZERO * (suu * svv).max(1.0e-18) {
+            let rhs_u = 0.5 * (suuu + suvv);
+            let rhs_v = 0.5 * (svvv + svuu);
+            let uc = (rhs_u * svv - rhs_v * suv) / det;
+            let vc = (suu * rhs_v - suv * rhs_u) / det;
+            let rad_sq = uc * uc + vc * vc + (suu + svv) / count_f64;
+            if uc.is_finite() && vc.is_finite() && rad_sq.is_finite() && rad_sq > 0.0 {
+                let kasa_u = mean_u + uc;
+                let kasa_v = mean_v + vc;
+                let kasa_r = rad_sq.sqrt();
+                let kasa_error = max_radial_error(kasa_u, kasa_v, kasa_r);
+                if kasa_error.is_finite() && kasa_error < best_error {
+                    center_u = kasa_u;
+                    center_v = kasa_v;
+                    radius = kasa_r;
+                    best_error = kasa_error;
+                }
+            }
+        }
+    }
     if radius <= EPS_NEAR_ZERO || radius > span * SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT {
         return None;
     }
-    if points.iter().any(|point| {
-        ((point[0] - center_u).hypot(point[1] - center_v) - radius).abs()
-            > EPS_SAMPLED_PLANAR_CIRCLE
-    }) {
+    if !best_error.is_finite() || best_error > EPS_SAMPLED_PLANAR_CIRCLE {
         return None;
     }
     let origin = plane.origin().get();

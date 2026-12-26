@@ -624,7 +624,8 @@ unique constant-angle paths on both incident cone charts and agreeing solved
 vertices and midpoints. It also defines the sampled clamped cubic B-spline
 carrier for a parallel-axis circular cylinder and cone pair selected by a
 complete paired chart sample path with monotone cylinder angles and solved
-edge endpoints, and for a placed NURBS or analytic face pair with a complete
+edge endpoints, and for a placed NURBS or analytic face pair (with plane,
+cylinder, circular cone, sphere, or torus residual surfaces) with a complete
 two-chart sample path, one monotone face parameter, and solved edge endpoints.
 The general carrier includes nonparallel cone and cylinder pairs and fillet
 boundary curves.
