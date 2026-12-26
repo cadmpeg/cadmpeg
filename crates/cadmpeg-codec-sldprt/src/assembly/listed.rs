@@ -38,17 +38,26 @@ const PATH_COPIES: usize = 5;
 
 const NODE_HEAD: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0x40];
 const NODE_ID: usize = 8;
-const NODE_COMMENT: usize = 71;
-const COMMENT_TO_PLACEMENT: usize = 54;
-const PLACEMENT_HEAD: [u8; 3] = [2, 0, 1];
-const PLACEMENT_TO_CONFIGURATION: usize = 12;
+/// From the end of the instance name to the comment, by layout.
+const NODE_COMMENTS: [usize; 2] = [71, 67];
+/// What precedes the rotation flag, and its distance from the comment.
+const PLACEMENT_HEADS: [(usize, &[u8]); 3] = [
+    (54, &[2, 0, 1]),
+    (54, &[0, 0, 1]),
+    (42, &[0xff, 0xff, 0xff, 0xff, 1]),
+];
+/// Whether ten f64 follow the placement.
+const BOX_FLAGS: [([u8; 2], usize); 2] = [([0, 0], 0), ([0, 1], 80)];
+const LONG_REFERENCE: [u8; 2] = [0xff, 0x7f];
 
 const EMPTY_STRING: [u8; 4] = [0xff, 0xfe, 0xff, 0];
-const MANAGED_COMMENT: usize = 10;
-const MANAGED_TAIL: [u8; 8] = [0xff, 0xff, 0xff, 0xff, 0xcb, 0, 0, 0];
+const MANAGED_COMMENTS: [usize; 2] = [10, 8];
+const MANAGED_TAIL: [u8; 4] = [0xff; 4];
 const STATE_WORDS: usize = 10;
 const STATE_END: [u32; 4] = [0, 6, 1, 0];
-const CLASS_REFERENCE_HIGH: u8 = 0x80;
+/// What precedes the state words: the high byte of a class reference, or the
+/// end of a class declaration.
+const STATE_HEADS: [&[u8]; 2] = [&[0x80], b"moConfig_c"];
 
 /// Whether a configuration stream is the stream of an assembly document.
 pub(super) fn is_assembly_stream(payload: &[u8]) -> bool {
@@ -98,7 +107,16 @@ pub(super) fn read(
         return Ok(None);
     }
     let mut listed = BTreeMap::<String, BTreeSet<Arc<str>>>::new();
-    for path in documents(ctx, payload.get(..first).unwrap_or_default())? {
+    let paths = documents(ctx, payload.get(..first).unwrap_or_default())?;
+    let located = paths
+        .iter()
+        .filter_map(|path| Some(path.rsplit_once(['\\', '/'])?.1.to_lowercase()))
+        .collect::<BTreeSet<_>>();
+    for path in paths {
+        // The bare file name of a document that is also listed with its folder.
+        if located.contains(&path.to_lowercase()) {
+            continue;
+        }
         // An assembly does not contain itself.
         if own
             .as_ref()
@@ -298,31 +316,62 @@ fn components(
         let Some(id) = View::u32_le_at(payload, end + NODE_ID) else {
             continue;
         };
-        let Some((_, comment)) = text(ctx, payload, end + NODE_COMMENT)? else {
+        let mut comment = None;
+        for distance in NODE_COMMENTS {
+            if comment.is_none() {
+                comment = text(ctx, payload, end + distance)?.map(|(_, end)| end);
+            }
+        }
+        let Some(comment) = comment else {
             continue;
         };
-        let at = comment + COMMENT_TO_PLACEMENT;
-        if !has(payload, at, &PLACEMENT_HEAD) {
+        let mut headed = false;
+        let mut placed = None;
+        for (distance, head) in PLACEMENT_HEADS {
+            if placed.is_none() && has(payload, comment + distance, head) {
+                headed = true;
+                placed = placed_configuration(ctx, payload, comment + distance + head.len())?;
+            }
+        }
+        if !headed {
             continue;
         }
         ctx.charge_entities(1, "read SolidWorks listed component")?;
-        let (placement, configuration) = match placement(payload, at + PLACEMENT_HEAD.len()) {
-            Some((placement, after)) => (
-                placement,
-                text(ctx, payload, after + PLACEMENT_TO_CONFIGURATION)?.map(|(text, _)| text),
-            ),
-            None => (None, None),
-        };
+        let (placement, configuration) = placed.unzip();
         found.push(Component {
             id,
             name,
-            // Without the configuration name behind it the placement is not
-            // the one of the layout.
-            placement: placement.filter(|_| configuration.is_some()),
+            placement,
             configuration: configuration.unwrap_or_default(),
         });
     }
     Ok(found)
+}
+
+/// The placement at `at` and the configuration name behind it. Without the name
+/// the placement is not the one of the layout.
+fn placed_configuration(
+    ctx: &DecodeContext<'_>,
+    payload: &[u8],
+    at: usize,
+) -> Result<Option<(Transform, String)>, CodecError> {
+    let Some((Some(placement), after)) = placement(payload, at) else {
+        return Ok(None);
+    };
+    let Some((flag, extent)) = BOX_FLAGS
+        .into_iter()
+        .find(|(flag, _)| has(payload, after, flag))
+    else {
+        return Ok(None);
+    };
+    let reference = after + flag.len() + extent;
+    let reference_end = reference
+        + if has(payload, reference, &LONG_REFERENCE) {
+            6
+        } else {
+            2
+        };
+    Ok(text(ctx, payload, reference_end + 8)?.map(|(name, _)| (placement, name)))
 }
 
 /// A rotation flag, the rotation of the row-vector matrix when it is set, the
@@ -370,19 +419,19 @@ fn states(
         if let Some(found) = state_words(manager, at) {
             words = Some(found);
         }
-        let comment = end + MANAGED_COMMENT;
-        if !is_instance_name(&name)
-            || !has(manager, comment, &EMPTY_STRING)
-            || !has(manager, comment + EMPTY_STRING.len(), &MANAGED_TAIL)
-        {
+        let managed = MANAGED_COMMENTS.iter().any(|distance| {
+            has(manager, end + distance, &EMPTY_STRING)
+                && has(manager, end + distance + EMPTY_STRING.len(), &MANAGED_TAIL)
+        });
+        if !is_instance_name(&name) || !managed {
             continue;
         }
         ctx.charge_entities(1, "read SolidWorks component state")?;
         let state = words.take().and_then(state);
         states
             .entry(name)
-            // A name that is stated twice does not tell which state counts.
-            .and_modify(|kept| *kept = None)
+            // Two different states of one name do not tell which one counts.
+            .and_modify(|kept: &mut Option<State>| *kept = kept.filter(|kept| Some(*kept) == state))
             .or_insert(state);
     }
     ctx.charge_entities(
@@ -394,7 +443,8 @@ fn states(
 
 fn state_words(manager: &[u8], end: usize) -> Option<[u32; STATE_WORDS]> {
     let start = end.checked_sub(STATE_WORDS * 4)?;
-    if manager.get(start.checked_sub(1)?) != Some(&CLASS_REFERENCE_HIGH) {
+    let before = manager.get(..start)?;
+    if !STATE_HEADS.iter().any(|head| before.ends_with(head)) {
         return None;
     }
     let mut words = [0; STATE_WORDS];
@@ -416,7 +466,8 @@ fn state(words: [u32; STATE_WORDS]) -> Option<State> {
         _ => return None,
     };
     Some(State {
-        visible,
+        // A suppressed component is not shown, whatever its own visibility.
+        visible: visible && !suppressed,
         suppressed,
     })
 }

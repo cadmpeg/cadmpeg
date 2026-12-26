@@ -48,7 +48,24 @@ fn declaration(class: &str) -> Vec<u8> {
     bytes
 }
 
+/// The bytes between the fields of a component record.
+struct Layout {
+    comment: usize,
+    head: &'static [u8],
+    tail: &'static [u8],
+}
+
+const COMMON: Layout = Layout {
+    comment: 71,
+    head: &[2, 0, 1],
+    tail: &[0, 0, 9, 0, 3, 0, 1, 0, 0x69, 0, 0, 0],
+};
+
 fn configuration(paths: &[&str], instances: &[Instance]) -> Vec<u8> {
+    configuration_as(&COMMON, paths, instances)
+}
+
+fn configuration_as(layout: &Layout, paths: &[&str], instances: &[Instance]) -> Vec<u8> {
     let mut bytes = declaration("moAssembly_c");
     bytes.extend(declaration("moExtObjectList_c"));
     for path in paths {
@@ -63,14 +80,15 @@ fn configuration(paths: &[&str], instances: &[Instance]) -> Vec<u8> {
         }
         bytes.extend([0x0b, 0x80]);
         bytes.extend(text(instance.name));
-        let mut node = [0; 71];
+        let mut node = vec![0; layout.comment];
         node[7] = 0x40;
         let id = 21 + u32::try_from(index).expect("few");
         node[8..12].copy_from_slice(&id.to_le_bytes());
         bytes.extend(node);
         bytes.extend(text(""));
-        bytes.extend([0; 54]);
-        bytes.extend([2, 0, 1, u8::from(instance.rotation.is_some())]);
+        bytes.extend(vec![0; if layout.head.len() == 3 { 54 } else { 42 }]);
+        bytes.extend(layout.head);
+        bytes.push(u8::from(instance.rotation.is_some()));
         for value in instance
             .rotation
             .iter()
@@ -80,7 +98,7 @@ fn configuration(paths: &[&str], instances: &[Instance]) -> Vec<u8> {
         {
             bytes.extend(value.to_le_bytes());
         }
-        bytes.extend([0, 0, 9, 0, 3, 0, 1, 0, 0x69, 0, 0, 0]);
+        bytes.extend(layout.tail);
         bytes.extend(text("Long"));
         bytes.extend([0; 16]);
     }
@@ -167,7 +185,7 @@ fn a_configuration_stream_places_its_listed_components() {
             ("Pin-1", pin, Some(true), Some(false)),
             ("Pin-2", pin, Some(true), Some(false)),
             ("Sub-1", r"C:\work\Sub.SLDASM", Some(false), Some(false)),
-            ("Frame-1", r"C:\work\Frame.SLDPRT", Some(true), Some(true)),
+            ("Frame-1", r"C:\work\Frame.SLDPRT", Some(false), Some(true)),
         ]
     );
     // One definition for the root and one for each document.
@@ -393,5 +411,101 @@ fn every_configuration_of_a_document_is_charged() {
     assert_eq!(
         charged,
         2 * u64::try_from(path.len() * 5 + 4).expect("small")
+    );
+}
+
+#[test]
+fn every_record_layout_gives_the_placement_and_the_configuration() {
+    let mut boxed = vec![0, 1];
+    boxed.extend([0x11; 80]);
+    boxed.extend([0x42, 0, 4, 0, 1, 0, 0xc3, 0, 0, 0]);
+    let boxed: &'static [u8] = boxed.leak();
+    let long = &[0, 0, 0xff, 0x7f, 0x59, 0, 0, 0, 3, 0, 1, 1, 0x66, 0, 0, 0];
+    let old: &[u8] = &[0xff, 0xff, 0xff, 0xff, 1];
+    for (comment, head, tail) in [
+        (71, &[0_u8, 0, 1][..], &long[..]),
+        (71, COMMON.head, boxed),
+        (67, COMMON.head, boxed),
+        (67, old, boxed),
+        (67, old, COMMON.tail),
+    ] {
+        let layout = Layout {
+            comment,
+            head,
+            tail,
+        };
+        let mut turned = at("Pin-2", 0.01, SHOWN);
+        turned.rotation = Some(QUARTER_TURN);
+        let instances = [at("Pin-1", 0.003, SHOWN), turned];
+        let stream = configuration_as(&layout, &[r"C:\work\Pin.SLDPRT"], &instances);
+        let native = read(&super::ctx(), &stream, &manager(OWN, &instances)).expect("read");
+        assert!(native.placements().iter().all(|placement| matches!(
+            placement.prototype(),
+            super::super::native::NativePrototype::External { object, .. }
+                if object.as_deref() == Some("Long")
+        )));
+        let found = native.into_projection();
+        let rows = found
+            .occurrences()
+            .iter()
+            .map(|occurrence| occurrence.transform.expect("a placement").affine_rows()[0])
+            .collect::<Vec<_>>();
+        assert_eq!(rows, [[1.0, 0.0, 0.0, 3.0], [0.0, -1.0, 0.0, 10.0]]);
+    }
+}
+
+#[test]
+fn a_bare_file_name_beside_its_path_is_the_same_document() {
+    let projection = document(
+        &[r"C:\work\Pin.SLDPRT", "pin.sldprt", "Cap.SLDPRT"],
+        &[at("Pin-1", 0.0, SHOWN), at("Cap-1", 0.0, SHOWN)],
+    );
+    let mut paths = projection
+        .definitions()
+        .iter()
+        .filter_map(|definition| match &definition.storage {
+            Storage::External(document) => document
+                .path
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    paths.sort_unstable();
+    assert_eq!(paths, [r"C:\work\Pin.SLDPRT", "Cap.SLDPRT"]);
+}
+
+#[test]
+fn a_name_stated_twice_keeps_only_a_state_that_agrees() {
+    let paths = [r"C:\work\Pin.SLDPRT"];
+    let shown = [at("Pin-1", 0.0, SHOWN)];
+    let visible = |second: [u32; 6]| {
+        let mut twice = manager(OWN, &shown);
+        twice.extend(manager(OWN, &[at("Pin-1", 0.0, second)]));
+        read(&super::ctx(), &configuration(&paths, &shown), &twice)
+            .expect("read")
+            .into_projection()
+            .occurrences()[0]
+            .visible
+    };
+    assert_eq!(visible(SHOWN), Some(true));
+    assert_eq!(visible(HIDDEN), None);
+    assert_eq!(visible(UNREAD), None);
+}
+
+#[test]
+fn a_state_behind_a_class_declaration_is_read() {
+    let hidden = [at("Pin-1", 0.0, HIDDEN)];
+    let mut declared = manager(OWN, &hidden);
+    let reference = declared
+        .windows(2)
+        .position(|window| window == [0x07, 0x80])
+        .expect("a class reference");
+    declared.splice(reference..reference + 2, declaration("moConfig_c"));
+    let stream = configuration(&[r"C:\work\Pin.SLDPRT"], &hidden);
+    let native = read(&super::ctx(), &stream, &declared).expect("read");
+    assert_eq!(
+        native.into_projection().occurrences()[0].visible,
+        Some(false)
     );
 }
