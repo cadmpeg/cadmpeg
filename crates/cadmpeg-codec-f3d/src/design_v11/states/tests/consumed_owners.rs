@@ -264,6 +264,7 @@ fn consumed_of(
     );
     let consumed = crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
         let reader = Reader {
+            pose_gap: &mut None,
             workers: 1,
             projected_ends: 0,
             ctx,

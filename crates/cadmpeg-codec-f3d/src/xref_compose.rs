@@ -1624,21 +1624,6 @@ pub(crate) mod operation_pose {
                 }
             }
         }
-        let path_ordinals = applied
-            .iter()
-            .filter(|key| {
-                poses
-                    .get(*key)
-                    .is_some_and(|pose| pose.path_ordinal.is_some())
-            })
-            .map(String::as_str)
-            .collect::<NamedRecords>();
-        if !path_ordinals.is_empty() {
-            losses.push(F3dLossCode::OperationPosePathOrdinalAssumed.note_records(
-                &path_ordinals,
-                "occurrence definition(s) take the pose of a version-four operation table; the path-ordinal value of the table is assumed to leave that pose unchanged (DR-1253).",
-            ));
-        }
         let assumed_versions = applied
             .iter()
             .filter(|key| {

@@ -192,6 +192,7 @@ fn projection(outcome: Outcome) -> PreparedScopeProjection {
         projected_ends: 0,
         losses: outcome.losses,
         head_consumed: BTreeMap::new(),
+        pose_gap: Some(outcome.pose_gap),
         pairs: BTreeMap::new(),
     }
 }
@@ -885,6 +886,7 @@ fn a_suppressed_item_takes_no_state_of_the_components_it_creates() {
         );
         crate::test_support::with_decode_context(|ctx| {
             let reader = Reader {
+                pose_gap: &mut None,
                 workers: 1,
                 projected_ends: 0,
                 ctx,

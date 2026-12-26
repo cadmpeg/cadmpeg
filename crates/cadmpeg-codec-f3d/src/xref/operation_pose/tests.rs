@@ -150,8 +150,8 @@ fn operation_pose_updates_every_instance_of_one_definition() {
 }
 
 #[test]
-fn applied_version_4_table_charges_the_path_ordinal_loss() {
-    for (path_ordinal, charged) in [(None, false), (Some(7), true)] {
+fn an_applied_table_with_a_one_reference_path_charges_no_frame_loss() {
+    for path_ordinal in [None, Some(7)] {
         let (mut ir, mut poses) = model();
         for pose in poses.values_mut() {
             pose.path_ordinal = path_ordinal;
@@ -159,11 +159,13 @@ fn applied_version_4_table_charges_the_path_ordinal_loss() {
         let mut losses = Vec::new();
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         project(&ctx, &mut ir, &poses, &BTreeSet::new(), &mut losses).unwrap();
-        assert_eq!(
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::OperationPoseApplied.kind()));
+        assert!(
             losses
                 .iter()
-                .any(|loss| loss.code == F3dLossCode::OperationPosePathOrdinalAssumed.kind()),
-            charged,
+                .all(|loss| loss.code != F3dLossCode::OperationPoseFrameAssumed.kind()),
             "{path_ordinal:?}"
         );
     }
@@ -421,6 +423,162 @@ fn operation_pose_conflict_preserves_an_independent_sibling_pose() {
         .any(|loss| loss.code == F3dLossCode::OperationPoseDisagrees.kind()));
 }
 
+/// A version-4 table with an empty path, the path-ordinal marker `marker`
+/// with `values`, a cross-segment reference, the entry cursor `cursor`, and
+/// one entry for each X translation.
+fn history_frame(marker: u8, values: &[u32], cursor: u32, translations: &[f64]) -> Vec<u8> {
+    let mut body = 3_u32.to_le_bytes().to_vec();
+    body.extend(b"318");
+    body.extend(20_u64.to_le_bytes());
+    body.extend(0_u32.to_le_bytes());
+    body.extend([0; 6]);
+    body.extend(0_u32.to_le_bytes());
+    body.extend(0_u32.to_le_bytes());
+    body.push(marker);
+    body.extend(u32::try_from(values.len()).unwrap().to_le_bytes());
+    for value in values {
+        body.extend(value.to_le_bytes());
+    }
+    body.push(1);
+    body.extend(8_u64.to_le_bytes());
+    body.extend([0, 1]);
+    body.extend(1_u32.to_le_bytes());
+    body.extend(local_reference(3));
+    body.extend(cursor.to_le_bytes());
+    body.extend(u32::try_from(translations.len()).unwrap().to_le_bytes());
+    for (index, translation) in translations.iter().enumerate() {
+        body.extend([1, 0]);
+        body.extend(local_reference(30 + u64::try_from(index).unwrap()));
+        body.push(0);
+        let mut matrix = IDENTITY_ROWS;
+        matrix[0][3] = *translation;
+        for value in matrix.into_iter().flatten() {
+            body.extend(value.to_le_bytes());
+        }
+    }
+    body
+}
+
+/// The entry at the cursor gives the pose of the saved timeline position. The
+/// entries of rolled-back items follow it.
+#[test]
+fn a_table_gives_the_pose_of_the_entry_at_its_cursor() {
+    let world = |x: f64| {
+        let mut world = IDENTITY_ROWS;
+        world[0][3] = x;
+        world
+    };
+    // One entry is a flag pair, a reference of eleven bytes, the identity flag
+    // and a matrix.
+    let entry_length = 2 + 11 + 1 + 128;
+    let entries = 3;
+    let last = entry_frame(1, &[10], 3, [1, 0], world(4.0));
+    let run_at = last.len() - entries * entry_length;
+    let with_cursor = |cursor: u32| {
+        let mut body = last.clone();
+        body[run_at - 8..run_at - 4].copy_from_slice(&cursor.to_le_bytes());
+        for (at, x) in [(0, 1.0_f64), (1, 2.0)] {
+            let translation_at = run_at + at * entry_length + 14 + 24;
+            body[translation_at..translation_at + 8].copy_from_slice(&x.to_le_bytes());
+        }
+        body
+    };
+    for (cursor, x) in [(0, 1.0), (1, 2.0), (2, 4.0)] {
+        assert_eq!(parse(&with_cursor(cursor)).unwrap().matrix, world(x));
+    }
+    assert!(parse(&with_cursor(3)).is_none());
+    // No operation is applied, so no entry gives a pose.
+    assert!(parse(&with_cursor(u32::MAX)).is_none());
+}
+
+#[test]
+fn a_pose_history_keeps_every_entry_and_the_cursor() {
+    let body = history_frame(3, &[1], 1, &[0.0, 1.0, 2.0]);
+    let history = parse_history(&body, 4).expect("pose history");
+    assert!(history.path_record_indices.is_empty());
+    assert_eq!(history.cursor, Some(1));
+    let entries = history
+        .entries
+        .iter()
+        .map(|entry| (entry.operation_record_index, entry.matrix[0][3]))
+        .collect::<Vec<_>>();
+    assert_eq!(entries, [(30, 0.0), (31, 1.0), (32, 2.0)]);
+    for end in 0..body.len() {
+        assert!(
+            parse_history(&body[..end], 4).is_none(),
+            "truncated at {end}"
+        );
+    }
+    // An empty path names no occurrence record, so it states no current pose.
+    assert!(parse(&history_frame(3, &[1], 0, &[1.0])).is_none());
+    // The cursor is none, or an entry of the run.
+    let open = history_frame(3, &[1], u32::MAX, &[1.0]);
+    assert_eq!(parse_history(&open, 4).unwrap().cursor, None);
+    assert!(parse_history(&history_frame(3, &[1], 1, &[1.0]), 4).is_none());
+    // Value counts and markers of an empty path.
+    assert!(parse_history(&history_frame(3, &[6, 15], 0, &[1.0]), 4).is_some());
+    let empty = parse_history(&history_frame(2, &[], u32::MAX, &[]), 4).unwrap();
+    assert!(empty.entries.is_empty());
+    assert!(parse_history(&history_frame(2, &[1], 0, &[1.0]), 4).is_none());
+    assert!(parse_history(&history_frame(4, &[1], 0, &[1.0]), 4).is_none());
+    // The path-ordinal field is a version-4 member.
+    assert!(parse_history(&body, 3).is_none());
+}
+
+#[test]
+fn only_the_empty_form_of_a_table_with_field_byte_3_is_read_without_a_charge() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let read = |body: &[u8]| {
+        let mut table = OperationTables::default();
+        register(&ctx, &mut table, "Design/BulkStream.dat", body, Some(4)).unwrap();
+        assert!(table.poses.is_empty());
+        table.native.count()
+    };
+    let empty = history_frame(3, &[], u32::MAX, &[]);
+    assert_eq!(read(&empty), 0);
+    let reference = cross_segment_reference();
+    let field_at = 15 + 4 + 6 + 4 + 4;
+    let mut local = empty.clone();
+    local.drain(field_at + 5..field_at + 5 + reference.len());
+    assert_eq!(read(&local), 0);
+
+    let with_path = |ordinals: &[u8]| {
+        let mut body = empty.clone();
+        body[field_at - 4..field_at].copy_from_slice(&1_u32.to_le_bytes());
+        body.splice(
+            field_at..field_at + 5,
+            [local_reference(10).as_slice(), ordinals].concat(),
+        );
+        body
+    };
+    for (name, body) in [
+        ("a value", history_frame(3, &[1], u32::MAX, &[])),
+        ("an entry", history_frame(3, &[], 0, &[1.0])),
+        ("a value and an entry", history_frame(3, &[1], 0, &[1.0])),
+        ("a cursor", history_frame(3, &[], 0, &[])),
+        ("a path", with_path(&[3, 0, 0, 0, 0])),
+        (
+            "a path and a value",
+            with_path(&[3, 1, 0, 0, 0, 1, 0, 0, 0]),
+        ),
+    ] {
+        assert_eq!(read(&body), 1, "{name}");
+    }
+}
+
+#[test]
+fn a_pose_history_reads_the_path_forms_of_every_version() {
+    let long = frame(6, true);
+    for version in 1..=4 {
+        let history = parse_history(&long, version).expect("pose history");
+        assert_eq!(history.path_record_indices, [10], "version {version}");
+        assert_eq!(history.cursor, Some(0));
+    }
+    assert!(parse_history(&long, 0).is_none());
+    assert!(parse_history(&frame(2, true), 0).is_some());
+    assert!(parse_history(&long, 5).is_none());
+}
+
 fn project_chain(
     chain: &[(u64, [[f64; 4]; 3])],
     version: u32,
@@ -510,6 +668,7 @@ fn project_table(
     pose.path_record_indices = chain.iter().map(|(record, _)| *record).collect();
     pose.outer_record_index = (chain.len() > 1).then(|| chain[0].0);
     pose.table_version = Some(version);
+    pose.path_ordinal = (version == 4).then_some(1);
     pose.frame = entry_frame(
         version,
         &pose.path_record_indices,
@@ -612,6 +771,23 @@ fn an_unsettled_table_form_keeps_its_losses() {
             frame_assumed,
             "{form:?}"
         );
+    }
+}
+
+/// The entries of rolled-back items do not settle the form of a table.
+#[test]
+fn only_the_entries_up_to_the_cursor_settle_a_form() {
+    for version in [1, 2] {
+        let mut pose = model().1.into_values().next().unwrap();
+        pose.table_version = Some(version);
+        pose.path_ordinal = None;
+        pose.frame = entry_frame(version, &[10], 2, [1, 0], TURNED_30);
+        assert!(pose.has_settled_form(), "{version}");
+        let cursor_at = pose.frame.len() - 2 * (2 + 11 + 1 + 128) - 8;
+        assert_eq!(pose.frame[cursor_at..cursor_at + 4], 1_u32.to_le_bytes());
+        pose.frame[cursor_at..cursor_at + 4].copy_from_slice(&0_u32.to_le_bytes());
+        assert!(parse(&pose.frame).is_some(), "{version}");
+        assert!(!pose.has_settled_form(), "{version}");
     }
 }
 
