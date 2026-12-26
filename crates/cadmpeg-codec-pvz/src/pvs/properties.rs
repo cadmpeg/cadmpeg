@@ -10,6 +10,7 @@ use super::atom::{uleb_index, StringPool};
 use super::element::Element;
 use super::{family, Definition, Property, Residue};
 use crate::layout::token;
+use crate::loss::PvzLossCode;
 
 /// Type of a descriptor-`0x92` property set whose payload is the cursor step.
 const SET_WITH_STEP: u16 = 0x01;
@@ -89,7 +90,7 @@ pub(super) fn apply(
                 )));
             }
             if typed {
-                local.typed_properties += 1;
+                local.tally.add(PvzLossCode::StructurePropertyAttributes, 1);
             }
             assigned.push((
                 index,

@@ -41,7 +41,7 @@ use super::model::{CurveGeometry, ExactModel, SurfaceGeometry, Vec2, Vec3};
 use super::residue;
 use super::resolve::{domain_point, PcurveSlot, ENDPOINT_TOLERANCE};
 use super::topology::{self, Topology};
-use crate::loss::PvzLossCode;
+use crate::loss::{LossTally, PvzLossCode};
 
 const RESIDUAL_MARGIN: f64 = 1.5;
 const SPREAD_MARGIN: f64 = 1.5;
@@ -124,26 +124,6 @@ struct FaceCarrier {
     side: f64,
 }
 
-#[derive(Default)]
-struct LossTally {
-    counts: BTreeMap<PvzLossCode, usize>,
-}
-
-impl LossTally {
-    fn add(&mut self, code: PvzLossCode, count: usize) {
-        if count > 0 {
-            *self.counts.entry(code).or_default() += count;
-        }
-    }
-
-    fn notes(self, sink: &mut Sink<'_>) {
-        for (code, count) in self.counts {
-            sink.losses
-                .push(code.note(code.tally_message(sink.member, count)));
-        }
-    }
-}
-
 fn finite_point(value: Vec3) -> Result<FinitePoint3, CodecError> {
     let [x, y, z] = scale(value, MILLIMETRES_PER_METRE);
     FinitePoint3::new(Point3::new(x, y, z))
@@ -188,7 +168,8 @@ fn emit_with_work(
             None,
             face_id,
         )?);
-        tally.notes(sink);
+        sink.losses
+            .extend(tally.notes(&format!("geometry member {:?}: ", sink.member)));
         return Ok(Vec::new());
     }
     let topology = topology::resolve(exact, work)?;
@@ -219,7 +200,8 @@ fn emit_with_work(
         open.map(|body| &body.id),
         |index| ids.face(Ids::pair(index, 0)),
     )?);
-    tally.notes(sink);
+    sink.losses
+        .extend(tally.notes(&format!("geometry member {:?}: ", sink.member)));
     Ok(bodies)
 }
 

@@ -26,7 +26,7 @@ impl Record<'_> {
     }
 }
 
-pub(super) fn next<'a>(stream: &mut View<'a>) -> Result<Option<Record<'a>>, CodecError> {
+pub(crate) fn next<'a>(stream: &mut View<'a>) -> Result<Option<Record<'a>>, CodecError> {
     if stream.is_empty() {
         return Ok(None);
     }
@@ -37,7 +37,7 @@ pub(super) fn next<'a>(stream: &mut View<'a>) -> Result<Option<Record<'a>>, Code
     Ok(Some(Record { tag, payload }))
 }
 
-pub(super) fn stream_index(stream: &mut View<'_>, stream_id: u32) -> Result<u32, CodecError> {
+pub(crate) fn stream_index(stream: &mut View<'_>, stream_id: u32) -> Result<u32, CodecError> {
     let first = next(stream)?.filter(|first| {
         first.tag == STREAM_INDEX_TAG && first.payload.window().len() == STREAM_INDEX_LEN
     });

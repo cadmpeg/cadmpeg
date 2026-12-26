@@ -11,6 +11,7 @@ use cadmpeg_core::CodecError;
 use roxmltree::Node;
 
 use super::{ChildOccurrence, Definition, DefinitionRole, Placement, Property, Residue, Structure};
+use crate::loss::PvzLossCode;
 
 const ROOT: &str = "PV_FILE";
 const SECTION_INDEX: &str = "section_index";
@@ -162,7 +163,9 @@ fn component_definition(
             SHAPE_SOURCE => {
                 let member: Rc<str> = required(child, "file_name")?.into();
                 if child.attribute("bbox").is_some() {
-                    residue.bounds += 1;
+                    residue
+                        .tally
+                        .add(PvzLossCode::StructureBoundsNotTransferred, 1);
                 }
                 if definition.geometry.replace(member).is_some() {
                     return Err(CodecError::malformed(format_args!(
