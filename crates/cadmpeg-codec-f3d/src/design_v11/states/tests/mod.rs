@@ -54,6 +54,7 @@ mod hidden_bodies;
 mod independent_stops;
 mod linked_scopes;
 mod member_bindings;
+mod memo_and_pending;
 mod native_carry;
 mod owned_states;
 mod removed_bodies;
@@ -62,6 +63,7 @@ mod scope_index_and_consumed;
 mod starts;
 mod suppressed_groups;
 mod tail_states;
+mod wave_and_pressure;
 
 fn point(name: &str, x: f64) -> Point {
     Point::new(

@@ -3882,7 +3882,7 @@ Parsed by:
 | 0 | 1 | `flags` | `u8` | little | spec | \| 0 \| `u8` flags: bit `0x01` set while the body is displayed \| |
 | 1 | 1 | `zero` | `u8` | little | spec | \| 1 \| `u8` `0` \| · value `0` |
 | 2 | 1 | `kind` | `u8` | little | spec | \| 2 \| `u8` kind: `1` design body, `2` construction body \| |
-| 3 | 1 | `marker` | `u8` | little | spec | \| 3 \| `u8` `0x84` \| · value `132` |
+| 3 | 1 | `marker` | `u8` | little | spec | \| 3 \| `u8` marker: `0x84` and the optional bits `0x02`, `0x08` and `0x10` \| |
 | 4 | 4 | `form` | `u32` | little | spec | \| 4 \| `u32` record form \| |
 
 ## `part_owner_body_zeros`

@@ -414,8 +414,7 @@ fn decode_asm_history(
         match crate::history::decode_with_budget_from_pool(
             ctx,
             bytes,
-            scan.pool_scope(),
-            &history_brep.name,
+            (scan.pool_scope(), &history_brep.name),
             history_ref_width(history_brep),
             history_brep.history_boundary.unwrap_or(0),
             scan.history_pool(),
