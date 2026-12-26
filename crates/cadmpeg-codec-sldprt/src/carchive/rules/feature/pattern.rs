@@ -380,20 +380,14 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         ("moCirPattern_c", Some(count)) => pattern_body_block(reader, count)?,
         _ => None,
     };
+    if class == "moCirPattern_c" {
+        note_body_seeds(reader, &seeds, body_count, bodies_at);
+    }
     let mut body_ids = None;
     let mut later = false;
     if let Some(block) = body_block {
         if let Some(helper_byte) = block.helper_byte {
             reader.note_pattern_body_helper(helper_byte);
-        }
-        if matches!(seeds.value(), Some(V::List(entries)) if entries.is_empty()) {
-            if let Some(count) = body_count {
-                reader.note_pattern_body_sources(bodies_at, count);
-                reader.layout_assumptions.push(
-                    "circular pattern: assume the framed body list supplies the body seeds"
-                        .to_owned(),
-                );
-            }
         }
         body_ids = block.body_ids;
         reader.skip(block.length);
@@ -440,6 +434,17 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     reader.ptr(Some(&["suObList"]))?;
     pattern_list_end(reader, class)?;
     pattern_fields(reader, class, count, later, body_ids.as_deref())
+}
+
+/// Keep the body list at `at` as the seeds of a circular pattern whose seed list is empty.
+fn note_body_seeds(reader: &mut Reader<'_>, seeds: &Ptr, count: Option<usize>, at: usize) {
+    let empty = matches!(seeds.value(), Some(V::List(entries)) if entries.is_empty());
+    if let Some(count) = count.filter(|_| empty) {
+        reader.note_pattern_body_sources(at, count);
+        reader.layout_assumptions.push(
+            "circular pattern: assume the framed body list supplies the body seeds".to_owned(),
+        );
+    }
 }
 
 /// The zero bytes behind a pattern's fourth `suObList`: eleven zero bytes, or
@@ -735,3 +740,36 @@ const CIRPATTERN_FLAGS_MIN: usize = 8;
 const CIRPATTERN_FLAGS_MAX: usize = 16;
 
 const CIRPATTERN_VALUES: usize = 48;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_core::decode::test_support::service_decode_context;
+    use std::collections::HashMap;
+
+    #[test]
+    fn the_body_list_is_the_seeds_only_where_no_feature_is_a_seed() {
+        let list = |entries| Ptr::Obj {
+            class: "suObList".into(),
+            value: V::List(entries),
+        };
+        let seed = Ptr::Ref {
+            index: 9,
+            class: None,
+        };
+        for (seeds, count, expected) in [
+            (vec![], Some(1), Some((40, 1))),
+            (vec![], None, None),
+            (vec![V::from(seed)], Some(1), None),
+        ] {
+            let ctx = service_decode_context();
+            let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+            reader.open.push(("moCirPattern_c".into(), 100));
+            let seeds = list(seeds);
+            reader.note_pattern_seeds(&seeds);
+            note_body_seeds(&mut reader, &seeds, count, 40);
+            assert_eq!(reader.pattern_seeds[0].body_sources, expected);
+            assert_eq!(reader.layout_assumptions.is_empty(), expected.is_none());
+        }
+    }
+}
