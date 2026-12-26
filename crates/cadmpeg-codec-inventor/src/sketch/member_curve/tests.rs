@@ -288,9 +288,21 @@ fn segment_major_16_reference_form_parses_and_rejects_invalid_shapes() {
             assert!(record_at(&bytes[..end], 16).is_err(), "prefix {end}");
         }
         bytes.push(0);
-        assert!(record_at(&bytes, 16).is_err());
+        assert!(matches!(
+            record_at(&bytes, 16),
+            Err(CodecError::NotImplemented(_))
+        ));
     }
-    assert!(record_at(&build(&[4, 5], 2, 0, 100), 16).is_err());
-    assert!(record_at(&build(&[4, 5], 1, 1, 100), 16).is_err());
-    assert!(record_at(&build(&[4, 5], 1, 0, 100), 17).is_err());
+    assert!(matches!(
+        record_at(&build(&[4, 5], 2, 0, 100), 16),
+        Err(CodecError::NotImplemented(_))
+    ));
+    assert!(matches!(
+        record_at(&build(&[4, 5], 1, 1, 100), 16),
+        Err(CodecError::NotImplemented(_))
+    ));
+    assert!(matches!(
+        record_at(&build(&[4, 5], 1, 0, 100), 17),
+        Err(CodecError::NotImplemented(_))
+    ));
 }
