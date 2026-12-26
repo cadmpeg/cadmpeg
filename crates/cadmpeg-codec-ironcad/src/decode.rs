@@ -32,16 +32,18 @@ use cadmpeg_ir::{CadIr, SourceFidelity, UnknownRecord};
 use crate::binding::{self, Place, ResultSpan};
 use crate::container::{BREP_DATA, DOCUMENT_DATA, PUBLIC_ACCESS, SHAPE_CONTENTS, SHAPE_DATA};
 use crate::document_properties::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION};
+use crate::image_data::IMAGE_DATA;
 use crate::legacy::{LegacyAccessTree, LegacyShapeContents, LegacyVersion};
 use crate::loss::IronCadLossCode;
 use crate::parasolid::TransmitGeometry;
 use crate::placement::{PropertyValue, SceneRecord};
+use crate::pmi_draft::PMI_DRAFT_DB;
 use crate::preview::PREVIEW;
 use crate::shape_contents::{self, SceneObject};
 use crate::tree::{Kernel, KernelRecord};
 use crate::{
-    acis, container, dialect, document_properties, frame, kernel, legacy, parasolid, placement,
-    preview, tree, units,
+    acis, appearance, container, dialect, document_properties, frame, image_data, kernel, legacy,
+    parasolid, placement, pmi_draft, preview, shared_objects, tree, units,
 };
 use cadmpeg_ir::design::units::UnitSystem;
 use cadmpeg_ir::ids::MassPropertiesId;
@@ -242,23 +244,33 @@ pub(crate) fn decode(
             },
             source_fidelity,
         };
-        optional_last(ctx, &snapshot, &mut decoded)?;
+        optional_last(ctx, &snapshot, &[], &mut decoded)?;
         return Ok(decoded);
     }
+    let result_bodies: Vec<Vec<BodyId>> = if scene.legacy_placements.is_none() {
+        bodies.results.iter().map(|(_, ids)| ids.clone()).collect()
+    } else {
+        Vec::new()
+    };
     let mut decoded = transfer(ctx, token, ir, bodies, scene, losses, digest)?;
-    optional_last(ctx, &snapshot, &mut decoded)?;
+    optional_last(ctx, &snapshot, &result_bodies, &mut decoded)?;
     Ok(decoded)
 }
 
 fn optional_last(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
+    result_bodies: &[Vec<BodyId>],
     decoded: &mut Decoded,
 ) -> Result<(), CodecError> {
     if ctx.container_only() {
         return Ok(());
     }
+    appearance::project(ctx, snapshot, result_bodies, &mut decoded.ir)?;
+    shared_objects::project(ctx, snapshot, &mut decoded.ir)?;
+    pmi_draft::project(ctx, snapshot, &mut decoded.body.losses)?;
     preview::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)?;
+    image_data::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)?;
     document_properties::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)
 }
 
@@ -1117,12 +1129,14 @@ fn identity_binding(
     losses: &mut Vec<LossNote>,
 ) -> Vec<Option<Place>> {
     let bound = binding::bind(scene, objects, spans, tree_assemblies);
-    losses.push(IronCadLossCode::PlacementBoundByIdentity.note(
-        "each `Public Access` record is bound to the `Shape Contents` object of its name and \
-         identifier, taken in stored order where several match, and the object to the part \
-         result record or assembly node that ends at its `Brep Data` end; the record matrix \
-         places the frame in its parent as a row-vector rotation and a translation in metres",
-    ));
+    if !bound.structural {
+        losses.push(IronCadLossCode::PlacementBoundByIdentity.note(
+            "each `Public Access` record is bound to the `Shape Contents` object of its name and \
+             identifier, taken in stored order where several match, and the object to the part \
+             result record or assembly node that ends at its `Brep Data` end; the record matrix \
+             places the frame in its parent as a row-vector rotation and a translation in metres",
+        ));
+    }
     for (position, record) in scene.iter().enumerate() {
         if bound.places[position].is_none() && !bound.repeats[position] {
             losses.push(IronCadLossCode::PlacementUnbound.note(format!(
@@ -1460,6 +1474,8 @@ fn scene_streams(snapshot: &CompoundSnapshot<'_>, losses: &mut Vec<LossNote>) {
             DOCUMENT_DATA,
             SHAPE_CONTENTS,
             PREVIEW,
+            IMAGE_DATA,
+            PMI_DRAFT_DB,
             SUMMARY_INFORMATION,
             DOCUMENT_SUMMARY_INFORMATION,
         ]
