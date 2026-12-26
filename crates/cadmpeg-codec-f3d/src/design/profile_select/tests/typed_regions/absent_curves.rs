@@ -385,7 +385,9 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
         .enumerate()
         .map(|(index, part)| vec![profile_loop(if index == 0 { 8 } else { 4 }, true, part)])
         .collect();
-    selection.identity_end_offset = selection.lists_end().unwrap();
+    if case.form == Form::CurveSelection {
+        selection.identity_end_offset = selection.lists_end().unwrap();
+    }
     let selections = [selection];
     let (groups, profile) = match case.form {
         Form::Nested => (vec![], PlanarProfileRef::Sketch(sketch_id.clone())),
