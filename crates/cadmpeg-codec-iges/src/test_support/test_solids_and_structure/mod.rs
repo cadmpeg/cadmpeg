@@ -128,7 +128,7 @@ pub(crate) fn two_solids_of_one_shell_file() -> Vec<u8> {
     )
 }
 
-fn explicit_tetrahedron_solid_file_extended(
+pub(crate) fn explicit_tetrahedron_solid_file_extended(
     transformed: bool,
     inconsistent_radial_sense: bool,
     more: Vec<OwnedTestEntity>,

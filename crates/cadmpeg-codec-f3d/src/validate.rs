@@ -158,6 +158,8 @@ struct Indexes<'a> {
     owners_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameterOwner>,
     companions_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameterCompanion>,
     scopes_by_index: FastMap<(&'a str, u32), &'a records::feature::scope::DesignParameterScope>,
+    /// The scopes that the identities of datum entities name.
+    entity_scopes: crate::design::datum::entity_scopes::EntityScopes,
     entities_by_suffix: FastMap<(&'a str, u64), &'a records::entity_header::DesignEntityHeader>,
     sketch_geometry_indices: FastSet<(&'a str, u32)>,
     placements_by_scope:
@@ -386,6 +388,9 @@ impl<'a, 'd> Ctx<'a, 'd> {
                 owners_by_index,
                 companions_by_index,
                 scopes_by_index,
+                entity_scopes: crate::design::datum::entity_scopes::EntityScopes::new(
+                    &native.design_parameter_scopes,
+                ),
                 entities_by_suffix,
                 sketch_geometry_indices,
                 placements_by_scope,
