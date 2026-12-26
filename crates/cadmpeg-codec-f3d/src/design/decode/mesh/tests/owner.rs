@@ -59,7 +59,13 @@ fn named_collection_owner_keeps_its_frame() {
         let decoded: cadmpeg_f3d_native::records::mesh::DesignMeshFeature =
             json::from_value(wire).unwrap();
         assert_eq!(
-            decoded.collection_owner.native_frame().unwrap().as_ref(),
+            decoded
+                .collection_owner
+                .as_ref()
+                .unwrap()
+                .native_frame()
+                .unwrap()
+                .as_ref(),
             expected.as_slice()
         );
         assert_eq!(decoded, *feature);

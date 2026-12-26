@@ -556,6 +556,7 @@ fn read(
                 .ok()
                 .and_then(Option::as_ref)
                 .map_or(&[], |table| table.references.as_slice()),
+            &mut design_record_losses,
         )?;
     if let Ok(Some(table)) = &mut xref {
         crate::design::decode::hidden_occurrences::record_contained(

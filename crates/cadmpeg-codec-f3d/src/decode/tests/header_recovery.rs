@@ -157,7 +157,7 @@ fn invalid_binary_kernel_tolerances_keep_independent_geometry() {
     for (offset, values) in [
         (
             header_end - 17,
-            &[f64::NAN, f64::INFINITY, -1.0, 0.0, f64::MAX][..],
+            &[f64::NAN, f64::INFINITY, -1.0, 0.0, f64::MAX, 1.0e-9][..],
         ),
         (header_end - 8, &[f64::NAN, f64::INFINITY, -1.0, 0.0][..]),
     ] {

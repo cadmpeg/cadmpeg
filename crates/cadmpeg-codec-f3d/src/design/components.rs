@@ -28,6 +28,7 @@ use cadmpeg_f3d_native::records::feature::{
     },
     scope::DesignParameterScope,
 };
+use cadmpeg_f3d_native::records::identity::LARGEST_CHAINED_TRANSLATION;
 use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
 
 const IDENTITY: [[f64; 4]; 4] = [
@@ -388,12 +389,14 @@ enum Unplaced {
     BodyOutsideComponents,
     BodiesPending,
     ObjectPoseUnresolved,
+    PoseOutOfRange,
 }
 
 impl Unplaced {
     fn reason(self) -> &'static str {
         match self {
             Self::ObjectPoseUnresolved => "the object-prelude placement has no independent component-path proof of its body frame",
+            Self::PoseOutOfRange => "the stored placement has no finite millimetre pose",
             Self::RepeatedGuid => "the occurrence GUID repeats in its Design stream",
             Self::NoRootComponent => {
                 "the Design stream has no unique root instance bound to a component naming space"
@@ -553,106 +556,6 @@ impl PathInstance {
     }
 }
 
-/// Read one same-segment reference of a component path or its occurrence
-/// chain: the marked target with two zero bytes, or the typed form with the
-/// 36-byte inline type GUID of a component or an occurrence between them.
-fn local_path_reference(view: &mut cadmpeg_core::decode::View<'_>) -> Option<u64> {
-    use cadmpeg_f3d_native::records::component_path::DesignComponentPathElementKind as Kind;
-    if view.u8()? != 1 {
-        return None;
-    }
-    let record = view.u64_le()?;
-    let mut typed = *view;
-    if typed
-        .u32_le()
-        .and_then(|length| usize::try_from(length).ok())
-        == Some(TYPED_PATH_REFERENCE_GUID_BYTES)
-    {
-        let guid = std::str::from_utf8(typed.take(TYPED_PATH_REFERENCE_GUID_BYTES)?).ok()?;
-        if !Kind::Component.admits_inline_type(Some(guid))
-            && !Kind::Occurrence.admits_inline_type(Some(guid))
-        {
-            return None;
-        }
-        *view = typed;
-    }
-    (view.u16_le()? == 0 && record != 0).then_some(record)
-}
-
-const TYPED_PATH_REFERENCE_GUID_BYTES: usize = 36;
-
-const LOCAL_REFERENCE_BYTES: usize =
-    crate::layout::local_component_occurrence_prefix::PATH_DISCRIMINATOR
-        - crate::layout::local_component_occurrence_prefix::COMPONENT_REFERENCE;
-
-fn closing_references(path: &DesignComponentPath) -> Option<Vec<u64>> {
-    let mut frame = closing_run(path)?;
-    let count = frame.u32_le()?;
-    let count = frame
-        .counted(u64::from(count), LOCAL_REFERENCE_BYTES)?
-        .get();
-    (0..count)
-        .map(|_| local_path_reference(&mut frame))
-        .collect()
-}
-
-fn closing_numbers(path: &DesignComponentPath) -> Option<Vec<u32>> {
-    let mut frame = closing_run(path)?;
-    if frame.u32_le()? != 0 || frame.u8()? != crate::xref::NUMBERED_CHAIN {
-        return None;
-    }
-    let count = frame.u32_le()?;
-    let count = frame
-        .counted(u64::from(count), std::mem::size_of::<u32>())?
-        .get();
-    (0..count).map(|_| frame.u32_le()).collect()
-}
-
-fn closing_run(path: &DesignComponentPath) -> Option<cadmpeg_core::decode::View<'_>> {
-    use crate::layout::indexed_design_record_header as header;
-    use cadmpeg_core::decode::View;
-    use std::mem::{size_of, size_of_val};
-
-    let mut frame = View::over_retained(path.frame_bytes.as_ref());
-    let length = frame.u32_le()?;
-    let length = frame.counted(u64::from(length), 1)?.get();
-    if length != header::RECORD_INDEX - header::CLASS_TAG
-        || !frame.take(length)?.iter().all(u8::is_ascii_digit)
-        || frame.u64_le()? != path.carrier_record_index
-    {
-        return None;
-    }
-    let length = frame.u32_le()?;
-    let length = frame.counted(u64::from(length), 1)?.get();
-    frame.skip(length)?;
-    if frame.u8()? != 1 {
-        return None;
-    }
-    let count = frame.u32_le()?;
-    let count = frame
-        .counted(u64::from(count), LOCAL_REFERENCE_BYTES + size_of::<u32>())?
-        .get();
-    if count != path.elements.len() {
-        return None;
-    }
-    for element in &path.elements {
-        if local_path_reference(&mut frame)? != element.record_index
-            || frame.u32_le()? != element.discriminator
-        {
-            return None;
-        }
-    }
-    if frame.u8()? != 0 {
-        return None;
-    }
-    match (frame.u8()?, path.transform) {
-        (0, Some(_)) => frame.skip(size_of_val(&IDENTITY))?,
-        (1, None) => {}
-        _ => return None,
-    }
-    Some(frame)
-}
-
 impl<'a> Projector<'a> {
     fn new(sources: &'a LocalComponentSources<'a>) -> Self {
         let native_by_guid = cadmpeg_core::decode::unique_btree_index(
@@ -774,7 +677,13 @@ impl<'a> Projector<'a> {
         if self.occurrences.contains_key(occurrence_id.as_str()) {
             return Ok(());
         }
-        let transform = neutral_transform(transform)?;
+        let Some(transform) = neutral_affine(transform) else {
+            self.unplaced
+                .entry(Unplaced::PoseOutOfRange)
+                .or_default()
+                .push(occurrence_id.as_str());
+            return Ok(());
+        };
         let carrier = self
             .native_by_guid
             .get(&(
@@ -1102,7 +1011,7 @@ impl<'a> Projector<'a> {
             }
             let mut colors = BTreeMap::<u64, u8>::new();
             let mut cyclic = BTreeSet::new();
-            for definition in components.roots.values() {
+            for definition in std::iter::once(root).chain(components.roots.values()) {
                 let mut stack = vec![(definition.root_entity, false)];
                 while let Some((entity, exit)) = stack.pop() {
                     if exit {
@@ -1193,20 +1102,21 @@ impl<'a> Projector<'a> {
                         native_id.clone()
                     };
                     if nested {
-                        let (transform, suppressed) = operation_placements
+                        let placed = operation_placements
                             .get(carrier.id.as_str())
                             .copied()
-                            .map_or_else(
-                                || {
-                                    neutral_transform(
-                                        carrier
-                                            .transform()
-                                            .map_or(IDENTITY, |frame| frame.value.into()),
-                                    )
-                                    .map(|transform| (transform, None))
-                                },
-                                Ok,
-                            )?;
+                            .or_else(|| {
+                                let stored = carrier.transform();
+                                let rows = stored.map_or(IDENTITY, |frame| frame.value.into());
+                                Some((neutral_affine(rows)?, None))
+                            });
+                        let Some((transform, suppressed)) = placed else {
+                            self.unplaced
+                                .entry(Unplaced::PoseOutOfRange)
+                                .or_default()
+                                .push(&carrier.id);
+                            continue;
+                        };
                         let definition = self.naming_space_definition(stream, target);
                         let mut occurrence =
                             Occurrence::new(id.clone(), definition, Some(transform));
@@ -1511,7 +1421,7 @@ impl<'a> Projector<'a> {
             match job {
                 PathJob::Single(rows, paths) => {
                     let key = instances[ordinal].key.as_str();
-                    if let Some(local) = self.path_local_pose(key, rows)? {
+                    if let Some(local) = self.path_local_pose(key, rows) {
                         self.set_path_pose(key, local);
                     } else {
                         for path in paths {
@@ -1536,16 +1446,15 @@ impl<'a> Projector<'a> {
         &self,
         key: &str,
         rows: [[f64; 4]; 4],
-    ) -> Result<Option<cadmpeg_ir::transform::Transform>, cadmpeg_core::CodecError> {
+    ) -> Option<cadmpeg_ir::transform::Transform> {
         if !self.occurrences.contains_key(key) {
-            return Ok(None);
+            return None;
         }
         let parent_world = match self.parents.get(key) {
-            None => Some(cadmpeg_ir::transform::Transform::identity()),
-            Some(parent) => self.world_of(parent.as_str()),
+            None => cadmpeg_ir::transform::Transform::identity(),
+            Some(parent) => self.world_of(parent.as_str())?,
         };
-        let pose = neutral_transform(rows)?;
-        Ok(parent_world.and_then(|world| crate::tree::pose_below(world, pose).ok()))
+        crate::tree::pose_below(parent_world, neutral_affine(rows)?).ok()
     }
 
     fn set_path_pose(&mut self, key: &str, local: cadmpeg_ir::transform::Transform) {
@@ -1580,7 +1489,7 @@ impl<'a> Projector<'a> {
                     continue;
                 }
                 let key = instances[*ordinal].key.as_str();
-                if let Some(local) = self.path_local_pose(key, rows_of(path))? {
+                if let Some(local) = self.path_local_pose(key, rows_of(path)) {
                     row.push((*ordinal, local));
                 }
             }
@@ -1606,7 +1515,7 @@ impl<'a> Projector<'a> {
                         .blocked_streams
                         .insert(instances[ordinal].stream.clone());
                     let key = instances[ordinal].key.as_str();
-                    if let Some(local) = self.path_local_pose(key, rows_of(carriers[carrier].0))? {
+                    if let Some(local) = self.path_local_pose(key, rows_of(carriers[carrier].0)) {
                         self.set_path_pose(key, local);
                     }
                 }
@@ -2533,6 +2442,7 @@ pub(crate) struct ComponentInserts {
     occurrences: BTreeMap<String, OccurrenceId>,
     unresolved: Vec<UnresolvedComponentInsert>,
     unplaced: NamedRecords,
+    moved: NamedRecords,
     unordered: NamedRecords,
     assumed_containers: NamedRecords,
     frame_assumptions: Vec<LossNote>,
@@ -2600,8 +2510,15 @@ impl ComponentInserts {
                 continue;
             };
             let id = crate::record_ids::neutral_component_insert_occurrence_id(scope);
-            if construction.is_some() {
+            if let Some(construction) = construction {
                 inserts.occurrences.insert(scope.id.clone(), id.clone());
+                if construction
+                    .placement
+                    .as_ref()
+                    .is_some_and(|placement| placement.carrier_offset.is_none())
+                {
+                    inserts.moved.push(&scope.id);
+                }
             }
             inserts.unresolved.push(UnresolvedComponentInsert {
                 id,
@@ -2702,6 +2619,12 @@ impl ComponentInserts {
                 "unresolved Component Insert occurrence(s) were not projected: the placement has no finite millimetre transform.",
             ));
         }
+        if !self.moved.is_empty() {
+            losses.push(F3dLossCode::ComponentInsertCurrentPoseAssumed.note_records(
+                &self.moved,
+                "unresolved Component Insert occurrence(s) stand at the insertion frame of their scope: their carrier does not repeat that matrix, so the current placement can be another one.",
+            ));
+        }
         if !self.unordered.is_empty() {
             losses.push(F3dLossCode::ComponentInsertOrderUnknown.note_records(
                 &self.unordered,
@@ -2715,7 +2638,10 @@ impl ComponentInserts {
 pub(crate) fn neutral_affine(
     transform: impl Into<[[f64; 4]; 4]>,
 ) -> Option<cadmpeg_ir::transform::Transform> {
-    cadmpeg_ir::transform::Transform::from_matrix(transform.into())?
+    let rows = transform.into();
+    let in_range = |row: &[f64; 4]| row[3].abs() <= LARGEST_CHAINED_TRANSLATION;
+    cadmpeg_ir::transform::Transform::from_matrix(rows)
+        .filter(|_| rows.iter().all(in_range))?
         .scaled_translation(PositiveReal::new(LEN_TO_MM)?)
 }
 
@@ -3568,6 +3494,43 @@ mod tests {
     }
 
     #[test]
+    fn a_cycle_through_the_root_is_cut_at_the_record_that_leads_back() {
+        let identity = DesignComponentOccurrencePlacement::Base;
+        let placed = carrier(
+            100,
+            "00000000-0000-4000-8000-000000000001",
+            identity.clone(),
+            DOCUMENT_ROOT,
+        );
+        let mut back = carrier(
+            200,
+            "00000000-0000-4000-8000-000000000002",
+            identity,
+            COMPONENT_ROOT,
+        );
+        back.component_record_index = 276;
+        let carriers = [placed, back];
+        let projection = project_carriers(
+            &carriers,
+            &two_component_stream(Some(276)),
+            &[COMPONENT_BODY, ROOT_BODY],
+        );
+        let [loss] = projection.losses.as_slice() else {
+            panic!("one cycle loss: {:?}", projection.losses);
+        };
+        assert_eq!(
+            loss.code,
+            crate::loss::F3dLossCode::LocalOccurrenceOwnerCycle.kind()
+        );
+        let [placed, back] = carriers
+            .map(|carrier| {
+                crate::record_ids::neutral_component_occurrence_id(&carrier.occurrence_guid)
+            })
+            .map(|id| projection.occurrences.iter().any(|item| item.id == id));
+        assert!(placed && !back);
+    }
+
+    #[test]
     fn carriers_the_source_does_not_place_stay_unplaced_with_a_loss() {
         const OCCURRENCE: &str = "443e5aa6-d561-4b5b-9634-661e7da12db3";
         let identity = DesignComponentOccurrencePlacement::Base;
@@ -4324,6 +4287,7 @@ mod tests {
         record_index: u32,
         role: &str,
         translation: [f64; 3],
+        carrier_offset: Option<u64>,
     ) -> DesignParameterScope {
         let mut scope = component_insert_scope(record_index, role);
         let mut matrix = identity_matrix();
@@ -4343,7 +4307,7 @@ mod tests {
                         value: matrix.try_into().unwrap(),
                         offset: 0,
                     },
-                    carrier_offset: None,
+                    carrier_offset,
                 },
             );
         }
@@ -4523,9 +4487,30 @@ mod tests {
     }
 
     #[test]
+    fn an_unresolved_insert_whose_carrier_states_another_matrix_is_charged() {
+        for (carrier_offset, moved) in [(Some(1), false), (None, true)] {
+            let scopes = [placed_component_insert_scope(
+                40,
+                "role",
+                [1.0, 2.0, 3.0],
+                carrier_offset,
+            )];
+            let timelines = crate::design::test_support::synthetic_feature_timelines(&scopes);
+
+            let inserts = super::ComponentInserts::decide(&scopes, &timelines, &[]);
+
+            assert_eq!(inserts.unresolved_occurrences().unwrap().1.len(), 1);
+            let expected =
+                moved.then(|| crate::loss::F3dLossCode::ComponentInsertCurrentPoseAssumed.kind());
+            assert_eq!(loss_codes(&inserts), Vec::from_iter(expected));
+        }
+    }
+
+    #[test]
     fn a_component_insert_without_a_millimetre_placement_is_skipped_with_a_loss() {
-        let unplaced = placed_component_insert_scope(40, "unplaced-role", [1.0e308, 0.0, 0.0]);
-        let placed = placed_component_insert_scope(50, "placed-role", [1.0, 2.0, 3.0]);
+        let unplaced =
+            placed_component_insert_scope(40, "unplaced-role", [1.0e308, 0.0, 0.0], Some(1));
+        let placed = placed_component_insert_scope(50, "placed-role", [1.0, 2.0, 3.0], Some(1));
         let scopes = [unplaced.clone(), placed.clone()];
         let timelines = crate::design::test_support::synthetic_feature_timelines(&scopes);
 

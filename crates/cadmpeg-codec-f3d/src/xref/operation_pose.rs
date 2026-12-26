@@ -9,12 +9,12 @@ use cadmpeg_ir::transform::Transform;
 
 use super::{
     decode_rigid_matrix, lp_ascii_strict, take_owned_reference, XrefReference, IDENTITY_ROWS,
+    ROOT_COMPONENT_TYPE_GUID,
 };
 use crate::layout::operation_table_header as header;
 use crate::loss::named_records::NamedRecords;
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 
-const ROOT_COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const ACT_INSTANCE_TYPE_GUID: &str = "96E1B59A-1989-4493-AA92-67E6072135F6";
 pub(crate) const TYPE_GUID: &str = "549FBB80-B890-473E-A5C0-415D3D9BF4E6";
 const POSE_TRANSLATION_MM: f64 = 1.0e-4;

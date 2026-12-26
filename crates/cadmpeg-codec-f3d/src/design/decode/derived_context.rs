@@ -353,12 +353,8 @@ pub(crate) fn decode(
             .iter()
             .enumerate()
             .filter(|(_, row)| {
-                row.type_guid.as_str().eq_ignore_ascii_case(CONTEXT_TYPE)
-                    && row.version == CONTEXT_VERSION
-                    && row.module == DESIGN_MODULE_FUSION
-                    && row.base_type_guid.value().is_some_and(|base| {
-                        base.as_str().eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE)
-                    })
+                row.is_registered_as((CONTEXT_TYPE, CONTEXT_VERSION, DESIGN_MODULE_FUSION))
+                    && row.has_base(EXTERNAL_DERIVE_TYPE)
             })
             .collect::<Vec<_>>();
         if rows.is_empty() {

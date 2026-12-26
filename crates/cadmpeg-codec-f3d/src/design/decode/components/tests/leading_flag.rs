@@ -232,6 +232,7 @@ enum Refusal {
     TypeUnregistered,
     YieldedToRegistered,
     KeyRepeated,
+    FrameRepeated,
     FirstMatrix,
 }
 
@@ -262,6 +263,7 @@ fn codes(losses: &[cadmpeg_ir::report::loss::LossNote]) -> Vec<Refusal> {
             Refusal::KeyRepeated,
             given_up("state an occurrence key that another frame"),
         ),
+        (Refusal::FrameRepeated, given_up("repeat an earlier frame")),
         (
             Refusal::FirstMatrix,
             charged(
@@ -333,10 +335,9 @@ fn an_occurrence_with_a_registered_and_an_unregistered_frame_takes_the_registere
     let (bytes, second) = two_frames(first, &unregistered);
     let both_unregistered = registered(&[(OWNER_TYPE, 253, 0), (OWNER_TYPE, 254, second)]);
     let (occurrences, losses, superseded) = discover(&bytes, &both_unregistered);
-    assert!(occurrences.is_empty());
+    assert_eq!(occurrences.len(), 1);
     assert_eq!(superseded, 0);
-    assert_eq!(codes(&losses), [Refusal::KeyRepeated]);
-    assert!(losses[0].message.contains("#0, "));
+    assert_eq!(codes(&losses), [Refusal::FrameRepeated]);
 
     let mut first = frame(false);
     header(&mut first, b"256", 253);
@@ -346,8 +347,18 @@ fn an_occurrence_with_a_registered_and_an_unregistered_frame_takes_the_registere
         (super::super::OCCURRENCE_PLACEMENT_TYPE_GUID, 254, second),
     ]);
     let (occurrences, losses, _) = discover(&bytes, &both_registered);
+    assert_eq!(occurrences.len(), 1);
+    assert_eq!(occurrences[0].record_index, 253);
+    assert_eq!(codes(&losses), [Refusal::FrameRepeated]);
+
+    let mut first = frame(false);
+    header(&mut first, b"256", 253);
+    first[46..50].copy_from_slice(&2_u32.to_le_bytes());
+    let (bytes, _) = two_frames(first, &upper);
+    let (occurrences, losses, _) = discover(&bytes, &both_registered);
     assert!(occurrences.is_empty());
     assert_eq!(codes(&losses), [Refusal::KeyRepeated]);
+    assert!(losses[0].message.contains("#0, "));
 }
 
 #[test]

@@ -202,7 +202,8 @@ fn a_collection_owner_that_is_a_component_aggregate_charges_no_loss() {
         assert_eq!(
             features[0]
                 .collection_owner
-                .native_frame()
+                .as_ref()
+                .and_then(|owner| owner.native_frame())
                 .map(AsRef::as_ref),
             Some(owner.as_slice())
         );

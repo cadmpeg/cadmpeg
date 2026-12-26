@@ -267,19 +267,11 @@ fn sketch_container_row(
     frame: &super::meta::TypedPrimaryFrame<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<SketchContainerRow>, CodecError> {
-    if frame.design_type.module != DESIGN_MODULE_SKETCH
-        || !frame
-            .design_type
-            .base_type_guid
-            .value()
-            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
-            .is_some_and(|base| base.eq_ignore_ascii_case(SKETCH_CONTAINER_MEMBER_TYPE_GUID))
-    {
-        return Err(crate::design::text::malformed_design(format_args!(
-            "F3D sketch container {} has incompatible registration metadata",
-            frame.entity_id
-        )));
-    }
+    frame.require_registration(
+        "sketch container",
+        DESIGN_MODULE_SKETCH,
+        SKETCH_CONTAINER_MEMBER_TYPE_GUID,
+    )?;
     let Some(NamedEntityHeader {
         entity_id,
         end: header_end,
@@ -317,19 +309,11 @@ fn sketch_container_row(
     let member_type = metadata.tagged_type(class_tag).map(|(_, row)| row);
     if after_tag != member_at + 7
         || !member_type.is_some_and(|member_type| {
-            member_type
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(SKETCH_CONTAINER_MEMBER_TYPE_GUID)
-                && member_type.version == SKETCH_CONTAINER_MEMBER_VERSION
-                && member_type.module == "Geometry"
-                && member_type
-                    .base_type_guid
-                    .value()
-                    .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
-                    .is_some_and(|base| {
-                        base.eq_ignore_ascii_case(SKETCH_CONTAINER_MEMBER_BASE_TYPE_GUID)
-                    })
+            member_type.is_registered_as((
+                SKETCH_CONTAINER_MEMBER_TYPE_GUID,
+                SKETCH_CONTAINER_MEMBER_VERSION,
+                "Geometry",
+            )) && member_type.has_base(SKETCH_CONTAINER_MEMBER_BASE_TYPE_GUID)
         })
     {
         return Err(crate::design::text::malformed_design(format_args!(
@@ -440,12 +424,7 @@ fn decode_sketch_visibilities_in_stream_with_scan(
             && frame.design_type.module == "Geometry"
             && frame
                 .design_type
-                .base_type_guid
-                .value()
-                .is_some_and(|base| {
-                    base.as_str()
-                        .eq_ignore_ascii_case(SKETCH_CONTAINER_MEMBER_BASE_TYPE_GUID)
-                }))
+                .has_base(SKETCH_CONTAINER_MEMBER_BASE_TYPE_GUID))
         .then(|| {
             ordinal_collection_members(&bytes[frame.start..frame.end], frame.design_type.version)
         })
@@ -486,12 +465,7 @@ fn decode_sketch_visibilities_in_stream_with_scan(
             && frame.design_type.module == "Geometry"
             && frame
                 .design_type
-                .base_type_guid
-                .value()
-                .is_some_and(|base| {
-                    base.as_str()
-                        .eq_ignore_ascii_case("A193F53F-86D7-4F45-A01C-51F5ECEEFC0E")
-                }))
+                .has_base("A193F53F-86D7-4F45-A01C-51F5ECEEFC0E"))
         .then(|| parse_sketch_folder(&bytes[frame.start..frame.end]))
         .flatten();
         let Some(folder) = folder else {
@@ -3427,16 +3401,8 @@ fn decode_version_zero_sketch_point(
 fn is_derived_sketch_point_type(
     design_type: &cadmpeg_f3d_native::records::entity_header::SegmentTypeData,
 ) -> bool {
-    design_type
-        .type_guid
-        .as_str()
-        .eq_ignore_ascii_case(DERIVED_SKETCH_POINT_TYPE.0)
-        && design_type.version == DERIVED_SKETCH_POINT_TYPE.1
-        && design_type.module == DERIVED_SKETCH_POINT_TYPE.2
-        && design_type
-            .base_type_guid
-            .value()
-            .is_some_and(|base| base.as_str().eq_ignore_ascii_case(SKETCH_POINT_TYPE_GUID))
+    design_type.is_registered_as(DERIVED_SKETCH_POINT_TYPE)
+        && design_type.has_base(SKETCH_POINT_TYPE_GUID)
 }
 
 fn decode_derived_sketch_point_record(

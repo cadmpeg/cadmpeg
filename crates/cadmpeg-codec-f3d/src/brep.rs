@@ -53,6 +53,9 @@ pub(crate) struct Brep {
     /// ordinal.
     #[serde(skip)]
     pub(crate) ordinal_blobs: BTreeSet<String>,
+    /// Body-map selectors that name two bodies of their blob.
+    #[serde(skip)]
+    pub(crate) contested_selectors: crate::loss::named_records::NamedRecords,
 }
 
 impl Brep {
@@ -84,6 +87,7 @@ impl Brep {
             creation_timestamps,
             sketch_region_bodies_omitted: crate::loss::named_records::NamedRecords::default(),
             ordinal_blobs: BTreeSet::new(),
+            contested_selectors: crate::loss::named_records::NamedRecords::default(),
         })
     }
 
@@ -108,34 +112,38 @@ impl Brep {
         selectors
     }
 
+    /// The body that each selector names, and the selectors that name two
+    /// bodies or a body that a lower selector names.
     pub(crate) fn body_selectors_for(
         &self,
         selectors: &HashSet<u64>,
         ordinals: bool,
-    ) -> Result<HashMap<BodyId, u64>, cadmpeg_core::CodecError> {
-        let mut ordered: Vec<u64> = selectors.iter().copied().collect();
-        ordered.sort_unstable();
+    ) -> (HashMap<BodyId, u64>, BTreeSet<u64>) {
+        let mut contested = BTreeSet::new();
         let mut resolved = HashMap::new();
-        for selector in ordered {
-            let Some(body) =
-                resolve_map_selector(self.asm.body_native_keys.iter(), selector, ordinals)?
-            else {
+        for selector in selectors.iter().copied().collect::<BTreeSet<_>>() {
+            let keys = self.asm.body_native_keys.iter();
+            let body = resolve_map_selector(keys, selector, ordinals).unwrap_or_else(|two| {
+                contested.insert(selector);
+                Some(two.first)
+            });
+            let Some(body) = body else {
                 continue;
             };
-            if let Some(previous) = resolved.insert(body.clone(), selector) {
-                return Err(cadmpeg_core::CodecError::malformed(format_args!(
-                    "F3D body {} is selected by both {previous} and {selector}",
-                    body.as_str()
-                )));
+            if resolved.contains_key(body) {
+                contested.insert(selector);
+            } else {
+                resolved.insert(body.clone(), selector);
             }
         }
-        Ok(resolved)
+        (resolved, contested)
     }
 
     pub(crate) fn append(&mut self, mut other: Self) {
         self.sketch_region_bodies_omitted
             .append(&other.sketch_region_bodies_omitted);
         self.ordinal_blobs.append(&mut other.ordinal_blobs);
+        self.contested_selectors.append(&other.contested_selectors);
         self.asm.append(other.asm);
         macro_rules! append_derived {
             ($($field:ident),+ $(,)?) => {
@@ -298,7 +306,7 @@ pub(crate) fn body_map_reads_ordinals(
     let mut named = HashSet::new();
     let mut twice = false;
     for selector in live {
-        match resolve_body_selector(body_keys.iter(), *selector) {
+        match resolve_map_selector(body_keys.iter(), *selector, false) {
             Ok(Some(body)) => twice |= !named.insert(body),
             _ => return false,
         }
@@ -306,61 +314,42 @@ pub(crate) fn body_map_reads_ordinals(
     twice
 }
 
+/// Two bodies of one BREP stream answer to one selector.
+#[derive(Debug)]
+pub(crate) struct AmbiguousSelector<'a> {
+    pub(crate) first: &'a BodyId,
+    selector: u64,
+}
+
+impl std::fmt::Display for AmbiguousSelector<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "F3D body selector {} names two bodies", self.selector)
+    }
+}
+
+/// The body that a body-map selector names: by its ASM body key where the map
+/// does not read ordinals and a body stores that key, else by its ordinal.
 pub(crate) fn resolve_map_selector<'a>(
     body_keys: impl Iterator<Item = &'a BodyNativeKey> + Clone,
     selector: u64,
     ordinals: bool,
-) -> Result<Option<&'a BodyId>, CodecError> {
-    if !ordinals {
-        return resolve_body_selector(body_keys, selector);
-    }
-    let mut matched = None;
-    for body in body_keys {
-        if u64::from(body.body_ordinal) == selector {
-            if matched.is_some() {
-                return Err(CodecError::malformed(format_args!(
-                    "F3D body selector {selector} matches multiple body ordinals"
-                )));
-            }
-            matched = Some(&body.body);
+) -> Result<Option<&'a BodyId>, AmbiguousSelector<'a>> {
+    let only = |bodies: &mut dyn Iterator<Item = &'a BodyNativeKey>| {
+        let first = bodies.next().map(|body| &body.body);
+        match (first, bodies.next()) {
+            (Some(first), Some(_)) => Err(AmbiguousSelector { first, selector }),
+            _ => Ok(first),
         }
-    }
-    Ok(matched)
-}
-
-pub(crate) fn resolve_body_selector<'a>(
-    body_keys: impl Iterator<Item = &'a BodyNativeKey> + Clone,
-    selector: u64,
-) -> Result<Option<&'a BodyId>, cadmpeg_core::CodecError> {
-    let mut direct = None;
-    for body in body_keys.clone() {
-        if body.asm_body_key == Some(selector) {
-            if direct.is_some() {
-                return Err(CodecError::malformed(format_args!(
-                    "F3D body selector {selector} matches multiple native body keys"
-                )));
-            }
-            direct = Some(&body.body);
-        }
-    }
-    if direct.is_some() {
-        return Ok(direct);
-    }
-    let Ok(ordinal) = u32::try_from(selector) else {
-        return Ok(None);
     };
-    let mut matched = None;
-    for body in body_keys {
-        if body.body_ordinal == ordinal {
-            if matched.is_some() {
-                return Err(CodecError::malformed(format_args!(
-                    "F3D body selector {selector} matches multiple body ordinals"
-                )));
-            }
-            matched = Some(&body.body);
+    if !ordinals {
+        let mut keyed = body_keys
+            .clone()
+            .filter(|body| body.asm_body_key == Some(selector));
+        if let Some(body) = only(&mut keyed)? {
+            return Ok(Some(body));
         }
     }
-    Ok(matched)
+    only(&mut body_keys.filter(|body| u64::from(body.body_ordinal) == selector))
 }
 
 struct SketchLinkPayload {

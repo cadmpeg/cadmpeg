@@ -1322,7 +1322,8 @@ pub(crate) mod operation_pose {
             let r = r?;
             if let Some(s) = cadmpeg_f3d_native::ids::native_stream(&r.id) {
                 if let Some(transform) = r.transform() {
-                    stored.insert(r.id.clone(), neutral_transform(transform.value)?);
+                    let pose = crate::design::components::neutral_affine(transform.value);
+                    stored.extend(pose.map(|pose| (r.id.clone(), pose)));
                 }
                 let current = r.current_pose.as_ref().filter(|pose| !pose.superseded);
                 let record = poses

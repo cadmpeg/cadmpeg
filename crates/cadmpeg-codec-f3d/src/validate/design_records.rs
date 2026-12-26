@@ -485,10 +485,12 @@ pub(super) fn validate_mesh_features(ctx: &Ctx, findings: &mut Vec<Finding>) {
         let stream = design_stream(&feature.id);
         let mut valid = feature_ids.insert(feature.id.as_str())
             && collection_records.insert((stream, feature.collection().record().record_index()))
-            && texture_table_records
-                .insert((stream, feature.texture_table.record().record_index()))
-            && collection_owner_records
-                .insert((stream, feature.collection_owner.record().record_index()));
+            && feature.texture_table.as_ref().is_none_or(|table| {
+                texture_table_records.insert((stream, table.record().record_index()))
+            })
+            && feature.collection_owner.as_ref().is_none_or(|owner| {
+                collection_owner_records.insert((stream, owner.record().record_index()))
+            });
         for mesh_scope in feature.scopes() {
             let scope = ctx
                 .scopes_by_index
@@ -507,7 +509,11 @@ pub(super) fn validate_mesh_features(ctx: &Ctx, findings: &mut Vec<Finding>) {
                 });
         }
 
-        let mut resources = feature.texture_table.resources().iter().collect::<Vec<_>>();
+        let mut resources = feature
+            .texture_table
+            .iter()
+            .flat_map(|table| table.resources())
+            .collect::<Vec<_>>();
         resources.sort_by_key(|left| left.filename_ordinal);
         let mut resources_valid = true;
         for resource in &resources {
@@ -662,9 +668,8 @@ pub(super) fn validate_body_bindings(
                 binding.asm_body_key,
                 binding.selector_ordinal,
             ) {
-                Ok(Some(resolved)) => resolved == body,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Ok(None) | Err(_) => false,
+                Ok(resolved) => resolved == Some(body),
+                Err(two) => two.first == body,
             }
         } else {
             true

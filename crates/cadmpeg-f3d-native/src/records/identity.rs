@@ -345,6 +345,11 @@ pub(super) fn deserialize_absent_u64_offset<'de, D: Deserializer<'de>>(
     Ok((offset != 0).then_some(offset))
 }
 
+/// The largest translation, in centimetres, of a pose in a chain of component
+/// placements. Below it the millimetre value and each product of the chain are
+/// finite.
+pub const LARGEST_CHAINED_TRANSLATION: f64 = 1.0e150;
+
 /// A finite row-major affine placement.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "[[f64; 4]; 4]", into = "[[f64; 4]; 4]")]
@@ -354,6 +359,14 @@ impl DesignAffineTransform {
     pub(super) const IDENTITY: Self = Self(IDENTITY_MATRIX);
     pub(super) fn rows(self) -> [[f64; 4]; 4] {
         self.0
+    }
+
+    pub(super) fn chained(self) -> Result<Self, String> {
+        self.0
+            .iter()
+            .all(|row| row[3].abs() <= LARGEST_CHAINED_TRANSLATION)
+            .then_some(self)
+            .ok_or_else(|| "transform must have a translation of at most 1e150 cm".into())
     }
 }
 

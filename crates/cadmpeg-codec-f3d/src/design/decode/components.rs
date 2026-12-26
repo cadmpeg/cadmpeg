@@ -756,6 +756,8 @@ where
     })
 }
 
+/// Keep the first of the frames that state one occurrence alike. Frames that
+/// state one occurrence key differently are no occurrence.
 fn drop_repeated_occurrence_keys<'s, F>(
     occurrences: &mut Vec<DesignComponentOccurrence>,
     out: &mut DroppedFrames<'_, F>,
@@ -766,16 +768,34 @@ where
     let key = |occurrence: &DesignComponentOccurrence| {
         occurrence.occurrence_guid.as_str().to_ascii_lowercase()
     };
-    let mut counts = std::collections::BTreeMap::<String, usize>::new();
-    for occurrence in occurrences.iter() {
-        *counts.entry(key(occurrence)).or_default() += 1;
-    }
+    let mut first = std::collections::BTreeMap::<String, DesignComponentOccurrence>::new();
+    let mut contested = std::collections::BTreeSet::new();
+    let repeated = take_where(occurrences, |occurrence| {
+        use std::collections::btree_map::Entry;
+        match first.entry(key(occurrence)) {
+            Entry::Vacant(entry) => {
+                entry.insert(occurrence.clone());
+                false
+            }
+            Entry::Occupied(entry) if entry.get().states_as(occurrence) => true,
+            Entry::Occupied(entry) => {
+                contested.insert(entry.key().clone());
+                false
+            }
+        }
+    });
+    out.give_up(&repeated, Cause::Undecoded, |ids| {
+        format!(
+            "{} local component-occurrence frame(s) repeat an earlier frame of their Design stream, which stands: {ids}.",
+            repeated.len(),
+        )
+    })?;
     let dropped = take_where(occurrences, |occurrence| {
-        counts.get(&key(occurrence)).is_some_and(|&count| count > 1)
+        contested.contains(&key(occurrence))
     });
     out.give_up(&dropped, Cause::Undecoded, |ids| {
         format!(
-            "{} local component-occurrence frame(s) state an occurrence key that another frame of their Design stream also states, so none of them is an occurrence: {ids}.",
+            "{} local component-occurrence frame(s) state an occurrence key that another frame of their Design stream states otherwise, so none of them is an occurrence: {ids}.",
             dropped.len(),
         )
     })
@@ -812,8 +832,6 @@ pub(crate) fn superseded_occurrences_loss(
     })
 }
 
-// resource-cap: MAX_OCCURRENCE_ATTRIBUTES = 2
-const MAX_OCCURRENCE_ATTRIBUTES: usize = 16;
 #[cfg(test)]
 fn attributed_component_occurrence(
     bytes: &[u8],
@@ -893,9 +911,6 @@ fn parse_attributed_component_occurrence_frame(
     let component_record_index = component.0;
     let properties = PropertyBlock::read(frame, marker_at)?;
     let mut at = properties.end();
-    if properties.count() > MAX_OCCURRENCE_ATTRIBUTES {
-        return None;
-    }
     let mut attributes = ctx
         .alloc_filled(
             properties.count(),
@@ -911,21 +926,24 @@ fn parse_attributed_component_occurrence_frame(
             name: property.key.to_owned(),
             value: match property.value {
                 PropertyValue::Bool(value) => DesignOccurrenceAttributeValue::Bool(value),
-                PropertyValue::Text(text) => DesignOccurrenceAttributeValue::Text(
-                    std::str::from_utf8(text)
-                        .ok()
-                        .filter(|text| {
-                            text.bytes()
-                                .all(|byte| byte.is_ascii_graphic() || byte == b' ')
-                        })?
-                        .to_owned(),
-                ),
+                PropertyValue::Text(text) => std::str::from_utf8(text)
+                    .ok()
+                    .filter(|text| {
+                        text.bytes()
+                            .all(|byte| byte.is_ascii_graphic() || byte == b' ')
+                    })
+                    .map_or(DesignOccurrenceAttributeValue::Unread, |text| {
+                        DesignOccurrenceAttributeValue::Text(text.to_owned())
+                    }),
                 PropertyValue::WideText(text) => {
                     DesignOccurrenceAttributeValue::InternedText(text.to_owned_string())
                 }
-                PropertyValue::Unsigned(_) | PropertyValue::Real(_) | PropertyValue::Reference => {
-                    return None;
-                }
+                PropertyValue::Unsigned(value) => DesignOccurrenceAttributeValue::Unsigned(value),
+                PropertyValue::Real(value) => cadmpeg_ir::scalar::FiniteReal::new(value).map_or(
+                    DesignOccurrenceAttributeValue::Unread,
+                    DesignOccurrenceAttributeValue::Real,
+                ),
+                PropertyValue::Reference => DesignOccurrenceAttributeValue::Unread,
             },
         };
     }

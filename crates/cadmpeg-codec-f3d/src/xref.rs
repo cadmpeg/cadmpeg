@@ -2469,16 +2469,17 @@ fn placement_matrix_and_tail_with(
     None
 }
 
-pub(crate) const NUMBERED_CHAIN: u8 = 3;
+const NUMBERED_CHAIN: u8 = 3;
 
-struct ClosingOccurrenceChain<'a> {
+pub(crate) struct ClosingOccurrenceChain<'a> {
     references: View<'a>,
     count: usize,
     closings_name_records: bool,
-    numbers: u32,
+    /// The occurrence numbers of the form that counts no reference.
+    pub(crate) numbers: Vec<u32>,
 }
 
-fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_>> {
+pub(crate) fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_>> {
     let (_, at) = occurrence_path_members(body)?;
     if body.get(at) != Some(&0) {
         return None;
@@ -2497,11 +2498,13 @@ fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_
     for _ in 0..count {
         take_reference(body, &mut end)?;
     }
-    let numbers = if count == 0 && body.get(end) == Some(&NUMBERED_CHAIN) {
-        View::u32_le_at(body, end + 1)?
-    } else {
-        0
-    };
+    let mut numbers = Vec::new();
+    if count == 0 && body.get(end) == Some(&NUMBERED_CHAIN) {
+        view.seek(end + 1)?;
+        let count = view.u32_le()?;
+        let count = view.counted(u64::from(count), size_of::<u32>())?.get();
+        numbers = (0..count).map(|_| view.u32_le()).collect::<Option<_>>()?;
+    }
     Some(ClosingOccurrenceChain {
         references: view.child(start, end)?,
         count,
@@ -2526,6 +2529,26 @@ pub(crate) fn component_path_names_contained(body: &[u8], placement: u64, target
 }
 
 impl ClosingOccurrenceChain<'_> {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.count == 0 && self.numbers.is_empty()
+    }
+
+    /// The records that the counted references name when each is a component or
+    /// an occurrence of this document.
+    pub(crate) fn local_records(&self) -> Option<Vec<u64>> {
+        use cadmpeg_f3d_native::records::component_path::DesignComponentPathElementKind as Kind;
+        let mut at = 0;
+        (0..self.count)
+            .map(|_| {
+                let reference = take_reference(self.references.window(), &mut at)?;
+                let (target, guid) = reference.local()?;
+                let admitted = Kind::Component.admits_inline_type(guid)
+                    || Kind::Occurrence.admits_inline_type(guid);
+                (target != 0 && admitted).then_some(target)
+            })
+            .collect()
+    }
+
     fn names_contained(&self, placement: u64, target: u64, role: &str) -> bool {
         if self.count != 2 {
             return false;
@@ -2701,7 +2724,7 @@ pub(crate) fn legacy_source_occurrence_identity(body: &[u8]) -> Option<u64> {
     legacy_placement_target(body).map(|(_, identity)| identity)
 }
 
-const ROOT_COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
+pub(crate) const ROOT_COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 
 /// The world pose that a `CommonData` component-path carrier stores for an
 /// occurrence inside an external occurrence
@@ -2957,6 +2980,15 @@ pub(crate) struct ContainedPath {
     pub(crate) contained_record_index: Option<u64>,
     pub(crate) placement_record_index: u64,
     pub(crate) owner_record_indices: Vec<u64>,
+}
+
+/// The records that a component path of this document names, in order.
+pub(crate) fn local_component_path(body: &[u8]) -> Option<Vec<u64>> {
+    let (members, _) = occurrence_path_members(body)?;
+    members
+        .iter()
+        .map(|(member, _)| member.local().map(|(target, _)| target))
+        .collect()
 }
 
 pub(crate) fn contained_component_path(body: &[u8]) -> Option<ContainedPath> {
@@ -3515,7 +3547,7 @@ fn closing_chain_can_end_at(body: &[u8], target: u64) -> bool {
     let Some(chain) = component_path_closing_chain(body) else {
         return false;
     };
-    if chain.numbers != 0 {
+    if !chain.numbers.is_empty() {
         return true;
     }
     let mut at = 0;

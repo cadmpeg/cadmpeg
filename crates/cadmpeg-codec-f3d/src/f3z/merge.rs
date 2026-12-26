@@ -1953,12 +1953,31 @@ pub(super) fn rescope(text: &str, occurrence: &str) -> Option<String> {
     cadmpeg_f3d_native::ids::qualify(text, occurrence)
 }
 
+/// The ranges of `text` that a message quotes from the file.
+fn quoted(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut open = None;
+    let mut escaped = false;
+    for (at, byte) in text.bytes().enumerate() {
+        match byte {
+            b'\\' if open.is_some() => escaped = !escaped,
+            b'"' if !escaped => match open.take() {
+                Some(start) => ranges.push(start..at),
+                None => open = Some(at),
+            },
+            _ => escaped = false,
+        }
+    }
+    ranges
+}
+
 fn rescope_text(text: &str, occurrence: &str) -> String {
     use cadmpeg_f3d_native::ids::{ARCHIVE_PRODUCT_DEFINITION_ID, SCHEME_PREFIX};
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
+    let quoted = quoted(text);
     for (at, _) in text.match_indices(SCHEME_PREFIX) {
-        if at < last {
+        if at < last || quoted.iter().any(|range| range.contains(&at)) {
             continue;
         }
         out.push_str(&text[last..at]);

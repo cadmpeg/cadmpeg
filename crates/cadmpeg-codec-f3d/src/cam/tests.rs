@@ -5,6 +5,13 @@ use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_ir::report::loss::LossNote;
 use std::fmt::Write as _;
 
+fn entry(entry: &str) -> Place<'_> {
+    Place {
+        archive_member: None,
+        entry,
+    }
+}
+
 #[test]
 fn cam_cyclic_object_parent_keeps_operation_with_assumed_setup() {
     let text = br#"<document><object id="cut" parent="folder" strategy="face"/><object id="folder" parent="cut" strategy="folder"/></document>"#;
@@ -14,7 +21,7 @@ fn cam_cyclic_object_parent_keeps_operation_with_assumed_setup() {
         parse(
             ctx,
             View::over_retained(text),
-            "synthetic",
+            entry("synthetic"),
             &mut target,
             &mut losses,
         )
@@ -84,7 +91,7 @@ fn cam_xml_budget_and_depth_are_enforced() {
         let error = parse(
             ctx,
             View::over_retained(text),
-            "synthetic",
+            entry("synthetic"),
             &mut Manufacturing::default(),
             &mut Vec::new(),
         )
@@ -97,7 +104,7 @@ fn cam_xml_budget_and_depth_are_enforced() {
         let error = parse(
             ctx,
             View::over_retained(b"<document><model><object/></model></document>"),
-            "synthetic",
+            entry("synthetic"),
             &mut Manufacturing::default(),
             &mut Vec::new(),
         )
@@ -121,6 +128,22 @@ fn cam_tool_number_reference_has_a_named_assumption() {
     ));
 }
 
+#[test]
+fn cam_a_repeated_tool_id_selects_the_nearest_definition_before_the_operation() {
+    let (target, losses) = parse_text(
+        r#"<document><object id="a" strategy="setup"/><tool id="1" number="6"/><object parent="a" strategy="face" toolId="1"/><object id="b" strategy="setup"/><tool id="1" number="10"/><object parent="b" strategy="face" toolId="1"/></document>"#,
+    );
+    let selected = target.operations.iter().map(|operation| {
+        let tool = target
+            .tools
+            .iter()
+            .find(|tool| Some(&tool.id) == operation.tool.as_ref());
+        tool.unwrap().number.as_deref()
+    });
+    assert_eq!(selected.collect::<Vec<_>>(), [Some("6"), Some("10")]);
+    assert!(has_loss(&losses, F3dLossCode::CamToolReferenceLastAssumed));
+}
+
 fn parse_text(text: &str) -> (Manufacturing, Vec<LossNote>) {
     let mut target = Manufacturing::default();
     let mut losses = Vec::new();
@@ -128,7 +151,7 @@ fn parse_text(text: &str) -> (Manufacturing, Vec<LossNote>) {
         parse(
             ctx,
             View::over_retained(text.as_bytes()),
-            "synthetic",
+            entry("synthetic"),
             &mut target,
             &mut losses,
         )
@@ -230,7 +253,7 @@ fn cam_oversized_document_is_a_loss_and_decoding_continues() {
             View::over_retained(
                 b"<document><object id='job' strategy='setup'/><object parent='job' strategy='face'/></document>",
             ),
-            "Toolpath/Iron.Document/a.irondoc",
+            entry("Toolpath/Iron.Document/a.irondoc"),
             &mut target,
             &mut losses,
         )
@@ -248,7 +271,7 @@ fn cam_xml_element_budget_is_enforced() {
         let error = parse(
             ctx,
             View::over_retained(b"<document><model><object strategy='setup'/></model></document>"),
-            "synthetic",
+            entry("synthetic"),
             &mut Manufacturing::default(),
             &mut Vec::new(),
         )
@@ -291,7 +314,7 @@ fn cam_long_parent_chain_with_many_operations_completes_under_a_small_budget() {
         parse(
             ctx,
             View::over_retained(text.as_bytes()),
-            "synthetic",
+            entry("synthetic"),
             &mut target,
             &mut Vec::new(),
         )

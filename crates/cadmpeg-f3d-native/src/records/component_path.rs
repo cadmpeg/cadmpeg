@@ -32,7 +32,7 @@ impl TryFrom<[[f64; 4]; 4]> for ComponentPathTransform {
         Transform::from_matrix(rows)
             .filter(|transform| transform.rigid_deviation() <= EPS_PATH_ORTHONORMAL)
             .ok_or("transform must be a finite orthonormal affine matrix")?;
-        Ok(Self(DesignAffineTransform::try_from(rows)?))
+        Ok(Self(DesignAffineTransform::try_from(rows)?.chained()?))
     }
 }
 

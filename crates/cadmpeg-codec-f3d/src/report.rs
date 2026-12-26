@@ -16,7 +16,11 @@ use crate::loss::F3dLossCode;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReportScope {
     Standalone,
-    ArchiveMember { layers: DialectLayers, design: bool },
+    ArchiveMember {
+        layers: DialectLayers,
+        member: String,
+        design: bool,
+    },
 }
 
 pub(crate) fn record_body_inventory(
@@ -205,7 +209,7 @@ pub(crate) fn header_losses(
         else {
             continue;
         };
-        kernel_tolerance_losses(&brep.name, header.linear, header.angular, losses)?;
+        kernel_tolerance_losses(&brep.name, header, losses)?;
         for field in header.unreadable_product_fields() {
             let message = format!(
                 "BREP {} header {field} is unreadable; independent records retained",
@@ -219,18 +223,7 @@ pub(crate) fn header_losses(
         else {
             continue;
         };
-        kernel_tolerance_losses(
-            name,
-            stream
-                .header
-                .resabs_cm()
-                .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-            stream
-                .header
-                .resnor()
-                .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-            losses,
-        )?;
+        kernel_tolerance_losses(name, &stream.header.as_kernel_header(), losses)?;
         for diagnostic in stream.header.diagnostics.iter().chain(&stream.framing) {
             let message = format!(
                 "text BREP {name} byte {}: {}; independent records retained",
@@ -252,26 +245,47 @@ pub(crate) fn header_losses(
     Ok(())
 }
 
+/// Analytic geometry does not resolve a smaller linear tolerance.
+const MIN_LINEAR_TOLERANCE: cadmpeg_ir::scalar::PositiveLength =
+    match cadmpeg_ir::scalar::PositiveLength::new(1.0e-7) {
+        Some(value) => value,
+        None => panic!("the tolerance floor must be positive and finite"),
+    };
+
+/// State the tolerances of a kernel header in `tolerances`. Returns the name
+/// and the stored value of each one that the document does not take over.
+pub(crate) fn admit_kernel_tolerances(
+    header: &cadmpeg_asm::kernel_header::KernelHeader,
+    tolerances: &mut cadmpeg_ir::units::Tolerances,
+) -> Vec<(&'static str, f64)> {
+    let mut refused = header.state_tolerances(tolerances);
+    if tolerances.linear.get() < MIN_LINEAR_TOLERANCE.get() {
+        tolerances.linear = MIN_LINEAR_TOLERANCE;
+        refused.extend(header.linear.map(|value| ("linear", value)));
+    }
+    refused
+}
+
 fn kernel_tolerance_losses(
     name: &str,
-    linear_cm: Option<f64>,
-    angular: Option<f64>,
+    header: &cadmpeg_asm::kernel_header::KernelHeader,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    for (field, value) in [
-        ("resabs", linear_cm.map(|value| value * 10.0)),
-        ("resnor", angular),
-    ] {
-        if value.is_some_and(|value| !value.is_finite() || value <= 0.0) {
-            let message = format!("BREP {name} header {field} cannot supply a positive finite document tolerance; value left uninterpreted");
-            let stream = cadmpeg_ir::StreamName::try_from(name.to_owned())
-                .map_err(cadmpeg_core::CodecError::malformed)?;
-            losses.push(
-                crate::loss::F3dLossCode::KernelHeaderToleranceUnresolved
-                    .note(message)
-                    .with_provenance(cadmpeg_ir::SourceProvenance::in_stream("f3d", stream, 0)),
-            );
-        }
+    let mut stated = cadmpeg_ir::units::Tolerances::default();
+    for (field, value) in admit_kernel_tolerances(header, &mut stated) {
+        let assumed = match field {
+            "linear" => stated.linear.get(),
+            _ => stated.angular.get(),
+        };
+        let stream = cadmpeg_ir::StreamName::try_from(name.to_owned())
+            .map_err(cadmpeg_core::CodecError::malformed)?;
+        losses.push(
+            crate::loss::F3dLossCode::KernelHeaderToleranceUnresolved
+                .note(format!(
+                    "BREP {name} header states the {field} tolerance {value}, which cannot be the document tolerance; the document assumes {assumed}"
+                ))
+                .with_provenance(cadmpeg_ir::SourceProvenance::in_stream("f3d", stream, 0)),
+        );
     }
     Ok(())
 }

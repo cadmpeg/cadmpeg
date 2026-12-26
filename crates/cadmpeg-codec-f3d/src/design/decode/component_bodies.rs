@@ -62,31 +62,15 @@ pub(crate) fn roster_type(data: &SegmentTypeData) -> bool {
 }
 
 pub(crate) fn supported_container(data: &SegmentTypeData) -> bool {
-    data.module == "Body"
-        && data.version == 4
-        && data.type_guid.as_str().eq_ignore_ascii_case(CONTAINER_GUID)
-        && data
-            .base_type_guid
-            .value()
-            .is_some_and(|base| base.as_str().eq_ignore_ascii_case(CONTAINER_BASE_GUID))
-}
-
-fn fusion_type(data: &SegmentTypeData, guid: &str, base: &str, version: u32) -> bool {
-    data.module == "Fusion"
-        && data.version == version
-        && data.type_guid.as_str().eq_ignore_ascii_case(guid)
-        && data
-            .base_type_guid
-            .value()
-            .is_some_and(|actual| actual.as_str().eq_ignore_ascii_case(base))
+    data.is_registered_as((CONTAINER_GUID, 4, "Body")) && data.has_base(CONTAINER_BASE_GUID)
 }
 
 fn container_owner(data: &SegmentTypeData) -> bool {
-    fusion_type(data, OWNER_GUID, OWNER_BASE_GUID, 1)
+    data.is_registered_as((OWNER_GUID, 1, "Fusion")) && data.has_base(OWNER_BASE_GUID)
 }
 
 fn owner_roster(data: &SegmentTypeData) -> bool {
-    fusion_type(data, ROSTER_GUID, CONTAINER_BASE_GUID, 0)
+    data.is_registered_as((ROSTER_GUID, 0, "Fusion")) && data.has_base(CONTAINER_BASE_GUID)
 }
 
 fn component_definition(data: &SegmentTypeData) -> bool {
