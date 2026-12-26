@@ -2,13 +2,14 @@
 //! Certify compact loop selections against analytic extrusion transitions.
 
 use super::super::ResolvedProfileSelection;
+use super::new_body::states_whole_pieces;
 use super::{
     changed_planes_with_gaps, covered_regions, distance, face_cap, oriented_loops, outlines_agree,
     parallel_plane, sample_regions, sides_of_middle, Agreement, Cap, CapPlane,
     HistoricalTopologyIndex, ParallelPlane, PlaneFrame, PlaneSides, Step, PARALLEL_CAP,
     SIDE_OFFSET, STRAIGHT_CARRIER,
 };
-use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_core::CodecError;
@@ -33,6 +34,19 @@ pub(in crate::design::profile_select) fn selection_agrees(
     state_ids: (i64, i64),
     travel: &ExtrudeTravel,
 ) -> Result<bool, CodecError> {
+    let Some(span) = signed_interval(travel) else {
+        return Ok(false);
+    };
+    selection_agrees_over(sketch, resolution, candidate, state_ids, span)
+}
+
+fn selection_agrees_over(
+    sketch: &crate::design::sketches::Sketch,
+    resolution: super::super::ScopedExtrudeProfileResolution<'_>,
+    candidate: &ProfileRef,
+    state_ids: (i64, i64),
+    (near, far): (f64, f64),
+) -> Result<bool, CodecError> {
     let current = match candidate {
         ProfileRef::Planar(PlanarProfileRef::SketchProfiles { profiles, .. }) => {
             ResolvedProfileSelection::Loops(profiles.to_vec())
@@ -49,9 +63,6 @@ pub(in crate::design::profile_select) fn selection_agrees(
         return Ok(false);
     };
     let transition = step.transition;
-    let Some((near, far)) = signed_interval(travel) else {
-        return Ok(false);
-    };
     let frame = PlaneFrame::of_sketch(sketch);
     let tolerance = resolution.linear_tolerance;
     for (topology, faces) in [
@@ -469,6 +480,57 @@ pub(in crate::design::profile_select) fn removed_candidate(
     state_ids: (i64, i64),
     travel: &ExtrudeTravel,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
+    removed_over(sketch, resolution, state_ids, |_| signed_interval(travel))
+}
+
+/// As [`removed_candidate`], for regions that whole pieces of the Sketch curves
+/// bound, and also for a Cut that ends at a face. The far end of that Cut is the
+/// height of the only other parallel plane that it changes.
+pub(in crate::design::profile_select) fn removed_to_limit(
+    sketch: &crate::design::sketches::Sketch,
+    resolution: super::super::ScopedExtrudeProfileResolution<'_>,
+    state_ids: (i64, i64),
+    travel: &ExtrudeTravel,
+) -> Result<Option<PlanarProfileRef>, CodecError> {
+    let tolerance = resolution.linear_tolerance;
+    let shown = removed_over(sketch, resolution, state_ids, |planes| {
+        signed_interval(travel).or_else(|| interval_to_face(travel, planes, tolerance))
+    })?;
+    Ok(shown.filter(|shown| {
+        let PlanarProfileRef::SketchRegions { regions, .. } = shown else {
+            return false;
+        };
+        regions
+            .iter()
+            .all(|region| states_whole_pieces(region, sketch, resolution))
+    }))
+}
+
+fn interval_to_face(
+    travel: &ExtrudeTravel,
+    planes: &[PlaneSides],
+    tolerance: f64,
+) -> Option<(f64, f64)> {
+    if travel.operation != DesignExtrudeOperation::Cut
+        || !matches!(travel.sides, TravelSides::One(TravelEnd::Faces { .. }))
+    {
+        return None;
+    }
+    let start = travel.start_height()?;
+    let mut others = planes
+        .iter()
+        .map(|plane| plane.offset)
+        .filter(|offset| (offset - start).abs() > tolerance);
+    let far = others.next()?;
+    others.next().is_none().then_some((start, far))
+}
+
+fn removed_over(
+    sketch: &crate::design::sketches::Sketch,
+    resolution: super::super::ScopedExtrudeProfileResolution<'_>,
+    state_ids: (i64, i64),
+    span_of: impl FnOnce(&[PlaneSides]) -> Option<(f64, f64)>,
+) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some(step) = Step::of(resolution.histories, state_ids) else {
         return Ok(None);
     };
@@ -493,6 +555,9 @@ pub(in crate::design::profile_select) fn removed_candidate(
     let Some(sampled) = sample_regions(&regions, tolerance, resolution.profile_work) else {
         return Ok(None);
     };
+    let Some(span) = span_of(&planes) else {
+        return Ok(None);
+    };
     let selected: Vec<_> = sampled
         .iter()
         .enumerate()
@@ -504,12 +569,7 @@ pub(in crate::design::profile_select) fn removed_candidate(
         .map(|(index, _)| index)
         .collect();
     let selected = if selected.is_empty() {
-        floor_regions(
-            &sampled,
-            &planes,
-            signed_interval(travel).map(|(_, far)| far),
-            tolerance,
-        )
+        floor_regions(&sampled, &planes, span.1, tolerance)
     } else {
         selected
     };
@@ -521,12 +581,12 @@ pub(in crate::design::profile_select) fn removed_candidate(
     let Ok(candidate) = PlanarProfileRef::sketch_regions(sketch.id.clone(), regions) else {
         return Ok(None);
     };
-    if selection_agrees(
+    if selection_agrees_over(
         sketch,
         resolution,
         &ProfileRef::Planar(candidate.clone()),
         state_ids,
-        travel,
+        span,
     )? {
         Ok(Some(candidate))
     } else {
@@ -537,12 +597,9 @@ pub(in crate::design::profile_select) fn removed_candidate(
 fn floor_regions(
     sampled: &[super::Sampled<'_>],
     planes: &[PlaneSides],
-    far: Option<f64>,
+    far: f64,
     tolerance: f64,
 ) -> Vec<usize> {
-    let Some(far) = far else {
-        return Vec::new();
-    };
     let mut floors = planes
         .iter()
         .filter(|plane| plane.before.is_empty() && (plane.offset - far).abs() <= tolerance);

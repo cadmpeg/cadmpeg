@@ -222,6 +222,7 @@ mod cap_regions;
 mod compact_members;
 pub(crate) mod face_profile_sets;
 mod group_union;
+mod loft_section_face;
 pub(crate) mod named_curves;
 mod own_rings;
 mod picked_loops;
@@ -909,6 +910,41 @@ fn section_profile(
     };
     let scoped = resolution.scoped(histories);
     cap_regions::new_body::section_regions(sketch, scoped, states, travel, &named)
+}
+
+/// The profile that a Cut removes, when its rings name a curve that bounds no
+/// region of the Sketch now.
+fn cut_beside_construction(
+    scope: &DesignParameterScope,
+    sketch: Option<&crate::design::sketches::Sketch>,
+    travel: &crate::design::extrude_travel::ExtrudeTravel,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: &ExtrudeProfileResolution<'_>,
+) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
+    if travel.operation != DesignExtrudeOperation::Cut {
+        return Ok(None);
+    }
+    let operand = scope
+        .extrude_profile()
+        .filter(|operand| own_rings::operand_is_whole(scope, operand, selection));
+    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let (Some(operand), Some(sketch), Some(stream), Some(states)) = (
+        operand,
+        sketch,
+        native_stream(&scope.id),
+        states_of_scope(scope, histories),
+    ) else {
+        return Ok(None);
+    };
+    region_members::resolve_beside_construction(
+        stream,
+        operand,
+        sketch,
+        selection.curve_identities,
+        resolution.scoped(histories),
+        states,
+        travel,
+    )
 }
 
 fn parallel_to_sketch_plane(
@@ -2143,6 +2179,30 @@ fn bind_one_extrude_profile_selection_indexed(
                 ));
                 losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
                     format!("Feature {feature_id} selects the arrangement regions whose boundary equals both end sections of its new body and holds each curve that its outer rings name and its Sketch holds.")
+                ));
+            }
+        }
+
+        if !picks_text
+            && profile_places.is_none()
+            && matches!(
+                &*profile,
+                ProfileRef::Planar(
+                    PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+                )
+            )
+        {
+            if let Some(selected) = cut_beside_construction(
+                scope,
+                planar_source,
+                travel,
+                curve_resolution,
+                &resolution,
+            )? {
+                *profile = ProfileRef::Planar(selected);
+                *inferred = true;
+                losses.push(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(
+                    format!("Feature {feature_id} takes its profile from the regions that its stored Cut removes; a curve of its stored rings bounds no region of the Sketch now, and the other curves of each ring bound one of these regions (DR-4294).{contradiction}")
                 ));
             }
         }
@@ -5583,6 +5643,8 @@ pub(crate) struct SketchProfileResolution<'a> {
     pub(crate) sketch_entities: &'a [crate::design::sketches::SketchEntity],
     pub(crate) spatial_sketches: &'a [crate::design::sketches::SpatialSketch],
     pub(crate) spatial_sketch_entities: &'a [crate::design::sketches::SpatialSketchEntity],
+    pub(crate) histories: &'a [cadmpeg_f3d_native::history_records::AsmHistory],
+    pub(crate) scope_histories: &'a HashMap<String, String>,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
 }
@@ -7559,6 +7621,20 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     )?
                     .map(ProfileRef::Planar);
                 }
+                if selected.is_none() {
+                    selected = loft_section_face::resolve(
+                        owner,
+                        group,
+                        profile.as_ref(),
+                        sketch,
+                        resolution,
+                        scoped,
+                    )?
+                    .map(|(shown, loss)| {
+                        losses.push(loss);
+                        ProfileRef::Planar(shown)
+                    });
+                }
                 match selected {
                     Some(selected) => {
                         resolved_profiles.insert(group.id.clone(), (selected, profile));
@@ -7584,8 +7660,22 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 continue;
             };
             if profile.planar_region_selection().is_some() {
-                let selected =
+                let mut selected =
                     planar_selection_regions(stream, profile, sketch, resolution, scoped)?;
+                if selected.is_none() {
+                    selected = loft_section_face::resolve(
+                        owner,
+                        group,
+                        Some(profile),
+                        sketch,
+                        resolution,
+                        scoped,
+                    )?
+                    .map(|(shown, loss)| {
+                        losses.push(loss);
+                        shown
+                    });
+                }
                 let Some(selected) = selected else {
                     losses.push(unresolved_section(
                         &section_owner(scopes, stream, group),
@@ -8659,6 +8749,8 @@ mod prh16b_tests {
             sketch_entities: &sketch_entities,
             spatial_sketches: &spatial_sketches,
             spatial_sketch_entities: &spatial_sketch_entities,
+            histories: &[],
+            scope_histories: &HashMap::new(),
             linear_tolerance: 1.0e-6,
             angular_tolerance: 1.0e-6,
         };

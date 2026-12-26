@@ -438,7 +438,7 @@ fn disk_cap(radius: f64) -> super::Cap {
     super::Cap::new(vec![ring], Vec::new(), Vec::new(), 0.0, Vec::new())
 }
 
-fn floor_selection(offset: f64, far: Option<f64>, before: usize) -> Vec<usize> {
+fn floor_selection(offset: f64, far: f64, before: usize) -> Vec<usize> {
     let (sketch, entities) = concentric_circles();
     let ring_floor = {
         let outer = disk_cap(3.0);
@@ -474,7 +474,7 @@ fn floor_selection(offset: f64, far: Option<f64>, before: usize) -> Vec<usize> {
 
 #[test]
 fn a_floor_face_selects_the_ring_it_covers_and_not_the_disk_inside_it() {
-    assert_eq!(floor_selection(-20.0, Some(-20.0), 0), vec![1]);
+    assert_eq!(floor_selection(-20.0, -20.0, 0), vec![1]);
 }
 
 fn crossing_cylinders(radius: f64) -> AsmHistoricalTopology {

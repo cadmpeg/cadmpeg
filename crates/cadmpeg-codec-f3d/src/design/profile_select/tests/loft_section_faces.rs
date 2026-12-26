@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Loft sections whose selection names a curve that is construction geometry
+//! now, and the end face that the Loft adds in the plane of the section.
+
+use super::super::{
+    bind_loft_and_revolve_sketch_selections, BoundSketchSelections, ProfileGeometryWork,
+    SketchProfileResolution,
+};
+use super::coincident_losses::{line, profile_group, sketch_of, STREAM};
+use super::loop_selection;
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::loss::F3dLossCode;
+use crate::test_support::history::{
+    history, history_scope, linked_state, plane_faces, plane_faces_from, PlaneFace,
+};
+use crate::test_support::multiple_profiles::fixture_with_member_ring;
+use crate::test_support::zip_fixture::with_scan;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::DesignLoftConstruction;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_ir::design::ids::SketchEntityId;
+use std::collections::BTreeSet;
+
+/// The left side of the picked rectangle, construction geometry now.
+const LEFT: usize = 3;
+
+/// The rectangle with its left side moved out: the Sketch curves 1 to 3 and 5
+/// to 7.
+const WIDER: [(f64, f64); 4] = [(-1.0, 0.0), (4.0, 0.0), (4.0, 3.0), (-1.0, 3.0)];
+const PICKED: [(f64, f64); 4] = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)];
+/// The square of the Sketch curves 8 to 11.
+const BESIDE: [(f64, f64); 4] = [(6.0, 0.0), (7.0, 0.0), (7.0, 1.0), (6.0, 1.0)];
+
+struct Case {
+    named: Vec<u64>,
+    operation: DesignExtrudeOperation,
+    before: Vec<PlaneFace>,
+    after: Vec<PlaneFace>,
+}
+
+impl Default for Case {
+    fn default() -> Self {
+        Self {
+            named: vec![1, 2, 3, 4],
+            operation: DesignExtrudeOperation::NewBody,
+            before: Vec::new(),
+            after: vec![end(1, 0.0, &WIDER), end(2, 5.0, &BESIDE)],
+        }
+    }
+}
+
+fn end(face: i64, height: f64, ring: &[(f64, f64)]) -> PlaneFace {
+    (face, height, vec![ring.to_vec()])
+}
+
+/// Bind the section from its member rings, or from a selection of curves.
+fn bind(case: &Case, counted: bool) -> (BoundSketchSelections, Vec<SketchEntityId>) {
+    let sides = |ring: [(f64, f64); 4]| (0..4).map(move |k| line(ring[k], ring[(k + 1) % 4]));
+    let shapes = sides(PICKED)
+        .chain([
+            line((0.0, 3.0), (-1.0, 3.0)),
+            line((-1.0, 3.0), (-1.0, 0.0)),
+            line((-1.0, 0.0), (0.0, 0.0)),
+        ])
+        .chain(sides(BESIDE))
+        .collect();
+    let (placements, sketches, mut entities, curves) = sketch_of(shapes);
+    entities[LEFT].construction = true;
+    let (archive, _, headers, operands) = fixture_with_member_ring(&case.named, [0, 1, 1]);
+    let mut groups = [profile_group(7, 9, 100)];
+    let mut selection = loop_selection(100, 0, &case.named, true);
+    selection.id = format!("{STREAM}:profile-100");
+    selection.owner_text = super::coincident_losses::OWNER.to_string();
+    let mut scope = history_scope(
+        &format!("{STREAM}:scope#7"),
+        DesignFeatureKind::Loft,
+        7,
+        Some(2),
+        Some(1),
+    );
+    if let DesignScopePayloadMut::Loft(slot) = scope.payload_mut() {
+        *slot = Some(DesignLoftConstruction {
+            operation: case.operation,
+            operation_offset: 29,
+            reference_target: None,
+            section_records: vec![9],
+            rail_groups: Vec::new(),
+            closed_flag: None,
+            solid_flag: None,
+            merge_flag: None,
+            first_condition: None,
+            last_condition: None,
+        });
+    }
+    let mut state = linked_state(2, Some(1));
+    state.1 = Some(plane_faces(&case.after));
+    let mut previous = linked_state(1, None);
+    previous.1 = Some(plane_faces_from(&case.before, 50_000));
+    let histories = [history(
+        "stream:history".into(),
+        0,
+        None,
+        false,
+        vec![state, previous],
+    )];
+    let selections = [selection];
+    let resolution = SketchProfileResolution {
+        entities: &operands,
+        profile_curves: if counted { &[] } else { &selections },
+        histories: &histories,
+        ..super::planar_resolution(&[], &placements, &curves, &sketches, &entities)
+    };
+    let bound = with_scan(&archive, |scan| {
+        bind_loft_and_revolve_sketch_selections(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &ProfileGeometryWork::new(),
+            scan,
+            &mut groups,
+            if counted { &headers } else { &[] },
+            &resolution,
+            (std::slice::from_ref(&scope), &mut []),
+        )
+        .unwrap()
+    });
+    let ids = entities.iter().map(|entity| entity.id().clone()).collect();
+    (bound, ids)
+}
+
+fn section(bound: &BoundSketchSelections) -> &PlanarProfileRef {
+    let sections = bound.loft_sections.values().collect::<Vec<_>>();
+    let [ProfileRef::Planar(section)] = sections.as_slice() else {
+        panic!("one planar section: {sections:?} {:?}", bound.losses);
+    };
+    section
+}
+
+fn holds(bound: &BoundSketchSelections, code: F3dLossCode) -> bool {
+    bound.losses.iter().any(|loss| loss.code == code.kind())
+}
+
+fn assert_native(case: &Case, forms: &[bool], reason: &str) {
+    for counted in forms {
+        let (bound, _) = bind(case, *counted);
+        assert!(
+            matches!(section(&bound), PlanarProfileRef::SketchSelection { .. }),
+            "{reason}"
+        );
+        assert!(
+            holds(&bound, F3dLossCode::FeatureProfileRegionUnresolved),
+            "{reason}"
+        );
+        assert!(
+            !holds(&bound, F3dLossCode::FeatureProfileAfterStateCapAssumed),
+            "{reason}"
+        );
+    }
+}
+
+#[test]
+fn the_end_face_of_a_loft_states_the_section_beside_a_construction_curve() {
+    for operation in [
+        DesignExtrudeOperation::NewBody,
+        DesignExtrudeOperation::Join,
+    ] {
+        for counted in [false, true] {
+            let (bound, ids) = bind(
+                &Case {
+                    operation,
+                    ..Case::default()
+                },
+                counted,
+            );
+            let PlanarProfileRef::SketchRegions { regions, .. } = section(&bound) else {
+                panic!("regions: {:?}", bound.losses);
+            };
+            let [region] = regions.as_slice() else {
+                panic!("one region: {regions:?}");
+            };
+            let bounds = region
+                .trimmed_uses()
+                .map(|use_| &use_.entity)
+                .collect::<BTreeSet<_>>();
+            let expected = [0, 1, 2, 4, 5, 6].map(|index| &ids[index]);
+            assert_eq!(bounds, BTreeSet::from(expected));
+            assert!(holds(
+                &bound,
+                F3dLossCode::FeatureProfileAfterStateCapAssumed
+            ));
+            assert!(!holds(&bound, F3dLossCode::FeatureProfileRegionUnresolved));
+        }
+    }
+}
+
+/// Selected curves with a free end state an open section before the end face is
+/// read, so two cases have member rings only.
+#[test]
+fn a_section_that_its_loft_does_not_show_stays_native() {
+    let after = |faces: Vec<PlaneFace>| Case {
+        after: faces,
+        ..Case::default()
+    };
+    assert_native(
+        &after(vec![end(1, 0.0, &PICKED)]),
+        &[false, true],
+        "the face has the side that no profile curve runs along",
+    );
+    assert_native(
+        &after(vec![end(1, 1.0, &WIDER)]),
+        &[false, true],
+        "the face lies beside the Sketch plane",
+    );
+    assert_native(
+        &after(vec![end(1, 0.0, &WIDER), end(2, 0.0, &BESIDE)]),
+        &[false, true],
+        "no named curve bounds the second face",
+    );
+    assert_native(
+        &Case {
+            named: vec![1, 2, 3, 4, 8],
+            ..Case::default()
+        },
+        &[true],
+        "a named curve bounds no part of the face",
+    );
+    assert_native(
+        &Case {
+            named: vec![4],
+            ..Case::default()
+        },
+        &[true],
+        "the selection names no profile curve",
+    );
+    assert_native(
+        &Case {
+            operation: DesignExtrudeOperation::Cut,
+            ..Case::default()
+        },
+        &[false, true],
+        "a Cut adds no material",
+    );
+}

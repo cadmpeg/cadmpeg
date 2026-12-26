@@ -1714,6 +1714,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         sketch_entities: &sketches.entities,
         spatial_sketches: &sketches.spatial,
         spatial_sketch_entities: &sketches.spatial_entities,
+        histories: &design.asm_histories,
+        scope_histories: &scope_histories,
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
     };
