@@ -1558,17 +1558,13 @@ impl AsmIncrementalEngine {
             let mut dirty_regions = plan0.delta.dirty_regions.clone();
             for (shell_slot, outcome) in &batch.shells {
                 if let Some(old) = run_shells.remove(*shell_slot) {
-                    if let ShellUnitOutcome::Emitted { shell, .. } = &*old {
-                        if let Some(old_reg) = parse_entity_slot(shell.region.as_str()) {
-                            dirty_regions.insert(old_reg);
-                        }
+                    if let ShellUnitOutcome::Emitted { region_slot, .. } = *old {
+                        dirty_regions.insert(region_slot);
                     }
                 }
                 match outcome.as_ref() {
-                    ShellUnitOutcome::Emitted { shell, .. } => {
-                        if let Some(reg) = parse_entity_slot(shell.region.as_str()) {
-                            dirty_regions.insert(reg);
-                        }
+                    ShellUnitOutcome::Emitted { region_slot, .. } => {
+                        dirty_regions.insert(*region_slot);
                         run_shells.insert(*shell_slot, Arc::clone(outcome));
                     }
                     ShellUnitOutcome::RetainedUnknown => {
@@ -2634,21 +2630,21 @@ impl AsmIncrementalEngine {
             if let Some(old) = self.state.coedge_units.remove(ce_slot) {
                 self.state.stats.remove(&old.stats);
                 self.unlink_coedge_body_contrib(ce_slot, &mut dirty_bodies_for_kind);
-                if let Some((k, old_coedge)) = &old.raw_coedge {
+                if let Some((k, _)) = &old.raw_coedge {
                     AsmPagedArenas::remove(
                         &mut self.state.arenas.coedges,
                         ArenaKind::Coedges,
                         *k,
                         &mut manifest,
                     );
-                    if let Some(old_lp) = parse_entity_slot(old_coedge.owner_loop.as_str()) {
+                    if let Some(old_lp) = old.owner_loop_slot {
                         Self::remove_from_set_map(
                             &mut self.state.loop_emitted_coedges,
                             old_lp,
                             ce_slot,
                         );
                     }
-                    if let Some(old_edge) = parse_entity_slot(old_coedge.edge.as_str()) {
+                    if let Some(old_edge) = old.edge_slot {
                         Self::remove_from_set_map(
                             &mut self.state.edge_emitted_coedges,
                             old_edge,
@@ -2673,10 +2669,10 @@ impl AsmIncrementalEngine {
                     Arc::clone(coedge),
                     &mut manifest,
                 );
-                if let Some(lp) = parse_entity_slot(coedge.owner_loop.as_str()) {
+                if let Some(lp) = res.owner_loop_slot {
                     Self::insert_into_set_map(&mut self.state.loop_emitted_coedges, lp, ce_slot);
                 }
-                if let Some(edge_slot) = parse_entity_slot(coedge.edge.as_str()) {
+                if let Some(edge_slot) = res.edge_slot {
                     Self::insert_into_set_map(
                         &mut self.state.edge_emitted_coedges,
                         edge_slot,
@@ -2704,14 +2700,14 @@ impl AsmIncrementalEngine {
         for (lp_slot, res) in s3a.loops {
             let mut old_face_opt = None;
             if let Some(old) = self.state.loop_units.remove(lp_slot) {
-                if let Some((k, old_lp)) = &old.emitted {
+                if let Some((k, _)) = &old.emitted {
                     AsmPagedArenas::remove(
                         &mut self.state.arenas.loops,
                         ArenaKind::Loops,
                         *k,
                         &mut manifest,
                     );
-                    old_face_opt = parse_entity_slot(old_lp.face.as_str());
+                    old_face_opt = old.face_slot;
                     if let Some(old_face) = old_face_opt {
                         Self::remove_from_set_map(
                             &mut self.state.face_emitted_loops,
@@ -2730,7 +2726,7 @@ impl AsmIncrementalEngine {
                     Arc::clone(lp),
                     &mut manifest,
                 );
-                new_face_opt = parse_entity_slot(lp.face.as_str());
+                new_face_opt = res.face_slot;
                 if let Some(face_slot) = new_face_opt {
                     Self::insert_into_set_map(
                         &mut self.state.face_emitted_loops,
@@ -2749,14 +2745,14 @@ impl AsmIncrementalEngine {
             let old_face_body = self.unlink_face_body_contrib(f_slot, &mut dirty_bodies_for_kind);
             if let Some(old) = self.state.face_units.remove(f_slot) {
                 face_name_delta_bytes -= i128::from(old.name_retained_bytes);
-                if let Some((k, old_face)) = &old.emitted {
+                if let Some((k, _)) = &old.emitted {
                     AsmPagedArenas::remove(
                         &mut self.state.arenas.faces,
                         ArenaKind::Faces,
                         *k,
                         &mut manifest,
                     );
-                    if let Some(old_shell) = parse_entity_slot(old_face.shell.as_str()) {
+                    if let Some(old_shell) = old.shell_slot {
                         Self::remove_from_set_map(
                             &mut self.state.shell_emitted_faces,
                             old_shell,
@@ -2782,7 +2778,7 @@ impl AsmIncrementalEngine {
                     Arc::clone(face),
                     &mut manifest,
                 );
-                if let Some(shell_slot) = parse_entity_slot(face.shell.as_str()) {
+                if let Some(shell_slot) = res.shell_slot {
                     Self::insert_into_set_map(
                         &mut self.state.shell_emitted_faces,
                         shell_slot,
@@ -2836,23 +2832,23 @@ impl AsmIncrementalEngine {
                 self.unlink_shell_body_contrib(shell_slot, &mut dirty_bodies_for_kind);
             if let Some(old_outcome) = self.state.shell_units.remove(shell_slot) {
                 if let ShellUnitOutcome::Emitted {
-                    order_key, shell, ..
-                } = &*old_outcome
+                    order_key,
+                    region_slot: old_reg,
+                    ..
+                } = *old_outcome
                 {
                     AsmPagedArenas::remove(
                         &mut self.state.arenas.shells,
                         ArenaKind::Shells,
-                        *order_key,
+                        order_key,
                         &mut manifest,
                     );
                     self.state.chain_order_shell_faces.remove(shell_slot);
-                    if let Some(old_reg) = parse_entity_slot(shell.region.as_str()) {
-                        Self::remove_from_set_map(
-                            &mut self.state.region_emitted_shells,
-                            old_reg,
-                            shell_slot,
-                        );
-                    }
+                    Self::remove_from_set_map(
+                        &mut self.state.region_emitted_shells,
+                        old_reg,
+                        shell_slot,
+                    );
                 }
             }
 
@@ -2861,6 +2857,7 @@ impl AsmIncrementalEngine {
                 ShellUnitOutcome::Emitted {
                     order_key,
                     shell,
+                    region_slot: reg,
                     chain_order_faces,
                 } => {
                     let local_arena = DecodeArena::new();
@@ -2899,13 +2896,11 @@ impl AsmIncrementalEngine {
                     self.state
                         .chain_order_shell_faces
                         .insert(shell_slot, Arc::clone(chain_order_faces));
-                    if let Some(reg) = parse_entity_slot(shell.region.as_str()) {
-                        Self::insert_into_set_map(
-                            &mut self.state.region_emitted_shells,
-                            reg,
-                            shell_slot,
-                        );
-                    }
+                    Self::insert_into_set_map(
+                        &mut self.state.region_emitted_shells,
+                        *reg,
+                        shell_slot,
+                    );
                     self.state.shell_units.insert(shell_slot, outcome);
                     new_shell_body =
                         self.bind_shell_body_contrib(shell_slot, &mut dirty_bodies_for_kind);
@@ -4342,21 +4337,21 @@ impl AsmIncrementalEngine {
                     dirty_restate_pcurves.insert(old_pc);
                 }
                 self.unlink_coedge_body_contrib(ce_slot, &mut dirty_bodies_for_kind);
-                if let Some((k, old_coedge)) = &old.raw_coedge {
+                if let Some((k, _)) = &old.raw_coedge {
                     AsmPagedArenas::remove(
                         &mut self.state.arenas.coedges,
                         ArenaKind::Coedges,
                         *k,
                         &mut manifest,
                     );
-                    if let Some(old_lp) = parse_entity_slot(old_coedge.owner_loop.as_str()) {
+                    if let Some(old_lp) = old.owner_loop_slot {
                         Self::remove_from_set_map(
                             &mut self.state.loop_emitted_coedges,
                             old_lp,
                             ce_slot,
                         );
                     }
-                    if let Some(old_edge) = parse_entity_slot(old_coedge.edge.as_str()) {
+                    if let Some(old_edge) = old.edge_slot {
                         Self::remove_from_set_map(
                             &mut self.state.edge_emitted_coedges,
                             old_edge,
@@ -4384,10 +4379,10 @@ impl AsmIncrementalEngine {
                     Arc::clone(coedge),
                     &mut manifest,
                 );
-                if let Some(lp) = parse_entity_slot(coedge.owner_loop.as_str()) {
+                if let Some(lp) = res.owner_loop_slot {
                     Self::insert_into_set_map(&mut self.state.loop_emitted_coedges, lp, ce_slot);
                 }
-                if let Some(edge_slot) = parse_entity_slot(coedge.edge.as_str()) {
+                if let Some(edge_slot) = res.edge_slot {
                     Self::insert_into_set_map(
                         &mut self.state.edge_emitted_coedges,
                         edge_slot,
@@ -4418,14 +4413,14 @@ impl AsmIncrementalEngine {
         for (lp_slot, res) in loop_results {
             let mut old_face_opt = None;
             if let Some(old) = self.state.loop_units.remove(lp_slot) {
-                if let Some((k, old_lp)) = &old.emitted {
+                if let Some((k, _)) = &old.emitted {
                     AsmPagedArenas::remove(
                         &mut self.state.arenas.loops,
                         ArenaKind::Loops,
                         *k,
                         &mut manifest,
                     );
-                    old_face_opt = parse_entity_slot(old_lp.face.as_str());
+                    old_face_opt = old.face_slot;
                     if let Some(old_face) = old_face_opt {
                         Self::remove_from_set_map(
                             &mut self.state.face_emitted_loops,
@@ -4444,7 +4439,7 @@ impl AsmIncrementalEngine {
                     Arc::clone(lp),
                     &mut manifest,
                 );
-                new_face_opt = parse_entity_slot(lp.face.as_str());
+                new_face_opt = res.face_slot;
                 if let Some(face_slot) = new_face_opt {
                     Self::insert_into_set_map(
                         &mut self.state.face_emitted_loops,
@@ -4474,14 +4469,14 @@ impl AsmIncrementalEngine {
             let old_face_body = self.unlink_face_body_contrib(f_slot, &mut dirty_bodies_for_kind);
             if let Some(old) = self.state.face_units.remove(f_slot) {
                 face_name_delta_bytes -= i128::from(old.name_retained_bytes);
-                if let Some((k, old_face)) = &old.emitted {
+                if let Some((k, _)) = &old.emitted {
                     AsmPagedArenas::remove(
                         &mut self.state.arenas.faces,
                         ArenaKind::Faces,
                         *k,
                         &mut manifest,
                     );
-                    if let Some(old_shell) = parse_entity_slot(old_face.shell.as_str()) {
+                    if let Some(old_shell) = old.shell_slot {
                         Self::remove_from_set_map(
                             &mut self.state.shell_emitted_faces,
                             old_shell,
@@ -4507,7 +4502,7 @@ impl AsmIncrementalEngine {
                     Arc::clone(face),
                     &mut manifest,
                 );
-                if let Some(shell_slot) = parse_entity_slot(face.shell.as_str()) {
+                if let Some(shell_slot) = res.shell_slot {
                     Self::insert_into_set_map(
                         &mut self.state.shell_emitted_faces,
                         shell_slot,
@@ -4586,24 +4581,24 @@ impl AsmIncrementalEngine {
             let old = self.state.shell_units.remove(shell_slot);
             if let Some(old_outcome) = old {
                 if let ShellUnitOutcome::Emitted {
-                    order_key, shell, ..
-                } = &*old_outcome
+                    order_key,
+                    region_slot: old_reg,
+                    ..
+                } = *old_outcome
                 {
                     AsmPagedArenas::remove(
                         &mut self.state.arenas.shells,
                         ArenaKind::Shells,
-                        *order_key,
+                        order_key,
                         &mut manifest,
                     );
                     self.state.chain_order_shell_faces.remove(shell_slot);
-                    if let Some(old_reg) = parse_entity_slot(shell.region.as_str()) {
-                        Self::remove_from_set_map(
-                            &mut self.state.region_emitted_shells,
-                            old_reg,
-                            shell_slot,
-                        );
-                        dirty_regions.insert(old_reg);
-                    }
+                    Self::remove_from_set_map(
+                        &mut self.state.region_emitted_shells,
+                        old_reg,
+                        shell_slot,
+                    );
+                    dirty_regions.insert(old_reg);
                 }
             }
 
@@ -4612,6 +4607,7 @@ impl AsmIncrementalEngine {
                 ShellUnitOutcome::Emitted {
                     order_key,
                     shell,
+                    region_slot: reg,
                     chain_order_faces,
                 } => {
                     // Clear any prior `Pass::Shells` unknown if shell transitioned back to Emitted!
@@ -4651,14 +4647,12 @@ impl AsmIncrementalEngine {
                     self.state
                         .chain_order_shell_faces
                         .insert(shell_slot, Arc::clone(chain_order_faces));
-                    if let Some(reg) = parse_entity_slot(shell.region.as_str()) {
-                        Self::insert_into_set_map(
-                            &mut self.state.region_emitted_shells,
-                            reg,
-                            shell_slot,
-                        );
-                        dirty_regions.insert(reg);
-                    }
+                    Self::insert_into_set_map(
+                        &mut self.state.region_emitted_shells,
+                        *reg,
+                        shell_slot,
+                    );
+                    dirty_regions.insert(*reg);
                     self.state.shell_units.insert(shell_slot, Arc::new(outcome));
                     new_shell_body =
                         self.bind_shell_body_contrib(shell_slot, &mut dirty_bodies_for_kind);
@@ -5473,24 +5467,25 @@ impl AsmIncrementalEngine {
     }
 
     fn body_of_shell_emitted(&self, shell_slot: i64) -> Option<i64> {
-        let ShellUnitOutcome::Emitted { shell, .. } =
+        let ShellUnitOutcome::Emitted { region_slot, .. } =
             self.state.shell_units.get(shell_slot).map(Arc::as_ref)?
         else {
             return None;
         };
-        let reg_slot = parse_entity_slot(shell.region.as_str())?;
-        self.body_of_region_emitted(reg_slot)
+        self.body_of_region_emitted(*region_slot)
     }
 
     fn body_of_face_emitted(&self, face_slot: i64) -> Option<i64> {
-        let (_, face) = self.state.face_units.get(face_slot)?.emitted.as_ref()?;
-        let shell_slot = parse_entity_slot(face.shell.as_str())?;
+        let face_unit = self.state.face_units.get(face_slot)?;
+        face_unit.emitted.as_ref()?;
+        let shell_slot = face_unit.shell_slot?;
         self.body_of_shell_emitted(shell_slot)
     }
 
     fn body_of_loop_emitted(&self, lp_slot: i64) -> Option<i64> {
-        let (_, lp) = self.state.loop_units.get(lp_slot)?.emitted.as_ref()?;
-        let face_slot = parse_entity_slot(lp.face.as_str())?;
+        let lp_unit = self.state.loop_units.get(lp_slot)?;
+        lp_unit.emitted.as_ref()?;
+        let face_slot = lp_unit.face_slot?;
         self.body_of_face_emitted(face_slot)
     }
 
@@ -5538,8 +5533,9 @@ impl AsmIncrementalEngine {
         shell_slot: i64,
         dirty_bodies: &mut BTreeSet<i64>,
     ) -> Option<i64> {
-        let ShellUnitOutcome::Emitted { shell, .. } =
-            self.state.shell_units.get(shell_slot).map(Arc::as_ref)?
+        let ShellUnitOutcome::Emitted {
+            shell, region_slot, ..
+        } = self.state.shell_units.get(shell_slot).map(Arc::as_ref)?
         else {
             return None;
         };
@@ -5549,8 +5545,7 @@ impl AsmIncrementalEngine {
                 ShellMember::WireEdge { .. } | ShellMember::FreeVertex { .. }
             )
         });
-        let reg_slot = parse_entity_slot(shell.region.as_str())?;
-        let body_slot = self.body_of_region_emitted(reg_slot)?;
+        let body_slot = self.body_of_region_emitted(*region_slot)?;
         self.state
             .shell_body_contrib
             .insert(shell_slot, (body_slot, has_wires));
@@ -5588,9 +5583,10 @@ impl AsmIncrementalEngine {
         face_slot: i64,
         dirty_bodies: &mut BTreeSet<i64>,
     ) -> Option<i64> {
-        let (_, face) = self.state.face_units.get(face_slot)?.emitted.as_ref()?;
+        let face_unit = self.state.face_units.get(face_slot)?;
+        let (_, face) = face_unit.emitted.as_ref()?;
         let is_open = !face.loops.boundary().is_some_and(FaceBoundary::is_empty);
-        let shell_slot = parse_entity_slot(face.shell.as_str())?;
+        let shell_slot = face_unit.shell_slot?;
         let body_slot = self.body_of_shell_emitted(shell_slot)?;
         self.state
             .face_body_contrib
@@ -5618,18 +5614,16 @@ impl AsmIncrementalEngine {
     }
 
     fn bind_coedge_body_contrib(&mut self, ce_slot: i64, dirty_bodies: &mut BTreeSet<i64>) {
-        let Some((_, coedge)) = self
-            .state
-            .coedge_units
-            .get(ce_slot)
-            .and_then(|u| u.raw_coedge.as_ref())
-        else {
+        let Some(coedge_unit) = self.state.coedge_units.get(ce_slot) else {
             return;
         };
-        let Some(lp_slot) = parse_entity_slot(coedge.owner_loop.as_str()) else {
+        let Some((_, coedge)) = coedge_unit.raw_coedge.as_ref() else {
             return;
         };
-        let Some(edge_slot) = parse_entity_slot(coedge.edge.as_str()) else {
+        let Some(lp_slot) = coedge_unit.owner_loop_slot else {
+            return;
+        };
+        let Some(edge_slot) = coedge_unit.edge_slot else {
             return;
         };
         let sense = coedge.sense;
@@ -6555,10 +6549,49 @@ impl WaveProvenanceTracker {
 }
 
 /// Parse the trailing numeric entity slot from `<prefix>:entity#<slot>` (or `...#<slot>:reversed`).
+#[inline]
 fn parse_entity_slot(id: &str) -> Option<i64> {
-    let tail = id.rsplit_once('#')?.1;
-    let num = tail.split(':').next()?;
-    num.parse::<i64>().ok()
+    let bytes = id.as_bytes();
+    let mut i = bytes.len();
+    let tail = loop {
+        if i == 0 {
+            return None;
+        }
+        i -= 1;
+        if bytes[i] == b'#' {
+            break &bytes[i + 1..];
+        }
+    };
+    let mut end = 0;
+    while end < tail.len() && tail[end] != b':' {
+        end += 1;
+    }
+    let digits = &tail[..end];
+    let (neg, digits) = match digits {
+        [b'-', rest @ ..] => (true, rest),
+        [b'+', rest @ ..] => (false, rest),
+        rest => (false, rest),
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    let mut acc: i64 = 0;
+    if neg {
+        for &b in digits {
+            if !b.is_ascii_digit() {
+                return None;
+            }
+            acc = acc.checked_mul(10)?.checked_sub(i64::from(b - b'0'))?;
+        }
+    } else {
+        for &b in digits {
+            if !b.is_ascii_digit() {
+                return None;
+            }
+            acc = acc.checked_mul(10)?.checked_add(i64::from(b - b'0'))?;
+        }
+    }
+    Some(acc)
 }
 
 /// Whole-graph `Purpose::Unit` decode minted directly in `scope`

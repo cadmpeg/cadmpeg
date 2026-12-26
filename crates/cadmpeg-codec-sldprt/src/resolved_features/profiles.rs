@@ -362,6 +362,28 @@ impl ExactProfiles {
         places
     }
 
+    /// The feature whose object holds the byte `at` after the end of an object that stands in
+    /// place in it, where `start` lies in that inner object and no other feature starts between.
+    pub(crate) fn holder_after_nested(&self, lane: &str, start: usize, at: usize) -> Option<u32> {
+        let nested = self.slice(lane, |walk| &walk.nested_features).iter();
+        let around = nested.filter(|own| !own.headed && own.at <= start && start < own.end);
+        let ended = around.filter(|own| own.end <= at);
+        ended.max_by_key(|own| own.end).map(|own| own.parent)
+    }
+
+    /// Whether an object that stands in place in the object of `feature` lies in `span`.
+    pub(crate) fn nests_before(
+        &self,
+        lane: &str,
+        feature: u32,
+        span: std::ops::Range<usize>,
+    ) -> bool {
+        let mut nested = self.slice(lane, |walk| &walk.nested_features).iter();
+        nested.any(|own| {
+            own.parent == feature && !own.headed && span.start < own.at && own.end <= span.end
+        })
+    }
+
     pub(crate) fn children(&self, lane: &str, feature: u32) -> &[u32] {
         let held = self.slice(lane, |walk| &walk.feature_children).iter();
         let mut held = held.filter(|(owner, _)| *owner == feature);
@@ -520,6 +542,15 @@ impl ExactProfiles {
         sole::sole_in(&self.walks.get(lane)?.point_references, |point| {
             span.contains(&point.end)
         })
+    }
+
+    /// The one fill pattern whose object stands in `span` of the lane `lane`.
+    pub(crate) fn fill(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::reader::WalkedFill> {
+        sole::sole_in(&self.walks.get(lane)?.fills, |fill| span.contains(&fill.at))
     }
 
     pub(crate) fn mirror_plane(

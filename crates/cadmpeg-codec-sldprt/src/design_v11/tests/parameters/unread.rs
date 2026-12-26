@@ -14,6 +14,7 @@ fn nothing_decoded() -> Decoded<'static> {
         numbered: std::collections::HashSet::new(),
         shown: std::collections::HashSet::new(),
         loose: std::collections::HashSet::new(),
+        by_name: std::collections::HashMap::new(),
     }
 }
 
@@ -109,6 +110,7 @@ fn a_dimension_takes_the_reading_of_the_one_that_it_shows_again() {
         numbered: std::collections::HashSet::new(),
         shown: std::collections::HashSet::new(),
         loose: std::collections::HashSet::new(),
+        by_name: std::collections::HashMap::new(),
     };
     let unit = Some(UnitSymbol::Mm);
     let mut readings = Readings::new(decoded, unit, None, std::collections::HashMap::default());
@@ -139,7 +141,7 @@ fn a_dimension_takes_the_reading_of_the_one_that_it_shows_again() {
         parameter.unwrap().value
     };
     assert_eq!(value(&entries, "D1"), None);
-    entries.shown = [
+    entries.shown.records = [
         (record("Last"), vec![record("Middle")]),
         (record("Middle"), vec![record("Base")]),
     ]
