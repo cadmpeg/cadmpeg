@@ -41,7 +41,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::MM_PER_M;
+use crate::units::MM_PER_M;
 
 pub(crate) mod current_members;
 pub(crate) mod loft_guides;

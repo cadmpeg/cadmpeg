@@ -44,7 +44,7 @@ use cadmpeg_parasolid::xt::project::{
 
 use crate::geometry::{self, Nodes};
 use crate::loss::SolidEdgeLossCode;
-use crate::MM_PER_M;
+use crate::units::MM_PER_M;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
 

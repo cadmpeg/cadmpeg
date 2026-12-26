@@ -37,7 +37,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 use crate::sketches::{constraint_id, sketch_profile_ids};
-use crate::MM_PER_M;
+use crate::units::MM_PER_M;
 use crate::{counted_rows, counted_span, counted_words};
 
 const NAME_MANAGER_CLASSES: [&str; 2] = ["Name Manager object", "CLSID_JNameMgr"];

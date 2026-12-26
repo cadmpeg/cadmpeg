@@ -31,7 +31,7 @@ use crate::features::{apply, construction_function, feature_id, feature_indices,
 use crate::layout::{curve_by_table_slots, jline, point_set, sketch_3d, sketch_3d_slots};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::MM_PER_M;
+use crate::units::MM_PER_M;
 
 pub(crate) const SKETCH_3D_FUNCTION: &str = "JMSketch3DFeatureRecompute";
 pub(crate) const CURVE_BY_TABLE_FUNCTION: &str = "JMCurveByTableFeatureAssocFunc";

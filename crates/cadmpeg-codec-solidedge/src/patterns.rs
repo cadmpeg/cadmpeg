@@ -63,7 +63,7 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::counted_name_end;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
-use crate::MM_PER_M;
+use crate::units::MM_PER_M;
 
 /// The function of the part that stores a pattern's profile (§8.1).
 const FAST_PATTERN_FUNCTION: &str = "JMFastPatternFunction";

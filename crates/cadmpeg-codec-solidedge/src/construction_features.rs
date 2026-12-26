@@ -12,7 +12,7 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::profiles_selection;
-use crate::MM_PER_M;
+use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;

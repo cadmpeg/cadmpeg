@@ -7,7 +7,7 @@ use crate::features::{project_part_functions, Listed};
 use crate::layout::{scale_body, scale_body_proxy, scale_vertex_proxy};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
-use crate::MM_PER_M;
+use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;

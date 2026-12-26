@@ -11,7 +11,7 @@ use cadmpeg_parasolid::xt::carrier::intersection::chart_allowance;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::{ChartPreamble, ChartSamples};
 
 use crate::geometry::Nodes;
-use crate::MM_PER_M;
+use crate::units::MM_PER_M;
 
 #[derive(Debug)]
 pub(crate) enum ChartError {

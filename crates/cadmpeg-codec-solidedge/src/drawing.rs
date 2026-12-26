@@ -12,7 +12,7 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode as Loss;
 use crate::psm::{open_document_maps, Cluster, TypeTable, TYPE_TABLE_STREAM};
-use crate::MM_PER_M;
+use crate::units::MM_PER_M;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::drawings::{

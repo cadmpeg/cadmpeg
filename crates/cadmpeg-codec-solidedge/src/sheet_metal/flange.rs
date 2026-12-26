@@ -39,7 +39,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{edge_line, sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::MM_PER_M;
+use crate::units::MM_PER_M;
 
 const FUNCTION: &str = "JMMultiFlangeFunction";
 const RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";

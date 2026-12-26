@@ -60,7 +60,7 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, ClusterMapError, TypeTable};
-use crate::MM_PER_M;
+use crate::units::MM_PER_M;
 
 mod relations;
 

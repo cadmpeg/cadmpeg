@@ -13,7 +13,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::TypeTable;
 use crate::psm::{Cluster, Object};
-use crate::MM_PER_M;
+use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{

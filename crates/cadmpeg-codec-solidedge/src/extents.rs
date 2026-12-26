@@ -48,7 +48,7 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::MM_PER_M;
+use crate::units::MM_PER_M;
 
 use ScalarSlot::{Double, JDim, Measure};
 

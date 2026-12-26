@@ -16,7 +16,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_parasolid::records::primary::Node;
 
 use crate::geometry::{self, Nodes};
-use crate::MM_PER_M;
+use crate::units::MM_PER_M;
 
 const EPS_PLANAR_SUPPORT_MM: f64 = 1.0e-9;
 

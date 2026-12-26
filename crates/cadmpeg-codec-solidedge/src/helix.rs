@@ -38,7 +38,7 @@ use crate::layout::{helix_options, sweep_list_header};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{HELIX_CUTOUT_FUNCTION, HELIX_FUNCTION};
-use crate::MM_PER_M;
+use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
 
 fn pitch_increment(pitch: f64, ratio: f64, turns: f64) -> f64 {

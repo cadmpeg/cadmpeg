@@ -15,7 +15,7 @@ use crate::layout::{
     display_cache_face_header as face_hdr, display_cache_info_header as info_hdr,
     display_cache_level_header as level_hdr, display_cache_mesh_header as mesh_hdr,
 };
-use crate::MM_PER_M;
+use crate::units::MM_PER_M;
 
 const FACE_HDR_TAG: u32 = 0x46;
 const RECORD_END: u8 = 0xED;
