@@ -908,3 +908,165 @@ fn a_model_loop_on_a_support_that_closes_on_itself_has_no_winding() {
         BoundaryWinding::Unresolved(_)
     ));
 }
+
+#[test]
+fn affine_nurbs_plane_matches_general_nurbs_foot_and_loop_winding() {
+    use super::AffineNurbsPlane;
+
+    // Clamped cubic (3x3) flat planar NURBS over [2, 8] x [-1, 5] in z = 3.0 plane.
+    let u_knots = vec![2.0, 2.0, 2.0, 2.0, 8.0, 8.0, 8.0, 8.0];
+    let v_knots = vec![-1.0, -1.0, -1.0, -1.0, 5.0, 5.0, 5.0, 5.0];
+    let u_grev = [2.0, 4.0, 6.0, 8.0];
+    let v_grev = [-1.0, 1.0, 3.0, 5.0];
+    let poles: Vec<Vec<Point3>> = u_grev
+        .iter()
+        .map(|&u| {
+            v_grev
+                .iter()
+                .map(|&v| Point3::new(1.5 + 2.0 * u - 0.5 * v, -3.0 + 0.5 * u + 1.5 * v, 3.0))
+                .collect()
+        })
+        .collect();
+    let cubic_flat = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(3, u_knots.clone(), false),
+        NurbsSurfaceAxis::new(3, v_knots.clone(), false),
+        NurbsSurfaceLanes::new(poles.clone(), None),
+        false,
+    )
+    .expect("cubic flat");
+    let affine = AffineNurbsPlane::try_from(&cubic_flat).expect("recognized as affine plane");
+    assert!(affine.is_open_at_resolution(1.0e-6));
+
+    // Curved cubic NURBS must NOT be recognized as affine plane.
+    let mut curved_poles = poles.clone();
+    curved_poles[1][1] = Point3::new(
+        curved_poles[1][1].x,
+        curved_poles[1][1].y,
+        curved_poles[1][1].z + 0.25,
+    );
+    let cubic_curved = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(3, u_knots, false),
+        NurbsSurfaceAxis::new(3, v_knots, false),
+        NurbsSurfaceLanes::new(curved_poles, None),
+        false,
+    )
+    .expect("cubic curved");
+    assert!(AffineNurbsPlane::try_from(&cubic_curved).is_none());
+
+    // Compare foot() against general nurbs_surface_parameter_and_point_near_point on
+    // interior, boundary, and out-of-domain points.
+    let probes = [
+        affine.eval(3.2, 0.7),
+        affine.eval(2.0, 2.5),
+        affine.eval(8.0, 5.0),
+        Point3::new(affine.eval(5.0, 2.0).x, affine.eval(5.0, 2.0).y, 3.05),
+        Point3::new(affine.eval(10.0, 2.0).x, affine.eval(10.0, 2.0).y, 3.0),
+    ];
+    with_service_context(&[], |ctx| {
+        for point in probes {
+            let (fast_uv, fast_dist) = affine.foot(point);
+            let (ref_uv, ref_pt) = cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+                &cubic_flat,
+                point,
+                None,
+            )
+            .expect("eval")
+            .expect("foot");
+            assert!(
+                (fast_uv[0] - ref_uv.u).abs() < 1.0e-9,
+                "{fast_uv:?} vs {ref_uv:?}"
+            );
+            assert!(
+                (fast_uv[1] - ref_uv.v).abs() < 1.0e-9,
+                "{fast_uv:?} vs {ref_uv:?}"
+            );
+            assert!((fast_dist - ref_pt.get().distance(point)).abs() < 1.0e-9);
+        }
+    });
+
+    // Verify model_loop_winding for both normal_reversed = false and true.
+    let ring = [
+        affine.eval(3.0, 0.0),
+        affine.eval(7.0, 0.0),
+        affine.eval(7.0, 4.0),
+        affine.eval(3.0, 4.0),
+        affine.eval(3.0, 0.0),
+    ];
+    let normal_forward = SolvedSurfaceGeometry::Nurbs(cubic_flat.clone());
+    assert_eq!(
+        loop_winding(&ring, Sense::Forward, true, &normal_forward),
+        BoundaryWinding::Kept
+    );
+    assert_eq!(
+        loop_winding(&ring, Sense::Reversed, true, &normal_forward),
+        BoundaryWinding::Reversed
+    );
+    let cubic_flat_rev = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(3, cubic_flat.u_knots().as_slice().to_vec(), false),
+        NurbsSurfaceAxis::new(3, cubic_flat.v_knots().as_slice().to_vec(), false),
+        NurbsSurfaceLanes::new(poles, None),
+        true,
+    )
+    .expect("cubic flat reversed");
+    let normal_rev = SolvedSurfaceGeometry::Nurbs(cubic_flat_rev);
+    assert_eq!(
+        loop_winding(&ring, Sense::Forward, true, &normal_rev),
+        BoundaryWinding::Reversed
+    );
+    assert_eq!(
+        loop_winding(&ring, Sense::Reversed, true, &normal_rev),
+        BoundaryWinding::Kept
+    );
+
+    // Curved micro-patch must NOT be misclassified as an affine plane.
+    let micro_curved = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(0.0, 0.5e-12, 0.0),
+                    Point3::new(0.0, 1.0e-12, 0.0),
+                ],
+                vec![
+                    Point3::new(0.5e-12, 0.0, 0.0),
+                    Point3::new(0.5e-12, 0.5e-12, 0.9e-12),
+                    Point3::new(0.5e-12, 1.0e-12, 0.0),
+                ],
+                vec![
+                    Point3::new(1.0e-12, 0.0, 0.0),
+                    Point3::new(1.0e-12, 0.5e-12, 0.0),
+                    Point3::new(1.0e-12, 1.0e-12, 0.0),
+                ],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("micro curved");
+    assert!(AffineNurbsPlane::try_from(&micro_curved).is_none());
+
+    // Large knot offset must retain full precision via (u0, v0)-anchored evaluation.
+    let big_u0 = 1.0e10;
+    let big_v0 = -2.0e10;
+    let shifted_flat = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![big_u0, big_u0, big_u0 + 2.0, big_u0 + 2.0], false),
+        NurbsSurfaceAxis::new(1, vec![big_v0, big_v0, big_v0 + 4.0, big_v0 + 4.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 4.0, 0.0)],
+                vec![Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 4.0, 0.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("shifted flat");
+    let shifted_affine = AffineNurbsPlane::try_from(&shifted_flat).expect("shifted affine");
+    let (uv, dist) = shifted_affine.foot(Point3::new(0.75, 2.25, 0.0));
+    assert!((uv[0] - (big_u0 + 0.75)).abs() < 1.0e-12);
+    assert!((uv[1] - (big_v0 + 2.25)).abs() < 1.0e-12);
+    assert!(dist < 1.0e-12);
+}

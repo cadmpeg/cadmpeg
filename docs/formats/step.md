@@ -1751,7 +1751,8 @@ carrier itself when the placed carrier keeps the parameterization of the
 replica: an analytic curve or surface under a proper rigid motion, and a NURBS
 carrier, a polyline or a point under any placement the writer admits. In
 parameter space, a line or NURBS pcurve is placed under any affine map and a
-conic pcurve under a proper rigid motion. A conic record states its first axis
+conic pcurve under a similarity that keeps the sense of a turn. A trimmed
+pcurve is placed with its basis. A conic record states its first axis
 alone, and its second axis is a quarter turn counterclockwise. A conic pcurve
 that has other points at its parameters, such as one that runs clockwise, one
 under another placement, one with skew axes, or a parabola without a trim that
@@ -2737,6 +2738,21 @@ writer emits `CARTESIAN_TRANSFORMATION_OPERATOR_3D` attached to the parent's
 `SHAPE_REPRESENTATION` for similarity occurrence placements that are not proper
 rigid, and charges `occurrence.placement-not-rigid` when AP203 edition 1 or a
 non-similarity transform prevents emission.
+
+CADIR export decision: Open CASCADE builds a right-handed frame from the axes
+of a `CARTESIAN_TRANSFORMATION_OPERATOR_3D`, so it turns a body that the
+operator reflects. It also ignores the operator's `scale` or applies its
+inverse to the body and to the local origin. The writer therefore states a body
+under a similarity that is not a proper rigid motion by its image, in every
+schema: the points, curves, surfaces and pcurves are placed, the parameters of
+a line and of each parameter range take the scale, a reflection reverses each
+loop, and the body has no `MAPPED_ITEM`. A procedural carrier is then written
+as its placed solved carrier, charged `geometry.procedural-reduced-to-carrier`.
+A body with a carrier that has no exact image, such as a procedural surface
+without a solved form, keeps the operator. The writer charges
+`placement.transformation-operator` for each such body and for each occurrence
+with an operator, because a reader can place them wrongly.
+
 ISO 10303-41 §23.4.4 defines `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` as the
 association of a shape-representation relationship with a product-definition
 relationship. Its generic entity declaration has no uniqueness proposition for

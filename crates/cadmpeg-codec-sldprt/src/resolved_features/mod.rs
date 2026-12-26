@@ -15,10 +15,24 @@ const CLASS_MARKER: &[u8] = &[0xff, 0xff, 0x01, 0x00];
 
 const NAME_MARKER: &[u8] = &[0x04, 0x80, 0xff, 0xfe, 0xff];
 
-const SCALAR_HEADER: &[u8] = &[
+/// The place of the flag byte in [`SCALAR_HEADER`].
+const SCALAR_HEADER_FLAGS: usize = 7;
+
+const SCALAR_HEADER: &[u8; 22] = &[
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
     0xff, 0xfe, 0xff, 0x00, 0x00, 0x00,
 ];
+
+/// The bit of the flag byte of a scalar header that a dimension sets or leaves clear.
+const SCALAR_HEADER_VARIANT: u8 = 0x10;
+
+/// The offset after the 22-byte scalar header that starts at `at`.
+fn scalar_header_end(payload: &[u8], at: usize) -> Option<usize> {
+    let end = at.checked_add(SCALAR_HEADER.len())?;
+    let mut header: [u8; SCALAR_HEADER.len()] = payload.get(at..end)?.try_into().ok()?;
+    header[SCALAR_HEADER_FLAGS] &= !SCALAR_HEADER_VARIANT;
+    (header == *SCALAR_HEADER).then_some(end)
+}
 
 const COMPACT_SCALAR_HEADER: &[u8] = &[
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,

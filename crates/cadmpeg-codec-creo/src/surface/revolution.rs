@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded cylinders with complete rotation frames.
 
+pub(crate) mod complete_rows;
+
 use super::{
     InlineSurfaceBody, InlineSurfaceCarrier, PositionalCylinderFrame, SurfaceParameterRecord,
     SurfacePrototypeFamily, SurfacePrototypeRecord, SurfaceRow, EPS_INLINE_WITNESS,
@@ -316,108 +318,6 @@ pub(super) fn exact_inline_body(
     agrees(envelope, frame, true).then_some(layout)
 }
 
-pub(super) fn inline_cone_body(
-    body: &[u8],
-    cache: &scalar::ScalarCache,
-) -> Option<InlineSurfaceBody> {
-    let (bounds, corners, end) =
-        super::cylinder_frame_readers::bounded_rotation_envelope(body, cache)?;
-    let end = if body.get(end) == Some(&psb::token::ENTITY_REF) {
-        psb::reference_id(body, end.checked_add(1)?).ok()?.1
-    } else {
-        end
-    };
-    (body.get(end) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
-    let start = end.checked_add(1)?;
-    let (slots, consumed) = scalar::decode_cylinder_rotation_prefix(body.get(start..)?, cache)?;
-    let (angle, close) =
-        scalar::decode_inline_surface_suffix_scalar(body, start + consumed, cache)?;
-    (body.get(close) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
-    let frame = bounded_cone_frame(bounds, corners, slots, angle)?;
-    Some(InlineSurfaceBody {
-        terminal_close: Some(close),
-        rotation_frame: true,
-        matrix_frame: false,
-        carrier: Some(InlineSurfaceCarrier::Cone(frame)),
-        rotation_cylinder: false,
-        type26_minor_radius: super::InlineType26MinorRadius::Absent,
-        withheld_cone_origin_start: None,
-    })
-}
-
-pub(crate) fn named_cone_frame(
-    parameter: &SurfaceParameterRecord,
-    prototype: &SurfacePrototypeRecord,
-) -> Option<super::PositionalConeFrame> {
-    let cache = scalar::ScalarCache::default();
-    let (bounds, corners, end) =
-        super::cylinder_frame_readers::bounded_rotation_envelope(&parameter.body, &cache)?;
-    (end == parameter.body.len()).then_some(())?;
-    let body = prototype
-        .field("local_sys")?
-        .body
-        .strip_prefix(&[psb::token::SCALAR_BODY, 4, 3])?;
-    let (slots, end) = scalar::decode_cylinder_rotation_prefix(body, &cache)?;
-    (end == body.len() || body.get(end..) == Some(&[0xe1])).then_some(())?;
-    let super::SurfaceNamedValue::ScalarSequence(angles) = &prototype.field("half_angle")?.value
-    else {
-        return None;
-    };
-    let [angle] = angles.as_slice() else {
-        return None;
-    };
-    bounded_cone_frame(bounds, corners, slots, *angle)
-}
-
-fn bounded_cone_frame(
-    bounds: [f64; 4],
-    corners: [f64; 6],
-    slots: cadmpeg_ir::units::FiniteVector<12>,
-    angle: f64,
-) -> Option<super::PositionalConeFrame> {
-    angular_interval_valid([bounds[0], bounds[2]]).then_some(())?;
-    (bounds[1] >= 0.0 && bounds[3] > bounds[1]).then_some(())?;
-    let half_angle = super::ApexConeHalfAngle::new(angle)?;
-    let m = slots.get();
-    let origin = [m[9], m[10], m[11]];
-    let (reference, axis) = scalar::rotation_plane_axes(slots.as_raw())?;
-    let transverse = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(reference)),
-    );
-    let scale = corners
-        .into_iter()
-        .chain(origin)
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    for coordinate in 0..3 {
-        let mut min = f64::INFINITY;
-        let mut max = f64::NEG_INFINITY;
-        for candidate in super::arc_extreme_angles(
-            reference[coordinate],
-            transverse[coordinate],
-            [bounds[0], bounds[2]],
-        ) {
-            let radial =
-                reference[coordinate] * candidate.cos() + transverse[coordinate] * candidate.sin();
-            for v in [bounds[1], bounds[3]] {
-                let point = origin[coordinate] + v * (axis[coordinate] + angle.tan() * radial);
-                min = min.min(point);
-                max = max.max(point);
-            }
-        }
-        let stored = [corners[coordinate], corners[coordinate + 3]];
-        let low = stored[0].min(stored[1]);
-        let high = stored[0].max(stored[1]);
-        let tolerance = EPS_INLINE_WITNESS * scale;
-        (min.is_finite() && max.is_finite() && low >= min - tolerance && high <= max + tolerance)
-            .then_some(())?;
-        if axis[coordinate].abs() >= 1.0 - super::EPS_INLINE_FRAME {
-            ((low - min).abs() <= tolerance && (high - max).abs() <= tolerance).then_some(())?;
-        }
-    }
-    super::PositionalConeFrame::new(origin, axis, reference, half_angle)
-}
-
 pub(super) fn named_frame(
     row: &SurfaceRow,
     parameter: &SurfaceParameterRecord,
@@ -541,9 +441,9 @@ mod tests {
 
     #[test]
     fn bounded_cone_uses_signed_frame_and_checks_extent() {
-        let cache = scalar::ScalarCache::default();
         let body = cone_body(-10.0 + 2.0 * 0.5_f64.tan());
-        let layout = inline_cone_body(&body, &cache).expect("bounded cone");
+        let layout = complete_rows::inline_body(crate::surface::SurfaceKind::Cone, &body)
+            .expect("bounded cone");
         let Some(InlineSurfaceCarrier::Cone(frame)) = layout.carrier else {
             panic!("bounded cone carrier");
         };
@@ -566,7 +466,10 @@ mod tests {
         {
             assert!((actual - expected).abs() < 1.0e-12);
         }
-        assert!(inline_cone_body(&cone_body(-8.0), &cache).is_none());
+        assert!(
+            complete_rows::inline_body(crate::surface::SurfaceKind::Cone, &cone_body(-8.0))
+                .is_none()
+        );
     }
 
     #[test]

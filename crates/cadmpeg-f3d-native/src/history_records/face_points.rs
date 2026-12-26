@@ -83,11 +83,14 @@ fn visit_sole_edges<'t>(
     Some(())
 }
 
-/// Owned, lazily sorted face boundary index for cached topology snapshots.
+/// The rows from a face down to the points of its boundary, for a cache that
+/// owns them. A table is sorted at its first lookup.
 pub struct LazyFaceBoundaries {
-    face_loops: LazyKeyedRows<AsmHistoricalRelation>,
-    loop_coedges: LazyKeyedRows<AsmHistoricalRelation>,
-    coedges: LazyKeyedRows<AsmHistoricalCoedge>,
+    pub face_loops: LazyKeyedRows<AsmHistoricalRelation>,
+    pub loop_coedges: LazyKeyedRows<AsmHistoricalRelation>,
+    pub coedges: LazyKeyedRows<AsmHistoricalCoedge>,
+    pub vertex_points: LazyKeyedRows<AsmHistoricalCarrierBinding>,
+    pub positions: LazyKeyedRows<AsmHistoricalPoint>,
 }
 
 impl LazyFaceBoundaries {
@@ -96,6 +99,8 @@ impl LazyFaceBoundaries {
             face_loops: LazyKeyedRows::new(&topology.face_loops),
             loop_coedges: LazyKeyedRows::new(&topology.loop_coedges),
             coedges: LazyKeyedRows::new(&topology.coedge_topology),
+            vertex_points: LazyKeyedRows::new(&topology.vertex_points),
+            positions: LazyKeyedRows::new(&topology.point_positions),
         }
     }
 
@@ -139,16 +144,9 @@ impl<'a> FacePoints<'a> {
         self.edges.at_most_one(edge)
     }
 
-    pub fn sole_vertex_point(&self, vertex: i64) -> Option<i64> {
-        Some(self.vertex_points.sole(vertex)?.carrier)
-    }
-
-    pub fn sole_point_position(&self, point: i64) -> Option<Point3> {
-        Some(self.positions.sole(point)?.position)
-    }
-
     pub fn sole_vertex_position(&self, vertex: i64) -> Option<Point3> {
-        self.sole_point_position(self.sole_vertex_point(vertex)?)
+        let point = self.vertex_points.sole(vertex)?.carrier;
+        Some(self.positions.sole(point)?.position)
     }
 
     pub fn stated(&self, face: i64) -> Vec<Point3> {

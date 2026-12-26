@@ -100,6 +100,10 @@ pub(crate) struct Walk {
     pub(crate) split_lines: Vec<reader::WalkedSplitLine>,
     /// The wraps read, in stream order.
     pub(crate) wraps: Vec<reader::WalkedWrap>,
+    /// The drafts read, in stream order.
+    pub(crate) drafts: Vec<reader::WalkedDraft>,
+    /// The references of the planes that constraints place, in stream order.
+    pub(crate) plane_references: Vec<reader::WalkedPlane>,
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     pub(crate) starts: Vec<reader::WalkedStart>,
     pub(crate) start_types: Vec<(usize, u32)>,
@@ -202,6 +206,7 @@ pub(crate) struct PatternSeeds {
     pub(crate) body_carrier: Option<reader::PatternBodyCarrier>,
     pub(crate) mirror_plane: Option<u32>,
     pub(crate) reverse: Option<[bool; 2]>,
+    pub(crate) table_pattern: Option<reader::TablePatternData>,
 }
 
 fn pattern_seeds(
@@ -234,6 +239,7 @@ fn pattern_seeds(
             body_carrier: list.body_carrier.clone(),
             mirror_plane: list.mirror_plane.and_then(|plane| plane.feature),
             reverse: list.reverse,
+            table_pattern: list.table_pattern.clone(),
         })
         .collect()
 }
@@ -437,6 +443,8 @@ fn read<'b>(
         loft_merges: r.loft_merges,
         split_lines: r.split_lines,
         wraps: r.wraps,
+        drafts: r.drafts,
+        plane_references: r.plane_references,
         mirrors: r.mirrors,
         starts: r.starts,
         start_types: r.start_types,

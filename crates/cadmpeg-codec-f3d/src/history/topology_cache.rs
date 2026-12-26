@@ -2,9 +2,7 @@
 //! Cache the topology indexes used by historical face and edge recipes.
 use super::cache::SnapshotCache;
 use super::selection::EdgeContextIndex;
-use cadmpeg_f3d_native::history_records::face_points::{
-    FaceBoundaries, FacePoints, LazyFaceBoundaries,
-};
+use cadmpeg_f3d_native::history_records::face_points::{FaceBoundaries, LazyFaceBoundaries};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::unique_rows;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, PagedSlots};
@@ -194,7 +192,7 @@ pub(super) struct TopologyQueryCache<'a> {
     pub(super) vertices: SnapshotCache<'a, AsmHistoricalTopology, VertexBoundaryIndex>,
     pub(super) endpoints: SnapshotCache<'a, AsmHistoricalTopology, EdgeEndpoints>,
     pub(super) boundaries: SnapshotCache<'a, AsmHistoricalTopology, FaceBoundaries<'a>>,
-    pub(super) loops: SnapshotCache<'a, AsmHistoricalTopology, FacePoints<'a>>,
+    pub(super) loops: SnapshotCache<'a, AsmHistoricalTopology, LazyFaceBoundaries>,
     pub(super) edge_contexts: SnapshotCache<'a, AsmHistoricalTopology, EdgeContextIndex<'a>>,
     pub(super) face_recipes:
         SnapshotCache<'a, AsmHistoricalTopology, super::face_recipe::FaceRecipeIndex>,

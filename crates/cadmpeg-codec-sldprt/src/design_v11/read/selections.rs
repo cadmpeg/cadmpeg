@@ -370,6 +370,19 @@ impl Read<'_> {
         merge(self.lane(|lane| merge(lane).is_some())?)
     }
 
+    /// The references of the plane `record` that constraints place, as the
+    /// archive walk read them.
+    pub(in crate::design_v11) fn plane_references(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&[crate::carchive::reader::WalkedPlaneReference]> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let held = |lane: &records::FeatureInputLane| {
+            exact.plane_references(&lane.id, &record.name).is_some()
+        };
+        exact.plane_references(&self.lane(held)?.id, &record.name)
+    }
+
     pub(in crate::design_v11) fn mirror_plane(
         &self,
         record: &records::Feature,
@@ -446,6 +459,17 @@ impl Read<'_> {
         let feature = record.source_value()?;
         let mut lanes = self.lanes.iter();
         lanes.find_map(|lane| exact.wrap(&lane.id, feature))
+    }
+
+    /// The operands of the draft `record` that the archive walk read.
+    pub(in crate::design_v11) fn draft(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedDraft> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let feature = record.source_value()?;
+        let mut lanes = self.lanes.iter();
+        lanes.find_map(|lane| exact.draft(&lane.id, feature))
     }
 
     pub(in crate::design_v11) fn walked_bodies(

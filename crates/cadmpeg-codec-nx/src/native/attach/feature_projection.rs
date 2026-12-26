@@ -869,6 +869,7 @@ pub(super) struct LabelSources<'a> {
     pub(super) mode: Option<PrimitiveMode>,
     pub(super) wave_source: Option<WaveSource>,
     pub(super) native_parameters: BTreeMap<NonBlankString, String>,
+    pub(super) empty_delete_stub: bool,
     pub(super) skin_class: Option<&'a str>,
     pub(super) sweep_class: Option<&'a str>,
     pub(super) revolve: Revolve,
@@ -925,6 +926,7 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
                 }
             }
         }
+        "DELETE" if sources.empty_delete_stub => Definition::HistoryNode,
         "THRU_CURVE_MESH" => Definition::CurveMesh,
         "Studio Surface" => Definition::FreeformSurface,
         "DRAFT" => Definition::Draft(sources.draft),

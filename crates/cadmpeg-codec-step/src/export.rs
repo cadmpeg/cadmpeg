@@ -671,6 +671,7 @@ pub(crate) struct Builder<'a> {
 
     surface_refs: FastMap<&'a str, WrittenSurface>,
     curve_refs: FastMap<&'a str, Ref>,
+    consumed_surfaces: FastMap<&'a str, Ref>,
     consumed_curves: BTreeSet<&'a str>,
     edge_refs: FastMap<&'a str, Vec<Ref>>,
     edge_midpoints: FastMap<&'a str, Ref>,
@@ -1445,6 +1446,7 @@ impl<'a> Builder<'a> {
                 geom.curves.len(),
                 FastBuildHasher::default(),
             ),
+            consumed_surfaces: FastMap::default(),
             consumed_curves: BTreeSet::new(),
             edge_refs: FastMap::with_capacity_and_hasher(
                 geom.edges.len(),
@@ -1746,7 +1748,11 @@ impl<'a> Builder<'a> {
             let held = self
                 .surface_refs
                 .get(surface)
-                .is_some_and(|written| self.emitter.holds(written.reference));
+                .is_some_and(|written| self.emitter.holds(written.reference))
+                || self
+                    .consumed_surfaces
+                    .get(surface)
+                    .is_some_and(|reference| self.emitter.holds(*reference));
             if !held || !used.insert(surface) {
                 continue;
             }
@@ -1806,7 +1812,9 @@ impl<'a> Builder<'a> {
         };
         let written_around = self.construction_only.written_around(
             |owner| {
-                if self.surface_refs.contains_key(owner) {
+                if self.surface_refs.contains_key(owner)
+                    || self.consumed_surfaces.contains_key(owner)
+                {
                     used_surfaces.contains(owner)
                         && self
                             .procedural_surfaces
@@ -1820,7 +1828,11 @@ impl<'a> Builder<'a> {
                     curve_written(owner) && self.curve_is_stated(owner)
                 }
             },
-            |owner| self.surface_refs.contains_key(owner) || self.curve_refs.contains_key(owner),
+            |owner| {
+                self.surface_refs.contains_key(owner)
+                    || self.consumed_surfaces.contains_key(owner)
+                    || self.curve_refs.contains_key(owner)
+            },
             curve_written,
             |edge| {
                 self.edge_refs
@@ -2009,12 +2021,9 @@ impl<'a> Builder<'a> {
             }
             let hidden = binding.visible == Some(false);
             let (target, style_kind) = match &binding.target.entity {
-                AppearanceTarget::Surface(id) => (
-                    self.surface_refs
-                        .get(id.as_str())
-                        .map(|surface| surface.reference),
-                    StyleKind::Surface,
-                ),
+                AppearanceTarget::Surface(id) => {
+                    (self.written_surface_ref(id.as_str()), StyleKind::Surface)
+                }
                 AppearanceTarget::Curve(id) => {
                     (self.curve_refs.get(id.as_str()).copied(), StyleKind::Curve)
                 }
@@ -2353,9 +2362,7 @@ impl<'a> Builder<'a> {
                         .into_iter()
                         .collect(),
                     PresentationItem::Surface { surface } => self
-                        .surface_refs
-                        .get(surface.as_str())
-                        .map(|surface| surface.reference)
+                        .written_surface_ref(surface.as_str())
                         .into_iter()
                         .collect(),
                     PresentationItem::Product { product } => self
@@ -2950,7 +2957,17 @@ impl<'a> Builder<'a> {
                 OccurrencePlacement::Proper { from, to } => self
                     .emitter
                     .emit("ITEM_DEFINED_TRANSFORMATION", &format!("'','',{from},{to}")),
-                OccurrencePlacement::Reflected { operator } => operator,
+                OccurrencePlacement::Reflected { operator } => {
+                    self.loss(
+                        StepLossCode::PlacementOperator,
+                        format!(
+                            "occurrence '{}' states its scale or reflection as a transformation \
+                             operator, which some readers do not apply",
+                            occurrence.id
+                        ),
+                    );
+                    operator
+                }
             };
             let relationship = self.emitter.emit_raw(
                 "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION",
@@ -4163,9 +4180,19 @@ impl<'a> Builder<'a> {
         ))
     }
 
+    /// The entity that states the surface `id`: its own, or the sphere that a
+    /// face states in its place.
+    fn written_surface_ref(&self, id: &str) -> Option<Ref> {
+        self.surface_refs
+            .get(id)
+            .map(|written| written.reference)
+            .or_else(|| self.consumed_surfaces.get(id).copied())
+    }
+
     fn emit_standalone_geometry(&mut self) -> Vec<Ref> {
         for surface in &self.ir.geometry.surfaces {
             if !self.surface_refs.contains_key(surface.id.as_str())
+                && !self.consumed_surfaces.contains_key(surface.id.as_str())
                 && !self.loose.contains(CarrierRef::Surface(&surface.id))
             {
                 self.unwritten_geometry_carriers
@@ -4983,6 +5010,10 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         self.curve_refs.insert(id, r);
     }
 
+    fn note_consumed_surface(&mut self, id: &'a str, reference: Ref) {
+        self.consumed_surfaces.insert(id, reference);
+    }
+
     fn note_consumed_curve(&mut self, id: &'a str) {
         self.consumed_curves.insert(id);
     }
@@ -5538,6 +5569,7 @@ impl Builder<'_> {
         self.unwritten_geometry_carriers.retain(|id| {
             !self.non_finite_carriers.contains(id)
                 && !self.surface_refs.contains_key(id.as_str())
+                && !self.consumed_surfaces.contains_key(id.as_str())
                 && !self.curve_refs.contains_key(id.as_str())
                 && !self.point_refs.contains_key(id.as_str())
         });
