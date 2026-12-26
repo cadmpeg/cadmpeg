@@ -30,8 +30,6 @@ const EPS_SNAP_MM: f64 = 1.0e-8;
 
 const REACH_PER_FIT: f64 = 4.0;
 
-const REACH_UNSTATED_MM: f64 = 1.0;
-
 pub(crate) struct Traced {
     pub(crate) curve: NurbsCurve,
     pub(crate) departure: f64,
@@ -113,10 +111,9 @@ fn points_and_parameters(curve: &NurbsCurve) -> Option<(Vec<Point3>, Vec<f64>)> 
         .then_some((points, parameters))
 }
 
-fn rebuild(curve: &NurbsCurve, points: Vec<Point3>, parameters: &[f64]) -> Option<NurbsCurve> {
+fn rebuild(_curve: &NurbsCurve, points: Vec<Point3>, parameters: &[f64]) -> Option<NurbsCurve> {
     let knots = linear_knots(parameters.iter().copied());
-    let closed = curve.periodic() && points.first() == points.last();
-    NurbsCurve::from_lanes(1, knots, points, None, closed).ok()
+    NurbsCurve::from_lanes(1, knots, points, None, false).ok()
 }
 
 pub(crate) fn refine(
@@ -288,7 +285,10 @@ pub(crate) fn conform(
         return Ok(stated.map(|stated| (stated, false)));
     };
     let supports = [&first, &second];
-    let reach = stated.map_or(REACH_UNSTATED_MM, |fit| REACH_PER_FIT * fit);
+    let reach = stated.map_or(
+        cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM,
+        |fit| REACH_PER_FIT * fit,
+    );
     if let Some(traced) = refine(
         ctx,
         supports,

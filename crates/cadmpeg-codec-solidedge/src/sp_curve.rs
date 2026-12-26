@@ -459,10 +459,8 @@ fn sample_polyline(
         cadmpeg_core::decode::u64_from_index(refined_points.len()),
         "sample tolerant edge carrier",
     )?;
-    let last = refined_points.len() - 1;
     let knots = linear_knots(refined_parameters);
-    let closed = refined_points[0] == refined_points[last];
-    let Ok(curve) = NurbsCurve::from_lanes(1, knots, refined_points, None, closed) else {
+    let Ok(curve) = NurbsCurve::from_lanes(1, knots, refined_points, None, false) else {
         return Ok(None);
     };
     Ok(Some(Sampled {

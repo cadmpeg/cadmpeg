@@ -151,10 +151,14 @@ fn spun_surface_revolves_line_and_arc_and_keeps_unreadable_profile_unknown() {
         let bytes = crate::test_support::spun_partition(arc, profile);
         let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
         let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
         let mut ir = CadIr::empty();
         let mut emitted = Emitted::default();
         let mut losses = Vec::new();
         super::spun_surface(
+            &ctx,
             CarrierSource {
                 nodes: &nodes,
                 stream: 0,
@@ -421,10 +425,14 @@ fn a_spun_surface_with_revolution_limits_reports_the_full_revolution() {
         }
         let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
         let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
         let mut ir = CadIr::empty();
         let mut emitted = Emitted::default();
         let mut losses = Vec::new();
         super::spun_surface(
+            &ctx,
             CarrierSource {
                 nodes: &nodes,
                 stream: 0,
@@ -519,4 +527,69 @@ fn an_offset_follows_the_sense_of_its_b_surface_support() {
         .unwrap();
         assert!((point.z - side * super::MM_PER_METRE).abs() < 1.0e-9);
     }
+}
+
+#[test]
+fn offset_chain_longer_than_eight_preserves_spun_lineage() {
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+    let mut builder = XtNodes::new();
+    builder
+        .line(20, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])
+        .spun_surface(21, 20, [0.0; 3], [0.0, 0.0, 1.0]);
+    let mut prev = 21_u16;
+    for step in 0..9_u16 {
+        let next = 22 + step;
+        builder.offset_surface(next, prev, 0.1);
+        prev = next;
+    }
+    let bytes = carrier_partition(builder.stream_body());
+    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+    assert!(super::spun_lineage(&nodes, nodes[&u32::from(prev)]));
+}
+
+#[test]
+fn blend_spine_chart_intersection_emits_procedural_curve_and_chart_loss() {
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+    let mut builder = XtNodes::new();
+    builder
+        .plane(20, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+        .plane(21, [0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0])
+        .cylinder(30, [0.0; 3], [0.0, 0.0, 1.0], 1.0, [1.0, 0.0, 0.0])
+        .cylinder(31, [0.0; 3], [0.0, 1.0, 0.0], 2.0, [1.0, 0.0, 0.0])
+        .chart(32, (0.0, 1.0), 1.0e-6, &[[0.0, 2.0, 2.0], [1.0, 2.0, 2.0]])
+        .limit(33, b'H', [0.0, 2.0, 2.0])
+        .limit(34, b'H', [1.0, 2.0, 2.0])
+        .intersection(22, [30, 31], 32, (33, 34))
+        .blend_surface(23, [20, 21], 22, 2.0);
+    let bytes = carrier_partition(builder.stream_body());
+    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let mut ir = CadIr::empty();
+    let mut emitted = Emitted::default();
+    let mut losses = Vec::new();
+    assert!(construct(
+        &ctx,
+        &nodes,
+        &mut ir,
+        &mut emitted,
+        &mut losses,
+        23
+    ));
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code
+                == crate::loss::SolidEdgeLossCode::IntersectionChartReduced
+                    .note("")
+                    .code
+        }),
+        "expected IntersectionChartReduced loss, got: {losses:?}"
+    );
+    assert!(
+        !ir.geometry.procedural_curves.is_empty(),
+        "expected procedural intersection curve for blend spine"
+    );
 }

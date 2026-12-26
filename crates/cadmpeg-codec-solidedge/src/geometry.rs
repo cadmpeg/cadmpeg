@@ -99,7 +99,7 @@ pub(crate) fn curve(nodes: &Nodes<'_>, node: Node<'_>) -> Option<CurveGeometry> 
         return crate::intersection::curve(nodes, node).ok();
     }
     if node.kind() == kind::TRIMMED_CURVE {
-        let basis = referenced(nodes, node, "basis_curve")?;
+        let basis = trim_basis(nodes, node);
         if basis.kind() != kind::TRIMMED_CURVE {
             return curve(nodes, basis);
         }
@@ -209,5 +209,35 @@ mod tests {
                 negative.contains(&10)
             );
         }
+    }
+
+    #[test]
+    fn curve_follows_chained_trimmed_curves_to_basis() {
+        use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+        let mut builder = XtNodes::new();
+        builder
+            .line(2, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
+            .trimmed_curve(3, 2, [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], [0.0, 1.0])
+            .trimmed_curve(4, 3, [[0.0, 0.0, 0.0], [0.5, 0.0, 0.0]], [0.0, 0.5]);
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"PS");
+        for text in [
+            b": TRANSMIT FILE (partition) node sequence".as_slice(),
+            b"SCH_999_999_13006",
+        ] {
+            bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+            bytes.extend_from_slice(text);
+        }
+        bytes.extend(builder.stream_body());
+        let records = PrimaryRecords::read(&bytes)
+            .expect("header")
+            .expect("partition");
+        let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+        assert!(matches!(
+            super::curve(&nodes, nodes[&4]),
+            Some(super::CurveGeometry::Solved(
+                super::SolvedCurveGeometry::Line(_)
+            ))
+        ));
     }
 }
