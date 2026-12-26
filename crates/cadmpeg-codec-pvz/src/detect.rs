@@ -17,12 +17,7 @@ pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confi
     let evidence = PackageEvidence::read(ctx, prefix, is_structure_name, |head| {
         crate::pvs::declared(View::over_retained(head)).is_some()
     })?;
-    Ok(match evidence {
-        PackageEvidence::Signed => Confidence::High,
-        PackageEvidence::Named | PackageEvidence::Listed => Confidence::Medium,
-        PackageEvidence::Zip => Confidence::Low,
-        PackageEvidence::None => Confidence::No,
-    })
+    Ok(evidence.confidence())
 }
 
 #[cfg(test)]

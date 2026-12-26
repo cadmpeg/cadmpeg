@@ -5,14 +5,14 @@ use std::borrow::Cow;
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::Confidence;
 
 use super::records::LocalHeader;
 use super::{ArchiveSnapshot, ZipCompression};
 
 const HEAD_BYTES: usize = 64 * 1024;
 
-/// How the first bytes of a file name a package format. A codec gives each
-/// answer its own confidence.
+/// How the first bytes of a file name a package format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackageEvidence {
     /// The bytes start with no local header, and end with no directory that
@@ -57,7 +57,11 @@ impl PackageEvidence {
         else {
             return Ok(Self::Zip);
         };
-        let signed = index == 0 && member.is_signed(ctx, &is_signed)?;
+        let signed = index == 0
+            && member
+                .compression
+                .start(ctx, member.payload, HEAD_BYTES)?
+                .is_some_and(|head| is_signed(&head));
         Ok(if signed { Self::Signed } else { Self::Named })
     }
 
@@ -74,69 +78,48 @@ impl PackageEvidence {
         is_member: impl Fn(&str) -> bool,
         is_signed: impl Fn(&[u8]) -> bool,
     ) -> Result<Self, CodecError> {
-        if !ArchiveSnapshot::starts_with_member(prefix) {
-            return Ok(if footer_first_matches(ctx, prefix, is_member)? {
-                Self::Listed
-            } else {
-                Self::None
-            });
+        if ArchiveSnapshot::starts_with_member(prefix) {
+            return match local_members(prefix).next() {
+                Some(member) if is_member(&member.name) => {
+                    Self::read(ctx, prefix, is_member, is_signed)
+                }
+                _ => Ok(Self::Zip),
+            };
         }
-        let Some(member) = local_members(prefix).next() else {
-            return Ok(Self::Zip);
-        };
-        if !is_member(&member.name) {
-            return Ok(Self::Zip);
+        if !ArchiveSnapshot::has_footer(prefix) {
+            return Ok(Self::None);
         }
-        Ok(if member.is_signed(ctx, &is_signed)? {
-            Self::Signed
-        } else {
-            Self::Named
-        })
+        match ArchiveSnapshot::with_repeated_names(ctx, View::over_retained(prefix)) {
+            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            Ok(archive)
+                if archive
+                    .entries()
+                    .iter()
+                    .min_by_key(|entry| entry.header_start)
+                    .is_some_and(|entry| is_member(&entry.name)) =>
+            {
+                Ok(Self::Listed)
+            }
+            _ => Ok(Self::None),
+        }
+    }
+
+    /// The confidence of a format whose signed first member proves it, and
+    /// whose member name alone does not.
+    pub fn confidence(self) -> Confidence {
+        match self {
+            Self::Signed => Confidence::High,
+            Self::Named | Self::Listed => Confidence::Medium,
+            Self::Zip => Confidence::Low,
+            Self::None => Confidence::No,
+        }
     }
 }
 
 struct LocalMember<'bytes> {
     name: Cow<'bytes, str>,
     compression: ZipCompression,
-    encrypted: bool,
     payload: &'bytes [u8],
-}
-
-impl LocalMember<'_> {
-    fn is_signed(
-        &self,
-        ctx: &DecodeContext<'_>,
-        is_signed: &impl Fn(&[u8]) -> bool,
-    ) -> Result<bool, CodecError> {
-        if self.encrypted {
-            return Ok(false);
-        }
-        Ok(self
-            .compression
-            .start(ctx, self.payload, HEAD_BYTES)?
-            .is_some_and(|head| is_signed(&head)))
-    }
-}
-
-/// Whether bytes that do not start at a local header end in a directory whose
-/// first member in physical order `is_member`.
-fn footer_first_matches(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    is_member: impl Fn(&str) -> bool,
-) -> Result<bool, CodecError> {
-    if !ArchiveSnapshot::has_footer(bytes) {
-        return Ok(false);
-    }
-    match ArchiveSnapshot::with_repeated_names(ctx, View::over_retained(bytes)) {
-        Ok(archive) => Ok(archive
-            .entries()
-            .iter()
-            .min_by_key(|entry| entry.header_start)
-            .is_some_and(|entry| is_member(&entry.name))),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(false),
-    }
 }
 
 /// The members of `prefix`, the first bytes of a ZIP, up to the first name that
@@ -163,7 +146,6 @@ fn local_members(prefix: &[u8]) -> impl Iterator<Item = LocalMember<'_>> {
         Some(LocalMember {
             name,
             compression: ZipCompression::of(header.method),
-            encrypted: header.flags & 1 != 0,
             payload,
         })
     })

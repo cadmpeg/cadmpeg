@@ -52,12 +52,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
         sqlite::is_header_prefix,
     )?;
     if evidence != PackageEvidence::None {
-        return Ok(match evidence {
-            PackageEvidence::Signed => Confidence::High,
-            PackageEvidence::Named | PackageEvidence::Listed => Confidence::Medium,
-            PackageEvidence::Zip => Confidence::Low,
-            PackageEvidence::None => Confidence::No,
-        });
+        return Ok(evidence.confidence());
     }
     if sqlite::is_header_prefix(prefix.window()) {
         return Ok(Confidence::Low);

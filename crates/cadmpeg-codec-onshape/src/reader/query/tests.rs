@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super as query;
+use crate::reader::refusal::Cause;
 use crate::test_support::projection::{changed, selected};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
@@ -192,7 +193,7 @@ fn a_boolean_takes_no_slot_of_the_value_table() {
 }
 
 #[test]
-fn compressed_query_refuses_trailing_bytes_after_zlib_member() {
+fn compressed_query_fills_its_data_and_states_its_length() {
     use base64::Engine as _;
     use std::io::Write as _;
 
@@ -201,22 +202,24 @@ fn compressed_query_refuses_trailing_bytes_after_zlib_member() {
     encoder.write_all(payload).unwrap();
     let valid = encoder.finish().unwrap();
 
-    let encode = |zlib_bytes: &[u8]| {
+    let encode = |zlib_bytes: &[u8], size: usize| {
         format!(
-            "&{:x}${}",
-            payload.len(),
+            "&{size:x}${}",
             base64::engine::general_purpose::STANDARD.encode(zlib_bytes)
         )
     };
     assert_eq!(
-        query::resolved(&compressed(&encode(&valid))).unwrap(),
+        query::resolved(&compressed(&encode(&valid, payload.len()))).unwrap(),
         json!({"a": true})
     );
 
+    for size in [payload.len() - 1, payload.len() + 1] {
+        let refusal = query::resolved(&compressed(&encode(&valid, size))).unwrap_err();
+        assert_eq!(refusal.cause, Cause::Other, "stated length {size}");
+    }
+
     let mut trailing = valid;
     trailing.extend_from_slice(b"trailing");
-    assert!(
-        query::resolved(&compressed(&encode(&trailing))).is_err(),
-        "trailing garbage bytes after the zlib member must be refused"
-    );
+    let refusal = query::resolved(&compressed(&encode(&trailing, payload.len()))).unwrap_err();
+    assert_eq!(refusal.cause, Cause::Form);
 }

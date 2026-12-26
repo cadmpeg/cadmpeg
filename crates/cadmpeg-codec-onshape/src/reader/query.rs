@@ -155,7 +155,7 @@ pub(crate) fn resolved(query: &Value) -> Reading<Value> {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(data)
             .map_err(|_| refused())?;
-        let expanded = inflate_zlib_exact_capped(&bytes, size).map_err(|_| refused())?;
+        let expanded = inflate_zlib_exact_capped(&bytes, BYTES).map_err(|_| refused())?;
         if expanded.len() != size {
             return Err("the compressed query length does not match its data".into());
         }

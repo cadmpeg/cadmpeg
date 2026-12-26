@@ -81,12 +81,8 @@ impl CodecBackend for StepCodec {
         }
 
         Ok(
-            match PackageEvidence::read(ctx, prefix, archive::names_root, starts_with_step_magic)? {
-                PackageEvidence::Signed => Confidence::High,
-                PackageEvidence::Named | PackageEvidence::Listed => Confidence::Medium,
-                PackageEvidence::Zip => Confidence::Low,
-                PackageEvidence::None => Confidence::No,
-            },
+            PackageEvidence::read(ctx, prefix, archive::names_root, starts_with_step_magic)?
+                .confidence(),
         )
     }
 

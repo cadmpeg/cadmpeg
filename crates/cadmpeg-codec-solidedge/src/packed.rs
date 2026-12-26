@@ -215,4 +215,22 @@ mod tests {
         });
         assert_eq!(err, Err(PackedError::BlockTooLarge(0x1_0001)));
     }
+
+    #[test]
+    fn a_block_longer_than_its_member_reports_both_lengths() {
+        let mut bytes = encode_packed_stored(b"hello");
+        let actual = usize::try_from(View::u32_le_at(&bytes, 4).unwrap()).unwrap();
+        bytes[4] += 1;
+        bytes.insert(8 + actual, 0);
+        let result = with_ctx(bytes.len(), |ctx| {
+            decode_packed(ctx, View::over_retained(&bytes)).unwrap()
+        });
+        assert_eq!(
+            result,
+            Err(PackedError::LengthMismatch {
+                declared: actual + 1,
+                actual
+            })
+        );
+    }
 }

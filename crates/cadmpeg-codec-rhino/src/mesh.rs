@@ -2067,6 +2067,36 @@ mod tests {
     }
 
     #[test]
+    fn bytes_after_a_zlib_member_are_refused_at_their_offset() {
+        let valid = buffer(&[1, 2, 3, 4], 1);
+        let mut body = valid[21..valid.len() - 4].to_vec();
+        let member_end = 21 + body.len();
+        body.push(0);
+        let mut bytes = valid[..9].to_vec();
+        bytes.extend(chunk(&body));
+        let mut document_budget = MeshBudget::new();
+        with_expand_bytes(&bytes, |expand| {
+            let refused = read_v8(
+                expand,
+                &mut BoundedReader::new(&bytes, 0, bytes.len()).expect("reader"),
+                4,
+                "trailing",
+                &mut Diagnostics::new(),
+                &mut document_budget,
+            );
+            assert!(
+                matches!(
+                    refused,
+                    Err(GeometryError::Malformed(FramingError::Structural { offset, .. }))
+                        if offset == member_end
+                ),
+                "{refused:?}"
+            );
+        });
+        assert_eq!(document_budget.used, 0);
+    }
+
+    #[test]
     fn dropped_compressed_buffer_keeps_its_document_budget_charge() {
         let mut bytes = buffer(&[1, 2, 3, 4], 1);
         bytes[4..8].copy_from_slice(&0_u32.to_le_bytes());

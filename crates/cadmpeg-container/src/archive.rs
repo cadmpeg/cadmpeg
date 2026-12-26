@@ -209,11 +209,10 @@ impl EntryRecord {
     }
 
     /// Whether `self` and `other` declare the same member: matching
-    /// compression, encryption, general-purpose flags, CRC-32, sizes, and
+    /// compression, general-purpose flags, CRC-32, sizes, and
     /// stored payload bytes in `archive`.
     pub fn same_member_as(&self, other: &Self, archive: View<'_>) -> bool {
         if self.compression != other.compression
-            || self.encrypted != other.encrypted
             || self.flags != other.flags
             || self.crc32 != other.crc32
             || self.compressed_size != other.compressed_size
