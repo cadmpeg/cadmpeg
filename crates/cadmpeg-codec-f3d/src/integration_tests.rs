@@ -71,6 +71,7 @@ mod fusion_feature_owners;
 mod fusion_folds;
 mod fusion_gated_occurrence_carriers;
 mod fusion_hidden_contained;
+mod fusion_hole_offsets_after_resize;
 mod fusion_hole_on_edge;
 mod fusion_hole_participants;
 mod fusion_join_participants;

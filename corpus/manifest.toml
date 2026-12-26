@@ -5855,6 +5855,18 @@ sha256 = "4a09c082cad06bbd4cb886989bdcccd1af835d57e9ce9953d8b99c3f0f12c141"
 notes = "CC0 Fusion save, created by me with AI assistance. A linked sub-assembly of three 20 mm cube components a, b and c is inserted twice into the root: at the origin with b hidden from the root's browser inside it, and at x 100 mm with nothing hidden. A linked single-part design is inserted twice, at y -60 mm and at (50, -60) mm, and the second insertion is hidden whole."
 
 [[file]]
+filename = "f3d/hole_offsets_after_face_resize.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "tommrazek"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "unknown"
+acquisition_date = "2026-12-25"
+license = "CC0-1.0"
+sha256 = "061581db19d9f25a6265711d3437479ec5f8254fe8a4e01ef55a16c877dc7946"
+notes = "CC0 Part Design, created by me with AI assistance. A copy of the plate design of component_insert_moved_by_joint.f3z whose base sketch length is edited from 60 to 80 mm, so the plate spans x 1.0425..81.0425. Hole4 on the front face (y = 0) was placed at that face's centre and is dimensioned 30 mm (d23) from the face's +x end edge and 5 mm (d24) from its bottom edge. After the edit its point record lies at the new face centre (41.0425, 0, 5) mm and its carrier at the old one (31.0425, 0, 5) mm; Fusion drills it at (51.0425, 0, 5) mm."
+
+[[file]]
 filename = "f3d/hole_on_edge_midpoint.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

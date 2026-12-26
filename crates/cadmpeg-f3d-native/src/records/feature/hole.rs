@@ -64,6 +64,7 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(deserialize_location_plane, DesignHolePlane, "plane");
 cadmpeg_core::named_optional_field!(deserialize_location_edge, DesignHoleEdge, "edge");
+cadmpeg_core::named_optional_field!(deserialize_location_face, u32, "face");
 cadmpeg_core::named_optional_field!(deserialize_edge_fraction, Located<FiniteReal>, "fraction");
 cadmpeg_core::named_optional_field!(
     deserialize_extent_leading_word,
@@ -113,6 +114,7 @@ const HOLE_CARRIER_PLANE_POINT: u32 = 14;
 const POINT_DATA_SKETCH_POINT: u32 = 10;
 const POINT_DATA_PLANE_POINT: u32 = 12;
 const POINT_DATA_HOST_POINT: u32 = 17;
+pub const POINT_DATA_FACE_POINT: u32 = 6;
 pub const POINT_DATA_EDGE_CENTER: u32 = 5;
 pub const POINT_DATA_EDGE_POINT: u32 = 11;
 const EPS_HOLE_CARRIER_POSITION_CM: f64 = 1.0e-9;
@@ -157,6 +159,14 @@ pub struct DesignHoleLocation {
         deserialize_with = "deserialize_location_edge"
     )]
     pub edge: Option<DesignHoleEdge>,
+    /// Face selection record that the sole input of a `refType` 6 record
+    /// names.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_location_face"
+    )]
+    pub face: Option<u32>,
 }
 
 /// Edge that a Hole point record places its point on, or at the center of.
@@ -417,6 +427,20 @@ impl DesignHoleConstruction {
 
     pub fn placed_by_sketch_points(&self) -> bool {
         self.reference_type == HOLE_CARRIER_SKETCH_POINTS
+    }
+
+    /// The one point record of a face-point carrier that lies on the face its
+    /// sole input selects, away from the carrier position, with that face
+    /// selection record.
+    pub fn off_carrier_face_point(&self) -> Option<(&DesignHoleLocation, u32)> {
+        let [location] = self.locations.as_slice() else {
+            return None;
+        };
+        let face = location.face?;
+        (self.reference_type == HOLE_CARRIER_FACE_POINT
+            && location.reference_type == POINT_DATA_FACE_POINT
+            && !hole_position_matches(&self.position, &location.position.map(FiniteReal::get)))
+        .then_some((location, face))
     }
 
     pub fn placed_at_face_point(&self) -> bool {

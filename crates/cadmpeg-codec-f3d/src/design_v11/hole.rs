@@ -16,8 +16,9 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{Picked, SetSelection};
+use cadmpeg_ir::design::selection::{Picked, SetSelection, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
@@ -41,6 +42,7 @@ use cadmpeg_f3d_native::records::feature::hole::{
 use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointInputCarrier;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 fn parameter(role: &str, quantity: Quantity, source: &Source<'_>) -> Option<ParameterId> {
@@ -262,6 +264,7 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
                 })
                 .collect::<Option<Vec<Construction<_>>>>()
         });
+    let placed = placed.or_else(|| face_point(point?, source));
     let Some(mut placed) = placed else {
         return HolePositions::Points {
             points: source.unread("the positions"),
@@ -282,6 +285,131 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
         _ => source.unstated("the distances of a position"),
     }
     HolePositions::Placed(placed)
+}
+
+/// The entry point of a face-point Hole whose one point record lies on the
+/// plane face that its sole input selects, away from the carrier position,
+/// when the carrier direction is the normal of that face.
+fn face_point(
+    point: &DesignHoleConstruction,
+    source: &Source<'_>,
+) -> Option<Vec<Construction<kinds::Point>>> {
+    let (location, face) = point.off_carrier_face_point()?;
+    let plane = source.read.operand_face_plane(source.scope, face)?;
+    let tolerances = source.read.tolerances;
+    let [x, y, z] = location.position.map(|value| value.get() * MM_PER_CM);
+    let entry = Point3::new(x, y, z);
+    let normal = Vector3::from(plane.normal);
+    let direction = Vector3::new(
+        point.direction[0].get(),
+        point.direction[1].get(),
+        point.direction[2].get(),
+    );
+    let on_plane =
+        entry.vector_from(plane.origin.get()).dot(normal).abs() <= tolerances.linear.get();
+    let along_normal =
+        direction.cross(normal).norm() <= tolerances.angular.get().sin() * direction.norm();
+    if !(on_plane && along_normal) {
+        return None;
+    }
+    let entry = if edge_distances(source) {
+        offset_point(entry, normal, source)?
+    } else {
+        entry
+    };
+    Some(vec![Construction::new(
+        Vec::new(),
+        Some(FinitePoint3::new(entry)?),
+    )])
+}
+
+/// Whether the Hole states any reference-edge distance: a role-`0x21` edge
+/// group or a held `RefDim1` or `RefDim2` parameter.
+fn edge_distances(source: &Source<'_>) -> bool {
+    source
+        .read
+        .groups(source.scope)
+        .iter()
+        .any(|group| group.role() == DesignOperandRole::ROLE_0X21)
+        || ["RefDim1", "RefDim2"]
+            .iter()
+            .any(|role| !source.held(role).is_empty())
+}
+
+/// Whether the witness of an edge from `start` along `along` shows a straight
+/// edge: every curve it carries is a line, its direction and point lie along
+/// the chord, and it carries a curve or a point.
+fn straight(witness: &Witness, start: Point3, along: Vector3, linear: f64, angular: f64) -> bool {
+    let lines = witness.curves.iter().all(|curve| match curve {
+        InlineCurve::Line(_) => true,
+        InlineCurve::Transformed { basis, .. } => matches!(**basis, InlineCurve::Line(_)),
+        _ => false,
+    });
+    let direction = witness
+        .direction
+        .is_none_or(|direction| along.cross(Vector3::from(direction)).norm() <= angular);
+    let point = witness
+        .point
+        .is_none_or(|point| point.get().vector_from(start).cross(along).norm() <= linear);
+    let evidence = !witness.curves.is_empty() || witness.point.is_some();
+    lines && direction && point && evidence
+}
+
+/// The point on the plane through `record` with normal `normal` that lies at
+/// the two edge distances of the Hole, on the side of each edge that `record`
+/// lies on. Each edge is shown straight by its witness and lies on that plane, the two edges are not
+/// parallel, and `record` lies off both of them.
+fn offset_point(record: Point3, normal: Vector3, source: &Source<'_>) -> Option<Point3> {
+    let tolerances = source.read.tolerances;
+    let (linear, angular) = (tolerances.linear.get(), tolerances.angular.get().sin());
+    let groups = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .copied()
+        .filter(|group| group.role() == DesignOperandRole::ROLE_0X21)
+        .collect::<Vec<_>>();
+    let [first, second] = groups.as_slice() else {
+        return None;
+    };
+    let distance = |role: &str| match source
+        .role(role, &ValueKind::Quantity(Quantity::LENGTH))?
+        .value
+    {
+        Some(ParameterValue::Number(value)) => Some(value.get()),
+        _ => None,
+    };
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let offset = |group: &DesignConstructionOperandGroup, distance: f64| {
+        let [member] = group.members() else {
+            return None;
+        };
+        let witness = source.read.pick(source.scope, member.value).witness?;
+        let [start, end] = witness.endpoints?.map(FinitePoint3::get);
+        let along = end.vector_from(start).unit()?;
+        let straight = straight(&witness, start, along, linear, angular);
+        let on_plane = along.dot(normal).abs() <= angular
+            && start.vector_from(record).dot(normal).abs() <= linear;
+        let across = normal.cross(along).unit()?;
+        let side = record.vector_from(start).dot(across);
+        if !straight || !on_plane || side.abs() <= linear {
+            return None;
+        }
+        let across = across.scale(side.signum());
+        Some((across, start.vector_from(origin).dot(across) + distance))
+    };
+    let (first, first_at) = offset(first, distance("RefDim1")?)?;
+    let (second, second_at) = offset(second, distance("RefDim2")?)?;
+    let determinant = first.dot(second.cross(normal));
+    if determinant.abs() <= angular {
+        return None;
+    }
+    let plane_at = record.vector_from(origin).dot(normal);
+    let solved = (second.cross(normal).scale(first_at)
+        + normal.cross(first).scale(second_at)
+        + first.cross(second).scale(plane_at))
+    .scale(determinant.recip());
+    Some(origin + solved)
 }
 
 fn edge_places(
