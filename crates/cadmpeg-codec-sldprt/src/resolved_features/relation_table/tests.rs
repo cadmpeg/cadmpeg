@@ -129,7 +129,7 @@ fn a_scalar_operand_takes_the_record_of_the_array_that_its_lane_gives_the_tag() 
     let marker = |kind, slot: usize, record: usize| {
         let index = u32::try_from(slot).unwrap();
         SketchInputEntity::new(
-            &format!("{kind:?}-{slot}"),
+            format!("{kind:?}-{slot}"),
             "lane",
             index,
             u64::try_from(record).unwrap(),

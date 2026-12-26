@@ -1780,7 +1780,7 @@ fn fit_point_records<const N: usize>(
             .ok_or("the knots give the spline no end span")?;
         let axes = curve_end.iter().zip(stored);
         let gap = axes.fold(0.0_f64, |gap, (place, stored)| gap.hypot(place - stored));
-        if !(gap <= EPS_SPLINE_END_M) {
+        if gap.is_nan() || gap > EPS_SPLINE_END_M {
             return Err("the curve ends off its endpoint point records");
         }
     }

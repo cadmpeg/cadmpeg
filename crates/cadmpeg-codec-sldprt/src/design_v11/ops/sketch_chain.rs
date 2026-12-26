@@ -3,11 +3,12 @@
 
 use crate::resolved_features::sweeps::paths;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve};
+use cadmpeg_ir::units::FinitePoint2;
 
 pub(super) fn order(curves: &[&PlanarCurve]) -> Option<(Vec<usize>, bool)> {
     let ends = curves
         .iter()
-        .map(|curve| Some(curve.ends()?.map(|end| end.get())))
+        .map(|curve| Some(curve.ends()?.map(FinitePoint2::get)))
         .collect::<Vec<_>>();
     let is_line = |curve: usize| matches!(curves[curve], PlanarCurve::Line { .. });
     paths::order(&ends, is_line, |curve| curve)

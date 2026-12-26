@@ -424,18 +424,9 @@ fn project_brep(
     let vertices = model
         .vertices
         .iter()
-        .map(|vertex| (&vertex.id, &vertex.point))
-        .collect::<HashMap<_, _>>();
-    let vertex_tolerances = model
-        .vertices
-        .iter()
         .map(|vertex| {
-            (
-                &vertex.id,
-                vertex
-                    .tolerance
-                    .map(cadmpeg_ir::scalar::PositiveLength::get),
-            )
+            let tolerance = vertex.tolerance.map(PositiveLength::get);
+            (&vertex.id, (&vertex.point, tolerance))
         })
         .collect::<HashMap<_, _>>();
     let points = model
@@ -512,18 +503,10 @@ fn project_brep(
                     )) else { continue };
                     let mut edge_refusal =
                         cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals::new();
-                    let nurbs_trim = nurbs_edge_trim_range(
-                        ctx,
-                        edge,
-                        &vertices,
-                        &vertex_tolerances,
-                        &points,
-                        &curves,
-                    )?;
+                    let nurbs_trim = nurbs_edge_trim_range(ctx, edge, &vertices, &points, &curves)?;
                     let projected = project_edge(
                         edge,
                         &vertices,
-                        &vertex_tolerances,
                         &points,
                         &curves,
                         plane_surface,
@@ -531,7 +514,7 @@ fn project_brep(
                         &mut edge_refusal,
                     );
                     let mut edge_refusals = edge_refusal.take_records();
-                    let place = |vertex: Option<_>| vertices.get(vertex?);
+                    let place = |vertex: Option<_>| Some(vertices.get(vertex?)?.0);
                     let (Some((geometry, start_aligned)), Some(start_point), Some(end_point), true) = (
                         projected,
                         place(edge.start()),

@@ -26,14 +26,18 @@ const EPS_SKETCH_EDGES_NURBS_ENDPOINT_SNAP_MM: f64 = 1.0e-2;
 const EPS_SKETCH_EDGES_NURBS_VERTEX_INVERSION_MM: f64 = 1.0e-2;
 const EPS_SKETCH_EDGES_CONIC_CONTAINS_POINT_E9: f64 = 1.0e-9;
 
+/// The point and the tolerance of each vertex.
+pub(super) type PlacedVertices<'a> =
+    HashMap<&'a cadmpeg_ir::ids::VertexId, (&'a cadmpeg_ir::ids::PointId, Option<f64>)>;
+
 /// The distance from the curve of `edge` at which its vertices can lie. An
 /// accurate vertex lies within half the linear resolution.
 fn end_tolerance(
     edge: &cadmpeg_ir::topology::Edge,
     ends: &cadmpeg_ir::topology::EdgeEnds,
-    vertex_tolerances: &HashMap<&cadmpeg_ir::ids::VertexId, Option<f64>>,
+    vertices: &PlacedVertices<'_>,
 ) -> f64 {
-    let of_vertex = |vertex| vertex_tolerances.get(vertex).copied().flatten();
+    let of_vertex = |vertex| vertices.get(vertex)?.1;
     [of_vertex(&ends.start), of_vertex(&ends.end)]
         .into_iter()
         .chain([edge.tolerance.map(PositiveLength::get)])
@@ -138,8 +142,7 @@ pub(super) fn project_endpoint_constraints(
 pub(super) fn nurbs_edge_trim_range(
     ctx: &DecodeContext<'_>,
     edge: &cadmpeg_ir::topology::Edge,
-    vertices: &HashMap<&cadmpeg_ir::ids::VertexId, &cadmpeg_ir::ids::PointId>,
-    vertex_tolerances: &HashMap<&cadmpeg_ir::ids::VertexId, Option<f64>>,
+    vertices: &PlacedVertices<'_>,
     points: &HashMap<&cadmpeg_ir::ids::PointId, Point3>,
     curves: &HashMap<&cadmpeg_ir::ids::CurveId, &CurveGeometry>,
 ) -> Result<Option<[f64; 2]>, CodecError> {
@@ -161,7 +164,7 @@ pub(super) fn nurbs_edge_trim_range(
     let Some(ends) = &edge.ends else {
         return Ok(None);
     };
-    let (Some(start_vertex), Some(end_vertex)) =
+    let (Some((start_vertex, _)), Some((end_vertex, _))) =
         (vertices.get(&ends.start), vertices.get(&ends.end))
     else {
         return Ok(None);
@@ -170,8 +173,8 @@ pub(super) fn nurbs_edge_trim_range(
     else {
         return Ok(None);
     };
-    let tolerance = end_tolerance(edge, ends, vertex_tolerances)
-        .max(EPS_SKETCH_EDGES_NURBS_VERTEX_INVERSION_MM);
+    let tolerance =
+        end_tolerance(edge, ends, vertices).max(EPS_SKETCH_EDGES_NURBS_VERTEX_INVERSION_MM);
     if let Some(polyline) = DegreeOneSpline::of(nurbs) {
         let place = |point| Some(polyline.only_foot(point, |_| tolerance)?.parameter);
         if let (Some(start), Some(end)) = (place(*start_point), place(*end_point)) {
@@ -249,8 +252,7 @@ fn ccw_edge_range(
 
 pub(super) fn project_edge(
     edge: &cadmpeg_ir::topology::Edge,
-    vertices: &HashMap<&cadmpeg_ir::ids::VertexId, &cadmpeg_ir::ids::PointId>,
-    vertex_tolerances: &HashMap<&cadmpeg_ir::ids::VertexId, Option<f64>>,
+    vertices: &PlacedVertices<'_>,
     points: &HashMap<&cadmpeg_ir::ids::PointId, Point3>,
     curves: &HashMap<&cadmpeg_ir::ids::CurveId, &CurveGeometry>,
     plane: &PlaneSurface,
@@ -259,8 +261,8 @@ pub(super) fn project_edge(
 ) -> Option<(SketchGeometry, bool)> {
     let project = |point: Point3| plane.project(point).0;
     let ends = edge.ends.as_ref()?;
-    let start = project(*points.get(vertices.get(&ends.start)?)?);
-    let end = project(*points.get(vertices.get(&ends.end)?)?);
+    let start = project(*points.get(vertices.get(&ends.start)?.0)?);
+    let end = project(*points.get(vertices.get(&ends.end)?.0)?);
     let line = || SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).ok();
     if let Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs))) =
         edge.curve().and_then(|id| curves.get(id).copied())
@@ -329,7 +331,7 @@ pub(super) fn project_edge(
         Some(CurveGeometry::Solved(
             curve @ (SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)),
         )) => {
-            let tolerance = end_tolerance(edge, ends, vertex_tolerances);
+            let tolerance = end_tolerance(edge, ends, vertices);
             let image = plane.image(curve).ok().flatten();
             let conic =
                 image.and_then(|image| project_conic(&image, edge, [start, end], tolerance));

@@ -68,15 +68,14 @@ impl PlanarEdge {
         range: Option<[f64; 2]>,
     ) -> Option<(crate::design_read::sketches::SketchGeometry, bool)> {
         let vertices = HashMap::from([
-            (&self.start_vertex, &self.start_point),
-            (&self.end_vertex, &self.end_point),
+            (&self.start_vertex, (&self.start_point, None)),
+            (&self.end_vertex, (&self.end_point, None)),
         ]);
         let points = HashMap::from([(&self.start_point, start), (&self.end_point, end)]);
         let curves = HashMap::from([(&self.curve_id, geometry)]);
         super::project_edge(
             &self.edge,
             &vertices,
-            &HashMap::new(),
             &points,
             &curves,
             &xy_plane(),
@@ -287,13 +286,12 @@ fn a_one_vertex_edge_keeps_its_whole_carrier_when_its_range_does_not_clamp() {
     use cadmpeg_ir::math::Point3;
 
     let (edge, vertex, point, curve_id, geometry) = closed_square_edge(Some([5.0, 6.0]));
-    let vertices = HashMap::from([(&vertex, &point)]);
+    let vertices = HashMap::from([(&vertex, (&point, None))]);
     let points = HashMap::from([(&point, Point3::new(0.0, 0.0, 0.0))]);
     let curves = HashMap::from([(&curve_id, &geometry)]);
     let (geometry, _) = super::project_edge(
         &edge,
         &vertices,
-        &HashMap::new(),
         &points,
         &curves,
         &xy_plane(),
@@ -367,7 +365,10 @@ fn a_cubic_edge_trims_to_its_interior_vertices() {
         )),
         tolerance: None,
     };
-    let vertices = HashMap::from([(&start_vertex, &start_point), (&end_vertex, &end_point)]);
+    let vertices = HashMap::from([
+        (&start_vertex, (&start_point, None)),
+        (&end_vertex, (&end_point, None)),
+    ]);
     let start_position = Point3::new(0.75, 0.0, 0.0);
     let end_position = Point3::new(2.25, 0.0, 0.0);
     let points = HashMap::from([(&start_point, start_position), (&end_point, end_position)]);
@@ -386,24 +387,15 @@ fn a_cubic_edge_trims_to_its_interior_vertices() {
     .expect("valid cubic curve");
     let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
     let curves = HashMap::from([(&curve_id, &geometry)]);
-    let vertex_tolerances = HashMap::from([(&start_vertex, None), (&end_vertex, None)]);
     let context = cadmpeg_core::decode::test_support::service_decode_context();
-    let range = super::nurbs_edge_trim_range(
-        &context,
-        &edge,
-        &vertices,
-        &vertex_tolerances,
-        &points,
-        &curves,
-    )
-    .expect("trim range")
-    .expect("both vertices invert");
+    let range = super::nurbs_edge_trim_range(&context, &edge, &vertices, &points, &curves)
+        .expect("trim range")
+        .expect("both vertices invert");
     assert!((range[0] - 0.25).abs() < EPS_PARAMETER_E9);
     assert!((range[1] - 0.75).abs() < EPS_PARAMETER_E9);
     let (geometry, start_aligned) = super::project_edge(
         &edge,
         &vertices,
-        &HashMap::new(),
         &points,
         &curves,
         &xy_plane(),
@@ -451,8 +443,10 @@ fn polyline_trim_range(
     super::nurbs_edge_trim_range(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &edge,
-        &vertex_ids.iter().zip(&point_ids).collect(),
-        &vertex_ids.iter().map(|vertex| (vertex, None)).collect(),
+        &vertex_ids
+            .iter()
+            .zip(point_ids.iter().map(|point| (point, None)))
+            .collect(),
         &point_ids.iter().zip(ends).collect(),
         &HashMap::from([(
             &curve_id,

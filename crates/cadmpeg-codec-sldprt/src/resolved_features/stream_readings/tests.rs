@@ -629,9 +629,9 @@ fn a_marker_loop_as_long_as_the_stream_circle_but_not_on_it_binds() {
 
 #[test]
 fn a_marker_reading_too_long_to_test_against_the_solid_says_so() {
-    const SIDES: usize = 1_500;
-    let corner = |index: usize| {
-        let turn = std::f64::consts::TAU * (index % SIDES) as f64 / SIDES as f64;
+    const SIDES: u32 = 1_500;
+    let corner = |index: u32| {
+        let turn = std::f64::consts::TAU * f64::from(index % SIDES) / f64::from(SIDES);
         [100.0 * turn.cos(), 100.0 * turn.sin()]
     };
     let sides = (0..SIDES)

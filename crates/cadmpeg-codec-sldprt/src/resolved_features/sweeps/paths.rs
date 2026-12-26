@@ -40,13 +40,14 @@ pub(super) struct Curve<G> {
 }
 
 pub(super) fn same_line(left: &SpatialSketchGeometry, right: &SpatialSketchGeometry) -> bool {
+    use crate::design_read::spatial_sketches::SpatialSketchGeometryDefinition as Definition;
+
     let near = |left: Point3, right: Point3| {
         let apart = left.vector_from(right);
         [apart.x, apart.y, apart.z]
             .iter()
             .all(|apart| apart.abs() <= SAME_CURVE_TOLERANCE_MM)
     };
-    use crate::design_read::spatial_sketches::SpatialSketchGeometryDefinition as Definition;
     let (Definition::Line { start, end }, Definition::Line { start: a, end: b }) =
         (left.definition(), right.definition())
     else {
