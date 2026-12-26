@@ -489,7 +489,7 @@ fn finalize_result(
                         &sources,
                         &empty_records,
                     );
-                    crate::history::archive_pool::with_active_pool(
+                    crate::archive_pool::with_active_pool(
                         &session.archive.history_pool,
                         &session.model_root,
                         || {
@@ -687,7 +687,7 @@ fn finalize_result(
                         fidelity: &source_fidelity,
                     };
                     let tails = tails_index.tails(|id| job.scopes.get(id).map(String::as_str));
-                    crate::history::archive_pool::with_active_pool(
+                    crate::archive_pool::with_active_pool(
                         &session.archive.history_pool,
                         &job.path,
                         || {
@@ -736,7 +736,7 @@ fn finalize_result(
                         fidelity: &source_fidelity,
                     };
                     let tails = tails_index.tails(|id| job.scopes.get(id).map(String::as_str));
-                    crate::history::archive_pool::with_active_pool(
+                    crate::archive_pool::with_active_pool(
                         &session.archive.history_pool,
                         &job.path,
                         || {
@@ -745,8 +745,7 @@ fn finalize_result(
                                 ir_ref,
                                 &records,
                                 &walk,
-                                scope,
-                                &tails,
+                                (scope, &tails),
                                 (workers, &shared_ids),
                                 scope_index,
                             )
@@ -972,8 +971,7 @@ fn finalize_result(
                             // Deterministically drop uncommitted later-index member payloads
                             // (highest index first) if ledger pressure persists, so dropped
                             // later members re-queue cleanly into subsequent parallel waves.
-                            let spill_threshold =
-                                (pool_ledger.budget_bytes() / 4).saturating_mul(3);
+                            let spill_threshold = (pool_ledger.budget_bytes() / 4) * 3;
                             let evict_threshold = pool_ledger.budget_bytes() / 2;
                             for (_, pending) in &mut held {
                                 if pool_ledger.live_bytes() < spill_threshold {
@@ -1044,7 +1042,7 @@ fn finalize_result(
                         fidelity: &source_fidelity,
                     };
                     let tails = tails_index.tails(|id| job.scopes.get(id).map(String::as_str));
-                    crate::history::archive_pool::with_active_pool(
+                    crate::archive_pool::with_active_pool(
                         &session.archive.history_pool,
                         &job.path,
                         || {
@@ -1174,7 +1172,7 @@ mod wave_protocol_tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
     use super::*;
-    use crate::history::archive_pool::HistoryArchivePool;
+    use crate::archive_pool::HistoryArchivePool;
 
     /// T25: `.f3z` outer member wave triggering `MemberOutcome::ReservationDenied`
     /// under a tight `MemoryLedger` WITHOUT emitting an unread loss or aborting

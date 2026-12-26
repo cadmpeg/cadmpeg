@@ -237,7 +237,7 @@ fn decode_assembly_with_facts<'a>(
                 .or_insert_with(|| value.clone());
         }
     }
-    let ir = CadIr::decoded(SourceMeta::classified(
+    let mut ir = CadIr::decoded(SourceMeta::classified(
         classification.layers()?,
         cadmpeg_core::text::named_entries("the alibre assembly", attributes)?,
     ));
@@ -268,6 +268,9 @@ fn decode_assembly_with_facts<'a>(
         losses.push(AlibreLossCode::AssemblyRecordUnreadable.note(message));
     }
     losses.extend(model_losses(&model));
+    let settings = crate::presentation::read(&part);
+    losses.extend(settings.note());
+    settings.state(ctx, token, &mut ir, None)?;
     let mut build = Build {
         ir,
         fidelity: cadmpeg_ir::SourceFidelity::new(digest),
@@ -571,13 +574,6 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
         )));
     }
     losses.extend(model.losses.iter().cloned());
-    losses.push(AlibreLossCode::HistoryPresentationUnmapped.note(
-        match (model.display_units.length, model.display_units.angle) {
-            (Some(_), Some(_)) => "document profile pairs other than Default Units and the primary length and angle units, measurement format controls, font, hatch, and version records of the assembly are not mapped",
-            (Some(_), None) => "document profile pairs other than Default Units and the primary length unit, measurement format controls, font, hatch, and version records of the assembly are not mapped",
-            (None, _) => "document profile pairs other than Default Units, measurement format, font, hatch, and version records of the assembly are not mapped",
-        },
-    ));
     if model.relation_references > 0 {
         losses.push(AlibreLossCode::AssemblyEntitiesUnread.note(format!(
             "the assembly entity lists {} reference(s) at attributes 22 and 23, which the reader does not map",
