@@ -439,6 +439,30 @@ macro_rules! declare_records {
             }
         }
 
+        #[cfg(test)]
+        impl Records {
+            /// Each arena with the fields of its records, also those that the
+            /// comparison of two records leaves out.
+            pub(crate) fn rows(&self) -> Vec<(&'static str, Vec<String>)> {
+                fn sorted<T: std::fmt::Debug>(records: &[T]) -> Vec<String> {
+                    let mut rows: Vec<_> =
+                        records.iter().map(|record| format!("{record:?}")).collect();
+                    rows.sort();
+                    rows
+                }
+                vec![
+                    $((stringify!($field), sorted(&self.$field)),)*
+                    ("design_parameter_scopes", sorted(&self.design_parameter_scopes)),
+                    ("design_dimension_locus_pairs", sorted(&self.design_dimension_locus_pairs)),
+                    (
+                        "design_dimension_null_locus_pairs",
+                        sorted(&self.design_dimension_null_locus_pairs),
+                    ),
+                    ("design_configurations", sorted(&self.design_configurations)),
+                ]
+            }
+        }
+
         impl From<F3dNative> for Records {
             fn from(mut native: F3dNative) -> Self {
                 native.design_parameter_scopes.sort_by(|left, right| left.id.cmp(&right.id));
