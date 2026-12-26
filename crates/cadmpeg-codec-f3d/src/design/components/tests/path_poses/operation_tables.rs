@@ -125,7 +125,10 @@ fn decide_beside_unread(
                 .map(|chain| ((STREAM.to_owned(), chain.to_vec()), None)),
         )
         .collect();
-    let tables = OperationTables { poses, native: 0 };
+    let tables = OperationTables {
+        poses,
+        native: Default::default(),
+    };
     let mut losses = Vec::new();
     let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
     let poses = select_tables(&ctx, token, tables, components, &ir, paths, &mut losses).unwrap();

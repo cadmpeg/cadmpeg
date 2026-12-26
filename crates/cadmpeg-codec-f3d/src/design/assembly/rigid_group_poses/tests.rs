@@ -756,7 +756,7 @@ fn recorded_outer_owner(
         ]
         .into_iter()
         .collect(),
-        native: 0,
+        native: Default::default(),
     };
     let root = RootComponent {
         record: 3,

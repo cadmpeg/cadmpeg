@@ -297,7 +297,10 @@ fn project_with_tables(
     let selected = operation_pose::select_tables(
         &ctx,
         token,
-        OperationTables { poses, native: 0 },
+        OperationTables {
+            poses,
+            native: Default::default(),
+        },
         components,
         &ir,
         paths,
