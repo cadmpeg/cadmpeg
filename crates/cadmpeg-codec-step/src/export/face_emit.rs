@@ -12,7 +12,7 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::codec::write::approximation;
 use cadmpeg_ir::codec::write::point_uses::span_samples;
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses};
-use cadmpeg_ir::geometry::analytic::{unsigned::UnsignedChart, SphereSurface};
+use cadmpeg_ir::geometry::analytic::SphereSurface;
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
@@ -168,15 +168,14 @@ pub(crate) struct ModelTables<'a> {
 
 impl<'a> ModelTables<'a> {
     /// The side that the record of a surface gets.
-    pub(super) fn declared_side(&self, mut surface: &str) -> Side {
+    pub(super) fn declared_side(&self, surface: &str) -> Side {
+        let mut surface = surface;
         let mut constructions = Vec::new();
         for _ in 0..=self.procedural_surfaces.len() {
             let source = self.procedural_surfaces.get(surface).copied();
             let definition = source.map(ProceduralSurface::definition);
-            if let Some((definition, support)) =
-                definition.and_then(|definition| Some((definition, support_of(definition)?)))
-            {
-                constructions.push(definition);
+            if let Some(support) = definition.and_then(support_of) {
+                constructions.extend(definition);
                 surface = support.as_str();
                 continue;
             }
@@ -2739,7 +2738,7 @@ fn emit_procedural_curve_with<'a, S: EmitStore<'a>>(
                 out.push(',');
                 Emitter::push_real(out, distance.get());
                 out.push(',');
-                out.push_str(logical(self_intersect));
+                out.push_str(logical(*self_intersect));
                 out.push(',');
                 push_ref(out, direction);
             }))
