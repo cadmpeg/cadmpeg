@@ -35,6 +35,9 @@ const MAX_TRACE_DEPTH: u32 = 16;
 // resource-cap: MAX_CHART_WORK = 4
 const MAX_CHART_WORK: usize = 1 << 24;
 
+// resource-cap: MAX_MODEL_CHART_WORK = 4
+pub(crate) const MAX_MODEL_CHART_WORK: usize = 1 << 28;
+
 /// Least part of a stored chord that the moved chord must still advance.
 const MIN_CHORD_PROGRESS: f64 = 0.1;
 
@@ -392,7 +395,8 @@ fn reach(chart: &Chart) -> f64 {
 }
 
 /// The refinement of `chart` on the surfaces `supports` of `model`, for a pair
-/// that has a support without a solved carrier.
+/// that has a support without a solved carrier. `work` serves all charts of a
+/// model; a chart that it cannot pay stays as stored.
 pub(crate) fn refine_on_model(
     ctx: &DecodeContext<'_>,
     model: &ModelIndex<'_>,
@@ -400,12 +404,13 @@ pub(crate) fn refine_on_model(
     chart: &Chart,
     ends: Option<[Point3; 2]>,
     document_linear: f64,
+    work: &WorkBudget,
 ) -> Result<Option<Traced>, CodecError> {
     let stated = chart
         .fit
         .as_ref()
         .map_or(0.0, |fit| fit.fit_tolerance().get());
-    let work = WorkBudget::new(MAX_CHART_WORK);
+    let work = work.charging_slice(MAX_CHART_WORK);
     let refined =
         EvaluationAdmission::Decode(ctx).within_work_slice::<_, Point3>(&work, |admission| {
             let pair = SurfaceIntersection::of_model(admission, model, supports)?;

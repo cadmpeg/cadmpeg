@@ -2102,6 +2102,7 @@ fn refine_model_charts(
 ) -> Result<BTreeMap<u32, crate::trace::Traced>, CodecError> {
     let CarrierSource { nodes, stream } = source;
     let model = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let work = cadmpeg_core::decode::WorkBudget::new(crate::trace::MAX_MODEL_CHART_WORK);
     let mut named = BTreeSet::new();
     let mut charts = BTreeMap::new();
     for edge in edges {
@@ -2142,6 +2143,7 @@ fn refine_model_charts(
             &chart,
             ends,
             ir.tolerances.linear.get(),
+            &work,
         )? {
             charts.insert(curve_index, traced);
         }

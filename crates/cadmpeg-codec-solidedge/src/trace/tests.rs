@@ -1,6 +1,6 @@
-use super::{departure, refine, refine_on_model, Traced, MAX_TRACE_POINTS};
+use super::{departure, refine, refine_on_model, Traced, MAX_MODEL_CHART_WORK, MAX_TRACE_POINTS};
 use crate::chart::Chart;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
 use cadmpeg_ir::document::procedural::ProceduralAdmission;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface};
@@ -342,6 +342,19 @@ fn stored_chart(points: Vec<Point3>, fit: f64) -> Chart {
     }
 }
 
+fn refine_within(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    supports: &[SurfaceId; 2],
+    chart: &Chart,
+    ends: Option<[Point3; 2]>,
+    work: &WorkBudget,
+) -> Option<Traced> {
+    let model = ModelIndex::new_model_only(ir);
+    let target = 2.0 * SWEPT_TARGET_MM;
+    refine_on_model(ctx, &model, supports, chart, ends, target, work).expect("evaluation")
+}
+
 fn refine_in(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -349,8 +362,8 @@ fn refine_in(
     chart: &Chart,
     ends: Option<[Point3; 2]>,
 ) -> Option<Traced> {
-    let model = ModelIndex::new_model_only(ir);
-    refine_on_model(ctx, &model, supports, chart, ends, 2.0 * SWEPT_TARGET_MM).expect("evaluation")
+    let work = WorkBudget::new(MAX_MODEL_CHART_WORK);
+    refine_within(ctx, ir, supports, chart, ends, &work)
 }
 
 fn points_of(traced: &Traced) -> Vec<Point3> {
@@ -413,6 +426,22 @@ fn chart_between_swept_walls_is_refined_onto_both() {
     assert_on_swept_pair(&points);
     assert!(traced.departure <= SWEPT_TARGET_MM);
     ctx.finish_session().expect("session");
+}
+
+#[test]
+fn charts_that_the_work_of_the_model_cannot_pay_stay_as_stored() {
+    let arena = DecodeArena::new();
+    let ctx = context(&arena);
+    let mut ir = CadIr::empty();
+    let pair = swept_pair(&mut ir);
+    let chart = stored_chart(swept_points(), 0.5);
+    let work = WorkBudget::new(MAX_MODEL_CHART_WORK);
+    assert!(refine_within(&ctx, &ir, &pair, &chart, None, &work).is_some());
+    let one_chart = work.consumed();
+    assert!(one_chart > 0);
+    let work = WorkBudget::new(one_chart + one_chart / 2);
+    assert!(refine_within(&ctx, &ir, &pair, &chart, None, &work).is_some());
+    assert!(refine_within(&ctx, &ir, &pair, &chart, None, &work).is_none());
 }
 
 #[test]
