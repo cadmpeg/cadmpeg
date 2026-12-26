@@ -231,7 +231,7 @@ fn wave_launches() -> usize {
 }
 
 fn active_ledger() -> MemoryLedger {
-    crate::history::archive_pool::active_pool()
+    crate::archive_pool::active_pool()
         .map_or_else(MemoryLedger::unlimited, |(pool, _)| pool.ledger().clone())
 }
 
@@ -247,7 +247,7 @@ pub(crate) fn spill_pending_if_exceeded(held: &mut [(usize, PendingScope)]) -> u
         }
         let before = pending.mandatory_bytes();
         if pending.spill(false) {
-            total = total.saturating_sub(before);
+            total -= before.min(total);
             spilled += 1;
         }
     }
@@ -414,20 +414,24 @@ pub(crate) struct PreparedScope {
 impl PreparedScope {
     fn projected(
         projection: PreparedScopeProjection,
-        _scope_index: Option<Arc<ScopeCurrentIndex>>,
+        scope_index: Option<Arc<ScopeCurrentIndex>>,
     ) -> Self {
+        #[cfg(not(test))]
+        drop(scope_index);
         Self {
             outcome: PreparedOutcome::Projected(projection),
             #[cfg(test)]
-            scope_index: _scope_index,
+            scope_index,
         }
     }
 
-    fn unread(loss: LossNote, _scope_index: Option<Arc<ScopeCurrentIndex>>) -> Self {
+    fn unread(loss: LossNote, scope_index: Option<Arc<ScopeCurrentIndex>>) -> Self {
+        #[cfg(not(test))]
+        drop(scope_index);
         Self {
             outcome: PreparedOutcome::Unread(loss),
             #[cfg(test)]
-            scope_index: _scope_index,
+            scope_index,
         }
     }
 
@@ -493,7 +497,7 @@ pub(crate) fn prepare_projection(
         (Some(0), pending),
     )?;
     settled.materialize(|receipt, scope_index| {
-        replay_spilled_pass1(receipt, ir, records, walk, scope, tails, run, scope_index)
+        replay_spilled_pass1(receipt, ir, records, walk, (scope, tails), run, scope_index)
     })
 }
 
@@ -624,14 +628,11 @@ pub(crate) fn prepare_pending_projection(
     let pre_checkpoint = ctx.checkpoint();
     let read = match attempt_deferred(
         ctx,
-        ir,
-        records,
-        walk,
+        (ir, records, walk),
         (scope, tails, &owned),
         run,
         &mut scope_index,
-        &mut arena,
-        &mut memo,
+        (&mut arena, &mut memo),
         &mut ReadsConfig {
             authority: options.authority,
             ledger: &options.ledger,
@@ -765,14 +766,11 @@ pub(crate) fn add_owned_states_pending(
         let ledger = pending.ledger.clone();
         let (unread, attempt_out) = match attempt_deferred(
             ctx,
-            ir,
-            records,
-            walk,
+            (ir, records, walk),
             (scope, tails, owned_items),
             run,
             &mut pending.scope_index,
-            &mut pending.arena,
-            &mut pending.memo,
+            (&mut pending.arena, &mut pending.memo),
             &mut ReadsConfig {
                 authority: ExecutionAuthority::GlobalCoordinator,
                 ledger: &ledger,
@@ -860,14 +858,12 @@ pub(crate) fn add_owned_states_pending(
 
 /// Replays a spilled Pass-1 candidate cleanly on `receipt.pre_checkpoint.resume(&arena)`
 /// without re-committing its trace to the outer decode context.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn replay_spilled_pass1(
     receipt: &ReplayReceipt,
     ir: &CadIr,
     records: &Records,
     walk: &Inputs<'_>,
-    scope: &Scope,
-    tails: &Tails<'_>,
+    (scope, tails): (&Scope, &Tails<'_>),
     run: (usize, &SharedDocumentIds),
     scope_index: &mut Option<Arc<ScopeCurrentIndex>>,
 ) -> Result<PreparedScope, CodecError> {
@@ -1058,6 +1054,14 @@ impl From<CodecError> for ReadAbort {
     }
 }
 
+#[derive(Clone, Copy)]
+struct HistoryInputs<'a, 'b> {
+    histories: &'a [History<'b>],
+    held: &'a [BTreeSet<BodyId>],
+    heads: &'a [Option<i64>],
+    consumed: &'a [Consumed],
+}
+
 struct ReadsConfig<'a> {
     authority: ExecutionAuthority,
     ledger: &'a MemoryLedger,
@@ -1068,17 +1072,13 @@ struct ReadsConfig<'a> {
     on_pressure: &'a mut dyn FnMut(&mut WalkArena, &mut HistoryWalkMemo, &FastSet<WalkId>) -> bool,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn attempt_deferred(
     ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    records: &Records,
-    walk: &Inputs<'_>,
+    (ir, records, walk): (&CadIr, &Records, &Inputs<'_>),
     (scope, tails, owned): (&Scope, &Tails<'_>, &owned::Items<'_>),
     (workers, shared_ids): (usize, &SharedDocumentIds),
     scope_index: &mut Option<Arc<ScopeCurrentIndex>>,
-    arena: &mut WalkArena,
-    memo: &mut HistoryWalkMemo,
+    (arena, memo): (&mut WalkArena, &mut HistoryWalkMemo),
     config: &mut ReadsConfig<'_>,
 ) -> Result<(BTreeMap<usize, String>, DeferredAttempt), ReadAbort> {
     let decode_arena = DecodeArena::new();
@@ -1112,12 +1112,9 @@ fn attempt_deferred(
     let read = reader.read_deferred(
         walk.histories,
         scope_index,
-        arena,
-        memo,
+        (arena, memo),
         config,
-        &mut items,
-        &mut stated_bodies_set,
-        &mut carried,
+        (&mut items, &mut stated_bodies_set, &mut carried),
     );
     let projected_ends = reader.projected_ends;
     let pairs = BodyRows::new(&records.design_body_bindings)
@@ -3891,17 +3888,17 @@ fn target_meta<'a>(
 }
 
 impl<'r> Reader<'r, '_> {
-    #[allow(clippy::too_many_arguments)]
     fn read_deferred(
         &mut self,
         source: HistorySource<'_>,
         scope_index: &mut Option<Arc<ScopeCurrentIndex>>,
-        arena: &mut WalkArena,
-        memo: &mut HistoryWalkMemo,
+        (arena, memo): (&mut WalkArena, &mut HistoryWalkMemo),
         config: &mut ReadsConfig<'_>,
-        items_out: &mut Vec<DeferredItem>,
-        stated_bodies_out: &mut FastSet<BodyId>,
-        carried: &mut Vec<UnknownRecord>,
+        (items_out, stated_bodies_out, carried): (
+            &mut Vec<DeferredItem>,
+            &mut FastSet<BodyId>,
+            &mut Vec<UnknownRecord>,
+        ),
     ) -> Result<Result<(), String>, ReadAbort> {
         let scope = self.scope;
         let ir = self.ir;
@@ -4056,14 +4053,15 @@ impl<'r> Reader<'r, '_> {
             .extend(inherited_bodies(&scope.definition, &inherited));
         let planned_wants = wants(&entries, &planned, &consumed)?;
         let walk_ids = self.reads_into_arena(
-            &histories,
-            &held,
-            &heads,
-            &consumed,
+            HistoryInputs {
+                histories: &histories,
+                held: &held,
+                heads: &heads,
+                consumed: &consumed,
+            },
             &planned_wants,
             &current,
-            arena,
-            memo,
+            (arena, memo),
             config,
         )?;
         self.unread.extend(unread_owned_arena(
@@ -4135,13 +4133,10 @@ impl<'r> Reader<'r, '_> {
         let mut marks = Marks::new();
         let (stop, consumed_changes) = self.plan_emit(
             &chain,
-            &walk_ids,
-            arena,
+            (&walk_ids, arena),
             configuration,
             &mut marks,
-            items_out,
-            stated_bodies_out,
-            carried,
+            (items_out, stated_bodies_out, carried),
         )?;
         let stopped_emit = stop.is_some();
         if let Some(stop) = stop {
@@ -4783,14 +4778,15 @@ impl<'r> Reader<'r, '_> {
         let mut no_pressure =
             |_: &mut WalkArena, _: &mut HistoryWalkMemo, _: &FastSet<WalkId>| false;
         let walk_ids = match self.reads_into_arena(
-            histories,
-            held,
-            heads,
-            consumed,
+            HistoryInputs {
+                histories,
+                held,
+                heads,
+                consumed,
+            },
             planned_wants,
             current,
-            &mut arena,
-            &mut memo,
+            (&mut arena, &mut memo),
             &mut ReadsConfig {
                 authority: ExecutionAuthority::GlobalCoordinator,
                 ledger: &ledger,
@@ -4827,17 +4823,12 @@ impl<'r> Reader<'r, '_> {
     /// 3. Commit in strict `0..histories.len()` order (memo hits omit old `items`
     ///    check; accepted forks use `commit_fork_with_trace`; serial replays use
     ///    deterministic later-fork eviction + `record_trace` + `WorkAccounting`).
-    #[allow(clippy::too_many_arguments)]
     fn reads_into_arena(
         &self,
-        histories: &[History<'_>],
-        held: &[BTreeSet<BodyId>],
-        heads: &[Option<i64>],
-        consumed: &[Consumed],
+        inputs: HistoryInputs<'_, '_>,
         planned_wants: &PlannedWants,
         current: &ScopeCurrentView<'_>,
-        arena: &mut WalkArena,
-        memo: &mut HistoryWalkMemo,
+        (arena, memo): (&mut WalkArena, &mut HistoryWalkMemo),
         config: &mut ReadsConfig<'_>,
     ) -> Result<Vec<WalkId>, ReadAbort> {
         const WINDOW: u64 = 64 << 20;
@@ -4856,6 +4847,12 @@ impl<'r> Reader<'r, '_> {
                 self.0.fetch_sub(1, Relaxed);
             }
         }
+        let HistoryInputs {
+            histories,
+            held,
+            heads,
+            consumed,
+        } = inputs;
         let wants = planned_wants.rows.as_slice();
         let timelines = planned_wants.timelines.as_slice();
         let scaled = histories
@@ -4928,16 +4925,11 @@ impl<'r> Reader<'r, '_> {
         let recompute_stop = |outcome: &Result<StoredWalkSteps, String>,
                               live_items: &[usize],
                               index: usize|
-         -> usize {
+         -> Option<usize> {
             let head = heads[index].map(RankedWant::empty);
             match outcome {
-                Ok(steps) => steps
-                    .stops_at
-                    .map_or(usize::MAX, |change| live_items[change]),
-                Err(_) => wants
-                    .iter()
-                    .position(|wants| wants[index] != head)
-                    .unwrap_or(usize::MAX),
+                Ok(steps) => steps.stops_at.map(|change| live_items[change]),
+                Err(_) => wants.iter().position(|wants| wants[index] != head),
             }
         };
 
@@ -5037,7 +5029,7 @@ impl<'r> Reader<'r, '_> {
         // Reserve COMMIT_REPLAY_HEADROOM under GlobalCoordinator before speculation.
         let headroom_target = if config.authority == ExecutionAuthority::GlobalCoordinator {
             let budget = config.ledger.budget_bytes();
-            if budget == u64::MAX || budget >= COMMIT_REPLAY_HEADROOM.saturating_mul(4) {
+            if budget == u64::MAX || budget >= COMMIT_REPLAY_HEADROOM * 4 {
                 COMMIT_REPLAY_HEADROOM
             } else {
                 budget / 8
@@ -5096,7 +5088,7 @@ impl<'r> Reader<'r, '_> {
         };
         let use_heavy_first =
             workers > 1 && remaining_heavy.len() > 1 && !remaining_normal.is_empty();
-        let active_pool = crate::history::archive_pool::active_pool();
+        let active_pool = crate::archive_pool::active_pool();
 
         let mut held_heavy: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
         let mut held_normal: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
@@ -5123,69 +5115,66 @@ impl<'r> Reader<'r, '_> {
                 batch,
                 |&index| u64_from_index(histories[index].blob.len()),
                 |local, &index| {
-                    crate::history::archive_pool::with_optional_active_pool(
-                        active_pool.as_ref(),
-                        || {
-                            active_outer.fetch_add(1, Relaxed);
-                            let _guard = OuterGuard(&active_outer);
-                            let local_reader = stored_states::StateReader::with_budget(
-                                ir.tolerances,
-                                WorkBudget::drawing_from(&state_pool, work_rem),
-                            );
-                            let local_revision =
-                                Rc::new(WorkBudget::drawing_from(&revision_pool, rev_rem));
-                            let active = active_outer.load(Relaxed).max(1);
-                            let item_workers =
-                                if is_heavy_batch || histories[index].blob.len() >= HEAVY_BYTES {
-                                    heavy_inner_workers
-                                } else if active < outer_workers && batch.len() < outer_workers {
-                                    (outer_workers / active).clamp(1, 4)
-                                } else {
-                                    1
-                                };
-                            let attempt = read(
-                                local,
-                                &local_reader,
-                                &local_revision,
-                                index,
-                                Reach(shared.load(Relaxed)),
-                                Some(&shared),
-                                item_workers,
-                            )
-                            .ok()?;
-                            if local.resource_refusal().is_some()
-                                || local_reader.work.exhausted()
-                                || local_revision.exhausted()
-                            {
-                                return None;
-                            }
-                            let stored_walk = attempt.walk.map(StoredWalkSteps::from_walk);
-                            let est_bytes = estimate_walk_bytes_with_trace_estimate(
-                                &stored_walk,
-                                SPECULATIVE_TRACE_PAD_BYTES,
-                            );
-                            let Some(reservation) = ledger.try_reserve(est_bytes) else {
-                                drop(stored_walk);
-                                #[cfg(test)]
-                                SPECULATIVE_RESERVATION_DENIALS.fetch_add(1, Relaxed);
-                                return Some(SpeculativeOutcome::ReservationDenied);
+                    crate::archive_pool::with_optional_active_pool(active_pool.as_ref(), || {
+                        active_outer.fetch_add(1, Relaxed);
+                        let _guard = OuterGuard(&active_outer);
+                        let local_reader = stored_states::StateReader::with_budget(
+                            ir.tolerances,
+                            WorkBudget::drawing_from(&state_pool, work_rem),
+                        );
+                        let local_revision =
+                            Rc::new(WorkBudget::drawing_from(&revision_pool, rev_rem));
+                        let active = active_outer.load(Relaxed).max(1);
+                        let item_workers =
+                            if is_heavy_batch || histories[index].blob.len() >= HEAVY_BYTES {
+                                heavy_inner_workers
+                            } else if active < outer_workers && batch.len() < outer_workers {
+                                (outer_workers / active).clamp(1, 4)
+                            } else {
+                                1
                             };
-                            if !attempt.cancelled && !is_heavy_batch {
-                                shared.fetch_min(attempt.stop, Relaxed);
-                            }
-                            Some(SpeculativeOutcome::Complete(Box::new(
-                                CompletedSpeculativeWalk {
-                                    walk: stored_walk,
-                                    items: attempt.items,
-                                    stop: attempt.stop,
-                                    state_work: local_reader.work.consumed(),
-                                    rev_work: local_revision.consumed(),
-                                    cancelled: attempt.cancelled,
-                                    reservation,
-                                },
-                            )))
-                        },
-                    )
+                        let attempt = read(
+                            local,
+                            &local_reader,
+                            &local_revision,
+                            index,
+                            Reach(shared.load(Relaxed)),
+                            Some(&shared),
+                            item_workers,
+                        )
+                        .ok()?;
+                        if local.resource_refusal().is_some()
+                            || local_reader.work.exhausted()
+                            || local_revision.exhausted()
+                        {
+                            return None;
+                        }
+                        let stored_walk = attempt.walk.map(StoredWalkSteps::from_walk);
+                        let est_bytes = estimate_walk_bytes_with_trace_estimate(
+                            &stored_walk,
+                            SPECULATIVE_TRACE_PAD_BYTES,
+                        );
+                        let Some(reservation) = ledger.try_reserve(est_bytes) else {
+                            drop(stored_walk);
+                            #[cfg(test)]
+                            SPECULATIVE_RESERVATION_DENIALS.fetch_add(1, Relaxed);
+                            return Some(SpeculativeOutcome::ReservationDenied);
+                        };
+                        if !attempt.cancelled && !is_heavy_batch {
+                            shared.fetch_min(attempt.stop, Relaxed);
+                        }
+                        Some(SpeculativeOutcome::Complete(Box::new(
+                            CompletedSpeculativeWalk {
+                                walk: stored_walk,
+                                items: attempt.items,
+                                stop: attempt.stop,
+                                state_work: local_reader.work.consumed(),
+                                rev_work: local_revision.consumed(),
+                                cancelled: attempt.cancelled,
+                                reservation,
+                            },
+                        )))
+                    })
                 },
             );
             let complete = forks.len() == batch.len();
@@ -5218,7 +5207,7 @@ impl<'r> Reader<'r, '_> {
                            revision_work: &Rc<WorkBudget>,
                            reach: &mut Reach,
                            accounting: WorkAccounting,
-                           stop: usize,
+                           stop: Option<usize>,
                            walk_id: WalkId,
                            key: HistoryWalkKey,
                            cacheable: bool,
@@ -5229,7 +5218,9 @@ impl<'r> Reader<'r, '_> {
                 reader.work.charge_by(state);
                 revision_work.charge_by(revision);
             }
-            reach.0 = reach.0.min(stop);
+            if let Some(stop) = stop {
+                reach.0 = reach.0.min(stop);
+            }
             if memo_enabled && cacheable {
                 memo.insert(key, walk_id, arena);
             }
@@ -5324,7 +5315,7 @@ impl<'r> Reader<'r, '_> {
                                             state: state_work,
                                             revision: rev_work,
                                         },
-                                        stop,
+                                        Some(stop),
                                         walk_id,
                                         key,
                                         cacheable,
@@ -5360,6 +5351,7 @@ impl<'r> Reader<'r, '_> {
                     && pending_misses > 1
                 {
                     if headroom_target > 0 && headroom.bytes() < headroom_target {
+                        // discarded-value: best-effort headroom reservation before speculative wave; falls back under pressure.
                         let _ = headroom.resize(headroom_target);
                     }
                     let wave_cap = if first_wave {
@@ -5449,8 +5441,10 @@ impl<'r> Reader<'r, '_> {
                 )
             });
             let rerun = rerun_result?;
-            let state_used = reader.work.consumed().saturating_sub(state_before);
-            let rev_used = revision_work.consumed().saturating_sub(rev_before);
+            let state_after = reader.work.consumed();
+            let rev_after = revision_work.consumed();
+            let state_used = state_after - state_before.min(state_after);
+            let rev_used = rev_after - rev_before.min(rev_after);
             let stored_outcome = rerun.walk.map(StoredWalkSteps::from_walk);
             let needed_bytes = estimate_walk_bytes(&stored_outcome, &trace);
 
@@ -5534,7 +5528,7 @@ impl<'r> Reader<'r, '_> {
                     state: state_used,
                     revision: rev_used,
                 },
-                rerun.stop,
+                Some(rerun.stop),
                 walk_id,
                 key,
                 cacheable,
@@ -5547,17 +5541,17 @@ impl<'r> Reader<'r, '_> {
         Ok(out)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn plan_emit(
         &mut self,
         chain: &Chain<'_, '_>,
-        walk_ids: &[WalkId],
-        arena: &WalkArena,
+        (walk_ids, arena): (&[WalkId], &WalkArena),
         configuration: Option<&ConfigurationId>,
         marks: &mut Marks,
-        items_out: &mut Vec<DeferredItem>,
-        stated_bodies_out: &mut FastSet<BodyId>,
-        carried: &mut Vec<UnknownRecord>,
+        (items_out, stated_bodies_out, carried): (
+            &mut Vec<DeferredItem>,
+            &mut FastSet<BodyId>,
+            &mut Vec<UnknownRecord>,
+        ),
     ) -> Result<(Option<Stop>, Vec<usize>), CodecError> {
         let scope = self.scope;
         let current = chain.current;
@@ -5854,10 +5848,8 @@ impl<'r> Reader<'r, '_> {
                         })
                 };
                 self.names_deferred(
-                    arena,
-                    &change_refs,
-                    &mut names_delta,
-                    &mut named,
+                    (arena, &change_refs),
+                    (&mut names_delta, &mut named),
                     current,
                     &holds,
                     &delta_id,
@@ -6498,13 +6490,13 @@ impl<'r> Reader<'r, '_> {
         Ok(Ok(rewrites))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn names_deferred(
         &mut self,
-        arena: &WalkArena,
-        change_refs: &[ChangeRef],
-        names_delta: &mut BTreeMap<EntityRef, Option<NameEntry>>,
-        named: &mut BTreeSet<EntityRef>,
+        (arena, change_refs): (&WalkArena, &[ChangeRef]),
+        (names_delta, named): (
+            &mut BTreeMap<EntityRef, Option<NameEntry>>,
+            &mut BTreeSet<EntityRef>,
+        ),
         current: &ScopeCurrentView<'_>,
         holds: &dyn Fn(&str) -> bool,
         evaluation: &EvaluationId,
@@ -7341,9 +7333,9 @@ fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, Strin
             }
         }
     }
-    let active_pool = crate::history::archive_pool::active_pool();
+    let active_pool = crate::archive_pool::active_pool();
     let ids = Schedule::default().map(blobs.len(), |at| {
-        crate::history::archive_pool::with_optional_active_pool(active_pool.as_ref(), || {
+        crate::archive_pool::with_optional_active_pool(active_pool.as_ref(), || {
             let blob = &blobs[at];
             if let Some(states) = known.and_then(|ids| ids.get(blob.stream)) {
                 return Some(states.clone());

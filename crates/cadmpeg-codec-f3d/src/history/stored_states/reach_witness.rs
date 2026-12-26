@@ -17,7 +17,8 @@
 //!     newly added seeds and newly inserted edges from live nodes (even when the suspect set
 //!     is empty), and reports `gained` and `lost` separately.
 
-#![allow(dead_code)]
+#![cfg(test)]
+#![cfg_attr(test, allow(dead_code))]
 
 use std::collections::VecDeque;
 
@@ -26,7 +27,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
 const NONE_POS: u32 = u32::MAX;
+// resource-cap: MAX_NODE_INDEX = N
 const MAX_NODE_INDEX: u32 = u32::MAX - 1;
+// resource-cap: MAX_EDGE_INDEX = N
 const MAX_EDGE_INDEX: u32 = u32::MAX - 1;
 
 /// Dense identifier for a node inside [`WitnessReachGraph`].
@@ -213,7 +216,7 @@ impl WitnessReachGraph {
     /// Total number of non-root user nodes allocated in the graph.
     #[inline]
     pub(crate) fn node_count(&self) -> usize {
-        self.state.len().saturating_sub(1)
+        self.state.len() - usize::from(!self.state.is_empty())
     }
 
     /// Whether `node` is currently reachable from the active seed set.
@@ -247,7 +250,7 @@ impl WitnessReachGraph {
 
         let (edge_id, gen) = if let Some(reused) = self.free_edges.pop() {
             let idx = reused.index();
-            let gen = self.edge_generations[idx].wrapping_add(1);
+            let gen = self.edge_generations[idx].checked_add(1).unwrap_or(1);
             self.edge_generations[idx] = gen;
             (reused, gen)
         } else {
