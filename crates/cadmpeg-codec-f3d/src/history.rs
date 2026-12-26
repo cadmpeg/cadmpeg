@@ -75,6 +75,7 @@ mod compact;
 pub(crate) mod compact_lineage;
 pub(crate) mod datum_faces;
 mod delete_face;
+mod deleted_named_face;
 mod edge_bounded_face;
 mod edge_continuity;
 mod edge_flange;

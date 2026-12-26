@@ -16,7 +16,8 @@ const CENTER_POINT_TOLERANCE: f64 = 1.0e-6;
 const MILLIMETRES_PER_CENTIMETRE: f64 = 10.0;
 
 /// Selects the one deleted face that the center point of a full-round member
-/// gives, where the recipe of the member resolves to no face or to several.
+/// gives, where the recipe of the member resolves to no face or to several, else
+/// the deleted face that the names of the recipe give.
 pub(super) fn bind_full_round_center(
     operand: &mut DesignFaceOperand,
     transition: &FaceOperandTransition<'_>,
@@ -38,13 +39,13 @@ pub(super) fn bind_full_round_center(
     )?;
     let bounds = transition
         .held
-        .face_envelopes(transition.history, transition.previous)?;
-    let face = deleted_face_at(
-        transition.topology,
-        &bounds,
-        &deleted,
-        center_point(&round.selection.center),
-    )?;
+        .face_envelopes(transition.history, transition.previous);
+    let point = center_point(&round.selection.center);
+    let at_point =
+        bounds.and_then(|bounds| deleted_face_at(transition.topology, &bounds, &deleted, point));
+    let Some(face) = at_point else {
+        return super::deleted_named_face::select(operand, transition);
+    };
     operand.resolved_face_slots = vec![face];
     operand.recipe_face_bindings = None;
     Some(
