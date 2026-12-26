@@ -9,7 +9,6 @@ use super::{
 use crate::entities::curve_conversion::{ANGULAR_TOLERANCE, TURN_ARCS};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::parameter_line::ParameterLine;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis};
@@ -26,6 +25,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, LoopBoundaryRole, PcurveUse, Sense};
 use cadmpeg_ir::units::{FinitePoint2, FiniteVector};
 use cadmpeg_ir::CadIr;
+use cadmpeg_lower::parameter_line::ParameterLine;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;

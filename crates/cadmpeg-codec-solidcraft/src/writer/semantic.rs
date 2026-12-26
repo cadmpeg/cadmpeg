@@ -18,15 +18,15 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::edit_dropped_note;
-use cadmpeg_ir::codec::write::edits::{
-    dropped_edits, dropped_records, replay_expressions, unwritten_edits, DesignEdit,
-};
 use cadmpeg_ir::codec::write::kept_source::admitted;
 use cadmpeg_ir::codec::CodecBackend;
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_lower::edits::{
+    dropped_edits, dropped_records, replay_expressions, unwritten_edits, DesignEdit,
+};
 use serde_json::Value;
 use zip::{CompressionMethod, ZipWriter};
 

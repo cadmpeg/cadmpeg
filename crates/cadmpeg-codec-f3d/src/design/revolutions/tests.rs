@@ -122,6 +122,8 @@ fn directed_by(
         sketch_entities: &drawn.entities,
         spatial_sketches: &[],
         spatial_sketch_entities: &[],
+        histories: &[],
+        scope_histories: &std::collections::HashMap::new(),
         linear_tolerance: 1e-6,
         angular_tolerance: 1e-6,
     };

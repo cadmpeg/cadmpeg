@@ -342,6 +342,7 @@ dependencies = [
  "cadmpeg-derive",
  "cadmpeg-f3d-native",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-measure",
  "cadmpeg-protein",
  "cadmpeg-test-features",
@@ -365,6 +366,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-measure",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
@@ -383,6 +385,7 @@ version = "0.7.17"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-measure",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
@@ -513,6 +516,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-measure",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
@@ -584,6 +588,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-measure",
  "cadmpeg-parasolid",
  "cadmpeg-test-features",
@@ -606,6 +611,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "serde",
@@ -635,6 +641,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-measure",
  "cadmpeg-tessellate",
  "cadmpeg-test-features",
@@ -657,6 +664,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-measure",
  "cadmpeg-tessellate",
  "cadmpeg-test-features",
@@ -688,6 +696,17 @@ dependencies = [
  "cadmpeg-parasolid",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
+]
+
+[[package]]
+name = "cadmpeg-codec-zw3d"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde_json",
 ]
 
 [[package]]
@@ -800,6 +819,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-lower"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cadmpeg-measure"
 version = "0.7.17"
 dependencies = [
@@ -819,6 +850,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "serde",
@@ -874,6 +906,7 @@ dependencies = [
  "cadmpeg-codec-usd",
  "cadmpeg-codec-vwx",
  "cadmpeg-codec-xt",
+ "cadmpeg-codec-zw3d",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
