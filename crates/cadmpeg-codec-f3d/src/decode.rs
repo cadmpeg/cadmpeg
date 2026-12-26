@@ -4195,18 +4195,20 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
     let native_metadata = table
         .references
         .iter()
-        .filter_map(|reference| reference.placement_source.as_ref())
-        .filter(|source| crate::xref::legacy_placement_metadata_native(source))
-        .count();
-    if native_metadata != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::XrefPlacementMetadataNative,
-            format_args!(
-                "{native_metadata} legacy external placement frame(s) retain their source occurrence identity, auxiliary metadata UUID, path discriminator, leading path elements, object prelude and ordinal in native source frames"
-            ),
-        );
-    }
+        .filter(|reference| {
+            reference
+                .placement_source
+                .as_ref()
+                .is_some_and(crate::xref::legacy_placement_metadata_native)
+        })
+        .map(|reference| reference.id.as_str())
+        .collect::<NamedRecords>();
+    push_named(
+        &mut report.losses,
+        F3dLossCode::XrefPlacementMetadataNative,
+        &native_metadata,
+        "legacy external placement frame(s) retain their source occurrence identity, auxiliary metadata UUID, path discriminator, leading path elements, object prelude and ordinal in native source frames.",
+    );
     if table.placement_metadata_missing && !table.references.is_empty() {
         push_loss_vec(
             &mut report.losses,
