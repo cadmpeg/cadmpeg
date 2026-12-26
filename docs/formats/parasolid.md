@@ -1513,12 +1513,18 @@ is the envelope of the ball along the spine: at each spine station, the
 circular arc of the ball radius about the centre, between the two contact
 points. The contact points are the points of the two supports closest to the
 centre. The natural normal points away from the ball centre, and the FACE
-sense is stated against that normal. A spine that is a chart (§6.3) of the
-centre locus approximates the locus. The exact centre at a chart point is the
-point of the chart's normal plane at the ball radius from both supports.
-Where the two contacts are one point, the section is that point. A chart can
-end at such a point, where the supports touch. Within the rounding of the
-supports, the centres solved just before it leave the locus sideways. The
+sense is stated against that normal. A B-spline support can collapse to a point
+along one parameter. At an end of the other parameter its normal there is the
+limit of its normal along that parameter, not the cross product of the partials
+at the point, where that limit is the same for every value of the collapsed
+parameter. Where it is not, as at the apex of a cone, and between the ends, the
+support has no normal there. A chart (§6.3) that ends at such an apex takes the
+limit along the support's parameter line at its end. A spine that is a chart
+(§6.3) of the centre locus approximates the locus. The exact centre at a chart
+point is the point of the chart's normal plane at the ball radius from both
+supports. Where the two contacts are one point, the section is that point. A
+chart can end at such a point, where the supports touch. Within the rounding of
+the supports, the centres solved just before it leave the locus sideways. The
 centres then run from the last chart stretch to the stored end in one piece,
 along which the ball touches both supports at its radius. A SWEPT_SURF
 or SPUN_SURF support states its extent through the FACE that it carries. A

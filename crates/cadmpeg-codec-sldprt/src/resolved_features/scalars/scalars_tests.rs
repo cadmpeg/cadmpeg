@@ -199,3 +199,23 @@ fn a_scalar_whose_header_has_the_variant_bit_holds_its_value() {
     assert_eq!(read(0x50), [(Some(0.00946), Some(3698))]);
     assert!(read(0x60).is_empty());
 }
+
+/// A string parameter holds a counted string where a dimension holds its f64.
+#[test]
+fn a_string_parameter_is_no_named_scalar() {
+    use crate::resolved_features::{NAME_MARKER, SCALAR_HEADER};
+
+    let empty = [&[0xff, 0xfe, 0xff][..], &[0, 0x40, 0xea, 0x04, 0x80]].concat();
+    for (value, scalars) in [(empty, 0), (0.01_f64.to_le_bytes().to_vec(), 1)] {
+        let mut payload = NAME_MARKER.to_vec();
+        payload.push(1);
+        payload.extend([b'A', 0]);
+        payload.extend(SCALAR_HEADER);
+        payload.extend(value);
+        payload.extend([0; 40]);
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let names = crate::resolved_features::names::object_names(&ctx, &payload, "lane#1");
+        let read = super::named_scalars(&payload, "lane#1", &names.unwrap()).unwrap();
+        assert_eq!(read.len(), scalars);
+    }
+}

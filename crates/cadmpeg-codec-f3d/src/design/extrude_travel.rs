@@ -101,6 +101,15 @@ impl ExtrudeTravel {
         }
     }
 
+    /// How far the two ends are apart, where each side is a distance.
+    pub(crate) fn distance(&self) -> Option<f64> {
+        match &self.sides {
+            TravelSides::One(end) | TravelSides::Symmetric(end) => end.length(),
+            TravelSides::Two(first, second) => Some(first.length()? + second.length()?),
+            TravelSides::Unread => None,
+        }
+    }
+
     pub(crate) fn reach(&self) -> Option<f64> {
         let start = self.start_height()?.abs();
         let length = match &self.sides {

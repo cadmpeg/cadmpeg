@@ -435,6 +435,7 @@ impl<'ir> NurbsChart<'ir> {
         eval: &Eval<'_, '_>,
         point: Point3,
         seed: [f64; 2],
+        span_hint: &mut Option<(usize, usize)>,
     ) -> Measure<Option<([f64; 2], Partials, f64)>> {
         let [Some(u), Some(v)] = seed.map(FiniteReal::new) else {
             return Ok(None);
@@ -448,11 +449,22 @@ impl<'ir> NurbsChart<'ir> {
             trials: INVERSION_TRIALS,
             reach: 0.0,
         };
-        let mut span_hint: Option<(usize, usize)> = None;
+        let direct_poly_linear = matches!(
+            self.surface.pole_grid(),
+            cadmpeg_ir::geometry::nurbs::NurbsPoleGrid::Polynomial { .. }
+        ) && ((self.surface.u_degree() == 1
+            && self.surface.v_degree() == 1)
+            || (self.surface.v_degree() == 1
+                && self.surface.v_count() == 2
+                && self.surface.u_count()
+                    == usize::try_from(self.surface.u_degree()).unwrap_or(0) + 1));
         let mut patch: Option<super::column::LocalSurfacePatch> = None;
         let foot = surface_foot(&search, point, [u, v], |[u, v]| {
-            let partials =
-                self.partials_with_patch(eval, u.get(), v.get(), &mut span_hint, &mut patch)?;
+            let partials = if direct_poly_linear {
+                self.partials_with_hint(eval, u.get(), v.get(), span_hint)?
+            } else {
+                self.partials_with_patch(eval, u.get(), v.get(), span_hint, &mut patch)?
+            };
             Ok::<_, MeasureFailure>(FinitePoint3::new(partials.point).map(|point| {
                 FootJet {
                     point,
@@ -479,9 +491,10 @@ impl<'ir> NurbsChart<'ir> {
         point: Point3,
         seed: Option<[f64; 2]>,
         tolerance: f64,
+        span_hint: &mut Option<(usize, usize)>,
     ) -> Measure<Option<([f64; 2], Partials)>> {
         if let (Some(seed), None) = (seed, &self.evaluation) {
-            let foot = self.foot(eval, point, self.in_domain(seed))?;
+            let foot = self.foot(eval, point, self.in_domain(seed), span_hint)?;
             if let Some((uv, partials, distance)) = foot {
                 if distance <= tolerance {
                     return Ok(Some((uv, partials)));
@@ -506,7 +519,7 @@ impl<'ir> NurbsChart<'ir> {
             return Ok(None);
         };
         let found = found.get();
-        let foot = self.foot(eval, point, [found.u, found.v])?;
+        let foot = self.foot(eval, point, [found.u, found.v], span_hint)?;
         Ok(foot.map(|(uv, partials, _)| (uv, partials)))
     }
 
@@ -517,8 +530,9 @@ impl<'ir> NurbsChart<'ir> {
         seed: Option<[f64; 2]>,
         tolerance: f64,
     ) -> Measure<Option<[f64; 2]>> {
+        let mut span_hint = None;
         Ok(self
-            .invert_with_partials(eval, point, seed, tolerance)?
+            .invert_with_partials(eval, point, seed, tolerance, &mut span_hint)?
             .map(|(uv, _)| uv))
     }
 }
@@ -932,9 +946,21 @@ impl Chart<'_> {
         seed: Option<[f64; 2]>,
         tolerance: f64,
     ) -> Measure<Option<([f64; 2], Option<Partials>)>> {
+        let mut span_hint = None;
+        self.invert_with_partials_hinted(eval, point, seed, tolerance, &mut span_hint)
+    }
+
+    pub(crate) fn invert_with_partials_hinted(
+        &self,
+        eval: &Eval<'_, '_>,
+        point: Point3,
+        seed: Option<[f64; 2]>,
+        tolerance: f64,
+        span_hint: &mut Option<(usize, usize)>,
+    ) -> Measure<Option<([f64; 2], Option<Partials>)>> {
         match self {
             Self::Nurbs(nurbs) => Ok(nurbs
-                .invert_with_partials(eval, point, seed, tolerance)?
+                .invert_with_partials(eval, point, seed, tolerance, span_hint)?
                 .map(|(uv, partials)| (uv, Some(partials)))),
             Self::Procedural(procedural) => Ok(procedural
                 .invert(eval, point, seed, tolerance)?
