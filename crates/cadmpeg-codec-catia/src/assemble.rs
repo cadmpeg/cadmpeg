@@ -844,8 +844,6 @@ pub(crate) fn build_geometry_report(
         );
     }
 
-    insert_unresolved_carrier_loss(ir, &mut losses);
-
     {
         let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,

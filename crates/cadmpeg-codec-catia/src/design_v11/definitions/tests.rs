@@ -405,6 +405,45 @@ fn a_point_between_two_points_has_no_position_under_an_unread_operand() {
 }
 
 #[test]
+fn a_point_at_no_length_from_its_reference_point_lies_there() {
+    let on_line = |line: [u8; 2], length: f64| {
+        let mut records = two_points();
+        let (ids, values) = coordinates(50, "LENGTH", &[1.0, 5.0, 0.0]);
+        records.extend(values);
+        records.extend([
+            NamedEntity::new(44, "GSMPoint").one("TypeObject", 45),
+            NamedEntity::new(45, "GSMPointCoord").list("Values", &ids),
+            NamedEntity::new(46, "GSMLine").one("TypeObject", 47),
+            NamedEntity::new(47, "GSMLinePtPt")
+                .one("FirstPoint", line[0])
+                .one("SecondPoint", line[1])
+                .one("Length1", 9)
+                .one("Length2", 9),
+            scalar(9, "LENGTH", 0.0),
+            element("GSMPoint"),
+            NamedEntity::new(DEFINITION, "GSMPointOnCurve")
+                .one("Support", 46)
+                .one("RefPoint", 40)
+                .list("Values", &[8])
+                .property("Orientation", Property::Integer(1)),
+            scalar(8, "LENGTH", length),
+        ]);
+        part(&[40, 41, 44, 46, ELEMENT], records)
+    };
+    let result = on_line([40, 41], 0.0);
+    let (stated, _) = plane(&result, ELEMENT);
+    assert_eq!(relations(&stated[0]), roles(&[("whole", "at_parameter")]));
+    near(vector(&stated[0]["resolved"]), [1.0, 0.0, 0.0]);
+    assert!(!assumed(&result) && !unplaced(&result));
+
+    let result = on_line([40, 41], 2.0);
+    assert!(assumed(&result) && unplaced(&result));
+
+    let beside_the_line = on_line([41, 44], 0.0);
+    assert!(!assumed(&beside_the_line) && unplaced(&beside_the_line));
+}
+
+#[test]
 fn a_line_without_two_ends_is_unplaced() {
     for (end, bounded) in [(5.0, true), (0.0, false)] {
         let mut records = two_points();
@@ -600,6 +639,31 @@ fn a_settled_definition_has_only_the_form_that_its_rule_states() {
     assert!(is_assumed("GSMLine", line(), 0, 0.0));
     let reversed = line().property("Orientation", Property::Integer(1));
     assert!(is_assumed("GSMLine", reversed, 1, 0.0));
+
+    for (class, definition) in [
+        (
+            "GSMPlane",
+            NamedEntity::new(DEFINITION, "GSMPlaneBetween")
+                .one("Element1", 40)
+                .one("Element2", 41),
+        ),
+        (
+            "GSMPoint",
+            NamedEntity::new(DEFINITION, "GSMPointBetween")
+                .one("FirstPoint", 44)
+                .one("SecondPoint", 45),
+        ),
+    ] {
+        let between = || definition.clone().one("Ratio", 8);
+        assert!(!is_assumed(class, between(), 1, 0.5));
+        assert!(is_assumed(class, between(), 1, 0.25));
+    }
+
+    for (of, settled) in [("FeatureRSUR", true), ("GSMCurve", false)] {
+        let axis = NamedEntity::new(ELEMENT, "GSMAxisLine").one("Element", 44);
+        let result = part(&[ELEMENT], vec![axis, NamedEntity::new(44, of)]);
+        assert_eq!(assumed(&result), !settled);
+    }
 
     let extremum = |kind: Property| {
         NamedEntity::new(ELEMENT, "GSMExtremum")

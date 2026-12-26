@@ -34,6 +34,12 @@ const VERTICES: [&str; 3] = [
 ];
 const SINGLE: i32 = 3;
 const WHOLE_BORDER: i32 = 4;
+const INTERSECTION_MODES: [&str; 4] = [
+    "IntersectSolid",
+    "IntExtendMode",
+    "IntExtrapolateMode",
+    "IntIntersectMode",
+];
 const BOOKKEEPING: [&str; 5] = [
     "_FtrList",
     "Activity",
@@ -137,6 +143,25 @@ fn at_least<T>(least: usize, items: Vec<T>) -> Option<Vec<T>> {
     (items.len() >= least).then_some(items)
 }
 
+/// The stored result of a feature lists the inputs that it was made from. That list agrees with
+/// the operands of these classes while no property selects another mode.
+fn inputs_confirmed(record: &NamedRecord<'_>, class: &str, shape: &Shape) -> bool {
+    let properties = record.properties();
+    let unset = |name| properties.integer(name) == Some(0) || properties.lacks(name);
+    match (class, shape) {
+        ("GSMAssemble", Shape::Join { .. }) => {
+            record.fields().entities("SubElementsToRemove").is_empty()
+        }
+        ("GSMIntersect", Shape::Wire(Wire::Intersection(sides))) => {
+            sides.iter().all(|side| !side.is_empty()) && INTERSECTION_MODES.into_iter().all(unset)
+        }
+        ("GSMFill", Shape::Patch(borders)) => {
+            borders.iter().all(|border| border.supported.is_none()) && unset("Continuity")
+        }
+        _ => false,
+    }
+}
+
 fn settled(shape: &Shape) -> bool {
     match shape {
         Shape::Extrude { direction, .. } => *direction != Some(Heading::Profile),
@@ -233,7 +258,11 @@ impl<'r, 'a> Reader<'r, 'a> {
             class if keeps_options(class) => Read::new(None, &[]),
             _ => return Ok(Operands::default()),
         };
-        if read.shape.as_ref().is_some_and(|shape| !settled(shape)) {
+        if read
+            .shape
+            .as_ref()
+            .is_some_and(|shape| !settled(shape) && !inputs_confirmed(record, class, shape))
+        {
             let readings = &mut self.open.surface_readings;
             readings.push(record.object.id.clone());
         }
