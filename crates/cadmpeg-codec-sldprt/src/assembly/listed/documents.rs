@@ -57,10 +57,11 @@ struct Numbers {
 }
 
 impl Numbers {
-    fn take(&mut self) -> u32 {
+    /// The next number, `None` when the numbers run out.
+    fn take(&mut self) -> Option<u32> {
         let number = self.next;
-        self.next = number.saturating_add(1);
-        number
+        self.next = number.checked_add(1)?;
+        Some(number)
     }
 }
 
@@ -86,12 +87,15 @@ impl List<'_> {
         let Some(mut numbers) = numbers else {
             return Ok(None);
         };
-        match document {
-            Tag::Declaration(DOCUMENT_CLASS) => numbers.document = numbers.take(),
-            Tag::Class(class) if class == numbers.document => {}
-            _ => return Ok(None),
-        }
-        let number = numbers.take();
+        let class = match document {
+            Tag::Declaration(DOCUMENT_CLASS) => numbers.take(),
+            Tag::Class(class) => Some(class).filter(|class| *class == numbers.document),
+            _ => None,
+        };
+        let (Some(class), Some(number)) = (class, numbers.take()) else {
+            return Ok(None);
+        };
+        numbers.document = class;
         self.numbers = Some(numbers);
         self.at = after;
         let Some(path) = self.string()? else {
@@ -139,7 +143,7 @@ impl List<'_> {
         else {
             return Ok(None);
         };
-        match handle {
+        let class = match handle {
             Tag::Object(0) => {
                 self.at = after;
                 return Ok(Some(String::new()));
@@ -155,11 +159,14 @@ impl List<'_> {
                 )?;
                 return Ok(Some(string.clone()));
             }
-            Tag::Declaration(STRING_CLASS) => numbers.string = numbers.take(),
-            Tag::Class(class) if class == numbers.string => {}
-            Tag::Declaration(_) | Tag::Class(_) => return Ok(None),
-        }
-        let number = numbers.take();
+            Tag::Declaration(STRING_CLASS) => numbers.take(),
+            Tag::Class(class) => Some(class).filter(|class| *class == numbers.string),
+            Tag::Declaration(_) => None,
+        };
+        let (Some(class), Some(number)) = (class, numbers.take()) else {
+            return Ok(None);
+        };
+        numbers.string = class;
         let Some((string, end)) = text(self.ctx, self.payload, after)? else {
             return Ok(None);
         };

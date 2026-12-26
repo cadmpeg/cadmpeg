@@ -620,7 +620,7 @@ fn read_listed(
         configuration,
         manager: payloads.get(listed::MANAGER_SECTION).copied().flatten(),
         version,
-        virtual_sections,
+        virtual_components: virtual_sections,
     };
     let Some(mut native) = listed::read(ctx, sections)? else {
         return Ok(None);

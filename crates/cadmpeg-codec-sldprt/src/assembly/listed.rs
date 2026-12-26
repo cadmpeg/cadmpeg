@@ -55,7 +55,7 @@ pub(super) struct Sections<'a> {
     pub(super) manager: Option<&'a [u8]>,
     pub(super) version: u32,
     /// The sections of the virtual components (§11.5).
-    pub(super) virtual_sections: &'a BTreeMap<String, Option<String>>,
+    pub(super) virtual_components: &'a BTreeMap<String, Option<String>>,
 }
 
 /// Reads the components of the document. `None` when the configuration stream
@@ -95,7 +95,7 @@ pub(super) fn read(
         assembly: root.name,
         documents: documents.unwrap_or_default(),
         states,
-        virtual_sections: sections.virtual_sections,
+        virtual_sections: sections.virtual_components,
         external: BTreeMap::new(),
         local: BTreeMap::new(),
         claimed: BTreeSet::new(),
@@ -191,11 +191,11 @@ impl Project<'_> {
         };
         let model = |document: &str| format!("{document}\n{}", placed.configuration);
         let own = virtual_component(path, &self.assembly, self.virtual_sections);
-        if let Some(site) = own {
+        if let Some(own) = own {
             let model = model(&format!("document {number}"));
-            let definition = match (self.local.get(&number), site) {
+            let definition = match (self.local.get(&number), own) {
                 (Some(known), _) => Some(known.clone()),
-                (None, Some(site)) => {
+                (None, VirtualDocument::Held(site)) => {
                     let definition = NativeDefinition::tree_model(
                         &format!("document-{number}"),
                         document_stem(path),
@@ -210,7 +210,7 @@ impl Project<'_> {
                         id
                     })
                 }
-                (None, None) => None,
+                (None, VirtualDocument::Missing) => None,
             };
             return Ok((
                 definition.map_or_else(
@@ -321,9 +321,16 @@ fn is_instance_name(name: &str) -> bool {
     })
 }
 
-/// The section of the virtual component with the document `path`, `None`
-/// inside when no single section holds it. `None` for a document that is not
-/// one of a virtual component.
+/// Where the assembly document holds the document of a virtual component.
+enum VirtualDocument {
+    /// In the section with this name.
+    Held(String),
+    /// In no section, or in more than one.
+    Missing,
+}
+
+/// The virtual component with the document `path`. `None` for a document that
+/// is not one of a virtual component.
 ///
 /// The document of a virtual component is `<name>^<assembly>`. It stands in
 /// the folder of the assembly of that name below the folder of all virtual
@@ -332,7 +339,7 @@ fn virtual_component(
     path: &str,
     assembly: &str,
     sections: &BTreeMap<String, Option<String>>,
-) -> Option<Option<String>> {
+) -> Option<VirtualDocument> {
     let stem = document_stem(path)?;
     let mut folders = path.rsplit(['\\', '/']).skip(1);
     let holder = folders.next();
@@ -347,8 +354,14 @@ fn virtual_component(
                 .then(|| sections.get(&format!("{}-sldprt", name.to_ascii_lowercase())))
         })
     };
+    let held = |section: Option<&Option<String>>| {
+        section
+            .cloned()
+            .flatten()
+            .map_or(VirtualDocument::Missing, VirtualDocument::Held)
+    };
     if stands && stem.contains('^') {
-        return Some(holder.and_then(of).flatten().cloned().flatten());
+        return Some(held(holder.and_then(of).flatten()));
     }
-    of(assembly).flatten().cloned()
+    of(assembly).flatten().map(|section| held(Some(section)))
 }

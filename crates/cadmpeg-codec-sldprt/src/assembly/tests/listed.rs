@@ -269,7 +269,7 @@ impl Assembly {
         }
         match instance.document {
             Document::Listed(index) => {
-                put_reference(out, documents.get(index).copied().unwrap_or(0x7000), false)
+                put_reference(out, documents.get(index).copied().unwrap_or(0x7000), false);
             }
             Document::Null => out.extend([0, 0]),
             Document::Number(number) => out.extend(number.to_le_bytes()),
@@ -320,7 +320,7 @@ impl Assembly {
             out.extend([0x17, 0x81]);
             put_cstring(out, "Frame-1");
             out.extend([3, 0, 0, 1, 2, 3, 4]);
-            if id % 2 == 0 {
+            if id.is_multiple_of(2) {
                 put_cstring(out, "Default");
                 out.extend([0, 0, 0, 0, 0]);
             } else {
@@ -376,7 +376,7 @@ const COMMON: [&str; 2] = [
     "assembly.component-bom-unread",
 ];
 
-fn message(projection: &AssemblyProjection, code: &SldprtLossCode) -> String {
+fn message(projection: &AssemblyProjection, code: SldprtLossCode) -> String {
     let mut found = String::new();
     for loss in projection.losses() {
         if loss.code == code.kind() {
@@ -484,7 +484,7 @@ fn visibility_and_suppression_are_read_apart() {
         .collect::<Vec<_>>();
     let projection = document(&[PIN], &instances);
     assert_eq!(states(&projection), words.map(|(_, read)| read));
-    let unread = message(&projection, &SldprtLossCode::AssemblyComponentStateUnread);
+    let unread = message(&projection, SldprtLossCode::AssemblyComponentStateUnread);
     assert!(
         unread.contains(" 2 component(s): `Pin-4`, `Pin-5`."),
         "{unread}"
@@ -523,7 +523,7 @@ fn an_entry_that_is_stated_but_not_read_is_reported() {
     let stream = more.sections();
     let projection = project(&stream);
     assert_eq!(projection.occurrences().len(), 1);
-    let omitted = message(&projection, &SldprtLossCode::AssemblyPlacementUnresolved);
+    let omitted = message(&projection, SldprtLossCode::AssemblyPlacementUnresolved);
     assert!(omitted.contains("lists 2 more"), "{omitted}");
 
     let mut none = more;
@@ -544,7 +544,7 @@ fn a_component_with_unknown_bytes_before_its_placement_is_named() {
     sections[2].1 = assembly(&[PIN], &whole.instances[..2]).manager();
     let projection = project(&sections);
     assert_eq!(projection.occurrences().len(), 1);
-    let omitted = message(&projection, &SldprtLossCode::AssemblyPlacementUnresolved);
+    let omitted = message(&projection, SldprtLossCode::AssemblyPlacementUnresolved);
     assert!(omitted.starts_with("1 listed component(s)"), "{omitted}");
     assert!(omitted.contains("Pin-2"));
 }
@@ -581,10 +581,7 @@ fn a_document_reference_that_names_no_listed_document_is_reported() {
             ]
         );
         assert_eq!(states(&projection), [(Some(true), Some(false)); 2]);
-        let unread = message(
-            &projection,
-            &SldprtLossCode::AssemblyComponentDocumentUnread,
-        );
+        let unread = message(&projection, SldprtLossCode::AssemblyComponentDocumentUnread);
         assert!(
             unread.contains("Pin-2") && !unread.contains("Pin-1"),
             "{unread}"
@@ -644,7 +641,7 @@ fn paths_that_differ_only_in_case_are_one_document() {
         [Some(PIN.to_owned()), Some(PIN.to_owned())]
     );
     assert!(
-        message(&projection, &SldprtLossCode::AssemblyComponentsExternal)
+        message(&projection, SldprtLossCode::AssemblyComponentsExternal)
             .contains("1 external document(s)")
     );
 }
@@ -725,8 +722,8 @@ fn every_record_layout_gives_the_placement_and_the_configuration() {
                 let mut turned = at("Pin-2", 0.01, HIDDEN);
                 turned.rotation = Some(QUARTER_TURN);
                 let instances = [at("Pin-1", 0.003, SHOWN), turned].map(|instance| Instance {
-                    marks,
                     boxed,
+                    marks,
                     ..instance
                 });
                 let mut whole = assembly(&[PIN], &instances);
@@ -820,7 +817,7 @@ fn a_component_whose_state_names_it_elsewhere_does_not_pass_it_on() {
     sections[2].1 = manager;
     let projection = project(&sections);
     assert_eq!(states(&projection), [(None, None); 2]);
-    let unread = message(&projection, &SldprtLossCode::AssemblyComponentStateUnread);
+    let unread = message(&projection, SldprtLossCode::AssemblyComponentStateUnread);
     assert!(unread.contains("`Pin-1`, `Pin-2`"), "{unread}");
 }
 
@@ -899,8 +896,7 @@ fn the_bill_of_materials_exclusion_is_reported_as_unread() {
         .iter()
         .all(|occurrence| occurrence.excluded_from_bom.is_none()));
     assert!(
-        message(&projection, &SldprtLossCode::AssemblyComponentBomUnread)
-            .contains("2 component(s)")
+        message(&projection, SldprtLossCode::AssemblyComponentBomUnread).contains("2 component(s)")
     );
 }
 
@@ -960,7 +956,7 @@ fn a_stream_of_another_than_the_active_configuration_is_not_read() {
     let two = with(&[("Open", 0, true), ("Shut", 1, false)]);
     assert_eq!(two.occurrences().len(), 1);
     assert!(
-        message(&two, &SldprtLossCode::AssemblyConfigurationsNotTransferred).contains(": `Shut`.")
+        message(&two, SldprtLossCode::AssemblyConfigurationsNotTransferred).contains(": `Shut`.")
     );
 }
 
@@ -1023,7 +1019,7 @@ fn a_mirrored_component_without_an_instance_tree_states_its_operands() {
         panic!("one mirror: {:?}", projection.mirrors);
     };
     let FeatureOperation::MirrorComponents(operands) = &mirror.feature.definition.operation else {
-        panic!("a typed mirror: {:?}", mirror);
+        panic!("a typed mirror: {mirror:?}");
     };
     assert_eq!(operands.results.len(), 1);
     assert!(operands.results[0].orientation.is_some());
@@ -1105,7 +1101,7 @@ fn strings_that_do_not_decode_are_charged_until_the_session_refuses() {
     let (projection, charged) = retained(SCAN, || project(&entries));
     assert_eq!(projection.occurrences().len(), 1);
     assert!(
-        message(&projection, &SldprtLossCode::AssemblyPlacementUnresolved)
+        message(&projection, SldprtLossCode::AssemblyPlacementUnresolved)
             .contains("lists 299 more")
     );
     assert!(charged > 200 * 2000, "{charged}");
