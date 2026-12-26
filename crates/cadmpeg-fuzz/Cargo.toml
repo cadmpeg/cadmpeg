@@ -24,7 +24,7 @@ unreachable_pub = "forbid"
 [features]
 default = [
   "alibre", "solidedge", "ironcad", "f3d", "inventor", "freecad", "sldprt", "catia", "creo", "nx",
-  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "vwx", "xt",
+  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "xt", "3dxml",
 ]
 alibre = ["dep:cadmpeg-codec-alibre"]
 f3d = ["dep:cadmpeg-codec-f3d"]
@@ -46,7 +46,10 @@ step = ["dep:cadmpeg-codec-step"]
 solidcraft = ["dep:cadmpeg-codec-solidcraft"]
 shapr3d = ["dep:cadmpeg-codec-shapr3d"]
 vwx = ["dep:cadmpeg-codec-vwx"]
+skp = ["dep:cadmpeg-codec-skp"]
+prc = ["dep:cadmpeg-codec-prc"]
 xt = ["dep:cadmpeg-codec-xt"]
+3dxml = ["dep:cadmpeg-codec-3dxml"]
 
 [dependencies]
 libfuzzer-sys = "0.4"
@@ -76,7 +79,10 @@ cadmpeg-codec-step = { path = "../cadmpeg-codec-step", optional = true }
 cadmpeg-codec-solidcraft = { path = "../cadmpeg-codec-solidcraft", optional = true }
 cadmpeg-codec-shapr3d = { path = "../cadmpeg-codec-shapr3d", optional = true }
 cadmpeg-codec-vwx = { path = "../cadmpeg-codec-vwx", optional = true }
+cadmpeg-codec-skp = { path = "../cadmpeg-codec-skp", optional = true }
+cadmpeg-codec-prc = { path = "../cadmpeg-codec-prc", optional = true }
 cadmpeg-codec-xt = { path = "../cadmpeg-codec-xt", optional = true }
+cadmpeg-codec-3dxml = { path = "../cadmpeg-codec-3dxml", optional = true }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 flate2 = "1"
 crc32fast = "1"
@@ -913,6 +919,30 @@ test = false
 doc = false
 bench = false
 required-features = ["vwx"]
+
+[[bin]]
+name = "threedxml_codec"
+path = "fuzz_targets/threedxml_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["3dxml"]
+
+[[bin]]
+name = "skp_codec"
+path = "fuzz_targets/skp_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["skp"]
+
+[[bin]]
+name = "prc_codec"
+path = "fuzz_targets/prc_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["prc"]
 
 [[bin]]
 name = "xt_codec"

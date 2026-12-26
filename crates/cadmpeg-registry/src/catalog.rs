@@ -253,7 +253,10 @@ impl InputCatalog {
                             feature = "onshape",
                             feature = "solidcraft",
                             feature = "shapr3d",
-                            feature = "vwx"
+                            feature = "vwx",
+                            feature = "3dxml",
+                            feature = "skp",
+                            feature = "prc"
                         ))]
                         crate::descriptors::FormatKind::Native(native) => InputKind::Native {
                             native,
@@ -506,10 +509,13 @@ mod tests {
 
     #[cfg(any(
         feature = "edrawings",
+        feature = "prc",
         feature = "pvz",
         feature = "shapr3d",
+        feature = "skp",
         feature = "usd",
-        feature = "vwx"
+        feature = "vwx",
+        feature = "3dxml"
     ))]
     #[track_caller]
     fn registered_descriptor<'a>(
@@ -525,7 +531,12 @@ mod tests {
         descriptor
     }
 
-    #[cfg(any(feature = "edrawings", feature = "pvz", feature = "usd"))]
+    #[cfg(any(
+        feature = "edrawings",
+        feature = "pvz",
+        feature = "usd",
+        feature = "3dxml"
+    ))]
     #[track_caller]
     fn assert_detected_as(catalog: &InputCatalog, source: &[u8], format: &str) {
         let ResolvedSource::Native { codec, selection } =
@@ -575,6 +586,9 @@ mod tests {
         }
         if cfg!(feature = "shapr3d") {
             expected.push("shapr3d");
+        }
+        if cfg!(feature = "3dxml") {
+            expected.push("3dxml");
         }
         assert_eq!(
             tie.candidates()
@@ -648,6 +662,60 @@ mod tests {
         let descriptor = registered_descriptor(&catalog, "vwx", &["vwx"]);
         assert!(descriptor.codec().is_some());
         assert!(crate::Format::from_name("vwx")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "3dxml")]
+    #[test]
+    fn a_3dxml_source_resolves_to_the_read_only_3dxml_codec() {
+        use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "3dxml", &["3dxml"]);
+        assert!(crate::Format::from_name("3dxml")
+            .expect("registry loads")
+            .is_none());
+
+        let package = archive(&[
+            RawEntry::stored(
+                "Manifest.xml",
+                b"<?xml version=\"1.0\"?><Manifest><Root>Part.3dxml</Root></Manifest>",
+            ),
+            RawEntry::stored(
+                "Part.3dxml",
+                b"<Model_3dxml xmlns=\"http://www.3ds.com/xsd/3DXML\"/>",
+            ),
+        ]);
+        assert_detected_as(&catalog, &package, "3dxml");
+        assert_detected_as(
+            &catalog,
+            b"<?xml version=\"1.0\"?><Model_3dxml xmlns=\"http://www.3ds.com/xsd/3DXML\"/>",
+            "3dxml",
+        );
+    }
+
+    #[cfg(feature = "skp")]
+    #[test]
+    fn skp_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "skp", &["skp", "skb"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("skp")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::from_name("sketchup")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "prc")]
+    #[test]
+    fn prc_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "prc", &["prc", "pdf"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("prc")
             .expect("registry loads")
             .is_none());
     }

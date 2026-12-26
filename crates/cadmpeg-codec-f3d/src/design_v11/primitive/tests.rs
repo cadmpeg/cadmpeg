@@ -417,3 +417,46 @@ fn a_placed_primitive_whose_frame_is_left_handed_loses_its_frame() {
         assert_eq!(names(reference(&placement.inputs[0])), [44]);
     }
 }
+
+#[test]
+fn a_torus_beside_its_measured_circle_charges_the_parameter_of_that_circle() {
+    use crate::design_v11::body::tests::place_last_parameter;
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::design::units::{Quantity, ValueKind};
+
+    for (position, major, unbound) in [
+        (DesignTorusPosition::OnCenter, 40.0, false),
+        (DesignTorusPosition::Outside, 50.0, true),
+        (DesignTorusPosition::Inside, 30.0, true),
+    ] {
+        let mut scope = scope(DesignFeatureKind::TorusPrimitive);
+        if let DesignScopePayloadMut::TorusPrimitive(slot) = scope.payload_mut() {
+            *slot = Some(torus(position));
+        }
+        let mut document = Document::new([scope]).parameter(
+            "MajorDiameter",
+            ValueKind::Quantity(Quantity::LENGTH),
+            ParameterValue::Number(crate::test_support::real(40.0)),
+        );
+        document.records.design_placement_constructions = vec![placement()];
+        let id = document.parameters[0].id.clone();
+        let stated = place_last_parameter(document, 41, 4.0).stated();
+        assert_eq!(
+            stated
+                .losses
+                .iter()
+                .filter(|loss| { loss.code == F3dLossCode::FeatureParameterValueUnbound.kind() })
+                .count(),
+            usize::from(unbound)
+        );
+        let expected = if unbound {
+            diameter(major)
+        } else {
+            Some(RadialDimension::Diameter(Dimension::Parameter(id)))
+        };
+        let PrimitiveShape::Torus { radii, .. } = &primitive(&stated).shape else {
+            panic!("expected a torus")
+        };
+        assert_eq!(radii, &[expected, diameter(10.0)]);
+    }
+}

@@ -34,7 +34,10 @@ default = [
   "solidcraft",
   "shapr3d",
   "vwx",
+  "skp",
+  "prc",
   "xt",
+  "3dxml",
 ]
 fcstd = ["dep:cadmpeg-codec-freecad"]
 f3d = ["dep:cadmpeg-codec-f3d"]
@@ -57,7 +60,10 @@ usd = ["dep:cadmpeg-codec-usd"]
 solidcraft = ["dep:cadmpeg-codec-solidcraft"]
 shapr3d = ["dep:cadmpeg-codec-shapr3d"]
 vwx = ["dep:cadmpeg-codec-vwx"]
+skp = ["dep:cadmpeg-codec-skp"]
+prc = ["dep:cadmpeg-codec-prc"]
 xt = ["dep:cadmpeg-codec-xt"]
+3dxml = ["dep:cadmpeg-codec-3dxml"]
 
 [dependencies]
 cadmpeg-core.workspace = true
@@ -86,7 +92,10 @@ cadmpeg-codec-usd = { workspace = true, optional = true }
 cadmpeg-codec-solidcraft = { workspace = true, optional = true }
 cadmpeg-codec-shapr3d = { workspace = true, optional = true }
 cadmpeg-codec-vwx = { workspace = true, optional = true }
+cadmpeg-codec-skp = { workspace = true, optional = true }
+cadmpeg-codec-prc = { workspace = true, optional = true }
 cadmpeg-codec-xt = { workspace = true, optional = true }
+cadmpeg-codec-3dxml = { workspace = true, optional = true }
 serde.workspace = true
 thiserror.workspace = true
 # The dialect registries are embedded with `include_str!` and parsed on first

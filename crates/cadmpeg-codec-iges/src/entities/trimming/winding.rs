@@ -1167,6 +1167,19 @@ fn invert_model_points_on_surface(
     }
 }
 
+/// The support parameters of points along a model curve, or `None` where one
+/// lies farther from the support than its fit tolerance.
+pub(super) fn model_curve_on_support(
+    (geometry, range): (&CurveGeometry, [f64; 2]),
+    support: &TrimmedSupport<'_, '_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Vec<[f64; 2]>>, CodecError> {
+    let Some(points) = model_curve_points(geometry, range, true, ctx)? else {
+        return Ok(None);
+    };
+    Ok(invert_model_points_on_surface(&points, support, ctx)?.map(|image| image.points))
+}
+
 fn unwrap_recovered_uv(
     raw_uvs: Vec<[f64; 2]>,
     closed_axes: [Option<f64>; 2],
