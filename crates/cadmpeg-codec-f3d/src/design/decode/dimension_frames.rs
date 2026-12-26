@@ -1859,6 +1859,39 @@ fn registered_dimension_frames(
         .collect())
 }
 
+pub(crate) fn unread_dimension_frames(
+    scan: &ContainerScan,
+    read: &HashSet<(&str, u64)>,
+) -> Result<BTreeMap<String, Vec<u64>>, CodecError> {
+    let mut unread = BTreeMap::<String, Vec<u64>>::new();
+    for entry in scan
+        .entries
+        .iter()
+        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
+    {
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
+        let frames = registered_dimension_frames(scan, &entry.name)?;
+        if frames.is_empty() {
+            continue;
+        }
+        let bytes = scan.entry_bytes(&entry.name)?;
+        for (start, _) in frames {
+            let offset = u64_from_index(start);
+            if has_dimension_frame_head(bytes, start) && !read.contains(&(stream.as_str(), offset))
+            {
+                unread.entry(stream.clone()).or_default().push(offset);
+            }
+        }
+    }
+    Ok(unread)
+}
+
+fn has_dimension_frame_head(bytes: &[u8], start: usize) -> bool {
+    bytes.get(start + 11..start + 19) == Some(&[0; 8])
+        && bytes.get(start + 19) == Some(&1)
+        && View::u32_le_at(bytes, start + 20).is_some_and(|count| (1..=64).contains(&count))
+}
+
 pub(super) fn annotation_property_block(
     bytes: &[u8],
     at: usize,

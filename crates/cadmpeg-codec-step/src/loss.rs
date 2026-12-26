@@ -102,6 +102,9 @@ pub(crate) enum StepLossCode {
     OccurrenceNoLocalProduct,
     OccurrencePlacementNotRigid,
     BodyNonRigidTransform,
+    /// A scale or a reflection was written as a transformation operator, which
+    /// some readers do not apply.
+    PlacementOperator,
     HiddenBodyVisibilityUnsupported,
     HiddenAppearanceVisibilityUnsupported,
     HiddenPresentationLayerVisibilityUnsupported,
@@ -199,6 +202,7 @@ pub(crate) enum StepLossCode {
     FaceOmittedUnclassifiedLoop,
     FaceNoWritableBounds,
     FaceNormalNotWritten,
+    RevolvedSphereUnresolved,
     FaceIncompleteBounds,
     FaceZeroAreaOmitted,
     FaceImplicitOuterBoundUnwritable,
@@ -363,6 +367,7 @@ impl StepLossCode {
             Self::OccurrenceNoLocalProduct => "occurrence.no-local-product",
             Self::OccurrencePlacementNotRigid => "occurrence.placement-not-rigid",
             Self::BodyNonRigidTransform => "body.non-rigid-transform",
+            Self::PlacementOperator => "placement.transformation-operator",
             Self::HiddenBodyVisibilityUnsupported => "body.hidden-visibility-unsupported",
             Self::HiddenAppearanceVisibilityUnsupported => {
                 "presentation.hidden-appearance-visibility-unsupported"
@@ -466,6 +471,7 @@ impl StepLossCode {
             Self::FaceOmittedOuterLoop => "topology.face-omitted-outer-loop",
             Self::FaceOmittedInnerLoop => "topology.face-omitted-inner-loop",
             Self::FaceOmittedUnclassifiedLoop => "topology.face-omitted-unclassified-loop",
+            Self::RevolvedSphereUnresolved => "geometry.revolved-sphere-unresolved",
             Self::FaceNoWritableBounds => "topology.face-no-writable-bounds",
             Self::FaceNormalNotWritten => "topology.face-normal-not-written",
             Self::FaceIncompleteBounds => "topology.face-incomplete-bounds",
@@ -591,7 +597,8 @@ impl StepLossCode {
             | Self::ProceduralSampledToBspline
             | Self::NonManifoldEdgeSplit
             | Self::GeometryConstructionCarrierNotWritten
-            | Self::OccurrencePlacementInferred => Severity::Info,
+            | Self::OccurrencePlacementInferred
+            | Self::PlacementOperator => Severity::Info,
             _ => Severity::Warning,
         }
     }
@@ -753,6 +760,7 @@ impl StepLossCode {
             | Self::LengthUnitContradicted
             | Self::OccurrencePlacementInferred
             | Self::TorusSheetUnresolved
+            | Self::RevolvedSphereUnresolved
             | Self::TorusSheetAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::CsgDesignUnscoped
             | Self::ParsePresentationLiteralUnrepresentable
@@ -769,9 +777,9 @@ impl StepLossCode {
             Self::EdgePcurveAgreementSampled | Self::EdgePcurveSampledToBspline => {
                 LossTaxonomy::GeometryAgreementSampled
             }
-            Self::OccurrencePlacementNotRigid | Self::BodyNonRigidTransform => {
-                LossTaxonomy::BodyTransformNotApplied
-            }
+            Self::OccurrencePlacementNotRigid
+            | Self::BodyNonRigidTransform
+            | Self::PlacementOperator => LossTaxonomy::BodyTransformNotApplied,
             Self::TessellationRequiresAp242
             | Self::TessellationInvalidCardinality
             | Self::TessellationRowInvalid
@@ -954,6 +962,7 @@ mod tests {
                 "occurrence.no-local-product",
                 "occurrence.placement-not-rigid",
                 "body.non-rigid-transform",
+                "placement.transformation-operator",
                 "body.hidden-visibility-unsupported",
                 "presentation.hidden-appearance-visibility-unsupported",
                 "presentation.hidden-layer-visibility-unsupported",
@@ -1049,6 +1058,7 @@ mod tests {
                 "topology.face-omitted-unclassified-loop",
                 "topology.face-no-writable-bounds",
                 "topology.face-normal-not-written",
+                "geometry.revolved-sphere-unresolved",
                 "topology.face-incomplete-bounds",
                 "topology.face-zero-area-omitted",
                 "topology.face-implicit-outer-bound-unwritable",

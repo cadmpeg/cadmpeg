@@ -2,7 +2,6 @@
 //! Bind the tools of a `Combine` that belong to another component than its
 //! target.
 
-use super::binding_histories::BindingHistories;
 use super::body_recipe_operands::{
     bind_body_recipe_operand_history_candidates, body_link_length_assumed, recipe_identity,
     recipes_by_id, LastBodyLinks,
@@ -34,10 +33,7 @@ pub(crate) fn bind_body_operands(
 ) -> Vec<(usize, LossNote)> {
     let mut losses = inferred_history_losses(operands, recipes, scopes, histories);
     losses.extend(bind_body_recipe_operand_history_candidates(
-        operands,
-        recipes,
-        scopes,
-        BindingHistories::Shared(histories),
+        operands, recipes, scopes, histories,
     ));
     bind_combine_tools(
         operands,

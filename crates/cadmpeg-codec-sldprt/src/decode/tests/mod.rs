@@ -40,6 +40,175 @@ mod vertex_loop;
 mod wide_pointers;
 mod zero_offset;
 
+/// A compound file of four streams, each `wrapped`.
+fn make_four_stream_compound(wrapped: &[u8]) -> Vec<u8> {
+    const NO_STREAM: u32 = 0xffff_ffff;
+    const END: u32 = 0xffff_fffe;
+    const FAT: u32 = 0xffff_fffd;
+    const SECTOR: usize = 512;
+    const SECTORS_PER_STREAM: usize = 8; // 4096 bytes >= mini-stream cutoff
+
+    let stream_start = [3_usize, 11, 19, 27];
+    let total_sectors = 3 + 4 * SECTORS_PER_STREAM;
+    let mut file = vec![0_u8; SECTOR * (1 + total_sectors)];
+    set_fields(
+        &mut file,
+        "d0 cf 11 e0 a1 b1 1a e1 @24 u16:0x003e u16:3 u16:0xfffe u16:9 u16:6",
+    );
+    file[44..48].copy_from_slice(&1_u32.to_le_bytes());
+    file[48..52].copy_from_slice(&1_u32.to_le_bytes());
+    file[56..60].copy_from_slice(&4096_u32.to_le_bytes());
+    file[60..64].copy_from_slice(&END.to_le_bytes());
+    file[68..72].copy_from_slice(&END.to_le_bytes());
+    for index in 0..109 {
+        let offset = 76 + index * 4;
+        file[offset..offset + 4].copy_from_slice(&NO_STREAM.to_le_bytes());
+    }
+    file[76..80].copy_from_slice(&0_u32.to_le_bytes());
+
+    let write_fat_u32 = |buf: &mut [u8], sector_idx: usize, val: u32| {
+        let off = SECTOR + sector_idx * 4;
+        buf[off..off + 4].copy_from_slice(&val.to_le_bytes());
+    };
+    for idx in 0..(SECTOR / 4) {
+        write_fat_u32(&mut file, idx, NO_STREAM);
+    }
+    write_fat_u32(&mut file, 0, FAT);
+    write_fat_u32(&mut file, 1, 2);
+    write_fat_u32(&mut file, 2, END);
+    for &start in &stream_start {
+        for step in 0..(SECTORS_PER_STREAM - 1) {
+            write_fat_u32(
+                &mut file,
+                start + step,
+                u32::try_from(start + step + 1).unwrap(),
+            );
+        }
+        write_fat_u32(&mut file, start + SECTORS_PER_STREAM - 1, END);
+    }
+
+    let write_dir_entry = |buf: &mut [u8],
+                           slot: usize,
+                           name: &str,
+                           kind: u8,
+                           left: u32,
+                           right: u32,
+                           child: u32,
+                           start: u32,
+                           size: u32| {
+        let sector_off = if slot < 4 { SECTOR * 2 } else { SECTOR * 3 };
+        let base = sector_off + (slot % 4) * 128;
+        let entry = &mut buf[base..base + 128];
+        let utf16: Vec<u16> = name.encode_utf16().collect();
+        for (i, unit) in utf16.iter().enumerate() {
+            entry[i * 2..i * 2 + 2].copy_from_slice(&unit.to_le_bytes());
+        }
+        entry[64..66].copy_from_slice(&(u16::try_from(utf16.len() + 1).unwrap() * 2).to_le_bytes());
+        entry[66] = kind;
+        entry[67] = 1;
+        entry[68..72].copy_from_slice(&left.to_le_bytes());
+        entry[72..76].copy_from_slice(&right.to_le_bytes());
+        entry[76..80].copy_from_slice(&child.to_le_bytes());
+        entry[116..120].copy_from_slice(&start.to_le_bytes());
+        entry[120..124].copy_from_slice(&size.to_le_bytes());
+    };
+    for slot in 0..8 {
+        let sector_off = if slot < 4 { SECTOR * 2 } else { SECTOR * 3 };
+        let base = sector_off + (slot % 4) * 128;
+        file[base + 68..base + 80].fill(0xff);
+    }
+    write_dir_entry(
+        &mut file,
+        0,
+        "Root Entry",
+        5,
+        NO_STREAM,
+        NO_STREAM,
+        1,
+        END,
+        0,
+    );
+    write_dir_entry(&mut file, 1, "ContentsB", 2, 2, 3, NO_STREAM, 3, 4096);
+    write_dir_entry(
+        &mut file,
+        2,
+        "ContentsA",
+        2,
+        NO_STREAM,
+        NO_STREAM,
+        NO_STREAM,
+        11,
+        4096,
+    );
+    write_dir_entry(
+        &mut file,
+        3,
+        "ContentsC",
+        2,
+        NO_STREAM,
+        4,
+        NO_STREAM,
+        19,
+        4096,
+    );
+    write_dir_entry(
+        &mut file,
+        4,
+        "ContentsD",
+        2,
+        NO_STREAM,
+        NO_STREAM,
+        NO_STREAM,
+        27,
+        4096,
+    );
+
+    for &start in &stream_start {
+        let off = SECTOR * (1 + start);
+        file[off..off + wrapped.len()].copy_from_slice(wrapped);
+    }
+    file
+}
+
+#[test]
+fn a_wrapper_with_an_unreadable_later_frame_is_given_up_by_every_worker_count() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use std::io::Write as _;
+    let partition = crate::test_support::parasolid::parasolid_with_body(
+        "partition body",
+        "SCH_SW_33103_11000",
+        &crate::test_support::parasolid::triangle_body(),
+    );
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(&partition).unwrap();
+    let member = encoder.finish().unwrap();
+    let mut wrapped = crate::container::WRAPPED_PAYLOAD_MAGIC.to_vec();
+    wrapped.extend_from_slice(&u32::try_from(partition.len()).unwrap().to_le_bytes());
+    wrapped.extend_from_slice(&u32::try_from(member.len()).unwrap().to_le_bytes());
+    wrapped.extend_from_slice(&member);
+    wrapped.extend_from_slice(&4_u32.to_le_bytes());
+    wrapped.extend_from_slice(&4_u32.to_le_bytes());
+    wrapped.extend_from_slice(&[0xff; 4]);
+    assert!(wrapped.len() <= 4096);
+    let source = make_four_stream_compound(&wrapped);
+    for workers in [1, 4] {
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
+        let scan = crate::container::scan_with_workers(&ctx, root, workers).unwrap();
+        assert_eq!(scan.compound_streams.len(), 4);
+        for stream in &scan.compound_streams {
+            assert_eq!(stream.decoded_payload, None);
+            assert!(stream.ps_streams.is_empty());
+        }
+        assert_eq!(scan.given_up.len(), 4);
+        assert!(scan
+            .given_up
+            .iter()
+            .all(|part| part.kind() == crate::container::WRAPPED_MEMBER_PART));
+    }
+}
+
 #[test]
 fn parallel_container_and_display_match_serial() {
     use std::collections::BTreeSet;
@@ -50,136 +219,6 @@ fn parallel_container_and_display_match_serial() {
     use cadmpeg_core::parallelism::Schedule;
     use cadmpeg_ir::annotations::Annotations;
     use cadmpeg_ir::CadIr;
-
-    fn make_four_stream_compound(wrapped: &[u8]) -> Vec<u8> {
-        const NO_STREAM: u32 = 0xffff_ffff;
-        const END: u32 = 0xffff_fffe;
-        const FAT: u32 = 0xffff_fffd;
-        const SECTOR: usize = 512;
-        const SECTORS_PER_STREAM: usize = 8; // 4096 bytes >= mini-stream cutoff
-
-        let stream_start = [3_usize, 11, 19, 27];
-        let total_sectors = 3 + 4 * SECTORS_PER_STREAM;
-        let mut file = vec![0_u8; SECTOR * (1 + total_sectors)];
-        set_fields(
-            &mut file,
-            "d0 cf 11 e0 a1 b1 1a e1 @24 u16:0x003e u16:3 u16:0xfffe u16:9 u16:6",
-        );
-        file[44..48].copy_from_slice(&1_u32.to_le_bytes());
-        file[48..52].copy_from_slice(&1_u32.to_le_bytes());
-        file[56..60].copy_from_slice(&4096_u32.to_le_bytes());
-        file[60..64].copy_from_slice(&END.to_le_bytes());
-        file[68..72].copy_from_slice(&END.to_le_bytes());
-        for index in 0..109 {
-            let offset = 76 + index * 4;
-            file[offset..offset + 4].copy_from_slice(&NO_STREAM.to_le_bytes());
-        }
-        file[76..80].copy_from_slice(&0_u32.to_le_bytes());
-
-        let write_fat_u32 = |buf: &mut [u8], sector_idx: usize, val: u32| {
-            let off = SECTOR + sector_idx * 4;
-            buf[off..off + 4].copy_from_slice(&val.to_le_bytes());
-        };
-        for idx in 0..(SECTOR / 4) {
-            write_fat_u32(&mut file, idx, NO_STREAM);
-        }
-        write_fat_u32(&mut file, 0, FAT);
-        write_fat_u32(&mut file, 1, 2);
-        write_fat_u32(&mut file, 2, END);
-        for &start in &stream_start {
-            for step in 0..(SECTORS_PER_STREAM - 1) {
-                write_fat_u32(
-                    &mut file,
-                    start + step,
-                    u32::try_from(start + step + 1).unwrap(),
-                );
-            }
-            write_fat_u32(&mut file, start + SECTORS_PER_STREAM - 1, END);
-        }
-
-        let write_dir_entry = |buf: &mut [u8],
-                               slot: usize,
-                               name: &str,
-                               kind: u8,
-                               left: u32,
-                               right: u32,
-                               child: u32,
-                               start: u32,
-                               size: u32| {
-            let sector_off = if slot < 4 { SECTOR * 2 } else { SECTOR * 3 };
-            let base = sector_off + (slot % 4) * 128;
-            let entry = &mut buf[base..base + 128];
-            let utf16: Vec<u16> = name.encode_utf16().collect();
-            for (i, unit) in utf16.iter().enumerate() {
-                entry[i * 2..i * 2 + 2].copy_from_slice(&unit.to_le_bytes());
-            }
-            entry[64..66]
-                .copy_from_slice(&(u16::try_from(utf16.len() + 1).unwrap() * 2).to_le_bytes());
-            entry[66] = kind;
-            entry[67] = 1;
-            entry[68..72].copy_from_slice(&left.to_le_bytes());
-            entry[72..76].copy_from_slice(&right.to_le_bytes());
-            entry[76..80].copy_from_slice(&child.to_le_bytes());
-            entry[116..120].copy_from_slice(&start.to_le_bytes());
-            entry[120..124].copy_from_slice(&size.to_le_bytes());
-        };
-        for slot in 0..8 {
-            let sector_off = if slot < 4 { SECTOR * 2 } else { SECTOR * 3 };
-            let base = sector_off + (slot % 4) * 128;
-            file[base + 68..base + 80].fill(0xff);
-        }
-        write_dir_entry(
-            &mut file,
-            0,
-            "Root Entry",
-            5,
-            NO_STREAM,
-            NO_STREAM,
-            1,
-            END,
-            0,
-        );
-        write_dir_entry(&mut file, 1, "ContentsB", 2, 2, 3, NO_STREAM, 3, 4096);
-        write_dir_entry(
-            &mut file,
-            2,
-            "ContentsA",
-            2,
-            NO_STREAM,
-            NO_STREAM,
-            NO_STREAM,
-            11,
-            4096,
-        );
-        write_dir_entry(
-            &mut file,
-            3,
-            "ContentsC",
-            2,
-            NO_STREAM,
-            4,
-            NO_STREAM,
-            19,
-            4096,
-        );
-        write_dir_entry(
-            &mut file,
-            4,
-            "ContentsD",
-            2,
-            NO_STREAM,
-            NO_STREAM,
-            NO_STREAM,
-            27,
-            4096,
-        );
-
-        for &start in &stream_start {
-            let off = SECTOR * (1 + start);
-            file[off..off + wrapped.len()].copy_from_slice(wrapped);
-        }
-        file
-    }
 
     let display_face = crate::test_support::tessellation::display_list_payload();
     let mut sixty_four_faces = Vec::with_capacity(display_face.len() * 64);

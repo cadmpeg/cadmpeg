@@ -6,8 +6,10 @@
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
-use cadmpeg_ir::design::construction::{Relation, ScalarDimension};
+use cadmpeg_ir::design::construction::{Relation, ScalarDimension, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::decode::curve_point_solved;
 use cadmpeg_ir::eval::{curve_tangent_solved, finite_or_refusal};
@@ -19,7 +21,7 @@ use cadmpeg_ir::topology::{Edge, Face, Point, Sense, Vertex};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, Tolerances};
 
-use super::sketches::{support_links, Attached, Scope};
+use super::sketches::{support_links, Attached, Scope, Targets};
 use super::Source;
 use crate::attachment::map_mode_name;
 use crate::design::resolve::index_occurrences;
@@ -27,11 +29,12 @@ use crate::design::stored::StoredValue;
 use crate::native::PropertyRecord;
 use crate::topology_transfer::TopologyOccurrence;
 
+const TWO_POINT_LINE: &str = "TwoPointLine";
 const NORMAL_TO_EDGE: &str = "NormalToEdge";
 const TANGENT_PLANE: &str = "TangentPlane";
 
 pub(super) fn needs_geometry(mode: &str) -> bool {
-    matches!(mode, NORMAL_TO_EDGE | TANGENT_PLANE)
+    matches!(mode, NORMAL_TO_EDGE | TANGENT_PLANE | TWO_POINT_LINE)
 }
 
 pub(super) struct AttachedGeometry<'a> {
@@ -48,6 +51,7 @@ pub(super) struct AttachedGeometry<'a> {
 
 pub(super) struct ProvenRole {
     pub(super) reference: usize,
+    pub(super) subject: Subject,
     pub(super) relation: Relation,
     pub(super) value: Option<ScalarDimension>,
     pub(super) reversed: Option<bool>,
@@ -291,6 +295,103 @@ impl<'a> AttachedGeometry<'a> {
         })
     }
 
+    fn vertex(&self, shape: &StoredShape<'_>, name: &str) -> Result<Point3, &'static str> {
+        self.id(&shape.property.id, "Vertex", name)
+            .and_then(|id| self.vertices.get(id))
+            .and_then(|vertex| self.points.get(vertex.point.as_str()))
+            .and_then(|point| shape.point(point.position().get()))
+            .ok_or("the decoder reads no placed vertex of that name")
+    }
+
+    fn straight_edge(
+        &self,
+        shape: &StoredShape<'_>,
+        name: &str,
+    ) -> Result<AttachedFrame, &'static str> {
+        let edge = self
+            .id(&shape.property.id, "Edge", name)
+            .and_then(|id| self.edges.get(id))
+            .ok_or("the decoder reads no stored edge of that name")?;
+        let curve = edge
+            .curve()
+            .and_then(|id| self.curves.get(id.as_str()))
+            .and_then(|curve| curve.geometry.solved()?.flattened())
+            .ok_or("the picked edge has no curve that the decoder reads")?;
+        let SolvedCurveGeometry::Line(line) = curve.as_ref() else {
+            return Err("the picked edge is not straight");
+        };
+        Ok(AttachedFrame {
+            origin: shape
+                .point(line.origin().get())
+                .ok_or("the picked edge has no finite place")?,
+            normal: shape
+                .vector(*line.direction().as_raw())
+                .ok_or("the picked edge has no finite direction")?,
+        })
+    }
+
+    fn two_point_line(
+        &self,
+        scope: &Scope<'_>,
+        targets: &Targets,
+        links: &[(String, Vec<String>)],
+        frame: &AttachedFrame,
+        subject: Subject,
+    ) -> Result<Vec<ProvenRole>, &'static str> {
+        let shape = |owner: &str| -> Result<StoredShape<'_>, &'static str> {
+            let mut shape = stored_shape(scope, owner)?;
+            shape.placement = owner_transform(scope, targets.container(owner))?
+                .compose(shape.placement)
+                .ok()
+                .ok_or("a reference has no finite place in its owner's frame")?;
+            Ok(shape)
+        };
+        let line = match links {
+            [(owner, names)] => match names.as_slice() {
+                [] => whole_line(scope, targets, owner)?,
+                [name] => self.straight_edge(&shape(owner)?, name)?,
+                _ => return Err("its reference is not one straight edge"),
+            },
+            [(first_owner, first_names), (second_owner, second_names)] => {
+                let ([first], [second]) = (first_names.as_slice(), second_names.as_slice()) else {
+                    return Err("its references are not two vertices");
+                };
+                let first = self.vertex(&shape(first_owner)?, first)?;
+                let second = self.vertex(&shape(second_owner)?, second)?;
+                if self.is_same_point(first, second) {
+                    return Err(
+                        "the picked vertices do not define a line within the document tolerance",
+                    );
+                }
+                AttachedFrame {
+                    origin: first,
+                    normal: second
+                        .vector_from(first)
+                        .unit()
+                        .ok_or("the picked vertices have no finite direction")?,
+                }
+            }
+            _ => return Err("its references are not one line or two vertices"),
+        };
+        if !self.is_same_line(line.normal, frame.normal) {
+            return Err("the Z axis of its frame is not along the picked line");
+        }
+        let away = frame.origin.vector_from(line.origin);
+        let distance = away.cross(line.normal).norm();
+        if !distance.is_finite() || distance > self.tolerances.linear.get() {
+            return Err("the Z axis of its frame does not lie on the picked line");
+        }
+        Ok((0..links.len())
+            .map(|reference| ProvenRole {
+                reference,
+                subject,
+                relation: Relation::Coincident,
+                value: None,
+                reversed: None,
+            })
+            .collect())
+    }
+
     fn normal_to_edge(
         &self,
         shape: &StoredShape<'_>,
@@ -392,16 +493,15 @@ fn stored_float(property: &PropertyRecord) -> Option<FiniteReal> {
 
 pub(super) fn roles(
     scope: &Scope<'_>,
+    targets: &Targets,
     attached: &Attached<'_>,
     links: &[(String, Vec<String>)],
     mode: &str,
 ) -> Result<Vec<ProvenRole>, &'static str> {
     let object = attached.object.ok_or("it has no stored object")?;
     if scope.by_object.get(object).is_some_and(|record| {
-        matches!(
-            record.type_name.as_str(),
-            "PartDesign::Line" | "PartDesign::Point"
-        )
+        record.type_name == "PartDesign::Point"
+            || (record.type_name == "PartDesign::Line" && mode != TWO_POINT_LINE)
     }) {
         return Err("the object is not a plane");
     }
@@ -423,6 +523,32 @@ pub(super) fn roles(
             AttachedFrame::of(placement, offset, flipped)
         })
         .ok_or("its stored frame is not readable")?;
+    if mode == TWO_POINT_LINE {
+        // The line is the Z axis of the attached frame, so it is normal to the frame's XY plane.
+        let subject = match scope
+            .by_object
+            .get(object)
+            .map(|record| record.type_name.as_str())
+        {
+            Some("PartDesign::Line") => Subject::Whole,
+            Some("PartDesign::Plane") => {
+                return Err("a datum plane states no role for the line of its Z axis")
+            }
+            _ => Subject::ZAxis,
+        };
+        let owner = owner_transform(scope, targets.container(object))?;
+        let frame = AttachedFrame {
+            origin: owner
+                .apply_point(frame.origin)
+                .map(FinitePoint3::get)
+                .ok_or("its frame has no finite place in its owner's frame")?,
+            normal: owner
+                .apply_vector(frame.normal)
+                .map(FiniteVector3::get)
+                .ok_or("its frame has no finite direction in its owner's frame")?,
+        };
+        return geometry.two_point_line(scope, targets, links, &frame, subject);
+    }
     let named = links
         .iter()
         .map(|(object, subelements)| match subelements.as_slice() {
@@ -463,12 +589,14 @@ pub(super) fn roles(
             Ok(vec![
                 ProvenRole {
                     reference: 0,
+                    subject: Subject::Whole,
                     relation: Relation::AtParameter,
                     value: Some(value),
                     reversed: Some(false),
                 },
                 ProvenRole {
                     reference: 0,
+                    subject: Subject::Whole,
                     relation: Relation::Perpendicular,
                     value: None,
                     reversed: Some(against),
@@ -485,12 +613,14 @@ pub(super) fn roles(
             Ok(vec![
                 ProvenRole {
                     reference: 0,
+                    subject: Subject::Whole,
                     relation: Relation::Tangent,
                     value: None,
                     reversed: Some(against),
                 },
                 ProvenRole {
                     reference: 1,
+                    subject: Subject::Whole,
                     relation: Relation::Coincident,
                     value: None,
                     reversed: None,
@@ -500,4 +630,65 @@ pub(super) fn roles(
         (TANGENT_PLANE, _) => Err("its references are not a face and a vertex"),
         _ => Err("no stored file shows the roles of the mode"),
     }
+}
+
+fn owner_transform(
+    scope: &Scope<'_>,
+    container: Option<&ContainerId>,
+) -> Result<Transform, &'static str> {
+    let Some(container) = container else {
+        return Ok(Transform::identity());
+    };
+    let body = scope
+        .bodies
+        .iter()
+        .find_map(|(body, id)| (id == container).then_some(*body))
+        .ok_or("the decoder cannot place the owner of a reference")?;
+    stored_transform(scope, body, "Placement")
+        .ok_or("the placement of the owner of a reference is not readable")
+}
+
+fn whole_line(
+    scope: &Scope<'_>,
+    targets: &Targets,
+    object: &str,
+) -> Result<AttachedFrame, &'static str> {
+    let (placement, direction) = match targets.origin(object) {
+        Some(PickTarget::Principal { entity, container }) => {
+            let direction = match entity {
+                PrincipalEntity::XAxis => Vector3::new(1.0, 0.0, 0.0),
+                PrincipalEntity::YAxis => Vector3::new(0.0, 1.0, 0.0),
+                PrincipalEntity::ZAxis => Vector3::new(0.0, 0.0, 1.0),
+                _ => return Err("the whole origin reference is not an axis"),
+            };
+            (owner_transform(scope, container.as_ref())?, direction)
+        }
+        _ if scope
+            .by_object
+            .get(object)
+            .is_some_and(|record| record.type_name == "PartDesign::Line") =>
+        {
+            if scope.source.property(object, "Placement").is_none() {
+                return Err("the picked datum line stores no frame");
+            }
+            let local = stored_transform(scope, object, "Placement")
+                .ok_or("the picked datum line has no readable placement")?;
+            let placement = owner_transform(scope, targets.container(object))?
+                .compose(local)
+                .ok()
+                .ok_or("the picked datum line has no finite place")?;
+            (placement, Vector3::new(0.0, 0.0, 1.0))
+        }
+        _ => return Err("the whole reference is not an origin axis or a datum line"),
+    };
+    Ok(AttachedFrame {
+        origin: placement
+            .apply_point(Point3::new(0.0, 0.0, 0.0))
+            .map(FinitePoint3::get)
+            .ok_or("the picked line has no finite place")?,
+        normal: placement
+            .apply_vector(direction)
+            .map(FiniteVector3::get)
+            .ok_or("the picked line has no finite direction")?,
+    })
 }

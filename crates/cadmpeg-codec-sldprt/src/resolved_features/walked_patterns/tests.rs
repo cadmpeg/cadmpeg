@@ -36,6 +36,7 @@ fn pattern(name: &str, angle: f64) -> PatternSeeds {
         body_carrier: None,
         mirror_plane: None,
         reverse: None,
+        table_pattern: None,
         other_sources: false,
     }
 }

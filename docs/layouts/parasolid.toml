@@ -1112,7 +1112,7 @@ note = "Type tag, XMT index, `node_id`, and the §5.1 common header through `sen
 name = "swept_surf_payload"
 kind = "byte"
 section = "6.1"
-anchor = "**SWEPT_SURF (67):** `section` ref `+19`, `sweep:v` at `+21` in meters, and `scale:f64 +45`."
+anchor = "**SWEPT_SURF (67):** `section` ref `+19`, `sweep:v` at `+21`, and `scale:f64 +45` in meters, which can be null."
 size = 53
 endianness = "big"
 note = "The compact partition record ends after `scale`, closing the §4.1 length of 53."
@@ -1129,7 +1129,7 @@ name = "sweep"
 offset = 21
 type = "f64[3]"
 source = "spec"
-anchor = "`sweep:v` at `+21` in meters"
+anchor = "`sweep:v` at `+21`"
 
 [[record.field]]
 name = "scale"

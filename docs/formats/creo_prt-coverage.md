@@ -140,6 +140,7 @@ that gate.
 | Quarter-turn positional cylinders | Shared compact rotation gate, stateful envelope scalars, positive radius, agreeing axial/radial intervals, and following canonical linkage references on closed compact plane frames. Coaxial circle boundaries select bounded intervals from the stored cylinder domain; planar circle pcurves retain the full arc with native endpoint constraints and full source compounds. | Synthetic checks cover carrier admission, conflicting-radius refusal, neutral validation, linkage framing, domain-bound circle intervals, and attributed losses. |
 | Nonvisible plane and rotation-frame carriers | Complete held-coordinate `NovisGeom` plane envelopes transfer under their `NovisGeom` surface identity with the neutral positive basis reference direction; torus prototypes and positional torus rows admit the complete right-handed rotation-matrix production, and cone/torus inline compact rotation images admit the complete compact basis with the compact origin. | Synthetic checks cover the `NovisGeom` identity and chart, the rotation-matrix torus row, the compact rotation cone suffix, and the oblique angular plane-envelope close. |
 | Bounded cylinder instances | Twelve-slot matrix, coordinate-axis, positive-radius, radial-envelope, and axial-bound gate; complete ten-slot envelopes bound following named cylinder prototypes; complete angular sample fields admit seven-byte `1d` and eight-byte `1e` scalar forms. | Synthetic checks cover both geometry namespaces, sample-field completion, extent/radius conflicts, neutral validation, and attributed refusals. |
+| Complete cylinder rows | Positional rows, envelopes that a named prototype follows, and first rows with named `envlp` and `outline` fields are read in one scalar lane; a right-handed orthonormal frame, a positive radius, increasing limits, and an outline equal to the bounding box of the patch admit the cylinder for any axis direction; a one-point outline admits a half turn under the reported `geometry.cylinder-point-outline-assumed` assumption. | Synthetic checks cover an oblique frame, each token group, constant-low-byte forms, references, one-point outlines, reversed limits, a left-handed frame, conflicting outlines, precedence over per-layout frames, both named forms, and both geometry namespaces. |
 | Hole owners and generators | Explicit hole owners pair plane/cylinder samples to prove circular edge intervals and complete cap pcurves under bounded-carrier, sample-agreement, endpoint, and strict-ordering predicates. Hole generators pair two partial cylinder domains with matching endpoints, a shared angular boundary, opposing interiors, bounded full-chart travel, and the rotation placement gate. | `geometry.hole-circle-interval-unresolved` (curve and offset); `geometry.hole-generator-unresolved`; remaining small scalar forms in SE-15. |
 | Bend compounds and angular wall frames | Positive-lower-bound bend compounds validate stored signed matrices and radii against all XYZ extrema for circular interval selection. Angular-stream wall frames validate row-major columns and complete signed origins; rotation-reproduced plane envelopes take precedence, and conflicting reproductions are refused. | `creo/geometry.plane-angular-frame-unresolved` (source row and payload offset) for incomplete/extended fields or envelope conflict; synthetic tests cover both section namespaces, arbitration outcomes, and trailing-byte refusal. |
 | Angular endpoint bodies | Shared reader for native scalar tokens and endpoint tuples (`tiny` and `low-byte` literals, exact field consumption, truncated/trailing-byte refusal). | `creo/geometry.angular-endpoint-literal-unresolved` (curve and payload offset) for unresolved full-width subunit literals; source body remains native. |
@@ -1314,3 +1315,21 @@ loop, and complete sample paths supply loop chart polygons when start-vertex
 polygons are degenerate. Synthetic coverage checks the curve and both chart
 pcurves, refuses a mismatched sample and an incomplete chart path, and checks
 the NURBS two-edge classification.
+
+## Complete cone, torus, and sphere rows
+
+The complete row reader supplies each cone apex, signed axis, reference
+direction, and half angle, and each torus or sphere centre, frame, and radii.
+One scalar lane reads the envelope, frame, and suffix. The same reader owns
+bounded inline cones and named first instances. A complete named local-system
+close preserves subsequent positional rows in a counted surface array.
+Complete type-26 rows supply their own carriers in round features; other
+round-family admission rules remain in force.
+
+Synthetic bytes cover all three kinds, negative cone angles and axial limits,
+scalar replacements, bounded repeats, complete named frames, and the next
+counted row. Refusal cases cover missing fields and closes, malformed
+references, invalid frames, domains, radii and angles, nonfinite values, and
+inconsistent extents. Exact extents incur no assumption note. An admitted
+shortened extent charges `geometry.revolved-row-extent-assumed`; GS-4066 tracks
+the unresolved shortening rule. Tests check both paths at decode.

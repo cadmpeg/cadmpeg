@@ -85,7 +85,6 @@ fn bound_start(
     support: i64,
     touching: bool,
 ) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossNote>) {
-    use crate::history::binding_histories::BindingHistories;
     use crate::history::face_operand_history::bind_face_operand_history_candidates;
     use cadmpeg_f3d_native::history_records::{
         AsmDeltaState, AsmEntityVersion, AsmHistoricalPersistentSubentityTag,
@@ -205,7 +204,7 @@ fn bound_start(
             &[scope],
             &[group],
             &[],
-            BindingHistories::Shared(&[history]),
+            &[history],
             &HashMap::new(),
         )
     })

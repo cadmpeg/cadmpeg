@@ -636,6 +636,7 @@ pub(crate) fn project(
     }
     readings.bound = typed.bound;
     readings.conic_ratio = typed.conic_ratio;
+    readings.turns = typed.turns;
     for length in edge_flange::bend_lengths(&edge_flanges, &timeline, &entries) {
         readings
             .bound
@@ -908,9 +909,11 @@ pub(crate) fn project(
                 },
             );
             if !settled.is_empty() {
-                let noted = ops::operand_note(&typed.unread);
+                let before = ops::merge_unread(&typed.unread, &typed.configured_unread);
+                let after = ops::merge_unread(&unread, &typed.configured_unread);
+                let noted = ops::operand_note(&before);
                 losses.retain(|loss| Some(loss) != noted.as_ref());
-                losses.extend(ops::operand_note(&unread));
+                losses.extend(ops::operand_note(&after));
                 inferred.extend(
                     settled
                         .into_iter()

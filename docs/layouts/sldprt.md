@@ -2210,6 +2210,34 @@ Spec §2 · layout: byte offsets · size: 29 B
 | 3 | 24 | `origin` | `f64[3]` | little | spec | Three finite f64 LE values at +3 store the origin in metres |
 | 27 | 2 | `terminator` | `u16` | little | spec | The final u16 token is nonzero |
 
+## `coordinate_system_numerical_frame`
+
+Spec §2 · layout: byte offsets · size: 366 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/reference_geometry.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 7 | `header_zeros` | `bytes[7]` | little | spec | Name-end +0 stores seven zero bytes and schema byte `40` or `c0` · value `[0, 0, 0, 0, 0, 0, 0]` |
+| 7 | 1 | `schema` | `u8` | little | spec | Name-end +0 stores seven zero bytes and schema byte `40` or `c0` |
+| 8 | 4 | `object_id` | `u32` | little | spec | +8 stores the feature object ID as u32 LE |
+| 12 | 4 | `zero_after_id` | `bytes[4]` | little | spec | and +12 stores four zero bytes · value `[0, 0, 0, 0]` |
+| 259 | 24 | `origin` | `f64[3]` | little | spec | Name-end +259 stores three finite f64 LE values as the origin in metres |
+| 283 | 4 | `form_word` | `u32` | little | spec | +283 stores u32 LE `4` · value `4` |
+| 287 | 12 | `zero_before_axes` | `bytes[12]` | little | spec | +287 stores twelve zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 299 | 2 | `x_axis_ordinal` | `u16` | little | spec | +299 stores u16 LE `1` · value `1` |
+| 301 | 2 | `y_axis_ordinal` | `u16` | little | spec | +301 stores u16 LE `2` · value `2` |
+| 303 | 7 | `zero_before_repeated_origin` | `bytes[7]` | little | spec | and +303 stores seven zero bytes · value `[0, 0, 0, 0, 0, 0, 0]` |
+| 310 | 24 | `repeated_origin` | `f64[3]` | little | spec | Name-end +310 repeats the three finite f64 LE origin values in metres |
+| 334 | 4 | `translation_flag` | `u32` | little | spec | Name-end +334 stores a u32 LE translation flag (`0` or `1`) |
+| 338 | 4 | `rotation_flag` | `u32` | little | spec | +338 stores a u32 LE rotation flag (`0` or `1`) |
+| 342 | 24 | `rotation_angles` | `f64[3]` | little | spec | and +342 stores three finite f64 LE rotation angles `(rx, ry, rz)` in radians |
+
+Unstated regions:
+
+- `16..259` (243 B): Feature block metadata, timestamps, and flags between the object ID header and the solved numerical origin.
+
 ## `constructed_reference_plane_fixed_frame`
 
 Spec §2 · layout: byte offsets · size: 97 B

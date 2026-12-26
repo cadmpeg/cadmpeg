@@ -706,6 +706,17 @@ fn decode_with_limits(
         &mut projection.losses,
         ctx,
     );
+    if !ctx.container_only() {
+        entities::implementor_properties::state(
+            &mut ir,
+            projected_directory,
+            &parse.parameters,
+            &parse.trailing.property_owners,
+            &projection.sequences,
+            &mut projection.decoded,
+            ctx,
+        )?;
+    }
     entities::ownership::mark_supports(&mut ir, &parse.directory, &parse.parameters);
     let admission_losses = parse.admission_losses();
     let graph_losses = graph::losses(&parse.references, &parse.scan, &parse.parameters);

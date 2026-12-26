@@ -847,7 +847,9 @@ impl FaceRecipeIndex {
         }
     }
 
-    fn closed_edge_fan(&self, edge: i64, vertex: i64) -> Option<Vec<i64>> {
+    /// The faces of the corners at `vertex` in the order of the loops, from
+    /// each of the `departures` corners that leave along `edge`.
+    fn oriented_fan(&self, edge: i64, vertex: i64, departures: usize) -> Option<Vec<i64>> {
         let corners = self.corners.get(&vertex)?;
         if !self.corners_cover_vertex_edges(vertex, corners)
             || corners
@@ -871,19 +873,25 @@ impl FaceRecipeIndex {
                 if !visited.insert(index) {
                     return None;
                 }
-                faces.push(corners[index].face);
-                let arriving = corners[index].edges[0];
+                let Corner { face, edges, .. } = &corners[index];
+                let arriving = edges[0];
+                faces.push(*face);
                 if arriving == edge {
                     break;
                 }
-                let mut following = leaving_by(arriving);
+                let closed = self
+                    .endpoints
+                    .get(arriving)
+                    .is_some_and(|vertices| vertices[0] == vertices[1]);
+                let mut following =
+                    leaving_by(arriving).filter(|next| !closed || corners[*next].face != *face);
                 index = following.next()?;
                 if following.next().is_some() {
                     return None;
                 }
             }
         }
-        (leaving_by(edge).count() == 2 && visited.len() == corners.len()).then_some(faces)
+        (leaving_by(edge).count() == departures && visited.len() == corners.len()).then_some(faces)
     }
 
     fn branching_fan_matches(
@@ -1006,7 +1014,7 @@ impl FaceRecipeIndex {
             let ordinals = ordinals(side);
             Ok::<_, Infallible>(match fans.as_ref().map(|fans| &fans[end]) {
                 None => self
-                    .closed_edge_fan(edge, vertices[end])
+                    .oriented_fan(edge, vertices[end], 2)
                     .is_some_and(|fan| fan_matches(&ordinals, &fan, lanes)),
                 Some(Some(fan)) => {
                     let reversed = match (direction, fan.against_loops) {
@@ -1278,6 +1286,13 @@ impl FaceRecipeIndex {
         resolved
     }
 
+    fn distinct_edges(&self, face: i64) -> Option<Vec<i64>> {
+        let mut seen = FastSet::default();
+        let mut edges = self.boundaries.get(&face)?.clone();
+        edges.retain(|edge| seen.insert(*edge));
+        Some(edges)
+    }
+
     fn rings(
         &self,
         face: i64,
@@ -1343,30 +1358,21 @@ impl FaceRecipeIndex {
             nodes,
             candidates,
         } = recipe;
-        self.resolve_nodes(candidates, nodes, single_loop, work, |_, node, edge| {
-            if !self.node_incident_matches(node, edge, lanes) {
-                return Ok(false);
-            }
-            self.charge_match(edge, work)?;
-            Ok(self.node_matches(node, edge, lanes, ClauseDirection::Either))
-        })
-    }
-
-    fn resolve_nodes<N>(
-        &self,
-        candidates: &BTreeSet<i64>,
-        nodes: &[N],
-        single_loop: bool,
-        work: &WorkBudget,
-        binds: impl Fn(i64, &N, i64) -> Result<bool, BudgetExhausted>,
-    ) -> Result<Option<i64>, BudgetExhausted> {
+        let binds =
+            |node: &&DesignFaceRecipeStructure, edge: i64| -> Result<bool, BudgetExhausted> {
+                if !self.node_incident_matches(node, edge, lanes) {
+                    return Ok(false);
+                }
+                self.charge_match(edge, work)?;
+                Ok(self.node_matches(node, edge, lanes, ClauseDirection::Either))
+            };
         let mut resolved = None;
         for &face in candidates {
             let Some(rings) = self.rings(face, single_loop, nodes.len()) else {
                 return Ok(None);
             };
             for ring in rings {
-                if !nodes_take_edges(nodes, ring, work, |node, edge| binds(face, node, edge))? {
+                if !nodes_take_edges(nodes, ring, work, binds)? {
                     continue;
                 }
                 if resolved.is_some_and(|previous| previous != face) {

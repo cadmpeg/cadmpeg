@@ -1161,7 +1161,9 @@ impl StateReader {
             }
         };
 
-        let max_wave_len = wave_override.len.unwrap_or_else(|| wave_width.clamp(2, 16));
+        let max_wave_len = wave_override
+            .len
+            .unwrap_or_else(|| wave_width.checked_mul(2).map_or(16, |n| n.clamp(2, 16)));
         let max_dirty_slots_for_wave = usize::try_from(active_count).ok().map(|n| (n / 4).max(64));
         let mut walker_exhausted = false;
         let mut accumulated_delta_slots: Vec<i64> = Vec::new();
@@ -4607,28 +4609,25 @@ fn wave_plan(
         return (wave_width, min_parallel_wants);
     }
     let active_records = usize::try_from(active_count).ok();
-    let (mem_budget, bytes_per_record): (usize, usize) = if streaming_compact {
-        (384 << 20, 1024)
+    let wave_width = if streaming_compact {
+        match active_records {
+            Some(n) if n > 10_000 => max_workers.min(8),
+            Some(_) => max_workers,
+            None => 1,
+        }
     } else {
-        (256 << 20, 4096)
+        let (mem_budget, bytes_per_record): (usize, usize) = (256 << 20, 4096);
+        active_records
+            .and_then(|n| n.checked_mul(bytes_per_record))
+            .map_or(1, |est_worker_bytes| {
+                let wave_cap = if active_records.is_some_and(|n| n > 10_000) {
+                    max_workers.min(8)
+                } else {
+                    max_workers
+                };
+                (mem_budget / est_worker_bytes.max(8 << 20)).min(wave_cap)
+            })
     };
-    let wave_width = active_records
-        .and_then(|n| n.checked_mul(bytes_per_record))
-        .map_or(1, |est_worker_bytes| {
-            let wave_cap = if streaming_compact {
-                match active_records {
-                    Some(n) if n > 150_000 => 1,
-                    Some(n) if n > 80_000 => max_workers.min(2),
-                    Some(n) if n > 10_000 => max_workers.min(4),
-                    _ => max_workers,
-                }
-            } else if active_records.is_some_and(|n| n > 10_000) {
-                max_workers.min(8)
-            } else {
-                max_workers
-            };
-            (mem_budget / est_worker_bytes.max(8 << 20)).min(wave_cap)
-        });
     let min_parallel_wants = wave_width.checked_mul(4).map(|count| count.max(12));
     (wave_width, min_parallel_wants)
 }
@@ -4668,24 +4667,27 @@ mod wave_plan_tests {
         assert_eq!(cmin10, Some(64));
 
         let (cw50, cmin50) = parallel_wave_plan(50_000, 16, true);
-        assert_eq!(cw50, 4);
-        assert_eq!(cmin50, Some(16));
+        assert_eq!(cw50, 8);
+        assert_eq!(cmin50, Some(32));
 
         let (cw100, cmin100) = parallel_wave_plan(100_000, 16, true);
-        assert_eq!(cw100, 2);
-        assert_eq!(cmin100, Some(12));
+        assert_eq!(cw100, 8);
+        assert_eq!(cmin100, Some(32));
 
         let (cw200, cmin200) = parallel_wave_plan(200_000, 16, true);
-        assert_eq!(cw200, 1);
-        assert_eq!(cmin200, Some(12));
+        assert_eq!(cw200, 8);
+        assert_eq!(cmin200, Some(32));
 
         let (cw234, cmin234) = parallel_wave_plan(233_831, 16, true);
-        assert_eq!(cw234, 1);
-        assert_eq!(cmin234, Some(12));
+        assert_eq!(cw234, 8);
+        assert_eq!(cmin234, Some(32));
 
         let (cw299, cmin299) = parallel_wave_plan(299_000, 16, true);
-        assert_eq!(cw299, 1);
-        assert_eq!(cmin299, Some(12));
+        assert_eq!(cw299, 8);
+        assert_eq!(cmin299, Some(32));
+
+        let (cw_one, _) = parallel_wave_plan(299_000, 1, true);
+        assert_eq!(cw_one, 1);
 
         assert!(full_outcomes_fit(10_000, 1));
         assert!(full_outcomes_fit(10_000, 8));
@@ -4697,13 +4699,13 @@ mod wave_plan_tests {
         use super::{wave_plan, WaveOverride};
         use std::ffi::OsStr;
 
-        // Unset, the production plan keeps one worker over 150 000 records.
+        // Unset, the production plan uses up to 8 workers over 150 000 records.
         assert_eq!(WaveOverride::from_env(), WaveOverride::default());
         assert_eq!(
             wave_plan(233_831, 16, true, WaveOverride::default()),
             parallel_wave_plan(233_831, 16, true)
         );
-        assert_eq!(wave_plan(299_000, 16, true, WaveOverride::default()).0, 1);
+        assert_eq!(wave_plan(299_000, 16, true, WaveOverride::default()).0, 8);
 
         for workers in [1_usize, 2, 4, 8, 16] {
             let measured = WaveOverride::parse(Some(OsStr::new(&workers.to_string())), None);

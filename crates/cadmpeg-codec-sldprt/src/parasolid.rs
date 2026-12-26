@@ -436,6 +436,11 @@ impl ZlibFrame {
         self.uncompressed_size == 0 || self.member.is_empty()
     }
 
+    /// The offset after the member, where the next frame starts.
+    pub(crate) fn end(&self) -> usize {
+        self.member.end
+    }
+
     pub(crate) fn expand(
         &self,
         ctx: &DecodeContext<'_>,
