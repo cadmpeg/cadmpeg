@@ -606,7 +606,7 @@ fn orient(
                 if !outward {
                     faces[*face].reversed = !faces[*face].reversed;
                 }
-                    faces[*face].winding_source == WindingSource::Loops;
+                faces[*face].side_derived = faces[*face].winding_source == WindingSource::Loops;
             }
         }
     }

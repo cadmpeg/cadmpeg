@@ -125,8 +125,15 @@ fn each_defect_of_a_basis_is_named() {
         // The common axis length exceeds the finite range.
         (
             [
-                f64::MAX, f64::MAX, half_max, -half_max, f64::MAX, -f64::MAX, -f64::MAX,
-                half_max, f64::MAX,
+                f64::MAX,
+                f64::MAX,
+                half_max,
+                -half_max,
+                f64::MAX,
+                -f64::MAX,
+                -f64::MAX,
+                half_max,
+                f64::MAX,
             ],
             &[OutOfRange],
         ),
@@ -162,10 +169,7 @@ fn a_general_affine_placement_is_named_with_the_error_of_a_plain_target() {
         place([-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]),
         place([1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0]),
     ];
-    let (ir, losses) = expand_within(
-        &structure(vec![root, definition("LEAF", &[])]),
-        usize::MAX,
-    );
+    let (ir, losses) = expand_within(&structure(vec![root, definition("LEAF", &[])]), usize::MAX);
     assert_eq!(ir.model.occurrences.len(), 3);
     let [note] = losses.as_slice() else {
         panic!("one note: {losses:?}");
@@ -667,7 +671,10 @@ fn occurrences_that_no_root_leads_to_are_given_up() {
             })
             .collect();
         assert_eq!(
-            losses.iter().map(|loss| loss.entity.clone().unwrap()).collect::<Vec<_>>(),
+            losses
+                .iter()
+                .map(|loss| loss.entity.clone().unwrap())
+                .collect::<Vec<_>>(),
             expected
         );
     }
@@ -735,7 +742,10 @@ fn a_value_out_of_range_costs_no_other_value_and_no_other_appearance() {
     let [note] = losses.as_slice() else {
         panic!("one note: {losses:?}");
     };
-    assert_eq!(note.code, PvzLossCode::AttributeAppearanceColorRejected.kind());
+    assert_eq!(
+        note.code,
+        PvzLossCode::AttributeAppearanceColorRejected.kind()
+    );
     assert_eq!(note.count, Some(3));
 }
 

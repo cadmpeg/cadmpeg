@@ -167,8 +167,12 @@ fn a_property_tree_past_the_nesting_limit_costs_its_stream_only() {
         panic!("one source attribute");
     };
     assert_eq!(attribute.name, "MATERIAL");
-    assert_eq!(attribute.values,
-        [Some(cadmpeg_ir::attributes::AttributeValue::String("STEEL".to_owned()))]);
+    assert_eq!(
+        attribute.values,
+        [Some(cadmpeg_ir::attributes::AttributeValue::String(
+            "STEEL".to_owned()
+        ))]
+    );
 }
 
 #[test]
@@ -304,8 +308,10 @@ fn an_exact_stream_past_the_expansion_limit_costs_the_body_only() {
     let exact = cube_stream(true, [false; 6], [false; 6]).finish().len();
     let limit = u64::try_from(exact).unwrap() - 1;
     let bytes = part_package(&cube_member(true));
-    let result =
-        decode_within(&bytes, |limits| limits.max_decompressed_bytes_per_expand = limit).unwrap();
+    let result = decode_within(&bytes, |limits| {
+        limits.max_decompressed_bytes_per_expand = limit
+    })
+    .unwrap();
     assert!(result.ir().geometry.bodies.is_empty());
     assert_eq!(result.ir().model.tessellations.len(), 1);
     let given_up = given_up(&result);
