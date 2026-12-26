@@ -678,3 +678,140 @@ fn a_join_that_copies_another_target_body_shows_no_region() {
     assert_eq!(shown(beside, DesignExtrudeOperation::Join), Some(2));
     assert_eq!(shown(whole, DesignExtrudeOperation::NewBody), Some(2));
 }
+
+/// The outer cells hold material from -1 to `outer`, the middle cell the block
+/// that the step takes or adds up to x 1.8, and `rest` stands in both states.
+/// The outer wall of the last cell is not read.
+fn part_of_the_middle(outer: f64, rest: &[Block]) -> [AsmHistoricalTopology; 2] {
+    let step = block(12, [1.0, 1.8], 0.0, 5.0);
+    let mut open = vec![
+        block(11, [0.0, 1.0], -1.0, outer),
+        block(13, [2.0, 3.0], -1.0, outer),
+    ];
+    open.extend(rest);
+    let mut full = open.clone();
+    full.insert(1, step);
+    [unread(&full, UNREAD), unread(&open, UNREAD)]
+}
+
+fn solid_strip() -> Vec<Block> {
+    vec![block(14, [1.8, 2.0], -2.0, 12.0)]
+}
+
+fn open_strip() -> Vec<Block> {
+    vec![
+        block(14, [1.8, 2.0], -4.0, -2.0),
+        block(15, [1.8, 2.0], 12.0, 14.0),
+    ]
+}
+
+fn cut_part(rest: &[Block]) -> Option<Vec<BTreeSet<String>>> {
+    picked_from(part_of_the_middle(5.0, rest), DesignExtrudeOperation::Cut)
+}
+
+fn join_part(rest: &[Block]) -> Option<Vec<BTreeSet<String>>> {
+    let [full, open] = part_of_the_middle(2.0, rest);
+    picked_from([open, full], DesignExtrudeOperation::Join)
+}
+
+#[test]
+fn a_part_that_the_step_leaves_under_an_unread_face_refuses_its_region() {
+    assert_eq!(cut_part(&solid_strip()), None);
+    assert_eq!(join_part(&open_strip()), None);
+}
+
+#[test]
+fn a_part_without_work_for_the_step_stays_in_the_picked_region() {
+    assert_eq!(cut_part(&open_strip()), Some(middle_cell()));
+    assert_eq!(join_part(&solid_strip()), Some(middle_cell()));
+}
+
+#[test]
+fn a_part_without_a_read_face_on_both_sides_refuses_its_region() {
+    assert_eq!(cut_part(&[]), None);
+    for face in open_strip() {
+        assert_eq!(cut_part(&[face]), None);
+    }
+    for face in [14_000, 14_001] {
+        let [full, open] =
+            part_of_the_middle(2.0, &solid_strip()).map(|body| without_senses(body, face..=face));
+        assert_eq!(
+            picked_from([open, full], DesignExtrudeOperation::Join),
+            None
+        );
+    }
+    for face in [14_001, 15_000] {
+        let states = part_of_the_middle(5.0, &open_strip()).map(|body| turned(body, face));
+        assert_eq!(picked_from(states, DesignExtrudeOperation::Cut), None);
+    }
+    let mut inner = open_strip();
+    inner.push(block(16, [1.8, 2.0], 1.0, 2.0));
+    let states = part_of_the_middle(5.0, &inner).map(|body| without_senses(body, 16_000..=16_999));
+    assert_eq!(picked_from(states, DesignExtrudeOperation::Cut), None);
+}
+
+fn without_senses(
+    mut topology: AsmHistoricalTopology,
+    faces: std::ops::RangeInclusive<i64>,
+) -> AsmHistoricalTopology {
+    topology
+        .face_senses
+        .retain(|row| !faces.contains(&row.face));
+    topology
+}
+
+fn turned(mut topology: AsmHistoricalTopology, face: i64) -> AsmHistoricalTopology {
+    for row in &mut topology.face_senses {
+        row.forward ^= row.face == face;
+    }
+    topology
+}
+
+/// The step takes the middle cell. The first cell holds material up to x 0.2,
+/// and `rest` in both states.
+fn beside_part_of_the_first(rest: &[Block]) -> [AsmHistoricalTopology; 2] {
+    let mut open = vec![
+        block(11, [0.0, 0.2], -1.0, 2.0),
+        block(13, [2.0, 3.0], -1.0, 2.0),
+    ];
+    open.extend(rest);
+    let mut full = open.clone();
+    full.insert(1, block(12, [1.0, 2.0], -1.0, 2.0));
+    [unread(&full, UNREAD), unread(&open, UNREAD)]
+}
+
+#[test]
+fn material_over_a_part_of_a_region_shows_that_it_is_not_picked() {
+    for rest in [vec![], vec![block(14, [0.2, 1.0], -4.0, -3.0)]] {
+        assert_eq!(
+            picked_from(beside_part_of_the_first(&rest), DesignExtrudeOperation::Cut),
+            Some(middle_cell())
+        );
+    }
+}
+
+#[test]
+fn a_change_without_a_direction_shows_no_region() {
+    let [full, open] = beside_part_of_the_first(&[]);
+    let loose = block(14, [0.4, 0.6], 0.0, 1.0);
+    let mut blocks = vec![
+        block(11, [0.0, 0.2], -1.0, 2.0),
+        block(12, [1.0, 2.0], -1.0, 2.0),
+        block(13, [2.0, 3.0], -1.0, 2.0),
+    ];
+    assert_eq!(
+        picked_from([full, open.clone()], DesignExtrudeOperation::Cut),
+        Some(middle_cell())
+    );
+    blocks.push(loose);
+    let full = unread(&blocks, UNREAD);
+    for full in [
+        without_senses(full.clone(), 14_000..=14_999),
+        turned(full, 14_000),
+    ] {
+        assert_eq!(
+            picked_from([full, open.clone()], DesignExtrudeOperation::Cut),
+            None
+        );
+    }
+}

@@ -538,9 +538,10 @@ enum Over {
     Changed(Vec<Span>),
     /// The material that the step leaves as it was.
     Same(Vec<Span>),
-    /// Heights of plane faces where nothing changes, and whether each points
-    /// along the Sketch normal.
-    Beside(Vec<(f64, bool)>),
+    /// The faces that are read over a point where nothing changes under an
+    /// unread face: their heights, and whether each points along the Sketch
+    /// normal.
+    Beside(Vec<(f64, Option<bool>)>),
 }
 
 /// One end of a changed span.
@@ -667,7 +668,7 @@ impl Change {
     }
 
     /// `Ok(None)` when a face over the point is not read. An error when the
-    /// change there has the other direction.
+    /// change there has the other direction or shows none.
     fn over(&self, point: Point2, tolerance: f64) -> Result<Option<Over>, OtherDirection> {
         let (Some(before), Some(after)) = (
             self.before.over(point, tolerance),
@@ -722,9 +723,9 @@ impl Change {
                 continue;
             }
             let takes = match (low.takes(false), high.takes(true)) {
-                (Some(low), Some(high)) if low != high => return Ok(None),
+                (Some(low), Some(high)) if low != high => return Err(OtherDirection),
                 (Some(takes), _) | (None, Some(takes)) => takes,
-                (None, None) => return Ok(None),
+                (None, None) => return Err(OtherDirection),
             };
             if takes == self.adds {
                 return Err(OtherDirection);
@@ -738,11 +739,11 @@ impl Change {
             .after
             .faces()
             .filter_map(|face| match face.cover.meets(point, tolerance) {
-                Meets::At(height) => Some((height, face.up?)),
+                Meets::At(height) => Some((height, face.up)),
                 Meets::Beside | Meets::Unread => None,
             })
             .collect::<Vec<_>>();
-        Ok((!beside.is_empty()).then_some(Over::Beside(beside)))
+        Ok(Some(Over::Beside(beside)))
     }
 
     /// Whether the heights of `reach` hold material that a Cut takes, or air
@@ -760,17 +761,46 @@ impl Change {
             }
             Over::Beside(faces) => faces.iter().any(|&(height, up)| {
                 let [low, high] = reach;
-                let below = up != self.adds;
-                if below {
-                    height - low > tolerance && height <= high + tolerance
-                } else {
-                    high - height > tolerance && height >= low - tolerance
-                }
+                up.is_some_and(|up| {
+                    let below = up != self.adds;
+                    if below {
+                        height - low > tolerance && height <= high + tolerance
+                    } else {
+                        high - height > tolerance && height >= low - tolerance
+                    }
+                })
             }),
         }
     }
+
+    /// Whether a picked region can hold the point of `over`. Where nothing
+    /// changes under an unread face, the nearest read face on each side of
+    /// `reach` must have air towards it for a Cut, or material for a Join.
+    fn fits_picked(&self, over: &Over, reach: Span, tolerance: f64) -> bool {
+        let Over::Beside(faces) = over else {
+            return true;
+        };
+        let [low, high] = reach;
+        let is_under = |height: f64| height <= low + tolerance;
+        let is_above = |height: f64| height >= high - tolerance;
+        let under = faces
+            .iter()
+            .filter(|(height, _)| is_under(*height))
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        let above = faces
+            .iter()
+            .filter(|(height, _)| is_above(*height))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        faces
+            .iter()
+            .all(|(height, _)| is_under(*height) || is_above(*height))
+            && under.is_some_and(|(_, up)| *up == Some(!self.adds))
+            && above.is_some_and(|(_, up)| *up == Some(self.adds))
+    }
 }
 
+/// The change over a point has the other direction, or the faces at its ends
+/// do not show its direction.
 struct OtherDirection;
 
 type UseKey<'a> = (&'a SketchEntityId, u64, u64);
@@ -945,6 +975,9 @@ fn picked(
         let left = read
             .iter()
             .any(|(_, over)| change.leaves(over, reach, tolerance));
+        let fits = read
+            .iter()
+            .all(|(_, over)| change.fits_picked(over, reach, tolerance));
         let columns = read
             .into_iter()
             .filter_map(|(point, over)| match over {
@@ -953,7 +986,7 @@ fn picked(
             })
             .collect::<Vec<_>>();
         match (!columns.is_empty(), left) {
-            (true, false) => selected.push(Picked { region, columns }),
+            (true, false) if fits => selected.push(Picked { region, columns }),
             (false, true) => {}
             _ => return None,
         }
