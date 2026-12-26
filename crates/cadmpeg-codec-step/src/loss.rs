@@ -196,6 +196,7 @@ pub(crate) enum StepLossCode {
     FaceOmittedUnclassifiedLoop,
     FaceNoWritableBounds,
     FaceNormalNotWritten,
+    RevolvedSphereUnresolved,
     FaceIncompleteBounds,
     FaceZeroAreaOmitted,
     FaceImplicitOuterBoundUnwritable,
@@ -456,6 +457,7 @@ impl StepLossCode {
             Self::FaceOmittedOuterLoop => "topology.face-omitted-outer-loop",
             Self::FaceOmittedInnerLoop => "topology.face-omitted-inner-loop",
             Self::FaceOmittedUnclassifiedLoop => "topology.face-omitted-unclassified-loop",
+            Self::RevolvedSphereUnresolved => "geometry.revolved-sphere-unresolved",
             Self::FaceNoWritableBounds => "topology.face-no-writable-bounds",
             Self::FaceNormalNotWritten => "topology.face-normal-not-written",
             Self::FaceIncompleteBounds => "topology.face-incomplete-bounds",
@@ -736,6 +738,7 @@ impl StepLossCode {
             | Self::LengthUnitContradicted
             | Self::OccurrencePlacementInferred
             | Self::TorusSheetUnresolved
+            | Self::RevolvedSphereUnresolved
             | Self::TorusSheetAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::CsgDesignUnscoped
             | Self::ParsePresentationLiteralUnrepresentable

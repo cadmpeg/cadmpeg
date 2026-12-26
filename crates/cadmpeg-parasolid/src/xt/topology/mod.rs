@@ -897,8 +897,10 @@ pub struct SpunSurface {
     pub(crate) base: [f64; 3],
     /// Unit spin-axis direction.
     pub axis: SumSquaresUnitVector3,
-    /// Whether the angular limit fields are all null.
+    /// Whether the limit fields are all null.
     pub full_revolution: bool,
+    /// Finite bounds of the profile parameter, in the source curve units.
+    pub profile_range: Option<[f64; 2]>,
     pub(crate) pos: usize,
 }
 
@@ -1099,7 +1101,7 @@ fn is_null_real(value: f64) -> bool {
     value.to_bits() == crate::xt::driver::MISSING_TOLERANCE.to_bits()
 }
 
-/// Whether the limits of a `SPUN_SURF` select a full revolution: the first
+/// Whether a `SPUN_SURF` has null limits: the first
 /// components of `start` and `end`, then `start_param` and `end_param`.
 #[must_use]
 pub fn is_full_revolution(limits: [f64; 4]) -> bool {
@@ -1177,6 +1179,10 @@ impl Graph {
                     base,
                     axis,
                     full_revolution: is_full_revolution(limits),
+                    profile_range: limits[2..]
+                        .iter()
+                        .all(|value| value.is_finite() && !is_null_real(*value))
+                        .then_some([limits[2], limits[3]]),
                     pos: node.pos(),
                 })
             })

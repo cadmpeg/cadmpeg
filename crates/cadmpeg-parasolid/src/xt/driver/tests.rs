@@ -411,3 +411,31 @@ fn add_blend_boundary_consumer(decoded: &mut super::XtDecode) {
         },
     );
 }
+
+#[test]
+fn spun_profile_bounds_are_local_to_the_surface() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let profile = CurveId::mint("test:model:curve#profile").unwrap();
+    let bounded = CurveId::mint("test:model:curve#bounded").unwrap();
+    ir.geometry.curves.push(Curve {
+        id: profile.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0), Vector3::new(1.0, 0.0, 0.0), 5.0).unwrap(),
+        )),
+        parameter_range: None,
+        source_object: None,
+    });
+    let range = [0.0, std::f64::consts::PI];
+    assert_eq!(super::bound_spun_profile(&mut ir, &profile, bounded.clone(), range).unwrap(), bounded);
+    assert_eq!(ir.geometry.curves[0].parameter_range, None);
+    assert_eq!(ir.geometry.curves[1].parameter_range.unwrap().endpoints(), range);
+    assert_eq!(ir.geometry.curves[0].geometry, ir.geometry.curves[1].geometry);
+    let reverse_bounds = CurveId::mint("test:model:curve#reverse-bounds").unwrap();
+    super::bound_spun_profile(&mut ir, &profile, reverse_bounds, [range[1], range[0]]).unwrap();
+    assert_eq!(ir.geometry.curves[2].parameter_range.unwrap().endpoints(), range);
+    assert_eq!(ir.geometry.curves[0].geometry, ir.geometry.curves[2].geometry);
+}

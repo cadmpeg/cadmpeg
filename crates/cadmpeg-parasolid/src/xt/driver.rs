@@ -351,11 +351,13 @@ pub(crate) fn spun_frame_assumption(
     spun: &crate::xt::topology::SpunSurface,
     stream: usize,
 ) -> Option<XtLoss> {
-    (!spun.full_revolution).then_some(XtLoss::CarrierSpunFrameAssumed {
-        stream,
-        offset: spun.pos,
-        full_revolution: spun.full_revolution,
-    })
+    (!spun.full_revolution && spun.profile_range.is_none()).then_some(
+        XtLoss::CarrierSpunFrameAssumed {
+            stream,
+            offset: spun.pos,
+            full_revolution: spun.full_revolution,
+        },
+    )
 }
 
 fn stored_body_kind(body_type: u8) -> Option<BodyKind> {
@@ -2453,6 +2455,35 @@ fn bind_blend_spines(state: &mut DecodeState, carriers: &mut StreamCarriers) {
     }
 }
 
+fn bound_spun_profile(
+    ir: &mut CadIr,
+    profile: &CurveId,
+    id: CurveId,
+    range: [f64; 2],
+) -> Result<CurveId, CodecError> {
+    let mut curve = ir
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| &curve.id == profile)
+        .cloned()
+        .ok_or_else(|| CodecError::malformed("SPUN_SURF profile is absent"))?;
+    let scale = if matches!(curve.geometry.solved(), Some(SolvedCurveGeometry::Line(_))) {
+        crate::precision::MM_PER_METRE
+    } else {
+        1.0
+    };
+    let mut range = range.map(|value| value * scale);
+    range.sort_by(f64::total_cmp);
+    curve.parameter_range = Some(
+        cadmpeg_ir::topology::IncreasingParameterInterval::new(range)
+            .ok_or_else(|| CodecError::malformed("SPUN_SURF profile bounds are not increasing"))?,
+    );
+    curve.id = id.clone();
+    ir.geometry.curves.push(curve);
+    Ok(id)
+}
+
 fn emit_swept_and_spun_surfaces(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
@@ -2576,6 +2607,30 @@ fn emit_swept_and_spun_surfaces(
         }
         let Some(profile) = curves_by_xmt.get(&spun.profile).cloned() else {
             continue;
+        };
+        let profile = if let Some(range) = spun.profile_range {
+            let bounded_id: CurveId = scope.id_from_display_kind(
+                host.profiles.identity.kind(XtIdentityKind::SpunSurface),
+                format!(
+                    "{}-profile",
+                    host.profiles.identity.carrier_key(ri, Some(spun.xmt))
+                ),
+            )?;
+            let bounded = bound_spun_profile(ir, &profile, bounded_id, range)?;
+            annotations.note(
+                &bounded,
+                source_stream,
+                cadmpeg_core::decode::u64_from_index(spun.pos),
+                Some(
+                    host.profiles
+                        .annotation
+                        .label(XtAnnotationSite::SpunSurface),
+                ),
+            );
+            write_fields(annotations, projection, XtProjectionSite::Curve, &bounded)?;
+            bounded
+        } else {
+            profile
         };
         let axis = spun.axis.as_raw();
         let construction = spun_construction(profile, spun.base, [axis.x, axis.y, axis.z])

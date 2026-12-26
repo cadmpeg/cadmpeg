@@ -169,3 +169,5 @@ mod reflected_and_visibility;
 mod tolerant_edges;
 
 mod projection_offsets;
+
+mod revolved_spheres;
