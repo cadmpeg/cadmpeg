@@ -1057,6 +1057,7 @@ fn a_mirror_seed_that_is_no_feature_leaves_the_seed_group_with_a_loss() {
             plane_scope_record_index: Some(at(73)),
             plane_selection_record_index: None,
             plane: None,
+            plane_frame: None,
             construction_plane_scope: None,
             assumed_plane_scope: None,
             combine: Some(Located {
@@ -1130,6 +1131,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
                     )
                 })
                 .flatten(),
+            plane_frame: None,
             construction_plane_scope: None,
             assumed_plane_scope: by_assumption.then_some(
                 cadmpeg_f3d_native::records::feature::mirror::DesignMirrorAssumedPlaneScope {

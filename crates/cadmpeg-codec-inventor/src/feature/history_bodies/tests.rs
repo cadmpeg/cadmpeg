@@ -459,3 +459,42 @@ fn absent_stored_result_key_selects_no_body_in_a_multiple_body_state() {
     assert!(requested.is_empty());
     assert_eq!(outcome.requested, 0);
 }
+
+#[test]
+fn a_bounded_base_body_that_the_current_geometry_holds_is_not_given_up() {
+    const ABSENT_KEY: i64 = 1000;
+    let after = |ordinal: u32, key| {
+        let mut state = record(BASE_TAG, "base", ordinal.checked_sub(1), Some(key));
+        state.state_after = Some(StateRef {
+            ordinal,
+            state_id: 0,
+        });
+        state
+    };
+    for (ordinal, key, kept) in [
+        (1, CURRENT_BODY_KEY, true),
+        (0, CURRENT_BODY_KEY, false),
+        (0, SPHERE_BODY_KEY, false),
+        (1, ABSENT_KEY, false),
+    ] {
+        let mut records = vec![after(1, ABSENT_KEY); MAX_HISTORY_BODIES];
+        records.push(after(ordinal, key));
+        let built = build_from(RefWidth::Eight, false, &records, &[feature("base")]);
+        let bounded = format!("inventor:history-body:nest#h{MAX_HISTORY_BODIES:04}");
+        let expected = if kept {
+            Vec::new()
+        } else {
+            vec![(bounded.as_str(), Unbuilt::Bounded)]
+        };
+        assert_eq!(given_up(&built), expected, "{ordinal} {key}");
+        assert_eq!(built.outcome.bounded, usize::from(!kept));
+        assert_eq!(
+            built.outcome.requested,
+            MAX_HISTORY_BODIES + usize::from(!kept)
+        );
+    }
+    let mut records = vec![after(1, ABSENT_KEY); MAX_HISTORY_BODIES];
+    records.push(split(SPHERE_BODY_KEY));
+    let built = build_from(RefWidth::Eight, false, &records, &[feature("base")]);
+    assert_eq!(built.outcome.bounded, 1);
+}

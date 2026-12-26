@@ -868,7 +868,7 @@ fn a_sheet_metal_part_has_its_base_feature_history() {
     close(extrude_depth(ir, "E1"), 1.5);
 }
 
-mod synthetic {
+pub(super) mod synthetic {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::design::selection::Picks;
     use cadmpeg_ir::ids::ProductDefinitionId;
@@ -918,7 +918,7 @@ mod synthetic {
             })
             .collect();
         History {
-            dimension_annotations: Vec::new(),
+            dimension_annotations: std::collections::BTreeMap::new(),
             parameters: vec![
                 parameter(1, "D1", Some("{0F0E-GUID}"), 6.0),
                 parameter(2, "R1", None, 2.0),
@@ -1257,7 +1257,9 @@ mod synthetic {
         }
     }
 
-    fn project_of(history: &History) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    pub(in crate::integration_tests) fn project_of(
+        history: &History,
+    ) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
