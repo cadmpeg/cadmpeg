@@ -1309,7 +1309,12 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             reading = RecipeReading::StaleReference;
         }
         if recipe_face.is_none() && !super::face_recipe::operation_binds(&scope.kind()) {
-            recipe_face = recipe_index.resolve_every_name(operand);
+            recipe_face = recipe_index.resolve_every_name(operand).filter(|face| {
+                scope.kind()
+                    != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
+                    || face_deletions_across_state_chain(history, state, previous_state_id)
+                        .is_none_or(|deleted| deleted.contains(face))
+            });
             reading = RecipeReading::EveryName;
         }
         if recipe_face.is_none()

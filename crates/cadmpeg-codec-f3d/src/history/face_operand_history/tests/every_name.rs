@@ -2,6 +2,7 @@
 //! A face pick whose recipe binds the face and a face of a copied body.
 
 use super::deleted_group::{bind_member, bind_operation, operation_scope};
+use super::prior_feature::without_face;
 use crate::loss::F3dLossCode;
 use crate::test_support::history::{
     face_name_tag, standard_prefix_operand, two_tetrahedra_topology,
@@ -72,6 +73,23 @@ fn a_face_pick_of_any_operation_takes_the_face_with_every_name() {
         );
         let (_, losses) = bind(|face| vec![face, 20 + face]);
         assert!(!losses.contains(&every_name()), "{kind:?}");
+    }
+}
+
+#[test]
+fn a_surface_deletion_takes_the_face_with_every_name_where_it_deletes_it() {
+    for (deleted, expected) in [
+        (100, (vec![100], vec![every_name()])),
+        (102, (vec![], vec![])),
+    ] {
+        let (operand, topology) = named_twice(|face| vec![face]);
+        let states = (topology.clone(), without_face(&topology, deleted));
+        let kind = DesignFeatureKind::SurfaceDeleteFace;
+        assert_eq!(
+            bind_operation(kind, operand, states, &[]),
+            expected,
+            "{deleted}"
+        );
     }
 }
 
