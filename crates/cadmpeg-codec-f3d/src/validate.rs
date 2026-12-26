@@ -559,7 +559,7 @@ fn validate_loaded(
                     &native.design_parameter_scopes,
                     &native.design_construction_operand_groups,
                     &native.construction_recipes,
-                    history::binding_histories::BindingHistories::Shared(histories),
+                    histories,
                     &scope_histories,
                 )?;
                 Ok::<_, CodecError>(())
