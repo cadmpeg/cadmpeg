@@ -261,10 +261,7 @@ pub(super) fn stored_values(
     let mut by_name = HashMap::<&str, Option<&FeatureId>>::new();
     for feature in features {
         if let Some(name) = feature.name.as_deref() {
-            by_name
-                .entry(name)
-                .and_modify(|found| *found = None)
-                .or_insert(Some(&feature.id));
+            cadmpeg_core::decode::insert_unique(&mut by_name, name, &feature.id);
         }
     }
     let same = |values: &[f64]| {

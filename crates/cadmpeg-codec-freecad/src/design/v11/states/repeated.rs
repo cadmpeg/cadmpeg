@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::decode::unique_entries;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
 use serde::Serialize;
@@ -46,14 +46,11 @@ pub(super) fn pair(tip: &Topology, own: &Topology, map: &mut IdMap) -> Result<()
 }
 
 fn unique<'a>(records: &'a [(&'a str, Signature)]) -> HashMap<&'a [u8], &'a str> {
-    unique_index(
+    unique_entries(
         records
             .iter()
             .map(|(id, signature)| (signature.as_slice(), *id)),
     )
-    .into_iter()
-    .filter_map(|(signature, id)| Some((signature, id?)))
-    .collect()
 }
 
 fn bytes(value: &impl Serialize, skip: &[&str]) -> Result<Signature, CodecError> {

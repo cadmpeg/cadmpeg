@@ -2,9 +2,9 @@
 //! Feature output binding, history states, and sweep result modes.
 
 use super::brep_source::historical_brep_source;
-use super::historical_index::HistoricalBodyIndex;
 use crate::design::stored_results::Producer;
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::body_index::{inserted_bodies_kind, HistoricalBodyIndex};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{
     bound_history_index, history_state_pair, scope_states, unique_history_state_pair,
@@ -97,22 +97,7 @@ fn inserted_body_kind(
     let history = &histories[state.history];
     let before = history.topology(&history.states()[state.previous])?;
     let after = history.topology(&history.states()[state.state])?;
-    let bodies = HistoricalBodyIndex::new(&after);
-    let mut kinds = after
-        .bodies
-        .iter()
-        .filter(|body| !before.bodies.contains(body) && !bodies.is_faceless(**body))
-        .map(|body| {
-            bodies.has_complete_solid_topology(*body).then(|| {
-                if bodies.is_solid(*body) {
-                    BodyKind::Solid
-                } else {
-                    BodyKind::Sheet
-                }
-            })
-        });
-    let kind = kinds.next()??;
-    kinds.all(|other| other == Some(kind)).then_some(kind)
+    inserted_bodies_kind(&before, &after)
 }
 
 pub(crate) struct SourceOutputs {
@@ -245,10 +230,11 @@ pub(crate) fn bind_source_outputs(
                     std::hash::BuildHasherDefault::default(),
                 );
             for (state_id, outputs) in output_bodies(&mut history, output_states, history_workers) {
-                state_outputs
-                    .entry((*history_index, state_id))
-                    .and_modify(|outputs| *outputs = None)
-                    .or_insert_with(|| Some(outputs));
+                cadmpeg_core::decode::insert_unique_with(
+                    &mut state_outputs,
+                    (*history_index, state_id),
+                    || Some(outputs),
+                );
             }
             state_outputs
         })

@@ -103,10 +103,11 @@ pub(crate) fn resolve_operation_selections(
     let mut unique = FastMap::default();
     for p in properties {
         if p.name == "Shape" || (p.name == "Edges" && p.type_name == "Part::PropertyFilletEdges") {
-            unique
-                .entry((p.owner.as_str(), p.name.as_str()))
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(p));
+            cadmpeg_core::decode::insert_unique(
+                &mut unique,
+                (p.owner.as_str(), p.name.as_str()),
+                p,
+            );
         }
     }
     let resolver = Resolver {

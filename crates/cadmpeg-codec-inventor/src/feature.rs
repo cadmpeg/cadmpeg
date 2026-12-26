@@ -272,6 +272,9 @@ pub(crate) struct FeatureProjection {
     pub(crate) bend_part_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) plate_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) mirror_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    /// The attached plates and bends whose history step proves that the bend
+    /// takes the whole joined edge.
+    pub(crate) whole_edge_joints: HashSet<FeatureId>,
     pub(crate) operations: BTreeMap<String, operation::Operation>,
     pub(crate) selection_reads: BTreeMap<String, loft_sweep::ResolvedSelection>,
     pub(crate) nodes: Vec<node::Node>,
@@ -835,10 +838,9 @@ pub(crate) fn inventory(
             .iter()
             .any(|record| record.type_id == CIRCULAR_PATTERN_FEATURE_TYPE);
         for record in &table.records {
-            record_types
-                .entry(record.ordinal)
-                .and_modify(|previous| *previous = None)
-                .or_insert_with(|| Some(type_id_string(record.type_id)));
+            cadmpeg_core::decode::insert_unique_with(record_types, record.ordinal, || {
+                Some(type_id_string(record.type_id))
+            });
             if has_rectangular_pattern {
                 inventory.pattern_operands.note_record(
                     segment.pair.token.as_str(),
@@ -2435,6 +2437,7 @@ pub(crate) fn project(
                 node::Nodes::EMPTY,
                 &[],
             ),
+            whole_edge_joints: HashSet::new(),
             nodes: Vec::new(),
             operations: BTreeMap::new(),
             selection_reads: BTreeMap::new(),
@@ -2995,6 +2998,7 @@ pub(crate) fn project(
                             .iter()
                             .map(|record| &record.identity),
                     )
+                    .chain(inventory.work_planes.iter().map(|record| &record.identity))
                     .map(|identity| (identity.record_ordinal, identity)),
             );
             (index, seeds)
@@ -3375,10 +3379,12 @@ pub(crate) fn project(
         |source, slot| length_parameter(source, slot, &index),
         |source, slot| angle_parameter(source, slot, &index),
     )?;
+    sheet_metal::joint::settle_unattached(&nodes, &mut operations, inventory);
     let read = node::Nodes {
         nodes: &nodes,
         operations: &operations,
     };
+    let whole_edge_joints = sheet_metal::joint::whole_edge_joints(ctx, read, inventory, &index)?;
     let unread_chamfers = read
         .stated()
         .filter_map(|(_, operation)| match operation {
@@ -3431,6 +3437,7 @@ pub(crate) fn project(
             .chain(corner_losses)
             .collect(),
         mirror_losses: mirror::native_losses(&inventory.pattern_features, read, &mirror_refusals),
+        whole_edge_joints,
         results,
         operations,
         selection_reads,
