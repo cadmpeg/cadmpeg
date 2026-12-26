@@ -97,7 +97,7 @@ The body stream spans `[hdr_len + doc_len, EOF)`.
 - When the compression flag at `0x90` is `0`, the bytes from `hdr_len + doc_len` to EOF are the unpacked record stream directly.
 - When the compression flag at `0x90` is `1`, the bytes from `hdr_len + doc_len` to EOF consist of contiguous framed blocks running to EOF with zero trailing bytes:
   - `compressed_len`: `u32` LE nonzero byte length of the block payload.
-  - `payload`: `compressed_len` bytes forming one raw Snappy block stream (base-128 varint uncompressed length followed by literal and copy elements, up to 1 MiB uncompressed per block).
+  - `payload`: `compressed_len` bytes forming one raw Snappy block stream (base-128 varint uncompressed length followed by literal and copy elements; the declared uncompressed length cannot exceed the maximum output possible from `compressed_len` under raw Snappy encoding).
 
 ### 3.2 Record framing and header
 

@@ -596,6 +596,59 @@ fn emits_body_scan_capped_when_record_walk_exceeds_work_budget() {
 }
 
 #[test]
+fn decodes_snappy_block_above_16_mib_and_rejects_impossible_header() {
+    let header = build_record(
+        RecordHeaderLayout::V200,
+        kind::USER_DATA,
+        0,
+        0,
+        0x1000,
+        [0; 16],
+        &[],
+    );
+    let payload_len = 17 * 1024 * 1024_usize;
+    let total_len = u64::try_from(header.len() + payload_len).unwrap();
+    let mut rec_prefix = header;
+    rec_prefix[0..8].copy_from_slice(&total_len.to_le_bytes());
+    let head_block = snappy_block_from_literal(&rec_prefix);
+    let big_block = snappy_rle_block(b"Z", payload_len);
+    let snappy_body = frame_snappy_blocks(&[head_block, big_block]);
+    let doc = build_doc_header(0x9e0, 0, 25.4, "Millimeters", "mm", 0, [0.0, 0.0]);
+    let vwx = build_vwx(&VwxFixtureSpec {
+        compression: 1,
+        doc_header_override: Some(&doc),
+        body_bytes: &snappy_body,
+        ..VwxFixtureSpec::default()
+    });
+    let decoded = VwxCodec
+        .decode(&mut Cursor::new(&vwx), &DecodeOptions::default())
+        .unwrap();
+    let attrs = &decoded.ir().source.as_ref().unwrap().attributes;
+    assert_eq!(attrs.get("vwx.record_count").map(String::as_str), Some("1"));
+    assert!(!decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| VwxLossCode::BodyUnreadable.matches(loss)));
+
+    let hostile_body = frame_snappy_blocks(&[vec![0x80, 0x80, 0x80, 0x08, 0x00, b'A']]);
+    let hostile_vwx = build_vwx(&VwxFixtureSpec {
+        compression: 1,
+        doc_header_override: Some(&doc),
+        body_bytes: &hostile_body,
+        ..VwxFixtureSpec::default()
+    });
+    let decoded_hostile = VwxCodec
+        .decode(&mut Cursor::new(&hostile_vwx), &DecodeOptions::default())
+        .unwrap();
+    assert!(decoded_hostile
+        .report()
+        .losses
+        .iter()
+        .any(|loss| VwxLossCode::BodyUnreadable.matches(loss)));
+}
+
+#[test]
 fn rejects_truncated_document_header_and_wrong_format() {
     let mut truncated = build_vwx(&VwxFixtureSpec {
         doc_header_len: 0x80,
