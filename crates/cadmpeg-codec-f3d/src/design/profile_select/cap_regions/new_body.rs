@@ -9,7 +9,6 @@
 use std::collections::HashSet;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::SketchEntityId;
 
 use super::placed::sections;
@@ -79,9 +78,6 @@ fn section_heights(
     state_ids: (i64, i64),
     travel: &ExtrudeTravel,
 ) -> Option<[f64; 2]> {
-    if travel.operation != DesignExtrudeOperation::NewBody {
-        return None;
-    }
     let heights = travel.heights()?;
     if (heights[1] - heights[0]).abs() <= resolution.linear_tolerance {
         return None;

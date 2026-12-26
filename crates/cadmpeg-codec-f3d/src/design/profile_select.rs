@@ -878,6 +878,9 @@ fn section_profile(
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: &ExtrudeProfileResolution<'_>,
 ) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
+    if travel.operation != DesignExtrudeOperation::NewBody {
+        return Ok(None);
+    }
     let operand = scope
         .extrude_profile()
         .filter(|operand| own_rings::operand_is_whole(scope, operand, selection));

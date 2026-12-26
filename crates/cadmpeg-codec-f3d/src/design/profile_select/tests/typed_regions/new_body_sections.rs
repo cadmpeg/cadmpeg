@@ -26,6 +26,15 @@ const INSIDE: u64 = 321;
 const APEX: f64 = 4.0;
 
 const FOOT: [(f64, f64); 4] = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)];
+/// The profile and the region beside it as one section.
+const WIDE: [(f64, f64); 6] = [
+    (0.0, 0.0),
+    (4.0, 0.0),
+    (8.0, 0.0),
+    (8.0, 3.0),
+    (4.0, 3.0),
+    (0.0, 3.0),
+];
 
 fn arch() -> SketchGeometry {
     let curve = PcurveNurbs::from_lanes(
@@ -43,14 +52,19 @@ fn arch() -> SketchGeometry {
     SketchGeometry::Curve(PlanarCurve::Nurbs(curve))
 }
 
-/// Make the third edge of the loop of `face` the arch.
-fn bend(topology: &mut AsmHistoricalTopology, (face, height): (i64, f64), apex: f64) {
+/// Make the edge at `position` in the loop of `face` the arch.
+fn bend(
+    topology: &mut AsmHistoricalTopology,
+    (face, height): (i64, f64),
+    position: usize,
+    apex: f64,
+) {
     let member = |rows: &SharedVec<AsmHistoricalRelation>, owner: i64, position: usize| {
         let row = rows.iter().find(|row| row.owner_ref == owner).unwrap();
         row.member_refs[position]
     };
     let ring = member(&topology.face_loops, face, 0);
-    let coedge = member(&topology.loop_coedges, ring, 2);
+    let coedge = member(&topology.loop_coedges, ring, position);
     let edge = topology
         .coedge_topology
         .iter()
@@ -75,6 +89,9 @@ fn bend(topology: &mut AsmHistoricalTopology, (face, height): (i64, f64), apex: 
 struct Case {
     named: Vec<u64>,
     before: Vec<PlaneFace>,
+    /// The corners at the start and at the end. The arch is over the edge
+    /// before the last one.
+    sections: [Vec<(f64, f64)>; 2],
     /// The heights of the arch at the start and at the end.
     apexes: [f64; 2],
     operation: DesignExtrudeOperation,
@@ -86,6 +103,7 @@ impl Default for Case {
         Self {
             named: vec![BOTTOM, RIGHT, LEFT],
             before: Vec::new(),
+            sections: [FOOT.to_vec(), FOOT.to_vec()],
             apexes: [APEX; 2],
             operation: DesignExtrudeOperation::NewBody,
             places: false,
@@ -119,14 +137,19 @@ fn bind(case: &Case) -> (ProfileRef, bool, Vec<cadmpeg_ir::report::loss::LossNot
     let scope = typed_region_scope(&[json!({
         "region_ordinal": 0, "hole": false, "member_count_offset": 340, "members": members,
     })]);
-    let mut topology = plane_faces(&[(1, 0.0, vec![FOOT.to_vec()]), (2, 1.0, vec![FOOT.to_vec()])]);
-    bend(&mut topology, (1, 0.0), case.apexes[0]);
-    bend(&mut topology, (2, 1.0), case.apexes[1]);
+    let mut topology = plane_faces(&[
+        (1, 0.0, vec![case.sections[0].clone()]),
+        (2, 1.0, vec![case.sections[1].clone()]),
+    ]);
+    let arch_edge = |section: usize| case.sections[section].len() - 2;
+    bend(&mut topology, (1, 0.0), arch_edge(0), case.apexes[0]);
+    bend(&mut topology, (2, 1.0), arch_edge(1), case.apexes[1]);
     let mut state = linked_state(2, Some(1));
     state.1 = Some(topology);
     let mut previous = linked_state(1, None);
     previous.1 = Some(plane_faces(&case.before));
     bind_changed_region(
+        &ProfileGeometryWork::new(),
         &shapes,
         &[BOTTOM, 351, 354, 357, ARCH, LEFT],
         vec![state, previous],
@@ -189,6 +212,24 @@ fn one_end_section_with_another_edge_keeps_the_pick() {
         apexes: [4.5, APEX],
         ..Case::default()
     }));
+}
+
+/// Each section alone shows regions that all named curves bound.
+#[test]
+fn end_sections_that_show_different_regions_keep_the_pick() {
+    let of = |start: &[(f64, f64)], end: &[(f64, f64)]| Case {
+        sections: [start.to_vec(), end.to_vec()],
+        ..Case::default()
+    };
+    for (section, count) in [(&FOOT[..], 1), (&WIDE[..], 2)] {
+        let (profile, _, losses) = bind(&of(section, section));
+        let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &profile else {
+            panic!("regions: {profile:?} {losses:?}");
+        };
+        assert_eq!(regions.len(), count);
+    }
+    assert!(is_native(&of(&FOOT, &WIDE)));
+    assert!(is_native(&of(&WIDE, &FOOT)));
 }
 
 #[test]
