@@ -4271,6 +4271,22 @@ pub(crate) mod pmark_record_head {
     pub(crate) const FORM_WORD: usize = 8;
 }
 
+/// Byte offsets for the `wrap_values` record.
+///
+/// Spec §2.3. Record length 13 B.
+pub(crate) mod wrap_values {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 13;
+    /// Offset of `marker` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const MARKER: usize = 0;
+    /// Stated value of `marker` (`u32`). Spec §2.3.
+    pub(crate) const MARKER_VALUE: u32 = 0x0000_0001;
+    /// Offset of `depth` (`f64`, little-endian). Spec §2.3.
+    pub(crate) const DEPTH: usize = 4;
+    /// Offset of `kind` (`u8`). Spec §2.3.
+    pub(crate) const KIND: usize = 12;
+}
+
 /// Byte offsets for the `sweep_wire_contact` record.
 ///
 /// Spec §2. Record length 62 B.

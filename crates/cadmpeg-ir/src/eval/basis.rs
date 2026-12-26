@@ -135,6 +135,7 @@ pub(super) fn bspline_span_counting(
     Some(lo)
 }
 
+#[inline]
 pub(super) fn bspline_span_hinted(
     knots: &[f64],
     degree: usize,
@@ -583,27 +584,32 @@ pub fn differentiate_window_const<const DEGREE: usize>(
     window: &[f64],
     level: &mut [f64],
 ) -> Option<()> {
-    let degree_real = f64_from_index(DEGREE)?;
-    if !(window[DEGREE] - window[0]).is_finite()
-        || !(window[2 * DEGREE + 1] - window[DEGREE + 1]).is_finite()
-    {
+    const DEGREE_F64: [f64; 6] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
+    let degree_real = if DEGREE < DEGREE_F64.len() {
+        DEGREE_F64[DEGREE]
+    } else {
+        f64_from_index(DEGREE)?
+    };
+    let w = &window[..2 * DEGREE + 2];
+    let lv = &mut level[..=DEGREE];
+    if !(w[DEGREE] - w[0]).is_finite() || !(w[2 * DEGREE + 1] - w[DEGREE + 1]).is_finite() {
         return None;
     }
     let mut left = 0.0;
     for local in 0..DEGREE {
-        let denominator = window[DEGREE + 1 + local] - window[local + 1];
+        let denominator = w[DEGREE + 1 + local] - w[local + 1];
         if !denominator.is_finite() {
             return None;
         }
         let right = if denominator == 0.0 {
             0.0
         } else {
-            degree_real * level[local] / denominator
+            degree_real * lv[local] / denominator
         };
-        level[local] = left - right;
+        lv[local] = left - right;
         left = right;
     }
-    level[DEGREE] = left;
+    lv[DEGREE] = left;
     Some(())
 }
 

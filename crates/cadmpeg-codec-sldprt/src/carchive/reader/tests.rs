@@ -173,6 +173,7 @@ fn a_fillet_keeps_what_the_members_of_its_lists_name() {
     }];
     assert_eq!(read(&["Fillet_c"]), kept);
     assert_eq!(read(&["Fillet_c", "moPMarkRecord_c"]), kept);
+    assert_eq!(read(&["moShell_c", "moPMarkRecord_c"]), kept);
     assert_eq!(read(&["Chamfer_c", "moPMarkRecord_c"]), kept);
     assert_eq!(read(&["moDraft_c"]), []);
     assert_eq!(read(&["Fillet_c", "edgeRadiusObject_c"]), []);

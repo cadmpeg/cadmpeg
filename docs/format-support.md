@@ -728,11 +728,11 @@ See [`formats/solidedge.md`](formats/solidedge.md) and [`formats/solidedge-open-
 
 <!-- /generated: dialects ironcad -->
 
-Connected ACIS and Parasolid B-rep decoding with unit normalization and scene placement establishes L3. Legacy scenes lacking `Brep Data` or containing unrecognized kernel record tags are listed gaps; feature history in `Shape Data` blocks L4.
+Connected ACIS and Parasolid B-rep decoding with unit normalization and scene placement establishes L3. Legacy scenes lacking `Brep Data` or containing unrecognized kernel record tags are listed gaps. Extruded and revolved shapes with their profiles are extras above L3; shapes of `Shape Data` without a typed operation block L4.
 
 ### Read profile
 
-- **Container, geometry, and product structure (Partial):** Detects `.ics` files via scene root class and `Brep Data`/`Shape Data`/`Document Data` streams, inflates framed `Brep Data`, emits ACIS and Parasolid kernel dialect layers, decodes part bodies in part frames (units from `Document Data`), and places parts and matching assembly nodes using `Public Access` matrices with properties and mass density. Feature history and additional scene streams remain open.
+- **Container, geometry, and product structure (Partial):** Detects `.ics` files via scene root class and `Brep Data`/`Shape Data`/`Document Data` streams, inflates framed `Brep Data`, emits ACIS and Parasolid kernel dialect layers, decodes part bodies in part frames (units from `Document Data`), and places parts and matching assembly nodes using `Public Access` matrices with properties and mass density. States the shapes of a part as an ordered history, with typed extrusions, full revolutions, and profile sketches where the kernel record of the shape confirms them. Edge selections, end treatments, drafts, partial turns, and additional scene streams remain open.
 - **Write:** None.
 
 See [`formats/ironcad.md`](formats/ironcad.md) and [`formats/ironcad-open-items.md`](formats/ironcad-open-items.md).
