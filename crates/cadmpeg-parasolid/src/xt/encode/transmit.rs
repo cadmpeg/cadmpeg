@@ -49,7 +49,9 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::topology::{BodyKind, Color, Face, LoopBoundary, PcurveUse, Sense};
+use cadmpeg_ir::topology::{
+    BodyKind, Color, Face, IncreasingParameterInterval, LoopBoundary, PcurveUse, Sense,
+};
 use cadmpeg_ir::units::FinitePoint3;
 
 const TRANSMIT_DESCRIPTION: &str = ": TRANSMIT FILE (partition)";
@@ -2612,7 +2614,7 @@ fn spun_plan(
         .find(|curve| &curve.id == revolution.directrix());
     let range = curve
         .and_then(|curve| curve.parameter_range)
-        .map(|range| range.endpoints());
+        .map(IncreasingParameterInterval::endpoints);
     let profile_points = if let Some(range) = range {
         curve_points(curve, range)?
     } else {
