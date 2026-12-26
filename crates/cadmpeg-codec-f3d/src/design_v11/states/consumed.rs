@@ -401,19 +401,17 @@ fn lexicographic_suffix_order(batch_min: &[u64], suffix_max: &[u64]) -> Vec<usiz
         tree[k + idx] = (min_key, idx);
     }
     for pos in (1..k).rev() {
-        let left = tree[2 * pos];
-        let right = tree[2 * pos + 1];
-        tree[pos] = if left.0 <= right.0 { left } else { right };
+        tree[pos] = tree[2 * pos].min(tree[2 * pos + 1]);
     }
 
     let argmin = |mut left: usize, mut right: usize| -> usize {
+        let mut best = (batch_min[left], left);
         left += k;
         right += k;
-        let mut best = (u64::MAX, usize::MAX);
         while left < right {
             if (left & 1) == 1 {
                 let candidate = tree[left];
-                if candidate.0 < best.0 {
+                if candidate < best {
                     best = candidate;
                 }
                 left += 1;
@@ -421,7 +419,7 @@ fn lexicographic_suffix_order(batch_min: &[u64], suffix_max: &[u64]) -> Vec<usiz
             if (right & 1) == 1 {
                 right -= 1;
                 let candidate = tree[right];
-                if candidate.0 < best.0 {
+                if candidate < best {
                     best = candidate;
                 }
             }

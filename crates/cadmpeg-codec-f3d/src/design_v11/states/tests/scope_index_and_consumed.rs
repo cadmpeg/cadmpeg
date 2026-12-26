@@ -327,6 +327,45 @@ fn t18_content_ordered_consumed_rank_matches_btreeset_order_and_budgets() {
         ]
     );
 
+    // 2b. Extreme wire-key boundaries (`0` and `u64::MAX`), including `u64::MAX`
+    //     as the sole minimum key of a non-final consumer group.
+    for extreme_placed in [
+        BTreeMap::from([(u64::MAX, Some(1_usize)), (5_u64, Some(2_usize))]),
+        BTreeMap::from([(0_u64, Some(1)), (u64::MAX, Some(2)), (5_u64, Some(3))]),
+        BTreeMap::from([
+            (u64::MAX, Some(1)),
+            (0_u64, Some(2)),
+            (u64::MAX - 1, Some(3)),
+        ]),
+    ] {
+        let tl = ConsumedTimeline::try_new(99, &extreme_placed).expect("extreme timeline builds");
+        let max_pos = extreme_placed
+            .values()
+            .flatten()
+            .copied()
+            .max()
+            .unwrap_or(0);
+        let expected: Vec<BTreeSet<u64>> = (0..=max_pos)
+            .map(|pos| {
+                extreme_placed
+                    .iter()
+                    .filter(|(_, c)| c.is_some_and(|c| c > pos))
+                    .map(|(&k, _)| k)
+                    .collect()
+            })
+            .collect();
+        let ranks: Vec<ConsumedRank> = (0..=max_pos).map(|pos| tl.rank_at(pos)).collect();
+        assert_eq!(ranks[max_pos], ConsumedRank::EMPTY);
+        for (rank, exp) in ranks.iter().zip(&expected) {
+            assert_eq!(tl.materialize_rank(*rank), *exp);
+        }
+        for a in 0..=max_pos {
+            for b in 0..=max_pos {
+                assert_eq!(ranks[a].cmp(&ranks[b]), expected[a].cmp(&expected[b]));
+            }
+        }
+    }
+
     // 3. Exhaustive deterministic differential check across 64 pseudo-random timelines.
     let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
     let mut next_u64 = || {
