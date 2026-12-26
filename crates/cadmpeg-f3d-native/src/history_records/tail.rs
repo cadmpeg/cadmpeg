@@ -165,7 +165,7 @@ pub fn compact_lease(lease: &ArchiveLease<'_>) -> FastMap<i64, TailRecord> {
                 local.push((
                     revision,
                     TailRecord {
-                        tokens: usize::try_from(meta.token_count()).unwrap_or(usize::MAX),
+                        tokens: cadmpeg_core::decode::index_from_u32(meta.token_count()),
                         attribute: meta.has(RevisionMeta::IS_ATTRIBUTE),
                         shape: stream_shape(lease, key, meta, name).map(Box::new),
                         content,
@@ -197,7 +197,7 @@ pub fn compact_lease(lease: &ArchiveLease<'_>) -> FastMap<i64, TailRecord> {
                 local.push((
                     revision,
                     TailRecord {
-                        tokens: usize::try_from(meta.token_count()).unwrap_or(usize::MAX),
+                        tokens: cadmpeg_core::decode::index_from_u32(meta.token_count()),
                         attribute: meta.has(RevisionMeta::IS_ATTRIBUTE),
                         shape: stream_shape(lease, key, meta, name).map(Box::new),
                         content,

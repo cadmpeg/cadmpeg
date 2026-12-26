@@ -32,6 +32,7 @@ pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         | XtLoss::CarrierMeshReceiveAssumed { .. }
         | XtLoss::CarrierPolylineParameterAssumed { .. }
         | XtLoss::IntersectionTerminatorChordAssumed { .. }
+        | XtLoss::ChartParametersAssumed { .. }
         | XtLoss::ChartTrimBounded { .. }
         | XtLoss::PcurveDomainExtended { .. }
         | XtLoss::CarrierBlendSectionOrderAssumed { .. }

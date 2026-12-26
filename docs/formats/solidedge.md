@@ -3385,11 +3385,11 @@ precision. An unknown support, a failed evaluation, or an endpoint mismatch
 keeps the existing unsampled-carrier loss.
 
 On a blend, the SP_CURVE states the spine parameter and the section
-parameter. Where the spine is a chart, the stored spine parameter departs from
-the chart parameter by up to 3 % of the parameter travelled from
-`base_parameter`, and no field states that departure
-([`parasolid-open-items.md`](parasolid-open-items.md), "Native parameter of an
-`xyz3` chart point"). The decoder gives each end of a non-rational SP_CURVE the
+parameter. Where the spine is a chart, the decoder
+gives the chart points their accumulated chords as parameters and not the
+native ones ([`parasolid.md`](parasolid.md) §6.3), and the stored spine
+parameter departs from them by up to 3 % of the parameter travelled from
+`base_parameter`. The decoder gives each end of a non-rational SP_CURVE the
 spine parameter whose blend point is nearest to its edge vertex within that
 bound, lets the departure vary linearly between the ends, and charges
 `curve.blend-parameter-assumed`. Such a curve depends on the vertices, so each
