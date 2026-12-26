@@ -1,27 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{redrawn_pcurves, undrawn_message, with_redrawn_pcurves};
-use crate::document::CadIr;
-use crate::eval::admission::EvaluationAdmission::Standard;
-use crate::eval::decode::{pcurve_uv, surface_point_solved};
-use crate::eval::model_surface_point_by_id;
-use crate::geometry::analytic::{CircleCurve, LineCurve};
-use crate::geometry::legacy_cache::{CacheContract, LegacyCache};
-use crate::geometry::nurbs::arc::RationalArc;
-use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
-use crate::geometry::pcurve::{CirclePcurve, LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use crate::geometry::surface_payloads::{
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
+use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
+use cadmpeg_ir::eval::model_surface_point_by_id;
+use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
+use cadmpeg_ir::geometry::legacy_cache::{CacheContract, LegacyCache};
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
+use cadmpeg_ir::geometry::pcurve::{
+    CirclePcurve, LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata,
+};
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_payloads::{
     ExtrusionSurfaceConstruction, RevolutionSurfaceConstruction, SubsetSurfaceConstruction,
 };
-use crate::geometry::{
+use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, RecordBounds, SolvedCurveGeometry,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use crate::ids::{CurveId, PcurveId, ProceduralSurfaceId, SurfaceId};
-use crate::index::ModelIndex;
-use crate::math::{Point2, Point3, Vector3};
-use crate::topology::{AnchoredVertexUse, EdgeCarrier, PcurveUse};
-use crate::units::{FinitePoint3, FiniteVector, UnitVector3};
+use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralSurfaceId, SurfaceId};
+use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::topology::{AnchoredVertexUse, EdgeCarrier, PcurveUse};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector, UnitVector3};
 use std::borrow::Cow;
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -54,7 +56,7 @@ fn swept_face(
     pcurve: PcurveGeometry,
     range: [f64; 2],
 ) -> CadIr {
-    let mut ir = crate::examples::unit_cube().expect("a cube");
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("a cube");
     let model = &mut ir.geometry;
     model.curves.push(Curve {
         parameter_range: None,
@@ -341,9 +343,10 @@ fn a_curve_within_boundary_curves_on_a_swept_surface_keeps_its_points() {
 
 #[test]
 fn a_circle_on_a_part_of_a_plane_stays_a_circle() {
-    let ir = over_the_face_surface(crate::examples::unit_cube().expect("a cube"), |support| {
-        subset(support, [2.0, 8.0], [3.0, 9.0])
-    });
+    let ir = over_the_face_surface(
+        cadmpeg_ir::examples::unit_cube().expect("a cube"),
+        |support| subset(support, [2.0, 8.0], [3.0, 9.0]),
+    );
     let drawn = |center| {
         let [center, x, y] = [center, [1.0, 0.0], [0.0, 1.0]].map(|[u, v]| Point2::new(u, v));
         PcurveGeometry::Circle(CirclePcurve::try_new(center, x, y, 1.25).expect("a circle"))

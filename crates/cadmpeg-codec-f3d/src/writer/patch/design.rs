@@ -4,11 +4,11 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::edits::{replay_expressions, unwritten_edits, DesignEdit};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::schema::ArenaRecord;
+use cadmpeg_lower::edits::{replay_expressions, unwritten_edits, DesignEdit};
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Edit<'a> {
