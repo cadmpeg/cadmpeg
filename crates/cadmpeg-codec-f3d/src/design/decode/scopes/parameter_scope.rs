@@ -425,7 +425,9 @@ fn read_streams(
             records: &records,
             stream_types: &stream_types,
             class_types: &class_types,
-            operation_base: super::position::operation_base_version(&class_types),
+            operation_base: super::position::operation_base_version(
+                class_types.values().map(|row| &***row),
+            ),
             axis_classes: &axis_classes,
             chamfer_versions: ChamferVersions::from_rows(&class_types),
             body_owners: &body_owners,

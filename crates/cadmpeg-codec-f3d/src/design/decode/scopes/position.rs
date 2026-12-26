@@ -41,10 +41,10 @@ pub(super) fn registered(
         .flatten()
 }
 
-pub(super) fn operation_base_version(
-    rows: &std::collections::HashMap<u32, &cadmpeg_f3d_native::records::entity_header::SegmentType>,
+pub(crate) fn operation_base_version<'a>(
+    rows: impl IntoIterator<Item = &'a cadmpeg_f3d_native::records::entity_header::SegmentTypeData>,
 ) -> Option<u32> {
-    let mut rows = rows.values().filter(|row| {
+    let mut rows = rows.into_iter().filter(|row| {
         row.type_guid
             .as_str()
             .eq_ignore_ascii_case(OPERATION_BASE_TYPE_GUID)
