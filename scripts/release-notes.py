@@ -107,6 +107,7 @@ AREAS = {
     "revit": "Revit",
     "rfa": "Revit",
     "nx": "NX",
+    "jt": "JT",
     "rhino": "Rhino",
     "catia": "CATIA",
     "solidedge": "Solid Edge",

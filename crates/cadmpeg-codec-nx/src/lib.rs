@@ -51,23 +51,12 @@
 //! assembly placement frames. Inspect
 //! [`cadmpeg_ir::report::decode::DecodeReport`] before consuming decoded data.
 
-macro_rules! propagate_resource {
-    ($result:expr) => {
-        match $result {
-            Ok(value) => value,
-            Err(error) => return Some(Err(error)),
-        }
-    };
-}
-
 mod canonical_uuid;
 mod container;
 mod decode;
 mod dialect;
 mod formula;
 mod inspect;
-mod jt;
-mod jt_topology;
 /// Byte-offset constants generated from `docs/layouts/nx.toml`.
 mod layout;
 mod loss;
