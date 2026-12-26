@@ -744,7 +744,10 @@ fn an_as_built_group_states_its_members_and_keeps_their_locators() {
             },
         )],
     );
-    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [F3dLossCode::AssemblyOperandDescentUnresolved.kind()]
+    );
     let group = rigid_group(&features[0]);
     assert_eq!(
         group.members,
@@ -764,6 +767,73 @@ fn an_as_built_group_states_its_members_and_keeps_their_locators() {
     );
     assert_eq!(text("unresolved_member.3"), "listed");
     assert!(text("locator.3").starts_with("listed: "));
+}
+
+#[test]
+fn a_group_member_without_an_occurrence_path_is_listed_by_its_record() {
+    use cadmpeg_f3d_native::records::feature::assembly::{
+        DesignAssemblyOperandFrame, DesignAssemblyOperandQualifier,
+    };
+    use cadmpeg_f3d_native::records::references::DesignClassTag;
+
+    let additional = [50, 51].map(|record| DesignQualifiedAssemblyOperand {
+        qualifier: DesignAssemblyOperandQualifier::JointOrigin {
+            scope_record_index: record,
+            class_tag: DesignClassTag::try_from("306".to_owned()).unwrap(),
+            byte_offset: 100,
+            paired_class_tag: DesignClassTag::try_from("306".to_owned()).unwrap(),
+            paired_byte_offset: 120,
+        },
+        frame: DesignAssemblyOperandFrame {
+            reference_record_index: record,
+            reference_offset: 0,
+            transform: Transform::identity().rows().try_into().unwrap(),
+            transform_offset: 0,
+        },
+    });
+    let pair = joint(
+        "group",
+        80,
+        fixed(),
+        [connector(on("a"), STORED), connector(on("b"), STORED)],
+    );
+    let mut features = [unresolved("group", &pair)];
+    let losses = restate(
+        &mut features,
+        &[pair],
+        &[(
+            80,
+            Source {
+                group: true,
+                additional_members: &additional,
+                ..Source::default()
+            },
+        )],
+    );
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [F3dLossCode::AssemblyOperandDescentUnresolved.kind()]
+    );
+    let group = rigid_group(&features[0]);
+    assert_eq!(group.members, [path(&["a"]), path(&["b"])].into());
+    for (ordinal, record) in [(2, 50), (3, 51)] {
+        for (key, value) in [
+            ("unresolved_member", format!("record {record}")),
+            (
+                "locator",
+                format!("record {record}: 1 0 0 0 0 1 0 0 0 0 1 0"),
+            ),
+        ] {
+            assert_eq!(
+                group
+                    .native_options
+                    .get(&codec_name(&format!("{key}.{ordinal}")).unwrap()),
+                Some(&NativeOption::Text(Dimension::Literal(
+                    NonBlankString::new(value).unwrap()
+                )))
+            );
+        }
+    }
 }
 
 #[test]
@@ -991,7 +1061,10 @@ fn an_operand_below_the_held_occurrences_picks_its_component_through_native_step
             },
         )],
     );
-    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [F3dLossCode::AssemblyOperandDescentUnresolved.kind()]
+    );
     let group = rigid_group(&features[0]);
     assert_eq!(group.members, [path(&["a"]), path(&["a", "c"])].into());
     assert_eq!(
@@ -1221,7 +1294,10 @@ fn a_group_listing_of_a_partly_descended_member_keeps_every_stored_key() {
         )],
         &[carrier()],
     );
-    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [F3dLossCode::AssemblyOperandDescentUnresolved.kind()]
+    );
     let group = rigid_group(&features[0]);
     assert_eq!(group.members, [path(&["a"]), path(&["b"])].into());
     assert_eq!(
@@ -1263,17 +1339,16 @@ fn a_root_group_keeps_the_scope_definition_as_its_component() {
             },
         )],
     );
-    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [F3dLossCode::AssemblyOperandDescentUnresolved.kind()]
+    );
     assert_eq!(features[0].component, Some(definition("root")));
     let group = rigid_group(&features[0]);
     assert_eq!(group.members, [path(&["a"]), path(&["b"])].into());
     assert!(cleared.is_empty());
 }
 
-/// A `Root` operand names an object in the feature's component: where the other
-/// connector lies outside that component, the joint picks both through the
-/// scope's definition (§5.8, `InContext`), and it picks the object in the
-/// component itself where the scope's definition places that more than once.
 #[test]
 fn a_root_operand_of_a_component_feature_picks_in_that_component() {
     let mut root_frame = STORED;
@@ -1287,7 +1362,7 @@ fn a_root_operand_of_a_component_feature_picks_in_that_component() {
             connector(on("b"), STORED),
         ],
     );
-    for repeated_owner in [false, true] {
+    for owner_count in [0, 1, 2] {
         let mut feature = unresolved("root-pair", &pair);
         feature.component = Some(definition("part-a"));
         let mut features = [feature];
@@ -1295,7 +1370,12 @@ fn a_root_operand_of_a_component_feature_picks_in_that_component() {
         let mut placed_at = Transform::identity().affine_rows();
         placed_at[0][3] = 10.0;
         model.occurrences[0].transform = Some(frame(placed_at));
-        if repeated_owner {
+        if owner_count == 0 {
+            model.definitions[0]
+                .occurrences
+                .retain(|id| *id != occurrence("a"));
+        }
+        if owner_count == 2 {
             let repeated = occurrence("a-second");
             model.definitions[0].occurrences.push(repeated.clone());
             model
@@ -1314,7 +1394,13 @@ fn a_root_operand_of_a_component_feature_picks_in_that_component() {
         );
         let mut losses = Vec::new();
         project(&mut features, &definition("root"), &inputs, &mut losses);
-        assert!(losses.is_empty(), "{losses:?}");
+        assert_eq!(
+            crate::test_support::loss_codes(&losses),
+            Vec::from_iter(
+                (owner_count != 1).then_some(F3dLossCode::AssemblyOperandDescentUnresolved.kind())
+            ),
+            "{owner_count}"
+        );
         assert_eq!(features[0].component, Some(definition("part-a")));
         let through = |target: Option<OccurrencePath>| {
             Some(PickContext::InContext {
@@ -1322,7 +1408,7 @@ fn a_root_operand_of_a_component_feature_picks_in_that_component() {
                     definition: definition("root"),
                     configuration: None,
                 },
-                own: (!repeated_owner).then(|| path(&["a"])),
+                own: (owner_count == 1).then(|| path(&["a"])),
                 target,
             })
         };
@@ -1333,13 +1419,13 @@ fn a_root_operand_of_a_component_feature_picks_in_that_component() {
         assert_eq!(cached_x - placed_at[0][3], 2.0);
         let root = only_pick(root);
         assert_eq!(root.target, PickTarget::Native { within: None });
-        let own = if repeated_owner {
+        let own = if owner_count == 1 {
+            through(Some(path(&["a"])))
+        } else {
             Some(PickContext::Definition(DefinitionRef {
                 definition: definition("part-a"),
                 configuration: None,
             }))
-        } else {
-            through(Some(path(&["a"])))
         };
         assert_eq!(root.context, own);
         assert_eq!(
