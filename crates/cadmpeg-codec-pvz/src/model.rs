@@ -609,12 +609,13 @@ pub(crate) fn display_geometry(
         .loss()
     }));
     if !rejected_values.is_empty() {
-        let note = PvzLossCode::AttributeAppearanceColorRejected.note(format!(
-            "geometry member {member:?}: {} appearances have a value outside its range: {}",
-            rejected_values.len(),
-            rejected_values.join("; ")
-        ))
-        .with_count(u64_from_index(rejected_values.len()));
+        let note = PvzLossCode::AttributeAppearanceColorRejected
+            .note(format!(
+                "geometry member {member:?}: {} appearances have a value outside its range: {}",
+                rejected_values.len(),
+                rejected_values.join("; ")
+            ))
+            .with_count(u64_from_index(rejected_values.len()));
         ctx.retain_bytes(u64_from_index(note.message.len()), RETAIN_APPEARANCE_NOTE)?;
         losses.push(note);
     }

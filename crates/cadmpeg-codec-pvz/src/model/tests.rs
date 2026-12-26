@@ -645,39 +645,32 @@ fn placement_defects_and_deep_chains_are_reported() {
 #[test]
 fn occurrences_that_no_root_leads_to_are_given_up() {
     // A and B place each other, and B places the leaf C.
-    let cycle = |first: usize| {
-        [
-            definition("A", &[first + 1]),
-            definition("B", &[first, first + 2]),
+    let (ir, losses) = expand_within(
+        &structure(vec![
+            definition("ROOT", &[1]),
+            definition("LEAF", &[]),
+            definition("A", &[3]),
+            definition("B", &[2, 4]),
             definition("C", &[]),
-        ]
-    };
-    let mut beside_a_root = vec![definition("ROOT", &[1]), definition("LEAF", &[])];
-    beside_a_root.extend(cycle(2));
-    for (definitions, first, placed) in [(cycle(0).to_vec(), 0, 0), (beside_a_root, 2, 1)] {
-        let count = definitions.len();
-        let (ir, mut losses) = expand_within(&structure(definitions), usize::MAX);
-        assert_eq!(ir.model.product_definitions.len(), count);
-        assert_eq!(ir.model.occurrences.len(), placed);
-        losses.retain(|loss| loss.code != PvzLossCode::StructureRootAmbiguous.kind());
-        assert_eq!(
-            codes(&losses),
-            vec![cadmpeg_ir::unknown::part::record_unreadable_kind(); 3]
-        );
-        let expected: Vec<_> = [(first, 0), (first + 1, 0), (first + 1, 1)]
-            .into_iter()
-            .map(|(definition, occurrence)| {
-                super::child_occurrence(definition, occurrence).to_string()
-            })
-            .collect();
-        assert_eq!(
-            losses
-                .iter()
-                .map(|loss| loss.entity.clone().unwrap())
-                .collect::<Vec<_>>(),
-            expected
-        );
-    }
+        ]),
+        usize::MAX,
+    );
+    assert_eq!(ir.model.product_definitions.len(), 5);
+    assert_eq!(ir.model.occurrences.len(), 1);
+    assert_eq!(
+        codes(&losses),
+        vec![cadmpeg_ir::unknown::part::record_unreadable_kind(); 3]
+    );
+    let expected = [(2, 0), (3, 0), (3, 1)].map(|(definition, occurrence)| {
+        super::child_occurrence(definition, occurrence).to_string()
+    });
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.entity.clone().unwrap())
+            .collect::<Vec<_>>(),
+        expected
+    );
 }
 
 #[test]

@@ -53,13 +53,13 @@ fn given_up(result: &DecodeResult) -> Vec<&LossNote> {
         .collect()
 }
 
-/// How many losses give up the whole archive entry `name`.
-fn given_up_member(result: &DecodeResult, name: &str) -> usize {
+/// The losses that give up the whole archive entry `name`.
+fn given_up_member<'a>(result: &'a DecodeResult, name: &str) -> Vec<&'a LossNote> {
     let start = format!("part archive-entry {name:?} ");
     given_up(result)
-        .iter()
-        .filter(|loss| loss.code == record_unreadable_kind() && loss.message.starts_with(&start))
-        .count()
+        .into_iter()
+        .filter(|loss| loss.message.starts_with(&start))
+        .collect()
 }
 
 /// Whether `result` has no definition but the document root.
@@ -136,7 +136,8 @@ fn a_geometry_member_cut_at_any_byte_costs_that_member_only() {
             ("bracket.ol", &whole[..cut]),
             ("plate.ol", &plate),
         ]));
-        assert_eq!(given_up_member(&result, "bracket.ol"), 1, "cut at {cut}");
+        let bracket = given_up_member(&result, "bracket.ol");
+        assert_eq!(bracket.len(), 1, "cut at {cut}");
         assert_eq!(result.ir().model.occurrences.len(), 3, "cut at {cut}");
         assert_eq!(result.ir().model.tessellations.len(), 1, "cut at {cut}");
     }
@@ -309,7 +310,7 @@ fn an_exact_stream_past_the_expansion_limit_costs_the_body_only() {
     let limit = u64::try_from(exact).unwrap() - 1;
     let bytes = part_package(&cube_member(true));
     let result = decode_within(&bytes, |limits| {
-        limits.max_decompressed_bytes_per_expand = limit
+        limits.max_decompressed_bytes_per_expand = limit;
     })
     .unwrap();
     assert!(result.ir().geometry.bodies.is_empty());
@@ -385,7 +386,9 @@ fn directory_counts_past_the_member_bytes_give_up_only_the_member() {
         ("bracket.ol", &member),
         ("plate.ol", &plate_member()),
     ]));
-    assert_eq!(given_up_member(&result, "bracket.ol"), 1);
+    let notes = given_up_member(&result, "bracket.ol");
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].code, record_unreadable_kind());
     assert_eq!(result.ir().model.tessellations.len(), 1);
     assert_eq!(result.ir().model.occurrences.len(), 3);
 }

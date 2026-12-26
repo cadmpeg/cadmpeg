@@ -272,7 +272,9 @@ impl Stream {
         if let Some((at, payload, end)) = found {
             let stated = u32::try_from(replacement.len()).expect("record length");
             let length_at = at.checked_add(4).expect("length offset");
-            self.bytes.get_mut(length_at..payload).expect("record length bytes")
+            self.bytes
+                .get_mut(length_at..payload)
+                .expect("record length bytes")
                 .copy_from_slice(&stated.to_le_bytes());
             let tail = self.bytes.split_off(end);
             self.bytes.truncate(payload);
