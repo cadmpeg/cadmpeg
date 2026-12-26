@@ -216,6 +216,7 @@ mod tests {
     use super::sphere_circle;
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::eval::decode::pcurve_uv;
+    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 
     fn equation(slope: f64, direction: f64) -> Vec<u8> {
         let mut bytes = vec![0x41, 0x05, 0x81];
