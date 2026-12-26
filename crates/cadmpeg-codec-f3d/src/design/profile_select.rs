@@ -7,6 +7,7 @@ use crate::design::revolutions::Revolution;
 use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
 use crate::design::sketches::{SketchEntity, SketchGeometry, SpatialSketchGeometry};
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::planar::encloses;
@@ -742,6 +743,42 @@ fn spatial_sketch_of<'a>(
     })
 }
 
+/// The profile that the new body of an Extrude shows on a Sketch of another
+/// component.
+fn placed_profile(
+    scope: &DesignParameterScope,
+    places: Option<&DesignProfilePlaces>,
+    sketch: Option<&crate::design::sketches::Sketch>,
+    travel: &crate::design::extrude_travel::ExtrudeTravel,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: &ExtrudeProfileResolution<'_>,
+) -> Option<crate::design::profiles::PlanarProfileRef> {
+    let (places, sketch) = places.zip(sketch)?;
+    let operand = scope
+        .extrude_profile()
+        .filter(|operand| own_rings::operand_is_whole(scope, operand, selection))?;
+    let named = region_members::exterior_curves(
+        native_stream(&scope.id)?,
+        operand,
+        sketch,
+        selection.curve_identities,
+        selection.sketch_entities,
+    )?;
+    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let previous =
+        cadmpeg_f3d_native::history_records::states::effective_scope_previous_history_state_id(
+            scope, histories,
+        )?;
+    cap_regions::placed::new_body_regions(
+        sketch,
+        places,
+        resolution.scoped(histories),
+        (scope.history_state_id()?, previous),
+        travel,
+        &named,
+    )
+}
+
 fn parallel_to_sketch_plane(
     sketch: &crate::design::sketches::SpatialSketch,
     profiles: &[u32],
@@ -827,6 +864,7 @@ fn bind_one_extrude_profile_selection_indexed(
         inferred,
         travel,
         absent_curves,
+        profile_places,
         properties,
     } = extrusion;
     let assumptions = resolution.profile_work.assumptions();
@@ -1974,6 +2012,31 @@ fn bind_one_extrude_profile_selection_indexed(
         }
 
         losses.extend(transition_loss.filter(|_| !has_unstated));
+
+        if !picks_text
+            && matches!(
+                &*profile,
+                ProfileRef::Planar(
+                    PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+                )
+            )
+        {
+            if let Some(selected) = placed_profile(
+                scope,
+                profile_places.as_ref(),
+                planar_source,
+                travel,
+                curve_resolution,
+                &resolution,
+            ) {
+                *profile = ProfileRef::Planar(selected);
+                *inferred = true;
+                losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
+                    format!("Feature {feature_id} takes its profile from the start section of its new body: with the stored placement of the component that holds its Sketch, curves of the Sketch run along each edge of that section.{contradiction}")
+                ));
+            }
+        }
+
         if let Some(whole) = divide_loop_regions(profile, sketches, &resolution, fast)? {
             let own = own_ring_profile(
                 scope,

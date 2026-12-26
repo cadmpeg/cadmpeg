@@ -9,6 +9,7 @@ mod kind_zero_rings;
 mod lengthened_lines;
 mod lost_member_binding;
 mod own_rings;
+mod placed_profile;
 mod ring_before_cap;
 mod transition_rings;
 mod union_groups;
@@ -457,6 +458,32 @@ fn bind_typed_region(
     bool,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
+    bind_changed_region(
+        shapes,
+        profile,
+        states,
+        scope,
+        linear_tolerance,
+        |extrusion| {
+            if let Some(sides) = travel {
+                extrusion.travel.sides = sides;
+            }
+        },
+    )
+}
+
+fn bind_changed_region(
+    shapes: &[(u64, SketchGeometry)],
+    profile: &[u64],
+    states: Vec<crate::test_support::history::State>,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    linear_tolerance: f64,
+    change: impl FnOnce(&mut crate::design::extrusions::Extrusion<'_>),
+) -> (
+    crate::design::profiles::ProfileRef,
+    bool,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
     use crate::design::profile_select::{
         bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
     };
@@ -504,9 +531,7 @@ fn bind_typed_region(
         scope,
         ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id)),
     );
-    if let Some(sides) = travel {
-        extrusion.travel.sides = sides;
-    }
+    change(&mut extrusion);
     let work = ProfileGeometryWork::new();
     let losses = crate::test_support::with_decode_context(|ctx| {
         bind_extrude_profile_selections(

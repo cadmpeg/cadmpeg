@@ -15,6 +15,7 @@ use crate::container::ContainerScan;
 use crate::design::decode::meta::{metadata_for_bulk_stream, unique_typed_frame_where};
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::design::decode::text::{fixed_relaxed_guid_text, occurrence_key_text};
+use crate::design::extrusions::Extrusion;
 use crate::layout::{
     assembly_operand_path_locator as locator, assembly_operand_path_wrapper as path_wrapper,
     assembly_root_operand_path as root_path, assembly_wide_operand_path_locator as wide_locator,
@@ -101,6 +102,31 @@ pub(crate) fn read(
         }
     }
     Ok(places)
+}
+
+/// Give each Extrude the places that its sole profile group stores.
+pub(crate) fn bind_extrude_profiles(
+    extrusions: &mut [Extrusion<'_>],
+    groups: &[DesignConstructionOperandGroup],
+    profiles: &[(String, DesignProfilePlaces)],
+) {
+    if profiles.is_empty() {
+        return;
+    }
+    for extrusion in extrusions {
+        let mut own = groups.iter().filter(|group| {
+            group.scope_record_index == extrusion.scope.record_index
+                && selects_profile(group)
+                && native_stream(&group.id) == native_stream(&extrusion.scope.id)
+        });
+        let (Some(group), None) = (own.next(), own.next()) else {
+            continue;
+        };
+        extrusion.profile_places = profiles
+            .iter()
+            .find(|(id, _)| *id == group.id)
+            .map(|(_, places)| places.clone());
+    }
 }
 
 pub(crate) fn state_profiles(
