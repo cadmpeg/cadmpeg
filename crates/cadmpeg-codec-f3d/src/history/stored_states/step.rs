@@ -25,7 +25,56 @@ pub(super) struct HeadState<'h> {
 #[derive(Clone, Copy)]
 pub(super) struct WantRead<'w> {
     pub(super) want: &'w Want,
-    pub(super) projection: bool,
+    pub(super) role: RequestRole,
+}
+
+/// Which request a read of a wanted state serves: the plain head of a
+/// projected history, or a state of the timeline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RequestRole {
+    /// The plain head, read again because the head omits bodies.
+    ProjectedHead,
+    /// A state that the timeline wants.
+    OrdinaryState,
+}
+
+impl RequestRole {
+    pub(super) const fn of(projection: bool) -> Self {
+        if projection {
+            Self::ProjectedHead
+        } else {
+            Self::OrdinaryState
+        }
+    }
+
+    pub(super) const fn is_projection(self) -> bool {
+        matches!(self, Self::ProjectedHead)
+    }
+}
+
+/// What the read of one wanted state leaves the walk with.
+///
+/// A projected head that does not read leaves the earlier states readable and
+/// the initial head in place; any other state that does not read stops the
+/// history. Resource and codec errors stay outside, in the `CodecError` of the
+/// read.
+pub(super) enum StepDisposition<T> {
+    /// The state reads.
+    Committed(T),
+    /// The projected plain head does not read.
+    ProjectedHeadUnread(String),
+    /// A state does not read, and no later state is read.
+    HistoryStopped(String),
+}
+
+impl<T> StepDisposition<T> {
+    pub(super) fn of(outcome: Result<T, String>, role: RequestRole) -> Self {
+        match (outcome, role) {
+            (Ok(records), _) => Self::Committed(records),
+            (Err(reason), RequestRole::ProjectedHead) => Self::ProjectedHeadUnread(reason),
+            (Err(reason), RequestRole::OrdinaryState) => Self::HistoryStopped(reason),
+        }
+    }
 }
 
 impl HeadState<'_> {
@@ -44,9 +93,9 @@ impl HeadState<'_> {
         wants_at(wanted, state)
             .map(move |want| WantRead {
                 want,
-                projection: at_head && want.consumed.is_empty(),
+                role: RequestRole::of(at_head && want.consumed.is_empty()),
             })
-            .filter(move |read| omits || !read.projection)
+            .filter(move |read| omits || !read.role.is_projection())
     }
 
     pub(super) fn into_read(self, refusals: Refusals) -> Read {
@@ -71,11 +120,27 @@ pub(super) struct Refusals {
 }
 
 impl Refusals {
-    pub(super) fn note(&mut self, reason: &str, projection: bool) {
-        if projection {
-            self.unread = Some(reason.to_owned());
-        } else {
-            self.stopped = Some(format!("a later state is not read ({reason})"));
+    pub(super) fn note(&mut self, reason: &str, role: RequestRole) {
+        match role {
+            RequestRole::ProjectedHead => self.unread = Some(reason.to_owned()),
+            RequestRole::OrdinaryState => {
+                self.stopped = Some(format!("a later state is not read ({reason})"));
+            }
+        }
+    }
+
+    /// Notes what a read left and hands back its outcome.
+    pub(super) fn settle<T>(&mut self, disposition: StepDisposition<T>) -> Result<T, String> {
+        match disposition {
+            StepDisposition::Committed(records) => Ok(records),
+            StepDisposition::ProjectedHeadUnread(reason) => {
+                self.note(&reason, RequestRole::ProjectedHead);
+                Err(reason)
+            }
+            StepDisposition::HistoryStopped(reason) => {
+                self.note(&reason, RequestRole::OrdinaryState);
+                Err(reason)
+            }
         }
     }
 
@@ -85,7 +150,7 @@ impl Refusals {
         }
         let (slot, by) = ambiguous.first()?;
         let reason = format!("slot {slot} is updated twice by state {}", stored_id(by));
-        self.note(&reason, false);
+        self.note(&reason, RequestRole::OrdinaryState);
         Some(reason)
     }
 }
@@ -94,25 +159,52 @@ impl StateDecoder<'_> {
     fn keyed_earlier(
         &self,
         states: &[DeltaStateView<'_>],
+        versions: &SlotVersions,
         working: &BTreeMap<BodyId, i64>,
     ) -> BTreeSet<BodyId> {
-        let keyed = |revision| {
-            let key = self.archive.get(revision).and_then(|body| body.chunk(1));
-            matches!(key, Some(Token::Long(key)) if *key >= 0)
-        };
-        working
-            .iter()
-            .filter(|(_, slot)| {
-                states
+        match self.archive {
+            super::table::StateArchive::Lease { lease, .. } => {
+                let archive = lease.archive();
+                working
                     .iter()
-                    .flat_map(|state| &state.changes)
-                    .any(|change| {
-                        matches!(change, EntityChange::Update { old, new }
-                            if new == *slot && keyed(*old))
+                    .filter(|(_, &slot)| {
+                        versions
+                            .get(slot)
+                            .and_then(|rev| archive.record_key(rev))
+                            .and_then(|key| archive.slot_of(key))
+                            .map_or_else(
+                                || {
+                                    archive
+                                        .slots_keyed_earlier()
+                                        .iter()
+                                        .any(|s| s.get() == slot)
+                                },
+                                |slot_id| archive.is_keyed_earlier(slot_id),
+                            )
                     })
-            })
-            .map(|(body, _)| body.clone())
-            .collect()
+                    .map(|(body, _)| body.clone())
+                    .collect()
+            }
+            super::table::StateArchive::Legacy(archive) => {
+                let keyed = |revision| {
+                    let key = archive.get(revision).and_then(|body| body.chunk(1));
+                    matches!(key, Some(Token::Long(key)) if *key >= 0)
+                };
+                working
+                    .iter()
+                    .filter(|(_, slot)| {
+                        states
+                            .iter()
+                            .flat_map(|state| &state.changes)
+                            .any(|change| {
+                                matches!(change, EntityChange::Update { old, new }
+                                    if new == *slot && keyed(*old))
+                            })
+                    })
+                    .map(|(body, _)| body.clone())
+                    .collect()
+            }
+        }
     }
 
     pub(super) fn read_head<'h>(
@@ -137,7 +229,7 @@ impl StateDecoder<'_> {
             HeadState {
                 held,
                 id,
-                key_lost: self.keyed_earlier(states, &found.working),
+                key_lost: self.keyed_earlier(states, versions, &found.working),
                 found,
             }
         }))
@@ -153,7 +245,7 @@ impl StateDecoder<'_> {
         prior: Option<StateRecords>,
     ) -> Result<Result<StateRecords, String>, CodecError> {
         *self.prior.borrow_mut() = prior;
-        let WantRead { want, projection } = read;
+        let WantRead { want, role } = read;
         let state = |ctx: &DecodeContext<'_>| {
             self.state(
                 ctx,
@@ -161,7 +253,7 @@ impl StateDecoder<'_> {
                 head.held,
                 &head.found,
                 &want.consumed,
-                !projection,
+                !role.is_projection(),
             )
         };
         let records = state_task(ctx, sink.kept(), |ctx| {
@@ -189,9 +281,6 @@ impl StateDecoder<'_> {
         }
         let prior = sink.release(read.want);
         let records = self.read_state(ctx, sink, head, versions, read, prior)?;
-        if let Err(reason) = &records {
-            refusals.note(reason, read.projection);
-        }
-        Ok(records)
+        Ok(refusals.settle(StepDisposition::of(records, read.role)))
     }
 }

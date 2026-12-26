@@ -346,6 +346,8 @@ pub(crate) mod bspline_vertices_header {
 pub(crate) mod face_bare {
     /// Record length in bytes. Spec §5.1.
     pub(crate) const LEN: usize = 37;
+    /// Offset of `node_id` (`u32`, big-endian). Spec §5.1.
+    pub(crate) const NODE_ID: usize = 2;
     /// Offset of `attributes_head` (`u16`, big-endian). Spec §5.1.
     pub(crate) const ATTRIBUTES_HEAD: usize = 6;
     /// Offset of `tolerance` (`f64`, big-endian). Spec §5.1.
@@ -368,6 +370,8 @@ pub(crate) mod face_bare {
 pub(crate) mod face_tripled {
     /// Record length in bytes. Spec §5.1.
     pub(crate) const LEN: usize = 48;
+    /// Offset of `node_id` (`u32`, big-endian). Spec §5.1.
+    pub(crate) const NODE_ID: usize = 2;
     /// Offset of `attributes_head` (`bytes[3]`). Spec §5.1.
     pub(crate) const ATTRIBUTES_HEAD: usize = 6;
     /// Offset of `tolerance` (`f64`, big-endian). Spec §5.1.
@@ -390,6 +394,8 @@ pub(crate) mod face_tripled {
 pub(crate) mod loop_bare {
     /// Record length in bytes. Spec §5.1.
     pub(crate) const LEN: usize = 14;
+    /// Offset of `node_id` (`u32`, big-endian). Spec §5.1.
+    pub(crate) const NODE_ID: usize = 2;
     /// Offset of `refs` (`u16[4]`, big-endian). Spec §5.1.
     pub(crate) const REFS: usize = 6;
 }
@@ -404,6 +410,8 @@ pub(crate) mod loop_bare {
 pub(crate) mod loop_tripled {
     /// Record length in bytes. Spec §5.1.
     pub(crate) const LEN: usize = 18;
+    /// Offset of `node_id` (`u32`, big-endian). Spec §5.1.
+    pub(crate) const NODE_ID: usize = 2;
     /// Offset of `refs` (`bytes[12]`). Spec §5.1.
     pub(crate) const REFS: usize = 6;
 }
@@ -418,6 +426,8 @@ pub(crate) mod loop_tripled {
 pub(crate) mod edge_bare {
     /// Record length in bytes. Spec §5.1.
     pub(crate) const LEN: usize = 30;
+    /// Offset of `node_id` (`u32`, big-endian). Spec §5.1.
+    pub(crate) const NODE_ID: usize = 2;
     /// Offset of `attributes_head` (`u16`, big-endian). Spec §5.1.
     pub(crate) const ATTRIBUTES_HEAD: usize = 6;
     /// Offset of `tolerance` (`f64`, big-endian). Spec §5.1.
@@ -436,6 +446,8 @@ pub(crate) mod edge_bare {
 pub(crate) mod edge_tripled {
     /// Record length in bytes. Spec §5.1.
     pub(crate) const LEN: usize = 38;
+    /// Offset of `node_id` (`u32`, big-endian). Spec §5.1.
+    pub(crate) const NODE_ID: usize = 2;
     /// Offset of `attributes_head` (`bytes[3]`). Spec §5.1.
     pub(crate) const ATTRIBUTES_HEAD: usize = 6;
     /// Offset of `tolerance` (`f64`, big-endian). Spec §5.1.
@@ -526,6 +538,8 @@ pub(crate) mod vertex_tripled {
 pub(crate) mod point_bare {
     /// Record length in bytes. Spec §5.1.
     pub(crate) const LEN: usize = 38;
+    /// Offset of `node_id` (`u32`, big-endian). Spec §5.1.
+    pub(crate) const NODE_ID: usize = 2;
     /// Offset of `refs` (`u16[4]`, big-endian). Spec §5.1.
     pub(crate) const REFS: usize = 6;
     /// Offset of `xyz` (`f64[3]`, big-endian). Spec §5.1.
@@ -542,6 +556,8 @@ pub(crate) mod point_bare {
 pub(crate) mod point_tripled {
     /// Record length in bytes. Spec §5.1.
     pub(crate) const LEN: usize = 42;
+    /// Offset of `node_id` (`u32`, big-endian). Spec §5.1.
+    pub(crate) const NODE_ID: usize = 2;
     /// Offset of `refs` (`bytes[12]`). Spec §5.1.
     pub(crate) const REFS: usize = 6;
     /// Offset of `xyz` (`f64[3]`, big-endian). Spec §5.1.
