@@ -84,6 +84,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | PRC and 3D PDF `.prc` and `.pdf`                   | L0    |
 | Autodesk Revit `.rvt` and `.rfa`                   | L0    |
 | Siemens JT `.jt`                                   | L1    |
+| AutoCAD `.dwg`                                     | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1037,6 +1038,38 @@ Content detection, container inspection, bounded ZLIB and LZMA segment decompres
 - **Write:** None.
 
 See [`formats/jt.md`](formats/jt.md) and [`formats/jt-open-items.md`](formats/jt-open-items.md).
+
+## AutoCAD `.dwg`
+
+**Container and kernel:** Binary drawing database opening with a 6-byte ASCII version signature (`AC1012` through `AC1032`) spanning three container generations: R13–R15 flat section-locator tables, R2004/R2010/R2013/R2018 `AcFssFcAJMB` paged containers with LZ77 system pages and XOR-masked data pages, and R2007 Reed-Solomon paged containers. Solid bodies reside in `3DSOLID` entities and, from R2013 (`AC1027`) onward, in `AcDb:AcDsPrototype_1b`.
+
+<!-- generated: dialects dwg -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `dwg:ac1012`  | detected | none  |
+| `dwg:ac1014`  | detected | none  |
+| `dwg:ac1015`  | detected | none  |
+| `dwg:ac1018`  | detected | none  |
+| `dwg:ac1021`  | detected | none  |
+| `dwg:ac1024`  | detected | none  |
+| `dwg:ac1027`  | detected | none  |
+| `dwg:ac1032`  | detected | none  |
+| `dwg:unknown` | refused  | none  |
+
+<!-- /generated: dialects dwg -->
+
+Content detection across R13 through R2018+ (`AC1012` through `AC1032`), header CRC-16 and CRC-32 validation, section-locator and paged section-directory decoding (both R2004 LZ77 and R2007 Reed-Solomon/LZ77), preview and summary/application metadata extraction, and explicit pending losses establish L0. Bit-level `AcDb:Header`, `AcDb:Handles`, `AcDb:AcDbObjects`, and embedded ACIS/ASM body decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and headers:** Detects structurally valid R13–R15 (`AC1012`, `AC1014`, `AC1015`), R2004/R2010/R2013/R2018 (`AC1018`, `AC1024`, `AC1027`, `AC1032`), and R2007 (`AC1021`) headers, rejecting arbitrary text prefixes and pre-R13 files. Validates R13–R15 CRC-16 and 16-byte ending sentinel, decrypts the `0x6C`-byte R2004+ `AcFssFcAJMB\0` header and validates its IEEE CRC-32, and deinterleaves and decompresses the R2007 Reed-Solomon(255,239) file header, reporting header/checksum/length mismatches as `dwg/container.noncanonical`.
+- **Section directory and metadata:** Decodes R13–R15 section locators, R2004+ LZ77 system page and section maps with Adler checksum verification, and R2007 Reed-Solomon system page and UTF-16LE section maps under `DecodeContext` expansion ceilings and `WorkBudget`. Extracts `AcDb:Preview` (DIB/BMP, WMF, and PNG), `AcDb:SummaryInfo` (single-byte in R2004, UTF-16LE in R2007+), and `AcDb:AppInfo` into `SourceMeta` attributes, and reports encrypted sections (`dwg/section.encrypted`), unreadable directories (`dwg/section-directory.unreadable`), unreadable metadata (`dwg/metadata.unreadable`), work caps (`dwg/body.scan-capped`), pending database objects (`dwg/objects.decode-pending`), and pending `AcDb:AcDsPrototype_1b` ACIS storage (`dwg/acis-storage.decode-pending`).
+- **Write:** None.
+
+See [`formats/dwg.md`](formats/dwg.md) and [`formats/dwg-open-items.md`](formats/dwg-open-items.md).
 
 ## Maintaining these profiles
 

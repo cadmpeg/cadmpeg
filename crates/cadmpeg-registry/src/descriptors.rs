@@ -40,7 +40,8 @@ type ScanConstructor = fn(
     feature = "skp",
     feature = "prc",
     feature = "rvt",
-    feature = "jt"
+    feature = "jt",
+    feature = "dwg"
 ))]
 macro_rules! scan_backend {
     (F3D) => {
@@ -114,7 +115,8 @@ pub(crate) enum FormatKind {
         feature = "skp",
         feature = "prc",
         feature = "rvt",
-        feature = "jt"
+        feature = "jt",
+        feature = "dwg"
     ))]
     Native(NativeDescriptor),
 }
@@ -195,7 +197,8 @@ impl FormatDescriptor {
                 feature = "skp",
                 feature = "prc",
                 feature = "rvt",
-                feature = "jt"
+                feature = "jt",
+                feature = "dwg"
             ))]
             FormatKind::Native(native) => native.id,
         }
@@ -233,7 +236,8 @@ impl FormatDescriptor {
                 feature = "skp",
                 feature = "prc",
                 feature = "rvt",
-                feature = "jt"
+                feature = "jt",
+                feature = "dwg"
             ))]
             FormatKind::Native(native) => native.input_extensions,
         }
@@ -269,7 +273,8 @@ impl FormatDescriptor {
                 feature = "skp",
                 feature = "prc",
                 feature = "rvt",
-                feature = "jt"
+                feature = "jt",
+                feature = "dwg"
             ))]
             FormatKind::Native(native) => ForcedInput::Codec(native),
         }
@@ -294,7 +299,8 @@ impl FormatDescriptor {
     feature = "skp",
     feature = "prc",
     feature = "rvt",
-    feature = "jt"
+    feature = "jt",
+    feature = "dwg"
 ))]
 macro_rules! reader {
     ($name:ident, $id:expr, $input_exts:expr, $decoder:expr) => {
@@ -419,6 +425,10 @@ reader!(RVT, cadmpeg_ir::format_id!("rvt"), &["rvt", "rfa"], || {
 reader!(JT, cadmpeg_ir::format_id!("jt"), &["jt"], || Box::new(
     cadmpeg_codec_jt::JtCodec
 ));
+#[cfg(feature = "dwg")]
+reader!(DWG, cadmpeg_ir::format_id!("dwg"), &["dwg"], || {
+    Box::new(cadmpeg_codec_dwg::DwgCodec)
+});
 #[cfg(feature = "inventor")]
 reader!(
     INVENTOR,
@@ -677,6 +687,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
     &PRC,
     #[cfg(feature = "rvt")]
     &RVT,
+    #[cfg(feature = "dwg")]
+    &DWG,
     #[cfg(feature = "xt")]
     &XT,
     #[cfg(feature = "3dxml")]
