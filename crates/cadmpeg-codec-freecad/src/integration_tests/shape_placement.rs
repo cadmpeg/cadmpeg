@@ -289,6 +289,48 @@ fn shape_features_apply_their_placement_once() {
 }
 
 #[test]
+fn a_root_location_that_is_not_rigid_keeps_what_the_placement_does_not_hold() {
+    let outer = Frame::new([10.0, 0.0, 0.0], true);
+    let member = Frame::new([1.0, 2.0, 0.0], false);
+    let rigid = located_vertex(&member, [1.0, 0.0, 0.0]);
+    for (case, first, rest, expected) in [
+        ("scaled", "2 0 0 1\n", "0 2 0 2\n0 0 2 0\n", [8.0, 3.0, 0.0]),
+        (
+            "mirrored",
+            "-1 0 0 1\n",
+            "0 1 0 2\n0 0 1 0\n",
+            [8.0, 0.0, 0.0],
+        ),
+    ] {
+        let payload = rigid.replace(&member.location_rows(), &format!("{first}{rest}"));
+        assert_ne!(payload, rigid, "{case}");
+        for placement in [None, Some(member.property("Placement"))] {
+            let ir = decode_case(
+                case,
+                &[
+                    (
+                        "Outer",
+                        "App::Part",
+                        vec![
+                            link_list_property("Group", &["Member"]),
+                            outer.property("Placement"),
+                        ],
+                    ),
+                    (
+                        "Member",
+                        "Part::Feature",
+                        std::iter::once(shape("Member")).chain(placement).collect(),
+                    ),
+                ],
+                &[("Member.Shape.brp".to_owned(), payload.clone())],
+            );
+            let world = world_vertices(&ir);
+            assert_world_case(case, &world, "Member.Shape.brp", &[expected]);
+        }
+    }
+}
+
+#[test]
 fn container_member_placement_cases() {
     let zero = Frame::new([0.0, 0.0, 0.0], false);
     #[rustfmt::skip]

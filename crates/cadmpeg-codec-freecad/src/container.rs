@@ -21,8 +21,8 @@ use cadmpeg_ir::ContainerSummary;
 use crate::gui;
 use crate::native::element_map::ElementMapRecord;
 use crate::native::{
-    ArchiveSpan, ByteCoverageRecord, DocumentFacts, EntryFacts, EntryRecord, LogicalClassification,
-    LogicalSpan, PropertyFamily, PropertyRecord, StringTableRecord,
+    ArchiveSpan, ByteCoverageRecord, ByteSpan, DocumentFacts, EntryFacts, EntryRecord,
+    LogicalClassification, LogicalSpan, PropertyFamily, PropertyRecord, StringTableRecord,
 };
 
 pub(crate) fn is_document_member(name: &str) -> bool {
@@ -925,6 +925,18 @@ pub(crate) fn opaque_ledger(entries: &[EntryRecord]) -> Result<Vec<LogicalSpan>,
     Ok(output)
 }
 
+/// Whether `spans` account for each byte from zero to `len` once. Without
+/// `len` the end is not tested.
+pub(crate) fn is_exact_chain(spans: impl IntoIterator<Item = ByteSpan>, len: Option<u64>) -> bool {
+    let mut spans = spans.into_iter().collect::<Vec<_>>();
+    spans.sort_by_key(|span| span.start());
+    spans.first().is_some_and(|span| span.start() == 0)
+        && spans
+            .windows(2)
+            .all(|pair| pair[0].end() == pair[1].start())
+        && len.is_none_or(|len| spans.last().is_some_and(|span| span.end() == len))
+}
+
 pub(crate) fn byte_coverage<E: EntryFacts>(
     physical: &[ArchiveSpan],
     entries: &[E],
@@ -949,52 +961,30 @@ pub(crate) fn byte_coverage<E: EntryFacts>(
             named_opaque_entries.insert(span.entry.clone());
         }
     }
-    let mut ordered_physical = Vec::new();
-    ordered_physical.extend(physical.iter());
-    ordered_physical.sort_by_key(|left| left.span.start());
-    let physical_exact = ordered_physical
-        .first()
-        .is_some_and(|span| span.span.start() == 0)
-        && ordered_physical
-            .windows(2)
-            .all(|pair| pair[0].span.end() == pair[1].span.start())
-        && ordered_physical
-            .last()
-            .is_some_and(|span| span.span.end() == physical_byte_len);
+    let physical_exact = is_exact_chain(
+        physical.iter().map(|span| span.span),
+        Some(physical_byte_len),
+    );
     let entry_names = entries.iter().map(E::name).collect::<HashSet<_>>();
     let mut logical_exact = logical
         .iter()
         .all(|span| entry_names.contains(span.entry.as_str()));
     if logical_exact {
-        let mut spans_by_entry = HashMap::<&str, Vec<&LogicalSpan>>::new();
+        let mut spans_by_entry = HashMap::<&str, Vec<ByteSpan>>::new();
         for span in logical {
             spans_by_entry
                 .entry(span.entry.as_str())
                 .or_default()
-                .push(span);
+                .push(span.span);
         }
-        for entry in entries {
-            let mut spans = spans_by_entry
-                .get(entry.name())
-                .cloned()
-                .unwrap_or_default();
-            spans.sort_by_key(|left| left.span.start());
-            let exact = if entry.byte_len() == 0 {
+        logical_exact = entries.iter().all(|entry| {
+            let spans = spans_by_entry.remove(entry.name()).unwrap_or_default();
+            if entry.byte_len() == 0 {
                 spans.is_empty()
             } else {
-                spans.first().is_some_and(|span| span.span.start() == 0)
-                    && spans
-                        .windows(2)
-                        .all(|pair| pair[0].span.end() == pair[1].span.start())
-                    && spans
-                        .last()
-                        .is_some_and(|span| span.span.end() == entry.byte_len())
-            };
-            if !exact {
-                logical_exact = false;
-                break;
+                is_exact_chain(spans, Some(entry.byte_len()))
             }
-        }
+        });
     }
     let mut opaque_entries = Vec::new();
     opaque_entries.extend(named_opaque_entries);

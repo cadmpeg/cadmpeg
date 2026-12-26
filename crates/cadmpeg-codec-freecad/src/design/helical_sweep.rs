@@ -49,7 +49,7 @@ pub(super) fn read(
 ) -> Result<Option<ReadHelicalSweep>, CodecError> {
     let scalar = |name: &str| super::scalar_named(ctx, properties, name);
     let flag = |name: &str| super::bool_selector(ctx, properties, name, false);
-    let mode = match required!(super::enumeration_selector(ctx, properties, "Mode", 0)?) {
+    let mode = match required!(super::enumeration_selector(properties, "Mode", 0)) {
         0 => ReadHelixMode::PitchHeightAngle,
         1 => ReadHelixMode::PitchTurnsAngle,
         2 => ReadHelixMode::HeightTurnsAngle,

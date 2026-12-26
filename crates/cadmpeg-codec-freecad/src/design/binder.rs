@@ -145,7 +145,7 @@ fn read_sub_shape(
 ) -> Result<Option<ReadSubShape>, CodecError> {
     let flag = |name: &str, absent: bool| super::bool_selector(ctx, properties, name, absent);
     let relative = required!(flag("Relative", true)?);
-    let selector = |name: &str| super::enumeration_selector(ctx, properties, name, 0);
+    let selector = |name: &str| super::enumeration_selector(properties, name, 0);
     let distance = required!(super::finite_float_selector(
         ctx,
         properties,
@@ -153,7 +153,7 @@ fn read_sub_shape(
         "App::PropertyFloat",
         FiniteReal::ZERO,
     )?);
-    let join = required!(selector("OffsetJoinType")?);
+    let join = required!(selector("OffsetJoinType"));
     let fill = required!(flag("OffsetFill", false)?);
     let open_result = required!(flag("OffsetOpenResult", false)?);
     let intersection = required!(flag("OffsetIntersection", false)?);
@@ -197,7 +197,7 @@ fn read_sub_shape(
         None => None,
     };
     Ok(Some(ReadSubShape {
-        mode: match required!(selector("BindMode")?) {
+        mode: match required!(selector("BindMode")) {
             0 => ReadBindMode::Synchronized,
             1 => ReadBindMode::Frozen,
             2 => ReadBindMode::Detached,
@@ -215,7 +215,7 @@ fn read_sub_shape(
             ReadBinderPlacement::Moves
         },
         relative,
-        copy_on_change: match required!(selector("BindCopyOnChange")?) {
+        copy_on_change: match required!(selector("BindCopyOnChange")) {
             0 => ReadCopyOnChange::Disabled,
             1 => ReadCopyOnChange::Enabled,
             2 => ReadCopyOnChange::Mutated,

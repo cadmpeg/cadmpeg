@@ -3,7 +3,7 @@
 
 use super::property;
 use crate::attachment::SUPPORT_NAMES;
-use crate::native::{sole_named_property, ObjectRecord, PropertyRecord};
+use crate::native::{stored_property, ObjectRecord, PropertyRecord};
 use crate::product::ParentMap;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
@@ -23,15 +23,8 @@ pub(crate) fn resolve(
     {
         return Ok(None);
     }
-    if let Some(mode) = sole_named_property("primitive", owned, "MapMode")? {
-        if mode.type_name != "App::PropertyEnumeration"
-            || mode.values().len() != 1
-            || mode.values()[0].tag != "Integer"
-            || !matches!(
-                mode.values()[0].attributes.get("value").map(String::as_str),
-                Some("0" | "1" | "2" | "3" | "4" | "5")
-            )
-        {
+    if let Some(mode) = property(owned, "MapMode") {
+        if !crate::attachment::map_mode_value(mode).is_ok_and(|mode| mode.0 <= 5) {
             return Ok(None);
         }
     } else if SUPPORT_NAMES
@@ -63,7 +56,7 @@ pub(crate) fn resolve(
 }
 
 fn read_frame(properties: &[&PropertyRecord]) -> Result<Option<Transform>, CodecError> {
-    Ok(sole_named_property("primitive", properties, "Placement")?
+    Ok(stored_property(properties, "Placement")
         .and_then(crate::placement::placement_matrix_unreported)
         .map(crate::native::frame::FiniteFrame::transform))
 }

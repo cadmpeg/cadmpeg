@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Product containers and link occurrences recovered from the application graph.
 
+use crate::enumeration::Enumeration;
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
 use crate::native::joint::JointRecord;
@@ -118,6 +119,21 @@ fn stored<'a, T>(
     match read(property) {
         Ok(value) => Stored::Read(value),
         Err(error) => Stored::Unreadable(property, error),
+    }
+}
+
+/// The value that `read` gives for `property`; a property with none is given up.
+pub(crate) fn readable<'a, T>(
+    losses: &mut Vec<LossNote>,
+    property: Option<&'a PropertyRecord>,
+    read: impl FnOnce(&'a PropertyRecord) -> Result<T, CodecError>,
+) -> Result<Option<T>, CodecError> {
+    let Some(property) = property else {
+        return Ok(None);
+    };
+    match read(property) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) => give_up(losses, property, error, None).map(|()| None),
     }
 }
 
@@ -703,6 +719,9 @@ pub(crate) struct Products {
     pub(crate) definitions: Vec<ProductDefinition>,
     pub(crate) occurrences: Vec<Occurrence>,
     pub(crate) parents: HashMap<OccurrenceId, OccurrenceId>,
+    /// The part of the root location of a body that the placement of its
+    /// object does not hold.
+    residuals: HashMap<BodyId, Transform>,
 }
 
 pub(crate) struct Sources<'a> {
@@ -986,6 +1005,7 @@ fn project(
             bodies_by_owner.entry(owner).or_default().push(body);
         }
     }
+    let mut residuals = HashMap::new();
     for (&owner, owned) in &bodies_by_owner {
         let location = owned[0].transform.unwrap_or_default();
         if location.is_proper_rigid()
@@ -996,6 +1016,21 @@ fn project(
             placements_by_object.insert(owner, location);
             if !dropped_link(owner) {
                 unplaced.remove(owner);
+            }
+            continue;
+        }
+        let from_object = placements_by_object
+            .get(owner)
+            .copied()
+            .unwrap_or_default()
+            .try_inverse_affine()
+            .map_err(CodecError::malformed)?;
+        for body in owned {
+            let residual = from_object
+                .compose(body.transform.unwrap_or_default())
+                .map_err(CodecError::malformed)?;
+            if residual != Transform::default() {
+                residuals.insert(body.id.clone(), residual);
             }
         }
     }
@@ -1512,6 +1547,7 @@ fn project(
         definitions,
         occurrences,
         parents,
+        residuals,
     })
 }
 
@@ -1554,17 +1590,13 @@ fn definition_source_name(definition: &ProductDefinition) -> Option<String> {
     }
 }
 
-pub(crate) fn localize_definition_bodies(
-    definitions: &[ProductDefinition],
-    occurrences: &[Occurrence],
-    bodies: &mut [Body],
-) {
-    let localized = localized_bodies(definitions, occurrences);
+pub(crate) fn localize_definition_bodies(products: &Products, bodies: &mut [Body]) {
+    let localized = localized_bodies(&products.definitions, &products.occurrences);
     for body in bodies
         .iter_mut()
         .filter(|body| localized.contains(&body.id))
     {
-        body.transform = None;
+        body.transform = products.residuals.get(&body.id).copied();
     }
 }
 
@@ -2328,24 +2360,15 @@ fn element_count(property: &PropertyRecord) -> Result<u64, CodecError> {
 }
 
 fn copy_on_change_value(property: &PropertyRecord) -> Result<NativeCopyOnChangePolicy, CodecError> {
-    let value = single_value(
-        property,
-        "App::PropertyEnumeration",
-        "LinkCopyOnChange",
-        "Integer",
-    )?;
-    let Some(raw) = value.attributes.get("value") else {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has no enumeration value",
-            property.id
-        )));
-    };
-    NativeCopyOnChangePolicy::from_raw(raw.to_owned()).map_err(|_| {
-        CodecError::malformed(format_args!(
-            "product property {} has an invalid enumeration Integer value",
-            property.id
-        ))
-    })
+    let raw = Enumeration::of(property)
+        .and_then(|_| property.values()[0].attributes.get("value"))
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "product property {} has no enumeration value",
+                property.id
+            ))
+        })?;
+    NativeCopyOnChangePolicy::from_raw(raw.clone()).map_err(CodecError::malformed)
 }
 
 fn scale_property<'a>(

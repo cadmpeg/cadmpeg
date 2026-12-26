@@ -153,7 +153,15 @@ containers are invalid. `Properties.Count` equals the number of `Property` recor
 Property names are unique across both record kinds within one container. A property family is
 selected by an exact registered runtime type. An unregistered runtime type does not select a family
 from a substring of its name.
-A missing unrelated file attachment does not supply admitted side-entry data. A Geometry property needs only the side entry that holds its payload; for an exact shape, that is the entry its direct `Part` carrier names. A malformed link-property payload has source-only XML and no admitted values or links; no empty link or replacement scalar is inferred.
+A missing unrelated file attachment does not supply admitted side-entry data. A Geometry property needs only the side entry that holds its payload; for an exact shape, that is the entry its direct `Part` carrier names. A malformed payload of a link property or of an `App::PropertyEnumeration` has source-only XML and no admitted values or links; no empty link or replacement scalar is inferred, and each reader sees the property as absent. It has the loss `metadata.persistence-payload-unresolved`.
+
+An `App::PropertyEnumeration` has exactly one direct leaf `Integer` with the zero-based index of the
+selected entry in `value`; a negative index selects nothing. When the `Integer` has
+`CustomEnum="true"`, it is followed by exactly one `CustomEnumList`; its `count` equals the number of
+direct `Enum` children, and each `Enum` has a `value` attribute and no child elements. Without that
+marker, `CustomEnumList` is absent. The index selects from this list when it has entries, and from the
+built-in list of the property otherwise. An index past a list that has entries is malformed. GUI
+enumeration properties have the same grammar.
 
 A `Property` contains its runtime-type-specific value XML. A `_Property` has no persisted value.
 A transient `Placement` restores the rigid root location of the object's stored `Shape`, or the
@@ -444,7 +452,8 @@ Additional wire memberships remain in the native shape record with
 A face with no boundary wire on a plane, cylinder, or cone states no boundary; its neutral face is
 partial (CADIR §5.6), with `fcstd/topology.face-boundary-unstated`.
 A face with no surface and no triangulation has no carrier. The decoder does not state it: its shell
-is `unstated: members` (CADIR §5.6), with `fcstd/topology.face-surface-unstated`.
+is `unstated: members` (CADIR §5.6), with `fcstd/topology.face-surface-unstated`. A shell of which no
+face has a carrier stays, and the other bodies of the shape are kept.
 A face whose every boundary wire uses one seam edge forward and reversed, where the edge's two
 parameter-space curves on the face surface are equal records, encloses no (u, v) area. The
 reader keeps that face with its loop and coedges as stored, with
@@ -1278,7 +1287,9 @@ non-null shape whose root location is a rigid transform, that transform is the r
 `Placement` of the object
 and replaces the persisted `Placement` value. Otherwise the persisted `Placement` value applies. The
 bodies of a definition that an occurrence uses are in the frame of their object, and the occurrence
-carries its placement. The bodies of a definition that no occurrence uses keep their root location.
+carries its placement. A root location that is not rigid, or that differs between the bodies, is not
+the placement: each body keeps the part of its root location that the placement does not hold. The
+bodies of a definition that no occurrence uses keep their root location.
 Local prototypes resolve to component ids; cross-document links keep the document token and target
 object without attempting to open the document. Missing local targets, invalid array counts,
 non-finite transforms, and container cycles are validation errors; external targets remain
@@ -1553,11 +1564,8 @@ has exactly one kind carrier: `ObjectToGround` or `JointType`. Both carriers are
 canonical `ObjectToGround` runtime type is `App::PropertyLinkGlobal`. Legacy `App::PropertyLink`
 and `App::PropertyLinkSub` carriers are accepted only with one object target and no nonempty
 subelement; all other runtime types are invalid. `JointType` is exactly
-`App::PropertyEnumeration` and has exactly one direct `Integer`. When the `Integer` has
-`CustomEnum="true"`, it is followed by exactly one direct `CustomEnumList`; its `count` equals the
-number of direct `Enum` children, and each `Enum` has a `value` attribute and no child elements.
-Without that marker, `CustomEnumList` is absent. The zero-based index selects the matching ordered
-`Enum` value when present, and an out-of-range index remains the numeric native family.
+`App::PropertyEnumeration`. The entry that it selects is the joint family; an index with no entry is
+the numeric native family.
 `Reference1` and `Reference2` use `App::PropertyXLinkSub`; the migration form
 `App::PropertyXLinkSubHidden` is accepted for older Assembly-rooted records. Each connector
 property has exactly one direct `XLink` target. That target may have zero, one, or multiple ordered
@@ -1575,8 +1583,9 @@ is the form that precedes the `Angle` property, which `FreeCAD` migrates by the 
 `EnableAngleMax`, `EnableLengthMin`, `EnableLengthMax`, `Detach1`, `Detach2`, `Suppressed`, and
 `Activated` are `App::PropertyBool` properties with one `Bool` value. `Activated` is the form that
 precedes `Suppressed`, and `FreeCAD`'s migration sets `Suppressed` to its negation. Wrong runtime
-types, root value tags, missing values, and duplicate values are malformed, except for
-`Activated`: an `Activated` property of another form stays in its native property, the joint's
+types, root value tags, missing values, and duplicate values are malformed. A malformed property of a
+joint is given up as `record.unreadable`, and the joint keeps its other properties; a joint whose
+`JointType` is malformed is given up alone. `Activated` is an exception: an `Activated` property of another form stays in its native property, the joint's
 suppression comes from `Suppressed`, and the joint emits `feature.joint-flag-unread`.
 Each connector-frame and connector-offset carrier is an `App::PropertyPlacement` property with at
 most one `PropertyPlacement` value and the same representation discriminator, null-axis fallback,
@@ -2588,11 +2597,14 @@ the radial stock left, and `DepthOffset` of a surface or a waterline moves the p
 edges offsets a closed contour as it does a face's, and the model an open one lies on decides its
 side.
 
+A `Base` entry that names an axis or a plane of a sketch or of a `PartDesign::CoordinateSystem` is the
+typed pick of that part of the frame; another subelement keeps its native name.
 A CAM object whose `Base` is a whole-object link takes the path of the operations it links. A ramp's
 `Angle` is measured from the tool axis. From 1.1 a lead stores a radius, an angle, and a style for
 each end; before 1.1 it stores a length and a style for each end, and an arc's sweep is 90°. A lead's
 extension lengthens its straight move. A tag dressup stores `Positions`, and `Disabled` lists the
-indices of the positions that make no tag. An array or a copy leaves its base in the operation list.
+indices of the positions that make no tag; an entry that is not a whole number leaves the operation
+partial with `process.operand-not-transferred`. An array or a copy leaves its base in the operation list.
 
 A value with an expression is bound to the values the expression names. A value that an expression
 drives or names is a parameter, and so is each value that no field of its record states. An empty
@@ -2820,16 +2832,15 @@ measurement is computed from the references, so decode does not select `Value`, 
 Each registered scalar, vector, position, or format carrier has at most one property with that name
 and exactly one root value when present. Duplicate named carriers or duplicate root values are
 invalid. Text-list carriers retain all ordered text values; this cardinality rule applies only to
-scalar, vector, and format carriers. An `App::PropertyEnumeration` has one selected `Integer`
-carrier; its optional `CustomEnumList` is metadata and does not count as another selected value.
+scalar, vector, and format carriers.
 Registered annotation carriers use direct value roots. `Float` and `String` are leaf roots with
 only the lowercase `value` attribute. `PropertyVector` is a leaf root with only `valueX`, `valueY`,
 and `valueZ`. `StringList` has only the `count` attribute and direct `String` children; `count`
 equals the number of children, and each child is a leaf with only the lowercase `value` attribute.
 Nested elements, unsupported or case-variant attributes, missing required attributes, and
 non-whitespace text in these carrier roots are malformed; whitespace used for XML formatting is
-ignored. CADIR decision: an absent optional carrier remains absent, while a present malformed
-registered carrier refuses the document before neutral annotation transfer.
+ignored. CADIR decision: an absent optional carrier remains absent. A present malformed
+registered carrier is given up as `record.unreadable`, and the record keeps its other carriers.
 `X` and `Y` use `App::PropertyDistance`; historical
 `App::PropertyLength` and `App::PropertyFloat` forms are accepted. `Scale` uses
 `App::PropertyFloatConstraint` with the historical `App::PropertyFloat` form, and `Rotation` uses
@@ -2838,9 +2849,8 @@ registered carrier refuses the document before neutral annotation transfer.
 supplies the scalar; `X`, `Y`, `Rotation`, and historical plain `App::PropertyFloat` forms have
 no other scalar attributes. A `Scale` `App::PropertyFloatConstraint` root may also carry finite
 `min`, `max`, and `step` constraint attributes; these do not supply the scalar. Unsupported or
-case-variant attributes and a missing or non-finite `value` are malformed. CADIR decision: an
-absent optional scalar remains absent, while a present malformed registered scalar refuses the
-document before neutral drawing transfer. `Direction` and `XDirection` use
+case-variant attributes and a missing or non-finite `value` are malformed. A malformed scalar is given
+up as the other carriers are. `Direction` and `XDirection` use
 `App::PropertyVector`; captions and format strings use `App::PropertyString`; scale, measure,
 dimension, and projection modes use `App::PropertyEnumeration`; and lock or perspective flags use
 `App::PropertyBool`. `XSource` uses `App::PropertyXLinkList`; `Sources` uses
@@ -2920,7 +2930,8 @@ emit `feature.primitive-placement-unresolved`; the design operation is typed.
 `ObjectOrigin`, `Focus1`, `Focus2`, `OnEdge`, `CenterOfCurvature`, `CenterOfMass`,
 `IntersectionPoint`, `Vertex`, `ProximityPoint1`, `ProximityPoint2`, `AxisOfInertia1`,
 `AxisOfInertia2`, `AxisOfInertia3`, `InertialCS`, `FaceNormal`, `OZX`, `OZY`, `OXY`, `OXZ`,
-`OYZ`, `OYX`, `ParallelPlane`, and `MidPoint`. An index outside this list is malformed.
+`OYZ`, `OYX`, `ParallelPlane`, and `MidPoint`. An index outside this list is malformed. A malformed support, map mode, or offset is
+given up as `record.unreadable`, and the attachment keeps its other parts.
 CADIR decision: no separate neutral map-mode field is introduced. `AttachmentRecord.map_mode` is
 a native record field and retains the persisted zero-based index as decimal text; the fixed names
 are validation metadata, not a replacement value.

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Booleans, compounds, and the shape copies as their properties store them.
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use super::operand::{Links, ReadSelection};
@@ -31,13 +30,12 @@ pub(crate) struct ReadCombine {
 }
 
 pub(super) fn read(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadCombine>, CodecError> {
     let op = if kind == "PartDesign::Boolean" {
-        match required!(super::enumeration_selector(ctx, properties, "Type", 0)?) {
+        match required!(super::enumeration_selector(properties, "Type", 0)) {
             0 => ReadCombineOp::Join,
             1 => ReadCombineOp::Cut,
             2 => ReadCombineOp::Intersect,

@@ -205,7 +205,7 @@ pub(super) fn read(
     sources: Sources<'_, '_>,
 ) -> Result<Option<ReadPattern>, CodecError> {
     let originals = seeds(owner, properties, sources);
-    let mode = super::enumeration_selector(ctx, properties, "TransformMode", 0)?;
+    let mode = super::enumeration_selector(properties, "TransformMode", 0);
     let seeds = match mode {
         Some(1) => ReadSeeds::WholeShape {
             base: base(owner, properties, sources),
@@ -362,7 +362,7 @@ fn read_layout(
         )?
     });
     let count = required!(admitted_count(count));
-    let mode = required!(super::enumeration_selector(ctx, properties, "Mode", 0)?);
+    let mode = required!(super::enumeration_selector(properties, "Mode", 0));
     if kind.ends_with("Scaled") {
         let factor = required!(PositiveReal::from_finite(required!(super::scalar_named(
             ctx, properties, "Factor"
@@ -384,7 +384,7 @@ fn read_layout(
         if count2 == 1 {
             return Ok(Some(ReadLayout::Single(ReadStage::Linear(first))));
         }
-        let mode2 = required!(super::enumeration_selector(ctx, properties, "Mode2", 0)?);
+        let mode2 = required!(super::enumeration_selector(properties, "Mode2", 0));
         let second = required!(read_linear(
             ctx, properties, "2", count2, mode2, links, sources
         )?);
@@ -441,12 +441,7 @@ pub(super) fn read_legacy_draft_array(
     let base_object = required!(link.object());
     let base_feature = required!(sources.features.get(base_object)).clone();
     let fuse = required!(super::bool_selector(ctx, properties, "Fuse", false)?);
-    let array_type = required!(super::enumeration_selector(
-        ctx,
-        properties,
-        "ArrayType",
-        0
-    )?);
+    let array_type = required!(super::enumeration_selector(properties, "ArrayType", 0));
     let layout = match array_type {
         0 => {
             let mut runs = Vec::new();

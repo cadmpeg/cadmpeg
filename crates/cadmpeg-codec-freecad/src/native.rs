@@ -1940,37 +1940,16 @@ pub(crate) fn properties_by_owner<'a>(
     owned
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DuplicateProperty;
-
-pub(crate) fn unique_property<P>(
-    properties: impl IntoIterator<Item = P>,
-    predicate: impl Fn(&PropertyRecord) -> bool,
-) -> Result<Option<P>, DuplicateProperty>
-where
-    P: std::ops::Deref<Target = PropertyRecord>,
-{
-    let mut matches = properties
-        .into_iter()
-        .filter(|property| predicate(property));
-    let property = matches.next();
-    if matches.next().is_some() {
-        return Err(DuplicateProperty);
-    }
-    Ok(property)
-}
-
-pub(crate) fn sole_named_property<'a>(
-    owner: &str,
+/// The property `name` whose stored value has a reading.
+pub(crate) fn stored_property<'a>(
     properties: &[&'a PropertyRecord],
     name: &str,
-) -> Result<Option<&'a PropertyRecord>, CodecError> {
-    match unique_property(properties.iter().copied(), |property| property.name == name) {
-        Ok(property) => Ok(property),
-        Err(_) => Err(CodecError::malformed(format_args!(
-            "{owner} property {name} occurs more than once"
-        ))),
-    }
+) -> Option<&'a PropertyRecord> {
+    properties
+        .iter()
+        .copied()
+        .find(|property| property.name == name)
+        .filter(|property| matches!(property.body, PropertyBody::Persisted { .. }))
 }
 
 pub(crate) fn malformed(message: impl Into<String>) -> CodecError {
