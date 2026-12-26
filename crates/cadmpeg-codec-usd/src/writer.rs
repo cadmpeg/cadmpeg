@@ -176,6 +176,14 @@ fn design_losses(ir: &CadIr) -> Option<LossNote> {
 
 pub(crate) type Member = (String, Vec<u8>);
 
+pub(crate) fn replay(text: &str) -> usize {
+    let mut out = Emitter::holding();
+    for line in text.lines() {
+        out.line(&format!("{}", line.trim_start()));
+    }
+    out.finish().text.len()
+}
+
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,

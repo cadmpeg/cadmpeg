@@ -268,3 +268,40 @@ fn a_representation_with_an_unused_bit_is_refused() {
     let error = refused.expect_err("refused").to_string();
     assert!(error.contains("bits 56 to 59"), "{error}");
 }
+
+#[test]
+fn share_of_the_text_in_a_binary_write() {
+    use std::fmt::Write as _;
+    const SIDE: usize = 700;
+    let mut mesh = String::from("#usda 1.0\ndef Mesh \"Grid\"\n{\n    point3f[] points = [");
+    for i in 0..SIDE * SIDE {
+        let _ = write!(mesh, "({}, {}, 0.5),", i % SIDE, i / SIDE);
+    }
+    mesh.push_str("]\n    int[] faceVertexCounts = [");
+    let cells = || (0..(SIDE - 1) * SIDE).filter(|i| i % SIDE != SIDE - 1);
+    for _ in cells() {
+        mesh.push_str("4,");
+    }
+    mesh.push_str("]\n    int[] faceVertexIndices = [");
+    for i in cells() {
+        let _ = write!(mesh, "{},{},{},{},", i, i + 1, i + SIDE + 1, i + SIDE);
+    }
+    mesh.push_str("]\n}\n");
+    let mut prims = String::from("#usda 1.0\ndef Xform \"Root\" (kind = \"assembly\")\n{\n");
+    for i in 0..20_000 {
+        let _ = write!(prims, "def Xform \"P{i}\" (kind = \"component\")\n{{\ndouble3 xformOp:translate = ({i}, 1, 2)\nuniform token[] xformOpOrder = [\"xformOp:translate\"]\ndef Mesh \"M\"\n{{\npoint3f[] points = [(0,0,0),(1,0,0),(0,{i}.5,0),(0,0,1)]\nint[] faceVertexCounts = [3,3,3,3]\nint[] faceVertexIndices = [0,2,1,0,1,3,1,2,3,0,3,2]\n}}\n}}\n");
+    }
+    prims.push_str("}\n");
+    for (name, text) in [("arrays", mesh), ("prims", prims)] {
+        let ir = crate::test_support::decode(&text).ir().clone();
+        #[allow(clippy::print_stderr)]
+        for _ in 0..8 {
+            eprintln!("SHARE document {name}");
+            let bytes = crate::test_support::encode_bytes(
+                &ir,
+                cadmpeg_ir::codec::write::target::TargetRequest::Explicit("usdc"),
+            );
+            eprintln!("SHARE bytes={}", bytes.len());
+        }
+    }
+}
