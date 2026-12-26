@@ -18,6 +18,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, Tolerances, UnitVector2, UnitVector3};
 
+use super::pattern::PatternAtom;
+
 const OM_SECTION_PREFIX: [u8; 8] = [0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00];
 const OM_SECTION_TAIL_MAGIC: [u8; 4] = [0xc0, 0xd1, 0xf1, 0xed];
 const OM_OBJECT_BASE_OFFSET: usize = 15;
@@ -629,10 +631,7 @@ impl<'a> ExpressionObjectTable<'a> {
 ///
 /// - 1-byte exact constants: `0x00`/`0x80` (`±0.0`), `0x01`/`0x81` (`±1.0`),
 ///   `0x02`/`0x82` (`±2.0`), `0x03`/`0x83` (`±0.5`), `0x04`/`0x84` (`±0.25`).
-/// - 8-byte shifted binary64 (`0x20..=0x3f`, `0xa0..=0xbf`):
-///   `raw[0] = b0.wrapping_add(0x10)`, value = `f64::from_be_bytes(raw) * 0.25`.
-/// - 4-byte top-of-binary64 (`0x40..=0x5f`, `0xc0..=0xdf`):
-///   `raw[0] = b0.wrapping_sub(0x10)`, low 4 bytes zero, value * `0.25`.
+/// - The eight-byte and the four-byte form of [`PatternAtom`].
 pub(crate) fn read_om_scalar(bytes: &[u8], at: &mut usize) -> Option<f64> {
     let b0 = *bytes.get(*at)?;
     let value = match b0 {
@@ -676,25 +675,13 @@ pub(crate) fn read_om_scalar(bytes: &[u8], at: &mut usize) -> Option<f64> {
             *at += 1;
             -0.25
         }
-        0x20..=0x3f | 0xa0..=0xbf => {
-            let tail = bytes.get(*at + 1..*at + 8)?;
-            let mut raw = [0u8; 8];
-            raw[0] = b0.checked_add(0x10)?;
-            raw[1..8].copy_from_slice(tail);
-            *at += 8;
-            View::f64_be_at(&raw, 0)? * 0.25
+        _ => {
+            let atom = PatternAtom::read(bytes.get(*at..)?)?;
+            *at += atom.raw().len();
+            atom.value().get()
         }
-        0x40..=0x5f | 0xc0..=0xdf => {
-            let tail = bytes.get(*at + 1..*at + 4)?;
-            let mut raw = [0u8; 8];
-            raw[0] = b0.checked_sub(0x10)?;
-            raw[1..4].copy_from_slice(tail);
-            *at += 4;
-            View::f64_be_at(&raw, 0)? * 0.25
-        }
-        _ => return None,
     };
-    value.is_finite().then_some(value)
+    Some(value)
 }
 
 /// Decoded intra-section model object reference.
