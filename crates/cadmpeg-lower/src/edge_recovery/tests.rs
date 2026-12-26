@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::recover_edge_curves;
-use crate::eval::{admission::EvaluationAdmission, decode};
-use crate::examples::unit_cube;
-use crate::geometry::pcurve::{
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::decode;
+use cadmpeg_ir::examples::unit_cube;
+use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
 };
-use crate::geometry::procedural_curves::DirectedParameterRange;
-use crate::geometry::SolvedSurfaceGeometry;
-use crate::ids::PcurveId;
-use crate::math::{Point2, Point3, Vector3};
-use crate::topology::{CoedgeUseCurve, EdgeCarrier, ParameterInterval, PcurveUse};
-use crate::CadIr;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::ids::PcurveId;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::topology::{CoedgeUseCurve, EdgeCarrier, ParameterInterval, PcurveUse};
+use cadmpeg_ir::CadIr;
 
 fn recover(ir: &CadIr) -> super::EdgeRecovery<'_> {
     let arena = DecodeArena::new();
@@ -28,7 +29,7 @@ fn attach_pcurve(ir: &mut CadIr, coedge_index: usize, reverse: bool, bow: f64) {
         .iter()
         .find(|edge| edge.id == coedge.edge)
         .unwrap();
-    let at_vertex = |id: &crate::ids::VertexId| {
+    let at_vertex = |id: &cadmpeg_ir::ids::VertexId| {
         let vertex = ir
             .geometry
             .vertices
@@ -174,8 +175,9 @@ fn recovers_a_reversed_coedge_curve_in_the_edge_direction() {
         .iter_mut()
         .find(|carrier| carrier.id == curve)
         .unwrap();
-    let crate::geometry::CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Line(line)) =
-        &mut carrier.geometry
+    let cadmpeg_ir::geometry::CurveGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Line(line),
+    ) = &mut carrier.geometry
     else {
         panic!("cube line")
     };
@@ -276,8 +278,8 @@ fn matching_coedges_record_that_their_agreement_was_sampled() {
 
 #[test]
 fn recovers_a_deeply_placed_pcurve_on_the_normal_test_stack() {
-    use crate::geometry::pcurve::PlacedPcurve;
-    use crate::geometry::MAX_GEOMETRY_NESTING;
+    use cadmpeg_ir::geometry::pcurve::PlacedPcurve;
+    use cadmpeg_ir::geometry::MAX_GEOMETRY_NESTING;
 
     let mut ir = unit_cube().unwrap();
     let coedge = coedges_for_first_edge(&ir)[0];
@@ -286,8 +288,11 @@ fn recovers_a_deeply_placed_pcurve_on_the_normal_test_stack() {
     let mut geometry = pcurve.geometry.clone();
     for _ in 0..MAX_GEOMETRY_NESTING - 1 {
         geometry = PcurveGeometry::Transformed(
-            PlacedPcurve::try_new(Box::new(geometry), crate::transform::Transform2::identity())
-                .unwrap(),
+            PlacedPcurve::try_new(
+                Box::new(geometry),
+                cadmpeg_ir::transform::Transform2::identity(),
+            )
+            .unwrap(),
         );
     }
     pcurve.geometry = geometry;
@@ -301,8 +306,8 @@ fn recovers_a_deeply_placed_pcurve_on_the_normal_test_stack() {
 }
 
 fn cylinder_pcurve(direction: Point2, end: Point3) -> CadIr {
-    use crate::geometry::analytic::CylinderSurface;
-    use crate::geometry::SurfaceGeometry;
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    use cadmpeg_ir::geometry::SurfaceGeometry;
 
     let mut ir = unit_cube().unwrap();
     let coedge = coedges_for_first_edge(&ir)[0];
@@ -335,8 +340,8 @@ fn cylinder_pcurve(direction: Point2, end: Point3) -> CadIr {
         .unwrap(),
     ));
     ir.geometry.points[0]
-        .set_position(crate::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap());
-    ir.geometry.points[1].set_position(crate::units::FinitePoint3::new(end).unwrap());
+        .set_position(cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap());
+    ir.geometry.points[1].set_position(cadmpeg_ir::units::FinitePoint3::new(end).unwrap());
     let id = PcurveId::mint("test:recovery:pcurve#helix").unwrap();
     ir.geometry.pcurves.push(Pcurve {
         id: id.clone(),
@@ -356,8 +361,8 @@ fn cylinder_pcurve(direction: Point2, end: Point3) -> CadIr {
 
 #[test]
 fn a_nonplanar_linear_pcurve_has_a_continuous_chord_bound() {
-    use crate::geometry::CurveGeometry;
-    use crate::index::{ModelIndex, StandardIndex};
+    use cadmpeg_ir::geometry::CurveGeometry;
+    use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 
     let ir = cylinder_pcurve(
         Point2::new(std::f64::consts::FRAC_PI_2, 1.0),
@@ -371,14 +376,15 @@ fn a_nonplanar_linear_pcurve_has_a_continuous_chord_bound() {
             .curves(curve.as_str(), StandardIndex)
             .unwrap()
             .geometry,
-        CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Nurbs(_))
+        CurveGeometry::Solved(cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(_))
     ));
     assert!(recovered.sampled.fits.is_empty());
-    let crate::geometry::CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Nurbs(nurbs)) =
-        &index
-            .curves(curve.as_str(), StandardIndex)
-            .unwrap()
-            .geometry
+    let cadmpeg_ir::geometry::CurveGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(nurbs),
+    ) = &index
+        .curves(curve.as_str(), StandardIndex)
+        .unwrap()
+        .geometry
     else {
         panic!("bounded spline")
     };
@@ -386,10 +392,14 @@ fn a_nonplanar_linear_pcurve_has_a_continuous_chord_bound() {
         let angle = std::f64::consts::FRAC_PI_2 * (span[1] - span[0]);
         assert!(angle * angle / 8.0 <= recovered.sampled.residual_limit);
     }
-    let midpoint =
-        crate::eval::model_curve_point_by_id(EvaluationAdmission::Standard, &index, curve, 0.5)
-            .unwrap()
-            .get();
+    let midpoint = cadmpeg_ir::eval::model_curve_point_by_id(
+        EvaluationAdmission::Standard,
+        &index,
+        curve,
+        0.5,
+    )
+    .unwrap()
+    .get();
     assert!(
         midpoint.distance(Point3::new(
             std::f64::consts::FRAC_1_SQRT_2,
@@ -451,9 +461,9 @@ fn cylinder_isoparametric_lines_recover_exact_curves() {
 
 #[test]
 fn planar_circles_recover_in_both_edge_directions() {
-    use crate::geometry::analytic::PlaneSurface;
-    use crate::geometry::pcurve::CirclePcurve;
-    use crate::geometry::{SolvedCurveGeometry, SurfaceGeometry};
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::pcurve::CirclePcurve;
+    use cadmpeg_ir::geometry::{SolvedCurveGeometry, SurfaceGeometry};
 
     for reversed in [false, true] {
         let mut ir = unit_cube().unwrap();
@@ -489,8 +499,8 @@ fn planar_circles_recover_in_both_edge_directions() {
         } else {
             (Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0))
         };
-        ir.geometry.points[0].set_position(crate::units::FinitePoint3::new(first).unwrap());
-        ir.geometry.points[1].set_position(crate::units::FinitePoint3::new(last).unwrap());
+        ir.geometry.points[0].set_position(cadmpeg_ir::units::FinitePoint3::new(first).unwrap());
+        ir.geometry.points[1].set_position(cadmpeg_ir::units::FinitePoint3::new(last).unwrap());
         let id = PcurveId::mint("test:recovery:pcurve#circle").unwrap();
         ir.geometry.pcurves.push(Pcurve {
             id: id.clone(),
@@ -544,7 +554,7 @@ fn certified_helix_refuses_at_the_subdivision_cap() {
         Point2::new(std::f64::consts::FRAC_PI_2, 1.0),
         Point3::new(0.0, 1.0, 1.0),
     );
-    ir.geometry.edges[0].tolerance = crate::scalar::PositiveLength::new(1.0e-15);
+    ir.geometry.edges[0].tolerance = cadmpeg_ir::scalar::PositiveLength::new(1.0e-15);
     let recovered = recover(&ir);
     assert_eq!(
         recovered.document.geometry.edges[0].carrier,
@@ -560,7 +570,7 @@ fn curved_edge(
     range: [f64; 2],
     tolerance: f64,
 ) -> CadIr {
-    use crate::geometry::SurfaceGeometry;
+    use cadmpeg_ir::geometry::SurfaceGeometry;
 
     let mut ir = unit_cube().unwrap();
     let coedge = coedges_for_first_edge(&ir)[0];
@@ -579,7 +589,8 @@ fn curved_edge(
     let surface_id = face.surface.clone();
     for (point, parameter) in range.into_iter().enumerate() {
         let position = composed_point(&surface, &geometry, parameter);
-        ir.geometry.points[point].set_position(crate::units::FinitePoint3::new(position).unwrap());
+        ir.geometry.points[point]
+            .set_position(cadmpeg_ir::units::FinitePoint3::new(position).unwrap());
     }
     ir.geometry
         .surfaces
@@ -599,7 +610,7 @@ fn curved_edge(
         parameter_range: Some(DirectedParameterRange::new(range).unwrap()),
     });
     ir.geometry.edges[0].carrier = EdgeCarrier::Free;
-    ir.geometry.edges[0].tolerance = crate::scalar::PositiveLength::new(tolerance);
+    ir.geometry.edges[0].tolerance = cadmpeg_ir::scalar::PositiveLength::new(tolerance);
     ir
 }
 
@@ -646,7 +657,7 @@ fn assert_certified(surface: &SolvedSurfaceGeometry, geometry: &PcurveGeometry, 
 
 fn parameter_circle() -> PcurveGeometry {
     PcurveGeometry::Circle(
-        crate::geometry::pcurve::CirclePcurve::try_new(
+        cadmpeg_ir::geometry::pcurve::CirclePcurve::try_new(
             Point2::new(0.3, 0.2),
             Point2::new(1.0, 0.0),
             Point2::new(0.0, 1.0),
@@ -680,14 +691,15 @@ fn frame() -> (Point3, Vector3, Vector3) {
 fn sphere() -> SolvedSurfaceGeometry {
     let (center, axis, reference) = frame();
     SolvedSurfaceGeometry::Sphere(
-        crate::geometry::analytic::SphereSurface::try_new(center, axis, reference, 2.0).unwrap(),
+        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(center, axis, reference, 2.0)
+            .unwrap(),
     )
 }
 
 #[test]
 fn conic_pcurves_on_a_plane_recover_within_the_edge_tolerance() {
-    use crate::geometry::analytic::PlaneSurface;
-    use crate::geometry::pcurve::{EllipsePcurve, HyperbolaPcurve, ParabolaPcurve};
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::pcurve::{EllipsePcurve, HyperbolaPcurve, ParabolaPcurve};
 
     let (origin, axis, reference) = frame();
     let plane =
@@ -717,7 +729,8 @@ fn conic_pcurves_on_a_plane_recover_within_the_edge_tolerance() {
 fn curved_pcurves_on_a_cylinder_recover_within_the_edge_tolerance() {
     let (origin, axis, reference) = frame();
     let cylinder = SolvedSurfaceGeometry::Cylinder(
-        crate::geometry::analytic::CylinderSurface::try_new(origin, axis, reference, 3.0).unwrap(),
+        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(origin, axis, reference, 3.0)
+            .unwrap(),
     );
     assert_certified(&cylinder, &parameter_circle(), [0.0, 2.0]);
     assert_certified(
@@ -738,8 +751,10 @@ fn curved_pcurves_on_a_cylinder_recover_within_the_edge_tolerance() {
 fn curved_pcurves_on_a_cone_recover_within_the_edge_tolerance() {
     let (origin, axis, reference) = frame();
     let cone = SolvedSurfaceGeometry::Cone(
-        crate::geometry::analytic::ConeSurface::try_new(origin, axis, reference, 1.0, 0.5, 0.3)
-            .unwrap(),
+        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
+            origin, axis, reference, 1.0, 0.5, 0.3,
+        )
+        .unwrap(),
     );
     assert_certified(
         &cone,
@@ -763,7 +778,7 @@ fn curved_pcurves_on_a_sphere_recover_within_the_edge_tolerance() {
 
 #[test]
 fn curved_pcurves_on_a_nurbs_surface_recover_within_the_edge_tolerance() {
-    use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 
     let net = |heights: [[f64; 3]; 3]| {
         [0.0, 1.0, 2.0]
@@ -816,8 +831,8 @@ fn curved_pcurves_on_a_nurbs_surface_recover_within_the_edge_tolerance() {
 
 #[test]
 fn isoparametric_lines_recover_exact_curves() {
-    use crate::geometry::analytic::{ConeSurface, TorusSurface};
-    use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_ir::geometry::analytic::{ConeSurface, TorusSurface};
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 
     let (origin, axis, reference) = frame();
     let cone = ConeSurface::try_new(origin, axis, reference, 1.0, 0.5, 0.3).unwrap();
@@ -897,7 +912,7 @@ fn a_curved_pcurve_refuses_at_the_subdivision_cap() {
 
 #[test]
 fn a_line_across_a_periodic_nurbs_seam_recovers_a_sampled_fit() {
-    use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 
     let rows = [
         (1.0, 0.0),

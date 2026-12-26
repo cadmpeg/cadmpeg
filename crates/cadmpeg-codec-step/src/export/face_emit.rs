@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::parallelism::Schedule;
-use cadmpeg_ir::codec::write::approximation;
+use cadmpeg_ir::eval::approximation;
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses};
 use cadmpeg_ir::geometry::analytic::{unsigned::UnsignedChart, SphereSurface};
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
@@ -955,7 +955,7 @@ impl<'a> ModelTables<'a> {
         let Some(point) = self.points.get(vertex.point.as_str()).copied() else {
             return Ok(false);
         };
-        cadmpeg_ir::codec::write::point_uses::uses_stay_at_point(
+        cadmpeg_lower::point_uses::uses_stay_at_point(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Write(context),
             &self.model_index,
             &surface.geometry,

@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use cadmpeg_core::nonblank_literal;
 
 use super::{lowering_report, FreezeCut};
-use crate::design::feature::{Driver, FeatureOperation};
-use crate::design::ids::FeatureId;
-use crate::design::names::CodecName;
-use crate::document::CadIr;
-use crate::report::export::LoweringOutcome;
-use crate::test_support::bare_feature;
+use cadmpeg_ir::design::feature::{Driver, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::export::LoweringOutcome;
+use cadmpeg_test_support::design::bare_feature;
 
 fn id(key: u32) -> FeatureId {
     FeatureId::mint(format!("test:model:feature#{key}")).unwrap()
@@ -22,7 +22,7 @@ fn design() -> CadIr {
         let mut feature = bare_feature(
             id(key),
             FeatureOperation::Native {
-                kind: CodecName::new(&crate::codec_id!("test"), "step").unwrap(),
+                kind: CodecName::new(&cadmpeg_ir::codec_id!("test"), "step").unwrap(),
                 marker: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),

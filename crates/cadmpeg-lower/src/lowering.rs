@@ -7,10 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 
-use crate::design::feature::Feature;
-use crate::design::ids::FeatureId;
-use crate::document::CadIr;
-use crate::report::export::{FeatureLowering, FreezeBoundary, LoweringOutcome, LoweringReport};
+use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::export::{
+    FeatureLowering, FreezeBoundary, LoweringOutcome, LoweringReport,
+};
 
 /// Stored geometry that a file holds in place of features.
 #[derive(Debug, Clone, PartialEq, Eq)]

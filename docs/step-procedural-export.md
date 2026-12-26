@@ -1,6 +1,6 @@
 # STEP procedural curve export
 
-Owned by [`crates/cadmpeg-codec-step/src/export.rs`](../crates/cadmpeg-codec-step/src/export.rs), [`crates/cadmpeg-codec-step/src/loss.rs`](../crates/cadmpeg-codec-step/src/loss.rs), and [`crates/cadmpeg-ir/src/codec/write/approximation.rs`](../crates/cadmpeg-ir/src/codec/write/approximation.rs). See also [Projection and planar offset evaluation](geometry/projection-offset-evaluation.md) and [STEP Part 21 §8 Entity-layer invariants](formats/step.md#8-entity-layer-invariants).
+Owned by [`crates/cadmpeg-codec-step/src/export.rs`](../crates/cadmpeg-codec-step/src/export.rs), [`crates/cadmpeg-codec-step/src/loss.rs`](../crates/cadmpeg-codec-step/src/loss.rs), and [`crates/cadmpeg-ir/src/eval/approximation.rs`](../crates/cadmpeg-ir/src/eval/approximation.rs). See also [Projection and planar offset evaluation](geometry/projection-offset-evaluation.md) and [STEP Part 21 §8 Entity-layer invariants](formats/step.md#8-entity-layer-invariants).
 
 ## Procedural curve emission
 

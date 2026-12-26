@@ -13,22 +13,22 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::ResourceLimit;
 
-use super::listed_message;
-use crate::document::CadIr;
-use crate::eval::admission::EvaluationAdmission;
-use crate::eval::arc_chart::ArcChart;
-use crate::eval::model_surface_point::subset_intervals;
-use crate::geometry::pcurve::{Pcurve, PcurveGeometry};
-use crate::geometry::procedural_curves::DirectedParameterRange;
-use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use crate::geometry::surface_payloads::SubsetSurfaceConstruction;
-use crate::geometry::{
+use cadmpeg_ir::codec::write::listed_message;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::arc_chart::ArcChart;
+use cadmpeg_ir::eval::model_surface_point::subset_intervals;
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
+use cadmpeg_ir::geometry::{
     CurveGeometry, ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
     MAX_GEOMETRY_NESTING,
 };
-use crate::ids::{CurveId, PcurveId, ProceduralSurfaceId, SurfaceId};
-use crate::math::Point2;
-use crate::units::FiniteVector;
+use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralSurfaceId, SurfaceId};
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::units::FiniteVector;
 
 /// The parameter-space curves on a model in the parameters of the records that
 /// a writer writes for their surfaces.
