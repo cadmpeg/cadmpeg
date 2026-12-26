@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use cadmpeg_ir::document::CadIr;
@@ -295,6 +295,34 @@ fn hidden_bounded_arcs_must_prove_the_same_circle_as_visible_ones() {
             "two quarter arcs close no circle in {namespace}"
         );
     }
+}
+
+#[test]
+fn two_stored_readings_of_one_pcurve_leave_the_coedge_the_projected_one() {
+    let mut face = PlanarFace::new(
+        &[closed_lines(10, &[[0.0, 0.0], [4.0, 0.0], [0.0, 3.0]])],
+        false,
+    );
+    let mut second = face.scan.curves.pcurves[0].clone();
+    second.face_0_endpoints[1][0] += 1.0e-10;
+    face.scan.curves.pcurves.push(second);
+    let (diagnostics, _) = face.transfer();
+    assert_eq!(diagnostics.admitted_face_count, 1);
+    let uses: BTreeMap<_, _> = face
+        .ir
+        .geometry
+        .coedges
+        .iter()
+        .map(|coedge| (coedge.edge.as_str(), coedge.pcurves.len()))
+        .collect();
+    assert_eq!(
+        uses,
+        BTreeMap::from([
+            ("creo:visibgeom:edge#10", 1),
+            ("creo:visibgeom:edge#11", 1),
+            ("creo:visibgeom:edge#12", 1),
+        ])
+    );
 }
 
 #[test]

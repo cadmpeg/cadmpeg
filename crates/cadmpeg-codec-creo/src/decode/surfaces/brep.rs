@@ -5242,8 +5242,7 @@ pub(in super::super) fn transfer_native_brep(
                         None
                     };
                     let bounded_circle = bounded_circle_curves.contains(&half_edge.curve_id);
-                    let native_authoritative = native_candidates.is_some()
-                        && !(bounded_circle && native_selection.is_some());
+                    let native_authoritative = native_selection.is_some() && !bounded_circle;
                     let derived_pcurve = if native_authoritative {
                         None
                     } else {
@@ -5428,6 +5427,15 @@ pub(in super::super) fn transfer_native_brep(
                     }
                     let refused = refusal.take_records();
                     if pcurve_geometry.is_none() {
+                        if refused.is_empty() && native_candidates.is_some() && !intersection_pcurve
+                        {
+                            push_untransferred_pcurve_loss(
+                                losses,
+                                half_edge.curve_id,
+                                *face_id,
+                                "no single stored pcurve follows the edge",
+                            );
+                        }
                         for record in refused {
                             push_untransferred_pcurve_loss(
                                 losses,
