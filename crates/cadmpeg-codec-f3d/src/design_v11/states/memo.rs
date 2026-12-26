@@ -879,7 +879,9 @@ pub(crate) struct ReplayReceipt {
     pub(crate) scope_key: ScopeReplayKey,
     pub(crate) eval_ids: Vec<EvaluationId>,
     pub(crate) owed: Option<u64>,
+    #[cfg(any(test, debug_assertions))]
     pub(crate) loss_digest: u64,
+    #[cfg(any(test, debug_assertions))]
     pub(crate) carried_count: usize,
 }
 
@@ -896,7 +898,9 @@ impl ReplayReceipt {
             scope_key,
             eval_ids: projection.eval_ids(),
             owed: projection.owed(),
+            #[cfg(any(test, debug_assertions))]
             loss_digest: digest_losses(&projection.losses),
+            #[cfg(any(test, debug_assertions))]
             carried_count: projection.carried.len(),
         }
     }
@@ -1099,6 +1103,7 @@ impl PendingScope {
     }
 }
 
+#[cfg(any(test, debug_assertions))]
 pub(crate) fn digest_losses(losses: &[LossNote]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     let mix = |hash: &mut u64, bytes: &[u8]| {
