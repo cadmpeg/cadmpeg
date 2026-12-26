@@ -824,9 +824,9 @@ fn larger_cube() -> HeldState {
     state
 }
 
-#[test]
-fn shared_configuration_states_keep_the_active_blend_witness() {
-    let mut named = json::to_value(variable_fillet(&picks(&[3, 2, 6]))).unwrap();
+/// `operation` with its first edge pick targeting a generated name.
+fn by_generated_name(operation: &FeatureOperation) -> FeatureOperation {
+    let mut named = json::to_value(operation).unwrap();
     named["value"]["sets"][0]["edges"]["picks"]["value"][0]["target"] = json!({
         "kind": "entity", "value": {
             "kind": "generated", "value": {
@@ -834,10 +834,15 @@ fn shared_configuration_states_keep_the_active_blend_witness() {
             }
         }
     });
+    json::from_value(named).unwrap()
+}
+
+#[test]
+fn shared_configuration_states_keep_the_active_blend_witness() {
     for operation in [
         variable_fillet(&picks(&[3, 2, 6])),
         chamfer(&[3, 2, 4, 6]),
-        json::from_value(named).unwrap(),
+        by_generated_name(&variable_fillet(&picks(&[3, 2, 6]))),
     ] {
         let features = [feature("a", dome(&[1])), feature("b", operation)];
         let active = mint::<ConfigurationId>("sldprt:model:configuration#active");
@@ -1012,7 +1017,7 @@ fn shared_states_preserve_stated_pick_fields_and_annotate_only_new_geometry() {
 fn shared_states_keep_the_active_failure_reason() {
     let features = [
         feature("a", dome(&[1])),
-        feature("b", chamfer(&[99, 2, 4, 6])),
+        feature("b", by_generated_name(&chamfer(&[99, 2, 4, 6]))),
     ];
     let active = read_state(
         &features,
@@ -1076,7 +1081,7 @@ fn one_configuration_keeps_the_resolved_operation_byte_for_byte() {
 fn inactive_input_states_report_unavailable_geometry_without_a_witness() {
     let features = [
         feature("a", dome(&[1])),
-        feature("b", chamfer(&[3, 2, 4, 6])),
+        feature("b", by_generated_name(&chamfer(&[3, 2, 4, 6]))),
     ];
     let inactive = read_state(
         &features,
