@@ -1,0 +1,3318 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `Vectorworks` document structure: design layers, classes, colour palette,
+//! textures, product definitions, symbol/group/plug-in/building occurrences,
+//! record formats/attributes, and document metadata.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use cadmpeg_core::decode::{index_from_u32, DecodeContext, View, WorkBudget};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::appearance::{
+    Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget, TextureAssetId,
+    TextureMap2d, TextureRef,
+};
+use cadmpeg_ir::assets::{Asset, AssetId};
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::design::units::UnitSystem;
+use cadmpeg_ir::ids::{
+    AppearanceBindingId, AppearanceId, AttributeId, BodyId, Identity, IdentityKey, LayerId,
+    OccurrenceId, ProductDefinitionId,
+};
+use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
+use cadmpeg_ir::products::{
+    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
+};
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::Color;
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::CadIr;
+
+use crate::loss::VwxLossCode;
+use crate::records::{kind, Record, RecordHeaderLayout, RecordTree};
+use crate::tables::{ClassEntry, DocHeader, DocumentTables, LayerKind, UserData, Visibility};
+
+const REC_MATERIAL: u8 = 19;
+const REC_ROOF: u8 = 83;
+const REC_SYMBOL_FOLDER: u8 = 92;
+const REC_BITMAP: u8 = 93;
+
+const FORMAT_ENTRY_STRIDE: usize = 136;
+const FORMAT_NAME_OFFSET: usize = 8;
+const FORMAT_NAME_ROOM: usize = 128;
+
+const BY_CLASS_PEN_COLOR: u8 = 0x10;
+const BY_CLASS_FILL_COLOR: u8 = 0x40;
+const BY_CLASS_FILL: u8 = 0x80;
+const BY_CLASS2_FILL_OPACITY: u8 = 0x01;
+const BY_CLASS2_PEN_OPACITY: u8 = 0x02;
+
+const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
+const JPEG_MAGIC: &[u8] = b"\xff\xd8\xff";
+const IMAGE_TAG_OFFSET_IN_PAYLOAD: usize = 0x48;
+const IMAGE_DATA_START_IN_PAYLOAD: usize = 0x9a;
+const IMAGE_META_MARKER_OFFSET: usize = 0x98;
+const IMAGE_META_CHUNK_LEN: usize = 16;
+
+/// Payload-relative offsets for drawn/object records that shift across file versions.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct VersionOffsets {
+    header_len: usize,
+    /// Offset of the 4-byte extra region after the 32-byte 2D plan box (`0` for 195/203, `4` for 210+).
+    extra_after_bbox: usize,
+}
+
+impl VersionOffsets {
+    pub(crate) const fn for_format_version(format_version: u32) -> Option<Self> {
+        match format_version {
+            195 | 199 => Some(Self {
+                header_len: 0x48,
+                extra_after_bbox: 0,
+            }),
+            203 => Some(Self {
+                header_len: 0x50,
+                extra_after_bbox: 0,
+            }),
+            210..=232 => Some(Self {
+                header_len: 0x50,
+                extra_after_bbox: 4,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Payload offset immediately after the common drawn header and 2D plan box.
+    const fn after_bbox(self) -> usize {
+        0x38 + self.extra_after_bbox
+    }
+
+    /// Converts a record-relative offset from the format-210 layout to a payload offset.
+    fn payload_from_v210(self, v210_record_off: usize) -> Option<usize> {
+        let shift = 0x8c_usize.checked_sub(self.header_len + self.after_bbox())?;
+        let abs = v210_record_off.checked_sub(shift)?;
+        abs.checked_sub(self.header_len)
+    }
+
+    fn sym_def_ref(self) -> Option<usize> {
+        self.payload_from_v210(0x8e)
+    }
+
+    fn sym_matrix(self) -> Option<usize> {
+        self.payload_from_v210(0x96)
+    }
+
+    fn sym_scale(self) -> Option<usize> {
+        self.payload_from_v210(0x100)
+    }
+
+    fn pio_texture_ref(self) -> Option<usize> {
+        self.payload_from_v210(0xec)
+    }
+
+    fn pio_matrix(self) -> Option<usize> {
+        self.payload_from_v210(0xf0)
+    }
+
+    fn pio_offset(self) -> Option<usize> {
+        self.payload_from_v210(0x138)
+    }
+
+    fn csg_texture_ref(self) -> Option<usize> {
+        self.payload_from_v210(0x17e)
+    }
+
+    fn mesh_or_poly3d_texture_ref(self) -> Option<usize> {
+        self.payload_from_v210(0xcc)
+    }
+
+    const fn r48_fixed_offset() -> usize {
+        0x06
+    }
+}
+
+/// Optional body ownership mapping passed in by the solids decoder when present.
+#[derive(Debug, Clone)]
+pub(crate) struct SolidOwnerHint {
+    pub(crate) record_index: u32,
+    pub(crate) body_id: BodyId,
+}
+
+#[derive(Debug, Clone)]
+struct DrawnAttrs {
+    pen_style: i32,
+    fill_palette_idx: u16,
+    pen_palette_idx: u16,
+    fill_opacity_pct: u8,
+    pen_opacity_pct: u8,
+    fill_style: i32,
+    by_class_0: u8,
+    by_class_1: u8,
+}
+
+impl DrawnAttrs {
+    fn parse(rec: Record<'_>) -> Option<Self> {
+        let p = rec.payload();
+        if p.len() < 0x18 {
+            return None;
+        }
+        let [by_class_0, by_class_1] = rec.class_attr_flags().to_le_bytes();
+        Some(Self {
+            pen_style: View::i32_le_at(p, 0x00)?,
+            fill_palette_idx: View::u16_le_at(p, 0x08)?,
+            pen_palette_idx: View::u16_le_at(p, 0x0a)?,
+            fill_opacity_pct: *p.get(0x0e)?,
+            pen_opacity_pct: *p.get(0x0f)?,
+            fill_style: View::i32_le_at(p, 0x14)?,
+            by_class_0,
+            by_class_1,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+struct RecordFormatField {
+    kind: u16,
+    offset: usize,
+    name: String,
+}
+
+#[derive(Debug, Clone)]
+struct RecordFormatDef {
+    name: String,
+    fields: Vec<RecordFormatField>,
+    noncanonical: bool,
+}
+
+#[derive(Debug, Clone)]
+enum FieldValue {
+    Integer(i64),
+    Float(f64),
+    Boolean(bool),
+    Text(String),
+}
+
+impl FieldValue {
+    fn to_attribute_value(&self) -> Option<AttributeValue> {
+        match self {
+            Self::Integer(v) => Some(AttributeValue::Integer(*v)),
+            Self::Float(v) => FiniteReal::new(*v).map(AttributeValue::Float),
+            Self::Boolean(v) => Some(AttributeValue::Boolean(*v)),
+            Self::Text(s) => Some(AttributeValue::String(s.clone())),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ParsedRecord48 {
+    format_name: String,
+    values: Vec<(String, FieldValue)>,
+}
+
+#[derive(Debug, Clone)]
+struct TextureEntry {
+    appearance_id: AppearanceId,
+}
+
+#[derive(Debug, Clone)]
+struct RwttAssignment {
+    part_id: u32,
+    texture_ref: u32,
+}
+
+/// Inputs to [`decode_structure`].
+pub(crate) struct StructureInputs<'a, 'ctx> {
+    pub(crate) ctx: &'a DecodeContext<'ctx>,
+    pub(crate) tree: &'a RecordTree<'a>,
+    pub(crate) doc_header: Option<&'a DocHeader>,
+    pub(crate) tables: &'a DocumentTables,
+    pub(crate) format_version: u32,
+    pub(crate) solid_hints: &'a [SolidOwnerHint],
+    pub(crate) work: &'a WorkBudget,
+}
+
+/// Decodes document structure (layers, classes, palette, textures, products,
+/// occurrences, record attributes, and document metadata) into `ir`.
+pub(crate) fn decode_structure(
+    inputs: &StructureInputs<'_, '_>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let Some(offsets) = VersionOffsets::for_format_version(inputs.format_version) else {
+        losses.push(VwxLossCode::LayoutUnsupported.note(format!(
+            "structure decoding layout for format version {} is not verified",
+            inputs.format_version
+        )));
+        return Ok(());
+    };
+
+    let mut builder = StructureBuilder::new(
+        inputs.ctx,
+        inputs.tree,
+        inputs.tables,
+        offsets,
+        inputs.work,
+        ir,
+        losses,
+    );
+    builder.emit_root_and_doc_info(inputs.doc_header)?;
+    builder.parse_record_formats()?;
+    builder.parse_textures()?;
+    builder.build_layers_and_classes()?;
+    builder.build_folder_paths();
+    builder.build_definitions_and_occurrences(inputs.solid_hints)?;
+    builder.emit_layer_memberships_and_appearances()?;
+    builder.report_deferred_summaries();
+    builder.ensure_all_bodies_owned();
+    Ok(())
+}
+
+/// Ensures every body in `ir.geometry.bodies` belongs to exactly one product
+/// definition when `ir.model` is populated.
+pub(crate) fn ensure_root_body_ownership(ir: &mut CadIr) {
+    if ir.geometry.bodies.is_empty() {
+        return;
+    }
+    let Some(root_idx) = ir
+        .model
+        .product_definitions
+        .iter()
+        .position(ProductDefinition::is_root)
+    else {
+        return;
+    };
+    let mut owned = BTreeSet::new();
+    for def in &ir.model.product_definitions {
+        for body in def.listed_bodies() {
+            owned.insert(body.clone());
+        }
+    }
+    let unowned: Vec<BodyId> = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|b| b.id.clone())
+        .filter(|id| !owned.contains(id))
+        .collect();
+    ir.model.product_definitions[root_idx]
+        .bodies
+        .extend(unowned);
+}
+
+struct StructureBuilder<'a, 'ctx> {
+    ctx: &'a DecodeContext<'ctx>,
+    tree: &'a RecordTree<'a>,
+    tables: &'a DocumentTables,
+    offsets: VersionOffsets,
+    work: &'a WorkBudget,
+    ir: &'a mut CadIr,
+    losses: &'a mut Vec<LossNote>,
+
+    root_def_id: ProductDefinitionId,
+    formats: HashMap<u32, RecordFormatDef>,
+    textures_by_ref: HashMap<u32, TextureEntry>,
+    class_by_ref: HashMap<u32, &'a ClassEntry>,
+    class_layer_id: HashMap<u32, LayerId>,
+    design_layer_id: HashMap<u32, LayerId>,
+    layer_items: BTreeMap<LayerId, BTreeSet<PresentationItem>>,
+    folder_paths: HashMap<u32, String>,
+    def_by_record: BTreeMap<u32, ProductDefinitionId>,
+    def_by_symref: HashMap<u32, ProductDefinitionId>,
+    def_index_by_id: HashMap<ProductDefinitionId, usize>,
+    edges: HashMap<ProductDefinitionId, Vec<ProductDefinitionId>>,
+    color_appearances: BTreeMap<AppearanceId, Color>,
+    pending_occ_appearances: Vec<(OccurrenceId, AppearanceId, Option<bool>)>,
+    pending_body_appearances: Vec<(BodyId, AppearanceId, Option<bool>)>,
+    pending_class_appearances: Vec<(LayerId, AppearanceId, Option<bool>)>,
+    attr_seq: u64,
+    binding_seq: u64,
+    emitted_doc_project: bool,
+    emitted_georef: bool,
+    owned_bodies: BTreeSet<BodyId>,
+    incomplete_records: u64,
+    first_incomplete_note: Option<String>,
+    missing_format_records: u64,
+    first_missing_format_note: Option<String>,
+    unread_materials: u64,
+}
+
+impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
+    fn new(
+        ctx: &'a DecodeContext<'ctx>,
+        tree: &'a RecordTree<'a>,
+        tables: &'a DocumentTables,
+        offsets: VersionOffsets,
+        work: &'a WorkBudget,
+        ir: &'a mut CadIr,
+        losses: &'a mut Vec<LossNote>,
+    ) -> Self {
+        let root_def_id = crate::decode::root_definition_id();
+        let class_by_ref = tables.classes.iter().map(|c| (c.ref_num, c)).collect();
+        Self {
+            ctx,
+            tree,
+            tables,
+            offsets,
+            work,
+            ir,
+            losses,
+            root_def_id,
+            formats: HashMap::new(),
+            textures_by_ref: HashMap::new(),
+            class_by_ref,
+            class_layer_id: HashMap::new(),
+            design_layer_id: HashMap::new(),
+            layer_items: BTreeMap::new(),
+            folder_paths: HashMap::new(),
+            def_by_record: BTreeMap::new(),
+            def_by_symref: HashMap::new(),
+            def_index_by_id: HashMap::new(),
+            edges: HashMap::new(),
+            color_appearances: BTreeMap::new(),
+            pending_occ_appearances: Vec::new(),
+            pending_body_appearances: Vec::new(),
+            pending_class_appearances: Vec::new(),
+            attr_seq: 0,
+            binding_seq: 0,
+            emitted_doc_project: false,
+            emitted_georef: false,
+            owned_bodies: BTreeSet::new(),
+            incomplete_records: 0,
+            first_incomplete_note: None,
+            missing_format_records: 0,
+            first_missing_format_note: None,
+            unread_materials: 0,
+        }
+    }
+
+    fn next_attr_id(&mut self, scope: &str) -> AttributeId {
+        let seq = self.attr_seq;
+        self.attr_seq = self.attr_seq.checked_add(1).unwrap_or(seq);
+        AttributeId::compose(
+            &cadmpeg_ir::identity_namespace!("vwx", "model", "attribute"),
+            IdentityKey::encode_key_text(&format!("{scope}-{seq}")),
+        )
+    }
+
+    fn next_binding_id(&mut self, scope: &str) -> AppearanceBindingId {
+        let seq = self.binding_seq;
+        self.binding_seq = self.binding_seq.checked_add(1).unwrap_or(seq);
+        AppearanceBindingId::compose(
+            &cadmpeg_ir::identity_namespace!("vwx", "model", "appearance-binding"),
+            IdentityKey::encode_key_text(&format!("{scope}-{seq}")),
+        )
+    }
+
+    fn push_attr(
+        &mut self,
+        scope: &str,
+        target: AttributeTarget,
+        name: impl Into<String>,
+        values: Vec<Option<AttributeValue>>,
+    ) -> Result<(), CodecError> {
+        self.ctx.charge_entities(1, "vwx.attribute")?;
+        let id = self.next_attr_id(scope);
+        self.ir.model.attributes.push(SourceAttribute {
+            id,
+            target: target.into(),
+            name: name.into(),
+            values,
+        });
+        Ok(())
+    }
+
+    fn push_def(&mut self, def: ProductDefinition) -> Result<usize, CodecError> {
+        self.ctx.charge_entities(1, "vwx.product-definition")?;
+        let idx = self.ir.model.product_definitions.len();
+        self.def_index_by_id.insert(def.id.clone(), idx);
+        self.ir.model.product_definitions.push(def);
+        Ok(idx)
+    }
+
+    fn emit_root_and_doc_info(&mut self, doc_header: Option<&DocHeader>) -> Result<(), CodecError> {
+        let units = doc_header.and_then(|dh| {
+            dh.primary_units
+                .to_length_symbol()
+                .map(|length| UnitSystem {
+                    length,
+                    angle: dh.angle_unit.to_unit_symbol(),
+                    mass: None,
+                    time: None,
+                })
+        });
+        if let Some(existing_idx) = self
+            .ir
+            .model
+            .product_definitions
+            .iter()
+            .position(ProductDefinition::is_root)
+        {
+            self.root_def_id = self.ir.model.product_definitions[existing_idx].id.clone();
+            self.def_index_by_id
+                .insert(self.root_def_id.clone(), existing_idx);
+            if self.ir.model.product_definitions[existing_idx]
+                .units
+                .is_none()
+            {
+                self.ir.model.product_definitions[existing_idx].units = units;
+            }
+        } else {
+            let mut root =
+                ProductDefinition::root(self.root_def_id.clone(), ExternalDocument::default());
+            root.units = units;
+            self.push_def(root)?;
+        }
+
+        if let Some(dh) = doc_header {
+            if let Some(vec) = AttributeValue::vector(dh.user_origin_mm) {
+                self.push_attr(
+                    "doc",
+                    AttributeTarget::Document,
+                    "vwx.user_origin_mm",
+                    vec![Some(vec)],
+                )?;
+            }
+            if !dh.secondary_units.name.is_empty() {
+                self.push_attr(
+                    "doc",
+                    AttributeTarget::Document,
+                    "vwx.secondary_units",
+                    vec![Some(AttributeValue::String(
+                        dh.secondary_units.name.clone(),
+                    ))],
+                )?;
+            }
+            if dh.page.columns > 0 || dh.page.rows > 0 {
+                self.push_attr(
+                    "doc",
+                    AttributeTarget::Document,
+                    "vwx.page_grid",
+                    vec![
+                        Some(AttributeValue::Integer(i64::from(dh.page.columns))),
+                        Some(AttributeValue::Integer(i64::from(dh.page.rows))),
+                    ],
+                )?;
+            }
+            if dh.page.width_inches > 0.0 && dh.page.height_inches > 0.0 {
+                if let Some(vec) =
+                    AttributeValue::vector([dh.page.width_inches, dh.page.height_inches])
+                {
+                    self.push_attr(
+                        "doc",
+                        AttributeTarget::Document,
+                        "vwx.page_size_inches",
+                        vec![Some(vec)],
+                    )?;
+                }
+            }
+        }
+
+        // Document-level user data: georeference (`feRG`).
+        let mut level_types = Vec::new();
+        let mut level_templates = Vec::new();
+        for root_idx in self.tree.roots() {
+            if !self.work.charge() {
+                break;
+            }
+            let Some(rec) = self.tree.get(root_idx) else {
+                continue;
+            };
+            if rec.rec_type() != kind::USER_DATA {
+                continue;
+            }
+            let payload = rec.payload();
+            if payload.starts_with(b"feRG") && !self.emitted_georef {
+                if let Some(wkt) = extract_wkt_from_ferg(self.ctx, self.work, payload)? {
+                    self.push_attr(
+                        "doc",
+                        AttributeTarget::Document,
+                        "vwx.georeference.wkt",
+                        vec![Some(AttributeValue::String(wkt))],
+                    )?;
+                    self.emitted_georef = true;
+                }
+            } else if payload.starts_with(b"PTLL") {
+                if let Some(name) = extract_first_bom_utf16(self.ctx, payload, 0x10)? {
+                    if !name.is_empty() {
+                        level_types.push(Some(AttributeValue::String(name)));
+                    }
+                }
+            } else if payload.starts_with(b"TLTS") {
+                if let Some(name) = extract_first_bom_utf16(self.ctx, payload, 0x24)? {
+                    if !name.is_empty() {
+                        level_templates.push(Some(AttributeValue::String(name)));
+                    }
+                }
+            }
+        }
+        if !level_types.is_empty() {
+            self.push_attr(
+                "doc",
+                AttributeTarget::Document,
+                "vwx.level_types",
+                level_types,
+            )?;
+        }
+        if !level_templates.is_empty() {
+            self.push_attr(
+                "doc",
+                AttributeTarget::Document,
+                "vwx.level_templates",
+                level_templates,
+            )?;
+        }
+
+        Ok(())
+    }
+
+    fn parse_record_formats(&mut self) -> Result<(), CodecError> {
+        let mut noncanonical_count = 0_u64;
+        for rec in self.tree.iter() {
+            if !self.work.charge() {
+                self.losses.push(
+                    VwxLossCode::BodyScanCapped
+                        .note("record format parsing reached its work bound"),
+                );
+                break;
+            }
+            if rec.rec_type() == REC_MATERIAL {
+                self.unread_materials = self
+                    .unread_materials
+                    .checked_add(1)
+                    .unwrap_or(self.unread_materials);
+                continue;
+            }
+            if rec.rec_type() != kind::RECORD_FORMAT || rec.ref_num() == 0 {
+                continue;
+            }
+            let p = rec.payload();
+            // Lower u16 is the field count; upper u16 carries format flags.
+            let Some(raw_fc) = View::u16_le_at(p, 0) else {
+                continue;
+            };
+            let fc = usize::from(raw_fc);
+            let expected_len = fc
+                .checked_mul(FORMAT_ENTRY_STRIDE)
+                .and_then(|bytes| 0x10_usize.checked_add(bytes));
+            let noncanonical = expected_len != Some(p.len());
+            if noncanonical {
+                noncanonical_count = noncanonical_count
+                    .checked_add(1)
+                    .unwrap_or(noncanonical_count);
+            }
+            let max_entries = if p.len() >= 0x10 {
+                (p.len() - 0x10) / FORMAT_ENTRY_STRIDE
+            } else {
+                0
+            };
+            let mut fields = Vec::with_capacity(fc.min(max_entries));
+            for i in 0..fc.min(max_entries) {
+                let Some(rel) = i.checked_mul(FORMAT_ENTRY_STRIDE) else {
+                    break;
+                };
+                let Some(entry_off) = 0x10_usize.checked_add(rel) else {
+                    break;
+                };
+                let Some(entry_end) = entry_off.checked_add(FORMAT_ENTRY_STRIDE) else {
+                    break;
+                };
+                let Some(entry) = p.get(entry_off..entry_end) else {
+                    break;
+                };
+                let (Some(field_kind), Some(field_offset)) =
+                    (View::u16_le_at(entry, 0), View::u16_le_at(entry, 2))
+                else {
+                    break;
+                };
+                let Some(name_buf) =
+                    entry.get(FORMAT_NAME_OFFSET..FORMAT_NAME_OFFSET + FORMAT_NAME_ROOM)
+                else {
+                    break;
+                };
+                let name = read_nul_terminated_utf16(self.ctx, name_buf)?;
+                fields.push(RecordFormatField {
+                    kind: field_kind,
+                    offset: usize::from(field_offset),
+                    name,
+                });
+            }
+            let fmt_name = self
+                .tables
+                .names
+                .get(rec.ref_num())
+                .filter(|s| !s.trim().is_empty())
+                .map_or_else(|| format!("format-{}", rec.ref_num()), str::to_owned);
+            self.formats.insert(
+                rec.ref_num(),
+                RecordFormatDef {
+                    name: fmt_name,
+                    fields,
+                    noncanonical,
+                },
+            );
+        }
+        if noncanonical_count > 0 {
+            self.losses
+                .push(VwxLossCode::RecordFieldsIncomplete.note(format!(
+                    "{noncanonical_count} record format definition(s) had unexpected table length"
+                )));
+        }
+        Ok(())
+    }
+
+    fn parse_record_48(&mut self, rec: Record<'_>) -> Result<Option<ParsedRecord48>, CodecError> {
+        let p = rec.payload();
+        let (Some(format_ref), Some(raw_skip)) = (View::u32_le_at(p, 0), View::u16_le_at(p, 4))
+        else {
+            return Ok(None);
+        };
+        let Some(fmt) = self.formats.get(&format_ref).cloned() else {
+            self.missing_format_records = self
+                .missing_format_records
+                .checked_add(1)
+                .unwrap_or(self.missing_format_records);
+            if self.first_missing_format_note.is_none() {
+                self.first_missing_format_note = Some(format!(
+                    "record {} references missing format {format_ref}",
+                    rec.index()
+                ));
+            }
+            return Ok(None);
+        };
+        let is_v195 = self.tree.layout() == RecordHeaderLayout::V195;
+        let fixed_start = if is_v195 {
+            // In format 195, payload bytes 4..6 do not carry a byte skip.
+            VersionOffsets::r48_fixed_offset()
+        } else {
+            let Some(start) = VersionOffsets::r48_fixed_offset().checked_add(usize::from(raw_skip))
+            else {
+                return Ok(None);
+            };
+            start
+        };
+        if fixed_start > p.len() {
+            return Ok(None);
+        }
+
+        let (values, tiled_cleanly, max_end) = if is_v195 {
+            let v200_res = parse_r48_v200(self.ctx, p, fixed_start, &fmt)?;
+            if v200_res.1 {
+                v200_res
+            } else {
+                let v195_res = parse_r48_v195_legacy(p, fixed_start, &fmt);
+                if v195_res.1 || v195_res.0.len() > v200_res.0.len() {
+                    v195_res
+                } else {
+                    v200_res
+                }
+            }
+        } else {
+            parse_r48_v200(self.ctx, p, fixed_start, &fmt)?
+        };
+
+        if !tiled_cleanly {
+            self.incomplete_records = self
+                .incomplete_records
+                .checked_add(1)
+                .unwrap_or(self.incomplete_records);
+            if self.first_incomplete_note.is_none() {
+                self.first_incomplete_note = Some(format!(
+                    "record {} (format `{}`) did not tile cleanly (parsed end {max_end} vs payload {})",
+                    rec.index(),
+                    fmt.name,
+                    p.len()
+                ));
+            }
+        }
+
+        Ok(Some(ParsedRecord48 {
+            format_name: fmt.name,
+            values,
+        }))
+    }
+
+    fn parse_textures(&mut self) -> Result<(), CodecError> {
+        let mut wide_filter_count = 0_u64;
+        for rec in self.tree.iter() {
+            if !self.work.charge() {
+                self.losses.push(
+                    VwxLossCode::BodyScanCapped.note("texture parsing reached its work bound"),
+                );
+                break;
+            }
+            if rec.rec_type() != kind::TEXTURE || rec.ref_num() == 0 {
+                continue;
+            }
+            let key = record_key(rec);
+            let appearance_id = AppearanceId::compose(
+                &cadmpeg_ir::identity_namespace!("vwx", "model", "appearance"),
+                IdentityKey::encode_key_text(&format!("tex-{key}")),
+            );
+            let name = self
+                .tables
+                .names
+                .get(rec.ref_num())
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned);
+            let mut appearance = Appearance::new(appearance_id.clone());
+            appearance.name.clone_from(&name);
+            appearance.schema = Some("vwx_texture".to_owned());
+
+            let mut plain_rgb: Option<[u8; 3]> = None;
+            let mut opacity: Option<f64> = None;
+            let mut brightness: Option<f64> = None;
+            let mut filter_rgb: Option<[f64; 3]> = None;
+            let mut image_asset: Option<AssetId> = None;
+
+            for child_idx in self.tree.children(rec.index()) {
+                let Some(child) = self.tree.get(child_idx) else {
+                    continue;
+                };
+                if child.rec_type() != kind::RECORD {
+                    continue;
+                }
+                let Some(parsed) = self.parse_record_48(child)? else {
+                    continue;
+                };
+                match parsed.format_name.as_str() {
+                    "NNAMaxon Plain Color" => {
+                        let r = find_int(&parsed.values, "Color");
+                        let g = find_int(&parsed.values, "Color G");
+                        let b = find_int(&parsed.values, "Color B");
+                        if let (Some(r), Some(g), Some(b)) = (r, g, b) {
+                            plain_rgb = Some([clamp_u8(r), clamp_u8(g), clamp_u8(b)]);
+                        }
+                        if let Some(br) = find_float(&parsed.values, "Brightness (%)") {
+                            brightness = Some(br);
+                        }
+                    }
+                    "NNAMaxon Plain Transparency" => {
+                        if let Some(op) = find_float(&parsed.values, "Opacity") {
+                            opacity = Some(op.clamp(0.0, 1.0));
+                        }
+                    }
+                    "NNAMaxon Image Color" => {
+                        let r = find_int(&parsed.values, "Filter Color");
+                        let g = find_int(&parsed.values, "Filter Color G");
+                        let b = find_int(&parsed.values, "Filter Color B");
+                        if let (Some(r), Some(g), Some(b)) = (r, g, b) {
+                            let max_c = r.max(g).max(b);
+                            let scale = if max_c > 255 {
+                                wide_filter_count = wide_filter_count
+                                    .checked_add(1)
+                                    .unwrap_or(wide_filter_count);
+                                65_535.0
+                            } else {
+                                255.0
+                            };
+                            filter_rgb = Some([
+                                (f64_from_i64(r) / scale).clamp(0.0, 1.0),
+                                (f64_from_i64(g) / scale).clamp(0.0, 1.0),
+                                (f64_from_i64(b) / scale).clamp(0.0, 1.0),
+                            ]);
+                        }
+                        if image_asset.is_none() {
+                            image_asset = self.extract_shader_image_asset(
+                                child.index(),
+                                &key,
+                                name.as_deref(),
+                            )?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            let alpha = opacity.unwrap_or(1.0);
+            let base_color = if let Some([r, g, b]) = plain_rgb {
+                let br = brightness.unwrap_or(1.0).clamp(0.0, 1.0);
+                Color::new(
+                    f64::from(r) / 255.0 * br,
+                    f64::from(g) / 255.0 * br,
+                    f64::from(b) / 255.0 * br,
+                    alpha,
+                )
+            } else if let Some([r, g, b]) = filter_rgb {
+                Color::new(r, g, b, alpha)
+            } else {
+                None
+            };
+            appearance.base_color = base_color;
+            if let Some(op) = opacity.and_then(FiniteReal::new) {
+                appearance
+                    .properties
+                    .insert(cadmpeg_core::nonblank_const!("opacity"), op);
+            }
+            if let Some(br) = brightness.and_then(FiniteReal::new) {
+                appearance
+                    .properties
+                    .insert(cadmpeg_core::nonblank_const!("brightness"), br);
+            }
+            if let Some(asset_id) = image_asset {
+                appearance.textures.push(TextureRef {
+                    asset_guid: TextureAssetId::Asset(asset_id),
+                    slot: "diffuse".to_owned(),
+                    schema: "NNAMaxon Image Color".to_owned(),
+                    paths: Vec::new(),
+                    urn: None,
+                    mapping: TextureMap2d {
+                        map_channel: None,
+                        uvw_source: None,
+                        u_offset: None,
+                        v_offset: None,
+                        u_scale: None,
+                        v_scale: None,
+                        rotation: None,
+                        repeat_u: None,
+                        repeat_v: None,
+                        real_world_offset_x: None,
+                        real_world_offset_y: None,
+                        real_world_scale_x: None,
+                        real_world_scale_y: None,
+                        coordinates: None,
+                    },
+                    bump: None,
+                });
+            }
+
+            self.ctx.charge_entities(1, "vwx.appearance")?;
+            self.ir.model.appearances.push(appearance);
+            self.textures_by_ref
+                .insert(rec.ref_num(), TextureEntry { appearance_id });
+        }
+        if wide_filter_count > 0 {
+            self.losses.push(VwxLossCode::TextureFilterColorScaled.note(format!(
+                "{wide_filter_count} image-color texture filter(s) exceeded 8-bit range and were scaled by 65535"
+            )));
+        }
+        Ok(())
+    }
+
+    fn extract_shader_image_asset(
+        &mut self,
+        shader_rec_idx: u32,
+        tex_key: &str,
+        tex_name: Option<&str>,
+    ) -> Result<Option<AssetId>, CodecError> {
+        for bmp_idx in self.tree.children(shader_rec_idx) {
+            let Some(bmp) = self.tree.get(bmp_idx) else {
+                continue;
+            };
+            if bmp.rec_type() != REC_BITMAP {
+                continue;
+            }
+            for img_idx in self.tree.children(bmp.index()) {
+                let Some(img) = self.tree.get(img_idx) else {
+                    continue;
+                };
+                if img.rec_type() != kind::BITMAP_FILL {
+                    continue;
+                }
+                if let Some((media_type, bytes)) = extract_image_119_payload(img.payload()) {
+                    let asset_id = AssetId::compose(
+                        &cadmpeg_ir::identity_namespace!("vwx", "model", "asset"),
+                        IdentityKey::encode_key_text(&format!("teximg-{tex_key}")),
+                    );
+                    let nonblank_name = tex_name.filter(|s| !s.trim().is_empty());
+                    if let Some(asset) = Asset::embed(
+                        self.ctx,
+                        "retain vwx texture image",
+                        asset_id.clone(),
+                        nonblank_name,
+                        Some(media_type),
+                        bytes,
+                    )? {
+                        self.ctx.charge_entities(1, "vwx.asset")?;
+                        self.ir.model.assets.push(asset);
+                        return Ok(Some(asset_id));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn build_layers_and_classes(&mut self) -> Result<(), CodecError> {
+        let mut greyed_layers = 0_u64;
+        for layer in &self.tables.layers {
+            if layer.kind != LayerKind::Design || layer.is_private {
+                continue;
+            }
+            let Some(rec) = self.tree.get(layer.record_index) else {
+                continue;
+            };
+            let key = record_key(rec);
+            let id = LayerId::from(Identity::compose(
+                &cadmpeg_ir::identity_namespace!("vwx", "layer", "layer"),
+                IdentityKey::encode_key_text(&key),
+            ));
+            let visible = match layer.visibility {
+                Visibility::Visible => Some(true),
+                Visibility::Invisible => Some(false),
+                Visibility::Greyed => {
+                    greyed_layers = greyed_layers.checked_add(1).unwrap_or(greyed_layers);
+                    Some(true)
+                }
+                Visibility::Unknown(_) => None,
+            };
+            let description = self.extract_csed_description(rec.index())?;
+            let layer_name = if layer.name.trim().is_empty() {
+                format!("layer-{}", layer.order)
+            } else {
+                layer.name.clone()
+            };
+            self.ctx.charge_entities(1, "vwx.layer")?;
+            self.ir.model.presentation_layers.push(PresentationLayer {
+                id: id.clone(),
+                name: layer_name,
+                parent: None,
+                description,
+                visible,
+                items: BTreeSet::new(),
+                native_ref: None,
+            });
+            self.design_layer_id.insert(layer.record_index, id.clone());
+
+            let target = layer_record_target(&id);
+            self.push_attr(
+                &key,
+                target.clone(),
+                "vwx.layer.kind",
+                vec![Some(AttributeValue::String("design".to_owned()))],
+            )?;
+            self.push_attr(
+                &key,
+                target.clone(),
+                "vwx.layer.order",
+                vec![Some(AttributeValue::Integer(
+                    i64::try_from(layer.order).unwrap_or(0),
+                ))],
+            )?;
+            if let Some(scale) = FiniteReal::new(layer.scale) {
+                self.push_attr(
+                    &key,
+                    target.clone(),
+                    "vwx.layer.scale",
+                    vec![Some(AttributeValue::Float(scale))],
+                )?;
+            }
+            if let Some(elev) = FiniteReal::new(layer.elevation_mm) {
+                self.push_attr(
+                    &key,
+                    target.clone(),
+                    "vwx.layer.elevation_mm",
+                    vec![Some(AttributeValue::Float(elev))],
+                )?;
+            }
+            if !layer.level.is_empty() {
+                self.push_attr(
+                    &key,
+                    target,
+                    "vwx.layer.level",
+                    vec![Some(AttributeValue::String(layer.level.clone()))],
+                )?;
+            }
+        }
+
+        let mut greyed_classes = 0_u64;
+        for class in &self.tables.classes {
+            let Some(rec) = self.tree.get(class.record_index) else {
+                continue;
+            };
+            let key = record_key(rec);
+            let id = LayerId::from(Identity::compose(
+                &cadmpeg_ir::identity_namespace!("vwx", "class", "layer"),
+                IdentityKey::encode_key_text(&key),
+            ));
+            let visible = match class.visibility {
+                Visibility::Visible => Some(true),
+                Visibility::Invisible => Some(false),
+                Visibility::Greyed => {
+                    greyed_classes = greyed_classes.checked_add(1).unwrap_or(greyed_classes);
+                    Some(true)
+                }
+                Visibility::Unknown(_) => None,
+            };
+            let description = self.extract_csed_description(rec.index())?;
+            let name = class
+                .name
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| format!("class-{}", class.ref_num));
+            self.ctx.charge_entities(1, "vwx.class")?;
+            self.ir.model.presentation_layers.push(PresentationLayer {
+                id: id.clone(),
+                name,
+                parent: None,
+                description,
+                visible,
+                items: BTreeSet::new(),
+                native_ref: None,
+            });
+            self.class_layer_id.insert(class.ref_num, id.clone());
+
+            let target = layer_record_target(&id);
+            self.push_attr(
+                &key,
+                target.clone(),
+                "vwx.layer.kind",
+                vec![Some(AttributeValue::String("class".to_owned()))],
+            )?;
+            self.push_attr(
+                &key,
+                target.clone(),
+                "vwx.class.use_class_attrs",
+                vec![Some(AttributeValue::Boolean(class.use_class_attrs))],
+            )?;
+            self.push_attr(
+                &key,
+                target.clone(),
+                "vwx.class.fill_style",
+                vec![Some(AttributeValue::Integer(i64::from(class.fill)))],
+            )?;
+            self.push_attr(
+                &key,
+                target.clone(),
+                "vwx.class.pen_style",
+                vec![Some(AttributeValue::Integer(i64::from(class.pen)))],
+            )?;
+            self.push_attr(
+                &key,
+                target.clone(),
+                "vwx.class.line_weight_mils",
+                vec![Some(AttributeValue::Integer(i64::from(class.line_weight)))],
+            )?;
+            if let Some(rgb) = self.tables.palette.color(class.fill_palette_idx) {
+                if let Some(vec) = AttributeValue::vector(rgb.map(f64::from)) {
+                    self.push_attr(&key, target.clone(), "vwx.class.fill_rgb", vec![Some(vec)])?;
+                }
+                let color = Color::from_rgba8(rgb[0], rgb[1], rgb[2], 255);
+                let app_id = self.ensure_color_appearance(color);
+                self.pending_class_appearances
+                    .push((id.clone(), app_id, visible));
+            }
+            if let Some(rgb) = self.tables.palette.color(class.pen_palette_idx) {
+                if let Some(vec) = AttributeValue::vector(rgb.map(f64::from)) {
+                    self.push_attr(&key, target.clone(), "vwx.class.pen_rgb", vec![Some(vec)])?;
+                }
+            }
+            let class_tex_refs = read_class_texture_refs(rec);
+            if let Some(tex_refs) = class_tex_refs {
+                let nz: Vec<Option<AttributeValue>> = tex_refs
+                    .into_iter()
+                    .filter(|&v| v != 0)
+                    .map(|v| Some(AttributeValue::Integer(i64::from(v))))
+                    .collect();
+                if !nz.is_empty() {
+                    self.push_attr(&key, target, "vwx.class.texture_refs", nz)?;
+                }
+            }
+        }
+
+        if greyed_layers > 0 || greyed_classes > 0 {
+            self.losses.push(VwxLossCode::VisibilityGreyedReduced.note(format!(
+                "{greyed_layers} design layer(s) and {greyed_classes} class(es) use greyed visibility, emitted as visible"
+            )));
+        }
+        Ok(())
+    }
+
+    fn extract_csed_description(&self, parent_idx: u32) -> Result<Option<String>, CodecError> {
+        for child_idx in self.tree.children(parent_idx) {
+            let Some(child) = self.tree.get(child_idx) else {
+                continue;
+            };
+            if child.rec_type() != kind::USER_DATA {
+                continue;
+            }
+            let p = child.payload();
+            if !p.starts_with(b"CSED") {
+                continue;
+            }
+            if let Some(text) = extract_first_bom_utf16(self.ctx, p, 0x14)? {
+                if !text.is_empty() {
+                    return Ok(Some(text));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn build_folder_paths(&mut self) {
+        for rec in self.tree.iter() {
+            if !self.work.charge() {
+                break;
+            }
+            if rec.rec_type() != kind::SYMBOL_DEFINITION && rec.rec_type() != kind::RECORD_FORMAT {
+                continue;
+            }
+            let mut segments = Vec::new();
+            let mut seen_parents = BTreeSet::new();
+            let mut cur = self.tree.parent(rec.index());
+            while let Some(pidx) = cur {
+                if !self.work.charge() || !seen_parents.insert(pidx) {
+                    break;
+                }
+                let Some(parent) = self.tree.get(pidx) else {
+                    break;
+                };
+                if parent.rec_type() == REC_SYMBOL_FOLDER {
+                    if let Some(name) = self.tables.names.get(parent.ref_num()) {
+                        if !name.is_empty() {
+                            segments.push(name.to_owned());
+                        }
+                    }
+                    cur = self.tree.parent(pidx);
+                } else {
+                    break;
+                }
+            }
+            if !segments.is_empty() {
+                segments.reverse();
+                self.folder_paths.insert(rec.index(), segments.join("/"));
+            }
+        }
+    }
+
+    fn build_definitions_and_occurrences(
+        &mut self,
+        solid_hints: &[SolidOwnerHint],
+    ) -> Result<(), CodecError> {
+        // Pre-create product definitions for every symbol definition (type 16).
+        let mut symdef_records = Vec::new();
+        for rec in self.tree.iter() {
+            if rec.rec_type() == kind::SYMBOL_DEFINITION {
+                symdef_records.push(rec.index());
+            }
+        }
+        for rec_idx in symdef_records {
+            if !self.work.charge() {
+                break;
+            }
+            let Some(rec) = self.tree.get(rec_idx) else {
+                continue;
+            };
+            let key = record_key(rec);
+            let def_id = ProductDefinitionId::from(Identity::compose(
+                &cadmpeg_ir::identity_namespace!("vwx", "symdef", "product"),
+                IdentityKey::encode_key_text(&key),
+            ));
+            let mut def = ProductDefinition::new(def_id.clone(), Storage::Embedded);
+            def.kind = Some(ProductDefinitionKind::Part);
+            def.source_name = self
+                .tables
+                .names
+                .get(rec.ref_num())
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned);
+            self.push_def(def)?;
+            self.def_by_record.insert(rec.index(), def_id.clone());
+            if rec.ref_num() != 0 {
+                self.def_by_symref.insert(rec.ref_num(), def_id.clone());
+            }
+            if let Some(folder) = self.folder_paths.get(&rec.index()).cloned() {
+                self.push_attr(
+                    &key,
+                    AttributeTarget::ProductDefinition(def_id.clone()),
+                    "vwx.folder_path",
+                    vec![Some(AttributeValue::String(folder))],
+                )?;
+            }
+            self.attach_object_records_48(
+                rec.index(),
+                &key,
+                &AttributeTarget::ProductDefinition(def_id),
+            )?;
+        }
+
+        // Pre-collect solid hints by record index.
+        let mut hints_by_rec: HashMap<u32, Vec<BodyId>> = HashMap::new();
+        for hint in solid_hints {
+            hints_by_rec
+                .entry(hint.record_index)
+                .or_default()
+                .push(hint.body_id.clone());
+        }
+
+        // Recursively populate symbol definition contents.
+        let symdef_entries: Vec<(u32, ProductDefinitionId)> = self
+            .def_by_record
+            .iter()
+            .map(|(&k, v)| (k, v.clone()))
+            .collect();
+        for (sym_rec_idx, sym_def_id) in symdef_entries {
+            let mut active = BTreeSet::new();
+            self.walk_container_children(
+                sym_rec_idx,
+                &sym_def_id,
+                None,
+                &hints_by_rec,
+                &mut active,
+            )?;
+        }
+
+        // Populate every design layer under the root product definition.
+        let design_layers: Vec<u32> = self
+            .tables
+            .layers
+            .iter()
+            .filter(|l| l.kind == LayerKind::Design && !l.is_private)
+            .map(|l| l.record_index)
+            .collect();
+        for layer_rec_idx in design_layers {
+            let layer_id = self.design_layer_id.get(&layer_rec_idx).cloned();
+            let root_id = self.root_def_id.clone();
+            let mut active = BTreeSet::new();
+            self.walk_container_children(
+                layer_rec_idx,
+                &root_id,
+                layer_id.as_ref(),
+                &hints_by_rec,
+                &mut active,
+            )?;
+        }
+
+        // Mark non-group definitions with child occurrences as Assembly.
+        for def in &mut self.ir.model.product_definitions {
+            if !def.is_root()
+                && def.kind != Some(ProductDefinitionKind::Group)
+                && !def.occurrences.is_empty()
+            {
+                def.kind = Some(ProductDefinitionKind::Assembly);
+            }
+        }
+        Ok(())
+    }
+
+    fn walk_container_children(
+        &mut self,
+        container_idx: u32,
+        owner_def_id: &ProductDefinitionId,
+        layer_id: Option<&LayerId>,
+        hints_by_rec: &HashMap<u32, Vec<BodyId>>,
+        active: &mut BTreeSet<u32>,
+    ) -> Result<(), CodecError> {
+        if !active.insert(container_idx) {
+            self.losses.push(VwxLossCode::ProductCycle.note(format!(
+                "container cycle detected at record {container_idx}"
+            )));
+            return Ok(());
+        }
+        let child_indices: Vec<u32> = self.tree.children(container_idx).collect();
+        for child_idx in child_indices {
+            if !self.work.charge() {
+                self.losses.push(
+                    VwxLossCode::BodyScanCapped.note("structure traversal reached its work bound"),
+                );
+                active.remove(&container_idx);
+                return Ok(());
+            }
+            let Some(rec) = self.tree.get(child_idx) else {
+                continue;
+            };
+            if let Some(bodies) = hints_by_rec.get(&child_idx) {
+                let mut newly_owned = Vec::new();
+                for body_id in bodies {
+                    if self.owned_bodies.insert(body_id.clone()) {
+                        newly_owned.push(body_id.clone());
+                    }
+                }
+                if !newly_owned.is_empty() {
+                    if let Some(&owner_idx) = self.def_index_by_id.get(owner_def_id) {
+                        self.ir.model.product_definitions[owner_idx]
+                            .bodies
+                            .extend(newly_owned.iter().cloned());
+                    }
+                    let obj_app = self.resolve_object_appearance(rec);
+                    for body_id in &newly_owned {
+                        self.record_layer_item(
+                            layer_id,
+                            rec.class_num(),
+                            PresentationItem::Body {
+                                body: body_id.clone(),
+                            },
+                        );
+                        if let Some((ref app_id, vis)) = obj_app {
+                            self.pending_body_appearances.push((
+                                body_id.clone(),
+                                app_id.clone(),
+                                vis,
+                            ));
+                        }
+                    }
+                }
+            }
+
+            match rec.rec_type() {
+                kind::SYMBOL => {
+                    self.handle_symbol_instance(rec, owner_def_id, layer_id)?;
+                }
+                kind::GROUP => {
+                    if self.is_wall_cut_helper_group(child_idx) {
+                        continue;
+                    }
+                    let key = record_key(rec);
+                    let def_id = ProductDefinitionId::from(Identity::compose(
+                        &cadmpeg_ir::identity_namespace!("vwx", "group", "product"),
+                        IdentityKey::encode_key_text(&key),
+                    ));
+                    let name = self.tables.names.get(rec.ref_num()).map(str::to_owned);
+                    let mut def = ProductDefinition::new(def_id.clone(), Storage::Embedded);
+                    def.kind = Some(ProductDefinitionKind::Group);
+                    def.source_name.clone_from(&name);
+                    self.push_def(def)?;
+                    self.def_by_record.insert(child_idx, def_id.clone());
+                    self.attach_object_records_48(
+                        child_idx,
+                        &key,
+                        &AttributeTarget::ProductDefinition(def_id.clone()),
+                    )?;
+                    self.walk_container_children(
+                        child_idx,
+                        &def_id,
+                        layer_id,
+                        hints_by_rec,
+                        active,
+                    )?;
+                    if let Some(occ_id) =
+                        self.push_occurrence(owner_def_id, &def_id, rec, None, name, layer_id)?
+                    {
+                        if let Some((app_id, vis)) = self.resolve_object_appearance(rec) {
+                            self.pending_occ_appearances.push((occ_id, app_id, vis));
+                        }
+                    }
+                }
+                kind::PLUG_IN_OBJECT | kind::WALL | kind::SLAB | REC_ROOF => {
+                    let key = record_key(rec);
+                    let ns_scope = match rec.rec_type() {
+                        kind::WALL => "wall",
+                        kind::SLAB => "slab",
+                        REC_ROOF => "roof",
+                        _ => "pio",
+                    };
+                    let def_id = ProductDefinitionId::from(Identity::compose(
+                        &cadmpeg_ir::identity_namespace!("vwx", "object", "product"),
+                        IdentityKey::encode_key_text(&format!("{ns_scope}-{key}")),
+                    ));
+                    let (name, transform) = match rec.rec_type() {
+                        kind::PLUG_IN_OBJECT => {
+                            let pio_name = self.last_record_48_format_name(child_idx);
+                            let fallback = self.tables.names.get(rec.ref_num()).map(str::to_owned);
+                            let xform = self.parse_pio_transform(rec);
+                            (
+                                pio_name
+                                    .or(fallback)
+                                    .or_else(|| Some("Plug-in Object".to_owned())),
+                                xform,
+                            )
+                        }
+                        kind::WALL => {
+                            let nm = self
+                                .tables
+                                .names
+                                .get(rec.ref_num())
+                                .map_or_else(|| "Wall".to_owned(), str::to_owned);
+                            (Some(nm), None)
+                        }
+                        REC_ROOF => {
+                            let nm = self
+                                .tables
+                                .names
+                                .get(rec.ref_num())
+                                .map_or_else(|| "Roof".to_owned(), str::to_owned);
+                            (Some(nm), None)
+                        }
+                        _ => {
+                            let default_name = if self
+                                .tree
+                                .get(container_idx)
+                                .is_some_and(|parent| parent.rec_type() == REC_ROOF)
+                            {
+                                "Roof Face"
+                            } else {
+                                "Slab"
+                            };
+                            let nm = self
+                                .tables
+                                .names
+                                .get(rec.ref_num())
+                                .filter(|s| !s.trim().is_empty())
+                                .map_or_else(|| default_name.to_owned(), str::to_owned);
+                            (Some(nm), None)
+                        }
+                    };
+                    let mut def = ProductDefinition::new(def_id.clone(), Storage::Embedded);
+                    def.kind = Some(ProductDefinitionKind::Object);
+                    def.source_name.clone_from(&name);
+                    self.push_def(def)?;
+                    self.def_by_record.insert(child_idx, def_id.clone());
+                    self.attach_object_records_48(
+                        child_idx,
+                        &key,
+                        &AttributeTarget::ProductDefinition(def_id.clone()),
+                    )?;
+                    self.walk_container_children(
+                        child_idx,
+                        &def_id,
+                        layer_id,
+                        hints_by_rec,
+                        active,
+                    )?;
+                    if let Some(occ_id) =
+                        self.push_occurrence(owner_def_id, &def_id, rec, transform, name, layer_id)?
+                    {
+                        if let Some((app_id, vis)) = self.resolve_object_appearance(rec) {
+                            self.pending_occ_appearances.push((occ_id, app_id, vis));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        active.remove(&container_idx);
+        Ok(())
+    }
+
+    fn handle_symbol_instance(
+        &mut self,
+        rec: Record<'_>,
+        owner_def_id: &ProductDefinitionId,
+        layer_id: Option<&LayerId>,
+    ) -> Result<(), CodecError> {
+        let Some(def_ref_off) = self.offsets.sym_def_ref() else {
+            return Ok(());
+        };
+        let Some(def_ref) = View::u32_le_at(rec.payload(), def_ref_off) else {
+            self.losses
+                .push(VwxLossCode::SymbolDefinitionMissing.note(format!(
+                    "symbol instance {} is truncated before its definition reference",
+                    rec.index()
+                )));
+            return Ok(());
+        };
+        let Some(proto_id) = self.def_by_symref.get(&def_ref).cloned() else {
+            self.losses
+                .push(VwxLossCode::SymbolDefinitionMissing.note(format!(
+                    "symbol instance {} references missing symbol definition {def_ref}",
+                    rec.index()
+                )));
+            return Ok(());
+        };
+        if self.would_create_cycle(owner_def_id, &proto_id) {
+            self.losses.push(VwxLossCode::ProductCycle.note(format!(
+                "symbol instance {} omitted because placing definition `{}` inside `{}` forms a cycle",
+                rec.index(),
+                proto_id.as_str(),
+                owner_def_id.as_str()
+            )));
+            return Ok(());
+        }
+        let transform = self.parse_symbol_transform(rec);
+        let name = self.tables.names.get(rec.ref_num()).map(str::to_owned);
+        let key = record_key(rec);
+        if let Some(occ_id) =
+            self.push_occurrence(owner_def_id, &proto_id, rec, transform, name, layer_id)?
+        {
+            self.attach_object_records_48(
+                rec.index(),
+                &key,
+                &AttributeTarget::Occurrence(occ_id.clone()),
+            )?;
+            if let Some((app_id, vis)) = self.resolve_object_appearance(rec) {
+                self.pending_occ_appearances.push((occ_id, app_id, vis));
+            }
+        }
+        Ok(())
+    }
+
+    fn push_occurrence(
+        &mut self,
+        owner_def_id: &ProductDefinitionId,
+        prototype_id: &ProductDefinitionId,
+        rec: Record<'_>,
+        transform: Option<Transform>,
+        name: Option<String>,
+        layer_id: Option<&LayerId>,
+    ) -> Result<Option<OccurrenceId>, CodecError> {
+        let Some(&owner_idx) = self.def_index_by_id.get(owner_def_id) else {
+            return Ok(None);
+        };
+        let key = record_key(rec);
+        let occ_id = OccurrenceId::from(Identity::compose(
+            &cadmpeg_ir::identity_namespace!("vwx", "model", "occurrence"),
+            IdentityKey::encode_key_text(&key),
+        ));
+        let mut occ = Occurrence::new(occ_id.clone(), prototype_id.clone(), transform);
+        occ.name = name;
+        self.ctx.charge_entities(1, "vwx.occurrence")?;
+        self.ir.model.occurrences.push(occ);
+        self.ir.model.product_definitions[owner_idx]
+            .occurrences
+            .push(occ_id.clone());
+        self.edges
+            .entry(owner_def_id.clone())
+            .or_default()
+            .push(prototype_id.clone());
+        self.record_layer_item(
+            layer_id,
+            rec.class_num(),
+            PresentationItem::Occurrence {
+                occurrence: occ_id.clone(),
+            },
+        );
+        Ok(Some(occ_id))
+    }
+
+    fn would_create_cycle(
+        &self,
+        owner: &ProductDefinitionId,
+        prototype: &ProductDefinitionId,
+    ) -> bool {
+        if owner == prototype {
+            return true;
+        }
+        let mut stack = vec![prototype];
+        let mut visited = BTreeSet::new();
+        while let Some(node) = stack.pop() {
+            if !self.work.charge() {
+                return true;
+            }
+            if node == owner {
+                return true;
+            }
+            if !visited.insert(node) {
+                continue;
+            }
+            if let Some(nexts) = self.edges.get(node) {
+                for next in nexts {
+                    stack.push(next);
+                }
+            }
+        }
+        false
+    }
+
+    fn parse_symbol_transform(&self, rec: Record<'_>) -> Option<Transform> {
+        let mat_off = self.offsets.sym_matrix()?;
+        let scl_off = self.offsets.sym_scale()?;
+        let p = rec.payload();
+        let m = View::finite_f64s_le_at::<12>(p, mat_off)?;
+        let scale = View::finite_f64s_le_at::<3>(p, scl_off).unwrap_or([1.0, 1.0, 1.0]);
+        build_vwx_transform(&m, scale)
+    }
+
+    fn parse_pio_transform(&self, rec: Record<'_>) -> Option<Transform> {
+        let mat_off = self.offsets.pio_matrix()?;
+        let off_off = self.offsets.pio_offset()?;
+        let p = rec.payload();
+        let axes = View::finite_f64s_le_at::<9>(p, mat_off)?;
+        let t = View::finite_f64s_le_at::<3>(p, off_off)?;
+        let m = [
+            axes[0], axes[1], axes[2], axes[3], axes[4], axes[5], axes[6], axes[7], axes[8], t[0],
+            t[1], t[2],
+        ];
+        build_vwx_transform(&m, [1.0, 1.0, 1.0])
+    }
+
+    fn is_wall_cut_helper_group(&self, group_idx: u32) -> bool {
+        for child_idx in self.tree.children(group_idx) {
+            let Some(child) = self.tree.get(child_idx) else {
+                continue;
+            };
+            if child.rec_type() == kind::USER_DATA {
+                let p = child.payload();
+                if p.starts_with(b"gchw") || p.starts_with(b"ggcw") || p.starts_with(b"cotq") {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn last_record_48_format_name(&self, parent_idx: u32) -> Option<String> {
+        let mut last = None;
+        for child_idx in self.tree.children(parent_idx) {
+            let Some(child) = self.tree.get(child_idx) else {
+                continue;
+            };
+            if child.rec_type() != kind::RECORD {
+                continue;
+            }
+            if let Some(fref) = View::u32_le_at(child.payload(), 0) {
+                if let Some(fmt) = self.formats.get(&fref) {
+                    last = Some(fmt.name.clone());
+                }
+            }
+        }
+        last
+    }
+
+    fn attach_object_records_48(
+        &mut self,
+        parent_idx: u32,
+        scope: &str,
+        target: &AttributeTarget,
+    ) -> Result<(), CodecError> {
+        let child_indices: Vec<u32> = self.tree.children(parent_idx).collect();
+        for child_idx in child_indices {
+            let Some(child) = self.tree.get(child_idx) else {
+                continue;
+            };
+            if child.rec_type() != kind::RECORD {
+                continue;
+            }
+            let Some(parsed) = self.parse_record_48(child)? else {
+                continue;
+            };
+            let is_ifc = parsed.format_name.starts_with("NNA_Ifc")
+                || parsed.format_name.starts_with("NNA_TIfc")
+                || parsed.format_name.starts_with("NNA_4Ifc")
+                || parsed.format_name.starts_with("NNA_Pset_");
+            let is_project_data = parsed.format_name == "Title Block Project Data";
+
+            if is_ifc {
+                self.push_attr(
+                    scope,
+                    target.clone(),
+                    "vwx.ifc.entity",
+                    vec![Some(AttributeValue::String(parsed.format_name.clone()))],
+                )?;
+                let mut prm_names: BTreeMap<String, String> = BTreeMap::new();
+                let mut prm_values: BTreeMap<String, FieldValue> = BTreeMap::new();
+                for (fname, fval) in &parsed.values {
+                    if let Some(prefix) = fname.strip_suffix("_name") {
+                        if let FieldValue::Text(s) = fval {
+                            if !s.is_empty() {
+                                prm_names.insert(prefix.to_owned(), s.clone());
+                            }
+                        }
+                    } else if let Some(prefix) = fname.strip_suffix("_value") {
+                        prm_values.insert(prefix.to_owned(), fval.clone());
+                    } else if !fname.ends_with("_type") {
+                        if let Some(av) = fval.to_attribute_value() {
+                            self.push_attr(
+                                scope,
+                                target.clone(),
+                                format!("{}.{fname}", parsed.format_name),
+                                vec![Some(av)],
+                            )?;
+                        }
+                    }
+                }
+                for (prefix, pname) in prm_names {
+                    if let Some(fval) = prm_values.get(&prefix) {
+                        if let Some(av) = fval.to_attribute_value() {
+                            self.push_attr(
+                                scope,
+                                target.clone(),
+                                format!("{}.{pname}", parsed.format_name),
+                                vec![Some(av)],
+                            )?;
+                        }
+                    }
+                }
+            } else {
+                for (fname, fval) in &parsed.values {
+                    let Some(av) = fval.to_attribute_value() else {
+                        continue;
+                    };
+                    self.push_attr(
+                        scope,
+                        target.clone(),
+                        format!("{}.{fname}", parsed.format_name),
+                        vec![Some(av.clone())],
+                    )?;
+                    if is_project_data && !self.emitted_doc_project {
+                        self.push_attr(
+                            "doc",
+                            AttributeTarget::Document,
+                            format!("vwx.project.{fname}"),
+                            vec![Some(av)],
+                        )?;
+                    }
+                }
+                if is_project_data {
+                    self.emitted_doc_project = true;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn resolve_object_appearance(
+        &mut self,
+        rec: Record<'_>,
+    ) -> Option<(AppearanceId, Option<bool>)> {
+        // 1. Direct `TDMD:rwtt` overall (part id 3) texture assignment.
+        for rwtt in self.parse_rwtt_assignments(rec.index()) {
+            if rwtt.part_id == 3 {
+                if let Some(tex) = self.textures_by_ref.get(&rwtt.texture_ref) {
+                    return Some((tex.appearance_id.clone(), None));
+                }
+            }
+        }
+        // 2. Direct object texture reference field.
+        let direct_tex = match rec.rec_type() {
+            kind::PLUG_IN_OBJECT => self
+                .offsets
+                .pio_texture_ref()
+                .and_then(|o| View::u32_le_at(rec.payload(), o)),
+            kind::CSG_SOLID => self
+                .offsets
+                .csg_texture_ref()
+                .and_then(|o| View::u32_le_at(rec.payload(), o)),
+            kind::MESH | kind::POLYGON_3D => self
+                .offsets
+                .mesh_or_poly3d_texture_ref()
+                .and_then(|o| View::u32_le_at(rec.payload(), o)),
+            _ => None,
+        };
+        if let Some(tref) = direct_tex.filter(|&v| v != 0 && v != u32::MAX) {
+            if let Some(tex) = self.textures_by_ref.get(&tref) {
+                return Some((tex.appearance_id.clone(), None));
+            }
+        }
+
+        // 3. Common fill/pen attributes with by-class flags.
+        let attrs = DrawnAttrs::parse(rec)?;
+        let class = self.class_by_ref.get(&rec.class_num()).copied();
+        let class_rec = class.and_then(|cls| self.tree.get(cls.record_index));
+        let class_opacities = class_rec.and_then(read_class_opacities);
+        let fill_by_class = (attrs.by_class_0 & BY_CLASS_FILL) != 0;
+        let fill_color_by_class = (attrs.by_class_0 & BY_CLASS_FILL_COLOR) != 0;
+        let pen_color_by_class = (attrs.by_class_0 & BY_CLASS_PEN_COLOR) != 0;
+        let fill_opacity_by_class = (attrs.by_class_1 & BY_CLASS2_FILL_OPACITY) != 0;
+        let pen_opacity_by_class = (attrs.by_class_1 & BY_CLASS2_PEN_OPACITY) != 0;
+
+        if fill_by_class {
+            if let Some(cls_rec) = class_rec {
+                if let Some([tex_0, ..]) = read_class_texture_refs(cls_rec) {
+                    if let Some(tex) = self.textures_by_ref.get(&tex_0) {
+                        return Some((tex.appearance_id.clone(), None));
+                    }
+                }
+            }
+        }
+
+        let fill_idx = if fill_color_by_class {
+            class.map_or(attrs.fill_palette_idx, |c| c.fill_palette_idx)
+        } else {
+            attrs.fill_palette_idx
+        };
+        let pen_idx = if pen_color_by_class {
+            class.map_or(attrs.pen_palette_idx, |c| c.pen_palette_idx)
+        } else {
+            attrs.pen_palette_idx
+        };
+        let fill_opacity = if fill_opacity_by_class {
+            class_opacities.map_or(attrs.fill_opacity_pct, |o| o[0])
+        } else {
+            attrs.fill_opacity_pct
+        };
+        let pen_opacity = if pen_opacity_by_class {
+            class_opacities.map_or(attrs.pen_opacity_pct, |o| o[1])
+        } else {
+            attrs.pen_opacity_pct
+        };
+        let use_fill =
+            attrs.fill_style != 0 || (fill_by_class && class.is_some_and(|c| c.fill != 0));
+        let (pal_idx, opacity_pct) = if use_fill {
+            (fill_idx, fill_opacity)
+        } else if attrs.pen_style != 0 {
+            (pen_idx, pen_opacity)
+        } else {
+            return None;
+        };
+        let rgb = self.tables.palette.color(pal_idx)?;
+        let alpha = f64::from(opacity_pct.min(100)) / 100.0;
+        let color = Color::new(
+            f64::from(rgb[0]) / 255.0,
+            f64::from(rgb[1]) / 255.0,
+            f64::from(rgb[2]) / 255.0,
+            alpha,
+        )?;
+        let app_id = self.ensure_color_appearance(color);
+        Some((app_id, None))
+    }
+
+    fn parse_rwtt_assignments(&self, parent_idx: u32) -> Vec<RwttAssignment> {
+        let mut out = Vec::new();
+        for child_idx in self.tree.children(parent_idx) {
+            let Some(child) = self.tree.get(child_idx) else {
+                continue;
+            };
+            if child.rec_type() != kind::USER_DATA {
+                continue;
+            }
+            let Some(UserData::Tdmd(tdmd)) = UserData::parse(child.payload()) else {
+                continue;
+            };
+            if &tdmd.key != b"rwtt" {
+                continue;
+            }
+            let (Some(f_parts), Some(f_tex)) = (tdmd.field(1), tdmd.field(3)) else {
+                continue;
+            };
+            let n = index_from_u32(f_parts.count).min(index_from_u32(f_tex.count));
+            for i in 0..n {
+                let (Some(part_id), Some(raw_tex)) = (f_parts.u32_at(i), f_tex.u32_at(i)) else {
+                    break;
+                };
+                // Signed i32 negative values are sentinel flags, not texture ref numbers.
+                let signed = i32::from_ne_bytes(raw_tex.to_ne_bytes());
+                if signed <= 0 {
+                    continue;
+                }
+                out.push(RwttAssignment {
+                    part_id,
+                    texture_ref: raw_tex,
+                });
+            }
+        }
+        out
+    }
+
+    fn ensure_color_appearance(&mut self, color: Color) -> AppearanceId {
+        let key = format!(
+            "c-{:x}-{:x}-{:x}-{:x}",
+            color.r().to_bits(),
+            color.g().to_bits(),
+            color.b().to_bits(),
+            color.a().to_bits()
+        );
+        let id = AppearanceId::compose(
+            &cadmpeg_ir::identity_namespace!("vwx", "model", "appearance"),
+            IdentityKey::encode_key_text(&key),
+        );
+        self.color_appearances.entry(id.clone()).or_insert(color);
+        id
+    }
+
+    fn record_layer_item(
+        &mut self,
+        layer_id: Option<&LayerId>,
+        class_num: u32,
+        item: PresentationItem,
+    ) {
+        if let Some(lid) = layer_id {
+            self.layer_items
+                .entry(lid.clone())
+                .or_default()
+                .insert(item.clone());
+        }
+        if let Some(cid) = self.class_layer_id.get(&class_num) {
+            self.layer_items
+                .entry(cid.clone())
+                .or_default()
+                .insert(item);
+        }
+    }
+
+    fn emit_layer_memberships_and_appearances(&mut self) -> Result<(), CodecError> {
+        for layer in &mut self.ir.model.presentation_layers {
+            if let Some(items) = self.layer_items.remove(&layer.id) {
+                layer.items = items.into_iter().map(Into::into).collect();
+            }
+        }
+
+        let colors: Vec<(AppearanceId, Color)> = self
+            .color_appearances
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+        for (id, color) in colors {
+            self.ctx.charge_entities(1, "vwx.appearance")?;
+            self.ir
+                .model
+                .appearances
+                .push(Appearance::of_color(id, "vwx_palette_color", color));
+        }
+
+        let occ_apps = std::mem::take(&mut self.pending_occ_appearances);
+        for (occ_id, app_id, visible) in occ_apps {
+            self.ctx.charge_entities(1, "vwx.appearance-binding")?;
+            let id = self.next_binding_id("occ");
+            let mut binding =
+                AppearanceBinding::new(id, AppearanceTarget::Occurrence(occ_id), app_id);
+            binding.visible = visible;
+            binding.precedence = Some(AppearancePrecedence::Nearest);
+            self.ir.model.appearance_bindings.push(binding);
+        }
+
+        let body_apps = std::mem::take(&mut self.pending_body_appearances);
+        for (body_id, app_id, visible) in body_apps {
+            self.ctx.charge_entities(1, "vwx.appearance-binding")?;
+            let id = self.next_binding_id("body");
+            let mut binding = AppearanceBinding::new(id, AppearanceTarget::Body(body_id), app_id);
+            binding.visible = visible;
+            self.ir.model.appearance_bindings.push(binding);
+        }
+
+        let cls_apps = std::mem::take(&mut self.pending_class_appearances);
+        for (layer_id, app_id, visible) in cls_apps {
+            self.ctx.charge_entities(1, "vwx.appearance-binding")?;
+            let id = self.next_binding_id("cls");
+            let mut binding = AppearanceBinding::new(
+                id,
+                AppearanceTarget::Record {
+                    arena: cadmpeg_core::nonblank_const!("presentation_layers"),
+                    id: Identity::from(layer_id),
+                },
+                app_id,
+            );
+            binding.visible = visible;
+            self.ir.model.appearance_bindings.push(binding);
+        }
+        Ok(())
+    }
+
+    fn report_deferred_summaries(&mut self) {
+        if self.missing_format_records > 0 {
+            let first = self
+                .first_missing_format_note
+                .as_deref()
+                .unwrap_or("missing record format");
+            self.losses
+                .push(VwxLossCode::RecordFieldsIncomplete.note(format!(
+                    "{} record(s) skipped for missing format definition (first: {first})",
+                    self.missing_format_records
+                )));
+        }
+        if self.incomplete_records > 0 {
+            let first = self
+                .first_incomplete_note
+                .as_deref()
+                .unwrap_or("non-tiling record payload");
+            self.losses
+                .push(VwxLossCode::RecordFieldsIncomplete.note(format!(
+                    "{} record(s) did not tile cleanly (first: {first})",
+                    self.incomplete_records
+                )));
+        }
+        if self.unread_materials > 0 {
+            self.losses
+                .push(VwxLossCode::LayoutUnsupported.note(format!(
+                    "{} material resource record(s) (type 19) are unread (VW-structure-1)",
+                    self.unread_materials
+                )));
+        }
+    }
+
+    fn ensure_all_bodies_owned(&mut self) {
+        ensure_root_body_ownership(self.ir);
+    }
+}
+
+/// Converts a row-vector `Vectorworks` frame (`row0, row1, row2, offset`) and
+/// local axis scale `(sx, sy, sz)` into CADIR's column-vector 3x4 `Transform`.
+fn build_vwx_transform(m: &[f64; 12], scale: [f64; 3]) -> Option<Transform> {
+    let [sx, sy, sz] = scale;
+    if !sx.is_finite() || !sy.is_finite() || !sz.is_finite() || sx == 0.0 || sy == 0.0 || sz == 0.0
+    {
+        return None;
+    }
+    Transform::affine([
+        [m[0] * sx, m[3] * sy, m[6] * sz, m[9]],
+        [m[1] * sx, m[4] * sy, m[7] * sz, m[10]],
+        [m[2] * sx, m[5] * sy, m[8] * sz, m[11]],
+    ])
+}
+
+fn layer_record_target(id: &LayerId) -> AttributeTarget {
+    AttributeTarget::Record {
+        arena: cadmpeg_core::nonblank_const!("presentation_layers"),
+        id: Identity::from(id.clone()),
+    }
+}
+
+fn read_class_opacities(rec: Record<'_>) -> Option<[u8; 2]> {
+    let p = rec.payload();
+    Some([*p.get(0x15)?, *p.get(0x16)?])
+}
+
+fn read_class_texture_refs(rec: Record<'_>) -> Option<[u32; 6]> {
+    let p = rec.payload();
+    if p.len() < 0x66 {
+        return None;
+    }
+    let mut out = [0_u32; 6];
+    for (i, slot) in out.iter_mut().enumerate() {
+        *slot = View::u32_le_at(p, 0x4e + i * 4)?;
+    }
+    Some(out)
+}
+
+fn v200_field_width(field_kind: u16) -> Option<usize> {
+    match field_kind {
+        1 | 16 | 23 | 24 | 25 | 26 | 29 | 30 => Some(4),
+        2 | 28 => Some(2),
+        3 | 7 | 10 | 11 | 20 | 21 | 22 => Some(10),
+        4 | 8 | 9 | 14 | 18 | 19 => Some(8),
+        27 => Some(1),
+        _ => None,
+    }
+}
+
+fn v195_field_width(field_kind: u16) -> Option<usize> {
+    match field_kind {
+        4 | 8 | 9 | 14 | 18 | 19 => Some(4),
+        other => v200_field_width(other),
+    }
+}
+
+const fn is_string_or_choice_kind(field_kind: u16) -> bool {
+    matches!(field_kind, 4 | 8 | 9 | 14 | 18 | 19)
+}
+
+const fn is_choice_kind(field_kind: u16) -> bool {
+    matches!(field_kind, 8 | 9 | 14 | 18 | 19)
+}
+
+fn decode_fixed_field(payload: &[u8], pos: usize, field_kind: u16) -> Option<FieldValue> {
+    match field_kind {
+        1 | 16 | 23 | 24 | 25 | 26 | 29 | 30 => {
+            View::i32_le_at(payload, pos).map(|v| FieldValue::Integer(i64::from(v)))
+        }
+        2 => View::u16_le_at(payload, pos).map(|v| FieldValue::Boolean(v != 0)),
+        27 => payload.get(pos).map(|&v| FieldValue::Integer(i64::from(v))),
+        28 => View::u16_le_at(payload, pos).map(|v| FieldValue::Integer(i64::from(v))),
+        3 | 7 | 10 | 11 | 20 | 21 | 22 => View::f64_le_at(payload, pos).map(FieldValue::Float),
+        _ => None,
+    }
+}
+
+fn decode_choice_or_latin1(bytes: &[u8], is_choice: bool) -> String {
+    let slice = if is_choice {
+        bytes.split(|&b| b == 0).next().unwrap_or(bytes)
+    } else {
+        let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+        &bytes[..end]
+    };
+    slice.iter().map(|&b| char::from(b)).collect()
+}
+
+fn record_key(rec: Record<'_>) -> String {
+    let uuid = rec.uuid();
+    if uuid.iter().any(|&b| b != 0) {
+        let mut hex = String::with_capacity(33);
+        hex.push('u');
+        cadmpeg_core::text::push_lower_hex(&mut hex, &uuid);
+        return hex;
+    }
+    if rec.ref_num() != 0 {
+        return format!("r{}", rec.ref_num());
+    }
+    format!("o{}", rec.index())
+}
+
+fn read_nul_terminated_utf16(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<String, CodecError> {
+    let mut end = bytes.len() - (bytes.len() % 2);
+    for i in (0..end).step_by(2) {
+        if bytes[i] == 0 && bytes[i + 1] == 0 {
+            end = i;
+            break;
+        }
+    }
+    ctx.utf16le_lossy_text(&bytes[..end], end / 2, false, "vwx.format-field-name")
+}
+
+fn extract_first_bom_utf16(
+    ctx: &DecodeContext<'_>,
+    payload: &[u8],
+    len_offset: usize,
+) -> Result<Option<String>, CodecError> {
+    let Some(raw_len) = View::u32_le_at(payload, len_offset) else {
+        return Ok(None);
+    };
+    let len = index_from_u32(raw_len);
+    let Some(start) = len_offset.checked_add(4) else {
+        return Ok(None);
+    };
+    let Some(end) = start.checked_add(len) else {
+        return Ok(None);
+    };
+    let Some(slice) = payload.get(start..end) else {
+        return Ok(None);
+    };
+    if slice.len() < 2 || slice[0] != 0xff || slice[1] != 0xfe || !slice.len().is_multiple_of(2) {
+        return Ok(None);
+    }
+    let body = &slice[2..];
+    let text = ctx.utf16le_lossy_text(body, body.len() / 2, false, "vwx.user-data-text")?;
+    Ok(Some(text.trim_end_matches('\0').to_owned()))
+}
+
+type Record48Parse = (Vec<(String, FieldValue)>, bool, usize);
+
+fn parse_r48_v200(
+    ctx: &DecodeContext<'_>,
+    p: &[u8],
+    fixed_start: usize,
+    fmt: &RecordFormatDef,
+) -> Result<Record48Parse, CodecError> {
+    let mut values = Vec::with_capacity(fmt.fields.len());
+    let mut incomplete = fmt.noncanonical;
+    let mut max_end = fixed_start;
+    for field in &fmt.fields {
+        let Some(width) = v200_field_width(field.kind) else {
+            incomplete = true;
+            continue;
+        };
+        let Some(pos) = fixed_start.checked_add(field.offset) else {
+            incomplete = true;
+            continue;
+        };
+        let Some(end) = pos.checked_add(width) else {
+            incomplete = true;
+            continue;
+        };
+        if end > p.len() {
+            incomplete = true;
+            continue;
+        }
+        max_end = max_end.max(end);
+        if is_string_or_choice_kind(field.kind) {
+            let (Some(raw_len), Some(raw_off)) =
+                (View::u32_le_at(p, pos), View::u32_le_at(p, pos + 4))
+            else {
+                incomplete = true;
+                continue;
+            };
+            let len = index_from_u32(raw_len);
+            if len == 0 {
+                values.push((field.name.clone(), FieldValue::Text(String::new())));
+            } else if len.is_multiple_of(2) {
+                let Some(s_start) = fixed_start.checked_add(index_from_u32(raw_off)) else {
+                    incomplete = true;
+                    continue;
+                };
+                let Some(s_end) = s_start.checked_add(len) else {
+                    incomplete = true;
+                    continue;
+                };
+                let Some(slice) = p.get(s_start..s_end) else {
+                    incomplete = true;
+                    continue;
+                };
+                max_end = max_end.max(s_end);
+                let raw_text =
+                    ctx.utf16le_lossy_text(slice, len / 2, false, "vwx.record-string")?;
+                let text = if is_choice_kind(field.kind) {
+                    raw_text.split('\0').next().unwrap_or("").to_owned()
+                } else {
+                    raw_text.trim_end_matches('\0').to_owned()
+                };
+                values.push((field.name.clone(), FieldValue::Text(text)));
+            } else {
+                incomplete = true;
+            }
+        } else if let Some(val) = decode_fixed_field(p, pos, field.kind) {
+            values.push((field.name.clone(), val));
+        } else {
+            incomplete = true;
+        }
+    }
+    Ok((values, !incomplete && max_end == p.len(), max_end))
+}
+
+fn parse_r48_v195_legacy(p: &[u8], fixed_start: usize, fmt: &RecordFormatDef) -> Record48Parse {
+    let mut sorted: Vec<&RecordFormatField> = fmt.fields.iter().collect();
+    sorted.sort_by_key(|f| f.offset);
+    let mut values = Vec::with_capacity(sorted.len());
+    let mut incomplete = fmt.noncanonical;
+    let mut cursor = fixed_start;
+    let mut max_end = fixed_start;
+    for field in sorted {
+        let Some(width) = v195_field_width(field.kind) else {
+            incomplete = true;
+            break;
+        };
+        let Some(end) = cursor.checked_add(width) else {
+            incomplete = true;
+            break;
+        };
+        if end > p.len() {
+            incomplete = true;
+            break;
+        }
+        if is_string_or_choice_kind(field.kind) {
+            let (Some(blen), Some(rel_off)) =
+                (View::u16_le_at(p, cursor), View::u16_le_at(p, cursor + 2))
+            else {
+                incomplete = true;
+                cursor = end;
+                continue;
+            };
+            let len = usize::from(blen);
+            if len == 0 {
+                values.push((field.name.clone(), FieldValue::Text(String::new())));
+            } else if let Some(s_start) = fixed_start.checked_add(usize::from(rel_off)) {
+                if let Some(s_end) = s_start.checked_add(len) {
+                    if let Some(slice) = p.get(s_start..s_end) {
+                        max_end = max_end.max(s_end);
+                        let text = decode_choice_or_latin1(slice, is_choice_kind(field.kind));
+                        values.push((field.name.clone(), FieldValue::Text(text)));
+                    } else {
+                        incomplete = true;
+                    }
+                } else {
+                    incomplete = true;
+                }
+            } else {
+                incomplete = true;
+            }
+        } else if let Some(val) = decode_fixed_field(p, cursor, field.kind) {
+            values.push((field.name.clone(), val));
+        } else {
+            incomplete = true;
+        }
+        cursor = end;
+        max_end = max_end.max(cursor);
+    }
+    let aligned_pad_ok = !max_end.is_multiple_of(2)
+        && max_end.checked_add(1) == Some(p.len())
+        && p.last() == Some(&0);
+    (
+        values,
+        !incomplete && (max_end == p.len() || aligned_pad_ok),
+        max_end,
+    )
+}
+
+fn extract_wkt_from_ferg(
+    ctx: &DecodeContext<'_>,
+    work: &WorkBudget,
+    payload: &[u8],
+) -> Result<Option<String>, CodecError> {
+    let mut cursor = 0_usize;
+    let mut saw_wkt_key = false;
+    while cursor + 6 <= payload.len() {
+        if !work.charge() {
+            break;
+        }
+        if payload[cursor] == 0xff && payload[cursor + 1] == 0xfe && cursor >= 4 {
+            let blen = index_from_u32(View::u32_le_at(payload, cursor - 4).unwrap_or(0));
+            if (2..=65_536).contains(&blen) && blen.is_multiple_of(2) {
+                if let Some(end) = cursor.checked_add(blen) {
+                    if let Some(slice) = payload.get(cursor + 2..end) {
+                        let text = ctx.utf16le_lossy_text(
+                            slice,
+                            slice.len() / 2,
+                            false,
+                            "vwx.georef-text",
+                        )?;
+                        let trimmed = text.trim_end_matches('\0');
+                        if saw_wkt_key
+                            && (trimmed.starts_with("PROJCS[")
+                                || trimmed.starts_with("GEOGCS[")
+                                || trimmed.starts_with("PROJCRS[")
+                                || trimmed.starts_with("GEOGCRS["))
+                        {
+                            return Ok(Some(trimmed.to_owned()));
+                        }
+                        saw_wkt_key = trimmed == "WKT";
+                        cursor = end;
+                        continue;
+                    }
+                }
+            }
+        }
+        cursor += 1;
+    }
+    Ok(None)
+}
+
+fn extract_image_119_payload(payload: &[u8]) -> Option<(&'static str, &[u8])> {
+    let tag = payload.get(IMAGE_TAG_OFFSET_IN_PAYLOAD..IMAGE_TAG_OFFSET_IN_PAYLOAD + 4)?;
+    let (media_type, magic): (&'static str, &[u8]) = match tag {
+        b" gnp" => ("image/png", PNG_MAGIC),
+        b"gepj" => ("image/jpeg", JPEG_MAGIC),
+        _ => return None,
+    };
+    let tail = payload.get(IMAGE_DATA_START_IN_PAYLOAD..)?;
+    if tail.starts_with(magic) {
+        return Some((media_type, tail));
+    }
+    // Optional 16-byte metadata header flagged by `0xffff` at payload offset 0x98..0x9a.
+    if payload.get(IMAGE_META_MARKER_OFFSET..IMAGE_META_MARKER_OFFSET + 2) == Some(&[0xff, 0xff]) {
+        if let Some(candidate) = tail.get(IMAGE_META_CHUNK_LEN..) {
+            if candidate.starts_with(magic) {
+                return Some((media_type, candidate));
+            }
+        }
+    }
+    // Walk optional big-endian metadata chunks (u32 len + body).
+    let mut off = 0_usize;
+    for _ in 0..16 {
+        let header = tail.get(off..off.checked_add(4)?)?;
+        let chunk_len = index_from_u32(View::u32_be_at(header, 0)?);
+        let next = off.checked_add(4)?.checked_add(chunk_len)?;
+        let candidate = tail.get(next..)?;
+        if candidate.starts_with(magic) {
+            return Some((media_type, candidate));
+        }
+        off = next;
+    }
+    None
+}
+
+fn find_int(values: &[(String, FieldValue)], name: &str) -> Option<i64> {
+    values.iter().find_map(|(k, v)| match (k.as_str(), v) {
+        (n, FieldValue::Integer(i)) if n == name => Some(*i),
+        _ => None,
+    })
+}
+
+fn find_float(values: &[(String, FieldValue)], name: &str) -> Option<f64> {
+    values.iter().find_map(|(k, v)| match (k.as_str(), v) {
+        (n, FieldValue::Float(f)) if n == name => Some(*f),
+        _ => None,
+    })
+}
+
+fn clamp_u8(v: i64) -> u8 {
+    u8::try_from(v.clamp(0, 255)).unwrap_or(0)
+}
+
+fn f64_from_i64(v: i64) -> f64 {
+    if let Ok(n) = i32::try_from(v) {
+        f64::from(n)
+    } else {
+        0.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
+    use cadmpeg_ir::appearance::AppearanceTarget;
+    use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use cadmpeg_ir::ids::{BodyId, Identity, IdentityKey};
+    use cadmpeg_ir::presentation::PresentationItem;
+    use cadmpeg_ir::products::ProductDefinitionKind;
+    use cadmpeg_ir::validate::validate_neutral;
+    use cadmpeg_ir::CadIr;
+
+    use super::{decode_structure, SolidOwnerHint, StructureInputs, VersionOffsets};
+    use crate::loss::VwxLossCode;
+    use crate::records::{kind, RecordHeaderLayout, RecordTree};
+    use crate::tables::{parse_doc_header, DocumentTables};
+    use crate::test_support::{
+        build_class_record, build_dcdn_palette, build_doc_header, build_layer_record,
+        build_name_list_v195, build_name_list_v200, build_record, build_ref_table, build_vwx,
+        VwxFixtureSpec,
+    };
+    use crate::VwxCodec;
+
+    const ROOT_ADDR: u64 = 0x1000;
+
+    fn uuid_byte(tag: u8) -> [u8; 16] {
+        let mut out = [0_u8; 16];
+        out[0] = 0x51;
+        out[15] = tag;
+        out
+    }
+
+    fn utf16le(text: &str) -> Vec<u8> {
+        text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+    }
+
+    fn bom_utf16_lp(text: &str) -> Vec<u8> {
+        let mut body = vec![0xff, 0xfe];
+        body.extend_from_slice(&utf16le(text));
+        body.extend_from_slice(&[0, 0]);
+        let mut out = u32::try_from(body.len()).unwrap().to_le_bytes().to_vec();
+        out.extend_from_slice(&body);
+        out
+    }
+
+    fn build_rec_with_attrs(
+        layout: RecordHeaderLayout,
+        rec_type: u8,
+        class_num: u32,
+        by_class: [u8; 2],
+        parent_addr: u64,
+        uuid: [u8; 16],
+        payload: &[u8],
+    ) -> Vec<u8> {
+        let mut rec = build_record(layout, rec_type, 0, class_num, parent_addr, uuid, payload);
+        rec[0x24] = by_class[0];
+        rec[0x25] = by_class[1];
+        rec
+    }
+
+    fn build_csed(layout: RecordHeaderLayout, parent_addr: u64, text: &str) -> Vec<u8> {
+        let mut payload = b"CSED".to_vec();
+        payload.resize(0x14, 0);
+        payload.extend_from_slice(&bom_utf16_lp(text));
+        build_record(
+            layout,
+            kind::USER_DATA,
+            0,
+            0,
+            parent_addr,
+            [0; 16],
+            &payload,
+        )
+    }
+
+    fn build_tdmd(logical_key: [u8; 4], fields: &[(u16, u16, u32, Vec<u8>)]) -> Vec<u8> {
+        let rev = [
+            logical_key[3],
+            logical_key[2],
+            logical_key[1],
+            logical_key[0],
+        ];
+        let dir_len = fields.len() * 6;
+        let mut dir = Vec::with_capacity(dir_len);
+        let mut data = Vec::new();
+        for (fnum, fkind, count, bytes) in fields {
+            dir.extend_from_slice(&fnum.to_le_bytes());
+            dir.extend_from_slice(&u32::try_from(dir_len + data.len()).unwrap().to_le_bytes());
+            data.extend_from_slice(&fkind.to_le_bytes());
+            data.extend_from_slice(&count.to_le_bytes());
+            data.extend_from_slice(bytes);
+        }
+        let mut payload = b"TDMD".to_vec();
+        payload.extend_from_slice(&5_u16.to_le_bytes());
+        payload.extend_from_slice(&rev);
+        payload.extend_from_slice(&u16::try_from(fields.len()).unwrap().to_le_bytes());
+        payload.extend_from_slice(&u32::try_from(dir.len() + data.len()).unwrap().to_le_bytes());
+        payload.extend_from_slice(&dir);
+        payload.extend_from_slice(&data);
+        payload
+    }
+
+    fn build_format_47(
+        layout: RecordHeaderLayout,
+        ref_num: u32,
+        parent_addr: u64,
+        flags_hi: u16,
+        fields: &[(u16, u16, &str)],
+    ) -> Vec<u8> {
+        let mut p = Vec::new();
+        p.extend_from_slice(&u16::try_from(fields.len()).unwrap().to_le_bytes());
+        p.extend_from_slice(&flags_hi.to_le_bytes());
+        p.resize(0x10, 0);
+        for &(fkind, foff, name) in fields {
+            let mut entry = [0_u8; 136];
+            entry[0..2].copy_from_slice(&fkind.to_le_bytes());
+            entry[2..4].copy_from_slice(&foff.to_le_bytes());
+            let name_bytes = utf16le(name);
+            entry[8..8 + name_bytes.len()].copy_from_slice(&name_bytes);
+            p.extend_from_slice(&entry);
+        }
+        build_record(
+            layout,
+            kind::RECORD_FORMAT,
+            ref_num,
+            0,
+            parent_addr,
+            uuid_byte(u8::try_from(ref_num & 0xff).unwrap()),
+            &p,
+        )
+    }
+
+    fn build_r48_v200(
+        layout: RecordHeaderLayout,
+        parent_addr: u64,
+        fmt_ref: u32,
+        skip: u16,
+        fixed_bytes: &[u8],
+        tail_bytes: &[u8],
+        uuid: [u8; 16],
+    ) -> Vec<u8> {
+        let mut p = Vec::new();
+        p.extend_from_slice(&fmt_ref.to_le_bytes());
+        p.extend_from_slice(&skip.to_le_bytes());
+        p.resize(6 + usize::from(skip), 0);
+        p.extend_from_slice(fixed_bytes);
+        p.extend_from_slice(tail_bytes);
+        build_record(layout, kind::RECORD, 0, 0, parent_addr, uuid, &p)
+    }
+
+    fn build_sym15_payload(ver: u32, def_ref: u32, matrix: [f64; 12], scale: [f64; 3]) -> Vec<u8> {
+        let vo = VersionOffsets::for_format_version(ver).unwrap();
+        let mut p = vec![0_u8; vo.sym_scale().unwrap() + 24];
+        p[0x0e] = 100;
+        p[0x0f] = 100;
+        p[0x14..0x18].copy_from_slice(&1_i32.to_le_bytes());
+        p[0x08..0x0a].copy_from_slice(&2_u16.to_le_bytes());
+        let d_off = vo.sym_def_ref().unwrap();
+        let m_off = vo.sym_matrix().unwrap();
+        let s_off = vo.sym_scale().unwrap();
+        p[d_off..d_off + 4].copy_from_slice(&def_ref.to_le_bytes());
+        for (i, v) in matrix.iter().enumerate() {
+            p[m_off + i * 8..m_off + i * 8 + 8].copy_from_slice(&v.to_le_bytes());
+        }
+        for (i, v) in scale.iter().enumerate() {
+            p[s_off + i * 8..s_off + i * 8 + 8].copy_from_slice(&v.to_le_bytes());
+        }
+        p
+    }
+
+    fn build_pio86_payload(ver: u32, tex_ref: u32, axes: [f64; 9], t: [f64; 3]) -> Vec<u8> {
+        let vo = VersionOffsets::for_format_version(ver).unwrap();
+        let mut p = vec![0_u8; vo.pio_offset().unwrap() + 24];
+        let t_off = vo.pio_texture_ref().unwrap();
+        let m_off = vo.pio_matrix().unwrap();
+        let o_off = vo.pio_offset().unwrap();
+        p[t_off..t_off + 4].copy_from_slice(&tex_ref.to_le_bytes());
+        for (i, v) in axes.iter().enumerate() {
+            p[m_off + i * 8..m_off + i * 8 + 8].copy_from_slice(&v.to_le_bytes());
+        }
+        for (i, v) in t.iter().enumerate() {
+            p[o_off + i * 8..o_off + i * 8 + 8].copy_from_slice(&v.to_le_bytes());
+        }
+        p
+    }
+
+    fn build_img119(
+        layout: RecordHeaderLayout,
+        parent_addr: u64,
+        tag: [u8; 4],
+        with_meta: bool,
+        bytes: &[u8],
+    ) -> Vec<u8> {
+        let mut p = vec![0_u8; 0x9a];
+        p[0x48..0x4c].copy_from_slice(&tag);
+        if with_meta {
+            p[0x98..0x9a].copy_from_slice(&[0xff, 0xff]);
+            p.extend_from_slice(b"stale-header-16b");
+        }
+        p.extend_from_slice(bytes);
+        build_record(layout, kind::BITMAP_FILL, 0, 0, parent_addr, [0; 16], &p)
+    }
+
+    #[test]
+    fn decodes_layers_classes_symbols_pios_records_textures_and_georef() {
+        let layout = RecordHeaderLayout::V200;
+        let ver = 217_u32;
+        let mut body = Vec::new();
+
+        let names: &[(u32, &str)] = &[
+            (2, "None"),
+            (3, "WallClass"),
+            (10, "SymA"),
+            (11, "SymB"),
+            (12, "Doors"),
+            (20, "NNAMaxon Plain Color"),
+            (21, "NNAMaxon Plain Transparency"),
+            (22, "NNAMaxon Image Color"),
+            (23, "Brick"),
+            (30, "NNA_IfcWallStandardCase"),
+            (31, "Door"),
+            (32, "Title Block Project Data"),
+        ];
+        body.extend_from_slice(&build_ref_table(layout, ver, &[(0, 0); 35]));
+        body.extend_from_slice(&build_name_list_v200(names));
+        body.extend_from_slice(&build_dcdn_palette(layout, ROOT_ADDR));
+
+        // Document georeference user data (`feRG`).
+        let mut ferg = b"feRG".to_vec();
+        ferg.resize(0x20, 0);
+        ferg.extend_from_slice(&bom_utf16_lp("WKT"));
+        ferg.extend_from_slice(&[0; 8]);
+        ferg.extend_from_slice(&bom_utf16_lp("PROJCS[\"Test\"]"));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::USER_DATA,
+            0,
+            0,
+            ROOT_ADDR,
+            [0; 16],
+            &ferg,
+        ));
+
+        // Level type (`PTLL`) and template (`TLTS`).
+        let mut ptll = b"PTLL".to_vec();
+        ptll.resize(0x10, 0);
+        ptll.extend_from_slice(&bom_utf16_lp("Top of Slab"));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::USER_DATA,
+            0,
+            0,
+            ROOT_ADDR,
+            [0; 16],
+            &ptll,
+        ));
+
+        // Classes (ref 2 visible, ref 3 greyed with texture ref 23 and opacity 70/30).
+        body.extend_from_slice(&build_class_record(layout, 2, ROOT_ADDR, 0x80, 0));
+        let mut cls3 = build_class_record(layout, 3, ROOT_ADDR, 0x80, 2);
+        let cls3_p = 0x50;
+        cls3[cls3_p + 0x15] = 70;
+        cls3[cls3_p + 0x16] = 30;
+        cls3[cls3_p + 0x4e..cls3_p + 0x52].copy_from_slice(&23_u32.to_le_bytes());
+        body.extend_from_slice(&cls3);
+        body.extend_from_slice(&build_csed(layout, 0x2001, "Class desc"));
+        body.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x2001, [0; 16], &[]));
+
+        // Record formats (with upper u16 flags = 3 on format 31 to test u16 field count).
+        body.extend_from_slice(&build_format_47(
+            layout,
+            20,
+            ROOT_ADDR,
+            0,
+            &[
+                (1, 0, "Color"),
+                (1, 4, "Color G"),
+                (1, 8, "Color B"),
+                (3, 12, "Brightness (%)"),
+            ],
+        ));
+        body.extend_from_slice(&build_format_47(
+            layout,
+            21,
+            ROOT_ADDR,
+            0,
+            &[(3, 0, "Opacity")],
+        ));
+        body.extend_from_slice(&build_format_47(
+            layout,
+            22,
+            ROOT_ADDR,
+            0,
+            &[
+                (1, 0, "Filter Color"),
+                (1, 4, "Filter Color G"),
+                (1, 8, "Filter Color B"),
+            ],
+        ));
+        body.extend_from_slice(&build_format_47(
+            layout,
+            30,
+            ROOT_ADDR,
+            0,
+            &[
+                (4, 0, "IFC_UUID"),
+                (4, 8, "prm1_name"),
+                (4, 16, "prm1_value"),
+            ],
+        ));
+        body.extend_from_slice(&build_format_47(
+            layout,
+            31,
+            ROOT_ADDR,
+            3,
+            &[(4, 0, "Label")],
+        ));
+        body.extend_from_slice(&build_format_47(
+            layout,
+            32,
+            ROOT_ADDR,
+            0,
+            &[(4, 0, "Project Name")],
+        ));
+
+        // Texture (ref 23) with plain color, transparency, and JPEG image behind 0xffff meta chunk.
+        let tex_parent = 0x3000;
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::TEXTURE,
+            23,
+            0,
+            ROOT_ADDR,
+            uuid_byte(23),
+            &[],
+        ));
+        let mut fc = Vec::new();
+        fc.extend_from_slice(&255_i32.to_le_bytes());
+        fc.extend_from_slice(&128_i32.to_le_bytes());
+        fc.extend_from_slice(&0_i32.to_le_bytes());
+        fc.extend_from_slice(&0.5_f64.to_le_bytes());
+        fc.extend_from_slice(&0_u16.to_le_bytes());
+        body.extend_from_slice(&build_r48_v200(
+            layout,
+            tex_parent,
+            20,
+            0,
+            &fc,
+            &[],
+            uuid_byte(24),
+        ));
+        let mut tr = Vec::new();
+        tr.extend_from_slice(&0.8_f64.to_le_bytes());
+        tr.extend_from_slice(&0_u16.to_le_bytes());
+        body.extend_from_slice(&build_r48_v200(
+            layout,
+            tex_parent,
+            21,
+            0,
+            &tr,
+            &[],
+            uuid_byte(25),
+        ));
+        let mut ic = Vec::new();
+        ic.extend_from_slice(&100_i32.to_le_bytes());
+        ic.extend_from_slice(&100_i32.to_le_bytes());
+        ic.extend_from_slice(&100_i32.to_le_bytes());
+        body.extend_from_slice(&build_r48_v200(
+            layout,
+            tex_parent,
+            22,
+            0,
+            &ic,
+            &[],
+            uuid_byte(26),
+        ));
+        body.extend_from_slice(&build_record(layout, 93, 0, 0, 0x3010, [0; 16], &[]));
+        body.extend_from_slice(&build_img119(
+            layout,
+            0x3020,
+            *b"gepj",
+            true,
+            b"\xff\xd8\xff\xe0jpg",
+        ));
+        body.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x3020, [0; 16], &[]));
+        body.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x3010, [0; 16], &[]));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            tex_parent,
+            [0; 16],
+            &[],
+        ));
+
+        // Symbol folder (ref 12) holding symbol definition SymA (ref 10) and SymB (ref 11) with cycle.
+        let folder_parent = 0x4000;
+        body.extend_from_slice(&build_record(
+            layout,
+            92,
+            12,
+            0,
+            ROOT_ADDR,
+            uuid_byte(12),
+            &[],
+        ));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::SYMBOL_DEFINITION,
+            10,
+            0,
+            folder_parent,
+            uuid_byte(10),
+            &[],
+        ));
+        let sym_ab = build_sym15_payload(
+            ver,
+            11,
+            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0],
+        );
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::SYMBOL,
+            0,
+            2,
+            0x4010,
+            uuid_byte(41),
+            &sym_ab,
+        ));
+        body.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x4010, [0; 16], &[]));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::SYMBOL_DEFINITION,
+            11,
+            0,
+            folder_parent,
+            uuid_byte(11),
+            &[],
+        ));
+        let sym_ba = build_sym15_payload(
+            ver,
+            10,
+            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0],
+        );
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::SYMBOL,
+            0,
+            2,
+            0x4020,
+            uuid_byte(42),
+            &sym_ba,
+        ));
+        body.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x4020, [0; 16], &[]));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            folder_parent,
+            [0; 16],
+            &[],
+        ));
+
+        // Design layer with elevated elevation (1250.5) and scale (50.0).
+        let layer_parent = 0x5000;
+        body.extend_from_slice(&build_layer_record(
+            layout, ver, 1, ROOT_ADDR, 1, 0, 1250.5, 50.0, "Floor-1", "", "Story 1",
+        ));
+        body.extend_from_slice(&build_csed(layout, layer_parent, "Main floor"));
+
+        // Mirrored, rotated, scaled symbol instance (row0=(0,1,0), row1=(-1,0,0), row2=(0,0,1), scale=(-2,3,4)).
+        let sym_mir = build_sym15_payload(
+            ver,
+            10,
+            [
+                0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 10.0, 20.0, 30.0,
+            ],
+            [-2.0, 3.0, 4.0],
+        );
+        body.extend_from_slice(&build_rec_with_attrs(
+            layout,
+            kind::SYMBOL,
+            2,
+            [0, 0],
+            layer_parent,
+            uuid_byte(50),
+            &sym_mir,
+        ));
+        // Missing symbol definition instance (isolated loss).
+        let sym_missing = build_sym15_payload(
+            ver,
+            999,
+            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0],
+        );
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::SYMBOL,
+            0,
+            2,
+            layer_parent,
+            uuid_byte(51),
+            &sym_missing,
+        ));
+
+        // PIO (86) named by last child 48 (`Door`), with rwtt negative sentinel + valid texture ref.
+        let pio_parent = 0x5100;
+        let pio_p = build_pio86_payload(
+            ver,
+            0,
+            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            [5.0, 6.0, 7.0],
+        );
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::PLUG_IN_OBJECT,
+            0,
+            3,
+            layer_parent,
+            uuid_byte(60),
+            &pio_p,
+        ));
+        let rwtt = build_tdmd(
+            *b"rwtt",
+            &[
+                (
+                    1,
+                    8,
+                    2,
+                    [3_u32, 3].iter().flat_map(|v| v.to_le_bytes()).collect(),
+                ),
+                (
+                    3,
+                    8,
+                    2,
+                    [-1_i32, 23].iter().flat_map(|v| v.to_le_bytes()).collect(),
+                ),
+            ],
+        );
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::USER_DATA,
+            0,
+            0,
+            pio_parent,
+            [0; 16],
+            &rwtt,
+        ));
+        let lbl = utf16le("Entry");
+        let mut lbl_fix = Vec::new();
+        lbl_fix.extend_from_slice(&u32::try_from(lbl.len()).unwrap().to_le_bytes());
+        lbl_fix.extend_from_slice(&8_u32.to_le_bytes());
+        body.extend_from_slice(&build_r48_v200(
+            layout,
+            pio_parent,
+            31,
+            0,
+            &lbl_fix,
+            &lbl,
+            uuid_byte(61),
+        ));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            pio_parent,
+            [0; 16],
+            &[],
+        ));
+
+        // Wall (68) with wall-cut helper group (skipped), IFC record, and Title Block Project Data.
+        let wall_parent = 0x5200;
+        let cut_group_parent = 0x5210;
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::WALL,
+            0,
+            2,
+            layer_parent,
+            uuid_byte(70),
+            &[],
+        ));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::GROUP,
+            0,
+            2,
+            wall_parent,
+            uuid_byte(71),
+            &[],
+        ));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::USER_DATA,
+            0,
+            0,
+            cut_group_parent,
+            [0; 16],
+            b"gchw",
+        ));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            cut_group_parent,
+            [0; 16],
+            &[],
+        ));
+        let s_uid = utf16le("abc-123");
+        let s_pn = utf16le("FireRating");
+        let s_pv = utf16le("60m");
+        let mut ifc_fix = Vec::new();
+        let mut ifc_tail = Vec::new();
+        for s in [&s_uid, &s_pn, &s_pv] {
+            let off = u32::try_from(24 + ifc_tail.len()).unwrap();
+            ifc_fix.extend_from_slice(&u32::try_from(s.len()).unwrap().to_le_bytes());
+            ifc_fix.extend_from_slice(&off.to_le_bytes());
+            ifc_tail.extend_from_slice(s);
+        }
+        body.extend_from_slice(&build_r48_v200(
+            layout,
+            wall_parent,
+            30,
+            0,
+            &ifc_fix,
+            &ifc_tail,
+            uuid_byte(72),
+        ));
+        let proj = utf16le("Tower");
+        let mut proj_fix = Vec::new();
+        proj_fix.extend_from_slice(&u32::try_from(proj.len()).unwrap().to_le_bytes());
+        proj_fix.extend_from_slice(&8_u32.to_le_bytes());
+        body.extend_from_slice(&build_r48_v200(
+            layout,
+            wall_parent,
+            32,
+            0,
+            &proj_fix,
+            &proj,
+            uuid_byte(73),
+        ));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            wall_parent,
+            [0; 16],
+            &[],
+        ));
+
+        // Unread material resource (type 19) -> loss note.
+        body.extend_from_slice(&build_record(
+            layout,
+            19,
+            0,
+            0,
+            layer_parent,
+            uuid_byte(80),
+            &[],
+        ));
+
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            layer_parent,
+            [0; 16],
+            &[],
+        ));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            ROOT_ADDR,
+            [0; 16],
+            &[],
+        ));
+
+        let doc = build_doc_header(0x9e0, 0, 25.4, "Millimeters", "mm", 0, [10.0, -20.0]);
+        let mut vwx = build_vwx(&VwxFixtureSpec {
+            version_banner: "VW28.0.0 VW28.0.0",
+            format_version: ver,
+            doc_header_len: 0x9e0,
+            body_bytes: &body,
+            ..VwxFixtureSpec::default()
+        });
+        vwx[0x94..0x94 + 0x9e0].copy_from_slice(&doc);
+
+        let decoded = VwxCodec
+            .decode(&mut Cursor::new(&vwx), &DecodeOptions::default())
+            .unwrap();
+        let ir = decoded.ir();
+        let report = validate_neutral(ir).unwrap();
+        assert!(report.is_ok(), "validation findings: {:?}", report.findings);
+
+        let losses = &decoded.report().losses;
+        assert!(losses.iter().any(|l| VwxLossCode::ProductCycle.matches(l)));
+        assert!(losses
+            .iter()
+            .any(|l| VwxLossCode::SymbolDefinitionMissing.matches(l)));
+        assert!(losses
+            .iter()
+            .any(|l| VwxLossCode::VisibilityGreyedReduced.matches(l)));
+        assert!(losses.iter().any(|l| l.message.contains("VW-structure-1")));
+
+        // Verify layers & CSED description & elevation.
+        let floor = ir
+            .model
+            .presentation_layers
+            .iter()
+            .find(|l| l.name == "Floor-1")
+            .unwrap();
+        assert_eq!(floor.description.as_deref(), Some("Main floor"));
+        assert_eq!(floor.visible, Some(true));
+        let elev_attr = ir
+            .model
+            .attributes
+            .iter()
+            .find(|a| a.name == "vwx.layer.elevation_mm")
+            .unwrap();
+        assert!(
+            matches!(elev_attr.values.first(), Some(Some(AttributeValue::Float(v))) if (v.get() - 1250.5).abs() < 1e-6)
+        );
+
+        // Verify document georeference, level type, and project data.
+        assert!(ir
+            .model
+            .attributes
+            .iter()
+            .any(|a| a.target.entity == AttributeTarget::Document
+                && a.name == "vwx.georeference.wkt"));
+        assert!(ir
+            .model
+            .attributes
+            .iter()
+            .any(|a| a.target.entity == AttributeTarget::Document && a.name == "vwx.level_types"));
+        assert!(ir
+            .model
+            .attributes
+            .iter()
+            .any(|a| a.target.entity == AttributeTarget::Document
+                && a.name == "vwx.project.Project Name"));
+
+        // Verify folder path on SymA and row-vector transposed/scaled/mirrored transform.
+        assert!(ir.model.attributes.iter().any(|a| a.name == "vwx.folder_path" && matches!(a.values.first(), Some(Some(AttributeValue::String(s))) if s == "Doors")));
+        let mir_occ = ir
+            .model
+            .occurrences
+            .iter()
+            .find(|o| {
+                o.transform
+                    .is_some_and(|t| (t.affine_rows()[0][3] - 10.0).abs() < 1e-6)
+            })
+            .unwrap();
+        let rows = mir_occ.transform.unwrap().affine_rows();
+        assert!((rows[0][0] - 0.0).abs() < 1e-6 && (rows[1][0] - (-2.0)).abs() < 1e-6);
+        assert!((rows[0][1] - (-3.0)).abs() < 1e-6 && (rows[1][1] - 0.0).abs() < 1e-6);
+        assert!((rows[2][2] - 4.0).abs() < 1e-6);
+
+        // Verify Door PIO naming, rwtt appearance binding, embedded JPEG asset, and IFC record.
+        assert!(ir
+            .model
+            .occurrences
+            .iter()
+            .any(|o| o.name.as_deref() == Some("Door")));
+        assert_eq!(ir.model.assets.len(), 1);
+        assert_eq!(
+            ir.model.assets[0]
+                .media_type
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            Some("image/jpeg")
+        );
+        assert!(ir
+            .model
+            .attributes
+            .iter()
+            .any(|a| a.name == "NNA_IfcWallStandardCase.FireRating"));
+        assert!(ir
+            .model
+            .attributes
+            .iter()
+            .any(|a| a.name == "NNA_IfcWallStandardCase.IFC_UUID"));
+        // Wall-cut helper group (`gchw`) must not create a Group definition.
+        assert!(!ir
+            .model
+            .product_definitions
+            .iter()
+            .any(|d| d.kind == Some(ProductDefinitionKind::Group)));
+    }
+
+    #[test]
+    fn attaches_solid_owner_hints_and_handles_v195_legacy_r48() {
+        let layout = RecordHeaderLayout::V195;
+        let ver = 195_u32;
+        let mut body = Vec::new();
+        let layer_addr = 0x2000;
+        body.extend_from_slice(&build_ref_table(layout, ver, &[(0, 0), (layer_addr, 0)]));
+        body.extend_from_slice(&build_name_list_v195(&[(0, ""), (5, "TagFmt")]));
+        // Format 5 with one string field (kind 4) sits at document root before the layer.
+        body.extend_from_slice(&build_format_47(layout, 5, ROOT_ADDR, 0, &[(4, 0, "Note")]));
+        body.extend_from_slice(&build_layer_record(
+            layout, ver, 1, ROOT_ADDR, 1, 0, 250.0, 10.0, "L1", "", "",
+        ));
+        // Group holding a v195 legacy 4B string record with 1-byte even-alignment pad.
+        let grp_addr = 0x2100;
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::GROUP,
+            0,
+            0,
+            layer_addr,
+            uuid_byte(90),
+            &[],
+        ));
+        // p[4..6] = 0x07fb (ignored in v195!), fixed=4B (len=3, off=4), str="abc", pad=0x00.
+        let mut r48_p = Vec::new();
+        r48_p.extend_from_slice(&5_u32.to_le_bytes());
+        r48_p.extend_from_slice(&0x07fb_u16.to_le_bytes());
+        r48_p.extend_from_slice(&3_u16.to_le_bytes());
+        r48_p.extend_from_slice(&4_u16.to_le_bytes());
+        r48_p.extend_from_slice(b"abc\0");
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::RECORD,
+            0,
+            0,
+            grp_addr,
+            uuid_byte(91),
+            &r48_p,
+        ));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            grp_addr,
+            [0; 16],
+            &[],
+        ));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            layer_addr,
+            [0; 16],
+            &[],
+        ));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            ROOT_ADDR,
+            [0; 16],
+            &[],
+        ));
+
+        let doc = build_doc_header(0x9c0, -12, 25.4, "Millimeters", "mm", 0, [0.0, 0.0]);
+        let arena = DecodeArena::new();
+        let (ctx, body_view) =
+            DecodeContext::from_root_bytes(&body, &arena, &DecodePolicy::default()).unwrap();
+        let (_, doc_view) =
+            DecodeContext::from_root_bytes(&doc, &arena, &DecodePolicy::default()).unwrap();
+        let doc_hdr = parse_doc_header(&ctx, doc_view).unwrap().unwrap();
+        let work = WorkBudget::new(10_000);
+        let tree = RecordTree::parse(&ctx, body_view, layout, &work).unwrap();
+        let tables = DocumentTables::parse(&ctx, &tree, ver, &work).unwrap();
+
+        let body_id = BodyId::from(Identity::compose(
+            &cadmpeg_ir::identity_namespace!("vwx", "test", "body"),
+            IdentityKey::encode_key_text("b1"),
+        ));
+        let mut ir = CadIr::empty();
+        let grp_idx = tree
+            .iter()
+            .find(|r| r.rec_type() == kind::GROUP)
+            .unwrap()
+            .index();
+        let mut losses = Vec::new();
+        decode_structure(
+            &StructureInputs {
+                ctx: &ctx,
+                tree: &tree,
+                doc_header: Some(&doc_hdr),
+                tables: &tables,
+                format_version: ver,
+                solid_hints: &[SolidOwnerHint {
+                    record_index: grp_idx,
+                    body_id: body_id.clone(),
+                }],
+                work: &work,
+            },
+            &mut ir,
+            &mut losses,
+        )
+        .unwrap();
+        assert!(
+            !losses
+                .iter()
+                .any(|l| VwxLossCode::RecordFieldsIncomplete.matches(l)),
+            "unexpected losses: {losses:?}"
+        );
+        assert!(ir.model.attributes.iter().any(|a| {
+            a.name == "TagFmt.Note"
+                && matches!(a.values.first(), Some(Some(AttributeValue::String(s))) if s == "abc")
+        }));
+        let l1 = ir
+            .model
+            .presentation_layers
+            .iter()
+            .find(|l| l.name == "L1")
+            .unwrap();
+        assert!(l1
+            .items
+            .iter()
+            .any(|it| matches!(&it.entity, PresentationItem::Body { body } if body == &body_id)));
+        assert!(ir.model.appearance_bindings.iter().all(|b| {
+            !matches!(&b.target.entity, AppearanceTarget::Record { .. }) || b.precedence.is_none()
+        }));
+        ctx.finish_session().unwrap();
+    }
+}

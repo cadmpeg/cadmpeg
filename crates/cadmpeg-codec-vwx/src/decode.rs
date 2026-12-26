@@ -21,6 +21,7 @@ use crate::dialect;
 use crate::loss::VwxLossCode;
 use crate::records::{RecordHeaderLayout, RecordTree};
 use crate::snappy::{self, ExpandOutcome};
+use crate::structure::{self, StructureInputs};
 use crate::tables::{self, DocumentTables};
 
 /// Base work allowance for unpacking and walking a `Vectorworks` body stream;
@@ -102,6 +103,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 
     let mut ir = CadIr::empty();
     ir.up_axis = Some(UpAxis::Z);
+    let mut parsed_doc_header = None;
 
     if opened.header.kind == HeaderKind::Modern148 {
         match tables::parse_doc_header(ctx, opened.doc_view)? {
@@ -133,6 +135,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     });
                     ir.model.product_definitions.push(root_def);
                 }
+                parsed_doc_header = Some(doc_header);
             }
             Err(loss) => losses.push(loss),
         }
@@ -319,7 +322,21 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         layer_child_checks_ok.to_string(),
                     );
                 }
-                losses.extend(doc_tables.losses);
+                losses.extend(doc_tables.losses.iter().cloned());
+
+                structure::decode_structure(
+                    &StructureInputs {
+                        ctx,
+                        tree: &tree,
+                        doc_header: parsed_doc_header.as_ref(),
+                        tables: &doc_tables,
+                        format_version: opened.header.format_version,
+                        solid_hints: &[],
+                        work: &work,
+                    },
+                    &mut ir,
+                    &mut losses,
+                )?;
 
                 let inv = inventory_payloads(&tree, &work)?;
                 attributes.insert(

@@ -417,14 +417,14 @@ impl LayerLayout {
             195 | 199 | 203 => Some(Self {
                 visibility: 0x84,
                 scale: 0xa4,
-                elevation: 0x1ba,
+                elevation: 0x1a8,
                 layer_type: 0x1e8,
                 texts: 0x23e,
             }),
             210..=220 => Some(Self {
                 visibility: 0x88,
                 scale: 0xa8,
-                elevation: 0x1be,
+                elevation: 0x1ac,
                 layer_type: 0x1ec,
                 texts: 0x242,
             }),

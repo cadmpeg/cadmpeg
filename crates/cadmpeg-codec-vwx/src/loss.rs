@@ -14,6 +14,11 @@ pub(crate) enum VwxLossCode {
     BodyScanCapped,
     RecordTruncated,
     RecordTreeAnomaly,
+    RecordFieldsIncomplete,
+    TextureFilterColorScaled,
+    VisibilityGreyedReduced,
+    SymbolDefinitionMissing,
+    ProductCycle,
     BodiesPending,
     ScenePending,
 }
@@ -36,6 +41,23 @@ impl VwxLossCode {
                 "record.tree-anomaly",
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
+            Self::RecordFieldsIncomplete => (
+                "record.fields-incomplete",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::TextureFilterColorScaled => (
+                "texture.filter-color-scaled",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::VisibilityGreyedReduced => (
+                "visibility.greyed-reduced",
+                LossTaxonomy::AttributesNotTransferred,
+            ),
+            Self::SymbolDefinitionMissing => (
+                "symbol.definition-missing",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::ProductCycle => ("product.cycle", LossTaxonomy::NoncanonicalSourceSyntax),
             Self::BodiesPending => ("body.decode-pending", LossTaxonomy::GeometryNotTransferred),
             Self::ScenePending => (
                 "scene.decode-pending",
@@ -71,6 +93,23 @@ mod tests {
             (VwxLossCode::BodyScanCapped, "body.scan-capped"),
             (VwxLossCode::RecordTruncated, "record.truncated"),
             (VwxLossCode::RecordTreeAnomaly, "record.tree-anomaly"),
+            (
+                VwxLossCode::RecordFieldsIncomplete,
+                "record.fields-incomplete",
+            ),
+            (
+                VwxLossCode::TextureFilterColorScaled,
+                "texture.filter-color-scaled",
+            ),
+            (
+                VwxLossCode::VisibilityGreyedReduced,
+                "visibility.greyed-reduced",
+            ),
+            (
+                VwxLossCode::SymbolDefinitionMissing,
+                "symbol.definition-missing",
+            ),
+            (VwxLossCode::ProductCycle, "product.cycle"),
             (VwxLossCode::BodiesPending, "body.decode-pending"),
             (VwxLossCode::ScenePending, "scene.decode-pending"),
         ];

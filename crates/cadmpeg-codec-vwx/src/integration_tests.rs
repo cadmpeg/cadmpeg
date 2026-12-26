@@ -273,9 +273,11 @@ fn decodes_nested_containers_tables_and_both_compressions() {
         let ir = decoded.ir();
         assert_eq!(ir.up_axis, Some(UpAxis::Z));
         assert_eq!(
-            ir.model.product_definitions[0]
-                .units
-                .as_ref()
+            ir.model
+                .product_definitions
+                .iter()
+                .find(|d| d.is_root())
+                .and_then(|d| d.units.as_ref())
                 .map(|u| u.length),
             Some(UnitSymbol::In)
         );
