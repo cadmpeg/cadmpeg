@@ -5,8 +5,9 @@ use std::io::{Cursor, Write};
 use zip::CompressionMethod;
 
 use crate::test_support::roster_design::{
-    second_container, Container, Form, RosterDesign, COMPONENT, CONTAINER, LISTED, NAMES_OWNER,
-    OTHER_COMPONENT, OTHER_CONTAINER, OTHER_OWNER, OWNER, ROSTER, THIRD_CONTAINER,
+    second_container, Container, Form, RosterDesign, COMPONENT, CONTAINER, FIRST_OWNER, LISTED,
+    NAMES_OWNER, OTHER_COMPONENT, OTHER_CONTAINER, OTHER_OWNER, OWNER, ROSTER, THIRD_CONTAINER,
+    UNLISTED,
 };
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 
@@ -58,6 +59,64 @@ impl RosterDesign {
             .component_owner
             .as_ref()
             .and_then(|owner| owner.component_for(u64::from(LISTED)))
+    }
+}
+
+fn outside_the_model(design: &RosterDesign) -> Vec<u64> {
+    design
+        .bindings()
+        .iter()
+        .filter(|binding| binding.history_only)
+        .map(|binding| binding.entity_suffix)
+        .collect()
+}
+
+#[test]
+fn a_removed_body_that_no_list_names_is_outside_the_model_beside_a_roster_list() {
+    for form in [Form::Paired, Form::Single, Form::SingleZero] {
+        for removes_unlisted in [true, false] {
+            let design = RosterDesign {
+                containers: vec![Container {
+                    form,
+                    ..NAMES_OWNER
+                }],
+                removes_unlisted,
+                ..Default::default()
+            };
+            let expected = if removes_unlisted {
+                vec![u64::from(UNLISTED)]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(outside_the_model(&design), expected);
+        }
+    }
+}
+
+#[test]
+fn a_removed_body_stays_in_the_model_where_a_list_has_no_roster() {
+    let names = |owner| Container {
+        owner,
+        ..NAMES_OWNER
+    };
+    for (containers, roster_owners) in [
+        (vec![NAMES_OWNER], vec![FIRST_OWNER, OTHER_OWNER]),
+        (vec![names(FIRST_OWNER)], vec![FIRST_OWNER, OWNER]),
+        (
+            vec![
+                NAMES_OWNER,
+                second_container(OTHER_CONTAINER, LISTED, OTHER_OWNER),
+            ],
+            vec![FIRST_OWNER, OWNER],
+        ),
+    ] {
+        let design = RosterDesign {
+            containers,
+            roster_owners,
+            removes_unlisted: true,
+            ..Default::default()
+        };
+        assert!(outside_the_model(&design).is_empty());
     }
 }
 
