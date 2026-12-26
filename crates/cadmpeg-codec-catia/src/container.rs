@@ -1144,9 +1144,9 @@ pub(crate) fn logical_record_streams<'scan>(
             let stream = extents.read_retained(ctx, &scan.data, operation)?;
             if let Cow::Borrowed(bytes) = stream {
                 // Descriptors can overlap, and each stream is parsed: charge what exceeds the file.
-                let excess = bytes.len().saturating_sub(room);
-                room = room.saturating_sub(bytes.len());
-                ctx.retain_bytes(u64_from_index(excess), operation)?;
+                let within = bytes.len().min(room);
+                room -= within;
+                ctx.retain_bytes(u64_from_index(bytes.len() - within), operation)?;
             }
             stream
         } else {
