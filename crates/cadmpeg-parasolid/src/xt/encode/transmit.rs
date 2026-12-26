@@ -1726,7 +1726,8 @@ fn write_pcurve_carrier(out: &mut Sink, carrier: &PcurveCarrier) -> Result<(), C
         f.u32(distinct);
         f.byte(1);
         f.byte(u8::from(carrier.periodic));
-        f.byte(0);
+        // A periodic curve is closed.
+        f.byte(u8::from(carrier.periodic));
         f.byte(u8::from(carrier.rational));
         f.byte(0);
         f.ptr(carrier.ids.vertices)?;
@@ -1780,10 +1781,7 @@ fn write_pcurve_families(out: &mut Sink, sources: &mut Sources<'_>) -> Result<()
         node(out, kind::SP_CURVE, surface_curve.xmt, |f| {
             f.u32(surface_curve.xmt);
             f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
+            f.carrier(sources.links.attachment(surface_curve.xmt, 1))?;
             f.sense(surface_curve.sense);
             f.ptr(surface)?;
             f.ptr(surface_curve.basis)?;
@@ -2978,8 +2976,9 @@ fn write_nurbs_surface(
         f.u32(u_distinct);
         f.u32(v_distinct);
         f.byte(u8::from(rational));
-        f.byte(0);
-        f.byte(0);
+        // A surface is closed in a direction in which it is periodic.
+        f.byte(u8::from(nurbs.u_periodic()));
+        f.byte(u8::from(nurbs.v_periodic()));
         f.byte(0x0c);
         f.short(if rational { 4 } else { 3 });
         f.ptr(vertices)?;
@@ -3046,7 +3045,8 @@ fn write_nurbs_curve(
         f.u32(distinct);
         f.byte(1);
         f.byte(u8::from(nurbs.periodic()));
-        f.byte(0);
+        // A periodic curve is closed.
+        f.byte(u8::from(nurbs.periodic()));
         f.byte(u8::from(rational));
         f.byte(0);
         f.ptr(vertices)?;

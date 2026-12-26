@@ -12,6 +12,7 @@ use crate::records::node_type as kind;
 use crate::records::{PrimaryRead, PrimaryRecords};
 use crate::test_support::mesh::profile;
 use crate::xt::driver::MISSING_TOLERANCE;
+use crate::xt::encode::transmit::tests::{extended_model, pcurve_model, surface_curve_model};
 use crate::xt::encode::write_transmit_stream;
 use crate::xt::topology::shell_roles::{shell_evidence, ShellRole};
 
@@ -324,6 +325,194 @@ fn a_basis_curve_names_the_ring_of_the_curves_that_depend_on_it() {
     }
     lengths.sort_unstable();
     assert_eq!(lengths, [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2]);
+}
+
+/// Every curve of the kinds that a body with surface curves holds, by node
+/// index: its owner, its chain links and its `geometric_owner`.
+fn curve_nodes(records: &PrimaryRecords<'_>) -> BTreeMap<u32, [u32; 4]> {
+    [kind::LINE, kind::TRIMMED_CURVE, kind::SP_CURVE]
+        .into_iter()
+        .flat_map(|tag| {
+            pointers(
+                records,
+                tag,
+                ["owner", "next", "previous", "geometric_owner"],
+            )
+        })
+        .collect()
+}
+
+/// The owners of the ring of `GEOMETRIC_OWNER`s that `carrier` names, with each
+/// link checked.
+fn dependents(records: &PrimaryRecords<'_>, carrier: u32, first: u32) -> BTreeSet<u32> {
+    let nodes = pointers(
+        records,
+        kind::GEOMETRIC_OWNER,
+        ["owner", "next", "previous", "shared_geometry"],
+    );
+    let mut owners = BTreeSet::new();
+    let mut current = first;
+    while current > 1 {
+        let [owner, next, _, shared] = nodes[&current];
+        assert_eq!(shared, carrier);
+        assert_eq!(nodes[&next][2], current);
+        assert!(owners.insert(owner), "the ring names a curve once");
+        current = next;
+        if current == first {
+            break;
+        }
+    }
+    owners
+}
+
+/// Checks that the BODY heads one chain of the curves that have an owner.
+fn assert_the_chain_holds_the_owned_curves(records: &PrimaryRecords<'_>) {
+    let [head] = body_heads(records, ["boundary_curve"]);
+    let links: BTreeMap<u32, [u32; 2]> = curve_nodes(records)
+        .into_iter()
+        .filter(|(_, [owner, ..])| *owner > 1)
+        .map(|(curve, [_, next, previous, _])| (curve, [next, previous]))
+        .collect();
+    assert_eq!(chain(&links, head).len(), links.len());
+}
+
+/// Checks a `TRIMMED_CURVE` of `owner` whose basis is the only `SP_CURVE`.
+fn assert_trimmed_surface_curve(records: &PrimaryRecords<'_>, trimmed: u32, owner: u32) {
+    let curves = curve_nodes(records);
+    assert_eq!(curves[&trimmed][0], owner);
+    assert_eq!(curves[&trimmed][3], 1);
+    let [basis] = pointers(records, kind::TRIMMED_CURVE, ["basis_curve"])[&trimmed];
+    let [(surface_curve, [surface])] = pointers(records, kind::SP_CURVE, ["surface"])
+        .into_iter()
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one SP_CURVE");
+    };
+    assert_eq!(basis, surface_curve);
+    let bodies = pointers::<0>(records, kind::BODY, []);
+    assert!(bodies.contains_key(&curves[&basis][0]));
+    assert_eq!(
+        dependents(records, basis, curves[&basis][3]),
+        BTreeSet::from([trimmed])
+    );
+    let [on_surface] = pointers(records, kind::PLANE, ["geometric_owner"])[&surface];
+    assert_eq!(
+        dependents(records, surface, on_surface),
+        BTreeSet::from([basis])
+    );
+    assert_the_chain_holds_the_owned_curves(records);
+}
+
+#[test]
+fn a_trimmed_surface_curve_on_a_fin_belongs_to_the_fin_and_its_basis_to_the_body() {
+    let stream = written(&pcurve_model());
+    let records = framed(&stream);
+    let fins = pointers(&records, kind::FIN, ["curve"]);
+    let [(fin, [trimmed])] = fins
+        .into_iter()
+        .filter(|(_, [curve])| *curve > 1)
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one FIN states a curve");
+    };
+    assert_trimmed_surface_curve(&records, trimmed, fin);
+}
+
+#[test]
+fn a_trimmed_surface_curve_on_an_edge_belongs_to_the_edge_and_its_basis_to_the_body() {
+    let stream = written(&surface_curve_model([0.5, 1.5]));
+    let records = framed(&stream);
+    let surface_curves = pointers::<0>(&records, kind::SP_CURVE, []);
+    let (trimmed, _) = pointers(&records, kind::TRIMMED_CURVE, ["basis_curve"])
+        .into_iter()
+        .find(|(_, [basis])| surface_curves.contains_key(basis))
+        .expect("a TRIMMED_CURVE of the SP_CURVE");
+    let edges = pointers(&records, kind::EDGE, ["curve"]);
+    let (edge, _) = edges
+        .into_iter()
+        .find(|(_, [curve])| *curve == trimmed)
+        .expect("an EDGE names the TRIMMED_CURVE");
+    assert_trimmed_surface_curve(&records, trimmed, edge);
+}
+
+#[test]
+fn an_untrimmed_surface_curve_belongs_to_its_edge_and_depends_on_its_surface() {
+    let stream = written(&surface_curve_model([0.0, 2.0]));
+    let records = framed(&stream);
+    let [(curve, [surface])] = pointers(&records, kind::SP_CURVE, ["surface"])
+        .into_iter()
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one SP_CURVE");
+    };
+    let owner = curve_nodes(&records)[&curve][0];
+    assert_eq!(pointers(&records, kind::EDGE, ["curve"])[&owner], [curve]);
+    let [first] = pointers(&records, kind::PLANE, ["geometric_owner"])[&surface];
+    assert_eq!(
+        dependents(&records, surface, first),
+        BTreeSet::from([curve])
+    );
+    assert_the_chain_holds_the_owned_curves(&records);
+}
+
+#[test]
+fn a_surface_names_the_ring_of_the_surface_curves_that_lie_on_it() {
+    let mut ir = pcurve_model();
+    let on_face = ir.geometry.coedges[0].owner_loop.clone();
+    let use_ = ir.geometry.coedges[0].pcurves[0].clone();
+    for coedge in &mut ir.geometry.coedges {
+        if coedge.owner_loop == on_face {
+            coedge.pcurves = vec![use_.clone()];
+        }
+    }
+    let stream = written(&ir);
+    let records = framed(&stream);
+    let on_surface = pointers(&records, kind::SP_CURVE, ["surface"]);
+    assert_eq!(on_surface.len(), 4);
+    let mut lengths = Vec::new();
+    for (surface, [first]) in pointers(&records, kind::PLANE, ["geometric_owner"]) {
+        let ring = dependents(&records, surface, first);
+        assert!(ring.iter().all(|curve| on_surface[curve] == [surface]));
+        lengths.push(ring.len());
+    }
+    lengths.sort_unstable();
+    assert_eq!(lengths, [0, 0, 0, 0, 0, 4]);
+    assert_the_chain_holds_the_owned_curves(&records);
+}
+
+#[test]
+fn a_basis_curve_on_an_edge_belongs_to_the_edge_when_a_fin_curve_depends_on_it() {
+    let mut ir = extended_model();
+    let mut profile = profile();
+    profile.line_edge_trims = false;
+    for on_edge in [false, true] {
+        if on_edge {
+            let edge = ir.geometry.coedges[1].edge.clone();
+            let edge = ir.geometry.edges.iter().find(|other| other.id == edge);
+            let curve = edge.and_then(|edge| edge.curve()).cloned();
+            let use_curve = ir.geometry.coedges[1].use_curve.as_mut();
+            use_curve.expect("the coedge states a curve").curve =
+                curve.expect("the edge states a curve");
+        }
+        let stream = write_transmit_stream(&ir, &profile).expect("the model states a stream");
+        let records = framed(&stream);
+        let (fin, [trimmed]) = pointers(&records, kind::FIN, ["curve"])
+            .into_iter()
+            .find(|(_, [curve])| *curve > 1)
+            .expect("a FIN states a curve");
+        let [owner, basis] =
+            pointers(&records, kind::TRIMMED_CURVE, ["owner", "basis_curve"])[&trimmed];
+        assert_eq!(owner, fin);
+        let [basis_owner, _, _, first] = curve_nodes(&records)[&basis];
+        let edges = pointers(&records, kind::EDGE, ["curve"]);
+        assert_eq!(edges.get(&basis_owner) == Some(&[basis]), on_edge);
+        let bodies = pointers::<0>(&records, kind::BODY, []);
+        assert_eq!(bodies.contains_key(&basis_owner), !on_edge);
+        assert_eq!(
+            dependents(&records, basis, first),
+            BTreeSet::from([trimmed])
+        );
+    }
 }
 
 #[test]

@@ -10,7 +10,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{
     BodyId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::topology::{BodyKind, LoopBoundary, Region, Sense};
+use cadmpeg_ir::topology::{BodyKind, Coedge, LoopBoundary, Region, Sense};
 
 use super::{
     edge_ends, end_fins, need, node, node_with_count, CurvePlan, Sink, Sources, SurfacePlan,
@@ -71,7 +71,8 @@ pub(super) struct VoidShell {
     pub(super) front: u32,
 }
 
-/// A `GEOMETRIC_OWNER`: the dependence of the node `owner` on the curve `shared`.
+/// A `GEOMETRIC_OWNER`: the dependence of the curve `owner` on the curve or the
+/// surface `shared`.
 struct GeometricOwner {
     xmt: u32,
     owner: u32,
@@ -99,7 +100,7 @@ pub(super) struct Links {
     /// The rings of the FACEs on one surface and of the EDGEs on one curve.
     carrier_rings: BTreeMap<u32, Neighbours>,
     geometric_owners: Vec<GeometricOwner>,
-    /// The first `GEOMETRIC_OWNER` of a curve.
+    /// The first `GEOMETRIC_OWNER` of a curve or a surface.
     first_geometric_owners: BTreeMap<u32, u32>,
     attribute_lists: Vec<AttributeList>,
     pub(super) void_regions: Vec<VoidRegion>,
@@ -141,7 +142,7 @@ impl Links {
     }
 
     /// The neighbours of a FACE on its surface, or of an EDGE or a
-    /// `GEOMETRIC_OWNER` on its curve.
+    /// `GEOMETRIC_OWNER` on its carrier.
     pub(super) fn on_carrier(&self, xmt: u32) -> Neighbours {
         self.carrier_rings
             .get(&xmt)
@@ -361,10 +362,16 @@ fn link_body_members(sources: &Sources<'_>, links: &mut Links) -> Result<(), Cod
         .iter()
         .map(|(point, vertex)| (*vertex, *point))
         .collect();
+    let bases = sources
+        .trimmed_curves
+        .iter()
+        .map(|trimmed| (trimmed.xmt, trimmed.basis))
+        .collect();
     let mut collector = Collector {
         sources,
         links,
         points,
+        bases,
         seen: BTreeSet::new(),
         members: BTreeMap::new(),
     };
@@ -380,6 +387,14 @@ fn link_body_members(sources: &Sources<'_>, links: &mut Links) -> Result<(), Cod
         let ends = edge_ends(edge)?;
         for vertex in [&ends.start, &ends.end] {
             collector.add_vertex(body, vertex)?;
+        }
+    }
+    // After every edge: a curve on an EDGE belongs to the EDGE, also when a
+    // curve on a FIN depends on it.
+    for coedge in &geometry.coedges {
+        if let Some(body) = bodies.get(&coedge.owner_loop) {
+            let body = need(&sources.indices.bodies, *body, "body")?;
+            collector.add_fin_curve(body, coedge)?;
         }
     }
     for loop_ in &geometry.loops {
@@ -432,6 +447,8 @@ struct Collector<'s, 'a> {
     sources: &'s Sources<'a>,
     links: &'s mut Links,
     points: BTreeMap<&'a VertexId, &'a PointId>,
+    /// The basis of each `TRIMMED_CURVE` on a FIN.
+    bases: BTreeMap<u32, u32>,
     seen: BTreeSet<u32>,
     members: BTreeMap<u32, Members>,
 }
@@ -462,19 +479,51 @@ impl Collector<'_, '_> {
             self.push(body, trimmed.xmt, |members| &mut members.curves);
             self.links.owners.insert(trimmed.xmt, xmt);
         }
+        if let Some(curve) = curve {
+            self.add_curve(body, curve, trimmed.is_some())?;
+        }
+        Ok(())
+    }
+
+    /// Adds a curve of the model. The BODY owns the basis of a `TRIMMED_CURVE`.
+    fn add_curve(&mut self, body: u32, curve: &CurveId, basis: bool) -> Result<(), CodecError> {
+        let plan = self.sources.curve_plans.get(curve);
         // The base BODY field list has no head for a POLYLINE chain.
-        if let Some(curve) = curve.filter(|curve| {
-            !matches!(
-                self.sources.curve_plans.get(curve),
-                Some(CurvePlan::Polyline(_)) | None
-            )
-        }) {
-            let curve = need(&self.sources.indices.curves, curve, "curve")?;
-            if self.push(body, curve, |members| &mut members.curves)
-                && trimmed.is_some_and(|trimmed| trimmed.basis == curve)
-            {
-                self.links.owners.insert(curve, body);
-            }
+        if matches!(plan, Some(CurvePlan::Polyline(_)) | None) {
+            return Ok(());
+        }
+        let xmt = need(&self.sources.indices.curves, curve, "curve")?;
+        if !self.push(body, xmt, |members| &mut members.curves) {
+            return Ok(());
+        }
+        if basis {
+            self.links.owners.insert(xmt, body);
+        }
+        if let Some(CurvePlan::SurfaceCurve {
+            trim: Some((surface_curve, _)),
+            ..
+        }) = plan
+        {
+            self.push(body, *surface_curve, |members| &mut members.curves);
+            self.links.owners.insert(*surface_curve, body);
+        }
+        Ok(())
+    }
+
+    /// Adds the curve that a FIN names, and the basis of that curve.
+    fn add_fin_curve(&mut self, body: u32, coedge: &Coedge) -> Result<(), CodecError> {
+        let Some(curve) = self.sources.fin_curves.get(&coedge.id).copied() else {
+            return Ok(());
+        };
+        let fin = need(&self.sources.fins.coedges, &coedge.id, "coedge fin")?;
+        self.push(body, curve, |members| &mut members.curves);
+        self.links.owners.insert(curve, fin);
+        if let Some(use_curve) = &coedge.use_curve {
+            return self.add_curve(body, &use_curve.curve, true);
+        }
+        if let Some(surface_curve) = self.bases.get(&curve).copied() {
+            self.push(body, surface_curve, |members| &mut members.curves);
+            self.links.owners.insert(surface_curve, body);
         }
         Ok(())
     }
@@ -588,22 +637,34 @@ fn link_carriers(sources: &Sources<'_>, links: &mut Links) -> Result<(), CodecEr
     Ok(())
 }
 
-/// A `TRIMMED_CURVE` depends on its basis curve through a `GEOMETRIC_OWNER`, and
-/// the `GEOMETRIC_OWNER`s of one basis are a ring.
+/// A `TRIMMED_CURVE` depends on its basis curve and an `SP_CURVE` on its surface,
+/// each through a `GEOMETRIC_OWNER`. The `GEOMETRIC_OWNER`s of one curve or one
+/// surface are a ring.
 fn link_geometric_owners(sources: &mut Sources<'_>, links: &mut Links) -> Result<(), CodecError> {
-    let curves: BTreeSet<u32> = sources.indices.curves.values().copied().collect();
-    let mut of_basis: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    for trimmed in sources
-        .edge_trims
-        .values()
-        .chain(&sources.trimmed_curves)
-        .filter(|trimmed| curves.contains(&trimmed.basis))
-    {
-        of_basis.entry(trimmed.basis).or_default().push(trimmed.xmt);
+    let mut dependents: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    let mut depend = |owner: u32, shared: u32| dependents.entry(shared).or_default().push(owner);
+    for trimmed in sources.edge_trims.values().chain(&sources.trimmed_curves) {
+        depend(trimmed.xmt, trimmed.basis);
     }
-    for (shared, dependents) in of_basis {
+    for curve in &sources.surface_curves {
+        let surface = need(&sources.indices.surfaces, &curve.surface, "surface")?;
+        depend(curve.xmt, surface);
+    }
+    for (curve, plan) in &sources.curve_plans {
+        if let CurvePlan::SurfaceCurve { surface, trim, .. } = plan {
+            let curve = need(&sources.indices.curves, curve, "curve")?;
+            let surface = need(&sources.indices.surfaces, surface, "surface")?;
+            if let Some((surface_curve, _)) = trim {
+                depend(curve, *surface_curve);
+                depend(*surface_curve, surface);
+            } else {
+                depend(curve, surface);
+            }
+        }
+    }
+    for (shared, owners) in dependents {
         let mut ring = Vec::new();
-        for owner in dependents {
+        for owner in owners {
             let xmt = sources.take()?;
             ring.push(xmt);
             links

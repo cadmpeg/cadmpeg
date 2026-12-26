@@ -916,17 +916,21 @@ them in the chains that BODY `edge` and `vertex` head. VERTEX `fin` heads the ch
 of the FINs whose `vertex` is that VERTEX, linked through `next_at_vertex` and closed
 with null. A surface names a FACE that lies on it as owner, and a POINT names its
 VERTEX. A curve on an EDGE names the EDGE. When the curve is a TRIMMED_CURVE, the
-TRIMMED_CURVE names the EDGE, and its basis curve names the BODY. A FACE of a sheet
-body has the same SHELL in `shell` and `front_shell`, and its REGION has type `V`.
+TRIMMED_CURVE names the EDGE, and its basis curve names the BODY. A curve on a FIN
+names the FIN. The basis curve of a TRIMMED_CURVE on a FIN names the BODY, unless it is
+on an EDGE. All these curves are in the chain that BODY `boundary_curve` heads. The
+B_CURVE in the parameter space of an SP_CURVE has no owner and is in no chain. A FACE
+of a sheet body has the same SHELL in `shell` and `front_shell`, and its REGION has
+type `V`.
 
 **The rings on a carrier.** The FACEs on one surface are a ring through
 `next_on_surface` and `prev_on_surface`, and the EDGEs on one curve through
 `next_on_curve` and `prev_on_curve`. A FACE or an EDGE that is alone on its carrier
-has null in both fields. A TRIMMED_CURVE depends on its basis curve through a
-GEOMETRIC_OWNER (141): `owner` names the TRIMMED_CURVE, `shared_geometry` the basis
-curve, and `geometric_owner` of the basis curve one GEOMETRIC_OWNER. The
-GEOMETRIC_OWNERs of one curve are a ring through `next` and `previous`. A ring of one
-names itself.
+has null in both fields. A TRIMMED_CURVE depends on its basis curve, and an SP_CURVE on
+its surface, through a GEOMETRIC_OWNER (141): `owner` names the dependent curve,
+`shared_geometry` the basis curve or the surface, and `geometric_owner` of the basis
+curve or the surface one GEOMETRIC_OWNER. The GEOMETRIC_OWNERs of one curve or one
+surface are a ring through `next` and `previous`. A ring of one names itself.
 
 **Several bodies.** Node 2 of a transmit stream of one body is the BODY. In a stream
 of several bodies without an ASSEMBLY, node 2 is a POINTER_LIS_BLOCK (74) whose
@@ -1175,7 +1179,8 @@ Multiplicity and knot references in type 136 are
 sequential encoded xmts, so an extended multiplicity reference shifts the knot
 reference. Type 136 admits dimensions 2, 3, and 4; dimension 4 is homogeneous
 three-dimensional control data. The periodic, closed, and rational fields are
-binary logical bytes; the curve-form field is one byte. The curve-form byte
+binary logical bytes; the curve-form field is one byte. A periodic curve is closed,
+and a B-surface is closed in each direction in which it is periodic. The curve-form byte
 does not select reference cardinality. The status-framed form has three
 `ref, 00` entries ordered as control-array, multiplicity, and knot references. Every reference is
 non-null and may use compact or extended XMT encoding. The complete form ends

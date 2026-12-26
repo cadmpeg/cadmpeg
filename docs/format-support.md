@@ -826,7 +826,7 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
     - Bodies without regions that reference tessellations write one region, one shell, and one loopless face per tessellation on a `MESH` record (positions, triangles, per-vertex normals), preserving occurrences; the body is written as solid if all meshes are closed triangle sets and sheet otherwise.
     - Opaque surfaces (or cacheless constructions referencing opaque carriers) drop the owning face, its loops/coedges, and unshared edges/vertices; losing a face converts a solid body to a sheet, and losing all faces omits the body.
     - Models with no bodies write only part records; models with no bodies and no occurrences write a terminator-only sequence that reads back empty.
-    - A solid body omits its void regions when a shell has wireframe members, or when one of several regions has more than one shell. Wire and general bodies omit them. The chains and owners of a body omit wireframe edges, free vertices, surface curves, polylines, and meshes. Only the dependence of a trimmed curve on its basis curve has a `GEOMETRIC_OWNER`.
+    - A solid body omits its void regions when a shell has wireframe members, or when one of several regions has more than one shell. Wire and general bodies omit them. The chains and owners of a body omit wireframe edges, free vertices, polylines, and meshes. Only the dependence of a trimmed curve on its basis curve and of a surface curve on its surface has a `GEOMETRIC_OWNER`.
   - **Refusals:** Models with bodies lacking B-rep topology or mesh bodies, and models with a carrier family lacking a transmit writer, are refused.
 - **Writer loss codes:**
 
