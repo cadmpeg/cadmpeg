@@ -2845,9 +2845,9 @@ The following `7C02` schema catalog stores UTF-8 strings. The file states no oth
 
 #### 7.3.1 Geometric tolerance records
 
-A tolerance-family entity has an inline body `03 <schema0> <schema1> EA <entity_id:u32le> <declarations>`. Schemas use the compact form `34..FF`, which selects ordinal `byte − 0x34`, or the fixed form `32 <ordinal+1:u32le>`. The catalog entry of `schema1` is the entity type: `CATTPSToleranceWithDRF`, `CATTPSToleranceWithoutDRF`, `CATTPSReferenceFrame`, `CATTPSDatum`, or `CATMmrTTRS`.
+A tolerance-family entity has an inline body `03 <schema0> <schema1> EA <entity_id:u32le> <declarations>`. Schemas use the compact form `34..FF`, which selects ordinal `byte − 0x34`, or the fixed form `32 <ordinal+1:u32le>`. The catalog entry of `schema1` is the entity type: `CATTPSToleranceWithDRF`, `CATTPSToleranceWithoutDRF`, `CATTPSReferenceFrame`, `CATTPSDatum`, `CATMmrTTRS`, or `CATMmrRGE`.
 
-The entity's paired object record has the inline field body `10 <identity> <field_count:identity> <field>{field_count}`. A field is `<schema0> <schema1> <references> <parameters> <roles:u8>`. Each group is `<0x81+count:u8>` followed by `count` items. An item is `FE` for a null slot, `E5 <length:u32le> <bytes[length]> 81` for an opaque slot, or one identity. `roles` is `0`, `2`, `4`, or `6`; bit `2` admits a nonempty reference group and bit `4` admits a nonempty parameter group. The field count equals the number of fields, and the selected schema pair names exactly one field. The named fields are `TolBloc`/`CATTPSToleranceData`, `TolWiDRF`/`CATTPSToleranceWiDRFData`, `FrameBloc`/`CATTPSFrameData`, `LabelBloc`/`CATTPSCkeData`, and `TTRSBloc`/`CATTPSTTRSData`.
+The entity's paired object record has the inline field body `<owner> <field_count:identity> <field>{field_count}`, where `owner` is `10 <identity>` or, for no owner, `00`. A field is `<schema0> <schema1> <references> <parameters> <roles:u8>`. Each group is `<0x81+count:u8>` followed by `count` items. An item is `FE` for a null slot, `E5 <length:u32le> <bytes[length]> 81` for an opaque slot, or one identity. `roles` is `0`, `2`, `4`, or `6`; bit `2` admits a nonempty reference group and bit `4` admits a nonempty parameter group. The field count equals the number of fields, and the selected schema pair names exactly one field. The named fields are `TolBloc`/`CATTPSToleranceData`, `TolWiDRF`/`CATTPSToleranceWiDRFData`, `FrameBloc`/`CATTPSFrameData`, `LabelBloc`/`CATTPSCkeData`, `TTRSBloc`/`CATTPSTTRSData`, `AnnotBloc`/`CATTPSAnnotDataUpgrade01`, `UnitBasisBloc`/`CATTPSTolUnitBasisData`, `ShiftedProfBloc`/`CATTPSShiftedProfData`, `TolWithDRFProjExtBloc`/`CATTPSDatumProjectedModifierData`, `Components`/`RGESpecObject`, and `AgregatedGeom`/`RGEComponent`.
 
 A scalar declaration for a selected field is `<schema0> <schema1> <0x81+n> <identity>{n} 81 81 <0x81+a> <identity>{a} 81 81 <02|12> D5 00 82 82 <key>`, where the schema pair equals the field's pair and `key` is `81` for no key or `80 <key:u32le>`. The declaration ends the body or precedes the schema pair of the field that follows the selected field in the field body.
 
@@ -2874,6 +2874,8 @@ A `TolBloc` declaration has five scalars. Its first scalar and the entity type g
 
 A tolerance with another first scalar stays native (DI-28).
 
+The high byte of the third scalar gives the material condition: `0` and `8` none, `9` maximum material, and `10` least material. The fourth scalar is `0` for a tolerance in the free state and `1` for one that is not. The last scalar of a `TolWiDRF` declaration is `1` for a tangent plane tolerance and `0` for another one.
+
 The `TolBloc` parameter group holds a `TolNumValue` magnitude and a `TolTabValue` tabulation. A parameter entity has lead `2`, a definition prefix of two lead bytes (`00`/`10` then `00`, `04`, `08`, or `0C`; or `01 04`; or `08 08`) and two selectors that name the value type (`LENGTH` for a magnitude, `String` for a tabulation or label) and the role, and a paired object frame `14 01 <class:compact> <owner:identity> 7C 0A 07 00 00 00 FE` whose owner is the tolerance entity. Its definition suffix ends with `03 <class:compact>` exactly once. When the declaration stores a key, the magnitude or exactly one entity of the reference group carries it. A parameter entity carries a key where its definition suffix holds `80 <key:u32le> 80 <u32le> (81 | 82)` or `80 <key:u32le> 80 <u32le> 80 <u32le>` immediately before that ending, exactly once. An inline entity, such as a `CATMmrTTRS`, carries a key where its body continues `EA <entity_id:u32le> 81 80 <key:u32le>`. A tolerance whose key has another carrier stays native.
 
 A magnitude record suffix is `<atom>{3} <schema=LENGTH> <value> 81 <trailer>`, with `trailer` in `92`, `93`, `9B`, and `DB`. `E6 <bits:u64le>` is a finite length in millimetres. An unset magnitude, `E7`, is `1` mm, and the control `E8` is `0` mm. A tolerance whose magnitude has another value form, or a negative value, transfers without a magnitude. A tabulation has the value payload `FE` and the suffix `<atom>{3} <schema=String> <37 | 32 <entry:u32le>> 81 <trailer>`.
@@ -2882,7 +2884,54 @@ A `TolWiDRF` field selects the datum frame with a one-item reference group namin
 
 A `TolWiDRF` declaration has four scalars. Scalar `1` is the number of leading frame datums that a secondary tolerance uses; `0` leaves the secondary values inactive. The `TolWiDRF` parameter group holds a `RefTolNumValue` magnitude and a `RefTolTabValue` tabulation with the productions above, and the secondary takes the characteristic of its owner. The secondary is the lower segment of a composite frame, and the tolerance of the `TolBloc` field is its upper segment. When the `TolWiDRF` declaration stores a key, one member of the field's reference or parameter group carries it, with the key productions of the `TolBloc` field. Every entity member of the field must resolve before the carrier is known. The secondary value transfers in each case. Open item DI-28 records a key that zero or several distinct members carry, or a field with a member that fails to resolve.
 
-A `TTRSBloc` field references the `CATMmrTTRS` roots of a tolerance or datum. Each root is a source shape aspect. Open item DI-28 records its face and edge relation.
+**Shape aspects.** A `TTRSBloc` field references the `CATMmrTTRS` roots of a tolerance or datum. Each root is a source shape aspect. Its `Components` field has no parameter and references its members, which are other `CATMmrTTRS` aspects and `CATMmrRGE` components. The `AgregatedGeom` field of a component has no reference, and its one parameter is a selection record. That record is a `FeatureRSUR` or `FeatureFSUR` record, or a `BRepFtrWithContract` record with a `Label` of the same form. The annotation applies to the current faces, edges, or plane that the selections of all components name (§7.7), each one time. A component whose selection names none of these transfers with its own identity as an unresolved target, and the part reports `attributes.pmi-topology-target-unresolved`. A component with an empty `AgregatedGeom` field is a constructed element, such as the axis or the plane between two features. Its `ReferencedGeom` field relates it to other aspects, but they are not its geometry (DI-28).
+
+**Stored lengths.** Three fields of a tolerance store lengths in millimetres. The parameter entities have the productions of the `TolBloc` parameters.
+
+| Field | Content |
+| --- | --- |
+| `UnitBasisBloc` | The declaration has two scalars. The second one is the shape of the unit basis: `1` a circle, `2` a length, `3` a rectangle. The third and fourth parameters are `UnitBasisLength1` and `UnitBasisLength2`. The first is the length, the diameter, or the first side. The second is the second side of a rectangle and has no use for another shape |
+| `ShiftedProfBloc` | The first parameter, `ProfNumValue`, is the displacement of an unequally disposed zone |
+| `TolWithDRFProjExtBloc` | The references are `TPSCGExtendedCylinder` records (§7.3.2), one for each projected element. The fields `Length` and `Offset` of each select a `LENGTH` entity: the extent of the projected zone and its distance from the reference plane |
+
+A tolerance also keeps lengths that it does not use, so a stored length alone does not state a unit basis or a displacement. The displayed control frame tells which of them apply.
+
+**Control frame.** The one opaque reference of an `AnnotBloc` field links the annotation to the drawing record that displays it: `11 03 <uid[16]> 07 00 00 00 05 00 09 <entity_id:u32le> 05 "CATIA"`, and then bytes without a known meaning. The entity is a `DftGDT` record of a drawing graph. It has these properties (§7.3.3):
+
+| Property | Content |
+| --- | --- |
+| `BoxNumber` | the number of boxes of each row, in order. A tolerance has one row, and a composite tolerance has one row for each segment |
+| `StringList` | the text of each box, row by row, and then blank texts |
+| `UpperText`, `LowerText` | the texts above and below the frame |
+
+The field `IndicatorRows` lists `AnnIndicatorsRow` records, whose fields `Indicators` and `Indication` list the indicators beside the frame. A `DrwLeader` record whose owner is the frame has the property `SymbolTypeTail` only where its tail has a symbol; the value `1` is the all-around circle.
+
+A nonempty text is `{<group>{n}}`. A group is a font table `{\fonttbl{...}}`, a color table `{\colortbl...}`, or a run. A run is `{<format> <content>}`, where the format is a list of the control words `\ql`, `\fs`, `\f`, `\cf`, and `\expnd`, each with an optional number. The content is plain text, in which CR LF `\par` breaks a line, or one symbol `\symb <NAME>`. Underscores can precede `<`, and `__` and a font name can follow `>`.
+
+The first box of a row holds the tolerance, and each other box holds the datums of one precedence:
+
+```text
+tolerance := [["S"] DIAMETER] number [unit] modifier*
+unit      := "/" (number | DIAMETER number | number "X" number)
+modifier  := MAXMATERIAL | LEASTMATERIAL | FREESTATE | TANGENTPLANE | ST
+           | PROJTOLZONE number | Unequally number
+datums    := label condition* ("-" label condition*)*
+condition := MAXMATERIAL | LEASTMATERIAL | FREESTATE
+```
+
+`DIAMETER` states a cylindrical or circular zone, and `S` before it a spherical zone. `ST` states a statistical tolerance, `PROJTOLZONE` a projected zone, and `Unequally` an unequally disposed zone.
+
+The box states the form of the tolerance and the modifiers. Every length that transfers is a stored length, never a number of the text. A row has a statement only where all of these conditions hold:
+
+- the frame has one row for each segment of the tolerance, and every token of the row is in the grammar;
+- the datum boxes have the labels and the precedences of the datum frame;
+- in the first row, the material, free state, and tangent plane modifiers are those of the scalars;
+- a stored length exists for each displayed unit, displacement, and projection, the shape of the unit is the stored shape, and all `TPSCGExtendedCylinder` records of the tolerance have one `Length` and a zero `Offset`;
+- all numbers of the tolerance box show the stored magnitude and lengths in one unit, either millimetres or inches, with an error below one unit of the last displayed place.
+
+The projection applies to each segment that displays one. The unit basis and the displacement belong to the upper segment. The modifiers of a datum are on its reference in the datum system. The datum systems of two tolerances that share a `CATTPSReferenceFrame` can have different modifiers, so a system with modifiers takes its identity from its tolerance.
+
+The text `SEP REQT` above or below the frame is a separate requirement, and an all-around leader applies to every segment. Another text without a symbol transfers as a note on the tolerances of the frame. A tolerance without a statement transfers without modifiers, zones, and unit. It reports `attributes.pmi-semantics-unresolved`, and so does a tolerance whose frame has a text with a symbol, an indicator, or a leader tail with another value.
 
 #### 7.3.2 Compact record form and feature-tree membership
 
@@ -3572,7 +3621,7 @@ The complete four-byte slot spans core offsets eleven through fourteen. Its low 
 
 A selection of a face, an edge, or a vertex has a record whose class name starts with `Feature`, such as `FeatureREDGE`, `FeatureFEDGE`, `FeatureRSUR`, or `FeatureFSUR`. The field `Label` of the record selects a `BrpRsur` record for a face or a `BrpIRedge` record for an edge between two faces. A `FeatureIntersectionEdge` record selects another selection record with `AreteInit`, and it names the edge of that record. A `FeatureAXIS` record selects the `FeatureFSUR` record of a face with `Support`, and it names the face that has the axis.
 
-A `BrpRsur` record selects one `ShortBrpLocation` record with `_Support`. A `BrpIRedge` record selects the two `BrpRsur` records of the faces beside the edge, with `_LeftSupport` and `_RightSupport` or with the list `_Supports`. The lists `_Limits`, `_BeginLimits`, and `_EndLimits` hold the faces that limit the selected part. Their exact meaning is not settled. The decoder states the edge or face without them, and the part reports `design.pick-limits-unread` (DI-4565D).
+A `BrpRsur` record selects one `ShortBrpLocation` record with `_Support`. A `BrpIRedge` record selects the two `BrpRsur` records of the faces beside the edge, with `_LeftSupport` and `_RightSupport` or with the list `_Supports`. The lists `_Limits`, `_BeginLimits`, and `_EndLimits` hold the faces that limit the selected part. For a selection that a feature reads, their exact meaning is not settled. The decoder states the edge or face without them, and the part reports `design.pick-limits-unread` (DI-4565D). A selection of the current geometry uses the `_Limits` list of a `BrpRsur` record as given below.
 
 The other selections have these records:
 
@@ -3740,6 +3789,14 @@ A value is a parameter of its curve. The circle in a chart has the parameter arc
 A `Solid`, `GSMBiDim`, `GSMMonoDim`, or `GSMZeroDim` feature names each body of a current state that is its result. Where a body that lists a `Solid` record lists no other member that makes or changes material, the current solid of that body is the result of the record. Where only the count of solids joins the solid to that body, the part reports `design.stored-result-assumed`. A stored result that a later feature changes, that a Boolean absorbs, or that has no transferred body names no body, and the part reports `design.stored-result-unlinked` (DI-4565K).
 
 **Transfer.** A label does not have the features that only changed a face. A selection of a body feature names a face of the state that enters the feature. A sketch or a feature that makes no material reads the state that enters the first body feature that depends on it or that owns it. It reads the current state when no body feature does. A report before version 12 does not tell which solid a feature reads, so a selection of a body feature has only its label there. When the members of that state with the label have one name, that name transfers, with the features that changed the face. In all other cases the label transfers without them. An edge between two faces transfers by the two faces beside it, and a label with the same face two times is not read. A vertex of faces transfers by its faces. An edge or a vertex of a wire or a border transfers by its own node. The name states the face that the source selects. It does not state that the current body still has that face.
+
+**Selection of the current geometry.** An annotation or a property applies to the faces and the edges of the current body. Its selection finds each current face whose member of the naming report has the same stored name. A stored name is the record that makes the entity, the key, and the stored names of the sources in order. The comparison does not need the meaning of a key. These rules make a label and a member comparable:
+
+- an entity with an empty key and one source keeps the name of the source, unless the source is a sketch or a `Skt2DWire` record;
+- an entity with an empty key and several sources, made by a body feature, a pattern, or a Boolean, or without a maker, has the set of the names of its sources. A source that is such a set adds its members;
+- the key of a `T` node applies to its one child `E` when that child has an empty key. Another `T` node has no stored name.
+
+Several current faces have one stored name when a later feature divides a face. A `BrpRsur` record without limits selects all of them. A record with the list `_Limits` selects one piece. A piece is a group of faces with the stored name that shared edges connect. It is the one piece that shares an edge with a face of each limit; when no piece or more than one does, the selection finds nothing. A `BrpIRedge` record without limits selects the edges between a face of one side and a face of the other side, where these edges are one connected chain. A `BrpRsur` record whose label is one node with an empty key, made by a plane feature, selects that plane.
 
 The faces of the current body transfer in the name table with their tag and, where it is read, their name. The part uses the single valid naming report that has a `Solid` result, or, when none has one, the single valid naming report, using its other result rows in reverse order. A face that no feature makes has only the tag. A name that is not read stays native, and so does the name of a face of a body that no result of the history holds; the part reports `design.names-unstated` (DI-4565E). A name also stays native when it mentions a feature on which the current state does not depend. A part has no name table when more than one valid naming report has a `Solid` result, or when none has one and the part holds more than one valid naming report. The part reports `design.names-unstated` for these reports, and for each naming report that has another version or a row that does not close.
 

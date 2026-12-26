@@ -85,10 +85,7 @@ impl<T> Located<T> {
             payload: value,
         }
     }
-}
 
-#[cfg(test)]
-impl<T> Located<T> {
     pub(crate) fn edit(&mut self, change: impl FnOnce(&mut T)) {
         change(&mut self.payload);
     }

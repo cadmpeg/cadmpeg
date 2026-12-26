@@ -175,6 +175,64 @@ pub(super) fn linked_direction_losses(
     }).collect()
 }
 
+pub(super) fn linked_axis_loss(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &str,
+    construction: &DesignCircularPatternConstruction,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    use crate::layout::circular_pattern_linked_axis_record as linked_axis;
+    use crate::layout::circular_pattern_typed_linked_axis_record as typed_axis;
+    use crate::layout::rectangular_pattern_linked_extent_direction_record as linked_extent;
+    if !matches!(
+        construction.axis,
+        patterns::DesignCircularPatternAxis::Inline { .. }
+    ) {
+        return None;
+    }
+    let axis_record = construction.axis_record_index;
+    let (start, links, typed) = records.frames(axis_record).find_map(|(start, end)| {
+        let (links, typed) = match end.checked_sub(start)? {
+            linked_axis::LEN => (
+                [
+                    linked_axis::SELECTION_LINK_ONE,
+                    linked_axis::SELECTION_LINK_TWO,
+                ],
+                false,
+            ),
+            linked_extent::LEN => (
+                [
+                    linked_extent::SELECTION_LINK_ONE,
+                    linked_extent::SELECTION_LINK_TWO,
+                ],
+                false,
+            ),
+            typed_axis::LEN => (
+                [
+                    typed_axis::SELECTION_LINK_ONE,
+                    typed_axis::SELECTION_LINK_TWO,
+                ],
+                true,
+            ),
+            _ => return None,
+        };
+        Some((start, links, typed))
+    })?;
+    let targets = links
+        .iter()
+        .filter_map(|link| {
+            cadmpeg_f3d_native::bytes::local_reference_target(bytes, start + link, typed)
+        })
+        .map(|target| target.to_string())
+        .collect::<Vec<_>>();
+    Some(
+        crate::loss::F3dLossCode::FeatureCircularPatternAxisLinksNative.note(format!(
+            "scope {scope} retains the auxiliary selection links of axis record {axis_record} in its native bytes; they name records [{}].",
+            targets.join(", ")
+        )),
+    )
+}
+
 pub(super) fn lone_direction_two_record_loss(
     bytes: &[u8],
     records: &IndexedRecordOffsets,

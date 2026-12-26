@@ -905,6 +905,21 @@ fn a_presentation_curve_and_asset_name_records() {
 }
 
 #[test]
+fn a_note_states_a_text_that_can_be_blank() {
+    let mut ir = CadIr::empty();
+    ir.model.pmi.push(PmiAnnotation::new(
+        pmi_id("note"),
+        Vec::new(),
+        PmiDefinition::Note { text: " ".into() },
+    ));
+    assert_no_pmi_errors(&mut ir);
+    ir.model.pmi[0].definition = PmiDefinition::Note {
+        text: String::new(),
+    };
+    assert_errors(&mut ir, "pmi.note-without-text", 1);
+}
+
+#[test]
 fn a_dimension_display_states_at_most_two_anchors() {
     let mut ir = CadIr::empty();
     ir.model.pmi.push(shown(
