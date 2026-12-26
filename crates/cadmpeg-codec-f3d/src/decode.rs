@@ -934,7 +934,9 @@ fn push_named(
     }
 }
 
-fn refresh_parameter_unit_loss(
+/// Name in one note the parameters that the design layer leaves without a unit.
+/// The members of an archive charge one note each before that layer exists.
+pub(crate) fn refresh_parameter_unit_loss(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     ir: &CadIr,
@@ -979,10 +981,12 @@ fn refresh_parameter_unit_loss(
             untyped.push(&parameter.id);
         }
     }
-    if untyped.is_empty() {
-        losses.remove(at);
-    } else {
-        losses[at] = F3dLossCode::ParameterUnitUntyped.note_records(&untyped, UNTYPED_UNITS);
+    losses.retain(|loss| loss.code != F3dLossCode::ParameterUnitUntyped.kind());
+    if !untyped.is_empty() {
+        losses.insert(
+            at,
+            F3dLossCode::ParameterUnitUntyped.note_records(&untyped, UNTYPED_UNITS),
+        );
     }
     Ok(())
 }

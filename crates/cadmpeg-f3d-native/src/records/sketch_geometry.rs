@@ -1533,6 +1533,12 @@ cadmpeg_core::named_optional_field!(
     "resolved_source"
 );
 cadmpeg_core::named_optional_field!(
+    deserialize_assumed_source,
+    SketchDerivationAssumedSource,
+    "assumed_source"
+);
+
+cadmpeg_core::named_optional_field!(
     deserialize_resolved_sketch_source,
     SketchDerivationSketchSource,
     "resolved_sketch_source"
@@ -1594,14 +1600,17 @@ pub struct SketchDerivationResolvedSource {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub history_assumed: bool,
     /// Whether the recipe binds several entities, and this is the one that
-    /// carries every persistent name of the recipe. No stored record states it.
-    #[serde(skip)]
+    /// carries every persistent name of the recipe.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub every_name: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The entity that the solved results of a derivation select, and the
+/// occurrence placement records whose component must be in place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SketchDerivationAssumedSource {
     pub source: SketchDerivationResolvedSource,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub occurrence_records: Vec<u32>,
 }
 
@@ -1656,8 +1665,12 @@ pub struct SketchDerivation {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sibling_occurrence_records: Vec<u32>,
     /// The entity that the solved results select where the source selection
-    /// group names no single entity. No stored record states it.
-    #[serde(skip)]
+    /// group names no single entity.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_assumed_source"
+    )]
     pub assumed_source: Option<SketchDerivationAssumedSource>,
 }
 
@@ -2777,6 +2790,42 @@ mod tests {
     use super::{SketchCurveGeometry, SketchPoint};
     use cadmpeg_core::json;
     use cadmpeg_core::serde_erase::json;
+
+    #[test]
+    fn a_stored_derivation_keeps_the_assumptions_of_its_sources() {
+        let source = |every_name: bool| super::SketchDerivationResolvedSource {
+            member_record_index: 40,
+            state_id: 3,
+            brep_source: Some("body.smbh".into()),
+            entity_kind: super::SketchDerivationEntityKind::Face,
+            slot: 21,
+            history_assumed: false,
+            every_name,
+        };
+        let derivation = super::SketchDerivation {
+            id: "f3d:Design/BulkStream.dat:sketch-derivation#9".into(),
+            record_index: 9,
+            byte_offset: 100,
+            version: 1,
+            projected: true,
+            kind: 1,
+            sketch_reference: 5,
+            source_reference: 30,
+            results: vec![Some(50), None],
+            resolved_source: Some(source(true)),
+            resolved_sketch_source: None,
+            sibling_candidates: vec![source(false), source(true)],
+            sibling_occurrence_records: Vec::new(),
+            assumed_source: Some(super::SketchDerivationAssumedSource {
+                source: source(false),
+                occurrence_records: vec![60],
+            }),
+        };
+        let stored = json::to_value(&derivation).unwrap();
+        assert!(stored["sibling_candidates"][0].get("every_name").is_none());
+        let restored: super::SketchDerivation = json::from_value(stored).unwrap();
+        assert_eq!(restored, derivation);
+    }
 
     fn native_point_wire(form: &serde_json::Value) -> serde_json::Value {
         let mut wire = json!({

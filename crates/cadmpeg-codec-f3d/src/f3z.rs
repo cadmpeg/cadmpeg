@@ -311,7 +311,7 @@ fn compose_with_workers(
         FinalizeReads {
             token: session.token,
             followed: &followed,
-            root: Some((session, &walk)),
+            root: Some((session, walk)),
             workers,
             compact: !session.full_native,
         },
@@ -363,11 +363,10 @@ fn inline_given_up_parts(
     Ok(())
 }
 
-#[derive(Clone, Copy)]
 struct FinalizeReads<'a, 's> {
     token: NativeToken,
     followed: &'a derives::Followed,
-    root: Option<(&'a F3zSession<'s>, &'a session::RootWalk)>,
+    root: Option<(&'a F3zSession<'s>, session::RootWalk)>,
     workers: usize,
     compact: bool,
 }
@@ -384,13 +383,18 @@ fn finalize_result(
     let FinalizeReads {
         token,
         followed,
-        root,
+        mut root,
         workers,
         compact,
     } = reads;
+    let mut history_facts = root
+        .as_mut()
+        .map(|(_, walk)| std::mem::take(&mut walk.facts))
+        .unwrap_or_default();
+    let root = root.as_ref().map(|(session, walk)| (*session, walk));
     let merge::Stated {
         instance_scopes,
-        histories,
+        mut histories,
         mut joints,
         linear_tolerances,
     } = stated;
@@ -427,7 +431,8 @@ fn finalize_result(
         .map(|(prefix, tolerance)| (members.map_prefix(&prefix).unwrap_or(prefix), tolerance))
         .collect();
     let mut member_scope_histories = std::collections::HashMap::new();
-    for (prefix, (_, member)) in &histories {
+    let mut member_body_tails = Vec::new();
+    for (prefix, (_, member)) in &mut histories {
         let Some(key) = prefix.strip_suffix('@') else {
             continue;
         };
@@ -441,6 +446,11 @@ fn finalize_result(
                 .iter()
                 .map(|(id, history)| (map(id), map(history))),
         );
+        history_facts.merge_mapped(std::mem::take(&mut member.facts), map);
+        for tail in &mut member.body_tails {
+            tail.tail_id = map(&tail.tail_id);
+        }
+        member_body_tails.extend_from_slice(&member.body_tails);
     }
     let depth = body.transfer.depth();
     let mut project = |ctx: &DecodeContext<'_>, walk: Option<&crate::design_v11::Walk<'_>>| {
@@ -462,9 +472,10 @@ fn finalize_result(
                         walk,
                         retain_member_scopes: true,
                         member_scope_histories: Some(&member_scope_histories),
-                        root_body_slots: root.map(|(_, walk)| &walk.body_slots),
+                        history_facts: std::mem::take(&mut history_facts),
                         root_body_tails: root
                             .map_or(&[][..], |(_, walk)| walk.body_tails.as_slice()),
+                        member_body_tails: &member_body_tails,
                         pre_compact: None,
                         pre_compact_annotations: None,
                     },
@@ -520,7 +531,7 @@ fn finalize_result(
         projected.states_omitted = true;
         projected.modeling_history_omitted |= !ctx.wants(Product::ModelingHistory);
     }
-    if let Some((session, root)) = root.filter(|_| walks_states) {
+    if let Some((session, _)) = root.filter(|_| walks_states) {
         struct CommittedMember {
             job_index: usize,
             ok: bool,
@@ -536,9 +547,7 @@ fn finalize_result(
             owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
             body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
         }
-        let reused_records = projected.loaded_records.take();
-        let reused = reused_records.is_some();
-        let mut records = match reused_records {
+        let records = match projected.loaded_records.take() {
             Some(loaded) => loaded,
             None => ir
                 .native
@@ -547,12 +556,6 @@ fn finalize_result(
                 .transpose()?
                 .unwrap_or_default(),
         };
-        records.body_states.clone_from(&root.body_states);
-        if !reused {
-            records
-                .body_slots
-                .merge_mapped(&root.body_slots, str::to_owned);
-        }
         for (prefix, scope) in &projected.member_scopes {
             if !histories
                 .keys()
@@ -577,21 +580,7 @@ fn finalize_result(
                 let scoped = merge::rescope(id, key).unwrap_or_else(|| id.to_owned());
                 members.map(&scoped).unwrap_or(scoped)
             };
-            records
-                .body_states
-                .extend(member.body_states.iter().map(|id| map(id)));
-            records
-                .body_slots
-                .merge_mapped(&member.body_slots, |id| map(id));
-            let body_tails: Vec<_> = member
-                .body_tails
-                .iter()
-                .map(|tail| {
-                    let mut cloned = tail.clone();
-                    cloned.tail_id = map(&tail.tail_id);
-                    cloned
-                })
-                .collect();
+            let body_tails = member.body_tails;
             let scopes: std::collections::HashMap<String, String> = member
                 .scope_histories
                 .iter()
@@ -1133,6 +1122,7 @@ fn finalize_result(
     if projected.states_omitted {
         body.omit(Product::StoredStates);
     }
+    crate::decode::refresh_parameter_unit_loss(ctx, token, &ir, &mut body.losses)?;
     if ctx.wants(Product::ModelingHistory) {
         crate::decode::report_unstated_embosses(&ir, &mut body.losses);
     }

@@ -84,12 +84,52 @@ pub(super) struct IndexedStateBodySlots {
     pub(super) bodies: Option<Vec<i64>>,
 }
 
+/// What the ASM histories of merged documents state and their stored native
+/// records omit.
+#[derive(Debug, Default)]
+pub(crate) struct HistoryFacts {
+    pub(crate) body_states: BTreeSet<String>,
+    body_slots: BodySlotIndex,
+    histories: Vec<AsmHistory>,
+}
+
+impl HistoryFacts {
+    pub(crate) fn merge_mapped(&mut self, other: Self, map_id: impl Fn(&str) -> String) {
+        self.body_states
+            .extend(other.body_states.iter().map(|id| map_id(id)));
+        self.body_slots.merge_mapped(&other.body_slots, &map_id);
+        self.histories
+            .extend(other.histories.into_iter().map(|mut history| {
+                history.id = map_id(&history.id);
+                history
+            }));
+    }
+}
+
+fn same_document(left: &str, right: &str) -> bool {
+    document_prefix(left) == document_prefix(right)
+}
+
 impl BodySlotIndex {
     pub(super) fn is_populated(&self) -> bool {
         self.populated
     }
 
-    pub(crate) fn merge_mapped(&mut self, other: &Self, mut map_id: impl FnMut(&str) -> String) {
+    /// The histories of the document that holds the record `id`.
+    pub(super) fn of_document<'s, 'd>(
+        &'s self,
+        id: &'d str,
+    ) -> impl Iterator<Item = (usize, &'s IndexedHistoryBodySlots)> + Clone + 'd
+    where
+        's: 'd,
+    {
+        self.histories
+            .iter()
+            .enumerate()
+            .filter(move |(_, history)| same_document(&history.id, id))
+    }
+
+    fn merge_mapped(&mut self, other: &Self, mut map_id: impl FnMut(&str) -> String) {
         if !other.populated {
             return;
         }
@@ -114,10 +154,10 @@ impl BodySlotIndex {
     ) -> Option<i64> {
         scope.previous_history_state_id().or_else(|| {
             let state_id = scope.history_state_id()?;
-            let mut holders = self.histories.iter().filter(|history| {
+            let mut holders = self.of_document(&scope.id).filter(|(_, history)| {
                 bound.is_none_or(|id| *id == history.id) && history.links.state(state_id).is_some()
             });
-            let holder = holders.next()?;
+            let (_, holder) = holders.next()?;
             holders
                 .next()
                 .is_none()
@@ -125,13 +165,18 @@ impl BodySlotIndex {
         })
     }
 
+    /// The one history of the document of the scope `scope_id` that links the
+    /// two states.
     pub(super) fn unique_history_state_pair(
         &self,
+        scope_id: &str,
         state_id: i64,
         previous_state_id: i64,
     ) -> Option<(usize, usize, usize)> {
-        let histories = self.histories.iter().map(|history| &history.links);
-        let holders = pair_holders(histories.enumerate(), state_id, previous_state_id);
+        let histories = self
+            .of_document(scope_id)
+            .map(|(index, history)| (index, &history.links));
+        let holders = pair_holders(histories, state_id, previous_state_id);
         let &[index] = holders.as_slice() else {
             return None;
         };
@@ -340,9 +385,9 @@ macro_rules! declare_records {
             pub(super) design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs,
             pub(super) design_configurations: Vec<DesignConfiguration>,
             pub(super) histories: Vec<AsmHistory>,
-            pub(crate) body_slots: BodySlotIndex,
+            pub(super) body_slots: BodySlotIndex,
             pub(super) stored_histories: bool,
-            pub(crate) body_states: BTreeSet<String>,
+            pub(super) body_states: BTreeSet<String>,
             pub(crate) component_paths: Vec<cadmpeg_f3d_native::records::component_path::DesignComponentPath>,
         }
 
@@ -391,6 +436,30 @@ macro_rules! declare_records {
                 };
                 records.compact_histories(&[], None);
                 Ok(records)
+            }
+        }
+
+        #[cfg(test)]
+        impl Records {
+            /// Each arena with the fields of its records, also those that the
+            /// comparison of two records leaves out.
+            pub(crate) fn rows(&self) -> Vec<(&'static str, Vec<String>)> {
+                fn sorted<T: std::fmt::Debug>(records: &[T]) -> Vec<String> {
+                    let mut rows: Vec<_> =
+                        records.iter().map(|record| format!("{record:?}")).collect();
+                    rows.sort();
+                    rows
+                }
+                vec![
+                    $((stringify!($field), sorted(&self.$field)),)*
+                    ("design_parameter_scopes", sorted(&self.design_parameter_scopes)),
+                    ("design_dimension_locus_pairs", sorted(&self.design_dimension_locus_pairs)),
+                    (
+                        "design_dimension_null_locus_pairs",
+                        sorted(&self.design_dimension_null_locus_pairs),
+                    ),
+                    ("design_configurations", sorted(&self.design_configurations)),
+                ]
             }
         }
 
@@ -505,9 +574,39 @@ impl Records {
         } else {
             effective_scope_previous_history_state_id(
                 scope,
-                histories_of_scope(&scope.id, scope_histories, &self.histories),
+                histories_of_scope(&scope.id, scope_histories, self.histories_of(&scope.id)),
             )
         }
+    }
+
+    pub(crate) fn take_history_facts(&mut self) -> HistoryFacts {
+        HistoryFacts {
+            body_states: std::mem::take(&mut self.body_states),
+            body_slots: std::mem::take(&mut self.body_slots),
+            histories: std::mem::take(&mut self.histories),
+        }
+    }
+
+    pub(super) fn attach(&mut self, facts: HistoryFacts) {
+        self.body_states.extend(facts.body_states);
+        self.body_slots
+            .merge_mapped(&facts.body_slots, str::to_owned);
+        self.histories.extend(facts.histories);
+        self.histories
+            .sort_by(|left, right| document_prefix(&left.id).cmp(document_prefix(&right.id)));
+    }
+
+    pub(super) fn without_histories(mut self) -> Self {
+        self.histories = Vec::new();
+        self
+    }
+
+    /// The kept histories of the document that holds the record `id`.
+    pub(super) fn histories_of(&self, id: &str) -> &[AsmHistory] {
+        self.histories
+            .chunk_by(|left, right| same_document(&left.id, &right.id))
+            .find(|run| run.first().is_some_and(|held| same_document(&held.id, id)))
+            .unwrap_or_default()
     }
 
     fn histories_needed_for_scopes(&self, scope_histories: &HashMap<String, String>) -> Vec<bool> {
@@ -545,7 +644,7 @@ impl Records {
                     })
             } else {
                 self.body_slots
-                    .unique_history_state_pair(state_id, previous_state_id)
+                    .unique_history_state_pair(&scope.id, state_id, previous_state_id)
                     .map(|(index, _, _)| index)
             };
             if let Some(index) = index {
@@ -864,7 +963,7 @@ mod tests {
         assert_eq!(records.histories[1].id, h_combine.id);
         assert!(records
             .body_slots
-            .unique_history_state_pair(41, 40)
+            .unique_history_state_pair(&ambiguous_move.id, 41, 40)
             .is_none());
         assert_eq!(
             records.previous_state(&ambiguous_move, &scope_histories),
