@@ -231,31 +231,6 @@ pub fn identity_key_component(value: &str) -> String {
         .to_owned()
 }
 
-pub fn decode_identity_key_component(value: &str) -> Option<String> {
-    let bytes = value.as_bytes();
-    let mut decoded = Vec::new();
-    (|| {
-        let mut at = 0;
-        while at < bytes.len() {
-            if bytes[at] != b'%' {
-                decoded.push(bytes[at]);
-                at += 1;
-                continue;
-            }
-            let pair = bytes.get(at + 1..at + 3)?;
-            let digit = |byte: u8| match byte {
-                b'0'..=b'9' => Some(byte - b'0'),
-                b'a'..=b'f' => Some(byte - b'a' + 10),
-                b'A'..=b'F' => Some(byte - b'A' + 10),
-                _ => None,
-            };
-            decoded.push(digit(pair[0])? * 16 + digit(pair[1])?);
-            at += 3;
-        }
-        String::from_utf8(decoded).ok()
-    })()
-}
-
 pub fn brep_entity_id(index: impl std::fmt::Display) -> String {
     format!("f3d:brep:entity#{index}")
 }
@@ -678,26 +653,10 @@ pub fn encoded_identity_key_component_matches(encoded: &str, source: &str) -> bo
 }
 
 pub fn native_scope_matches(stream: &str, entry: &str) -> bool {
-    fn encoded_len(source: &str) -> Option<usize> {
-        source.chars().try_fold(0usize, |length, character| {
-            let width = if cadmpeg_ir::ids::IdentityKeyTail::escapes(character) {
-                character.len_utf8().checked_mul(3)?
-            } else {
-                character.len_utf8()
-            };
-            length.checked_add(width)
-        })
-    }
-
-    let Some(encoded_length) = encoded_len(entry) else {
-        return false;
-    };
     stream
         .strip_prefix(SCHEME_PREFIX)
         .map(|local| local.split_once('@').map_or(local, |(_, scope)| scope))
-        .is_some_and(|scope| {
-            scope.len() == encoded_length && encoded_identity_key_component_matches(scope, entry)
-        })
+        .is_some_and(|scope| encoded_identity_key_component_matches(scope, entry))
 }
 
 pub fn native_scoped_id(scope: &str, kind: &str, key: impl std::fmt::Display) -> String {
@@ -832,6 +791,22 @@ mod tests {
         assert!(!same_native_occurrence(
             "f3d:root/occurrence-0@design:record#1",
             "f3d:design:persistent-subentity-tag#1",
+        ));
+    }
+
+    #[test]
+    fn native_scope_matches_accepts_literal_at_after_member_prefix() {
+        assert!(super::native_scope_matches(
+            "f3d:member@dir@1/BulkStream.dat",
+            "dir@1/BulkStream.dat",
+        ));
+        assert!(super::native_scope_matches(
+            "f3d:member@dir%401/BulkStream.dat",
+            "dir@1/BulkStream.dat",
+        ));
+        assert!(!super::native_scope_matches(
+            "f3d:member@dir@1/BulkStream.dat",
+            "dir@2/BulkStream.dat",
         ));
     }
 }

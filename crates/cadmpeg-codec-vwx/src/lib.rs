@@ -10,7 +10,7 @@
 //! explicit losses.
 //!
 //! <!-- generated: capability vwx -->
-//! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#vectorworks-vwx)).
+//! Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#vectorworks-vwx)).
 //! <!-- /generated: capability vwx -->
 
 mod container;
@@ -65,6 +65,8 @@ impl CodecBackend for VwxCodec {
     }
 }
 
+#[cfg(test)]
+mod golden_tests;
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]

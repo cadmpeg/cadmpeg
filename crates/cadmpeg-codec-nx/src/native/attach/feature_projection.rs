@@ -175,10 +175,7 @@ impl<'a> FeatureProjectionIndex<'a> {
         }
         let mut sole_faces = BTreeMap::<_, Option<_>>::new();
         for face in arenas.faces {
-            sole_faces
-                .entry(&face.surface)
-                .and_modify(|sole| *sole = None)
-                .or_insert(Some(face));
+            cadmpeg_core::decode::insert_unique(&mut sole_faces, &face.surface, face);
         }
         Self {
             bodies: arenas.bodies,
@@ -1357,10 +1354,11 @@ pub(super) fn hole_package_projection(
     }
     let mut templates_by_operation = BTreeMap::new();
     for template in templates {
-        templates_by_operation
-            .entry(template.operation_label.as_str())
-            .and_modify(|existing| *existing = None)
-            .or_insert(Some(template));
+        cadmpeg_core::decode::insert_unique(
+            &mut templates_by_operation,
+            template.operation_label.as_str(),
+            template,
+        );
     }
     let mut axis_placements = BTreeMap::<&BodyId, Vec<HolePosition>>::new();
     let mut projection = HolePackageProjection::default();

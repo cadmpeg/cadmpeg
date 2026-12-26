@@ -86,7 +86,7 @@ fn malformed_flag_note_width_sum_refuses_without_overflow() {
             values.len(),
             values
                 .into_iter()
-                .map(|value| Token { value, span: 0..0 })
+                .map(|value| Token::from_test(value, 0..0))
                 .collect(),
             Vec::new(),
         )
@@ -413,7 +413,7 @@ fn sectioned_area_curve_coplanarity_uses_model_space_geometry() {
             record_values.len(),
             record_values
                 .into_iter()
-                .map(|value| Token { value, span: 0..0 })
+                .map(|value| Token::from_test(value, 0..0))
                 .collect(),
             Vec::new(),
         );

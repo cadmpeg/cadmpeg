@@ -6,7 +6,7 @@ A Vectorworks `.vwx` file is a binary document composed of three contiguous regi
 
 1. A fixed-length big-endian outer header.
 2. A little-endian length-prefixed document header record.
-3. A body stream of 64-bit little-endian length-prefixed records, stored raw or as a sequence of Snappy-compressed blocks.
+3. A body stream of 32-bit or 64-bit little-endian length-prefixed records, stored raw or as a sequence of Snappy-compressed blocks.
 
 ## 1. Outer header
 
@@ -20,7 +20,7 @@ Modern Vectorworks documents begin with a 148-byte (`0x94`) big-endian outer hea
 | `0x0c` | 2 | `[u8; 2]` | Fixed tag `0x00 0x20`. |
 | `0x0e` | 18 | ASCII NUL-terminated | Version banner string starting with `VectorWorks ` or `VW`. |
 | `0x20` | 14 | ASCII NUL-terminated | License/serial prefix string (omitted from decoded metadata and dialect declarations). |
-| `0x34` | 4 | `u32` BE | Internal format version integer (for example, `195`, `203`, `210`, `214`). |
+| `0x34` | 4 | `u32` BE | Internal format version integer (for example, `146` through `232`). |
 | `0x38` | 2 | `u16` BE | Body endianness and flags (`0x0100` for little-endian body; `0x0000` for big-endian). |
 | `0x3a` | 12 | `[u8; 12]` | Fixed ASCII marker `VectorWorks\0`. |
 | `0x54` | 4 | `u32` BE | Declared total file length in bytes (148-byte header only). |
@@ -59,7 +59,7 @@ Legacy document headers (versions `146` through `186`) store Pascal strings (1-b
 
 In legacy document headers, the angle unit `u16` LE lies at `primary_name - 0x1c`, primary `units_per_inch` `f64` LE at `primary_name - 0x1a`, secondary `units_per_inch` `f64` LE at `secondary_name - 0x1a`, and printable page fields at `primary_upi - 0x22` (columns `u16`), `-0x20` (rows `u16`), `-0x1c` (width `f64` inches), and `-0x14` (height `f64` inches).
 
-All offsets below are before applying the shift for `doc_len`:
+All offsets below apply to UTF-16LE document headers (`195` through `232`), before applying the shift for `doc_len`:
 
 | Offset | Size | Type | Meaning |
 | --- | --- | --- | --- |
@@ -167,9 +167,13 @@ Payload offsets below are measured from the start of the record payload (`header
 
 ## 5. Scene structure, textures, and record attributes
 
-Drawn object payload offsets shift with the record header length (`0x48` for format versions `195` and `199`, `0x50` for `203` through `232`) and an optional 4-byte region after the 2D plan box (`0` bytes in `195`, `199`, and `203`, `4` bytes in `210` through `232`). Letting `d = (header_len + 0x38 + extra) - 0x8c`:
+### 5.1 Common drawn-object header
 
-- **Common drawn attributes (from payload start):** `i32` LE pen style at `+0x00`, `u16` LE fill palette index at `+0x08`, `u16` LE pen palette index at `+0x0a`, `u8` fill opacity percent at `+0x0e`, `u8` pen opacity percent at `+0x0f`, and `i32` LE fill style at `+0x14`. Record header byte `0x24` holds by-class flags (`0x10` pen colour, `0x40` fill colour, `0x80` fill); byte `0x25` holds opacity by-class flags (`0x01` fill opacity, `0x02` pen opacity).
+Payload offsets below are measured from the start of the record payload (`header_len`, which is `0x48` for format versions `195` and `199` and `0x50` for `200` through `232`). Drawn-object payloads begin with a `0x18`-byte attribute header (`i32` LE pen style at `+0x00`, `u16` LE line weight at `+0x04`, four `u16` LE palette indices at `+0x06..+0x0e` with fill at `+0x08` and pen at `+0x0a`, fill and pen opacity percent bytes at `+0x0e..+0x10`, padding at `+0x10..+0x14`, and `i32` LE fill style at `+0x14`), followed at `+0x18` by a `0x20`-byte 2D plan bounding box `(top, left, bottom, right)` = `(maxY, minX, minY, maxX)` as four `f64` LE values in millimetres. Empty containers store sentinel extrema (`±f64::MAX`) and are rejected unless finite with `right > left`, `top > bottom`, and magnitude below `1e100`.
+
+Format versions `210` through `232` insert 4 bytes immediately after the plan box (`extra = 4`, payload-relative `ab_rel = 0x3c`, record-relative `ab = 0x8c`); format versions `182` through `203` omit them (`extra = 0`, `ab_rel = 0x38`, `ab = 0x80` in `195`–`199` or `0x88` in `203`). Letting `d = (header_len + 0x38 + extra) - 0x8c`, record header byte `0x24` holds by-class flags (`0x10` pen colour, `0x40` fill colour, `0x80` fill) and byte `0x25` holds opacity by-class flags (`0x01` fill opacity, `0x02` pen opacity). All 2D point pairs are stored `(y, x)` as `f64` LE in millimetres.
+
+### 5.2 Structure, appearances, and attached records
 - **Object descriptions (`CSED`, type `76`):** forward ASCII tag `b"CSED"`, `u32` LE byte length at payload `+0x14`, followed by a BOM-prefixed UTF-16LE string.
 - **Symbol definitions (type `16`), folders (type `92`), and instances (type `15`):** folders under the symbol list store slash-joined definition paths. Each symbol instance stores its definition `ref_num` at record `0x8e + d`, a 12-`f64` LE row-vector transform `(row0, row1, row2, offset)` at `0x96 + d`, and a 3-`f64` LE local axis scale `(sx, sy, sz)` at `0x100 + d`. Vectorworks rows transpose into column-vector columns scaled by `(sx, sy, sz)`, preserving negative-determinant mirroring.
 - **Groups (type `11`), plug-in objects (type `86`), walls (type `68`), slabs and roof faces (type `71`), and roofs (type `83`):** groups carrying child user-data tags `b"gchw"`, `b"ggcw"`, or `b"cotq"` are wall-cut and wall-component helper containers and are omitted from product structure; under walls (type `68`), child groups carrying `TDMD:TDcc` (component/cap display helpers) are also omitted. Container traversal is iterative and registers each parent-to-child occurrence edge before descending so indirect symbol cycles through groups or plug-in objects are rejected with `vwx:product.cycle` (and work-budget exhaustion during cycle checks reports `vwx:body.scan-capped`, never a cycle). Plug-in objects store a texture `ref_num` at record `0xec + d`, nine axis `f64` LE values at `0xf0 + d`, and three translation `f64` LE values at `0x138 + d`; their name comes from the last child type `48` record's format name.
@@ -179,7 +183,7 @@ Drawn object payload offsets shift with the record header length (`0x48` for for
 
 ## 6. 2D shapes and modelling steps
 
-Drawn-object payloads begin at offset `header_len` with a common `0x18`-byte attribute header (`i32` LE pen at `+0x00`, `u16` LE line weight at `+0x04`, four `u16` LE palette indices at `+0x06..+0x0e`, fill and pen opacity bytes at `+0x0e..+0x10`, padding at `+0x10..+0x14`, `i32` LE fill at `+0x14`) followed by a `0x20`-byte 2D plan box `(maxY, minX, minY, maxX)` as four `f64` LE values in millimetres. Format versions `210` through `232` insert 4 bytes immediately after the plan box (`ab_rel = 0x3c`); format versions `182` through `203` omit them (`ab_rel = 0x38`). All 2D point pairs are stored `(y, x)` as `f64` LE in millimetres.
+Payload offsets below use `ab_rel` and `(y, x)` point pairs from §5.1.
 
 ### 6.1 2D shape records
 
@@ -211,7 +215,9 @@ Drawn-object payloads begin at offset `header_len` with a common `0x18`-byte att
 
 ## 7. Document preview, sheets, viewports, annotations, and resources
 
-Payload offsets below are measured from the start of the record payload (`header_len`). Drawn records share a 2D plan bounding box `(top, left, bottom, right)` as four `f64` LE values at `+0x18`. Empty containers store sentinel extrema (`±f64::MAX`) and are rejected unless finite with `right > left`, `top > bottom`, and magnitude below `1e100`.
+## 7. Document preview, sheets, viewports, annotations, and resources
+
+Payload offsets below are measured from the start of the record payload (`header_len`), sharing the plan bounding box rules from §5.1.
 
 ### 7.1 Document preview (`TDMD:dprv`)
 
@@ -264,7 +270,7 @@ Alignment codes map horizontal `1/2/3` to Left/Center/Right and vertical `1/2/3/
 
 ## 8. Solid caches and 3D geometry records
 
-Offsets below apply to format versions `195` through `232` and use `header_len` (`0x48` for `195` and `199`, `0x50` for `200` through `232`), `ab` (`0x80` for `195` and `199`, `0x88` for `203`, `0x8c` for `210` through `232`), and `tbl` (`0x4e` for `195` and `199`, `0x56` for `203`, `0x60` for `210` through `232`), all measured from the start of the full record. 3D record offsets for legacy format versions `146` through `186` are not yet verified and are skipped with `vwx:layout.unsupported`.
+Offsets below apply to format versions `195` through `232` and use `header_len` and `ab` from §5.1 together with `tbl` (`0x4e` for `195` and `199`, `0x56` for `203`, `0x60` for `210` through `232`), all measured from the start of the full record. 3D record offsets for legacy format versions `146` through `186` are unverified and are skipped with `vwx:layout.unsupported`.
 
 ### 8.1 Solid cache (type `114`)
 
@@ -287,7 +293,7 @@ A type `114` record stores a slot table prefixed by 6 bytes `(u16 LE slot_header
   - **Sweeps (type `34`):** local axis Z offset (`bot`), pitch, start angle (`start_deg`), and sweep arc (`arc_deg`) sit as `f64` LE values at `ab + 0xa4`, `ab + 0xb4`, `ab + 0xc4`, and `ab + 0xcc`. The revolution axis is parallel to local `+Y` at `(axis_x, 0, bot)` where `axis_x` is the child locus (type `17`) X coordinate or else the exact minimum X over the profile curve points. Each profile point `(x, y)` maps to `(axis_x + (x - axis_x) * sin(a), y, bot + (x - axis_x) * cos(a))` for `a` in `[start_deg, start_deg + arc_deg]`. Zero-pitch sweeps emit exact `Plane`, `Cylinder`, `Cone`, `Sphere`, `Torus`, or revolved `NurbsSurface` faces; open profiles produce `BodyKind::Sheet` even when both endpoints lie on the axis. Full-turn sweeps tolerate small over-sweeps around `360°`. Pitched sweeps and profiles that cross the revolution axis remain `vwx:solid.cache-missing`.
   - **Multiple extrudes (type `38`):** child type `42` profile point grids store `u16` LE `(ppr, rings)` at `header_len + 0x1c` and `header_len + 0x1e`, followed by `ppr * rings` `3 x f64` LE points at `header_len + 0x20` (`195` and `199`) or `header_len + 0x22` (`203` through `232`). When `rings == 2`, entries alternate `(top_i, bot_i)` vertex pairs. Planar polygonal frustums (two rectangles or two polygons with planar side quads) and pyramids (a polygon paired with a locus, where the top ring collapses to an apex) reconstruct exact planar-face solids; other configurations remain `vwx:solid.cache-missing`.
   - Reconstructed bodies share the same identity (`u<uuid_hex>`, `r<ref_num>`, or `o<index>`), ownership, placement matrix, and `design.names` generated-body link as cached section `19` bodies.
-- **Groups and symbol definitions:** group records (type `11`) carry no 3D transform. Bodies and wire shapes inside symbol definitions (type `16`) belong to the definition once and are not copied per symbol instance (type `15`); modelling steps inside symbol definitions are excluded from the root document timeline and reported with `vwx:step.unverified`.
+- **Groups and symbol definitions:** group records (type `11`) carry no 3D transform. Bodies and wire shapes inside symbol definitions (type `16`) belong to the definition once and are not copied per symbol instance (type `15`). For format versions `195` through `232`, modelling steps inside symbol definitions transfer into one `DesignScope` per non-empty symbol definition (owned by that definition's product ID, in file order), assigning nested definitions to the innermost enclosing definition; earlier format versions keep standalone 2D wire shapes and modelling steps from symbol definitions on the root scope.
 - **Layer elevation (absolute vs relative heights):** extrudes (type `24`), sweeps (type `34`), multiple extrudes (type `38`), primitives (type `95`), CSG solids (type `84`), walls (type `68`), slabs (type `71`), and 3D plug-in objects (type `86`) store absolute world Z (layer elevation already baked into their matrix or body coordinates; child extrudes inside a 3D plug-in object sit in PIO-local frame at `z = 0`). Plug-in objects with identity matrix and child `type 69` pointer blocks hold their 3D geometry in child CSG solids (type `84`) that already store absolute world Z. Standalone 2D shapes directly on an elevated design layer (or inside transform-free groups directly under it) add the layer elevation; 2D shapes inside symbol definitions (and groups inside them) remain at `z = 0`, and 2D shapes inside plug-in objects are not emitted as standalone layer-elevated wire bodies. Symbol instances (type `15`) on elevated design layers are not shifted because their height is unverified; they emit `vwx:layout.unsupported`.
 - **Sheet layers and design-vs-drawing separation:** sheet layers (`layer_type == 2`), private layers, and unverified non-design layers are skipped during 3D solid and 2D design-shape decoding so drawing geometry stays inside `model.drawings`.
 - **Skipped helper subtrees:**

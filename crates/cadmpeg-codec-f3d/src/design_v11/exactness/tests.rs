@@ -99,6 +99,7 @@ fn a_mark_names_the_field_of_the_feature() {
         &cadmpeg_ir::CadIr::empty(),
         &mut annotations,
         stated.marks.clone(),
+        &BTreeSet::new(),
     )
     .unwrap();
     let note = annotations.exactness().values().next().unwrap();
@@ -206,7 +207,7 @@ fn sketch_annotations_keep_only_entities_the_design_states() {
     builder.exactness(&omitted, Exactness::Derived);
     builder.note(&native, &stream, 2, Some("sketch_point"));
     let mut annotations = builder.build();
-    annotate(&ir, &mut annotations, Vec::new()).unwrap();
+    annotate(&ir, &mut annotations, Vec::new(), &BTreeSet::new()).unwrap();
     assert!(annotations.provenance.contains_key(held.as_str()));
     assert!(!annotations.provenance.contains_key(omitted.as_str()));
     assert!(!annotations.exactness().contains_key(omitted.as_str()));

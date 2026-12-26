@@ -266,6 +266,16 @@ fn cross_component(a: f64, b: f64, c: f64, d: f64) -> f64 {
 fn plain_cross_component(a: f64, b: f64, c: f64, d: f64) -> Option<f64> {
     let left = a * c;
     let right = -b * d;
+    if left == 0.0 && (a == 0.0 || c == 0.0) {
+        return if right == 0.0 {
+            (b == 0.0 || d == 0.0).then_some(0.0)
+        } else {
+            (right.abs() >= f64::MIN_POSITIVE && right.is_finite()).then_some(right)
+        };
+    }
+    if right == 0.0 && (b == 0.0 || d == 0.0) {
+        return (left.abs() >= f64::MIN_POSITIVE && left.is_finite()).then_some(left);
+    }
     let sum = 0.0 + left + right;
     let abs_l = left.abs();
     let abs_r = right.abs();

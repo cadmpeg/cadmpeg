@@ -278,9 +278,9 @@ impl AsmStepOutput {
         &self.trace_totals
     }
 
-    /// Materialize a dense [`AsmBrep`] strictly for test/shadow-oracle comparison.
+    /// Materialize a dense [`AsmBrep`] from the incremental output's paged arenas.
     #[must_use]
-    pub fn to_asm_brep_for_oracle(&self) -> AsmBrep {
+    pub fn to_asm_brep(&self) -> AsmBrep {
         let mut chain_order = ChainOrder::default();
         for (body_slot, regions) in &self.chain_order_body_regions {
             chain_order
@@ -726,9 +726,9 @@ impl AsmIncrementalEngine {
         &self.state.arenas
     }
 
-    /// Materialize the current state as a dense [`AsmBrep`] for shadow-oracle comparison.
+    /// Materialize the current state as a dense [`AsmBrep`].
     #[must_use]
-    pub fn to_asm_brep_for_oracle(&self) -> AsmBrep {
+    pub fn to_asm_brep(&self) -> AsmBrep {
         let out = AsmStepOutput {
             arenas: self.state.arenas.clone(),
             dirty_manifest: DirtyEditManifest::default(),
@@ -741,7 +741,7 @@ impl AsmIncrementalEngine {
             chain_order_body_regions: self.state.chain_order_body_regions.clone(),
             chain_order_shell_faces: self.state.chain_order_shell_faces.clone(),
         };
-        out.to_asm_brep_for_oracle()
+        out.to_asm_brep()
     }
 
     /// Apply one step (either incremental subphase closure or whole-table
@@ -6599,7 +6599,6 @@ pub fn decode_whole_unit_scoped(
             }
         }
     }
-    brep.order = None;
     Ok(ScopedAsmBrep::minted_in(scope, brep))
 }
 
@@ -6614,7 +6613,7 @@ pub fn decode_whole_unit_local(
     stream: &str,
     format: IdFormat,
 ) -> Result<LocalAsmBrep, CodecError> {
-    let mut brep = decode_graph_with_workers(
+    let brep = decode_graph_with_workers(
         ctx,
         records,
         tables,
@@ -6623,7 +6622,6 @@ pub fn decode_whole_unit_local(
         Purpose::Unit(bytes),
         (shared, 1),
     )?;
-    brep.order = None;
     Ok(LocalAsmBrep::from_unqualified(brep))
 }
 
