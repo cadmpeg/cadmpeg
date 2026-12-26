@@ -2,15 +2,17 @@
 //! Profiles that select a face of a body in another component.
 
 use cadmpeg_ir::design::selection::{PickContext, Picked};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 
 use super::profile_place::{component, path, place, raised};
 use super::*;
-use crate::design_v11::body::tests::noted_with;
+use crate::design_v11::body::tests::{noted_with, occurrence};
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 
 const OMITTED: F3dLossCode = F3dLossCode::FeatureDesignOperandOmitted;
 const ASSUMED: F3dLossCode = F3dLossCode::FeatureFaceRecipeOwnNameAssumed;
+const UNRESOLVED: F3dLossCode = F3dLossCode::FeatureProfileRegionUnresolved;
 
 /// An Extrude in the component of occurrence 1, whose profile is a face in the
 /// component of occurrence 2, which stands at `z`.
@@ -141,4 +143,41 @@ fn a_profile_face_in_an_occurrence_that_the_design_does_not_hold_stays_native() 
     };
     assert!(pick.context.is_none() && pick.witness.is_none(), "{pick:?}");
     assert!(!stated.noted(ASSUMED));
+    assert!(noted_with(&stated, UNRESOLVED, "keeps its profile"));
+}
+
+#[test]
+fn a_profile_face_in_a_component_pasted_into_another_one_is_named_where_it_is() {
+    for (moved, own, target) in [
+        ("1", &["3", "1"][..], &["2"][..]),
+        ("2", &["1"][..], &["3", "2"][..]),
+    ] {
+        let mut document = of_other_component(17.0);
+        let mut holder = ProductDefinition::new(component("holder"), Storage::Embedded);
+        holder.occurrences = vec![occurrence(moved)];
+        let root = &mut document.definitions[0].occurrences;
+        root.retain(|held| *held != occurrence(moved));
+        root.push(occurrence("3"));
+        document
+            .occurrences
+            .push(Occurrence::new(occurrence("3"), holder.id.clone(), None));
+        document.definitions.push(holder);
+        let stated = document.stated();
+        let [pick] = picks(&extrude(&stated).profile) else {
+            panic!("one pick")
+        };
+        let Some(PickContext::InContext {
+            own: Some(held),
+            target: Some(reached),
+            ..
+        }) = &pick.context
+        else {
+            panic!("two paths from the root: {pick:?}")
+        };
+        assert_eq!((held, reached), (&path(own), &path(target)));
+        assert_eq!(plane(pick).origin().get(), Point3::new(0.0, 0.0, 8.0));
+        assert_eq!(placement(&stated), None);
+        assert!(noted_with(&stated, ASSUMED, "[7] of state 3"));
+        assert!(!stated.noted(UNRESOLVED));
+    }
 }

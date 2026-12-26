@@ -134,6 +134,7 @@ pub(super) fn extrude(
     let mut profile = profile(source);
     if !profile_place::state_faces(&mut profile, &mut native_options, source) {
         profile_place::state(&mut profile, &mut native_options, source);
+        profile_place::charge_unplaced_faces(source, losses);
     }
     let Extent {
         reversed,

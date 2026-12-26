@@ -10,6 +10,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
 use super::super::body::Source;
@@ -96,7 +97,7 @@ pub(super) fn state_faces(
         context,
         placement,
         own_confirmed,
-    }) = source.read.limit_reach(first, source.component)
+    }) = source.read.profile_face_reach(first, source.component)
     else {
         return false;
     };
@@ -135,6 +136,17 @@ pub(super) fn state_faces(
         source.unread.push(HOLDER);
     }
     true
+}
+
+/// Charge the profile whose faces in another component [`state_faces`] does not
+/// state.
+pub(super) fn charge_unplaced_faces(source: &Source<'_>, losses: &mut Vec<LossNote>) {
+    if !source.scope.extrude_profile_faces().is_empty() {
+        losses.push(F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
+            "Feature {} keeps its profile as a native pick: the occurrence of the component that holds its faces does not read.",
+            source.feature
+        )));
+    }
 }
 
 pub(in crate::design_v11) fn state_revolve(

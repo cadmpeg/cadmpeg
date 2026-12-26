@@ -21,16 +21,18 @@ use std::collections::HashMap;
 /// the group and its first member are gone.
 fn run(operands: &[DesignFaceOperand], order: [u32; 2]) -> (LimitFaces, bool) {
     let native = PlanarProfileRef::Native(GROUP.into());
-    let (faces, settled, _, _) = run_from(native, operands, order);
+    let (faces, settled, _, _) = run_from(native, operands, order, false);
     (faces, settled)
 }
 
 /// As [`run`], for an Extrude that holds `profile`, with the profile and the
-/// operands that it leaves.
+/// operands that it leaves. With `second_group` the Extrude has a further profile
+/// group, which has no places.
 fn run_from(
     profile: PlanarProfileRef,
     operands: &[DesignFaceOperand],
     order: [u32; 2],
+    second_group: bool,
 ) -> (LimitFaces, bool, ProfileRef, Vec<DesignFaceOperand>) {
     let mut operands = operands.to_vec();
     let extrude = source_scope(EXTRUDE_RECORD, 2);
@@ -47,6 +49,13 @@ fn run_from(
     let mut group: DesignConstructionOperandGroup =
         json::from_value(operand_group_wire(GROUP, EXTRUDE_RECORD, &members)).unwrap();
     group.record_index = 100;
+    let mut groups = vec![group];
+    if second_group {
+        let mut other = groups[0].clone();
+        other.id = format!("{GROUP}2");
+        other.record_index = 200;
+        groups.push(other);
+    }
     let end = TravelEnd::Distance {
         length: 5.0,
         drafted: false,
@@ -84,7 +93,7 @@ fn run_from(
         )]),
         &Inputs {
             sketches: &[],
-            groups: &[group],
+            groups: &groups,
             places: &HashMap::new(),
             withdrawn: &Withdrawn::new(),
             naming_spaces: &[naming_space(20, TARGET, "a"), naming_space(30, OWN, "b")],
@@ -131,13 +140,21 @@ fn a_face_of_the_other_component_replaces_one_of_the_history_of_the_extrude() {
         operand.resolved_face_slots = vec![500];
         operand.resolved_active_face = None;
         let own = PlanarProfileRef::historical_faces(1, vec![500], vec![GROUP.into()]).unwrap();
-        let (faces, settled, profile, operands) = run_from(own.clone(), &[operand], order);
+        let (faces, settled, profile, operands) = run_from(own.clone(), &[operand], order, false);
         assert_eq!((faces.len(), settled), (usize::from(replaced), replaced));
         assert_eq!(operands[0].resolved_face_slots.is_empty(), replaced);
         let native = PlanarProfileRef::Native(GROUP.into());
         let expected = if replaced { native } else { own };
         assert_eq!(profile, ProfileRef::Planar(expected));
     }
+}
+
+#[test]
+fn a_profile_group_beside_another_one_stays_as_it_is() {
+    let native = PlanarProfileRef::Native(GROUP.into());
+    let (faces, settled, _, operands) = run_from(native, &[operand()], AUTHORED, true);
+    assert!(faces.is_empty() && !settled, "{faces:?}");
+    assert_eq!(operands, [operand()]);
 }
 
 #[test]

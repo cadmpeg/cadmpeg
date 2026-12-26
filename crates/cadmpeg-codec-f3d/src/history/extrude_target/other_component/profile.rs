@@ -9,7 +9,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{clear, selects_for, Inputs, LimitFaces};
-use crate::design::decode::operands::limit_places::LimitPlaces;
+use crate::design::decode::operands::limit_places::{selects_profile, LimitPlaces};
 use crate::design::extrusions::Extrusion;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history::brep_source::historical_brep_source;
@@ -78,8 +78,8 @@ pub(crate) fn bind(
     Ok(found)
 }
 
-/// The profile group of `extrusion` in `places`, where the profile is native or
-/// holds faces.
+/// The sole profile group of `extrusion`, where it is in `places` and the profile
+/// is native or holds faces.
 fn placed_group<'g, 'p>(
     extrusion: &Extrusion<'_>,
     places: &'p HashMap<String, LimitPlaces>,
@@ -96,11 +96,12 @@ fn placed_group<'g, 'p>(
         return None;
     }
     let scope = extrusion.scope;
-    sole(groups.iter().filter_map(|group| {
-        let held = group.scope_record_index == scope.record_index
-            && native_stream(&group.id) == native_stream(&scope.id);
-        Some((group, places.get(&group.id).filter(|_| held)?))
-    }))
+    let group = sole(groups.iter().filter(|group| {
+        group.scope_record_index == scope.record_index
+            && native_stream(&group.id) == native_stream(&scope.id)
+            && selects_profile(group)
+    }))?;
+    Some((group, places.get(&group.id)?))
 }
 
 /// Whether `message` holds `name`, and not as the start of a longer record
