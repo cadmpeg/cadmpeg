@@ -21,6 +21,7 @@ use super::rows::FeatureGeometryTable;
 use super::segment_rows::{SegmentRow, SegmentRows};
 
 mod section_frames;
+pub(crate) mod section_owners;
 mod table_header;
 
 use table_header::TableHeader;
@@ -6178,6 +6179,7 @@ fn definitions_in_ranges(
             None
         };
         previous_start = start;
+        let named_copy = section_frames::named_copy(payload, start, end, &cache);
         let mut parameter_frames = Vec::new();
         for &(needle, kind) in &[
             (
@@ -6200,7 +6202,11 @@ fn definitions_in_ranges(
                 )
                 .unwrap_or(end);
                 let body = payload[body_start..body_end].to_vec();
-                let owner = parameter_frame_owner(payload, field_offset, body_end);
+                let owner = if named_copy && kind == FeatureParameterFrameKind::Transform {
+                    FeatureParameterFrameOwner::PlacementRecord
+                } else {
+                    parameter_frame_owner(payload, field_offset, body_end)
+                };
                 let decoded_values = if kind == FeatureParameterFrameKind::LocalSystem
                     && owner == FeatureParameterFrameOwner::SectionLocation
                 {

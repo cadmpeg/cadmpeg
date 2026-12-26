@@ -120,8 +120,9 @@ fn candidate(
         return Ok(None);
     };
     if definition.parameter_frames.iter().any(|frame| {
-        frame.kind == FeatureParameterFrameKind::Transform
-            || frame.owner == FeatureParameterFrameOwner::PlacementRecord
+        frame.owner == FeatureParameterFrameOwner::PlacementRecord
+            && (frame.kind == FeatureParameterFrameKind::Transform
+                || frame.offset < definition.offset)
     }) {
         return Err("feature placement requires a copy-transform owner");
     }
@@ -199,7 +200,21 @@ pub(crate) fn reconcile(
         let Some(section) = definition.section_3d.as_ref() else {
             continue;
         };
-        match candidate(definition, definitions, sources, hidden) {
+        let owner = definition.identity.owner_feature_id();
+        let ambiguous = owner.is_some()
+            && definitions
+                .iter()
+                .filter(|other| {
+                    other.identity.owner_feature_id() == owner && other.section_3d.is_some()
+                })
+                .count()
+                > 1;
+        let outcome = if ambiguous {
+            Err("multiple section records claim the same feature")
+        } else {
+            candidate(definition, definitions, sources, hidden)
+        };
+        match outcome {
             Ok(None) => {
                 if !transforms.iter().any(|frame| {
                     frame.definition_id == definition.identity.id()

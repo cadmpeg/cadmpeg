@@ -86,8 +86,14 @@ fn stored_frame_replaces_derived_axes_but_refuses_competing_records() {
 
 #[test]
 fn stored_datum_frame_places_section_and_conflicting_location_refuses_it() {
-    let payload = b"feat_defs_50\0\xe0\x01feat_id\0\x32\xe0\x00gsec2d_ptr\0local_sys\0\xf9\x04\x03\x0f\x10\x10\x10\x10\x10\x10\x10\x0f\x10\x10\x10\xe0\x00end\0";
-    let datum = definitions(payload)
+    let payload = [
+        b"feat_defs_50\0\xe0\x01feat_id\0\x32\xe0\x00gsec2d_ptr\0local_sys\0\xf9\x04\x03"
+            .as_slice(),
+        IDENTITY,
+        b"\xe0\x00end\0",
+    ]
+    .concat();
+    let datum = definitions(&payload)
         .expect("datum fields")
         .pop()
         .expect("datum definition");
@@ -252,6 +258,9 @@ fn unrelated_local_system_and_feature_transform_cannot_supply_section_location()
         panic!("section field")
     };
     frame.kind = FeatureParameterFrameKind::Transform;
+    frame.owner = FeatureParameterFrameOwner::PlacementRecord;
+    sketch.offset = 1;
+    sketch.parameter_frames.first_mut().expect("frame").offset = 0;
     let mut transforms = Vec::new();
     let mut losses = Vec::new();
     reconcile(&mut transforms, &[sketch], &EMPTY, &[], &mut losses);
@@ -260,4 +269,77 @@ fn unrelated_local_system_and_feature_transform_cannot_supply_section_location()
         losses.first().map(|loss| &loss.code),
         Some(&CreoLossCode::SectionFrameUnresolved.kind())
     );
+}
+
+#[test]
+fn unrelated_feature_array_transforms_do_not_veto_a_section_location() {
+    let mut sketch = section(SHIFTED);
+    sketch.identity = crate::feature::definitions::DefinitionIdentity::Parsed {
+        schema_id: std::num::NonZeroU32::new(40),
+        owner_feature_id: Some(40),
+    };
+    sketch
+        .parameter_frames
+        .push(crate::feature::definitions::FeatureParameterFrame {
+            kind: FeatureParameterFrameKind::Transform,
+            owner: FeatureParameterFrameOwner::Other,
+            body: IDENTITY.to_vec(),
+            decoded_values: None,
+            offset: 50,
+        });
+    let mut transforms = Vec::new();
+    let mut losses = Vec::new();
+    reconcile(&mut transforms, &[sketch.clone()], &EMPTY, &[], &mut losses);
+    assert_eq!(
+        transforms.first().map(FeatureSectionTransform::origin),
+        Some([10.0, 0.0, 0.0])
+    );
+    assert!(losses.is_empty());
+    let mut duplicate = sketch.clone();
+    duplicate.section_3d.as_mut().expect("section").offset = 200;
+    reconcile(
+        &mut transforms,
+        &[sketch, duplicate],
+        &EMPTY,
+        &[],
+        &mut losses,
+    );
+    assert!(transforms.is_empty());
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code == CreoLossCode::SectionFrameUnresolved.kind()));
+}
+
+#[test]
+fn named_placement_array_and_section_location_have_separate_owners_at_decode_boundary() {
+    for (kind, placed) in [(1, true), (20, false)] {
+        let mut payload =
+            b"feat_defs_949\0\xe0\x00place_rec_ptr\0\xe3\xe0\x02local_sys\0\xf9\x04\x03".to_vec();
+        payload.extend_from_slice(IDENTITY);
+        payload.extend_from_slice(b"\xe0\x01own_ref_id\0\xf6\xe0\x01orient\0\x00\xe0\x00trf_arr\0\xf8\x01\xf7\x0b\xfb\xe3\xe0\x01type\0");
+        payload.push(kind);
+        payload
+            .extend_from_slice(b"\xe0\x01key\0\xf6\xe0\x01idx\0\x00\xe0\x02transf\0\xf9\x04\x03");
+        payload.extend_from_slice(IDENTITY);
+        payload.extend_from_slice(b"\xe0\x00plcm_revnum\0\xf2\xe1\xe0\x00gsec3d_ptr\0\xe3\xe0\x01plane_id\0\x08\xe0\x02local_sys\0\xf9\x04\x03");
+        payload.extend_from_slice(SHIFTED);
+        payload.extend_from_slice(b"\xe0\x00rigid_data\0\xe1");
+        let scan = container::scan_bytes_ok(build_prt("c", &[("ND:0:FeatDefs:0", payload)]));
+        assert_eq!(!scan.features.section_transforms.is_empty(), placed);
+        if placed {
+            assert_eq!(
+                scan.features
+                    .section_transforms
+                    .first()
+                    .map(FeatureSectionTransform::origin),
+                Some([10.0, 0.0, 0.0])
+            );
+        } else {
+            assert!(scan
+                .framing
+                .local_work_cap_losses
+                .iter()
+                .any(|loss| loss.code == CreoLossCode::SectionFrameUnresolved.kind()));
+        }
+    }
 }

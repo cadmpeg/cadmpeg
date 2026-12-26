@@ -1334,3 +1334,12 @@ loop, and complete sample paths supply loop chart polygons when start-vertex
 polygons are degenerate. Synthetic coverage checks the curve and both chart
 pcurves, refuses a mismatched sample and an incomplete chart path, and checks
 the NURBS two-edge classification.
+
+Section ownership and frame reconciliation:
+
+- Read datum-table references from bounded `AllFeatur` rows independently of
+  model-feature admission. Reconcile crossed single-section labels with a charged owner
+  assumption. Refuse competing section claims without selecting by generated
+  faces.
+- Keep named placement-array transforms separate from the section-location
+  field. An unrelated transform does not remove a complete section placement.

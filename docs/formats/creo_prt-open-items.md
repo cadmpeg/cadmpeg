@@ -896,8 +896,11 @@ section plane.
 **Note.** A complete section-location field is bounded by `rigid_data` or
 by the `entities_to_hide` array followed by `rigid_data`. Named and nameless
 compact section frames also admit the four positional successor fields.
-Feature placement and copy-transform frames still require their own owner
-join; they cannot replace the section-location record.
+Named placement-array transforms and the section-location field have separate
+owners. A complete array without a type-20 row does not refuse the section
+frame. Positional
+copied-feature transforms still require an enclosing owner and a complete
+motion join; an unresolved copy keeps the section unplaced.
 
 **Need.** Identify the enclosing record of each such frame before a consumer
 uses it.
@@ -1034,6 +1037,12 @@ retain native geometry instead of selecting a same-valued datum or class ID.
 **Question.** What complete boundary and root-schema grammar safely discovers every physical `AllFeatur` row before decoded feature-namespace admission, and bounds positional section definitions without extending an earlier owner through an omitted row?
 
 **Known.** The bounded class-916 rows with a shared sketch-plane identifier are separate records. In the pattern-member form, independent audit rows retain a pattern header and a chain of predecessor-linked members; each member has its own physical row header and positional section record. A shared datum identifier is therefore insufficient to group those records as alternative states. The current fixed-prefix probe and known-feature filter do not establish a general row grammar. A canonical row identifier, a model operation, and a stored section/schema identifier remain separate identities.
+
+**Note.** The bounded attribute-prefix form in §6 supplies datum-table rows
+before model-feature admission. The unique stored datum-table reference takes
+precedence over an omitted owner. A contradicted `feat_id / ref_model_info`
+owner uses the single-section assumption and charges `section.owner-inferred`.
+Competing section claims leave both frames unresolved.
 
 **Need.** A complete owned boundary/root grammar and positional section parser must preserve each row range independently of current-feature filtering. Repeated definitions within one genuine owner range, or unresolved `DEPDB_DATA` repeats, require their own selector evidence; first/last order and sketch-plane arithmetic supply none.
 

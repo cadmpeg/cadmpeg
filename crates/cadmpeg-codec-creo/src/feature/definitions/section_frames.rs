@@ -132,10 +132,7 @@ fn successors(bytes: &[u8], mut cursor: usize) -> Option<()> {
     if bytes.get(cursor) == Some(&psb::token::ENTITY_REF) {
         let (_, next) = psb::reference_id(bytes, cursor.checked_add(1)?).ok()?;
         cursor = next;
-        for _ in cursor..bytes.len() {
-            let Ok((_, next)) = psb::reference_id(bytes, cursor) else {
-                break;
-            };
+        while let Ok((_, next)) = psb::reference_id(bytes, cursor) {
             (next > cursor).then_some(())?;
             cursor = next;
         }
@@ -190,6 +187,69 @@ pub(super) fn unlabelled(
             })
         })
         .collect()
+}
+
+pub(super) fn named_copy(
+    payload: &[u8],
+    start: usize,
+    end: usize,
+    cache: &scalar::ScalarCache,
+) -> bool {
+    let Some(array) = find_bytes(payload, b"trf_arr\0", start, end) else {
+        return false;
+    };
+    let read = || {
+        let bytes = payload.get(array.checked_add(b"trf_arr\0".len())?..end)?;
+        let mut view = cadmpeg_core::decode::View::over_retained(bytes);
+        if matches!(view.unread().first(), Some(0xf1..=0xf3)) {
+            view.skip(1)?;
+        }
+        let header = psb::array_header(&mut view, psb::complete_compact)?;
+        if header.count == 0 {
+            return Some(false);
+        }
+        psb::expect(&mut view, &[0xe3])?;
+        for index in 0..header.count {
+            let named = view.unread().starts_with(b"\xe0\x01type\0");
+            if named {
+                psb::expect(&mut view, b"\xe0\x01type\0")?;
+            } else if index == 0 {
+                psb::expect(&mut view, &[psb::token::ENTITY_REF])?;
+                psb::complete_compact(&mut view)?;
+            }
+            let kind = psb::complete_compact(&mut view)?;
+            if kind == 20 {
+                return Some(true);
+            }
+            if index.checked_add(1)? == header.count {
+                return Some(false);
+            }
+            for label in [b"\xe0\x01key\0".as_slice(), b"\xe0\x01idx\0"] {
+                if named {
+                    psb::expect(&mut view, label)?;
+                }
+                if view.unread().first() == Some(&0xf6) {
+                    view.skip(1)?;
+                } else {
+                    psb::complete_compact(&mut view)?;
+                }
+            }
+            if named {
+                psb::expect(&mut view, b"\xe0\x02transf\0\xf9\x04\x03")?;
+            }
+            let length = scalar::decode_compact_plane_rotation_prefix(view.unread(), cache)
+                .or_else(|| scalar::decode_cylinder_rotation_prefix(view.unread(), cache))?
+                .1;
+            view.skip(length)?;
+            if index == 0 {
+                psb::expect(&mut view, &[0xf1, psb::token::ENTITY_REF])?;
+                psb::complete_compact(&mut view)?;
+            }
+            psb::expect(&mut view, &[0xe3])?;
+        }
+        None
+    };
+    read().unwrap_or(true)
 }
 
 #[cfg(test)]

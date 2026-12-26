@@ -4990,6 +4990,31 @@ An instantiated positional definition begins at
 is its owning modeling feature identifier. This boundary ends the preceding
 labelled template or positional instance.
 
+The `feat_id / ref_model_info` owner can contradict the datum-table references.
+The decoder assumes the unique datum-table owner when both features have
+linear or rotational single-section forms, the stated feature owns a different
+section's plane, and its table does not list this section's plane. This
+assumption charges `section.owner-inferred` only on the changed-owner path.
+A schema definition can start with a feature array:
+`[f1|f2|f3] f8 <count> f7 <array-class> fb e3`. Its first feature stores
+labelled `id`, null `symbol_key`, and `model_type = 2`, or the positional head
+`f7 <entry-class> <feature-id> f6 02`. This wrapper can contain a placement
+record of an enclosing feature and a section with a different datum-table owner. The decoder assumes the
+unique table owner for that section and charges the same code. The enclosing
+placement record alone does not identify the section owner.
+A shared datum does not select an owner. Generated faces can refuse an owner;
+they do not select between section definitions. Two sections that still claim
+one feature remain unplaced and charge `section.frame-unresolved`.
+
+Datum-table discovery uses physical rows independently of model-feature admission.
+An `AllFeatur` row
+starts at the section payload boundary or after `e3`, with a nonzero packed
+feature identifier, two through fifteen attribute bytes without `e3`, and
+`e3 f6 <root-class> e1`, where the root class is at least 911. The next such
+head bounds the row. A complete `dtm_id_tab` prototype establishes its array
+class for the stream. Positional datum tables use that class and its entry
+class plus one, including in rows outside the model-feature list.
+
 An unlabeled positional definition begins at `e3 S2D<digits> 00`. The next
 such boundary ends the instance. A uniquely keyed `ent_tab` selects the unique
 unclaimed feature whose nonempty class-200 source-entity identifier set exactly
@@ -5832,7 +5857,12 @@ section-location `local_sys` of `gsec2d_ptr` follows the section's
 `entities_to_hide` array between the two fields; it maps
 section coordinates into the model. When a definition contains exactly one
 complete section-location `local_sys`, its local z axis and origin define the
-section-plane equation. A placement-record frame or a frame of another owner
+section-plane equation. A `transf` field in the enclosing feature's placement
+array does not compete with the section-location field when the complete array
+states no type-20 copy row. An unread array or a type-20 row keeps the copy
+placement unresolved. A placement record nested inside the same
+schema record has its own owner and does not veto that section field.
+A placement-record frame or a frame of another owner
 does not define the section location, and it is not a substitute when the
 section-location frame is absent or incomplete. A zero-length local
 z axis does not define a plane. Three stored right-handed orthonormal axes and

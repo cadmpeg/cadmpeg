@@ -99,3 +99,24 @@ fn enclosing_feature_records_keep_their_placement_out_of_section_coordinates() {
         }
     }
 }
+
+#[test]
+fn named_placement_array_types_exclude_copies_only_when_all_row_types_are_read() {
+    let identity = b"\x0f\x18\xe5\x0f\x18\xe5\x0f\x18\xe5";
+    let head = b"trf_arr\0\xf2\xf8\x02\xf7\x0b\xfb\xe3\xe0\x01type\0\x01\xe0\x01key\0\xf6\xe0\x01idx\0\x00\xe0\x02transf\0\xf9\x04\x03";
+    for (kind, copied) in [(12, false), (20, true)] {
+        let mut bytes = [head.as_slice(), identity, b"\xf1\xf7\x20\xe3"].concat();
+        bytes.push(kind);
+        assert_eq!(
+            named_copy(&bytes, 0, bytes.len(), &scalar::ScalarCache::default()),
+            copied
+        );
+        bytes.pop();
+        assert!(named_copy(
+            &bytes,
+            0,
+            bytes.len(),
+            &scalar::ScalarCache::default()
+        ));
+    }
+}

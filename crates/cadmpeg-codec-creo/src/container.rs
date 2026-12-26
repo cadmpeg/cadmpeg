@@ -3234,7 +3234,21 @@ pub(crate) fn scan_bytes<'a>(
     let feature_choices = feature::rows::choices(&feature_rows)?;
     let feature_choice_fields = feature::rows::choice_fields(&feature_choices)?;
     let depdb_recipe_rows = depdb_recipe_rows(sections)?;
-    let feature_geometry_tables = feature_geometry_tables(&feature_rows, &depdb_recipe_rows)?;
+    let section_owner_rows = sections
+        .iter()
+        .filter(|section| section.section.name() == "AllFeatur")
+        .flat_map(|section| {
+            feature::rows::section_owner_rows(section.region, section.section.offset())
+        })
+        .collect::<Vec<_>>();
+    let mut feature_geometry_tables = feature_geometry_tables(&feature_rows, &depdb_recipe_rows)?;
+    for table in feature::rows::geometry_tables(&section_owner_rows)? {
+        if table.kind.datum_ids().is_some() {
+            feature_geometry_tables.retain(|existing| existing.offset != table.offset);
+            feature_geometry_tables.push(table);
+        }
+    }
+    feature_geometry_tables.sort_by_key(|table| table.offset);
     let feature_loop_history_entries =
         feature::rows::loop_history_entries(&feature_rows, &feature_geometry_tables)?;
     let feature_entity_tables = feature_entity_tables(sections, &feature_ids, &surface_rows)?;
@@ -3254,6 +3268,13 @@ pub(crate) fn scan_bytes<'a>(
         |_| true,
     )?;
     let (feature_definitions, raw_replay_definitions) = feature_definitions_and_replays(sections)?;
+    let feature_definitions = feature::definitions::section_owners::reconcile(
+        feature_definitions,
+        &raw_replay_definitions,
+        &feature_geometry_tables,
+        &section_owner_rows,
+        &mut local_work_cap_losses,
+    );
     let feature_definitions =
         feature::definitions::bind_definition_owners(feature_definitions, &feature_geometry_tables);
     let mut feature_definitions = feature::definitions::bind_trimmed_definition_owners(
