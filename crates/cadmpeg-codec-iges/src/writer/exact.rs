@@ -3,10 +3,10 @@
 
 use super::rational_support::{face_sides, v_periodic, winding, LoopSpan};
 use super::{
-    coedge_nurbs, edge_carrier, edge_span, effective_topology_tolerance, flatten_curve,
-    reverse_nurbs, solved_curve, topology_edge_explicit_tolerance, TopologyIndex,
+    coedge_nurbs, edge_carrier, edge_span, effective_topology_tolerance, reverse_nurbs,
+    topology_edge_explicit_tolerance, TopologyIndex,
 };
-use crate::entities::curve_conversion::{ANGULAR_TOLERANCE, TURN_ARCS};
+use crate::entities::curve_conversion::ANGULAR_TOLERANCE;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::parameter_line::ParameterLine;

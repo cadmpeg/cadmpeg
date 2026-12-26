@@ -1123,7 +1123,7 @@ fn append_free_edge(
     edge: &Edge,
     entities: &mut Vec<Entity>,
     consumed_curves: &mut BTreeSet<String>,
-    consumed_points: &mut BTreeSet<PointId>,
+    consumed_points: &mut BTreeSet<String>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let FreeEdge {
@@ -1176,7 +1176,7 @@ fn append_free_edge(
     let mut restated = vec![edge.id.as_str().to_owned()];
     for vertex in edge.vertices() {
         let point = vertex_point_id(index, vertex)?;
-        consumed_points.insert(point.clone());
+        consumed_points.insert(point.as_str().to_owned());
         restated.push(point.as_str().to_owned());
     }
     entities[curve_index].restates.extend(restated);
@@ -1908,12 +1908,12 @@ impl UsedTopology {
         Ok(coedge)
     }
 
-    fn checked_edge(
+    fn checked_edge<'a>(
         &mut self,
         ctx: &DecodeContext<'_>,
-        index: &TopologyIndex<'_>,
-        (face, surface): (&cadmpeg_ir::topology::Face, &Surface),
-        (coedge, edge): (&Coedge, &Edge),
+        index: &'a TopologyIndex<'a>,
+        (face, surface): (&cadmpeg_ir::topology::Face, &'a Surface),
+        (coedge, edge): (&'a Coedge, &Edge),
     ) -> Result<(), Unwritten> {
         let span = written_edge(ctx, index, edge, &mut self.vertices)?;
         let orientation = coedge_orientation(ctx, index, (face, surface), (coedge, edge), &span);
@@ -3718,17 +3718,10 @@ fn coedge_edge<'ir>(index: &TopologyIndex<'ir>, coedge: &Coedge) -> Result<&'ir 
 }
 
 /// The curve of `edge` and its solved geometry in the frame of the file.
-fn edge_carrier<'ir>(
+fn edge_carrier<'a, 'ir>(
     index: &TopologyIndex<'ir>,
-    edge: &'ir Edge,
-) -> Result<
-    (
-        &'ir CurveId,
-        &'ir cadmpeg_ir::geometry::Curve,
-        CurveGeometry,
-    ),
-    CodecError,
-> {
+    edge: &'a Edge,
+) -> Result<(&'a CurveId, &'ir cadmpeg_ir::geometry::Curve, CurveGeometry), CodecError> {
     let curve_id = edge.curve().ok_or_else(|| {
         CodecError::NotImplemented(format!(
             "IGES writer does not encode carrier-less edge {}",
@@ -4968,8 +4961,8 @@ fn validate_brep_pcurve_uses(
     uses: &[PcurveUse],
 ) -> Result<(), CodecError> {
     for pcurve_use in uses {
-        let pcurve = orientation.required(
-            &index.pcurves,
+        let pcurve = required(
+            &orientation.index.pcurves,
             "pcurve",
             &pcurve_use.pcurve,
             format_args!("B-rep {}", orientation.owner),
@@ -5120,11 +5113,11 @@ impl<'a> PcurveOrientationContext<'a, '_> {
     fn map(&self, uses: &[PcurveUse]) -> Result<Vec<(Point3, Point3)>, CodecError> {
         let mut mapped = Vec::new();
         for pcurve_use in uses {
-            let pcurve = self.required(
-                &index.pcurves,
+            let pcurve = required(
+                &self.index.pcurves,
                 "pcurve",
                 &pcurve_use.pcurve,
-                format_args!("{}", self.owner),
+                self.owner,
             )?;
             let range = pcurve.parameter_range().ok_or_else(|| {
                 CodecError::NotImplemented(format!(
@@ -5215,11 +5208,11 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         ordered_uses
             .into_iter()
             .map(|pcurve_use| {
-                let pcurve = self.required(
-                    &index.pcurves,
+                let pcurve = required(
+                    &self.index.pcurves,
                     "pcurve",
                     &pcurve_use.pcurve,
-                    format_args!("{}", self.owner),
+                    self.owner,
                 )?;
                 let entity = if takes_reversed_copy(chain, self.direction.written, pcurve_use) {
                     CarrierEntity::ReversedCopy

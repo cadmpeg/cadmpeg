@@ -10,7 +10,6 @@ use super::{
     reduced_constructions, rigid_placement, solved_curve, spline_pcurve,
     topology_edge_explicit_tolerance, PcurveOrientationContext, TopologyIndex, UseDirection,
 };
-use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::value_unwritable;
@@ -99,20 +98,26 @@ pub(super) fn placed_bodies<'ir>(
     ir: &'ir CadIr,
 ) -> Result<(Cow<'ir, CadIr>, Vec<LossNote>), Unwritten> {
     let separated = separated_bodies(ctx, ir)?;
-    let moved = placed_records(&separated.geometry, placed_transform);
-    if moved.is_empty() {
+    if separated
+        .geometry
+        .bodies
+        .iter()
+        .all(|body| placed_transform(body).is_none())
+    {
         return Ok((separated, Vec::new()));
     }
-    let (mut placed, source) = match separated {
-        Cow::Borrowed(ir) => (ir.clone(), Cow::Borrowed(ir)),
+    let source = match &separated {
+        Cow::Borrowed(ir) => Cow::Borrowed(*ir),
         Cow::Owned(separated) => {
             let mut source = CadIr::empty();
             source.tolerances = separated.tolerances;
             source.geometry = separated.geometry.clone();
-            (separated, Cow::Owned(source))
+            Cow::Owned(source)
         }
     };
     let ir = source.as_ref();
+    let moved = placed_records(&ir.geometry, placed_transform);
+    let mut placed = separated.into_owned();
     let moved_by = |id: &str| {
         moved
             .get(id)

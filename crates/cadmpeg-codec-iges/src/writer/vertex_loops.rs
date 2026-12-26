@@ -11,7 +11,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CoedgeId, LoopId, PcurveId, PointId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, ShellMember};
+use cadmpeg_ir::topology::{FaceLoops, LoopBoundary, LoopRing, PcurveUse, ShellMember};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -86,8 +86,10 @@ pub(super) fn pcurves_by_chart<'ir, C: PartialEq>(
                         continue;
                     }
                     None => {
-                        let taken =
-                            |id: &str| index.pcurves.contains_key(id) || added.contains_key(id);
+                        let taken = |id: &str| {
+                            index.pcurves.contains_key(id)
+                                || added.keys().any(|copy: &PcurveId| copy.as_str() == id)
+                        };
                         let Some(id) = copy_id(pcurve.id.as_str(), "chart", taken) else {
                             continue;
                         };
