@@ -168,7 +168,11 @@ pub(crate) fn rectangle_item(dialect: Dialect, low: [f64; 2], high: [f64; 2]) ->
 }
 
 pub(crate) fn circle_item(dialect: Dialect, center: [f64; 2], radius: f64) -> Vec<u8> {
-    curve_item(dialect, &[center, center], radius, &[1.0, -1.0], 0.0, &[3])
+    let code = match dialect {
+        Dialect::Modern => 1.0,
+        Dialect::Legacy => 0.0,
+    };
+    curve_item(dialect, &[center, center], radius, &[1.0, -1.0], code, &[3])
 }
 
 /// An object with its lead items and its second item list, each item a kind

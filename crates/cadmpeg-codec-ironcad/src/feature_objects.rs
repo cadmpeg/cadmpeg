@@ -2,16 +2,18 @@
 //! Feature objects of the `Shape Contents` stream and the `Shape Data` items
 //! that define them (`ironcad.md` §6.2).
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_ir::transform::Transform;
 
-use crate::layout::{shape_object_header as header, shape_object_item as item};
+use crate::layout::{shape_object_header as header, shape_object_item as item, sweep_ends as ends};
+use crate::legacy::AccessNode;
 use crate::parameter_table::ParameterTable;
 use crate::placement::{name_at, NAME_MARKER};
-use crate::sweep::{apart, Curve, Extent, Loop, Profile, Segment, Swept};
+use crate::sweep::{apart, Curve, End, Extent, Loop, Profile, Segment, Swept};
 
 const SIZE_ITEM: u16 = 1;
 const CURVE_ITEM: u16 = 3;
@@ -21,8 +23,6 @@ const PART_ITEM: u16 = 12;
 const EDGE_TREATMENT_ITEM: u16 = 13;
 const SWEEP_ITEM: u16 = 14;
 const MATRIX_ITEM: u16 = 20;
-const LIGHT_ITEM: u16 = 8;
-const CAMERA_ITEM: u16 = 49;
 
 const CURVE_TABLE: u32 = 4;
 const ANCHOR_TABLE: u32 = 5;
@@ -114,6 +114,8 @@ pub(crate) enum Shape {
         /// `None` where the shape stores no such size.
         sizes: [Option<f64>; 2],
     },
+    /// A part in the part. Its record holds the solid that its own shapes make.
+    Part,
     Other,
 }
 
@@ -121,6 +123,8 @@ pub(crate) enum Shape {
 pub(crate) struct FeatureObject {
     pub(crate) id: u32,
     pub(crate) name: String,
+    /// The shape of the same part whose record and definition this one repeats.
+    pub(crate) source: Option<u32>,
     pub(crate) record: Option<RecordKey>,
     pub(crate) shape: Shape,
     /// Maps the feature frame into the part frame, in millimetres.
@@ -326,29 +330,65 @@ pub(crate) fn modern_part(
     )
 }
 
-/// The feature objects of each legacy part, by part identifier. The features
-/// of a part are the objects between the part and the part, light, camera, or
-/// assembly before it, without their profiles.
-pub(crate) fn legacy_parts(
+/// The feature objects of the legacy part that `node` of the scene tree names.
+///
+/// The children of a node are the shapes of the part. Their objects come
+/// before the object of the part, each part in it directly after its own
+/// shapes. A part whose objects are not those of its node has no shapes here.
+pub(crate) fn legacy_part(
     objects: &[ObjectItems],
+    node: &AccessNode,
     data: &[u8],
     work: &WorkBudget,
-) -> Vec<(u32, Vec<FeatureObject>)> {
-    let mut parts = Vec::new();
-    let mut own = Vec::new();
-    for (at, object) in objects.iter().enumerate() {
-        let Some(id) = object.id.filter(|_| !object.has(CURVE_ITEM)) else {
+) -> Vec<FeatureObject> {
+    let own = objects
+        .iter()
+        .enumerate()
+        .filter(|(_, object)| object.id == Some(node.id) && object.has(PART_ITEM))
+        .find_map(|(at, _)| children(objects, at, node));
+    let Some((own, _)) = own else {
+        return Vec::new();
+    };
+    let mut shapes = features(own.into_iter(), objects, data, true, work);
+    let sources: HashMap<u32, u32> = node
+        .children
+        .iter()
+        .filter_map(|child| match child.copy_path[..] {
+            [part, source] if part == node.id => Some((child.id, source)),
+            _ => None,
+        })
+        .collect();
+    for shape in shapes.iter_mut().filter(|shape| shape.record.is_none()) {
+        shape.source = sources.get(&shape.id).copied();
+    }
+    shapes
+}
+
+/// The objects of the children of `node`, whose object is `at`, in stored
+/// order, and the first object that serves them.
+fn children(objects: &[ObjectItems], at: usize, node: &AccessNode) -> Option<(Vec<usize>, usize)> {
+    let mut left: HashMap<u32, &AccessNode> = node
+        .children
+        .iter()
+        .map(|child| (child.id, child))
+        .collect();
+    (left.len() == node.children.len()).then_some(())?;
+    let mut own = Vec::with_capacity(left.len());
+    let mut next = at;
+    while !left.is_empty() {
+        next = next.checked_sub(1)?;
+        let object = &objects[next];
+        if object.has(CURVE_ITEM) {
             continue;
-        };
+        }
+        let child = left.remove(&object.id?)?;
+        own.push(next);
         if object.has(PART_ITEM) {
-            parts.push((id, features(own.drain(..), objects, data, true, work)));
-        } else if object.has(LIGHT_ITEM) || object.has(CAMERA_ITEM) || !object.has(ANCHOR_ITEM) {
-            own.clear();
-        } else {
-            own.push(at);
+            next = children(objects, next, child)?.1;
         }
     }
-    parts
+    own.reverse();
+    Some((own, next))
 }
 
 fn features(
@@ -388,8 +428,9 @@ fn feature(
     legacy: bool,
 ) -> FeatureObject {
     let sweep = object.all(SWEEP_ITEM, data).next();
+    let part = object.all(PART_ITEM, data).next();
     let record = if legacy {
-        sweep.and_then(|bytes| {
+        sweep.or(part).and_then(|bytes| {
             let words = [View::u32_le_at(bytes, 0)?, View::u32_le_at(bytes, 4)?];
             (words == [1, 1])
                 .then(|| View::u32_le_at(bytes, 8))
@@ -401,15 +442,16 @@ fn feature(
         Some(RecordKey::End(object.end))
     };
     let shape = if let Some(bytes) = sweep {
-        sweep_shape(bytes, profile, data)
+        sweep_shape(bytes, profile, data, legacy)
     } else if object.has(EDGE_TREATMENT_ITEM) {
         edge_treatment(object, data)
     } else {
-        None
+        part.map(|_| Shape::Part)
     };
     FeatureObject {
         id,
         name: object.name.clone(),
+        source: None,
         record,
         shape: shape.unwrap_or(Shape::Other),
         placement: placement(object, data),
@@ -427,6 +469,9 @@ fn edge_treatment(object: &ObjectItems, data: &[u8]) -> Option<Shape> {
 
 const REMOVES: u32 = 1;
 const TURN: u32 = 37;
+/// The angle from the profile normal to the sides, negative where the sides
+/// lean to the material.
+const DRAFT: u32 = 47;
 const AHEAD: u32 = 55;
 const BEHIND: u32 = 56;
 
@@ -434,10 +479,16 @@ const BEHIND: u32 = 56;
 /// that the swept shapes of this section hold.
 const CONSTANT: [(u32, i32); 3] = [(62, 3), (75, 1), (78, 2)];
 
-const FULL_TURN_TOLERANCE: f64 = 1.0e-12;
+/// The kind of an end that goes through the part.
+const THROUGH_ALL: u32 = 1;
 
-fn sweep_shape(bytes: &[u8], profile: Option<&ObjectItems>, data: &[u8]) -> Option<Shape> {
-    let table = sweep_table(bytes)?;
+fn sweep_shape(
+    bytes: &[u8],
+    profile: Option<&ObjectItems>,
+    data: &[u8],
+    legacy: bool,
+) -> Option<Shape> {
+    let (table, rest) = sweep_table(bytes)?;
     let revolved = match (table.is_set(TURN), table.is_set(AHEAD)) {
         (true, false) => true,
         (false, true) => false,
@@ -445,7 +496,7 @@ fn sweep_shape(bytes: &[u8], profile: Option<&ObjectItems>, data: &[u8]) -> Opti
     };
     let swept = || {
         let known = table.set().all(|index| {
-            [REMOVES, TURN, AHEAD, BEHIND].contains(&index)
+            [REMOVES, TURN, DRAFT, AHEAD, BEHIND].contains(&index)
                 || CONSTANT
                     .iter()
                     .any(|&(slot, value)| slot == index && table.integer(slot) == Some(value))
@@ -456,18 +507,22 @@ fn sweep_shape(bytes: &[u8], profile: Option<&ObjectItems>, data: &[u8]) -> Opti
             Some(_) => return None,
         };
         let extent = if revolved {
-            let turn = table.real(TURN)?;
-            ((turn - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE && !table.is_set(BEHIND))
-                .then_some(Extent::FullTurn)?
+            let turn = table.real(TURN).filter(|_| !table.is_set(BEHIND))?;
+            (!table.is_set(DRAFT)).then_some(Extent::Turn(turn))?
         } else {
+            let end = |kind: usize, slot: u32| match View::u32_le_at(rest, kind)? {
+                THROUGH_ALL => Some(End::ThroughAll),
+                _ => Some(End::At(table.real(slot)? * M_TO_MM)),
+            };
             Extent::Length {
-                behind: table.real(BEHIND)? * M_TO_MM,
-                ahead: table.real(AHEAD)? * M_TO_MM,
+                behind: end(ends::BEHIND, BEHIND)?,
+                ahead: end(ends::AHEAD, AHEAD)?,
             }
         };
         known.then_some(Swept {
-            profile: self::profile(profile?, data)?,
+            profile: self::profile(profile?, data, legacy)?,
             extent,
+            draft: -table.real(DRAFT).unwrap_or(0.0),
             removes,
         })
     };
@@ -477,27 +532,29 @@ fn sweep_shape(bytes: &[u8], profile: Option<&ObjectItems>, data: &[u8]) -> Opti
     })
 }
 
-/// The sweep table of an item. A topology block of no stored length precedes
-/// it, so the table is the first position that reads as one.
-fn sweep_table(bytes: &[u8]) -> Option<ParameterTable> {
+/// The sweep table of an item, and the bytes after it. A topology block of no
+/// stored length precedes it, so the table is the first position that reads as
+/// one.
+fn sweep_table(bytes: &[u8]) -> Option<(ParameterTable, &[u8])> {
     let mut at = 0;
     while let Some(found) = find_from(bytes, &[0xff, 0xff, 0xff], at) {
         at = found + 1;
-        let table = found
-            .checked_sub(1)
-            .and_then(|start| ParameterTable::read(&bytes[start..]));
-        if let Some((table, _)) = table.filter(|(table, _)| table.kind == SWEEP_TABLE) {
-            return Some(table);
+        let read = found.checked_sub(1).and_then(|start| {
+            let (table, end) = ParameterTable::read(&bytes[start..])?;
+            Some((table, &bytes[start + end..]))
+        });
+        if let Some(read) = read.filter(|(table, _)| table.kind == SWEEP_TABLE) {
+            return Some(read);
         }
     }
     None
 }
 
-fn profile(object: &ObjectItems, data: &[u8]) -> Option<Profile> {
+fn profile(object: &ObjectItems, data: &[u8], legacy: bool) -> Option<Profile> {
     let table = object.table(PLACEMENT_ITEM, PLACEMENT_TABLE, FRAME_PREFIX, data)?;
     let mut curves = Vec::new();
     for bytes in object.all(CURVE_ITEM, data) {
-        curves.push(curve(bytes)?);
+        curves.push(curve(bytes, legacy)?);
     }
     (object.has(SIZE_ITEM)).then_some(())?;
     Some(Profile {
@@ -520,14 +577,18 @@ const CURVE_CODE: u32 = 10;
 const LINE_EDGE: u32 = 0;
 const ARC_EDGE: u32 = 1;
 const CIRCLE_EDGE: u32 = 3;
+const CORNER_EDGE: u32 = 7;
 
 /// The distance up to which two stored points are the same.
 const COINCIDENT_MM: f64 = 1.0e-9;
 
 /// Codes of the first point of a construction line.
 const CONSTRUCTION_CODES: [f64; 2] = [2.0, 4.0];
+/// The code of the centre of a construction circle in a legacy scene. The
+/// points of a modern profile have the same code.
+const CONSTRUCTION_CIRCLE: f64 = 1.0;
 
-fn curve(bytes: &[u8]) -> Option<Curve> {
+fn curve(bytes: &[u8], legacy: bool) -> Option<Curve> {
     let (table, end) = ParameterTable::read(bytes.get(CURVE_PREFIX..)?)?;
     if table.kind != CURVE_TABLE {
         return None;
@@ -557,23 +618,28 @@ fn curve(bytes: &[u8]) -> Option<Curve> {
             Curve::Circle {
                 center,
                 radius: apart(to_circle, [0.0; 2]),
+                construction: legacy && *codes.first()? == CONSTRUCTION_CIRCLE,
             },
         );
     }
     if CONSTRUCTION_CODES.contains(codes.first()?) {
-        let distinct = apart(points[0], points[1]) > COINCIDENT_MM;
-        return (count == 1 && first_edge == LINE_EDGE && distinct).then_some(
+        (count == 1 && first_edge == LINE_EDGE).then_some(())?;
+        return Some(if apart(points[0], points[1]) > COINCIDENT_MM {
             Curve::Construction {
                 points: [points[0], points[1]],
-            },
-        );
+            }
+        } else {
+            Curve::Chain(Loop {
+                segments: Vec::new(),
+            })
+        });
     }
-    if first_edge != LINE_EDGE && first_edge != ARC_EDGE {
+    if ![LINE_EDGE, ARC_EDGE, CORNER_EDGE].contains(&first_edge) {
         return None;
     }
     let bulge = match table.reals(CURVE_BULGE) {
         Some(bulge) => bulge,
-        None if first_edge == LINE_EDGE => vec![0.0; x.len()],
+        None if first_edge != ARC_EDGE => vec![0.0; x.len()],
         None => return None,
     };
     let edges = points
@@ -599,16 +665,25 @@ struct Edge {
     radius: f64,
 }
 
+impl Edge {
+    fn is_empty(&self) -> bool {
+        apart(self.segment.start, self.segment.end) <= COINCIDENT_MM
+    }
+}
+
 /// The segments of a chain of stored edges.
 ///
 /// An edge whose ends coincide is no curve. Where it stores a radius, it
-/// rounds the corner between the lines before and after it.
-fn rounded(edges: Vec<Edge>) -> Option<Vec<Segment>> {
+/// rounds the corner between the lines before and after it. The first line of a
+/// closed chain comes after its last one.
+fn rounded(mut edges: Vec<Edge>) -> Option<Vec<Segment>> {
+    let leading = edges.iter().take_while(|edge| edge.is_empty()).count();
+    edges.rotate_left(leading);
     let mut segments: Vec<Segment> = Vec::with_capacity(edges.len());
     let mut corner = None;
-    for Edge { segment, radius } in edges {
-        let empty = apart(segment.start, segment.end) <= COINCIDENT_MM;
-        match (empty, radius == 0.0) {
+    for edge in edges {
+        let Edge { segment, radius } = edge;
+        match (edge.is_empty(), radius == 0.0) {
             (true, true) => {}
             (true, false) if corner.is_none() => corner = Some(radius),
             (false, true) => {
@@ -622,7 +697,16 @@ fn rounded(edges: Vec<Edge>) -> Option<Vec<Segment>> {
             _ => return None,
         }
     }
-    corner.is_none().then_some(segments)
+    if let Some(radius) = corner {
+        let [first, .., last] = &mut segments[..] else {
+            return None;
+        };
+        (apart(last.end, first.start) <= COINCIDENT_MM).then_some(())?;
+        let [before, arc, after] = last.rounded(*first, radius)?;
+        (*first, *last) = (after, before);
+        segments.push(arc);
+    }
+    Some(segments)
 }
 
 /// The map from the feature frame into the part frame: the placement after the
