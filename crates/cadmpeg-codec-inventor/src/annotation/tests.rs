@@ -745,6 +745,52 @@ fn plain_hole_note_transfers_its_diameter_deviations() {
     assert!(close(lower.get(), -0.2) && close(upper.get(), 0.0));
 }
 
+#[test]
+fn plain_hole_note_structured_prefix_avoids_assumed_parameter_scan() {
+    // Unaligned view of four `-1.0_f32` bytes (`00 00 80 bf`) shifted by 3
+    // bytes yields `bf 00 00 80` (`qref(0xbe)`). Place a PARAMETER record at
+    // ordinal `0xbe` so the raw scanner would see an earlier candidate run.
+    const ALIAS_PARAM_AT: u32 = 0xbe;
+    let mut prefix = Vec::new();
+    for word in [0_u32, 2, 1, 0x027f_0ef6, 0, 0] {
+        push_u32(&mut prefix, word);
+    }
+    push_u32(&mut prefix, qref(STYLE_AT));
+    push_lp_utf16(&mut prefix, "\\Q");
+    push_u32(&mut prefix, 0);
+    push_u32(&mut prefix, 0);
+    prefix.push(0);
+    push_reference_list(&mut prefix, &[]);
+    push_u32(&mut prefix, 2);
+    prefix.extend_from_slice(&0.5_f32.to_le_bytes());
+    for _ in 0..4 {
+        prefix.extend_from_slice(&(-1.0_f32).to_le_bytes());
+    }
+    for _ in 0..4 {
+        push_u32(&mut prefix, 0);
+    }
+    prefix.push(0);
+
+    let mut fixture = hole_fixture(PLAIN_FLAGS, "\\F2;n\\F1;<HDIA> THRU");
+    fixture.put(ALIAS_PARAM_AT, PARAMETER, Vec::new()).put(
+        VALUE_AT,
+        HOLE_VALUE,
+        hole_value_after(&prefix, PLAIN_FLAGS, "\\F2;n\\F1;<HDIA> THRU"),
+    );
+    let (annotations, outcome) = run(&fixture, OWNER_AT);
+    assert!(!has_note(
+        &outcome,
+        InventorLossCode::PmiHoleParametersAssumed
+    ));
+    let dimension = dimension_of(&annotations[0]);
+    let Some(DimensionTolerance::Deviations(Deviations { lower, upper })) =
+        dimension.tolerance.as_ref()
+    else {
+        panic!("deviation tolerance");
+    };
+    assert!(close(lower.get(), -0.2) && close(upper.get(), 0.0));
+}
+
 const FEATURE_AT: u32 = 50;
 const FEATURE_LABEL_AT: u32 = 51;
 const PARAMETER_TABLE_AT: u32 = 52;

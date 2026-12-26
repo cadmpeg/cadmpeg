@@ -35,8 +35,8 @@ fn record(slot: i64, revision: i64, targets: &[i64]) -> Record {
     }
 }
 
-fn identities(records: Option<&[&Record]>) -> Option<Vec<Identity>> {
-    records.map(|records| records.iter().copied().map(Identity::of).collect())
+fn identities<R: AsRef<Record>>(records: Option<&[R]>) -> Option<Vec<Identity>> {
+    records.map(|records| records.iter().map(|r| Identity::of(r.as_ref())).collect())
 }
 
 struct Sequence(u64);

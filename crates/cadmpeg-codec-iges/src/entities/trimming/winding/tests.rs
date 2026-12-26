@@ -14,8 +14,8 @@ use crate::test_support::with_service_context;
 
 use super::{
     closed_parameter_area, pcurve_extremes, strip_windings, support_oriented_area, support_turn,
-    turn_of, winding_from_area, BoundaryWinding, Extremes, SignedArea, Turn, Turning,
-    BOUNDARY_AREA_DEGENERATE_FRACTION, PARAMETER_RING_CLOSURE_FRACTION,
+    turn_of, unwrap_periodic_parameter_image, winding_from_area, BoundaryWinding, Extremes,
+    SignedArea, Turn, Turning, BOUNDARY_AREA_DEGENERATE_FRACTION, PARAMETER_RING_CLOSURE_FRACTION,
 };
 
 const SQUARE: [[f64; 2]; 5] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]];
@@ -253,6 +253,24 @@ fn seam_split_hole_from_its_upper_edge() -> Vec<[f64; 2]> {
 #[test]
 fn a_boundary_split_at_the_seam_does_not_turn() {
     assert!(turn_of(&seam_split_hole_from_its_upper_edge(), 0, TAU).is_none());
+}
+
+#[test]
+fn periodic_seam_jump_in_parameter_image_unwraps_to_closed_area() {
+    let unwrapped =
+        unwrap_periodic_parameter_image(&seam_split_hole_from_its_upper_edge(), [Some(TAU), None])
+            .expect("seam-split loop unwraps across periodic axis");
+    let area = closed_parameter_area(&unwrapped, [Some(TAU), None])
+        .expect("unwrapped seam-split loop closes");
+    assert!(
+        (area.twice - 0.8).abs() < 1.0e-9,
+        "expected twice signed area 0.8 for CCW [-0.2,0.2]x[1,2], got {}",
+        area.twice
+    );
+    // Smooth turning loop has no integer-period discontinuity -> does not unwrap.
+    assert!(
+        unwrap_periodic_parameter_image(&turning_line(0, 2.0, 1.0), [Some(TAU), None]).is_none()
+    );
 }
 
 fn degree_one(vertices: &[[f64; 2]], parameters: &[f64]) -> (PcurveGeometry, [f64; 2]) {

@@ -1331,12 +1331,21 @@ and bit `0x80` of byte 11 is clear, bits `0x05` of byte 11 select horizontal
 Each unread profile member is counted by class and reason in
 `sketch.relations-unread`. Because all profiles of a `CLSID_JProfileSet` with
 equal frames share one sketch (§5.1), relations between sibling profiles of
-one set project as ordinary constraints in that sketch. A member whose operand
-is not a stated curve of the same sketch (including topology proxy operands
-and relations across separate sketches), or whose selector, axis mode or
-reference direction is outside the settled values, stays unread. A member
-whose layout and operands parse but whose stored value or geometry disagrees
-with the saved sketch state is reported by class and reason in
+one set project as ordinary constraints in that sketch. A
+`CLSID_JMTopologyProxy` referencing a `ReferencePlaneObject` stores header
+`C8 04 93 48 00` at offset `16` (or offset `20` when bit 31 of the `u32` flags
+at offset `8` is set) and duplicated `0x10 0x80000000` source-plane slot
+headers at `len - 176` and `len - 148`. When the referenced plane is a
+principal plane or an earlier listed datum plane perpendicular to the sketch
+plane, its intersection line resolves to `Operand::Frame(XAxis / YAxis)` when
+coincident with a sketch axis and to `Operand::Model` otherwise, projecting
+geometrically verified `CLSID_JColinear2d`, `CLSID_JPointOn2d`,
+`CLSID_JTangent2d`, and linear `CLSID_JDim` relations. Any other member whose
+operand is not a stated curve of the same sketch (including other topology
+proxy operands and relations across separate sketches), or whose selector,
+axis mode or reference direction is outside the settled values, stays unread.
+A member whose layout and operands parse but whose stored value or geometry
+disagrees with the saved sketch state is reported by class and reason in
 `sketch.relation-disagrees`.
 
 ## 6. Feature extents
@@ -2350,11 +2359,19 @@ normal within `1e-6`, and records the display width and height in millimetres
 as `solidedge:plane-width` and `solidedge:plane-height` in `source_settings`.
 
 In the offset-441 layout, selector `11` with a first parent, no second parent,
-and a finite offset parameter records `parallel-offset` in
-`solidedge:plane-construction-method`; selector `12` with a first parent, no
-third parent, and a finite angle parameter (modulo half-turn) records `angle`.
-The parameter, side, and mode scalars stay in `solidedge:plane-construction-value`,
-`solidedge:plane-construction-side`, and `solidedge:plane-construction-option`.
+no third parent, a finite offset parameter, and side `1` or `2` records
+`parallel-offset` in `solidedge:plane-construction-method`; selector `12` with
+a first parent, no third parent, and a finite angle parameter (modulo
+half-turn) records `angle`. The parameter, side, and mode scalars stay in
+`solidedge:plane-construction-value`, `solidedge:plane-construction-side`, and
+`solidedge:plane-construction-option`. For selector `11`, when the first parent
+is an unlisted principal coordinate plane or an earlier listed
+`ReferencePlaneObject` datum feature, the child normal is parallel to the
+parent normal within `1e-6`, and the signed distance from the parent plane
+along the parent normal equals `+value` (side `2`) or `-value` (side `1`)
+within `1e-3` mm, the decoder emits a typed `Relation::Offset` construction
+input (adding `PostStep::Flip` when the stored child normal opposes the
+neutral reference normal) and omits `feature.plane-construction-assumed`.
 
 A listed `CLSID_JMCoordinateSystem` object stores the counted ASCII name
 `JMCoordinateSystemAssocFunction\0` at offset 204 (ending at 236). Relative to
@@ -2755,18 +2772,33 @@ and direction use the local coordinates of the referenced document. The sign
 of the stored direction does not state whether the two placed axes of a
 relation are aligned or opposed.
 
-For an active planar relation between two placed occurrences without free-offset
-flag bit `0x4`, the transformed planes are parallel with normal sense matching
-flag bit `0x2`, and their signed distance `(p2 - p1) · n1` along the first
-plane's normal equals the stored offset; the decoder emits a `Coincident` joint
-with `Alignment::Opposed` or `Alignment::Aligned` and `offset` set when the
-offset is non-zero. Planar relations with flag bit `0x4` (free offset) remain
-native records only. For an active zero-offset 56-byte or 64-byte axial
-relation between two placed occurrences, the transformed axes are collinear;
-the decoder emits a `Concentric` joint without an alignment sense. Each typed
-joint retains its native `assembly_relations` record. The relation list
-states no history, so the joints are the members of one unordered group. Each
-joint states that it is not suppressed.
+A `JAsmRefPlane` pick object stores `u32` `0x4101` at offset 8, a `u32`
+UTF-16LE code-unit count `n` at offset 12, and `n` UTF-16LE code units of the
+plane name without a NUL terminator. Immediately after the name follow the
+8-byte header `01 19 00 07 00 00 00 0E` (surface tag `14`), three `f64`
+coordinates of a point on the plane in metres, three `f64` components of the
+unit normal, and three `f64` components of an orthogonal unit local X-axis.
+When the occurrence reference is zero, the plane lies in the assembly frame;
+principal planes resolve to `PickTarget::Principal` (with `PostStep::Flip`
+when the stored normal opposes the neutral principal normal). A `JAsmRefPlane`
+whose plane geometry does not match this layout charges
+`assembly.ref-plane-pick-assumed`.
+
+For an active planar relation without free-offset flag bit `0x4` where at least
+one operand is a placed occurrence and any zero-reference operand carries a
+readable `JAsmRefPlane`, the transformed planes are parallel with normal sense
+matching flag bit `0x2`, and their signed distance `(p2 - p1) · n1` along the
+first plane's normal equals the stored offset; the decoder emits a `Coincident`
+joint with `Alignment::Opposed` or `Alignment::Aligned` and `offset` set when
+the offset is non-zero. Planar relations with flag bit `0x4` (free offset)
+remain native records only. For an active 56-byte or 64-byte axial relation
+between two placed occurrences, the transformed axes are parallel: a zero
+offset with collinear axes emits a `Concentric` joint without an alignment
+sense, and a positive parallel-axis offset matching the perpendicular distance
+between the placed axes emits a `Distance` joint. Each typed joint retains its
+native `assembly_relations` record. The relation list states no history, so the
+joints are the members of one unordered group. Each joint states that it is not
+suppressed.
 
 An object of class `CLSID_JAsmPlanarConstraint` or `JAsmPlanarConstraint` is 52 bytes long and continues:
 
@@ -4380,7 +4412,10 @@ option of the rule and adds `sheet-metal.relief-unstated`.
 
 The bend method selects the variable that sets the flat length of a bend:
 method `0` the neutral factor, method `1` the bend deduction and method `2`
-the bend allowance. The three variables keep their values under every
+the bend allowance. In neutral-factor-only tables that store records `4` to
+`10` without bend deduction (`11`), bend allowance (`12`), or bend method
+(`13`), the neutral factor (`8`) supplies the rule's `KFactor` bend allowance.
+The three variables keep their values under every
 method. The bend method and the three values do not depend on a flange angle
 or the material thickness. The referenced object of the bend method stores the
 UTF-16 text `0=Neutral Factor; 1=Bend Deduction; 2=Bend Allowance`.
