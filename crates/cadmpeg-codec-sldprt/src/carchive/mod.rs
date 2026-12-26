@@ -86,6 +86,8 @@ pub(crate) struct Walk {
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
     pub(crate) displayed: Vec<(usize, Option<f64>)>,
     pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
+    /// The features that stand in place in the object of another feature, by where they end.
+    pub(crate) nested_features: Vec<reader::NestedFeature>,
     pub(crate) extensions: Vec<reader::WalkedExtension>,
     pub(crate) curve_contacts: Vec<reader::WalkedCurveContact>,
     pub(crate) loft_merges: Vec<(String, u32)>,
@@ -420,6 +422,7 @@ fn read<'b>(
         mesh_sources: r.mesh_sources,
         displayed: r.displayed,
         feature_children: r.feature_children,
+        nested_features: r.nested_features,
         extensions: r.extensions,
         curve_contacts: r.curve_contacts,
         loft_merges: r.loft_merges,

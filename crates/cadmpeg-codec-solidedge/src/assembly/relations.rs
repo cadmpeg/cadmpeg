@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    AxisValue, Construction, PlaneValue, Relation as ConstructionRelation,
+    AxisValue, Construction, PlaneValue, PostStep, Relation as ConstructionRelation,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
@@ -165,6 +165,45 @@ fn stored_unit(direction: [f64; 3]) -> Option<UnitVector3> {
         .flatten()
 }
 
+/// Header tag and plane-geometry marker inside a `JAsmRefPlane` object (§9.7).
+const ASM_REF_PLANE_TAG: u32 = 0x4101;
+const ASM_REF_PLANE_NAME_UNITS_MAX: usize = 256;
+const ASM_REF_PLANE_HEADER: [u8; 8] = [0x01, 0x19, 0x00, 0x07, 0x00, 0x00, 0x00, 0x0E];
+/// Byte width of the point, normal, and x-axis block following [`ASM_REF_PLANE_HEADER`].
+const ASM_REF_PLANE_FRAME_LEN: usize = 72;
+
+fn asm_ref_plane_pick(bytes: &[u8]) -> Option<PlaneRecord> {
+    if View::u32_le_at(bytes, 8)? != ASM_REF_PLANE_TAG {
+        return None;
+    }
+    let name_units = usize::try_from(View::u32_le_at(bytes, 12)?).ok()?;
+    if name_units > ASM_REF_PLANE_NAME_UNITS_MAX {
+        return None;
+    }
+    let header_at = 16usize.checked_add(name_units.checked_mul(2)?)?;
+    if bytes.get(header_at..header_at.checked_add(ASM_REF_PLANE_HEADER.len())?)?
+        != ASM_REF_PLANE_HEADER
+    {
+        return None;
+    }
+    let frame_at = header_at.checked_add(ASM_REF_PLANE_HEADER.len())?;
+    if bytes.len() < frame_at.checked_add(ASM_REF_PLANE_FRAME_LEN)? {
+        return None;
+    }
+    let point = vec3_at(bytes, frame_at)?;
+    let normal = vec3_at(bytes, frame_at + 24)?;
+    let x_axis = vec3_at(bytes, frame_at + 48)?;
+    let n_unit = stored_unit(normal)?;
+    let x_unit = stored_unit(x_axis)?;
+    if n_unit.as_raw().dot(*x_unit.as_raw()).abs() > EPS_UNIT_VEC {
+        return None;
+    }
+    Some(PlaneRecord {
+        point: point.map(|value| value * MM_PER_M),
+        normal,
+    })
+}
+
 fn plane_pick(bytes: &[u8]) -> Option<PlaneRecord> {
     if bytes.len() < assembly_plane_pick::LEN
         || View::u16_le_at(bytes, assembly_plane_pick::MARKER)? != assembly_plane_pick::MARKER_VALUE
@@ -199,12 +238,17 @@ enum TypedRelation {
     Planar {
         opposed: bool,
         offset_mm: Option<f64>,
-        occurrences: [OccurrenceId; 2],
+        occurrences: [Option<OccurrenceId>; 2],
         planes: [LocalPick; 2],
     },
     Axial {
         occurrences: [OccurrenceId; 2],
         axes: [LocalPick; 2],
+    },
+    AxialDistance {
+        occurrences: [OccurrenceId; 2],
+        axes: [LocalPick; 2],
+        distance_mm: f64,
     },
 }
 
@@ -221,12 +265,12 @@ enum UntypedReason {
 }
 
 fn pick_selection(
-    occurrence: OccurrenceId,
+    occurrence: Option<OccurrenceId>,
     origin: FinitePoint3,
     direction: UnitVector3,
 ) -> OrderedSelection {
     let pick = Picked {
-        context: Some(PickContext::Occurrence([occurrence].into_iter().collect())),
+        context: occurrence.map(|occ| PickContext::Occurrence([occ].into_iter().collect())),
         witness: Some(Witness {
             point: Some(origin),
             direction: Some(direction),
@@ -235,6 +279,44 @@ fn pick_selection(
         ..Picked::new(PickTarget::Native { within: None })
     };
     OrderedSelection::one(Anchor::Current, pick)
+}
+
+fn plane_connector(
+    occurrence: Option<OccurrenceId>,
+    origin: FinitePoint3,
+    normal: UnitVector3,
+) -> JointConnector {
+    let resolved = PlaneValue {
+        origin,
+        normal,
+        x_axis: ReferenceRule::SOLID_EDGE_PLANE.direction(normal),
+    };
+    if occurrence.is_none() {
+        if let Some((entity, flipped)) = crate::reference_planes::principal_plane_of(&resolved) {
+            let mut construction = Construction::on_pick(
+                Some(ConstructionRelation::Coincident),
+                OrderedSelection::one(
+                    Anchor::Current,
+                    Picked::new(PickTarget::Principal {
+                        entity,
+                        container: None,
+                    }),
+                ),
+                Some(resolved),
+            );
+            if flipped {
+                construction
+                    .after
+                    .push(PostStep::Flip(Dimension::Literal(true)));
+            }
+            return JointConnector::Plane(construction);
+        }
+    }
+    JointConnector::Plane(Construction::on_pick(
+        Some(ConstructionRelation::Coincident),
+        pick_selection(occurrence, origin, normal),
+        Some(resolved),
+    ))
 }
 
 fn joint_id(object: u32) -> FeatureId {
@@ -254,15 +336,7 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
         } => {
             let mut connectors = Vec::with_capacity(2);
             for (occurrence, &(origin, normal)) in occurrences.iter().zip(planes) {
-                connectors.push(JointConnector::Plane(Construction::on_pick(
-                    Some(ConstructionRelation::Coincident),
-                    pick_selection(occurrence.clone(), origin, normal),
-                    Some(PlaneValue {
-                        origin,
-                        normal,
-                        x_axis: ReferenceRule::SOLID_EDGE_PLANE.direction(normal),
-                    }),
-                )));
+                connectors.push(plane_connector(occurrence.clone(), origin, normal));
             }
             let [first, second] = connectors
                 .try_into()
@@ -290,7 +364,7 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
             for (occurrence, &(origin, direction)) in occurrences.iter().zip(axes) {
                 connectors.push(JointConnector::Axis(Construction::on_pick(
                     Some(ConstructionRelation::Coincident),
-                    pick_selection(occurrence.clone(), origin, direction),
+                    pick_selection(Some(occurrence.clone()), origin, direction),
                     Some(AxisValue { origin, direction }),
                 )));
             }
@@ -305,6 +379,37 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
                 source_settings: BTreeMap::new(),
             })
         }
+        TypedRelation::AxialDistance {
+            occurrences,
+            axes,
+            distance_mm,
+        } => {
+            let mut connectors = Vec::with_capacity(2);
+            for (occurrence, &(origin, direction)) in occurrences.iter().zip(axes) {
+                connectors.push(JointConnector::Axis(Construction::on_pick(
+                    Some(ConstructionRelation::Coincident),
+                    pick_selection(Some(occurrence.clone()), origin, direction),
+                    Some(AxisValue { origin, direction }),
+                )));
+            }
+            let [first, second] = connectors
+                .try_into()
+                .map_err(|_| CodecError::malformed("expected two axial connectors"))?;
+            let distance = Dimension::Literal(
+                Length::new(*distance_mm)
+                    .ok_or_else(|| CodecError::malformed("non-finite axial distance"))?,
+            );
+            Ok(Joint {
+                connectors: [first, second],
+                kind: JointKind::Distance {
+                    distance: Some(distance),
+                    limits: None,
+                },
+                alignment: None,
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })
+        }
     }
 }
 
@@ -313,6 +418,9 @@ fn placed_pick(
     operand: &OperandRecord,
     (point, direction): LocalPick,
 ) -> Result<(Point3, UnitVector3), &'static str> {
+    if operand.reference == 0 && operand.occurrence.is_none() {
+        return Ok((point.get(), direction));
+    }
     let transform = placements
         .get(&operand.reference)
         .and_then(|placed| placed.transform.as_ref().ok().copied())
@@ -335,9 +443,14 @@ fn verify_planar(
     let [first, second] = operands else {
         return Err("operand count is not two");
     };
-    let (Some(occ1), Some(occ2)) = (&first.occurrence, &second.occurrence) else {
+    if first.occurrence.is_none() && second.occurrence.is_none() {
         return Err("missing occurrence");
-    };
+    }
+    for op in [first, second] {
+        if op.occurrence.is_none() && op.reference != 0 {
+            return Err("missing occurrence");
+        }
+    }
     let (Some(p1), Some(p2)) = (&first.plane, &second.plane) else {
         return Err("unreadable plane pick");
     };
@@ -368,7 +481,7 @@ fn verify_planar(
     Ok(TypedRelation::Planar {
         opposed,
         offset_mm: typed_offset,
-        occurrences: [occ1.clone(), occ2.clone()],
+        occurrences: [first.occurrence.clone(), second.occurrence.clone()],
         planes,
     })
 }
@@ -377,6 +490,7 @@ fn verify_axial(
     cluster: &Cluster<'_>,
     placements: &Placements,
     operands: &[OperandRecord],
+    offset_mm: f64,
 ) -> Result<TypedRelation, &'static str> {
     let [first, second] = operands else {
         return Err("operand count is not two");
@@ -396,13 +510,24 @@ fn verify_axial(
     let placed2 = placed_pick(placements, second, axes[1])?;
     let (_, distance) =
         parallel::lines(placed1, placed2, EPS_PARALLEL_SINE).ok_or("non-parallel axes")?;
-    if distance > EPS_COINCIDENT_MM {
-        return Err("non-collinear axes");
+    if offset_mm.abs() <= EPS_ZERO_OFFSET_MM {
+        if distance > EPS_COINCIDENT_MM {
+            return Err("non-collinear axes");
+        }
+        Ok(TypedRelation::Axial {
+            occurrences: [occ1.clone(), occ2.clone()],
+            axes,
+        })
+    } else {
+        if (distance - offset_mm).abs() > EPS_COINCIDENT_MM {
+            return Err("axial offset mismatch");
+        }
+        Ok(TypedRelation::AxialDistance {
+            occurrences: [occ1.clone(), occ2.clone()],
+            axes,
+            distance_mm: offset_mm,
+        })
     }
-    Ok(TypedRelation::Axial {
-        occurrences: [occ1.clone(), occ2.clone()],
-        axes,
-    })
 }
 
 /// One relation as the native arena states it.
@@ -702,9 +827,13 @@ fn pair(
         make_operand(second, second_pick)?,
     ];
     for (operand, id) in operands.iter_mut().zip([first_pick, second_pick]) {
-        operand.plane = cluster
-            .object(id)
-            .and_then(|object| plane_pick(object.bytes));
+        operand.plane = cluster.object(id).and_then(|object| {
+            if same_class(types.class_name(object.form, object.flags), REF_PLANE_CLASS) {
+                asm_ref_plane_pick(object.bytes)
+            } else {
+                plane_pick(object.bytes)
+            }
+        });
     }
     Ok(operands)
 }
@@ -897,7 +1026,11 @@ fn placement(
             record.dimension = Some(word(bytes, assembly_planar::DIMENSION)?);
             if record.suppressed == Some(true) {
                 untyped_reason = Some(UntypedReason::Suppressed);
-            } else if record.operands.iter().any(|op| op.reference == 0) {
+            } else if record
+                .operands
+                .iter()
+                .any(|op| op.reference == 0 && op.plane.is_none())
+            {
                 untyped_reason = Some(UntypedReason::RefPlane);
             } else if record.suppressed.is_none() {
                 untyped_reason = Some(UntypedReason::UnknownState);
@@ -952,10 +1085,10 @@ fn placement(
                 untyped_reason = Some(UntypedReason::RefPlane);
             } else if record.suppressed.is_none() {
                 untyped_reason = Some(UntypedReason::UnknownState);
-            } else if offset_mm.abs() > EPS_ZERO_OFFSET_MM {
+            } else if offset_mm < -EPS_ZERO_OFFSET_MM {
                 untyped_reason = Some(UntypedReason::NonZeroOffset);
             } else {
-                match verify_axial(cluster, placements, &record.operands) {
+                match verify_axial(cluster, placements, &record.operands, offset_mm) {
                     Ok(verified) => typed = Some(verified),
                     Err(reason) => untyped_reason = Some(UntypedReason::VerificationFailed(reason)),
                 }
@@ -1130,12 +1263,16 @@ pub(super) fn project(
         match read_relation(cluster, types, placements, id) {
             Ok(relation) => {
                 for operand in &relation.record.operands {
-                    if let Some(object) = operand.pick.and_then(|id| cluster.object(id)) {
-                        if same_class(types.class_name(object.form, object.flags), REF_PLANE_CLASS)
-                        {
-                            losses.push(SolidEdgeLossCode::AssemblyRefPlanePickAssumed.note(
-                                "JAsmRefPlane is read as a reference-plane pick; a zero occurrence reference selects the assembly frame; plane geometry is unread",
-                            ));
+                    if operand.plane.is_none() {
+                        if let Some(object) = operand.pick.and_then(|id| cluster.object(id)) {
+                            if same_class(
+                                types.class_name(object.form, object.flags),
+                                REF_PLANE_CLASS,
+                            ) {
+                                losses.push(SolidEdgeLossCode::AssemblyRefPlanePickAssumed.note(
+                                    "JAsmRefPlane is read as a reference-plane pick; a zero occurrence reference selects the assembly frame; plane geometry is unread",
+                                ));
+                            }
                         }
                     }
                 }

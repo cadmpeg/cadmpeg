@@ -14,6 +14,7 @@ use cadmpeg_ir::scalar::Length;
 
 use super::super::current_members::curve_ends;
 use super::dimensions::SavedGeometry;
+use super::origin_proxy;
 use super::{
     aligned_to_x, constraint_id, constraint_id_indexed, point_position, MemberOutcome, PointKind,
     RelationCtx,
@@ -171,6 +172,69 @@ fn project_pair(
     };
     if first == second {
         return Ok(MemberOutcome::Unread("self-referencing pair"));
+    }
+    let (has_first, has_second) = (
+        rctx.sketch.curves.contains_key(&first),
+        rctx.sketch.curves.contains_key(&second),
+    );
+    if has_first ^ has_second && matches!(kind, PairKind::Collinear | PairKind::Tangent) {
+        let (curve_member, proxy_member, proxy_first) = if has_first {
+            (first, second, false)
+        } else {
+            (second, first, true)
+        };
+        if let Some(line) = origin_proxy::resolve_ref_plane_line(
+            rctx.cluster,
+            rctx.types,
+            rctx.listed_index,
+            rctx.sketch.owner_object,
+            &rctx.sketch.frame,
+            proxy_member,
+        ) {
+            if let Some((curve_id, curve)) = rctx.sketch.curves.get(&curve_member) {
+                let fits = match (kind, curve) {
+                    (PairKind::Collinear, PlanarCurve::Line { start, end }) => {
+                        let (a, b) = (start.get(), end.get());
+                        line.signed_distance((a.u, a.v)).abs() <= EPS_OFFSET_MM
+                            && line.signed_distance((b.u, b.v)).abs() <= EPS_OFFSET_MM
+                    }
+                    (
+                        PairKind::Tangent,
+                        PlanarCurve::Circle { center, radius }
+                        | PlanarCurve::Arc { center, radius, .. },
+                    ) => {
+                        let c = center.get();
+                        (line.signed_distance((c.u, c.v)).abs() - radius.get()).abs() <= EPS_TAN_MM
+                    }
+                    _ => false,
+                };
+                if fits {
+                    let curve_op = Operand::Entity(curve_id.clone());
+                    let (a, b) = if proxy_first {
+                        (line.operand, curve_op)
+                    } else {
+                        (curve_op, line.operand)
+                    };
+                    let relation = match kind {
+                        PairKind::Collinear => Some(SketchRelation::Collinear { a, b }),
+                        PairKind::Tangent => Some(SketchRelation::Tangent {
+                            a,
+                            b,
+                            contact: None,
+                        }),
+                        _ => None,
+                    };
+                    if let Some(relation) = relation {
+                        rctx.emit(
+                            constraint_id(rctx.source_profile, object.id),
+                            "project Solid Edge sketch pair constraint",
+                            relation,
+                        )?;
+                        return Ok(MemberOutcome::Emitted);
+                    }
+                }
+            }
+        }
     }
     let (Some((id_a, ca)), Some((id_b, cb))) = (
         rctx.sketch.curves.get(&first),
