@@ -66,7 +66,6 @@ const DIST_SQ_BOUNDARY_SLACK_FACTOR: f64 = 1.0e-11;
 const AABB_MARGIN_FLOOR: f64 = 1.0e-15;
 pub(super) const AREA_AGREEMENT: f64 = 1e-3;
 pub(super) const PARALLEL_CAP: f64 = 1e-9;
-const STRAIGHT_CARRIER: f64 = 1e-9;
 pub(super) const SIDE_OFFSET: f64 = 4.0;
 
 const CURVE_SAMPLES: u32 = 64;
@@ -1888,10 +1887,8 @@ fn edge_piece(
             let off_line = |point: Point3| {
                 point.vector_from(axis.origin).cross(direction).norm() / direction.norm()
             };
-            if direction.cross(chord).norm() <= STRAIGHT_CARRIER * direction.norm() * chord.norm()
-                && off_line(from) <= tolerance
-                && off_line(to) <= tolerance
-            {
+            let along_line = chord.dot(direction).abs() / direction.norm();
+            if along_line > tolerance && off_line(from) <= tolerance && off_line(to) <= tolerance {
                 return match interior {
                     Some(point) if point_chord_distance(point, (start, end)) > tolerance => None,
                     _ => Some((PlanarSegment::Line { start, end }, None)),
