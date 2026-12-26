@@ -126,7 +126,6 @@ mod measured_geometry;
 mod merged_history_rows;
 mod mesh_current_bodies;
 mod modeling_history_slice;
-mod module_layering;
 mod occurrence_appearances;
 mod optional_payloads;
 mod patch_session;
