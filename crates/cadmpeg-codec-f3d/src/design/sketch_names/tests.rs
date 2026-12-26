@@ -74,6 +74,13 @@ fn exact_scope_copies_composed_feature_name_and_charges_one_loss() {
         losses[0].code,
         F3dLossCode::SketchNameComposedFromFeatureOrdinal.kind()
     );
+    let placement = placement(20, Some(10));
+    for id in [
+        neutral_sketch_id(&placement).as_str().to_owned(),
+        neutral_spatial_sketch_id(&placement).as_str().to_owned(),
+    ] {
+        assert!(losses[0].message.contains(&id));
+    }
     assert_eq!(result, (Some("Sketch1".into()), Some("Sketch1".into())));
 }
 
