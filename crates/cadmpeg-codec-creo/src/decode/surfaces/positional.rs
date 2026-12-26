@@ -161,7 +161,8 @@ pub(in super::super) fn transfer_positional_tori(
             continue;
         }
         let inline_non_plane = record.has_inline_non_plane_envelope()
-            || record.has_inline_non_plane_local_system_suffix(ctx)?;
+            || record.has_inline_non_plane_local_system_suffix(ctx)?
+            || crate::surface::revolution::complete_rows::is_complete(record);
         if row.kind == crate::surface::SurfaceKind::TorusOrSphere
             && schema_classes.get(row.feature_id) == Some(SchemaClass::Round)
             && !constant_round_feature_ids.contains(&row.feature_id)

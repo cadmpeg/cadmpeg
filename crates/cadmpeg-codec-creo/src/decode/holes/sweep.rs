@@ -243,11 +243,7 @@ pub(in crate::decode) fn compact_simple_hole_geometry<'a>(
         entry_surface_id: None,
         cylinder_rows,
         extent: NonZeroLength::from(length),
-        geometry: CylinderSurface::new(
-            frame.frame().finite_origin(),
-            frame.frame().orthonormal_frame(),
-            frame.radius(),
-        ),
+        geometry: frame.carrier(),
     })
 }
 

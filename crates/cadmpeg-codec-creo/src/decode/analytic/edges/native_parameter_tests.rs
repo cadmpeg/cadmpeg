@@ -1,6 +1,7 @@
 use crate::decode::analytic::edges::{
-    full_periodic_conic_edge_parameter_range, full_periodic_nurbs_edge_parameter_range,
-    line_edge_parameter_range, nonperiodic_conic_parameter, nonperiodic_nurbs_edge_parameters,
+    direct_line_edge_carrier, full_periodic_conic_edge_parameter_range,
+    full_periodic_nurbs_edge_parameter_range, line_edge_parameter_range,
+    nonperiodic_conic_parameter, nonperiodic_nurbs_edge_parameters,
     orient_nonperiodic_conic_edge_carrier, orient_nonperiodic_nurbs_edge_carrier,
     orient_periodic_conic_edge_carrier, orient_periodic_conic_edge_carrier_within,
     periodic_conic_edge_parameter_range, periodic_conic_edge_parameter_range_containing,
@@ -744,4 +745,33 @@ fn orients_reversed_nonperiodic_nurbs_edges_within_stored_sample_tolerance() {
         .expect("refuse mismatched quadratic NURBS"),
         None
     );
+}
+
+#[test]
+fn a_line_off_its_edge_vertices_still_runs_from_start_to_end() {
+    let along_x = || {
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                Point3::new(1.0, 2.0, 3.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("line"),
+        ))
+    };
+    // The start lies 2e-5 off the line: no parameter range is exact.
+    let backward = [[7.0, 2.00002, 3.0], [-3.0, 2.0, 3.0]];
+    let forward = [backward[1], backward[0]];
+    for (points, direction) in [(backward, -1.0), (forward, 1.0)] {
+        let mut line = along_x();
+        assert_eq!(line_edge_parameter_range(&mut line, points), None);
+        direct_line_edge_carrier(&mut line, points);
+        let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) = &line else {
+            panic!("line carrier changed family");
+        };
+        assert_eq!(line.origin().get(), Point3::new(1.0, 2.0, 3.0));
+        assert_eq!(
+            *line.direction().as_raw(),
+            Vector3::new(direction, 0.0, 0.0)
+        );
+    }
 }

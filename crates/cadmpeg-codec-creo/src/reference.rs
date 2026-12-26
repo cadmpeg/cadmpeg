@@ -773,7 +773,9 @@ pub(crate) fn named_conics(payload: &[u8]) -> Vec<ReferenceConic> {
             continue;
         };
         let local_opener = local_label + CONIC_FIELD_HEADERS[9].len();
-        if payload.get(local_opener..local_opener + 3) != Some(&[0xf9, 0x04, 0x03]) {
+        if payload.get(local_opener..local_opener + 3)
+            != Some(&crate::psb::token::LOCAL_SYSTEM_PREFIX)
+        {
             search = block_end.max(fields_start);
             continue;
         }

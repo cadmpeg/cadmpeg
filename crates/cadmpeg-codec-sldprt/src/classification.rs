@@ -274,6 +274,7 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moMirrorPattern_c" | "moMirrorSolid_c" => NativeClassKind::MirrorPattern,
         "moAPattern_c" => NativeClassKind::Operation(FeatureClass::Pattern),
         "moSketchPattern_c" => NativeClassKind::Operation(FeatureClass::Pattern),
+        "moTablePattern_c" => NativeClassKind::Operation(FeatureClass::Pattern),
         "moMoldShutOffSrf_c" => NativeClassKind::Operation(FeatureClass::FilledSurface),
         "moCompositeCurve_c" => NativeClassKind::Operation(FeatureClass::CompositeCurve),
         "moCombineBodies_c" => NativeClassKind::Combine,

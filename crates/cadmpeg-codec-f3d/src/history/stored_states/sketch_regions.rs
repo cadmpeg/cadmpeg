@@ -778,6 +778,7 @@ impl<K: Ord + Copy> SketchRegionState<K> {
     }
 
     /// The sketch-region bodies, in id order.
+    #[cfg(test)]
     pub(crate) fn bodies(&self) -> impl Iterator<Item = &BodyId> {
         self.bodies_graph().classified.iter()
     }

@@ -21,6 +21,19 @@ pub(crate) fn placement_matrix(
     }
 }
 
+/// The frame an object's own `Placement` or `LinkPlacement` stores, and `None`
+/// where the property is transient and has no saved value. Only a caller that
+/// restores the position from elsewhere reads it; every other placement
+/// property needs its value, which [`placement_matrix`] checks.
+pub(crate) fn own_placement_matrix(
+    property: &PropertyRecord,
+) -> Result<Option<FiniteFrame>, CodecError> {
+    if property.type_name == "App::PropertyPlacement" && property.is_transient() {
+        return Ok(None);
+    }
+    placement_matrix(property)
+}
+
 #[derive(Clone, Copy)]
 enum PlacementIssue {
     RuntimeType,

@@ -19,6 +19,7 @@ mod cut_list_material;
 mod detail_folder;
 pub(crate) mod dimension;
 mod direction_face;
+pub(crate) mod draft;
 pub(crate) mod extrusion_block;
 mod fillet_tail;
 mod framed_end;
@@ -38,6 +39,7 @@ mod sketched_bend;
 pub(crate) mod split_line;
 pub(crate) mod surface_extension;
 mod sweep_options;
+pub(crate) mod table_pattern;
 mod thread;
 
 /// Version preference for the named-object header (DR-1245).
@@ -1197,7 +1199,7 @@ mod tests;
 
 use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
-    bad, MarkOwner, ParameterRecord, Ptr, RadiusForm, Reader, Res, Stop, ThreadValues,
+    bad, MarkOwner, MeshSource, ParameterRecord, Ptr, RadiusForm, Reader, Res, Stop, ThreadValues,
     TurnReference, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
@@ -3605,7 +3607,7 @@ fn selector_after_zeros(r: &mut Reader<'_>) -> Res<()> {
 /// and a little-endian u16 count.
 const SCOPE_BODIES_LEAD: usize = 14;
 
-const BODY_SELECTOR_IDS: u32 = 4096;
+pub(super) const BODY_SELECTOR_IDS: u32 = 4096;
 
 const THREAD_EDGE_REACH: usize = 200;
 
@@ -9413,6 +9415,7 @@ pub(crate) fn meshbody(r: &mut Reader<'_>) -> Res<V> {
     r.expect_zeros(4, "mesh body u32 0")?;
     n.set("extent", list(extent));
     n.set("index", V::from(index));
+    note_imported_mesh(r, &n);
     Ok(n)
 }
 
@@ -9424,5 +9427,15 @@ pub(crate) fn meshcontainer(r: &mut Reader<'_>) -> Res<V> {
     let count = r.u32()?;
     n.set("extent", list(extent));
     n.set("count", V::from(count));
+    note_imported_mesh(r, &n);
     Ok(n)
+}
+
+/// Keep that the mesh of the feature `head` comes from the import itself: its object names no
+/// other mesh.
+fn note_imported_mesh(r: &mut Reader<'_>, head: &V) {
+    let number = head.get("oid").as_int();
+    if let Some(number) = number.and_then(|number| u32::try_from(number).ok()) {
+        r.mesh_sources.push((number, MeshSource::Held));
+    }
 }

@@ -670,6 +670,9 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let nonvisible_parameters = UniqueById::new(&scan.surfaces.nonvisible_parameters, |record| {
+        record.surface_id
+    });
     for (rows, namespace) in [
         (&scan.surfaces.rows, LegacySurfaceNamespace::Visible),
         (
@@ -686,15 +689,38 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
             if source_carriers.holds_surface(&id) {
                 continue;
             }
-
+            let stored_cylinder = (!namespace.is_visible()
+                && row.kind == crate::surface::SurfaceKind::Cylinder)
+                .then(|| {
+                    nonvisible_parameters
+                        .get(row.id)?
+                        .positional_cylinder_frame()
+                })
+                .flatten()
+                .filter(|frame| frame.parameter_bounds().is_some());
+            let (geometry, tag) = if let Some(frame) = stored_cylinder {
+                (
+                    SolvedSurfaceGeometry::Cylinder(frame.carrier()),
+                    "stored_nonvisible_cylinder",
+                )
+            } else {
+                (
+                    SolvedSurfaceGeometry::Unknown {
+                        record: geometry_section_record(scan, row.offset)?,
+                    },
+                    if namespace.is_visible() {
+                        "unresolved_visible_surface_carrier"
+                    } else {
+                        "unresolved_nonvisible_surface_carrier"
+                    },
+                )
+            };
             source_carriers.admit_row_surface(
                 ctx,
                 ir,
                 annotations,
                 id,
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                    record: geometry_section_record(scan, row.offset)?,
-                }),
+                SurfaceGeometry::Solved(geometry),
                 CarrierRecord {
                     section: if namespace.is_visible() {
                         "VisibGeom"
@@ -702,11 +728,7 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
                         "NovisGeom"
                     },
                     offset: row.offset,
-                    tag: if namespace.is_visible() {
-                        "unresolved_visible_surface_carrier"
-                    } else {
-                        "unresolved_nonvisible_surface_carrier"
-                    },
+                    tag,
                     object: format_args!("{}{}", namespace.source_prefix(), row.id),
                 },
             )?;

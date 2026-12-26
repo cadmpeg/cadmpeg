@@ -26,7 +26,7 @@ pub use engine::{
     AsmIncrementalEngine, AsmPagedArenas, AsmRewindCheckpoint, AsmStepError, AsmStepInput,
     AsmStepOutput, WaveExecutionOutput, WaveStepInput, WaveStepResult,
 };
-pub use paged::PagedArena;
+pub use paged::{PagedArena, SlotDiffEntry, SlotPagedMap};
 pub use types::{
     AdditiveTraceTotals, ArenaDirtyKeys, ArenaKind, AsmSlotChange, AsmStepPlan, DirtyEditManifest,
     InputSource, OrderKey, SlotRecord, StepPlan, SubphaseId, WholeDecodeReason,
