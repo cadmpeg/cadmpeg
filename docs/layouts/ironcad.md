@@ -43,81 +43,6 @@ Parsed by:
 | 46 | 4 | `colours_used` | `u32` | little | spec | \| 46 \| 4 \| `colours_used` \| `0`. \| · value `0` |
 | 50 | 4 | `colours_important` | `u32` | little | spec | \| 50 \| 4 \| `colours_important` \| |
 
-## `property_set_stream_header`
-
-Spec §1.4 · layout: byte offsets · size: 28 B
-
-Parsed by:
-- `crates/cadmpeg-codec-ironcad/src/document_properties.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `byte_order` | `u16` | little | spec | \| 0 \| 2 \| `byte_order` \| `FFFE`. \| · value `65534` |
-| 2 | 2 | `version` | `u16` | little | spec | \| 2 \| 2 \| `version` \| |
-| 4 | 4 | `system_identifier` | `u32` | little | spec | \| 4 \| 4 \| `system_identifier` \| |
-| 8 | 16 | `clsid` | `bytes[16]` | little | spec | \| 8 \| 16 \| `clsid` \| |
-| 24 | 4 | `section_count` | `u32` | little | spec | \| 24 \| 4 \| `section_count` \| |
-
-## `property_set_section_entry`
-
-Spec §1.4 · layout: byte offsets · size: 20 B
-
-Parsed by:
-- `crates/cadmpeg-codec-ironcad/src/document_properties.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 16 | `fmtid` | `bytes[16]` | little | spec | the 16-byte format identifier (FMTID) of the |
-| 16 | 4 | `section_offset` | `u32` | little | spec | then the `u32` offset of the section from the start of the stream |
-
-## `property_set_section_header`
-
-Spec §1.4 · layout: byte offsets · size: 8 B
-
-Parsed by:
-- `crates/cadmpeg-codec-ironcad/src/document_properties.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `size` | `u32` | little | spec | its `u32` byte size |
-| 4 | 4 | `property_count` | `u32` | little | spec | its `u32` property count |
-
-## `property_set_property_entry`
-
-Spec §1.4 · layout: byte offsets · size: 8 B
-
-Parsed by:
-- `crates/cadmpeg-codec-ironcad/src/document_properties.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `property_id` | `u32` | little | spec | the `u32` property identifier, then the `u32` offset of the value |
-| 4 | 4 | `value_offset` | `u32` | little | spec | the `u32` offset of the value from the start of the section |
-
-## `property_set_value_header`
-
-Spec §1.4 · layout: byte offsets · size: 4 B
-
-Parsed by:
-- `crates/cadmpeg-codec-ironcad/src/document_properties.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `type` | `u16` | little | spec | its `u16` type |
-| 2 | 2 | `padding` | `bytes[2]` | little | spec | two padding bytes |
-
-## `property_set_dictionary_entry`
-
-Spec §1.4 · layout: byte offsets · size: 8 B
-
-Parsed by:
-- `crates/cadmpeg-codec-ironcad/src/document_properties.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `property_id` | `u32` | little | spec | the `u32` property identifier and the `u32` name length |
-| 4 | 4 | `name_length` | `u32` | little | spec | the `u32` name length in code units |
-
 ## `frame_header`
 
 Spec §2 · layout: byte offsets · size: 20 B
@@ -128,7 +53,7 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `magic` | `u32` | little | spec | \| 0 \| 4 \| `magic` \| `0x3de3de00`. \| · value `1038343680` |
-| 4 | 4 | `block_size` | `u32` | little | spec | \| 4 \| 4 \| `block_size` \| `0x40000`. · value `262144` |
+| 4 | 4 | `block_size` | `u32` | little | spec | \| 4 \| 4 \| `block_size` \| `0x40000` or `0x10000`. |
 | 8 | 8 | `payload_length` | `u64` | little | spec | \| 8 \| 8 \| `payload_length` \| |
 | 16 | 4 | `compressed_length` | `u32` | little | spec | \| 16 \| 4 \| `compressed_length` \| |
 
@@ -204,6 +129,7 @@ Spec §6 · layout: byte offsets · size: 20 B
 
 Parsed by:
 - `crates/cadmpeg-codec-ironcad/src/shape_contents.rs`
+- `crates/cadmpeg-codec-ironcad/src/feature_objects.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -218,6 +144,7 @@ Spec §6 · layout: byte offsets · size: 56 B
 
 Parsed by:
 - `crates/cadmpeg-codec-ironcad/src/shape_contents.rs`
+- `crates/cadmpeg-codec-ironcad/src/feature_objects.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -227,14 +154,31 @@ Parsed by:
 | 14 | 2 | `count` | `u16` | little | spec | \| 14 \| 2 \| `count` \| `1`. \| · value `1` |
 | 16 | 8 | `reserved` | `u64` | little | spec | \| 16 \| 8 \| `reserved` \| `0`. \| |
 | 24 | 8 | `data_offset` | `u64` | little | spec | \| 24 \| 8 \| `data_offset` \| |
-| 32 | 4 | `size_tag` | `u32` | little | spec | \| 32 \| 4 \| `size_tag` \| `16`. \| |
+| 32 | 4 | `size_tag` | `u32` | little | spec | \| 32 \| 4 \| `size_tag` \| `16` where the item data lie in `Shape Data` |
 | 36 | 4 | `data_size` | `u32` | little | spec | \| 36 \| 4 \| `data_size` \| |
 | 40 | 4 | `object_version` | `u32` | little | spec | \| 40 \| 4 \| `object_version` \| |
 | 44 | 8 | `object_end` | `u64` | little | spec | \| 44 \| 8 \| `object_end` \| |
 | 52 | 4 | `trailer` | `u32` | little | spec | \| 52 \| 4 \| `trailer` \| `0`. \| |
+
+## `parameter_table_header`
+
+Spec §6.2 · layout: byte offsets · size: 24 B
+
+Parsed by:
+- `crates/cadmpeg-codec-ironcad/src/parameter_table.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `marker` | `i32` | little | spec | \| 0 \| 4 \| `marker` \| `i32` `-4`. \| |
+| 4 | 4 | `length` | `u32` | little | spec | \| 4 \| 4 \| `length` \| Byte count of the table after this field. \| |
+| 8 | 4 | `version` | `u32` | little | spec | \| 8 \| 4 \| `version` \| Table version. \| |
+| 12 | 4 | `table` | `u32` | little | spec | \| 12 \| 4 \| `table` \| Table number. \| |
+| 16 | 4 | `reserved` | `u32` | little | spec | \| 16 \| 4 \| `reserved` \| `0`. \| |
+| 20 | 4 | `slot_count` | `u32` | little | spec | \| 20 \| 4 \| `slot_count` \| Count of the slots that follow. \| |
 
 ## Not tabulated
 
 | Area | Spec | Reason |
 | ---- | ---- | ------ |
 | Parasolid kernel prologue | §3.1 | A lead byte, then a u16-length description and a u32-length schema token (parasolid.md §9); every later offset depends on those lengths. |
+| Parameter table slots | §6.2 | A slot holds a variable count of formulas with texts before its value type, so the offset of its value depends on them. |

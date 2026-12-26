@@ -12,8 +12,6 @@ use crate::validate::design::fixture::{design_findings, document};
 
 const IDENTITY: &str = "design.placement-no-inputs-no-bound-step";
 
-/// The fixture with its timeline placed at `z` on the z axis by a
-/// placement with no inputs and no steps.
 fn placed_at(z: f64) -> CadIr {
     let mut ir = document();
     let Container::Ordered { placement, .. } = &mut ir.design.containers[0] else {

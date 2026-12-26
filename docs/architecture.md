@@ -171,7 +171,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-tessellate` | Display tessellation and derived parameter-space boundary traces for B-rep faces. |
 | `cadmpeg-core` | Decode budgets, arenas, views, container entries, checked conversions, text/JSON helpers, and `CodecError`. |
 | `cadmpeg-derive` | `DeserializeName`, `DeserializeTagged`, and `StructuralOrd` proc-macros for wire types. |
-| `cadmpeg-container` | Budgeted ZIP, CFB, and compression primitives. |
+| `cadmpeg-container` | Budgeted ZIP, CFB, and compression primitives, and the read outcome of each CFB stream. |
 | `cadmpeg-asm` | Shared ShapeManager (ASM) and Spatial ACIS header, SAB/SAT framing, B-rep, and patch primitives. |
 | `cadmpeg-parasolid` | Shared Parasolid schema tokens, dialect identity, XMT pointers, neutral-binary record and Deltas grammar, fixed-record layout, carrier and topology model, neutral IR projection, decode driver, and stream emitter. |
 | `cadmpeg-protein` | Schema-driven decoder for Autodesk Protein appearance/material packages. |
@@ -183,6 +183,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-codec-creo` | PTC Creo `.prt` PSB inspection and decode. |
 | `cadmpeg-codec-edrawings` | SolidWorks eDrawings `.eprt`/`.easm` ZIP/HSF inspection and faceted B-rep decode. |
 | `cadmpeg-codec-f3d` | Autodesk Fusion `.f3d`/`.f3z` decode, parallel member composition, patching, and synthesis. |
+| `cadmpeg-f3d-native` | Internal Autodesk Fusion `.f3d` native record, construction-history, identifier, byte-reading, and arena serialization types for `cadmpeg-codec-f3d`. |
 | `cadmpeg-codec-freecad` | FreeCAD `.FCStd` decode, retained-document patching, and schema-4 synthesis of bodies, product structure, and supported parametric histories. |
 | `cadmpeg-codec-iges` | IGES Fixed/Compressed ASCII and Binary decode, replay, and Fixed ASCII writing. |
 | `cadmpeg-codec-inventor` | Autodesk Inventor `.ipt`/`.iam` CFB/RSe, ASM/ACIS body, assembly, and design decode. |

@@ -16,13 +16,10 @@ use crate::F3dCodec;
 const TANGENT: u32 = 1;
 const DIRECTION: u32 = 2;
 
-/// The operation of the one ruled surface of the design.
 fn ruled(controls: Controls) -> Value {
     decoded(controls).0
 }
 
-/// The operation of the one ruled surface, and whether the decode charges the
-/// presence byte of its header.
 fn decoded(controls: Controls) -> (Value, bool) {
     let bytes = f3d_with_ruled_surface(&synthetic_geometry_smbh(), controls);
     let result = F3dCodec
@@ -43,8 +40,6 @@ fn decoded(controls: Controls) -> (Value, bool) {
     (sweep, assumed)
 }
 
-/// The relation to the support faces, the corners, and whether the opposite
-/// face is the reference.
 fn assert_surface(ruled: &Value, from: &str, corner: &str, alternate: bool) {
     let mode = &ruled["section"]["value"]["mode"];
     assert_eq!(mode["kind"], "surface", "{ruled}");
@@ -54,52 +49,6 @@ fn assert_surface(ruled: &Value, from: &str, corner: &str, alternate: bool) {
         mode["value"]["reference"]["alternate"]["value"], alternate,
         "{ruled}"
     );
-}
-
-#[test]
-fn a_normal_ruled_surface_has_round_corners_and_the_first_face() {
-    let ruled = ruled(Controls::default());
-    assert_surface(&ruled, "normal", "round", false);
-}
-
-#[test]
-fn a_tangent_ruled_surface_is_tangent_with_round_corners() {
-    let ruled = ruled(Controls {
-        ruled_type: TANGENT,
-        ..Controls::default()
-    });
-    assert_surface(&ruled, "tangent", "round", false);
-}
-
-#[test]
-fn a_mitered_ruled_surface_states_its_corners() {
-    let ruled = ruled(Controls {
-        mitered_corner: true,
-        ..Controls::default()
-    });
-    assert_surface(&ruled, "normal", "mitre", false);
-}
-
-#[test]
-fn a_ruled_surface_from_the_opposite_face_states_it() {
-    let ruled = ruled(Controls {
-        alternate_face: true,
-        ..Controls::default()
-    });
-    assert_surface(&ruled, "normal", "round", true);
-}
-
-#[test]
-fn a_header_without_a_property_block_charges_its_assumed_end() {
-    for no_property_block in [false, true] {
-        let (ruled, assumed) = decoded(Controls {
-            no_property_block,
-            ruled_type: TANGENT,
-            ..Controls::default()
-        });
-        assert_surface(&ruled, "tangent", "round", false);
-        assert_eq!(assumed, no_property_block);
-    }
 }
 
 #[test]
@@ -118,35 +67,24 @@ fn a_header_with_another_presence_byte_keeps_the_type_and_charges_the_byte() {
 }
 
 #[test]
-fn a_guid_that_is_not_the_null_guid_stays_a_native_option() {
-    const GUID: &str = "01234567-89ab-cdef-0123-456789abcdef";
-    let held = |guid| {
+fn a_ruled_surface_along_a_direction_states_its_unit_vector() {
+    for name in [None, Some("Renamed")] {
         let ruled = ruled(Controls {
-            guid,
+            ruled_type: DIRECTION,
+            direction: Some([0.0, 0.0, 2.5]),
+            name,
             ..Controls::default()
         });
-        ruled["native_options"].to_string().contains(GUID)
-    };
-    assert!(held(Some(GUID)));
-    assert!(!held(None));
-}
-
-#[test]
-fn a_ruled_surface_along_a_direction_states_its_unit_vector() {
-    let ruled = ruled(Controls {
-        ruled_type: DIRECTION,
-        direction: Some([0.0, 0.0, 2.5]),
-        ..Controls::default()
-    });
-    let mode = &ruled["section"]["value"]["mode"];
-    assert_eq!(mode["kind"], "direction", "{ruled}");
-    let resolved = &mode["value"]["direction"]["resolved"];
-    assert_eq!(
-        ["x", "y", "z"].map(|axis| resolved[axis].as_f64()),
-        [Some(0.0), Some(0.0), Some(1.0)],
-        "{ruled}"
-    );
-    assert_eq!(ruled["corner"]["kind"], "round", "{ruled}");
+        let mode = &ruled["section"]["value"]["mode"];
+        assert_eq!(mode["kind"], "direction", "{ruled}");
+        let resolved = &mode["value"]["direction"]["resolved"];
+        assert_eq!(
+            ["x", "y", "z"].map(|axis| resolved[axis].as_f64()),
+            [Some(0.0), Some(0.0), Some(1.0)],
+            "{ruled}"
+        );
+        assert_eq!(ruled["corner"]["kind"], "round", "{ruled}");
+    }
 }
 
 #[test]

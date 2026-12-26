@@ -4,8 +4,6 @@
 use super::*;
 use cadmpeg_core::serde_erase::json;
 
-/// Plans a CADIR write of `ir`, which must not refuse, and returns the
-/// messages of its losses of `code` and the document its bytes read back as.
 fn written_with_losses(ir: &CadIr, code: &str) -> (Vec<String>, CadIr) {
     let plan = CadirEncoder
         .plan(EncodeInput::new(ir, None))
@@ -274,10 +272,6 @@ fn the_cadir_writer_copies_the_base_owner_of_a_delta_construction() {
     assert_eq!(read.geometry.procedural_curves, [base]);
 }
 
-/// A construction the document does not hold has no row to keep: the wire
-/// writes each carrier that names it from its cache, so two such carriers
-/// charge no loss. The construction that no carrier names is dropped and
-/// named alone.
 #[test]
 fn the_cadir_writer_charges_nothing_for_carriers_of_a_construction_it_does_not_hold() {
     use crate::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -358,8 +352,6 @@ fn the_cadir_writer_drops_a_record_whose_expression_does_not_print() {
     assert_eq!(kept, ["test:design:parameter#kept"]);
 }
 
-/// Sets each document-level field of `ir` to a value other than its default:
-/// `fragment`, source metadata, tolerances and up axis.
 fn state_document_fields(ir: &mut CadIr) {
     ir.fragment = true;
     ir.up_axis = Some(crate::up_axis::UpAxis::Y);
@@ -432,9 +424,6 @@ fn the_cadir_writer_writes_the_empty_document_where_the_scope_excludes_every_rec
     assert_document_fields_without_records(&read, &written);
 }
 
-/// A native record that names a record the scope excludes leaves the file
-/// with it, and the write declares it dropped, so the report names it as an
-/// omitted native record (Rule W3).
 #[test]
 fn the_cadir_writer_names_a_native_record_dropped_with_an_excluded_record() {
     const NEEDS: &str = "test:native:needs#1";
@@ -642,7 +631,6 @@ fn borrowed_annotations_skips_clone_only_when_ir_is_unchanged() {
     assert!(unchanged_plan.annotations_unchanged());
     assert!(unchanged_plan.annotations().is_none());
 
-    // Put points out of id order so canonical_form clones and rewrites the document.
     ir.geometry.points.swap(0, 1);
     let changed_plan = CadirEncoder
         .plan(EncodeInput::new(&ir, Some(&fidelity)).with_borrowed_annotations())

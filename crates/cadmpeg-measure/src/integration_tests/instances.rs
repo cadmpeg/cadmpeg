@@ -71,19 +71,6 @@ fn assert_box(
     }
 }
 
-/// One cuboid `[0, 30] x [0, 10] x [0, 10]` with `Body.transform` shifting
-/// by `(0, 0, 5)`, placed inside two owner components:
-/// - `owner_a` at identity, `insert_a` at `(10, 0, 0)`:
-///   box `(10, 0, 5)..(40, 10, 15)`, centroid `(25, 5, 10)`.
-/// - `owner_b` rotated 180 deg about Z and moved to `(110, 130, 170)`,
-///   `insert_b` at `(10, 0, 0)`:
-///   local point `(x, y, z)` maps to `(110 - (x + 10), 130 - y, 170 + z + 5)`
-///   = `(100 - x, 130 - y, 175 + z)`:
-///   box `(70, 120, 175)..(100, 130, 185)`, centroid `(85, 125, 180)`.
-///
-/// Volume per instance = `30 * 10 * 10 = 3000`, area = `2*(300 + 300 + 100) = 1400`.
-/// Totals: 2 bodies, area `2800`, `closed_volume` `6000`,
-/// box `(10, 0, 5)..(100, 130, 185)`.
 fn two_owner_assembly() -> CadIr {
     let mut ir = cuboid([0.0; 3], [30.0, 10.0, 10.0]);
     ir.geometry.bodies[0].transform = Transform::affine([
@@ -279,7 +266,6 @@ fn instance_visibility_tracks_each_path_while_hidden_bodies_keep_totals() {
         6000.0,
     );
 
-    // A nested override hiding the inner occurrence also hides only that instance.
     let owner_b = ir
         .model
         .occurrences
@@ -312,7 +298,6 @@ fn instance_visibility_tracks_each_path_while_hidden_bodies_keep_totals() {
 #[test]
 fn failed_enumeration_emits_no_rows_and_records_reason() {
     let mut ir = two_owner_assembly();
-    // Create a cycle: owner_a_def places owner_a.
     ir.model
         .product_definitions
         .iter_mut()

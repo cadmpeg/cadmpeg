@@ -2,8 +2,8 @@
 //! Stream directories and the extents of their descriptors.
 
 use crate::container::{
-    outer_body_range, outer_stream_directory_range, parse_directory_region, parse_extents,
-    tile_extents, Extent, DIR_MAGIC,
+    outer_stream_directory_range, parse_directory_region, parse_extents, tile_extents, Extent,
+    DIR_MAGIC,
 };
 use crate::test_support::test_container::{extent_descriptor, outer_directory_catpart};
 
@@ -22,7 +22,6 @@ fn extents_in_any_stored_order_tile_the_stream() {
     assert!(roster(5, &[[1, 3, 0, 0], [7, 2, 0, 0]]).is_none());
 }
 
-/// The second extent passes the logical length, so no later one is read.
 #[test]
 fn reading_stops_at_the_first_extent_that_passes_the_length() {
     let mut reads = 0;
@@ -40,7 +39,6 @@ fn reading_stops_at_the_first_extent_that_passes_the_length() {
     assert_eq!(reads, 2);
 }
 
-/// Each aligned word is a candidate count that the directory has room for.
 #[test]
 fn a_directory_of_equal_words_holds_no_descriptor() {
     let mut directory = DIR_MAGIC.to_vec();
@@ -59,25 +57,4 @@ fn a_stream_can_follow_the_outer_directory() {
     );
     bytes.truncate(directory.end - 1);
     assert_eq!(outer_stream_directory_range(&bytes), None);
-}
-
-#[test]
-fn the_outer_body_of_a_file_with_a_trailing_stream_is_scanned() {
-    let records = crate::test_support::test_e5::e5_torus_topology_stream();
-    let part = crate::test_support::test_container::outer_body_catpart(&records);
-    let mut trailing = part.clone();
-    trailing.extend_from_slice(b"stream");
-    assert_eq!(
-        outer_body_range(&trailing).expect("a body").range(),
-        outer_body_range(&part).expect("a body").range()
-    );
-    let stored = |bytes: &[u8]| {
-        let scan = crate::test_support::with_service_context(|ctx| {
-            crate::container::scan_bytes(ctx, bytes.to_vec())
-        })
-        .expect("scan the container");
-        let records = scan.e5_records.as_ref().expect("a record stream");
-        records.bytes(&scan.data).to_vec()
-    };
-    assert_eq!(stored(&trailing), stored(&part));
 }

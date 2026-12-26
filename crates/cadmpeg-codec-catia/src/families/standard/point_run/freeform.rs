@@ -15,10 +15,8 @@ use super::{area_vector, dot, point_run_id, PointRunModel, Triangle};
 use crate::families::standard::records::StandardSurfaceRecord;
 use crate::surface_distance::{on_surface, vertex_rounding};
 
-/// A face without a surface.
 #[derive(Clone)]
 pub(in crate::families::standard) struct FreeformFace {
-    /// The ordinal of the face in the model.
     pub(super) ordinal: usize,
     pub(super) record: StandardSurfaceRecord,
     pub(super) triangles: Vec<Triangle>,
@@ -26,13 +24,10 @@ pub(in crate::families::standard) struct FreeformFace {
 }
 
 impl PointRunModel {
-    /// The surface records of the faces without a surface.
     pub(in crate::families::standard) fn freeform_records(&self) -> Vec<StandardSurfaceRecord> {
         self.freeform.iter().map(|face| face.record).collect()
     }
 
-    /// Give each freeform face the surface that its tag names, when that
-    /// surface holds every vertex of the display triangles of the face.
     pub(in crate::families::standard) fn bind_freeform(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -78,8 +73,6 @@ impl PointRunModel {
     }
 }
 
-/// The triangle area that agrees with the normal of `geometry`, less the area
-/// that opposes it, or `None` when a triangle corner leaves the surface.
 fn orientation(
     ctx: &DecodeContext<'_>,
     geometry: &SurfaceGeometry,

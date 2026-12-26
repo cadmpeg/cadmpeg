@@ -87,8 +87,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        # A pull request can run on a merge with a commit of `main` from hours
-        # ago, and then needs an earlier save. Three serve nearly all of them.
+        # Retain eight crate saves so pull requests based on earlier `main`
+        # commits keep a warm hit across concurrent merges, and retain two
+        # `v0-rust-fuzz-*` entries written by `ci.yml` (`shared-key: fuzz`).
         run: |
           gh cache list --ref "$GITHUB_REF" --key crates- --sort created_at --order desc \
-            --json id --jq '.[3:][].id' | xargs -r -n1 gh cache delete
+            --limit 100 --json id --jq '.[8:][].id' | xargs -r -n1 gh cache delete
+          gh cache list --ref "$GITHUB_REF" --key v0-rust-fuzz- --sort created_at --order desc \
+            --limit 100 --json id --jq '.[2:][].id' | xargs -r -n1 gh cache delete

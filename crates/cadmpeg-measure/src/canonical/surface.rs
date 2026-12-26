@@ -8,11 +8,14 @@
 //! `S_u × S_v`. NURBS and procedural charts evaluate their carriers in local
 //! coordinates and map points and partials by the composed placement.
 
+use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::nurbs_domain_knots;
+use cadmpeg_ir::geometry::nurbs::sides::{side_extent, side_gap};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::math::solve::fast_gauss_newton_step;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::column::{span_basis_table, SpanBasis};
 use super::placement::Placement;
@@ -20,18 +23,17 @@ use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::geom::{combine, offset, Aabb};
 use crate::reason::UnavailableReason;
-use crate::tolerance::{INVERSION_PARAMETER_RESOLUTION, NURBS_SEAM_RATIO};
+use crate::tolerance::NURBS_SEAM_RATIO;
 use canal::CanalChart;
 use procedural::ProceduralChart;
 
 pub(crate) mod canal;
 pub(crate) mod procedural;
 
-/// Gauss–Newton steps refining one point inverted onto a NURBS carrier.
 // resource-cap: MAX_INVERSION_REFINEMENT_STEPS = 4
 const MAX_INVERSION_REFINEMENT_STEPS: usize = 16;
+const INVERSION_TRIALS: usize = 8;
 
-/// The point and first partials of a chart.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Partials {
     pub(crate) point: Point3,
@@ -39,15 +41,12 @@ pub(crate) struct Partials {
     pub(crate) dv: Vector3,
 }
 
-/// The point with its first and second partials.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SecondPartials {
     pub(crate) first: Partials,
-    /// `[S_uu, S_uv, S_vv]`.
     pub(crate) second: [Vector3; 3],
 }
 
-/// `P = o + h(u·e_u + v·e_v)`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PlaneChart {
     pub(crate) origin: Point3,
@@ -56,7 +55,6 @@ pub(crate) struct PlaneChart {
     pub(crate) h: f64,
 }
 
-/// `P = o + R(cos u·e1 + sin u·e2) + h·v·a`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CylinderChart {
     pub(crate) origin: Point3,
@@ -67,7 +65,6 @@ pub(crate) struct CylinderChart {
     pub(crate) h: f64,
 }
 
-/// `P = o + (ρ0 + τ·v)(cos u·e1 + k·sin u·e2) + h·v·a`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ConeChart {
     pub(crate) origin: Point3,
@@ -80,7 +77,6 @@ pub(crate) struct ConeChart {
     pub(crate) h: f64,
 }
 
-/// `P = c + R(cos v(cos u·e1 + sin u·e2) + sin v·a)` with signed `R`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SphereChart {
     pub(crate) center: Point3,
@@ -90,10 +86,6 @@ pub(crate) struct SphereChart {
     pub(crate) radius: f64,
 }
 
-/// `P = c + (R + r cos v)(cos u·e1 + sin u·e2) + r sin v·a` with signed `r`
-/// at the standard parameters `(u, v)`. A chart with a reversed parameter
-/// frame takes source parameters `(u, v)` at the standard parameters
-/// `(u + π, π − v)`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TorusChart {
     pub(crate) center: Point3,
@@ -104,13 +96,10 @@ pub(crate) struct TorusChart {
     pub(crate) minor: f64,
     pub(crate) sheet: Option<bool>,
     pub(crate) reversed: bool,
-    /// Whether the tube touches the axis at one point, the center: the radii
-    /// agree within the tolerance of the model.
     pub(crate) horn: bool,
 }
 
 impl TorusChart {
-    /// The standard parameters of source parameters `(u, v)`.
     pub(crate) fn standard(&self, u: f64, v: f64) -> (f64, f64) {
         if self.reversed {
             (u + std::f64::consts::PI, std::f64::consts::PI - v)
@@ -119,8 +108,6 @@ impl TorusChart {
         }
     }
 
-    /// The source parameters of standard parameters `[u, v]`, with a
-    /// periodic parameter kept in `(−π, π]`.
     fn source(&self, [u, v]: [f64; 2]) -> [f64; 2] {
         use std::f64::consts::{PI, TAU};
         if !self.reversed {
@@ -137,8 +124,6 @@ impl TorusChart {
         [u, v]
     }
 
-    /// The `v` range of the selected sheet of a spindle torus, in source
-    /// parameters.
     pub(crate) fn sheet_domain(&self) -> Option<[f64; 2]> {
         self.standard_sheet_domain().map(|[low, high]| {
             if self.reversed {
@@ -164,8 +149,6 @@ impl TorusChart {
     }
 }
 
-/// The axis of a cylinder or cone chart: `v` runs along `direction` from
-/// `origin` with `h` millimetres per unit.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Axis {
     pub(crate) origin: Point3,
@@ -173,11 +156,6 @@ pub(crate) struct Axis {
     pub(crate) h: f64,
 }
 
-/// Tolerance slack for 0-ULP distance-increase fast rejection.
-const DISTANCE_REJECT_SLACK: f64 = 1.0e-12;
-
-/// A NURBS carrier: the stored surface in its own coordinates, mapped by
-/// the composed placement.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NurbsChart<'ir> {
     pub(crate) surface: &'ir NurbsSurface,
@@ -185,18 +163,25 @@ pub(crate) struct NurbsChart<'ir> {
     pub(crate) evaluation: Option<&'ir SurfaceId>,
     pub(crate) offset_reach: f64,
     pub(crate) column_offset: Option<f64>,
-    /// The model points to which a whole `v` side of the pole grid collapses,
-    /// each once: along such a side the surface is one point and `u` is not
-    /// defined.
     collapsed_v: [Option<Point3>; 2],
-    /// The `u` and `v` knot domains.
     pub(crate) domain: [[f64; 2]; 2],
     pub(crate) periods: [Option<f64>; 2],
-    /// Cached base control hull at `offset_reach == 0.0`.
     pub(crate) control_hull: Option<Aabb>,
 }
 
-/// A chart in model space.
+#[derive(Debug, Default)]
+pub(crate) struct FaceSpanBases {
+    u: std::sync::OnceLock<Option<Vec<Option<SpanBasis>>>>,
+    v: std::sync::OnceLock<Option<Vec<Option<SpanBasis>>>>,
+}
+
+impl FaceSpanBases {
+    pub(crate) fn get(&self, chart: &Chart<'_>, along_u: bool) -> Option<&[Option<SpanBasis>]> {
+        let cell = if along_u { &self.u } else { &self.v };
+        cell.get_or_init(|| chart.span_bases(along_u)).as_deref()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum Chart<'ir> {
     Plane(PlaneChart),
@@ -209,23 +194,6 @@ pub(crate) enum Chart<'ir> {
     Canal(std::sync::Arc<CanalChart<'ir>>),
 }
 
-fn reject_distance_increase(candidate: Point3, target: Point3, current_dist: f64) -> bool {
-    let dx = (candidate.x - target.x).abs();
-    let dy = (candidate.y - target.y).abs();
-    let dz = (candidate.z - target.z).abs();
-    if !(dx.is_finite() && dy.is_finite() && dz.is_finite()) {
-        return true;
-    }
-    let bound = current_dist * (1.0 + DISTANCE_REJECT_SLACK);
-    if dx.max(dy).max(dz) > bound {
-        return true;
-    }
-    if (1.0e-100..1.0e100).contains(&current_dist) && dx * dx + dy * dy + dz * dz > bound * bound {
-        return true;
-    }
-    false
-}
-
 fn no_value(message: &str) -> MeasureFailure {
     MeasureFailure::unavailable(
         UnavailableReason::EvaluationNoValue,
@@ -234,66 +202,25 @@ fn no_value(message: &str) -> MeasureFailure {
     )
 }
 
-/// The points to which the first and the last `v` side of the pole grid of
-/// `surface` collapse under `placement`, where the poles of the side coincide
-/// within `tolerance`. A point both sides collapse to is given once.
-fn collapsed_v_sides(
-    surface: &NurbsSurface,
-    placement: Placement,
-    tolerance: f64,
-) -> [Option<Point3>; 2] {
-    let Some(last) = surface.v_count().checked_sub(1) else {
-        return [None; 2];
-    };
-    let [first, second] = [0, last].map(|side| {
-        let first = placement.point(surface.pole(0, side)?.get());
-        (1..surface.u_count())
-            .all(|column| {
-                surface
-                    .pole(column, side)
-                    .is_some_and(|pole| placement.point(pole.get()).distance(first) <= tolerance)
-            })
-            .then_some(first)
-    });
-    [first, second.filter(|_| second != first)]
-}
-
 impl<'ir> NurbsChart<'ir> {
-    /// The chart of `surface` under `placement`, or `None` when a knot
-    /// domain is empty.
     pub(crate) fn new(surface: &'ir NurbsSurface, placement: Placement) -> Option<Self> {
-        let domain = |knots: &[f64], degree: u32, count: usize| -> Option<[f64; 2]> {
-            let degree = usize::try_from(degree).ok()?;
-            let low = *knots.get(degree)?;
-            let high = *knots.get(count)?;
-            (high > low).then_some([low, high])
+        let domain = |degree, knots: &[f64], count| {
+            nurbs_domain_knots(degree, knots, count).filter(|[low, high]| high > low)
         };
-        let u = domain(
-            surface.u_knots().as_slice(),
-            surface.u_degree(),
-            surface.u_count(),
-        )?;
-        let v = domain(
-            surface.v_knots().as_slice(),
-            surface.v_degree(),
-            surface.v_count(),
-        )?;
+        let u = domain(surface.u_degree(), surface.u_knots(), surface.u_count())?;
+        let v = domain(surface.v_degree(), surface.v_knots(), surface.v_count())?;
         let mut chart = Self {
             surface,
             placement,
             evaluation: None,
             offset_reach: 0.0,
             column_offset: None,
-            collapsed_v: collapsed_v_sides(surface, placement, 0.0),
+            collapsed_v: [None; 2],
             domain: [u, v],
-            periods: [
-                surface.u_periodic().then_some(u[1] - u[0]),
-                surface.v_periodic().then_some(v[1] - v[0]),
-            ],
+            periods: surface.parameter_periods(),
             control_hull: None,
         };
-        // A clamped axis whose two boundary curves are one curve closes at a
-        // seam, and its parameter repeats there as a periodic one does.
+        chart.collapsed_v = chart.collapsed_v_sides(0.0);
         let base_hull = chart.compute_control_hull();
         let size = base_hull
             .as_ref()
@@ -325,9 +252,6 @@ impl<'ir> NurbsChart<'ir> {
         [self.surface.u_count(), self.surface.v_count()]
     }
 
-    /// Whether the knots of `axis` repeat its domain ends a degree plus one
-    /// times, so that the first and last pole columns are the surface's
-    /// boundary curves there.
     fn clamped(&self, axis: usize) -> bool {
         let degrees = [self.surface.u_degree(), self.surface.v_degree()];
         let knots = [
@@ -346,51 +270,42 @@ impl<'ir> NurbsChart<'ir> {
                 .is_some_and(|tail| tail.iter().all(|knot| *knot == high))
     }
 
-    /// The placed pole and weight at `index` of the pole column `side` of
-    /// `axis`, when its weight is positive.
-    fn side_pole(&self, axis: usize, side: usize, index: usize) -> Option<(Point3, f64)> {
-        let [u, v] = if axis == 0 {
-            [side, index]
-        } else {
-            [index, side]
-        };
-        let point = self.placement.point(self.surface.pole(u, v)?.get());
-        let weight = self
-            .surface
-            .weight(u, v)
-            .map_or(1.0, cadmpeg_ir::scalar::NonZeroReal::get);
-        (weight > 0.0).then_some((point, weight))
+    fn side(&self, axis: usize, side: usize) -> impl Iterator<Item = (Point3, f64)> + '_ {
+        (0..self.counts()[1 - axis]).filter_map(move |index| {
+            let [u, v] = if axis == 0 {
+                [side, index]
+            } else {
+                [index, side]
+            };
+            let weight = self
+                .surface
+                .weight(u, v)
+                .map_or(1.0, cadmpeg_ir::scalar::NonZeroReal::get);
+            Some((self.placement.point(self.surface.pole(u, v)?.get()), weight))
+        })
     }
 
-    /// Whether the first and last pole columns of `axis` coincide within
-    /// `tolerance`, with equal weights.
     fn seam(&self, axis: usize, tolerance: f64) -> bool {
         let last = self.counts()[axis] - 1;
-        (0..self.counts()[1 - axis]).all(|index| {
-            match (
-                self.side_pole(axis, 0, index),
-                self.side_pole(axis, last, index),
-            ) {
-                (Some((a, w)), Some((b, v))) => w == v && a.distance(b) <= tolerance,
-                _ => false,
-            }
-        })
+        side_gap(self.side(axis, 0), self.side(axis, last)).is_some_and(|gap| gap <= tolerance)
     }
 
-    /// Whether the pole column `side` of `axis` collapses to one point
-    /// within `tolerance`.
     fn collapsed(&self, axis: usize, side: usize, tolerance: f64) -> bool {
-        let Some((origin, _)) = self.side_pole(axis, side, 0) else {
-            return false;
-        };
-        (0..self.counts()[1 - axis]).all(|index| {
-            self.side_pole(axis, side, index)
-                .is_some_and(|(point, _)| origin.distance(point) <= tolerance)
-        })
+        side_extent(self.side(axis, side).map(|(point, _)| point))
+            .is_some_and(|extent| extent <= tolerance)
     }
 
-    /// `[u, v]` with each periodic parameter moved by whole periods into the
-    /// knot domain, outside which the spline extrapolates.
+    fn collapsed_v_sides(&self, tolerance: f64) -> [Option<Point3>; 2] {
+        let last = self.counts()[1] - 1;
+        let [first, second] = [0, last].map(|side| {
+            self.side(1, side)
+                .next()
+                .filter(|_| self.collapsed(1, side, tolerance))
+                .map(|(point, _)| point)
+        });
+        [first, second.filter(|_| second != first)]
+    }
+
     fn in_domain(&self, uv: [f64; 2]) -> [f64; 2] {
         std::array::from_fn(|axis| {
             let [low, high] = self.domain[axis];
@@ -417,8 +332,33 @@ impl<'ir> NurbsChart<'ir> {
                 self.surface,
                 [u, v],
                 self.domain,
-                self.placement,
+                &self.placement,
                 span_hint,
+            )? {
+                return Ok(fast);
+            }
+        }
+        self.evaluated_partials(eval, u, v)
+    }
+
+    pub(super) fn partials_with_patch(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        span_hint: &mut Option<(usize, usize)>,
+        patch: &mut Option<super::column::LocalSurfacePatch>,
+    ) -> Measure<Partials> {
+        let [u, v] = self.in_domain([u, v]);
+        if self.evaluation.is_none() {
+            if let Some(fast) = super::column::nurbs_surface_partials_fast_in_domain_patched(
+                eval,
+                self.surface,
+                [u, v],
+                self.domain,
+                &self.placement,
+                span_hint,
+                patch,
             )? {
                 return Ok(fast);
             }
@@ -438,15 +378,13 @@ impl<'ir> NurbsChart<'ir> {
         Ok(self.placement.partials(local.point, local.du, local.dv))
     }
 
-    /// The point at `(u, v)`, with the first partials there where the
-    /// evaluator computes them with the point.
     fn point_with_hint(
         &self,
         eval: &Eval<'_, '_>,
         u: f64,
         v: f64,
         span_hint: &mut Option<(usize, usize)>,
-    ) -> Measure<(Point3, Option<Partials>)> {
+    ) -> Measure<Point3> {
         let [u, v] = self.in_domain([u, v]);
         if self.evaluation.is_none() {
             if let Some(fast) = super::column::nurbs_surface_point_fast_in_domain_with_hint(
@@ -454,18 +392,15 @@ impl<'ir> NurbsChart<'ir> {
                 self.surface,
                 [u, v],
                 self.domain,
-                self.placement,
+                &self.placement,
                 span_hint,
             )? {
-                return Ok((fast, None));
+                return Ok(fast);
             }
         }
-        let partials = self.evaluated_partials(eval, u, v)?;
-        Ok((partials.point, Some(partials)))
+        Ok(self.evaluated_partials(eval, u, v)?.point)
     }
 
-    /// The point with its first and second partials at `(u, v)`; `None` for
-    /// a chart the model-surface evaluator evaluates.
     fn second_partials(
         &self,
         eval: &Eval<'_, '_>,
@@ -481,125 +416,58 @@ impl<'ir> NurbsChart<'ir> {
             self.surface,
             u,
             v,
-            self.placement,
+            &self.placement,
         )? {
             return Ok(Some(fast));
         }
         let local = eval.work.evaluate(eval.ctx, |admission| {
             cadmpeg_ir::eval::nurbs_surface_second_partials(admission, self.surface, u, v)
         })?;
-        let placement = self.placement;
+        let placement = &self.placement;
         Ok(Some(SecondPartials {
             first: placement.partials(local.point, local.du, local.dv),
             second: [local.duu, local.duv, local.dvv].map(|vector| placement.vector(vector.get())),
         }))
     }
 
-    /// Fast damped Gauss-Newton inversion from a close `seed` using `self.partials`.
-    /// Returns `Some((uv, partials))` only when it converges to both parameter
-    /// resolution and model-space `tolerance`.
-    fn refine_from_seed(
+    fn foot(
         &self,
         eval: &Eval<'_, '_>,
         point: Point3,
         seed: [f64; 2],
-        tolerance: f64,
-    ) -> Measure<Option<([f64; 2], Partials)>> {
-        let mut uv = [0, 1].map(|axis| {
-            let [low, high] = self.domain[axis];
-            if let Some(period) = self.periods[axis] {
-                if seed[axis] < low || seed[axis] > high {
-                    low + (seed[axis] - low).rem_euclid(period)
-                } else {
-                    seed[axis]
-                }
-            } else {
-                seed[axis].clamp(low, high)
-            }
-        });
-        let resolution = [0, 1].map(|axis| {
-            INVERSION_PARAMETER_RESOLUTION * (self.domain[axis][1] - self.domain[axis][0])
-        });
-        let mut span_hint: Option<(usize, usize)> = None;
-        let mut partials = self.partials_with_hint(eval, uv[0], uv[1], &mut span_hint)?;
-        let mut current_dist = partials.point.distance(point);
-        if !current_dist.is_finite() {
+    ) -> Measure<Option<([f64; 2], Partials, f64)>> {
+        let [Some(u), Some(v)] = seed.map(FiniteReal::new) else {
             return Ok(None);
-        }
-        for _ in 0..MAX_INVERSION_REFINEMENT_STEPS {
-            let (Some(du), Some(dv)) = (
-                FiniteVector3::new(partials.du),
-                FiniteVector3::new(partials.dv),
-            ) else {
-                break;
-            };
-            let Some((step_u, step_v)) =
-                fast_gauss_newton_step(du, dv, point.vector_from(partials.point))
-            else {
-                break;
-            };
-            let step = [step_u.get(), step_v.get()];
-            let mut scale = 1.0_f64;
-            let mut accepted = None;
-            for attempt in 0..8 {
-                let mut next_uv = [0.0; 2];
-                let mut moved = [0.0; 2];
-                for axis in 0..2 {
-                    let mut next = uv[axis] + scale * step[axis];
-                    if self.periods[axis].is_none() {
-                        next = next.clamp(self.domain[axis][0], self.domain[axis][1]);
-                    }
-                    moved[axis] = next - uv[axis];
-                    next_uv[axis] = next;
+        };
+        let search = FootSearch {
+            axes: [0, 1].map(|axis| match self.periods[axis] {
+                Some(_) => FootAxis::Free,
+                None => FootAxis::between(self.domain[axis]),
+            }),
+            steps: MAX_INVERSION_REFINEMENT_STEPS,
+            trials: INVERSION_TRIALS,
+            reach: 0.0,
+        };
+        let mut span_hint: Option<(usize, usize)> = None;
+        let mut patch: Option<super::column::LocalSurfacePatch> = None;
+        let foot = surface_foot(&search, point, [u, v], |[u, v]| {
+            let partials =
+                self.partials_with_patch(eval, u.get(), v.get(), &mut span_hint, &mut patch)?;
+            Ok::<_, MeasureFailure>(FinitePoint3::new(partials.point).map(|point| {
+                FootJet {
+                    point,
+                    partials: FiniteVector3::new(partials.du)
+                        .zip(FiniteVector3::new(partials.dv))
+                        .map(|(du, dv)| [du, dv]),
                 }
-                let small_move = moved[0].abs() <= resolution[0] && moved[1].abs() <= resolution[1];
-                if attempt > 0 {
-                    let (next_point, partials_there) =
-                        self.point_with_hint(eval, next_uv[0], next_uv[1], &mut span_hint)?;
-                    if !small_move && reject_distance_increase(next_point, point, current_dist) {
-                        scale *= 0.5;
-                        continue;
-                    }
-                    let next_dist = next_point.distance(point);
-                    if next_dist.is_finite() && (next_dist <= current_dist || small_move) {
-                        let next_partials = match partials_there {
-                            Some(partials) => partials,
-                            None => self.partials_with_hint(
-                                eval,
-                                next_uv[0],
-                                next_uv[1],
-                                &mut span_hint,
-                            )?,
-                        };
-                        accepted = Some((next_uv, moved, next_partials, next_dist));
-                        break;
-                    }
-                } else {
-                    let next_partials =
-                        self.partials_with_hint(eval, next_uv[0], next_uv[1], &mut span_hint)?;
-                    let next_dist = next_partials.point.distance(point);
-                    if next_dist.is_finite() && (next_dist <= current_dist || small_move) {
-                        accepted = Some((next_uv, moved, next_partials, next_dist));
-                        break;
-                    }
-                }
-                scale *= 0.5;
-            }
-            let Some((next_uv, moved, next_partials, next_dist)) = accepted else {
-                break;
-            };
-            uv = next_uv;
-            partials = next_partials;
-            current_dist = next_dist;
-            if moved[0].abs() <= resolution[0] && moved[1].abs() <= resolution[1] {
-                break;
-            }
-        }
-        if current_dist.is_finite() && current_dist <= tolerance {
-            Ok(Some((uv, partials)))
-        } else {
-            Ok(None)
-        }
+            }))
+        })?;
+        Ok(foot.and_then(|foot| {
+            let [du, dv] = foot.partials?.map(FiniteVector3::get);
+            let point = foot.point.get();
+            let uv = foot.parameters.map(FiniteReal::get);
+            Some((uv, Partials { point, du, dv }, foot.distance))
+        }))
     }
 
     /// The parameters of a model point within `tolerance`, seeded at
@@ -612,10 +480,11 @@ impl<'ir> NurbsChart<'ir> {
         seed: Option<[f64; 2]>,
         tolerance: f64,
     ) -> Measure<Option<([f64; 2], Partials)>> {
-        if let Some(seed) = seed {
-            if self.evaluation.is_none() {
-                if let Some(found) = self.refine_from_seed(eval, point, seed, tolerance)? {
-                    return Ok(Some(found));
+        if let (Some(seed), None) = (seed, &self.evaluation) {
+            let foot = self.foot(eval, point, self.in_domain(seed))?;
+            if let Some((uv, partials, distance)) = foot {
+                if distance <= tolerance {
+                    return Ok(Some((uv, partials)));
                 }
             }
         }
@@ -637,40 +506,8 @@ impl<'ir> NurbsChart<'ir> {
             return Ok(None);
         };
         let found = found.get();
-        let mut uv = [found.u, found.v];
-        let resolution = [0, 1].map(|axis| {
-            INVERSION_PARAMETER_RESOLUTION * (self.domain[axis][1] - self.domain[axis][0])
-        });
-        let mut span_hint: Option<(usize, usize)> = None;
-        let mut partials = self.partials_with_hint(eval, uv[0], uv[1], &mut span_hint)?;
-        for _ in 0..MAX_INVERSION_REFINEMENT_STEPS {
-            let (Some(du), Some(dv)) = (
-                FiniteVector3::new(partials.du),
-                FiniteVector3::new(partials.dv),
-            ) else {
-                break;
-            };
-            let Some((step_u, step_v)) =
-                fast_gauss_newton_step(du, dv, point.vector_from(partials.point))
-            else {
-                break;
-            };
-            let step = [step_u.get(), step_v.get()];
-            let mut moved = [0.0; 2];
-            for axis in 0..2 {
-                let mut next = uv[axis] + step[axis];
-                if self.periods[axis].is_none() {
-                    next = next.clamp(self.domain[axis][0], self.domain[axis][1]);
-                }
-                moved[axis] = next - uv[axis];
-                uv[axis] = next;
-            }
-            partials = self.partials_with_hint(eval, uv[0], uv[1], &mut span_hint)?;
-            if moved[0].abs() <= resolution[0] && moved[1].abs() <= resolution[1] {
-                break;
-            }
-        }
-        Ok(Some((uv, partials)))
+        let foot = self.foot(eval, point, [found.u, found.v])?;
+        Ok(foot.map(|(uv, partials, _)| (uv, partials)))
     }
 
     fn invert(
@@ -687,8 +524,6 @@ impl<'ir> NurbsChart<'ir> {
 }
 
 impl<'ir> NurbsChart<'ir> {
-    /// The box of the placed control points, which encloses the surface when
-    /// every weight is positive.
     pub(crate) fn control_hull(&self) -> Result<Aabb, UnavailableReason> {
         if let Some(mut hull) = self.control_hull {
             if self.offset_reach != 0.0 {
@@ -730,25 +565,18 @@ impl<'ir> NurbsChart<'ir> {
         Ok(hull)
     }
 
-    /// The knots of the `v` direction.
     pub(crate) fn v_breaks(&self) -> &'ir [f64] {
         self.surface.v_knots().as_slice()
     }
 
-    /// The width of the knot domain of `axis`. An integral along an
-    /// isoline of the other parameter is a density per unit of `axis`, so
-    /// its error goal is an area goal over this width.
     pub(crate) fn width(&self, axis: usize) -> f64 {
         self.domain[axis][1] - self.domain[axis][0]
     }
 
-    /// The knots of the `u` direction.
     pub(crate) fn u_breaks(&self) -> &'ir [f64] {
         self.surface.u_knots().as_slice()
     }
 
-    /// The interior knots of `axis` across which the surface is only C0:
-    /// those repeated at least the degree of the axis.
     pub(crate) fn creases(&self, axis: usize) -> Vec<f64> {
         let (knots, degree) = if axis == 0 {
             (self.surface.u_knots().as_slice(), self.surface.u_degree())
@@ -762,8 +590,6 @@ impl<'ir> NurbsChart<'ir> {
     }
 }
 
-/// The distinct knots strictly inside `[low, high]` that `knots` repeats at
-/// least `degree` times: a B-spline of that degree is only C0 across them.
 fn crease_knots(knots: &[f64], degree: usize, [low, high]: [f64; 2]) -> Vec<f64> {
     knots
         .chunk_by(|a, b| a == b)
@@ -772,15 +598,11 @@ fn crease_knots(knots: &[f64], degree: usize, [low, high]: [f64; 2]) -> Vec<f64>
         .collect()
 }
 
-/// The number of distinct values in a sorted knot vector.
 fn distinct_knots(knots: &[f64]) -> usize {
     knots.windows(2).filter(|pair| pair[0] != pair[1]).count() + usize::from(!knots.is_empty())
 }
 
 impl Chart<'_> {
-    /// The knot breaks along an isoline that holds the parameter of `axis`,
-    /// and the width of that parameter. A chart other than a
-    /// NURBS chart has no breaks and the width 1.
     pub(crate) fn isoline_breaks(&self, axis: usize) -> (&[f64], f64) {
         match self {
             Self::Nurbs(nurbs) => {
@@ -795,9 +617,6 @@ impl Chart<'_> {
         }
     }
 
-    /// Whether the inner integrals of a region run along `u`: on a NURBS
-    /// chart periodic only in `v`, or with no periodic axis whose `u` knots
-    /// bound fewer spans than its `v` knots.
     pub(crate) fn inner_along_u(&self) -> bool {
         match self {
             Self::Nurbs(nurbs) => match nurbs.periods {
@@ -809,8 +628,6 @@ impl Chart<'_> {
         }
     }
 
-    /// The basis of every knot span of the inner direction, `u` when
-    /// `along_u`, for a NURBS chart the columns evaluate themselves.
     pub(crate) fn span_bases(&self, along_u: bool) -> Option<Vec<Option<SpanBasis>>> {
         let Self::Nurbs(nurbs) = self else {
             return None;
@@ -827,7 +644,6 @@ impl Chart<'_> {
         span_basis_table(knots.as_slice(), usize::try_from(degree).ok()?, count)
     }
 
-    /// The periods of `u` and `v`.
     pub(crate) fn periods(&self) -> [Option<f64>; 2] {
         let tau = Some(std::f64::consts::TAU);
         match self {
@@ -847,7 +663,6 @@ impl Chart<'_> {
         }
     }
 
-    /// The chart with its normal orientation resolved by evaluation.
     pub(crate) fn settled(self, eval: &Eval<'_, '_>) -> Measure<Self> {
         match self {
             Self::Canal(canal) => canal
@@ -859,8 +674,6 @@ impl Chart<'_> {
         }
     }
 
-    /// The chart with the normal orientation of a canal taken at spine
-    /// parameter `t`; another chart is returned unchanged.
     pub(crate) fn settled_at(self, eval: &Eval<'_, '_>, t: f64) -> Measure<Self> {
         match self {
             Self::Canal(canal) => canal
@@ -872,7 +685,6 @@ impl Chart<'_> {
         }
     }
 
-    /// The parameter domain of a NURBS chart.
     pub(crate) fn domain(&self) -> Option<[[f64; 2]; 2]> {
         match self {
             Self::Nurbs(nurbs) => Some(nurbs.domain),
@@ -880,20 +692,7 @@ impl Chart<'_> {
         }
     }
 
-    /// The point and first partials at `(u, v)`, unless `rejected` rejects
-    /// the point there. A canal then skips the rates of its section.
-    #[cfg(test)]
-    pub(crate) fn partials_unless(
-        &self,
-        eval: &Eval<'_, '_>,
-        u: f64,
-        v: f64,
-        rejected: impl FnOnce(Point3) -> bool,
-    ) -> Measure<Option<Partials>> {
-        self.partials_unless_with_hint(eval, u, v, &mut None, rejected)
-    }
-
-    /// [`Self::partials_unless`] threading a NURBS `(u_span, v_span)` hint.
+    #[inline]
     pub(crate) fn partials_unless_with_hint(
         &self,
         eval: &Eval<'_, '_>,
@@ -909,9 +708,6 @@ impl Chart<'_> {
         Ok((!rejected(partials.point)).then_some(partials))
     }
 
-    /// The point with its first and second partials at `(u, v)`; `None` for
-    /// a chart without exact second partials: a procedural or canal chart,
-    /// or a NURBS chart the model-surface evaluator evaluates.
     pub(crate) fn second_partials(
         &self,
         eval: &Eval<'_, '_>,
@@ -925,51 +721,114 @@ impl Chart<'_> {
         }
     }
 
-    /// The point with its first and second partials of an analytic chart at
-    /// `(u, v)`.
     fn closed_second_partials(&self, u: f64, v: f64) -> Option<SecondPartials> {
-        let first = self.closed_partials(u, v)?;
         let zero = Vector3::new(0.0, 0.0, 0.0);
-        let second = match self {
-            Self::Plane(_) => [zero; 3],
+        match self {
+            Self::Plane(plane) => Some(SecondPartials {
+                first: Partials {
+                    point: offset(
+                        plane.origin,
+                        combine(&[(plane.h * u, plane.eu), (plane.h * v, plane.ev)]),
+                    ),
+                    du: plane.eu.scale(plane.h),
+                    dv: plane.ev.scale(plane.h),
+                },
+                second: [zero; 3],
+            }),
             Self::Cylinder(cylinder) => {
                 let (sine, cosine) = u.sin_cos();
                 let r = cylinder.radius;
-                let uu = combine(&[(-r * cosine, cylinder.e1), (-r * sine, cylinder.e2)]);
-                [uu, zero, zero]
+                Some(SecondPartials {
+                    first: Partials {
+                        point: offset(
+                            cylinder.origin,
+                            combine(&[
+                                (r * cosine, cylinder.e1),
+                                (r * sine, cylinder.e2),
+                                (cylinder.h * v, cylinder.axis),
+                            ]),
+                        ),
+                        du: combine(&[(-r * sine, cylinder.e1), (r * cosine, cylinder.e2)]),
+                        dv: cylinder.axis.scale(cylinder.h),
+                    },
+                    second: [
+                        combine(&[(-r * cosine, cylinder.e1), (-r * sine, cylinder.e2)]),
+                        zero,
+                        zero,
+                    ],
+                })
             }
             Self::Cone(cone) => {
                 let (sine, cosine) = u.sin_cos();
                 let rho = cone.rho0 + cone.tau * v;
                 let k = cone.ratio;
-                [
-                    combine(&[(-rho * cosine, cone.e1), (-rho * k * sine, cone.e2)]),
-                    combine(&[
-                        (-cone.tau * sine, cone.e1),
-                        (cone.tau * k * cosine, cone.e2),
-                    ]),
-                    zero,
-                ]
+                Some(SecondPartials {
+                    first: Partials {
+                        point: offset(
+                            cone.origin,
+                            combine(&[
+                                (rho * cosine, cone.e1),
+                                (rho * k * sine, cone.e2),
+                                (cone.h * v, cone.axis),
+                            ]),
+                        ),
+                        du: combine(&[(-rho * sine, cone.e1), (rho * k * cosine, cone.e2)]),
+                        dv: combine(&[
+                            (cone.tau * cosine, cone.e1),
+                            (cone.tau * k * sine, cone.e2),
+                            (cone.h, cone.axis),
+                        ]),
+                    },
+                    second: [
+                        combine(&[(-rho * cosine, cone.e1), (-rho * k * sine, cone.e2)]),
+                        combine(&[
+                            (-cone.tau * sine, cone.e1),
+                            (cone.tau * k * cosine, cone.e2),
+                        ]),
+                        zero,
+                    ],
+                })
             }
             Self::Sphere(sphere) => {
                 let (u_sine, u_cosine) = u.sin_cos();
                 let (v_sine, v_cosine) = v.sin_cos();
                 let r = sphere.radius;
-                [
-                    combine(&[
-                        (-r * v_cosine * u_cosine, sphere.e1),
-                        (-r * v_cosine * u_sine, sphere.e2),
-                    ]),
-                    combine(&[
-                        (r * v_sine * u_sine, sphere.e1),
-                        (-r * v_sine * u_cosine, sphere.e2),
-                    ]),
-                    combine(&[
-                        (-r * v_cosine * u_cosine, sphere.e1),
-                        (-r * v_cosine * u_sine, sphere.e2),
-                        (-r * v_sine, sphere.axis),
-                    ]),
-                ]
+                Some(SecondPartials {
+                    first: Partials {
+                        point: offset(
+                            sphere.center,
+                            combine(&[
+                                (r * v_cosine * u_cosine, sphere.e1),
+                                (r * v_cosine * u_sine, sphere.e2),
+                                (r * v_sine, sphere.axis),
+                            ]),
+                        ),
+                        du: combine(&[
+                            (-r * v_cosine * u_sine, sphere.e1),
+                            (r * v_cosine * u_cosine, sphere.e2),
+                        ]),
+                        dv: combine(&[
+                            (-r * v_sine * u_cosine, sphere.e1),
+                            (-r * v_sine * u_sine, sphere.e2),
+                            (r * v_cosine, sphere.axis),
+                        ]),
+                    },
+                    second: [
+                        combine(&[
+                            (-r * v_cosine * u_cosine, sphere.e1),
+                            (-r * v_cosine * u_sine, sphere.e2),
+                        ]),
+                        combine(&[
+                            (r * v_sine * u_sine, sphere.e1),
+                            (-r * v_sine * u_cosine, sphere.e2),
+                        ]),
+                        combine(&[
+                            (-r * v_cosine * u_cosine, sphere.e1),
+                            (-r * v_cosine * u_sine, sphere.e2),
+                            (-r * v_sine, sphere.axis),
+                        ]),
+                    ],
+                })
             }
             Self::Torus(torus) => {
                 let (u, v) = torus.standard(u, v);
@@ -978,30 +837,45 @@ impl Chart<'_> {
                 let (v_sine, v_cosine) = v.sin_cos();
                 let ring = torus.major + torus.minor * v_cosine;
                 let r = torus.minor;
-                [
-                    combine(&[(-ring * u_cosine, torus.e1), (-ring * u_sine, torus.e2)]),
-                    combine(&[
-                        (direction * r * v_sine * u_sine, torus.e1),
-                        (-direction * r * v_sine * u_cosine, torus.e2),
-                    ]),
-                    combine(&[
-                        (-r * v_cosine * u_cosine, torus.e1),
-                        (-r * v_cosine * u_sine, torus.e2),
-                        (-r * v_sine, torus.axis),
-                    ]),
-                ]
+                Some(SecondPartials {
+                    first: Partials {
+                        point: offset(
+                            torus.center,
+                            combine(&[
+                                (ring * u_cosine, torus.e1),
+                                (ring * u_sine, torus.e2),
+                                (r * v_sine, torus.axis),
+                            ]),
+                        ),
+                        du: combine(&[(-ring * u_sine, torus.e1), (ring * u_cosine, torus.e2)]),
+                        dv: combine(&[
+                            (-direction * r * v_sine * u_cosine, torus.e1),
+                            (-direction * r * v_sine * u_sine, torus.e2),
+                            (direction * r * v_cosine, torus.axis),
+                        ]),
+                    },
+                    second: [
+                        combine(&[(-ring * u_cosine, torus.e1), (-ring * u_sine, torus.e2)]),
+                        combine(&[
+                            (direction * r * v_sine * u_sine, torus.e1),
+                            (-direction * r * v_sine * u_cosine, torus.e2),
+                        ]),
+                        combine(&[
+                            (-r * v_cosine * u_cosine, torus.e1),
+                            (-r * v_cosine * u_sine, torus.e2),
+                            (-r * v_sine, torus.axis),
+                        ]),
+                    ],
+                })
             }
-            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
-        };
-        Some(SecondPartials { first, second })
+            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => None,
+        }
     }
 
-    /// The point and first partials at `(u, v)`.
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
         self.partials_with_hint(eval, u, v, &mut None)
     }
 
-    /// [`Self::partials`] threading a NURBS `(u_span, v_span)` hint.
     pub(crate) fn partials_with_hint(
         &self,
         eval: &Eval<'_, '_>,
@@ -1019,12 +893,10 @@ impl Chart<'_> {
         }
     }
 
-    /// The model point at `(u, v)`.
     pub(crate) fn point(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Point3> {
         self.point_with_hint(eval, u, v, &mut None)
     }
 
-    /// [`Self::point`] threading a NURBS `(u_span, v_span)` hint.
     pub(crate) fn point_with_hint(
         &self,
         eval: &Eval<'_, '_>,
@@ -1033,16 +905,11 @@ impl Chart<'_> {
         span_hint: &mut Option<(usize, usize)>,
     ) -> Measure<Point3> {
         match self {
-            Self::Nurbs(nurbs) => nurbs
-                .point_with_hint(eval, u, v, span_hint)
-                .map(|(point, _)| point),
+            Self::Nurbs(nurbs) => nurbs.point_with_hint(eval, u, v, span_hint),
             _ => Ok(self.partials_with_hint(eval, u, v, span_hint)?.point),
         }
     }
 
-    /// The parameters of a model point: the closed form on an analytic
-    /// chart, with periodic parameters in `(−π, π]` for the caller to lift;
-    /// a refined inversion within `tolerance` near `seed` on a NURBS chart.
     pub(crate) fn invert(
         &self,
         eval: &Eval<'_, '_>,
@@ -1058,8 +925,6 @@ impl Chart<'_> {
         }
     }
 
-    /// Invert `point` onto the chart and return the partials at the inverted
-    /// parameters when already computed (avoiding a second surface evaluation).
     pub(crate) fn invert_with_partials(
         &self,
         eval: &Eval<'_, '_>,
@@ -1081,8 +946,12 @@ impl Chart<'_> {
         }
     }
 
-    /// The point and first partials of an analytic chart at `(u, v)`.
-    pub(crate) fn closed_partials(&self, u: f64, v: f64) -> Option<Partials> {
+    pub(crate) fn closed_partials_with_u_trig(
+        &self,
+        u: f64,
+        v: f64,
+        (u_sine, u_cosine): (f64, f64),
+    ) -> Option<Partials> {
         Some(match self {
             Self::Plane(plane) => Partials {
                 point: offset(
@@ -1093,44 +962,41 @@ impl Chart<'_> {
                 dv: plane.ev.scale(plane.h),
             },
             Self::Cylinder(cylinder) => {
-                let (sine, cosine) = u.sin_cos();
                 let r = cylinder.radius;
                 Partials {
                     point: offset(
                         cylinder.origin,
                         combine(&[
-                            (r * cosine, cylinder.e1),
-                            (r * sine, cylinder.e2),
+                            (r * u_cosine, cylinder.e1),
+                            (r * u_sine, cylinder.e2),
                             (cylinder.h * v, cylinder.axis),
                         ]),
                     ),
-                    du: combine(&[(-r * sine, cylinder.e1), (r * cosine, cylinder.e2)]),
+                    du: combine(&[(-r * u_sine, cylinder.e1), (r * u_cosine, cylinder.e2)]),
                     dv: cylinder.axis.scale(cylinder.h),
                 }
             }
             Self::Cone(cone) => {
-                let (sine, cosine) = u.sin_cos();
                 let rho = cone.rho0 + cone.tau * v;
                 let k = cone.ratio;
                 Partials {
                     point: offset(
                         cone.origin,
                         combine(&[
-                            (rho * cosine, cone.e1),
-                            (rho * k * sine, cone.e2),
+                            (rho * u_cosine, cone.e1),
+                            (rho * k * u_sine, cone.e2),
                             (cone.h * v, cone.axis),
                         ]),
                     ),
-                    du: combine(&[(-rho * sine, cone.e1), (rho * k * cosine, cone.e2)]),
+                    du: combine(&[(-rho * u_sine, cone.e1), (rho * k * u_cosine, cone.e2)]),
                     dv: combine(&[
-                        (cone.tau * cosine, cone.e1),
-                        (cone.tau * k * sine, cone.e2),
+                        (cone.tau * u_cosine, cone.e1),
+                        (cone.tau * k * u_sine, cone.e2),
                         (cone.h, cone.axis),
                     ]),
                 }
             }
             Self::Sphere(sphere) => {
-                let (u_sine, u_cosine) = u.sin_cos();
                 let (v_sine, v_cosine) = v.sin_cos();
                 let r = sphere.radius;
                 Partials {
@@ -1154,9 +1020,8 @@ impl Chart<'_> {
                 }
             }
             Self::Torus(torus) => {
-                let (u, v) = torus.standard(u, v);
+                let (_, v) = torus.standard(u, v);
                 let direction = if torus.reversed { -1.0 } else { 1.0 };
-                let (u_sine, u_cosine) = u.sin_cos();
                 let (v_sine, v_cosine) = v.sin_cos();
                 let ring = torus.major + torus.minor * v_cosine;
                 Partials {
@@ -1180,10 +1045,16 @@ impl Chart<'_> {
         })
     }
 
-    /// The rate at which the parameters that the closed inversion of an
-    /// analytic chart gives `point` follow `point` moving at `velocity`. The
-    /// point can stand off the surface. Absent on another chart and where the
-    /// rate has no finite value.
+    pub(crate) fn closed_partials(&self, u: f64, v: f64) -> Option<Partials> {
+        let u_trig = match self {
+            Self::Plane(_) => (0.0, 0.0),
+            Self::Cylinder(_) | Self::Cone(_) | Self::Sphere(_) => u.sin_cos(),
+            Self::Torus(torus) => torus.standard(u, v).0.sin_cos(),
+            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
+        };
+        self.closed_partials_with_u_trig(u, v, u_trig)
+    }
+
     pub(crate) fn closed_inversion_velocity(
         &self,
         point: Point3,
@@ -1260,6 +1131,99 @@ impl Chart<'_> {
             Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
         };
         rate.iter().all(|value| value.is_finite()).then_some(rate)
+    }
+
+    /// The raw parameters and surface point of a model point on a plane,
+    /// cylinder, sphere, or torus, avoiding unused partial derivatives and
+    /// duplicate trig calls.
+    pub(crate) fn closed_invert_point(&self, point: Point3) -> Option<([f64; 2], Point3)> {
+        Some(match self {
+            Self::Plane(plane) => {
+                let d = point.vector_from(plane.origin);
+                let u = d.dot(plane.eu) / plane.h;
+                let v = d.dot(plane.ev) / plane.h;
+                let foot = offset(
+                    plane.origin,
+                    combine(&[(plane.h * u, plane.eu), (plane.h * v, plane.ev)]),
+                );
+                ([u, v], foot)
+            }
+            Self::Cylinder(cylinder) => {
+                let d = point.vector_from(cylinder.origin);
+                let u = d.dot(cylinder.e2).atan2(d.dot(cylinder.e1));
+                let v = d.dot(cylinder.axis) / cylinder.h;
+                let (u_sine, u_cosine) = u.sin_cos();
+                let r = cylinder.radius;
+                let foot = offset(
+                    cylinder.origin,
+                    combine(&[
+                        (r * u_cosine, cylinder.e1),
+                        (r * u_sine, cylinder.e2),
+                        (cylinder.h * v, cylinder.axis),
+                    ]),
+                );
+                ([u, v], foot)
+            }
+            Self::Sphere(sphere) => {
+                let delta = point.vector_from(sphere.center);
+                let radius = sphere.radius;
+                let px = delta.dot(sphere.e1) / radius;
+                let py = delta.dot(sphere.e2) / radius;
+                let pz = delta.dot(sphere.axis) / radius;
+                let u = py.atan2(px);
+                let v = pz.atan2(px.hypot(py));
+                let (u_sine, u_cosine) = u.sin_cos();
+                let (v_sine, v_cosine) = v.sin_cos();
+                let foot = offset(
+                    sphere.center,
+                    combine(&[
+                        (radius * v_cosine * u_cosine, sphere.e1),
+                        (radius * v_cosine * u_sine, sphere.e2),
+                        (radius * v_sine, sphere.axis),
+                    ]),
+                );
+                ([u, v], foot)
+            }
+            Self::Torus(torus) => {
+                let d = point.vector_from(torus.center);
+                let x = d.dot(torus.e1);
+                let y = d.dot(torus.e2);
+                let u_raw = y.atan2(x)
+                    + if torus.sheet == Some(false) {
+                        std::f64::consts::PI
+                    } else {
+                        0.0
+                    };
+                let (raw_sine, raw_cosine) = u_raw.sin_cos();
+                let radial = x * raw_cosine + y * raw_sine - torus.major;
+                let axial = d.dot(torus.axis);
+                let profile = (axial / torus.minor).atan2(radial / torus.minor);
+                let v_raw = if torus.sheet == Some(false) {
+                    profile.rem_euclid(std::f64::consts::TAU)
+                } else {
+                    profile
+                };
+                let uv = torus.source([u_raw, v_raw]);
+                let (u_std, v_std) = torus.standard(uv[0], uv[1]);
+                let (u_sine, u_cosine) = if torus.reversed {
+                    u_std.sin_cos()
+                } else {
+                    (raw_sine, raw_cosine)
+                };
+                let (v_sine, v_cosine) = v_std.sin_cos();
+                let ring = torus.major + torus.minor * v_cosine;
+                let foot = offset(
+                    torus.center,
+                    combine(&[
+                        (ring * u_cosine, torus.e1),
+                        (ring * u_sine, torus.e2),
+                        (torus.minor * v_sine, torus.axis),
+                    ]),
+                );
+                (uv, foot)
+            }
+            Self::Cone(_) | Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
+        })
     }
 
     /// The raw parameters of a model point on an analytic chart. Periodic
@@ -1363,8 +1327,6 @@ impl Chart<'_> {
 }
 
 impl Chart<'_> {
-    /// The cone apex: its `v` and its model point. `None` on other charts
-    /// and on a cone of zero half-angle.
     pub(crate) fn apex(&self) -> Option<(f64, Point3)> {
         match self {
             Self::Cone(cone) if cone.tau != 0.0 => {
@@ -1375,7 +1337,6 @@ impl Chart<'_> {
         }
     }
 
-    /// The singular endpoints of a closed chart.
     pub(crate) fn poles(&self) -> Option<[(f64, Point3); 2]> {
         match self {
             Self::Torus(torus) => torus.sheet_domain().map(|range| {
@@ -1399,10 +1360,6 @@ impl Chart<'_> {
         }
     }
 
-    /// The chart with a NURBS `v` side collapsed where its poles coincide
-    /// within `tolerance`, and with a torus whose tube reaches the axis
-    /// within `tolerance` taken as a horn torus unless a sheet of a spindle
-    /// torus is selected.
     pub(crate) fn collapsing_within(self, tolerance: f64) -> Self {
         match self {
             Self::Torus(torus) => Self::Torus(TorusChart {
@@ -1411,14 +1368,13 @@ impl Chart<'_> {
                 ..torus
             }),
             Self::Nurbs(nurbs) => Self::Nurbs(NurbsChart {
-                collapsed_v: collapsed_v_sides(nurbs.surface, nurbs.placement, tolerance),
+                collapsed_v: nurbs.collapsed_v_sides(tolerance),
                 ..nurbs
             }),
             other => other,
         }
     }
 
-    /// The center of a horn torus, where its tube touches the axis.
     fn horn_center(&self) -> Option<Point3> {
         match self {
             Self::Torus(torus) if torus.horn => Some(torus.center),
@@ -1426,10 +1382,6 @@ impl Chart<'_> {
         }
     }
 
-    /// The points where `u` is not defined: a cone apex, the poles of a
-    /// closed chart, the center of a horn torus, and the points to which a
-    /// whole `v` side of a NURBS pole grid collapses within the chart's
-    /// collapse tolerance.
     pub(crate) fn singular_points(&self) -> impl Iterator<Item = Point3> {
         let collapsed = match self {
             Self::Nurbs(nurbs) => nurbs.collapsed_v,
@@ -1443,25 +1395,42 @@ impl Chart<'_> {
             .chain(collapsed.into_iter().flatten())
     }
 
-    /// Whether `point` lies within `tolerance` of one of the
-    /// [`singular_points`](Self::singular_points). The tube of a horn torus is
-    /// tangent to the axis at the center, so there the distance from the axis
-    /// decides: a point of the tube at that distance lies within
-    /// `2·√(|r|·tolerance)` of the center along the axis.
+    #[inline]
     pub(crate) fn singular_at(&self, point: Point3, tolerance: f64) -> bool {
-        if let Self::Torus(torus) = self {
-            if torus.horn {
-                let offset = point.vector_from(torus.center);
-                let ring = offset.dot(torus.e1).hypot(offset.dot(torus.e2));
-                let reach = 2.0 * (torus.minor.abs() * tolerance).sqrt() + tolerance;
-                return ring <= tolerance && offset.dot(torus.axis).abs() <= reach;
+        match self {
+            Self::Plane(_) | Self::Cylinder(_) | Self::Procedural(_) | Self::Canal(_) => false,
+            Self::Nurbs(nurbs) => nurbs
+                .collapsed_v
+                .into_iter()
+                .flatten()
+                .any(|singular| singular.distance(point) <= tolerance),
+            Self::Cone(_) => self
+                .apex()
+                .is_some_and(|(_, apex)| apex.distance(point) <= tolerance),
+            Self::Sphere(_) => self
+                .poles()
+                .into_iter()
+                .flatten()
+                .any(|(_, pole)| pole.distance(point) <= tolerance),
+            Self::Torus(torus) => {
+                if torus.horn {
+                    let offset = point.vector_from(torus.center);
+                    let ring = offset.dot(torus.e1).hypot(offset.dot(torus.e2));
+                    let reach = 2.0 * (torus.minor.abs() * tolerance).sqrt() + tolerance;
+                    ring <= tolerance && offset.dot(torus.axis).abs() <= reach
+                } else {
+                    self.poles()
+                        .into_iter()
+                        .flatten()
+                        .any(|(_, pole)| pole.distance(point) <= tolerance)
+                        || self
+                            .horn_center()
+                            .is_some_and(|center| center.distance(point) <= tolerance)
+                }
             }
         }
-        self.singular_points()
-            .any(|singular| singular.distance(point) <= tolerance)
     }
 
-    /// The profile span of a closed chart.
     pub(crate) fn closed_span(&self) -> Option<f64> {
         match self {
             Self::Sphere(_) => Some(std::f64::consts::PI),
@@ -1474,7 +1443,6 @@ impl Chart<'_> {
         }
     }
 
-    /// The area of a whole closed chart.
     pub(crate) fn closed_area(&self) -> Option<f64> {
         match self {
             Self::Sphere(sphere) => {
@@ -1493,9 +1461,6 @@ impl Chart<'_> {
         }
     }
 
-    /// The points of a sphere or torus where a model coordinate is
-    /// stationary, with their parameters: the extremes of a face's box lie
-    /// on its boundary or at the members among them.
     pub(crate) fn critical_points(&self) -> Vec<([f64; 2], Point3)> {
         let axes = [
             Vector3::new(1.0, 0.0, 0.0),
@@ -1553,8 +1518,6 @@ impl Chart<'_> {
         points
     }
 
-    /// The box of the critical points of a sphere or torus, which is the
-    /// box of the whole carrier.
     pub(crate) fn critical_box(&self) -> Option<Aabb> {
         let mut aabb: Option<Aabb> = None;
         for (_, point) in self.critical_points() {
@@ -1565,12 +1528,10 @@ impl Chart<'_> {
         aabb
     }
 
-    /// Whether a torus chart needs a manifold sheet selection.
     pub(crate) fn self_intersecting(&self) -> bool {
         matches!(self, Self::Torus(torus) if !torus.horn && torus.minor.abs() >= torus.major && torus.sheet_domain().is_none())
     }
 
-    /// The axis of a cylinder or cone.
     pub(crate) fn axis(&self) -> Option<Axis> {
         match self {
             Self::Cylinder(cylinder) => Some(Axis {
@@ -1592,7 +1553,6 @@ impl Chart<'_> {
         }
     }
 
-    /// The cross-section radius at `v` of a cylinder or circular cone.
     pub(crate) fn section_radius(&self, v: f64) -> Option<f64> {
         match self {
             Self::Cylinder(cylinder) => Some(cylinder.radius.abs()),
@@ -1601,7 +1561,6 @@ impl Chart<'_> {
         }
     }
 
-    /// Whether the chart is a cone with an elliptic cross-section.
     pub(crate) fn elliptic(&self) -> bool {
         matches!(self, Self::Cone(cone) if !cone_is_circular(cone))
     }
@@ -1781,8 +1740,6 @@ mod tests {
         }
     }
 
-    /// The parameters of a point off the surface move at the rate that the
-    /// difference quotient of the inversion gives.
     #[test]
     fn the_inversion_velocity_is_the_rate_of_the_inversion_off_the_surface() {
         const STEP: f64 = 1.0e-5;
@@ -1834,8 +1791,6 @@ mod tests {
         }
     }
 
-    /// A point just beyond a patch's edge inverts onto that edge, settling
-    /// there in no more work than an interior point takes.
     #[test]
     fn a_point_beyond_a_domain_edge_settles_on_it() {
         use crate::budget::{PassAllowance, WorkProfile};
@@ -1845,7 +1800,6 @@ mod tests {
         use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
         use cadmpeg_ir::topology::{BodyKind, Sense};
 
-        // The bilinear patch `(x, y) = (2u, 2v)` on `[0, 1]²` at `z = 0`.
         let mut builder = Builder::new();
         let patch = builder.nurbs(
             (1, vec![0.0, 0.0, 1.0, 1.0]),
@@ -1901,7 +1855,6 @@ mod tests {
         use crate::reason::UnavailableReason;
         use crate::test_support::builders::{service_context, Builder};
 
-        // The bilinear patch `(x, y) = (2u, 2v)` on `[0, 1]²` at `z = 0`.
         let mut builder = Builder::new();
         let patch = builder.nurbs(
             (1, vec![0.0, 0.0, 1.0, 1.0]),
@@ -1962,22 +1915,45 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn closed_partials_with_u_trig_is_bit_identical_to_closed_partials() {
+        let mut all = charts().to_vec();
+        all.push(Chart::Torus(super::TorusChart {
+            center: Point3::new(1.0, -2.0, 3.0),
+            e1: Vector3::new(1.0, 0.0, 0.0),
+            e2: Vector3::new(0.0, 1.0, 0.0),
+            axis: Vector3::new(0.0, 0.0, 1.0),
+            major: 5.0,
+            minor: 1.5,
+            sheet: None,
+            reversed: true,
+            horn: false,
+        }));
+        for chart in &all {
+            for u in [-1.2, 0.0, 0.4, 2.1] {
+                let trig = match chart {
+                    Chart::Torus(torus) if torus.reversed => (u + std::f64::consts::PI).sin_cos(),
+                    Chart::Plane(_) => (0.0, 0.0),
+                    _ => u.sin_cos(),
+                };
+                for v in [-0.7, 0.1, 0.8] {
+                    let want = chart.closed_partials(u, v).unwrap();
+                    let got = chart.closed_partials_with_u_trig(u, v, trig).unwrap();
+                    assert_eq!(got.point.x.to_bits(), want.point.x.to_bits());
+                    assert_eq!(got.point.y.to_bits(), want.point.y.to_bits());
+                    assert_eq!(got.point.z.to_bits(), want.point.z.to_bits());
+                    assert_eq!(got.du.x.to_bits(), want.du.x.to_bits());
+                    assert_eq!(got.du.y.to_bits(), want.du.y.to_bits());
+                    assert_eq!(got.du.z.to_bits(), want.du.z.to_bits());
+                    assert_eq!(got.dv.x.to_bits(), want.dv.x.to_bits());
+                    assert_eq!(got.dv.y.to_bits(), want.dv.y.to_bits());
+                    assert_eq!(got.dv.z.to_bits(), want.dv.z.to_bits());
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod closure_tests;
-
-#[cfg(test)]
-mod crease_tests {
-    use super::crease_knots;
-
-    #[test]
-    fn a_knot_repeated_to_the_degree_is_a_crease() {
-        let cubic = [0.0, 0.0, 0.0, 0.0, 0.3, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0];
-        assert_eq!(crease_knots(&cubic, 3, [0.0, 1.0]), vec![0.5]);
-        let quadratic = [0.0, 0.0, 0.0, 0.3, 0.5, 0.5, 1.0, 1.0, 1.0];
-        assert_eq!(crease_knots(&quadratic, 2, [0.0, 1.0]), vec![0.5]);
-        let linear = [0.0, 0.0, 0.3, 0.5, 1.0, 1.0];
-        assert_eq!(crease_knots(&linear, 1, [0.0, 1.0]), vec![0.3, 0.5]);
-    }
-}

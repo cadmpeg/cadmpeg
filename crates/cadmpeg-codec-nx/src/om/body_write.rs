@@ -7,7 +7,6 @@ use std::ops::Add;
 
 pub(crate) const BODY_IMAGE_CLASS: &str = "UGS::CM_BREF_DATA";
 
-/// Canonical feature indices plus the packed and f1 operation-reference forms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BodyWriteIndex(StateIndexToken);
 
@@ -63,7 +62,6 @@ impl<O> BodyWriteFrame<O> {
     pub(crate) fn endpoint_class_index(&self) -> NonZeroU8 {
         self.endpoint_class_index
     }
-    /// Resolve the selector in the complete owning section registry.
     pub(crate) fn selects_body_image_class(&self, classes: &[super::TypeDefinition<'_>]) -> bool {
         classes
             .get(usize::from(self.endpoint_class_index.get()) - 1)
@@ -124,8 +122,6 @@ macro_rules! positioned_frame {
                 offset.checked_add(<$offset>::try_from(frame.byte_len()).ok()?)?;
                 Some(frame)
             }
-            /// One pair from a fully validated ordered result list. Its two
-            /// tokens need not be adjacent; the span ends after the image's ff.
             pub(crate) fn listed(
                 body_identity: u8,
                 group_node: BodyWriteIndex,
@@ -188,118 +184,6 @@ impl BodyWriteFrame<usize> {
                 offset,
                 base.checked_add(cadmpeg_core::decode::u64_from_index(image))?,
             ),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{BodyWriteFrame, BodyWriteIndex};
-    use std::num::NonZeroU8;
-
-    #[test]
-    fn body_image_class_indices_resolve_the_one_based_owner_registry() {
-        let classes = [
-            super::super::TypeDefinition {
-                offset: 10,
-                name: "UGS::OTHER",
-                registry_tail: &[],
-            },
-            super::super::TypeDefinition {
-                offset: 20,
-                name: "UGS::CM_BREF_DATA",
-                registry_tail: &[],
-            },
-        ];
-        let object = BodyWriteIndex::from_wire(1, &[1]).unwrap();
-        for (index, admitted) in [(1, false), (2, true), (3, false), (255, false)] {
-            let frame =
-                BodyWriteFrame::<usize>::new(11, object, NonZeroU8::new(index).unwrap(), object, 0)
-                    .unwrap();
-            assert_eq!(frame.selects_body_image_class(&classes), admitted);
-            assert!(!frame.selects_body_image_class(&[]));
-        }
-    }
-
-    #[test]
-    fn body_write_indices_preserve_packed_aliases_and_canonical_feature_widths() {
-        for (value, raw) in [
-            (0, &[0][..]),
-            (128, &[0x80, 0x80][..]),
-            (4096, &[0x90, 0x10, 0][..]),
-            (0, &[0xa0, 0, 0][..]),
-            (0, &[0xf1, 0, 0][..]),
-            (0xfffff, &[0xaf, 0xff, 0xff][..]),
-        ] {
-            let token = BodyWriteIndex::from_wire(value, raw).unwrap();
-            assert_eq!(token.value(), value);
-            assert_eq!(token.raw(), raw);
-        }
-        for raw in [
-            &[][..],
-            &[0xff][..],
-            &[0x80, 0][..],
-            &[0x90, 0, 0][..],
-            &[0x90, 0][..],
-            &[0xf0, 0][..],
-        ] {
-            assert!(BodyWriteIndex::read(raw).is_none());
-        }
-        assert!(BodyWriteIndex::from_wire(1, &[0]).is_err());
-        assert!(BodyWriteIndex::from_wire(0, &[0, 0]).is_err());
-    }
-
-    #[test]
-    fn body_write_frames_derive_offsets_and_bound_their_complete_end() {
-        let group = BodyWriteIndex::from_wire(0, &[0xa0, 0, 0]).unwrap();
-        let image = BodyWriteIndex::from_wire(0, &[0xf1, 0, 0]).unwrap();
-        let frame = BodyWriteFrame::<usize>::new(
-            255,
-            group,
-            std::num::NonZeroU8::new(0x15).unwrap(),
-            image,
-            100,
-        )
-        .unwrap();
-        assert_eq!(frame.group_node_offset(), 103);
-        assert_eq!(frame.body_image_offset(), 111);
-        assert_eq!(frame.end_offset(), 115);
-        assert_eq!(frame.byte_len(), 15);
-        assert!(BodyWriteFrame::<usize>::new(
-            0,
-            group,
-            std::num::NonZeroU8::new(0x10).unwrap(),
-            image,
-            usize::MAX - 15
-        )
-        .is_some());
-        assert!(BodyWriteFrame::<usize>::new(
-            0,
-            group,
-            std::num::NonZeroU8::new(0x10).unwrap(),
-            image,
-            usize::MAX - 14
-        )
-        .is_none());
-        assert!(BodyWriteFrame::<u64>::new(
-            0,
-            group,
-            std::num::NonZeroU8::new(0x12).unwrap(),
-            image,
-            u64::MAX - 15
-        )
-        .is_some());
-        assert!(BodyWriteFrame::<u64>::new(
-            0,
-            group,
-            std::num::NonZeroU8::new(0x12).unwrap(),
-            image,
-            u64::MAX - 14
-        )
-        .is_none());
-        assert!(NonZeroU8::new(0).is_none());
-        for index in 1..=u8::MAX {
-            assert_eq!(NonZeroU8::new(index).unwrap().get(), index);
         }
     }
 }

@@ -31,16 +31,37 @@ _SPEC.loader.exec_module(SOURCE_POLICY)
 ABSENT_KEY_ROOT = "crates"
 
 
-ABSENT_KEY_EXCEPTIONS = {
-    "crates/cadmpeg-codec-f3d/src/records/topology/face.rs:postlude_value":
-        "the key states a scalar run, not an option: its reader reads a Vec<i32>, "
-        "which refuses null, and reads the empty run as None",
-    "crates/cadmpeg-codec-f3d/src/records/feature/scope.rs:previous_history_state_id_offset":
-        "the writer states this key for every scope as a u64 and the format spells "
-        "the absent preceding state as offset 0, which no record header can occupy; "
-        "serialize_absent_u64_offset and deserialize_absent_u64_offset are that one "
-        "spelling, and neither an absent key nor null is admitted",
-}
+_FAMILIES_SPEC = importlib.util.spec_from_file_location(
+    "deny_codec_families", Path(__file__).with_name("ci_codec_families.py")
+)
+if _FAMILIES_SPEC is None or _FAMILIES_SPEC.loader is None:
+    raise SystemExit("cannot load the codec family ownership map")
+CODEC_FAMILIES = importlib.util.module_from_spec(_FAMILIES_SPEC)
+sys.modules[_FAMILIES_SPEC.name] = CODEC_FAMILIES
+_FAMILIES_SPEC.loader.exec_module(CODEC_FAMILIES)
+
+
+def _family_exceptions(codec: str, entries: dict[str, str]) -> dict[str, str]:
+    return {
+        f"crates/{crate}/{rel}": reason
+        for crate in CODEC_FAMILIES.family_crates(codec)
+        for rel, reason in entries.items()
+    }
+
+
+ABSENT_KEY_EXCEPTIONS = _family_exceptions(
+    "f3d",
+    {
+        "src/records/topology/face.rs:postlude_value":
+            "the key states a scalar run, not an option: its reader reads a Vec<i32>, "
+            "which refuses null, and reads the empty run as None",
+        "src/records/feature/scope.rs:previous_history_state_id_offset":
+            "the writer states this key for every scope as a u64 and the format spells "
+            "the absent preceding state as offset 0, which no record header can occupy; "
+            "serialize_absent_u64_offset and deserialize_absent_u64_offset are that one "
+            "spelling, and neither an absent key nor null is admitted",
+    },
+)
 
 
 COMMAND_REPORT_PROJECTION = (

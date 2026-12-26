@@ -26,15 +26,10 @@ use cadmpeg_test_support::golden::{
 
 use super::FcstdCodec;
 
-/// Extension of the committed fixture inputs.
 const FIXTURE_EXTENSION: &str = "FCStd";
 
-/// Crate-relative regeneration hint used in every failure message.
 const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-freecad golden";
 
-/// The `FreeCAD` goldens have no `tests/golden/fixtures/` tree. Their inputs are
-/// the charter fixtures under `corpus/freecad_fcstd/fixtures/`, one `.FCStd` per
-/// golden basename.
 fn harness() -> Harness {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -45,7 +40,6 @@ fn harness() -> Harness {
         .with_fixture_dir(fixtures)
 }
 
-/// The branches this codec pins, in golden-directory order.
 fn branches() -> [Branch; 3] {
     [
         Branch::named("inspect", |bytes| inspect_snapshot(&FcstdCodec, bytes)),
@@ -54,13 +48,6 @@ fn branches() -> [Branch; 3] {
     ]
 }
 
-/// Serializes one decoded document: the IR, the decode report, and source
-/// fidelity. A decode error is frozen too. Native arenas state their
-/// populations and either their records or a digest of those records.
-///
-/// The native block is replaced before the authoring-path walk, so that walk
-/// descends only what the snapshot keeps. The digest reads the typed arenas, so
-/// it is unaffected by either step.
 fn decode_snapshot(bytes: &[u8]) -> String {
     decode_snapshot_from(crate::test_support::cached_full_decode(bytes))
 }
@@ -94,13 +81,8 @@ fn decode_snapshot_from(
     snapshot_text(&value)
 }
 
-/// Prefix of an elided string leaf. A source property whose value is an
-/// absolute filesystem path from the machine that authored the fixture is
-/// corpus content that must not be checked in; the digest still pins the
-/// decoded value.
 const ELIDED_PATH_PREFIX: &str = "__elided_authoring_path_sha256:";
 
-/// Pins authoring paths by digest in string leaves.
 fn elide_authoring_paths(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::String(text) => {
@@ -199,21 +181,6 @@ fn authoring_path_elision() {
     assert_eq!(value, expected);
 }
 
-/// The block the decode snapshot writes in place of the native arenas.
-///
-/// [`NATIVE_ELISION_KEY`] states what the block stands for, and the
-/// `cadmpeg-ir` golden sweep reads that key to recognise an elided document.
-/// `__arena_counts` states each arena's population, which a reviewer reads
-/// directly. `__arena_sha256` carries one digest per arena over the canonical
-/// JSON a CADIR document writes for that arena's records. `__arena_values` pins
-/// attachment and product-node records directly so calculated frames use the
-/// numeric comparison tolerance across platform math libraries.
-///
-/// The digest is per arena, not one over the whole namespace, so a drifted
-/// record names the arena it sits in. The digest and value maps cover every
-/// arena named in the count map. Their union covers every record byte the
-/// whole-namespace digest covered, since the arena and namespace names are the
-/// keys the golden prints.
 fn elided_native(native: &cadmpeg_ir::Native) -> serde_json::Value {
     let mut counts = serde_json::Map::new();
     let mut digests = serde_json::Map::new();
@@ -281,8 +248,6 @@ fn encode_snapshot(bytes: &[u8]) -> String {
     snapshot_text(&value)
 }
 
-/// Encodes the cached decoded document for `bytes`, returning the export report
-/// and the produced archive, or the first refusal as text.
 fn encode_from_cached(
     bytes: &[u8],
 ) -> Result<(cadmpeg_ir::report::export::ExportReport, Vec<u8>), String> {
@@ -297,12 +262,6 @@ fn encode_from_cached(
     Ok((report, produced))
 }
 
-/// Lists an archive's entries in stored order with each decompressed payload's
-/// length and digest.
-///
-/// # Panics
-///
-/// Panics when the bytes are not a readable ZIP or an entry cannot be inflated.
 fn archive_entries(archive: &[u8]) -> serde_json::Value {
     let mut zip = zip::ZipArchive::new(Cursor::new(archive))
         .expect("the FCStd writer produced a readable ZIP");
@@ -323,13 +282,11 @@ fn archive_entries(archive: &[u8]) -> serde_json::Value {
     serde_json::Value::Array(entries)
 }
 
-/// Every committed golden still matches what the codec produces.
 #[test]
 fn golden_snapshots_hold() {
     harness().check(&branches());
 }
 
-/// Putting the same bytes through a branch twice produces identical text.
 #[test]
 fn golden_inspect_is_deterministic() {
     harness().check_determinism(&[Branch::named("inspect", |bytes| {
@@ -384,10 +341,6 @@ fn check_determinism_partition<T: PartialEq>(
     }
 }
 
-/// Serializes what one fixture exports as, or the refusal the export reports.
-///
-/// Pins STEP output by content for this crate's fixtures. Export errors are
-/// frozen too.
 fn step_snapshot(bytes: &[u8]) -> String {
     let decoded = match crate::test_support::cached_full_decode(bytes) {
         Ok(decoded) => decoded,
@@ -405,11 +358,6 @@ fn step_snapshot(bytes: &[u8]) -> String {
     }
 }
 
-/// Compares two STEP texts, holding structure exact and numbers to a tolerance.
-///
-/// # Errors
-///
-/// Returns a description locating the first line that disagrees.
 fn step_texts_agree(expected: &str, actual: &str) -> Result<(), String> {
     let expected = expected.replace("\r\n", "\n");
     let actual = actual.replace("\r\n", "\n");
@@ -435,16 +383,10 @@ fn step_texts_agree(expected: &str, actual: &str) -> Result<(), String> {
     }
 }
 
-/// Whether two STEP lines agree, tolerating only platform-scale numeric drift.
 fn lines_agree(left: &str, right: &str) -> bool {
     texts_agree(left, right)
 }
 
-/// Compares every fixture's STEP export against `tests/golden/step/`.
-///
-/// Under `update` a golden this comparison rejects is rewritten; one it accepts
-/// keeps its committed text, because these exports carry numbers the comparison
-/// holds only to a tolerance and a verbatim rewrite moves their last place.
 fn check_step_branch(update: bool) -> Vec<String> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/step");
     let mut failures = Vec::new();
@@ -487,7 +429,6 @@ fn check_step_branch(update: bool) -> Vec<String> {
     failures
 }
 
-/// Every committed STEP golden still matches what the export produces.
 #[test]
 fn step_goldens_hold() {
     let failures = check_step_branch(std::env::var_os("UPDATE_GOLDEN").is_some());
@@ -499,7 +440,6 @@ fn step_goldens_hold() {
     );
 }
 
-/// Exporting the same document twice produces identical text.
 #[test]
 fn step_output_is_deterministic() {
     for (name, bytes) in harness().fixture_inputs() {
@@ -519,52 +459,81 @@ mod step_comparison {
     const PERTURBED_VECTOR: &str = "#95 = VECTOR('',#37,0.8823529411764707);\n";
 
     #[test]
-    fn last_place_disagreement_agrees() {
-        assert!(step_texts_agree(LINUX_VECTOR, PERTURBED_VECTOR).is_ok());
-    }
+    fn step_comparison_cases() {
+        type ExpectedMismatch<'a> = (&'a str, &'a str, &'a str);
+        type StepCase<'a> = (&'a str, &'a str, &'a str, Option<ExpectedMismatch<'a>>);
 
-    #[test]
-    fn tiny_signed_residual_agrees() {
-        let positive = "#329 = DIRECTION('',(1.,0.,0.0000000000000002));\n";
-        let negative = "#329 = DIRECTION('',(1.,0.,-0.0000000000000002));\n";
-        assert!(step_texts_agree(positive, negative).is_ok());
-    }
-
-    #[test]
-    fn a_moved_instance_reference_disagrees() {
-        let moved = "#95 = VECTOR('',#38,0.8823529411764706);\n";
-        assert!(step_texts_agree(LINUX_VECTOR, moved).is_err());
-    }
-
-    #[test]
-    fn a_renumbered_record_disagrees() {
-        let moved = "#96 = VECTOR('',#37,0.8823529411764706);\n";
-        assert!(step_texts_agree(LINUX_VECTOR, moved).is_err());
-    }
-
-    #[test]
-    fn a_different_entity_disagrees() {
-        let moved = "#95 = DIRECTION('',#37,0.8823529411764706);\n";
-        assert!(step_texts_agree(LINUX_VECTOR, moved).is_err());
-    }
-
-    #[test]
-    fn a_sign_flip_disagrees() {
-        let moved = "#95 = VECTOR('',#37,-0.8823529411764706);\n";
-        assert!(step_texts_agree(LINUX_VECTOR, moved).is_err());
-    }
-
-    #[test]
-    fn a_change_above_the_tolerance_disagrees() {
-        let moved = "#95 = VECTOR('',#37,0.8823539411764706);\n";
-        let error = step_texts_agree(LINUX_VECTOR, moved)
-            .expect_err("a change above the tolerance must be reported");
-        assert!(error.contains("at line 1"), "{error}");
-    }
-
-    #[test]
-    fn a_dropped_record_disagrees() {
-        assert!(step_texts_agree(&format!("{LINUX_VECTOR}#96 = X();\n"), LINUX_VECTOR).is_err());
+        let extra = format!("{LINUX_VECTOR}#96 = X();\n");
+        let cases: [StepCase<'_>; 8] = [
+            (
+                "last-place disagreement",
+                LINUX_VECTOR,
+                PERTURBED_VECTOR,
+                None,
+            ),
+            (
+                "tiny signed residual",
+                "#329 = DIRECTION('',(1.,0.,0.0000000000000002));\n",
+                "#329 = DIRECTION('',(1.,0.,-0.0000000000000002));\n",
+                None,
+            ),
+            (
+                "moved instance reference",
+                LINUX_VECTOR,
+                "#95 = VECTOR('',#38,0.8823529411764706);\n",
+                Some((
+                    "at line 1",
+                    "golden: #95 = VECTOR('',#37,",
+                    "actual: #95 = VECTOR('',#38,",
+                )),
+            ),
+            (
+                "renumbered record",
+                LINUX_VECTOR,
+                "#96 = VECTOR('',#37,0.8823529411764706);\n",
+                Some(("at line 1", "golden: #95 =", "actual: #96 =")),
+            ),
+            (
+                "different entity",
+                LINUX_VECTOR,
+                "#95 = DIRECTION('',#37,0.8823529411764706);\n",
+                Some(("at line 1", "VECTOR", "DIRECTION")),
+            ),
+            (
+                "sign flip",
+                LINUX_VECTOR,
+                "#95 = VECTOR('',#37,-0.8823529411764706);\n",
+                Some(("at line 1", ",0.8823529411764706", ",-0.8823529411764706")),
+            ),
+            (
+                "change above tolerance",
+                LINUX_VECTOR,
+                "#95 = VECTOR('',#37,0.8823539411764706);\n",
+                Some(("at line 1", "0.8823529411764706", "0.8823539411764706")),
+            ),
+            (
+                "dropped record",
+                &extra,
+                LINUX_VECTOR,
+                Some(("at line 2", "golden: #96 = X();", "actual: <end of file>")),
+            ),
+        ];
+        for (name, expected, actual, mismatch) in cases {
+            match mismatch {
+                None => assert_eq!(step_texts_agree(expected, actual), Ok(()), "{name}"),
+                Some((line, golden_fragment, actual_fragment)) => {
+                    let Err(error) = step_texts_agree(expected, actual) else {
+                        panic!("{name} must report a mismatch");
+                    };
+                    assert!(
+                        error.contains(line)
+                            && error.contains(golden_fragment)
+                            && error.contains(actual_fragment),
+                        "{name}: {error}"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -572,7 +541,6 @@ mod native_elision {
     use super::elided_native;
     use cadmpeg_core::serde_erase::json;
 
-    /// One record under `id` whose only codec-owned member is `name`.
     fn named_record(id: &str, name: &str) -> cadmpeg_ir::NativeRecord {
         let mut fields = serde_json::Map::new();
         fields.insert("name".to_owned(), cadmpeg_core::json!(name));
@@ -583,7 +551,6 @@ mod native_elision {
         .expect("a well-formed native record")
     }
 
-    /// One namespace holding one record whose only codec-owned member is `name`.
     fn one_object_native(name: &str) -> cadmpeg_ir::Native {
         let mut native = cadmpeg_ir::Native::default();
         native
@@ -596,8 +563,6 @@ mod native_elision {
         native
     }
 
-    /// The same namespace with a second arena, so a test can state which arena
-    /// a drift reaches.
     fn two_arena_native(object_name: &str, property_name: &str) -> cadmpeg_ir::Native {
         let mut native = one_object_native(object_name);
         native
@@ -610,15 +575,10 @@ mod native_elision {
         native
     }
 
-    /// The digest one arena carries in the written block.
     fn arena_digest(block: &serde_json::Value, arena: &str) -> serde_json::Value {
         block["__arena_sha256"]["fcstd"][arena].clone()
     }
 
-    /// What the digest read before it read the records: each arena's name, its
-    /// population and its sorted record identities. This is the control: a
-    /// digest over it alone cannot separate two records that differ in any
-    /// other member.
     fn identity_shape(native: &cadmpeg_ir::Native) -> serde_json::Value {
         let mut shape = serde_json::Map::new();
         for (format, namespace) in native.iter_any() {
@@ -640,56 +600,43 @@ mod native_elision {
     }
 
     #[test]
-    fn a_changed_non_id_member_moves_the_digest() {
-        let (before, after) = (one_object_native("Box"), one_object_native("Cube"));
+    fn native_elision_and_placement_cases() {
+        let (before_obj, after_obj) = (one_object_native("Box"), one_object_native("Cube"));
+        assert_eq!(identity_shape(&before_obj), identity_shape(&after_obj));
+        let (before_elided, after_elided) = (elided_native(&before_obj), elided_native(&after_obj));
         assert_eq!(
-            identity_shape(&before),
-            identity_shape(&after),
-            "the two documents must hold the same arena, population and identity"
+            before_elided["__arena_counts"],
+            after_elided["__arena_counts"]
         );
-        let (before, after) = (elided_native(&before), elided_native(&after));
-        assert_eq!(before["__arena_counts"], after["__arena_counts"]);
-        assert!(
-            arena_digest(&before, "objects") != arena_digest(&after, "objects"),
-            "the digest must state a member other than the record identity"
+        assert_ne!(
+            arena_digest(&before_elided, "objects"),
+            arena_digest(&after_elided, "objects")
         );
-    }
 
-    #[test]
-    fn a_drift_moves_only_the_digest_of_its_own_arena() {
-        let before = elided_native(&two_arena_native("Box", "Length"));
-        let after = elided_native(&two_arena_native("Box", "Width"));
+        let base_two = two_arena_native("Box", "Length");
+        let drifted_two = two_arena_native("Box", "Width");
+        let (base_block, drifted_block) = (elided_native(&base_two), elided_native(&drifted_two));
         assert_eq!(
-            arena_digest(&before, "objects"),
-            arena_digest(&after, "objects"),
-            "an arena no record moved in must keep its digest"
+            arena_digest(&base_block, "objects"),
+            arena_digest(&drifted_block, "objects")
         );
-        assert!(
-            arena_digest(&before, "properties") != arena_digest(&after, "properties"),
-            "the arena the drifted record sits in must be the one whose digest moves"
+        assert_ne!(
+            arena_digest(&base_block, "properties"),
+            arena_digest(&drifted_block, "properties")
         );
-    }
-
-    #[test]
-    fn each_digest_is_the_canonical_json_of_its_arena() {
-        let native = two_arena_native("Box", "Length");
-        let block = elided_native(&native);
         for arena in ["objects", "properties"] {
-            let records = &native.namespace_any("fcstd").unwrap().arenas()[arena];
+            let records = &base_two.namespace_any("fcstd").unwrap().arenas()[arena];
             assert_eq!(
-                arena_digest(&block, arena),
+                arena_digest(&base_block, arena),
                 cadmpeg_core::json!(cadmpeg_ir::hash::canonical_json_sha256(
                     &cadmpeg_core::decode::test_support::service_decode_context(),
                     records
                 )
                 .expect("the native records state canonical JSON")),
-                "the digest of `{arena}` covers the bytes a CADIR document writes for it"
+                "canonical digest mismatch for `{arena}`"
             );
         }
-    }
 
-    #[test]
-    fn placement_snapshots_compare_calculated_frames_and_pin_other_fields() {
         for (arena, frame_field) in [
             ("attachments", "effective_frame"),
             ("product_nodes", "local_transform"),
@@ -728,23 +675,42 @@ mod native_elision {
                 before["__arena_values"]["fcstd"][arena],
                 json::to_value(&native.namespace_any("fcstd").unwrap().arenas()[arena]).unwrap()
             );
-            let mut after = before.clone();
-            after["__arena_values"]["fcstd"][arena][0][frame_field][0][0] =
+
+            let mut tolerated = before.clone();
+            tolerated["__arena_values"]["fcstd"][arena][0][frame_field][0][0] =
                 cadmpeg_core::json!(1.0 + cadmpeg_ir::compare::FLOAT_TOLERANCE / 4.0);
-            assert!(cadmpeg_ir::compare::values_agree(&before, &after).is_ok());
-            after["__arena_values"]["fcstd"][arena][0][frame_field][0][0] =
+            assert_eq!(
+                cadmpeg_ir::compare::values_agree(&before, &tolerated),
+                Ok(())
+            );
+
+            let mut moved_frame = before.clone();
+            moved_frame["__arena_values"]["fcstd"][arena][0][frame_field][0][0] =
                 cadmpeg_core::json!(2.0);
-            assert!(cadmpeg_ir::compare::values_agree(&before, &after).is_err());
-            let mut after = before.clone();
-            after["__arena_values"]["fcstd"][arena][0]["object"] =
+            let frame_error = cadmpeg_ir::compare::values_agree(&before, &moved_frame)
+                .expect_err("frame drift outside tolerance must disagree");
+            assert!(
+                frame_error.contains(frame_field)
+                    && frame_error.contains("1.0")
+                    && frame_error.contains("2.0"),
+                "{arena}: {frame_error}"
+            );
+
+            let mut moved_object = before.clone();
+            moved_object["__arena_values"]["fcstd"][arena][0]["object"] =
                 cadmpeg_core::json!("fcstd:native:object#Other");
-            assert!(cadmpeg_ir::compare::values_agree(&before, &after).is_err());
+            let object_error = cadmpeg_ir::compare::values_agree(&before, &moved_object)
+                .expect_err("object identity change must disagree");
+            assert!(
+                object_error.contains("object")
+                    && object_error.contains("Box")
+                    && object_error.contains("Other"),
+                "{arena}: {object_error}"
+            );
         }
     }
 }
 
-/// A geometry-depth decode agrees with the full decode outside the design
-/// arenas. Every input the codec admits is cut to geometry depth.
 #[test]
 fn geometry_depth_agrees_with_full_depth() {
     let summary = cadmpeg_test_support::depth::assert_geometry_agrees_with_full_omitting(
@@ -755,11 +721,6 @@ fn geometry_depth_agrees_with_full_depth() {
     assert_eq!(summary.cut, summary.inputs - summary.refused, "{summary:?}");
 }
 
-/// A geometry decode builds no shape outside the current geometry, and so no
-/// appearance of one. Removes from the full document each appearance that
-/// the geometry document does not hold, that no other record of the full
-/// document references, and whose object owns no body of the full
-/// document's current geometry.
 fn omit_appearances_of_shapes_left_out(
     full: &cadmpeg_ir::CadIr,
     geometry: &cadmpeg_ir::CadIr,

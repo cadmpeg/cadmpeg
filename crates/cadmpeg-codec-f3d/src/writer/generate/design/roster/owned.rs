@@ -25,23 +25,17 @@ fn expression_trailer(driven: bool) -> [u8; trailer::LEN] {
     bytes
 }
 
-/// One owned parameter's records and where its owner sits.
 pub(super) struct Owned<'a> {
     pub(super) owner: u32,
     pub(super) parameter: u32,
     pub(super) companion: u32,
-    /// The owning item's scope.
     pub(super) scope: u32,
-    /// The owner's position in the scope's owners, from `0`.
     pub(super) local: u32,
-    /// The parameter's source kind.
     pub(super) kind: &'a str,
     pub(super) value: &'a OwnedParameter,
-    /// Whether it is the parameter of a driven dimension.
     pub(super) driven: bool,
 }
 
-/// The owner, the parameter and the companion of `owned`.
 pub(super) fn write(
     ctx: &Context<'_>,
     out: &mut DesignRecords,

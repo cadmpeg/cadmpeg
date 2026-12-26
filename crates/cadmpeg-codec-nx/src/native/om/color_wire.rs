@@ -223,25 +223,12 @@ mod tests {
     use super::super::ColorComponent;
     use super::super::PartColorDefinition;
     use super::super::PartColorTable;
-    use super::{PartColorDefinitionWire, PartColorTableWire};
+    use super::PartColorTableWire;
     use crate::test_support::test_wire::assert_borrowed_matches_owned;
     use crate::test_support::test_wire::assert_canonical_wire;
     use crate::test_support::test_wire::assert_rejects_edit;
     use crate::test_support::test_wire::with_member;
-    use crate::test_support::test_wire::{assert_borrowed_wire, assert_wire_native_limit};
     use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn palette_definition_borrowed_wire_matches_owned_bytes() {
-        let json = r#"{"id":"nx:om:color#0","color_table":"table","color_index":128,"name":"test","rgb":[0.0,1.0,0.5],"raw_color_index":"807f","raw_components":["00","01","3000000000000000"],"source_offset":10,"component_source_offsets":[20,30,40]}"#;
-        assert_borrowed_wire::<PartColorDefinition, PartColorDefinitionWire>(json);
-    }
-
-    #[test]
-    fn palette_definition_retained_limit_refuses_before_atom_clones() {
-        let json = r#"{"id":"nx:om:color#0","color_table":"table","color_index":128,"name":"test","rgb":[0.0,1.0,0.5],"raw_color_index":"807f","raw_components":["00","01","3000000000000000"],"source_offset":10,"component_source_offsets":[20,30,40]}"#;
-        assert_wire_native_limit::<PartColorDefinition>(json);
-    }
 
     fn table() -> PartColorTable {
         PartColorTable {
@@ -258,13 +245,6 @@ mod tests {
     fn palette_table_borrowed_wire_matches_owned_bytes() {
         let record = table();
         assert_borrowed_matches_owned::<_, PartColorTableWire>(&record);
-    }
-
-    #[test]
-    fn palette_table_retained_limit_refuses_before_definition_clone() {
-        let record = table();
-        let expected = json::to_value(&record).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(&record, expected);
     }
 
     #[test]

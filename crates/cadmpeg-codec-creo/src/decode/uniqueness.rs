@@ -16,12 +16,7 @@ pub(crate) fn exactly_one<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
     iter.next().is_none().then_some(first)
 }
 
-/// Rows keyed by a numeric identifier, indexed once.
-///
-/// [`UniqueById::get`] returns what `exactly_one` returns over the rows that
-/// carry the identifier, without scanning the rows per lookup.
 pub(crate) struct UniqueById<'a, T> {
-    /// `None` marks an identifier that two or more rows carry.
     rows: HashMap<u32, Option<&'a T>>,
 }
 
@@ -32,26 +27,17 @@ impl<'a, T> UniqueById<'a, T> {
         }
     }
 
-    /// Return the only row that carries `id`.
     pub(crate) fn get(&self, id: u32) -> Option<&'a T> {
         self.rows.get(&id).copied().flatten()
     }
 
-    /// Return whether any row carries `id`.
     pub(crate) fn contains(&self, id: u32) -> bool {
         self.rows.contains_key(&id)
     }
 }
 
-/// Positions of items keyed by a canonical numbered identity under `prefix`.
-///
-/// [`NumberedIdentityPositions::unique`] returns what `exactly_one` returns
-/// over items whose identity matches `prefix` and the number.
-/// [`NumberedIdentityPositions::contains`] is what `any` returns. A pass that
-/// appends items keeps one and records each item it appends.
 pub(crate) struct NumberedIdentityPositions {
     prefixes: Vec<&'static str>,
-    /// `None` marks a number that two or more items carry.
     positions: HashMap<u32, Option<usize>>,
 }
 
@@ -77,7 +63,6 @@ impl NumberedIdentityPositions {
         indexed
     }
 
-    /// Index the item at `position`, which must not be indexed yet.
     pub(crate) fn admit(&mut self, id: &str, position: usize) {
         let Some(number) = self
             .prefixes
@@ -89,28 +74,17 @@ impl NumberedIdentityPositions {
         extend_unique(&mut self.positions, [(number, position)]);
     }
 
-    /// Return whether any item carries the numbered identity.
     pub(crate) fn contains(&self, number: u32) -> bool {
         self.positions.contains_key(&number)
     }
 
-    /// Return the only item that carries the numbered identity.
     pub(crate) fn unique(&self, number: u32) -> Option<usize> {
         self.positions.get(&number).copied().flatten()
     }
 }
 
-/// Positions of items keyed by their exact identity string.
-///
-/// [`ExactIdPositions::first`] returns what `find` returns over items whose
-/// identity equals the query. [`ExactIdPositions::unique`] returns what
-/// `exactly_one` returns. [`ExactIdPositions::contains`] is what `any`
-/// returns. A pass that appends items keeps one and records each item it
-/// appends.
 pub(crate) struct ExactIdPositions {
-    /// First position carrying the identity.
     first: BTreeMap<String, usize>,
-    /// Identities carried by two or more items.
     duplicates: BTreeSet<String>,
 }
 
@@ -126,7 +100,6 @@ impl ExactIdPositions {
         indexed
     }
 
-    /// Index the item at `position`, which must not be indexed yet.
     pub(crate) fn admit(&mut self, id: &str, position: usize) {
         match self.first.entry(id.to_owned()) {
             std::collections::btree_map::Entry::Occupied(_) => {
@@ -138,17 +111,14 @@ impl ExactIdPositions {
         }
     }
 
-    /// Return whether any item carries `id`.
     pub(crate) fn contains(&self, id: &str) -> bool {
         self.first.contains_key(id)
     }
 
-    /// Return the first item that carries `id`.
     pub(crate) fn first(&self, id: &str) -> Option<usize> {
         self.first.get(id).copied()
     }
 
-    /// Return the only item that carries `id`.
     pub(crate) fn unique(&self, id: &str) -> Option<usize> {
         if self.duplicates.contains(id) {
             None
@@ -267,37 +237,6 @@ mod tests {
             assert_eq!(
                 index.contains(id),
                 rows.iter().any(|row| row.0 == id),
-                "{id}"
-            );
-        }
-    }
-
-    fn parameter_record(surface_id: u32, offset: usize) -> crate::surface::SurfaceParameterRecord {
-        crate::surface::SurfaceParameterRecord {
-            offset,
-            ..crate::test_support::unresolved_surface_parameters(
-                surface_id,
-                crate::surface::SurfaceKind::Plane,
-            )
-        }
-    }
-
-    #[test]
-    fn unique_by_id_matches_unique_surface_parameter() {
-        let records = [
-            parameter_record(3, 10),
-            parameter_record(1, 20),
-            parameter_record(3, 30),
-            parameter_record(0, 40),
-            parameter_record(7, 50),
-            parameter_record(5, 60),
-            parameter_record(7, 70),
-        ];
-        let index = UniqueById::new(&records, |record| record.surface_id);
-        for id in 0..=8 {
-            assert_eq!(
-                index.get(id).map(|record| record.offset),
-                crate::surface::unique_surface_parameter(&records, id).map(|record| record.offset),
                 "{id}"
             );
         }

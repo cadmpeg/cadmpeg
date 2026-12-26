@@ -10,14 +10,12 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use crate::test_support::lp_utf16;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-/// Run a test with a decode context that has the default resource policy.
 pub(crate) fn with_test_decode_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
     f(&ctx)
 }
 
-/// An empty sketch `id` on the XY plane at the origin.
 pub(crate) fn empty_sketch(id: SketchId) -> Sketch {
     Sketch {
         id,
@@ -35,7 +33,6 @@ pub(crate) fn empty_sketch(id: SketchId) -> Sketch {
     }
 }
 
-/// The frame of the plane z = 0 whose `u` axis is x.
 pub(crate) fn sketch_frame() -> crate::design::sketches::SketchFrame {
     use cadmpeg_ir::math::{Point3, Vector3};
     crate::design::sketches::SketchFrame::new(
@@ -46,7 +43,6 @@ pub(crate) fn sketch_frame() -> crate::design::sketches::SketchFrame {
     .unwrap()
 }
 
-/// A sketch on the plane z = 0 whose profiles are `loops`, each use forward.
 pub(crate) fn sketch_of_loops(
     id: cadmpeg_ir::design::ids::SketchId,
     loops: Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
@@ -74,7 +70,6 @@ pub(crate) fn sketch_of_loops(
     }
 }
 
-/// [`sketch_of_loops`] over the entities of `loops`.
 pub(crate) fn sketch_with_loops(
     id: cadmpeg_ir::design::ids::SketchId,
     loops: &[&[crate::design::sketches::SketchEntity]],
@@ -86,7 +81,6 @@ pub(crate) fn sketch_with_loops(
     sketch_of_loops(id, loops)
 }
 
-/// The planar sketches of `inputs` with their profiles closed.
 pub(crate) fn project_sketch_design(
     ctx: &DecodeContext<'_>,
     inputs: &crate::design::sketch_project::SketchProjectInputs<'_>,
@@ -104,21 +98,19 @@ pub(crate) fn project_sketch_design(
     Ok((sketches, entities))
 }
 
-/// Build a record index under the default test decode policy.
 pub(crate) fn indexed_record_offsets_for_test(
     bytes: &[u8],
 ) -> crate::metastream::IndexedRecordOffsets {
     crate::metastream::IndexedRecordOffsets::build(bytes)
 }
 
-/// The parameter scope `record_index` of class `class_tag` at `byte_offset`.
 #[track_caller]
 pub(crate) fn parse_scope_record(
     bytes: &[u8],
     record_index: u32,
     class_tag: &str,
     byte_offset: usize,
-) -> Option<crate::records::feature::scope::DesignParameterScope> {
+) -> Option<cadmpeg_f3d_native::records::feature::scope::DesignParameterScope> {
     crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
         bytes,
         &indexed_record_offsets_for_test(bytes),
@@ -127,65 +119,6 @@ pub(crate) fn parse_scope_record(
         u64_from_index(byte_offset),
     )
     .unwrap()
-}
-
-/// A `Fusion` segment type row of the design metadata stream.
-pub(crate) fn fusion_segment_type(
-    guid: &str,
-    version: u32,
-) -> crate::records::entity_header::SegmentType {
-    crate::records::entity_header::SegmentType::try_new(
-        "f3d:Design/MetaStream.dat:design-type#0".into(),
-        design_type(guid, None, version, "Fusion", vec![]),
-    )
-    .unwrap()
-}
-
-pub(crate) fn legacy_symmetric_extrude_scope(
-    scope: crate::records::feature::scope::DesignParameterScope,
-    references: [u32; 5],
-) -> crate::records::feature::scope::DesignParameterScope {
-    use crate::layout::legacy_class_330_symmetric_extrude_frame as layout;
-    use crate::layout::shifted_extrude_prologue as prefix;
-    use crate::records::feature::extrude::{
-        DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
-    };
-    use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-    use crate::records::identity::ReferenceRun;
-
-    let mut draft = scope.into_draft();
-    let at = |relative| draft.byte_offset + u64_from_index(relative);
-    draft.class_tag = "330".to_owned().try_into().unwrap();
-    draft.paired_class_tag = "262".to_owned().try_into().unwrap();
-    draft.frame_length = u64_from_index(layout::LEN);
-    draft.reference_count_offset = at(layout::REFERENCE_COUNT);
-    draft.reference_members = ReferenceRun::unlocated(references.to_vec());
-    let DesignScopePayload::Extrude(extrude) = &mut draft.payload else {
-        panic!("Extrude scope");
-    };
-    extrude
-        .get_or_insert_with(Default::default)
-        .extrude_prologue = Some(DesignExtrudePrologue::LegacyShifted {
-        operation_prefix_marker_offset: None,
-        operation: DesignExtrudeOperation::NewBody,
-        operation_offset: at(prefix::OPERATION),
-        direction_face_extend_values: [3, 2],
-        side_extent_discriminators: [1, 0],
-        side_extent_discriminator_offsets: [
-            at(layout::FIRST_SIDE_EXTENT),
-            at(layout::SECOND_SIDE_EXTENT),
-        ],
-        extent: Some(DesignExtrudeExtent::SymmetricDistance),
-        distance_tail: None,
-        direction_face_extend_offsets: [at(prefix::DIRECTION), at(prefix::FACE_EXTEND)],
-        direction_reversed: false,
-        direction_reversed_offset: at(prefix::DIRECTION_REVERSED),
-        solid_operation: true,
-        solid_operation_offset: at(prefix::GEOMETRY_KIND),
-        start: DesignExtrudeStart::ProfilePlane,
-        start_offset: at(prefix::START_SUPPORT),
-    });
-    DesignParameterScope::try_new(draft.with_fixture_layout()).expect("legacy symmetric Extrude")
 }
 
 pub(crate) fn parameter_record(
@@ -263,14 +196,14 @@ pub(crate) fn design_type(
     version: u32,
     module: &str,
     entity_ids: Vec<u64>,
-) -> crate::records::entity_header::SegmentTypeData {
-    crate::records::entity_header::SegmentTypeData {
+) -> cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
+    cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
         byte_offset: 0,
         type_guid: type_guid.to_owned().try_into().expect("type GUID"),
         type_guid_offset: 0,
         base_type_guid: base_type_guid.map_or(
-            crate::records::entity_header::BaseTypeGuid::Absent,
-            |value| crate::records::entity_header::BaseTypeGuid::Guid {
+            cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
+            |value| cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
                 value: value.to_owned().try_into().expect("base GUID"),
                 offset: 0,
             },
@@ -278,7 +211,7 @@ pub(crate) fn design_type(
         version,
         version_offset: 0,
         module: module.into(),
-        entities: crate::records::identity::ReferenceRun::unlocated(entity_ids),
+        entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(entity_ids),
     }
 }
 
@@ -290,44 +223,6 @@ pub(super) fn primary_record(
         entity_id,
         bulk_offset: u64_from_index(bulk_offset),
     }
-}
-
-/// Appends a class `282` point record that spans 208 bytes and reads `inputs`,
-/// then the second header that closes it. Returns the offsets of the point
-/// record, its position, and its input count.
-pub(super) fn append_point_data(
-    bytes: &mut Vec<u8>,
-    record_index: u32,
-    position: [f64; 3],
-    reference_type: u32,
-    inputs: [u32; 2],
-) -> [usize; 3] {
-    let point_at = bytes.len();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"282");
-    bytes.extend_from_slice(&record_index.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 27]);
-    let position_at = bytes.len();
-    for value in position {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&reference_type.to_le_bytes());
-    for _ in 0..3 {
-        bytes.extend_from_slice(&(-1.0f64).to_le_bytes());
-    }
-    let count_at = bytes.len();
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    for target in inputs {
-        bytes.push(1);
-        bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-        bytes.extend_from_slice(&[0, 0]);
-    }
-    bytes.resize(point_at + 208, 0);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"259");
-    bytes.extend_from_slice(&record_index.to_le_bytes());
-    [point_at, position_at, count_at]
 }
 
 pub(super) fn push_reference(out: &mut Vec<u8>, reference: u32) {
@@ -345,61 +240,15 @@ pub(super) fn push_genesis_block(out: &mut Vec<u8>, genesis: u64) {
     out.extend_from_slice(&genesis.to_le_bytes());
 }
 
-pub(super) fn assembly_operand_frame_fixture(scope_record_index: u32) -> Vec<u8> {
-    let mut bytes = vec![0_u8; 648];
-    bytes[0..4].copy_from_slice(&3_u32.to_le_bytes());
-    bytes[4..7].copy_from_slice(b"273");
-    bytes[7..11].copy_from_slice(&scope_record_index.to_le_bytes());
-    bytes[20] = 1;
-    bytes[25] = 1;
-    for (reference_at, transform_at, reference, translation) in [
-        (28, 40, 70_u32, [1.0_f64, 2.0, 3.0]),
-        (168, 180, 80_u32, [4.0, 5.0, 6.0]),
-    ] {
-        bytes[reference_at] = 1;
-        bytes[reference_at + 1..reference_at + 5].copy_from_slice(&reference.to_le_bytes());
-        for (ordinal, value) in [
-            1.0,
-            0.0,
-            0.0,
-            translation[0],
-            0.0,
-            1.0,
-            0.0,
-            translation[1],
-            0.0,
-            0.0,
-            1.0,
-            translation[2],
-            0.0,
-            0.0,
-            0.0,
-            1.0,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            bytes[transform_at + ordinal * 8..transform_at + ordinal * 8 + 8]
-                .copy_from_slice(&value.to_le_bytes());
-        }
-    }
-    bytes[637..641].copy_from_slice(&3_u32.to_le_bytes());
-    bytes[641..644].copy_from_slice(b"259");
-    bytes[644..648].copy_from_slice(&scope_record_index.to_le_bytes());
-    bytes
-}
-
-/// The placement of the sketch `suffix` by the Sketch scope `scope`, and the
-/// planar sketch that it places.
 pub(crate) fn placed_sketch(
     record_index: u32,
     scope: u32,
     suffix: u64,
 ) -> (
-    crate::records::sketch_placement::DesignSketchPlacement,
+    cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement,
     crate::design::sketches::Sketch,
 ) {
-    use crate::records::sketch_placement::{
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement, SketchPlacementMatrix,
     };
     let matrix = SketchPlacementMatrix::try_from([
@@ -432,14 +281,57 @@ pub(crate) fn placed_sketch(
     (placement, sketch)
 }
 
-/// Build exact timeline frames for fixture scopes in their supplied order.
+pub(crate) fn timeline_with(
+    stream: &str,
+    byte_offset: u64,
+    frame_length: u64,
+    source_ordinal: u32,
+    count_offset: u64,
+    items: &[u64],
+) -> cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline {
+    cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline::try_new(
+        cadmpeg_f3d_native::ids::native_design_feature_timeline_id_in_stream(stream, byte_offset),
+        cadmpeg_f3d_native::records::entity_header::DesignTimelineFrame::test_items(
+            byte_offset,
+            items
+                .iter()
+                .map(|&value| cadmpeg_f3d_native::records::identity::Located { value, offset: 0 })
+                .collect(),
+        )
+        .unwrap(),
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("256".to_owned())
+            .unwrap(),
+        std::num::NonZeroU64::new(frame_length).unwrap(),
+        source_ordinal,
+        std::num::NonZeroU64::new(count_offset).unwrap(),
+    )
+    .unwrap()
+}
+
+pub(crate) fn timeline_of(
+    items: &[u64],
+) -> cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline {
+    timeline_with(
+        "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
+        0,
+        1,
+        0,
+        1,
+        items,
+    )
+}
+
 pub(crate) fn synthetic_feature_timelines(
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
-) -> Vec<crate::records::entity_header::DesignFeatureTimeline> {
-    let mut streams = Vec::<(&str, Vec<crate::records::identity::Located<u64>>)>::new();
+    scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
+) -> Vec<cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline> {
+    let mut streams = Vec::<(
+        &str,
+        Vec<cadmpeg_f3d_native::records::identity::Located<u64>>,
+    )>::new();
     for scope in scopes {
-        let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
-        let item = crate::records::identity::Located {
+        let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)
+            .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
+        let item = cadmpeg_f3d_native::records::identity::Located {
             value: u64::from(scope.record_index),
             offset: 0,
         };
@@ -455,10 +347,14 @@ pub(crate) fn synthetic_feature_timelines(
     streams
         .into_iter()
         .map(|(stream, items)| {
-            crate::records::entity_header::DesignFeatureTimeline::try_new(
-                crate::ids::native_design_feature_timeline_id_in_stream(stream, 0),
-                crate::records::entity_header::DesignTimelineFrame::test_items(0, items),
-                crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+            cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline::try_new(
+                cadmpeg_f3d_native::ids::native_design_feature_timeline_id_in_stream(stream, 0),
+                cadmpeg_f3d_native::records::entity_header::DesignTimelineFrame::test_items(
+                    0, items,
+                )
+                .unwrap(),
+                cadmpeg_f3d_native::records::references::DesignClassTag::try_from("256".to_owned())
+                    .unwrap(),
                 std::num::NonZeroU64::new(1).unwrap(),
                 0,
                 std::num::NonZeroU64::new(1).unwrap(),
@@ -468,18 +364,16 @@ pub(crate) fn synthetic_feature_timelines(
         .collect::<Vec<_>>()
 }
 
-/// Lengthen a synthetic scope's frame to `frame_length`, keeping its
-/// reference table, kind, and ordinal at their distance from the frame end.
 pub(crate) fn lengthen_scope_frame(
-    draft: &mut crate::records::feature::scope::DesignParameterScopeDraft,
+    draft: &mut cadmpeg_f3d_native::records::feature::scope::DesignParameterScopeDraft,
     frame_length: u64,
 ) {
     let shift = frame_length - draft.frame_length;
     draft.reference_count_offset += shift;
     if let Some(rows) = draft.reference_members.located_rows() {
-        draft.reference_members = crate::records::identity::ReferenceRun::located(
+        draft.reference_members = cadmpeg_f3d_native::records::identity::ReferenceRun::located(
             rows.iter()
-                .map(|member| crate::records::identity::Located {
+                .map(|member| cadmpeg_f3d_native::records::identity::Located {
                     value: member.value,
                     offset: member.offset + shift,
                 })
@@ -492,10 +386,8 @@ pub(crate) fn lengthen_scope_frame(
     draft.paired_byte_offset += shift;
 }
 
-/// Append `records` to the ordered reference table of `scope`, as a scope
-/// names the parameter owners that belong to it.
 pub(crate) fn name_scope_references(
-    scope: &mut crate::records::feature::scope::DesignParameterScope,
+    scope: &mut cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     records: impl IntoIterator<Item = u32>,
 ) {
     let mut members = scope
@@ -506,24 +398,21 @@ pub(crate) fn name_scope_references(
     members.extend(records);
     scope
         .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(members);
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(members);
             draft.layout_fixture_frame();
         })
         .expect("the scope fixture admits its extended reference table");
 }
 
-/// The references and counterparts of one synthetic dimension annotation
-/// frame with the null locus and one measured member.
 pub(crate) struct AnnotationFrameSpec<'a> {
     pub(crate) stream: &'a str,
     /// The frame stores 51-byte typed references in place of eleven-byte
     /// references.
     pub(crate) typed: bool,
-    /// The companion whose payload holds the frame.
     pub(crate) container: u32,
     pub(crate) governed_companion: u32,
     pub(crate) governing_owner: u32,
-    /// The Sketch container that the paired part names.
     pub(crate) sketch: u32,
     pub(crate) member: u32,
 }
@@ -532,8 +421,8 @@ pub(crate) struct AnnotationFrameSpec<'a> {
 /// agree with its reference form.
 pub(crate) fn annotation_frame(
     spec: &AnnotationFrameSpec<'_>,
-) -> crate::records::dimensions::DesignDimensionAnnotationFrame {
-    use crate::records::dimensions::{
+) -> cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame {
+    use cadmpeg_f3d_native::records::dimensions::{
         DesignDimensionAnnotationFrame, DesignDimensionAnnotationFrameDraft,
         DesignDimensionAnnotationOperand,
     };
@@ -571,7 +460,7 @@ pub(crate) fn annotation_frame(
         annotation_byte_offset,
         governing_owner_record_index: spec.governing_owner,
         governing_owner_reference_offset,
-        return_members: vec![crate::records::identity::Located {
+        return_members: vec![cadmpeg_f3d_native::records::identity::Located {
             value: NonZeroU32::new(spec.member).unwrap(),
             offset: governing_owner_reference_offset + reference + 4,
         }],
@@ -587,97 +476,6 @@ pub(crate) fn annotation_frame(
     }
 }
 
-/// A `BaseFeature` scope of `frame_length` bytes whose one-entry reference
-/// table names `metadata_record`. `classes` are the class tag and the paired
-/// class tag.
-pub(crate) fn base_feature_scope(
-    id: &str,
-    record_index: u32,
-    classes: (&str, &str),
-    kind_offset: usize,
-    frame_length: usize,
-    metadata_record: u32,
-) -> crate::records::feature::scope::DesignParameterScope {
-    use crate::records::references::DesignClassTag;
-
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
-        id,
-        crate::records::feature::scope::DesignFeatureKind::BaseFeature,
-        record_index,
-    );
-    scope.class_tag = DesignClassTag::try_from(classes.0.to_owned()).unwrap();
-    scope.paired_class_tag = DesignClassTag::try_from(classes.1.to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = u64_from_index(frame_length);
-            draft.kind_offset = u64_from_index(kind_offset);
-            draft.paired_byte_offset = u64_from_index(frame_length);
-            draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![metadata_record]);
-            draft.reference_count_offset =
-                draft.kind_offset - 12 - 11 * u64_from_index(draft.reference_members.len());
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope
-}
-
-/// A result-body frame of `body_count` bodies with entities `101..`, passive
-/// references `201..`, metadata record 301 and results `401..`, and its scope.
-pub(crate) fn base_feature_result_body_frame(
-    body_count: usize,
-    id: &str,
-    record_index: u32,
-    classes: (&str, &str),
-) -> (
-    Vec<u8>,
-    crate::records::feature::scope::DesignParameterScope,
-) {
-    let count = u32::try_from(body_count).expect("fixture value fits u32");
-    let frame_length = 262 + 52 * body_count;
-    let mut bytes = vec![0u8; frame_length];
-    bytes[19] = 1;
-    bytes[20..24].copy_from_slice(&(2 * count).to_le_bytes());
-    let mut cursor = 24;
-    for base in [101u64, 201] {
-        for ordinal in 0..u64::from(count) {
-            bytes[cursor] = 1;
-            bytes[cursor + 1..cursor + 9].copy_from_slice(&(base + ordinal).to_le_bytes());
-            cursor += 15;
-        }
-    }
-    bytes[cursor] = 1;
-    bytes[cursor + 7..cursor + 11].copy_from_slice(&count.to_le_bytes());
-    cursor += 11;
-    for ordinal in 0..count {
-        crate::test_support::write_marked_reference(&mut bytes, cursor, 201 + ordinal);
-        cursor += 11;
-    }
-    cursor += 1;
-    bytes[cursor] = 1;
-    bytes[cursor + 1..cursor + 9].copy_from_slice(&301u64.to_le_bytes());
-    cursor += 11;
-    bytes[cursor..cursor + 4].copy_from_slice(&count.to_le_bytes());
-    cursor += 4;
-    for ordinal in 0..count {
-        crate::test_support::write_marked_reference(&mut bytes, cursor, 401 + ordinal);
-        cursor += 11;
-    }
-    assert!(cursor <= frame_length);
-    let scope = base_feature_scope(
-        id,
-        record_index,
-        classes,
-        frame_length - 102,
-        frame_length,
-        301,
-    );
-    (bytes, scope)
-}
-
-/// The history-state lanes of a named scope tail: three marked lanes that share
-/// one ordinal. The first lane stores the preceding state and repeats the epoch.
 pub(crate) fn push_named_tail_lanes(
     bytes: &mut Vec<u8>,
     [first, second, third]: [u8; 3],
@@ -705,23 +503,26 @@ pub(crate) fn push_named_tail_lanes(
 pub(crate) fn typed_annotation_of(
     stream: &str,
     annotation_bytes: Vec<u8>,
-) -> crate::records::dimensions::DesignDimensionAnnotationFrame {
+) -> cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame {
     let owner_reference_at = 194 + u64_from_index(annotation_bytes.len()) + 1;
-    let operand =
-        |index: u32, at: u64| crate::records::dimensions::DesignDimensionAnnotationOperand {
+    let operand = |index: u32, at: u64| {
+        cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationOperand {
             geometry_record_index: std::num::NonZeroU32::new(index),
             geometry_reference_offset: at + 1,
             role: 1,
             role_offset: at + 51,
-        };
-    crate::records::dimensions::DesignDimensionAnnotationFrame::try_new_typed(
-        crate::records::dimensions::DesignDimensionAnnotationFrameDraft {
+        }
+    };
+    cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame::try_new_typed(
+        cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrameDraft {
             id: format!("{stream}:design-dimension-annotation-frame#50"),
             companion_record_index: None,
             governing_companion_record_index: 22,
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "256".to_owned(),
+            )
+            .unwrap(),
             record_index: 50,
             frame_length: 600,
             operands: vec![operand(0, 24), operand(40, 79), operand(41, 134)],
@@ -734,12 +535,14 @@ pub(crate) fn typed_annotation_of(
             return_members: [40, 41]
                 .into_iter()
                 .zip([owner_reference_at + 55, owner_reference_at + 106])
-                .map(|(value, offset)| crate::records::identity::Located {
-                    value: std::num::NonZeroU32::new(value).unwrap(),
-                    offset,
-                })
+                .map(
+                    |(value, offset)| cadmpeg_f3d_native::records::identity::Located {
+                        value: std::num::NonZeroU32::new(value).unwrap(),
+                        offset,
+                    },
+                )
                 .collect(),
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "257".to_owned(),
             )
             .unwrap(),
@@ -754,12 +557,11 @@ pub(crate) fn typed_annotation_of(
 
 pub(crate) mod typed_dimension_frame;
 
-/// An unnamed component naming space at `record` for the context `uuid`.
 pub(crate) fn component_naming_space(
     record: u64,
     uuid: &str,
-) -> crate::records::recipes::DesignComponentNamingSpace {
-    crate::records::recipes::DesignComponentNamingSpace {
+) -> cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace {
+    cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace {
         id: format!("f3d:Design/BulkStream.dat:component-naming-space#{record}"),
         byte_offset: 0,
         component_record_index: record,
@@ -771,9 +573,6 @@ pub(crate) fn component_naming_space(
     }
 }
 
-/// The head of a typed selection record: the indexed header, the record it
-/// targets, the optional type identifier, the presence word and the two context
-/// identifiers. The child records follow it.
 pub(crate) fn selection_envelope_head(
     class_tag: [u8; 3],
     record_index: u32,
@@ -797,4 +596,309 @@ pub(crate) fn selection_envelope_head(
     bytes.extend_from_slice(&2u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 4]);
     bytes
+}
+
+pub(crate) fn nested_selection_envelope(
+    outer: [u8; 3],
+    record_index: u32,
+    context: &str,
+    inner: [[u8; 3]; 4],
+    identity: &[u8],
+    next_tag: [u8; 3],
+    next_index: u32,
+) -> Vec<u8> {
+    let mut bytes =
+        selection_envelope_head(outer, record_index, record_index + 3, None, 1, context);
+    for (offset, tag) in inner.into_iter().enumerate() {
+        crate::test_support::indexed_header(
+            &mut bytes,
+            tag,
+            record_index + u32::try_from(offset).unwrap(),
+        );
+    }
+    bytes.extend_from_slice(identity);
+    crate::test_support::indexed_header(&mut bytes, next_tag, next_index);
+    bytes
+}
+
+pub(crate) fn entity_selection_draft(
+    id: String,
+    scope_record_index: u32,
+    record_index: u32,
+    primary_identity: u64,
+) -> cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperandDraft {
+    cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperandDraft {
+        id,
+        scope_record_index,
+        group_record_index: 100,
+        group_member_ordinal: 0,
+        record_index,
+        byte_offset: 0,
+        class_tag: "267".to_owned().try_into().unwrap(),
+        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        asset_id_offset: 32,
+        context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        context_id_offset: 108,
+        serialization_form:
+            cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm::Zero,
+        identity_record_index: record_index + 2,
+        identity_record_offset: 200,
+        primary_identity,
+        primary_identity_offset: 221,
+        secondary: None,
+        historical_edge_candidates: Vec::new(),
+        historical_face_candidates: Vec::new(),
+        resolved_edge_slot: None,
+        next_record_index: record_index + 3,
+        next_byte_offset: 229,
+    }
+}
+
+pub(crate) fn body_recipe_reference(
+    design_reference: u64,
+    form: u32,
+) -> cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeReference {
+    cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeReference {
+        design_reference,
+        design_reference_offset: 25,
+        form,
+        form_offset: 33,
+        candidate_faces: Vec::new(),
+        preceding_candidate_faces: Vec::new(),
+        preceding_body_slots: Vec::new(),
+    }
+}
+
+pub(crate) fn body_recipe_operand_draft(
+    stream: &str,
+    scope_record_index: u32,
+    record_index: u32,
+) -> cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperandDraft {
+    cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperandDraft {
+        id: format!("{stream}:design-body-recipe-operand#{record_index}"),
+        scope_record_index,
+        owner:
+            cadmpeg_f3d_native::records::topology::body_recipe::DesignOperandOwner::ScopeReference {
+                scope_reference_ordinal: 0,
+            },
+        record_index,
+        byte_offset: 0,
+        class_tag: "312".to_owned().try_into().unwrap(),
+        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        asset_id_offset: 56,
+        context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        context_id_offset: 132,
+        selector_tail: None,
+        references: vec![body_recipe_reference(301, 33)],
+        nested_record_index: u64::from(record_index + 3),
+        nested_record_index_offset: 38,
+        recipe_id: format!("{stream}:recipe#{record_index}"),
+        resolved_face_slot: None,
+        resolved_body_state_id: None,
+        resolved_body_slot: None,
+        resolved_body_face_slots: Vec::new(),
+        next_record_index: record_index + 4,
+        next_byte_offset: 300,
+    }
+}
+
+pub(crate) fn located_members(
+    members: &[u32],
+    start_offset: u64,
+) -> Vec<cadmpeg_f3d_native::records::identity::Located<u32>> {
+    members
+        .iter()
+        .zip((start_offset..).step_by(11))
+        .map(|(&value, offset)| cadmpeg_f3d_native::records::identity::Located { value, offset })
+        .collect()
+}
+
+pub(crate) fn operand_group_draft(
+    id: String,
+    scope_record_index: u32,
+    record_index: u32,
+    members: Vec<cadmpeg_f3d_native::records::identity::Located<u32>>,
+    operand_role: cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole,
+) -> cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
+    cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
+        id,
+        scope_record_index,
+        scope_reference_ordinal: 0,
+        record_index,
+        byte_offset: 0,
+        class_tag: "277".to_owned().try_into().unwrap(),
+        members,
+        lost_edge_references: Vec::new(),
+        frame:
+            cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupFrame::try_from(
+                crate::test_support::operand_group_frame(0, 18),
+            )
+            .unwrap(),
+        operand_role,
+        role_offset: 0,
+        paired_class_tag: "258".to_owned().try_into().unwrap(),
+        paired_byte_offset: 0,
+    }
+}
+
+fn merge_json(mut base: serde_json::Value, extra: &serde_json::Value) -> serde_json::Value {
+    if let (Some(dst), Some(src)) = (base.as_object_mut(), extra.as_object()) {
+        for (k, v) in src {
+            dst.insert(k.clone(), v.clone());
+        }
+    }
+    base
+}
+
+pub(crate) fn edge_operand_with(
+    id: &str,
+    scope: u32,
+    record: u32,
+    class_tag: &str,
+    recipe_id: &str,
+    program: &[i32],
+    extra: &serde_json::Value,
+) -> cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand {
+    let base = cadmpeg_core::json!({
+        "id": id, "scope_record_index": scope, "scope_reference_ordinal": 0,
+        "record_index": record, "byte_offset": 0, "class_tag": class_tag,
+        "paired_byte_offset": 16, "paired_class_tag": "260",
+        "recipe_record_index": record + 3, "recipe_record_byte_offset": 32,
+        "recipe_id": recipe_id, "recipe_prefix_offset": 43, "recipe_prefix_bytes": "",
+        "recipe_references": [], "recipe_program_offset": 0, "recipe_program": program,
+        "next_record_index": record + 4, "next_byte_offset": 160
+    });
+    cadmpeg_core::serde_erase::json::from_value(merge_json(base, extra))
+        .expect("edge operand fixture")
+}
+
+pub(crate) fn bounded_face_operand_with(
+    id: &str,
+    scope: u32,
+    group: u32,
+    record: u32,
+    ordinal: u32,
+    recipe_id: &str,
+    extra: &serde_json::Value,
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperand {
+    let base = cadmpeg_core::json!({
+        "id": id, "scope_record_index": scope, "scope_reference_ordinal": ordinal + 1,
+        "group_record_index": group, "group_member_ordinal": ordinal,
+        "record_index": record, "byte_offset": 0, "class_tag": "310",
+        "paired_byte_offset": 16, "paired_class_tag": "259",
+        "recipe_record_index": record + 3, "recipe_record_byte_offset": 32,
+        "recipe_id": recipe_id, "recipe_prefix_offset": 43, "recipe_prefix_bytes": "",
+        "recipe_references": [], "recipe_kind": "bounded_face",
+        "recipe_program_offset": 0, "recipe_program": [0],
+        "recipe_node_offsets": [], "recipe_nodes": [],
+        "next_record_index": record + 4, "next_byte_offset": 160
+    });
+    cadmpeg_core::serde_erase::json::from_value(merge_json(base, extra))
+        .expect("bounded face operand fixture")
+}
+
+pub(crate) fn two_side_leaf_face_operand(
+    scope: u32,
+    group: u32,
+    recipe_id: &str,
+    extra: &serde_json::Value,
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperand {
+    let side = cadmpeg_core::json!({
+        "field_count": 1, "header_value": 0, "payload_entry_count": 0,
+        "payload_prefix": [], "scalars": [], "entries": []
+    });
+    let leaf = cadmpeg_core::json!({
+        "recipe_program": [0, -1, 1], "recipe_node_offsets": [0],
+        "recipe_nodes": [{
+            "byte_offset": 0, "end_byte_offset": 12, "program": [0, -1, 1],
+            "recipe_structure": { "root": 0, "prelude": [0, 2], "sides": [side, side], "postlude": [] }
+        }],
+        "candidate_faces": ["f3d:brep:entity#10"]
+    });
+    bounded_face_operand_with(
+        "f3d:test:face-operand#200",
+        scope,
+        group,
+        200,
+        0,
+        recipe_id,
+        &merge_json(leaf, extra),
+    )
+}
+
+pub(crate) fn parameter_owner_wire(
+    stream: &str,
+    scope_record_index: u32,
+    record_index: u32,
+) -> cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
+    cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
+        id: format!("{stream}:design-parameter-owner#{record_index}"),
+        byte_offset: 0,
+        frame_length: 104,
+        class_tag: "292".to_owned().try_into().unwrap(),
+        record_index,
+        scope_record_index,
+        local_ordinal: 0,
+        evaluated_value: 0.2,
+        evaluated_value_offset: 40,
+        parameter_record_index: record_index + 1,
+        owned_ordinal: 0,
+        variant: Some(0),
+        companion_record_index: record_index + 2,
+    }
+}
+
+pub(crate) fn sketch_point_draft(
+    id: String,
+    record_index: u32,
+) -> cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
+    cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
+        id,
+        record_index,
+        owner_reference: None,
+        geometry_group: None,
+        class_tag: "256".to_owned().try_into().unwrap(),
+        byte_offset: 0,
+        coordinate_offset: 141,
+        companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
+            incident_curves: Vec::new(),
+        },
+        record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
+            std::num::NonZeroU64::new(u64::from(record_index)).unwrap(),
+            cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector0State0,
+            Some(2),
+            0.0,
+        ),
+        paired_reference: 0,
+        coordinates: cadmpeg_ir::math::Point2::new(0.0, 0.0),
+    }
+}
+
+pub(crate) fn segment_type(
+    id: String,
+    byte_offset: u64,
+    type_guid: &str,
+    version: u32,
+    entities: Vec<u64>,
+) -> cadmpeg_f3d_native::records::entity_header::SegmentType {
+    cadmpeg_f3d_native::records::entity_header::SegmentType::try_new(
+        id,
+        cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
+            byte_offset,
+            ..design_type(type_guid, None, version, "Fusion", entities)
+        },
+    )
+    .unwrap()
 }

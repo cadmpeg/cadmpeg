@@ -32,7 +32,6 @@ fn layer_branches() -> [Branch; 3] {
     ]
 }
 
-/// The text, binary, and package fixtures and the USDC headers.
 fn layer_inputs() -> Vec<(String, Vec<u8>)> {
     let mut inputs = harness().fixture_inputs();
     for extension in ["usdc", "usdz"] {
@@ -45,8 +44,6 @@ fn layer_inputs() -> Vec<(String, Vec<u8>)> {
     inputs
 }
 
-/// The layer the writer produces from the decoded layer, with the inherited
-/// target, and its report.
 fn encode_snapshot(bytes: &[u8]) -> String {
     let value = match UsdCodec.decode(&mut Cursor::new(bytes), &DecodeOptions::default()) {
         Ok(result) => match try_encode(result.ir(), TargetRequest::Unnamed) {
@@ -61,7 +58,6 @@ fn encode_snapshot(bytes: &[u8]) -> String {
     snapshot_text(&value)
 }
 
-/// The layer the writer produces from an IR example document.
 fn ir_encode_snapshot(bytes: &[u8]) -> String {
     let name = std::str::from_utf8(bytes).expect("example name");
     let ir = match name {

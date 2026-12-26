@@ -13,12 +13,15 @@ pub(crate) mod write;
 
 use self::classify::classless_builtin_node;
 
+use crate::classification::are_variants;
 use crate::container::{ContainerScan, Section};
 use crate::records::FeatureSource;
 use crate::records::{
     Configuration, Feature, FeatureContent, FeatureHistory, HistoryContent, HistoryElement,
     HistoryElementContent,
 };
+use crate::resolved_features::classes::WalkedClasses;
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
@@ -27,12 +30,6 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, HashMap};
 
-/// Keys one source element's attributes, charging every key the reader cannot
-/// key.
-///
-/// The element is still transferred. A key holding no non-whitespace character
-/// cannot be asked for, and a key the element states twice is already taken, so
-/// the charge names the element and, for a restated key, the key itself.
 fn keyed_attributes<'name, 'value>(
     losses: &mut Vec<LossNote>,
     record: &str,
@@ -67,8 +64,6 @@ fn report_unkeyed_property(losses: &mut Vec<LossNote>, record: &str, duplicate: 
     losses.push(crate::loss::SldprtLossCode::SourcePropertyKeyBlank.note(message));
 }
 
-/// Whether a member name is a name of a Keywords history member: `KeyWords`
-/// or a compound-file `KeyWords__ZLB` stream.
 fn names_history(name: Option<&str>) -> bool {
     let Some(leaf) = name.and_then(|name| name.rsplit('/').next()) else {
         return false;
@@ -77,12 +72,8 @@ fn names_history(name: Option<&str>) -> bool {
     leaf == "keywords" || leaf == "keywords__zlb"
 }
 
-/// The part a Keywords history member is when no record is read from it.
 const HISTORY_MEMBER_PART: &str = "history-member";
 
-/// Gives up, for `cause`, the section of a Keywords history member that no
-/// record is read from. The source record holds the section's bytes, so the
-/// part keeps only their digest.
 fn report_unread(
     ctx: &DecodeContext<'_>,
     section: Section<'_>,
@@ -108,31 +99,17 @@ fn report_unread(
     Ok(())
 }
 
-/// Element levels of one `Application` element the native history keeps, the
-/// element itself being level 1.
-///
-/// Each level is three containers of the stored record (the element, its
-/// content array and the content item), and a CADIR document is read with the
-/// 128 containers a `serde_json` text parse admits from the document root. A
-/// stored element of 40 levels is the deepest that reads back, so 16 levels
-/// keep the record under half of that; corpus elements nest 2 levels.
 // resource-cap: MAX_APPLICATION_LEVELS = 2
 const MAX_APPLICATION_LEVELS: usize = 16;
 
-/// The elements of one `Application` subtree below [`MAX_APPLICATION_LEVELS`].
 #[derive(Default)]
 struct ApplicationCut {
-    /// Elements not kept, each counted once.
     elements: usize,
-    /// Level of the deepest element not kept.
     deepest: usize,
-    /// The first element not kept and the element it sits in.
     first: Option<String>,
 }
 
 impl ApplicationCut {
-    /// Counts `child`, an element child of `parent` at `level`, with its
-    /// subtree.
     fn take(
         &mut self,
         parent: roxmltree::Node<'_, '_>,
@@ -163,8 +140,6 @@ impl ApplicationCut {
     }
 }
 
-/// Charges an `Application` element of a Keywords root, which the native
-/// history keeps and no neutral record holds, from its stored record.
 fn report_application(losses: &mut Vec<LossNote>, member: &str, application: &HistoryElement) {
     let name = application_name(application);
     let children = application
@@ -188,8 +163,6 @@ fn report_application(losses: &mut Vec<LossNote>, member: &str, application: &Hi
     )));
 }
 
-/// Charges the elements of an `Application` subtree that the native history
-/// does not keep.
 fn report_application_cut(
     losses: &mut Vec<LossNote>,
     member: &str,
@@ -210,13 +183,6 @@ fn report_application_cut(
     )));
 }
 
-/// Charges the forms of a Keywords text that the native history does not keep
-/// and that change a value: comments, processing instructions, the edge
-/// whitespace of a text value, and namespaces. Whitespace between elements,
-/// attribute order, quoting, CDATA and character references are XML-equal
-/// forms of what the history keeps. An empty comment between two text values
-/// is the separator of two text items, which a regenerated text writes again,
-/// so it is not charged.
 fn report_normalised(losses: &mut Vec<LossNote>, member: &str, document: &roxmltree::Document<'_>) {
     let (mut comments, mut instructions, mut trimmed, mut namespaced) =
         (0usize, 0usize, 0usize, 0usize);
@@ -262,8 +228,6 @@ fn report_normalised(losses: &mut Vec<LossNote>, member: &str, document: &roxmlt
     )));
 }
 
-/// Whether `comment` is empty and sits between two text nodes that the
-/// history keeps as text items.
 fn is_text_separator(comment: roxmltree::Node<'_, '_>) -> bool {
     let kept = |node: Option<roxmltree::Node<'_, '_>>| {
         node.is_some_and(|node| {
@@ -275,7 +239,6 @@ fn is_text_separator(comment: roxmltree::Node<'_, '_>) -> bool {
         && kept(comment.next_sibling())
 }
 
-/// The `Name` of a stored `Application` element, as a note states it.
 fn application_name(application: &HistoryElement) -> String {
     application
         .attributes
@@ -283,8 +246,6 @@ fn application_name(application: &HistoryElement) -> String {
         .map_or_else(|| "without a Name".to_owned(), |name| format!("{name:?}"))
 }
 
-/// The native record of an XML element at `level` and its subtree to
-/// [`MAX_APPLICATION_LEVELS`]; `cut` counts the elements below it.
 fn history_element(
     losses: &mut Vec<LossNote>,
     record: &str,
@@ -356,8 +317,6 @@ pub(crate) fn histories(
             let stream = section.source_stream();
             let named = names_history(section.name());
             let Some(payload) = section.xml_payload() else {
-                // A wrapped member that does not inflate is given up by the
-                // container, and that give-up states the lost history.
                 let member_given_up = scan.given_up.iter().any(|part| {
                     part.kind() == crate::container::WRAPPED_MEMBER_PART
                         && part.stream() == Some(stream)
@@ -390,7 +349,6 @@ pub(crate) fn histories(
                 Ok(tree) => tree,
                 Err(error) => {
                     if named {
-                        // A refusal is a parser bound, not a defect of the text.
                         let (cause, why) = match error {
                             CodecError::Malformed(message) => (
                                 Cause::Unreadable,
@@ -672,7 +630,6 @@ pub(crate) fn histories(
                 let Some(raw) = node.attribute("id") else {
                     continue;
                 };
-                // The reserved marker and a layer index name no feature object.
                 let names_object = node.tag_name().name() != crate::records::LAYER_XML_TAG;
                 match FeatureSource::try_from(raw) {
                     Ok(FeatureSource::Id(_)) if names_object => {}
@@ -737,31 +694,14 @@ pub(crate) fn histories(
         })
 }
 
-/// The classes of an extrusion, with a wall or without one.
-const EXTRUSION_CLASSES: &[&str] = &[
-    "moExtrusion_c",
-    "moICE_c",
-    "moCut_c",
-    "moBossThin_c",
-    "moCutThin_c",
-];
-
-/// The classes that streams other than the feature-input index give history records, by source
-/// object identifier.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DesignClasses {
-    /// The light classes that scene-object records declare.
     pub(crate) scene: HashMap<u32, String>,
-    /// The classes that the archive walks give named objects.
-    pub(crate) walked: HashMap<u32, String>,
-    /// The classes that `Config-N` streams declare for named objects, read where the other
-    /// classes leave a record with no class and no role.
+    pub(crate) walked: WalkedClasses,
     pub(crate) configured: HashMap<u32, String>,
 }
 
 impl DesignClasses {
-    /// Give each record of no bound class the class that these sources give its own object. The
-    /// bound classes and the classes given here go by object, so both can be a shared object's.
     fn bind_objects(&self, histories: &mut [FeatureHistory]) {
         let bind = |histories: &mut [FeatureHistory], classes: &HashMap<u32, String>| {
             for feature in histories
@@ -781,36 +721,32 @@ impl DesignClasses {
         };
         self.correct(histories);
         drop_shared(histories);
-        bind(histories, &self.walked);
+        for feature in histories
+            .iter_mut()
+            .flat_map(|history| &mut history.features)
+            .filter(|feature| feature.input_class.is_none())
+        {
+            feature.input_class = self.walked.of(feature).cloned();
+        }
         enrich_scene_classes(histories, &self.scene);
         bind(histories, &self.configured);
         drop_shared(histories);
     }
 
-    /// Give each extrusion the class that the archive walk gives its object, where that is another
-    /// extrusion class than the bound one. A scan reads a class token without the class map, so it
-    /// can take the token of one of these classes for another.
     fn correct(&self, histories: &mut [FeatureHistory]) {
         let features = histories.iter_mut();
         for feature in features.flat_map(|history| &mut history.features) {
-            let walked = feature
-                .source_value()
-                .and_then(|source| self.walked.get(&source));
+            let walked = self.walked.of(feature);
             if let (Some(bound), Some(walked)) = (feature.input_class.as_deref(), walked) {
-                if [bound, walked]
-                    .iter()
-                    .all(|class| EXTRUSION_CLASSES.contains(class))
-                {
+                if are_variants(bound, walked) {
                     feature.input_class = Some(walked.clone());
                 }
             }
         }
     }
 
-    /// Whether these classes leave a record of `histories` with no class and no role.
     pub(crate) fn leave_unclassed(&self, histories: &[FeatureHistory]) -> bool {
         let mut histories = histories.to_vec();
-        // A sibling's class is a fallback: a class that a `Config-N` stream declares goes before it.
         self.bind_objects(&mut histories);
         histories.iter().any(|history| {
             let roles = classify::HistoryRoles::new(&history.features);
@@ -824,23 +760,13 @@ impl DesignClasses {
     }
 }
 
-/// Give each record of no bound class the class that its archive walk gives its object, else, for
-/// a payload-free record, the class that a scene-object record declares, else the class that a
-/// `Config-N` stream declares, else the one class of the classed records of its type token.
 pub(crate) fn enrich_design_classes(histories: &mut [FeatureHistory], classes: &DesignClasses) {
     classes.bind_objects(histories);
     for history in histories {
         let mut by_token = HashMap::<String, Option<String>>::new();
         for feature in &history.features {
             if let Some(class) = feature.input_class.as_ref() {
-                by_token
-                    .entry(feature.kind.clone())
-                    .and_modify(|held| {
-                        if held.as_ref() != Some(class) {
-                            *held = None;
-                        }
-                    })
-                    .or_insert_with(|| Some(class.clone()));
+                insert_consistent(&mut by_token, feature.kind.clone(), class.clone());
             }
         }
         for feature in history
@@ -855,9 +781,6 @@ pub(crate) fn enrich_design_classes(histories: &mut [FeatureHistory], classes: &
     }
 }
 
-/// Take the class from each `Sketch` record that shares its source object identifier, and that
-/// class, with a record of another element. A library feature's own tree numbers its objects apart
-/// from the part's, so one identifier can name two objects; the class is the class of the feature.
 fn drop_shared_object_classes(features: &mut [crate::records::Feature]) {
     let owners = features
         .iter()
@@ -878,15 +801,11 @@ fn drop_shared_object_classes(features: &mut [crate::records::Feature]) {
     }
 }
 
-/// The type token of a detail folder, and its class.
 const DETAIL_FOLDER_TOKEN: &str = "Detail Folder";
 const DETAIL_FOLDER_CLASS: &str = "moDetailFolder_c";
 
-/// The history element of a sketch.
 const SKETCH_ELEMENT: &str = "Sketch";
 
-/// Give each payload-free record of no bound class the class that `scene_classes` holds for its
-/// source object.
 pub(crate) fn enrich_scene_classes(
     histories: &mut [FeatureHistory],
     scene_classes: &HashMap<u32, String>,

@@ -15,7 +15,6 @@ pub(crate) fn sphere_partition() -> Vec<u8> {
     bytes
 }
 
-/// The sphere partition with a second sphere body, of nodes 32 to 35.
 pub(crate) fn two_sphere_bodies_partition() -> Vec<u8> {
     let mut bytes = sphere_partition();
     bytes.truncate(bytes.len() - 4);
@@ -24,8 +23,6 @@ pub(crate) fn two_sphere_bodies_partition() -> Vec<u8> {
     bytes
 }
 
-/// The nodes of one sphere body: the body at index `base`, then its shell,
-/// face and surface at the three following indices.
 fn sphere_body(bytes: &mut Vec<u8>, base: u16) {
     node(bytes, 12, base);
     integer(bytes, 0);
@@ -79,14 +76,10 @@ fn sphere_body(bytes: &mut Vec<u8>, base: u16) {
     }
 }
 
-/// The sphere partition whose body owns one attribute of the definition
-/// named `definition`, with the character value `role`.
 pub(crate) fn role_partition(definition: &str, role: &str) -> Vec<u8> {
     role_partition_with_identifier(definition, role, None)
 }
 
-/// [`role_partition`] whose attribute also holds a `REAL_VALUES` node of the
-/// body identifier and the entry ordinal, when `identifier` is set.
 pub(crate) fn role_partition_with_identifier(
     definition: &str,
     role: &str,
@@ -168,7 +161,6 @@ pub(crate) fn body_entry(flags: u32, kind: u32, identifier: u32, name: &str) -> 
     bytes
 }
 
-/// A `PartsLiteData` body entry of the older layout.
 pub(crate) fn older_body_entry(flags: u32, kind: u32, identifier: u32) -> Vec<u8> {
     let feature: Vec<u16> = "Feature_1".encode_utf16().chain([0]).collect();
     let mut bytes = b"QQQQ".to_vec();
@@ -187,28 +179,14 @@ pub(crate) fn older_body_entry(flags: u32, kind: u32, identifier: u32) -> Vec<u8
     bytes
 }
 
-/// One solid body holding two solid regions and the void region, each solid
-/// region owning one shell with one face on the shared sphere surface.
 pub(crate) fn two_solid_regions_partition() -> Vec<u8> {
     shell_regions_partition(b'S', false)
 }
 
-/// One solid body holding a solid region with one face and a void region with
-/// one cavity shell and one face, besides the exterior void region that owns
-/// no shell.
 pub(crate) fn solid_with_cavity_partition() -> Vec<u8> {
     shell_regions_partition(b'V', false)
 }
 
-/// The two solid regions of [`two_solid_regions_partition`], with a shell that
-/// holds no face under the exterior void region.
-pub(crate) fn solid_regions_with_void_shell_partition() -> Vec<u8> {
-    shell_regions_partition(b'S', true)
-}
-
-/// A body with a region of type `S` owning shell 3 and a region of type
-/// `second` owning shell 6, each shell with one face, then the exterior void
-/// region, which owns shell 11 without a face when `exterior_shell` is set.
 fn shell_regions_partition(second: u8, exterior_shell: bool) -> Vec<u8> {
     let mut bytes = body_partition(1, [1, 1, 1, 8, 1, 1]);
     for (shell, face, region) in [(3u16, 4u16, 8u16), (6, 7, 9)] {
@@ -249,7 +227,6 @@ fn shell_regions_partition(second: u8, exterior_shell: bool) -> Vec<u8> {
     bytes
 }
 
-/// `sphere_partition` up to its first node.
 pub(super) fn partition_header() -> Vec<u8> {
     let mut sphere = sphere_partition();
     let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
@@ -260,8 +237,6 @@ pub(super) fn partition_header() -> Vec<u8> {
     sphere
 }
 
-/// The partition header and a body node (12) of body kind `kind` with the
-/// trailing references `links`.
 fn body_partition(kind: u8, links: [u16; 6]) -> Vec<u8> {
     let mut bytes = partition_header();
     node(&mut bytes, 12, 2);
@@ -457,27 +432,18 @@ pub(crate) fn cube_partition() -> Vec<u8> {
     bytes
 }
 
-/// A planar disc face of radius 5 mm bounded by one ring edge on a circle, with
-/// no vertex: the single fin is its own successor and predecessor.
 pub(crate) fn disc_partition() -> Vec<u8> {
     ring_face_partition(None)
 }
 
-/// The ring face of `disc_partition` on a `SWEPT_SURF` whose section is the
-/// ring's circle, swept along +Z with the stated scale.
 pub(crate) fn swept_ring_partition(scale: f64) -> Vec<u8> {
     ring_face_partition(Some(scale))
 }
 
-/// The ring face of `disc_partition` whose edge names no curve and whose fin
-/// names an `SP_CURVE` (type 137, node 10) on no surface: the edge has
-/// neither a vertex nor a carrier.
 pub(crate) fn uncarried_ring_partition() -> Vec<u8> {
     uncarried(disc_partition())
 }
 
-/// The ring face of `swept_ring_partition` with the edge and fin of
-/// `uncarried_ring_partition`.
 pub(crate) fn uncarried_swept_ring_partition(scale: f64) -> Vec<u8> {
     uncarried(swept_ring_partition(scale))
 }
@@ -574,23 +540,6 @@ pub(super) fn vector(bytes: &mut Vec<u8>, values: [f64; 3]) {
     }
 }
 
-/// The ring face of `disc_partition` whose edge names an `INTERSECTION` of the
-/// face's plane and a cylinder (node 10) that no face uses.
-pub(crate) fn intersection_ring_partition() -> Vec<u8> {
-    intersection_ring_with(|bytes| {
-        node(bytes, 51, 10);
-        integer(bytes, 0);
-        pointers(bytes, &[1, 2, 1, 1, 1]);
-        bytes.push(b'+');
-        vector(bytes, [0.0, 0.0, 0.0]);
-        vector(bytes, [0.0, 0.0, 1.0]);
-        real(bytes, 0.005);
-        vector(bytes, [1.0, 0.0, 0.0]);
-    })
-}
-
-/// `intersection_ring_partition` with a `SWEPT_SURF` (node 10) as the unused
-/// support: a line section (node 11) swept along +Z with a null scale.
 pub(crate) fn intersection_swept_support_partition() -> Vec<u8> {
     intersection_ring_with(|bytes| {
         node(bytes, 67, 10);
@@ -630,7 +579,6 @@ fn intersection_ring_with(support: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
     bytes.extend_from_slice(&[0, 1, 0, 1]);
     bytes
 }
-/// A wire shell with a line edge and a free vertex, in metres.
 pub(crate) fn wire_members_partition(broken_chain: bool) -> Vec<u8> {
     let mut bytes = body_partition(2, [1; 6]);
     node(&mut bytes, 13, 3);
@@ -669,6 +617,167 @@ pub(crate) fn wire_members_partition(broken_chain: bool) -> Vec<u8> {
         integer(&mut bytes, 0);
         pointers(&mut bytes, &[1, 2, 1, 1]);
         vector(&mut bytes, position);
+    }
+    bytes.extend_from_slice(&[0, 1, 0, 1]);
+    bytes
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum AcornVertexCase {
+    SharedBodyList,
+    ShellOwnedEdgeVertex,
+    BodyOwnedEdgeVertex,
+}
+
+pub(crate) fn general_acorn_and_wire_partition(case: AcornVertexCase) -> Vec<u8> {
+    struct VertexSpec {
+        id: u16,
+        halfedge: u16,
+        previous: u16,
+        next: u16,
+        point: u16,
+        owner: u16,
+        position: [f64; 3],
+    }
+    const BODY: u16 = 2;
+    const REGION: u16 = 3;
+    const ACORN_A: u16 = 4;
+    const ACORN_B: u16 = 5;
+    const WIRE_SHELL: u16 = 6;
+    const EDGE: u16 = 7;
+    const FIN_A: u16 = 8;
+    const FIN_B: u16 = 9;
+    const CURVE: u16 = 10;
+    const V_A: u16 = 11;
+    const V_B: u16 = 12;
+    const V_E0: u16 = 13;
+    const V_E1: u16 = 14;
+    let first_vertex = match case {
+        AcornVertexCase::SharedBodyList => V_A,
+        AcornVertexCase::ShellOwnedEdgeVertex | AcornVertexCase::BodyOwnedEdgeVertex => V_E0,
+    };
+    let mut bytes = body_partition(6, [1, 1, 1, REGION, 1, first_vertex]);
+    node(&mut bytes, 19, REGION);
+    integer(&mut bytes, 0);
+    pointers(&mut bytes, &[1, BODY, 1, 1, ACORN_A]);
+    bytes.push(b'V');
+    for (shell, next, edge, vertex) in [
+        (ACORN_A, ACORN_B, 1, first_vertex),
+        (ACORN_B, WIRE_SHELL, 1, V_B),
+        (WIRE_SHELL, 1, EDGE, 1),
+    ] {
+        node(&mut bytes, 13, shell);
+        integer(&mut bytes, 0);
+        pointers(&mut bytes, &[1, 1, next, 1, edge, vertex, REGION, 1]);
+    }
+    node(&mut bytes, 16, EDGE);
+    integer(&mut bytes, 0);
+    pointer(&mut bytes, 1);
+    real(&mut bytes, 0.0);
+    pointers(&mut bytes, &[FIN_A, 1, 1, CURVE, 1, 1, WIRE_SHELL]);
+    for (fin, vertex, other, sense) in [(FIN_A, V_E1, FIN_B, b'+'), (FIN_B, V_E0, FIN_A, b'-')] {
+        node(&mut bytes, 17, fin);
+        pointers(&mut bytes, &[1, 1, 1, 1, vertex, other, EDGE, 1, 1]);
+        bytes.push(sense);
+    }
+    node(&mut bytes, 30, CURVE);
+    integer(&mut bytes, 0);
+    pointers(&mut bytes, &[1, BODY, 1, 1, 1]);
+    bytes.push(b'+');
+    vector(&mut bytes, [0.0, 0.0, 0.0]);
+    vector(&mut bytes, [1.0, 0.0, 0.0]);
+    let v_e0_owner = match case {
+        AcornVertexCase::ShellOwnedEdgeVertex => ACORN_A,
+        AcornVertexCase::SharedBodyList | AcornVertexCase::BodyOwnedEdgeVertex => BODY,
+    };
+    let vertices: &[VertexSpec] = match case {
+        AcornVertexCase::SharedBodyList => &[
+            VertexSpec {
+                id: V_A,
+                halfedge: 1,
+                previous: 1,
+                next: V_B,
+                point: 21,
+                owner: ACORN_A,
+                position: [0.0, 0.003, 0.0],
+            },
+            VertexSpec {
+                id: V_B,
+                halfedge: 1,
+                previous: V_A,
+                next: V_E0,
+                point: 22,
+                owner: ACORN_B,
+                position: [0.0, 0.004, 0.0],
+            },
+            VertexSpec {
+                id: V_E0,
+                halfedge: FIN_B,
+                previous: V_B,
+                next: V_E1,
+                point: 23,
+                owner: v_e0_owner,
+                position: [0.0, 0.0, 0.0],
+            },
+            VertexSpec {
+                id: V_E1,
+                halfedge: FIN_A,
+                previous: V_E0,
+                next: 1,
+                point: 24,
+                owner: BODY,
+                position: [0.002, 0.0, 0.0],
+            },
+        ],
+        AcornVertexCase::ShellOwnedEdgeVertex | AcornVertexCase::BodyOwnedEdgeVertex => &[
+            VertexSpec {
+                id: V_B,
+                halfedge: 1,
+                previous: 1,
+                next: 1,
+                point: 22,
+                owner: ACORN_B,
+                position: [0.0, 0.004, 0.0],
+            },
+            VertexSpec {
+                id: V_E0,
+                halfedge: FIN_B,
+                previous: 1,
+                next: V_E1,
+                point: 23,
+                owner: v_e0_owner,
+                position: [0.0, 0.0, 0.0],
+            },
+            VertexSpec {
+                id: V_E1,
+                halfedge: FIN_A,
+                previous: V_E0,
+                next: 1,
+                point: 24,
+                owner: BODY,
+                position: [0.002, 0.0, 0.0],
+            },
+        ],
+    };
+    for vertex in vertices {
+        node(&mut bytes, 18, vertex.id);
+        integer(&mut bytes, 0);
+        pointers(
+            &mut bytes,
+            &[
+                1,
+                vertex.halfedge,
+                vertex.previous,
+                vertex.next,
+                vertex.point,
+            ],
+        );
+        real(&mut bytes, 0.0);
+        pointer(&mut bytes, vertex.owner);
+        node(&mut bytes, 29, vertex.point);
+        integer(&mut bytes, 0);
+        pointers(&mut bytes, &[1, vertex.id, 1, 1]);
+        vector(&mut bytes, vertex.position);
     }
     bytes.extend_from_slice(&[0, 1, 0, 1]);
     bytes

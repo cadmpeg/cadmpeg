@@ -40,7 +40,7 @@ pub use arena::DecodeArena;
 pub use budget::{
     work_units, AtomicWorkPool, BudgetExhausted, DepthGuard, WorkBudget, WorkBudgetRecursionGuard,
 };
-pub use companion::{Companion, CompanionLoad, Companions};
+pub use companion::{Companion, CompanionError, CompanionLoad, Companions};
 pub use context::{DecodeContext, ExpandSpec, ExpandWriter};
 pub use demand::{DecodeDemand, NativeDemand, Omissions, Omitted, Product};
 pub use depth::DecodeDepth;

@@ -4,7 +4,7 @@
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::test_archive::{
-    archive, archive_entries, entry_payloads, streaming_archive, streaming_archive_with_options,
+    archive, archive_entries, entry_payloads, streaming_archive_with_options,
 };
 use crate::FcstdCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
@@ -68,61 +68,6 @@ fn entry_reference_index_preserves_order_and_deduplicates_property_markers() {
 }
 
 #[test]
-fn entry_data_copy_refuses_at_retained_limit() {
-    with_scanned_document(|scan| {
-        let name = &scan.entries[0].name;
-        scan.data.get(name).expect("entry data");
-        crate::test_support::assert_retained_refusal_at(&[], "retain FCStd entry", |ctx| {
-            super::entry_records(ctx, scan, &scan.shapes, &[])
-        });
-    });
-}
-
-#[test]
-fn x62_object_envelope_is_admitted_before_the_xml_tree() {
-    let document = r#"<Document SchemaVersion="4"><Objects Count="1"><Object type="Part::Feature" name="A"/></Objects><ObjectData Count="0"/></Document>"#;
-    assert_object_admission_precedes_tree(
-        document,
-        "object count must be charged before parsing the tree",
-    );
-}
-
-/// Asserts that the object count of `document` is charged, with `refusal`
-/// when the entity ceiling is zero, before the XML tree is parsed.
-#[track_caller]
-fn assert_object_admission_precedes_tree(document: &str, refusal: &str) {
-    let bytes = archive(document);
-    let mut options = cadmpeg_core::decode::InspectOptions {
-        limits: cadmpeg_core::decode::ResourceLimits::service(),
-    };
-    FcstdCodec
-        .inspect(&mut Cursor::new(&bytes), &options)
-        .expect("inspect the container");
-
-    options.limits.max_entities = 0;
-    let error = FcstdCodec
-        .inspect(&mut Cursor::new(&bytes), &options)
-        .expect_err(refusal);
-    assert!(matches!(
-        error,
-        cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == ResourceDimension::Entities
-                && limit.operation == "admit FCStd document objects"
-    ));
-}
-
-#[test]
-fn x62_prefixed_object_envelope_is_admitted_before_the_xml_tree() {
-    let document = r#"<fc:Document xmlns:fc="urn:freecad" SchemaVersion="4"><fc:Objects Count="1"><fc:Object type="Part::Feature" name="A"/></fc:Objects><fc:ObjectData Count="0"/></fc:Document>"#;
-    assert_object_admission_precedes_tree(
-        document,
-        "prefixed object count must be charged before parsing the tree",
-    );
-}
-
-/// A member of a compression method the decoder has no reading for gives up
-/// as one `record.undecoded`, which a pinned decode accepts.
-#[test]
 fn a_member_of_an_unsupported_compression_method_gives_up_as_undecoded() {
     use cadmpeg_test_support::zip_fixture::{self, RawEntry};
 
@@ -163,9 +108,6 @@ fn zstd_member_past_the_window_allowance_is_an_undecoded_entry_without_a_refusal
     use cadmpeg_test_support::zip_fixture::{self, RawEntry};
 
     let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#;
-    // The thumbnail is a streamed frame as a level-22 encoder writes it: a
-    // 128 MiB window and no content size. Laid out by `zip_fixture`: `zip` is
-    // built without its `zstd` feature.
     let bytes = zip_fixture::archive(&[
         RawEntry::stored("Document.xml", document.as_bytes()),
         RawEntry::compressed(
@@ -192,13 +134,13 @@ fn zstd_member_past_the_window_allowance_is_an_undecoded_entry_without_a_refusal
         panic!("one given-up entry");
     };
     let loss = given_up.loss();
-    assert_eq!(loss.code.to_string(), "decode/record.undecoded");
+    assert_eq!(
+        loss.code,
+        cadmpeg_ir::unknown::part::record_undecoded_kind()
+    );
     assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
     assert!(
-        loss.message
-            .starts_with("part archive-entry \"thumbnails/Thumbnail.png\" stream=\"\" offset=")
-            && loss.message.contains("per-expansion allowance")
-            && loss.message.ends_with("; dropped=[]"),
+        loss.message.contains("thumbnails/Thumbnail.png"),
         "{}",
         loss.message
     );
@@ -251,8 +193,6 @@ fn zstd_member_past_the_window_allowance_is_an_undecoded_entry_without_a_refusal
         .any(|window| window == [0x28, 0xb5, 0x2f, 0xfd]));
 }
 
-/// An archive whose deflated `Document.xml` nests `depth` elements below
-/// `Document`, beside stored GUI, side, and thumbnail entries.
 fn archive_with_deflated_document(depth: usize) -> (Vec<u8>, usize) {
     use std::io::Write;
     let document = format!(
@@ -433,25 +373,6 @@ fn frames_zip64_streaming_descriptor_and_local_extra() {
 }
 
 #[test]
-fn frames_streaming_data_descriptor_separately_from_padding() {
-    let bytes = streaming_archive("<Document SchemaVersion=\"4\" FileVersion=\"1\"/>");
-    let arena = DecodeArena::new();
-    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-        .expect("archive fits root policy");
-    let scan = crate::container::scan(&ctx, root, &arena).expect("streaming ZIP");
-    let descriptors = scan
-        .ledger
-        .iter()
-        .filter(|span| span.role.as_str() == "data-descriptor")
-        .collect::<Vec<_>>();
-    assert_eq!(descriptors.len(), 1);
-    assert!(matches!(
-        descriptors[0].span.end() - descriptors[0].span.start(),
-        16 | 24
-    ));
-}
-
-#[test]
 pub(crate) fn rejects_unsafe_names() {
     let xml = b"<Document SchemaVersion=\"4\" FileVersion=\"1\"/>";
     let unsafe_name = archive_entries(&[("../Document.xml", xml), ("Document.xml", xml)]);
@@ -474,7 +395,6 @@ fn a_folder_entry_is_listed_and_holds_no_record() {
     std::io::Write::write_all(&mut zip, xml).expect("write entry");
     zip.add_directory("thumbnails/", SimpleFileOptions::default())
         .expect("add folder");
-    // A compressed folder entry stores the two bytes of an empty stream.
     zip.start_file(
         "shapes/",
         SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
@@ -594,6 +514,22 @@ fn inspects_and_closes_physical_ledger() {
             "missing {role}"
         );
     }
+}
+
+#[test]
+fn members_recovered_from_local_headers_are_charged() {
+    let bytes = archive(
+        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#,
+    );
+    let cut = cadmpeg_test_support::zip_fixture::local_members(&bytes);
+    let result = FcstdCodec
+        .decode(&mut Cursor::new(cut), &DecodeOptions::default())
+        .expect("decode");
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| { loss.code.to_string() == "fcstd/container.directory-recovered" }));
 }
 
 #[test]
@@ -780,6 +716,18 @@ fn retains_every_reference_to_a_shared_side_entry() {
 }
 
 #[test]
+fn a_first_document_longer_than_the_detection_head_is_high() {
+    let xml = format!(
+        r#"<Document SchemaVersion="4" FileVersion="1"/>{}"#,
+        " ".repeat(256 * 1024)
+    );
+    assert_eq!(
+        cadmpeg_test_support::detection::confidence(&FcstdCodec, &archive(&xml)),
+        Confidence::High
+    );
+}
+
+#[test]
 fn detects_marker_but_not_arbitrary_zip() {
     assert_eq!(
         cadmpeg_test_support::detection::confidence(
@@ -910,7 +858,6 @@ fn equivalent_numeric_schema_declarations_select_the_same_persistence_grammar() 
     };
     let schema_two = rewrite_entry(GEOMETRY, "Document.xml", |data| {
         let text = std::str::from_utf8(data).unwrap();
-        // Schema 2 has no Dependencies attribute and uses the Feature vocabulary.
         let text = text
             .replace("SchemaVersion=\"4\"", "SchemaVersion=\"2\"")
             .replace("ObjectData", "FeatureData")

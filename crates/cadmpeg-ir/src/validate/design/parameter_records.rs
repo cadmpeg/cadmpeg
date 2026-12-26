@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::records::{DesignRecords, MemberKey};
 use crate::attributes::AttributeValue;
 use crate::design::container::Container;
-use crate::design::edit::unit_factor;
 use crate::design::feature::FeatureOperation;
 use crate::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
@@ -16,10 +15,8 @@ use crate::design::spreadsheet::Spreadsheet;
 use crate::design::units::ValueKind;
 use crate::report::check::Finding;
 
-/// A parameter name's scope, owner kind and id, and the name.
 type NameKey<'a> = (&'a str, Option<(&'static str, &'a str)>, &'a str);
 
-/// A parameter position's scope, owner kind and id, and the position.
 type PositionKey<'a> = (&'a str, Option<(&'static str, &'a str)>, u32);
 
 pub(super) fn check_parameter_records(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
@@ -129,7 +126,6 @@ pub(super) fn check_parameter_records(index: &DesignRecords<'_>, findings: &mut 
     check_spreadsheets(index, findings);
 }
 
-/// An owner's kind and id.
 fn owner_key(owner: &ParameterOwner) -> (&'static str, &str) {
     match owner {
         ParameterOwner::Feature(feature) => ("feature", feature.as_str()),
@@ -144,8 +140,6 @@ fn may_be_in(index: &DesignRecords<'_>, member: MemberKey<'_>, scope: &str) -> b
         .map_or_else(|| index.members_unstated(), |its_scope| its_scope == scope)
 }
 
-/// A parameter's owner is a feature or an ordered container of its scope, or
-/// a model attribute one of whose values names the parameter.
 fn check_owner(
     index: &DesignRecords<'_>,
     parameter: &DesignParameter,
@@ -237,8 +231,6 @@ fn check_owner(
     }
 }
 
-/// Whether the variant of a design or process parameter's value follows the
-/// parameter's kind. A value of no stated kind is a `Number`.
 pub(super) fn follows_kind(kind: Option<&ValueKind>, value: &ParameterValue) -> bool {
     matches!(
         (kind, value),
@@ -252,8 +244,6 @@ pub(super) fn follows_kind(kind: Option<&ValueKind>, value: &ParameterValue) -> 
     )
 }
 
-/// `value`'s variant follows `kind`, and `unit` occurs only with a quantity
-/// kind and has its exponents.
 fn check_kind(parameter: &DesignParameter, findings: &mut Vec<Finding>) {
     let id = parameter.id.as_str();
     if let Some(value) = &parameter.value {
@@ -283,9 +273,9 @@ fn check_kind(parameter: &DesignParameter, findings: &mut Vec<Finding>) {
         );
         return;
     };
-    match unit_factor(unit) {
-        Ok((_, quantity)) if quantity == kind => {}
-        Ok((_, quantity)) => super::error(
+    match unit.canonical() {
+        Some((_, quantity)) if quantity == kind => {}
+        Some((_, quantity)) => super::error(
             findings,
             id,
             crate::rule!(
@@ -293,7 +283,7 @@ fn check_kind(parameter: &DesignParameter, findings: &mut Vec<Finding>) {
                 "parameter's unit has the quantity {quantity:?}, not its kind's {kind:?}"
             ),
         ),
-        Err(_) => super::error(
+        None => super::error(
             findings,
             id,
             crate::rule!(
@@ -304,8 +294,6 @@ fn check_kind(parameter: &DesignParameter, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Every sheet is named by exactly one feature's `Spreadsheet` operation,
-/// and each of its cells' parameters is owned by that feature.
 fn check_spreadsheets(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let design = &index.ir.design;
     let mut naming: BTreeMap<&str, Vec<&str>> = BTreeMap::new();

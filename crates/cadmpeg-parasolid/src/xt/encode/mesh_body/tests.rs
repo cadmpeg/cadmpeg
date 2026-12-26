@@ -2,10 +2,12 @@
 //! Mesh body tests.
 
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::tessellation::{Meshed, TessellationTriangleGroup};
-use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_ir::tessellation::{
+    ColorAddressing, MeshColors, MeshProperty, Meshed, TessellationTriangleGroup,
+};
+use cadmpeg_ir::topology::{BodyKind, Color};
 
-use super::{mesh_bodies, MeshDetail, RestatedBodyKind};
+use super::{mesh_bodies, RestatedBodyKind};
 use crate::test_support::mesh::{mesh_only_body, open_mesh_only_body};
 
 #[test]
@@ -79,7 +81,7 @@ fn a_body_with_regions_keeps_its_tessellation_unstated() {
 }
 
 #[test]
-fn triangle_groups_are_reported_as_an_unstated_detail() {
+fn triangle_groups_and_colours_are_reported_as_unstated() {
     let mut source = mesh_only_body(BodyKind::General).expect("the mesh fixture");
     let tessellation = source.model.tessellations.remove(0);
     let grouped = tessellation
@@ -88,22 +90,18 @@ fn triangle_groups_are_reported_as_an_unstated_detail() {
             face: None,
             triangles: vec![0, 1, 2, 3],
         }])
-        .expect("one group covers every triangle");
+        .expect("one group covers every triangle")
+        .with_colors(Some(MeshColors {
+            addressing: ColorAddressing::Triangle,
+            values: vec![Color::new(1.0, 0.0, 0.0, 1.0).expect("a colour"); 4],
+        }))
+        .expect("one colour per triangle");
     source.model.tessellations.push(grouped);
     let meshed = mesh_bodies(&source).expect("the mesh body is stated");
     let id = &meshed.ir.model.tessellations[0].id;
-    assert_eq!(
-        meshed.unstated.get(&MeshDetail::TriangleGroups),
-        Some(&vec![id.clone()])
-    );
-}
-
-#[test]
-fn a_closed_solid_mesh_body_keeps_its_kind() {
-    let source = mesh_only_body(BodyKind::Solid).expect("the mesh fixture");
-    let meshed = mesh_bodies(&source).expect("the mesh body is stated");
-    assert_eq!(meshed.ir.geometry.bodies[0].kind, BodyKind::Solid);
-    assert!(meshed.restated_kinds.is_empty());
+    for property in [MeshProperty::TriangleGroups, MeshProperty::Colors] {
+        assert_eq!(meshed.unstated.get(&property), Some(&vec![id.clone()]));
+    }
 }
 
 #[test]

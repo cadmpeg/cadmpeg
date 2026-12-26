@@ -8,14 +8,10 @@ use std::thread::JoinHandle;
 
 use sha2::{Digest as _, Sha256};
 
-/// The bytes the stream gathers before it compresses them or passes them on.
 const BATCH_BYTES: usize = 4 << 20;
 
-/// The bytes the stream compresses on the writing thread before it starts a
-/// thread of its own.
 const INLINE_BYTES: usize = 8 << 20;
 
-/// The batches that wait for the compressing thread.
 const WAITING_BATCHES: usize = 3;
 
 /// The SHA-256 of the bytes given to [`Self::update`]. Past a few megabytes
@@ -129,8 +125,6 @@ impl Sha256Stream {
             buf.reserve_exact(bytes.len() - buf.capacity());
         }
         buf.extend_from_slice(bytes);
-        // A send fails only where the thread panicked, and `finalize`
-        // resumes the panic.
         drop(worker.batches.send(Batch::Owned(buf)));
     }
 
@@ -178,8 +172,6 @@ impl Sha256Stream {
             .unwrap_or_default();
         let full = std::mem::replace(&mut self.batch, next);
         if let Some(worker) = &self.worker {
-            // A send fails only where the thread panicked, and `finalize`
-            // resumes the panic.
             drop(worker.batches.send(Batch::Owned(full)));
         }
     }
@@ -194,8 +186,6 @@ impl Sha256Stream {
                 sha
             }
             Some(worker) => {
-                // A send fails only where the thread panicked, and the join
-                // resumes the panic.
                 drop(
                     worker
                         .batches

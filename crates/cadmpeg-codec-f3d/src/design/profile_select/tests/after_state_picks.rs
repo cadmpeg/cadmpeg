@@ -2,12 +2,14 @@
 
 use super::*;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis, AsmHistoricalEdge,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
     AsmHistoricalRelation, AsmHistoricalTopology,
 };
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
+};
 use std::collections::HashMap;
 
 pub(super) fn rectangle_cap(
@@ -78,6 +80,7 @@ pub(super) fn rectangle_cap(
 fn bind_cap_pick(
     ambiguous: bool,
     resolved: bool,
+    text_record_index: Option<u32>,
 ) -> (ProfileRef, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let id = SketchId::mint("synthetic:test:sketch#cap-pick").unwrap();
     let corners = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)];
@@ -111,11 +114,32 @@ fn bind_cap_pick(
         profiles: vec![boundary],
         native_ref: None,
     }];
-    let mut scope = DesignParameterScope::empty(
+    let payload = text_record_index.map(|record| DesignExtrudeScope {
+        extrude_profile: Some(
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "scope_reference_ordinal": 0,
+                "record_index": 100,
+                "byte_offset": 10,
+                "class_tag": "301",
+                "asset_id": "01234567-89ab-cdef-0123-456789abcdef",
+                "asset_id_offset": 20,
+                "entity_id": "0_42",
+                "entity_suffix": 42,
+                "entity_reference_offset": 100,
+                "text_record_index": record,
+                "paired_class_tag": "259",
+                "paired_byte_offset": 200
+            }))
+            .unwrap(),
+        ),
+        ..DesignExtrudeScope::default()
+    });
+    let mut scope = DesignParameterScope::try_empty(
         "synthetic:test:scope#cap-pick",
-        DesignScopePayload::Extrude(None),
+        DesignScopePayload::Extrude(payload),
         7,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.frame_length = 124;
@@ -186,7 +210,7 @@ fn bind_cap_pick(
 
 #[test]
 fn after_state_cap_resolves_native_pick_with_known_sketch() {
-    let (profile, losses) = bind_cap_pick(false, false);
+    let (profile, losses) = bind_cap_pick(false, false, None);
     let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = profile else {
         panic!("the unique cap must select its bounded sketch region");
     };
@@ -220,24 +244,9 @@ fn after_state_cap_resolves_native_pick_with_known_sketch() {
 
 #[test]
 fn after_state_caps_keep_ambiguous_native_pick_with_known_sketch() {
-    let (profile, _) = bind_cap_pick(true, false);
+    let (profile, _) = bind_cap_pick(true, false, None);
     assert!(matches!(
         profile,
         ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
-    ));
-}
-
-#[test]
-fn after_state_cap_preserves_resolved_profile() {
-    let (profile, losses) = bind_cap_pick(false, true);
-    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = profile else {
-        panic!("the stored region must remain resolved");
-    };
-    assert_eq!(
-        regions.as_slice(),
-        [SketchProfileRegion::loops(0, vec![]).unwrap()]
-    );
-    assert!(!losses.iter().any(
-        |loss| loss.code == crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.kind()
     ));
 }

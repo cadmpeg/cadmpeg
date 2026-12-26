@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read a stored profile that names curves its Sketch no longer holds.
 
-use super::own_rings::sole_region;
+use super::own_rings::{self, sole_region, Coincident};
+use super::stored_rings::{member_selections, rings, Entry, Loop, StoredRegion};
 use super::{
     native_stream, DesignOperandRole, DesignParameterScope, ScopedExtrudeProfileResolution,
     SketchCurveSelectionResolution,
@@ -9,88 +10,58 @@ use super::{
 use crate::container::ContainerScan;
 use crate::design::decode::operands::tracked_curves::{bind_tracked_curves, TrackedCurve};
 use crate::design::extrusions::{AbsentProfileCurves, Extrusion};
+use crate::design::geometry::ring_assumptions::RingAssumptions;
 use crate::design::geometry::{arrangement_regions_matching_member_rings, ProfileGeometryWork};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::loss::F3dLossCode;
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::entity_selection::{
-    DesignProfileCurveLoop, DesignProfileCurveSelection,
-};
-use crate::records::topology::sketch_profile::DesignSketchProfileRegion;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-/// One curve of a stored loop. A zero secondary identity names none.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Entry {
-    primary_id: u64,
-    secondary_id: u64,
-    reversed: bool,
+/// Whether each curve that the first region of `region` does not name lies
+/// between further regions: they list it in both directions, and an absent curve
+/// piece by piece.
+fn leaves_out_inner_curves(region: &StoredRegion, held: &HeldCurves<'_>) -> bool {
+    let outline = region
+        .first
+        .iter()
+        .flat_map(|stored| &stored.entries)
+        .map(Entry::identity)
+        .collect::<HashSet<_>>();
+    let mut inner = BTreeMap::<_, [Vec<[u32; 2]>; 2]>::new();
+    for entry in region
+        .further
+        .iter()
+        .flatten()
+        .flat_map(|stored| &stored.entries)
+        .filter(|entry| !outline.contains(&entry.identity()))
+    {
+        inner.entry(entry.identity()).or_default()[usize::from(entry.reversed)].push(entry.piece);
+    }
+    inner
+        .into_iter()
+        .all(|((primary, _), [mut along, mut against])| {
+            if held.holds(primary) {
+                return !along.is_empty() && !against.is_empty();
+            }
+            along.sort_unstable();
+            against.sort_unstable();
+            along == against
+        })
 }
 
-#[derive(Debug, Clone)]
-struct Loop {
-    entries: Vec<Entry>,
-    outer: bool,
-}
-
-/// A selected region and the further regions that compose it.
-struct StoredRegion {
-    first: Vec<Loop>,
-    further: Vec<Vec<Loop>>,
-}
-
-/// The profile that an Extrude scope stores.
 struct StoredProfile<'a> {
     stream: &'a str,
-    /// Entity suffix of the Sketch.
     owner: u32,
-    /// Whether the sketch-profile operand counts the regions. A profile group
-    /// states them otherwise.
     counted: bool,
     regions: Vec<StoredRegion>,
-}
-
-fn operand_loops(loops: &[&DesignSketchProfileRegion]) -> Vec<Loop> {
-    loops
-        .iter()
-        .map(|stored| Loop {
-            entries: stored
-                .members
-                .iter()
-                .map(|member| Entry {
-                    primary_id: u64::from(member.curve_primary_id.get()),
-                    secondary_id: member
-                        .curve_secondary_id
-                        .map_or(0, |secondary| u64::from(secondary.get())),
-                    reversed: member.incidence_flag,
-                })
-                .collect(),
-            outer: !stored.hole,
-        })
-        .collect()
-}
-
-fn selection_loops(loops: &[DesignProfileCurveLoop]) -> Vec<Loop> {
-    loops
-        .iter()
-        .map(|stored| Loop {
-            entries: stored
-                .entries
-                .iter()
-                .map(|entry| Entry {
-                    primary_id: entry.primary_id,
-                    secondary_id: entry.secondary_id,
-                    reversed: entry.entry_fields[0] == 1,
-                })
-                .collect(),
-            outer: stored.outer,
-        })
-        .collect()
 }
 
 impl<'a> StoredProfile<'a> {
@@ -111,14 +82,7 @@ impl<'a> StoredProfile<'a> {
                 regions: selection
                     .selected_regions()
                     .iter()
-                    .map(|region| StoredRegion {
-                        first: operand_loops(&region.own),
-                        further: region
-                            .atomic
-                            .iter()
-                            .map(|loops| operand_loops(loops))
-                            .collect(),
-                    })
+                    .map(StoredRegion::of_operand)
                     .collect(),
             });
         }
@@ -130,35 +94,16 @@ impl<'a> StoredProfile<'a> {
         let group = groups.next().filter(|_| groups.next().is_none())?;
         let mut owner = None;
         let mut regions = Vec::new();
-        for (ordinal, member) in group.members().iter().enumerate() {
-            let selection = profile_curves.iter().find(|selection| {
-                native_stream(&selection.id) == Some(stream)
-                    && selection.scope_record_index == group.scope_record_index
-                    && selection.group_record_index == group.record_index
-                    && usize::try_from(selection.group_member_ordinal).ok() == Some(ordinal)
-                    && selection.record_index == member.value
-            })?;
+        for selection in member_selections(group, profile_curves) {
+            let selection = selection?;
             let named = selection.owner_text.parse::<u32>().ok()?;
-            if owner.is_some_and(|owner| owner != named)
-                || selection
-                    .regions()
-                    .flatten()
-                    .flat_map(|loops| &loops.entries)
-                    .any(|entry| entry.entry_fields[0] > 1)
-            {
+            if owner.is_some_and(|owner| owner != named) {
                 return None;
             }
             owner = Some(named);
-            regions.extend(selection.groups.iter().map(|group| {
-                StoredRegion {
-                    first: selection_loops(&group.region),
-                    further: group
-                        .further
-                        .iter()
-                        .map(|loops| selection_loops(loops))
-                        .collect(),
-                }
-            }));
+            for group in &selection.groups {
+                regions.push(StoredRegion::of_selection(group)?);
+            }
         }
         Some(Self {
             stream,
@@ -177,8 +122,6 @@ impl<'a> StoredProfile<'a> {
     }
 }
 
-/// Mark each Extrude whose stored profile names a curve identity that no
-/// curve of its Sketch has, and read the curves that it tracks.
 pub(crate) fn bind_absent_profile_curves(
     scan: &ContainerScan,
     extrusions: &mut [Extrusion<'_>],
@@ -226,75 +169,64 @@ pub(crate) fn bind_absent_profile_curves(
     Ok(())
 }
 
-/// The curves that one Sketch holds, by primary identity.
 struct HeldCurves<'a> {
     sketch: &'a Sketch,
-    curves: HashMap<u64, Vec<&'a SketchCurveIdentity>>,
+    stream: &'a str,
+    owner: u32,
+    curves: SketchCurveIndex<'a>,
 }
 
 impl<'a> HeldCurves<'a> {
     fn of(
-        stored: &StoredProfile<'_>,
+        stored: &StoredProfile<'a>,
         resolution: &SketchCurveSelectionResolution<'a>,
     ) -> Option<Self> {
-        let mut placements = resolution.placements.iter().filter(|placement| {
-            native_stream(&placement.id) == Some(stored.stream)
-                && placement.entity_id.suffix() == u64::from(stored.owner)
-        });
-        let placement = placements.next().filter(|_| placements.next().is_none())?;
+        let placement = DesignSketchPlacement::sole_of_suffix(
+            resolution.placements,
+            stored.stream,
+            stored.owner.into(),
+        )?;
         let id = crate::record_ids::neutral_sketch_id(placement);
         let sketch = resolution.sketches.iter().find(|sketch| sketch.id == id)?;
-        let mut curves = HashMap::<u64, Vec<&SketchCurveIdentity>>::new();
-        for curve in resolution.curve_identities.iter().filter(|curve| {
-            curve.owner_reference == Some(stored.owner)
-                && native_stream(&curve.id) == Some(stored.stream)
-        }) {
-            curves
-                .entry(curve.primary_id.get())
-                .or_default()
-                .push(curve);
-        }
-        Some(Self { sketch, curves })
+        Some(Self {
+            sketch,
+            stream: stored.stream,
+            owner: stored.owner,
+            curves: SketchCurveIndex::new(
+                resolution
+                    .curve_identities
+                    .iter()
+                    .filter(|curve| curve.owner_reference == Some(stored.owner)),
+            ),
+        })
+    }
+
+    fn name(&self, primary: u64, secondary: u64) -> CurveName<'_> {
+        CurveName::of_entry(self.stream, self.owner, primary, secondary)
     }
 
     fn holds(&self, primary_id: u64) -> bool {
-        self.curves.contains_key(&primary_id)
+        self.curves.named(self.name(primary_id, 0)).next().is_some()
     }
 
-    /// Whether one curve has `primary_id`.
     fn holds_one(&self, primary_id: u64) -> bool {
-        self.curves
-            .get(&primary_id)
-            .is_some_and(|curves| curves.len() == 1)
+        self.curves.sole(self.name(primary_id, 0)).is_some()
     }
 
-    /// The one curve that `entry` names.
     fn entity(&self, entry: &Entry) -> Option<SketchEntityId> {
-        let mut curves =
-            self.curves.get(&entry.primary_id)?.iter().filter(|curve| {
-                entry.secondary_id == 0 || curve.secondary_id == entry.secondary_id
-            });
-        let curve = curves.next().filter(|_| curves.next().is_none())?;
-        Some(crate::ids::neutral_sketch_curve_id(
-            &self.sketch.id,
-            curve.primary_id.get(),
-            curve.secondary_id,
-        ))
+        let curve = self
+            .curves
+            .sole(self.name(entry.primary_id, entry.secondary_id))?;
+        Some(self.curves.entity_id(&self.sketch.id, curve))
     }
 }
 
-/// The stored curves of an exterior loop between two curves that the Sketch
-/// holds.
 struct Run {
     curves: BTreeSet<u64>,
-    /// The held curves before and after the run along the loop.
     before: u64,
     after: u64,
 }
 
-/// The runs of `stored` that `held` lacks, from the ends that `tracked`
-/// states for their curves. `None` when a curve of a run is not tracked
-/// between two curves of the loop.
 fn absent_runs(stored: &Loop, held: &HeldCurves<'_>, tracked: &[TrackedCurve]) -> Option<Vec<Run>> {
     let mut links = BTreeMap::new();
     for entry in &stored.entries {
@@ -323,7 +255,6 @@ fn absent_runs(stored: &Loop, held: &HeldCurves<'_>, tracked: &[TrackedCurve]) -
         let [[first, second]] = ends.as_slice() else {
             return None;
         };
-        // The first end of a curve of an exterior loop is its start.
         let link = if entry.reversed {
             (*second, *first)
         } else {
@@ -358,18 +289,18 @@ fn absent_runs(stored: &Loop, held: &HeldCurves<'_>, tracked: &[TrackedCurve]) -
     (taken == links.len()).then_some(runs)
 }
 
-/// The held tracked curves that lead from `run.before` to `run.after`, each
-/// joined to the next at the ends that both state. A curve of `stored` is no
-/// candidate. The curves have to be the same in every result. The results then
-/// differ in direction, where a curve or the run meets one curve at both ends.
-/// `None` also when the budget of `work` ends.
+/// When the results hold different curves, those with a curve that another
+/// loop of the stored profile names drop out: that curve was in the Sketch
+/// with the absent ones when the selection was stored, so it did not take
+/// their place. The flag states whether results dropped out.
 fn chains(
     run: &Run,
     stored: &Loop,
+    named: &HashSet<u64>,
     held: &HeldCurves<'_>,
     tracked: &[TrackedCurve],
     work: &ProfileGeometryWork,
-) -> Option<Vec<Vec<Entry>>> {
+) -> Option<(Vec<Vec<Entry>>, bool)> {
     let taken = stored
         .entries
         .iter()
@@ -380,8 +311,6 @@ fn chains(
         .filter(|curve| held.holds(curve.primary_id) && !taken.contains(&curve.primary_id))
         .collect::<Vec<_>>();
     let mut found = Vec::<Vec<Entry>>::new();
-    // Every candidate is entered at each end at most once in an unambiguous
-    // table.
     let mut steps = candidates.len().checked_mul(2)?;
     let mut open = vec![(run.before, None::<&[u64]>, Vec::<Entry>::new())];
     while let Some((previous, exits, path)) = open.pop() {
@@ -407,6 +336,7 @@ fn chains(
                     primary_id: curve.primary_id,
                     secondary_id: curve.secondary_id,
                     reversed: entered == 1,
+                    piece: [1, 1],
                 });
                 if !exits.contains(&run.after) {
                     open.push((curve.primary_id, Some(exits), path));
@@ -421,31 +351,30 @@ fn chains(
             .map(|entry| (entry.primary_id, entry.secondary_id))
             .collect::<BTreeSet<_>>()
     };
-    let first = names(found.first()?);
-    found
-        .iter()
-        .all(|path| names(path) == first)
-        .then_some(found)
+    let same = |found: &[Vec<Entry>]| {
+        let first = names(found.first()?);
+        found.iter().all(|path| names(path) == first).then_some(())
+    };
+    if same(&found).is_some() {
+        return Some((found, false));
+    }
+    found.retain(|path| !path.iter().any(|entry| named.contains(&entry.primary_id)));
+    same(&found)?;
+    Some((found, true))
 }
 
-/// The readings of a stored loop: its held curves with one list of tracked
-/// curves in place of each run of absent curves.
 struct CurrentLoop {
     held: Loop,
-    /// The lists of tracked curves that can replace each run.
     runs: Vec<Vec<Vec<Entry>>>,
-    /// Whether the loop has no absent curve, or one run of them between two
-    /// different held curves with one list of tracked curves in its place. The
-    /// ends of a tracked curve name primary identities, so each curve of the
-    /// join is the only one with its primary identity.
     settled: bool,
 }
 
 impl CurrentLoop {
-    /// `None` when an absent curve has no tracked curve in its place, or when
-    /// the budget of `work` ends.
+    /// `named` holds the primary identities that the other loops of the
+    /// stored profile name.
     fn of(
         stored: &Loop,
+        named: &HashSet<u64>,
         held: &HeldCurves<'_>,
         tracked: &[TrackedCurve],
         work: &ProfileGeometryWork,
@@ -468,8 +397,9 @@ impl CurrentLoop {
         let mut settled = matches!(absent.as_slice(), [run] if run.before != run.after);
         let mut runs = Vec::new();
         for run in &absent {
-            let chains = chains(run, stored, held, tracked, work)?;
-            settled &= chains.len() == 1
+            let (chains, dropped) = chains(run, stored, named, held, tracked, work)?;
+            settled &= !dropped
+                && chains.len() == 1
                 && chains
                     .iter()
                     .flatten()
@@ -487,15 +417,12 @@ impl CurrentLoop {
         })
     }
 
-    /// The number of readings. `None` when it overflows.
     fn readings(&self) -> Option<usize> {
         self.runs
             .iter()
             .try_fold(1_usize, |count, chains| count.checked_mul(chains.len()))
     }
 
-    /// The number of curves that one reading holds at most. `None` when it
-    /// overflows.
     fn curves(&self) -> Option<usize> {
         self.runs
             .iter()
@@ -503,8 +430,6 @@ impl CurrentLoop {
             .try_fold(self.held.entries.len(), usize::checked_add)
     }
 
-    /// The reading that `index` selects. The rest of `index` selects among the
-    /// readings of the next loop.
     fn reading(&self, index: &mut usize) -> Loop {
         let mut reading = self.held.clone();
         for chains in &self.runs {
@@ -517,8 +442,6 @@ impl CurrentLoop {
     }
 }
 
-/// The one region that a reading of `part` encloses. `None` when no reading or
-/// several enclose one, or when a work cap leaves a reading open.
 fn current_region(
     part: &[CurrentLoop],
     held: &HeldCurves<'_>,
@@ -554,8 +477,6 @@ fn current_region(
     Ok(found)
 }
 
-/// The region that the curves of `loops` enclose by themselves. `entities` are
-/// those of the Sketch.
 fn enclosed(
     loops: &[Loop],
     held: &HeldCurves<'_>,
@@ -607,12 +528,7 @@ fn enclosed(
     let Some(selected) = selected? else {
         return Ok(None);
     };
-    if selected.crossing_runs_assumed()
-        || selected.assumptions.coincident
-        || selected.assumptions.island_absence
-        || selected.assumptions.coincident_circle_piece
-        || assumed
-    {
+    if assumed || selected.assumptions != RingAssumptions::NONE {
         return Ok(None);
     }
     Ok(sole_region(
@@ -624,19 +540,76 @@ fn enclosed(
     ))
 }
 
-/// A profile whose absent curves are replaced.
+pub(super) fn from_outlines(
+    scope: &DesignParameterScope,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
+) -> Result<Option<PlanarProfileRef>, CodecError> {
+    if scope
+        .extrude_profile()
+        .filter(|operand| operand.planar_region_selection().is_some())
+        .is_some_and(|operand| !own_rings::operand_is_whole(scope, operand, selection))
+    {
+        return Ok(None);
+    }
+    let Some(stored) = StoredProfile::of(scope, selection.groups, selection.profile_curves) else {
+        return Ok(None);
+    };
+    let Some(held) = HeldCurves::of(&stored, selection) else {
+        return Ok(None);
+    };
+    let area = |loops: &[Loop]| match rings(loops, |entry| held.entity(entry)) {
+        Some(rings) => own_rings::region(&rings, held.sketch, resolution, coincident),
+        None => Ok(None),
+    };
+    let mut areas = Vec::new();
+    let mut outlined = false;
+    for region in &stored.regions {
+        let assumed = resolution.profile_work.assumed_flags();
+        let mut parts = Vec::new();
+        for loops in &region.further {
+            match area(loops)? {
+                Some(part) => parts.push(part),
+                None => {
+                    parts.clear();
+                    break;
+                }
+            }
+        }
+        if !region.is_composed() {
+            return Ok(None);
+        }
+        if parts.is_empty() {
+            resolution.profile_work.set_assumed_flags(assumed);
+            outlined |= !region.further.is_empty();
+            let outline = if leaves_out_inner_curves(region, &held) {
+                area(&region.first)?
+            } else {
+                None
+            };
+            let Some(outline) = outline else {
+                return Ok(None);
+            };
+            parts.push(outline);
+        }
+        for part in parts {
+            if !areas.contains(&part) {
+                areas.push(part);
+            }
+        }
+    }
+    if !outlined {
+        return Ok(None);
+    }
+    Ok(PlanarProfileRef::sketch_regions(held.sketch.id.clone(), areas).ok())
+}
+
 pub(super) struct CurrentProfile {
     pub(super) selected: PlanarProfileRef,
-    /// Names the replaced curves when the form of the selection leaves the
-    /// reading an assumption.
     pub(super) assumed: Option<LossNote>,
 }
 
-/// The profile of `scope` with the curves that its table tracks in place of
-/// the stored curves that its Sketch lacks. `None` unless every loop with an
-/// absent curve has exactly one such reading and the curves of every region
-/// enclose one area. All readings of the profile share one work budget of
-/// their own.
 pub(super) fn current_profile(
     feature: &FeatureId,
     scope: &DesignParameterScope,
@@ -684,6 +657,19 @@ fn read_current_profile(
     let mut lacking = absent.identities.clone();
     let mut current = BTreeSet::new();
     let mut settled = stored.counted && stored.regions.len() == 1;
+    // Each stored loop with the primary identities that it names.
+    let stored_ids = stored
+        .regions
+        .iter()
+        .flat_map(|region| std::iter::once(&region.first).chain(&region.further))
+        .flatten()
+        .flat_map(|stored| {
+            stored
+                .entries
+                .iter()
+                .map(move |entry| (stored, entry.primary_id))
+        })
+        .collect::<Vec<_>>();
     for region in &stored.regions {
         let parts = if region.further.is_empty() {
             std::slice::from_ref(&region.first)
@@ -695,7 +681,18 @@ fn read_current_profile(
             let Some(loops) = part
                 .iter()
                 .map(|stored| {
-                    CurrentLoop::of(stored, &held, &absent.tracked, resolution.profile_work)
+                    let named = stored_ids
+                        .iter()
+                        .filter(|(at, _)| !std::ptr::eq(*at, stored))
+                        .map(|(_, primary)| *primary)
+                        .collect::<HashSet<_>>();
+                    CurrentLoop::of(
+                        stored,
+                        &named,
+                        &held,
+                        &absent.tracked,
+                        resolution.profile_work,
+                    )
                 })
                 .collect::<Option<Vec<_>>>()
             else {

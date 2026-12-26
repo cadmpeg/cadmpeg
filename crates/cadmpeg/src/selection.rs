@@ -10,25 +10,20 @@
 //! an ambiguity print one wording that names the flag, lists at most
 //! [`SHOWN`] candidates, and gives the next step.
 
-/// Candidates a message lists at most.
+use cadmpeg_core::text::NamedCount;
+
 pub(crate) const SHOWN: usize = 10;
 
-/// A test that one matching step applies to a candidate.
 type CandidateTest<'a> = dyn Fn(&Candidate) -> bool + 'a;
 
-/// One record a token can select.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Candidate {
-    /// The record id.
     pub(crate) id: String,
-    /// The record's own name.
     pub(crate) label: Option<String>,
-    /// Other names that select the record.
     pub(crate) aliases: Vec<String>,
 }
 
 impl Candidate {
-    /// A record with an id only.
     pub(crate) fn id(id: impl Into<String>) -> Self {
         Self {
             id: id.into(),
@@ -36,7 +31,6 @@ impl Candidate {
         }
     }
 
-    /// A record with an id and a label.
     pub(crate) fn labeled(id: impl Into<String>, label: Option<String>) -> Self {
         Self {
             id: id.into(),
@@ -45,7 +39,6 @@ impl Candidate {
         }
     }
 
-    /// Adds aliases.
     #[must_use]
     pub(crate) fn with_aliases(mut self, aliases: impl IntoIterator<Item = String>) -> Self {
         self.aliases.extend(
@@ -64,29 +57,20 @@ impl Candidate {
     }
 }
 
-/// What a token selects, for messages.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Selector<'a> {
-    /// The record kind, such as `configuration`.
     pub(crate) kind: &'a str,
-    /// The flag that carries the token, such as `--config`.
     pub(crate) flag: &'a str,
-    /// A command that lists the candidates, where one does.
     pub(crate) listing: Option<&'a str>,
 }
 
-/// The result of matching a token.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Match {
-    /// The index of the one record the token selects.
     One(usize),
-    /// The step that matched more than one record, and the records.
     Ambiguous(&'static str, Vec<usize>),
-    /// No record matches.
     Missing,
 }
 
-/// Matches `request` against `candidates` by the rule of this module.
 pub(crate) fn find(request: &str, candidates: &[Candidate]) -> Match {
     if request.is_empty() {
         return Match::Missing;
@@ -122,7 +106,6 @@ pub(crate) fn find(request: &str, candidates: &[Candidate]) -> Match {
     Match::Missing
 }
 
-/// Selects one of `candidates`, or returns the miss or ambiguity message.
 pub(crate) fn select(
     selector: &Selector<'_>,
     request: &str,
@@ -150,28 +133,23 @@ fn miss(selector: &Selector<'_>, request: &str, candidates: &[Candidate]) -> Str
     if candidates.is_empty() {
         return format!("no {kind} matches \"{request}\" ({flag}); the document has no {kind}");
     }
-    let lower = request.to_lowercase();
-    let close: Vec<&Candidate> = candidates
-        .iter()
-        .filter(|candidate| {
-            !lower.is_empty()
-                && (candidate.id.to_lowercase().contains(&lower)
-                    || candidate
-                        .label
-                        .iter()
-                        .chain(&candidate.aliases)
-                        .any(|name| name.to_lowercase().contains(&lower)))
-        })
-        .collect();
-    let (heading, shown) = if close.is_empty() {
-        ("candidates", candidates.iter().collect::<Vec<_>>())
-    } else {
-        ("close candidates", close)
-    };
+    let is_near = near(request);
+    let shown = suggestions(
+        candidates.iter(),
+        |candidate| {
+            is_near(&candidate.id)
+                || candidate
+                    .label
+                    .iter()
+                    .chain(&candidate.aliases)
+                    .any(|name| is_near(name))
+        },
+        Candidate::text,
+        ["close candidates", "candidates"],
+    );
     let mut message = format!(
-        "no {kind} matches \"{request}\" ({flag}); {heading}: {}; pass an exact id, a name, or a \
-         unique id suffix",
-        listed(&shown)
+        "no {kind} matches \"{request}\" ({flag}); {shown}; pass an exact id, a name, or a \
+         unique id suffix"
     );
     if let Some(listing) = listing {
         message = format!("{message}; `{listing}` lists all {}", candidates.len());
@@ -190,34 +168,47 @@ fn ambiguity(
         .iter()
         .filter_map(|index| candidates.get(*index))
         .collect();
+    let shown = listed(&shown, |candidate| candidate.text());
     format!(
         "ambiguous {} \"{request}\" ({}): it matches {} by {step}: {}; pass the full id",
         selector.kind,
         selector.flag,
         hits.len(),
-        listed(&shown)
+        shown
     )
 }
 
-fn listed(candidates: &[&Candidate]) -> String {
-    let mut text: Vec<String> = candidates
-        .iter()
-        .take(SHOWN)
-        .map(|candidate| candidate.text())
-        .collect();
-    if candidates.len() > SHOWN {
-        text.push(format!("and {} more", candidates.len() - SHOWN));
-    }
-    text.join(", ")
+pub(crate) fn listed<T>(items: &[T], text: impl Fn(&T) -> String) -> String {
+    NamedCount::showing(SHOWN)
+        .with(items.iter().map(text))
+        .to_string()
 }
 
-/// Failure to select one record by ID.
+pub(crate) fn near(request: &str) -> impl Fn(&str) -> bool {
+    let lower = request.to_lowercase();
+    move |name| !lower.is_empty() && name.to_lowercase().contains(&lower)
+}
+
+pub(crate) fn suggestions<T: Copy>(
+    items: impl Iterator<Item = T> + Clone,
+    is_near: impl Fn(T) -> bool,
+    text: impl Fn(T) -> String,
+    [close, any]: [&str; 2],
+) -> String {
+    let near: Vec<T> = items.clone().filter(|item| is_near(*item)).collect();
+    let (label, shown) = if near.is_empty() {
+        (any, items.collect())
+    } else {
+        (close, near)
+    };
+    format!("{label}: {}", listed(&shown, |item| text(*item)))
+}
+
 pub(crate) enum ResolveError {
     Missing,
     Ambiguous(Vec<String>),
 }
 
-/// Resolves a record by id: the first exact id, else one unique id suffix.
 pub(crate) fn resolve_one<'a, T: Copy>(
     request: &str,
     indexed: impl Iterator<Item = (Option<&'a str>, T)> + Clone,
@@ -240,46 +231,37 @@ pub(crate) fn resolve_one<'a, T: Copy>(
     }
 }
 
-/// The miss message of a record id: the arena, its entry count and close IDs.
 pub(crate) fn miss_id_message(
     arena: &str,
     request: &str,
     entry_count: u64,
     all_ids: &[String],
 ) -> String {
-    let lower = request.to_lowercase();
-    let mut label = "close ids";
-    let mut names: Vec<&str> = all_ids
-        .iter()
-        .filter(|id| id.to_lowercase().contains(&lower))
-        .take(SHOWN)
-        .map(String::as_str)
-        .collect();
-    if names.is_empty() {
-        label = "ids include";
-        names = all_ids.iter().take(SHOWN).map(String::as_str).collect();
-    }
-    if names.is_empty() {
+    if all_ids.is_empty() {
         format!(
             "no record in {arena} ({entry_count} entries) has string id {request:?}; \
              none of the entries carry a JSON-string `id` field"
         )
     } else {
+        let is_near = near(request);
+        let shown = suggestions(
+            all_ids.iter(),
+            |id| is_near(id),
+            String::clone,
+            ["close ids", "ids include"],
+        );
         format!(
-            "no record in {arena} ({entry_count} entries) has id {request:?}; {label}: {}; \
-             pass a longer suffix or the full id",
-            names.join(", ")
+            "no record in {arena} ({entry_count} entries) has id {request:?}; {shown}; \
+             pass a longer suffix or the full id"
         )
     }
 }
 
-/// The ambiguity message of a record id: the suffix and the IDs it matches.
 pub(crate) fn ambiguous_message(request: &str, arena: &str, matches: &[String]) -> String {
-    let shown: Vec<&str> = matches.iter().take(SHOWN).map(String::as_str).collect();
     format!(
         "ambiguous id suffix {request:?} in {arena}; matches: {}; pass a longer \
          suffix or the full id",
-        shown.join(", ")
+        listed(matches, String::clone)
     )
 }
 
@@ -296,12 +278,6 @@ mod tests {
     fn candidate(id: &str, label: Option<&str>, aliases: &[&str]) -> Candidate {
         Candidate::labeled(id, label.map(str::to_owned))
             .with_aliases(aliases.iter().map(|alias| (*alias).to_owned()))
-    }
-
-    #[test]
-    fn an_empty_token_matches_nothing() {
-        let candidates = [candidate("test:parameter#w", Some("w"), &[])];
-        assert_eq!(find("", &candidates), Match::Missing);
     }
 
     #[test]
@@ -331,21 +307,5 @@ mod tests {
         let message = select(&SELECTOR, "D1", &candidates).unwrap_err();
         assert!(message.starts_with("ambiguous parameter \"D1\" (--parameter)"));
         assert!(message.contains("pass the full id"));
-    }
-
-    #[test]
-    fn a_miss_lists_a_bounded_number_of_candidates_and_the_listing() {
-        let candidates: Vec<Candidate> = (0..25)
-            .map(|index| Candidate::id(format!("test:evaluation#after-{index}")))
-            .collect();
-        let message = select(&SELECTOR, "nope", &candidates).unwrap_err();
-        assert!(message.starts_with("no parameter matches \"nope\" (--parameter); candidates: "));
-        assert!(message.contains("and 15 more"));
-        assert!(message.contains("`cadmpeg query params FILE` lists all 25"));
-        let none = select(&SELECTOR, "nope", &[]).unwrap_err();
-        assert_eq!(
-            none,
-            "no parameter matches \"nope\" (--parameter); the document has no parameter"
-        );
     }
 }

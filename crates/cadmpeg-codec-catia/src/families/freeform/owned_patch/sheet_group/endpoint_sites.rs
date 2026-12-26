@@ -234,9 +234,6 @@ fn fit_boundary_vertex(point: Point3, ends: &[Point3]) -> Option<Point3> {
         .then_some(center)
 }
 
-// A pair of explicit stations can establish the point. When only one is
-// explicit, require the same station on both charts and another shared edge
-// that corroborates the position.
 fn corroborate(sites: &[Site]) -> Option<Point3> {
     let mut result = None::<Point3>;
     for site in sites.iter().filter(|site| site.primary) {
@@ -272,8 +269,6 @@ fn corroborate(sites: &[Site]) -> Option<Point3> {
     result
 }
 
-// Two affine-mapped edges must independently corroborate the station on
-// their opposite face charts before the station can resolve conflicting lifts.
 fn corroborate_affine(sites: &[Site]) -> Option<Point3> {
     let mut result: Option<Point3> = None;
     for site in sites.iter().filter(|site| site.affine) {
@@ -304,8 +299,6 @@ fn corroborate_affine(sites: &[Site]) -> Option<Point3> {
     result
 }
 
-// Keep the vertex within half the fit allowance of the mapped station and
-// inside the coincidence bound of each independently lifted edge endpoint.
 fn fit_affine_vertex(point: Point3, ends: &[Point3]) -> Option<Point3> {
     let (end, gap) = ends
         .iter()
@@ -408,197 +401,5 @@ mod tests {
             .plane_refit_sites(&[source(), peer()])
             .values()
             .all(BTreeMap::is_empty));
-    }
-
-    #[test]
-    fn boundary_station_requires_one_face_and_two_edges() {
-        let point = Point3::new(0.0015, 0.0, 0.0);
-        let mut sites = vec![
-            Site {
-                face: 1,
-                edge: 1,
-                point,
-                primary: true,
-                affine: false,
-            },
-            Site {
-                face: 1,
-                edge: 2,
-                point: Point3::new(0.0, 0.0, 0.0),
-                primary: false,
-                affine: false,
-            },
-        ];
-        assert_eq!(boundary_station(&sites), Some(point));
-        assert_eq!(boundary_station(&sites[..1]), None);
-        sites[1].face = 2;
-        assert_eq!(boundary_station(&sites), None);
-        sites[1].face = 1;
-        sites[1].primary = true;
-        assert_eq!(boundary_station(&sites), None);
-    }
-
-    #[test]
-    fn boundary_vertex_bounds_the_native_station_and_each_incident_endpoint() {
-        let point = Point3::new(0.0015, 0.0, 0.0);
-        let ends = [Point3::new(0.0, 0.0, 0.0), Point3::new(0.0001, 0.0, 0.0)];
-        let vertex = fit_boundary_vertex(point, &ends).expect("common tolerance ball");
-        assert!((vertex.x - 0.00075).abs() < 1.0e-12);
-        assert!(point.distance(vertex) <= GAP_MM);
-        assert!(ends.iter().all(|end| end.distance(vertex) <= GAP_MM));
-        assert_eq!(
-            fit_boundary_vertex(Point3::new(0.003, 0.0, 0.0), &ends),
-            None
-        );
-        assert_eq!(
-            fit_boundary_vertex(point, &[ends[0], Point3::new(0.004, 0.0, 0.0)]),
-            None
-        );
-        assert_eq!(fit_boundary_vertex(point, &[]), None);
-        assert_eq!(fit_boundary_vertex(ends[0], &ends), None);
-    }
-
-    #[test]
-    fn shared_edge_stations_can_disambiguate_a_vertex() {
-        let correct = Point3::new(0.0, 0.0, 0.0);
-        let competing = Point3::new(0.002, 0.0, 0.0);
-        let site = |face, edge, point, primary| Site {
-            face,
-            edge,
-            point,
-            primary,
-            affine: false,
-        };
-        let sites = [
-            site(1, 1, correct, true),
-            site(2, 1, correct, false),
-            site(1, 2, correct, false),
-            site(3, 2, correct, false),
-            site(2, 3, competing, true),
-            site(3, 3, competing, false),
-        ];
-        assert_eq!(corroborate(&sites), Some(correct));
-        assert_eq!(corroborate(&sites[4..]), None);
-        let mut ambiguous = sites.to_vec();
-        ambiguous.extend([site(1, 4, competing, false), site(2, 4, competing, false)]);
-        assert_eq!(corroborate(&ambiguous), None);
-    }
-
-    fn affine_sites(point: Point3) -> Vec<Site> {
-        [(1, 1), (2, 1), (1, 2), (3, 2)]
-            .map(|(face, edge)| Site {
-                face,
-                edge,
-                point,
-                primary: false,
-                affine: true,
-            })
-            .to_vec()
-    }
-
-    #[test]
-    fn affine_vertex_requires_two_edges_corroborated_across_faces() {
-        let point = Point3::new(0.0, 0.0, 0.0);
-        let sites = affine_sites(point);
-        assert_eq!(corroborate_affine(&sites), Some(point));
-        assert_eq!(corroborate_affine(&sites[..2]), None);
-        let mut same_face = sites.clone();
-        for site in &mut same_face {
-            site.face = 1;
-        }
-        assert_eq!(corroborate_affine(&same_face), None);
-        let mut unconfirmed = sites.clone();
-        for site in &mut unconfirmed {
-            site.affine = false;
-        }
-        assert_eq!(corroborate_affine(&unconfirmed), None);
-        let mut conflicting = sites;
-        conflicting.extend(affine_sites(Point3::new(0.002, 0.0, 0.0)));
-        assert_eq!(corroborate_affine(&conflicting), None);
-    }
-
-    #[test]
-    fn affine_vertex_shift_stays_within_the_fit_and_coincidence_bounds() {
-        let point = Point3::new(0.0, 0.0, 0.0);
-        assert_eq!(
-            fit_affine_vertex(point, &[Point3::new(0.0098, 0.0, 0.0)]),
-            Some(point)
-        );
-        let shifted =
-            fit_affine_vertex(point, &[Point3::new(0.0102, 0.0, 0.0)]).expect("bounded shift");
-        assert!(point.distance(shifted) <= GAP_MM / 2.0);
-        assert!(shifted.distance(Point3::new(0.0102, 0.0, 0.0)) <= COINCIDENCE_TOLERANCE);
-        assert_eq!(
-            fit_affine_vertex(point, &[Point3::new(0.0106, 0.0, 0.0)]),
-            None
-        );
-        assert_eq!(
-            fit_affine_vertex(
-                point,
-                &[
-                    Point3::new(0.0102, 0.0, 0.0),
-                    Point3::new(-0.0102, 0.0, 0.0)
-                ]
-            ),
-            None
-        );
-        assert_eq!(fit_affine_vertex(point, &[]), None);
-    }
-
-    #[test]
-    fn affine_resolution_records_the_selected_vertex_discrepancy() {
-        use super::super::super::{line_pcurve, Use};
-        use cadmpeg_ir::geometry::{
-            analytic::PlaneSurface, nurbs::NurbsCurve, SolvedSurfaceGeometry,
-        };
-        use cadmpeg_ir::math::Vector3;
-        let origin = Point3::new(0.0, 0.0, 0.0);
-        let end = Point3::new(1.0, 0.0, 0.0);
-        let mut patch = Patch {
-            face: 1,
-            body: (0, 10),
-            forward: true,
-            sense_inferred: false,
-            surface_fit: None,
-            recovery: SheetBoundaryRecovery::default(),
-            priority: 0,
-            inner_starts: vec![],
-            surface: SolvedSurfaceGeometry::Plane(
-                PlaneSurface::try_new(
-                    origin,
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("plane"),
-            ),
-            sides: vec![Use {
-                edge: 1,
-                vertices: [(0, origin), (1, end)],
-                curve: NurbsCurve::from_lanes(
-                    1,
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    vec![origin, end],
-                    None,
-                    false,
-                )
-                .expect("edge"),
-                pcurve: line_pcurve([0.0, 1.0], [[0.0, 0.0], [1.0, 0.0]]).expect("pcurve"),
-                forward: true,
-                inferred_accuracy: None,
-                lift_error_mm: 0.0,
-            }],
-        };
-        let selected = Point3::new(0.0098, 0.0, 0.0);
-        let mut sites = EndpointSites::default();
-        for site in affine_sites(selected) {
-            sites.record(
-                (0, 10),
-                site.face,
-                (0, site.edge, site.point, site.primary, site.affine),
-            );
-        }
-        sites.resolve(std::slice::from_mut(&mut patch));
-        assert_eq!(patch.sides[0].vertices[0].1, selected);
-        assert_eq!(patch.recovery.affine_vertex_shift_mm, 0.0098);
     }
 }

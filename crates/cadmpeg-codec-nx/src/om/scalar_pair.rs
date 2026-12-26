@@ -68,7 +68,6 @@ impl DatumPairForm {
     }
 }
 
-/// Closed framing contract for two scalar atoms.
 pub(crate) trait PairForm: Copy + 'static {
     const ALL_FORMS: &'static [Self];
     fn prefix(self) -> &'static [u8];
@@ -104,7 +103,6 @@ impl PairForm for MixedPairForm {
     }
 }
 
-/// Pair position whose derived atom offsets fit the payload address space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PairPosition<F> {
     form: F,

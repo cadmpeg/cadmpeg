@@ -16,7 +16,6 @@ use cadmpeg_test_support::edit;
 
 use std::io::{Cursor, Write};
 
-use cadmpeg_asm::asm_header;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -25,49 +24,36 @@ use zip::CompressionMethod;
 use crate::loss::F3dLossCode;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::procedural_fixture::{
-    generated_form_two_par_int_cur, push_optional_value_quartet, push_revision_cl_scale,
+    push_optional_value_quartet, push_revision_cl_scale,
 };
 use crate::test_support::procedural_support::variable_blend_construction;
 use crate::test_support::round_trip::rewrite_and_decode;
 use crate::test_support::round_trip::{decode_smbh, into_source_less, write_and_decode};
 use crate::test_support::smbh_blends_fixture::{
     append_generated_blend_side, synthetic_rational_cyl_spl_sur_smbh,
-    synthetic_ref_cyl_spl_sur_smbh, synthetic_revision_ref_directrix_cyl_spl_sur_smbh,
-    synthetic_variable_blend_smbh_with_selector, synthetic_vertex_blend_smbh,
+    synthetic_revision_ref_directrix_cyl_spl_sur_smbh, synthetic_variable_blend_smbh_with_selector,
+    synthetic_vertex_blend_smbh,
 };
-use crate::test_support::smbh_blocks_fixture::{
-    generated_curve_block, generated_pcurve_block, generated_surface_block,
-};
+use crate::test_support::smbh_blocks_fixture::{generated_curve_block, generated_surface_block};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::smbh_revision_fixture::{
     assert_parameterized_tail, push_parameterized_revision_surface_tail,
-    push_revision_surface_tail, synthetic_revision_surface_smbh,
+    push_revision_surface_tail, push_solved_revision_surface_tail, synthetic_revision_surface_smbh,
 };
 use crate::test_support::smbh_surfaces_fixture::{
     synthetic_cyl_spl_sur_smbh, synthetic_versioned_cyl_spl_sur_smbh,
     synthetic_versioned_cyl_spl_sur_with_trailing_token_smbh,
 };
 use crate::test_support::tokens_fixture::{
-    push_tagged_i64, t_dbl, t_ident, t_long, t_pos, t_u16_string, t_vec,
+    push_native_enum, push_tagged_i64, t_dbl, t_ident, t_long, t_pos, t_u16_string, t_vec,
 };
 use crate::test_support::zip_fixture::{assert_revision_surface_round_trip, f3d_with_smbh};
 use crate::F3dCodec;
 
 #[test]
-fn generated_revision_exact_surface_round_trips() {
-    let smbh = synthetic_revision_surface_smbh("exact_spl_sur", |surface| {
-        push_revision_surface_tail(surface);
-        push_optional_value_quartet(surface);
-        push_tagged_i64(surface, 0x15, 0);
-    });
-    assert_revision_surface_round_trip(smbh, "exact");
-}
-
-#[test]
 fn generated_revision_exact_surface_carries_two_unextended_intervals() {
     use cadmpeg_ir::geometry::procedural_surfaces::{ExactSpline, ProceduralSurfaceDefinition};
 
-    // Two distinct non-[0,1] unextended parameter intervals: U then V.
     let smbh = synthetic_revision_surface_smbh("exact_spl_sur", |surface| {
         push_revision_surface_tail(surface);
         for value in [0.0, std::f64::consts::FRAC_PI_2, 0.5, 2.0] {
@@ -109,8 +95,6 @@ fn generated_revision_loft_surface_carries_one_nonempty_wrap_interval() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::surface_payloads::{LoftClosure, LoftLayout};
 
-    // The record stores V, then U: V wraps over [0, 1], and the reversed pair
-    // [1, 0] is the empty interval of the open U direction.
     let smbh = synthetic_revision_surface_smbh("loft_spl_sur", |surface| {
         t_long(surface, 1);
         t_dbl(surface, 0.0);
@@ -222,34 +206,6 @@ fn generated_revision_t_spline_surface_round_trips() {
 }
 
 #[test]
-fn generated_revision_g2_blend_round_trips() {
-    let smbh = synthetic_revision_surface_smbh("g2_blend_spl_sur", |surface| {
-        t_dbl(surface, 1.0);
-        t_dbl(surface, 1.0);
-        append_generated_blend_side(surface, "blend_support_surface", 1.0, 0);
-        append_generated_blend_side(surface, "blendsupcur", 4.0, 5);
-        surface.extend_from_slice(&generated_curve_block());
-        surface.push(0x0a);
-        t_dbl(surface, -1.5);
-        surface.push(0x0a);
-        t_dbl(surface, 2.5);
-        t_dbl(surface, 0.125);
-        t_dbl(surface, 0.125);
-        push_tagged_i64(surface, 0x15, -1);
-        surface.extend_from_slice(&[0x0b; 4]);
-        t_long(surface, 1);
-        t_dbl(surface, 0.001);
-        t_dbl(surface, 0.0001);
-        t_long(surface, 1);
-        push_revision_surface_tail(surface);
-        for value in [0, 0, 0] {
-            t_long(surface, value);
-        }
-    });
-    assert_revision_surface_round_trip(smbh, "revision_g2_blend");
-}
-
-#[test]
 fn generated_parameterized_revision_g2_blend_round_trips() {
     let smbh = synthetic_revision_surface_smbh("g2_blend_spl_sur", |surface| {
         t_dbl(surface, 1.0);
@@ -286,51 +242,6 @@ fn generated_parameterized_revision_g2_blend_round_trips() {
         panic!("expected a revision g2 blend construction")
     };
     assert_parameterized_tail(&construction.cache().to_raw());
-}
-
-#[test]
-fn generated_revision_vertex_blend_round_trips() {
-    let smbh = synthetic_revision_surface_smbh("VBL_SURF", |surface| {
-        t_long(surface, 2);
-
-        t_ident(surface, "circle");
-        surface.push(0x0a);
-        t_vec(surface, [0.0, 0.0, 0.0]);
-        surface.push(0x0b);
-        surface.push(0x0a);
-        t_dbl(surface, 1.0);
-        surface.extend_from_slice(&generated_curve_block());
-        surface.push(0x0a);
-        t_dbl(surface, 0.1);
-        surface.push(0x0a);
-        t_dbl(surface, 0.9);
-        push_tagged_i64(surface, 0x15, 3);
-        t_vec(surface, [0.0, 0.0, 0.5]);
-        t_vec(surface, [0.5, 0.0, 0.0]);
-        t_dbl(surface, 0.1);
-        t_dbl(surface, 0.9);
-        surface.push(0x0b);
-
-        t_ident(surface, "pcurve");
-        surface.push(0x0b);
-        t_vec(surface, [0.0, 0.0, 0.0]);
-        surface.push(0x0a);
-        surface.push(0x0a);
-        t_dbl(surface, 1.0);
-        t_ident(surface, "plane");
-        t_pos(surface, [0.0, 0.0, 0.0]);
-        t_vec(surface, [0.0, 0.0, 1.0]);
-        t_vec(surface, [1.0, 0.0, 0.0]);
-        surface.push(0x0b);
-        surface.extend_from_slice(&[0x0b; 4]);
-        surface.extend_from_slice(&generated_pcurve_block());
-        surface.push(0x0a);
-        t_dbl(surface, 0.002);
-
-        t_long(surface, 9);
-        t_dbl(surface, 0.003);
-    });
-    assert_revision_surface_round_trip(smbh, "vertex_blend");
 }
 
 #[test]
@@ -424,71 +335,6 @@ fn generated_variable_blend_round_trips_parameterized_cross_sections() {
 }
 
 #[test]
-fn generated_variable_blend_round_trips_unclassified_bare_cross_sections() {
-    use cadmpeg_ir::geometry::variable_blends::{
-        VariableBlendBareCrossSection, VariableBlendCrossSection,
-    };
-
-    for (selector, expected) in [
-        (2, VariableBlendBareCrossSection::Selector2),
-        (4, VariableBlendBareCrossSection::Selector4),
-        (5, VariableBlendBareCrossSection::Selector5),
-        (6, VariableBlendBareCrossSection::Selector6),
-    ] {
-        let decoded = decode_smbh(
-            &synthetic_variable_blend_smbh_with_selector(
-                "srf_srf_v_bl_spl_sur",
-                false,
-                Some(selector),
-                [None, None],
-            ),
-            "bare cross-section decode",
-        );
-        let construction = &variable_blend_construction(decoded.ir());
-
-        assert_eq!(
-            construction.cross_section,
-            Some(VariableBlendCrossSection::UnclassifiedBare { selector: expected })
-        );
-
-        let expected_construction = construction.clone();
-        let source_less = into_source_less(decoded);
-        let round_trip = write_and_decode(
-            &source_less,
-            "bare cross-section source-less encode",
-            "bare cross-section round trip",
-        );
-        assert_eq!(
-            variable_blend_construction(round_trip.ir()),
-            expected_construction
-        );
-    }
-}
-
-#[test]
-fn generated_revision_compound_loft_round_trips() {
-    let smbh = synthetic_revision_surface_smbh("cl_loft_spl_sur", |surface| {
-        push_revision_surface_tail(surface);
-        push_revision_cl_scale(surface, true);
-        t_long(surface, 2);
-        push_revision_cl_scale(surface, false);
-        t_dbl(surface, 0.0);
-        push_revision_cl_scale(surface, false);
-        t_dbl(surface, 1.0);
-        surface.push(0x0b);
-        surface.push(0x0b);
-        t_long(surface, 0);
-        surface.push(0x0b);
-        surface.push(0x0b);
-        t_long(surface, 0);
-        t_vec(surface, [0.0, 0.0, 1.0]);
-        surface.push(0x0b);
-        surface.push(0x0b);
-    });
-    assert_revision_surface_round_trip(smbh, "revision_compound_loft");
-}
-
-#[test]
 fn generated_parameterized_revision_compound_loft_round_trips() {
     let smbh = synthetic_revision_surface_smbh("cl_loft_spl_sur", |surface| {
         push_parameterized_revision_surface_tail(surface);
@@ -549,10 +395,6 @@ fn generated_revision_compound_loft_trailing_curve_round_trips() {
 fn generated_revision_compound_loft_rejects_present_parameters_without_a_curve() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 
-    // The trailing curve is present exactly when both parameter values are
-    // present, so a payload carrying two present values and closing straight
-    // away is not a legal record. The decoder reads the curve on the parameter
-    // pair alone; it does not look ahead for the subtype-close byte.
     let smbh = synthetic_revision_surface_smbh("cl_loft_spl_sur", |surface| {
         push_revision_surface_tail(surface);
         push_revision_cl_scale(surface, false);
@@ -637,7 +479,7 @@ fn decode_carries_the_document_modeling_length_unit_into_source_metadata() {
         "inch",
     ]);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Breps.BlobParts/Body1.smbh", stored)
         .unwrap();
@@ -1353,22 +1195,6 @@ fn generated_f3d_rewrites_extrusion_directrix_control_points() {
 }
 
 #[test]
-fn decode_resolves_generated_ref_translational_extrusion() {
-    let f3d = f3d_with_smbh(&synthetic_ref_cyl_spl_sur_smbh());
-    let result = F3dCodec
-        .decode(&mut Cursor::new(f3d), &DecodeOptions::default())
-        .unwrap();
-
-    assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
-    assert_eq!(
-        result.ir().geometry.procedural_surfaces[0]
-            .cache_fit_tolerance()
-            .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-        Some(0.02)
-    );
-}
-
-#[test]
 fn decode_resolves_revision_extrusion_implicit_directrix_reference() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 
@@ -1389,166 +1215,424 @@ fn decode_resolves_revision_extrusion_implicit_directrix_reference() {
         .any(|loss| { loss.code == F3dLossCode::SurfaceShapeNotDecoded.kind() }));
 }
 
-#[test]
-fn subtype_reference_resolves_surface_cache() {
-    let mut target = Vec::new();
-    target.extend_from_slice(b"\x0f\x0d\x07surface");
-    // A payload byte equal to SUBTYPE_CLOSE must not terminate the span.
-    target.push(0x06);
-    target.extend_from_slice(&[0x10, 0, 0, 0, 0, 0, 0, 0]);
-    target.extend_from_slice(&generated_surface_block());
-    target.push(0x10);
-
-    let mut source = Vec::new();
-    source.extend_from_slice(b"\x0f\x0d\x03ref\x04");
-    source.extend_from_slice(&0i64.to_le_bytes());
-    source.push(0x10);
-
-    let mut active = target;
-    active.extend_from_slice(&source);
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
+/// A revision-gated `off_spl_sur` over an inline uncached helix surface, at
+/// distance `0.02` cm. `settled` gives a circular profile the stored values of
+/// a settled chart.
+fn offset_over_helix_smbh(name: &str, reversed: bool, first_flag: bool, settled: bool) -> Vec<u8> {
+    offset_over_helix_with_tail_smbh(
+        name,
+        reversed,
+        first_flag,
+        settled,
+        push_revision_surface_tail,
     )
-    .expect("test decode context");
-    let decoded = cadmpeg_asm::nurbs::core::surface_cache_resolving_refs(
-        &ctx,
-        &cadmpeg_asm::nurbs::toks::lex_test_span(
-            &source,
-            cadmpeg_asm::kernel_header::RefWidth::Eight,
-        )
-        .expect("valid single-record byte fixture"),
-        &cadmpeg_asm::nurbs::toks::test_table(&active, cadmpeg_asm::kernel_header::RefWidth::Eight)
-            .expect("valid single-record byte fixture"),
-    )
-    .transpose()
-    .expect("resource allocation")
-    .expect("subtype-table reference resolves to its surface cache");
-    assert_eq!((decoded.u_count(), decoded.v_count()), (2, 2));
 }
 
-#[test]
-fn a_form_two_par_int_cur_decodes_as_its_support_isoline() {
-    use cadmpeg_asm::nurbs::proc_curve::decode_par_int_cur_isoline;
-    use cadmpeg_ir::math::Point3;
-
-    // The support is the unit bilinear patch scaled to millimetres, so the
-    // isoline at u = 1 is the patch's far edge.
-    let scope = generated_form_two_par_int_cur([1.0, 0.0], [1.0, 1.0]);
-    let curve = decode_par_int_cur_isoline(&scope, cadmpeg_asm::kernel_header::RefWidth::Eight)
-        .transpose()
-        .expect("decode the support isoline")
-        .expect("form-2 isoline");
-    assert_eq!(curve.degree(), 1);
-    assert_eq!(curve.knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
-    assert_eq!(
-        curve.control_points(),
-        [Point3::new(10.0, 0.0, 0.0), Point3::new(10.0, 10.0, 0.0)]
-    );
-
-    // A pcurve that crosses the support holds neither parameter fixed, so no
-    // NURBS curve reproduces it and the form is refused.
-    let diagonal = generated_form_two_par_int_cur([0.0, 0.0], [1.0, 1.0]);
-    assert!(
-        decode_par_int_cur_isoline(&diagonal, cadmpeg_asm::kernel_header::RefWidth::Eight)
-            .is_none()
-    );
-
-    // A pcurve running only part of the support's domain would need a trim.
-    let partial = generated_form_two_par_int_cur([1.0, 0.0], [1.0, 0.5]);
-    assert!(
-        decode_par_int_cur_isoline(&partial, cadmpeg_asm::kernel_header::RefWidth::Eight).is_none()
-    );
+fn offset_over_helix_with_tail_smbh(
+    name: &str,
+    reversed: bool,
+    first_flag: bool,
+    settled: bool,
+    tail: impl FnOnce(&mut Vec<u8>),
+) -> Vec<u8> {
+    let logical = |value| if value { 0x0a } else { 0x0b };
+    synthetic_revision_surface_smbh("off_spl_sur", |surface| {
+        t_ident(surface, "spline");
+        surface.push(logical(reversed));
+        surface.push(0x0f);
+        t_ident(surface, name);
+        let start = if settled { 0.0 } else { -2.0 };
+        for value in [-0.5, 0.5, start, 3.0] {
+            t_dbl(surface, value);
+        }
+        if name == "helix_spl_circ" {
+            t_dbl(surface, if settled { 0.0 } else { 1.25 });
+        }
+        t_dbl(surface, 0.0);
+        t_dbl(surface, std::f64::consts::TAU);
+        t_pos(surface, [1.0, 2.0, 3.0]);
+        t_pos(surface, [2.0, 0.0, 0.0]);
+        t_pos(surface, [0.0, 2.0, 0.0]);
+        t_pos(surface, [0.0, 0.0, 4.0]);
+        t_dbl(surface, 0.0);
+        t_vec(surface, [0.0, 0.0, 1.0]);
+        for sentinel in ["null_surface", "null_surface", "nullbs", "nullbs"] {
+            t_ident(surface, sentinel);
+        }
+        if name == "helix_spl_circ" {
+            t_dbl(surface, 0.75);
+        } else {
+            t_pos(surface, [0.3, 0.0, 0.8]);
+        }
+        surface.push(0x10);
+        surface.extend_from_slice(&[0x0b; 4]);
+        t_dbl(surface, 0.02);
+        surface.extend_from_slice(&[logical(first_flag), 0x0b, 0x0b, 0x0b]);
+        tail(surface);
+    })
 }
 
-#[test]
-fn a_nested_construction_cache_is_not_the_enclosing_scope_cache() {
-    use cadmpeg_asm::nurbs::core::{decode_curve_cache, decode_owned_curve_cache_at};
+fn offset_over_helix(
+    ir: &cadmpeg_ir::CadIr,
+) -> (f64, cadmpeg_ir::geometry::helix::HelixSurfaceConstruction) {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 
-    // A `par_int_cur` whose cache slot is `nullbs` and whose support is an
-    // intcurve construction carrying a curve block of its own.
-    let mut scope = vec![0x0f];
-    t_ident(&mut scope, "par_int_cur");
-    scope.push(0x0f);
-    t_ident(&mut scope, "exact_int_cur");
-    scope.extend_from_slice(&generated_curve_block());
-    scope.push(0x10);
-    t_ident(&mut scope, "nullbs");
-    scope.push(0x10);
-
-    let width = cadmpeg_asm::kernel_header::RefWidth::Eight;
-    let span = cadmpeg_asm::nurbs::subtypes::subtype_span(&scope, 0, width)
-        .expect("the fixture is a balanced subtype scope");
-    assert!(decode_curve_cache(&scope).is_some());
-    assert!(decode_owned_curve_cache_at(span, width).is_none());
-}
-
-#[test]
-fn a_nested_construction_does_not_claim_its_enclosing_record() {
-    use cadmpeg_asm::nurbs::proc_surface::{
-        procedural_surface_resolving_refs, DecodedProceduralSurfaceDefinition,
-    };
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("test decode context");
-
-    let bytes = synthetic_cyl_spl_sur_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let record = &records[9];
-    let owned = bytes[record.offset..record.offset + record.len].to_vec();
-    let decoded = procedural_surface_resolving_refs(
-        &ctx,
-        &record.tokens,
-        &cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(std::slice::from_ref(record)),
-    )
-    .transpose()
-    .expect("resolve the procedural surface references")
-    .expect("the record owns its extrusion");
+    let offset = ir
+        .geometry
+        .procedural_surfaces
+        .iter()
+        .find_map(|procedural| match procedural.definition() {
+            ProceduralSurfaceDefinition::Offset(offset) => Some((procedural, offset)),
+            _ => None,
+        })
+        .expect("offset construction");
+    let carrier = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.geometry.procedural_construction() == Some(&offset.0.id))
+        .expect("offset carrier");
     assert!(matches!(
-        decoded.definition(),
-        DecodedProceduralSurfaceDefinition::Extrusion { .. }
+        carrier.geometry.solved_cache(),
+        Some(SolvedSurfaceGeometry::Nurbs(_))
     ));
+    let support = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == *offset.1.support())
+        .expect("offset support");
+    let construction = support
+        .geometry
+        .procedural_construction()
+        .expect("uncached support construction");
+    let helix = ir
+        .geometry
+        .procedural_surfaces
+        .iter()
+        .find(|procedural| procedural.id == *construction)
+        .expect("support procedural surface");
+    let ProceduralSurfaceDefinition::Helix { construction } = helix.definition() else {
+        panic!("expected a helix support");
+    };
+    (offset.1.distance().get(), **construction)
+}
 
-    // The same extrusion nested inside a variable-blend scope is that blend's
-    // support surface, not the record's own surface.
-    let marker = b"\x0f\x0d\x0bcyl_spl_sur";
-    let at = owned
-        .windows(marker.len())
-        .position(|window| window == marker)
+const EPS_SAME_DISTANCE: f64 = 1e-12;
+
+#[test]
+fn generated_revision_offset_over_an_uncached_helix_surface_round_trips() {
+    let smbh = offset_over_helix_smbh("helix_spl_line", false, false, false);
+    let decoded = F3dCodec
+        .decode(
+            &mut Cursor::new(f3d_with_smbh(&smbh)),
+            &DecodeOptions::default(),
+        )
+        .expect("offset surface decode");
+    let (distance, helix) = offset_over_helix(decoded.ir());
+    assert!((distance - 0.2).abs() < EPS_SAME_DISTANCE);
+    assert_eq!(helix.angle_range().get(), [-0.5, 0.5]);
+    let validation = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap();
+    assert!(
+        !validation.findings.iter().any(|finding| finding
+            .entity
+            .as_deref()
+            .is_some_and(|entity| entity.contains(":support"))),
+        "{:#?}",
+        validation.findings
+    );
+
+    let (mut source_less, _, _) = decoded.into_parts();
+    source_less.source = None;
+    source_less
+        .set_native_unknowns(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            "f3d",
+            &[],
+        )
         .unwrap();
-    let mut nested = owned.clone();
-    nested.splice(at..at, *b"\x0f\x0d\x14srf_srf_v_bl_spl_sur");
-    let terminator = nested.len() - 1;
-    nested.insert(terminator, 0x10);
-    let nested_records = cadmpeg_asm::test_support::sab::frame(
-        &nested,
-        0,
-        nested.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
+    let mut encoded = Vec::new();
+    F3dCodec
+        .plan(EncodeInput::new(&source_less, None))
+        .and_then(|plan| plan.write_to(&mut encoded))
+        .expect("source-less offset surface encode");
+    let round_trip = F3dCodec
+        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
+        .expect("source-less offset surface round trip");
+    assert_eq!(offset_over_helix(round_trip.ir()), (distance, helix));
+}
+
+#[test]
+fn source_less_offset_over_a_helix_surface_reduces_a_negated_normal() {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
+
+    let smbh = offset_over_helix_smbh("helix_spl_line", false, false, false);
+    let decoded = F3dCodec
+        .decode(
+            &mut Cursor::new(f3d_with_smbh(&smbh)),
+            &DecodeOptions::default(),
+        )
+        .expect("offset surface decode");
+    let (mut source_less, _, _) = decoded.into_parts();
+    source_less.source = None;
+    source_less
+        .set_native_unknowns(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            "f3d",
+            &[],
+        )
+        .unwrap();
+    for procedural in &mut source_less.geometry.procedural_surfaces {
+        procedural.edit_definition(|definition| {
+            let ProceduralSurfaceDefinition::Offset(payload) = definition else {
+                return;
+            };
+            let mut asm = payload.asm().expect("stated ASM form").to_raw();
+            let cadmpeg_ir::geometry::OffsetAsm::Revision { form } = &mut asm else {
+                panic!("expected revision form")
+            };
+            form.flags[0] = true;
+            *payload = OffsetSurfaceConstruction::try_new(
+                payload.support().clone(),
+                payload.distance().get(),
+                asm,
+            )
+            .expect("negated offset construction");
+        });
+    }
+
+    crate::test_support::assert_written_with_loss(
+        &source_less,
+        None,
+        &crate::loss::F3dLossCode::WriterProceduralReduced
+            .kind()
+            .to_string(),
+        "false first boolean",
+    );
+}
+
+#[test]
+fn source_less_offset_over_a_circular_helix_surface_is_reduced() {
+    use cadmpeg_ir::geometry::helix::{
+        HelixCircleProfile, HelixSurfaceConstruction, HelixSurfaceProfile,
+    };
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+
+    let smbh = offset_over_helix_smbh("helix_spl_line", false, false, false);
+    let decoded = F3dCodec
+        .decode(
+            &mut Cursor::new(f3d_with_smbh(&smbh)),
+            &DecodeOptions::default(),
+        )
+        .expect("offset surface decode");
+    let (mut source_less, _, _) = decoded.into_parts();
+    source_less.source = None;
+    source_less
+        .set_native_unknowns(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            "f3d",
+            &[],
+        )
+        .unwrap();
+    let (_, line) = offset_over_helix(&source_less);
+    // A settled chart, which only the curve context holds.
+    let circular = HelixSurfaceConstruction::try_new(
+        line.angle_range().get(),
+        [0.0, 1.0],
+        *line.path(),
+        HelixSurfaceProfile::Circle(HelixCircleProfile::try_new(0.0, 0.5).unwrap()),
     )
     .unwrap();
-    assert!(procedural_surface_resolving_refs(
-        &ctx,
-        &nested_records[0].tokens,
-        &cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&nested_records),
-    )
-    .transpose()
-    .expect("resolve the procedural surface references")
-    .is_none());
+    for procedural in &mut source_less.geometry.procedural_surfaces {
+        procedural.edit_definition(|definition| {
+            if let ProceduralSurfaceDefinition::Helix { construction } = definition {
+                **construction = circular;
+            }
+        });
+    }
+
+    crate::test_support::assert_written_with_loss(
+        &source_less,
+        None,
+        &crate::loss::F3dLossCode::WriterProceduralReduced
+            .kind()
+            .to_string(),
+        "embeddable analytic or spline support",
+    );
+}
+
+#[test]
+fn revision_offset_refuses_a_helix_support_of_unstated_orientation() {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+
+    for (name, reversed, first_flag, settled) in [
+        ("helix_spl_line", true, false, false),
+        ("helix_spl_line", false, true, false),
+        ("helix_spl_circ", false, false, false),
+        ("helix_spl_circ", false, false, true),
+    ] {
+        let decoded = F3dCodec
+            .decode(
+                &mut Cursor::new(f3d_with_smbh(&offset_over_helix_smbh(
+                    name, reversed, first_flag, settled,
+                ))),
+                &DecodeOptions::default(),
+            )
+            .expect("offset surface decode");
+        let procedurals = &decoded.ir().geometry.procedural_surfaces;
+        assert_eq!(procedurals.len(), 1, "{name}");
+        assert!(
+            matches!(
+                procedurals[0].definition(),
+                ProceduralSurfaceDefinition::Unknown { .. }
+            ),
+            "{name}"
+        );
+    }
+}
+
+const OFFSET_FIT_TOLERANCE: f64 = 0.002;
+const OFFSET_U: [f64; 2] = [-0.5, 0.5];
+const OFFSET_T: [f64; 2] = [0.5, 0.7];
+
+/// The point, in ASM length units, of the offset surface
+/// [`offset_over_helix_smbh`] states, from `asm.md`: `S + d n` with
+/// `S(u, t) = (1, 2, 3) + (2 cos t, 2 sin t, 4 t / 2 pi) + u (0.6 cos t,
+/// 0.6 sin t, 0.8)`, `d = 0.02`, and `n` the unit vector of `dS/du x dS/dt`.
+fn expected_offset_point(u: f64, t: f64) -> [f64; 3] {
+    let (sine, cosine) = t.sin_cos();
+    let radius = 2.0 + 0.6 * u;
+    let rise = 4.0 / std::f64::consts::TAU;
+    let point = [
+        1.0 + radius * cosine,
+        2.0 + radius * sine,
+        3.0 + rise * t + 0.8 * u,
+    ];
+    let normal = [
+        0.6 * rise * sine - 0.8 * radius * cosine,
+        -0.8 * radius * sine - 0.6 * rise * cosine,
+        0.6 * radius,
+    ];
+    let length = radius.hypot(0.6 * rise);
+    std::array::from_fn(|axis| point[axis] + 0.02 * normal[axis] / length)
+}
+
+fn cubic_controls([a, b, c, d]: [f64; 4]) -> [f64; 4] {
+    [
+        a,
+        (-5.0 * a + 18.0 * b - 9.0 * c + 2.0 * d) / 6.0,
+        (2.0 * a - 9.0 * b + 18.0 * c - 5.0 * d) / 6.0,
+        d,
+    ]
+}
+
+fn solved_offset_block() -> Vec<u8> {
+    let at = |[start, end]: [f64; 2], step: usize| {
+        start + (end - start) * f64_from_index(step).expect("small step") / 3.0
+    };
+    let along_u: [[[f64; 4]; 3]; 4] = std::array::from_fn(|j| {
+        std::array::from_fn(|axis| {
+            cubic_controls(std::array::from_fn(|i| {
+                expected_offset_point(at(OFFSET_U, i), at(OFFSET_T, j))[axis]
+            }))
+        })
+    });
+    let poles: [[[f64; 4]; 3]; 4] = std::array::from_fn(|i| {
+        std::array::from_fn(|axis| cubic_controls(std::array::from_fn(|j| along_u[j][axis][i])))
+    });
+
+    let mut block = Vec::new();
+    t_ident(&mut block, "nubs");
+    t_long(&mut block, 3);
+    t_long(&mut block, 3);
+    for _ in 0..4 {
+        push_native_enum(&mut block, 0);
+    }
+    t_long(&mut block, 2);
+    t_long(&mut block, 2);
+    for knot in OFFSET_U.into_iter().chain(OFFSET_T) {
+        t_dbl(&mut block, knot);
+        t_long(&mut block, 3);
+    }
+    for j in 0..4 {
+        for u_controls in &poles {
+            for axis in u_controls {
+                t_dbl(&mut block, axis[j]);
+            }
+        }
+    }
+    block
+}
+
+#[test]
+fn a_decoded_offset_over_a_helix_surface_evaluates_onto_its_solved_cache() {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+
+    let smbh = offset_over_helix_with_tail_smbh("helix_spl_line", false, false, false, |surface| {
+        push_solved_revision_surface_tail(surface, &solved_offset_block(), OFFSET_FIT_TOLERANCE);
+    });
+    let decoded = F3dCodec
+        .decode(
+            &mut Cursor::new(f3d_with_smbh(&smbh)),
+            &DecodeOptions::default(),
+        )
+        .expect("offset surface decode");
+    let ir = decoded.ir();
+    let construction = ir
+        .geometry
+        .procedural_surfaces
+        .iter()
+        .find(|procedural| {
+            matches!(
+                procedural.definition(),
+                ProceduralSurfaceDefinition::Offset(_)
+            )
+        })
+        .expect("offset construction");
+    let carrier = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.geometry.procedural_construction() == Some(&construction.id))
+        .expect("offset carrier");
+    let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
+    assert!(
+        !validation.findings.iter().any(|finding| {
+            finding.entity.as_deref().is_some_and(|entity| {
+                entity == carrier.id.as_str() || entity == construction.id.as_str()
+            })
+        }),
+        "{:#?}",
+        validation.findings
+    );
+    let index = cadmpeg_ir::index::ModelIndex::build(ir);
+    let fit_tolerance = OFFSET_FIT_TOLERANCE * 10.0;
+    for u in [-0.5, -0.2, 0.1, 0.5] {
+        for t in [0.5, 0.55, 0.64, 0.7] {
+            let evaluated = cadmpeg_ir::eval::model_surface_point_by_id(
+                EvaluationAdmission::Standard,
+                &index,
+                &carrier.id,
+                u,
+                t,
+            )
+            .expect("offset point by surface id")
+            .get();
+            let cached = cadmpeg_ir::eval::model_surface_point(
+                EvaluationAdmission::Standard,
+                &index,
+                &carrier.geometry,
+                u,
+                t,
+            )
+            .expect("solved cache point")
+            .get();
+            let distance = cadmpeg_ir::math::Point3::distance(evaluated, cached);
+            assert!(distance <= fit_tolerance, "({u}, {t}): {distance}");
+        }
+    }
 }
 
 mod rolling_ball;

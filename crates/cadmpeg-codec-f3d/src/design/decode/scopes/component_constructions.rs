@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::bytes::lp_utf16_bounded;
-use crate::bytes::typed_local_reference;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::typed_local_reference;
 
 use super::shared_frames::rigid_transform_at;
-use crate::bytes::lp_ascii_filtered_view;
 use crate::metastream::next_indexed_record_offset;
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 
 use crate::design::decode::text::relaxed_guid_end;
 use crate::design::decode::text::{fixed_guid_end, fixed_utf16_ascii_eq};
-use crate::ids::native_stream;
 use crate::layout::component_insert_carrier_334_prefix as component_carrier_334;
 use crate::layout::component_insert_identity_scope_272_prefix as identity_insert;
 use crate::layout::component_insert_identity_scope_compact as component_identity_scope;
@@ -25,19 +24,20 @@ use crate::layout::component_insert_scope_283_262_257 as component_scope_283_257
 use crate::layout::component_insert_scope_283_262_385 as component_scope_283_385;
 use crate::layout::component_insert_typed_matrix_scope_584_prefix as typed_insert;
 use crate::layout::component_insert_typed_relation_177 as typed_relation;
-use crate::records::feature::assembly_features;
-use crate::records::feature::assembly_features::DesignComponentInsertConstruction;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::assembly_features::DesignCopyPasteComponentOperation;
-use crate::records::feature::assembly_features::{
-    InsertPrologueForm, InsertPrologueHead, InsertTailForm,
-};
-use crate::records::feature::patterns;
-use crate::records::feature::patterns::DesignRectangularPatternInstances;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::assembly_features;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentInsertConstruction;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignCopyPasteComponentOperation;
+use cadmpeg_f3d_native::records::feature::assembly_features::{
+    InsertPrologueForm, InsertPrologueHead, InsertTailForm,
+};
+use cadmpeg_f3d_native::records::feature::patterns;
+use cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternInstances;
+use cadmpeg_f3d_native::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::F3dLossCode;
@@ -55,10 +55,6 @@ pub(crate) fn exact_component_insert_construction(
         .transpose()
 }
 
-/// The construction of a `Component Insert` scope: its exact reading, or
-/// else, for a frame of [`assembly_features::INSERT_TAIL_FORMS`], its reading
-/// as the frame of the map of that entry, which charges
-/// `feature.component-insert-frame-form-assumed`.
 pub(super) fn component_insert_construction(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -95,9 +91,6 @@ pub(super) fn component_insert_construction(
     Ok(Some(construction))
 }
 
-/// The construction of a scope that matches an entry of
-/// [`assembly_features::INSERT_TAIL_FORMS`] by its stored lengths and by its
-/// prologue bytes, read as the frame of the map of that entry.
 pub(crate) fn tail_form_component_insert_construction(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -122,27 +115,18 @@ pub(crate) fn tail_form_component_insert_construction(
 
 /// Nine zero bytes and `01 00 00 00 00` before the occurrence identity.
 const MARKED_HEAD: [u8; 14] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
-/// The marked head followed by four zero bytes.
 const MARKED_SHIFTED_HEAD: [u8; 18] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
-/// The occurrence identity, a u64.
 const IDENTITY_LEN: usize =
     identity_insert::ZERO_AFTER_IDENTITY - identity_insert::OCCURRENCE_IDENTITY;
-/// The six zero bytes of a plain marked reference, after its marker and u32.
 const RELATION_ZERO_TAIL_AT: usize =
     identity_insert::ZERO_AFTER_RELATION - identity_insert::RELATION_REFERENCE;
-/// The u32 target of a plain marked reference, after its marker.
 const RELATION_TARGET_AT: usize =
     component_identity_shifted::RELATION_RECORD_INDEX - component_identity_shifted::RELATION_MARKER;
-/// The two placement bytes, `01 01` or `01 00`.
 const PLACEMENT_MARKERS_LEN: usize = identity_insert::NULL_GUID - identity_insert::IDENTITY_MARKERS;
-/// The row-major rigid transform.
 const TRANSFORM_LEN: usize = matrix_insert::NULL_GUID - matrix_insert::TRANSFORM;
-/// The zero bytes between the null GUID and the reference table.
 const ZEROS_BEFORE_TABLE: usize =
     component_scope_283_385::REFERENCE_COUNT - component_scope_283_385::ZERO_AFTER_NULL_GUID;
 
-/// The prologue of a `Component Insert` scope, read from its bytes within
-/// its record.
 fn read_insert_prologue(bytes: &[u8], scope: &DesignParameterScope) -> Option<InsertPrologueForm> {
     let bytes = bytes.get(..usize::try_from(scope.paired_byte_offset()).ok()?)?;
     let start = usize::try_from(scope.byte_offset()).ok()?;
@@ -203,7 +187,7 @@ fn read_insert_prologue(bytes: &[u8], scope: &DesignParameterScope) -> Option<In
         {
             return None;
         }
-        relation_at + crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+        relation_at + cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
     } else {
         if bytes.get(relation_at) != Some(&1)
             || View::u32_le_at(bytes, relation_at + RELATION_TARGET_AT)? != relation_record_index
@@ -231,9 +215,6 @@ fn read_insert_prologue(bytes: &[u8], scope: &DesignParameterScope) -> Option<In
         })
 }
 
-/// The construction of `scope` read as the `frame_length`-byte form of the
-/// generation map. `typed_prologues` also admits the marked head and the
-/// identity placement in the typed form.
 fn component_insert_construction_as(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -333,43 +314,43 @@ fn component_insert_construction_as(
                         carrier_form = InsertCarrierForm::LegacyTypedPlacement;
                     }
                     (
-                        crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-                        None,
-                        exact_identity_insert_scope(
-                            bytes,
-                            start,
-                            relation_record_index,
-                            matches!(frame_length, 275 | 276),
-                        )?,
-                    )
+                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+                    None,
+                    exact_identity_insert_scope(
+                        bytes,
+                        start,
+                        relation_record_index,
+                        matches!(frame_length, 275 | 276),
+                    )?,
+                )
                 }
                 (261, "263") if scope.class_tag.as_str() == "296" => (
-                    crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
                     None,
                     exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
                 ),
                 (261, "261") if scope.class_tag.as_str() == "410" => (
-                    crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
                     None,
                     exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
                 ),
                 (261, "258") if scope.class_tag.as_str() == "426" => (
-                    crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
                     None,
                     exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
                 ),
                 (261, "266") if scope.class_tag.as_str() == "434" => (
-                    crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
                     None,
                     exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
                 ),
                 (261, "264") if scope.class_tag.as_str() == "414" => (
-                    crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
                     None,
                     exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
                 ),
                 (257 | 267, "264") if scope.class_tag.as_str() == "414" => (
-                    crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
                     None,
                     exact_component_insert_identity_scope_shifted(
                         bytes,
@@ -393,10 +374,10 @@ fn component_insert_construction_as(
                 {
                     carrier_form = InsertCarrierForm::LegacyTypedPlacement;
                     (
-                        crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-                        None,
-                        exact_identity_insert_scope(bytes, start, relation_record_index, false)?,
-                    )
+                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+                    None,
+                    exact_identity_insert_scope(bytes, start, relation_record_index, false)?,
+                )
                 }
                 (assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH, _) => {
                     carrier_form = InsertCarrierForm::TypedRepeatedTarget;
@@ -427,9 +408,6 @@ fn component_insert_construction_as(
             if transform_at.is_none() && carrier_placement.is_some() {
                 return None;
             }
-            // The carrier states the current placement of the occurrence and
-            // the scope its insertion frame. A carrier that stores another
-            // matrix keeps it; only an equal matrix is the repeated location.
             let carrier_transform_offset = carrier_placement
                 .filter(|(_, matrix)| *matrix == <[[f64; 4]; 4]>::from(transform))
                 .map(|(offset, _)| offset);
@@ -476,9 +454,6 @@ fn component_insert_construction_as(
                     } else if frame_length == 400
                         && carrier_transform.is_some()
                         && transform_at.is_some_and(|at| {
-                            // The carrier also stores the insertion matrix ahead of
-                            // its own: the scope's matrix is where the occurrence was
-                            // inserted, the carrier's is where it stands now.
                             bytes.get(at..at + 128).is_some_and(|insertion| {
                                 carrier.transform_offset.is_some_and(|tail| {
                                     bytes.get(carrier_at..tail).is_some_and(|leading| {
@@ -488,9 +463,6 @@ fn component_insert_construction_as(
                             })
                         })
                     {
-                        // The relation names this carrier and the scope both ways; the
-                        // carrier keeps a different matrix: the occurrence moved after
-                        // its insertion, and the carrier's matrix is the current one.
                         placements.push((carrier.role, carrier.role_offset, None));
                     } else {
                         return None;
@@ -705,7 +677,7 @@ fn component_insert_construction_as(
             placement: match (transform_at, carrier_transform_offset) {
                 (Some(offset), carrier_offset) => {
                     Some(assembly_features::DesignComponentInsertMatrix {
-                        scope: crate::records::identity::Located {
+                        scope: cadmpeg_f3d_native::records::identity::Located {
                             value: transform,
                             offset: u64::try_from(offset).ok()?,
                         },
@@ -719,11 +691,8 @@ fn component_insert_construction_as(
     })()
 }
 
-/// The carrier grammar that a Component Insert scope form names through its
-/// relation record.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InsertCarrierForm {
-    /// The carrier is selected by the scope form and class pair.
     Standard,
     /// A 57-byte relation names a legacy typed occurrence placement.
     LegacyTypedPlacement,
@@ -744,7 +713,7 @@ fn exact_typed_insert_scope(
     relation_record_index: u32,
     prologue_variants: bool,
 ) -> Option<(
-    crate::records::sketch_placement::SketchPlacementMatrix,
+    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
     Option<usize>,
     u64,
 )> {
@@ -790,7 +759,7 @@ fn exact_typed_insert_scope(
     }
     let transform = match transform_at {
         Some(transform_at) => rigid_transform_at(bytes, transform_at)?,
-        None => crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+        None => cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
     };
     Some((
         transform,
@@ -846,7 +815,7 @@ fn exact_component_insert_class_426_relation<'a>(
     scope_at: usize,
     relation_record_index: u32,
     scope_record_index: u32,
-) -> Option<(u32, crate::bytes::utf16::Utf16View<'a>, usize)> {
+) -> Option<(u32, cadmpeg_f3d_native::bytes::utf16::Utf16View<'a>, usize)> {
     let relation_end = relation_at + component_insert_relation_345::LEN;
     let (relation_class, relation_after_tag) =
         lp_ascii_filtered_view(bytes, relation_at, 3..=3, u8::is_ascii_digit)?;
@@ -973,7 +942,7 @@ fn exact_component_insert_carrier_334(
     let role_start = parsed?;
     let (role, role_end) = direct_utf16_role_until_tail(bytes, role_start, relation_at)?;
     (|| {
-        if !crate::bytes::is_guid_prefix(&role)
+        if !cadmpeg_f3d_native::bytes::is_guid_prefix(&role)
             || role.as_bytes().get(36) != Some(&b'_')
             || !role.get(37..)?.starts_with("urn:")
             || bytes.get(role_end)? != &0
@@ -1029,7 +998,7 @@ fn exact_component_insert_scope_283_262_257(
     scope: &DesignParameterScope,
     relation_record_index: u32,
 ) -> Option<(
-    crate::records::sketch_placement::SketchPlacementMatrix,
+    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
     Option<usize>,
     u64,
 )> {
@@ -1054,7 +1023,7 @@ fn exact_component_insert_scope_283_262_257(
         return None;
     }
     Some((
-        crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+        cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
         None,
         identity,
     ))
@@ -1065,7 +1034,7 @@ fn exact_component_insert_scope_283_262_385(
     scope: &DesignParameterScope,
     relation_record_index: u32,
 ) -> Option<(
-    crate::records::sketch_placement::SketchPlacementMatrix,
+    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
     Option<usize>,
     u64,
 )> {
@@ -1096,7 +1065,7 @@ fn exact_legacy_matrix_insert_prefix(
     start: usize,
     relation_record_index: u32,
 ) -> Option<(
-    crate::records::sketch_placement::SketchPlacementMatrix,
+    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
     Option<usize>,
     u64,
 )> {
@@ -1168,7 +1137,7 @@ pub(super) fn unresolved_component_insert_placement(
             };
             (
                 identity,
-                Some(crate::records::identity::Located {
+                Some(cadmpeg_f3d_native::records::identity::Located {
                     value,
                     offset: u64::try_from(offset?).ok()?,
                 }),
@@ -1188,7 +1157,7 @@ pub(super) fn unresolved_component_insert_placement(
                 exact_matrix_insert_scope(bytes, start, relation, shifted)?;
             (
                 identity,
-                Some(crate::records::identity::Located {
+                Some(cadmpeg_f3d_native::records::identity::Located {
                     value,
                     offset: u64::try_from(offset).ok()?,
                 }),
@@ -1203,9 +1172,6 @@ pub(super) fn unresolved_component_insert_placement(
     })
 }
 
-/// The carrier record that the relation of an unbound `Component Insert`
-/// scope names, when that relation is the exact standard relation of the
-/// scope's frame.
 pub(super) fn unresolved_component_insert_carrier(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -1261,7 +1227,7 @@ fn exact_matrix_insert_scope(
     relation_record_index: u32,
     shifted: bool,
 ) -> Option<(
-    crate::records::sketch_placement::SketchPlacementMatrix,
+    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
     usize,
     u64,
 )> {
@@ -1422,7 +1388,7 @@ fn exact_component_insert_scope_414_264_389(
     start: usize,
     relation_record_index: u32,
 ) -> Option<(
-    crate::records::sketch_placement::SketchPlacementMatrix,
+    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
     Option<usize>,
     u64,
 )> {
@@ -1462,7 +1428,7 @@ fn legacy_component_insert_placements(
     carrier_at: usize,
     relation_at: usize,
     carrier_record_index: u32,
-    transform: crate::records::sketch_placement::SketchPlacementMatrix,
+    transform: cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
 ) -> Vec<(String, usize, Option<usize>)> {
     let Some((class_tag, after_tag)) =
         lp_ascii_filtered_view(bytes, carrier_at, 3..=3, u8::is_ascii_digit)
@@ -1499,7 +1465,7 @@ fn legacy_component_insert_placements(
         if !asset_identity
             .split_once('_')
             .is_some_and(|(guid, locator)| {
-                crate::bytes::is_guid_relaxed(guid) && locator.starts_with("urn:")
+                cadmpeg_f3d_native::bytes::is_guid_relaxed(guid) && locator.starts_with("urn:")
             })
             || bytes.get(after_asset_guid) != Some(&0)
             || bytes.get(after_asset_identity) != Some(&0)
@@ -1734,6 +1700,3 @@ fn unique_indexed_record_before(
     };
     Some(*at)
 }
-
-#[cfg(test)]
-mod tests;

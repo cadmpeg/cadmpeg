@@ -124,9 +124,7 @@ fn attachment_selection(holder: &str, value: &OrderedSelection, findings: &mut V
     if let Picks::Named(items) = &value.picks {
         for pick in items.as_slice() {
             let edge = match &pick.target {
-                PickTarget::Entity(name) => {
-                    super::names::derived_kinds(name).contains(&NameKind::Edge)
-                }
+                PickTarget::Entity(name) => name.kinds().contains(&NameKind::Edge),
                 PickTarget::Native { .. } => pick.native.is_some(),
                 _ => false,
             };

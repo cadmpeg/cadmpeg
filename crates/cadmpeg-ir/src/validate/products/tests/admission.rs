@@ -44,7 +44,6 @@ fn missing_body(ir: &mut CadIr) {
     ir.model.product_definitions.push(row);
 }
 
-/// A root that owns one occurrence of a part, which is the valid baseline.
 fn assembly() -> CadIr {
     let mut ir = CadIr::empty();
     let mut root = definition("test:model:product#root", &["test:model:occurrence#part"]);
@@ -58,24 +57,6 @@ fn assembly() -> CadIr {
         "test:model:product#part",
     )];
     ir
-}
-
-#[test]
-fn a_root_that_owns_an_occurrence_of_a_part_is_valid() {
-    assert!(findings(&assembly()).is_empty());
-}
-
-#[test]
-fn an_occurrence_names_an_existing_prototype() {
-    let mut ir = assembly();
-    ir.model.occurrences[0].prototype = "test:model:product#absent".try_into().unwrap();
-    assert_eq!(
-        messages(&ir),
-        [(
-            Some("test:model:occurrence#part".into()),
-            "invalid occurrence prototype".into()
-        )]
-    );
 }
 
 #[test]

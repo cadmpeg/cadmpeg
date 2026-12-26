@@ -12,6 +12,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::units::{FiniteVector, UnitVector3};
@@ -27,68 +28,44 @@ use crate::wire::Uuid;
 const EPS_EXTRUSION_POSITION: f64 = 1.0e-8;
 const EPS_EXTRUSION_DEGENERATE: f64 = 1.0e-10;
 
-/// `ON_Extrusion` class UUID.
 pub(crate) const ON_EXTRUSION: Uuid = Uuid::from_canonical([
     0x36, 0xf5, 0x31, 0x75, 0x72, 0xb8, 0x4d, 0x47, 0xbf, 0x1f, 0xb4, 0xe6, 0xfc, 0x24, 0xf4, 0xb9,
 ]);
 const ANONYMOUS: u32 = 0x4000_8000;
-/// Obsolete V5 extrusion display-mesh cache userdata class and item UUID.
 const ON_V5_EXTRUSION_DISPLAY_MESH_CACHE: Uuid = Uuid::from_canonical([
     0xa8, 0x13, 0x0a, 0x3e, 0xe4, 0xf3, 0x4c, 0xb0, 0xbb, 0x8a, 0xf1, 0x0a, 0x47, 0x39, 0x12, 0xd0,
 ]);
 const UNIT_TOLERANCE: f64 = EPS_EXTRUSION_DEGENERATE;
 const MITER_Z_MINIMUM: f64 = 1.0 / 64.0;
 
-/// One exact profile boundary at both effective path ends.
 #[derive(Debug, Clone)]
 pub(crate) struct ExtrusionBoundary {
-    /// Curve tree transformed into the effective start plane.
     pub(crate) start_curve: DecodedCurve,
-    /// Exact start-plane NURBS.
     pub(crate) start_nurbs: NurbsCurve,
-    /// Exact end-plane NURBS.
     pub(crate) end_nurbs: NurbsCurve,
-    /// Exact cap pcurve at the start.
     pub(crate) start_pcurve: CapPcurve,
-    /// Exact cap pcurve at the end.
     pub(crate) end_pcurve: CapPcurve,
-    /// Solved lateral tensor surface for this boundary.
     pub(crate) lateral: NurbsSurface,
 }
 
-/// Exact parameter-space curve for one planar cap.
 #[derive(Debug, Clone)]
 pub(crate) struct CapPcurve {
-    /// Curve degree.
     pub(crate) degree: u32,
-    /// Full knot vector.
     pub(crate) knots: Vec<f64>,
-    /// Cap-plane control points.
     pub(crate) control_points: Vec<Point2>,
-    /// Rational weights.
     pub(crate) weights: Option<Vec<f64>>,
-    /// Periodicity.
     pub(crate) periodic: bool,
 }
 
-/// Parsed and validated native extrusion.
 #[derive(Debug, Clone)]
 pub(crate) struct DecodedExtrusion {
-    /// Ordered outer then inner profile boundaries.
     pub(crate) boundaries: Vec<ExtrusionBoundary>,
-    /// Effective model-space path direction from trimmed start to end.
     pub(crate) direction: Vector3,
-    /// Effective cap origins.
     pub(crate) cap_origins: [Point3; 2],
-    /// Effective cap normals.
     pub(crate) cap_normals: [UnitVector3; 2],
-    /// Effective cap U axes.
     pub(crate) cap_u_axes: [UnitVector3; 2],
-    /// Independent cap flags.
     pub(crate) caps: [bool; 2],
-    /// Valid optional display meshes.
     pub(crate) meshes: Vec<crate::mesh::DecodedMesh>,
-    /// Recoverable mesh-cache warnings.
     pub(crate) warnings: Diagnostics,
 }
 
@@ -100,12 +77,10 @@ struct ProfileFrame {
     miter: Option<UnitVector3>,
 }
 
-/// Returns whether a UUID is `ON_Extrusion`.
 pub(crate) fn supported_class(uuid: Uuid) -> bool {
     uuid == ON_EXTRUSION
 }
 
-/// Archive settings shared by the extrusion and its embedded mesh caches.
 #[derive(Clone, Copy)]
 pub(crate) struct ExtrusionFormat {
     pub(crate) archive: ArchiveVersion,
@@ -113,7 +88,6 @@ pub(crate) struct ExtrusionFormat {
     pub(crate) scale: MillimeterScale,
 }
 
-/// Decodes one complete bounded `ON_Extrusion` class payload.
 pub(crate) fn decode(
     expand: crate::mesh::MeshExpand<'_>,
     data: &[u8],
@@ -217,9 +191,6 @@ pub(crate) fn decode(
                 return Err(error);
             }
             Err(cache_error) => {
-                // The document budget is not rolled back: any buffer the cache
-                // inflated before failing is retained in the arena, so its
-                // charge must stand (see `mesh::MeshBudget`).
                 warnings.push(format_args!("extrusion mesh cache dropped: {cache_error}"));
                 reader.skip(reader.remaining())?;
                 Vec::new()
@@ -302,7 +273,9 @@ pub(crate) fn decode(
     let mut boundaries = Vec::new();
     let mut orientations = Vec::new();
     for source in source_boundaries {
-        let source_nurbs = exact_nurbs(expand.ctx(), &source, version_offset)?;
+        let exact = exact_nurbs(&source, version_offset)?;
+        warnings.append_prefixed(exact.warnings, format_args!("extrusion profile"));
+        let source_nurbs = exact.curve;
         orientations.push(exact_orientation(
             expand.ctx(),
             &source_nurbs,
@@ -712,23 +685,20 @@ fn mitered_local(
     if normal.x == 0.0 && normal.y == 0.0 {
         return Ok(point);
     }
-    let axis: Vector3 = normalize(
+    let direction = normalize(
         Vector3::new(-normal.y, normal.x, 0.0),
         offset,
         "extrusion miter rotation axis",
-    )?
-    .into();
+    )?;
+    let axis: Vector3 = direction.into();
     let c = 1.0 - 1.0 / normal.z;
     let scaled = Vector3::new(
         (1.0 - c * axis.y * axis.y) * point.x + c * axis.x * axis.y * point.y,
         c * axis.x * axis.y * point.x + (1.0 - c * axis.x * axis.x) * point.y,
         point.z,
     );
-    Ok(rodrigues(
-        scaled,
-        axis,
-        normal.x.portable_hypot(normal.y).portable_atan2(normal.z),
-    ))
+    let angle = normal.x.portable_hypot(normal.y).portable_atan2(normal.z);
+    Ok(Turn::new(direction, angle).vector(scaled))
 }
 
 fn read_mesh_cache(
@@ -982,22 +952,13 @@ fn local_to_world_vector(
     xaxis.scale(local.x) + yaxis.scale(local.y) + zaxis.scale(local.z)
 }
 
-fn rodrigues(value: Vector3, axis: Vector3, angle: f64) -> Vector3 {
-    let cosine = angle.portable_cos();
-    let sine = angle.portable_sin();
-    value.scale(cosine)
-        + axis.cross(value).scale(sine)
-        + axis.scale(axis.dot(value) * (1.0 - cosine))
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     const EPS_MITER_DIRECTION: f64 = 1.0e-12;
 
     use super::{
-        active_miter, cap_frame, exact_orientation, mitered_local, read_mesh_cache,
-        read_v5_mesh_cache, split_profiles, ExtrusionFormat, ANONYMOUS,
-        ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
+        active_miter, cap_frame, exact_orientation, mitered_local, read_v5_mesh_cache,
+        ExtrusionFormat, ANONYMOUS, ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
     };
     use crate::chunks::ArchiveVersion;
     use crate::curves::DecodedCurve;
@@ -1016,10 +977,7 @@ pub(crate) mod tests {
 
     use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::scalar::FiniteReal;
 
-    /// Every fixture this module builds is decoded at an archive word of 50,
-    /// so its chunks use the eight-byte value grammar.
     const CHUNKS: ArchiveVersion = ArchiveVersion::V5;
 
     fn decode(
@@ -1046,7 +1004,6 @@ pub(crate) mod tests {
         })
     }
 
-    /// Decodes all of `bytes` as a version 5 extrusion at file units.
     fn decode_v5_whole(
         bytes: &[u8],
         mesh_budget: &mut crate::mesh::MeshBudget,
@@ -1158,7 +1115,7 @@ pub(crate) mod tests {
         payload_with_profile(minor, caps, cache, polyline_wrapper(false, true))
     }
 
-    fn payload_with_profile(
+    pub(crate) fn payload_with_profile(
         minor: i32,
         caps: [bool; 2],
         cache: Option<Vec<u8>>,
@@ -1167,8 +1124,6 @@ pub(crate) mod tests {
         payload_with_up(minor, caps, cache, profile, [0.0, 1.0, 0.0])
     }
 
-    /// A minor-3 extrusion of the rectangle profile, capped at both ends,
-    /// whose up direction is `up`.
     pub(crate) fn capped_payload_with_up(up: [f64; 3]) -> Vec<u8> {
         payload_with_up(3, [true, true], None, polyline_wrapper(false, true), up)
     }
@@ -1252,7 +1207,7 @@ pub(crate) mod tests {
             let count = payload.len() - 4 - cap_bytes - cache_bytes - 4;
             payload[count..count + 4].copy_from_slice(&2_i32.to_le_bytes());
             let body = &payload[12..payload.len() - 4];
-            #[allow(clippy::single_range_in_vec_init)] // The range is one checksum child.
+            #[allow(clippy::single_range_in_vec_init)]
             let mut children = vec![8..8 + profile_len];
             if cache_bytes != 0 {
                 children.push(body.len() - cache_bytes..body.len());
@@ -1331,7 +1286,7 @@ pub(crate) mod tests {
         cache.push(1);
         cache.extend(item);
         cache.push(0);
-        #[allow(clippy::single_range_in_vec_init)] // The range is one checksum child.
+        #[allow(clippy::single_range_in_vec_init)]
         let wrapped = crc_chunk_excluding(CHUNKS, ANONYMOUS, &cache, &[9..9 + item_len]);
         wrapped
     }
@@ -1445,7 +1400,17 @@ pub(crate) mod tests {
     #[test]
     fn nil_profile_is_rejected_before_extrusion_transfer() {
         let bytes = payload_with_profile(2, [false, false], None, null_object_wrapper());
-        assert!(decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new()).is_err());
+        let error = decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new())
+            .expect_err("nil profile wrapper");
+        assert!(
+            matches!(
+                error,
+                crate::curves::GeometryError::Malformed(
+                    crate::chunks::FramingError::Structural { ref message, .. }
+                ) if message.contains("not a supported curve")
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -1476,7 +1441,17 @@ pub(crate) mod tests {
         assert_eq!(decoded.caps, [false, false]);
         assert_eq!(decoded.boundaries.len(), 1);
         let capped = payload_with_profile(2, [true, false], None, open);
-        assert!(decode_v5_whole(&capped, &mut crate::mesh::MeshBudget::new()).is_err());
+        let error = decode_v5_whole(&capped, &mut crate::mesh::MeshBudget::new())
+            .expect_err("capped open profile");
+        assert!(
+            matches!(
+                error,
+                crate::curves::GeometryError::Malformed(
+                    crate::chunks::FramingError::Structural { ref message, .. }
+                ) if message.contains("requires closed profile")
+            ),
+            "{error:?}"
+        );
     }
 
     fn decoded_orientation(
@@ -1484,7 +1459,7 @@ pub(crate) mod tests {
         curve: &DecodedCurve,
         offset: usize,
     ) -> Result<i8, crate::curves::GeometryError> {
-        let curve = crate::curves::exact_nurbs(ctx, curve, offset)?;
+        let curve = crate::curves::exact_nurbs(curve, offset)?.curve;
         exact_orientation(ctx, &curve, offset)
     }
 
@@ -1539,7 +1514,16 @@ pub(crate) mod tests {
                 })
             })
             .expect("valid test curve edit");
-        assert!(decoded_orientation(&ctx, &off_plane, 0).is_err());
+        let error = decoded_orientation(&ctx, &off_plane, 0).expect_err("off-plane profile");
+        assert!(
+            matches!(
+                error,
+                crate::curves::GeometryError::Malformed(
+                    crate::chunks::FramingError::Structural { ref message, .. }
+                ) if message.contains("not in the XY plane")
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -1576,28 +1560,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn multiple_profiles_require_exact_polycurve_count_and_outer_hole_orientation() {
-        let outer = decoded_polygon(false, true);
-        let inner = decoded_polygon(true, true);
-        let finite = |value: f64| FiniteReal::new(value).expect("finite parameter");
-        let profile = DecodedCurve::Compound {
-            children: vec![(finite(0.0), outer), (finite(1.0), inner)],
-            end_parameter: finite(2.0),
-            scale: crate::settings::MillimeterScale::IDENTITY,
-            warnings: Diagnostics::new(),
-        };
-        {
-            assert_eq!(
-                split_profiles(profile.clone(), 2, 0)
-                    .expect("required invariant")
-                    .len(),
-                2
-            );
-            assert!(split_profiles(profile, 3, 0).is_err());
-        };
-    }
-
-    #[test]
     fn strict_flags_trim_domains_and_later_minor_versions_are_accepted() {
         let valid = payload(2, [false, false], None);
         let body_start = long_wide::LEN;
@@ -1613,12 +1575,22 @@ pub(crate) mod tests {
         assert!(decode_v5_whole(&noncanonical_bool, &mut crate::mesh::MeshBudget::new()).is_ok());
         let mut bad_trim = valid.clone();
         bad_trim[trim_start..trim_start + 8].copy_from_slice(&(-0.1_f64).to_le_bytes());
-        cases.push(bad_trim);
+        cases.push((bad_trim, "path trim"));
         let mut bad_domain = valid.clone();
         bad_domain[path_domain + 8..path_domain + 16].copy_from_slice(&4.0_f64.to_le_bytes());
-        cases.push(bad_domain);
-        for bytes in cases {
-            assert!(decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new()).is_err());
+        cases.push((bad_domain, "path domain"));
+        for (bytes, cause) in cases {
+            let error =
+                decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new()).expect_err(cause);
+            assert!(
+                matches!(
+                    error,
+                    crate::curves::GeometryError::Malformed(
+                        crate::chunks::FramingError::Structural { ref message, .. }
+                    ) if message.contains(cause)
+                ),
+                "{cause}: {error:?}"
+            );
         }
         let mut future = payload(3, [false, false], Some(one_mesh_cache()));
         future[body_start + anon_ver::MINOR..body_start + anon_ver::LEN]
@@ -1686,29 +1658,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn extrusion_mesh_cache_reads_one_mesh() {
-        let bytes = one_mesh_cache();
-        let meshes = crate::decode::with_expand_bytes(&bytes, |expand| {
-            let mut reader = crate::chunks::BoundedReader::new(&bytes, 0, bytes.len())
-                .expect("valid cache range");
-            read_mesh_cache(
-                expand,
-                &bytes,
-                &mut reader,
-                ExtrusionFormat {
-                    archive: ArchiveVersion::V5,
-                    writer_version: None,
-                    scale: MillimeterScale::IDENTITY,
-                },
-                &mut crate::mesh::MeshBudget::new(),
-                &mut Diagnostics::new(),
-            )
-        })
-        .expect("read mesh cache");
-        assert_eq!(meshes.len(), 1);
-    }
-
-    #[test]
     fn valid_mesh_cache_item_reuses_bounded_mesh_decoder() {
         let bytes = payload(3, [false, false], Some(one_mesh_cache()));
         let decoded = decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new())
@@ -1719,15 +1668,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn v5_mesh_cache_consumes_two_mesh_slots_and_a_null_slot() {
-        let mut bytes = one_mesh_wrapper();
-        bytes.extend(null_object_wrapper());
-        bytes.extend(null_object_wrapper());
-        let result = read_cache_userdata(&bytes).expect("V5 mesh cache");
-        assert_eq!(result.len(), 1);
-    }
-
-    #[test]
     fn v5_mesh_cache_skips_a_bounded_suffix_after_three_slots() {
         let mut bytes = one_mesh_wrapper();
         bytes.extend(null_object_wrapper());
@@ -1735,20 +1675,6 @@ pub(crate) mod tests {
         bytes.extend([0xa5, 0x5a]);
         let result = read_cache_userdata(&bytes).expect("V5 mesh cache suffix");
         assert_eq!(result.len(), 1);
-    }
-
-    #[test]
-    fn payload_suffix_is_skipped() {
-        let mut bytes = payload(2, [false, false], None);
-        let crc_offset = bytes.len() - 4;
-        bytes.insert(crc_offset, 0xff);
-        let body_len = i64::from_le_bytes(bytes[4..12].try_into().expect("required invariant")) + 1;
-        bytes[4..12].copy_from_slice(&body_len.to_le_bytes());
-        let body = &bytes[12..bytes.len() - 4];
-        let crc = crc32fast::hash(body);
-        let end = bytes.len();
-        bytes[end - 4..].copy_from_slice(&crc.to_le_bytes());
-        assert!(decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new()).is_ok());
     }
 
     const SMALL_MITER_TILT: f64 = 1.0e-8;

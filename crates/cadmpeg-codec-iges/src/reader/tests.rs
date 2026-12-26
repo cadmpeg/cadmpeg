@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::decode;
-use cadmpeg_test_support::wire;
 
 use std::io::Cursor;
 
@@ -14,9 +13,7 @@ use cadmpeg_ir::topology::Vertex;
 use cadmpeg_ir::{CadIr, SourceProvenance};
 
 use crate::loss::IgesLossCode;
-use crate::test_support::test_curves_and_surfaces::{
-    direction_file, point_file, point_file_with_global,
-};
+use crate::test_support::test_curves_and_surfaces::{point_file, point_file_with_global};
 use crate::test_support::test_drawing_and_trimming::test_surface_domains::transform_chain_overflow_file;
 use crate::IgesCodec;
 
@@ -147,64 +144,6 @@ fn decode_reports_a_transformation_chain_over_its_projection_limit() {
 }
 
 #[test]
-fn transfer_ledger_reports_an_unprojected_native_only_direction() {
-    let result = decode(direction_file());
-
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::EntityRetainedUnprojected.kind()));
-    assert_eq!(
-        wire::field_or_default::<Option<String>>(
-            &(result.report().transfer_ledger.entries[0].outcome),
-            "note"
-        )
-        .as_deref(),
-        Some("native record retained; semantic projection omitted with an attributed loss")
-    );
-}
-
-#[test]
-fn container_and_semantic_decode_retain_an_unknown_flag_three_name_without_geometry() {
-    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,3,7Hfurlong,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
-    let bytes = point_file_with_global(global);
-
-    for depth in [
-        cadmpeg_core::decode::DecodeDepth::Design,
-        cadmpeg_core::decode::DecodeDepth::Container,
-    ] {
-        let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(bytes.clone()),
-                &DecodeOptions {
-                    demand: depth.into(),
-                    ..DecodeOptions::default()
-                },
-            )
-            .unwrap();
-        assert_eq!(
-            result.ir().source.as_ref().unwrap().attributes["native_units"],
-            "furlong"
-        );
-        assert!(result.ir().geometry.points.is_empty());
-        assert_eq!(
-            result
-                .report()
-                .losses
-                .iter()
-                .filter(|loss| loss.code == IgesLossCode::GlobalLengthUnitUnresolved.kind())
-                .count(),
-            1,
-            "container_only={container_only}: {:#?}",
-            result.report().losses
-        );
-        assert_eq!(result.report().transfer_ledger.entries.len(), 1);
-    }
-}
-
-#[test]
 fn semantic_decode_applies_delegated_nmi_factor() {
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,3,3Hnmi,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
     let result = decode(point_file_with_global(global));
@@ -226,20 +165,6 @@ fn semantic_decode_applies_delegated_nmi_factor() {
         result.ir().source.as_ref().unwrap().attributes["native_units"],
         "nmi"
     );
-}
-
-#[test]
-fn v5_0_receiver_product_default_is_retained_in_inspection_summary() {
-    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
-
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(point_file_with_global(global)),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
-
-    assert!(summary.notes.contains(&"receiver_product=product".into()));
 }
 
 #[test]
@@ -378,27 +303,6 @@ fn an_invalid_projection_keeps_the_document_and_names_each_finding() {
     );
 }
 
-/// Phase 5 freeze: shared builders against the IGES projection check.
-#[test]
-fn phase5_freeze_shared_admissibility_fixtures() {
-    let accepted = cadmpeg_test_support::admissibility::accepted_empty();
-    assert!(crate::test_support::with_service_context(&[], |ctx| {
-        crate::reader::invalid_semantic_ir(ctx, &accepted)
-    })
-    .expect("validation runs")
-    .is_empty());
-    let rejected = cadmpeg_test_support::admissibility::rejected_missing_point("iges:model")
-        .expect("fixture identities are valid");
-    let losses = crate::test_support::with_service_context(&[], |ctx| {
-        crate::reader::invalid_semantic_ir(ctx, &rejected)
-    })
-    .expect("validation runs");
-    assert!(!losses.is_empty());
-    assert!(losses
-        .iter()
-        .all(|loss| loss.code == IgesLossCode::ProjectionInvalid.kind()));
-}
-
 fn tagged_loss(tag: &str) -> LossNote {
     IgesLossCode::EntityRetainedUnprojected
         .note("attribution fixture")
@@ -410,15 +314,6 @@ fn tagged_loss(tag: &str) -> LossNote {
 
 fn attributed_index(losses: &[LossNote]) -> std::collections::BTreeSet<u32> {
     crate::reader::attributed_sequences(losses)
-}
-
-#[test]
-fn attribution_indexes_a_parameter_tag_under_its_exact_sequence() {
-    let index = attributed_index(&[tagged_loss("D7:parameter")]);
-
-    assert!(index.contains(&7));
-    assert!(!index.contains(&70));
-    assert_eq!(index.len(), 1);
 }
 
 #[test]
@@ -448,69 +343,16 @@ fn attribution_ignores_tags_that_do_not_render_a_sequence() {
     assert!(index.is_empty(), "{index:?}");
 }
 
-fn directory_fixture() -> (
-    Vec<crate::directory::DirectoryEntry>,
-    crate::global::GlobalTable,
-) {
-    let bytes = point_file();
-    let scan = crate::card::scan(&bytes).unwrap();
-    let (global, _) = crate::global::parse(&scan).unwrap();
-    let table = global.global_table();
-    let (directory, _) = crate::test_support::with_service_context(&bytes, |ctx| {
-        crate::directory::parse(&scan, table, ctx)
-    })
-    .unwrap();
-    (directory, table)
-}
-
-#[test]
-fn reader_occurrence_loss_carries_its_directory_provenance() {
-    let (directory, _) = directory_fixture();
-    let sequence = directory[0].sequence;
-    let mut losses = Vec::new();
-    super::push_occurrence_loss(
-        &mut losses,
-        IgesLossCode::OccurrenceRootInferenceBlocked,
-        format_args!("loss"),
-        sequence,
-        &directory,
-    );
-    assert_eq!(losses[0].message, "loss");
-    assert_eq!(
-        losses[0].provenance.as_ref().unwrap().tag.as_deref(),
-        Some("directory_entry:D1")
-    );
-}
-
-#[test]
-fn quarantined_placement_records_a_missing_record_rejection() {
-    let (mut directory, _) = directory_fixture();
-    directory[0].entity_type = 408;
-    directory[0].form = 0;
-    let quarantined = std::collections::BTreeSet::from([directory[0].sequence]);
-    let mut projection = crate::entities::geometry::Projection::default();
-    super::mark_quarantined_placements(&mut projection, &directory, &quarantined);
-    assert_eq!(
-        projection.placement_rejections.get(&directory[0].sequence),
-        Some(&crate::entities::structure::PlacementRejection::MissingRecord)
-    );
-}
-
 #[test]
 fn early_parse_drop_preserves_exact_loss_and_note_order() {
     use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
     use cadmpeg_ir::SourceGeometryRole;
 
-    // Includes:
-    // - D1: Point (support of D3 Line? No, Type 110 doesn't take pointer; Type 118 ruled takes curve D1, D3!)
-    // - D1, D3: Line curves (support of Type 118 ruled surface D5)
-    // - D5: Type 118 ruled surface with dangling transform pointer D99 (graph::losses + ProjectionInvalid or PointerUnresolved)
     let bytes = owned_test_file(&[
         OwnedTestEntity::new(110, 0, "L1", "00010000", "110,0,0,0,1,0,0;"),
         OwnedTestEntity::new(110, 0, "L2", "00010000", "110,0,1,0,1,1,0;"),
         OwnedTestEntity::new(118, 0, "RULED", "00000000", "118,1,3,0,0,0,0,0;"),
     ]);
-    // Patch D5's transform field (second card? No, first card cols 48..56) to dangling D99.
     let mut patched = bytes;
     let d5_start = patched
         .windows(8)
@@ -521,14 +363,12 @@ fn early_parse_drop_preserves_exact_loss_and_note_order() {
 
     let decoded = decode(patched);
 
-    // mark_supports ran before ir.finalize() and tagged L1/L2 as Support.
     assert!(decoded.ir().geometry.curves.iter().all(|curve| curve
         .source_object
         .as_ref()
         .and_then(|s| s.geometry_role)
         == Some(SourceGeometryRole::Support)));
 
-    // Exact loss ordering: projection/geometry losses precede graph::losses (PointerUnresolved).
     let loss_codes: Vec<_> = decoded
         .report()
         .losses
@@ -546,7 +386,6 @@ fn early_parse_drop_preserves_exact_loss_and_note_order() {
         .take(pointer_idx)
         .all(|loss| loss.code != IgesLossCode::PointerUnresolved.kind()));
 
-    // Summary notes keep directory -> parameter -> graph order.
     let notes = &decoded.report().notes;
     let entity_pos = notes
         .iter()

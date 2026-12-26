@@ -8,8 +8,6 @@ use super::CadIr;
 use crate::design::ids::SketchId;
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 
-/// The ids of the configurations, parameters, features, and sketches a
-/// document's design holds.
 pub(crate) struct DesignRecords<'a> {
     configurations: BTreeSet<&'a str>,
     parameters: BTreeSet<&'a str>,

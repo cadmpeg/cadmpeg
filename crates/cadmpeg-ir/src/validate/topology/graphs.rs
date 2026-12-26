@@ -2,14 +2,14 @@
 //! Radial-ring, child-list, wire ownership and shell connectivity checks.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
 
 use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
 use crate::document::CadIr;
 use crate::geometry::SurfaceGeometry;
+use crate::ids::BodyId;
 use crate::index::identities::BorrowedIdentities;
 use crate::index::{FastBuildHasher, ModelIndex, StandardIndex};
 use crate::report::{
@@ -36,35 +36,15 @@ fn run_indexed_chunks<T: Send>(
     workers: usize,
     f: impl Fn(usize, usize) -> T + Sync,
 ) -> Vec<T> {
-    let chunk_count = total.div_ceil(chunk_size);
-    if chunk_count <= 1 || workers <= 1 {
+    if workers <= 1 || total <= chunk_size {
         return vec![f(0, total)];
     }
-    let next = AtomicUsize::new(0);
-    let out: Mutex<Vec<Option<T>>> = Mutex::new((0..chunk_count).map(|_| None).collect());
-    let helper = || loop {
-        let idx = next.fetch_add(1, Ordering::Relaxed);
-        if idx >= chunk_count {
-            break;
-        }
-        let start = idx * chunk_size;
-        let end = (start + chunk_size).min(total);
-        let value = f(start, end);
-        out.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)[idx] = Some(value);
-    };
-    cadmpeg_core::parallelism::join_pool(workers.min(chunk_count) - 1, &helper, helper);
-    out.into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .into_iter()
-        .flatten()
-        .collect()
+    Schedule::at_once(workers).map(total.div_ceil(chunk_size), |at| {
+        let start = at * chunk_size;
+        f(start, (start + chunk_size).min(total))
+    })
 }
 
-/// Each coedge is in a ring of coedges of its edge that closes, and the two of
-/// a ring of two have opposite senses. A ring whose coedge is in a shell that
-/// is marked or holds a partial face may not state each use of its edge, so
-/// the senses are not checked.
 pub(in crate::validate) fn check_coedge_pairing(
     ir: &CadIr,
     findings: &mut Vec<Finding>,
@@ -451,29 +431,15 @@ pub(in crate::validate) fn check_wire_topology(
     } else {
         emit_vertices(0, ir.geometry.vertices.len(), findings);
     }
-    let mut region_bodies: FastMap<&str, &str> =
-        HashMap::with_capacity_and_hasher(ir.geometry.regions.len(), FastBuildHasher::default());
-    for region in &ir.geometry.regions {
-        region_bodies.insert(region.id.as_str(), region.body.as_str());
-    }
-    let mut shell_bodies: FastMap<&str, &str> =
-        HashMap::with_capacity_and_hasher(ir.geometry.shells.len(), FastBuildHasher::default());
-    for shell in &ir.geometry.shells {
-        if let Some(&body) = region_bodies.get(shell.region.as_str()) {
-            shell_bodies.insert(shell.id.as_str(), body);
-        }
-    }
-    let mut bodies_with_faces: FastSet<&str> =
-        HashSet::with_capacity_and_hasher(ir.geometry.bodies.len(), FastBuildHasher::default());
-    for face in &ir.geometry.faces {
-        if let Some(&body) = shell_bodies.get(face.shell.as_str()) {
-            bodies_with_faces.insert(body);
-        }
-    }
+    let owners = ir.geometry.body_owners();
+    let bodies_with_faces: FastSet<&BodyId> = ir
+        .geometry
+        .faces
+        .iter()
+        .filter_map(|face| owners.of_face(face))
+        .collect();
     for body in &ir.geometry.bodies {
-        if body.kind == crate::topology::BodyKind::Wire
-            && bodies_with_faces.contains(body.id.as_str())
-        {
+        if body.kind == crate::topology::BodyKind::Wire && bodies_with_faces.contains(&body.id) {
             record_finding(
                 findings,
                 Check::WireTopology,
@@ -598,8 +564,6 @@ fn check_cage_shells(ir: &CadIr, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Checks whether `item` was already seen, using a linear scan for small
-/// lists (`<= 8`) and a reused `FastSet` for larger ones.
 #[inline]
 fn dup_check<'a>(
     item: &'a str,
@@ -617,10 +581,6 @@ fn dup_check<'a>(
     }
 }
 
-/// Each stored child list names children whose parent pointer names its
-/// owner, and each child is listed by the owner its parent pointer names: a
-/// region's `shells`, a face's `loops`, and a loop ring's `coedges` (D29). A
-/// shell's `members` name each wire edge, free vertex, and cage once.
 pub(in crate::validate) fn check_child_list_reciprocity(
     ir: &CadIr,
     findings: &mut Vec<Finding>,
@@ -848,58 +808,13 @@ pub(in crate::validate) fn check_child_list_reciprocity(
 
     let total = ir.geometry.coedges.len() + ir.geometry.loops.len() + ir.geometry.faces.len();
     let workers = workers.unwrap_or_else(cadmpeg_core::parallelism);
-    let (mut d0, mut d1, mut d2) = if total >= 4096 && workers >= 2 {
-        let next = AtomicUsize::new(0);
-        let slot0 = Mutex::new(None);
-        let slot1 = Mutex::new(None);
-        let slot2 = Mutex::new(None);
-        let worker = || loop {
-            match next.fetch_add(1, Ordering::Relaxed) {
-                0 => {
-                    *slot0
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(run_regions_shells());
-                }
-                1 => {
-                    *slot1
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(run_faces_loops());
-                }
-                2 => {
-                    *slot2
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(run_loops_coedges());
-                }
-                _ => break,
-            }
-        };
-        cadmpeg_core::parallelism::join_pool(workers.min(3) - 1, &worker, worker);
-        (
-            slot0
-                .into_inner()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .unwrap_or_default(),
-            slot1
-                .into_inner()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .unwrap_or_default(),
-            slot2
-                .into_inner()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .unwrap_or_default(),
-        )
-    } else {
-        (run_regions_shells(), run_faces_loops(), run_loops_coedges())
-    };
-    findings.append(&mut d0.0);
-    findings.append(&mut d1.0);
-    findings.append(&mut d2.0);
-    findings.append(&mut d0.1);
-    findings.append(&mut d1.1);
-    findings.append(&mut d2.1);
+    let checks: [&(dyn Fn() -> (Vec<Finding>, Vec<Finding>) + Sync); 3] =
+        [&run_regions_shells, &run_faces_loops, &run_loops_coedges];
+    let found = Schedule::at_once(workers)
+        .when(total >= 4096)
+        .map(checks.len(), |at| checks[at]());
+    let (parents, children): (Vec<_>, Vec<_>) = found.into_iter().unzip();
+    findings.extend(parents.into_iter().chain(children).flatten());
 }
 
 fn reciprocity_error(findings: &mut Vec<Finding>, owner: &str, kind: &str, child: &str) {
@@ -928,9 +843,6 @@ fn unlisted_error(findings: &mut Vec<Finding>, child: &str, kind: &str, parent: 
     );
 }
 
-/// An edge with no vertex has a carrier curve and no `param_range`, and each
-/// of its coedges is the only coedge of its loop. The carrier's closure is
-/// checked with the edge endpoints.
 pub(in crate::validate) fn check_closed_edges(ir: &CadIr, findings: &mut Vec<Finding>) {
     if ir.geometry.edges.iter().all(|edge| edge.ends.is_some()) {
         return;
@@ -981,7 +893,6 @@ pub(in crate::validate) fn check_closed_edges(ir: &CadIr, findings: &mut Vec<Fin
     }
 }
 
-/// The root of `node`, halving the path on the way.
 fn component_root(parents: &mut [u32], mut node: u32) -> u32 {
     let mut idx = index_from_u32(node);
     while parents[idx] != node {
@@ -1080,7 +991,6 @@ pub(in crate::validate) fn check_shell_connectivity(
             }
         }
     }
-    // Build CSR of incidences per dense face index.
     let mut offsets: Vec<u32> = std::iter::repeat_n(0_u32, face_count + 1).collect();
     for &(f_idx, _) in &pairs {
         offsets[index_from_u32(f_idx) + 1] += 1;
@@ -1252,11 +1162,6 @@ pub(in crate::validate) fn check_shell_connectivity(
     }
 }
 
-/// Every edge that a face of a `Solid` body uses is used at least twice by
-/// the faces of that body, unless the edge has no curve or a degenerate one
-/// (Warning; part 10, Topology and model records). A body that holds a
-/// partial face or a marked region or shell, or is marked itself, is not
-/// read.
 pub(in crate::validate) fn check_solid_edge_uses(
     index: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
@@ -1433,8 +1338,6 @@ pub(in crate::validate) fn check_loopless_faces(
     }
 }
 
-/// A partial face and a marked region, shell, or body are reported at
-/// Warning (part 10, Topology and model records).
 pub(in crate::validate) fn check_partial_topology(ir: &CadIr, findings: &mut Vec<Finding>) {
     let geometry = &ir.geometry;
     let partial = geometry

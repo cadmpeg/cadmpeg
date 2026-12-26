@@ -340,7 +340,7 @@ The compact partition record ends after `scale`, closing the §4.1 length of 53.
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 19 | 2 | `section` | `xmt_ref` | big | spec | `section` ref `+19` |
-| 21 | 24 | `sweep` | `f64[3]` | big | spec | `sweep:v` at `+21` in meters |
+| 21 | 24 | `sweep` | `f64[3]` | big | spec | `sweep:v` at `+21` |
 | 45 | 8 | `scale` | `f64` | big | spec | `scale:f64 +45` |
 
 Unstated regions:
@@ -524,7 +524,6 @@ Offsets are relative to the byte after the two-byte type tag, with short XMT ref
 
 Parsed by:
 - `crates/cadmpeg-parasolid/src/xt/emitted/spline.rs`
-- `crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -546,7 +545,6 @@ Offsets are relative to the byte after the type tag and the optional envelope es
 
 Parsed by:
 - `crates/cadmpeg-parasolid/src/xt/emitted/spline.rs`
-- `crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

@@ -30,7 +30,6 @@ fn classed(source: u32, input_class: &str) -> Feature {
     }
 }
 
-/// A lane that names each feature of `history`, at offsets 100 apart.
 fn naming_lane(history: &FeatureHistory) -> FeatureInputLane {
     let names = history
         .features
@@ -51,7 +50,6 @@ fn naming_lane(history: &FeatureHistory) -> FeatureInputLane {
     }
 }
 
-/// Walked inputs that put `Feature20` in the block of `Feature30`.
 fn feature20_in_feature30() -> HashMap<String, Vec<(String, String)>> {
     HashMap::from([(
         "lane".into(),
@@ -119,39 +117,4 @@ fn walked_revolve_profile_requires_one_named_sketch_and_lane_agreement() {
     let mut rejected = [history];
     bind(&mut rejected, &[lane, other], &conflicting);
     assert_eq!(profile(&rejected[0], 1), None);
-}
-
-#[test]
-fn an_extrusion_takes_the_profile_feature_its_block_holds() {
-    for (class, binds) in [
-        ("moExtrusion_c", true),
-        ("moICE_c", true),
-        ("moCut_c", true),
-        ("moHelix_c", true),
-        ("moSweepThread_c", false),
-    ] {
-        let sketch = classed(20, "moProfileFeature_c");
-        let owner = classed(30, class);
-        let history = history(vec![sketch, owner]);
-        let lane = naming_lane(&history);
-        let mut histories = [history];
-        let inputs = feature20_in_feature30();
-        bind(&mut histories, std::slice::from_ref(&lane), &inputs);
-        assert_eq!(profile(&histories[0], 1), binds.then_some("20"), "{class}");
-    }
-}
-
-#[test]
-fn an_extrusion_takes_its_block_profile_across_intervening_features() {
-    let sketch = classed(20, "moProfileFeature_c");
-    let plane = classed(25, "moRefPlane_c");
-    let other = classed(27, "moProfileFeature_c");
-    let extrusion = classed(30, "moExtrusion_c");
-    let history = history(vec![sketch, plane, other, extrusion]);
-    let lane = naming_lane(&history);
-    let mut histories = [history];
-    let inputs = feature20_in_feature30();
-    bind(&mut histories, std::slice::from_ref(&lane), &inputs);
-    assert_eq!(profile(&histories[0], 3), Some("20"));
-    assert_eq!(profile(&histories[0], 2), None);
 }

@@ -13,7 +13,6 @@ use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{feature, operation, picks, rows, scalar, wire};
 use crate::F3dCodec;
 
-/// Allowance on a decoded length, in mm, or component of a unit vector.
 const TOLERANCE: f64 = 1e-9;
 
 fn record<'a>(list: &'a Value, id: &Value) -> &'a Value {
@@ -23,8 +22,6 @@ fn record<'a>(list: &'a Value, id: &Value) -> &'a Value {
         .unwrap_or_else(|| panic!("the record {id}"))
 }
 
-/// Assert that the last Extrude takes the face at z 5 whose outward normal
-/// has the z component `outward`, and travels to `end`.
 fn assert_profile_face(bytes: &[u8], outward: f64, end: f64) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())

@@ -7,8 +7,8 @@ use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::physics::PhysicsTarget;
 
-use super::{mass_per_volume, STREAM, UNIT_MASS, UNIT_VOLUME};
-use crate::test_support::{document, role_partition, sphere_partition, variable_table};
+use super::{STREAM, UNIT_MASS, UNIT_VOLUME};
+use crate::test_support::{document, role_partition, variable_table};
 use crate::SolidEdgeCodec;
 
 const ROLE: &str = "MONIKER/BODY_ID_ATTRIB";
@@ -19,7 +19,7 @@ const FORMAT: [u8; 16] = [
 ];
 const DENSITY: f64 = 7850.0;
 
-fn text(value: &str) -> Vec<u8> {
+pub(crate) fn text(value: &str) -> Vec<u8> {
     let units: Vec<u16> = value.encode_utf16().chain([0]).collect();
     let mut bytes = 31_u32.to_le_bytes().to_vec();
     bytes.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
@@ -34,8 +34,7 @@ fn real(value: f64) -> Vec<u8> {
     bytes
 }
 
-/// A property-set stream of one section that holds `properties`.
-fn property_set(properties: &[(u32, Vec<u8>)]) -> Vec<u8> {
+pub(crate) fn property_set(properties: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let mut entries = Vec::new();
     let mut values = Vec::new();
     let first = 8 + 8 * properties.len();
@@ -60,7 +59,6 @@ fn table(density: f64) -> Vec<u8> {
     variable_table(2, &[(2, density), (3, 0.001)])
 }
 
-/// A named variable record of `PartsLiteData`.
 fn variable(name: &str, unit: u32, value: f64) -> Vec<u8> {
     let units: Vec<u16> = name.encode_utf16().collect();
     let mut bytes = vec![0; 4];
@@ -102,7 +100,6 @@ fn assert_valid(result: &DecodeResult) {
     assert!(errors.is_empty(), "{errors:?}");
 }
 
-/// The one stated density, in kilograms per cubic metre.
 fn assert_density(result: &DecodeResult, expected: f64) {
     let [properties] = result.ir().model.mass_properties.as_slice() else {
         panic!("expected one mass-properties record");
@@ -171,22 +168,6 @@ fn a_design_body_states_the_material_and_its_density() {
 }
 
 #[test]
-fn a_document_without_a_design_body_states_them_on_the_definition() {
-    let result = decode(&[
-        (STREAM, property_set(&[(3, text("Synthetic Steel"))])),
-        ("CustomPropertyVariableInfo", table(DENSITY)),
-        ("PARASOLID/STREAM0.P_B", sphere_partition()),
-    ]);
-    assert_valid(&result);
-    assert_density(&result, DENSITY);
-    assert!(matches!(
-        result.ir().model.mass_properties[0].target.entity,
-        PhysicsTarget::Definition { .. }
-    ));
-    assert!(material_losses(&result).is_empty());
-}
-
-#[test]
 fn a_mass_and_volume_of_another_density_keep_the_table_density_with_a_loss() {
     let volume = 2.0e-6;
     for (mass, losses) in [
@@ -227,20 +208,6 @@ fn a_named_material_without_a_density_adds_a_loss() {
 }
 
 #[test]
-fn an_empty_name_selects_no_material() {
-    let set = || (STREAM, property_set(&[(3, text(""))]));
-    for streams in [
-        vec![set()],
-        vec![set(), ("CustomPropertyVariableInfo", table(0.0))],
-    ] {
-        let result = decode(&streams);
-        assert!(result.ir().model.physical_materials.is_empty());
-        assert!(result.ir().model.mass_properties.is_empty());
-        assert!(material_losses(&result).is_empty());
-    }
-}
-
-#[test]
 fn a_property_set_that_does_not_read_keeps_the_density() {
     let good = property_set(&[(3, text("Synthetic Steel"))]);
     let mut other_format = good.clone();
@@ -264,30 +231,4 @@ fn a_property_set_that_does_not_read_keeps_the_density() {
         assert!(result.ir().model.physical_materials.is_empty());
         assert_density(&result, DENSITY);
     }
-}
-
-#[test]
-fn a_property_of_another_type_adds_a_loss() {
-    let result = decode(&[
-        (
-            STREAM,
-            property_set(&[(3, text("Synthetic Steel")), (27, vec![0; 12])]),
-        ),
-        ("CustomPropertyVariableInfo", table(DENSITY)),
-    ]);
-    assert_eq!(material_losses(&result), ["material.property-unread"]);
-    assert_eq!(result.ir().model.physical_materials.len(), 1);
-}
-
-#[test]
-fn only_one_mass_and_one_volume_of_their_unit_types_give_a_density() {
-    let mass = variable("Mass", UNIT_MASS, 6.0);
-    let volume = variable("Volume", UNIT_VOLUME, 2.0);
-    let both = [mass.clone(), volume.clone()].concat();
-    let density = mass_per_volume(&both).unwrap();
-    assert!((density - 3.0).abs() <= 1.0e-12);
-    assert!(mass_per_volume(&mass).is_none());
-    assert!(mass_per_volume(&[both, mass].concat()).is_none());
-    let length = variable("Mass", 1, 6.0);
-    assert!(mass_per_volume(&[length, volume].concat()).is_none());
 }

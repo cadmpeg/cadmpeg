@@ -1,55 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The reference graph of every `Topology` a walk of resolved states reads.
 //! Each record's references are read once, before the walk, and each id the
-//! records hold or reference gets a dense index: the record ids first, in id
-//! order, then the other ids. A state then holds a slot per index, and the
-//! records that reference an id are those of the graph's referrers of the id
-//! that the state holds.
+//! records hold or reference gets a dense index: the record ids first, in
+//! deterministic first-seen arena order, then the other ids. A state then holds
+//! a slot per index, and the records that reference an id are those of the
+//! graph's referrers of the id that the state holds.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
 use super::super::{records, Located};
 use crate::document::Topology;
-use crate::index::identities::IdentitySet;
+use crate::index::identities::{FlatStrMap, IdentitySet};
 use crate::index::{FastBuildHasher, ModelIndex};
 
-/// The records whose references one fork reads.
 const BLOCK: usize = 4096;
 
 pub(in crate::validate::design::resolved) struct RefGraph<'a> {
-    /// The record ids, in id order.
     records: Vec<&'a str>,
-    /// The ids that records reference and no record holds.
     others: Vec<Box<str>>,
-    index: HashMap<&'a str, u32, FastBuildHasher>,
-    /// The first slot of each `Topology`, by its address.
+    index: FlatStrMap<'a, u32>,
     starts: HashMap<usize, u32, FastBuildHasher>,
-    /// The record of each slot, and the index of its id.
     located: Vec<Located<'a>>,
     own: Vec<u32>,
-    /// The ids each slot references, in the order the record names them:
-    /// `targets[ends[slot - 1]..ends[slot]]`.
     ends: Vec<u32>,
     targets: Vec<u32>,
-    /// The slots that reference each id, once per reference, in slot order:
-    /// `referrers[referrer_ends[id - 1]..referrer_ends[id]]`.
     referrer_ends: Vec<u32>,
     referrers: Vec<u32>,
-    /// Whether a reference to each id leaves a state that does not hold it:
-    /// the id is a record of a `Topology` of the document or no record of
-    /// it. Empty without the document's identities.
     leaves: Vec<bool>,
 }
 
-/// The references one fork read, with the ids that no record holds by their
-/// order of first reference in the block, numbered from the record count.
 struct Block {
     ends: Vec<u32>,
     targets: Vec<u32>,
@@ -62,9 +47,6 @@ fn index_u32(value: usize) -> Result<u32, CodecError> {
 }
 
 impl<'a> RefGraph<'a> {
-    /// The graph of the records of `topologies`. With `ids`, a reference to
-    /// an id leaves a state that does not hold it where the id is a record
-    /// of `topologies` or no identity of `ids`.
     pub(in crate::validate::design::resolved) fn new(
         ctx: &DecodeContext<'_>,
         topologies: impl IntoIterator<Item = &'a Topology>,
@@ -97,24 +79,18 @@ impl<'a> RefGraph<'a> {
             CodecError::malformed("resolved states hold too many records to index")
         })?;
         let workers = cadmpeg_core::parallelism();
-        let mut seen: std::collections::HashSet<&'a str, FastBuildHasher> =
-            std::collections::HashSet::with_capacity_and_hasher(
-                names.len(),
-                FastBuildHasher::default(),
-            );
-        let mut records: Vec<&'a str> = names
-            .iter()
-            .copied()
-            .filter(|&id| seen.insert(id))
-            .collect();
-        drop(seen);
-        parallel_sort_dedup_strs(&mut records, workers);
-        let mut index =
-            HashMap::with_capacity_and_hasher(records.len(), FastBuildHasher::default());
-        for (at, &id) in (0_u32..).zip(&records) {
-            index.insert(id, at);
+        let mut records = Vec::with_capacity(names.len());
+        let mut index = FlatStrMap::with_capacity(names.len());
+        let mut own = Vec::with_capacity(names.len());
+        for &id in &names {
+            let next = index_u32(records.len())?;
+            let at = *index.entry_or_insert_with(id, || {
+                records.push(id);
+                next
+            });
+            own.push(at);
         }
-        let own = parallel_map_own(&names, &index, workers);
+        drop(names);
         let blocks = (0..located.len())
             .step_by(BLOCK)
             .map(|start| start..located.len().min(start + BLOCK))
@@ -147,14 +123,7 @@ impl<'a> RefGraph<'a> {
             }
             Ok(read)
         };
-        let mut read_blocks = if workers > 1 && blocks.len() > 1 {
-            ctx.fork_prefix(workers, &blocks, |ctx, block| read(ctx, block).ok())
-        } else {
-            Vec::new()
-        };
-        for block in &blocks[read_blocks.len()..] {
-            read_blocks.push(read(ctx, block)?);
-        }
+        let read_blocks = ctx.try_map_ordered_with(Schedule::at_once(workers), &blocks, read)?;
         let total_targets: usize = read_blocks.iter().map(|b| b.targets.len()).sum();
         let total_others: usize = read_blocks.iter().map(|b| b.others.len()).sum();
         let mut others: Vec<Box<str>> = Vec::with_capacity(total_others);
@@ -215,22 +184,18 @@ impl<'a> RefGraph<'a> {
         })
     }
 
-    /// The number of distinct record ids.
     pub(in crate::validate::design::resolved) fn record_count(&self) -> usize {
         self.records.len()
     }
 
-    /// The number of ids.
     pub(in crate::validate::design::resolved) fn len(&self) -> usize {
         self.records.len() + self.others.len()
     }
 
-    /// The index of the record id `id`.
     pub(in crate::validate::design::resolved) fn id(&self, id: &str) -> Option<u32> {
         self.index.get(id).copied()
     }
 
-    /// The id of index `id`.
     pub(in crate::validate::design::resolved) fn name(&self, id: u32) -> &str {
         let at = index_from_u32(id);
         match at.checked_sub(self.records.len()) {
@@ -239,12 +204,10 @@ impl<'a> RefGraph<'a> {
         }
     }
 
-    /// The record id of index `id`, where `id` indexes a record id.
     pub(in crate::validate::design::resolved) fn record_name(&self, id: u32) -> Option<&'a str> {
         self.records.get(index_from_u32(id)).copied()
     }
 
-    /// The slot of the first record of `topology`.
     pub(in crate::validate::design::resolved) fn first_slot(
         &self,
         topology: &Topology,
@@ -254,24 +217,20 @@ impl<'a> RefGraph<'a> {
             .copied()
     }
 
-    /// The record of `slot`.
     pub(in crate::validate::design::resolved) fn located(&self, slot: u32) -> Located<'a> {
         self.located[index_from_u32(slot)]
     }
 
-    /// The index of the id of the record of `slot`.
     pub(in crate::validate::design::resolved) fn own(&self, slot: u32) -> u32 {
         self.own[index_from_u32(slot)]
     }
 
-    /// The ids that the record of `slot` references, in its order.
     pub(in crate::validate::design::resolved) fn targets(&self, slot: u32) -> &[u32] {
         let at = index_from_u32(slot);
         let start = if at == 0 { 0 } else { self.ends[at - 1] };
         &self.targets[index_from_u32(start)..index_from_u32(self.ends[at])]
     }
 
-    /// The slots that reference `id`, once per reference.
     pub(in crate::validate::design::resolved) fn referrers(&self, id: u32) -> &[u32] {
         let at = index_from_u32(id);
         let start = if at == 0 {
@@ -282,7 +241,6 @@ impl<'a> RefGraph<'a> {
         &self.referrers[index_from_u32(start)..index_from_u32(self.referrer_ends[at])]
     }
 
-    /// Whether a reference to `id` leaves a state that does not hold it.
     pub(in crate::validate::design::resolved) fn leaves(&self, id: u32) -> bool {
         self.leaves
             .get(index_from_u32(id))
@@ -291,187 +249,6 @@ impl<'a> RefGraph<'a> {
     }
 }
 
-#[cfg(test)]
-pub(in crate::validate::design::resolved) fn test_parallel_sort_dedup_strs(
-    records: &mut Vec<&str>,
-    workers: usize,
-) {
-    parallel_sort_dedup_strs(records, workers);
-}
-
-#[cfg(test)]
-pub(in crate::validate::design::resolved) fn test_parallel_map_own(
-    names: &[&str],
-    index: &HashMap<&str, u32, FastBuildHasher>,
-    workers: usize,
-) -> Vec<u32> {
-    parallel_map_own(names, index, workers)
-}
-
-#[cfg(test)]
-pub(in crate::validate::design::resolved) fn test_build_csr_referrers(
-    slot_count: usize,
-    num_ids: usize,
-    ends: &[u32],
-    targets: &[u32],
-    workers: usize,
-) -> Result<(Vec<u32>, Vec<u32>), CodecError> {
-    build_csr_referrers(slot_count, num_ids, ends, targets, workers)
-}
-
-fn parallel_sort_dedup_strs(records: &mut Vec<&str>, workers: usize) {
-    if workers <= 1 || records.len() < 8192 {
-        records.sort_unstable();
-        records.dedup();
-        return;
-    }
-    let chunk_count = workers.min(records.len() / 2048).max(1);
-    let chunk_len = records.len().div_ceil(chunk_count);
-    let mut chunks = Vec::with_capacity(chunk_count);
-    let mut taken = std::mem::take(records);
-    while !taken.is_empty() {
-        let split_at = chunk_len.min(taken.len());
-        let tail = taken.split_off(split_at);
-        chunks.push(taken);
-        taken = tail;
-    }
-    let work = Mutex::new(chunks);
-    let sorted = Mutex::new(Vec::new());
-    let helper = || loop {
-        let maybe_chunk = work
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .pop();
-        let Some(mut chunk) = maybe_chunk else {
-            break;
-        };
-        chunk.sort_unstable();
-        chunk.dedup();
-        sorted
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(chunk);
-    };
-    let pool_helpers = workers.min(chunk_count) - 1;
-    cadmpeg_core::parallelism::join_pool(pool_helpers, &helper, helper);
-    let mut runs = sorted
-        .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    while runs.len() > 1 {
-        let mut pairs = Vec::with_capacity(runs.len() / 2);
-        let mut odd = None;
-        let mut iter = runs.into_iter();
-        while let Some(a) = iter.next() {
-            if let Some(b) = iter.next() {
-                pairs.push((a, b));
-            } else {
-                odd = Some(a);
-            }
-        }
-        let pair_count = pairs.len();
-        let merge_queue = Mutex::new(pairs);
-        let merged = Mutex::new(Vec::with_capacity(pair_count + usize::from(odd.is_some())));
-        let merge_worker = || loop {
-            let maybe_pair = merge_queue
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .pop();
-            let Some((a, b)) = maybe_pair else {
-                break;
-            };
-            let out = merge_dedup_strs(&a, &b);
-            merged
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(out);
-        };
-        if pair_count > 1 && workers > 1 {
-            cadmpeg_core::parallelism::join_pool(
-                workers.min(pair_count) - 1,
-                &merge_worker,
-                merge_worker,
-            );
-        } else {
-            merge_worker();
-        }
-        runs = merged
-            .into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(leftover) = odd {
-            runs.push(leftover);
-        }
-    }
-    *records = runs.pop().unwrap_or_default();
-}
-
-fn merge_dedup_strs<'a>(left: &[&'a str], right: &[&'a str]) -> Vec<&'a str> {
-    let mut out = Vec::with_capacity(left.len() + right.len());
-    let (mut li, mut ri) = (0_usize, 0_usize);
-    while li < left.len() && ri < right.len() {
-        let next = match left[li].cmp(right[ri]) {
-            std::cmp::Ordering::Less => {
-                let val = left[li];
-                li += 1;
-                val
-            }
-            std::cmp::Ordering::Greater => {
-                let val = right[ri];
-                ri += 1;
-                val
-            }
-            std::cmp::Ordering::Equal => {
-                let val = left[li];
-                li += 1;
-                ri += 1;
-                val
-            }
-        };
-        debug_assert_ne!(out.last().copied(), Some(next));
-        out.push(next);
-    }
-    out.extend_from_slice(&left[li..]);
-    out.extend_from_slice(&right[ri..]);
-    out
-}
-
-fn parallel_map_own(
-    names: &[&str],
-    index: &HashMap<&str, u32, FastBuildHasher>,
-    workers: usize,
-) -> Vec<u32> {
-    if workers <= 1 || names.len() < 8192 {
-        return names.iter().map(|id| index[id]).collect();
-    }
-    let mut own = vec![0_u32; names.len()];
-    let chunk_size = names.len().div_ceil(workers);
-    let jobs: Mutex<Vec<(usize, &mut [u32])>> = Mutex::new(
-        own.chunks_mut(chunk_size)
-            .enumerate()
-            .map(|(idx, slice)| (idx * chunk_size, slice))
-            .collect(),
-    );
-    let worker = || loop {
-        let maybe_job = jobs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .pop();
-        let Some((start, dst)) = maybe_job else {
-            break;
-        };
-        let end = start + dst.len();
-        for (out, &id) in dst.iter_mut().zip(&names[start..end]) {
-            *out = index[id];
-        }
-    };
-    let chunk_count = names.len().div_ceil(chunk_size);
-    cadmpeg_core::parallelism::join_pool(workers.min(chunk_count) - 1, &worker, worker);
-    own
-}
-
-type ChunkBuckets = Vec<Option<Vec<Vec<(u32, u32)>>>>;
-
-/// Build CSR `referrers` in exact ascending `(slot, target_pos)` order.
-/// Uses parallel range bucketing + disjoint slice scatter (zero atomics).
 fn build_csr_referrers(
     slot_count: usize,
     num_ids: usize,
@@ -509,13 +286,8 @@ fn build_csr_referrers(
     let stride = num_ids.div_ceil(buckets);
     let chunk_count = workers.min(slot_count.div_ceil(4096)).max(1);
     let chunk_len = slot_count.div_ceil(chunk_count);
-    let next_chunk = AtomicUsize::new(0);
-    let chunk_results: Mutex<ChunkBuckets> = Mutex::new((0..chunk_count).map(|_| None).collect());
-    let scatter_phase1 = || loop {
-        let c = next_chunk.fetch_add(1, Ordering::Relaxed);
-        if c >= chunk_count {
-            break;
-        }
+    let schedule = Schedule::at_once(workers);
+    let chunk_edges = schedule.map(chunk_count, |c| {
         let s_start = c * chunk_len;
         let s_end = (s_start + chunk_len).min(slot_count);
         let mut local: Vec<Vec<(u32, u32)>> = (0..buckets).map(|_| Vec::new()).collect();
@@ -530,22 +302,12 @@ fn build_csr_referrers(
                 local[b].push((slot_u32, target));
             }
         }
-        chunk_results
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)[c] = Some(local);
-    };
-    cadmpeg_core::parallelism::join_pool(
-        workers.min(chunk_count) - 1,
-        &scatter_phase1,
-        scatter_phase1,
-    );
-    let chunks_raw = chunk_results
-        .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        local
+    });
     let mut bucket_chunks: Vec<Vec<Vec<(u32, u32)>>> = (0..buckets)
         .map(|_| Vec::with_capacity(chunk_count))
         .collect();
-    for chunk in chunks_raw.into_iter().flatten() {
+    for chunk in chunk_edges {
         for (b, edges) in chunk.into_iter().enumerate() {
             bucket_chunks[b].push(edges);
         }
@@ -577,55 +339,45 @@ fn build_csr_referrers(
         refs_rest = r_tail;
         jobs.push((b_start, bucket_starts[b], b_chunks, ends_slice, refs_slice));
     }
-    let jobs = Mutex::new(jobs);
-    let scatter_phase2 = || loop {
-        let maybe_job = jobs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .pop();
-        let Some((b_start, b_base, b_chunks, ends_slice, refs_slice)) = maybe_job else {
-            break;
-        };
-        if ends_slice.is_empty() {
-            continue;
-        }
-        let mut counts = vec![0_u32; ends_slice.len()];
-        for edges in &b_chunks {
-            for &(_, target) in edges {
-                counts[index_from_u32(target) - b_start] += 1;
+    schedule.map_owned(
+        jobs,
+        |(b_start, b_base, b_chunks, ends_slice, refs_slice)| {
+            if ends_slice.is_empty() {
+                return;
             }
-        }
-        let Ok(base_u32) = u32::try_from(b_base) else {
-            continue;
-        };
-        let mut local_total = 0_u32;
-        for (cnt, dst) in counts.iter_mut().zip(ends_slice.iter_mut()) {
-            let c = *cnt;
-            *cnt = local_total;
-            local_total += c;
-            *dst = base_u32 + local_total;
-        }
-        for edges in &b_chunks {
-            for &(slot, target) in edges {
-                let idx = index_from_u32(target) - b_start;
-                let pos = index_from_u32(counts[idx]);
-                refs_slice[pos] = slot;
-                counts[idx] += 1;
+            let mut counts = vec![0_u32; ends_slice.len()];
+            for edges in &b_chunks {
+                for &(_, target) in edges {
+                    counts[index_from_u32(target) - b_start] += 1;
+                }
             }
-        }
-    };
-    cadmpeg_core::parallelism::join_pool(workers - 1, &scatter_phase2, scatter_phase2);
+            let Ok(base_u32) = u32::try_from(b_base) else {
+                return;
+            };
+            let mut local_total = 0_u32;
+            for (cnt, dst) in counts.iter_mut().zip(ends_slice.iter_mut()) {
+                let c = *cnt;
+                *cnt = local_total;
+                local_total += c;
+                *dst = base_u32 + local_total;
+            }
+            for edges in &b_chunks {
+                for &(slot, target) in edges {
+                    let idx = index_from_u32(target) - b_start;
+                    let pos = index_from_u32(counts[idx]);
+                    refs_slice[pos] = slot;
+                    counts[idx] += 1;
+                }
+            }
+        },
+    );
     Ok((referrer_ends, referrers))
 }
 
-/// The ids of one page of [`Slots`].
 const PAGE: usize = 256;
 
-/// The slot of the record of each id that a state holds. A page of ids is
-/// stored only while the state holds a record of one of them.
 #[derive(Clone, Default)]
 pub(super) struct Slots {
-    /// Each id's slot plus one, zero for none.
     pages: Vec<Option<Box<[u32; PAGE]>>>,
 }
 
@@ -636,7 +388,6 @@ impl Slots {
         page[at % PAGE].checked_sub(1)
     }
 
-    /// Makes `slot` the record of `id` and returns the slot it replaces.
     pub(super) fn set(&mut self, id: u32, slot: Option<u32>) -> Option<u32> {
         let at = index_from_u32(id);
         let (page, entry) = (at / PAGE, at % PAGE);
@@ -655,7 +406,6 @@ impl Slots {
         std::mem::replace(&mut page[entry], stored).checked_sub(1)
     }
 
-    /// The ids and slots of the records, in id order.
     pub(super) fn iter(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
         self.pages
             .iter()
@@ -676,11 +426,9 @@ impl Slots {
 }
 
 thread_local! {
-    /// Cleared bit sets that [`Marks`] reuse.
     static SPARE: RefCell<Vec<Vec<u64>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// A set of indices below a bound, cleared on drop for reuse.
 pub(super) struct Marks {
     words: Vec<u64>,
     touched: Vec<u32>,
@@ -698,7 +446,6 @@ impl Marks {
         }
     }
 
-    /// Adds `id`; whether it was absent.
     pub(in crate::validate::design::resolved) fn insert(&mut self, id: u32) -> bool {
         let (word, bit) = (index_from_u32(id / 64), 1_u64 << (id % 64));
         let Some(slot) = self.words.get_mut(word) else {
@@ -714,7 +461,6 @@ impl Marks {
         true
     }
 
-    /// The indices of the set, in increasing order.
     pub(in crate::validate::design::resolved) fn iter(&self) -> impl Iterator<Item = u32> + '_ {
         let mut touched = self.touched.clone();
         touched.sort_unstable();
@@ -739,5 +485,75 @@ impl Drop for Marks {
                 spare.push(words);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RefGraph;
+    use crate::document::Topology;
+    use crate::ids::PointId;
+    use crate::math::Point3;
+    use crate::topology::Point;
+    use crate::units::FinitePoint3;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    fn make_point(id: &str, x: f64) -> Point {
+        Point::new(
+            PointId::mint(id).unwrap(),
+            FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap(),
+            None,
+        )
+    }
+
+    #[test]
+    fn ref_graph_sort_free_dedup_is_deterministic_across_parallelism_and_duplicates() {
+        let mut first = Topology::default();
+        let mut second = Topology::default();
+        for idx in (0..64).rev() {
+            let id = format!("test:brep/shared_prefix/brep:point#{idx:04}");
+            first.points.push(make_point(&id, f64::from(idx)));
+            if idx % 3 == 0 {
+                second.points.push(make_point(&id, f64::from(idx) + 0.5));
+            }
+        }
+        second.points.push(make_point(
+            "test:brep/shared_prefix/brep:point#9999",
+            9999.0,
+        ));
+
+        let build = || {
+            let arena = DecodeArena::new();
+            let (ctx, _) =
+                DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+            let graph = RefGraph::new(&ctx, [&first, &second], None).unwrap();
+            let names: Vec<String> = (0..u32::try_from(graph.record_count()).unwrap())
+                .map(|id| graph.name(id).to_owned())
+                .collect();
+            let own: Vec<u32> = (0..u32::try_from(first.points.len() + second.points.len())
+                .unwrap())
+                .map(|slot| graph.own(slot))
+                .collect();
+            (names, own)
+        };
+
+        let serial = cadmpeg_core::parallelism::serially(build);
+        let parallel = build();
+        assert_eq!(serial, parallel);
+        // 64 unique from first + 1 unique from second = 65 unique records, preserving first-seen order.
+        assert_eq!(serial.0.len(), 65);
+        assert_eq!(serial.0[0], "test:brep/shared_prefix/brep:point#0063");
+        assert_eq!(serial.0[64], "test:brep/shared_prefix/brep:point#9999");
+        // Duplicate entries in second map to the exact same dense id as in first.
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+        let graph = RefGraph::new(&ctx, [&first, &second], None).unwrap();
+        for (i, pt) in second.points.iter().enumerate() {
+            let slot = u32::try_from(first.points.len() + i).unwrap();
+            let id = graph.id(pt.id.as_str()).unwrap();
+            assert_eq!(graph.own(slot), id);
+            assert_eq!(graph.record_name(id), Some(pt.id.as_str()));
+        }
     }
 }

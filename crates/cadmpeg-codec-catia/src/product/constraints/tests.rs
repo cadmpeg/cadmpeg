@@ -156,7 +156,6 @@ fn pair(owner: u32, stored: &Stored, families: &[Family]) -> Pair {
     }
 }
 
-/// A contact of a curved face has a face that is not a plane.
 #[test]
 fn a_contact_along_a_line_or_at_a_point_is_a_tangency() {
     let families = [
@@ -214,7 +213,6 @@ fn the_children_of_a_fix_together_are_two_or_more_components() {
     assert_eq!(relation(2, &stored, &[family(&[3])]), None);
 }
 
-/// The document of the component stores the elements of such a constraint.
 #[test]
 fn a_constraint_of_an_instance_repeats_one_of_its_component() {
     let stored = Stored::of_type(4, &[]);
@@ -254,8 +252,6 @@ fn a_family_without_a_connector_has_lost_its_element() {
     }
 }
 
-/// The names of the instances give the component. The document of a component
-/// stores the instances inside it.
 #[test]
 fn a_published_element_has_the_path_that_its_name_states() {
     let pin = cadmpeg_core::text::NonBlankString::new("Pin.1").expect("a name");
@@ -297,8 +293,6 @@ fn an_element_states_which_geometry_the_document_has() {
     }
 }
 
-/// The instance of a component lists a copy of each connector that the
-/// component has. The original connector has the proxy.
 #[test]
 fn a_repeated_connector_takes_the_geometry_of_its_original() {
     let origin = [1.0, 2.0, 3.0];
@@ -328,7 +322,6 @@ fn a_connection_of_an_assembly_feature_is_no_constraint() {
     assert_eq!((read.unread, read.feature_inputs), (0, 1));
 }
 
-/// Each entity limit below the need of the reading refuses at one charge.
 #[test]
 fn the_records_and_steps_of_the_constraints_are_charged() {
     let data = product(2, &Stored::of_type(4, &[]), &planes());

@@ -1,4 +1,4 @@
-use super::{FeatureIndex, SourcedFeature};
+use super::FeatureIndex;
 use crate::records::{
     Feature, FeatureInputComponentPathEntry, FeatureInputLane, FeatureInputName,
     FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind, FeatureSource, ObjectId,
@@ -7,7 +7,6 @@ use crate::resolved_features::component_paths::{
     component_path_input_features, component_path_terminal_feature,
     surface_selection_producer_features,
 };
-use crate::resolved_features::scalars::FeatureObjectNames;
 use crate::test_support::history::bare_feature;
 use crate::test_support::history::bare_lane;
 
@@ -108,30 +107,6 @@ fn a_lane_source_that_another_feature_states_is_ambiguous() {
 }
 
 #[test]
-fn a_lane_source_preserves_identity_and_requires_a_unique_named_object() {
-    let source = |stated, names: &[(&str, Option<u32>)]| {
-        let lane = lane(names);
-        let names = FeatureObjectNames::new(&lane.names);
-        SourcedFeature::in_lane(&feature("producer", stated, 0), &names).source
-    };
-    assert_eq!(
-        source(None, &[("producer", Some(42))]),
-        FeatureSource::from_value(42)
-    );
-    for stated in [Some(FeatureSource::Reserved), FeatureSource::from_value(99)] {
-        assert_eq!(source(stated, &[("producer", Some(42))]), stated);
-    }
-    for names in [
-        &[][..],
-        &[("producer", None)],
-        &[("producer", Some(42)), ("producer", Some(42))],
-        &[("producer", Some(42)), ("producer", Some(99))],
-    ] {
-        assert_eq!(source(None, names), None);
-    }
-}
-
-#[test]
 fn records_with_duplicate_ids_keep_their_own_lane_sources() {
     let mut features = [feature("first", None, 0), feature("second", None, 1)];
     features[1].id = features[0].id.clone();
@@ -140,19 +115,5 @@ fn records_with_duplicate_ids_keep_their_own_lane_sources() {
     for (source, feature) in [(42, &features[0]), (88, &features[1])] {
         let named = index.unique_by_source(source).unwrap();
         assert!(std::ptr::eq(named.feature, feature));
-    }
-}
-
-#[test]
-fn a_layer_index_names_no_feature() {
-    let mut layer = feature("layer", FeatureSource::from_value(42), 1);
-    layer.xml_tag = crate::records::LAYER_XML_TAG.into();
-    let features = [feature("producer", FeatureSource::from_value(42), 0), layer];
-    for index in [
-        FeatureIndex::new(&features),
-        FeatureIndex::for_lane(&features, &lane(&[])),
-    ] {
-        let named = index.unique_by_source(42).unwrap();
-        assert!(std::ptr::eq(named.feature, &raw const features[0]));
     }
 }

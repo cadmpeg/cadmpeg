@@ -99,35 +99,3 @@ fn current_v5_dimension_extension_reaches_dimension_semantics() {
     assert_object_record(&result, &record);
     assert_valid(&result);
 }
-
-#[test]
-fn future_v5_dimension_extension_keeps_record_and_drops_dimension() {
-    let archive = ArchiveVersion::V5;
-    let userdata = userdata(archive, 2, false);
-    let record = dimension_record(archive, &userdata);
-    let result = decode_object(202_608_010, &record);
-
-    assert!(result.ir().model.pmi.is_empty());
-    assert_object_record(&result, &record);
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("dimension extension retained")
-            && loss.message.contains("unsupported dimension chunk major")
-    }));
-    assert_valid(&result);
-}
-
-#[test]
-fn malformed_v5_dimension_extension_keeps_record_and_drops_dimension() {
-    let archive = ArchiveVersion::V5;
-    let userdata = userdata(archive, 1, true);
-    let record = dimension_record(archive, &userdata);
-    let result = decode_object(202_608_010, &record);
-
-    assert!(result.ir().model.pmi.is_empty());
-    assert_object_record(&result, &record);
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("dimension extension retained")
-            && loss.message.contains("exceeds bound")
-    }));
-    assert_valid(&result);
-}

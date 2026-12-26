@@ -17,8 +17,9 @@ use cadmpeg_ir::topology::{Body, Face, Region, Shell};
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::CadIr;
 
-use crate::history_records::fast_map::{FastBuildHasher, FastMap, FastSet};
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_ir::index::FastBuildHasher;
 
 pub(super) fn resolve(
     ctx: &DecodeContext<'_>,
@@ -157,8 +158,6 @@ pub(super) fn resolve(
     Ok(())
 }
 
-/// 5-arena indexed view of a resolved evaluation state (`bodies`, `regions`,
-/// `shells`, `faces`, `surfaces`).
 struct FaceState<'a> {
     bodies: FastMap<&'a str, &'a Body>,
     regions: FastMap<&'a str, &'a Region>,
@@ -320,7 +319,7 @@ impl<'a> FaceStates<'a> {
             }
         }
 
-        for delta in chain.deltas {
+        for delta in chain.deltas() {
             for removed in &delta.removed {
                 let id = removed.id();
                 bodies.remove(id);
@@ -358,9 +357,10 @@ impl<'a> FaceStates<'a> {
             FastMap::with_capacity_and_hasher(faces.len(), FastBuildHasher::default());
         for id in face_order {
             if let Some(face) = faces.get(id).copied() {
-                ordered_faces.push(face);
                 let val = (!face_dups.contains(id)).then_some(face);
-                face_unique.insert(id, val);
+                if face_unique.insert(id, val).is_none() {
+                    ordered_faces.push(face);
+                }
             }
         }
         let mut surface_unique =

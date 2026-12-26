@@ -33,7 +33,7 @@ pub fn targets<'a>(
         targets.insert(target.as_str());
     };
     of_model(model, &mut found);
-    of_views(model, &mut found);
+    of_bindings(model, &mut found);
     of_design(design, &mut found);
     of_process(process, &mut found);
     targets
@@ -51,8 +51,6 @@ macro_rules! arenas {
     )*};
 }
 
-/// Calls `found` with each `native_ref` of `model` and the id of the record
-/// that holds it, those of [`of_views`] excluded.
 pub(crate) fn of_model<'a>(model: &'a Model, found: &mut dyn FnMut(&'a str, &'a Identity)) {
     arenas!(model, found;
         pmi,
@@ -61,19 +59,14 @@ pub(crate) fn of_model<'a>(model: &'a Model, found: &mut dyn FnMut(&'a str, &'a 
         occurrences,
         declared_measures,
         assets,
+        drawings,
     );
 }
 
-/// Calls `found` with each `native_ref` of the appearance bindings and the
-/// drawings of `model`, which validation holds to rules of their own, and the
-/// id of the record that holds it.
-fn of_views<'a>(model: &'a Model, found: &mut dyn FnMut(&'a str, &'a Identity)) {
-    arenas!(model, found; appearance_bindings, drawings);
+fn of_bindings<'a>(model: &'a Model, found: &mut dyn FnMut(&'a str, &'a Identity)) {
+    arenas!(model, found; appearance_bindings);
 }
 
-/// Calls `found` with each `native_ref` of `design` and the id of the record
-/// that holds it, those of the current states of a scope and of the link of a
-/// feature definition included.
 pub(crate) fn of_design<'a>(design: &'a Design, found: &mut dyn FnMut(&'a str, &'a Identity)) {
     for scope in &design.scopes {
         for target in scope
@@ -114,9 +107,6 @@ pub(crate) fn of_design<'a>(design: &'a Design, found: &mut dyn FnMut(&'a str, &
     );
 }
 
-/// Calls `found` with each `native_ref` of `process` and the id of the record
-/// that holds it, those of the function steps of a setup and of a program
-/// included, in the order of the steps.
 pub(crate) fn of_process<'a>(process: &'a Process, found: &mut dyn FnMut(&'a str, &'a Identity)) {
     arenas!(process, found; setups, operations, tools, presets, programs);
     for setup in &process.setups {

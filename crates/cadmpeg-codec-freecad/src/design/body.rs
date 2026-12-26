@@ -12,8 +12,6 @@ use super::PropertyRecord;
 use crate::native::LinkTarget;
 use crate::product::ParentMap;
 
-/// A `PartDesign::Body`: the features it holds, in the order its membership
-/// list names them, and its `Tip` where the Body holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadBody {
     pub(super) children: Vec<FeatureId>,
@@ -75,7 +73,6 @@ fn read_tip(properties: &[&PropertyRecord], feature_ids: &HashMap<&str, FeatureI
     }
 }
 
-/// The feature a `PartDesign::FeatureBase` copies.
 pub(super) fn read_base(
     properties: &[&PropertyRecord],
     feature_ids: &HashMap<&str, FeatureId>,
@@ -101,7 +98,6 @@ pub(super) enum ReadImportFormat {
     Brep,
 }
 
-/// An imported shape and the file it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadImport {
     pub(super) path: String,

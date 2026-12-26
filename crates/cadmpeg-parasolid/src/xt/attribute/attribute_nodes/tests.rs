@@ -16,8 +16,6 @@ fn header() -> Vec<u8> {
     )
 }
 
-/// An `ATTRIBUTE` owned by node 300, whose index cell starts with `01`, with
-/// an `INT_VALUES` and a `CHAR_VALUES` field.
 fn attributed_stream() -> (Vec<u8>, [usize; 3]) {
     let mut fixed = 7u32.to_be_bytes().to_vec();
     for pointer in [50, 300, 1, 1, 1, 1, 101, 102] {
@@ -87,7 +85,9 @@ fn a_terminated_definition_joins_its_key() {
         let definition = bytes.len();
         bytes.extend(counted_node(80, 2, 50, &fixed));
         bytes.extend(END);
-        let definitions = crate::xt::attribute::attribute_definitions(&bytes);
+        let definitions = crate::xt::attribute::attribute_facts(&bytes)
+            .unwrap()
+            .classes;
         assert_eq!(definitions.len(), 1);
         let record = &definitions[0];
         assert_eq!(
@@ -101,10 +101,7 @@ fn a_terminated_definition_joins_its_key() {
         assert_eq!((record.name.as_str(), record.type_id.get()), ("NAME", 9));
         assert_eq!(record.next_definition_xmt, None);
         assert_eq!(record.field_names_xmt, None);
-        assert_eq!(
-            record.legal_owner_flags,
-            crate::xt::attribute::LegalOwnerFlags::Fourteen([true; 14])
-        );
+        assert_eq!(record.legal_owner_flags, [true; 14]);
         assert_eq!(
             record.field_codes,
             [1, 2].map(|code| crate::xt::attribute::AttributeField::try_from(code).unwrap())
@@ -141,7 +138,6 @@ fn a_terminated_field_name_list_keeps_its_names() {
     });
 }
 
-/// The fixed fields of an `ATTRIBUTE` owned by node 300, then `fields`.
 fn attribute_fields(fields: &[u32]) -> Vec<u8> {
     let mut bytes = 7u32.to_be_bytes().to_vec();
     for pointer in [50, 300, 1, 1, 1, 1].iter().chain(fields) {
@@ -165,12 +161,14 @@ fn an_index_shared_with_an_invalid_node_is_suppressed() {
         bytes.extend(counted_node(99, 0, 70, &[]));
         bytes.extend(END);
         assert!(crate::xt::attribute::entity_51_records(&bytes).is_empty());
-        assert!(crate::xt::attribute::attribute_definitions(&bytes).is_empty());
+        assert!(crate::xt::attribute::attribute_facts(&bytes)
+            .unwrap()
+            .classes
+            .is_empty());
         assert!(crate::xt::attribute::field_names_records(&bytes).is_empty());
     });
 }
 
-/// A header whose node types declare their schema at first use.
 fn embedded_header() -> Vec<u8> {
     transmit_header_of(
         b": TRANSMIT FILE (partition) attributes",
@@ -179,8 +177,6 @@ fn embedded_header() -> Vec<u8> {
     )
 }
 
-/// A one-field edit program that replaces the base field with a variable
-/// field `name` of `data_type`.
 fn replaced_variable(name: &str, data_type: u8) -> Vec<u8> {
     let mut program = vec![1, b'D', b'A'];
     program.extend(field_descriptor(name, 1, data_type));
@@ -224,7 +220,10 @@ fn a_key_string_of_another_type_names_no_definition() {
         ));
         bytes.extend(declared_node(80, &[255], 2, 50, &definition_fields()));
         bytes.extend(END);
-        assert!(crate::xt::attribute::attribute_definitions(&bytes).is_empty());
+        assert!(crate::xt::attribute::attribute_facts(&bytes)
+            .unwrap()
+            .classes
+            .is_empty());
     });
 }
 
@@ -238,6 +237,9 @@ fn owner_flags_of_another_type_reject_the_definition() {
         bytes.extend(declared_node(79, &[255], 4, 60, b"NAME"));
         bytes.extend(declared_node(80, &program, 2, 50, &definition_fields()));
         bytes.extend(END);
-        assert!(crate::xt::attribute::attribute_definitions(&bytes).is_empty());
+        assert!(crate::xt::attribute::attribute_facts(&bytes)
+            .unwrap()
+            .classes
+            .is_empty());
     });
 }

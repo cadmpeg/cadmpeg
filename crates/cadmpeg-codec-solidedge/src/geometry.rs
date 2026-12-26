@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_parasolid::geometry::nurbs::{self, BCurve, CurveFields, Knots, SurfaceFields};
+use cadmpeg_parasolid::geometry::nurbs::{self, BCurve, Knots, SurfaceFields};
 use cadmpeg_parasolid::geometry::{self, Analytic};
 use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
@@ -62,10 +62,6 @@ fn referenced<'a>(nodes: &Nodes<'a>, node: Node<'_>, field: &str) -> Option<Node
     nodes.get(&node.pointer(field)?).copied()
 }
 
-/// The curve a trimmed-curve chain restricts: follows `basis_curve` links
-/// through nested trimmed curves and returns the first other node. A node that
-/// is not a trimmed curve is its own basis. A dangling link or a cycle ends at
-/// the last resolved node.
 pub(crate) fn trim_basis<'a>(nodes: &Nodes<'a>, node: Node<'a>) -> Node<'a> {
     let mut current = node;
     let mut seen = std::collections::BTreeSet::new();
@@ -78,8 +74,6 @@ pub(crate) fn trim_basis<'a>(nodes: &Nodes<'a>, node: Node<'a>) -> Node<'a> {
     current
 }
 
-/// Whether a curve runs against its carrier. A trimmed curve runs along its
-/// basis, so each sense `-` of the chain reverses the direction once.
 pub(crate) fn runs_against_carrier(nodes: &Nodes<'_>, node: Node<'_>) -> bool {
     let mut current = node;
     let mut reversed = false;
@@ -111,36 +105,10 @@ pub(crate) fn curve(nodes: &Nodes<'_>, node: Node<'_>) -> Option<CurveGeometry> 
         }
         return None;
     }
-    match b_curve(nodes, node)? {
+    match nurbs::b_curve_of(nodes, node)? {
         BCurve::Spatial(curve) => Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve))),
         BCurve::Planar(_) => None,
     }
-}
-
-/// The B-spline carried by a `B_CURVE` node: a model-space curve, or a curve
-/// in the parameter space of a support surface.
-pub(crate) fn b_curve(nodes: &Nodes<'_>, node: Node<'_>) -> Option<BCurve> {
-    if node.kind() != kind::B_CURVE {
-        return None;
-    }
-    let data = referenced(nodes, node, "nurbs")?;
-    let vertices = referenced(nodes, data, "bspline_vertices")?.reals("vertices")?;
-    let mult = referenced(nodes, data, "knot_mult")?.shorts("mult")?;
-    let knots = referenced(nodes, data, "knots")?.reals("knots")?;
-    let fields = CurveFields {
-        degree: u32::from(data.short("degree")?),
-        vertex_count: usize::try_from(data.integer("n_vertices")?).ok()?,
-        vertex_dim: usize::from(data.short("vertex_dim")?),
-        rational: data.logical("rational")?,
-        periodic: data.logical("periodic")?,
-        vertices: &vertices,
-        knots: Knots {
-            count: usize::try_from(data.integer("n_knots")?).ok()?,
-            multiplicities: &mult,
-            values: &knots,
-        },
-    };
-    nurbs::b_curve(&fields).ok()
 }
 
 pub(crate) fn surface(nodes: &Nodes<'_>, node: Node<'_>) -> Option<SurfaceGeometry> {
@@ -193,21 +161,6 @@ mod tests {
     use cadmpeg_parasolid::records::{node_type as kind, PrimaryRecords};
 
     #[test]
-    fn trimmed_curve_chain_resolves_to_its_basis_curve() {
-        let bytes = crate::test_support::trimmed_chart_partition();
-        let records = PrimaryRecords::read(&bytes)
-            .expect("header")
-            .expect("partition");
-        assert!(records.is_terminated());
-        let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
-        let chain = nodes[&9];
-        assert_eq!(chain.kind(), kind::TRIMMED_CURVE);
-        assert_eq!(trim_basis(&nodes, chain).kind(), kind::INTERSECTION);
-        assert_eq!(trim_basis(&nodes, nodes[&8]).index(), 2);
-        assert_eq!(trim_basis(&nodes, nodes[&2]).index(), 2);
-    }
-
-    #[test]
     fn trimmed_curve_cycle_and_dangling_basis_stop_at_a_trimmed_curve() {
         let bytes = crate::test_support::trimmed_chart_partition();
         let records = PrimaryRecords::read(&bytes)
@@ -220,7 +173,6 @@ mod tests {
 
     #[test]
     fn each_negative_sense_of_a_trimmed_chain_reverses_the_direction_once() {
-        // Node 9 trims node 8, which trims the intersection node 2.
         for (negative, expected) in [
             (vec![], [false, false, false]),
             (vec![2], [true, true, true]),

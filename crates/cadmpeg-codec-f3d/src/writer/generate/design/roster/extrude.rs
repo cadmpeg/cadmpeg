@@ -21,47 +21,29 @@ use super::swept::{
 use super::{Context, PARAMETER_DISCRIMINATOR};
 use crate::writer::generate::presentation::TypeRow;
 
-/// The feature-family name of the scope.
-pub(super) const FAMILY: &str = "Extrude";
-/// The counter the timeline context keeps for the family.
+pub(in crate::writer::generate::design) const FAMILY: &str = "Extrude";
 pub(super) const COUNTER: &str = "DcExtrudeFeatureMetaType";
-/// The GUID the scope frame stores before its scope-reference count.
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
-/// The result operation `new body`.
 const NEW_BODY: u32 = 4;
-/// The travel direction `one side`.
 const ONE_SIDE: u32 = 1;
-/// The face-extend option of a one-sided blind new body.
 const FACE_EXTEND: u32 = 2;
-/// The geometry kind `solid`.
 const SOLID: u8 = 1;
-/// The first-side extent `distance`.
 const DISTANCE_EXTENT: u32 = 1;
-/// The source kinds of the two owned parameters.
 const ALONG_DISTANCE: &str = "AlongDistance";
 const TAPER_ANGLE: &str = "TaperAngle";
 
-/// The record indices of the `Extrude` item.
 #[derive(Clone, Debug)]
 pub(in crate::writer::generate::design) struct ExtrudeRecords {
     pub(in crate::writer::generate::design) scope: ScopeRecords,
-    /// The profile group.
     pub(in crate::writer::generate::design) group: GroupRecords,
     pub(in crate::writer::generate::design) start: StartRecords,
-    /// The profile selection.
     pub(in crate::writer::generate::design) selection: SelectionRecords,
-    /// The `AlongDistance` owner, its parameter and its companion.
     pub(in crate::writer::generate::design) along: [u32; 3],
-    /// The `TaperAngle` owner, its parameter and its companion.
     pub(in crate::writer::generate::design) taper: [u32; 3],
-    /// The side face of each loop entry and the body.
     results: ResultRecords,
 }
 
 impl ExtrudeRecords {
-    /// The records of `plan` from record `next` in creation order, with their
-    /// type rows pushed to `rows`. Returns the records and the next free
-    /// index.
     pub(super) fn allocate(
         plan: &ExtrudePlan<'_>,
         mut next: u32,
@@ -98,7 +80,6 @@ impl ExtrudeRecords {
 }
 
 impl ExtrudeRecords {
-    /// The members the owner collection lists for the `Extrude`.
     pub(super) fn owners(&self) -> Vec<u32> {
         vec![
             self.group.record,
@@ -122,7 +103,6 @@ impl ExtrudeRecords {
         ]
     }
 
-    /// The two parameter records.
     pub(super) fn parameters(&self) -> Vec<u32> {
         vec![self.along[1], self.taper[1]]
     }
@@ -160,7 +140,6 @@ impl ExtrudeRecords {
     }
 }
 
-/// Every record of the `Extrude` item of `ctx`.
 pub(super) fn write(
     ctx: &Context<'_>,
     plan: &ExtrudePlan<'_>,
@@ -200,7 +179,6 @@ pub(super) fn write(
     Ok(())
 }
 
-/// The scope frame, ended by the item tail [`Swept::tail`] writes.
 fn scope(
     ctx: &Context<'_>,
     swept: &Swept<'_>,

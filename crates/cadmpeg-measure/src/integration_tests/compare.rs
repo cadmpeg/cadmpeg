@@ -185,8 +185,6 @@ fn a_body_without_faces_does_not_pair_with_a_brep_body() {
     assert!(result.unmatched_b().is_empty());
 }
 
-/// A datum plane has no vertex, so nothing in its signature depends on its
-/// position: the pair is made, and the verdict stays inconclusive.
 #[test]
 fn unbounded_faces_compare_by_signature() {
     let mut builder = Builder::new();
@@ -213,9 +211,6 @@ fn unbounded_faces_compare_by_signature() {
     }
 }
 
-/// One plane face with two disjoint square loops, 10 mm wide and 10 mm
-/// apart: no loop winds around the other, so the face has no region and the
-/// body compares by its signature.
 fn islands(shift: f64) -> CadIr {
     let mut builder = Builder::new();
     let plane = builder.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
@@ -277,8 +272,6 @@ fn a_moved_signature_body_disagrees_by_its_vertex_box() {
     assert!(moved.unmatched_b().is_empty());
 }
 
-/// The unit cube as a part, placed by the root definition once at each of
-/// `placements`, in that order.
 fn placed_cubes(placements: &[Transform]) -> CadIr {
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
     use cadmpeg_ir::products::{
@@ -365,9 +358,6 @@ fn a_nested_override_places_its_instance() {
     use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
     use cadmpeg_ir::products::{NestedOverride, Occurrence, ProductDefinition, Storage};
-    // The root places a subassembly at the identity; the subassembly
-    // places the part at x = 5, which an override of the subassembly
-    // occurrence moves to x = 9.
     let nested = |override_x: Option<f64>| {
         let mut ir = placed_cubes(&[Transform::identity()]);
         let part = ir.model.occurrences[0].prototype.clone();
@@ -407,9 +397,6 @@ fn a_nested_override_places_its_instance() {
     );
 }
 
-/// The bilinear NURBS patch `(x, y) = (2u, v)` on `[0, 1]²` at `z = 0`,
-/// bounded by its four domain edges: a 2 × 1 rectangle whose box is the
-/// conservative control hull.
 pub(super) fn nurbs_rectangle(transform: Option<Transform>) -> CadIr {
     let mut builder = Builder::new();
     let surface = builder.nurbs(
@@ -473,9 +460,6 @@ fn a_nurbs_body_turned_about_its_centroid_disagrees_by_its_box() {
     assert_eq!(comparison(&plain, &plain).verdict(), Verdict::Agree);
 }
 
-/// Forty cubes 100 mm apart along `x` in each document. Only the two
-/// copies of one cube overlap, so the comparison evaluates forty pairs,
-/// not the 3160 pairs of eighty bodies.
 #[test]
 fn disjoint_bodies_evaluate_only_overlapping_pairs() {
     let count = 40;

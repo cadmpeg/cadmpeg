@@ -64,8 +64,6 @@ fn spanning_stops_at_another_scope_and_its_placed_definitions() {
     );
 }
 
-/// Gives the part a child definition, held as `storage` states, with an
-/// embedded leaf definition under it.
 fn add_child_with_leaf(ir: &mut CadIr, storage: Storage) {
     ir.model.product_definitions[0]
         .occurrences

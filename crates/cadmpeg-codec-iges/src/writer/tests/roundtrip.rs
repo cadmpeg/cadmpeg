@@ -5,7 +5,7 @@
 //! [`cadmpeg_ir::diff`] reports as empty against the pre-write document.
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use std::io::Cursor;
@@ -36,10 +36,8 @@ use crate::test_support::test_tabulated_surfaces::{
 };
 use crate::{IgesCodec, IgesVersion};
 
-/// Extension of the committed fixture inputs (matches `golden_tests`).
 const FIXTURE_EXTENSION: &str = "igs";
 
-/// Crate-relative regeneration hint used by the shared harness constructor.
 const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-iges golden";
 
 fn harness() -> Harness {
@@ -61,8 +59,6 @@ fn surface_construction<'a>(ir: &'a CadIr, surface: &SurfaceId) -> Option<&'a Pr
         .find(|construction| construction_owns_surface(ir, construction, surface))
 }
 
-/// Asserts that `decoded` projects every entity and that its neutral model is
-/// valid.
 #[track_caller]
 fn assert_projected_and_valid(decoded: &DecodeResult, version: IgesVersion) {
     assert!(
@@ -83,10 +79,8 @@ fn assert_projected_and_valid(decoded: &DecodeResult, version: IgesVersion) {
     );
 }
 
-/// A construction of one swept kind, with the parameter interval it states.
 struct Swept(Option<[f64; 2]>);
 
-/// A construction as one swept kind, and `None` for every other kind.
 type SweptKind = fn(&ProceduralSurfaceDefinition) -> Option<Swept>;
 
 fn extrusion(definition: &ProceduralSurfaceDefinition) -> Option<Swept> {
@@ -111,8 +105,6 @@ fn revolution(definition: &ProceduralSurfaceDefinition) -> Option<Swept> {
     }
 }
 
-/// The points of the first swept surface of `decoded` that `kind` accepts, at
-/// each `(fraction, v)` of its own parameter interval.
 #[track_caller]
 fn sweep_points(decoded: &DecodeResult, kind: SweptKind, samples: &[(f64, f64)]) -> Vec<Point3> {
     let ir = decoded.ir();
@@ -147,8 +139,6 @@ fn sweep_points(decoded: &DecodeResult, kind: SweptKind, samples: &[(f64, f64)])
         .collect()
 }
 
-/// Asserts that the swept surfaces of `original` and `round_trip` agree within
-/// `tolerance` at each `(fraction, v)`.
 #[track_caller]
 fn assert_sweeps_agree(
     original: &DecodeResult,
@@ -466,14 +456,18 @@ fn semantic_writer_maps_a_normalized_line_generatrix_pcurve_to_source_domain() {
     const EPS_PCURVE_SOURCE_DOMAIN: f64 = 1.0e-12;
     test_ctx!(ctx);
 
-    let original = decode(trimmed_surface_of_revolution_file());
+    let mut original = decode(trimmed_surface_of_revolution_file()).ir().clone();
+    for surface in &mut original.geometry.surfaces {
+        if let SurfaceGeometry::Procedural { cache, .. } = &mut surface.geometry {
+            *cache = None;
+        }
+    }
     let pcurve = original
-        .ir()
         .geometry
         .pcurves
         .first()
         .expect("procedural line generatrix pcurve");
-    let source = super::super::source_pcurve(&ctx, &TopologyIndex::new(original.ir()), pcurve)
+    let source = super::super::source_pcurve(&ctx, &TopologyIndex::new(&original), pcurve)
         .expect("procedural pcurve source-domain mapping");
     let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } = &source.geometry else {
         panic!("expected a NURBS source pcurve");
@@ -481,7 +475,7 @@ fn semantic_writer_maps_a_normalized_line_generatrix_pcurve_to_source_domain() {
     assert!((nurbs.control_points()[0].u - 0.5).abs() < EPS_PCURVE_SOURCE_DOMAIN);
     assert!((nurbs.control_points()[0].v - 0.3).abs() < EPS_PCURVE_SOURCE_DOMAIN);
 
-    let mut source_without_record_bounds = original.ir().clone();
+    let mut source_without_record_bounds = original.clone();
     for procedural in &mut source_without_record_bounds.geometry.procedural_surfaces {
         {
             let replacement: Option<[Option<f64>; 4]> = None;
@@ -679,8 +673,6 @@ fn semantic_writer_writes_a_placed_nurbs_type122_directrix() {
     for version in [IgesVersion::V4_0, IgesVersion::V5_0, IgesVersion::V5_3] {
         let original = decode(placed_tabulated_line_file());
         let (report, produced) = write_at(original.ir(), version);
-        // The Type 128 output has no directrix, so the physically dependent
-        // source directrix has no written parent.
         let withheld = report
             .losses
             .iter()

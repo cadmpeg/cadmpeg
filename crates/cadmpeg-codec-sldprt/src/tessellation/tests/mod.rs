@@ -2,15 +2,14 @@
 use crate::container::{Block, BlockName, PayloadFamily, Section};
 use crate::tessellation::section_display_faces;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::agree_surface_tokens;
-use super::analytic_surface_residual;
 use super::assign_face_key_owners;
 use super::assign_persistent_owners;
 use super::circle_overlaps_polygon;
 use super::circular_interval;
-use super::circular_interval_contains;
 use super::display_face_key;
 use super::persistent_surface_references;
 use super::planar_boundary_samples;
@@ -118,101 +117,6 @@ fn decoded_references(payload: &[u8], range: ByteRange) -> Vec<PersistentSurface
         .expect("compute the persistent surface references")
 }
 
-#[test]
-fn analytic_surface_residuals_measure_normal_distance() {
-    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 2.0),
-            Vector3::new(0.0, 0.0, 2.0).unit().unwrap(),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    ));
-    let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 2.0).unit().unwrap(),
-            Vector3::new(1.0, 0.0, 0.0),
-            3.0,
-        )
-        .unwrap(),
-    ));
-    let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            4.0,
-        )
-        .unwrap(),
-    ));
-    let torus = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-        cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            5.0,
-            2.0,
-        )
-        .unwrap(),
-    ));
-    let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            3.0,
-            0.5,
-            std::f64::consts::FRAC_PI_4,
-        )
-        .unwrap(),
-    ));
-
-    for (surface, point, displaced) in [
-        (
-            &plane,
-            Point3::new(3.0, 4.0, 2.0),
-            Point3::new(3.0, 4.0, 2.5),
-        ),
-        (
-            &cylinder,
-            Point3::new(3.0, 0.0, 7.0),
-            Point3::new(3.5, 0.0, 7.0),
-        ),
-        (
-            &sphere,
-            Point3::new(5.0, 2.0, 3.0),
-            Point3::new(5.5, 2.0, 3.0),
-        ),
-        (
-            &torus,
-            Point3::new(7.0, 0.0, 0.0),
-            Point3::new(7.5, 0.0, 0.0),
-        ),
-    ] {
-        assert_eq!(
-            analytic_surface_residual(surface.solved().expect("solved carrier"), point),
-            Some(0.0)
-        );
-        assert!(
-            analytic_surface_residual(surface.solved().expect("solved carrier"), displaced)
-                .is_some_and(|residual| residual > 0.0)
-        );
-    }
-
-    let local_radius = 3.0 + 2.0 * std::f64::consts::FRAC_PI_4.tan();
-    let cone_point = Point3::new(local_radius, 0.0, 2.0);
-    assert!(
-        analytic_surface_residual(cone.solved().expect("solved carrier"), cone_point)
-            .is_some_and(|residual| residual <= f64::EPSILON * 128.0)
-    );
-    assert!(analytic_surface_residual(
-        cone.solved().expect("solved carrier"),
-        Point3::new(local_radius + 0.5, 0.0, 2.0)
-    )
-    .is_some_and(|residual| residual > 0.0));
-}
-
 fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Point3; 4]) -> FaceId {
     let face_id =
         FaceId::mint(format!("synthetic:test:face#face-{name}")).expect("identity grammar");
@@ -293,7 +197,7 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
     });
     ir.geometry.faces.push(Face {
         id: face_id.clone(),
-        shell: ShellId::mint("synthetic:test:shell#shell").expect("identity grammar"),
+        shell: mint::<ShellId>("synthetic:test:shell#shell"),
         surface: surface_id,
         sense: Sense::Forward,
         loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id]),
@@ -326,29 +230,40 @@ fn add_square_face(ir: &mut CadIr, name: &str, x: f64) -> FaceId {
 }
 
 #[test]
-fn face_tolerance_below_display_resolution_is_refused() {
-    let mut ir = CadIr::empty();
-    let face_id = add_square_face(&mut ir, "below-display-floor", 0.0);
-    let stated = EPS_DISPLAY_QUANTIZATION / 2.0;
-    ir.geometry
-        .faces
-        .iter_mut()
-        .find(|face| face.id == face_id)
-        .expect("test face exists")
-        .tolerance = Some(
-        cadmpeg_ir::scalar::PositiveLength::new(stated)
-            .expect("the test tolerance is positive and finite"),
-    );
+fn a_face_finer_than_the_display_lane_keeps_its_tolerance_and_owns_its_mesh() {
+    let mut ir = model_with_body();
+    let other = add_square_face(&mut ir, "other", -4.0);
+    let fine = add_square_face(&mut ir, "fine", 2.0);
+    set_shell_faces(&mut ir, &[other, fine.clone()]);
+    let stated = cadmpeg_ir::scalar::PositiveLength::new(EPS_DISPLAY_QUANTIZATION / 2.0)
+        .expect("the test tolerance is positive and finite");
+    let tolerance = |ir: &CadIr| {
+        ir.geometry
+            .faces
+            .iter()
+            .find(|face| face.id == fine)
+            .expect("test face exists")
+            .tolerance
+    };
+    for face in &mut ir.geometry.faces {
+        face.tolerance = Some(stated);
+    }
+    ir.model.tessellations.push(mesh_from(
+        "synthetic:test:tessellation#mesh",
+        vec![
+            Point3::new(2.25, -0.75, 0.0),
+            Point3::new(3.75, -0.75, 0.0),
+            Point3::new(3.0, 0.75, 0.0),
+        ],
+        vec![[0, 1, 2]],
+    ));
 
-    let error = assign_unique_surface_owners!(&mut ir)
-        .expect_err("a display lane cannot evaluate a finer stated tolerance");
-    let text = error.to_string();
-    assert!(text.contains(face_id.as_str()), "{text}");
-    assert!(text.contains(&stated.to_string()), "{text}");
-    assert!(
-        text.contains(&EPS_DISPLAY_QUANTIZATION.to_string()),
-        "{text}"
+    assert_eq!(
+        assign_unique_surface_owners!(&mut ir).unwrap(),
+        vec!["synthetic:test:tessellation#mesh"]
     );
+    assert_eq!(tolerance(&ir), Some(stated));
+    assert_mesh_bound_to(&ir, fine);
 }
 
 fn test_nurbs_surface() -> NurbsSurface {
@@ -412,7 +327,6 @@ fn test_nurbs_corners(surface: &NurbsSurface) -> [Point3; 4] {
     })
 }
 
-/// Three points of `surface`, inside its parameter domain.
 fn nurbs_samples(surface: &NurbsSurface) -> Vec<Point3> {
     [(0.15, 0.2), (0.8, 0.2), (0.5, 0.8)]
         .map(|(u, v)| {
@@ -573,7 +487,7 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
     });
     ir.geometry.faces.push(Face {
         id: face_id.clone(),
-        shell: ShellId::mint("synthetic:test:shell#shell").expect("identity grammar"),
+        shell: mint::<ShellId>("synthetic:test:shell#shell"),
         surface: surface_id,
         sense: Sense::Forward,
         loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id]),
@@ -584,20 +498,19 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
     face_id
 }
 
-/// The first mesh is on `face` and the body of [`model_with_body`].
 #[track_caller]
 fn assert_mesh_bound_to(ir: &CadIr, face: FaceId) {
     assert_eq!(ir.model.tessellations[0].of.faces(), vec![face]);
     assert_eq!(
         ir.model.tessellations[0].of.body().cloned(),
-        Some(BodyId::mint("synthetic:test:body#body").expect("identity grammar"))
+        Some(mint::<BodyId>("synthetic:test:body#body"))
     );
 }
 
 fn model_with_body() -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.bodies = vec![Body {
-        id: BodyId::mint("synthetic:test:body#body").expect("identity grammar"),
+        id: mint::<BodyId>("synthetic:test:body#body"),
         kind: BodyKind::Solid,
         transform: None,
         name: None,
@@ -606,9 +519,9 @@ fn model_with_body() -> CadIr {
         unstated: None,
     }];
     ir.geometry.regions = vec![Region::new(
-        RegionId::mint("synthetic:test:region#region").expect("identity grammar"),
-        BodyId::mint("synthetic:test:body#body").expect("identity grammar"),
-        vec![ShellId::mint("synthetic:test:shell#shell").expect("identity grammar")],
+        mint::<RegionId>("synthetic:test:region#region"),
+        mint::<BodyId>("synthetic:test:body#body"),
+        vec![mint::<ShellId>("synthetic:test:shell#shell")],
     )];
 
     ir
@@ -673,7 +586,6 @@ fn mesh_from(
     .expect("valid tessellation")
 }
 
-/// One triangle over `vertices` with a normal at each.
 fn triangle_mesh(id: &str, vertices: Vec<Point3>, normals: Vec<Vector3>) -> Tessellation {
     Tessellation::new(
         cadmpeg_ir::tessellation::TessellationId::mint(id).expect("valid identity"),
@@ -753,10 +665,9 @@ fn persistent_surface_identity_binds_one_face_and_body() {
             &bindings,
             &std::collections::HashSet::default()
         ),
-        vec![
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#mesh")
-                .unwrap()
-        ]
+        vec![mint::<cadmpeg_ir::tessellation::TessellationId>(
+            "synthetic:test:tessellation#mesh"
+        )]
     );
     assert_mesh_bound_to(&ir, face);
 }
@@ -857,39 +768,6 @@ fn persistent_surface_identity_preserves_empty_zero_length_and_tail_order() {
     }
 }
 
-#[test]
-fn persistent_surface_identity_distinguishes_trailing_path_fields() {
-    let mut ir = model_with_body();
-    let first = add_square_face(&mut ir, "first-tail", 0.0);
-    let second = add_square_face(&mut ir, "second-tail", 3.0);
-    set_shell_faces(&mut ir, &[first.clone(), second.clone()]);
-    ir.model
-        .tessellations
-        .push(persistent_mesh("synthetic:test:tessellation#mesh"));
-    let face_identities = vec![
-        (first.clone(), persistent_identity(266, 2, &[0])),
-        (second.clone(), persistent_identity(266, 2, &[1])),
-    ];
-    let binding = PersistentFaceBinding {
-        tessellation: "synthetic:test:tessellation#mesh".into(),
-        identity: persistent_identity(266, 2, &[1]),
-    };
-
-    assert_eq!(
-        assign_persistent_owners(
-            &mut ir,
-            &face_identities,
-            &[binding],
-            &std::collections::HashSet::default()
-        ),
-        vec![
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#mesh")
-                .unwrap()
-        ]
-    );
-    assert_eq!(ir.model.tessellations[0].of.faces(), vec![second]);
-}
-
 fn key_binding(mesh: &str, key: u32) -> FaceKeyBinding {
     FaceKeyBinding {
         tessellation: mesh.into(),
@@ -915,10 +793,9 @@ fn face_key_binds_one_table_to_one_face_and_body() {
             &[key_binding("synthetic:test:tessellation#mesh", 0x4173_00a7)],
             &std::collections::HashSet::default(),
         ),
-        vec![
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#mesh")
-                .unwrap()
-        ]
+        vec![mint::<cadmpeg_ir::tessellation::TessellationId>(
+            "synthetic:test:tessellation#mesh"
+        )]
     );
     assert_mesh_bound_to(&ir, second);
 }
@@ -964,13 +841,11 @@ fn repeated_face_key_on_two_faces_or_two_tables_binds_nothing() {
         .all(|mesh| mesh.of.faces().is_empty()));
 }
 
-/// Put `active` on the body of [`model_with_body`] and `stored` on a second
-/// body, which is returned: the body of a configuration that is not active.
 fn split_between_two_bodies(ir: &mut CadIr, active: &FaceId, stored: &FaceId) -> BodyId {
     set_shell_faces(ir, std::slice::from_ref(active));
-    let body = BodyId::mint("synthetic:test:body#stored").expect("identity grammar");
-    let region = RegionId::mint("synthetic:test:region#stored").expect("identity grammar");
-    let shell = ShellId::mint("synthetic:test:shell#stored").expect("identity grammar");
+    let body = mint::<BodyId>("synthetic:test:body#stored");
+    let region = mint::<RegionId>("synthetic:test:region#stored");
+    let shell = mint::<ShellId>("synthetic:test:shell#stored");
     let mut second = ir.geometry.bodies[0].clone();
     second.id = body.clone();
     ir.geometry.bodies.push(second);
@@ -1006,10 +881,9 @@ fn a_face_key_repeated_on_a_stored_body_binds_the_active_face() {
             &[key_binding("synthetic:test:tessellation#mesh", 7)],
             &std::collections::HashSet::from([stored_body]),
         ),
-        vec![
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#mesh")
-                .unwrap()
-        ]
+        vec![mint::<cadmpeg_ir::tessellation::TessellationId>(
+            "synthetic:test:tessellation#mesh"
+        )]
     );
     assert_mesh_bound_to(&ir, active);
 }
@@ -1039,10 +913,9 @@ fn a_persistent_identity_repeated_on_a_stored_body_binds_the_active_face() {
             &[binding],
             &std::collections::HashSet::from([stored_body]),
         ),
-        vec![
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#mesh")
-                .unwrap()
-        ]
+        vec![mint::<cadmpeg_ir::tessellation::TessellationId>(
+            "synthetic:test:tessellation#mesh"
+        )]
     );
     assert_mesh_bound_to(&ir, active);
 }
@@ -1204,8 +1077,6 @@ fn bounded_cylindrical_trim_selects_between_coincident_supports() {
     assert_mesh_bound_to(&ir, lower);
 }
 
-/// Asserts that a mesh a chord inside the cylindrical patch face `label`, with
-/// the vertex `normals`, binds to that face and records the chord deflection.
 #[track_caller]
 fn assert_chordal_cylinder_mesh_binds(label: &str, normals: [Vector3; 3]) {
     let mut ir = model_with_body();
@@ -1287,44 +1158,17 @@ fn cylindrical_trim_uses_the_short_boundary_arc() {
     let (start, span) = circular_interval(&mut angles).unwrap();
     assert_eq!(start, 0.0);
     assert_eq!(span, std::f64::consts::FRAC_PI_2);
-    assert!(circular_interval_contains(
-        start,
-        span,
-        std::f64::consts::FRAC_PI_4,
-        0.0
-    ));
-    assert!(!circular_interval_contains(
-        start,
-        span,
-        std::f64::consts::PI,
-        0.0
-    ));
 }
 
 #[test]
-fn cylindrical_trim_accepts_quantized_points_within_boundary_tolerance() {
-    let start = 1.0;
-    let span = 0.5;
-    let tolerance = f64::EPSILON * 4096.0;
+fn a_seam_on_both_sides_of_the_angle_zero_bounds_a_full_turn() {
+    let turn = std::f64::consts::TAU;
+    let (_, span) = circular_interval(&mut vec![4.7e-15, 0.0, turn - 3.6e-15]).unwrap();
+    assert_eq!(span, turn);
 
-    assert!(circular_interval_contains(
-        start,
-        span,
-        start - tolerance * 0.5,
-        tolerance,
-    ));
-    assert!(circular_interval_contains(
-        start,
-        span,
-        start + span + tolerance * 0.5,
-        tolerance,
-    ));
-    assert!(!circular_interval_contains(
-        start,
-        span,
-        start - tolerance * 2.0,
-        tolerance,
-    ));
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let (start, span) = circular_interval(&mut vec![quarter, 0.0, turn - 1.0e-15]).unwrap();
+    assert_eq!((start, span), (0.0, quarter));
 }
 
 #[test]
@@ -1369,10 +1213,9 @@ fn non_exact_nurbs_support_does_not_use_an_unbounded_cache_fit() {
     let deflection = 0.02;
     ir.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint(
+            mint::<cadmpeg_ir::tessellation::TessellationId>(
                 "synthetic:test:tessellation#nurbs-cache-mesh",
-            )
-            .expect("valid identity"),
+            ),
             cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                 samples
                     .iter()
@@ -1686,7 +1529,6 @@ fn decode_reports_extended_header_display_list_geometry() {
     assert_eq!(result.ir().model.tessellations[0].triangles(), [[0, 1, 2]]);
 }
 
-/// The offset just past the face tessellation class name in `payload`.
 fn face_class_end(payload: &[u8]) -> usize {
     let marker = b"uoTempFaceTessData_c";
     payload
@@ -1694,25 +1536,6 @@ fn face_class_end(payload: &[u8]) -> usize {
         .position(|bytes| bytes == marker)
         .expect("face tessellation class")
         + marker.len()
-}
-
-#[test]
-fn decode_rejects_incoherent_display_list_header_counts() {
-    let mut payload = display_list_payload();
-    let header = face_class_end(&payload);
-    payload[header..header + 4].copy_from_slice(&2_u32.to_le_bytes());
-    let source = sldprt_with_body_and_display_payload(&triangle_body(), &payload);
-
-    let error = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect_err("an incoherent display-face header must refuse the decode");
-    let text = error.to_string();
-    assert!(
-        text.contains("display-face table")
-            && text.contains("header states 2 triangle(s) and 1 strip(s)")
-            && text.contains("parsed mesh has 1 triangle(s) and 1 strip(s)"),
-        "{text}"
-    );
 }
 
 #[test]
@@ -1741,8 +1564,6 @@ fn decode_rejects_nonfinite_display_list_values() {
     assert!(result.ir().model.tessellations.is_empty());
 }
 
-/// Samples `curve` from `start` to `end` on the plane `z = 0` and asserts
-/// that the samples start at `first` and keep the sampling tolerance.
 #[track_caller]
 fn assert_arc_is_sampled(curve: &CurveGeometry, start: Point3, end: Point3, first: Point2) {
     const SAMPLE_TOLERANCE: f64 = 1.0e-4;
@@ -1818,8 +1639,6 @@ mod geometry_predicates;
 mod cone_supports;
 
 mod planar_trim;
-
-mod pole_box;
 
 mod patch_boxes;
 

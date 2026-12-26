@@ -3,19 +3,22 @@
 
 use super::attributes::unknown_record_id;
 use super::dense::{
-    u32_to_usize, IdCache, ReachableBits, RecordKind, RecordTableView, NONE_POS, R_EMITTED_ATTR,
+    u32_to_usize, IdCache, ReachableBits, RecordKind, RecordTableView, R_EMITTED_ATTR,
     R_EMITTED_ENTITY, R_EMITTED_PROC_CURVE, R_EMITTED_PROC_SURF, R_EMITTED_UNKNOWN, R_RANGED_EDGE,
 };
-use super::geometry::is_edge_record;
-use super::{id, AsmBrep, Carriers};
+use super::{AsmBrep, Carriers};
 use crate::ids::{brep_id, IdFormat};
 use crate::sab::Record;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{AttributeId, Identity, ProceduralCurveId, ProceduralSurfaceId};
+use cadmpeg_ir::StreamName;
 
 use super::{FastMap, FastSet};
+use cadmpeg_core::parallelism::Schedule;
 
 /// Provenance tag for a source record or a synthetic procedural entity.
 #[derive(Debug)]
@@ -61,38 +64,203 @@ pub struct AnnotationRecord {
     pub derived_fields: Vec<&'static str>,
 }
 
-fn kind_bit(kind: RecordKind) -> Option<u32> {
-    let shift = match kind {
-        RecordKind::Body => 0,
-        RecordKind::RegionOrLump => 1,
-        RecordKind::Shell => 2,
-        RecordKind::Subshell => 3,
-        RecordKind::Wire => 4,
-        RecordKind::Face => 5,
-        RecordKind::Loop => 6,
-        RecordKind::Coedge => 7,
-        RecordKind::TCoedge => 8,
-        RecordKind::Edge => 9,
-        RecordKind::TEdge => 10,
-        RecordKind::Vertex => 11,
-        RecordKind::TVertex => 12,
-        RecordKind::Point => 13,
-        RecordKind::Plane => 14,
-        RecordKind::Cone => 15,
-        RecordKind::Sphere => 16,
-        RecordKind::Torus => 17,
-        RecordKind::Straight => 18,
-        RecordKind::Ellipse => 19,
-        RecordKind::DegenerateCurve => 20,
-        RecordKind::Spline => 21,
-        RecordKind::Intcurve => 22,
-        RecordKind::Pcurve => 23,
-        RecordKind::MeshSurface => 24,
-        RecordKind::AsmHeader => 25,
-        RecordKind::Transform => 26,
-        RecordKind::Other => return None,
+const ANNOTATE_SORT_THRESHOLD: usize = 4_096;
+const ANNOTATE_PARALLEL_SORT_THRESHOLD: usize = 16_384;
+
+#[inline]
+fn common_prefix_len(a: &[u8], b: &[u8]) -> usize {
+    a.iter().zip(b).take_while(|(x, y)| x == y).count()
+}
+
+fn slice_lcp(entries: &[(&AnnotationRecord, usize)]) -> usize {
+    let Some((first, _)) = entries.first() else {
+        return 0;
     };
-    Some(1_u32 << shift)
+    let mut prefix = first.id.as_str().as_bytes();
+    for (record, _) in &entries[1..] {
+        let len = common_prefix_len(prefix, record.id.as_str().as_bytes());
+        prefix = &prefix[..len];
+        if prefix.is_empty() {
+            break;
+        }
+    }
+    prefix.len()
+}
+
+fn merge_lcp_runs<'a>(
+    left: &[(&'a AnnotationRecord, usize)],
+    right: &[(&'a AnnotationRecord, usize)],
+) -> Vec<(&'a AnnotationRecord, usize)> {
+    let (Some(&(l_first, _)), Some(&(l_last, _))) = (left.first(), left.last()) else {
+        return right.to_vec();
+    };
+    let (Some(&(r_first, _)), Some(&(r_last, _))) = (right.first(), right.last()) else {
+        return left.to_vec();
+    };
+    let lcp = common_prefix_len(
+        l_first.id.as_str().as_bytes(),
+        l_last.id.as_str().as_bytes(),
+    );
+    let lcp = common_prefix_len(
+        &l_first.id.as_str().as_bytes()[..lcp],
+        r_first.id.as_str().as_bytes(),
+    );
+    let lcp = common_prefix_len(
+        &l_first.id.as_str().as_bytes()[..lcp],
+        r_last.id.as_str().as_bytes(),
+    );
+    let mut out = Vec::with_capacity(left.len() + right.len());
+    let (mut li, mut ri) = (0_usize, 0_usize);
+    while li < left.len() && ri < right.len() {
+        let l = left[li];
+        let r = right[ri];
+        let cmp = l.0.id.as_str().as_bytes()[lcp..]
+            .cmp(&r.0.id.as_str().as_bytes()[lcp..])
+            .then_with(|| l.1.cmp(&r.1));
+        if cmp.is_le() {
+            out.push(l);
+            li += 1;
+        } else {
+            out.push(r);
+            ri += 1;
+        }
+    }
+    out.extend_from_slice(&left[li..]);
+    out.extend_from_slice(&right[ri..]);
+    out
+}
+
+fn sort_records_lcp<'a>(entries: &mut Vec<(&'a AnnotationRecord, usize)>, workers: usize) {
+    if workers <= 1 || entries.len() < ANNOTATE_PARALLEL_SORT_THRESHOLD {
+        let lcp = slice_lcp(entries);
+        entries.sort_unstable_by(|a, b| {
+            a.0.id.as_str().as_bytes()[lcp..]
+                .cmp(&b.0.id.as_str().as_bytes()[lcp..])
+                .then_with(|| a.1.cmp(&b.1))
+        });
+        return;
+    }
+    let chunk_count = workers.min(entries.len() / 2_048).max(1);
+    let chunk_len = entries.len().div_ceil(chunk_count);
+    let schedule = Schedule::at_once(workers);
+    let chunks: Vec<&mut [(&'a AnnotationRecord, usize)]> = entries.chunks_mut(chunk_len).collect();
+    let mut runs = schedule.map_owned(chunks, |chunk: &mut [(&'a AnnotationRecord, usize)]| {
+        let lcp = slice_lcp(chunk);
+        chunk.sort_unstable_by(|a, b| {
+            a.0.id.as_str().as_bytes()[lcp..]
+                .cmp(&b.0.id.as_str().as_bytes()[lcp..])
+                .then_with(|| a.1.cmp(&b.1))
+        });
+        chunk.to_vec()
+    });
+    while runs.len() > 1 {
+        let odd = if runs.len() % 2 == 1 {
+            runs.pop()
+        } else {
+            None
+        };
+        let mut pairs = Vec::with_capacity(runs.len() / 2);
+        let mut rest = runs.into_iter();
+        while let (Some(left), Some(right)) = (rest.next(), rest.next()) {
+            pairs.push((left, right));
+        }
+        runs = schedule.map_owned(pairs, |(left, right)| merge_lcp_runs(&left, &right));
+        runs.extend(odd);
+    }
+    *entries = runs.pop().unwrap_or_default();
+}
+
+/// Adds `records` to `annotations`, each under the document stream name that
+/// `stream_name` gives to its kernel stream.
+///
+/// # Errors
+///
+/// The refusal of a derived field.
+pub fn annotate<'a>(
+    annotations: &mut AnnotationBuilder,
+    records: impl IntoIterator<Item = &'a AnnotationRecord>,
+    stream_name: impl Fn(&str) -> StreamName,
+) -> Result<(), CodecError> {
+    let iter = records.into_iter();
+    let (lower, upper) = iter.size_hint();
+    if upper.is_some_and(|max| max < ANNOTATE_SORT_THRESHOLD) {
+        return annotate_direct(annotations, iter, stream_name);
+    }
+    let mut entries: Vec<(&'a AnnotationRecord, usize)> = Vec::with_capacity(lower);
+    for (pos, record) in iter.enumerate() {
+        entries.push((record, pos));
+    }
+    if entries.len() < ANNOTATE_SORT_THRESHOLD {
+        return annotate_direct(
+            annotations,
+            entries.into_iter().map(|(record, _)| record),
+            stream_name,
+        );
+    }
+    annotate_sorted_with_workers(
+        annotations,
+        entries,
+        stream_name,
+        cadmpeg_core::parallelism(),
+    )
+}
+
+fn annotate_direct<'a>(
+    annotations: &mut AnnotationBuilder,
+    records: impl IntoIterator<Item = &'a AnnotationRecord>,
+    stream_name: impl Fn(&str) -> StreamName,
+) -> Result<(), CodecError> {
+    let mut last: Option<(&str, StreamHandle)> = None;
+    for record in records {
+        let stream = match &last {
+            Some((name, handle)) if *name == record.stream => handle,
+            _ => {
+                let handle = StreamHandle::new(stream_name(&record.stream));
+                &last.insert((&record.stream, handle)).1
+            }
+        };
+        annotations.note(&record.id, stream, record.offset, Some(record.tag.as_str()));
+        for field in &record.derived_fields {
+            annotations.derived(&record.id, field)?;
+        }
+    }
+    Ok(())
+}
+
+fn annotate_sorted_with_workers<'a>(
+    annotations: &mut AnnotationBuilder,
+    mut entries: Vec<(&'a AnnotationRecord, usize)>,
+    stream_name: impl Fn(&str) -> StreamName,
+    workers: usize,
+) -> Result<(), CodecError> {
+    sort_records_lcp(&mut entries, workers);
+    let mut streams: FastMap<&'a str, StreamHandle> = FastMap::default();
+    let mut idx = 0_usize;
+    while idx < entries.len() {
+        let id = entries[idx].0.id.as_str();
+        let mut end = idx + 1;
+        while end < entries.len() && entries[end].0.id.as_str() == id {
+            end += 1;
+        }
+        // Last occurrence wins for provenance note; derived fields union across all occurrences.
+        let last_record = entries[end - 1].0;
+        let stream = streams
+            .entry(last_record.stream.as_str())
+            .or_insert_with(|| StreamHandle::new(stream_name(&last_record.stream)));
+        annotations.note(
+            &last_record.id,
+            stream,
+            last_record.offset,
+            Some(last_record.tag.as_str()),
+        );
+        for &(record, _) in &entries[idx..end] {
+            for field in &record.derived_fields {
+                annotations.derived(&record.id, field)?;
+            }
+        }
+        idx = end;
+    }
+    Ok(())
 }
 
 pub(super) struct AnnotationDenseInputs<'a> {
@@ -102,6 +270,100 @@ pub(super) struct AnnotationDenseInputs<'a> {
     pub(super) carrier_out_idx: &'a [u32],
     pub(super) stream: &'a str,
     pub(super) format: IdFormat,
+}
+
+fn derived_carrier_fields(
+    kind: RecordKind,
+    out: &AsmBrep,
+    carrier_idx: u32,
+) -> &'static [&'static str] {
+    let carrier_idx = u32_to_usize(carrier_idx);
+    match kind {
+        RecordKind::Plane | RecordKind::Cone | RecordKind::Sphere | RecordKind::Torus => {
+            let Some(SurfaceGeometry::Solved(surface)) = out
+                .surfaces
+                .get(carrier_idx)
+                .map(|surface| &surface.geometry)
+            else {
+                return &[];
+            };
+            match (kind, surface) {
+                (RecordKind::Plane, SolvedSurfaceGeometry::Plane(_)) => {
+                    &["geometry.value.normal", "geometry.value.u_axis"]
+                }
+                (
+                    RecordKind::Cone,
+                    SolvedSurfaceGeometry::Cone(_) | SolvedSurfaceGeometry::Cylinder(_),
+                )
+                | (RecordKind::Sphere, SolvedSurfaceGeometry::Sphere(_))
+                | (RecordKind::Torus, SolvedSurfaceGeometry::Torus(_)) => {
+                    &["geometry.value.axis", "geometry.value.ref_direction"]
+                }
+                _ => &[],
+            }
+        }
+        RecordKind::Straight | RecordKind::Ellipse => {
+            let Some(CurveGeometry::Solved(curve)) =
+                out.curves.get(carrier_idx).map(|curve| &curve.geometry)
+            else {
+                return &[];
+            };
+            match (kind, curve) {
+                (RecordKind::Straight, SolvedCurveGeometry::Line(_)) => {
+                    &["geometry.value.direction"]
+                }
+                (RecordKind::Ellipse, SolvedCurveGeometry::Circle(_)) => {
+                    &["geometry.value.axis", "geometry.value.ref_direction"]
+                }
+                (RecordKind::Ellipse, SolvedCurveGeometry::Ellipse(_)) => {
+                    &["geometry.value.axis", "geometry.value.major_direction"]
+                }
+                _ => &[],
+            }
+        }
+        _ => &[],
+    }
+}
+
+struct Rows<'a, 'ctx> {
+    ctx: &'a cadmpeg_core::decode::DecodeContext<'ctx>,
+    stream: &'a str,
+}
+
+impl Rows<'_, '_> {
+    fn row(
+        &self,
+        record: &Record,
+        id: Identity,
+        tag: AnnotationTag,
+        derived_fields: Vec<&'static str>,
+    ) -> Result<AnnotationRecord, cadmpeg_core::CodecError> {
+        self.ctx.retain_bytes(
+            cadmpeg_core::decode::u64_from_index(self.stream.len()),
+            "ASM annotation stream",
+        )?;
+        Ok(AnnotationRecord {
+            id,
+            stream: self.stream.to_owned(),
+            offset: cadmpeg_core::decode::u64_from_index(record.offset),
+            tag,
+            derived_fields,
+        })
+    }
+
+    fn source_row(
+        &self,
+        record: &Record,
+        id: Identity,
+        derived_fields: Vec<&'static str>,
+    ) -> Result<AnnotationRecord, cadmpeg_core::CodecError> {
+        self.row(
+            record,
+            id,
+            AnnotationTag::Record(record.name.clone()),
+            derived_fields,
+        )
+    }
 }
 
 pub(super) fn emit_annotation_records_dense<const DERIVED_ONLY: bool>(
@@ -119,188 +381,72 @@ pub(super) fn emit_annotation_records_dense<const DERIVED_ONLY: bool>(
         stream,
         format,
     } = *inputs;
-    if view.has_duplicates {
-        let mut by_index = FastMap::with_capacity_and_hasher(
-            records.len(),
-            cadmpeg_ir::index::FastBuildHasher::default(),
-        );
-        for (pos, raw) in records.iter().enumerate() {
-            by_index.insert(view.indices[pos], raw.as_ref());
-        }
-        return emit_annotation_records::<DERIVED_ONLY>(
-            ctx, out, records, &by_index, carriers, stream, format,
-        );
-    }
-
-    let stream_copy = || -> Result<String, cadmpeg_core::CodecError> {
-        ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(stream.len()),
-            "ASM annotation stream",
-        )?;
-        Ok(stream.to_owned())
-    };
-    let mut checked_kinds = 0_u32;
-    let mut unknown_heads = FastSet::default();
+    let rows = Rows { ctx, stream };
+    let mut checked_heads = FastSet::default();
     for (pos, raw) in records.iter().enumerate() {
         let record = raw.as_ref();
-        let index = view.indices[pos];
         let kind = view.kinds[pos];
-        if let Some(bit) = kind_bit(kind) {
-            if (checked_kinds & bit) == 0 {
-                unknown_record_id(record, format)?;
-                checked_kinds |= bit;
-            }
-        } else {
-            let head = record.head();
-            if !unknown_heads.contains(head) {
-                unknown_record_id(record, format)?;
-                unknown_heads.insert(head);
-            }
+        if kind == RecordKind::Other && !checked_heads.contains(record.head()) {
+            unknown_record_id(record, format)?;
+            checked_heads.insert(record.head());
         }
 
-        let bits = reach.bits(pos);
+        let canon = view.canon_pos(pos);
+        let bits = reach.bits(canon);
         if DERIVED_ONLY || (bits & R_EMITTED_ENTITY) != 0 {
-            let mut derived_fields = Vec::new();
-            let carrier_idx = carrier_out_idx[pos];
-            match kind {
-                RecordKind::Plane if carrier_idx != NONE_POS => {
-                    if let Some(surface) = out.surfaces.get(u32_to_usize(carrier_idx)) {
-                        if matches!(
-                            surface.geometry,
-                            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
-                        ) {
-                            derived_fields
-                                .extend(["geometry.value.normal", "geometry.value.u_axis"]);
-                        }
-                    }
-                }
-                RecordKind::Cone if carrier_idx != NONE_POS => {
-                    if let Some(surface) = out.surfaces.get(u32_to_usize(carrier_idx)) {
-                        if matches!(
-                            surface.geometry,
-                            SurfaceGeometry::Solved(
-                                SolvedSurfaceGeometry::Cone(_) | SolvedSurfaceGeometry::Cylinder(_)
-                            )
-                        ) {
-                            derived_fields
-                                .extend(["geometry.value.axis", "geometry.value.ref_direction"]);
-                        }
-                    }
-                }
-                RecordKind::Sphere if carrier_idx != NONE_POS => {
-                    if let Some(surface) = out.surfaces.get(u32_to_usize(carrier_idx)) {
-                        if matches!(
-                            surface.geometry,
-                            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_))
-                        ) {
-                            derived_fields
-                                .extend(["geometry.value.axis", "geometry.value.ref_direction"]);
-                        }
-                    }
-                }
-                RecordKind::Torus if carrier_idx != NONE_POS => {
-                    if let Some(surface) = out.surfaces.get(u32_to_usize(carrier_idx)) {
-                        if matches!(
-                            surface.geometry,
-                            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_))
-                        ) {
-                            derived_fields
-                                .extend(["geometry.value.axis", "geometry.value.ref_direction"]);
-                        }
-                    }
-                }
-                RecordKind::Straight if carrier_idx != NONE_POS => {
-                    if let Some(curve) = out.curves.get(u32_to_usize(carrier_idx)) {
-                        if matches!(
-                            curve.geometry,
-                            CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
-                        ) {
-                            derived_fields.push("geometry.value.direction");
-                        }
-                    }
-                }
-                RecordKind::Ellipse if carrier_idx != NONE_POS => {
-                    if let Some(curve) = out.curves.get(u32_to_usize(carrier_idx)) {
-                        match curve.geometry {
-                            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_)) => {
-                                derived_fields.extend([
-                                    "geometry.value.axis",
-                                    "geometry.value.ref_direction",
-                                ]);
-                            }
-                            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(_)) => {
-                                derived_fields.extend([
-                                    "geometry.value.axis",
-                                    "geometry.value.major_direction",
-                                ]);
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                _ => {}
-            }
-            if kind.is_edge() && (bits & R_RANGED_EDGE) != 0 {
-                if let Some(c_pos) = view.ref_at(pos, record, 8).and_then(|c| view.pos_of(c)) {
-                    if view.kinds[c_pos] == RecordKind::Ellipse {
-                        derived_fields.push("carrier.param_range");
-                    }
-                }
+            let mut derived_fields =
+                derived_carrier_fields(kind, out, carrier_out_idx[canon]).to_vec();
+            if kind.is_edge()
+                && (bits & R_RANGED_EDGE) != 0
+                && view
+                    .ref_at(pos, record, 8)
+                    .and_then(|curve| view.pos_of(curve))
+                    .is_some_and(|curve| view.kinds[curve] == RecordKind::Ellipse)
+            {
+                derived_fields.push("carrier.param_range");
             }
             if !DERIVED_ONLY || !derived_fields.is_empty() {
-                out.annotation_records.push(AnnotationRecord {
-                    id: id_cache.for_pos(pos, index),
-                    stream: stream_copy()?,
-                    offset: cadmpeg_core::decode::u64_from_index(record.offset),
-                    tag: AnnotationTag::Record(record.name.clone()),
-                    derived_fields,
-                });
+                let id = id_cache.for_pos(canon, view.indices[pos]);
+                out.annotation_records
+                    .push(rows.source_row(record, id, derived_fields)?);
             }
         }
         if DERIVED_ONLY {
             continue;
         }
         if (bits & R_EMITTED_ATTR) != 0 {
-            out.annotation_records.push(AnnotationRecord {
-                id: brep_id!(format, AttributeId, "attribute", record.index).into(),
-                stream: stream_copy()?,
-                offset: cadmpeg_core::decode::u64_from_index(record.offset),
-                tag: AnnotationTag::Record(record.name.clone()),
-                derived_fields: Vec::new(),
-            });
+            let id = brep_id!(format, AttributeId, "attribute", record.index).into();
+            out.annotation_records
+                .push(rows.source_row(record, id, Vec::new())?);
         }
         if (bits & R_EMITTED_UNKNOWN) != 0 {
-            out.annotation_records.push(AnnotationRecord {
-                id: unknown_record_id(record, format)?.into(),
-                stream: stream_copy()?,
-                offset: cadmpeg_core::decode::u64_from_index(record.offset),
-                tag: AnnotationTag::Record(record.name.clone()),
-                derived_fields: Vec::new(),
-            });
+            let id = unknown_record_id(record, format)?.into();
+            out.annotation_records
+                .push(rows.source_row(record, id, Vec::new())?);
         }
         if (bits & R_EMITTED_PROC_SURF) != 0 {
-            out.annotation_records.push(AnnotationRecord {
-                id: brep_id!(
-                    format,
-                    ProceduralSurfaceId,
-                    "procedural_surface",
-                    record.index
-                )
-                .into(),
-                stream: stream_copy()?,
-                offset: cadmpeg_core::decode::u64_from_index(record.offset),
-                tag: AnnotationTag::ProceduralSurface,
-                derived_fields: Vec::new(),
-            });
+            let id = brep_id!(
+                format,
+                ProceduralSurfaceId,
+                "procedural_surface",
+                record.index
+            )
+            .into();
+            out.annotation_records.push(rows.row(
+                record,
+                id,
+                AnnotationTag::ProceduralSurface,
+                Vec::new(),
+            )?);
         }
         if (bits & R_EMITTED_PROC_CURVE) != 0 {
-            out.annotation_records.push(AnnotationRecord {
-                id: brep_id!(format, ProceduralCurveId, "procedural_curve", record.index).into(),
-                stream: stream_copy()?,
-                offset: cadmpeg_core::decode::u64_from_index(record.offset),
-                tag: AnnotationTag::ProceduralCurve,
-                derived_fields: Vec::new(),
-            });
+            let id = brep_id!(format, ProceduralCurveId, "procedural_curve", record.index).into();
+            out.annotation_records.push(rows.row(
+                record,
+                id,
+                AnnotationTag::ProceduralCurve,
+                Vec::new(),
+            )?);
         }
     }
     if DERIVED_ONLY {
@@ -325,486 +471,36 @@ pub(super) fn emit_annotation_records_dense<const DERIVED_ONLY: bool>(
                     "synthetic entity {entity_id} source record {index} is missing"
                 ))
             })?;
-        out.annotation_records.push(AnnotationRecord {
-            id: entity_id.clone(),
-            stream: stream_copy()?,
-            offset: cadmpeg_core::decode::u64_from_index(record.offset),
-            tag,
-            derived_fields: Vec::new(),
-        });
+        out.annotation_records
+            .push(rows.row(record, entity_id.clone(), tag, Vec::new())?);
     }
     Ok(())
 }
 
-/// Keeps, in the order that [`emit_annotation_records_dense`] builds them,
-/// only the annotation records whose id names an unknown record of `out`.
 pub(super) fn emit_unknown_annotation_records_dense(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
     inputs: &AnnotationDenseInputs<'_>,
-    id_cache: &mut IdCache,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let AnnotationDenseInputs {
         view,
-        carriers,
+        reach,
         stream,
         format,
         ..
     } = *inputs;
-    let lookup = |idx| view.pos_of(idx).map(|pos| records[pos].as_ref());
-    let sources = if view.has_duplicates {
-        None
-    } else {
-        unknown_sources(out, lookup, carriers, format)
-    };
-    let Some(sources) = sources else {
-        let built = out.annotation_records.len();
-        emit_annotation_records_dense::<false>(ctx, out, records, inputs, id_cache)?;
-        let unknowns = out
-            .unknowns
-            .iter()
-            .map(|unknown| unknown.id().as_str())
-            .collect::<FastSet<_>>();
-        let mut position = 0;
-        out.annotation_records.retain(|annotation| {
-            position += 1;
-            position <= built || unknowns.contains(annotation.id.as_str())
-        });
-        return Ok(());
-    };
+    let rows = Rows { ctx, stream };
     for (pos, raw) in records.iter().enumerate() {
-        if !sources.contains(&view.indices[pos]) {
+        if (reach.bits(view.canon_pos(pos)) & R_EMITTED_UNKNOWN) == 0 {
             continue;
         }
         let record = raw.as_ref();
-        ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(stream.len()),
-            "ASM annotation stream",
-        )?;
-        out.annotation_records.push(AnnotationRecord {
-            id: unknown_record_id(record, format)?.into(),
-            stream: stream.to_owned(),
-            offset: cadmpeg_core::decode::u64_from_index(record.offset),
-            tag: AnnotationTag::Record(record.name.clone()),
-            derived_fields: Vec::new(),
-        });
+        let id = unknown_record_id(record, format)?.into();
+        out.annotation_records
+            .push(rows.source_row(record, id, Vec::new())?);
     }
     Ok(())
-}
-
-/// Emit annotation records mapping every emitted entity, attribute, unknown,
-/// and synthetic procedural id back to its source record offset.
-pub(super) fn emit_annotation_records<const DERIVED_ONLY: bool>(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    out: &mut AsmBrep,
-    records: &[impl AsRef<Record>],
-    by_index: &FastMap<i64, &Record>,
-    carriers: &Carriers,
-    stream: &str,
-    format: IdFormat,
-) -> Result<(), cadmpeg_core::CodecError> {
-    // Each record copies the stream name, so each copy is charged.
-    let stream_copy = || -> Result<String, cadmpeg_core::CodecError> {
-        ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(stream.len()),
-            "ASM annotation stream",
-        )?;
-        Ok(stream.to_owned())
-    };
-    let prefixes = IdPrefixes::new(format)
-        .ok_or_else(|| cadmpeg_core::CodecError::malformed("an ASM id names no record index"))?;
-    // The graph's ids, read as the record indices they name: every id a
-    // record mints is its kind's prefix and the record's index.
-    let entity_index = |entity_id: &str| prefixes.entity.index(entity_id);
-    let curve_geometries = out
-        .curves
-        .iter()
-        .filter_map(|curve| Some((entity_index(curve.id.as_str())?, &curve.geometry)))
-        .collect::<FastMap<_, _>>();
-    let surface_geometries = out
-        .surfaces
-        .iter()
-        .filter_map(|surface| Some((entity_index(surface.id.as_str())?, &surface.geometry)))
-        .collect::<FastMap<_, _>>();
-    let ranged_edges = out
-        .edges
-        .iter()
-        .filter(|edge| edge.param_range().is_some())
-        .filter_map(|edge| entity_index(edge.id.as_str()))
-        .collect::<FastSet<_>>();
-    let emitted = if DERIVED_ONLY {
-        FastSet::default()
-    } else {
-        out.bodies
-            .iter()
-            .map(|entity| entity.id.as_str())
-            .chain(out.regions.iter().map(|entity| entity.id.as_str()))
-            .chain(out.shells.iter().map(|entity| entity.id.as_str()))
-            .chain(out.faces.iter().map(|entity| entity.id.as_str()))
-            .chain(out.loops.iter().map(|entity| entity.id.as_str()))
-            .chain(out.coedges.iter().map(|entity| entity.id.as_str()))
-            .chain(out.edges.iter().map(|entity| entity.id.as_str()))
-            .chain(out.vertices.iter().map(|entity| entity.id.as_str()))
-            .chain(out.points.iter().map(|entity| entity.id.as_str()))
-            .chain(out.surfaces.iter().map(|entity| entity.id.as_str()))
-            .chain(out.curves.iter().map(|entity| entity.id.as_str()))
-            .chain(out.pcurves.iter().map(|entity| entity.id.as_str()))
-            .filter_map(entity_index)
-            .collect::<FastSet<_>>()
-    };
-    let attributes = if DERIVED_ONLY {
-        FastSet::default()
-    } else {
-        out.attributes
-            .iter()
-            .filter_map(|attribute| prefixes.attribute.index(attribute.id.as_str()))
-            .collect::<FastSet<_>>()
-    };
-    let unknowns = if DERIVED_ONLY {
-        FastSet::default()
-    } else {
-        out.unknowns
-            .iter()
-            .filter_map(|unknown| prefixes.unknown(unknown.id().as_str()))
-            .collect::<FastSet<_>>()
-    };
-    let procedural = if DERIVED_ONLY {
-        FastSet::default()
-    } else {
-        out.procedural_surfaces
-            .iter()
-            .map(|(_, entity)| entity.id.as_str())
-            .chain(
-                out.procedural_curves
-                    .iter()
-                    .map(|(_, entity)| entity.id.as_str()),
-            )
-            .filter_map(|procedural_id| prefixes.procedural(procedural_id))
-            .collect::<FastSet<_>>()
-    };
-    // A head names an identity component for every index once it does for
-    // one, so each head mints its unknown id once before it is trusted.
-    let mut unknown_heads = FastSet::default();
-    for record in records.iter().map(AsRef::as_ref) {
-        let index = i64::try_from(record.index).map_err(|_| {
-            cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
-        })?;
-        let head = record.head();
-        if !unknown_heads.contains(head) {
-            unknown_record_id(record, format)?;
-            unknown_heads.insert(head);
-        }
-        if DERIVED_ONLY || emitted.contains(&index) {
-            let mut derived_fields = Vec::new();
-            match record.head() {
-                "plane"
-                    if matches!(
-                        surface_geometries.get(&index),
-                        Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)))
-                    ) =>
-                {
-                    derived_fields.extend(["geometry.value.normal", "geometry.value.u_axis"]);
-                }
-                "cone"
-                    if matches!(
-                        surface_geometries.get(&index),
-                        Some(SurfaceGeometry::Solved(
-                            SolvedSurfaceGeometry::Cone(_) | SolvedSurfaceGeometry::Cylinder(_)
-                        ))
-                    ) =>
-                {
-                    derived_fields.extend(["geometry.value.axis", "geometry.value.ref_direction"]);
-                }
-                "sphere"
-                    if matches!(
-                        surface_geometries.get(&index),
-                        Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)))
-                    ) =>
-                {
-                    derived_fields.extend(["geometry.value.axis", "geometry.value.ref_direction"]);
-                }
-                "torus"
-                    if matches!(
-                        surface_geometries.get(&index),
-                        Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)))
-                    ) =>
-                {
-                    derived_fields.extend(["geometry.value.axis", "geometry.value.ref_direction"]);
-                }
-                "straight"
-                    if matches!(
-                        curve_geometries.get(&index),
-                        Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(_)))
-                    ) =>
-                {
-                    derived_fields.push("geometry.value.direction");
-                }
-                "ellipse" => match curve_geometries.get(&index) {
-                    Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))) => {
-                        derived_fields
-                            .extend(["geometry.value.axis", "geometry.value.ref_direction"]);
-                    }
-                    Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(_))) => {
-                        derived_fields
-                            .extend(["geometry.value.axis", "geometry.value.major_direction"]);
-                    }
-                    _ => {}
-                },
-                _ => {}
-            }
-            if is_edge_record(record) && ranged_edges.contains(&index) {
-                if let Some(curve) = record
-                    .ref_at(8)
-                    .and_then(|reference| by_index.get(&reference))
-                {
-                    if curve.head() == "ellipse" {
-                        derived_fields.push("carrier.param_range");
-                    }
-                }
-            }
-
-            if DERIVED_ONLY && derived_fields.is_empty() {
-                continue;
-            }
-            out.annotation_records.push(AnnotationRecord {
-                id: id(format, index),
-                stream: stream_copy()?,
-                offset: cadmpeg_core::decode::u64_from_index(record.offset),
-                tag: AnnotationTag::Record(record.name.clone()),
-                derived_fields,
-            });
-        }
-        if DERIVED_ONLY {
-            continue;
-        }
-        if attributes.contains(&index) {
-            out.annotation_records.push(AnnotationRecord {
-                id: brep_id!(format, AttributeId, "attribute", record.index).into(),
-                stream: stream_copy()?,
-                offset: cadmpeg_core::decode::u64_from_index(record.offset),
-                tag: AnnotationTag::Record(record.name.clone()),
-                derived_fields: Vec::new(),
-            });
-        }
-        if unknowns.contains(&(unknown_kind(head), index)) {
-            out.annotation_records.push(AnnotationRecord {
-                id: unknown_record_id(record, format)?.into(),
-                stream: stream_copy()?,
-                offset: cadmpeg_core::decode::u64_from_index(record.offset),
-                tag: AnnotationTag::Record(record.name.clone()),
-                derived_fields: Vec::new(),
-            });
-        }
-        if procedural.contains(&(AnnotationKind::ProceduralSurface, index)) {
-            out.annotation_records.push(AnnotationRecord {
-                id: brep_id!(
-                    format,
-                    ProceduralSurfaceId,
-                    "procedural_surface",
-                    record.index
-                )
-                .into(),
-                stream: stream_copy()?,
-                offset: cadmpeg_core::decode::u64_from_index(record.offset),
-                tag: AnnotationTag::ProceduralSurface,
-                derived_fields: Vec::new(),
-            });
-        }
-        if procedural.contains(&(AnnotationKind::ProceduralCurve, index)) {
-            out.annotation_records.push(AnnotationRecord {
-                id: brep_id!(format, ProceduralCurveId, "procedural_curve", record.index).into(),
-                stream: stream_copy()?,
-                offset: cadmpeg_core::decode::u64_from_index(record.offset),
-                tag: AnnotationTag::ProceduralCurve,
-                derived_fields: Vec::new(),
-            });
-        }
-    }
-    if DERIVED_ONLY {
-        return Ok(());
-    }
-    for (index, entity_id, tag) in carriers
-        .procedural_support_sources
-        .iter()
-        .map(|(index, id)| (index, id.as_ref(), AnnotationTag::ProceduralSupport))
-        .chain(
-            carriers
-                .procedural_curve_child_sources
-                .iter()
-                .map(|(index, id)| (index, id.as_ref(), AnnotationTag::ProceduralCurveChild)),
-        )
-    {
-        let record = by_index.get(index).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed(format_args!(
-                "synthetic entity {entity_id} source record {index} is missing"
-            ))
-        })?;
-
-        out.annotation_records.push(AnnotationRecord {
-            id: entity_id.clone(),
-            stream: stream_copy()?,
-            offset: cadmpeg_core::decode::u64_from_index(record.offset),
-            tag,
-            derived_fields: Vec::new(),
-        });
-    }
-    Ok(())
-}
-
-/// The indices of the records whose unknown-record id names an unknown record
-/// of `out`. `None` where an unknown record's id could equal the id of
-/// another annotation that [`emit_annotation_records`] builds, or where the
-/// id of a matched record does not read back.
-fn unknown_sources<'a>(
-    out: &AsmBrep,
-    lookup: impl Fn(i64) -> Option<&'a Record>,
-    carriers: &Carriers,
-    format: IdFormat,
-) -> Option<FastSet<i64>> {
-    let prefixes = IdPrefixes::new(format)?;
-    let unknowns = out
-        .unknowns
-        .iter()
-        .map(|unknown| unknown.id().as_str())
-        .collect::<FastSet<_>>();
-    let synthetic = carriers
-        .procedural_support_sources
-        .iter()
-        .map(|(_, id)| id.as_ref())
-        .chain(
-            carriers
-                .procedural_curve_child_sources
-                .iter()
-                .map(|(_, id)| id.as_ref()),
-        );
-    for id in synthetic {
-        if unknowns.contains(id.as_str()) {
-            return None;
-        }
-    }
-    let mut sources = FastSet::default();
-    for &unknown in &unknowns {
-        if [
-            &prefixes.entity,
-            &prefixes.attribute,
-            &prefixes.surface,
-            &prefixes.curve,
-        ]
-        .iter()
-        .any(|prefix| prefix.index(unknown).is_some())
-        {
-            return None;
-        }
-        let Some((kind, index)) = prefixes.unknown(unknown) else {
-            continue;
-        };
-        let Some(record) = lookup(index) else {
-            continue;
-        };
-        if unknown_kind(record.head()) != kind {
-            continue;
-        }
-        if unknown_record_id(record, format).ok()?.as_str() != unknown {
-            return None;
-        }
-        sources.insert(index);
-    }
-    Some(sources)
-}
-
-/// The id kinds that [`emit_annotation_records`] mints for each record.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum AnnotationKind {
-    ProceduralSurface,
-    ProceduralCurve,
-}
-
-/// The text before the record index of each id kind that
-/// [`emit_annotation_records`] mints.
-struct IdPrefixes {
-    entity: IdPrefix,
-    attribute: IdPrefix,
-    surface: IdPrefix,
-    curve: IdPrefix,
-    /// The namespace of unknown record ids, before their kind.
-    namespace: String,
-}
-
-impl IdPrefixes {
-    fn new(format: IdFormat) -> Option<Self> {
-        Some(Self {
-            entity: IdPrefix::of(id(format, 0).as_str())?,
-            attribute: IdPrefix::of(brep_id!(format, AttributeId, "attribute", 0_i64).as_str())?,
-            surface: IdPrefix::of(
-                Identity::from(brep_id!(
-                    format,
-                    ProceduralSurfaceId,
-                    "procedural_surface",
-                    0_i64
-                ))
-                .as_str(),
-            )?,
-            curve: IdPrefix::of(
-                Identity::from(brep_id!(
-                    format,
-                    ProceduralCurveId,
-                    "procedural_curve",
-                    0_i64
-                ))
-                .as_str(),
-            )?,
-            namespace: format!("{format}:brep:"),
-        })
-    }
-
-    /// The kind and record index of the unknown record id `id`.
-    fn unknown<'i>(&self, id: &'i str) -> Option<(&'i str, i64)> {
-        let (kind, key) = id.strip_prefix(self.namespace.as_str())?.rsplit_once('#')?;
-        Some((kind, canonical_index(key)?))
-    }
-
-    /// The kind and record index of the procedural surface or curve id `id`.
-    fn procedural(&self, id: &str) -> Option<(AnnotationKind, i64)> {
-        match self.surface.index(id) {
-            Some(index) => Some((AnnotationKind::ProceduralSurface, index)),
-            None => Some((AnnotationKind::ProceduralCurve, self.curve.index(id)?)),
-        }
-    }
-}
-
-/// The kind of the unknown record id of a record whose head is `head`.
-fn unknown_kind(head: &str) -> &str {
-    if head.is_empty() {
-        "untyped-record"
-    } else {
-        head
-    }
-}
-
-/// The text before the record index of one id kind.
-pub(super) struct IdPrefix(String);
-
-impl IdPrefix {
-    /// The prefix of `minted`, the id of record `0`.
-    pub(super) fn of(minted: &str) -> Option<Self> {
-        minted
-            .strip_suffix('0')
-            .map(|prefix| Self(prefix.to_owned()))
-    }
-
-    /// The record index whose id of this kind is `id`.
-    pub(super) fn index(&self, id: &str) -> Option<i64> {
-        canonical_index(id.strip_prefix(self.0.as_str())?)
-    }
-}
-
-/// The index whose decimal text is `key`.
-fn canonical_index(key: &str) -> Option<i64> {
-    let canonical = key.bytes().all(|byte| byte.is_ascii_digit())
-        && !key.is_empty()
-        && (key == "0" || !key.starts_with('0'));
-    canonical.then(|| key.parse().ok()).flatten()
 }
 
 #[cfg(test)]

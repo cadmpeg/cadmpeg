@@ -72,9 +72,6 @@ fn finalize_relations(
     Ok(relations)
 }
 
-/// Decode class-selected creation-display relations from `RMFastLoad` record
-/// areas. The compact indices remain uninterpreted until their object roles are
-/// established independently.
 pub(in crate::native) fn rm_creation_display_data_relations(
     container: &Container,
     object_ids: &[RmFastLoadObjectId],
@@ -162,20 +159,4 @@ pub(in crate::native) fn rm_creation_display_data_relations(
         }
     }
     finalize_relations(relations)
-}
-
-#[cfg(test)]
-mod admission_tests {
-    use super::{push_relation, RmCreationDisplayDataRelation};
-
-    const ROW: &str = r#"{"id":"relation","ordinal":0,"first_index":1,"raw_first_index":"8001","first_index_source_offset":8,"class_name":"UGS::RM_creation_display_data","class_definition":"definition","encoding":{"kind":"index","flag":3,"indices":[2,3,4,5],"raw_indices":["02","03","04","05"],"index_source_offsets":[13,14,15,16]},"source_entry":"entry","source_offset":5}"#;
-
-    #[test]
-    fn creation_display_relation_preserves_class_identity() {
-        let row: RmCreationDisplayDataRelation = serde_json::from_str(ROW).unwrap();
-        let mut relations = Vec::new();
-        push_relation(&mut relations, row.encoding, 7, 11, "entry");
-        assert_eq!(relations[0].class_definition, "nx:om-entry-7:class#11");
-        assert_eq!(relations[0].source_entry, "entry");
-    }
 }

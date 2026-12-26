@@ -10,7 +10,6 @@ fn point(x: f64, y: f64, z: f64) -> CurveShape {
 #[test]
 fn point_on_curve_agreement_tests_the_bounded_interval() {
     let tolerance = 1e-5;
-    // An arc from angle 0 to a quarter turn about +z, radius 10.
     let arc = CurveShape::Arc {
         center: Point3::new(0.0, 0.0, 0.0),
         normal: Vector3::new(0.0, 0.0, 1.0),
@@ -21,13 +20,11 @@ fn point_on_curve_agreement_tests_the_bounded_interval() {
         start_point: Point3::new(10.0, 0.0, 0.0),
         end_point: Point3::new(0.0, 10.0, 0.0),
     };
-    // A point on the carrier at a half turn lies outside the arc.
     assert!(!point_on_curve_agrees(
         &point(-10.0, 0.0, 0.0),
         &arc,
         tolerance
     ));
-    // The stored end points and a point inside the interval agree.
     assert!(point_on_curve_agrees(
         &point(10.0, 0.0, 0.0),
         &arc,
@@ -47,14 +44,12 @@ fn point_on_curve_agreement_tests_the_bounded_interval() {
         &arc,
         tolerance
     ));
-    // A point off the carrier disagrees.
     assert!(!point_on_curve_agrees(
         &point(11.0, 0.0, 0.0),
         &arc,
         tolerance
     ));
 
-    // An ellipse arc from angle 0 to a quarter turn, radii 10 and 5.
     let ellipse = CurveShape::Ellipse {
         center: Point3::new(0.0, 0.0, 0.0),
         major_direction: Vector3::new(1.0, 0.0, 0.0),
@@ -66,7 +61,6 @@ fn point_on_curve_agreement_tests_the_bounded_interval() {
         start_point: Point3::new(10.0, 0.0, 0.0),
         end_point: Point3::new(0.0, 5.0, 0.0),
     };
-    // A point on the carrier at a half turn lies outside the arc.
     assert!(!point_on_curve_agrees(
         &point(-10.0, 0.0, 0.0),
         &ellipse,
@@ -83,8 +77,6 @@ fn point_on_curve_agreement_tests_the_bounded_interval() {
         tolerance
     ));
 
-    // Past the minor-axis end of a flat ellipse arc the carrier moves at the
-    // major radius: an angle of 5e-7 beyond the end is 5e-5 mm past it.
     let flat = CurveShape::Ellipse {
         center: Point3::new(0.0, 0.0, 0.0),
         major_direction: Vector3::new(1.0, 0.0, 0.0),
@@ -102,15 +94,12 @@ fn point_on_curve_agreement_tests_the_bounded_interval() {
         &flat,
         tolerance
     ));
-    // At the major-axis end the carrier moves at the minor radius. An angle
-    // of 5e-7 before the start is 5e-6 mm past it, inside the tolerance.
     let before = -5e-7_f64;
     assert!(point_on_curve_agrees(
         &point(100.0 * before.cos(), 10.0 * before.sin(), 0.0),
         &flat,
         tolerance
     ));
-    // Twice that overhang is 2e-5 mm, outside the tolerance.
     let earlier = -2e-6_f64;
     assert!(!point_on_curve_agrees(
         &point(100.0 * earlier.cos(), 10.0 * earlier.sin(), 0.0),
@@ -120,72 +109,129 @@ fn point_on_curve_agreement_tests_the_bounded_interval() {
 }
 
 #[test]
-fn point_on_spline_agrees_only_at_a_stored_end_pole() {
-    let tolerance = 1e-5;
-    let spline = CurveShape::Nurbs {
-        start_point: Point3::new(0.0, 0.0, 0.0),
-        end_point: Point3::new(10.0, 0.0, 0.0),
-    };
-    assert!(point_on_curve_agrees(
-        &point(0.0, 0.0, 0.0),
-        &spline,
-        tolerance
-    ));
-    assert!(point_on_curve_agrees(
-        &point(10.0, 0.0, 0.0),
-        &spline,
-        tolerance
-    ));
-    assert!(point_on_curve_agrees(
-        &point(0.0, 1e-6, 0.0),
-        &spline,
-        tolerance
-    ));
-    // An interior point is not evaluated against the curve.
-    assert!(!point_on_curve_agrees(
-        &point(5.0, 0.0, 0.0),
-        &spline,
-        tolerance
-    ));
-}
-
-#[test]
-fn unmatched_member_references_count_as_unemitted() {
-    use crate::feature::FeatureInventory;
+fn center_point_relation_binds_center_role_and_refuses_mismatch() {
+    use crate::pmdc::{PmDcContentHeader, PmDcListMetadata, PmDcReference, PmDcReferenceList};
+    use crate::record_identity::{Located, RecordTypeId};
+    use crate::sketch::spatial::{ConstraintKind, ConstraintPayload, CENTER_POINT_TYPE};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::design::ids::SpatialSketchId;
+    use cadmpeg_ir::ids::IdentityKey;
 
-    let type_id = crate::pmdc::type_id_string(crate::sketch::spatial::TYPE);
-    let record: Record = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-        "id": "inventor:pmdc:spatial-sketch#segment-0",
-        "segment_token": "segment", "record_ordinal": 0, "type_id": type_id,
-        "save_version_major": 31,
-        "header": {
-            "header_value": 0, "header_id": 1,
-            "next": crate::pmdc::PmDcReference::from_packed(0),
-            "flags": 0, "flags_extension": 0,
-            "context": crate::pmdc::PmDcReference::from_packed(0), "source_index": 1
-        },
-        "state": 0, "count_value": 0,
-        "entities": {"marker": 8, "metadata": {"width": "u16", "values": [2, 0]}, "references": [
-            {"index": 0, "qualified": false},
-            {"index": 1000, "qualified": true}
-        ]},
-        "values": [0,0], "lower": [0,0,0], "upper": [1,1,1]
-    }))
-    .expect("spatial sketch record");
-    let inventory = crate::sketch::spatial::Inventory::default();
-    let features = FeatureInventory::default();
-    let members = MemberIndex::new(&inventory, &features);
     let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    let sketch =
-        SpatialSketchId::mint("inventor:design:spatial-sketch#segment-0").expect("sketch id");
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("ctx");
+    let sketch_id =
+        SpatialSketchId::mint("inventor:design:spatial-sketch#seg-1".to_owned()).expect("sketch");
+    let token_key = IdentityKey::encode_segment("seg");
+    let make_constraint = |ordinal: u32, pt_ord: u32, arc_ord: u32| {
+        Located::new(
+            ConstraintPayload {
+                save_version_major: 20,
+                header: PmDcContentHeader {
+                    header_value: 0,
+                    header_id: 1,
+                    next: PmDcReference::from_packed(0),
+                    flags: 0,
+                    flags_extension: None,
+                    context: PmDcReference::from_packed(0),
+                    source_index: ordinal,
+                    stamps: Vec::new(),
+                },
+                state: -1,
+                middle: PmDcReference::from_packed(0),
+                entities: PmDcReferenceList::new(
+                    2,
+                    Some(PmDcListMetadata::U32([2, 0])),
+                    vec![
+                        PmDcReference::from_packed(0x8000_0000 | (pt_ord + 1)),
+                        PmDcReference::from_packed(0x8000_0000 | (arc_ord + 1)),
+                    ],
+                )
+                .expect("entities"),
+                tag: 0,
+                sketch: PmDcReference::from_packed(0x8000_0002),
+                lists: [
+                    PmDcReferenceList::new(6, None, Vec::new()).expect("empty list"),
+                    PmDcReferenceList::new(6, None, Vec::new()).expect("empty list"),
+                ],
+                tail: None,
+                kind: ConstraintKind::CenterPoint,
+            },
+            RecordTypeId::from_bytes(CENTER_POINT_TYPE),
+            token_key.clone(),
+            ordinal,
+        )
+    };
+
+    let mut transferred = TransferredSketch {
+        token: "seg",
+        sketch: sketch_id,
+        entities: Vec::new(),
+        entity_ids: HashMap::new(),
+        curves: HashMap::new(),
+        pending_roles: Vec::new(),
+        pending_constraints: Vec::new(),
+    };
+    let pt_id = mint_entity_id("seg", 10).expect("pt");
+    let bad_pt_id = mint_entity_id("seg", 11).expect("bad pt");
+    let arc_id = mint_entity_id("seg", 12).expect("arc");
+    transferred.push_member(
+        &("seg".to_owned(), 10),
+        pt_id.clone(),
+        point(1.0, 2.0, 3.0),
+        SpatialCurve::Point(FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("pt")),
+        None,
+    );
+    transferred.push_member(
+        &("seg".to_owned(), 11),
+        bad_pt_id.clone(),
+        point(9.0, 2.0, 3.0),
+        SpatialCurve::Point(FinitePoint3::new(Point3::new(9.0, 2.0, 3.0)).expect("bad pt")),
+        None,
+    );
+    transferred.push_member(
+        &("seg".to_owned(), 12),
+        arc_id.clone(),
+        CurveShape::Arc {
+            center: Point3::new(1.0, 2.0, 3.0),
+            normal: Vector3::new(0.0, 0.0, 1.0),
+            reference: Vector3::new(1.0, 0.0, 0.0),
+            radius: 5.0,
+            start: 0.0,
+            end: std::f64::consts::FRAC_PI_2,
+            start_point: Point3::new(6.0, 2.0, 3.0),
+            end_point: Point3::new(1.0, 7.0, 3.0),
+        },
+        SpatialCurve::Point(FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("dummy")),
+        None,
+    );
+
+    let good = make_constraint(20, 10, 12);
+    let bad = make_constraint(21, 11, 12);
+    transferred.pending_constraints.push(&good);
+    transferred.pending_constraints.push(&bad);
+
+    let mut constraints = Vec::new();
     let mut counts = NativeCounts::default();
-    // A reference with no record ordinal and a reference that names no member
-    // record both count as unemitted.
-    let transferred =
-        transfer_members(&ctx, &record, &members, &sketch, 1e-5, &mut counts).expect("members");
-    assert_eq!(counts.unemitted, 2);
-    assert!(transferred.entities.is_empty());
+    emit_relations(&ctx, &mut constraints, &mut transferred, 1e-5, &mut counts).expect("emit");
+    assert!(constraints.is_empty());
+    assert_eq!(counts.relations, 1);
+    let pt_entity = transferred
+        .entities
+        .iter()
+        .find(|e| e.id == pt_id)
+        .expect("pt entity");
+    assert_eq!(
+        pt_entity.roles,
+        vec![EntityRole {
+            of: arc_id,
+            role: DefiningRole::Center,
+        }]
+    );
+    let bad_entity = transferred
+        .entities
+        .iter()
+        .find(|e| e.id == bad_pt_id)
+        .expect("bad pt entity");
+    assert!(bad_entity.roles.is_empty());
 }

@@ -2,14 +2,14 @@
 //! Equal-cylinder arcs selected by complete source parameter bounds.
 
 use crate::surface::PositionalCylinderFrame;
-use crate::vecmath::{add, dot, normalize, scale};
+use crate::vecmath::dot;
 use cadmpeg_ir::geometry::{
     analytic::CylinderSurface, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
     SurfaceGeometry,
 };
 
 use super::{
-    agrees, equal_cylinder_curve, projected_pcurve, subtract, EPS_AXIS, EPS_PARAMETER, EPS_POSITION,
+    agrees, projected_pcurve, subtract, EqualCylinders, EPS_AXIS, EPS_PARAMETER, EPS_POSITION,
 };
 
 fn matching_frame(frame: PositionalCylinderFrame, cylinder: &CylinderSurface) -> bool {
@@ -119,37 +119,11 @@ pub(in crate::decode::surfaces::brep) fn carrier(
             return None;
         }
     }
-    let radius = first.radius().get();
-    let tolerance = EPS_POSITION * radius.max(1.0);
-    ((radius - second.radius().get()).abs() <= tolerance).then_some(())?;
-    let a: [f64; 3] = (*first.frame().axis().as_raw()).into();
-    let b: [f64; 3] = (*second.frame().axis().as_raw()).into();
-    let cosine = dot(a, b);
-    let denominator = 1.0 - cosine * cosine;
-    (denominator > EPS_AXIS).then_some(())?;
-    let normal = normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(a).cross(cadmpeg_ir::math::Vector3::from(b)),
-    ))?;
-    let first_origin: [f64; 3] = first.origin().get().into();
-    let second_origin: [f64; 3] = second.origin().get().into();
-    let displacement = subtract(second_origin, first_origin);
-    (dot(displacement, normal).abs() <= tolerance).then_some(())?;
-    let along = (dot(displacement, a) - cosine * dot(displacement, b)) / denominator;
-    let center = add(first_origin, scale(a, along));
+    let cylinders = EqualCylinders::of(first, second)?;
     let mut selected = None;
-    for branch in [-1.0, 1.0] {
-        let radial = scale(add(a, scale(b, branch)), 1.0 / denominator.sqrt());
-        let radial_scale = dot(radial, a);
-        let angles = endpoints.map(|point| {
-            let delta = subtract(point, center);
-            let first = dot(delta, a);
-            let second = dot(delta, b);
-            let normal_coordinate = dot(delta, normal);
-            ((second - branch * first).abs() <= tolerance
-                && ((first / radial_scale).hypot(normal_coordinate) - radius).abs() <= tolerance)
-                .then_some(normal_coordinate.atan2(first / radial_scale))
-        });
-        let [Some(start), Some(end)] = angles else {
+    for ellipse in &cylinders.crossing.ellipses {
+        let [Some(start), Some(end)] = endpoints.map(|point| cylinders.angle(ellipse, point))
+        else {
             continue;
         };
         let sweep = (end - start + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
@@ -157,11 +131,12 @@ pub(in crate::decode::surfaces::brep) fn carrier(
         if sweep.abs() <= EPS_PARAMETER || sweep.abs() >= std::f64::consts::PI - EPS_PARAMETER {
             continue;
         }
+        let major = ellipse.major_direction.as_raw().scale(ellipse.stretch);
         let arc = EllipseArc {
-            center,
-            radial,
-            normal,
-            radius,
+            center: cylinders.crossing.center.into(),
+            radial: major.into(),
+            normal: (*cylinders.crossing.minor_direction.as_raw()).into(),
+            radius: cylinders.radius,
             start,
             sweep,
         };
@@ -172,20 +147,7 @@ pub(in crate::decode::surfaces::brep) fn carrier(
         {
             continue;
         }
-        let mid = start + sweep / 2.0;
-        let midpoint = add(
-            center,
-            scale(
-                add(scale(radial, mid.cos()), scale(normal, mid.sin())),
-                radius,
-            ),
-        );
-        let Some(curve) = equal_cylinder_curve(
-            first,
-            second,
-            &[endpoints[0], midpoint, endpoints[1]],
-            endpoints,
-        ) else {
+        let Some(curve) = cylinders.arc(ellipse, start, sweep) else {
             continue;
         };
         let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
@@ -206,15 +168,6 @@ pub(in crate::decode::surfaces::brep) fn carrier(
 mod tests {
     use super::*;
     use cadmpeg_ir::math::{Point3, Vector3};
-
-    #[test]
-    fn angular_bounds_reject_an_ambiguous_half_turn() {
-        let half = std::f64::consts::FRAC_PI_2;
-        assert!(angle_in_bounds(-1.0e-14, [0.0, half]));
-        assert!(angle_in_bounds(half, [0.0, half]));
-        assert!(!angle_in_bounds(-0.1, [0.0, half]));
-        assert!(!angle_in_bounds(0.5, [0.0, std::f64::consts::PI]));
-    }
 
     #[test]
     fn axial_bounds_check_the_arc_interior() {

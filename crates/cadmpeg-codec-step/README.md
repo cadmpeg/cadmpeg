@@ -36,7 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Decode transfers millimetre-normalized analytic and NURBS geometry, connected solid, sheet, and wire topology with pcurves, product definitions and occurrences, AP242 tessellation, layers, colors, visibility, and PMI. `FILE_DESCRIPTION`, `FILE_NAME`, and `FILE_SCHEMA` header strings store as source attributes (see [specification][spec], section 6). Named opaque records retain identity and byte spans.
+Decode reads the clear text, a GZIP stream of it (`.stpZ`), and a ZIP package (`.stpZ`, `.stpA`) that has one root exchange (see [specification][spec], section 1). It transfers millimetre-normalized analytic and NURBS geometry, connected solid, sheet, and wire topology with pcurves, product definitions and occurrences, AP242 tessellation, layers, colors, visibility, and PMI. `FILE_DESCRIPTION`, `FILE_NAME`, and `FILE_SCHEMA` header strings store as source attributes (see [specification][spec], section 6). Named opaque records retain identity and byte spans.
 
 ## Encode
 

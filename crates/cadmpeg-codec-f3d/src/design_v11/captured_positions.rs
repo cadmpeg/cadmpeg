@@ -6,14 +6,11 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 
-use crate::records::feature::position::DesignCapturedPositions;
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::position::DesignCapturedPositions;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
-/// What the native operation states of a captured Position.
 pub(super) struct Stated {
-    /// `None` when the budget refuses the rows.
     pub(super) options: Option<NativeOptions>,
-    /// The stored values that the operation does not state.
     pub(super) omitted: String,
 }
 
@@ -49,13 +46,6 @@ pub(super) fn state(
     }
 }
 
-/// Each captured row as an option of the native operation. No operation of
-/// CADIR v11 states captured poses, so the operation stays native.
-///
-/// A `row:N` option is a list of the record number that row `N` selects, then
-/// the list of its sixteen row-major matrix coefficients. The list holds only
-/// the record number where the row omits its matrix. A refused budget leaves
-/// every row out.
 fn options(
     ctx: &DecodeContext<'_>,
     positions: &DesignCapturedPositions,
@@ -94,10 +84,10 @@ fn options(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::records::feature::position::{
+    use cadmpeg_f3d_native::records::feature::position::{
         DesignCapturedPosition, DesignCapturedPrefix, DesignPositionVersion,
     };
-    use crate::records::identity::Located;
+    use cadmpeg_f3d_native::records::identity::Located;
     use cadmpeg_ir::scalar::FiniteReal;
 
     #[test]

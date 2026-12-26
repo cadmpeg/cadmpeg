@@ -5,6 +5,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::end_order::EndOrder;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbsPoles};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SurfaceGeometry;
@@ -117,15 +118,18 @@ fn directed_range(
     let [Some(first), Some(second)] = lifted else {
         return Ok(None);
     };
-    let forward = endpoint_matches(first, endpoints[0].0, endpoints[0].1)
-        && endpoint_matches(second, endpoints[1].0, endpoints[1].1);
-    let reversed = endpoint_matches(second, endpoints[0].0, endpoints[0].1)
-        && endpoint_matches(first, endpoints[1].0, endpoints[1].1);
-    if forward == reversed {
+    let meets =
+        |image, (stored, tolerance): (Point3, f64)| endpoint_matches(image, stored, tolerance);
+    let [start, end] = endpoints;
+    let Some(along_edge) = EndOrder::of(
+        meets(first, start) && meets(second, end),
+        meets(first, end) && meets(second, start),
+    )
+    .and_then(EndOrder::sense) else {
         return Ok(None);
-    }
+    };
     let mut directed = range;
-    if reversed ^ (sense == Sense::Reversed) {
+    if along_edge != sense {
         directed.reverse();
     }
     Ok(Some(
@@ -442,9 +446,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                 };
                 let Some(geometry) = super::consolidated_jet_pcurve(
                     &jet,
-                    &super::ConsolidatedCarrierChart::Sphere {
-                        construction_radius: sphere.construction_radius.get(),
-                    },
+                    &super::ConsolidatedCarrierChart::Sphere { sphere: &sphere },
                     refusal,
                 ) else {
                     result.unresolved_source_uses += 1;

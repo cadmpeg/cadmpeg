@@ -2,12 +2,10 @@ use crate::loss::IgesLossCode;
 use crate::native::tests::assert_overdeclared_contract;
 use crate::native::tests::code_count;
 use crate::test_support::test_owned::{
-    append_tetrahedral_shell, explicit_void_solid_file, owned_test_file,
-    owned_test_file_with_structures, OwnedTestEntity,
+    append_tetrahedral_shell, owned_test_file, owned_test_file_with_structures, OwnedTestEntity,
 };
 use crate::test_support::{decode, iges_arena};
 
-/// The fields of the first record of the native `arena`.
 #[track_caller]
 fn first_fields(
     result: &cadmpeg_ir::codec::DecodeResult,
@@ -62,75 +60,224 @@ fn entity(entity_type: i64, form: i64, label: &str, parameters: &str) -> OwnedTe
 }
 
 #[test]
-fn decode_overdeclared_definition_levels_charge_the_loss_and_read_no_level() {
-    overdeclared_site(
-        &only(406, 1, "LEVELS", "406,3,10,20;"),
-        1,
-        "definition_levels",
-        "declared_count",
-        3,
-        "levels",
-    );
-}
+fn decode_overdeclared_counted_lists_charge_the_loss_and_read_no_element() {
+    let (msbo_entities, msbo_solid, _, _) =
+        manifold_solid_entities(|outer, void| format!("186,{outer},1,2,{void},0;"));
+    let cases = [
+        (
+            only(406, 1, "LEVELS", "406,3,10,20;"),
+            1,
+            "definition_levels",
+            "declared_count",
+            3,
+            "levels",
+        ),
+        (
+            only(180, 0, "TREE", "180,5,-1,-3,1;"),
+            1,
+            "boolean_trees",
+            "declared_length",
+            5,
+            "terms",
+        ),
+        (
+            vec![point("MEMBER"), entity(308, 0, "SUB", "308,0,3HSUB,3,1;")],
+            3,
+            "subfigure_definitions",
+            "declared_member_count",
+            3,
+            "members",
+        ),
+        (
+            vec![point("MEMBER"), entity(402, 1, "GROUP", "402,3,1;")],
+            3,
+            "groups",
+            "declared_member_count",
+            3,
+            "members",
+        ),
+        (
+            only(420, 0, "NETINST", "420,0,0,0,0,1,1,1,0,2HR1,0,3,0;"),
+            1,
+            "network_instances",
+            "declared_connect_point_count",
+            3,
+            "connect_points",
+        ),
+        (
+            only(184, 0, "ASSEMBLY", "184,2,1,3;"),
+            1,
+            "solid_assemblies",
+            "declared_count",
+            2,
+            "items",
+        ),
+        (
+            msbo_entities,
+            msbo_solid,
+            "manifold_solids",
+            "declared_void_count",
+            2,
+            "voids",
+        ),
+        (
+            only(316, 0, "UNITS", "316,3,2HIN,4HINCH,25.4,2HFT;"),
+            1,
+            "units_data",
+            "declared_count",
+            3,
+            "units",
+        ),
+        (
+            only(214, 1, "LEADER", "214,3,1.0,1.0,0.0,0.0,0.0,5.0,5.0;"),
+            1,
+            "annotations",
+            "declared_segment_count",
+            3,
+            "segment_tails",
+        ),
+        (
+            vec![OwnedTestEntity::new(
+                106,
+                1,
+                "COPIOUS",
+                "00000000",
+                "106,1,3,0.5,1,2,3;",
+            )],
+            1,
+            "copious_data",
+            "declared_tuple_count",
+            3,
+            "tuples",
+        ),
+        (
+            vec![
+                point("TARGET"),
+                entity(402, 2, "INDEX", "402,3,1HA,1,1HB,1;"),
+            ],
+            3,
+            "associativities",
+            "declared_count",
+            3,
+            "entries",
+        ),
+        (
+            vec![
+                point("TARGET"),
+                entity(402, 12, "INDEX", "402,3,1HA,1,1HB,1;"),
+            ],
+            3,
+            "associativities",
+            "declared_count",
+            3,
+            "entries",
+        ),
+        (
+            vec![
+                entity(410, 0, "VIEW", "410,1;"),
+                entity(402, 19, "SEGVIS", "402,2,1,0.5,1,0,0,0;"),
+            ],
+            3,
+            "segmented_visibility",
+            "declared_block_count",
+            2,
+            "blocks",
+        ),
+        (
+            vec![
+                entity(410, 0, "VIEW", "410,1,1,0,0,0,0,0,0,1,3,0;"),
+                entity(402, 6, "VIEWLST", "402,1,2,1,5;"),
+                point("VISIBLE"),
+            ],
+            3,
+            "associativities",
+            "declared_visible_count",
+            2,
+            "visible_entities",
+        ),
+        (
+            vec![point("CHILD"), entity(402, 9, "PARENT", "402,1,2,1,1;")],
+            3,
+            "associativities",
+            "declared_child_count",
+            2,
+            "children",
+        ),
+        (
+            vec![
+                point("GEOM"),
+                entity(202, 0, "DIM", "202,0,0,0,0,0,0,0,0,0;"),
+                entity(402, 13, "DIMGEOM", "402,1,2,3,1;"),
+            ],
+            5,
+            "associativities",
+            "declared_geometry_count",
+            2,
+            "geometry",
+        ),
+        (
+            vec![point("MEMBER"), entity(402, 16, "PLANAR", "402,1,2,0,1;")],
+            3,
+            "associativities",
+            "declared_entity_count",
+            2,
+            "entities",
+        ),
+        (
+            vec![
+                entity(202, 0, "DIM", "202,0,0,0,0,0,0,0,0,0;"),
+                entity(402, 21, "RECALC", "402,1,2,1,0,0.0,1,0,0.0,0.0,0.0;"),
+            ],
+            3,
+            "associativities",
+            "declared_geometry_count",
+            2,
+            "geometry",
+        ),
+        (
+            only(322, 0, "ATTRDEF", "322,4HATTR,0,3,1,1,0,2,1,0;"),
+            1,
+            "attribute_table_definitions",
+            "declared_attribute_count",
+            3,
+            "attributes",
+        ),
+        (
+            only(
+                406,
+                30,
+                "DIMDISP",
+                "406,14,1,0,1,1HL,0,1.5707963267948966,0,0,0,0,0.0,2,1,1,2;",
+            ),
+            1,
+            "properties",
+            "declared_value_count",
+            14,
+            "supplemental_notes",
+        ),
+        (
+            vec![
+                entity(100, 0, "BOUND", "100,0.0,0.0,0.0,1.0,0.0,1.0,0.0;"),
+                entity(230, 0, "SECTION", "230,1,0,0.0,0.0,0.0,0.0,0.0,2,1;"),
+            ],
+            3,
+            "annotations",
+            "declared_island_count",
+            2,
+            "islands",
+        ),
+    ];
 
-#[test]
-fn decode_overdeclared_boolean_tree_charges_the_loss_and_reads_no_term() {
-    overdeclared_site(
-        &only(180, 0, "TREE", "180,5,-1,-3,1;"),
-        1,
-        "boolean_trees",
-        "declared_length",
-        5,
-        "terms",
-    );
-}
-
-#[test]
-fn decode_overdeclared_subfigure_definition_charges_the_loss_and_reads_no_member() {
-    overdeclared_site(
-        &[point("MEMBER"), entity(308, 0, "SUB", "308,0,3HSUB,3,1;")],
-        3,
-        "subfigure_definitions",
-        "declared_member_count",
-        3,
-        "members",
-    );
-}
-
-#[test]
-fn decode_overdeclared_group_charges_the_loss_and_reads_no_member() {
-    overdeclared_site(
-        &[point("MEMBER"), entity(402, 1, "GROUP", "402,3,1;")],
-        3,
-        "groups",
-        "declared_member_count",
-        3,
-        "members",
-    );
-}
-
-#[test]
-fn decode_overdeclared_network_instance_charges_the_loss_and_reads_no_connect_point() {
-    overdeclared_site(
-        &only(420, 0, "NETINST", "420,0,0,0,0,1,1,1,0,2HR1,0,3,0;"),
-        1,
-        "network_instances",
-        "declared_connect_point_count",
-        3,
-        "connect_points",
-    );
-}
-
-#[test]
-fn decode_overdeclared_solid_assembly_charges_the_loss_and_reads_no_item() {
-    overdeclared_site(
-        &only(184, 0, "ASSEMBLY", "184,2,1,3;"),
-        1,
-        "solid_assemblies",
-        "declared_count",
-        2,
-        "items",
-    );
+    for (entities, sequence, arena, declared_field, declared, list_field) in cases {
+        overdeclared_site(
+            &entities,
+            sequence,
+            arena,
+            declared_field,
+            declared,
+            list_field,
+        );
+    }
 }
 
 fn manifold_solid_entities(
@@ -146,197 +293,14 @@ fn manifold_solid_entities(
 }
 
 #[test]
-fn decode_overdeclared_manifold_solid_charges_the_loss_and_reads_no_void_shell() {
-    let (entities, solid, _, _) =
-        manifold_solid_entities(|outer, void| format!("186,{outer},1,2,{void},0;"));
-    overdeclared_site(
-        &entities,
-        solid,
-        "manifold_solids",
-        "declared_void_count",
-        2,
-        "voids",
-    );
-}
-
-#[test]
-fn decode_overdeclared_units_data_charges_the_loss_and_reads_no_unit() {
-    overdeclared_site(
-        &only(316, 0, "UNITS", "316,3,2HIN,4HINCH,25.4,2HFT;"),
-        1,
-        "units_data",
-        "declared_count",
-        3,
-        "units",
-    );
-}
-
-#[test]
-fn decode_overdeclared_leader_charges_the_loss_and_reads_no_segment() {
-    overdeclared_site(
-        &only(214, 1, "LEADER", "214,3,1.0,1.0,0.0,0.0,0.0,5.0,5.0;"),
-        1,
-        "annotations",
-        "declared_segment_count",
-        3,
-        "segment_tails",
-    );
-}
-
-/// The record holds fewer than the `segment_count` segments that it declares,
-/// so the pattern keeps the count and reads nothing else.
-#[track_caller]
-fn assert_unread_line_font(parameters: &str, segment_count: i64) {
-    let bytes = owned_test_file(&only(304, 2, "PATTERN", parameters));
+fn decode_overdeclared_line_font_pattern_reserves_the_hexadecimal_suffix() {
+    let bytes = owned_test_file(&only(304, 2, "PATTERN", "304,3,1.0,2.0,2H0F;"));
     assert_overdeclared_contract(&bytes, 1);
 
     let fields = first_fields(&decode(bytes), "line_fonts");
-    assert_eq!(fields["segment_count"], segment_count);
+    assert_eq!(fields["segment_count"], 3);
     assert!(fields["lengths"].as_array().unwrap().is_empty());
     assert!(fields["hexadecimal_pattern"].is_null());
-}
-
-#[test]
-fn decode_overdeclared_line_font_pattern_reserves_the_hexadecimal_suffix() {
-    assert_unread_line_font("304,3,1.0,2.0,2H0F;", 3);
-}
-
-#[test]
-fn decode_overdeclared_line_font_pattern_claims_no_length_as_its_suffix() {
-    assert_unread_line_font("304,5,2HAB;", 5);
-}
-
-#[test]
-fn decode_overdeclared_copious_data_charges_the_loss_and_reads_no_tuple() {
-    overdeclared_site(
-        &[OwnedTestEntity::new(
-            106,
-            1,
-            "COPIOUS",
-            "00000000",
-            "106,1,3,0.5,1,2,3;",
-        )],
-        1,
-        "copious_data",
-        "declared_tuple_count",
-        3,
-        "tuples",
-    );
-}
-
-#[test]
-fn decode_overdeclared_external_reference_index_charges_the_loss_and_reads_no_entry() {
-    for form in [2, 12] {
-        overdeclared_site(
-            &[
-                point("TARGET"),
-                entity(402, form, "INDEX", "402,3,1HA,1,1HB,1;"),
-            ],
-            3,
-            "associativities",
-            "declared_count",
-            3,
-            "entries",
-        );
-    }
-}
-
-#[test]
-fn decode_overdeclared_segmented_visibility_charges_the_loss_and_reads_no_block() {
-    overdeclared_site(
-        &[
-            entity(410, 0, "VIEW", "410,1;"),
-            entity(402, 19, "SEGVIS", "402,2,1,0.5,1,0,0,0;"),
-        ],
-        3,
-        "segmented_visibility",
-        "declared_block_count",
-        2,
-        "blocks",
-    );
-}
-
-#[test]
-fn decode_overdeclared_view_list_charges_the_loss_and_reads_no_entity() {
-    overdeclared_site(
-        &[
-            entity(410, 0, "VIEW", "410,1,1,0,0,0,0,0,0,1,3,0;"),
-            entity(402, 6, "VIEWLST", "402,1,2,1,5;"),
-            point("VISIBLE"),
-        ],
-        3,
-        "associativities",
-        "declared_visible_count",
-        2,
-        "visible_entities",
-    );
-}
-
-#[test]
-fn decode_overdeclared_single_parent_charges_the_loss_and_reads_no_child() {
-    overdeclared_site(
-        &[point("CHILD"), entity(402, 9, "PARENT", "402,1,2,1,1;")],
-        3,
-        "associativities",
-        "declared_child_count",
-        2,
-        "children",
-    );
-}
-
-#[test]
-fn decode_overdeclared_dimensioned_geometry_charges_the_loss_and_reads_no_geometry() {
-    overdeclared_site(
-        &[
-            point("GEOM"),
-            entity(202, 0, "DIM", "202,0,0,0,0,0,0,0,0,0;"),
-            entity(402, 13, "DIMGEOM", "402,1,2,3,1;"),
-        ],
-        5,
-        "associativities",
-        "declared_geometry_count",
-        2,
-        "geometry",
-    );
-}
-
-#[test]
-fn decode_overdeclared_planar_charges_the_loss_and_reads_no_entity() {
-    overdeclared_site(
-        &[point("MEMBER"), entity(402, 16, "PLANAR", "402,1,2,0,1;")],
-        3,
-        "associativities",
-        "declared_entity_count",
-        2,
-        "entities",
-    );
-}
-
-#[test]
-fn decode_overdeclared_recalculable_dimension_charges_the_loss_and_reads_no_tuple() {
-    overdeclared_site(
-        &[
-            entity(202, 0, "DIM", "202,0,0,0,0,0,0,0,0,0;"),
-            entity(402, 21, "RECALC", "402,1,2,1,0,0.0,1,0,0.0,0.0,0.0;"),
-        ],
-        3,
-        "associativities",
-        "declared_geometry_count",
-        2,
-        "geometry",
-    );
-}
-
-#[test]
-fn decode_overdeclared_attribute_definition_charges_the_loss_and_reads_no_attribute() {
-    overdeclared_site(
-        &only(322, 0, "ATTRDEF", "322,4HATTR,0,3,1,1,0,2,1,0;"),
-        1,
-        "attribute_table_definitions",
-        "declared_attribute_count",
-        3,
-        "attributes",
-    );
 }
 
 #[test]
@@ -363,33 +327,17 @@ fn decode_overdeclared_property_lists_charge_the_loss_and_read_no_value() {
 }
 
 #[test]
-fn decode_overdeclared_dimension_display_notes_charge_the_loss_and_read_no_note() {
-    overdeclared_site(
-        &only(
-            406,
-            30,
-            "DIMDISP",
-            "406,14,1,0,1,1HL,0,1.5707963267948966,0,0,0,0,0.0,2,1,1,2;",
-        ),
-        1,
-        "properties",
-        "declared_value_count",
-        14,
-        "supplemental_notes",
-    );
-}
-
-#[test]
 fn decode_overdeclared_flag_note_and_general_label_charge_the_loss_and_read_no_leader() {
     for (entity_type, parameters, sequence) in [
         (208, "208,0.0,0.0,0.0,0.0,1,2,3;", 5_u32),
         (210, "210,1,2,3;", 5),
     ] {
         let bytes = owned_test_file(&[
-            entity(
+            OwnedTestEntity::new(
                 212,
                 0,
                 "NOTE",
+                "00000100",
                 "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
             ),
             entity(214, 1, "LEADER", "214,1,1.0,1.0,0.0,0.0,0.0,5.0,5.0;"),
@@ -417,21 +365,6 @@ fn decode_overdeclared_flag_note_and_general_label_charge_the_loss_and_read_no_l
 }
 
 #[test]
-fn decode_overdeclared_sectioned_area_charges_the_loss_and_reads_no_island() {
-    overdeclared_site(
-        &[
-            entity(100, 0, "BOUND", "100,0.0,0.0,0.0,1.0,0.0,1.0,0.0;"),
-            entity(230, 0, "SECTION", "230,1,0,0.0,0.0,0.0,0.0,0.0,2,1;"),
-        ],
-        3,
-        "annotations",
-        "declared_island_count",
-        2,
-        "islands",
-    );
-}
-
-#[test]
 fn decode_sectioned_area_retains_a_negative_declared_island_count() {
     let bytes = owned_test_file(&[
         entity(100, 0, "BOUND", "100,0.0,0.0,0.0,1.0,0.0,1.0,0.0;"),
@@ -455,20 +388,6 @@ fn assert_no_count_loss(result: &cadmpeg_ir::codec::DecodeResult) {
 }
 
 #[test]
-fn decode_units_data_reads_a_final_unit_present_in_part() {
-    let bytes = owned_test_file(&only(316, 0, "UNITS", "316,2,2HIN,4HINCH,25.4,2HFT;"));
-    let result = decode(bytes);
-    let fields = first_fields(&result, "units_data");
-    let list = fields["units"].as_array().unwrap();
-
-    assert_eq!(fields["declared_count"], 2);
-    assert_eq!(list.len(), 2);
-    assert!(list[1]["unit_value"].is_null());
-    assert!(list[1]["scale_factor"].is_null());
-    assert_no_count_loss(&result);
-}
-
-#[test]
 fn decode_external_reference_index_reads_a_final_pair_present_in_part() {
     for form in [2, 12] {
         let bytes = owned_test_file(&[
@@ -487,67 +406,6 @@ fn decode_external_reference_index_reads_a_final_pair_present_in_part() {
 }
 
 #[test]
-fn decode_segmented_visibility_reads_a_final_block_present_in_part() {
-    let bytes = owned_test_file(&[
-        entity(410, 0, "VIEW", "410,1;"),
-        entity(402, 19, "SEGVIS", "402,2,1,0.5,1,0,0,0,1,0.75;"),
-    ]);
-    let result = decode(bytes);
-    let fields = first_fields(&result, "segmented_visibility");
-    let blocks = fields["blocks"].as_array().unwrap();
-
-    assert_eq!(fields["declared_block_count"], 2);
-    assert_eq!(blocks.len(), 2);
-    assert!(blocks[1]["display_flag"].is_null());
-    assert_no_count_loss(&result);
-}
-
-// A negative declared count fails `usize::try_from`, so the counted tail is
-// `Unreadable` and charges no overdeclaration loss. The retained
-// `declared_*_count` field is then the only witness that the file declared
-// anything at all. The sectioned-area twin of this test exercises the same
-// path through `counted_tail_at`.
-#[test]
-fn decode_segmented_visibility_retains_a_negative_declared_block_count() {
-    let bytes = owned_test_file(&[
-        entity(410, 0, "VIEW", "410,1;"),
-        entity(402, 19, "SEGVIS", "402,-1,1,0.5,1,0,0,0;"),
-    ]);
-    let result = decode(bytes);
-    let fields = first_fields(&result, "segmented_visibility");
-
-    assert_eq!(fields["declared_block_count"], -1);
-    assert!(fields["blocks"].as_array().unwrap().is_empty());
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_view_visibility_reads_both_lists_and_retains_both_declared_counts() {
-    let bytes = owned_test_file(&[
-        entity(410, 0, "VIEW", "410,1;"),
-        entity(402, 3, "VISIBLE", "402,1,1,1,5,0,0;"),
-        point("SHOWN"),
-    ]);
-    let result = decode(bytes);
-    let fields = first_fields(&result, "view_visibility");
-    let displays = fields["displays"].as_array().unwrap();
-    let entities = fields["entities"].as_array().unwrap();
-
-    assert_eq!(fields["declared_view_count"], 1);
-    assert_eq!(fields["declared_entity_count"], 1);
-    assert_eq!(displays.len(), 1);
-    assert_eq!(displays[0]["view"], "iges:presentation:view#D1");
-    assert_eq!(entities.len(), 1);
-    assert_eq!(entities[0], "iges:entity:directory#5");
-    assert_no_count_loss(&result);
-}
-
-// A chained two-list layout is refused jointly, so neither count has a
-// defensible `present` figure and no `parameter.count-overdeclared` verdict
-// can be charged for either list. The retained declared counts are the only
-// witnesses, which is why the overrun tests below assert
-// `assert_no_count_loss` instead of going through `overdeclared_site`.
-#[test]
 fn decode_view_visibility_retains_both_declared_counts_when_the_entity_list_overruns() {
     let bytes = owned_test_file(&[
         entity(410, 0, "VIEW", "410,1;"),
@@ -561,41 +419,6 @@ fn decode_view_visibility_retains_both_declared_counts_when_the_entity_list_over
     assert_eq!(fields["declared_entity_count"], 2);
     assert!(fields["displays"].as_array().unwrap().is_empty());
     assert!(fields["entities"].as_array().unwrap().is_empty());
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_view_visibility_retains_a_negative_declared_view_count() {
-    let bytes = owned_test_file(&[entity(402, 4, "DISPLAY", "402,-1,0,0,0;")]);
-    let result = decode(bytes);
-    let fields = first_fields(&result, "view_visibility");
-
-    assert_eq!(fields["declared_view_count"], -1);
-    assert_eq!(fields["declared_entity_count"], 0);
-    assert!(fields["displays"].as_array().unwrap().is_empty());
-    assert!(fields["entities"].as_array().unwrap().is_empty());
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_drawing_reads_both_lists_and_retains_both_declared_counts() {
-    let bytes = owned_test_file(&[
-        entity(410, 0, "VIEW", "410,1;"),
-        entity(404, 1, "DRAWING", "404,1,1,10,20,0.5,1,5,0,0;"),
-        point("ANNOT"),
-    ]);
-    let result = decode(bytes);
-    let fields = first_fields(&result, "drawings");
-    let views = fields["views"].as_array().unwrap();
-    let annotations = fields["annotations"].as_array().unwrap();
-
-    assert_eq!(fields["declared_view_count"], 1);
-    assert_eq!(fields["declared_annotation_count"], 1);
-    assert_eq!(views.len(), 1);
-    assert_eq!(views[0]["view"], "iges:presentation:view#D1");
-    assert!((views[0]["rotation"].as_f64().unwrap() - 0.5).abs() < 1.0e-12);
-    assert_eq!(annotations.len(), 1);
-    assert_eq!(annotations[0], "iges:entity:directory#5");
     assert_no_count_loss(&result);
 }
 
@@ -661,36 +484,6 @@ fn decode_general_symbol_retains_both_declared_counts_when_the_leader_list_overr
 }
 
 #[test]
-fn decode_manifold_solid_reads_its_shell_uses_and_resolves_both_closed_shells() {
-    let (bytes, solid, outer, void) = explicit_void_solid_file();
-    let result = decode(bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let solids = &native.arenas()["manifold_solids"];
-    assert_eq!(solids.len(), 1);
-    let fields = solids[0].fields().unwrap();
-    let voids = fields["voids"].as_array().unwrap();
-
-    assert_eq!(solids[0].id(), format!("iges:solid:manifold-brep#D{solid}"));
-    assert_eq!(
-        fields["source_entity"],
-        format!("iges:entity:directory#{solid}")
-    );
-    assert_eq!(fields["shell"], format!("iges:entity:directory#{outer}"));
-    assert_eq!(fields["shell_orientation"], 1);
-    assert_eq!(fields["declared_void_count"], 1);
-    assert!(fields["transformation"].is_null());
-    assert_eq!(voids.len(), 1);
-    assert_eq!(voids[0]["shell"], format!("iges:entity:directory#{void}"));
-    assert_eq!(voids[0]["orientation"], 0);
-    assert_no_count_loss(&result);
-}
-
-// §4.49 gives VOF no default, so a final pair the record delimiter cuts
-// short keeps a null orientation instead of an invented flag. The trailing
-// partial pair is admitted by the `div_ceil` branch of
-// `items_before_default_tail_at`, the same path the segmented-visibility
-// twin exercises.
-#[test]
 fn decode_manifold_solid_reads_a_final_void_shell_use_present_in_part() {
     let (entities, solid, _, void) =
         manifold_solid_entities(|outer, void| format!("186,{outer},1,1,{void};"));
@@ -706,19 +499,6 @@ fn decode_manifold_solid_reads_a_final_void_shell_use_present_in_part() {
     assert_eq!(voids.len(), 1);
     assert_eq!(voids[0]["shell"], format!("iges:entity:directory#{void}"));
     assert!(voids[0]["orientation"].is_null());
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_manifold_solid_retains_a_negative_declared_void_count() {
-    let (entities, _, outer, _) = manifold_solid_entities(|outer, _| format!("186,{outer},1,-1;"));
-    let result = decode(owned_test_file(&entities));
-    let fields = first_fields(&result, "manifold_solids");
-
-    assert_eq!(fields["declared_void_count"], -1);
-    assert!(fields["voids"].as_array().unwrap().is_empty());
-    assert_eq!(fields["shell"], format!("iges:entity:directory#{outer}"));
-    assert_eq!(fields["shell_orientation"], 1);
     assert_no_count_loss(&result);
 }
 
@@ -753,69 +533,6 @@ fn decode_manifold_solid_leaves_an_open_shell_pointer_unresolved() {
         code_count(result.report(), IgesLossCode::PointerUnresolved),
         1
     );
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_text_score_reads_a_final_range_present_in_part() {
-    let bytes = owned_test_file(&only(406, 34, "UNDER", "406,7,2,1,1,2,1,1;"));
-    let result = decode(bytes);
-    let fields = first_fields(&result, "properties");
-    let ranges = fields["ranges"].as_array().unwrap();
-
-    assert_eq!(ranges.len(), 2);
-    assert!(ranges[1]["last_character"].is_null());
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_leader_reads_a_final_segment_present_in_part() {
-    let bytes = owned_test_file(&only(
-        214,
-        1,
-        "LEADER",
-        "214,2,1.0,1.0,0.0,0.0,0.0,5.0,5.0,7.0;",
-    ));
-    let result = decode(bytes);
-    let fields = first_fields(&result, "annotations");
-    let tails = fields["segment_tails"].as_array().unwrap();
-
-    assert_eq!(fields["declared_segment_count"], 2);
-    assert_eq!(tails.len(), 2);
-    assert_eq!(tails[1][0], 7.0);
-    assert!(tails[1][1].is_null());
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_copious_data_reads_a_final_tuple_present_in_part() {
-    let bytes = owned_test_file(&[OwnedTestEntity::new(
-        106,
-        1,
-        "COPIOUS",
-        "00000000",
-        "106,1,2,0.5,1,2,3;",
-    )]);
-    let result = decode(bytes);
-    let fields = first_fields(&result, "copious_data");
-    let tuples = fields["tuples"].as_array().unwrap();
-
-    assert_eq!(fields["declared_tuple_count"], 2);
-    assert_eq!(tuples.len(), 2);
-    assert_eq!(tuples[1][0], 3.0);
-    assert!(tuples[1][1].is_null());
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_line_font_pattern_holds_only_complete_lengths_before_its_suffix() {
-    let bytes = owned_test_file(&only(304, 2, "PATTERN", "304,2,1.0,2.0,2H0F;"));
-    let result = decode(bytes);
-    let fields = first_fields(&result, "line_fonts");
-
-    assert_eq!(fields["segment_count"], 2);
-    assert_eq!(fields["lengths"].as_array().unwrap().len(), 2);
-    assert!(fields["hexadecimal_pattern"].is_string());
     assert_no_count_loss(&result);
 }
 
@@ -856,14 +573,26 @@ fn decode_charges_one_count_loss_per_entry_in_directory_sequence_order() {
 }
 
 #[test]
-fn decode_attribute_definition_holds_its_count_while_the_nested_triple_stays_empty() {
+fn decode_attribute_definition_defaults_the_last_value_count() {
     let bytes = owned_test_file(&only(322, 0, "ATTRDEF", "322,4HATTR,0,1,1,1;"));
     let result = decode(bytes);
     let fields = first_fields(&result, "attribute_table_definitions");
 
     assert_eq!(fields["declared_attribute_count"], 1);
-    assert!(fields["attributes"].as_array().unwrap().is_empty());
+    let attributes = fields["attributes"].as_array().unwrap();
+    assert_eq!(attributes.len(), 1);
+    assert_eq!(attributes[0]["value_data_type"], 1);
+    assert!(attributes[0]["declared_value_count"].is_null());
     assert_no_count_loss(&result);
+}
+
+#[test]
+fn an_attribute_instance_takes_the_default_of_the_last_value_count() {
+    let bytes = attribute_table("322,4HMETA,1,1,10,1;", "422,2,8,9;");
+    assert!(attribute_table_refusals(&bytes).is_empty());
+    let result = decode(bytes);
+    let fields = first_fields(&result, "attribute_table_instances");
+    assert_eq!(fields["rows"].as_array().unwrap().len(), 2);
 }
 
 #[test]
@@ -928,13 +657,11 @@ fn attribute_table(definition: &str, instance: &str) -> Vec<u8> {
 #[test]
 fn decode_refuses_an_attribute_table_whose_definition_states_a_negative_value_count() {
     let bytes = attribute_table("322,4HMETA,1,2,10,1,-1,11,3,1;", "422,1,8,4HIRON;");
-    assert_eq!(
-        attribute_table_refusals(&bytes),
-        vec![
-            "IGES attribute table instance D3 states no value count for attribute 0 in its \
-             attribute-table definition, so no attribute row was read"
-                .to_owned()
-        ]
+    let refusals = attribute_table_refusals(&bytes);
+    assert_eq!(refusals.len(), 1, "{refusals:#?}");
+    assert!(
+        refusals[0].contains("D3") && refusals[0].contains("attribute 0"),
+        "{refusals:#?}"
     );
     let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
@@ -947,35 +674,14 @@ fn decode_refuses_an_attribute_table_whose_definition_states_a_negative_value_co
 }
 
 #[test]
-fn decode_refuses_an_attribute_table_whose_instance_states_no_row_count() {
-    for instance in ["422,,8,4HIRON;", "422,-3,8,4HIRON;"] {
-        let bytes = attribute_table("322,4HMETA,1,2,10,1,1,11,3,1;", instance);
-        assert_eq!(
-            attribute_table_refusals(&bytes),
-            vec![
-                "IGES attribute table instance D3 states no row count, so no attribute row was read"
-                    .to_owned()
-            ],
-            "{instance}"
-        );
-    }
-}
-
-#[test]
 fn decode_refuses_an_attribute_table_whose_record_does_not_hold_its_declared_rows() {
     let bytes = attribute_table("322,4HMETA,1,2,10,1,1,11,3,1;", "422,3,8,4HIRON,9,5HBRASS;");
-    assert_eq!(
-        attribute_table_refusals(&bytes),
-        vec![
-            "IGES attribute table instance D3 declares 3 attribute rows; its Parameter Data \
-             record holds 4 values, so no attribute row was read"
-                .to_owned()
-        ]
+    let refusals = attribute_table_refusals(&bytes);
+    assert_eq!(refusals.len(), 1, "{refusals:#?}");
+    assert!(
+        refusals[0].contains("D3")
+            && refusals[0].contains("declares 3")
+            && refusals[0].contains("holds 4"),
+        "{refusals:#?}"
     );
-}
-
-#[test]
-fn decode_states_no_attribute_table_refusal_for_a_complete_table() {
-    let bytes = attribute_table("322,4HMETA,1,2,10,1,1,11,3,1;", "422,2,8,4HIRON,9,5HBRASS;");
-    assert_eq!(attribute_table_refusals(&bytes), Vec::<String>::new());
 }

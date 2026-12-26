@@ -1,49 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unique names for document-scoped typed parameters.
 
-use cadmpeg_core::CodecError;
-use std::collections::HashSet;
+use cadmpeg_ir::codec::taken_names::TakenNames;
 
 use super::record::Parameter;
 
-/// Preserve source names and reserve them before suffixing collisions.
-pub(super) fn normalize(parameters: &mut [Parameter]) -> Result<(), CodecError> {
-    let mut reserved = HashSet::new();
-    for parameter in parameters
-        .iter()
-        .filter(|parameter| !parameter.name.is_empty())
-    {
-        let name = parameter.name.clone();
-        reserved.insert(name);
+pub(super) fn normalize(parameters: &mut [Parameter]) {
+    let mut taken = TakenNames::default();
+    for parameter in &*parameters {
+        taken.keep(&parameter.name);
     }
-    let mut used = HashSet::new();
     for parameter in parameters {
-        let source_name = parameter.name.clone();
-        if !source_name.is_empty() && used.insert(source_name.clone()) {
-            continue;
-        }
-
-        let base = if source_name.is_empty() {
-            "Parameter"
+        parameter.name = if parameter.name.is_empty() {
+            taken.number("Parameter", "#", 1)
         } else {
-            source_name.as_str()
+            taken.unique(&parameter.name, "#", 1)
         };
-        let mut suffix = 1u32;
-        let neutral_name = loop {
-            let candidate = format!("{base}#{suffix}");
-            suffix = suffix.checked_add(1).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "{} exceeds its local bound",
-                    "catia_parameter_name_collision"
-                ))
-            })?;
-            if !reserved.contains(&candidate) && used.insert(candidate.clone()) {
-                break candidate;
-            }
-        };
-        parameter.name = neutral_name;
     }
-    Ok(())
 }
 
 #[cfg(test)]

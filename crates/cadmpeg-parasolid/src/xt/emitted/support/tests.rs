@@ -16,7 +16,6 @@ fn plane(normal: Vector3) -> SolvedSurfaceGeometry {
     )
 }
 
-/// A B-surface 100 mm long, `u` knots 0.02 apart, one pole row raised 0.01 mm.
 fn ridged() -> cadmpeg_ir::geometry::SurfaceGeometry {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     let mut u_knots = vec![0.0; 4];
@@ -43,7 +42,6 @@ fn ridged() -> cadmpeg_ir::geometry::SurfaceGeometry {
     ))
 }
 
-/// The parameter line through `origin` along `direction`.
 fn line(origin: Point2, direction: Point2) -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
     cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
         cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(origin, direction)
@@ -93,7 +91,6 @@ fn a_b_surface_support_evaluates_where_surface_point_does() {
             "{t}: {point:?} {expected:?}"
         );
     }
-    // Swapped parameters give another point.
     let swapped = on_surface(0.7, 0.45);
     let middle = super::point_at(&ctx, &surface, &pcurve, 0.5)
         .unwrap()
@@ -101,8 +98,6 @@ fn a_b_surface_support_evaluates_where_surface_point_does() {
     assert!(middle.distance(swapped) > 1.0);
 }
 
-/// A span is resolved when it crosses at most one knot line of a B-surface
-/// support in each direction; any span is on another support.
 #[test]
 fn a_span_over_several_b_surface_pieces_is_not_resolved() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -124,8 +119,6 @@ fn a_span_over_several_b_surface_pieces_is_not_resolved() {
     assert!(crosses(&flat, &along_u, 0.0, 1.0));
 }
 
-/// The fit that resolves knot lines is within the bound; the fit judged by
-/// samples alone misses the ridge by more than 1e-3 mm.
 #[test]
 fn a_fit_resolves_a_ridge_narrower_than_its_samples() {
     use crate::xt::emitted::fit::{fit_curve, FIT_TOLERANCE_MM};

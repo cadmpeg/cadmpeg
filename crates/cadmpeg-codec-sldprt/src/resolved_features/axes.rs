@@ -12,6 +12,7 @@ use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::transforms::{frame_marker_transform, Frame, MarkerTransform};
 use super::turn_sense::{turn_sense, TurnSense};
 use super::{is_class_token, CLASS_MARKER, SKETCH_MARKER};
+use crate::axis_tail::AxisTail;
 use crate::layout::revolution_line_reference_nested_end as nested_end;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 use crate::layout::revolution_line_reference_source_cell as source_cell;
@@ -27,6 +28,7 @@ use cadmpeg_core::convert::f64_from_i64;
 use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::{parallel, Surface, SurfaceGeometry};
@@ -42,7 +44,6 @@ const EPS_AXES_PROFILE_ROSTER_ORIGIN_AXIS_ENDPOINTS_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_ROSTER_PRINCIPAL_AXIS_ENDPOINTS_E9: f64 = 1e-9;
 const EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9: f64 = 1e-9;
 
-/// `direction` without the components that rounding leaves.
 pub(super) fn without_rounding(direction: UnitVector3) -> UnitVector3 {
     const EPS_ROUNDED_COMPONENT: f64 = 1.0e-12;
     let component = |value: f64| {
@@ -62,31 +63,15 @@ fn square_sum_unit_direction(values: [f64; 3]) -> Option<UnitVector3> {
     SumSquaresUnitVector3::new(Vector3::new(x, y, z)).map(SumSquaresUnitVector3::normalized)
 }
 
-/// A direction stored with unit length.
-fn stored_unit_direction(values: [f64; 3]) -> Option<UnitVector3> {
-    const UNIT_TOLERANCE: f64 = 1e-9;
-    let [x, y, z] = values;
-    if ((x * x + y * y + z * z) - 1.0).abs() > UNIT_TOLERANCE {
-        return None;
-    }
-    square_sum_unit_direction(values)
-}
-
 /// The segment of a line that the tail of an `moLineRef_w` record states
 /// (sldprt.md §2).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct LineTail {
-    /// The start of the segment, in millimetres.
     pub(super) origin: cadmpeg_ir::units::FinitePoint3,
-    /// The unit direction from the start to the end of the segment.
     pub(super) direction: UnitVector3,
-    /// The end of the segment, in millimetres.
     pub(super) end: cadmpeg_ir::units::FinitePoint3,
 }
 
-/// The start and the end of the segment of a line that starts at `origin`,
-/// in millimetres, runs along `direction` and is `length` metres long: a
-/// positive length of at most 1e6 m.
 pub(super) fn line_segment(
     origin: cadmpeg_ir::units::FinitePoint3,
     direction: UnitVector3,
@@ -110,27 +95,13 @@ pub(super) fn line_segment(
     Some((origin, end))
 }
 
-/// The segment an `moLineRef_w` record tail states: its length is positive
-/// and in metres, its start is in metres and its direction has unit length.
 fn line_reference_tail(payload: &[u8], tail: usize) -> Option<LineTail> {
-    const NATIVE_TO_IR: f64 = 1000.0;
-    let value = |offset: usize| {
-        let value = View::f64_le_at(payload, tail.checked_add(offset)?)?;
-        (value.is_finite() && value.abs() <= 1.0e6).then_some(value)
-    };
-    let point = record_tail::POINT;
-    let direction = record_tail::DIRECTION;
-    let origin = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-        value(point)? * NATIVE_TO_IR,
-        value(point + 8)? * NATIVE_TO_IR,
-        value(point + 16)? * NATIVE_TO_IR,
-    ))?;
-    let direction = stored_unit_direction([
-        value(direction)?,
-        value(direction + 8)?,
-        value(direction + 16)?,
-    ])?;
-    let (origin, end) = line_segment(origin, direction, value(record_tail::LENGTH)?)?;
+    let tail = AxisTail::at(payload, tail)?;
+    if tail.point.iter().any(|value| value.abs() > 1.0e6) {
+        return None;
+    }
+    let direction = square_sum_unit_direction(tail.direction)?;
+    let (origin, end) = line_segment(tail.origin()?, direction, tail.length)?;
     Some(LineTail {
         origin,
         direction,
@@ -142,16 +113,9 @@ fn line_reference_tail(payload: &[u8], tail: usize) -> Option<LineTail> {
 /// handle words that another handle word does not precede, a zero u32, a
 /// version number, zero bytes or the versioned prefix, and the record tail.
 pub(super) struct LineBlock {
-    /// The offset of the first handle word.
     pub(super) start: usize,
-    /// The segment of the line that the tail states.
     pub(super) line: LineTail,
-    /// Whether a class declaration or an instance token follows the tail's
-    /// zero byte.
     pub(super) terminated: bool,
-    /// Whether a boolean flag byte and zero padding precede the class
-    /// declaration or instance token that follows the tail's zero byte
-    /// (a circular pattern's tail).
     pub(super) flagged: bool,
 }
 
@@ -245,8 +209,6 @@ pub(super) fn line_blocks(
                     || View::u16_le_at(payload, at).is_some_and(is_class_token)
             };
             let terminated = boundary(after);
-            // A circular pattern's tail may hold a boolean flag and zero
-            // padding before the boundary.
             let flagged = !terminated
                 && payload.get(after).is_some_and(|flag| *flag <= 1)
                 && payload.get(after + 1..).is_some_and(|bytes| {
@@ -284,8 +246,6 @@ fn line_reference_tail_axes(
     axes
 }
 
-/// The axes of a circular pattern: the line blocks of the interval whose tail
-/// a boundary follows directly or after a boolean flag and zero padding.
 pub(super) fn circular_pattern_axes(
     payload: &[u8],
     start: usize,
@@ -303,111 +263,6 @@ pub(super) fn circular_pattern_axes(
         }
     }
     axes
-}
-
-pub(super) fn line_reference_direction(payload: &[u8], class_offset: u64) -> Option<UnitVector3> {
-    let class_offset = usize::try_from(class_offset).ok()?;
-    let direction_at = |offset: usize| {
-        square_sum_unit_direction([
-            View::f64_le_at(payload, offset)?,
-            View::f64_le_at(payload, offset + 8)?,
-            View::f64_le_at(payload, offset + 16)?,
-        ])
-    };
-    let mut directions = Vec::new();
-    if payload.get(class_offset + 136..class_offset + 144)
-        == Some(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff])
-        && payload.get(class_offset + 148..class_offset + 152) == Some(&[0xf8, 0x2a, 0, 0])
-    {
-        if let Some(direction) = direction_at(class_offset + 200) {
-            directions.push(direction);
-        }
-    }
-    if payload.get(class_offset + 144..class_offset + 156)
-        == Some(&[
-            0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
-        ])
-        && payload.get(class_offset + 160..class_offset + 164) == Some(&[0xf8, 0x2a, 0, 0])
-    {
-        if let Some(direction) = direction_at(class_offset + 220) {
-            directions.push(direction);
-        }
-    }
-    // Both declared layouts are evaluated before selecting the direction so
-    // a future overlapping layout cannot win merely by branch order.
-    directions.dedup();
-    let [direction] = directions.as_slice() else {
-        return None;
-    };
-    Some(*direction)
-}
-
-pub(super) fn declared_line_reference_directions(
-    payload: &[u8],
-    class_offset: u64,
-    object_end: usize,
-) -> Vec<UnitVector3> {
-    const HANDLES: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
-
-    let Ok(class_offset) = usize::try_from(class_offset) else {
-        return Vec::new();
-    };
-    let Some(end) = super::DeclaredEnd::of(object_end, payload.len()).map(super::DeclaredEnd::get)
-    else {
-        return Vec::new();
-    };
-    let mut directions = Vec::new();
-    if let Some(direction) = line_reference_direction(&payload[..end], u64_from_index(class_offset))
-    {
-        directions.push(direction);
-    }
-    let Some(final_handle) = end
-        .checked_sub(88)
-        .filter(|final_handle| *final_handle >= class_offset)
-    else {
-        return directions;
-    };
-    for handle in class_offset..=final_handle {
-        if payload.get(handle..handle + HANDLES.len()) != Some(HANDLES.as_slice()) {
-            continue;
-        }
-        let scalar = |relative: usize| {
-            let offset = handle.checked_add(relative)?;
-            let value = View::f64_le_at(payload, offset)?;
-            value.is_finite().then_some(value)
-        };
-        let direction_at = |relative: usize| {
-            square_sum_unit_direction([
-                View::f64_le_at(payload, handle.checked_add(relative)?)?,
-                View::f64_le_at(payload, handle.checked_add(relative + 8)?)?,
-                View::f64_le_at(payload, handle.checked_add(relative + 16)?)?,
-            ])
-        };
-        let versioned = payload.get(handle + 8..handle + 12) == Some(&[0; 4])
-            && View::u32_le_at(payload, handle + 12).is_some_and(|version| version != 0);
-        let compact_long_form = (payload.get(handle + 88..handle + 104) == Some(&[0; 16])
-            && payload.get(handle + 104..handle + 112) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
-            && payload.get(handle + 112..handle + 136) == Some(&[0; 24]))
-            || (payload.get(handle + 104..handle + 112) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
-                && payload.get(handle + 112..handle + 124) == Some(&[0; 12]));
-        let candidate = if versioned
-            && !compact_long_form
-            && payload.get(handle + 16..handle + 32) == Some(&[0; 16])
-            && (32..88)
-                .step_by(8)
-                .all(|relative| scalar(relative).is_some())
-        {
-            direction_at(64)
-        } else {
-            None
-        };
-        if let Some(candidate) = candidate {
-            if !directions.contains(&candidate) {
-                directions.push(candidate);
-            }
-        }
-    }
-    directions
 }
 
 pub(super) fn linear_pattern_display_directions(
@@ -461,8 +316,6 @@ pub(super) fn linear_pattern_display_directions(
         .collect()
 }
 
-/// The run of a linear pattern whose count and spacing its typed dimension
-/// objects name: each the name of a dimension and its value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TypedRun<'a> {
     pub(crate) count: (&'a str, u32),
@@ -505,200 +358,12 @@ pub(super) fn typed_linear_pattern_dimensions<'a>(
     Some(TypedRun { count, spacing })
 }
 
-pub(super) fn compact_line_reference_directions(
-    payload: &[u8],
-    object_start: usize,
-    object_end: usize,
-    excluded_handles: &[usize],
-) -> Vec<UnitVector3> {
-    const HANDLES: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
-    let Some(end) = super::DeclaredEnd::of(object_end, payload.len()).map(super::DeclaredEnd::get)
-    else {
-        return Vec::new();
-    };
-    let Some(final_handle) = end.checked_sub(80).filter(|end| *end >= object_start) else {
-        return Vec::new();
-    };
-    let mut unique_directions = Vec::new();
-    for handle in object_start..=final_handle {
-        if excluded_handles.contains(&handle) {
-            continue;
-        }
-        let Some(record) = payload.get(handle..end) else {
-            continue;
-        };
-        let Some(version) = View::u32_le_at(record, 12) else {
-            continue;
-        };
-        if record[..8] != HANDLES || record[8..12] != [0; 4] {
-            continue;
-        }
-        let direction_at = |offset: usize| {
-            square_sum_unit_direction([
-                View::f64_le_at(record, offset)?,
-                View::f64_le_at(record, offset + 8)?,
-                View::f64_le_at(record, offset + 16)?,
-            ])
-        };
-        let mut directions = Vec::new();
-        let tagged_token = |offset: usize| {
-            record
-                .get(offset..offset + 2)
-                .and_then(|bytes| View::u16_le_at(bytes, 0))
-                .is_some_and(is_class_token)
-        };
-        if version == 0 {
-            let unshifted_termination = record.get(88..104) == Some(&[0; 16])
-                && record.get(104..112) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
-                && record.get(112..136) == Some(&[0; 24]);
-            if record.get(16..32) == Some(&[0; 16]) && unshifted_termination {
-                directions.extend(direction_at(64));
-            }
-            let terminated =
-                record.get(80..84) == Some(&[0; 4]) && (tagged_token(84) || record.len() == 84);
-            if record.get(16..24) == Some(&[0; 8]) && terminated {
-                directions.extend(direction_at(56));
-            }
-            directions.dedup();
-            if directions.len() == 1 {
-                let candidate = directions[0];
-                if !unique_directions.contains(&candidate) {
-                    unique_directions.push(candidate);
-                }
-            }
-            continue;
-        }
-        let shifted_nine_scalar_trailer = record.get(96..104) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
-            && record.get(104..116) == Some(&[0; 12])
-            && tagged_token(116)
-            && record.get(118..134) == Some(&[0; 16])
-            && record.get(134..136) == Some(&[0xff; 2]);
-        if record.get(16..24) == Some(&[0; 8]) && shifted_nine_scalar_trailer {
-            if let Some(direction) = direction_at(72) {
-                directions.push(direction);
-            }
-        }
-        let shifted_seven_scalar_trailer = (record.get(80..116) == Some(&[0; 36])
-            && tagged_token(116)
-            && record.get(118..134) == Some(&[0; 16])
-            && record.get(134..136) == Some(&[0xff; 2]))
-            || (record.get(80..88) == Some(&[0; 8])
-                && record
-                    .get(88..96)
-                    .and_then(|bytes| {
-                        Some([View::u32_le_at(bytes, 0)?, View::u32_le_at(bytes, 4)?])
-                    })
-                    .is_some_and(|values| values.into_iter().all(|value| value != 0)));
-        if record.get(16..24) == Some(&[0; 8]) && shifted_seven_scalar_trailer {
-            if let Some(direction) = direction_at(56) {
-                directions.push(direction);
-            }
-        }
-        let tagged_trailer = record.get(88..104) == Some(&[0; 16])
-            && ((record.get(104..124) == Some(&[0; 20])
-                && tagged_token(124)
-                && record.get(126..142) == Some(&[0; 16])
-                && record.get(142..144) == Some(&[0xff; 2]))
-                || (record.get(104..112) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
-                    && record.get(112..122) == Some(&[0; 10])
-                    && tagged_token(122)
-                    && record.get(124..140) == Some(&[0; 16])
-                    && record.get(140..142) == Some(&[0xff; 2]))
-                || (record.get(104..112) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
-                    && record.get(112..124) == Some(&[0; 12])
-                    && tagged_token(124)
-                    && record.get(126..142) == Some(&[0; 16])
-                    && record.get(142..144) == Some(&[0xff; 2])));
-        if directions.is_empty() && record.get(16..32) == Some(&[0; 16]) && tagged_trailer {
-            if let Some(direction) = direction_at(64) {
-                directions.push(direction);
-            }
-        }
-        let seven_scalar_trailer = record.get(88..96).is_some_and(|bytes| bytes != [0; 8])
-            || (record.get(88..122) == Some(&[0; 34])
-                && tagged_token(122)
-                && record.get(124..140) == Some(&[0; 16])
-                && record.get(140..142) == Some(&[0xff; 2]))
-            || (record.get(88..102) == Some(&[0; 14])
-                && record.get(102..110) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
-                && record.get(110..122) == Some(&[0; 12])
-                && tagged_token(122)
-                && record.get(124..140) == Some(&[0; 16])
-                && record.get(140..142) == Some(&[0xff; 2]));
-        if directions.is_empty() && record.get(16..32) == Some(&[0; 16]) && seven_scalar_trailer {
-            if let Some(direction) = direction_at(64) {
-                directions.push(direction);
-            }
-        }
-        if directions.is_empty()
-            && record.get(16..32) == Some(&[0; 16])
-            && record.get(88..104) == Some(&[0; 16])
-            && record.get(104..112) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
-            && record.get(112..136) == Some(&[0; 24])
-        {
-            if let Some(direction) = direction_at(64) {
-                directions.push(direction);
-            }
-        }
-        if directions.is_empty()
-            && record.get(16..32) == Some(&[0; 16])
-            && record.get(104..112) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
-            && (record.get(112..128) == Some(&[0; 16])
-                || record.get(112..126).is_some_and(|tail| {
-                    tail[..12] == [0; 12] && View::u16_le_at(tail, 12).is_some_and(is_class_token)
-                }))
-        {
-            if let Some(direction) = direction_at(80) {
-                directions.push(direction);
-            }
-        }
-        // The final branch is the legacy unshifted fallback.  It is only a
-        // candidate when no versioned layout matched; otherwise its
-        // overlapping scalar window would manufacture a second width.
-        if directions.is_empty() && record.get(16..24) == Some(&[0; 8]) {
-            if record.get(80..88) == Some(&[0; 8]) {
-                let candidates = [direction_at(64), direction_at(72)]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>();
-                let mut distinct = Vec::new();
-                for candidate in candidates {
-                    if !distinct.contains(&candidate) {
-                        distinct.push(candidate);
-                    }
-                }
-                if let [direction] = distinct.as_slice() {
-                    directions.push(*direction);
-                }
-            } else {
-                directions.extend(direction_at(56));
-            }
-        }
-        // A record is usable only when every matching layout agrees.  Never
-        // let the order of the recognizers choose between distinct vectors.
-        directions.dedup();
-        if directions.len() == 1 {
-            let candidate = directions[0];
-            if !unique_directions.contains(&candidate) {
-                unique_directions.push(candidate);
-            }
-        }
-    }
-    unique_directions
-}
-
-/// What a revolution's `moLineRef_w` record states.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct LineReference {
-    /// The source id of the profile.
     pub(super) source: u32,
-    /// The position of the axis line among the line records of the profile
-    /// sketch, counted from `0`.
     pub(super) line: Option<u16>,
     pub(super) origin: cadmpeg_ir::units::FinitePoint3,
     pub(super) direction: UnitVector3,
-    /// The end of the axis line, whose start is `origin`, where every record
-    /// that states the axis states it.
     pub(super) end: Option<cadmpeg_ir::units::FinitePoint3>,
 }
 
@@ -1109,23 +774,15 @@ pub(super) fn temporary_axis_reference(
         .then_some(first)
 }
 
-/// What the objects of a revolution record state, where every lane that
-/// holds it agrees.
 #[derive(Clone, Default)]
 pub(crate) struct RevolutionInput {
-    /// The source id of the profile.
     pub(crate) profile: Option<u32>,
-    /// The axis, whose direction is the one the record stores.
     pub(crate) axis: Option<AxisValue>,
-    /// The turn sense of a revolution whose axis is read.
     pub(crate) sense: Option<TurnSense>,
-    /// The position of the axis line among the line records of the profile
-    /// sketch, counted from `0`, where the axis reference names it.
     pub(crate) line: Option<u16>,
-    /// The end of the axis line, whose start is the axis origin, where the
-    /// axis reference states it.
     pub(crate) axis_end: Option<cadmpeg_ir::units::FinitePoint3>,
     tails: Tails,
+    pub(crate) first_of_several: bool,
 }
 
 /// The `moLineRef_w` records of a revolution whose words before the scalar
@@ -1134,14 +791,11 @@ pub(crate) struct RevolutionInput {
 enum Tails {
     #[default]
     Absent,
-    /// The axis is taken from the tail of one.
     Taken,
-    /// Their tails state different axes.
     Untaken,
 }
 
 impl RevolutionInput {
-    /// State the profile and the axis of `base` where this input states none.
     pub(crate) fn inherit(&mut self, base: &Self) {
         self.profile = self.profile.or(base.profile);
         if self.axis.is_none() {
@@ -1149,10 +803,10 @@ impl RevolutionInput {
             self.sense = base.sense;
             self.line = base.line;
             self.axis_end = base.axis_end;
+            self.first_of_several = base.first_of_several;
         }
     }
 
-    /// The axis, about whose direction the revolution turns.
     pub(crate) fn turned_axis(&self) -> Option<AxisValue> {
         let AxisValue { origin, direction } = self.axis.as_ref()?;
         let turned = |value: f64| match self.sense {
@@ -1172,11 +826,8 @@ impl RevolutionInput {
     }
 }
 
-/// What the lanes state of the revolutions of `histories`.
 pub(crate) struct RevolutionInputs<'a> {
-    /// The source id of each profile whose record states none, by record id.
     pub(crate) sources: HashMap<&'a str, u32>,
-    /// What the objects of each revolution state, by record id.
     pub(crate) inputs: HashMap<String, RevolutionInput>,
 }
 
@@ -1337,6 +988,7 @@ pub(crate) fn revolution_inputs<'a>(
                 } else {
                     Tails::Absent
                 },
+                first_of_several: false,
             },
         );
     }
@@ -1344,6 +996,83 @@ pub(crate) fn revolution_inputs<'a>(
         sources,
         inputs: stated,
     }
+}
+
+impl RevolutionInputs<'_> {
+    pub(crate) fn add_walked_axes(
+        &mut self,
+        histories: &[crate::records::FeatureHistory],
+        lanes: &[FeatureInputLane],
+        exact: &super::profiles::ExactProfiles,
+    ) {
+        for history in histories {
+            for feature in &history.features {
+                let turned = matches!(
+                    feature.input_class.as_deref(),
+                    Some(
+                        "moRevolution_c"
+                            | "moRevCut_c"
+                            | "moRevolutionThin_c"
+                            | "moRevCutThin_c"
+                            | "moRevolvRefSurf_c"
+                    )
+                );
+                let read = self.inputs.get(&feature.id);
+                if !turned || read.is_some_and(|input| input.axis.is_some()) {
+                    continue;
+                }
+                let mut several = false;
+                let votes = lanes.iter().filter_map(|lane| {
+                    let names = FeatureObjectNames::new(&lane.names);
+                    let start = usize::try_from(names.of(feature)?.offset).ok()?;
+                    let next = history
+                        .features
+                        .iter()
+                        .filter_map(|other| usize::try_from(names.of(other)?.offset).ok())
+                        .filter(|offset| *offset > start)
+                        .min();
+                    let end = next.unwrap_or(lane.native_payload.len());
+                    let span = start..end;
+                    let (line, others) = exact.lines(&lane.id, &span).split_first()?;
+                    several |= others.iter().any(|other| other.held != line.held);
+                    let sense = turn_sense(&lane.native_payload, start, end)
+                        .or_else(|| exact.surface_turn(&lane.id, &span));
+                    Some((*line, sense))
+                });
+                if let Some(input) = walked_input(votes) {
+                    let input = RevolutionInput {
+                        profile: read.and_then(|input| input.profile),
+                        first_of_several: several,
+                        ..input
+                    };
+                    self.inputs.insert(feature.id.clone(), input);
+                }
+            }
+        }
+    }
+}
+
+fn walked_input(
+    votes: impl Iterator<Item = (crate::carchive::reader::WalkedLine, Option<TurnSense>)>,
+) -> Option<RevolutionInput> {
+    let votes = votes.collect::<Vec<_>>();
+    let (line, sense) = votes.first()?;
+    if votes
+        .iter()
+        .any(|(other, turned)| other.held != line.held || turned != sense)
+    {
+        return None;
+    }
+    let axis = line.held.axis()?;
+    Some(RevolutionInput {
+        profile: None,
+        axis_end: line_segment(axis.origin, axis.direction, line.held.length).map(|(_, end)| end),
+        axis: Some(axis),
+        sense: *sense,
+        line: Some(line.slot),
+        tails: Tails::Absent,
+        first_of_several: false,
+    })
 }
 
 /// Add profile ownership and placed axes carried by revolution reference
@@ -1360,8 +1089,8 @@ pub(crate) fn enrich_history_revolution_inputs(
         .map(|(id, source)| (id.to_owned(), source))
         .collect::<HashMap<_, _>>();
     let mut noted = HashSet::new();
-    let mut taken = crate::loss::NamedCount::default();
-    let mut untaken = crate::loss::NamedCount::default();
+    let mut taken = NamedCount::default();
+    let mut untaken = NamedCount::default();
     for feature in histories
         .iter_mut()
         .flat_map(|history| &mut history.features)
@@ -1421,39 +1150,28 @@ pub(crate) fn enrich_history_revolution_inputs(
     if !untaken.is_empty() {
         notes.push(code.note(format!(
             "{} revolution(s) hold `moLineRef_w` records whose words before the scalar \
-             record are not read and whose tails state different axes; the axis is not \
-             taken from them and comes from the temporary-axis record or the profile \
-             sketch where either states one (sldprt-open-items.md DI-86): {untaken}.",
+             record are not read and whose tails state different axes; the axis comes from \
+             the temporary-axis record, the first sketch line that the references in the \
+             object name, or the profile sketch, where one states it (sldprt-open-items.md \
+             DI-86): {untaken}.",
             untaken.count(),
         )));
     }
     notes
 }
 
-/// The profile of a revolution, as its sketch is placed.
 pub(crate) struct PlacedProfile<'a> {
-    /// The id of its history record.
     pub(crate) record: &'a str,
     pub(crate) sketch: &'a SketchId,
     pub(crate) frame: Frame,
 }
 
-/// Where the axis of a profile sketch comes from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum AxisSource {
-    /// The chord of the one construction line of the sketch that its markers
-    /// mark as selected: its ends as the frame of the sketch projects them
-    /// into model space, in millimetres.
     SelectedChord([cadmpeg_ir::units::FinitePoint3; 2]),
-    /// The sketch's origin together with an unreferenced point of its profile,
-    /// a principal axis of the sketch, or the surfaces that the solid shares:
-    /// no record states the chord.
     Derived,
 }
 
-/// The axis that the records of `profile` in `lanes` give, or that `surfaces`
-/// share, where every lane that gives one gives the same, and where it comes
-/// from.
 pub(crate) fn profile_axis<'a>(
     lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
     profile: &PlacedProfile<'_>,
@@ -2115,3 +1833,6 @@ mod axes_tests;
 
 #[cfg(test)]
 mod versioned_reference_tests;
+
+#[cfg(test)]
+mod walked_axis_tests;

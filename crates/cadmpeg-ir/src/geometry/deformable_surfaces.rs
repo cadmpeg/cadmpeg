@@ -10,8 +10,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Structurally selected deformable-surface payload.
-// A source states raw values; a `DeformableSurfacePayload` holds the admitted
-// payload, whose scalars, vectors and points are checked.
 #[derive(
     Debug,
     Clone,
@@ -169,8 +167,6 @@ pub struct DeformableSurfaceFrame<R = f64, V = Vector3, P = Point3> {
 }
 
 /// Complete native deformable-surface construction.
-// A source states raw values; a `DeformableSurfacePayload` holds the admitted
-// construction, whose scalars, vectors and points are checked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

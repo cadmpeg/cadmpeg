@@ -4,6 +4,7 @@
 //! worker threads stay between calls while calls keep coming.
 
 use std::cell::Cell;
+use std::convert::Infallible;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
@@ -18,11 +19,9 @@ use pool::WorkerPool;
 pub const THREADS_ENV: &str = "CADMPEG_THREADS";
 
 thread_local! {
-    /// Whether the calls of this thread run inside [`serially`].
     static SERIAL: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Restores [`SERIAL`] when [`serially`] ends, also by a panic.
 struct RestoreSerial(bool);
 
 impl Drop for RestoreSerial {
@@ -32,7 +31,7 @@ impl Drop for RestoreSerial {
 }
 
 /// Runs `work` on the calling thread with a [`parallelism`] of 1. While it
-/// runs, [`join_pool`], [`Schedule::ordered`] and [`stream`] start no worker
+/// runs, [`join_pool`], a [`Schedule`] and [`stream`] start no worker
 /// for the calling thread, also with a worker count from before the call. The
 /// limit does not reach a thread that `work` starts itself. The output is the
 /// same as without the limit. A caller that makes many short calls, such as one
@@ -56,7 +55,6 @@ pub fn parallelism() -> usize {
     }
 }
 
-/// The worker threads of the process, whatever the calling thread limits.
 fn process_parallelism() -> usize {
     static THREADS: OnceLock<usize> = OnceLock::new();
     *THREADS.get_or_init(|| {
@@ -117,12 +115,10 @@ pub(crate) fn run_worker_idle_cleanups() {
     }
 }
 
-/// Time the items of one [`Schedule::ordered`] call run on the calling thread
-/// before the rest start worker threads, so that a short call starts none.
 const SERIAL_SPAN: Duration = Duration::from_millis(5);
 
-/// How [`Schedule::ordered`] divides the items of one call between the
-/// calling thread and worker threads.
+/// How the items of one call are divided between the calling thread and worker
+/// threads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Schedule {
     /// Time items run on the calling thread before workers start.
@@ -133,7 +129,6 @@ pub struct Schedule {
 }
 
 impl Default for Schedule {
-    /// A 5 ms serial span and [`parallelism`] workers.
     fn default() -> Self {
         Self {
             serial_span: SERIAL_SPAN,
@@ -154,6 +149,27 @@ pub struct Ordered<R, P> {
 }
 
 impl Schedule {
+    /// A schedule of up to `workers` threads that start with the first item,
+    /// for a caller that already knows that the work is worth them.
+    #[must_use]
+    pub fn at_once(workers: usize) -> Self {
+        Self {
+            serial_span: Duration::ZERO,
+            workers,
+        }
+    }
+
+    /// This schedule where `worth_workers` holds, else the calling thread
+    /// alone.
+    #[must_use]
+    pub fn when(self, worth_workers: bool) -> Self {
+        if worth_workers {
+            self
+        } else {
+            Self { workers: 1, ..self }
+        }
+    }
+
     /// Whether every item runs on the calling thread: with fewer than two
     /// workers, and inside [`serially`]. Such a schedule reads no clock, so it
     /// runs where the target has none.
@@ -162,8 +178,75 @@ impl Schedule {
         self.workers < 2 || SERIAL.get()
     }
 
-    /// Runs each item below `count` once and returns the results in item
-    /// order.
+    pub(crate) fn run_first<I, R, E>(
+        self,
+        items: &mut impl ExactSizeIterator<Item = I>,
+        mut run: impl FnMut(I) -> Result<R, E>,
+    ) -> Result<Vec<R>, E> {
+        let mut done = Vec::with_capacity(items.len());
+        if self.runs_serially() {
+            for item in items {
+                done.push(run(item)?);
+            }
+            return Ok(done);
+        }
+        let started = Instant::now();
+        while started.elapsed() < self.serial_span {
+            let Some(item) = items.next() else {
+                break;
+            };
+            done.push(run(item)?);
+        }
+        Ok(done)
+    }
+
+    /// Runs `run` of each item below `count` once and returns the results in
+    /// item order. The items after the serial span run on the calling thread
+    /// and on up to `workers - 1` idle threads of the process's worker pool.
+    pub fn map<R: Send>(self, count: usize, run: impl Fn(usize) -> R + Sync) -> Vec<R> {
+        let Ordered {
+            serial: mut done,
+            parallel,
+        } = self.ordered(count, &run, || Some(()), |(), at| run(at));
+        if done.is_empty() {
+            return parallel;
+        }
+        done.extend(parallel);
+        done
+    }
+
+    /// [`Self::map`] of the items themselves, each given to `run` by value.
+    pub fn map_owned<I: Send, R: Send>(self, items: Vec<I>, run: impl Fn(I) -> R + Sync) -> Vec<R> {
+        let mut items = items.into_iter();
+        let Ok(mut done) = self.run_first(&mut items, |item| Ok::<_, Infallible>(run(item)));
+        let count = items.len();
+        if count < 2 {
+            done.extend(items.map(run));
+            return done;
+        }
+        let items = Mutex::new(items.enumerate());
+        let claim = || items.lock().unwrap_or_else(PoisonError::into_inner).next();
+        done.extend(run_claimed(self.workers, count, claim, run));
+        done
+    }
+
+    /// The results of `run` for each of `items`, in item order, for many short
+    /// items: a worker claims `chunk` items at a time, and the serial span is
+    /// read once for each chunk.
+    pub fn map_chunks<'i, I: Sync, R: Send>(
+        self,
+        items: &'i [I],
+        chunk: usize,
+        run: impl Fn(&'i I) -> R + Sync,
+    ) -> std::iter::Flatten<std::vec::IntoIter<Vec<R>>> {
+        let chunks = items.chunks(chunk).collect::<Vec<_>>();
+        self.map(chunks.len(), |at| chunks[at].iter().map(&run).collect())
+            .into_iter()
+            .flatten()
+    }
+
+    /// [`Self::map`] with one step for the calling thread before workers start
+    /// and another for the items that follow.
     ///
     /// Items run through `serial` on the calling thread for the serial span.
     /// When more than one worker would remain, `start` then runs on the
@@ -178,57 +261,53 @@ impl Schedule {
         start: impl FnOnce() -> Option<S>,
         parallel: impl Fn(&S, usize) -> P + Sync,
     ) -> Ordered<R, P> {
-        if self.runs_serially() {
-            return Ordered {
-                serial: (0..count).map(serial).collect(),
-                parallel: Vec::new(),
-            };
-        }
-        let started = Instant::now();
-        let mut done = Vec::with_capacity(count);
-        while done.len() < count && started.elapsed() < self.serial_span {
-            done.push(serial(done.len()));
-        }
-        let first = done.len();
-        let workers = self.workers.min(count - first);
+        let mut items = 0..count;
+        let Ok(mut done) = self.run_first(&mut items, |at| Ok::<_, Infallible>(serial(at)));
+        let first = items.start;
+        let workers = self.workers.min(items.len());
         let Some(shared) = (workers > 1).then(start).flatten() else {
-            done.extend((first..count).map(serial));
+            done.extend(items.map(serial));
             return Ordered {
                 serial: done,
                 parallel: Vec::new(),
             };
         };
         let next = AtomicUsize::new(first);
-        let ran = Mutex::new(Vec::new());
-        let work = || {
-            let mut local = Vec::new();
-            loop {
-                let at = next.fetch_add(1, Ordering::Relaxed);
-                if at >= count {
-                    break;
-                }
-                local.push((at, parallel(&shared, at)));
-            }
-            ran.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .append(&mut local);
+        let claim = || {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            (at < count).then(|| (at - first, at))
         };
-        WorkerPool::global().join(workers - 1, &work, work);
-        let mut slots: Vec<Option<P>> = std::iter::repeat_with(|| None)
-            .take(count - first)
-            .collect();
-        for (at, result) in ran.into_inner().unwrap_or_else(PoisonError::into_inner) {
-            slots[at - first] = Some(result);
-        }
         Ordered {
             serial: done,
-            parallel: slots.into_iter().flatten().collect(),
+            parallel: run_claimed(workers, count - first, claim, |at| parallel(&shared, at)),
         }
     }
 }
 
-/// The stack of a worker thread: that of a main thread, so that a worker
-/// runs what the calling thread runs.
+fn run_claimed<I, R: Send>(
+    workers: usize,
+    count: usize,
+    claim: impl Fn() -> Option<(usize, I)> + Sync,
+    run: impl Fn(I) -> R + Sync,
+) -> Vec<R> {
+    let ran = Mutex::new(Vec::new());
+    let work = || {
+        let mut local = Vec::new();
+        while let Some((at, item)) = claim() {
+            local.push((at, run(item)));
+        }
+        ran.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .append(&mut local);
+    };
+    WorkerPool::global().join(workers.min(count) - 1, &work, work);
+    let mut slots: Vec<Option<R>> = std::iter::repeat_with(|| None).take(count).collect();
+    for (at, result) in ran.into_inner().unwrap_or_else(PoisonError::into_inner) {
+        slots[at] = Some(result);
+    }
+    slots.into_iter().flatten().collect()
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const WORKER_STACK_BYTES: usize = 8 << 20;
 
@@ -243,7 +322,6 @@ pub struct Window {
     pub weight: usize,
 }
 
-/// Stops the workers of a [`stream`] when its consumer returns or unwinds.
 struct StopStream<'a, T> {
     state: &'a Mutex<StreamState<T>>,
     claimable: &'a Condvar,
@@ -265,9 +343,7 @@ struct StreamState<T> {
     waiting: std::collections::BTreeMap<usize, std::thread::Result<(T, usize)>>,
     weight: usize,
     stop: bool,
-    /// Workers waiting for an item they may claim.
     blocked: usize,
-    /// Whether the consumer waits for item `next_consume`.
     consumer_waits: bool,
 }
 
@@ -472,35 +548,54 @@ mod tests {
     }
 
     #[test]
-    fn the_items_after_the_serial_span_run_in_parallel_in_order() {
-        let schedule = Schedule {
-            serial_span: Duration::ZERO,
-            workers: 4,
+    fn every_schedule_maps_each_item_once_in_item_order() {
+        let expected = (0..1000).map(|at| at * 3).collect::<Vec<_>>();
+        let items = (0..1000).collect::<Vec<usize>>();
+        let runs = AtomicUsize::new(0);
+        let triple = |at: usize| {
+            runs.fetch_add(1, Ordering::Relaxed);
+            at * 3
         };
-        let mut starts = 0;
-        let ordered = schedule.ordered(
-            64,
-            |at| at,
-            || {
-                starts += 1;
-                Some(())
+        for schedule in [
+            Schedule::default(),
+            Schedule::at_once(1),
+            Schedule::at_once(4),
+            Schedule {
+                serial_span: Duration::from_micros(20),
+                workers: 4,
             },
-            |(), at| at,
-        );
-        assert!(ordered.serial.is_empty());
-        assert_eq!(starts, 1);
-        assert_eq!(ordered.parallel, (0..64).collect::<Vec<_>>());
+        ] {
+            assert_eq!(schedule.map(1000, triple), expected);
+            assert_eq!(schedule.map_owned(items.clone(), triple), expected);
+            for chunk in [1, 7, 999, 1000, 4096] {
+                let mapped = schedule.map_chunks(&items, chunk, |at| triple(*at));
+                assert_eq!(mapped.collect::<Vec<_>>(), expected);
+            }
+            assert_eq!(runs.swap(0, Ordering::Relaxed), 7000);
+            assert_eq!(serially(|| schedule.map(1000, triple)), expected);
+            assert_eq!(runs.swap(0, Ordering::Relaxed), 1000);
+            assert!(schedule.map(0, triple).is_empty());
+            assert!(schedule.when(false).runs_serially());
+            assert_eq!(schedule.when(true), schedule);
+        }
     }
 
     #[test]
-    fn only_a_schedule_of_fewer_than_two_workers_runs_serially() {
-        let with = |workers| Schedule {
-            serial_span: SERIAL_SPAN,
-            workers,
-        };
-        assert!(with(0).runs_serially());
-        assert!(with(1).runs_serially());
-        assert!(!with(2).runs_serially());
+    fn owned_items_give_each_worker_its_own_part_to_write() {
+        let mut values = vec![0; 100];
+        let parts = values.chunks_mut(7).enumerate().collect::<Vec<_>>();
+        let written = Schedule::at_once(4).map_owned(parts, |(at, part)| {
+            part.fill(at);
+            part.len()
+        });
+        assert_eq!(written.iter().sum::<usize>(), 100);
+        assert_eq!(values, (0..100).map(|at| at / 7).collect::<Vec<_>>());
+    }
+
+    #[test]
+    #[should_panic(expected = "item 5")]
+    fn a_panic_of_a_mapped_item_reaches_the_caller() {
+        Schedule::at_once(4).map(64, |at| assert!(at != 5, "item {at}"));
     }
 
     #[test]

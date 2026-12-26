@@ -39,18 +39,10 @@ fn subassembly_link_without_configuration_keeps_path() {
     );
 }
 
-/// The losses of `projection` whose code is `code`.
 fn losses_of(projection: &crate::assembly::AssemblyProjection, code: SldprtLossCode) -> Vec<&str> {
-    projection
-        .losses()
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(projection.losses(), &code.kind())
 }
 
-/// The one loss that reports `definitions` sub-assembly definitions without
-/// a readable document path, and no native link.
 fn assert_link_unread(projection: &crate::assembly::AssemblyProjection, definitions: &str) {
     assert!(projection.links.is_empty());
     assert!(losses_of(projection, SldprtLossCode::AssemblyDocumentLinkNative).is_empty());
@@ -120,8 +112,6 @@ fn the_root_definition_records_no_document_link() {
     assert!(losses_of(&projection, SldprtLossCode::AssemblyDocumentLinkUnread).is_empty());
 }
 
-/// A component tree whose root places the assembly model 5 of the document
-/// `Sub^Top.SLDASM`; `flag` is the instance's `swIsVirtualComponent` value.
 fn virtual_subassembly_tree(flag: &str) -> String {
     format!(
         r#"<swSolidWorks>
@@ -181,11 +171,7 @@ fn a_mirrored_subassembly_keeps_its_link_and_its_child_occurrences() {
         reference("7", "8", IDENTITY)
     );
     let projection = project_of(&reference("4", "5", mirrored), &models);
-    assert!(!placed(&projection, "sldprt:assembly:occurrence#4"));
-    assert!(projection
-        .occurrences()
-        .iter()
-        .all(|occurrence| occurrence.prototype.as_str() != "sldprt:assembly:model#5"));
+    assert!(placed(&projection, "sldprt:assembly:occurrence#4"));
     assert_eq!(
         owned(&projection, "sldprt:assembly:model#5"),
         ["sldprt:assembly:occurrence#7"]

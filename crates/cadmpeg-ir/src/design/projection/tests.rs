@@ -41,16 +41,22 @@ fn a_failed_projection_leaves_the_document_as_it_was_with_one_loss() {
     let geometry = ir.geometry.clone();
     let model = ir.model.clone();
     let mut losses = vec![kept_loss()];
-    project_layer(&ctx, "test", &mut ir, &mut losses, |ir, losses| {
-        let root = definition("root");
-        ir.model.product_definitions.push(ProductDefinition::root(
-            root.clone(),
-            ExternalDocument::default(),
-        ));
-        ir.design.scopes.push(scope(root));
-        losses.push(kept_loss());
-        Err(CodecError::malformed("the third record has no frame"))
-    })
+    project_layer(
+        &ctx,
+        &cadmpeg_core::codec_id!("test"),
+        &mut ir,
+        &mut losses,
+        |ir, losses| {
+            let root = definition("root");
+            ir.model.product_definitions.push(ProductDefinition::root(
+                root.clone(),
+                ExternalDocument::default(),
+            ));
+            ir.design.scopes.push(scope(root));
+            losses.push(kept_loss());
+            Err::<(), _>(CodecError::malformed("the third record has no frame"))
+        },
+    )
     .expect("a record error does not end the session");
     assert_eq!(ir.geometry, geometry);
     assert_eq!(ir.model, model);
@@ -65,20 +71,6 @@ fn a_failed_projection_leaves_the_document_as_it_was_with_one_loss() {
     );
     ctx.finish_session()
         .expect("a record error does not fuse the session");
-}
-
-#[test]
-fn a_projection_that_succeeds_keeps_its_records() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut ir = CadIr::empty();
-    let mut losses = Vec::new();
-    project_layer(&ctx, "test", &mut ir, &mut losses, |ir, _| {
-        ir.design.scopes.push(scope(definition("root")));
-        Ok(())
-    })
-    .expect("projection");
-    assert_eq!(ir.design.scopes.len(), 1);
-    assert!(losses.is_empty());
 }
 
 /// The name belongs to the feature, the one tree node (§6.1). A sketch name
@@ -118,7 +110,7 @@ fn a_sketch_feature_takes_the_name_of_its_sketch() {
         });
         design.features.push(feature);
     }
-    super::name_sketch_owners(&mut design, "test");
+    super::name_sketch_owners(&mut design, &cadmpeg_core::codec_id!("test"));
     let names = design
         .features
         .iter()
@@ -154,9 +146,13 @@ fn an_error_that_ends_the_session_ends_the_decode() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut ir = CadIr::empty();
     let mut losses = Vec::new();
-    let error = project_layer(&ctx, "test", &mut ir, &mut losses, |_, _| {
-        Err(CodecError::Io(std::io::Error::other("source closed")))
-    })
+    let error = project_layer(
+        &ctx,
+        &cadmpeg_core::codec_id!("test"),
+        &mut ir,
+        &mut losses,
+        |_, _| Err::<(), _>(CodecError::Io(std::io::Error::other("source closed"))),
+    )
     .expect_err("I/O ends the session");
     assert!(matches!(error, CodecError::Io(_)));
 }

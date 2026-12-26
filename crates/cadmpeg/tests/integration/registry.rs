@@ -9,10 +9,6 @@ use crate::binary_support::assert_refused;
 use crate::binary_support::cadmpeg;
 use crate::support::{fixture, minimal_rhino_archive};
 
-/// `formats` states read and write separately, because they differ.
-///
-/// Inventor, CATIA, Creo, NX, and SAT are read-only; a single column would
-/// have to lie about one half of every one of them.
 #[cfg(feature = "inventor")]
 #[test]
 fn formats_separates_reading_from_writing() {
@@ -49,15 +45,12 @@ fn dialects_joins_identity_capability_and_the_compiled_catalog() {
                     predicate::str::is_match(r"rhino:archive-50\s+L\d+\s+emitted \(target\)")
                         .unwrap(),
                 )
-                // A read-side row is present and is not marked a target.
                 .and(
                     predicate::str::is_match(r"rhino:unknown\s+unclassified-recovered\s+none\s")
                         .unwrap(),
                 ),
         );
 
-    // The bare command covers every format the registry declares, including
-    // the two with no owning crate.
     cadmpeg().arg("dialects").assert().success().stdout(
         predicate::str::contains("acis  (no encoder in this build)")
             .and(predicate::str::contains("parasolid"))
@@ -67,11 +60,6 @@ fn dialects_joins_identity_capability_and_the_compiled_catalog() {
     assert_refused(&["dialects", "nosuch"], &["no format nosuch", "rhino"]);
 }
 
-/// Every id `dialects` prints is a spelling `--to` accepts.
-///
-/// The loop the design asks for: run the tool and it prints the value you
-/// would pass. A `dialects` row for a write target that `--to` then refused
-/// would break it, so the write targets are re-offered to the CLI here.
 #[test]
 fn every_write_target_dialects_lists_is_a_to_value() {
     let dir = tempdir().unwrap();
@@ -109,7 +97,6 @@ fn every_write_target_dialects_lists_is_a_to_value() {
     }
 }
 
-/// `inspect` prints the dialect line the same vocabulary uses.
 #[test]
 fn inspect_states_the_dialect_its_read_score_and_the_write_catalog() {
     let dir = tempdir().unwrap();

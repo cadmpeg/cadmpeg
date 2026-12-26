@@ -1,0 +1,1 @@
+A FreeCAD sketch constraint whose curves its converted relation cannot describe, such as two equal ellipses or an angle between two arcs, stays in its FreeCAD form with its value, and the report says why. A sketch spline helper that names a pole or a knot the spline does not have keeps its numbers. External sketch geometry keeps a flag that has no converted form.

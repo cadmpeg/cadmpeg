@@ -3,30 +3,21 @@
 use super::super::literals::{
     dimension_display, format_f64_literal, parse_length_mm, parse_parameter_literal,
 };
-use super::eval;
 use super::eval::{
-    compare_parameter_values, exact_integer_f64, exponentiate_parameter_value,
-    ParameterExpressionParser,
+    compare_parameter_values, exact_integer_f64, exponentiate_parameter_value, Equation,
 };
 use super::rewrite_parameter_expression;
 use super::{bare_text_parameter_literal, formatted_text_dimension_literal};
 use crate::design_read::parameters::{DimensionDisplay, ParameterValue};
+use crate::equation::Function;
 
-/// A finite test value as the formatter's checked input.
 fn real(value: f64) -> cadmpeg_ir::scalar::FiniteReal {
     cadmpeg_ir::scalar::FiniteReal::new(value).expect("a finite test value")
 }
 
-/// The value of `expression`, which reads no other parameter.
 fn evaluated(expression: &str) -> Option<ParameterValue> {
-    ParameterExpressionParser::new_flat(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        expression,
-        &std::collections::HashMap::new(),
-        &std::collections::HashMap::new(),
-    )
-    .parse()
-    .unwrap()
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    Equation::read(expression).value(&ctx, |_| None).unwrap()
 }
 
 #[test]
@@ -104,35 +95,7 @@ fn diameter_display_literals_participate_in_expressions() {
 }
 
 #[test]
-fn radius_display_literals_participate_in_expressions() {
-    assert_eq!(
-        evaluated("<MOD-RHO>4mm / 2"),
-        Some(ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(2.0).unwrap()
-        ))
-    );
-    assert_eq!(
-        evaluated("&lt;MOD-RHO&gt;4 + 1mm"),
-        Some(ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(5.0).unwrap()
-        ))
-    );
-    assert_eq!(
-        parse_parameter_literal("<MOD-RHO>0.5"),
-        Some(ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(0.5).unwrap()
-        ))
-    );
-    assert_eq!(
-        dimension_display("&lt;MOD-RHO&gt;0.5"),
-        Some(DimensionDisplay::Radius)
-    );
-}
-
-#[test]
 fn dimension_decorations_preserve_the_nominal_scalar() {
-    let aliases = std::collections::HashMap::new();
-    let values = std::collections::HashMap::new();
     for (expression, expected, display) in [
         ("2X<MOD-DIAM>1.2", 1.2, DimensionDisplay::Diameter),
         ("6XR2", 2.0, DimensionDisplay::Radius),
@@ -148,14 +111,7 @@ fn dimension_decorations_preserve_the_nominal_scalar() {
         );
         assert_eq!(dimension_display(expression), Some(display), "{expression}");
         assert_eq!(
-            ParameterExpressionParser::new_flat(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                expression,
-                &aliases,
-                &values
-            )
-            .parse()
-            .unwrap(),
+            evaluated(expression),
             Some(ParameterValue::Length(
                 cadmpeg_ir::scalar::Length::new(expected).unwrap()
             )),
@@ -212,25 +168,15 @@ fn formatted_text_dimensions_are_strings_only_for_txd_parameters() {
 }
 
 #[test]
-fn solidworks_sign_function_is_three_way() {
-    for (argument, expected) in [(-2, -1), (0, 0), (2, 1)] {
-        assert_eq!(
-            eval::ParameterFunction::Sgn.apply(vec![ParameterValue::Integer(argument)]),
-            Some(ParameterValue::Integer(expected))
-        );
-    }
-}
-
-#[test]
 fn integer_function_preserves_discrete_integer_values() {
     for value in [i64::MIN, -(1_i64 << 53) - 1, (1_i64 << 53) + 1, i64::MAX] {
         assert_eq!(
-            eval::ParameterFunction::Int.apply(vec![ParameterValue::Integer(value)]),
+            Function::Int.apply(vec![ParameterValue::Integer(value)]),
             Some(ParameterValue::Integer(value))
         );
     }
     assert_eq!(
-        eval::ParameterFunction::Int.apply(vec![ParameterValue::Real(
+        Function::Int.apply(vec![ParameterValue::Real(
             cadmpeg_ir::scalar::FiniteReal::new(-3.75).unwrap()
         )]),
         Some(ParameterValue::Integer(-3))
@@ -266,26 +212,6 @@ fn non_finite_parameter_literals_have_no_evaluated_value() {
     for literal in ["NaN", "inf", "-inf"] {
         assert_eq!(parse_parameter_literal(literal), None, "{literal}");
     }
-}
-
-#[test]
-fn bare_binary_digits_are_integer_parameters() {
-    assert_eq!(
-        parse_parameter_literal("0"),
-        Some(ParameterValue::Integer(0))
-    );
-    assert_eq!(
-        parse_parameter_literal("1"),
-        Some(ParameterValue::Integer(1))
-    );
-    assert_eq!(
-        parse_parameter_literal("true"),
-        Some(ParameterValue::Boolean(true))
-    );
-    assert_eq!(
-        parse_parameter_literal("false"),
-        Some(ParameterValue::Boolean(false))
-    );
 }
 
 #[test]

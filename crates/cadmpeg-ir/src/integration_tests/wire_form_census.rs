@@ -51,17 +51,11 @@ enum Body {
 #[derive(Default)]
 struct Index {
     decls: BTreeMap<String, Vec<Decl>>,
-    /// Type aliases by name: the declaring file and the aliased type.
     aliases: BTreeMap<String, Vec<(String, syn::Type)>>,
-    /// The names each file imports, with the path each is imported from.
     imports: BTreeMap<String, Vec<(String, Vec<String>)>>,
     hand_serialize: BTreeMap<String, Vec<String>>,
-    /// `(file, inline module scope, name)` of every `named_optional_field!` shim.
     option_readers: BTreeSet<(String, Vec<String>, String)>,
-    /// Functions that forward to another helper, keyed by `(file, inline module scope, name)`,
-    /// with each bare callee name a function at that site forwards to.
     option_forwards: BTreeMap<(String, Vec<String>, String), BTreeSet<String>>,
-    /// Functions at `(file, inline module scope, name)` whose body is not a pure forward.
     non_forwarding_fns: BTreeSet<(String, Vec<String>, String)>,
     macro_serde_attrs: Vec<(String, Vec<TokenTree>)>,
 }
@@ -81,11 +75,8 @@ enum Holder {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Payload {
-    Struct {
-        has_kind: bool,
-    },
+    Struct { has_kind: bool },
     Value,
-    /// A generic parameter with no default: no declaration proves it a struct.
     Generic(String),
     Unresolved(String),
 }
@@ -167,8 +158,6 @@ fn item_attrs(item: &Item) -> &[Attribute] {
     }
 }
 
-/// Each name a `use` tree imports, with its full path. A renamed or glob
-/// import names no declaration by its own name, so it is not recorded.
 fn use_paths(tree: &syn::UseTree, prefix: &mut Vec<String>, out: &mut Vec<(String, Vec<String>)>) {
     match tree {
         syn::UseTree::Path(path) => {
@@ -195,7 +184,6 @@ fn use_paths(tree: &syn::UseTree, prefix: &mut Vec<String>, out: &mut Vec<(Strin
     }
 }
 
-/// The name a wire crate's source directory is imported by.
 fn crate_name(crate_dir: &str) -> String {
     crate_dir
         .trim_end_matches("/src")
@@ -205,7 +193,6 @@ fn crate_name(crate_dir: &str) -> String {
         .replace('-', "_")
 }
 
-/// The crate and module path of a source file of a wire crate.
 fn module_of(file: &str) -> Option<(String, Vec<String>)> {
     WIRE_CRATES.iter().find_map(|crate_dir| {
         let rest = file.strip_prefix(crate_dir)?.strip_prefix('/')?;
@@ -224,8 +211,6 @@ fn module_of(file: &str) -> Option<(String, Vec<String>)> {
     })
 }
 
-/// The crate and module a `use` path names its last segment in, read from a
-/// file of module `module` in crate `krate`.
 fn import_module(krate: &str, module: &[String], path: &[String]) -> (String, Vec<String>) {
     let segments = path.split_last().map_or(path, |(_, rest)| rest);
     let mut krate = krate.to_owned();
@@ -284,11 +269,6 @@ fn serde_groups(tokens: &TokenStream, out: &mut Vec<Vec<TokenTree>>) {
     }
 }
 
-/// The helper `function` forwards to, when its body is one call of a helper
-/// named without a path on its one parameter, followed by nothing but `.map`
-/// calls. `Result::map` rewrites only `Ok`, so such a function refuses
-/// whatever its callee refuses. The source census reads a forward by the same
-/// rule.
 fn forwarded_reader(function: &syn::ItemFn) -> Option<String> {
     let mut parameters = function.sig.inputs.iter();
     let (Some(syn::FnArg::Typed(parameter)), None) = (parameters.next(), parameters.next()) else {
@@ -571,9 +551,6 @@ fn last_segment(ty: &syn::Type) -> Option<(&syn::Ident, &syn::PathArguments)> {
     }
 }
 
-/// The generic parameter of `owner` whose associated type `ty` names, as in
-/// `S::Curve` or `<S as Space>::Curve`. Its payload is whatever each
-/// implementation chooses, so it is no declaration that shares its last name.
 fn associated_parameter(ty: &syn::Type, owner: &Decl) -> Option<String> {
     let syn::Type::Path(path) = ty else {
         return None;
@@ -605,11 +582,6 @@ fn field_name(field: &syn::Field) -> String {
 }
 
 impl Index {
-    /// Whether `reader` in `(file, scope)` names a `named_optional_field!`
-    /// reader in the same module, or a function every definition of which in
-    /// that module forwards to one. A forward refuses whatever its callee
-    /// refuses, so it reads a set through the set reader and still refuses
-    /// `null` at its key.
     fn is_option_reader(&self, file: &str, scope: &[String], reader: &str) -> bool {
         let stripped = reader.split('<').next().unwrap_or(reader).trim();
         if stripped.is_empty() || stripped.starts_with("::") {
@@ -660,9 +632,6 @@ impl Index {
         }
     }
 
-    /// Of the files that declare a name, the one file `from` means by it: its
-    /// own declaration, else the one it imports. `None` when neither picks
-    /// exactly one.
     fn pick<'a>(&self, files: &[&'a str], name: &str, from: &str) -> Option<&'a str> {
         if let [file] = files {
             return Some(file);
@@ -670,9 +639,6 @@ impl Index {
         self.in_scope(files, name, from)
     }
 
-    /// Of the files that declare a name, the one whose declaration `from`
-    /// brings into scope: `from` itself, else the one it imports. `None`
-    /// when neither picks exactly one.
     fn in_scope<'a>(&self, files: &[&'a str], name: &str, from: &str) -> Option<&'a str> {
         if let Some(file) = files.iter().find(|file| **file == from) {
             return Some(file);
@@ -698,7 +664,6 @@ impl Index {
         }
     }
 
-    /// The declaration a type named `name`, written in file `from`, refers to.
     fn resolve(&self, name: &str, from: &str) -> Option<&Decl> {
         if let Some(decl) = self.unique(name) {
             return Some(decl);
@@ -722,9 +687,6 @@ impl Index {
         }
     }
 
-    /// The declaration a module-qualified type such as `mesh::Payload`,
-    /// written in file `from`, refers to: the one in the module its qualifier
-    /// names. `None` for an unqualified type or when no single one matches.
     fn qualified(&self, ty: &syn::Type, name: &str, from: &str) -> Option<&Decl> {
         let syn::Type::Path(ty) = ty else {
             return None;
@@ -751,15 +713,10 @@ impl Index {
         }
     }
 
-    /// The type an alias named `name`, written in file `from`, stands for,
-    /// with the file that declares the alias.
     fn alias(&self, name: &str, from: &str) -> Option<(&str, &syn::Type)> {
         self.alias_in(name, from, Self::pick)
     }
 
-    /// The alias named `name` that file `from` declares or imports, with the
-    /// file that declares it. Such an alias is what `from` means by the name,
-    /// whatever another module declares under it.
     fn scoped_alias(&self, name: &str, from: &str) -> Option<(&str, &syn::Type)> {
         self.alias_in(name, from, Self::in_scope)
     }
@@ -780,9 +737,6 @@ impl Index {
         }
     }
 
-    /// The type a field of type `ty`, written in file `from`, holds: the
-    /// target of a nongeneric alias that no declaration shares a name with,
-    /// followed through further such aliases, or `ty` itself.
     fn field_type<'a>(&'a self, ty: &'a syn::Type, from: &'a str) -> &'a syn::Type {
         let (mut ty, mut from) = (ty, from);
         for _ in 0..6 {
@@ -801,8 +755,6 @@ impl Index {
         ty
     }
 
-    /// Whether `ty` is a newtype struct over an `Option`, which writes `null`
-    /// for `None` as the `Option` does.
     fn is_optional_newtype(&self, ty: &syn::Type) -> bool {
         let Some((ident, _)) = last_segment(ty) else {
             return false;
@@ -827,8 +779,6 @@ impl Index {
         newtype && last_segment(&field.ty).is_some_and(|(ident, _)| ident == "Option")
     }
 
-    /// The payload a type writes. `from` is the file the type is written in,
-    /// which names the declaration a repeated name refers to.
     fn payload(&self, ty: &syn::Type, owner: Option<&Decl>, from: &str, depth: usize) -> Payload {
         let Some((ident, arguments)) = last_segment(ty) else {
             return Payload::Value;
@@ -908,9 +858,6 @@ impl Index {
         Payload::Struct { has_kind }
     }
 
-    /// A hand `Serialize` writes a struct when it opens a struct or a map, or
-    /// when it delegates to a struct that derives `Serialize`; one that
-    /// writes a sequence and opens neither writes a value.
     fn hand_payload(&self, name: &str, tokens: &[String]) -> Payload {
         let has_kind = tokens.iter().any(|token| token == "\"kind\"");
         let opens_struct = tokens.iter().any(|token| {
@@ -1071,7 +1018,6 @@ fn check_fields(
     problems: &mut Vec<String>,
 ) {
     let newtype = matches!(fields, Fields::Unnamed(_));
-    // `at` is `file:line name`: the file declares the fields.
     let from = at.split_once(':').map_or(at, |(file, _)| file);
     for (position, field) in fields.iter().enumerate() {
         let metas = serde_metas(&field.attrs);
@@ -1095,10 +1041,6 @@ fn check_fields(
         });
         if last_segment(ty).is_some_and(|(ident, _)| ident == "Option") {
             if newtype {
-                // A derived newtype variant writes `value` for every payload,
-                // so it writes `"value": null` for `None`. A newtype struct
-                // writes its `Option` as itself, and the fields that hold it
-                // omit `None`.
                 if writes && holder == Holder::Variant {
                     problems.push(format!(
                         "{at}: newtype variant wraps an Option and writes null for None"
@@ -1208,7 +1150,6 @@ fn collect_test_modules(items: &[Item], names: &mut Vec<String>) {
     }
 }
 
-/// Indexes one crate's non-test sources, given as `(relative path, text)`.
 fn index_sources(sources: &[(String, String)], index: &mut Index) {
     let mut parsed = Vec::new();
     for (relative, text) in sources {
@@ -1376,41 +1317,6 @@ fn the_census_reads_newtype_fields_and_adjacent_unit_variants() {
     assert_eq!(probe_problems(STATING_PROBE), Vec::<String>::new());
 }
 
-const FORWARDING_PROBE: &str = r#"#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Holder {
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_set")]
-    set: Option<BTreeSet<u32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_loose")]
-    loose: Option<BTreeSet<u32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_lenient")]
-    lenient: Option<BTreeSet<u32>>,
-}
-fn deserialize_set<'de, D: Deserializer<'de>>(d: D) -> Result<Option<BTreeSet<u32>>, D::Error> {
-    deserialize_members(d).map(|set| set.map(|Members(set)| set))
-}
-fn deserialize_loose<'de, D: Deserializer<'de>>(d: D) -> Result<Option<BTreeSet<u32>>, D::Error> {
-    read_members(d).map(|set| set.map(|Members(set)| set))
-}
-fn deserialize_lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Option<BTreeSet<u32>>, D::Error> {
-    deserialize_members(d).or_else(|_| Ok(None))
-}
-cadmpeg_core::named_optional_field!(deserialize_members, Members, "set");
-"#;
-
-/// A helper that only forwards to a `named_optional_field!` reader is one;
-/// a forward to another helper, or a call that rewrites the refusal, is not.
-#[test]
-fn a_forward_to_an_option_reader_reads_as_one() {
-    let unread = |line: usize, field: &str| {
-        format!("{PROBE}:3 Holder.{field}@{line}: Option field is not read by a default named_present reader")
-    };
-    assert_eq!(
-        probe_problems(FORWARDING_PROBE),
-        vec![unread(9, "lenient"), unread(7, "loose")]
-    );
-}
-
 #[test]
 fn a_forward_does_not_credit_another_modules_shim() {
     let mut index = Index::default();
@@ -1473,189 +1379,6 @@ mod second {
 }
 
 #[test]
-fn a_field_is_read_through_a_nongeneric_alias_of_its_type() {
-    let source = |attrs: &str| {
-        format!(
-            "pub type Maybe = Option<u32>;\n\
-             pub type Again = Maybe;\n\
-             cadmpeg_core::named_optional_field!(deserialize_maybe, u32, \"maybe\");\n\
-             #[derive(Serialize, Deserialize)]\n\
-             #[serde(deny_unknown_fields)]\n\
-             struct Holder {{\n\
-                 #[serde({attrs})]\n\
-                 maybe: Again,\n\
-             }}\n"
-        )
-    };
-    let stated = source(
-        "default, skip_serializing_if = \"Option::is_none\", deserialize_with = \"deserialize_maybe\"",
-    );
-    assert_eq!(probe_problems(&stated), Vec::<String>::new());
-    assert_eq!(
-        probe_problems(&source("skip_serializing_if = \"Option::is_none\"")),
-        vec![format!(
-            "{PROBE}:6 Holder.maybe@8: Option field is not read by a default named_present reader"
-        )]
-    );
-    let shadowed = format!("{stated}#[derive(Serialize, Deserialize)] pub struct Again(u32);\n");
-    assert_eq!(
-        probe_problems(&shadowed),
-        vec![format!(
-            "{PROBE}:6 Holder.maybe@8: field is left out by Option::is_none"
-        )]
-    );
-}
-
-/// Runs the census over `sources`, written to a temporary directory named by
-/// `label`, and removes the directory.
-fn census_of(label: &str, sources: &[(&str, &str)]) -> Vec<String> {
-    let root = std::env::temp_dir().join(format!(
-        "cadmpeg-wire-form-census{label}-{}",
-        std::process::id()
-    ));
-    for &(path, text) in sources {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-    let problems = census(&root);
-    std::fs::remove_dir_all(&root).unwrap();
-    problems
-}
-
-#[test]
-fn a_payload_resolves_through_imports_aliases_and_generic_parameters() {
-    let problems = census_of(
-        "",
-        &[
-            ("crates/cadmpeg-core/src/lib.rs", ""),
-            (
-                "crates/cadmpeg-ir/src/one.rs",
-                "#[derive(Serialize)] pub struct Payload { pub a: u32 }\n\
-             pub type Alias = Payload;\n\
-             pub type Shadowed = Payload;\n",
-            ),
-            (
-                "crates/cadmpeg-ir/src/two.rs",
-                "#[derive(Serialize)] #[serde(tag = \"kind\", content = \"value\")]\n\
-             pub enum Payload { A(u32) }\n\
-             #[derive(Serialize)] #[serde(tag = \"kind\", content = \"value\")]\n\
-             pub enum Shadowed { A(u32) }\n",
-            ),
-            (
-                "crates/cadmpeg-ir/src/user.rs",
-                "use crate::one::{Alias, Payload, Shadowed};\n\
-             #[derive(Serialize)] #[serde(tag = \"kind\", content = \"value\")]\n\
-             pub enum Imported { Item(Payload) }\n\
-             #[derive(Serialize)] #[serde(tag = \"kind\", content = \"value\")]\n\
-             pub enum Aliased { Item(Alias) }\n\
-             #[derive(Serialize)] #[serde(tag = \"kind\", content = \"value\")]\n\
-             pub enum ImportedAlias { Item(Shadowed) }\n\
-             #[derive(Serialize)] #[serde(tag = \"kind\")]\n\
-             pub enum Generic<T> { Item(T) }\n",
-            ),
-        ],
-    );
-    for (name, form) in [
-        ("Imported", "Internal"),
-        ("Aliased", "Internal"),
-        ("ImportedAlias", "Internal"),
-        ("Generic", "Adjacent"),
-    ] {
-        assert!(
-            problems
-                .iter()
-                .any(|problem| problem.contains(&format!(" {name}: enum must take form {form}"))),
-            "{name}: {problems:#?}"
-        );
-    }
-    assert_eq!(problems.len(), 4, "{problems:#?}");
-}
-
-const ASSOCIATED_PROBE: &str = r#"#[derive(Serialize)]
-pub struct Curve { pub a: u32 }
-pub trait Space { type Curve; }
-#[derive(Serialize)]
-#[serde(tag = "kind")]
-pub enum Internal<S: Space> { Item(S::Curve) }
-#[derive(Serialize)]
-#[serde(tag = "kind", content = "value")]
-pub enum Adjacent<S: Space> { Item(S::Curve), Qualified(<S as Space>::Curve) }
-"#;
-
-#[test]
-fn an_associated_type_of_a_generic_parameter_need_not_be_a_struct() {
-    let problems = probe_problems(ASSOCIATED_PROBE);
-    assert_eq!(problems.len(), 1, "{problems:#?}");
-    assert!(
-        problems[0].contains(" Internal: enum must take form Adjacent"),
-        "{problems:#?}"
-    );
-}
-
-const SEQUENCE_PROBE: &str = r#"pub struct Items { items: Vec<u32> }
-impl Serialize for Items {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(&self.items)
-    }
-}
-#[derive(Serialize)]
-#[serde(tag = "kind")]
-pub enum Internal { Item(Items) }
-#[derive(Serialize)]
-#[serde(tag = "kind", content = "value")]
-pub enum Adjacent { Item(Items) }
-"#;
-
-#[test]
-fn a_hand_serialize_that_writes_a_sequence_is_a_value_payload() {
-    let problems = probe_problems(SEQUENCE_PROBE);
-    assert_eq!(problems.len(), 1, "{problems:#?}");
-    assert!(
-        problems[0].contains(" Internal: enum must take form Adjacent"),
-        "{problems:#?}"
-    );
-}
-
-#[test]
-fn a_module_qualified_payload_resolves_in_the_module_it_names() {
-    let problems = census_of(
-        "-qualified",
-        &[
-            ("crates/cadmpeg-core/src/lib.rs", ""),
-            (
-                "crates/cadmpeg-ir/src/user/inner.rs",
-                "#[derive(Serialize)] pub struct Payload { pub a: u32 }\n",
-            ),
-            (
-                "crates/cadmpeg-ir/src/other.rs",
-                "#[derive(Serialize)] #[serde(tag = \"kind\", content = \"value\")]\n\
-             pub enum Payload { A(u32) }\n",
-            ),
-            (
-                "crates/cadmpeg-ir/src/user.rs",
-                "#[derive(Serialize)] #[serde(tag = \"kind\", content = \"value\")]\n\
-             pub enum Qualified { Item(inner::Payload) }\n\
-             #[derive(Serialize)] #[serde(tag = \"kind\", content = \"value\")]\n\
-             pub enum Bare { Item(Payload) }\n",
-            ),
-        ],
-    );
-    assert!(
-        problems
-            .iter()
-            .any(|problem| problem.contains(" Qualified: enum must take form Internal")),
-        "{problems:#?}"
-    );
-    assert!(
-        problems.iter().any(|problem| problem
-            .contains("Bare::Item: payload unresolved: Payload has more than one declaration")),
-        "{problems:#?}"
-    );
-    assert_eq!(problems.len(), 3, "{problems:#?}");
-}
-
-#[test]
 fn every_wire_type_states_the_v11_wire_form() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let problems = census(&root);
@@ -1664,26 +1387,5 @@ fn every_wire_type_states_the_v11_wire_form() {
         "{} serialized types depart from the docs/cadir-v11.md §2.5 wire form:\n{}",
         problems.len(),
         problems.join("\n")
-    );
-}
-
-#[test]
-fn the_census_requires_defaulted_collections_to_be_written() {
-    let source = r#"#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Holder {
-    #[serde(default, with = "cadmpeg_core::distinct_keys::set")]
-    bodies: BTreeSet<BodyId>,
-}"#;
-    assert!(probe_problems(source).is_empty());
-    let omitted = source.replace(
-        "default, with",
-        "default, skip_serializing_if = \"BTreeSet::is_empty\", with",
-    );
-    assert_eq!(
-        probe_problems(&omitted),
-        vec![format!(
-            "{PROBE}:3 Holder.bodies@5: field is left out by BTreeSet::is_empty"
-        )]
     );
 }

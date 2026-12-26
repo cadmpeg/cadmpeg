@@ -614,12 +614,12 @@
           "tag": "ff_ff_1f_00_03"
         },
         "sldprt:file:block#247": {
-          "offset": 247,
+          "offset": 0,
           "stream": "Contents/Config-0-ResolvedFeatures",
           "tag": "parasolid"
         },
         "sldprt:file:block#8": {
-          "offset": 8,
+          "offset": 0,
           "stream": "Contents/Config-0-Partition",
           "tag": "parasolid"
         },

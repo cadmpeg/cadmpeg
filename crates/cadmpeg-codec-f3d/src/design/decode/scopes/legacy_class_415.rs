@@ -6,8 +6,8 @@ use super::prologue_fields::{unit_normal_at, zeros_in};
 use super::shared_frames::marked_record_reference;
 use crate::layout::legacy_class_415_one_sided_to_face_extrude_prefix as to_face;
 use crate::layout::legacy_class_415_symmetric_extrude_prefix as symmetric;
-use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudePrologue};
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudePrologue};
 
 pub(super) fn is_symmetric_distance_layout(frame: ScopeFrame<'_>) -> bool {
     frame.classes == ("415", "265")

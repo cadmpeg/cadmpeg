@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{decode::DecodeContext, json, CodecError};
-use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::evaluation::{
+    BaseChain, Evaluation, EvaluationStatus, HeldChain, HeldState, StateBase, StateDelta,
+};
+use cadmpeg_ir::design::ids::{ContainerId, EvaluationId, FeatureId};
+use cadmpeg_ir::design::names::{NameEntry, NativeName};
+use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
+use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::{ids::ProductDefinitionId, CadIr};
+use cadmpeg_ir::CadIr;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,20 +30,26 @@ impl Inputs<'_> {
         ir: &mut CadIr,
         scope: &ProductDefinitionId,
     ) -> Result<(), CodecError> {
-        let current: Vec<Value> = ir
+        let current: Vec<Position> = ir
             .design
             .scopes
             .iter()
             .filter(|s| s.definition == *scope)
             .flat_map(|s| &s.current)
-            .filter_map(|state| json::to_value(&state.at).ok())
+            .map(|state| state.at.clone())
             .collect();
-        let mut emitted: Vec<Value> = Vec::new();
+        let mut emitted: Vec<Position> = Vec::new();
         let earlier_notes = self.sampling_report.borrow().notes.len();
         let mut assumed = BTreeSet::new();
-        let mut base: Option<(String, Resolved, Names)> = None;
-        let mut decoded_state: Option<Value> = None;
-        let mut previous = json!({"kind":"start","value":id("container", "Part Studio")});
+        let mut chain = HeldChain::new(
+            BaseChain::new(StateBase::Empty, 0, &ctx.policy().limits),
+            HeldState::default(),
+        );
+        let mut owners = Owners::new();
+        let mut decoded_state: Option<Position> = None;
+        let mut previous = Position::Start(
+            ContainerId::mint(id("container", "Part Studio")).map_err(CodecError::malformed)?,
+        );
         for (ordinal, feature) in self.features.iter().enumerate() {
             let Some(native) = feature.get("featureId").and_then(Value::as_str) else {
                 continue;
@@ -50,8 +63,8 @@ impl Inputs<'_> {
             else {
                 continue;
             };
-            let changes_state = !decoded.definition.operation.cannot_change_state()
-                && !matches!(decoded.suppressed, Some(Dimension::Literal(true)));
+            let feature_id = decoded.id.clone();
+            let changes_state = !decoded.is_stateless();
             if self.indices.contains(&ordinal)
                 && !current.contains(&previous)
                 && !emitted.contains(&previous)
@@ -71,36 +84,29 @@ impl Inputs<'_> {
                         )
                     });
                 match result {
-                    Ok((records, owners, names)) => {
-                        let count = records.as_object().map_or(0, |arenas| {
-                            arenas
-                                .values()
-                                .filter_map(Value::as_array)
-                                .map(Vec::len)
-                                .sum::<usize>()
-                        });
+                    Ok((state, state_owners)) => {
                         ctx.charge_entities(
-                            cadmpeg_core::decode::u64_from_index(count) + 1,
+                            cadmpeg_core::decode::u64_from_index(state.records.entity_count()) + 1,
                             "Onshape rollback evaluation",
                         )?;
-                        let evaluation_id = id("evaluation", &format!("{}:{ordinal}", self.prefix));
-                        let resolved = resolve(&records);
-                        let (state_base, delta, removed, owners) =
-                            chain(base.as_ref(), &resolved, &records, &owners);
-                        let name_delta = name_delta(base.as_ref().map(|(_, _, n)| n), &names);
-                        let evaluation = json!({
-                            "id":evaluation_id,
-                            "scope":scope,"of":{"kind":"state","value":previous},
-                            "status":"current","content":{"base":state_base,
-                            "delta":{"records":delta,"removed":removed,"names":name_delta,"owners":owners,
-                            "members":{},"instance_bodies":[],"poses":[]}}
+                        let evaluation_id = EvaluationId::mint(id(
+                            "evaluation",
+                            &format!("{}:{ordinal}", self.prefix),
+                        ))
+                        .map_err(CodecError::malformed)?;
+                        let mut content = chain.push(evaluation_id.clone(), state)?;
+                        content.delta.owners = StateDelta::entries_between(&state_owners, &owners);
+                        owners = state_owners;
+                        ir.design.evaluations.push(Evaluation {
+                            id: evaluation_id,
+                            scope: scope.clone(),
+                            configuration: None,
+                            of: Evaluated::State(previous.clone()),
+                            status: EvaluationStatus::Current,
+                            content: Some(content),
+                            native_ref: None,
                         });
                         decoded_state = Some(previous.clone());
-                        base = Some((evaluation_id, resolved, names));
-                        ir.design.evaluations.push(
-                            json::from_value(evaluation)
-                                .map_err(|e| CodecError::malformed(e.to_string()))?,
-                        );
                     }
                     Err(reason) => self.sampling_report.borrow_mut().push_coded(
                         native,
@@ -109,14 +115,11 @@ impl Inputs<'_> {
                     ),
                 }
             }
-            if let Some((_, _, names)) = base
-                .as_ref()
-                .filter(|_| decoded_state.as_ref() == Some(&previous))
-            {
-                resolve_shell_faces(ir, &feature_id, names)?;
+            if decoded_state.as_ref() == Some(&previous) {
+                resolve_shell_faces(ir, &feature_id, &chain.state().names)?;
             }
             if changes_state {
-                previous = json!({"kind":"after","value":{"kind":"feature","value":feature_id}});
+                previous = Position::After(Member::Feature(feature_id));
             }
         }
         for code in assumed {
@@ -143,16 +146,15 @@ impl Inputs<'_> {
     }
 }
 
-fn resolve_shell_faces(ir: &mut CadIr, feature: &str, names: &Names) -> Result<(), CodecError> {
+fn resolve_shell_faces(
+    ir: &mut CadIr,
+    feature: &FeatureId,
+    names: &BTreeMap<EntityRef, NameEntry>,
+) -> Result<(), CodecError> {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::selection::{Anchor, Members, Picks};
 
-    let Some(feature) = ir
-        .design
-        .features
-        .iter_mut()
-        .find(|f| f.id.as_str() == feature)
-    else {
+    let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == *feature) else {
         return Ok(());
     };
     let FeatureOperation::Shell(shell) = &mut feature.definition.operation else {
@@ -166,53 +168,49 @@ fn resolve_shell_faces(ir: &mut CadIr, feature: &str, names: &Names) -> Result<(
     };
     let mut picks = members.clone().into_vec();
     for picked in &mut picks {
-        let Some(native) = &picked.native else {
+        if picked.native.is_none() {
             continue;
-        };
-        let native = json::to_value(native).map_err(|e| CodecError::malformed(e.to_string()))?;
-        let matches: Vec<_> = names
-            .values()
-            .filter(|(entity, name)| entity["kind"] == "face" && name["native"] == native)
-            .collect();
-        if let [(entity, _)] = matches.as_slice() {
-            picked.resolved = Some(vec![json::from_value((*entity).clone())
-                .map_err(|e| CodecError::malformed(e.to_string()))?]);
+        }
+        let mut matches = names.iter().filter(|(entity, name)| {
+            matches!(entity, EntityRef::Face(_)) && name.native == picked.native
+        });
+        if let (Some((face, _)), None) = (matches.next(), matches.next()) {
+            picked.resolved = Some(vec![face.clone()]);
         }
     }
     shell.removed.picks = Picks::Named(Members::new(picks).map_err(CodecError::malformed)?);
     Ok(())
 }
 
+type Owners = BTreeMap<BodyId, ProductDefinitionId>;
+
 fn records(
     response: &Value,
     scope: &ProductDefinitionId,
     report: &mut crate::reader::Report,
     assumed: &mut BTreeSet<OnshapeLossCode>,
-) -> Result<(Value, Value, Names), String> {
+) -> Result<(HeldState, Owners), String> {
     let mut topology = cadmpeg_ir::document::Topology::default();
-    let mut owners = serde_json::Map::new();
-    let mut names = Names::new();
-    let mut name = |kind: &str, entity: &str, native: &str| {
-        let entity = json!({"kind":kind,"value":entity});
-        names.insert(
-            (
-                name_rank(kind),
-                entity["value"].as_str().unwrap_or_default().to_owned(),
-            ),
-            (
-                entity,
-                json!({"native":{"codec":crate::dialect::registry_ids::FORMAT,
-                "value":{"kind":"text","value":native}}}),
-            ),
-        );
+    let mut owners = Owners::new();
+    let mut names = BTreeMap::new();
+    let codec = cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT);
+    let mut name = |entity: EntityRef, native: &str| -> Result<(), String> {
+        let native = NonBlankString::new(native).ok_or("a rollback entity id is blank")?;
+        let entry = NameEntry {
+            name: None,
+            native: Some(NativeName::text(codec.clone(), native)),
+        };
+        names.insert(entity, entry);
+        Ok(())
     };
     for body in rows(response, "bodies")? {
         let native = text(body, "id")?;
         let body_id = id("body", native);
         let region = id("region", native);
         let shell = id("shell", native);
-        owners.insert(body_id.clone(), json!(scope));
-        name("body", &body_id, native);
+        let owned = BodyId::mint(body_id.as_str()).map_err(|e| e.to_string())?;
+        owners.insert(owned.clone(), scope.clone());
+        name(EntityRef::Body(owned), native)?;
         add(&mut topology.bodies, json!({"id":body_id,"kind":"general"}))?;
         add(
             &mut topology.regions,
@@ -284,7 +282,10 @@ fn records(
             if !ends.is_null() {
                 record["ends"] = ends;
             }
-            name("edge", &edge_id, edge_native);
+            name(
+                EntityRef::Edge(EdgeId::mint(edge_id.as_str()).map_err(|e| e.to_string())?),
+                edge_native,
+            )?;
             add(&mut topology.edges, record)?;
             members.push(json!({"kind":"wire_edge","id":edge_id}));
         }
@@ -321,7 +322,10 @@ fn records(
                 &mut topology.vertices,
                 json!({"id":vertex_id,"point":id("point", native)}),
             )?;
-            name("vertex", &vertex_id, native);
+            name(
+                EntityRef::Vertex(VertexId::mint(vertex_id.as_str()).map_err(|e| e.to_string())?),
+                native,
+            )?;
         }
         add(
             &mut topology.shells,
@@ -335,7 +339,10 @@ fn records(
         for face in optional_rows(body, "faces")? {
             let face_native = text(face, "id")?;
             let face_id = id("face", face_native);
-            name("face", &face_id, face_native);
+            name(
+                EntityRef::Face(FaceId::mint(face_id.as_str()).map_err(|e| e.to_string())?),
+                face_native,
+            )?;
             let surface_id = id("surface", text(face, "id")?);
             let surface = face.get("surface").unwrap_or(&Value::Null);
             add(
@@ -352,16 +359,18 @@ fn records(
         }
     }
     boundaries::radial_rings(&mut topology);
+    topology.finalize();
     Ok((
-        json::to_value(topology).map_err(|e| e.to_string())?,
-        Value::Object(owners),
-        names,
+        HeldState {
+            records: topology,
+            names,
+        },
+        owners,
     ))
 }
 
 type Ends = ([f64; 3], [f64; 3]);
 
-/// The start and end points in millimetres that an edge's geometry states.
 fn stated_ends(edge: &Value) -> Result<Option<Ends>, String> {
     let Some(geometry) = edge.get("geometry") else {
         return Ok(None);
@@ -482,119 +491,6 @@ fn sense(face: &Value, assumed: &mut BTreeSet<OnshapeLossCode>) -> &'static str 
         "reversed"
     } else {
         "forward"
-    }
-}
-
-/// Each arena's records of one state by id.
-type Resolved = BTreeMap<String, BTreeMap<String, Value>>;
-
-/// The name entries of one state: the entity and its entry, in `EntityRef` order.
-type Names = BTreeMap<(u8, String), (Value, Value)>;
-
-/// The rank of a record kind in `EntityRef` variant order.
-fn name_rank(kind: &str) -> u8 {
-    match kind {
-        "body" => 0,
-        "face" => 1,
-        "edge" => 2,
-        _ => 3,
-    }
-}
-
-/// The name table entries of a state against its base's: each new or changed
-/// entry, and `null` for each entry only the base holds.
-fn name_delta(base: Option<&Names>, names: &Names) -> Value {
-    let empty = Names::new();
-    let before = base.unwrap_or(&empty);
-    let mut delta: BTreeMap<&(u8, String), Value> = names
-        .iter()
-        .filter(|(key, entry)| before.get(*key) != Some(*entry))
-        .map(|(key, (entity, entry))| (key, json!([entity, entry])))
-        .collect();
-    delta.extend(
-        before
-            .iter()
-            .filter(|(key, _)| !names.contains_key(*key))
-            .map(|(key, (entity, _))| (key, json!([entity, null]))),
-    );
-    Value::Array(delta.into_values().collect())
-}
-
-fn resolve(records: &Value) -> Resolved {
-    records
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(arena, rows)| {
-            let rows = rows
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|row| Some((row.get("id")?.as_str()?.to_owned(), row.clone())))
-                .collect();
-            (arena.clone(), rows)
-        })
-        .collect()
-}
-
-/// The base, records, removed list, and owners of a state stored in full,
-/// based on the nearest earlier stored state and sharing each record whose
-/// id and content that state holds.
-fn chain(
-    base: Option<&(String, Resolved, Names)>,
-    resolved: &Resolved,
-    records: &Value,
-    owners: &Value,
-) -> (Value, Value, Vec<Value>, Value) {
-    let Some((base_id, earlier, _)) = base else {
-        return (
-            json!({"kind":"empty"}),
-            records.clone(),
-            Vec::new(),
-            owners.clone(),
-        );
-    };
-    let empty = BTreeMap::new();
-    let mut delta = serde_json::Map::new();
-    for (arena, rows) in resolved {
-        let before = earlier.get(arena).unwrap_or(&empty);
-        let changed: Vec<Value> = rows
-            .iter()
-            .filter(|(id, row)| before.get(id.as_str()) != Some(*row))
-            .map(|(_, row)| row.clone())
-            .collect();
-        delta.insert(arena.clone(), Value::Array(changed));
-    }
-    let mut removed = Vec::new();
-    let mut owner_delta = serde_json::Map::new();
-    for (arena, rows) in earlier {
-        let now = resolved.get(arena).unwrap_or(&empty);
-        for id in rows.keys().filter(|id| !now.contains_key(*id)) {
-            removed.push(json!({"kind":record_kind(arena),"value":id}));
-            if arena == "bodies" {
-                owner_delta.insert(id.clone(), Value::Null);
-            }
-        }
-    }
-    let before = earlier.get("bodies").unwrap_or(&empty);
-    for (body, owner) in owners.as_object().into_iter().flatten() {
-        if !before.contains_key(body) {
-            owner_delta.insert(body.clone(), owner.clone());
-        }
-    }
-    (
-        json!({"kind":"evaluation","value":base_id}),
-        Value::Object(delta),
-        removed,
-        Value::Object(owner_delta),
-    )
-}
-
-fn record_kind(arena: &str) -> &str {
-    match arena {
-        "bodies" => "body",
-        "vertices" => "vertex",
-        other => other.strip_suffix('s').unwrap_or(other),
     }
 }
 

@@ -11,8 +11,6 @@ use crate::{container, decode, parasolid};
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use cadmpeg_parasolid::xt::topology;
 
-/// Build the container summary: one entry per catalogued directory stream, plus
-/// one per embedded Parasolid stream, and the shared container notes.
 pub(super) fn summarize(scan: &decode::Scan) -> Result<ContainerSummary, CodecError> {
     let mut entries = Vec::new();
 
@@ -191,12 +189,13 @@ pub(super) fn summarize(scan: &decode::Scan) -> Result<ContainerSummary, CodecEr
 
     notes.extend(storage_notes);
     let container_kind = classification.container_kind();
-    let (dialects, dialect_losses) = classification.into_report_parts();
+    let (dialects, mut losses) = classification.into_report_parts();
+    losses.extend(scan.container.deviation_losses());
     Ok(ContainerSummary::classified(
         dialects,
         container_kind,
         entries,
-        dialect_losses,
+        losses,
         notes,
     ))
 }
@@ -240,7 +239,6 @@ mod tests {
                         cadmpeg_parasolid::test_support::owned_deltas::body_stream(36),
                     ),
                 )],
-                untyped: std::cell::RefCell::default(),
             };
             let summary = super::summarize(&scan).unwrap();
             let attributes = &summary.entries.last().unwrap().attributes;

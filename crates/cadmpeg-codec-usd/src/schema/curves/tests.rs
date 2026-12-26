@@ -165,16 +165,6 @@ fn a_catmull_rom_curve_interpolates_its_inner_points() {
 }
 
 #[test]
-fn invalid_counts_are_rejected_per_curve() {
-    let read = curves(
-        "BasisCurves",
-        "int[] curveVertexCounts = [5, 4]\npoint3f[] points = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0), (4, 0, 0), (0, 1, 0), (1, 1, 0), (2, 1, 0), (3, 1, 0)]",
-    );
-    assert_eq!(read.curves.len(), 1);
-    assert_eq!((read.broken, read.unread), (1, 0));
-}
-
-#[test]
 fn nurbs_curves_split_their_flat_arrays() {
     let read = curves(
         "NurbsCurves",

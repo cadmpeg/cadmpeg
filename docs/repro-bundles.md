@@ -39,7 +39,7 @@ cadmpeg repro --report report.json --finding 0 -o bundle.json --shrink --shrink-
 ## Closure extraction
 
 - **Topology findings:** start at the finding entity and related IDs, walking owners through coedges, loops, faces, shells, regions, and the owning body. Shared geometry carriers and faces of the selected shell are preserved, while parent child lists are pruned to retained IDs. Product occurrence trees are excluded from topology cuts.
-- **Native findings:** retain the addressed native stream, its companion MetaStream type table, and referenced neutral geometry while excluding unrelated assembly-member streams. Headers preserve wire version, units, tolerances, and source codec ID; native type GUIDs and numeric payloads remain intact.
+- **Native findings:** retain the addressed native stream, its companion MetaStream type table, and referenced neutral geometry while excluding unrelated assembly-member streams. Headers preserve wire version, units, tolerances, and source codec ID; native type GUIDs and numeric fields remain intact.
 - **Discriminator probes:** codec-owned typed readers are capped at 100,000 probes and 512 MiB of cumulative probe input; hitting a cap produces an incomplete bundle.
 
 ## Privacy projection
@@ -48,6 +48,7 @@ The privacy pass reads [`cadmpeg_ir::CADIR_JSON_SCHEMA`](../crates/cadmpeg-ir/sc
 
 - consistently rewrites identity scopes and non-numeric keys;
 - replaces free text with opaque tokens while preserving codec-admitted discriminator strings (such as custom feature kinds and parameter source kinds);
+- replaces a native byte payload with zero bytes of the same length when it can hold text: three adjacent letters or digits, one of them a letter, in UTF-8 or UTF-16LE, outside a hyphenated GUID. The bytes of numbers often meet this rule too. Other byte payloads remain intact;
 - reduces source classification to the codec ID and strips metadata and path strings;
 - preserves numeric geometry intact and emits per-arena row counts, compact JSON byte sizes, and descriptions in the manifest.
 

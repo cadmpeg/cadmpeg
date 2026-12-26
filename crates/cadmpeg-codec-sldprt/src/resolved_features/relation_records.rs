@@ -1,11 +1,13 @@
 //! Relation instance records and scalar roles.
 
 use super::bindings::history_metadata_ids;
+use super::measure;
 use super::parameter_classes::{
     declaration_end, relation_kind, stated_parameters, token_relation_classes, Statement,
 };
+use super::relation_loci::same_dimension_length;
 use super::scalars::FeatureObjects;
-use super::{is_class_token, RELATION_INSTANCE_ID_PREFIX, SKETCH_POINT_TOLERANCE};
+use super::{is_class_token, RELATION_INSTANCE_ID_PREFIX};
 use crate::archive::compound_opening;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::feature_input_scalar_class_prefix as class_prefix;
@@ -19,14 +21,10 @@ use crate::records::{
 use crate::writer::native::streams::MILLIMETRES_PER_METRE;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::{HashMap, HashSet};
 
-/// The offset interval each feature owns, in start order.
-///
-/// An interval's end is the next feature's start. The last feature has no
-/// next start, so its end is `None`: the interval is open, and every offset at
-/// or after its start is inside it.
 pub(super) fn feature_intervals(
     histories: &[crate::records::FeatureHistory],
     lane: &FeatureInputLane,
@@ -45,11 +43,6 @@ pub(super) fn feature_intervals(
         .collect()
 }
 
-/// The interval that contains `offset`, if one does.
-///
-/// `intervals` is the start-ordered partition [`feature_intervals`] builds, so
-/// the only interval that can contain `offset` is the last one starting at or
-/// before it.
 fn feature_at_offset(
     offset: u64,
     intervals: &[(u64, Option<u64>, String)],
@@ -60,39 +53,21 @@ fn feature_at_offset(
         .filter(|(_, end, _)| end.is_none_or(|end| offset < end))
 }
 
-/// The feature that owns `offset`, if one does.
 fn feature_name_at_offset(offset: u64, intervals: &[(u64, Option<u64>, String)]) -> Option<&str> {
     feature_at_offset(offset, intervals).map(|(_, _, feature)| feature.as_str())
 }
 
-/// Bytes a class with no feature interval may carry its relation over.
 const UNKNOWN_FEATURE_SPAN: u64 = 128;
 
-/// Where a relation's scope ends.
-///
-/// The three states are separate because neither of the last two is an offset.
-/// The last feature interval is open, so a class inside it that no later
-/// relation class of the same feature follows states a scope no offset bounds,
-/// and every scalar after the class is in it. A class outside every interval
-/// states no scope at all when no `u64` can name its unknown-feature span,
-/// because reading its scalars unbounded would take every scalar after it.
 enum RelationScope {
-    /// The exclusive offset the scope ends at.
     Ends(u64),
-    /// The class sits in the open last feature interval and no later relation
-    /// class of that feature bounds it.
     Unbounded,
-    /// The class states an offset whose unknown-feature span no `u64` can
-    /// name. The class is refused: it declares no relation.
     Unstatable,
 }
 
-/// Lookups the declaration search repeats for every class.
 struct DeclarationIndex<'a, 'i> {
     intervals: &'i [(u64, Option<u64>, String)],
-    /// Ascending offsets of the relation classes each feature owns.
     relation_offsets: HashMap<&'i str, Vec<u64>>,
-    /// Scalars in offset order; equal offsets keep slice order.
     scalars: Vec<&'a FeatureInputScalar>,
 }
 
@@ -127,7 +102,6 @@ impl<'a, 'i> DeclarationIndex<'a, 'i> {
     }
 }
 
-/// Where the relation's scope ends.
 fn relation_scope_end(
     class: &FeatureInputClass,
     index: &DeclarationIndex<'_, '_>,
@@ -141,8 +115,6 @@ fn relation_scope_end(
                 .get(offsets.partition_point(|offset| *offset <= class.offset))
                 .copied()
         });
-    // The interval the class sits in states its own end; a class in no
-    // interval carries its relation over the unknown-feature span instead.
     let (feature_end, unknown_feature_limit) = match class_interval {
         Some((_, end, _)) => (*end, None),
         None => {
@@ -192,8 +164,6 @@ fn relation_declaration_candidates_impl<'a>(
         .collect()
 }
 
-/// The nearest scalar after `class`, inside its scope, that states the class's
-/// relation.
 fn relation_declaration_candidate<'a>(
     class: &'a FeatureInputClass,
     index: &DeclarationIndex<'a, '_>,
@@ -250,8 +220,6 @@ pub(super) fn unique_relation_declaration_candidates<'a>(
         .collect()
 }
 
-/// The span between two sketch points that a point-distance family
-/// measures.
 #[derive(Clone, Copy)]
 enum PointSpan {
     Direct,
@@ -260,7 +228,6 @@ enum PointSpan {
 }
 
 impl PointSpan {
-    /// The span that `family` measures, for the point-distance families.
     fn of(family: FeatureInputRelationFamily) -> Option<Self> {
         match family {
             FeatureInputRelationFamily::PointPointDistance => Some(Self::Direct),
@@ -280,9 +247,6 @@ impl PointSpan {
     }
 }
 
-/// Whether a point-distance relation's bound operands are two sketch points
-/// whose distance, along the family's axis, is the relation's value within
-/// `linear_m` metres.
 fn relation_measures_its_value(
     relation: &FeatureInputRelationInstance,
     index: &RelationOperandIndex<'_>,
@@ -312,8 +276,6 @@ fn relation_measures_its_value(
     (span.measure(first, second) - target.get()).abs() <= linear_m
 }
 
-/// The two sketch points a relation's operands are bound to, in a fixed
-/// order, where both are bound.
 fn bound_point_pair(relation: &FeatureInputRelationInstance) -> Option<[&str; 2]> {
     let [first, second] = relation.operands.as_slice() else {
         return None;
@@ -323,8 +285,6 @@ fn bound_point_pair(relation: &FeatureInputRelationInstance) -> Option<[&str; 2]
     Some(pair)
 }
 
-/// The first relation of `kept` with `relation`'s family on the same two
-/// sketch points, in either order.
 fn repeated_relation<'r>(
     kept: impl IntoIterator<Item = &'r FeatureInputRelationInstance>,
     relation: &FeatureInputRelationInstance,
@@ -334,18 +294,11 @@ fn repeated_relation<'r>(
         .find(|other| other.family == relation.family && bound_point_pair(other) == Some(pair))
 }
 
-/// A lane's relation instances and loss notes for sketch dimensions that
-/// form no relation instance.
 pub(super) struct LaneRelations {
     pub(super) instances: Vec<FeatureInputRelationInstance>,
     pub(super) notes: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
-/// The loss notes for sketch dimension scalars that no relation instance of
-/// `instances` holds. One note names those of `tried` whose relation class
-/// is not established. One note per relation of `instances` names the scalars
-/// that `repeats` maps to it: their
-/// relation measures the same two sketch points in that relation's family.
 fn dimension_notes(
     lane: &FeatureInputLane,
     sketch_features: &HashSet<&str>,
@@ -426,10 +379,7 @@ fn dimension_notes(
 /// relation-class token (open item EV-05).
 #[derive(Clone, Copy)]
 enum Gate<'a> {
-    /// The token declaration of this scalar gives the class.
     Declared(&'a str),
-    /// The group is a driving scalar after a group of such a class, and takes
-    /// that group's class.
     Following,
 }
 
@@ -437,13 +387,9 @@ struct RelationGroup<'a> {
     feature_ref: &'a str,
     family: FeatureInputRelationFamily,
     class_ref: &'a str,
-    /// Where the group's class comes only from a compound-file lane's
-    /// relation-class token, how the group takes it.
     gate: Option<Gate<'a>>,
     operands: &'a [FeatureInputOperand],
     scalars: Vec<(usize, &'a FeatureInputScalar)>,
-    /// Present while every scalar is a one-operand display scalar of one
-    /// operand kind and object name.
     circle_displays: Option<CircleDisplays<'a>>,
 }
 
@@ -461,8 +407,6 @@ impl<'a> RelationGroup<'a> {
     }
 }
 
-/// The operand kind, object name and entity indices a group's display scalars
-/// share.
 struct CircleDisplays<'a> {
     kind: FeatureInputOperandKind,
     name: &'a str,
@@ -479,8 +423,6 @@ impl<'a> CircleDisplays<'a> {
         })
     }
 
-    /// Whether `scalar`, named `name`, repeats the shared display on another
-    /// entity.
     fn repeated_by(&self, scalar: &FeatureInputScalar, name: Option<&str>) -> bool {
         display_operand(scalar).is_some_and(|operand| {
             operand.kind == self.kind
@@ -497,8 +439,6 @@ fn display_operand(scalar: &FeatureInputScalar) -> Option<&FeatureInputOperand> 
     }
 }
 
-/// Whether two scalars hold the same operand cells: one kind and one entity
-/// index at each position.
 fn same_operand_cells(left: &[FeatureInputOperand], right: &[FeatureInputOperand]) -> bool {
     left.iter()
         .map(|operand| (operand.kind, operand.entity_index))
@@ -517,7 +457,6 @@ fn same_operand_cells(left: &[FeatureInputOperand], right: &[FeatureInputOperand
 struct TokenRelations<'l> {
     lane: &'l FeatureInputLane,
     name_offsets: HashMap<&'l str, u64>,
-    /// What each scalar's record states of its parameter, read on first use.
     stated: Option<HashMap<&'l str, Statement>>,
 }
 
@@ -534,8 +473,6 @@ impl<'l> TokenRelations<'l> {
         }
     }
 
-    /// The relation-class and parameter-class token indices of the token
-    /// form before `scalar`'s name record.
     fn tokens(&self, scalar: &FeatureInputScalar) -> Option<(u16, u16)> {
         let payload = self.lane.native_payload.as_slice();
         let name = usize::try_from(*self.name_offsets.get(scalar.name.as_str())?).ok()?;
@@ -611,10 +548,6 @@ impl<'l> TokenRelations<'l> {
     }
 }
 
-/// Whether the display scalar at `index` of `scalars`, in `feature`, is the
-/// first scalar after the one scalar of `group` that a display or driving
-/// role frames, where that scalar, the one its relation-class declaration
-/// opens, holds the native role.
 fn first_framed_after_native(
     group: &RelationGroup<'_>,
     feature: &str,
@@ -636,7 +569,6 @@ fn first_framed_after_native(
             })
 }
 
-/// The zero u32 that opens a relation object, before its parameter class.
 const RELATION_OBJECT_ZERO: u64 = 4;
 
 pub(super) fn relation_instances(
@@ -741,8 +673,6 @@ pub(super) fn relation_instances(
         linear_m,
     };
     let (main, _) = lane_formed.relations(&lane_declarations)?;
-    // An unclaimed display scalar and the driving scalar that the grouping
-    // joins to it are one dimension.
     let mut tried = HashSet::new();
     for (position, scalar) in lane.scalars.iter().enumerate() {
         if !seen.contains(scalar.id.as_str()) {
@@ -768,14 +698,11 @@ pub(super) fn relation_instances(
     Ok(LaneRelations { instances, notes })
 }
 
-/// What the relation instances of one lane are formed from, besides the
-/// declarations.
 struct LaneForms<'l, 'f> {
     lane: &'l FeatureInputLane,
     sketch_features: &'f HashSet<&'l str>,
     candidate_counts: &'f HashMap<&'l str, usize>,
     index: &'f RelationOperandIndex<'l>,
-    /// The part's linear tolerance in metres.
     linear_m: f64,
 }
 
@@ -849,7 +776,6 @@ fn measured_relations<'l>(
     }
 }
 
-/// A relation-class declaration that claims one scalar.
 #[derive(Clone, Copy)]
 struct Declaration<'l> {
     class_offset: u64,
@@ -861,9 +787,6 @@ struct Declaration<'l> {
 }
 
 impl<'l> LaneForms<'l, '_> {
-    /// The lane's relation instances under `declarations`, with their operands
-    /// bound, and the gate of each instance whose class comes only from a
-    /// compound-file lane's relation-class token, by instance identity.
     fn relations(
         &self,
         declarations: &HashMap<&'l str, Declaration<'l>>,
@@ -882,7 +805,6 @@ impl<'l> LaneForms<'l, '_> {
             .map(|class| class.offset)
             .collect::<Vec<_>>();
         relation_class_offsets.sort_unstable();
-        // Name lookup keeps the first directory record at a repeated identity.
         let mut names_by_id = HashMap::<&str, &str>::new();
         for name in &lane.names {
             names_by_id
@@ -944,8 +866,6 @@ impl<'l> LaneForms<'l, '_> {
                 let Some((last_index, last_scalar)) = group.scalars.last() else {
                     continue;
                 };
-                // Run the class interval search and operand comparisons only
-                // when this scalar can extend an existing group.
                 let same_scope = group.feature_ref == feature_ref
                     && *last_index + 1 == scalar_index
                     && relation_class_offsets
@@ -984,9 +904,6 @@ impl<'l> LaneForms<'l, '_> {
                 }
                 continue;
             };
-            // A display scalar can precede the declaration selected by its adjacent
-            // driving scalar. The driving scalar's declaration is authoritative for
-            // that pair; display-only scalars still stop at a class declaration.
             let gate = declaration
                 .token_only
                 .then_some(Gate::Declared(scalar.id.as_str()));
@@ -1056,14 +973,6 @@ impl<'l> LaneForms<'l, '_> {
                 operands: group.operands.to_vec(),
             });
         }
-        // A class can declare more than one scalar relation. The ordinary
-        // instance grouper joins a display scalar to its adjacent driving scalar
-        // when their operand signatures agree; a second scalar with a different
-        // signature is still a declared relation binding and must not disappear.
-        // Promote only bindings whose scalar is not already claimed by an
-        // instance. A scalar has one relation-instance owner even if malformed
-        // input associates it with more than one class. Non-sketch bindings remain
-        // native-only, matching the existing relation-instance scope.
         for binding in &lane.relation_bindings {
             let Some(feature_ref) = binding
                 .feature_ref
@@ -1112,7 +1021,7 @@ impl<'l> LaneForms<'l, '_> {
             let within: &dyn Fn(f64, f64) -> bool = if gates.contains_key(&relation.id) {
                 &within_linear
             } else {
-                &same_relation_dimension
+                &same_dimension_length
             };
             bind_relation_geometry(relation, index, within);
         }
@@ -1221,19 +1130,10 @@ fn same_scalar_operands(left: &FeatureInputScalar, right: &FeatureInputScalar) -
             })
 }
 
-/// One lane's circle-dimension handle drivers.
-///
-/// A circle diameter whose only scalar is a display scalar is driven by the
-/// one driving scalar that follows it in a display and driving pair of the
-/// same name, feature and operands, after a declared entity handle and before
-/// the next relation class.
 pub(super) struct CircleHandleDrivers<'a> {
-    /// The first scalar with each id, in offset order.
     scalars: HashMap<&'a str, &'a FeatureInputScalar>,
     relation_starts: Vec<u64>,
     handles: Vec<u64>,
-    /// Adjacent display and driving scalars in offset order, by their shared
-    /// feature and operands.
     pairs: HashMap<HandlePairKey<'a>, Vec<(&'a FeatureInputScalar, &'a FeatureInputScalar)>>,
 }
 
@@ -1333,7 +1233,6 @@ impl<'a> CircleHandleDrivers<'a> {
                 .copied()
         };
         let handle = next_after(&self.handles)?;
-        // No following relation class states no upper bound on this relation.
         let next_relation = next_after(&self.relation_starts);
         let pairs = self.pairs.get(&handle_pair_key(first))?;
         let start = pairs.partition_point(|(display, _)| display.offset <= handle);
@@ -1550,8 +1449,6 @@ fn dynamic_relation_signature(
     }
 }
 
-/// Returns whether a relation uses a lane-local operand tag whose meaning is
-/// supplied by the declared relation family and operand position.
 pub(super) fn relation_uses_dynamic_operands(relation: &FeatureInputRelationInstance) -> bool {
     match relation.family {
         // `80d5` is a point carrier in point-distance records but occurs in the
@@ -1581,8 +1478,6 @@ pub(super) fn relation_uses_dynamic_operands(relation: &FeatureInputRelationInst
     }
 }
 
-/// A lane's scalar values and per-feature sketch entities, indexed once for
-/// every relation that measures against them.
 struct RelationOperandIndex<'a> {
     scalar_values: HashMap<&'a str, cadmpeg_ir::scalar::FiniteReal>,
     feature_entities: HashMap<&'a str, Vec<&'a crate::records::SketchInputEntity>>,
@@ -1627,7 +1522,6 @@ impl<'a> RelationOperandIndex<'a> {
         )
     }
 
-    /// The feature's entities in offset and ordinal order.
     fn feature_entities(&self, feature: &str) -> &[&'a crate::records::SketchInputEntity] {
         self.feature_entities
             .get(feature)
@@ -1701,53 +1595,6 @@ fn dynamic_solver_line<'a>(
     let first = points.nth(start)?;
     let second = points.next()?;
     (first.coordinates_m?.get() != second.coordinates_m?.get()).then_some([first, second])
-}
-
-fn line_direction(line: [[f64; 2]; 2]) -> [f64; 2] {
-    [line[1][0] - line[0][0], line[1][1] - line[0][1]]
-}
-
-pub(super) fn line_line_distance(first: [[f64; 2]; 2], second: [[f64; 2]; 2]) -> Option<f64> {
-    let first_direction = line_direction(first);
-    let second_direction = line_direction(second);
-    let unit = |direction: [f64; 2]| {
-        let v = cadmpeg_ir::math::Vector3::new(direction[0], direction[1], 0.0);
-        (v.norm() > SKETCH_POINT_TOLERANCE)
-            .then(|| {
-                cadmpeg_ir::units::FiniteVector3::new(v)
-                    .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
-            })
-            .flatten()
-    };
-    let a = unit(first_direction)?;
-    let b = unit(second_direction)?;
-    if (a.x * b.y - a.y * b.x).abs() > SKETCH_POINT_TOLERANCE {
-        return None;
-    }
-    let distance = ((second[0][0] - first[0][0]) * a.y - (second[0][1] - first[0][1]) * a.x).abs();
-    distance.is_finite().then_some(distance)
-}
-
-pub(super) fn line_line_angle(first: [[f64; 2]; 2], second: [[f64; 2]; 2]) -> Option<f64> {
-    let first = line_direction(first);
-    let second = line_direction(second);
-    let first = cadmpeg_ir::math::Vector3::new(first[0], first[1], 0.0);
-    let second = cadmpeg_ir::math::Vector3::new(second[0], second[1], 0.0);
-    if first.norm() <= SKETCH_POINT_TOLERANCE || second.norm() <= SKETCH_POINT_TOLERANCE {
-        return None;
-    }
-    let first = cadmpeg_ir::units::FiniteVector3::new(first)?.unit_nonzero()?;
-    let second = cadmpeg_ir::units::FiniteVector3::new(second)?.unit_nonzero()?;
-    Some(first.cross(second).norm().atan2(first.dot(second)))
-}
-
-fn dynamic_line_line_angle(first: [[f64; 2]; 2], second: [[f64; 2]; 2]) -> Option<f64> {
-    let angle = line_line_angle(first, second)?;
-    Some(angle.min(std::f64::consts::PI - angle))
-}
-
-fn same_relation_dimension(left: f64, right: f64) -> bool {
-    (left - right).abs() <= SKETCH_POINT_TOLERANCE * left.abs().max(right.abs()).max(1.0)
 }
 
 fn clear_relation_operands(relation: &mut FeatureInputRelationInstance) {
@@ -1906,21 +1753,17 @@ fn bind_dynamic_point_line_relation(
         clear_relation_operands(relation);
         return;
     };
-    let direction = [second[0] - first[0], second[1] - first[1]];
-    let length = direction[0].hypot(direction[1]);
-    if length <= SKETCH_POINT_TOLERANCE {
+    let point = |[u, v]: [f64; 2]| Point2::new(u, v);
+    let Some(line) = measure::carrier(point(first.get()), point(second.get())) else {
         clear_relation_operands(relation);
         return;
-    }
+    };
     let mut matches = point_candidates
         .iter()
-        .filter_map(|point| {
-            let coordinates = point.coordinates_m?.get();
-            let measured = ((coordinates[0] - first[0]) * direction[1]
-                - (coordinates[1] - first[1]) * direction[0])
-                .abs()
-                / length;
-            same_relation_dimension(measured, target).then(|| point.id())
+        .filter_map(|candidate| {
+            let at = point(candidate.coordinates_m?.get());
+            let measured = line.distance(measure::planar(at));
+            same_dimension_length(measured, target).then(|| candidate.id())
         })
         .collect::<Vec<_>>();
     matches.sort_unstable_by(Ord::cmp);
@@ -1936,79 +1779,15 @@ fn bind_dynamic_point_line_relation(
 fn bind_dynamic_line_relation(
     relation: &mut FeatureInputRelationInstance,
     entities: &[&crate::records::SketchInputEntity],
-    target: f64,
-    angle: bool,
 ) {
-    let Ok([first_operand, second_operand]) =
-        <&mut [FeatureInputOperand; 2]>::try_from(relation.operands.as_mut_slice())
-    else {
-        clear_relation_operands(relation);
-        return;
-    };
-    let first_valid =
-        dynamic_curve_reference_is_valid(entities, first_operand.entity_ref.as_deref());
-    let second_valid =
-        dynamic_curve_reference_is_valid(entities, second_operand.entity_ref.as_deref());
-    if !first_valid {
-        first_operand.entity_ref = None;
-    }
-    if !second_valid {
-        second_operand.entity_ref = None;
-    }
-    if first_valid || second_valid {
-        return;
-    }
-    let (first_index, second_index) = (first_operand.entity_index, second_operand.entity_index);
-    let Some(first_markers) = dynamic_solver_line(entities, first_index) else {
-        clear_relation_operands(relation);
-        return;
-    };
-    let Some(second_markers) = dynamic_solver_line(entities, second_index) else {
-        clear_relation_operands(relation);
-        return;
-    };
-    if first_operand.entity_index == second_operand.entity_index {
-        clear_relation_operands(relation);
-        return;
-    }
-    let [Some(first_line_first), Some(first_line_second)] = first_markers.map(|marker| {
-        marker
-            .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
-    }) else {
-        clear_relation_operands(relation);
-        return;
-    };
-    let [Some(second_line_first), Some(second_line_second)] = second_markers.map(|marker| {
-        marker
-            .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
-    }) else {
-        clear_relation_operands(relation);
-        return;
-    };
-    let measured = if angle {
-        dynamic_line_line_angle(
-            [first_line_first, first_line_second],
-            [second_line_first, second_line_second],
-        )
-    } else {
-        line_line_distance(
-            [first_line_first, first_line_second],
-            [second_line_first, second_line_second],
-        )
-    };
-    if measured.is_some_and(|measured| same_relation_dimension(measured, target)) {
-        relation.operands[0].entity_ref = None;
-        relation.operands[1].entity_ref = None;
-    } else {
-        clear_relation_operands(relation);
+    let binary = relation.operands.len() == 2;
+    for operand in &mut relation.operands {
+        if !binary || !dynamic_curve_reference_is_valid(entities, operand.entity_ref.as_deref()) {
+            operand.entity_ref = None;
+        }
     }
 }
 
-/// Binds the operands of a relation whose family states their meaning to
-/// the sketch entities that measure its value; `within` compares two
-/// point-to-point distances.
 fn bind_relation_geometry(
     relation: &mut FeatureInputRelationInstance,
     index: &RelationOperandIndex<'_>,
@@ -2048,11 +1827,8 @@ fn bind_relation_geometry(
         FeatureInputRelationFamily::PointLineDistance => {
             bind_dynamic_point_line_relation(relation, entities, target.get());
         }
-        FeatureInputRelationFamily::LineLineDistance => {
-            bind_dynamic_line_relation(relation, entities, target.get(), false);
-        }
-        FeatureInputRelationFamily::Angle => {
-            bind_dynamic_line_relation(relation, entities, target.get(), true);
+        FeatureInputRelationFamily::LineLineDistance | FeatureInputRelationFamily::Angle => {
+            bind_dynamic_line_relation(relation, entities);
         }
         _ => {}
     }
@@ -2136,78 +1912,6 @@ pub(super) fn legacy_scalar_layout(payload: &[u8], trailer_offset: usize) -> boo
             .get(trailer_offset + 7..trailer_offset + 24)
             .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
         && payload.get(trailer_offset + 24..trailer_offset + 30) == Some(&[0x0f, 0, 0, 0, 2, 0])
-}
-
-#[cfg(test)]
-mod binary_relation_operand_tests {
-    #[test]
-    fn large_perpendicular_lines_have_no_parallel_distance() {
-        assert_eq!(
-            super::line_line_distance([[0., 0.], [1e200, 0.]], [[0., 1.], [0., 1e200]]),
-            None
-        );
-        assert_eq!(
-            super::line_line_distance([[0., 0.], [1e200, 0.]], [[0., 1.], [1e200, 1.]]),
-            Some(1.)
-        );
-    }
-
-    use super::{
-        bind_dynamic_line_relation, bind_dynamic_point_line_relation, FeatureInputOperand,
-        FeatureInputOperandKind, FeatureInputRelationFamily, FeatureInputRelationInstance,
-    };
-
-    fn operand(entity_index: u16) -> FeatureInputOperand {
-        FeatureInputOperand {
-            offset: u64::from(entity_index),
-            reference_ref: format!("reference#{entity_index}"),
-            kind: FeatureInputOperandKind::D6,
-            entity_index,
-            entity_ref: Some(format!("entity#{entity_index}")),
-        }
-    }
-
-    fn relation(operands: Vec<FeatureInputOperand>) -> FeatureInputRelationInstance {
-        FeatureInputRelationInstance {
-            id: "relation#0".to_string(),
-            parent: "lane#0".to_string(),
-            ordinal: 0,
-            offset: 0,
-            family: FeatureInputRelationFamily::PointPointDistance,
-            class_ref: "class#0".to_string(),
-            feature_ref: "feature#0".to_string(),
-            scalars: crate::records::relation_scalars::RelationScalars::from_refs(
-                vec!["scalar#0".into()],
-                None,
-                None,
-            )
-            .unwrap(),
-            operands,
-        }
-    }
-
-    #[test]
-    fn a_relation_that_is_not_binary_is_cleared_rather_than_indexed() {
-        for operands in [
-            vec![],
-            vec![operand(0)],
-            vec![operand(0), operand(1), operand(2)],
-        ] {
-            let mut point_line = relation(operands.clone());
-            bind_dynamic_point_line_relation(&mut point_line, &[], 1.0);
-            assert!(point_line
-                .operands
-                .iter()
-                .all(|operand| operand.entity_ref.is_none()));
-
-            let mut line = relation(operands);
-            bind_dynamic_line_relation(&mut line, &[], 1.0, false);
-            assert!(line
-                .operands
-                .iter()
-                .all(|operand| operand.entity_ref.is_none()));
-        }
-    }
 }
 
 #[cfg(test)]

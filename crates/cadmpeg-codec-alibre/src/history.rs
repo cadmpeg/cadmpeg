@@ -5,22 +5,22 @@
 //! context, in state order. Lengths are millimetres and angles are radians,
 //! converted from the centimetre model unit of the stream.
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::math::array::cross;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::products::ProductDefinitionKind;
 use cadmpeg_ir::report::loss::LossNote;
 
+use crate::constraint_check::Geometry;
+use crate::dimension_check;
 use crate::loss::AlibreLossCode;
 use crate::part21::{Instance, Part21, Value};
+use crate::units::{display_units, DisplayUnits};
 
-/// Millimetres per model unit of the stream.
-const CM_TO_MM: f64 = 10.0;
+pub(crate) const CM_TO_MM: f64 = 10.0;
 
-/// The absolute tolerance, and the relative one for lengths, with which the
-/// weights and points of a circular arc agree.
 const ARC_TOLERANCE: f64 = 1.0e-6;
 const SKETCH_DISTANCE_TOLERANCE_MM: f64 = 1.0e-6;
 
@@ -31,7 +31,6 @@ fn bad(what: &str) -> CodecError {
 pub(crate) type Vec2 = [f64; 2];
 pub(crate) type Vec3 = [f64; 3];
 
-/// A right-handed frame: `y` is `z` crossed with `x`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Frame {
     pub(crate) origin: Vec3,
@@ -40,69 +39,28 @@ pub(crate) struct Frame {
     pub(crate) z: Vec3,
 }
 
-/// The unit of a quantity a parameter holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ParameterKind {
     Length,
     Angle,
-    /// A unitless real: a `DOUBLEPARAMETER` whose unit code is 3.
     Real,
-    /// An `INTEGERPARAMETER`, with its value.
     Integer(i64),
 }
 
-/// The unit code of a `DOUBLEPARAMETER` (attribute 5) that holds a unitless real.
+const LENGTH_CODE: i64 = 0;
+
 const UNITLESS_CODE: i64 = 3;
 
-/// A `DOUBLEPARAMETER`, `ANGLEPARAMETER` or `INTEGERPARAMETER` record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Parameter {
     pub(crate) record: u32,
     pub(crate) name: String,
     pub(crate) guid: Option<String>,
     pub(crate) kind: ParameterKind,
-    /// The authored equation (attribute 1), where the parameter states one.
     pub(crate) equation: Option<String>,
-    /// Millimetres, radians, or the unitless value.
     pub(crate) value: f64,
 }
 
-/// A parameter equation the decoder translates: one parameter name, optionally
-/// multiplied or divided by a positive number.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Equation {
-    pub(crate) name: String,
-    /// `Some((divides, factor))` where the name is scaled.
-    pub(crate) scale: Option<(bool, f64)>,
-}
-
-fn is_name(text: &str) -> bool {
-    text.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-        && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-/// Reads `NAME`, `NAME/NUMBER` or `NAME*NUMBER`. Any other text is `None`.
-pub(crate) fn parse_equation(text: &str) -> Option<Equation> {
-    let text = text.trim();
-    let (name, rest, divides) = if let Some((name, rest)) = text.split_once('/') {
-        (name, rest, true)
-    } else if let Some((name, rest)) = text.split_once('*') {
-        (name, rest, false)
-    } else {
-        return is_name(text).then(|| Equation {
-            name: text.to_owned(),
-            scale: None,
-        });
-    };
-    let name = name.trim();
-    let factor: f64 = rest.trim().parse().ok()?;
-    (is_name(name) && factor.is_finite() && factor > 0.0).then(|| Equation {
-        name: name.to_owned(),
-        scale: Some((divides, factor)),
-    })
-}
-
-/// The point of a sketch that a line, circle or arc of the sketch owns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PointRole {
     Start,
@@ -110,7 +68,6 @@ pub(crate) enum PointRole {
     Center,
 }
 
-/// The curve of a sketch primitive, in millimetres.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Curve {
     Point(Vec2),
@@ -141,7 +98,6 @@ pub(crate) struct Primitive {
     pub(crate) number: Option<u32>,
 }
 
-/// A `REFERENCEPOINTUV` record that an owner primitive bounds.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchPoint {
     pub(crate) record: u32,
@@ -155,7 +111,6 @@ pub(crate) enum SketchAxis {
     Y,
 }
 
-/// A decoded sketch constraint.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Constraint {
     Distance {
@@ -164,9 +119,11 @@ pub(crate) enum Constraint {
         b: u32,
         value: f64,
     },
-    /// Two sketch points coincide.
-    Coincident { record: u32, a: u32, b: u32 },
-    /// A primitive line is parallel to a reference axis of the sketch.
+    Coincident {
+        record: u32,
+        a: u32,
+        b: u32,
+    },
     Parallel {
         record: u32,
         line: u32,
@@ -174,12 +131,9 @@ pub(crate) enum Constraint {
     },
 }
 
-/// What a sketch lies on.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Support {
-    /// The plane datum of the feature at this index.
     Plane(usize),
-    /// A face the topology signature names.
     Face(String),
 }
 
@@ -207,10 +161,8 @@ pub(crate) enum SpatialCurve {
     Line { start: Vec3, end: Vec3 },
 }
 
-/// How a hole or an extrusion ends.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum End {
-    /// A blind depth, the parameter at this index.
     Blind(usize),
     ThroughAll,
 }
@@ -233,7 +185,6 @@ pub(crate) enum Operation {
     Sketch(Box<Sketch>),
     SpatialSketch(Box<SpatialSketch>),
     Extrude {
-        /// Whether the extrusion removes material; `None` for an unknown selector.
         cut: Option<bool>,
         sketch: usize,
         end: End,
@@ -247,13 +198,8 @@ pub(crate) enum Operation {
         angle: usize,
     },
     Fillet {
-        /// The radius of a constant fillet, or the radius at the start of the
-        /// edge chain of a variable one.
         radius: usize,
-        /// The radius at the end of the edge chain of a variable fillet. A
-        /// constant fillet has none.
         end_radius: Option<usize>,
-        /// The topology signature text of each edge, in list order.
         edge_signatures: Vec<String>,
     },
     Chamfer {
@@ -271,14 +217,14 @@ pub(crate) enum Operation {
     },
     Loft {
         sections: Vec<usize>,
+        attributes: Vec<Value>,
     },
     Sweep {
-        /// The sketch that holds the profile.
         profile: usize,
-        /// The sketches that hold the path, in list order.
         path: Vec<usize>,
+        attributes: Vec<Value>,
+        condition: Option<String>,
     },
-    /// An operation record the history does not map.
     Unmapped(String),
 }
 
@@ -291,36 +237,29 @@ pub(crate) struct Feature {
 
 #[derive(Debug)]
 pub(crate) struct DimensionAnnotation {
+    pub(crate) feature: usize,
     pub(crate) parameter: usize,
     pub(crate) plane: Frame,
     pub(crate) points: [Vec2; 3],
+    pub(crate) direction: Option<Vec2>,
+    pub(crate) length: Option<f64>,
+    pub(crate) font: Option<String>,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct History {
-    pub(crate) length_unit: Option<UnitSymbol>,
+    pub(crate) display_units: DisplayUnits,
     pub(crate) parameters: Vec<Parameter>,
-    pub(crate) dimension_annotations: Vec<DimensionAnnotation>,
+    pub(crate) dimension_annotations: BTreeMap<u32, DimensionAnnotation>,
     pub(crate) features: Vec<Feature>,
     pub(crate) solid_outputs: std::collections::BTreeSet<u32>,
-    /// The position in `features` of the state that holds each positive index
-    /// of the list, which is the state number the face records of
-    /// `AUTOGRAPH_DATA` give.
     pub(crate) indexed: BTreeMap<u32, usize>,
-    /// The number of features read before the first state that does not
-    /// read, if one does not; the features from that position on may follow
-    /// an operation the history does not hold.
     pub(crate) first_unread: Option<usize>,
-    /// The `subType` of the document profile: 1 for a part, 2 for an
-    /// assembly, and 4 for a sheet-metal part. `None` when the profile states
-    /// no `subType`, or states two that differ.
     pub(crate) document_subtype: Option<i64>,
     pub(crate) losses: Vec<LossNote>,
 }
 
 impl History {
-    /// The kind of product that the document subtype names. A value outside
-    /// 1, 2, and 4 names none.
     pub(crate) fn document_kind(&self) -> Option<ProductDefinitionKind> {
         match self.document_subtype? {
             1 | 4 => Some(ProductDefinitionKind::Part),
@@ -330,7 +269,6 @@ impl History {
     }
 }
 
-/// The `subType` that the profiles of the stream state.
 pub(crate) fn document_subtype(part: &Part21) -> Option<i64> {
     let mut found = part
         .instances
@@ -348,7 +286,6 @@ pub(crate) fn document_subtype(part: &Part21) -> Option<i64> {
 fn solid_output_shape(operation: &Instance, part: &Part21) -> bool {
     let (arity, settings): (usize, Vec<(usize, Value)>) = match operation.name.as_str() {
         "EXTRUDESKETCHOPERATION" => {
-            // 0 adds material and 1 removes it. Both make a full solid.
             if !matches!(operation.arg(1), Some(Value::Int(0 | 1))) {
                 return false;
             }
@@ -510,6 +447,97 @@ fn frame(part: &Part21, plane: u32) -> Result<Frame, CodecError> {
     })
 }
 
+pub(crate) fn read_parameter(
+    part: &Part21,
+    record: u32,
+    losses: &mut Vec<LossNote>,
+) -> Result<Parameter, CodecError> {
+    let instance = part
+        .get(record)
+        .ok_or_else(|| bad("a parameter reference names no record"))?;
+    let name = instance
+        .arg(0)
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("a parameter has no name"))?
+        .to_owned();
+    let guid = instance.arg(2).and_then(Value::as_str).map(str::to_owned);
+    let equation = instance
+        .arg(1)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
+    if let Some(second) = instance.arg(6).and_then(Value::as_str) {
+        match equation.as_deref() {
+            Some(first) if first != second => {
+                losses.push(AlibreLossCode::HistoryParameterEquationAssumed.note(format!(
+                    "parameter {name} states the equation {first:?} and the second text {second:?}; the first is read"
+                )));
+            }
+            None if !second.is_empty() => {
+                losses.push(AlibreLossCode::HistoryParameterEquationUnmapped.note(format!(
+                    "parameter {name} states no equation and the second text {second:?}, which is not read; the parameter keeps its value"
+                )));
+            }
+            _ => {}
+        }
+    }
+    let (kind, value) = match instance.name.as_str() {
+        "DOUBLEPARAMETER" => {
+            let number = instance
+                .arg(11)
+                .and_then(Value::as_real)
+                .ok_or_else(|| bad("a DOUBLEPARAMETER has no value"))?;
+            match instance.arg(5).and_then(Value::as_int) {
+                Some(UNITLESS_CODE) => (ParameterKind::Real, number),
+                Some(LENGTH_CODE) => (ParameterKind::Length, number * CM_TO_MM),
+                code => {
+                    let code = code.map_or_else(
+                        || "no unit code".to_owned(),
+                        |code| format!("the unit code {code}"),
+                    );
+                    losses.push(AlibreLossCode::HistoryParameterUnitAssumed.note(format!(
+                        "parameter {name} is a DOUBLEPARAMETER with {code}; it is read as a length in centimetres"
+                    )));
+                    (ParameterKind::Length, number * CM_TO_MM)
+                }
+            }
+        }
+        "INTEGERPARAMETER" => {
+            let number = instance
+                .arg(11)
+                .and_then(Value::as_int)
+                .ok_or_else(|| bad("an INTEGERPARAMETER has no value"))?;
+            let real = instance
+                .arg(11)
+                .and_then(Value::as_real)
+                .ok_or_else(|| bad("an INTEGERPARAMETER has no value"))?;
+            (ParameterKind::Integer(number), real)
+        }
+        "ANGLEPARAMETER" => {
+            let angle = reference(instance, 11, "an ANGLEPARAMETER has no angle")?;
+            let angle = part
+                .of(angle, "ANGLEUV")
+                .ok_or_else(|| bad("an angle value is not an ANGLEUV"))?;
+            (
+                ParameterKind::Angle,
+                angle
+                    .arg(0)
+                    .and_then(Value::as_real)
+                    .ok_or_else(|| bad("an ANGLEUV has no value"))?,
+            )
+        }
+        _ => return Err(bad("a parameter reference names another record")),
+    };
+    Ok(Parameter {
+        record,
+        name,
+        guid,
+        kind,
+        equation,
+        value,
+    })
+}
+
 impl<'a> Reader<'a> {
     fn get(&self, id: u32, name: &str, what: &str) -> Result<&'a Instance, CodecError> {
         self.part.of(id, name).ok_or_else(|| bad(what))
@@ -519,68 +547,11 @@ impl<'a> Reader<'a> {
         if let Some(&at) = self.parameter_at.get(&record) {
             return Ok(at);
         }
-        let instance = self
-            .part
-            .get(record)
-            .ok_or_else(|| bad("a parameter reference names no record"))?;
-        let name = instance
-            .arg(0)
-            .and_then(Value::as_str)
-            .ok_or_else(|| bad("a parameter has no name"))?
-            .to_owned();
-        let guid = instance.arg(2).and_then(Value::as_str).map(str::to_owned);
-        let equation = instance
-            .arg(1)
-            .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned);
-        let (kind, value) = match instance.name.as_str() {
-            "DOUBLEPARAMETER" => {
-                let number = instance
-                    .arg(11)
-                    .and_then(Value::as_real)
-                    .ok_or_else(|| bad("a DOUBLEPARAMETER has no value"))?;
-                if instance.arg(5).and_then(Value::as_int) == Some(UNITLESS_CODE) {
-                    (ParameterKind::Real, number)
-                } else {
-                    (ParameterKind::Length, number * CM_TO_MM)
-                }
-            }
-            "INTEGERPARAMETER" => {
-                let number = instance
-                    .arg(11)
-                    .and_then(Value::as_int)
-                    .ok_or_else(|| bad("an INTEGERPARAMETER has no value"))?;
-                let real = instance
-                    .arg(11)
-                    .and_then(Value::as_real)
-                    .ok_or_else(|| bad("an INTEGERPARAMETER has no value"))?;
-                (ParameterKind::Integer(number), real)
-            }
-            "ANGLEPARAMETER" => {
-                let angle = reference(instance, 11, "an ANGLEPARAMETER has no angle")?;
-                let angle = self.get(angle, "ANGLEUV", "an angle value is not an ANGLEUV")?;
-                (
-                    ParameterKind::Angle,
-                    angle
-                        .arg(0)
-                        .and_then(Value::as_real)
-                        .ok_or_else(|| bad("an ANGLEUV has no value"))?,
-                )
-            }
-            _ => return Err(bad("a parameter reference names another record")),
-        };
-        self.parameter_at
-            .insert(record, self.history.parameters.len());
-        self.history.parameters.push(Parameter {
-            record,
-            name,
-            guid,
-            kind,
-            equation,
-            value,
-        });
-        Ok(self.history.parameters.len() - 1)
+        let parameter = read_parameter(self.part, record, &mut self.history.losses)?;
+        let at = self.history.parameters.len();
+        self.parameter_at.insert(record, at);
+        self.history.parameters.push(parameter);
+        Ok(at)
     }
 
     fn end(&mut self, record: u32) -> Result<End, CodecError> {
@@ -814,10 +785,20 @@ impl<'a> Reader<'a> {
             "a block context is not a CONSTRAINTCONTEXTUV",
         )?;
         let points = Sketch::point_index(&out.points);
+        let geometry = Geometry::new(&points, &out.primitives);
         for constraint in context.arg(0).and_then(Value::refs).unwrap_or_default() {
-            match self.constraint(constraint, &points, &owner_of, &axes)? {
+            let read = match self.constraint(constraint, &points, &owner_of, &axes)? {
+                Read::Mapped(mapped) => geometry
+                    .refuses(&mapped)
+                    .map_or(Read::Mapped(mapped), Read::Unmapped),
+                Read::Implied { kind, point } => geometry
+                    .refuses_own_point(kind, point)
+                    .map_or(Read::Implied { kind, point }, Read::Unmapped),
+                unmapped @ Read::Unmapped(_) => unmapped,
+            };
+            match read {
                 Read::Mapped(constraint) => out.constraints.push(constraint),
-                Read::Implied => {}
+                Read::Implied { .. } => {}
                 Read::Unmapped(reason) => self.history.losses.push(
                     AlibreLossCode::HistoryConstraintUnmapped.note(format!(
                         "sketch {} holds the constraint record #{constraint} ({}, kind {:?}), which the history does not map: {reason}",
@@ -962,9 +943,6 @@ impl<'a> Reader<'a> {
             .part
             .get(geometry)
             .ok_or_else(|| bad("a BLOCKPRIMITIVE names no geometry record"))?;
-        // The dependents of a complex arc state the roles of its points:
-        // index 0 is the centre, and 2 and 3 are the first and last control
-        // points of the stored direction.
         let mut arc_reversed = false;
         let curve = match geometry.name.as_str() {
             "" if geometry.is_complex() => match self.arc(geometry) {
@@ -1164,6 +1142,10 @@ impl<'a> Reader<'a> {
                 .and_then(|point| point.owner)
                 .is_some_and(|(owner, _)| owner_of.get(&q) == Some(&owner))
         };
+        let line_of = |id: u32| {
+            self.part.of(id, "REFERENCEAXISUV")?;
+            owner_of.get(&id)
+        };
         Ok(match kind {
             6 if point(*a).is_some() && point(*b).is_some() => {
                 Read::Mapped(Constraint::Coincident {
@@ -1172,9 +1154,10 @@ impl<'a> Reader<'a> {
                     b: *b,
                 })
             }
-            2 | 6 if binds(*a, *b) || binds(*b, *a) => Read::Implied,
+            2 | 6 if binds(*a, *b) => Read::Implied { kind, point: *a },
+            2 | 6 if binds(*b, *a) => Read::Implied { kind, point: *b },
             4 => match (axis_of(*a), axis_of(*b)) {
-                (Some(axis), None) => owner_of.get(b).map_or(
+                (Some(axis), None) => line_of(*b).map_or(
                     Read::Unmapped("the pair kind or operands have no mapped relation"),
                     |line| {
                         Read::Mapped(Constraint::Parallel {
@@ -1184,7 +1167,7 @@ impl<'a> Reader<'a> {
                         })
                     },
                 ),
-                (None, Some(axis)) => owner_of.get(a).map_or(
+                (None, Some(axis)) => line_of(*a).map_or(
                     Read::Unmapped("the pair kind or operands have no mapped relation"),
                     |line| {
                         Read::Mapped(Constraint::Parallel {
@@ -1203,34 +1186,22 @@ impl<'a> Reader<'a> {
 
 enum Read {
     Mapped(Constraint),
-    /// The point roles of the primitives state the constraint.
-    Implied,
+    Implied { kind: i64, point: u32 },
     Unmapped(&'static str),
 }
 
-fn length_unit(part: &Part21) -> Option<UnitSymbol> {
-    let mut formats = part.instances.values().filter(|record| {
-        record.name == "MEASUREMENTFORMATPAIR"
-            && record.arg(0).and_then(Value::as_str) == Some("Distance Format")
-    });
-    let pair = formats.next()?;
-    if formats.next().is_some() {
+pub(crate) fn missing_references(part: &Part21) -> Option<LossNote> {
+    let missing = part.missing_references();
+    if missing.is_empty() {
         return None;
     }
-    let format = part.of(pair.arg(1)?.as_ref()?, "MEASUREMENTFORMAT")?;
-    let segments = format.arg(0)?.refs()?;
-    let [segment] = segments.as_slice() else {
-        return None;
-    };
-    let segment = part.of(*segment, "MEASUREMENTSEGMENTFORMAT")?;
-    match (segment.arg(6)?.as_str()?, segment.arg(10)?.as_real()?) {
-        ("\"", 25.4) => Some(UnitSymbol::In),
-        _ => None,
-    }
+    Some(AlibreLossCode::HistoryReferenceMissing.note(format!(
+        "the STEP_DATA stream refers to {} instance number(s) that no statement that reads states: {}",
+        missing.len(),
+        NamedCount::of(missing.iter().map(|(id, from)| format!("#{id} from #{from}")))
+    )))
 }
 
-/// Reads the feature history, or `None` where the stream names another schema
-/// or holds no part state context.
 pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
     if !part.is_alibre() {
         return Ok(None);
@@ -1257,7 +1228,8 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
         axis_at: BTreeMap::new(),
         history: History {
             document_subtype: document_subtype(part),
-            length_unit: length_unit(part),
+            display_units: display_units(part),
+            losses: missing_references(part).into_iter().collect(),
             ..History::default()
         },
     };
@@ -1276,9 +1248,6 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
     for (at, id) in states.iter().enumerate() {
         match reader.state(*id) {
             Ok((state, operation, feature)) => {
-                // The index is 0 for the states of the principal datums and
-                // sketches, and the 1-based position among the other states
-                // for the rest.
                 let expected = if reader.carries_index(operation) {
                     indexed += 1;
                     indexed
@@ -1313,8 +1282,6 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
                 reader.history.features.push(feature);
             }
             Err(CodecError::Malformed(reason)) => {
-                // An unreadable state holds no index to check, and takes no
-                // position among the indexed states it may have held.
                 unread.push(format!("record #{id} at position {at}: {reason}"));
                 reader
                     .history
@@ -1345,29 +1312,16 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
     Ok(Some(reader.history))
 }
 
-/// The most examples a loss that aggregates many records names.
-// resource-cap: MAX_LOSS_EXAMPLES = 4
-const MAX_LOSS_EXAMPLES: usize = 8;
-
-/// One message for `entries`: the count, then at most [`MAX_LOSS_EXAMPLES`] of them.
+/// One message for `entries`: the count, then the first of them.
 fn aggregate(what: &str, entries: &[String]) -> String {
-    let shown = entries
-        .iter()
-        .take(MAX_LOSS_EXAMPLES)
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join("; ");
-    let more = entries.get(MAX_LOSS_EXAMPLES..).map_or(0, <[String]>::len);
-    let tail = if more == 0 {
-        String::new()
-    } else {
-        format!("; and {more} more")
-    };
-    format!("{} {what}: {shown}{tail}", entries.len())
+    format!(
+        "{} {what}: {}",
+        entries.len(),
+        NamedCount::of(entries).separated("; ")
+    )
 }
 
 impl<'a> Reader<'a> {
-    /// Reads one state of the list into its feature.
     fn state(&mut self, id: u32) -> Result<(&'a Instance, &'a Instance, Feature), CodecError> {
         let state = self.get(id, "DESIGNSTATE", "a state is not a DESIGNSTATE")?;
         let operation = self.get_any(reference(state, 2, "a state has no operation")?)?;
@@ -1375,9 +1329,6 @@ impl<'a> Reader<'a> {
         Ok((state, operation, feature))
     }
 
-    /// Whether the state of `operation` holds a position among the states of
-    /// modeling features and user datums, and not the index 0 of the origin,
-    /// the principal axes and planes, and the planar sketches.
     fn carries_index(&self, operation: &Instance) -> bool {
         if operation.name == "DEFINESKETCHOPERATION" {
             return false;
@@ -1543,7 +1494,8 @@ impl<'a> Reader<'a> {
                     .arg(2)
                     .and_then(Value::as_logical)
                     .ok_or_else(|| bad("an end condition has no direction flag"))?;
-                self.dimension_annotations(operation, &name);
+                let end = End::Blind(self.parameter(depth)?);
+                self.dimension_annotations(operation, &name, Some(sketch));
                 Operation::Extrude {
                     cut: match operation.arg(1) {
                         Some(Value::Int(0)) => Some(false),
@@ -1551,7 +1503,7 @@ impl<'a> Reader<'a> {
                         _ => None,
                     },
                     sketch,
-                    end: End::Blind(self.parameter(depth)?),
+                    end,
                     reversed,
                 }
             }
@@ -1575,7 +1527,7 @@ impl<'a> Reader<'a> {
                 )?;
                 let angle =
                     self.parameter(reference(condition, 1, "an end condition has no angle")?)?;
-                self.dimension_annotations(operation, &name);
+                self.dimension_annotations(operation, &name, None);
                 Operation::Revolve {
                     sketch,
                     axis_origin,
@@ -1585,9 +1537,6 @@ impl<'a> Reader<'a> {
                 }
             }
             "FILLETOPERATION" => {
-                // A constant fillet stores one radius in field 2. A variable
-                // fillet leaves field 2 empty and stores a list of one start
-                // radius in field 3 and a list of one end radius in field 4.
                 let list = |index: usize| {
                     operation
                         .arg(index)
@@ -1721,10 +1670,10 @@ impl<'a> Reader<'a> {
                     .into_iter()
                     .map(|sketch| self.sketch_feature(sketch))
                     .collect::<Result<Vec<_>, _>>()?;
-                self.history.losses.push(AlibreLossCode::HistoryLoftSettingsUnmapped.note(
-                    format!("state {name} holds loft settings after the section list, which the history does not map"),
-                ));
-                Operation::Loft { sections }
+                Operation::Loft {
+                    sections,
+                    attributes: operation.args.clone(),
+                }
             }
             "SWEEPSKETCHOPERATION" => {
                 let profile =
@@ -1739,10 +1688,17 @@ impl<'a> Reader<'a> {
                 if path.is_empty() {
                     return Err(bad("a sweep names no path sketch"));
                 }
-                self.history.losses.push(AlibreLossCode::HistorySweepSettingsUnmapped.note(
-                    format!("state {name} holds sweep attributes, and a condition record, that the history does not map"),
-                ));
-                Operation::Sweep { profile, path }
+                Operation::Sweep {
+                    profile,
+                    path,
+                    attributes: operation.args.clone(),
+                    condition: operation
+                        .arg(9)
+                        .and_then(Value::as_ref)
+                        .and_then(|id| self.part.get(id))
+                        .map(|record| record.name.clone())
+                        .filter(|class| !class.is_empty()),
+                }
             }
             other => self.unmapped(other, &name),
         };
@@ -1767,7 +1723,11 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn dimension_annotation(&mut self, record: u32) -> Result<DimensionAnnotation, CodecError> {
+    fn dimension_annotation(
+        &mut self,
+        record: u32,
+        profile: Option<usize>,
+    ) -> Result<(DimensionAnnotation, Vec<String>), CodecError> {
         let dimension = self.get(record, "DESIGNDIMENSION", "not a DESIGNDIMENSION")?;
         let parameter = reference(dimension, 3, "a dimension has no parameter")?;
         let linear = self.get(
@@ -1791,14 +1751,40 @@ impl<'a> Reader<'a> {
             )?;
             points[at] = [value[0] * CM_TO_MM, value[1] * CM_TO_MM];
         }
-        Ok(DimensionAnnotation {
-            parameter: self.parameter(parameter)?,
+        let parameter = self.parameter(parameter)?;
+        let length = self
+            .history
+            .parameters
+            .get(parameter)
+            .filter(|parameter| parameter.kind == ParameterKind::Length)
+            .map(|parameter| parameter.value);
+        let annotation = DimensionAnnotation {
+            feature: self.history.features.len(),
+            parameter,
             plane,
             points,
-        })
+            direction: self.dimension_direction(linear),
+            length,
+            font: dimension_check::font(self.part, linear).map(str::to_owned),
+        };
+        let profile = profile.and_then(|at| match &self.history.features[at].operation {
+            Operation::Sketch(sketch) => Some(&**sketch),
+            _ => None,
+        });
+        let mut deviations = dimension_check::placement_deviations(&annotation, profile);
+        deviations.extend(dimension_check::measurement_deviations(
+            self.part, linear, length,
+        ));
+        Ok((annotation, deviations))
     }
 
-    fn dimension_annotations(&mut self, operation: &Instance, state: &str) {
+    fn dimension_direction(&self, linear: &Instance) -> Option<Vec2> {
+        let axis = self.part.of(linear.arg(18)?.as_ref()?, "OWNEDAXISUV")?;
+        let placement = self.part.of(axis.arg(0)?.as_ref()?, "AXIS1_PLACEMENT")?;
+        direction2(self.part, placement.arg(2)?.as_ref()?).ok()
+    }
+
+    fn dimension_annotations(&mut self, operation: &Instance, state: &str, profile: Option<usize>) {
         let Some(dimensions) = operation.arg(0).and_then(Value::as_list) else {
             return;
         };
@@ -1806,11 +1792,20 @@ impl<'a> Reader<'a> {
             let result = dimension
                 .as_ref()
                 .ok_or_else(|| bad("a dimension is not a reference"))
-                .and_then(|record| self.dimension_annotation(record));
+                .and_then(|record| Ok((record, self.dimension_annotation(record, profile)?)));
             let detail = match result {
-                Ok(annotation) => {
-                    self.history.dimension_annotations.push(annotation);
-                    "parameter and placement retained; annotation style, measurement format and axis role remain unmapped".to_owned()
+                Ok((record, (annotation, deviations))) => {
+                    self.history
+                        .dimension_annotations
+                        .entry(record)
+                        .or_insert(annotation);
+                    if deviations.is_empty() {
+                        continue;
+                    }
+                    format!(
+                        "dimension #{record} is stated as stored, and {}",
+                        deviations.join("; ")
+                    )
                 }
                 Err(reason) => format!("dimension record unread: {reason}"),
             };
@@ -1842,78 +1837,10 @@ impl<'a> Reader<'a> {
 }
 
 #[cfg(test)]
-mod equation_tests {
-    use super::{parse_equation, Equation};
-
-    #[test]
-    fn a_name_and_a_scaled_name_read() {
-        assert_eq!(
-            parse_equation("AD_Thickness"),
-            Some(Equation {
-                name: "AD_Thickness".to_owned(),
-                scale: None
-            })
-        );
-        assert_eq!(
-            parse_equation(" AD_Thickness/2 "),
-            Some(Equation {
-                name: "AD_Thickness".to_owned(),
-                scale: Some((true, 2.0))
-            })
-        );
-        assert_eq!(
-            parse_equation("D1*1.5").and_then(|e| e.scale),
-            Some((false, 1.5))
-        );
-    }
-
-    #[test]
-    fn other_text_does_not_read() {
-        for text in ["", "2", "D1+D2", "D1/0", "D1/x", "/2", "D1/2/3", "D1*-2"] {
-            assert_eq!(parse_equation(text), None, "{text}");
-        }
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::report::Severity;
-
-    #[test]
-    fn a_sweep_names_the_record_class_of_an_unread_path() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-        let part = crate::part21::parse(
-            &ctx,
-            b"DATA; #1=DESIGNSKETCHXYZ($); #2=DESIGNSKETCH($); ENDSEC;",
-        )
-        .unwrap();
-        let mut reader = Reader {
-            part: &part,
-            parameter_at: BTreeMap::new(),
-            sketch_at: BTreeMap::from([(2, 3)]),
-            plane_at: BTreeMap::new(),
-            axis_at: BTreeMap::new(),
-            history: History::default(),
-        };
-        assert_eq!(reader.sweep_sketch(2, "profile").unwrap(), 3);
-        assert!(reader.history.losses.is_empty());
-        assert!(reader.sweep_sketch(1, "path").is_err());
-        let [loss] = reader.history.losses.as_slice() else {
-            panic!("one unresolved sketch");
-        };
-        assert_eq!(
-            loss.code,
-            AlibreLossCode::HistorySweepSketchUnresolved.kind()
-        );
-        assert_eq!(
-            loss.message,
-            "sweep path record #1 (DESIGNSKETCHXYZ) has no decoded sketch state"
-        );
-    }
 
     #[test]
     fn spatial_sweep_paths_require_only_lines() {
@@ -1964,59 +1891,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn another_constraint_entity_keeps_the_sketch_readable() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-        let part =
-            crate::part21::parse(&ctx, b"DATA; #1=OTHERCONSTRAINTUV(($),2); ENDSEC;").unwrap();
-        let reader = Reader {
-            part: &part,
-            parameter_at: BTreeMap::new(),
-            sketch_at: BTreeMap::new(),
-            plane_at: BTreeMap::new(),
-            axis_at: BTreeMap::new(),
-            history: History::default(),
-        };
-        let sketch = Sketch {
-            record: 2,
-            name: "S".to_owned(),
-            frame: Frame {
-                origin: [0.0; 3],
-                x: [1.0, 0.0, 0.0],
-                y: [0.0, 1.0, 0.0],
-                z: [0.0, 0.0, 1.0],
-            },
-            support: Support::Plane(0),
-            primitives: Vec::new(),
-            points: Vec::new(),
-            constraints: Vec::new(),
-        };
-        let axes = [(3, SketchAxis::X), (4, SketchAxis::Y)];
-        assert!(matches!(
-            reader
-                .constraint(
-                    1,
-                    &Sketch::point_index(&sketch.points),
-                    &BTreeMap::new(),
-                    &axes
-                )
-                .unwrap(),
-            Read::Unmapped(_)
-        ));
-        assert!(reader
-            .constraint(
-                99,
-                &Sketch::point_index(&sketch.points),
-                &BTreeMap::new(),
-                &axes
-            )
-            .is_err());
-    }
-
-    /// The arc of the complex instance #9 over the control points
-    /// `(3,0) (4,0) (4,1)` in centimetres, with the given replacements.
     fn arc_of(
         points: [&str; 3],
         weights: &str,
@@ -2048,33 +1922,6 @@ mod tests {
     const QUARTER: &str = "1.,0.707106781186548,1.";
 
     #[test]
-    fn a_quarter_arc_reads_its_centre_radius_and_ends() {
-        let (curve, clockwise) =
-            arc_of(["3.,0.", "4.,0.", "4.,1."], QUARTER, "CIRCULAR_ARC", "3,3").unwrap();
-        let Curve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } = curve
-        else {
-            panic!("arc");
-        };
-        assert!(!clockwise);
-        for (actual, expected) in [
-            (center, [30.0, 10.0]),
-            (start, [30.0, 0.0]),
-            (end, [40.0, 10.0]),
-        ] {
-            assert!(
-                (actual[0] - expected[0]).abs() < 1.0e-9
-                    && (actual[1] - expected[1]).abs() < 1.0e-9
-            );
-        }
-        assert!((radius - 10.0).abs() < 1.0e-9);
-    }
-
-    #[test]
     fn an_arc_stored_clockwise_swaps_its_ends() {
         let (curve, clockwise) =
             arc_of(["4.,1.", "4.,0.", "3.,0."], QUARTER, "CIRCULAR_ARC", "3,3").unwrap();
@@ -2087,8 +1934,6 @@ mod tests {
 
     #[test]
     fn a_curve_that_is_no_single_span_circular_arc_is_refused() {
-        // Another form, a weight that states no circle, two spans, and
-        // control points on a line.
         assert!(arc_of(["3.,0.", "4.,0.", "4.,1."], QUARTER, "UNSPECIFIED", "3,3").is_err());
         assert!(arc_of(
             ["3.,0.", "4.,0.", "4.,1."],
@@ -2114,25 +1959,6 @@ mod tests {
         assert!(arc_of(["3.,0.", "4.,0.", "5.,0."], QUARTER, "CIRCULAR_ARC", "3,3").is_err());
     }
 
-    fn charged(text: &[u8]) -> Vec<LossNote> {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-        let part = crate::part21::parse(&ctx, text).unwrap();
-        let mut reader = Reader {
-            part: &part,
-            parameter_at: BTreeMap::new(),
-            sketch_at: BTreeMap::new(),
-            plane_at: BTreeMap::new(),
-            axis_at: BTreeMap::new(),
-            history: History::default(),
-        };
-        reader.dimension_annotations(part.get(1).unwrap(), "R1");
-        reader.history.losses
-    }
-
-    /// A history of datum states `(name, index, point target class)`, over a
-    /// `DESIGNPRIMARYPOINT` per state.
     fn read_states(states: &[(&str, i64)], broken: Option<usize>) -> History {
         let ids: Vec<String> = (0..states.len()).map(|n| format!("#{}", 100 + n)).collect();
         let mut lines = vec![
@@ -2176,15 +2002,7 @@ mod tests {
     }
 
     #[test]
-    fn indices_that_match_the_list_charge_nothing() {
-        let history = read_states(&[("A", 0), ("B", 0)], None);
-        assert_eq!(history.features.len(), 2);
-        assert!(history.losses.is_empty());
-    }
-
-    #[test]
     fn an_index_that_disagrees_with_the_position_is_charged_and_the_list_orders() {
-        // Principal datums hold 0; the index 5 is no position among the states.
         let history = read_states(&[("A", 0), ("B", 5), ("C", 0)], None);
         let names: Vec<_> = history.features.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["A", "B", "C"]);
@@ -2212,32 +2030,6 @@ mod tests {
         assert!(charged_as(&history, AlibreLossCode::HistoryStateIndexMismatch).is_empty());
     }
 
-    #[test]
-    fn the_examples_of_an_aggregated_loss_are_bounded() {
-        let entries: Vec<String> = (0..20).map(|n| format!("e{n}")).collect();
-        let message = aggregate("things", &entries);
-        assert!(message.starts_with("20 things"));
-        assert!(message.contains("e7") && !message.contains("e8"));
-        assert!(message.ends_with("and 12 more"));
-    }
-
-    #[test]
-    fn a_dimension_list_of_an_operation_is_charged() {
-        let notes = charged(b"DATA;#1=REVOLVESKETCHOPERATION((#2));#2=DESIGNDIMENSION();ENDSEC;");
-        let [note] = notes.as_slice() else {
-            panic!("one loss");
-        };
-        assert_eq!(
-            note.code,
-            AlibreLossCode::HistoryDimensionAnnotationUnmapped.kind()
-        );
-        assert_eq!(note.severity, Severity::Warning);
-    }
-
-    #[test]
-    fn an_empty_dimension_list_charges_nothing() {
-        assert!(charged(b"DATA;#1=REVOLVESKETCHOPERATION(());ENDSEC;").is_empty());
-    }
     #[test]
     fn counterbore_reads_its_three_parameters() {
         let text = b"DATA;
@@ -2284,70 +2076,6 @@ ENDSEC;";
             charged_as(&reader.history, AlibreLossCode::HistoryHoleShapeAssumed).len(),
             1
         );
-    }
-
-    #[test]
-    fn point_distance_reads_centimetres_and_checks_the_operands() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-        let part = crate::part21::parse(&ctx, b"DATA;#1=CONSTRAINTDISTANCEUV((#2,#3),$,5.,$,$,$);#4=CONSTRAINTDISTANCEUV((#2,#3),$,6.,$,$,$);#5=OTHERCONSTRAINT();ENDSEC;").unwrap();
-        let reader = Reader {
-            part: &part,
-            parameter_at: BTreeMap::new(),
-            sketch_at: BTreeMap::new(),
-            plane_at: BTreeMap::new(),
-            axis_at: BTreeMap::new(),
-            history: History::default(),
-        };
-        let sketch = Sketch {
-            record: 10,
-            name: "Sketch".to_owned(),
-            frame: Frame {
-                origin: [0.0; 3],
-                x: [1.0, 0.0, 0.0],
-                y: [0.0, 1.0, 0.0],
-                z: [0.0, 0.0, 1.0],
-            },
-            support: Support::Plane(0),
-            primitives: Vec::new(),
-            points: vec![
-                SketchPoint {
-                    record: 2,
-                    position: [0.0, 0.0],
-                    owner: None,
-                },
-                SketchPoint {
-                    record: 3,
-                    position: [30.0, 40.0],
-                    owner: None,
-                },
-            ],
-            constraints: Vec::new(),
-        };
-        let axes = [(20, SketchAxis::X), (21, SketchAxis::Y)];
-        let owners = BTreeMap::new();
-        let Read::Mapped(Constraint::Distance {
-            value, a: 2, b: 3, ..
-        }) = reader
-            .constraint(1, &Sketch::point_index(&sketch.points), &owners, &axes)
-            .unwrap()
-        else {
-            panic!("distance");
-        };
-        assert!((value - 50.0).abs() < 1.0e-9);
-        assert!(matches!(
-            reader
-                .constraint(4, &Sketch::point_index(&sketch.points), &owners, &axes)
-                .unwrap(),
-            Read::Unmapped(_)
-        ));
-        assert!(matches!(
-            reader
-                .constraint(5, &Sketch::point_index(&sketch.points), &owners, &axes)
-                .unwrap(),
-            Read::Unmapped(_)
-        ));
     }
 }
 

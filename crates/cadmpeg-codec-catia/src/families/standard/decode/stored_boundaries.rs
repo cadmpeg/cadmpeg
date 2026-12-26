@@ -14,54 +14,33 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::BodyKind;
 
 use super::point_table::{unordered, BoundTable, PointBits, SpineRows, StoredPositions};
+use crate::face_groups::kind_of_closed_groups;
 use crate::families::standard::topology::StandardTopology;
-use crate::solve::union_find::UnionFind;
 use crate::visualization_table::VisualizationTables;
+use cadmpeg_ir::disjoint_set;
 
-/// Steps of the row-closing search for each face, row, and row point.
 // resource-cap: MAX_CLOSING_STEPS_PER_ITEM = 4
 const MAX_CLOSING_STEPS_PER_ITEM: usize = 64;
 
-/// The boundaries of one face run.
 pub(crate) struct StoredBoundaries {
     pub(super) topology: StandardTopology,
-    /// The two owner faces of each edge row, with the repeated slots that the
-    /// boundaries fill.
     pub(super) owners: Vec<[usize; 2]>,
     pub(super) body_kind: BodyKind,
-    /// The points between the ends of each edge row, from the table that gives
-    /// the boundaries.
     pub(super) edge_samples: Vec<Option<Vec<Point3>>>,
     pub(super) assumptions: BoundaryAssumptions,
 }
 
-/// How many parts of the boundaries do not follow from the stored rows alone.
 pub(super) struct BoundaryAssumptions {
-    /// Faces whose rows and display boundary do not close. They have no
-    /// boundary in the topology.
     pub(super) open_faces: usize,
-    /// Runs that took the only row between their ends, against the points
-    /// between them.
     pub(super) inferred_runs: usize,
-    /// Rows that repeat one owner face and take their second owner from a run
-    /// with other points than theirs.
     pub(super) inferred_owners: usize,
-    /// Stored vertices that share their coordinate with another stored vertex.
     pub(super) coincident_vertices: usize,
-    /// Positions selected from outside the incidence tolerance.
     pub(super) relaxed_positions: usize,
-    /// Faces whose trim packet is empty.
     pub(super) empty_trims: usize,
-    /// Boundaries that close in both directions and that no stored use directs.
     pub(super) undirected_boundaries: usize,
 }
 
 impl StoredBoundaries {
-    /// Reads the boundaries of the face run in `spine`. `owners` gives the two
-    /// face references of each edge row.
-    ///
-    /// Returns `None` when no point table holds a stored position at both ends
-    /// of every row, or a boundary does not close on its stored vertices.
     pub(crate) fn read(
         ctx: &DecodeContext<'_>,
         tables: &VisualizationTables,
@@ -103,58 +82,40 @@ impl StoredBoundaries {
         let Some((_, uses, table)) = best else {
             return Ok(None);
         };
-        uses.into_boundaries(spine, &positions, &table)
+        Ok(uses.into_boundaries(spine, &positions, &table))
     }
 }
 
-/// One part of a display boundary between two successive positions.
 struct Run {
     face: usize,
-    /// `None` for a cycle that passes no position.
     ends: Option<[usize; 2]>,
     interior: Vec<PointBits>,
-    /// Equal for runs and rows through the same points in either direction.
     path: usize,
-    /// The edge row the run is a use of, and whether it runs with the row.
     row: Option<(usize, Option<bool>)>,
 }
 
-/// One use of an edge row.
 struct RowUse {
     face: usize,
-    /// Whether the use runs with the row. `None` when the stored points of a
-    /// closed row read the same in both directions.
     forward: Option<bool>,
 }
 
-/// One closed boundary as its edge rows and their directions.
 type RowLoop = Vec<(usize, Option<bool>)>;
 
-/// The uses that the display boundaries make of the edge rows.
 struct RowUses {
     owners: Vec<[usize; 2]>,
-    /// The positions at the ends of each row.
     ends: Vec<[usize; 2]>,
-    /// The entries between the ends of each row.
     interiors: Vec<Vec<PointBits>>,
-    /// The path of each row, as in [`Run::path`].
     paths: Vec<usize>,
     runs: Vec<Run>,
-    /// The runs of each cycle of each face.
     cycles: Vec<Vec<Vec<usize>>>,
     uses: Vec<Vec<RowUse>>,
-    /// The rows that name a face without a run of their own on it.
     unplaced: Vec<Vec<usize>>,
-    /// The boundaries of the faces that their rows close.
     closed_by_rows: Vec<Option<Vec<RowLoop>>>,
-    /// Whether the second run of a row that repeats one face passes the points
-    /// of the row.
     second_run_through_points: Vec<bool>,
     inferred_runs: usize,
     undirected_boundaries: usize,
 }
 
-/// Numbers the point sequences that differ in both directions.
 #[derive(Default)]
 struct Paths(HashMap<Vec<PointBits>, usize>);
 
@@ -226,7 +187,6 @@ impl RowUses {
         read
     }
 
-    /// Assigns a run to each row on the faces the row names.
     fn place_named_rows(&mut self) {
         let mut runs_between = HashMap::<(usize, [usize; 2]), Vec<usize>>::new();
         for (index, run) in self.runs.iter().enumerate() {
@@ -279,7 +239,6 @@ impl RowUses {
         }
     }
 
-    /// Whether a row that repeats its owner takes both runs of that face.
     fn is_seam(&self, row: usize, first: usize, second: usize) -> bool {
         let [left, right] = self.owners[row];
         let closed = self.ends[row][0] == self.ends[row][1];
@@ -296,7 +255,6 @@ impl RowUses {
         });
     }
 
-    /// Whether `run` goes from the first to the last end of `row`.
     fn direction(&self, run: usize, row: usize) -> Option<bool> {
         let run = &self.runs[run];
         let ends = self.ends[row];
@@ -313,7 +271,6 @@ impl RowUses {
         }
     }
 
-    /// The direction of the only directed use of `row`.
     fn only_direction(&self, row: usize) -> Option<bool> {
         let mut directed = self.uses[row].iter().filter_map(|usage| usage.forward);
         match (directed.next(), directed.next()) {
@@ -322,11 +279,6 @@ impl RowUses {
         }
     }
 
-    /// Finds the second use of every row that repeats one owner face.
-    ///
-    /// The two uses of a row run in opposite directions. The second use is the
-    /// one open run against the first, and a run through the points of the row
-    /// is preferred.
     fn place_repeated_owners(&mut self) {
         let mut open = HashMap::<[usize; 2], BTreeSet<usize>>::new();
         let mut open_through = HashMap::<([usize; 2], usize), BTreeSet<usize>>::new();
@@ -372,11 +324,6 @@ impl RowUses {
         }
     }
 
-    /// Closes the faces whose display boundary passes by a stored vertex.
-    ///
-    /// The rows of such a face that have no run join the ends of the runs that
-    /// have one. A closed face directs the rows that it shares, so a face whose
-    /// boundaries all have a stated direction closes before the others.
     fn close_by_rows(&mut self) {
         let points = self.interiors.iter().map(Vec::len).sum::<usize>();
         let items = points + self.interiors.len() + self.unplaced.len();
@@ -434,8 +381,6 @@ impl RowUses {
         }
     }
 
-    /// The boundaries that the placed runs and the unplaced rows of `face`
-    /// join, or `None` when they do not close or the search stops.
     fn open_face(&self, face: usize, budget: &WorkBudget) -> Option<OpenFace> {
         let mut open_runs = Vec::new();
         let mut chains = Vec::new();
@@ -474,8 +419,6 @@ impl RowUses {
         Some(OpenFace::new(loops, chain_cycles(chains)?))
     }
 
-    /// Closes `face`. A boundary without a stated direction takes the direction
-    /// of its first row.
     fn close_face(&mut self, face: usize, open: OpenFace) {
         let mut loops = open.loops;
         for cycle in open.cycles {
@@ -496,7 +439,6 @@ impl RowUses {
         runs.iter().filter_map(|run| self.runs[*run].row).collect()
     }
 
-    /// The chain of successive placed runs.
     fn placed_chain(&self, runs: &[usize]) -> Option<RowChain> {
         let start = self.runs[*runs.first()?].ends?[0];
         let end = self.runs[*runs.last()?].ends?[1];
@@ -507,10 +449,6 @@ impl RowUses {
         })
     }
 
-    /// Reads every remaining run as a further use of the row it follows.
-    ///
-    /// Two parts of a body that touch along an edge share one row, and the row
-    /// names the faces of one part only.
     fn place_further_uses(&mut self) {
         let mut rows_between = HashMap::<[usize; 2], Vec<usize>>::new();
         let mut rows_through = HashMap::<([usize; 2], usize), Vec<usize>>::new();
@@ -561,7 +499,7 @@ impl RowUses {
         spine: SpineRows,
         positions: &StoredPositions,
         table: &BoundTable<'_>,
-    ) -> Result<Option<StoredBoundaries>, CodecError> {
+    ) -> Option<StoredBoundaries> {
         let open = (0..self.cycles.len())
             .map(|face| self.is_open(face))
             .collect::<Vec<_>>();
@@ -610,11 +548,11 @@ impl RowUses {
             });
             faces.push(directed.collect::<Vec<_>>());
         }
-        let body_kind = self.body_kind(&faces, &open)?;
-        let edge_vertices = split_shared_positions(&faces, &self.ends, positions)?;
+        let body_kind = self.body_kind(&faces, &open);
+        let edge_vertices = split_shared_positions(&faces, &self.ends, positions);
         let edge_samples = table.samples(&spine.edge_rows);
         let topology = StandardTopology::new(&faces, edge_vertices, spine.vertex_points);
-        Ok(topology.map(|topology| StoredBoundaries {
+        topology.map(|topology| StoredBoundaries {
             topology,
             owners: self.owners,
             body_kind,
@@ -633,31 +571,25 @@ impl RowUses {
                 empty_trims: spine.empty_trims,
                 undirected_boundaries,
             },
-        }))
+        })
     }
 
-    /// Classifies the body from the uses of each row.
-    ///
-    /// A row closes when it is used equally often in both directions. A face
-    /// without a closed boundary counts as the use that its rows name.
-    fn body_kind(
-        &self,
-        faces: &[Vec<Vec<(usize, bool)>>],
-        open: &[bool],
-    ) -> Result<BodyKind, CodecError> {
-        let mut parts = UnionFind::new(faces.len());
+    fn body_kind(&self, faces: &[Vec<Vec<(usize, bool)>>], open: &[bool]) -> BodyKind {
         let mut directions = vec![[0usize; 2]; self.owners.len()];
         let mut first_face = vec![None; self.owners.len()];
+        let mut uses = Vec::new();
         for (face, loops) in faces.iter().enumerate() {
             for &(row, reversed) in loops.iter().flatten() {
                 directions[row][usize::from(reversed)] += 1;
-                parts.union(face, *first_face[row].get_or_insert(face))?;
+                first_face[row].get_or_insert(face);
+                uses.push((face, row));
             }
         }
+        let parts = disjoint_set::labels(faces.len(), uses);
         let mut closes = BTreeMap::<usize, bool>::new();
         for (face, loops) in faces.iter().enumerate() {
             if loops.is_empty() && !open[face] {
-                closes.insert(parts.find(face)?, false);
+                closes.insert(parts[face], false);
             }
         }
         for (row, [forward, reversed]) in directions.into_iter().enumerate() {
@@ -668,44 +600,32 @@ impl RowUses {
             let unstated = usize::from(open[left]) + usize::from(left != right && open[right]);
             let excess = forward.abs_diff(reversed);
             let closed = excess <= unstated && (unstated - excess).is_multiple_of(2);
-            *closes.entry(parts.find(face)?).or_insert(true) &= closed;
+            *closes.entry(parts[face]).or_insert(true) &= closed;
         }
         let bounded = closes.len();
         let closed = closes.values().filter(|closed| **closed).count();
-        Ok(match closed {
-            0 => BodyKind::Sheet,
-            _ if closed == bounded => BodyKind::Solid,
-            _ => BodyKind::General,
-        })
+        kind_of_closed_groups(closed, bounded)
     }
 }
 
-/// Successive rows on one face boundary.
 struct RowChain {
     ends: [usize; 2],
     rows: ChainRows,
-    /// Whether the boundary runs from the first to the last end. `None` when
-    /// nothing states it.
     forward: Option<bool>,
 }
 
 enum ChainRows {
-    /// Rows with a run on the face, from the first to the last end.
     Placed(RowLoop),
-    /// One row without a run on the face.
     Unplaced(usize),
 }
 
-/// A chain in a cycle, and whether the cycle passes it from its first end.
 struct Link {
     chain: RowChain,
     along: bool,
 }
 
-/// Chains that join at their ends into one closed boundary.
 struct ChainCycle {
     links: Vec<Link>,
-    /// The chains whose direction runs against and along the cycle.
     votes: [usize; 2],
 }
 
@@ -728,8 +648,6 @@ impl ChainCycle {
         Self { links, votes }
     }
 
-    /// The rows of the boundary along or against the cycle, from its first
-    /// chain.
     fn into_rows(self, along: bool) -> RowLoop {
         let mut links = self.links;
         if !along {
@@ -746,14 +664,10 @@ impl ChainCycle {
     }
 }
 
-/// A face that its placed runs and its unplaced rows close.
 struct OpenFace {
-    /// The boundaries whose runs all have a row.
     loops: Vec<RowLoop>,
     cycles: Vec<ChainCycle>,
-    /// Cycles whose chains state both directions.
     contradicted: usize,
-    /// Cycles whose chains state no direction.
     undirected: usize,
 }
 
@@ -770,7 +684,6 @@ impl OpenFace {
         }
     }
 
-    /// Each unplaced row, with its cycle and its link in that cycle.
     fn rows(&self) -> impl Iterator<Item = (usize, [usize; 2])> + '_ {
         self.cycles.iter().enumerate().flat_map(|(cycle, chains)| {
             let links = chains.links.iter().enumerate();
@@ -781,13 +694,10 @@ impl OpenFace {
         })
     }
 
-    /// Whether a cycle has no stated direction. `None` when the chains of one
-    /// cycle disagree.
     fn needs_direction(&self) -> Option<bool> {
         (self.contradicted == 0).then_some(self.undirected > 0)
     }
 
-    /// States the direction of the row at `place`.
     fn direct(&mut self, [cycle, link]: [usize; 2], forward: bool) {
         let cycle = &mut self.cycles[cycle];
         self.contradicted -= usize::from(cycle.is_contradicted());
@@ -802,10 +712,6 @@ impl OpenFace {
     }
 }
 
-/// Joins chains at their ends into cycles.
-///
-/// Returns `None` unless exactly two chain ends meet at every position the
-/// chains reach.
 fn chain_cycles(chains: Vec<RowChain>) -> Option<Vec<ChainCycle>> {
     let mut meeting = HashMap::<usize, Vec<[usize; 2]>>::with_capacity(chains.len());
     for (index, chain) in chains.iter().enumerate() {
@@ -839,7 +745,6 @@ fn chain_cycles(chains: Vec<RowChain>) -> Option<Vec<ChainCycle>> {
     Some(cycles)
 }
 
-/// The first place of each point in each run of a set.
 struct PointOrder(HashMap<PointBits, Vec<(usize, usize)>>);
 
 impl PointOrder {
@@ -860,13 +765,10 @@ impl PointOrder {
         self.0.get(point).map_or(&[], Vec::as_slice)
     }
 
-    /// The places that [`Self::direction`] reads for `row`.
     fn lookups(&self, row: &[PointBits]) -> usize {
         row.iter().map(|point| self.places(point).len()).sum()
     }
 
-    /// The direction in which the runs pass the points of `row`. A run that
-    /// shares points with the row in one order counts by their number.
     fn direction(&self, row: &[PointBits]) -> Option<bool> {
         let mut shared = BTreeMap::<usize, Vec<usize>>::new();
         for &(run, place) in row.iter().flat_map(|point| self.places(point)) {
@@ -893,15 +795,11 @@ impl PointOrder {
     }
 }
 
-/// The stored vertex at each end of every row.
-///
-/// The boundaries join the row ends at one position into vertex fans. Stored
-/// vertices with one coordinate take one fan each, in table order.
 fn split_shared_positions(
     faces: &[Vec<Vec<(usize, bool)>>],
     ends: &[[usize; 2]],
     positions: &StoredPositions,
-) -> Result<Vec<[usize; 2]>, CodecError> {
+) -> Vec<[usize; 2]> {
     let mut pairs = ends
         .iter()
         .map(|pair| pair.map(|position| positions.vertices[position][0]))
@@ -911,16 +809,17 @@ fn split_shared_positions(
         .iter()
         .all(|vertices| vertices.len() == 1)
     {
-        return Ok(pairs);
+        return pairs;
     }
-    let mut fans = UnionFind::new(2 * ends.len());
+    let mut fans = (0..2 * ends.len()).collect::<Vec<_>>();
     for rows in faces.iter().flatten() {
         let next = rows.iter().cycle().skip(1);
         for (&(row, reversed), &(next, next_reversed)) in rows.iter().zip(next) {
-            fans.union(
+            disjoint_set::union(
+                &mut fans,
                 2 * row + usize::from(!reversed),
                 2 * next + usize::from(next_reversed),
-            )?;
+            );
         }
     }
     let mut fans_at = HashMap::<usize, HashMap<usize, usize>>::new();
@@ -932,11 +831,13 @@ fn split_shared_positions(
             };
             let known = fans_at.entry(*position).or_default();
             let next = known.len();
-            let fan = *known.entry(fans.find(2 * row + end)?).or_insert(next);
+            let fan = *known
+                .entry(disjoint_set::root(&mut fans, 2 * row + end))
+                .or_insert(next);
             pairs[row][end] = vertices[fan.min(last)];
         }
     }
-    Ok(pairs)
+    pairs
 }
 
 #[cfg(test)]

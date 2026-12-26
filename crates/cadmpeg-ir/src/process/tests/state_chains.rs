@@ -17,8 +17,6 @@ use crate::design::refs::{Evaluated, Member, Position};
 use crate::document::CadIr;
 use crate::process::state::{ProcessBase, ProcessContent, ProcessState, ProcessStateOf};
 
-/// The desktop and service limits, with distinct state chain ceilings low
-/// enough to build chains past them cheaply.
 fn policies() -> [ResourceLimits; 2] {
     let mut desktop = ResourceLimits::desktop();
     desktop.max_state_chain_depth = 8;
@@ -31,7 +29,6 @@ fn key(at: u64) -> u32 {
     u32::try_from(at).unwrap()
 }
 
-/// Process state `at` with content on `base`.
 fn state(at: u64, base: ProcessBase) -> ProcessState {
     ProcessState {
         id: state_id(key(at)),
@@ -46,7 +43,6 @@ fn state(at: u64, base: ProcessBase) -> ProcessState {
     }
 }
 
-/// Process state `at` without content.
 fn unstored(at: u64) -> ProcessState {
     ProcessState {
         content: None,
@@ -62,8 +58,6 @@ fn on_evaluation(at: u64) -> ProcessBase {
     ProcessBase::Design(StateBase::Evaluation(id("evaluation", key(at))))
 }
 
-/// A chain of `depth` process states numbered from `first`: the first on
-/// `base`, each next on the one before.
 fn chain_from(first: u64, depth: u64, base: ProcessBase) -> Vec<ProcessState> {
     let mut states = vec![state(first, base)];
     states.extend((first + 1..first + depth).map(|at| state(at, on(at - 1))));
@@ -74,8 +68,6 @@ fn chain(depth: u64) -> Vec<ProcessState> {
     chain_from(1, depth, ProcessBase::Design(StateBase::Empty))
 }
 
-/// A chain of `depth` evaluations: evaluation 1 on `Empty`, each next on the
-/// one before.
 fn evaluations(depth: u64) -> Vec<Evaluation> {
     (1..=depth)
         .map(|at| Evaluation {
@@ -148,8 +140,6 @@ fn a_process_chain_at_the_ceiling_reads_and_one_past_is_refused() {
     }
 }
 
-/// A chain continues through the evaluation a design base names, and the
-/// evaluations below it count towards the same ceiling.
 #[test]
 fn a_process_chain_counts_the_evaluations_below_it() {
     for limits in policies() {
@@ -167,9 +157,6 @@ fn a_process_chain_counts_the_evaluations_below_it() {
     }
 }
 
-/// A base that names an evaluation without content, an evaluation the
-/// document does not hold, a process state without content, or a process
-/// state the document does not hold ends the chain.
 #[test]
 fn a_base_without_stored_content_ends_the_chain() {
     for limits in policies() {
@@ -206,8 +193,6 @@ fn a_cycle_of_process_state_bases_is_refused() {
     }
 }
 
-/// `CadIr::from_json` walks the chains under the default ceilings, as the
-/// serde reader does.
 #[test]
 fn from_json_walks_the_chains() {
     let limit = ResourceLimits::default().max_state_chain_depth;

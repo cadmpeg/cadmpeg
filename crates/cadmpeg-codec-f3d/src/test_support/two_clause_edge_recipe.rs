@@ -1,39 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 //! An edge-recipe operand whose program has the two-clause tail.
 
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::{Located, ReferenceRun};
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::test_support::indexed_header;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 const SCOPE: u32 = 50;
 const GROUP: u32 = 90;
 const OPERAND: u32 = 100;
 
-/// The Design reference of every prefix name.
 pub(crate) const DESIGN_REFERENCE: u32 = 301;
-/// The prefix names: the target edge, its support face, and the two edges
-/// that adjoin the target.
 pub(crate) const NAMES: [&str; 4] = ["8", "6", "-3", "3"];
-/// Two clauses that share face name 1 and edge name 0.
 pub(crate) const PROGRAM: [i32; 55] = [
     0, -1, 1, 1, -1, 2, -1, 1, 1, -1, 2, 2, -1, 0, 0, -1, 0, -1, 0, 0, -1, 1, 0, 4, 2, 1, 2, 3, 2,
     3, -1, 1, 1, -1, 2, 0, -1, 0, 0, -1, 3, -1, 0, 0, -1, 1, 0, 4, 3, 2, 3, 4, 3, 4, -1,
 ];
 
-/// Two clauses that share face names 1 and 2 and edge name 3. The words also
-/// have the standard grammar, whose first side names references 0 and 1.
 pub(crate) const TWO_FACE_PROGRAM: [i32; 43] = [
     0, -1, 1, 1, -1, 2, -1, 2, 1, -1, 2, -1, 2, 3, -1, 0, 0, -1, 4, -1, 0, 0, -1, 0, -1, 2, 1, -1,
     2, -1, 2, 3, -1, 0, 0, -1, 5, -1, 0, 0, -1, 0, -1,
 ];
 
-/// The records that own one decoded edge operand.
 pub(crate) struct Decoded {
     pub(crate) scope: DesignParameterScope,
     pub(crate) group: DesignConstructionOperandGroup,
@@ -42,7 +35,6 @@ pub(crate) struct Decoded {
     pub(crate) operand: DesignEdgeOperand,
 }
 
-/// `names` pairs each prefix name with its Design references.
 fn stream_bytes(names: &[(&str, &[u32])], program: &[i32]) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
     for index in [OPERAND, OPERAND, OPERAND + 1, OPERAND + 2, OPERAND + 3] {
@@ -74,7 +66,6 @@ fn stream_bytes(names: &[(&str, &[u32])], program: &[i32]) -> (Vec<u8>, usize) {
     (bytes, recipe_at)
 }
 
-/// Decodes the operand as the one member of a group of a `kind` scope.
 pub(crate) fn decoded(kind: DesignFeatureKind) -> Decoded {
     let names = NAMES.map(|name| (name, &[DESIGN_REFERENCE][..]));
     let decoded = decoded_with(kind, &names, &PROGRAM);
@@ -82,8 +73,6 @@ pub(crate) fn decoded(kind: DesignFeatureKind) -> Decoded {
     decoded
 }
 
-/// `decoded` with a final zero word, with which the standard grammar does not
-/// read the program.
 pub(crate) fn decoded_with_the_tail_alone(kind: DesignFeatureKind) -> Decoded {
     let names = NAMES.map(|name| (name, &[DESIGN_REFERENCE][..]));
     let decoded = decoded_with(kind, &names, &[&PROGRAM[..], &[0]].concat());
@@ -92,18 +81,18 @@ pub(crate) fn decoded_with_the_tail_alone(kind: DesignFeatureKind) -> Decoded {
     decoded
 }
 
-/// `decoded` with other prefix names and another program.
 pub(crate) fn decoded_with(
     kind: DesignFeatureKind,
     names: &[(&str, &[u32])],
     program: &[i32],
 ) -> Decoded {
     let (bytes, recipe_at) = stream_bytes(names, program);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{SCOPE}"),
         kind,
         SCOPE,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(vec![70, GROUP, OPERAND]);
@@ -128,7 +117,7 @@ pub(crate) fn decoded_with(
             "opaque_scalar_offset": 1076,
             "variant": false
         },
-        "role": crate::records::topology::extrude_selection::DesignOperandRole::BODIES_B.raw(),
+        "role": cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::BODIES_B.raw(),
         "role_offset": 1054,
         "paired_class_tag": "259",
         "paired_byte_offset": 1125

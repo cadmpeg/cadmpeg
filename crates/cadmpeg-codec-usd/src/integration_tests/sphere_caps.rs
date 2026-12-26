@@ -12,12 +12,9 @@ use cadmpeg_ir::CadIr;
 use super::circle_sheets::{circle_sheet, CircleLoop};
 use crate::test_support::assert_written_on;
 
-/// Sphere radius.
 const RADIUS: f64 = 5.0;
-/// Latitude of the circle of a cap.
 const LATITUDE: f64 = -0.7;
 
-/// One loop of a face: one coedge on the whole circle at latitude `v`.
 #[derive(Clone, Copy)]
 struct Parallel {
     key: &'static str,
@@ -25,10 +22,6 @@ struct Parallel {
     sense: Sense,
 }
 
-/// A sheet with one face on the sphere of [`RADIUS`] about `z` through the
-/// origin. Each loop is one coedge on a whole circle about `z`, with the line
-/// pcurve `(t, v)` of the circle's parameter over the edge range
-/// `t ∈ [0, 2π]`.
 fn sheet(sense: Sense, parallels: &[Parallel]) -> CadIr {
     let surface = SphereSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
@@ -59,15 +52,10 @@ fn sheet(sense: Sense, parallels: &[Parallel]) -> CadIr {
     )
 }
 
-/// The area of the zone of the sphere from latitude `v0` to `v1 > v0`:
-/// `∫∫ R² cos v du dv`.
 fn zone_area(v0: f64, v1: f64) -> f64 {
     TAU * RADIUS * RADIUS * (v1.sin() - v0.sin())
 }
 
-/// The face is written, the source face is the zone from `v0` to `v1`, and
-/// read back the written surface spans that zone in `v`, with each trim
-/// curve inside it.
 fn assert_zone_written(ir: &CadIr, v0: f64, v1: f64) {
     assert_written_on(ir, zone_area(v0, v1), 1, [v0, v1]);
 }
@@ -84,8 +72,6 @@ fn a_forward_cap_left_of_its_circle_is_written_up_to_the_upper_pole() {
     assert_zone_written(&ir, LATITUDE, FRAC_PI_2);
 }
 
-/// A forward face whose circle runs toward −u lies on the cap down to the
-/// lower pole.
 #[test]
 fn a_forward_cap_left_of_a_reversed_circle_is_written_down_to_the_lower_pole() {
     let ir = sheet(
@@ -95,8 +81,6 @@ fn a_forward_cap_left_of_a_reversed_circle_is_written_down_to_the_lower_pole() {
     assert_zone_written(&ir, -FRAC_PI_2, LATITUDE);
 }
 
-/// A reversed face lies right of its circle: with the circle toward +u, on
-/// the cap down to the lower pole.
 #[test]
 fn a_reversed_cap_right_of_its_circle_is_written_down_to_the_lower_pole() {
     let ir = sheet(
@@ -106,8 +90,6 @@ fn a_reversed_cap_right_of_its_circle_is_written_down_to_the_lower_pole() {
     assert_zone_written(&ir, -FRAC_PI_2, LATITUDE);
 }
 
-/// A reversed face whose circle runs toward −u lies on the cap up to the
-/// upper pole.
 #[test]
 fn a_reversed_cap_right_of_a_reversed_circle_is_written_up_to_the_upper_pole() {
     let ir = sheet(
@@ -117,8 +99,6 @@ fn a_reversed_cap_right_of_a_reversed_circle_is_written_up_to_the_upper_pole() {
     assert_zone_written(&ir, LATITUDE, FRAC_PI_2);
 }
 
-/// A face between two circles about the axis is written on the zone between
-/// them, as from the range of its pcurves.
 #[test]
 fn a_zone_between_two_circles_is_written_between_them() {
     let ir = sheet(

@@ -183,7 +183,6 @@ fn fidelity_extraction_teaches_on_every_failure_shape() {
     let sidecar = write(dir.path(), "m.fidelity.json", FIDELITY_SIDECAR);
     let path = sidecar.to_str().unwrap();
 
-    // No -o and no --binary-stdout: the house binary-stdout guard.
     let guard = cadmpeg()
         .args(["query", "fidelity", path, "--stream", "Contents/Config-0"])
         .output()
@@ -191,7 +190,6 @@ fn fidelity_extraction_teaches_on_every_failure_shape() {
     assert_eq!(guard.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&guard.stderr).contains("--binary-stdout"));
 
-    // Unknown stream lists the real ones.
     let miss = cadmpeg()
         .args([
             "query",
@@ -207,7 +205,6 @@ fn fidelity_extraction_teaches_on_every_failure_shape() {
     let stderr = String::from_utf8_lossy(&miss.stderr);
     assert!(stderr.contains("Contents/Config-0"), "{stderr}");
 
-    // Extent-only retention is a named refusal, not a silent empty file.
     let nodata = cadmpeg()
         .args([
             "query",
@@ -222,7 +219,6 @@ fn fidelity_extraction_teaches_on_every_failure_shape() {
     assert_eq!(nodata.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&nodata.stderr).contains("without bytes"));
 
-    // A gap between extents refuses the concat instead of splicing bytes.
     let gapped = FIDELITY_SIDECAR.replace("\"offset\": 4", "\"offset\": 8");
     let gap_file = write(dir.path(), "gap.fidelity.json", &gapped);
     let gap = cadmpeg()

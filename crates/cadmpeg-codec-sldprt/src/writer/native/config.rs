@@ -12,16 +12,12 @@ use super::detailing::{Detail, DETAILING_14000};
 use super::tree::{unit_component, PartRefs};
 use super::{ids, Body, Facts, FILETIME, PLANE_HALF_EXTENT, TIME_STAMP, VERSION};
 
-/// The u32 after the part's identifier in its named head.
 const PART_HEAD_WORD: u32 = 0x100;
 
-/// The first object identifier the part's bodies and atoms take.
 pub(super) const FIRST_BODY_ID: u32 = 101;
 
-/// Density in kg/m³.
 const DENSITY: f64 = 1000.0;
 
-/// The colours a `moTransRefPlaneData_c` writes (`0x00BBGGRR`).
 const PLANE_COLOUR: u32 = 0x00f7_8553;
 const PLANE_EDGE_COLOUR: u32 = 0x0067_2305;
 
@@ -42,8 +38,6 @@ const VIEW_LIST_END: [u32; 2] = [50, 108];
 const THREAD_DATA_ZEROS: usize = 13;
 const THREAD_DATA_WORDS: [u32; 3] = [1, 0, 0];
 
-/// The view index the first annotation view takes; the notes-area view
-/// follows the two annotation views.
 const FIRST_ANNOTATION_VIEW: u32 = 200;
 const NOTES_AREA_VIEW: u32 = FIRST_ANNOTATION_VIEW + 2;
 
@@ -57,11 +51,8 @@ const NOTES_AREA_BYTE: u8 = 4;
 const VIEW_SCALE: f64 = 1.0;
 const NOTES_AREA_SCALE: f64 = 0.8;
 
-/// The `gcCurvatureObject_c` values.
 const CURVATURE: [f64; 5] = [1000.0, 31.6, 4.0, 1.2, 1.0];
 
-/// The standard views every part lists: name and, for all but the first, the
-/// orientation rows.
 const VIEWS: [(&str, Option<[f64; 9]>); 10] = [
     ("*Normal To", None),
     ("*Front", None),
@@ -126,8 +117,6 @@ const VIEWS: [(&str, Option<[f64; 9]>); 10] = [
     ),
 ];
 
-/// Writes the stream and returns it with the class map it ends with and the
-/// indices the tree refers to.
 pub(super) fn config(facts: &Facts<'_>) -> Result<(Vec<u8>, ClassMap, PartRefs), CodecError> {
     let mut a = Archive::new();
     a.object("moPart_c");
@@ -305,10 +294,8 @@ struct Unit {
     words: [u32; 4],
 }
 
-/// The base words of most units.
 const UNIT_WORDS: [u32; 4] = [1, 0, 1, 1];
 
-/// The step value most units state.
 const UNIT_STEP: f64 = 0.01;
 
 /// The angle a unit states after its decimal places: the little-endian f64
@@ -423,7 +410,6 @@ const UNITS: [Unit; 15] = [
     },
 ];
 
-/// The length unit (millimetres) and its dual unit (inches).
 const LENGTH: Unit = Unit {
     class: "moLengthUserUnits_c",
     kind: 3,
@@ -443,7 +429,6 @@ const DUAL_LENGTH: Unit = Unit {
 const MILLIMETRE: u16 = 0;
 const INCH: u16 = 3;
 
-/// The u16 values a unit class adds.
 fn unit_word(class: &str) -> Option<u16> {
     match class {
         "moUnitSysUnits_c" => Some(4),
@@ -453,7 +438,6 @@ fn unit_word(class: &str) -> Option<u16> {
     }
 }
 
-/// A unit's base form and block-container fields.
 fn unit_base(a: &mut Archive, unit: &Unit) {
     a.u32(unit.kind);
     a.u32(1);
@@ -467,7 +451,6 @@ fn unit_base(a: &mut Archive, unit: &Unit) {
     a.u16(0);
 }
 
-/// A length unit in millimetres with its inch dual unit written in place.
 fn length_unit(a: &mut Archive) {
     a.object(LENGTH.class);
     unit_base(a, &LENGTH);
@@ -512,8 +495,6 @@ fn transformed_planes(a: &mut Archive) {
     a.u32(0);
 }
 
-/// `moMaterial_c`: its density parameter, model data, the body count, u32
-/// and, with bodies, a visual-properties body.
 fn material(a: &mut Archive, bodies: usize) {
     a.object("moMaterial_c");
     a.object("moDensityParameter_c");
@@ -625,8 +606,6 @@ fn relations(a: &mut Archive) {
     }
 }
 
-/// The unit base form that follows each length unit of the detailing
-/// settings in place.
 const DETAIL_STEP_UNIT: Unit = Unit {
     class: "",
     kind: 2,
@@ -685,11 +664,9 @@ const LIGHTS: [Light; 3] = [
     },
 ];
 
-/// The light's name string, after its own colour fields.
 const LIGHT_NAME: &str = "UnNamed";
 const AMBIENT_NAME: &str = "Ambient-1";
 
-/// The `moEnvFolder_c` with its lights as inputs. Returns its map index.
 fn environment(a: &mut Archive) -> u32 {
     let index = a.object("moEnvFolder_c");
     named(
@@ -833,12 +810,10 @@ fn block_manager(a: &mut Archive) {
     a.cstring("");
 }
 
-/// The sketch-block manager's identifier.
 const BLOCK_MANAGER_ID: u32 = 100;
 
 /// The sketch-block manager's `moPMarkRecord_c` *X* (§2.3), which writes a
 /// further u32 `1`.
 const MARK_KIND: u32 = 4;
 
-/// The u32 the sketch-block manager writes before its identifier count.
 const BLOCK_MANAGER_WORD: u32 = 199;

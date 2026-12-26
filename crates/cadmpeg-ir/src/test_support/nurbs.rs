@@ -16,6 +16,25 @@ pub(crate) fn curve() -> NurbsCurve {
     .unwrap()
 }
 
+pub(crate) fn bilinear_surface(u_knots: [f64; 4], x_side: f64, y_side: f64) -> NurbsSurface {
+    NurbsSurface::from_lanes(
+        crate::geometry::nurbs::NurbsSurfaceAxis::new(1, u_knots.to_vec(), false),
+        crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        crate::geometry::nurbs::NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, y_side, 0.0)],
+                vec![
+                    Point3::new(x_side, 0.0, 0.0),
+                    Point3::new(x_side, y_side, 0.0),
+                ],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("bilinear NURBS surface fixture")
+}
+
 pub(crate) fn surface() -> NurbsSurface {
     NurbsSurface::from_lanes(
         crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], true),

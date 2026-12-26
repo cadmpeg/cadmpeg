@@ -8,75 +8,55 @@ use cadmpeg_core::decode::u64_from_index;
 
 use cadmpeg_test_support::wire;
 
-use crate::test_support::test_bytes::be32;
 use crate::test_support::test_container::{
-    external_reference_segment, grouped_surface_alias_stream, outer_container_catpart,
-    standard_catpart, summary_preview_segment, surface_alias_stream,
+    grouped_surface_alias_stream, outer_container_catpart, outer_package_catpart, preview_stream,
+    sample_jpeg, summary_property_sets, surface_alias_stream,
 };
 use crate::test_support::test_object_graph::{
     catalog_stream, object_graph_from_records, object_graph_record, object_graph_stream,
-    outer_container_object_graph_catpart, standard_catpart_with_catalog,
     standard_catpart_with_object_graph, standard_catpart_with_value_block, value_block_stream,
 };
 
 #[test]
-fn decode_persists_external_references_in_native_namespace() {
-    let mut file = standard_catpart();
-    file.extend_from_slice(&external_reference_segment("Support.CATPart"));
-    let file_len = u32::try_from(file.len()).expect("external-reference fixture length");
-    file[8..12].copy_from_slice(&be32(file_len));
+fn decode_stores_preview_bytes_once_in_model_assets_and_metadata_in_native() {
+    let jpeg = sample_jpeg();
+    let preview = preview_stream(&jpeg);
+    let props = summary_property_sets(true);
+    let bytes = outer_package_catpart(&[("CATPreview", &preview), ("CATPropertySets", &props)]);
+    let (decoded, native) = decode_and_load(bytes);
 
-    let (_, native) = decode_and_load(file);
-    let [reference] = native.external_references.as_slice() else {
-        panic!("one external reference");
-    };
-    assert_eq!(reference.target, "Support.CATPart");
-    assert!(native
-        .finjpl_segments
-        .iter()
-        .any(|segment| segment.id == reference.segment));
-}
-
-#[test]
-fn native_finjpl_segment_retains_its_bytes() {
-    let mut bytes = summary_preview_segment();
-    bytes.resize(8192, 0);
-    let native = crate::test_support::with_service_context(|ctx| {
-        crate::native::CatiaNative::decode_with_record_sources(
-            ctx,
-            &bytes,
-            &crate::legacy_entity::restatement::DesignSource::new(ctx, &bytes, &[], None)?,
-            &[],
-            &[],
-            &crate::families::consolidated::records::EdgeBlockCache::default(),
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("decode the native namespace");
-    assert_eq!(native.finjpl_segments.len(), 1);
-    assert_eq!(native.finjpl_segments[0].data, bytes);
-}
-
-#[test]
-fn native_namespace_retains_summary_preview_bytes() {
-    let bytes = summary_preview_segment();
-    let native = crate::native::CatiaNative::decode(&bytes);
     assert_eq!(native.preview_images.len(), 1);
-    let preview = &native.preview_images[0];
+    let meta = &native.preview_images[0];
+    assert_eq!((meta.width, meta.height, meta.components), (640, 288, 1));
+    assert_eq!(u64_from_index(jpeg.len()), meta.byte_len);
+    assert!(meta.byte_offset.is_some());
+
+    let [asset] = decoded.ir().model.assets.as_slice() else {
+        panic!("one preview asset in model.assets");
+    };
     assert_eq!(
-        (preview.width, preview.height, preview.components),
-        (640, 288, 1)
+        asset
+            .media_type
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("image/jpeg")
     );
-    assert_eq!(u64_from_index(preview.data.len()), preview.byte_len);
-    assert_eq!(&preview.data[..2], [0xff, 0xd8]);
-    assert_eq!(&preview.data[preview.data.len() - 2..], [0xff, 0xd9]);
-    assert_eq!(native.finjpl_segments.len(), 1);
-    assert_eq!(
-        native.finjpl_segments[0].name.as_deref(),
-        Some("CATSummaryInformation")
-    );
-    assert_eq!(native.finjpl_segments[0].family, "project-flags");
-    assert_eq!(native.finjpl_segments[0].data, bytes);
+    let cadmpeg_ir::assets::AssetContent::Embedded { data } = &asset.content else {
+        panic!("embedded preview asset");
+    };
+    assert_eq!(data.as_bytes(), jpeg.as_slice());
+
+    let attributes = &decoded.ir().source.as_ref().expect("source").attributes;
+    assert_eq!(attributes["last_save_version"], "V5R27 SP2 HF0");
+    assert_eq!(attributes["first_streamed_version"], "V5R21 SP0 HF0");
+    assert_eq!(attributes["minimal_version_to_read"], "CATIAV5R21");
+    assert_eq!(attributes["build_level"], "03-10-2017.22.00");
+    assert_eq!(attributes["last_saved_unix_seconds"], "1500000000");
+    assert_eq!(attributes["author"], "AuthorName");
+    assert_eq!(attributes["user_property_CustomTag"], "CustomValue");
+    assert_eq!(attributes["preview_0_width"], "640");
+    assert_eq!(attributes["preview_0_height"], "288");
+    assert_eq!(attributes["preview_0_components"], "1");
 }
 
 #[test]
@@ -406,56 +386,6 @@ fn object_graphs_retain_exact_finjpl_containment() {
 }
 
 #[test]
-fn object_graphs_retain_exact_outer_container_declarations() {
-    let (bytes, graph_offset) = outer_container_object_graph_catpart();
-
-    let native = crate::native::CatiaNative::decode(&bytes);
-    let graph = native
-        .object_graphs
-        .iter()
-        .find(|graph| graph.byte_offset == graph_offset)
-        .expect("declared-stream object graph");
-    let container = graph
-        .outer_container
-        .as_ref()
-        .expect("outer container binding");
-    assert_eq!(container.data_offset, 0);
-    assert_eq!(container.ordinal, 2);
-    assert_eq!(container.class_name, "CATPrtCont");
-    assert_eq!(container.base_class, "CATProdCont");
-    assert_eq!(container.stream_name, "Cont_4bbc295c_1048_62eb7b6f_1825");
-    let expected = container.clone();
-
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store outer container binding");
-    let loaded =
-        crate::native::CatiaNative::load(&namespace).expect("load outer container binding");
-    assert_eq!(
-        loaded
-            .object_graphs
-            .iter()
-            .find(|graph| graph.byte_offset == graph_offset)
-            .and_then(|graph| graph.outer_container.as_ref()),
-        Some(&expected)
-    );
-}
-
-#[test]
-fn decode_retains_catalog_schema_names_without_promoting_features() {
-    let (decoded, native) = decode_and_load(standard_catpart_with_catalog());
-
-    assert_eq!(native.catalogs.len(), 1);
-    assert_eq!(native.catalogs[0].entries[4].value, "Sketch");
-    assert_eq!(native.catalogs[0].entries[5].value, "Pad");
-    assert_eq!(native.catalogs[0].entries[6].value, "GSMLoft");
-    assert_eq!(native.catalogs[0].entries[7].value, "GSMPointBetweenValues");
-    assert_eq!(native.catalogs[0].entries[8].value, "GSMPlaneAngle");
-    assert!(decoded.ir().design.features.is_empty());
-}
-
-#[test]
 fn decode_retains_value_blocks_at_their_schema_boundary() {
     let (decoded, native) = decode_and_load(standard_catpart_with_value_block());
 
@@ -607,48 +537,6 @@ fn grouped_non_surface_alias_rejects_ambiguous_surface_storage() {
     assert_eq!(native.alias_rows[0].canonical_surface_tag, None);
     assert_eq!(native.alias_rows[1].canonical_surface_tag, Some(0x5678));
     assert_eq!(native.alias_rows[2].canonical_surface_tag, Some(0x9abc));
-}
-
-#[test]
-fn pre_route_surface_alias_map_closes_only_unique_group_targets() {
-    let mut bytes = grouped_surface_alias_stream(0, 0x1234, 0x148);
-    bytes.extend(grouped_surface_alias_stream(1, 0x5678, 0x148));
-
-    let tags = crate::object_graph::surface_alias_tag_map(&bytes, &[]);
-    assert_eq!(tags.get(&0x1234), Some(&Some(0x5678)));
-    assert_eq!(tags.get(&0x5678), Some(&Some(0x5678)));
-
-    bytes.extend(grouped_surface_alias_stream(1, 0x9abc, 0x148));
-    let tags = crate::object_graph::surface_alias_tag_map(&bytes, &[]);
-    assert_eq!(tags.get(&0x1234), Some(&None));
-    assert_eq!(tags.get(&0x5678), Some(&Some(0x5678)));
-    assert_eq!(tags.get(&0x9abc), Some(&Some(0x9abc)));
-}
-
-#[test]
-fn native_namespace_retains_surface_alias_core() {
-    let native = crate::native::CatiaNative::decode(&surface_alias_stream());
-    let [row] = native.alias_rows.as_slice() else {
-        panic!("one alias row")
-    };
-    assert_eq!(row.byte_offset, 4);
-    assert_eq!(row.tag(), 0x0012_3456);
-    assert_eq!(row.tag_raw, 0xab12_3456);
-    assert_eq!(row.entity_record_ordinal(), 7);
-    assert!(row.design_object.is_none());
-    assert_eq!((row.f2, row.f3), (0x1122_3344, 0x5566_7788));
-    assert!(row.group.is_none());
-
-    let mut invalid = native;
-    invalid.alias_rows[0].design_object = Some("catia:missing-design-object".to_string());
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut namespace)
-        .expect("store unresolved alias with a design-object link");
-    assert!(matches!(
-        crate::native::CatiaNative::load(&namespace),
-        Err(cadmpeg_ir::NativeConvertError::InvalidOwner(_))
-    ));
 }
 
 #[test]

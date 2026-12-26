@@ -198,7 +198,6 @@ const TARGET_FORMS: &[(&str, DatumTargetForm)] = &[
     ("curve", DatumTargetForm::Curve),
 ];
 
-/// The note that a dimension is theoretically exact.
 pub(crate) const THEORETICAL: &str = "theoretical";
 
 fn arm<T: Clone>(table: &[(&str, T)], word: &str) -> Option<T> {
@@ -213,14 +212,11 @@ fn enumerator<T: PartialEq>(table: &'static [(&str, T)], arm: &T) -> Option<&'st
     row.map(|(name, _)| *name)
 }
 
-/// STEP's own name `text`.
 pub(crate) fn native(text: &str) -> Option<NativeName> {
     let text = NonBlankString::new(text)?;
     Some(NativeName::text(cadmpeg_ir::codec_id!("step"), text))
 }
 
-/// The text of `name` for an attribute that takes free text. Another codec's
-/// text that is a word of STEP there would read back as that word.
 pub(crate) fn free_text(name: &NativeName, is_word: impl Fn(&str) -> bool) -> Option<&str> {
     let NativeNameValue::Text(text) = &name.value else {
         return None;
@@ -229,7 +225,6 @@ pub(crate) fn free_text(name: &NativeName, is_word: impl Fn(&str) -> bool) -> Op
     (own || !is_word(text.as_str())).then_some(text.as_str())
 }
 
-/// The modifier that an enumerator names.
 pub(crate) fn tolerance_modifier(word: &str) -> Option<ToleranceModifier> {
     arm(TOLERANCE_MODIFIERS, word).or_else(|| native(word).map(ToleranceModifier::Native))
 }
@@ -238,13 +233,24 @@ pub(crate) fn tolerance_enumerator(modifier: &ToleranceModifier) -> Option<&'sta
     enumerator(TOLERANCE_MODIFIERS, modifier)
 }
 
-/// The modifier that an enumerator of `simple_datum_reference_modifier` names.
 pub(crate) fn datum_modifier(word: &str) -> Option<DatumModifier> {
     arm(DATUM_MODIFIERS, word).or_else(|| native(word).map(DatumModifier::Native))
 }
 
 pub(crate) fn datum_enumerator(modifier: &DatumModifier) -> Option<&'static str> {
     enumerator(DATUM_MODIFIERS, modifier)
+}
+
+pub(crate) fn limit_condition(word: &str) -> Option<&'static [&'static str]> {
+    let conditions: [(&str, &[&str]); 3] = [
+        (
+            "MAXIMUM_MATERIAL_CONDITION",
+            &["MAXIMUM_MATERIAL_REQUIREMENT"],
+        ),
+        ("LEAST_MATERIAL_CONDITION", &["LEAST_MATERIAL_REQUIREMENT"]),
+        ("REGARDLESS_OF_FEATURE_SIZE", &[]),
+    ];
+    arm(&conditions, word)
 }
 
 /// The modifier that an enumerator of `datum_reference_modifier_type` names.
@@ -295,7 +301,6 @@ pub(crate) fn is_theoretical(text: &str) -> bool {
     text.trim().eq_ignore_ascii_case(THEORETICAL)
 }
 
-/// Whether the note of `modifier` is [`THEORETICAL`].
 pub(crate) fn is_theoretical_modifier(modifier: &DimensionModifier) -> bool {
     match modifier {
         DimensionModifier::TheoreticallyExact => true,
@@ -317,14 +322,34 @@ fn typed_dimension_modifier(text: &str) -> Option<DimensionModifier> {
     })
 }
 
-/// The modifier that a dimensional note or qualifier states.
 pub(crate) fn dimension_modifier(text: &str) -> Option<DimensionModifier> {
     typed_dimension_modifier(text).or_else(|| native(text).map(DimensionModifier::Native))
 }
 
-/// Whether a dimensional note has a meaning of its own.
 pub(crate) fn is_dimension_note(text: &str) -> bool {
     is_theoretical(text) || typed_dimension_modifier(text).is_some()
+}
+
+/// The name of a `PROPERTY_DEFINITION` that states a note as text (CAx-IF AP242
+/// PMI Recommended Practices 4.1 §7.4).
+pub(crate) const SEMANTIC_TEXT: &str = "semantic text";
+
+pub(crate) fn is_semantic_text(name: &str) -> bool {
+    name.trim().eq_ignore_ascii_case(SEMANTIC_TEXT)
+}
+
+/// Whether `name` is the label that a source gives to a dimension, such as
+/// `Oriented Linear Dimension.1`.
+pub(crate) fn is_dimension_label(name: &str) -> bool {
+    let numbered =
+        |number: &str| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+    let label = match name.rsplit_once('.') {
+        Some((label, number)) if numbered(number.trim()) => label,
+        _ => name,
+    };
+    let mut words = label.split_ascii_whitespace();
+    let last = words.next_back();
+    words.next().is_some() && last.is_some_and(|word| word.eq_ignore_ascii_case("dimension"))
 }
 
 /// ISO 10303's `cylindrical or circular` and `spherical`.
@@ -336,7 +361,6 @@ fn typed_zone_form(name: &str) -> Option<ToleranceZoneForm> {
     })
 }
 
-/// The form that the name of a `TOLERANCE_ZONE_FORM` states.
 pub(crate) fn zone_form(name: &str) -> Option<ToleranceZoneForm> {
     typed_zone_form(name).or_else(|| native(name).map(ToleranceZoneForm::Native))
 }
@@ -345,7 +369,6 @@ pub(crate) fn is_zone_form(name: &str) -> bool {
     typed_zone_form(name).is_some()
 }
 
-/// The form that the description of a datum target names, without its sizes.
 pub(crate) fn target_form(text: &str) -> Option<DatumTargetForm> {
     arm(TARGET_FORMS, text.trim()).or_else(|| native(text).map(DatumTargetForm::Native))
 }
@@ -354,7 +377,6 @@ pub(crate) fn is_target_form(text: &str) -> bool {
     arm(TARGET_FORMS, text.trim()).is_some()
 }
 
-/// The description that names the form of `form`.
 pub(crate) fn target_form_name(form: &DatumTargetForm) -> Option<&'static str> {
     let form = std::mem::discriminant(form);
     let mut rows = TARGET_FORMS.iter();
@@ -375,7 +397,6 @@ fn typed_fit_standard(source: &str) -> Option<FitStandard> {
     }
 }
 
-/// The standard that the source of a `LIMITS_AND_FITS` names.
 pub(crate) fn fit_standard(source: &str) -> Option<FitStandard> {
     typed_fit_standard(source).or_else(|| {
         let name = native(source.trim())?;

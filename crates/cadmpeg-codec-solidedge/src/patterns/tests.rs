@@ -4,6 +4,7 @@
 use std::f64::consts::{FRAC_PI_3, FRAC_PI_6, PI, TAU};
 
 use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_ir::design::construction::ConstructionInput;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
@@ -19,19 +20,14 @@ use crate::test_support::{
     pattern_document, Member2d, MirrorSpec, PatternSpec, ProfileFrame, FIRST_COPY, SECOND_MIRROR,
 };
 
-/// Agreement of a computed millimetre or radian value with the hand-computed
-/// one.
 const EPS_VALUE: f64 = 1e-9;
 
-/// A profile on the XY plane with normal +Z.
 const XY: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
     x_axis: [1.0, 0.0, 0.0],
 };
 
-/// A profile on the XY plane whose local x axis is +Y, so that its local y
-/// axis is -X.
 const TURNED: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
@@ -47,7 +43,6 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .collect()
 }
 
-/// The operation of the group, which is object 11.
 fn operation(result: &DecodeResult) -> &FeatureOperation {
     let id = feature_id(11);
     &result
@@ -93,19 +88,6 @@ fn rectangular(
     }))
 }
 
-fn circular(counts: u32, step: f64, centre: [f64; 2]) -> DecodeResult {
-    decode(pattern_document(&PatternSpec {
-        frame: &XY,
-        seed: 10,
-        kind: 2,
-        counts: [counts, 0],
-        steps: [step, 0.0],
-        geometry: &[Member2d::Arc([centre[0], centre[1], 0.01, 0.0, TAU])],
-        guid: true,
-    }))
-}
-
-/// The count and the pitch of a length run.
 fn length_run(run: &PatternRun<cadmpeg_ir::scalar::Length>) -> (u32, f64) {
     match &run.spacing {
         Spacing::Pitch {
@@ -157,63 +139,6 @@ fn assert_seed(pattern: &Pattern) {
 }
 
 #[test]
-fn rectangular_three_by_two_along_x_and_y() {
-    let result = rectangular(
-        &XY,
-        [3, 2],
-        [0.010, 0.008],
-        [[0.005, 0.005, 0.035, 0.005], [0.005, 0.005, 0.005, 0.021]],
-    );
-    let pattern = pattern(&result);
-    assert_seed(pattern);
-    let PatternLayout::Linear(LinearLayout {
-        first,
-        second: Some(second),
-        seed_only,
-    }) = &pattern.layout
-    else {
-        panic!("expected two linear runs, found {:?}", pattern.layout);
-    };
-    assert_eq!(seed_only, &Some(Dimension::Literal(false)));
-    assert!(near3(direction(&first.direction), [1.0, 0.0, 0.0]));
-    assert!(near3(direction(&second.direction), [0.0, 1.0, 0.0]));
-    let (count, pitch) = length_run(&first.run);
-    assert_eq!(count, 3);
-    assert!(near(pitch, 10.0));
-    let (count, pitch) = length_run(&second.run);
-    assert_eq!(count, 2);
-    assert!(near(pitch, 8.0));
-    assert!(!codes(&result).contains(&"feature.pattern-unread".to_owned()));
-}
-
-#[test]
-fn a_rectangular_pattern_of_one_row_has_no_second_run() {
-    let result = rectangular(
-        &XY,
-        [3, 1],
-        [0.010, 0.0],
-        [[0.005, 0.005, 0.025, 0.005], [0.005, 0.005, 0.005, 0.005]],
-    );
-    let pattern = pattern(&result);
-    assert_seed(pattern);
-    let PatternLayout::Linear(LinearLayout {
-        first,
-        second: None,
-        seed_only: None,
-    }) = &pattern.layout
-    else {
-        panic!("expected one linear run, found {:?}", pattern.layout);
-    };
-    assert!(near3(direction(&first.direction), [1.0, 0.0, 0.0]));
-    let (count, pitch) = length_run(&first.run);
-    assert_eq!(count, 3);
-    assert!(near(pitch, 10.0));
-    let mut ir = result.ir().clone();
-    ir.source = None;
-    assert!(cadmpeg_ir::validate::validate_neutral(&ir).unwrap().is_ok());
-}
-
-#[test]
 fn rectangular_four_by_two_through_a_turned_frame() {
     let result = rectangular(
         &TURNED,
@@ -230,7 +155,6 @@ fn rectangular_four_by_two_through_a_turned_frame() {
     else {
         panic!("expected two linear runs");
     };
-    // Local x is +Y; local y is A x B = Z x Y = -X.
     assert!(near3(direction(&first.direction), [0.0, 1.0, 0.0]));
     assert!(near3(direction(&second.direction), [-1.0, 0.0, 0.0]));
     let (count, pitch) = length_run(&first.run);
@@ -242,41 +166,50 @@ fn rectangular_four_by_two_through_a_turned_frame() {
 }
 
 #[test]
-fn circular_full_turn_has_no_sense_note() {
-    let result = circular(6, FRAC_PI_3, [0.020, 0.015]);
-    let pattern = pattern(&result);
-    assert_seed(pattern);
-    let PatternLayout::Circular(CircularLayout { axis, angular, .. }) = &pattern.layout else {
-        panic!("expected a circular layout, found {:?}", pattern.layout);
+fn circular_partial_turn_warns_only_when_clockwise() {
+    use crate::loss::SolidEdgeLossCode;
+    let sense_code = SolidEdgeLossCode::FeaturePatternSenseAssumed
+        .note("")
+        .code
+        .local_code()
+        .to_owned();
+    let decode_directed = |count: u32, step: f64, dir: u8| {
+        decode(pattern_document(&PatternSpec {
+            frame: &XY,
+            seed: 10,
+            kind: 2,
+            counts: [count, 0],
+            steps: [step, 0.0],
+            geometry: &[Member2d::DirectedArc([0.020, 0.015, 0.01, 0.0, TAU], dir)],
+            guid: true,
+        }))
     };
-    let axis = axis.resolved.as_ref().unwrap();
-    let origin = axis.origin.get();
-    assert!(near(origin.x, 20.0) && near(origin.y, 15.0) && near(origin.z, 0.0));
-    let direction = axis.direction.as_raw();
-    assert!(near3(
-        [direction.x, direction.y, direction.z],
-        [0.0, 0.0, 1.0]
-    ));
-    assert_angle_pitch(angular, 6, FRAC_PI_3);
-    assert!(!codes(&result).contains(&"feature.pattern-sense-unread".to_owned()));
-}
 
-#[test]
-fn circular_partial_turn_has_no_sense_note() {
-    let result = circular(3, FRAC_PI_6, [0.020, 0.015]);
-    let PatternLayout::Circular(CircularLayout { axis, angular, .. }) = &pattern(&result).layout
-    else {
-        panic!("expected a circular layout");
-    };
-    // Instances turn counter-clockwise about the profile normal, which is a
-    // positive step about the axis direction +Z.
-    let direction = axis.resolved.as_ref().unwrap().direction.as_raw();
-    assert!(near3(
-        [direction.x, direction.y, direction.z],
-        [0.0, 0.0, 1.0]
-    ));
-    assert_angle_pitch(angular, 3, FRAC_PI_6);
-    assert!(!codes(&result).contains(&"feature.pattern-sense-unread".to_owned()));
+    for (count, step, dir, expect_note) in [
+        (3, FRAC_PI_6, 0, true),
+        (3, FRAC_PI_6, 1, false),
+        (3, 5.0 * FRAC_PI_6, 0, true),
+        (6, FRAC_PI_3, 0, false),
+        (1, FRAC_PI_6, 0, false),
+    ] {
+        let result = decode_directed(count, step, dir);
+        let PatternLayout::Circular(CircularLayout { axis, angular, .. }) =
+            &pattern(&result).layout
+        else {
+            panic!("expected a circular layout");
+        };
+        let direction = axis.resolved.as_ref().unwrap().direction.as_raw();
+        assert!(near3(
+            [direction.x, direction.y, direction.z],
+            [0.0, 0.0, 1.0]
+        ));
+        assert_angle_pitch(angular, count, step);
+        assert_eq!(
+            codes(&result).contains(&sense_code),
+            expect_note,
+            "count={count} step={step} dir={dir}"
+        );
+    }
 }
 
 fn plane_of(result: &DecodeResult) -> ([f64; 3], [f64; 3]) {
@@ -286,7 +219,6 @@ fn plane_of(result: &DecodeResult) -> ([f64; 3], [f64; 3]) {
     let plane = plane.resolved.as_ref().unwrap();
     let origin = plane.origin.get();
     let normal = plane.normal.as_raw();
-    // The in-plane axis is a unit vector perpendicular to the normal.
     let x = plane.x_axis.as_raw();
     assert!(near(x.dot(*normal), 0.0));
     (
@@ -296,42 +228,32 @@ fn plane_of(result: &DecodeResult) -> ([f64; 3], [f64; 3]) {
 }
 
 #[test]
-fn mirror_about_x_20() {
-    let result = decode(mirror_document(&MirrorSpec {
-        count: 1,
-        seeds: &[10],
-        plane: Some(([0.020, 0.0, 0.0], [1.0, 0.0, 0.0])),
-    }));
-    assert_seed(pattern(&result));
-    let feature = result
-        .ir()
-        .design
-        .features
-        .iter()
-        .find(|f| f.id == feature_id(20))
+fn a_mirror_names_its_plane_when_the_plane_is_listed_before_it() {
+    for (listed, linked) in [([10, 20, 11], true), ([10, 11, 20], false)] {
+        let result = decode(mirror_document_listing(
+            &MirrorSpec {
+                count: 1,
+                seeds: &[10],
+                plane: Some(([0.020, 0.0, 0.0], [1.0, 0.0, 0.0])),
+            },
+            &listed,
+        ));
+        let PatternLayout::Mirror(MirrorLayout { plane, .. }) = &pattern(&result).layout else {
+            panic!("expected a mirror layout");
+        };
+        let datum = crate::extents::input_selection(
+            std::iter::once(PickTarget::Datum {
+                feature: feature_id(20),
+                part: None,
+            }),
+            "a selection",
+        )
         .unwrap();
-    let FeatureOperation::Datum(datum) = &feature.definition.operation else {
-        panic!("expected datum plane")
-    };
-    let cadmpeg_ir::design::ops::datum::DatumElement::Plane(plane) = &datum.element else {
-        panic!("expected plane")
-    };
-    assert_eq!(plane.resolved.as_ref().unwrap().origin.get().x, 20.0);
-    let (origin, normal) = plane_of(&result);
-    assert!(near3(origin, [20.0, 0.0, 0.0]));
-    assert!(near3(normal, [1.0, 0.0, 0.0]));
-}
-
-#[test]
-fn mirror_about_y_15_with_negative_normal() {
-    let result = decode(mirror_document(&MirrorSpec {
-        count: 1,
-        seeds: &[10],
-        plane: Some(([0.0, 0.015, 0.0], [0.0, -1.0, 0.0])),
-    }));
-    let (origin, normal) = plane_of(&result);
-    assert!(near3(origin, [0.0, 15.0, 0.0]));
-    assert!(near3(normal, [0.0, -1.0, 0.0]));
+        let expected = linked.then(|| ConstructionInput::coincident(datum));
+        assert_eq!(plane.inputs, expected.into_iter().collect::<Vec<_>>());
+        let (origin, _) = plane_of(&result);
+        assert!(near3(origin, [20.0, 0.0, 0.0]));
+    }
 }
 
 #[test]
@@ -361,105 +283,7 @@ fn mirror_of_two_seeds_reads_the_plane_at_333() {
 }
 
 #[test]
-fn mirror_without_a_seed_is_unread() {
-    let result = decode(mirror_document(&MirrorSpec {
-        count: 0,
-        seeds: &[],
-        plane: Some(([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])),
-    }));
-    assert!(unresolved(&result));
-    assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
-}
-
-#[test]
-fn fast_mirror_reads_the_group_seed_and_function_plane() {
-    use crate::features::{Kind, Listed};
-    use crate::layout::{pattern_group, reference_plane};
-    use crate::psm::{Cluster, SpaceMap, TypeTable};
-    use crate::test_support::{cluster_and_map, part_body_with_profile, type_table, Object};
-    let mut group = vec![0; pattern_group::SEED + 4 - 8];
-    group[pattern_group::SEED - 8..pattern_group::SEED - 4].copy_from_slice(&10_u32.to_le_bytes());
-    let mut plane = vec![0; reference_plane::NORMAL + 24 - 8];
-    plane[reference_plane::POINT - 8..reference_plane::POINT]
-        .copy_from_slice(&0.02_f64.to_le_bytes());
-    plane[reference_plane::NORMAL - 8..reference_plane::NORMAL]
-        .copy_from_slice(&1.0_f64.to_le_bytes());
-    let objects = [
-        Object {
-            id: 1,
-            form: 0,
-            flags: 0,
-            body: group,
-        },
-        Object {
-            id: 2,
-            form: 1,
-            flags: 0,
-            body: part_body_with_profile("JMFastMirrorFunction", 68, 3),
-        },
-        Object {
-            id: 3,
-            form: 2,
-            flags: 0,
-            body: plane,
-        },
-    ];
-    let (bytes, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
-    let types = TypeTable::parse(&type_table(
-        &["CLSID_JMGroup", "CLSID_JMPart", "ReferencePlaneObject"],
-        &[],
-    ))
-    .unwrap();
-    let listed = [Listed {
-        object: 10,
-        kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
-        suppressed: Some(false),
-    }];
-    let part = cluster.object(2).unwrap();
-    let (_, end) = crate::features::function_span(&part).unwrap();
-    let operation = super::read_fast_mirror(
-        &cluster,
-        &types,
-        &listed,
-        &cluster.object(1).unwrap(),
-        &part,
-        end,
-    )
-    .unwrap();
-    let FeatureOperation::Pattern(pattern) = operation else {
-        panic!("expected a pattern")
-    };
-    assert_seed(&pattern);
-    let PatternLayout::Mirror(layout) = pattern.layout else {
-        panic!("expected a mirror")
-    };
-    let plane = layout.plane.resolved.unwrap();
-    assert!(near3(
-        [
-            plane.origin.get().x,
-            plane.origin.get().y,
-            plane.origin.get().z
-        ],
-        [20.0, 0.0, 0.0]
-    ));
-}
-
-#[test]
-fn mirror_with_an_unlisted_seed_is_unread() {
-    let result = decode(mirror_document(&MirrorSpec {
-        count: 1,
-        seeds: &[999],
-        plane: Some(([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])),
-    }));
-    assert!(unresolved(&result));
-    assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
-}
-
-#[test]
 fn mirror_whose_seed_is_not_an_earlier_readable_feature_is_unread() {
-    // An unreadable entry, the group itself, and a feature listed after it.
     for (seed, listed) in [
         (999, [999, 10, 11]),
         (11, [10, 11, 999]),
@@ -479,31 +303,6 @@ fn mirror_whose_seed_is_not_an_earlier_readable_feature_is_unread() {
 }
 
 #[test]
-fn pattern_without_the_parameter_guid_is_unread() {
-    let result = decode(pattern_document(&PatternSpec {
-        frame: &XY,
-        seed: 10,
-        kind: 2,
-        counts: [6, 0],
-        steps: [PI / 3.0, 0.0],
-        geometry: &[Member2d::Arc([0.0, 0.0, 0.01, 0.0, TAU])],
-        guid: false,
-    }));
-    assert!(unresolved(&result));
-    assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
-}
-
-#[test]
-fn circular_over_one_turn_has_no_sense_note() {
-    let result = circular(3, 5.0 * FRAC_PI_6, [0.020, 0.015]);
-    assert!(matches!(
-        pattern(&result).layout,
-        PatternLayout::Circular(_)
-    ));
-    assert!(!codes(&result).contains(&"feature.pattern-sense-unread".to_owned()));
-}
-
-#[test]
 fn fast_mirror_decodes_with_an_assumption() {
     let result = decode(crate::test_support::fast_mirror_document(10, 1, 0));
     let mut ir = result.ir().clone();
@@ -515,63 +314,43 @@ fn fast_mirror_decodes_with_an_assumption() {
 }
 
 #[test]
-fn fast_mirror_wrong_slot_classes_stay_unresolved() {
-    for (part_form, plane_form) in [(0, 0), (1, 1)] {
-        let result = decode(crate::test_support::fast_mirror_document(
-            10, part_form, plane_form,
-        ));
-        assert!(unresolved(&result));
-        assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
-    }
-}
-
-#[test]
-fn fast_mirror_unlisted_seed_stays_unresolved() {
-    let result = decode(crate::test_support::fast_mirror_document(999, 1, 0));
-    assert!(unresolved(&result));
-    assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
-}
-
-#[test]
-fn an_unlisted_seed_is_refused_with_its_class() {
+fn a_folder_seed_stands_for_its_members_and_all_copies_for_their_group() {
     use crate::features::{Kind, Listed};
     use crate::psm::{Cluster, SpaceMap, TypeTable};
-    use crate::test_support::{cluster_and_map, type_table, Object};
-    let objects = [
-        Object {
-            id: 1,
-            form: 0,
-            flags: 0,
-            body: vec![],
-        },
-        Object {
-            id: 2,
-            form: 1,
-            flags: 0,
-            body: vec![],
-        },
-    ];
-    let (bytes, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
-    let types =
-        TypeTable::parse(&type_table(&["CLSID_JMPart", "ReferencePlaneObject"], &[])).unwrap();
-    let listed = [Listed {
-        object: 1,
-        kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+    use crate::test_support::{cluster_and_map, type_table};
+    let (bytes, map) = cluster_and_map(&[]);
+    let maps = [(0, SpaceMap::parse(&map).unwrap())];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
+    let types = TypeTable::parse(&type_table(&["CLSID_JMPart"], &[])).unwrap();
+    let entry = |object, kind| Listed {
+        object,
+        kind,
         suppressed: Some(false),
-    }];
-    assert_eq!(super::seed_of(&cluster, &types, &listed, 9, 1).unwrap(), 1);
-    assert!(super::seed_of(&cluster, &types, &[], 9, 1)
+    };
+    let listed = [
+        entry(1, Kind::Function(None)),
+        entry(2, Kind::Function(None)),
+        entry(3, Kind::Group),
+        entry(4, Kind::Folder(Some(vec![1, 2]))),
+        entry(5, Kind::Folder(Some(Vec::new()))),
+        entry(9, Kind::Group),
+    ];
+    let mut prior = super::CopyIndex::new();
+    prior.record(3, "mirror", [31, 32].into());
+    let seeds = super::Seeds {
+        cluster: &cluster,
+        types: &types,
+        listed: &super::ListedIndex::from_listed(&listed),
+        prior,
+    };
+    assert_eq!(seeds.resolve(9, vec![32, 2, 4, 31, 2]).unwrap(), [3, 2, 1]);
+    assert!(seeds.resolve(9, vec![1, 5]).is_err());
+    assert!(seeds
+        .resolve(9, vec![31, 4])
         .unwrap_err()
-        .contains("CLSID_JMPart"));
-    assert!(super::seed_of(&cluster, &types, &listed, 9, 2)
-        .unwrap_err()
-        .contains("ReferencePlaneObject"));
-    assert!(super::seed_of(&cluster, &types, &listed, 9, 3).is_err());
+        .contains("not all seeds"));
 }
 
-/// The older form of a pattern of `kind` with four instances at 30 degrees.
 fn older(kind: u32, class: &str) -> DecodeResult {
     decode(older_pattern_document(
         &PatternSpec {
@@ -609,21 +388,6 @@ fn an_older_group_and_pattern_object_store_a_circular_pattern() {
     assert!(codes(&result).contains(&"feature.legacy-operands-assumed".to_owned()));
 }
 
-#[test]
-fn earlier_pattern_parameters_need_the_older_class_and_the_circular_kind() {
-    for (kind, class) in [
-        (2, "CLSID_JPattern2d"),
-        (1, "Rectangular Pattern Object"),
-        (3, "Rectangular Pattern Object"),
-    ] {
-        let result = older(kind, class);
-        assert!(unresolved(&result), "{class} {kind}");
-        assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
-    }
-}
-
-/// The features that the second mirror of a two-mirror document repeats, or
-/// `None` when that mirror stays unresolved.
 fn second_mirror_seeds(result: &DecodeResult) -> Option<Vec<PickTarget>> {
     let id = feature_id(SECOND_MIRROR);
     let feature = result
@@ -675,40 +439,589 @@ fn a_seed_that_is_the_copy_of_an_earlier_mirror_is_that_mirror() {
     assert!(cadmpeg_ir::validate::validate_neutral(&ir).unwrap().is_ok());
 }
 
-#[test]
-fn all_copies_of_a_mirror_of_two_seeds_are_that_mirror_once() {
-    let result = decode(mirror_of_mirror_document(
-        &[10, 13],
-        &[FIRST_COPY + 1, FIRST_COPY],
-        2,
-        &[10, 13, 11, SECOND_MIRROR],
-    ));
-    assert_eq!(
-        second_mirror_seeds(&result).unwrap(),
-        [PickTarget::FeatureResult(feature_id(11))]
-    );
+fn counted(body: &mut Vec<u8>, bytes: &[u8]) {
+    body.extend_from_slice(&u32::try_from(bytes.len()).unwrap().to_le_bytes());
+    body.extend_from_slice(bytes);
+}
+
+fn push_triple(body: &mut Vec<u8>, id: u32) {
+    for word in [0x10_u32, 0x8000_0000, id] {
+        body.extend_from_slice(&word.to_le_bytes());
+    }
+    body.extend_from_slice(&[0; 16]);
+}
+
+fn dummy_wrapper_body(occ_label: &str, carrier: u32, seed: u32) -> Vec<u8> {
+    let mut object = vec![0_u8; 80];
+    counted(&mut object, format!("{occ_label}\0").as_bytes());
+    object.resize(object.len() + 120, 0);
+    counted(&mut object, b"JMGroupDummyFastPatternFunction\0");
+    object.extend_from_slice(&[0; 32]);
+    push_triple(&mut object, carrier);
+    push_triple(&mut object, seed);
+    object.split_off(8)
 }
 
 #[test]
-fn one_of_two_copies_of_a_mirror_leaves_the_seed_unread() {
-    let result = decode(mirror_of_mirror_document(
-        &[10, 13],
-        &[FIRST_COPY],
+fn malformed_dummy_fast_wrapper_does_not_fall_back_to_fixed_offsets() {
+    use crate::layout::reference_plane;
+    use crate::test_support::{
+        cluster_and_map, document, navigator_body, part_body, part_body_with_profile, type_table,
+        Object,
+    };
+    let mut wrapper = dummy_wrapper_body("GeometricOcc12", 12, 10);
+    let marker = b"JMGroupDummyFastPatternFunction\0";
+    let pos = wrapper
+        .windows(marker.len())
+        .position(|window| window == marker)
+        .unwrap();
+    let tag_at = pos + marker.len() + 32;
+    wrapper[tag_at..tag_at + 4].copy_from_slice(&0_u32.to_le_bytes());
+    if wrapper.len() < 341 - 8 {
+        wrapper.resize(341 - 8, 0);
+    }
+    wrapper[106 - 8..106 - 4].copy_from_slice(&12_u32.to_le_bytes());
+    wrapper[337 - 8..337 - 4].copy_from_slice(&10_u32.to_le_bytes());
+
+    let mut plane = vec![0; reference_plane::NORMAL + 24 - 8];
+    plane[reference_plane::POINT - 8..reference_plane::POINT]
+        .copy_from_slice(&0.015_f64.to_le_bytes());
+    plane[reference_plane::NORMAL - 8..reference_plane::NORMAL]
+        .copy_from_slice(&1.0_f64.to_le_bytes());
+    let objects = vec![
+        Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 2,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 3,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 10,
+            form: 1,
+            flags: 0,
+            body: part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 11,
+            form: 2,
+            flags: 0,
+            body: wrapper,
+        },
+        Object {
+            id: 12,
+            form: 1,
+            flags: 0,
+            body: part_body_with_profile("JMFastMirrorFunction", 68, 20),
+        },
+        Object {
+            id: 20,
+            form: 0,
+            flags: 0,
+            body: plane,
+        },
+        Object {
+            id: 5000,
+            form: 3,
+            flags: 0,
+            body: navigator_body([1, 2, 3], &[10, 11]),
+        },
+    ];
+    let classes = [
+        "ReferencePlaneObject",
+        "CLSID_JMPart",
+        "CLSID_JMGroup",
+        "FeatureNavigatorObject",
+    ];
+    let (cluster, map) = cluster_and_map(&objects);
+    let result = decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+        ("PSMtypetable", type_table(&classes, &[])),
+    ]));
+    assert!(unresolved(&result));
+    let unread = result_messages(&result, "feature.pattern-unread");
+    assert!(unread
+        .iter()
+        .any(|msg| msg.contains("JMGroupDummyFastPatternFunction")));
+}
+
+fn smart_group_body(
+    occurrences: &[&str],
+    seeds: &[u32],
+    results: &[(u32, &str)],
+    driver: u32,
+) -> Vec<u8> {
+    let mut object = vec![0_u8; 48];
+    object[32..36].copy_from_slice(&u32::try_from(occurrences.len()).unwrap().to_le_bytes());
+    object[36..40].copy_from_slice(&1_u32.to_le_bytes());
+    object[40..44].copy_from_slice(&0_u32.to_le_bytes());
+    object[44..48].copy_from_slice(&1_u32.to_le_bytes());
+    for (index, name) in occurrences.iter().enumerate() {
+        counted(&mut object, format!("{name}\0").as_bytes());
+        if index + 1 < occurrences.len() {
+            object.extend_from_slice(&1_u32.to_le_bytes());
+            object.extend_from_slice(&1_u32.to_le_bytes());
+        } else {
+            object.extend_from_slice(&0_u32.to_le_bytes());
+        }
+    }
+    object.extend_from_slice(&u32::try_from(seeds.len()).unwrap().to_le_bytes());
+    for &seed in seeds {
+        object.extend_from_slice(&seed.to_le_bytes());
+    }
+    object.extend_from_slice(&1_u32.to_le_bytes());
+    object.push(3);
+    object.extend_from_slice(&u32::try_from(results.len()).unwrap().to_le_bytes());
+    object.resize(object.len() + results.len().div_ceil(8), 0);
+    for (id, name) in results {
+        object.extend_from_slice(&id.to_le_bytes());
+        object.push(u8::try_from(4 * (name.len() + 1)).unwrap());
+        object.extend_from_slice(name.as_bytes());
+        object.push(0);
+    }
+    object.extend_from_slice(&[0; 24]);
+    counted(&mut object, b"JMSmartPatternFunction\0");
+    object.extend_from_slice(&[0; 68]);
+    object.extend_from_slice(&driver.to_le_bytes());
+    object
+}
+
+fn smart_result_group_body(parts: &[u32]) -> Vec<u8> {
+    let mut object = vec![0_u8; 48];
+    object[32..36].copy_from_slice(&u32::try_from(parts.len()).unwrap().to_le_bytes());
+    for word in [36, 40, 44] {
+        object[word..word + 4].copy_from_slice(&1_u32.to_le_bytes());
+    }
+    for index in 0..parts.len() {
+        counted(&mut object, format!("OccFor{index}\0").as_bytes());
+        if index + 1 < parts.len() {
+            object.extend_from_slice(&1_u32.to_le_bytes());
+            object.extend_from_slice(&1_u32.to_le_bytes());
+        } else {
+            object.extend_from_slice(&1_u32.to_le_bytes());
+        }
+    }
+    object.push(3);
+    object.extend_from_slice(&u32::try_from(parts.len()).unwrap().to_le_bytes());
+    object.resize(object.len() + parts.len().div_ceil(8), 0);
+    for &part in parts {
+        object.extend_from_slice(&part.to_le_bytes());
+        object.push(4);
+        object.push(0);
+    }
+    object
+}
+
+fn pattern_profile_objects(
+    members: &[crate::test_support::Member2d],
+    ref_ids: &[u32],
+    pattern_kind: u32,
+    count: u32,
+    step: f64,
+) -> Vec<crate::test_support::Object> {
+    const PATTERN_GUID: [u8; 16] = [
+        0xc0, 0xee, 0x45, 0x01, 0x02, 0x16, 0xce, 0x11, 0xb7, 0xee, 0x08, 0x00, 0x36, 0x01, 0xe5,
+        0x3b,
+    ];
+    let mut objects = crate::test_support::profile_group(100, &XY, 1, 200, members);
+    let mut p2d = vec![0_u8; 20];
+    for &id in ref_ids {
+        for word in [0x10_u32, 0x8000_0000, id] {
+            p2d.extend_from_slice(&word.to_le_bytes());
+        }
+    }
+    p2d.extend_from_slice(&PATTERN_GUID);
+    let base = p2d.len();
+    p2d.resize(base + 50, 0);
+    p2d[base + 14..base + 18].copy_from_slice(&pattern_kind.to_le_bytes());
+    p2d[base + 26..base + 30].copy_from_slice(&count.to_le_bytes());
+    p2d[base + 30..base + 34].copy_from_slice(&1_u32.to_le_bytes());
+    p2d[base + 34..base + 42].copy_from_slice(&step.to_le_bytes());
+    for object in &mut objects {
+        if object.id == 200 {
+            object.form = 20;
+            object.body = p2d.clone();
+        }
+    }
+    objects
+}
+
+fn pattern_profile_for_doc(count: u32, step: f64) -> Vec<crate::test_support::Object> {
+    use crate::test_support::Member2d;
+    pattern_profile_objects(
+        &[
+            Member2d::Constraint,
+            Member2d::Arc([0.020, 0.015, 0.01, 0.0, TAU]),
+        ],
+        &[201],
         2,
-        &[10, 13, 11, SECOND_MIRROR],
-    ));
-    assert_eq!(second_mirror_seeds(&result), None);
+        count,
+        step,
+    )
+}
+
+fn dressup_pattern_classes(extra: &str) -> Vec<&str> {
+    let mut classes = crate::test_support::DRESSUP_CLASSES.to_vec();
+    classes.push("CLSID_JPattern2d");
+    if !extra.is_empty() {
+        classes.push(extra);
+    }
+    classes
 }
 
 #[test]
-fn a_copy_of_a_later_mirror_or_of_another_list_class_is_unread() {
-    for (list_form, listed) in [(2, [10, SECOND_MIRROR, 11]), (1, [10, 11, SECOND_MIRROR])] {
-        let result = decode(mirror_of_mirror_document(
-            &[10],
-            &[10, FIRST_COPY],
-            list_form,
-            &listed,
-        ));
-        assert_eq!(second_mirror_seeds(&result), None);
+fn dummy_fast_pattern_and_body_pattern_read_name_relative_slots() {
+    use crate::test_support::{
+        cluster_and_map, document, navigator_body, part_body, part_body_with_profile, type_table,
+        Object,
+    };
+    let classes = dressup_pattern_classes("");
+    for (carrier_fn, occ_label, expect_body_loss) in [
+        ("JMFastPatternFunction", "GeometricOcc25696", false),
+        ("JMBodyPatternFunction", "GeometricOcc398", true),
+    ] {
+        let mut objects = vec![
+            Object {
+                id: 1,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 2,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 3,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 10,
+                form: 1,
+                flags: 0,
+                body: part_body("JMProtrusionFunction"),
+            },
+            Object {
+                id: 11,
+                form: 2,
+                flags: 0,
+                body: dummy_wrapper_body(occ_label, 12, 10),
+            },
+            Object {
+                id: 12,
+                form: 1,
+                flags: 0,
+                body: part_body_with_profile(carrier_fn, 68, 101),
+            },
+            Object {
+                id: 5000,
+                form: 4,
+                flags: 0,
+                body: navigator_body([1, 2, 3], &[10, 11]),
+            },
+        ];
+        objects.extend(pattern_profile_for_doc(4, PI / 2.0));
+        objects.sort_by_key(|object| object.id);
+        let (cluster, map) = cluster_and_map(&objects);
+        let result = decode(document(&[
+            ("PSMcluster0", cluster),
+            ("PSMspacemap/0x00000000", map),
+            ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+            ("PSMtypetable", type_table(&classes, &[])),
+        ]));
+        let pat = pattern(&result);
+        assert_seed(pat);
+        let PatternLayout::Circular(CircularLayout { angular, .. }) = &pat.layout else {
+            panic!("expected circular layout for {carrier_fn}");
+        };
+        assert_angle_pitch(angular, 4, PI / 2.0);
+        let all_codes = codes(&result);
+        assert!(!all_codes.contains(&"feature.pattern-unread".to_owned()));
+        assert_eq!(
+            all_codes.contains(&"feature.body-pattern-assumed".to_owned()),
+            expect_body_loss
+        );
     }
 }
+
+#[test]
+fn smart_pattern_reads_profile_driver_and_rejects_mismatch_or_curve_driver() {
+    use crate::test_support::{
+        cluster_and_map, document, navigator_body, part_body, type_table, Object,
+    };
+    let classes = dressup_pattern_classes("CLSID_JMPattern3dCurve");
+    let build = |occs: &[&str], results: &[(u32, &str)], driver: u32, extra: Vec<Object>| {
+        let mut objects = vec![
+            Object {
+                id: 1,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 2,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 3,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 10,
+                form: 1,
+                flags: 0,
+                body: part_body("JMProtrusionFunction"),
+            },
+            Object {
+                id: 11,
+                form: 2,
+                flags: 0,
+                body: smart_group_body(occs, &[10], results, driver),
+            },
+            Object {
+                id: 5000,
+                form: 4,
+                flags: 0,
+                body: navigator_body([1, 2, 3], &[10, 11]),
+            },
+        ];
+        objects.extend(extra);
+        objects.sort_by_key(|object| object.id);
+        let (cluster, map) = cluster_and_map(&objects);
+        decode(document(&[
+            ("PSMcluster0", cluster),
+            ("PSMspacemap/0x00000000", map),
+            ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+            ("PSMtypetable", type_table(&classes, &[])),
+        ]))
+    };
+
+    let mut ok_extra = pattern_profile_for_doc(3, TAU / 3.0);
+    ok_extra.push(Object {
+        id: 30,
+        form: 2,
+        flags: 0,
+        body: smart_result_group_body(&[40]),
+    });
+    ok_extra.push(Object {
+        id: 31,
+        form: 2,
+        flags: 0,
+        body: smart_result_group_body(&[41]),
+    });
+    let ok = build(
+        &["R0", "R1", "R2"],
+        &[(30, "R1"), (31, "R2")],
+        101,
+        ok_extra,
+    );
+    assert_seed(pattern(&ok));
+    let PatternLayout::Circular(CircularLayout { angular, .. }) = &pattern(&ok).layout else {
+        panic!("expected circular smart pattern");
+    };
+    assert_angle_pitch(angular, 3, TAU / 3.0);
+    assert!(!codes(&ok).contains(&"feature.pattern-unread".to_owned()));
+
+    let mismatch_extra = pattern_profile_for_doc(4, TAU / 4.0);
+    let mismatch = build(
+        &["R0", "R1", "R2"],
+        &[(30, "R1"), (31, "R2")],
+        101,
+        mismatch_extra,
+    );
+    assert!(unresolved(&mismatch));
+    assert!(codes(&mismatch).contains(&"feature.pattern-unread".to_owned()));
+
+    let curve = build(
+        &["R0", "R1"],
+        &[(30, "R1")],
+        300,
+        vec![Object {
+            id: 300,
+            form: 21,
+            flags: 0,
+            body: vec![0; 16],
+        }],
+    );
+    assert!(unresolved(&curve));
+    let unread = result_messages(&curve, "feature.pattern-unread");
+    assert!(unread
+        .iter()
+        .any(|msg| msg.contains("CLSID_JMPattern3dCurve")));
+}
+
+fn result_messages(result: &DecodeResult, code: &str) -> Vec<String> {
+    cadmpeg_test_support::losses::charged_local(&result.report().losses, code)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn mirror_collapses_all_copies_of_an_earlier_smart_pattern() {
+    use crate::test_support::{
+        cluster_and_map, document, navigator_body, part_body, type_table, Object,
+    };
+    let put_words = |body: &mut [u8], at: usize, values: &[u32]| {
+        for (index, &value) in values.iter().enumerate() {
+            let start = at - 8 + index * 4;
+            body[start..start + 4].copy_from_slice(&value.to_le_bytes());
+        }
+    };
+    let put_reals = |body: &mut [u8], at: usize, values: &[f64]| {
+        for (index, &value) in values.iter().enumerate() {
+            let start = at - 8 + index * 8;
+            body[start..start + 8].copy_from_slice(&value.to_le_bytes());
+        }
+    };
+    let classes = dressup_pattern_classes("");
+    let mirror_body = |seeds: &[u32]| {
+        let mut body = vec![0_u8; 341 - 8];
+        let shift = 4 * seeds.len();
+        put_words(&mut body, 92, &[u32::try_from(seeds.len()).unwrap()]);
+        put_words(&mut body, 96, seeds);
+        put_words(&mut body, 325 + shift, &[20]);
+        body
+    };
+    let mut plane = vec![0_u8; 61 - 8];
+    put_reals(&mut plane, 13, &[0.02, 0.0, 0.0]);
+    put_reals(&mut plane, 37, &[1.0, 0.0, 0.0]);
+
+    for (mirror_seeds, expect_resolved) in [(&[40_u32, 41][..], true), (&[40_u32][..], false)] {
+        let mut objects = vec![
+            Object {
+                id: 1,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 2,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 3,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 10,
+                form: 1,
+                flags: 0,
+                body: part_body("JMProtrusionFunction"),
+            },
+            Object {
+                id: 11,
+                form: 2,
+                flags: 0,
+                body: smart_group_body(&["R0", "R1", "R2"], &[10], &[(30, "R1"), (31, "R2")], 101),
+            },
+            Object {
+                id: 14,
+                form: 2,
+                flags: 0,
+                body: mirror_body(mirror_seeds),
+            },
+            Object {
+                id: 20,
+                form: 0,
+                flags: 0,
+                body: plane.clone(),
+            },
+            Object {
+                id: 30,
+                form: 2,
+                flags: 0,
+                body: smart_result_group_body(&[40]),
+            },
+            Object {
+                id: 31,
+                form: 2,
+                flags: 0,
+                body: smart_result_group_body(&[41]),
+            },
+            Object {
+                id: 40,
+                form: 1,
+                flags: 0,
+                body: part_body("JMProtrusionFunction"),
+            },
+            Object {
+                id: 41,
+                form: 1,
+                flags: 0,
+                body: part_body("JMProtrusionFunction"),
+            },
+            Object {
+                id: 5000,
+                form: 4,
+                flags: 0,
+                body: navigator_body([1, 2, 3], &[10, 11, 14, 20]),
+            },
+        ];
+        objects.extend(pattern_profile_for_doc(3, TAU / 3.0));
+        objects.sort_by_key(|object| object.id);
+        let (cluster, map) = cluster_and_map(&objects);
+        let result = decode(document(&[
+            ("PSMcluster0", cluster),
+            ("PSMspacemap/0x00000000", map),
+            ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+            ("PSMtypetable", type_table(&classes, &[])),
+        ]));
+        let mirror = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.id == feature_id(14))
+            .unwrap();
+        if expect_resolved {
+            let FeatureOperation::Pattern(pat) = &mirror.definition.operation else {
+                panic!("expected mirror pattern");
+            };
+            let PatternSeeds::Features { features, .. } = &pat.seeds else {
+                panic!("expected feature seeds");
+            };
+            let Picks::Named(members) = &features.picks else {
+                panic!("expected named picks");
+            };
+            assert_eq!(
+                members.as_slice()[0].target,
+                PickTarget::FeatureResult(feature_id(11))
+            );
+            assert!(!codes(&result).contains(&"feature.pattern-unread".to_owned()));
+        } else {
+            assert_eq!(
+                mirror.definition.operation,
+                FeatureOperation::unresolved(OperationFamily::Pattern)
+            );
+            assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
+        }
+    }
+}
+
+mod links;

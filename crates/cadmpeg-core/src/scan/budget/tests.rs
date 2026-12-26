@@ -232,8 +232,6 @@ fn scan_zstd_checks_cancellation_between_output_steps() {
 fn scan_zstd_frame_of_many_compressed_blocks_is_complete_at_default_limits() {
     let clock = ManualClock::default();
     let budget = ScanBudget::new(ScanLimits::default(), &clock);
-    // 32 blocks of 128 KiB: more compressed blocks than the expansion ceiling
-    // admits at one block allowance each.
     let plain = (0..32 * 128 * 1024)
         .map(|index: usize| u8::try_from((index % 251) ^ (index / 4096 % 7)).expect("byte"))
         .collect::<Vec<_>>();

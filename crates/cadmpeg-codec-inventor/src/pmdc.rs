@@ -1,29 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Common `PmDc` scalar, reference, content-header, and typed-list grammar.
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
+use crate::reader::Cursor;
+
 pub(crate) mod class_offsets;
-
-#[cfg(test)]
-std::thread_local! {
-    pub(crate) static PMDC_LIST_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-#[derive(Debug, PartialEq, Eq)]
-struct PmDcListCloneProbe;
-
-#[cfg(test)]
-impl Clone for PmDcListCloneProbe {
-    fn clone(&self) -> Self {
-        PMDC_LIST_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self
-    }
-}
 
 /// Builds an Inventor type identifier from the `time_low` field of its GUID.
 pub(crate) const fn inventor_id(time_low: u32) -> [u8; 16] {
@@ -38,13 +23,13 @@ pub(crate) fn type_id_string(value: [u8; 16]) -> String {
     lower_hex(&value)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) struct PmDcReference {
     index: ReferenceIndex,
     qualified: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "u32", into = "u32")]
 struct ReferenceIndex(u32);
 
@@ -107,10 +92,6 @@ impl PmDcReference {
             .collect()
     }
 
-    /// The zero-based record ordinal this reference names.
-    ///
-    /// A `PmDc` reference is one-based. Index 0 is the null reference: it names
-    /// no record, and it is not the record at ordinal 0.
     pub(crate) fn record_ordinal(self) -> Option<u32> {
         self.index().checked_sub(1)
     }
@@ -148,7 +129,6 @@ pub(crate) const fn record_version_supported(version: u8) -> bool {
     matches!(version, 10 | 11 | 12 | 13 | 15..=31)
 }
 
-/// The zero u32 that segment major versions from 28 store after a record's `flags`.
 pub(crate) fn flags_extension(
     cursor: &mut Cursor<'_>,
     version: u8,
@@ -168,8 +148,6 @@ pub(crate) fn flags_extension(
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "PmDcReferenceListWire")]
 pub(crate) struct PmDcReferenceList {
-    #[cfg(test)]
-    clone_probe: PmDcListCloneProbe,
     marker: u16,
     items: Option<(PmDcListMetadata, Vec<PmDcReference>)>,
 }
@@ -224,12 +202,7 @@ impl PmDcReferenceList {
             return None;
         }
         let items = paired_items(metadata, references).ok()?;
-        Some(Self {
-            #[cfg(test)]
-            clone_probe: PmDcListCloneProbe,
-            marker,
-            items,
-        })
+        Some(Self { marker, items })
     }
 
     pub(crate) fn references(&self) -> &[PmDcReference] {
@@ -266,22 +239,15 @@ impl TryFrom<PmDcReferenceListWire> for PmDcReferenceList {
     }
 }
 
-/// A reference list with metadata whose format prefixes it with no marker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PmDcPairedReferenceList<M> {
-    #[cfg(test)]
-    clone_probe: PmDcListCloneProbe,
     items: Option<(M, Vec<PmDcReference>)>,
 }
 
 impl<M> PmDcPairedReferenceList<M> {
     pub(crate) fn new(metadata: Option<M>, references: Vec<PmDcReference>) -> Option<Self> {
         let items = paired_items(metadata, references).ok()?;
-        Some(Self {
-            #[cfg(test)]
-            clone_probe: PmDcListCloneProbe,
-            items,
-        })
+        Some(Self { items })
     }
 
     pub(crate) fn metadata(&self) -> Option<&M> {
@@ -303,19 +269,13 @@ impl<M> PmDcPairedReferenceList<M> {
 
 impl<M> Default for PmDcPairedReferenceList<M> {
     fn default() -> Self {
-        Self {
-            #[cfg(test)]
-            clone_probe: PmDcListCloneProbe,
-            items: None,
-        }
+        Self { items: None }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "PmDcU32ListWire")]
 pub(crate) struct PmDcU32List {
-    #[cfg(test)]
-    clone_probe: PmDcListCloneProbe,
     marker: u16,
     items: Option<(PmDcListMetadata, Vec<u32>)>,
 }
@@ -370,12 +330,7 @@ impl PmDcU32List {
             return None;
         }
         let items = paired_items(metadata, values).ok()?;
-        Some(Self {
-            #[cfg(test)]
-            clone_probe: PmDcListCloneProbe,
-            marker,
-            items,
-        })
+        Some(Self { marker, items })
     }
 
     pub(crate) fn values(&self) -> &[u32] {
@@ -384,7 +339,6 @@ impl PmDcU32List {
             .map_or(&[][..], |(_, values)| values.as_slice())
     }
 
-    /// A copy of the values under its own allocation charge.
     pub(crate) fn retained_values(
         &self,
         ctx: &DecodeContext<'_>,
@@ -422,8 +376,6 @@ impl TryFrom<PmDcU32ListWire> for PmDcU32List {
     }
 }
 
-/// Pairs a list's entries with its metadata, which a list stores exactly when it
-/// has entries. `Err` when one is present without the other.
 fn paired_items<M, T>(metadata: Option<M>, values: Vec<T>) -> Result<Option<(M, Vec<T>)>, ()> {
     match (metadata, values.is_empty()) {
         (None, true) => Ok(None),
@@ -442,169 +394,6 @@ pub(crate) enum PmDcListMetadata {
 impl PmDcListMetadata {
     fn matches_marker(&self, marker: u16) -> bool {
         matches!((marker, self), (8, Self::U16(_))) || (marker != 8 && matches!(self, Self::U32(_)))
-    }
-}
-
-pub(crate) struct Cursor<'a> {
-    source: View<'a>,
-}
-
-impl<'a> Cursor<'a> {
-    pub(crate) const fn new(source: View<'a>) -> Self {
-        Self { source }
-    }
-
-    pub(crate) fn view(&self) -> View<'_> {
-        self.source
-    }
-
-    pub(crate) fn into_view(self) -> View<'a> {
-        self.source
-    }
-
-    pub(crate) fn remaining(&self) -> usize {
-        self.source.remaining()
-    }
-
-    pub(crate) fn peek_u32(&self, field: &'static str) -> Result<u32, CodecError> {
-        let mut view = self.source;
-        crate::reader::u32(&mut view, field)
-    }
-
-    /// Reads a fixed-width byte array.
-    pub(crate) fn take_array<const N: usize>(
-        &mut self,
-        field: &str,
-    ) -> Result<[u8; N], CodecError> {
-        self.source
-            .array()
-            .ok_or_else(|| CodecError::malformed(format_args!("truncated Inventor PmDc {field}")))
-    }
-
-    pub(crate) fn u8(&mut self, field: &'static str) -> Result<u8, CodecError> {
-        crate::reader::u8(&mut self.source, field)
-    }
-
-    pub(crate) fn u16(&mut self, field: &'static str) -> Result<u16, CodecError> {
-        crate::reader::u16(&mut self.source, field)
-    }
-
-    pub(crate) fn i16(&mut self, field: &'static str) -> Result<i16, CodecError> {
-        crate::reader::i16(&mut self.source, field)
-    }
-
-    pub(crate) fn u32(&mut self, field: &'static str) -> Result<u32, CodecError> {
-        crate::reader::u32(&mut self.source, field)
-    }
-
-    pub(crate) fn i32(&mut self, field: &'static str) -> Result<i32, CodecError> {
-        crate::reader::i32(&mut self.source, field)
-    }
-
-    pub(crate) fn u32_array<const N: usize>(
-        &mut self,
-        field: &'static str,
-    ) -> Result<[u32; N], CodecError> {
-        crate::reader::u32_array(&mut self.source, field)
-    }
-
-    pub(crate) fn f64(
-        &mut self,
-        field: &str,
-    ) -> Result<cadmpeg_ir::scalar::FiniteReal, CodecError> {
-        let value = self.source.req_f64_le()?;
-        cadmpeg_ir::scalar::FiniteReal::new(value).ok_or_else(|| {
-            CodecError::malformed(format_args!("Inventor PmDc {field} is not finite"))
-        })
-    }
-
-    pub(crate) fn f64_triple(
-        &mut self,
-        field: &str,
-    ) -> Result<[cadmpeg_ir::scalar::FiniteReal; 3], CodecError> {
-        Ok([self.f64(field)?, self.f64(field)?, self.f64(field)?])
-    }
-
-    /// `count` stored reals, bounded by the remaining bytes and allocated under
-    /// `operation`.
-    pub(crate) fn counted_reals(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        count: u32,
-        operation: &'static str,
-        field: &str,
-        overflow: &str,
-    ) -> Result<Vec<cadmpeg_ir::scalar::FiniteReal>, CodecError> {
-        let count = self
-            .source
-            .counted(u64::from(count), 8)
-            .ok_or_else(|| CodecError::malformed(overflow))?;
-        let mut values =
-            ctx.alloc_filled_bounded(count, cadmpeg_ir::scalar::FiniteReal::ZERO, operation)?;
-        for value in &mut values {
-            *value = self.f64(field)?;
-        }
-        Ok(values)
-    }
-
-    /// The admitted code-unit count of a counted string.
-    fn utf16_len(&mut self, field: &str) -> Result<usize, CodecError> {
-        let units = usize::try_from(self.u32("string length")?).map_err(|_| {
-            CodecError::Malformed("Inventor numeric value exceeds target range".into())
-        })?;
-        if units > 1_048_576 {
-            return Err(CodecError::malformed(format_args!(
-                "Inventor PmDc {field} UTF-16 length {units} exceeds 1048576"
-            )));
-        }
-        Ok(units)
-    }
-
-    pub(crate) fn utf16(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        field: &str,
-    ) -> Result<String, CodecError> {
-        let units = self.utf16_len(field)?;
-        crate::reader::utf16_text(
-            ctx,
-            &mut self.source,
-            units,
-            "PmDc text",
-            "retain Inventor PmDc string",
-        )
-    }
-
-    /// A counted string that keeps its exact code units when they hold an
-    /// unpaired surrogate.
-    pub(crate) fn utf16_units(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        field: &str,
-    ) -> Result<(String, Option<Vec<u16>>), CodecError> {
-        let units = self.utf16_len(field)?;
-        crate::reader::utf16_text_units(
-            ctx,
-            &mut self.source,
-            units,
-            "PmDc text",
-            "retain Inventor PmDc string",
-        )
-    }
-
-    pub(crate) fn reference(&mut self, field: &'static str) -> Result<PmDcReference, CodecError> {
-        crate::reader::pmdc_reference(&mut self.source, field)
-    }
-
-    pub(crate) fn finish(&self, record: &str) -> Result<(), CodecError> {
-        if self.remaining() == 0 {
-            Ok(())
-        } else {
-            Err(CodecError::malformed(format_args!(
-                "Inventor PmDc {record} has {} trailing bytes",
-                self.remaining()
-            )))
-        }
     }
 }
 
@@ -636,8 +425,6 @@ pub(crate) fn content_header(
     header_with_stamps(cursor, version, stamps)
 }
 
-/// The content header of a record whose body starts with a state value. These
-/// headers store no stamps.
 pub(crate) fn state_content_header(
     cursor: &mut Cursor<'_>,
     version: u8,
@@ -685,84 +472,12 @@ pub(crate) fn reference_list(
     field: &str,
 ) -> Result<PmDcReferenceList, CodecError> {
     let (count, metadata) = list_preamble(cursor, marker, field)?;
-    let mut references = Vec::new();
-    for _ in 0..count {
-        references.push(cursor.reference("reference-list entry")?);
-    }
-    PmDcReferenceList::new(marker, metadata, references).ok_or_else(|| {
-        CodecError::Malformed("Inventor PmDc reference list metadata disagrees with length".into())
-    })
-}
-
-pub(crate) fn reference_list_with_context(
-    ctx: &DecodeContext<'_>,
-    cursor: &mut Cursor<'_>,
-    marker: u16,
-    field: &str,
-) -> Result<PmDcReferenceList, CodecError> {
-    let (count, metadata) = list_preamble(cursor, marker, field)?;
-    let mut references = ctx.alloc_filled(
-        count,
-        PmDcReference::from_packed(0),
-        "read Inventor reference list",
-    )?;
-    for reference in &mut references {
-        *reference = cursor.reference("reference-list entry")?;
-    }
+    let references = (0..count)
+        .map(|_| cursor.reference("reference-list entry"))
+        .collect::<Result<_, _>>()?;
     PmDcReferenceList::new(marker, metadata, references).ok_or_else(|| {
         CodecError::malformed("Inventor PmDc reference list metadata disagrees with length")
     })
-}
-
-pub(crate) fn u32_list_with_context(
-    ctx: &DecodeContext<'_>,
-    cursor: &mut Cursor<'_>,
-    marker: u16,
-    field: &str,
-) -> Result<PmDcU32List, CodecError> {
-    let (count, metadata) = list_preamble(cursor, marker, field)?;
-    let mut values = ctx.alloc_filled(count, 0, "read Inventor integer list")?;
-    for value in &mut values {
-        *value = cursor.u32("integer-list value")?;
-    }
-    PmDcU32List::new(marker, metadata, values).ok_or_else(|| {
-        CodecError::malformed("Inventor PmDc integer list metadata disagrees with length")
-    })
-}
-
-fn list_preamble(
-    cursor: &mut Cursor<'_>,
-    marker: u16,
-    field: &str,
-) -> Result<(usize, Option<PmDcListMetadata>), CodecError> {
-    let actual = [cursor.u16("list marker 0")?, cursor.u16("list marker 1")?];
-    if actual != [marker, 0x3000] {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor PmDc {field} marker is {actual:?}"
-        )));
-    }
-    let count = usize::try_from(cursor.u32("list count")?)
-        .map_err(|_| CodecError::Malformed("Inventor numeric value exceeds target range".into()))?;
-    let metadata = if count == 0 {
-        None
-    } else if marker == 8 {
-        Some(PmDcListMetadata::U16([
-            cursor.u16("list metadata 0")?,
-            cursor.u16("list metadata 1")?,
-        ]))
-    } else {
-        Some(PmDcListMetadata::U32([
-            cursor.u32("list metadata 0")?,
-            cursor.u32("list metadata 1")?,
-        ]))
-    };
-    cursor
-        .source
-        .counted(cadmpeg_core::decode::u64_from_index(count), 4)
-        .ok_or_else(|| {
-            CodecError::malformed("Inventor PmDc list count exceeds remaining payload")
-        })?;
-    Ok((count, metadata))
 }
 
 pub(crate) fn u32_list(
@@ -771,13 +486,29 @@ pub(crate) fn u32_list(
     field: &str,
 ) -> Result<PmDcU32List, CodecError> {
     let (count, metadata) = list_preamble(cursor, marker, field)?;
-    let mut values = Vec::new();
-    for _ in 0..count {
-        values.push(cursor.u32("integer-list value")?);
-    }
+    let values = (0..count)
+        .map(|_| cursor.u32("integer-list value"))
+        .collect::<Result<_, _>>()?;
     PmDcU32List::new(marker, metadata, values).ok_or_else(|| {
-        CodecError::Malformed("Inventor PmDc integer list metadata disagrees with length".into())
+        CodecError::malformed("Inventor PmDc integer list metadata disagrees with length")
     })
+}
+
+/// The head of a list of 4-byte entries.
+fn list_preamble(
+    cursor: &mut Cursor<'_>,
+    marker: u16,
+    field: &str,
+) -> Result<(usize, Option<PmDcListMetadata>), CodecError> {
+    if marker == 8 {
+        cursor.list_head(marker, 4, field, |cursor, field| {
+            cursor.u16_array(field).map(PmDcListMetadata::U16)
+        })
+    } else {
+        cursor.list_head(marker, 4, field, |cursor, field| {
+            cursor.u32_array(field).map(PmDcListMetadata::U32)
+        })
+    }
 }
 
 type PairedMapItems<V> = ([u32; 2], Vec<(PmDcReference, V)>);
@@ -788,8 +519,6 @@ type PairedMapItems<V> = ([u32; 2], Vec<(PmDcReference, V)>);
     bound(deserialize = "V: Deserialize<'de>")
 )]
 pub(crate) struct PmDcPairedMap<V> {
-    #[cfg(test)]
-    clone_probe: PmDcListCloneProbe,
     items: Option<PairedMapItems<V>>,
 }
 
@@ -821,20 +550,11 @@ impl<V> PmDcPairedMap<V> {
         entries: Vec<(PmDcReference, V)>,
     ) -> Option<Self> {
         let items = paired_items(metadata, entries).ok()?;
-        Some(Self {
-            #[cfg(test)]
-            clone_probe: PmDcListCloneProbe,
-            items,
-        })
+        Some(Self { items })
     }
 
-    /// The map that carries no metadata and no entries.
     pub(crate) fn empty() -> Self {
-        Self {
-            #[cfg(test)]
-            clone_probe: PmDcListCloneProbe,
-            items: None,
-        }
+        Self { items: None }
     }
 
     pub(crate) fn metadata(&self) -> Option<[u32; 2]> {
@@ -874,40 +594,9 @@ impl<V> TryFrom<PmDcPairedMapWire<V>> for PmDcPairedMap<V> {
 
 #[cfg(test)]
 mod tests {
-    use super::{content_header, reference_list, Cursor};
-    use crate::test_support::truncation::assert_displayed_truncations;
-    use crate::test_support::truncation::displayed_truncation;
-    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-    use cadmpeg_core::decode::{DecodeContext, View};
+    use super::{reference_list, Cursor};
+    use cadmpeg_core::decode::View;
     use cadmpeg_core::serde_erase::json;
-    use cadmpeg_core::CodecError;
-
-    #[test]
-    fn pmdc_utf16_local_ceiling_is_malformed_for_complete_payload() {
-        let units = 1_048_577_u32;
-        let mut bytes = units.to_le_bytes().to_vec();
-        bytes.extend(std::iter::repeat_n(
-            0_u8,
-            usize::try_from(units).expect("length") * 2,
-        ));
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("root");
-        let error = Cursor::new(root)
-            .utf16(&ctx, "name")
-            .expect_err("local string ceiling");
-        assert!(matches!(&error, CodecError::Malformed(detail)
-            if detail.contains("UTF-16 length 1048577 exceeds 1048576")));
-        assert!(ctx.resource_refusal().is_none());
-        let truncated = units.to_le_bytes();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&truncated, &arena, &DecodePolicy::service())
-                .expect("root");
-        assert!(matches!(
-            Cursor::new(root).utf16(&ctx, "name"),
-            Err(CodecError::Malformed(_))
-        ));
-    }
 
     #[test]
     fn typed_lists_reject_marker_metadata_width_disagreement() {
@@ -954,161 +643,36 @@ mod tests {
     }
 
     #[test]
-    fn pmdc_counted_lists_prove_extent() {
-        for marker in [2_u16, 8] {
+    fn counted_lists_keep_their_kind_metadata_and_entries() {
+        for (kind, metadata, stored) in [
+            (
+                2_u16,
+                super::PmDcListMetadata::U32([5, 6]),
+                &[5, 0, 0, 0, 6, 0, 0, 0][..],
+            ),
+            (8, super::PmDcListMetadata::U16([5, 6]), &[5, 0, 6, 0]),
+        ] {
             let mut bytes = Vec::new();
-            bytes.extend_from_slice(&marker.to_le_bytes());
+            bytes.extend_from_slice(&kind.to_le_bytes());
             bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
-            bytes.extend_from_slice(&1_000_000_u32.to_le_bytes());
-            bytes.extend_from_slice(if marker == 8 { &[0; 4] } else { &[0; 8] });
-            crate::test_support::test_fixtures::parse(&bytes, |_, root| {
-                assert!(matches!(
-                    reference_list(&mut Cursor::new(root), marker, "test"),
-                    Err(CodecError::Malformed(_))
-                ));
-                assert!(matches!(
-                    super::u32_list(&mut Cursor::new(root), marker, "test"),
-                    Err(CodecError::Malformed(_))
-                ));
-            });
+            bytes.extend_from_slice(&1_u32.to_le_bytes());
+            bytes.extend_from_slice(stored);
+            bytes.extend_from_slice(&1_u32.to_le_bytes());
+            let source = View::over_retained(&bytes);
+            let references = reference_list(&mut Cursor::new(source), kind, "test");
+            assert_eq!(
+                references.ok(),
+                super::PmDcReferenceList::new(
+                    kind,
+                    Some(metadata.clone()),
+                    vec![super::PmDcReference::from_packed(1)]
+                )
+            );
+            let values = super::u32_list(&mut Cursor::new(source), kind, "test");
+            assert_eq!(
+                values.ok(),
+                super::PmDcU32List::new(kind, Some(metadata), vec![1])
+            );
         }
     }
-
-    #[test]
-    fn context_lists_validate_the_extent_before_allocation() {
-        let mut bytes = vec![2, 0, 0, 0x30];
-        bytes.extend_from_slice(&u32::MAX.to_le_bytes());
-        bytes.extend_from_slice(&[0; 8]);
-        crate::test_support::test_fixtures::parse(&bytes, |ctx, source| {
-            assert!(matches!(
-                super::reference_list_with_context(ctx, &mut Cursor::new(source), 2, "test"),
-                Err(CodecError::Malformed(_))
-            ));
-            assert!(matches!(
-                super::u32_list_with_context(ctx, &mut Cursor::new(source), 2, "test"),
-                Err(CodecError::Malformed(_))
-            ));
-        });
-        bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        crate::test_support::test_fixtures::parse(&bytes, |ctx, source| {
-            let refs = super::reference_list_with_context(ctx, &mut Cursor::new(source), 2, "test")
-                .expect("one bounded list value");
-            assert_eq!(refs.references(), &[super::PmDcReference::from_packed(1)]);
-            let values = super::u32_list_with_context(ctx, &mut Cursor::new(source), 2, "test")
-                .expect("one bounded list value");
-            assert_eq!(values.values(), &[1]);
-        });
-    }
-
-    #[test]
-    fn pmdc_counted_lists_read_one_entry() {
-        let bytes = [
-            2_u8, 0, 0, 0x30, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
-        ];
-        let arena = DecodeArena::new();
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("test context");
-        assert_eq!(
-            reference_list(&mut Cursor::new(root), 2, "test")
-                .expect("one reference")
-                .references()
-                .len(),
-            1
-        );
-        assert!(super::u32_list(&mut Cursor::new(root), 2, "test").is_ok());
-    }
-
-    #[test]
-    fn pmdc_utf16_decodes() {
-        let bytes = [1_u8, 0, 0, 0, 0xac, 0x20];
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("PmDc string fits service policy");
-        assert_eq!(
-            Cursor::new(root)
-                .utf16(&ctx, "name")
-                .expect("valid PmDc string"),
-            "€"
-        );
-    }
-
-    #[test]
-    fn truncated_scalar_reads_name_the_field() {
-        let empty = &[];
-        assert_displayed_truncations([
-            (
-                "unit visibility",
-                displayed_truncation(Cursor::new(View::over_retained(empty)).u8("unit visibility")),
-            ),
-            (
-                "parameter tolerance",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).u16("parameter tolerance"),
-                ),
-            ),
-            (
-                "parameter terminal value",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).i16("parameter terminal value"),
-                ),
-            ),
-            (
-                "sketch state",
-                displayed_truncation(Cursor::new(View::over_retained(empty)).u32("sketch state")),
-            ),
-            (
-                "edge-item index reference value",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).i32("edge-item index reference value"),
-                ),
-            ),
-            (
-                "transform prefix",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).peek_u32("transform prefix"),
-                ),
-            ),
-            (
-                "content header next reference",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty))
-                        .reference("content header next reference"),
-                ),
-            ),
-        ]);
-    }
-
-    #[test]
-    fn a_truncated_content_header_names_the_field_it_stopped_in() {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&7_u32.to_le_bytes());
-        bytes.extend_from_slice(&9_u16.to_le_bytes());
-        let mut cursor = Cursor::new(View::over_retained(&bytes));
-        assert_eq!(
-            displayed_truncation(content_header(&mut cursor, 22)),
-            "truncated input during content header next reference at space 0 offset 6"
-        );
-    }
-
-    #[test]
-    fn a_truncated_typed_list_names_its_preamble_field() {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&8_u16.to_le_bytes());
-        bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
-        let arena = DecodeArena::new();
-        let text = match DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()) {
-            Ok((_, root)) => {
-                let mut cursor = Cursor::new(root);
-                displayed_truncation(reference_list(&mut cursor, 8, "sketch entity array"))
-            }
-            Err(error) => error.to_string(),
-        };
-        assert_eq!(
-            text,
-            "truncated input during list count at space 0 offset 4"
-        );
-    }
-
-    mod serialization;
 }

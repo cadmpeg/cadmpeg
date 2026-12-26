@@ -16,14 +16,10 @@ use super::{
 };
 use crate::loss::InventorLossCode;
 
-/// The record type of a circle parameter.
 pub(super) const TYPE: [u8; 16] = [
     0x6d, 0x37, 0xc7, 0x43, 0xb5, 0x48, 0x53, 0xfb, 0x86, 0xf9, 0x13, 0x92, 0x00, 0x29, 0xb0, 0xd0,
 ];
 
-/// Whether `constraint` is a circle parameter whose roles hold for the sketch
-/// `sketch` that lists it: the maps are empty, the parameter reference is
-/// non-null, and the entity reference selects a circular entity of that sketch.
 fn roles_hold(
     constraint: &PmDcSketchConstraint,
     sketch: &PmDcSketch,
@@ -55,8 +51,6 @@ fn roles_hold(
             .is_some_and(|index| entity.sketch.index() == index)
 }
 
-/// The keys of the circle parameters that the sketches of `inventory` list
-/// once each and whose roles hold.
 pub(super) fn admitted_keys(inventory: &SketchInventory) -> HashSet<(&str, u32)> {
     let constraints = inventory
         .constraints
@@ -127,7 +121,6 @@ pub(super) fn admitted_keys(inventory: &SketchInventory) -> HashSet<(&str, u32)>
     admitted
 }
 
-/// The loss for circle parameter records that stay native.
 pub(crate) fn loss(constraints: &[PmDcSketchConstraint]) -> Option<LossNote> {
     let count = constraints
         .iter()

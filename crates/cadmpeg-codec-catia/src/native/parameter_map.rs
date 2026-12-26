@@ -118,8 +118,6 @@ pub(super) fn derive(
                         continue;
                     }
                 }
-                // A consolidated frame may continue in the next physical extent.
-                // Only a frame starting at this peer position can suppress it.
                 if matches!(data[position], 0xa5..=0xa7 | 0xb2..=0xb4) {
                     let index = consolidated.partition_point(|record| {
                         (record.source_index(), record.source_range().start)

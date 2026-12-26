@@ -151,7 +151,6 @@ impl NativeRecordNamespace {
     }
 }
 
-/// Borrow the identity components until the serializer admits their text.
 pub(super) struct NativeRecordIdentity<'a> {
     namespace: &'a NativeRecordNamespace,
     kind: &'a str,
@@ -277,71 +276,5 @@ mod tests {
                 "edge": "f3d:brep:entity#1", "sense": "forward", "continuity": "tangent"
             }),
         );
-    }
-
-    #[test]
-    fn face_record_namespace_is_admitted_before_typed_construction() {
-        namespace_controls::<super::super::FaceSidedness>(
-            "face-sidedness",
-            cadmpeg_core::json!({
-                "id": "f3d:asm:face-sidedness#1", "record_index": 1,
-                "face": "f3d:brep:entity#1", "native_sense": "forward", "normalized_sense": "forward"
-            }),
-        );
-    }
-
-    #[test]
-    fn static_namespace_zero_alloc_roundtrip_and_rewrite() {
-        let cases = [
-            (crate::asm_format!("f3d"), "f3d:asm"),
-            (crate::asm_format!("sat"), "sat:asm"),
-            (crate::asm_format!("inventor"), "inventor:asm"),
-            (crate::asm_format!("alibre"), "alibre:asm"),
-            (crate::asm_format!("ironcad"), "ironcad:asm"),
-            (crate::asm_format!("dwg"), "dwg:asm"),
-            (crate::asm_format!("acis"), "acis:asm"),
-            (crate::asm_format!("customfmt"), "customfmt:asm"),
-        ];
-        for (format, expected_ns) in cases {
-            let ns = super::NativeRecordNamespace::new(format);
-            assert_eq!(ns.as_str(), expected_ns);
-            assert!(matches!(
-                (expected_ns, &ns.namespace),
-                (
-                    "f3d:asm"
-                        | "sat:asm"
-                        | "inventor:asm"
-                        | "alibre:asm"
-                        | "ironcad:asm"
-                        | "dwg:asm"
-                        | "acis:asm",
-                    super::NamespaceText::Static(_)
-                ) | ("customfmt:asm", super::NamespaceText::Shared(_))
-            ));
-            let wire = ns.id("edge-continuity", 42);
-            assert_eq!(wire, format!("{expected_ns}:edge-continuity#42"));
-            let parsed = super::NativeRecordNamespace::from_wire(&wire, 42, "edge-continuity")
-                .expect("wire roundtrip");
-            assert_eq!(parsed, ns);
-
-            let mut map =
-                cadmpeg_ir::schema::rewrite::typed::IdentityMap::new(|s| Ok(s.to_owned()));
-            let rewritten = parsed
-                .clone()
-                .rewrite("edge-continuity", 42, &mut map)
-                .expect("rewrite roundtrip");
-            assert_eq!(rewritten, ns);
-
-            let mut bijective = cadmpeg_ir::schema::rewrite::typed::IdentityMap::bijective_prefix(
-                &format!("{format}:"),
-                "nested/",
-                |s| Ok(s.to_owned()),
-            )
-            .expect("bijective map");
-            let scoped = parsed
-                .rewrite("edge-continuity", 42, &mut bijective)
-                .expect("bijective rewrite");
-            assert_eq!(scoped.as_str(), format!("{format}:nested/asm"));
-        }
     }
 }

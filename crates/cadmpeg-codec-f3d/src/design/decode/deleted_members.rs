@@ -8,19 +8,18 @@ use crate::layout::record_timestamp_table_prefix as table;
 use crate::metastream::{indexed_record_header_at, IndexedRecordOffsets, RawIndexedRecordHeader};
 #[cfg(test)]
 use crate::metastream::{indexed_record_offsets, IndexedRecordHeader};
-use crate::records::{
-    decal::DesignRecordHeader,
-    feature::deleted_members::{DesignDeletedMembers, DesignRecordTimestamp},
-    feature::scope::DesignParameterScope,
-    identity::Located,
-};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::{
+    decal::DesignRecordHeader,
+    feature::{
+        deleted_members::{DesignDeletedMembers, DesignRecordTimestamp},
+        scope::DesignParameterScope,
+    },
+    identity::Located,
+};
 
-/// Record the reference members of each scope that name a deleted member,
-/// with the scope's record-timestamp table as evidence, and add the table's
-/// indexed header to `headers`.
 pub(crate) fn mark_deleted_members(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -30,7 +29,7 @@ pub(crate) fn mark_deleted_members(
         .iter()
         .filter_map(|record| {
             Some((
-                crate::ids::native_stream(&record.id)?.to_owned(),
+                cadmpeg_f3d_native::ids::native_stream(&record.id)?.to_owned(),
                 record.record_index,
             ))
         })
@@ -43,14 +42,13 @@ pub(crate) fn mark_deleted_members(
             ContainerRole::Bulkstream,
         )
     }) {
-        let stream = crate::ids::native_scope(&stream_entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&stream_entry.name);
         let mut bytes = None;
         let mut records = None;
         let mut owner_tables = None;
-        for scope in scopes
-            .iter_mut()
-            .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
-        {
+        for scope in scopes.iter_mut().filter(|scope| {
+            cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream.as_str())
+        }) {
             let absent = scope
                 .reference_members()
                 .values()
@@ -133,9 +131,6 @@ fn deleted_members_for_test(
     deleted_members(bytes, &records, &table, frame, absent)
 }
 
-/// The record-timestamp evidence for the distinct absent indices of scope
-/// `owner` that have no indexed header and whose u32 encoding occurs only in `frame` or as
-/// an entry of the scope's record-timestamp table.
 fn deleted_members(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -143,14 +138,14 @@ fn deleted_members(
     frame: std::ops::Range<usize>,
     absent: &[u32],
 ) -> Option<DesignDeletedMembers> {
-    let table_entry_offsets: std::collections::HashSet<usize> =
+    let table_entry_offsets: cadmpeg_f3d_native::history_records::fast_map::FastSet<usize> =
         table.entries.iter().copied().collect();
-    let table_entry_values: std::collections::HashSet<u32> = table
+    let table_entry_values: cadmpeg_f3d_native::history_records::fast_map::FastSet<u32> = table
         .entries
         .iter()
         .filter_map(|at| View::u32_le_at(bytes, *at))
         .collect();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
     let members = absent
         .iter()
         .copied()
@@ -176,19 +171,14 @@ fn deleted_members(
     })
 }
 
-/// The header fields, counted entries, and owner entry of one stored
-/// record-timestamp table.
 #[derive(Debug, PartialEq)]
 pub(crate) struct TimestampTableEvidence {
     pub(crate) record_index: u32,
-    pub(crate) class_tag: crate::records::references::DesignClassTag,
+    pub(crate) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     pub(crate) entries: Vec<DesignRecordTimestamp>,
     pub(crate) owner: DesignRecordTimestamp,
 }
 
-/// The record-timestamp table that `table_bytes` stores exactly, from its
-/// indexed header through its owner entry, with entry offsets in the stream
-/// where the header starts at `table_byte_offset`.
 pub(crate) fn table_evidence(
     table_bytes: &[u8],
     table_byte_offset: u64,
@@ -231,9 +221,6 @@ pub(crate) fn table_evidence(
     })
 }
 
-/// A record-timestamp table: its indexed header offset, the offsets of its entries'
-/// record indices, the offset of its owner entry's record index, and the end
-/// of its owner entry.
 struct TimestampTable {
     offset: usize,
     entries: Vec<usize>,
@@ -241,7 +228,6 @@ struct TimestampTable {
     end: usize,
 }
 
-/// The one record-timestamp table whose owner entry names record `owner`.
 #[cfg(test)]
 fn owner_timestamp_table(bytes: &[u8], owner: u32) -> Option<TimestampTable> {
     let mut tables = indexed_record_offsets(bytes)
@@ -281,8 +267,6 @@ fn timestamp_table(bytes: &[u8], header: &IndexedRecordHeader) -> Option<(u32, T
     )
 }
 
-/// The owner and layout of a record-timestamp table whose indexed header is
-/// `header`.
 fn raw_timestamp_table(
     bytes: &[u8],
     header: RawIndexedRecordHeader,
@@ -322,7 +306,6 @@ fn raw_timestamp_table(
     ))
 }
 
-/// Record index of the entry at `at` and the offset of its encoding.
 fn entry_record_index(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     let index_at = at.checked_add(entry::RECORD_INDEX)?;
     let zero_run = at.checked_add(entry::ZERO_RUN)?..at.checked_add(entry::TIMESTAMP)?;

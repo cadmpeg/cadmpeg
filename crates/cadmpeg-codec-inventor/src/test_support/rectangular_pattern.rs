@@ -8,10 +8,6 @@ use crate::feature::{
 };
 use crate::record_identity::{Located, RecordTypeId};
 
-/// A rectangular-pattern record of segment major `version` at ordinal 20 of
-/// the `generated` segment, with the packed references `slots`, null
-/// references in its other property slots, and the fixed-spacing extension
-/// values of a grid with `count` instances.
 pub(crate) fn pattern(version: u8, count: u32, slots: &[(usize, u32)]) -> PmDcPatternFeature {
     let mut property_slots = vec![reference(0); if version >= 21 { 32 } else { 26 }];
     for &(slot, packed) in slots {

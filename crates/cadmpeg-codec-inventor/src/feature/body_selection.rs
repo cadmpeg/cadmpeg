@@ -14,10 +14,11 @@ use super::node::{Node, Nodes};
 use super::operation::Operations;
 use super::result::FeatureResult;
 use super::{base, FeatureInventory, PmDcFeatureProperty, PmDcKernelEntityLink};
+use crate::design::scope::{named_role, BrepSegmentRole};
 use crate::design::DesignInventory;
 use crate::kernel::ActiveCarrierState;
 use crate::native::ActiveCarrierRecord;
-use crate::rse::{RseInventory, SegmentDescriptor, SegmentKind, SegmentMetaState};
+use crate::rse::{RseInventory, SegmentDescriptor, SegmentKind, SegmentMeta, SegmentMetaState};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct WrapperLink {
@@ -27,11 +28,43 @@ pub(crate) struct WrapperLink {
     pub(crate) reference: crate::pmdc::PmDcReference,
 }
 
-/// The current-carrier segment and the document-scoped segments that hold
-/// resolvable external body references.
 pub(crate) struct Scoped<'a, 'b> {
     pub(crate) target: &'b SegmentDescriptor<'a>,
     pub(crate) sources: Vec<(&'b SegmentDescriptor<'a>, Vec<u32>)>,
+}
+
+pub(super) fn target_segment<'a, 'b>(
+    document: &'b RseInventory<'a>,
+    carrier: &cadmpeg_ir::ids::IdentityKey,
+) -> Option<(&'b SegmentDescriptor<'a>, &'b SegmentMeta<'a>)> {
+    let mut targets = document.segments.iter().filter(|segment| {
+        segment.kind == SegmentKind::PmBRep && segment.pair.token.key() == carrier
+    });
+    let target = targets.next().filter(|_| targets.next().is_none())?;
+    let SegmentMetaState::Parsed(meta) = &target.meta else {
+        return None;
+    };
+    let holders = document.segments.iter().filter(|segment| {
+        matches!(&segment.meta, SegmentMetaState::Parsed(other)
+            if other.segment_id == meta.segment_id)
+    });
+    (holders.count() == 1).then_some((target, meta.as_ref()))
+}
+
+pub(super) fn names_target(
+    design: &DesignInventory,
+    token: &str,
+    target: &SegmentMeta<'_>,
+) -> bool {
+    let mut roots = design.model_roots.iter().filter(|root| {
+        root.identity.segment_token.as_str() == token
+            && crate::design::scope::root_role(root, &design.brep_segments)
+                == Some(crate::design::scope::BrepSegmentRole::Document)
+    });
+    roots
+        .next()
+        .is_some_and(|root| root.brep_segment == target.display_name)
+        && roots.next().is_none()
 }
 
 pub(crate) fn scoped<'a, 'b>(
@@ -42,38 +75,13 @@ pub(crate) fn scoped<'a, 'b>(
     let ActiveCarrierState::Selected(carrier) = &document.active_carrier else {
         return Ok(None);
     };
-    let mut targets = document.segments.iter().filter(|segment| {
-        segment.kind == SegmentKind::PmBRep && segment.pair.token.key() == &carrier.segment_token
-    });
-    let Some(target) = targets.next() else {
+    let Some((target, target_meta)) = target_segment(document, &carrier.segment_token) else {
         return Ok(None);
     };
-    let SegmentMetaState::Parsed(target_meta) = &target.meta else {
-        return Ok(None);
-    };
-    if targets.next().is_some()
-        || document
-            .segments
-            .iter()
-            .filter(|segment| {
-                matches!(&segment.meta, SegmentMetaState::Parsed(meta)
-                if meta.segment_id == target_meta.segment_id)
-            })
-            .count()
-            != 1
-    {
-        return Ok(None);
-    }
     let mut sources = Vec::new();
     for source in &document.segments {
         let token = source.pair.token.key().as_str();
-        let mut roots = design.model_roots.iter().filter(|root| {
-            root.identity.segment_token.as_str() == token
-                && crate::design::scope::root_role(root, &design.brep_segments)
-                    == Some(crate::design::scope::BrepSegmentRole::Document)
-        });
-        let Some(root) = roots.next() else { continue };
-        if roots.next().is_some() || root.brep_segment != target_meta.display_name {
+        if !names_target(design, token, target_meta) {
             continue;
         }
         let SegmentMetaState::Parsed(meta) = &source.meta else {
@@ -164,12 +172,19 @@ impl Scope<'_> {
         {
             return false;
         }
+        let brep = || {
+            self.metadata.iter().filter_map(|meta| {
+                let role = match meta.kind.as_str() {
+                    "pm_brep" => BrepSegmentRole::Document,
+                    "mb_brep" => BrepSegmentRole::FlatPattern,
+                    _ => return None,
+                };
+                Some((meta.display_name.as_str(), role))
+            })
+        };
         let mut roots = self.roots.iter().filter(|root| {
             root.identity.segment_token == wrapper.identity.segment_token
-                && self
-                    .metadata
-                    .iter()
-                    .any(|meta| meta.kind == "pm_brep" && meta.display_name == root.brep_segment)
+                && named_role(&root.brep_segment, brep()) == Some(BrepSegmentRole::Document)
         });
         roots
             .next()
@@ -275,7 +290,6 @@ impl<'a> ProducerRecords<'a> {
     }
 }
 
-/// The wrappers that the active nodes before `node` produce.
 #[cfg(test)]
 pub(crate) fn produced_before(
     nodes: Nodes<'_>,
@@ -402,8 +416,6 @@ pub(crate) fn tools_group(
     matches.next().is_none().then(|| property.id())
 }
 
-/// Resolves the body operands of the operations, and names the bodies of
-/// `geometry`.
 pub(crate) fn project(
     geometry: &mut Topology,
     nodes: &[Node],
@@ -456,8 +468,6 @@ pub(crate) fn project(
     name_bodies(geometry, bodies, inventory);
 }
 
-/// Names the bodies of each decoded history state as [`name_bodies`] names the
-/// current bodies.
 pub(crate) fn name_states(
     states: &mut std::collections::BTreeMap<u32, super::history_bodies::StateRecords>,
     bodies: &HashMap<String, BodyId>,
@@ -468,11 +478,6 @@ pub(crate) fn name_states(
     }
 }
 
-/// Names each current body from the feature label that the body's wrapper
-/// owns. A body keeps no name unless exactly one uniquely identified
-/// surface-body wrapper joins it, exactly one label in the wrapper's
-/// segment names the wrapper as its owner, and the stored name is faithful and
-/// non-blank.
 pub(crate) fn name_bodies(
     geometry: &mut Topology,
     bodies: &HashMap<String, BodyId>,
@@ -485,8 +490,6 @@ pub(crate) fn name_bodies(
             .map(|property| (property.id(), property)),
     );
     let surface_body = crate::pmdc::type_id_string(super::SURFACE_BODY_TYPE);
-    // Only uniquely identified surface-body wrappers count; other join keys,
-    // such as composite member links, name no wrapper.
     let mut wrappers_of: HashMap<&BodyId, Vec<&super::PmDcFeatureProperty>> = HashMap::new();
     for (key, body) in bodies {
         if let Some(Some(property)) = properties.get(key.as_str()) {
@@ -525,21 +528,12 @@ pub(crate) fn name_bodies(
     }
 }
 
-/// The bodies of the carrier that their descriptors place outside the part's
-/// final solid, as one loss naming the count.
-///
-/// A kernel-entity link of the carrier segment names one stored body by its
-/// ASM body key, and its state byte is the body's kind: 0 marks a body of the
-/// final solid and 3 a stored body that is not part of it. Neutral geometry
-/// states no role for a body, so a body that its own faces already state as
-/// open needs no note; a body the geometry holds as a solid does.
 pub(crate) fn bodies_outside_final_solid(
     geometry: &Topology,
     links: &[PmDcKernelEntityLink],
     keys: &[BodyNativeKey],
     carrier: &ActiveCarrierRecord,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    /// The kind of a stored body that is not part of the final solid.
     const OUTSIDE_FINAL_SOLID: u8 = 3;
     let ActiveCarrierRecord::Selected {
         segment_token,

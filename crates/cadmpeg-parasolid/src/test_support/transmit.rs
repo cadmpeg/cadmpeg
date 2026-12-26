@@ -116,6 +116,39 @@ pub fn finish_transmit_stream(mut stream: Vec<u8>) -> Vec<u8> {
 /// VERTEX records, and their two POINT records.
 #[must_use]
 pub fn transferable_wire_stream() -> Vec<u8> {
+    wire_stream(None)
+}
+
+/// The CIRCLE of radius 10 mm about the `z` axis that the EDGE of a wire
+/// stream names.
+#[derive(Clone, Copy)]
+pub struct WireCircle {
+    /// Sense of the CIRCLE record.
+    pub curve: u8,
+    /// Sense of the FIN that the EDGE names.
+    pub fin: u8,
+    /// Whether the EDGE is the whole circle and has no VERTEX. Otherwise FIN 7
+    /// is at `(0, 10, 0)` and FIN 8 at `(10, 0, 0)`, in millimetres.
+    pub ring: bool,
+}
+
+/// The stream of [`transferable_wire_stream`] with its EDGE on `circle`.
+#[must_use]
+pub fn circle_wire_stream(circle: WireCircle) -> Vec<u8> {
+    let mut stream = wire_stream(Some(circle));
+    node_head(&mut stream, 31, true, 14);
+    stream.extend_from_slice(&14_u32.to_be_bytes());
+    for _ in 0..5 {
+        tx_pointer(&mut stream, 1);
+    }
+    stream.push(circle.curve);
+    for value in [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.01] {
+        tx_real(&mut stream, value);
+    }
+    stream
+}
+
+fn wire_stream(circle: Option<WireCircle>) -> Vec<u8> {
     fn vector(out: &mut Vec<u8>, xyz: [f64; 3]) {
         for value in xyz {
             tx_real(out, value);
@@ -170,11 +203,12 @@ pub fn transferable_wire_stream() -> Vec<u8> {
     tx_pointer(&mut stream, 7);
     tx_pointer(&mut stream, 1);
     tx_pointer(&mut stream, 1);
-    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, if circle.is_some() { 14 } else { 1 });
     tx_pointer(&mut stream, 1);
     tx_pointer(&mut stream, 1);
     tx_pointer(&mut stream, 1);
 
+    let ring = circle.is_some_and(|circle| circle.ring);
     for (index, (fin, vertex, other)) in [(7_u16, 9_u16, 8_u16), (8, 10, 7)].into_iter().enumerate()
     {
         stream.extend_from_slice(&17_u16.to_be_bytes());
@@ -186,12 +220,19 @@ pub fn transferable_wire_stream() -> Vec<u8> {
         tx_pointer(&mut stream, 1);
         tx_pointer(&mut stream, fin);
         tx_pointer(&mut stream, fin);
-        tx_pointer(&mut stream, vertex);
+        tx_pointer(&mut stream, if ring { 1 } else { vertex });
         tx_pointer(&mut stream, other);
         tx_pointer(&mut stream, 6);
         tx_pointer(&mut stream, 1);
         tx_pointer(&mut stream, 1);
-        stream.push(b'+');
+        stream.push(match (circle, fin) {
+            (Some(circle), 7) => circle.fin,
+            (Some(circle), _) if circle.fin == b'+' => b'-',
+            _ => b'+',
+        });
+    }
+    if ring {
+        return stream;
     }
 
     for (index, (vertex, fin, point, node_id)) in [(9_u16, 7_u16, 12_u16, 9_u32), (10, 8, 13, 10)]
@@ -214,7 +255,11 @@ pub fn transferable_wire_stream() -> Vec<u8> {
     }
 
     for (index, (point, node_id, position)) in [
-        (12_u16, 12_u32, [0.0, 0.0, 0.0]),
+        (
+            12_u16,
+            12_u32,
+            [0.0, if circle.is_some() { 0.01 } else { 0.0 }, 0.0],
+        ),
         (13, 13, [0.01, 0.0, 0.0]),
     ]
     .into_iter()
@@ -235,11 +280,8 @@ pub fn transferable_wire_stream() -> Vec<u8> {
     stream
 }
 
-/// The null real of an unset transmitted real field.
 const NULL_REAL: f64 = -3.14158e13;
 
-/// Appends the type tag, the first-use base-layout byte when `first`, and the
-/// identity of one node.
 fn node_head(out: &mut Vec<u8>, kind: u16, first: bool, xmt: u16) {
     out.extend_from_slice(&kind.to_be_bytes());
     if first {
@@ -428,7 +470,6 @@ pub fn general_acorn_and_wire_stream(case: ShellVertexCase) -> Vec<u8> {
 
     let mut stream = transmit_header();
 
-    // BODY (12): general body (`body_type = 6`) with shell 4, region 3.
     node_head(&mut stream, 12, true, 2);
     stream.extend_from_slice(&20_u32.to_be_bytes());
     for _ in 0..6 {
@@ -451,7 +492,6 @@ pub fn general_acorn_and_wire_stream(case: ShellVertexCase) -> Vec<u8> {
     tx_pointer(&mut stream, 1);
     tx_pointer(&mut stream, fixture.body_vertex);
 
-    // REGION (19): void region owning shell chain starting at shell 4.
     node_head(&mut stream, 19, true, 3);
     stream.extend_from_slice(&30_u32.to_be_bytes());
     tx_pointer(&mut stream, 1);
@@ -461,7 +501,6 @@ pub fn general_acorn_and_wire_stream(case: ShellVertexCase) -> Vec<u8> {
     tx_pointer(&mut stream, 4);
     stream.push(b'V');
 
-    // SHELL (13): two acorn shells (4, 5) and one wire shell (6).
     for (index, (shell, next, edge, vertex)) in [
         (4_u16, 5_u16, 1_u16, fixture.shell4_vertex),
         (5, 6, 1, fixture.shell5_vertex),
@@ -482,7 +521,6 @@ pub fn general_acorn_and_wire_stream(case: ShellVertexCase) -> Vec<u8> {
         tx_pointer(&mut stream, 1);
     }
 
-    // EDGE (16): wire edge owned by shell 6.
     node_head(&mut stream, 16, true, 7);
     stream.extend_from_slice(&70_u32.to_be_bytes());
     tx_pointer(&mut stream, 1);
@@ -495,7 +533,6 @@ pub fn general_acorn_and_wire_stream(case: ShellVertexCase) -> Vec<u8> {
     tx_pointer(&mut stream, 1);
     tx_pointer(&mut stream, 6);
 
-    // FIN (17): paired wire-edge fins referencing vertices 10 and 11.
     for (index, (fin, vertex, other)) in
         [(8_u16, 10_u16, 9_u16), (9, 11, 8)].into_iter().enumerate()
     {
@@ -512,7 +549,6 @@ pub fn general_acorn_and_wire_stream(case: ShellVertexCase) -> Vec<u8> {
         stream.push(b'+');
     }
 
-    // VERTEX (18).
     for (index, vertex) in fixture.vertices.iter().enumerate() {
         node_head(&mut stream, 18, index == 0, vertex.xmt);
         stream.extend_from_slice(&u32::from(vertex.xmt).to_be_bytes());
@@ -525,7 +561,6 @@ pub fn general_acorn_and_wire_stream(case: ShellVertexCase) -> Vec<u8> {
         tx_pointer(&mut stream, vertex.owner);
     }
 
-    // POINT (29).
     for (index, point) in fixture.points.iter().enumerate() {
         node_head(&mut stream, 29, index == 0, point.xmt);
         stream.extend_from_slice(&u32::from(point.xmt).to_be_bytes());

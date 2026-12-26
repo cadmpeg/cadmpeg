@@ -2,11 +2,14 @@
 
 use cadmpeg_codec_step::{ShellRoles, StepCodec};
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::ids::ShellId;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::polyhedron::{solids_of_shells, ShellShape};
 
-use super::region_shells;
+use super::{region_shells, MeasuredShell, UncertainShell};
 use crate::{build_encoder, Format};
 
 const fn cube(low: f64, high: f64, cavity: bool) -> ShellShape {
@@ -28,8 +31,6 @@ fn region_of(shapes: &[ShellShape]) -> CadIr {
     solids_of_shells(&[shapes]).expect("shell fixture is admitted")
 }
 
-/// The solids of the one region of `ir` as positions in its shell list with
-/// the assumption they rest on, or why they are undecided.
 fn stated_roles(ir: &CadIr) -> Result<(Vec<Vec<usize>>, Option<String>), String> {
     let region = &ir.geometry.regions[0];
     let mut entries = region_shells(ir);
@@ -58,14 +59,12 @@ fn stated_roles(ir: &CadIr) -> Result<(Vec<Vec<usize>>, Option<String>), String>
     Ok((positions, assumed))
 }
 
-/// The solids of a region whose roles rest on no assumption.
 fn roles(ir: &CadIr) -> Result<Vec<Vec<usize>>, String> {
     let (solids, assumed) = stated_roles(ir)?;
     assert_eq!(assumed, None);
     Ok(solids)
 }
 
-/// The text of an export and its count of losses with the code `code`.
 fn written_with(encoder: &dyn Encoder, ir: &CadIr, code: &str) -> (String, usize) {
     let plan = encoder.plan(EncodeInput::new(ir, None)).expect("plan");
     let assumed = plan
@@ -79,7 +78,6 @@ fn written_with(encoder: &dyn Encoder, ir: &CadIr, code: &str) -> (String, usize
     (String::from_utf8(bytes).expect("STEP text"), assumed)
 }
 
-/// The text of an export and its `region-shell-order-assumed` count.
 fn written(encoder: &dyn Encoder, ir: &CadIr) -> (String, usize) {
     written_with(encoder, ir, "topology.region-shell-order-assumed")
 }
@@ -121,7 +119,6 @@ fn a_cavity_belongs_to_the_smallest_shell_around_it() {
     ];
     let (solids, assumed) = stated_roles(&region_of(&nested)).expect("separated shells");
     assert_eq!(solids, vec![vec![1, 2], vec![3, 0]]);
-    // The first cavity also lies in the box of the outer solid.
     let assumed = assumed.expect("two boxes hold the first cavity");
     assert!(assumed.contains("in the boxes of 2 shells"), "{assumed}");
 }
@@ -191,6 +188,81 @@ fn uncertain_shells_leave_the_region_undecided() {
     }
     let reason = roles(&coarse).expect_err("within error");
     assert!(reason.contains("is within its error"), "{reason}");
+}
+
+#[test]
+fn one_uncertain_shell_around_every_cavity_is_the_outer_shell() {
+    let ids = [0, 1, 2].map(|n| ShellId::mint(format!("test:model:shell#{n}")).unwrap());
+    let point = |at: f64| Point3::new(at, at, at);
+    let cavity = |low, high| {
+        Ok(MeasuredShell {
+            positive: false,
+            min: point(low),
+            max: point(high),
+        })
+    };
+    let solid = |low, high| {
+        Ok(MeasuredShell {
+            positive: true,
+            min: point(low),
+            max: point(high),
+        })
+    };
+    let uncertain = |bounds: Option<[f64; 2]>| {
+        Err(UncertainShell {
+            reason: "a member has no volume".to_owned(),
+            bounds: bounds.map(|ends| ends.map(point)),
+        })
+    };
+    let decided = |shells: Vec<Result<MeasuredShell, UncertainShell>>| {
+        let stated = &ids[..shells.len()];
+        super::roles(stated, &stated.iter().zip(shells).collect())
+    };
+    let around = Some([0.0, 10.0]);
+    assert_eq!(
+        decided(vec![cavity(1.0, 2.0), uncertain(around), cavity(4.0, 6.0)]),
+        Ok(ShellRoles::Solids(vec![vec![
+            ids[1].clone(),
+            ids[0].clone(),
+            ids[2].clone()
+        ]]))
+    );
+    for shells in [
+        vec![cavity(1.0, 2.0), uncertain(None)],
+        vec![cavity(11.0, 12.0), uncertain(around)],
+        vec![cavity(9.0, 12.0), uncertain(around)],
+        vec![solid(1.0, 2.0), uncertain(around)],
+        vec![solid(-1.0, 20.0), uncertain(around), cavity(4.0, 6.0)],
+        vec![uncertain(around), uncertain(around), cavity(4.0, 6.0)],
+        vec![uncertain(around)],
+    ] {
+        let reason = decided(shells).expect_err("the uncertain shell has no certain role");
+        assert!(reason.contains("has no certain sign"), "{reason}");
+    }
+}
+
+#[test]
+fn an_outer_shell_with_a_face_without_a_surface_is_undecided() {
+    for open in [false, true] {
+        let mut ir = region_of(&[MAIN, CAVITY]);
+        let main = ir.geometry.regions[0].stated_shells().next().cloned();
+        let faces: Vec<_> = (0..ir.geometry.faces.len())
+            .filter(|index| Some(&ir.geometry.faces[*index].shell) == main.as_ref())
+            .collect();
+        let unread = ir.geometry.faces[faces[0]].surface.clone();
+        ir.geometry
+            .surfaces
+            .iter_mut()
+            .find(|surface| surface.id == unread)
+            .expect("the surface of the face")
+            .geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+        if open {
+            ir.geometry.faces.remove(faces[1]);
+        }
+        let reason = roles(&ir).expect_err("the outer shell has no box or is open");
+        assert!(reason.contains("has no certain sign"), "{reason}");
+        assert_eq!(reason.contains("is open"), open, "{reason}");
+    }
 }
 
 #[test]

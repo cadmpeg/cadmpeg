@@ -30,7 +30,7 @@ fn explicit_transcode_declines_present_image_without_claiming_it_is_unavailable(
     let mut fidelity = SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(&data));
     fidelity
         .insert_retained_record(
-            crate::ids::file_source_image_id(),
+            cadmpeg_f3d_native::ids::file_source_image_id(),
             RetainedSourceRecord::whole("f3d", data),
         )
         .expect("distinct retained source image");

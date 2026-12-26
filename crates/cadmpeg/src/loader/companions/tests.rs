@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_core::decode::Companions;
+use cadmpeg_core::decode::{CompanionError, Companions};
 
 use super::Directory;
 
@@ -32,8 +32,14 @@ fn a_missing_or_oversized_file_is_unavailable() {
     let directory = tempfile::tempdir().expect("directory");
     std::fs::write(directory.path().join("root.usda"), b"root").expect("root");
     let source = Directory::beside(&directory.path().join("root.usda"));
-    assert!(source.open(None, "absent.usda", 64).is_err());
-    assert!(source.open(None, "root.usda", 3).is_err());
+    assert!(matches!(
+        source.open(None, "absent.usda", 64),
+        Err(CompanionError::NotFound)
+    ));
+    assert!(matches!(
+        source.open(None, "root.usda", 3),
+        Err(CompanionError::Unread(_))
+    ));
 }
 
 #[test]
@@ -56,7 +62,7 @@ fn a_reason_names_no_folder_of_the_user() {
         .to_string_lossy()
         .into_owned();
     for reason in reasons {
-        let reason = reason.expect_err("the file is not available");
+        let reason = reason.expect_err("the file is not available").to_string();
         assert!(!reason.is_empty());
         assert!(!reason.contains(&folder), "{reason}");
     }

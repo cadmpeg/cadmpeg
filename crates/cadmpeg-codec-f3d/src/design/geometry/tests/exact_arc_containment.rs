@@ -57,8 +57,6 @@ fn quadratic_nurbs(name: &str, points: [Point2; 3], weights: Option<Vec<f64>>) -
     )
 }
 
-/// A 10 x 10 square whose top side is a rational NURBS that rises to about
-/// v = 10.86 at u = 5.
 fn nurbs_topped_square() -> Vec<SketchEntity> {
     vec![
         line("bottom", Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)),
@@ -80,7 +78,6 @@ fn sketch(profiles: &[&[SketchEntity]]) -> Sketch {
     sketch_with_loops(sketch_id(), profiles)
 }
 
-/// Resolve the region at `point` and require that no local cap skipped work.
 fn region_at(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -126,8 +123,6 @@ fn line_square(prefix: &str, low: Point2, side: f64) -> Vec<SketchEntity> {
         .collect()
 }
 
-/// Resolve the arrangement region at `point` and require that no local cap
-/// skipped work.
 fn arrangement_region_at(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -226,9 +221,6 @@ fn nurbs_bounded_profile_with_slot_hole_resolves_region_and_hole() {
     );
 }
 
-/// The arc side of the C-shaped loop is about 60 800 long, so a tube cover at
-/// the NURBS target error of the loop would need several hundred thousand
-/// tubes.
 #[test]
 fn nurbs_bounded_profile_with_large_arc_side_resolves_region_and_hole() {
     const RADIUS: f64 = 10_000.0;
@@ -257,9 +249,6 @@ fn nurbs_bounded_profile_with_large_arc_side_resolves_region_and_hole() {
     );
 }
 
-/// Each half of the rim is about 31 400 long, so covering it with tubes at
-/// the arrangement's NURBS target error of about 0.1 would take some 314 000
-/// tubes.
 #[test]
 fn arrangement_certifies_a_large_circle_around_a_nurbs_profile_exactly() {
     let rim = [circle("far-rim", Point2::new(5.0, 5.0), 10_000.0)];
@@ -272,14 +261,11 @@ fn arrangement_certifies_a_large_circle_around_a_nurbs_profile_exactly() {
     })
     .unwrap();
 
-    // The disc of the rim and the square.
     assert_eq!(faces.map(|faces| faces.len()), Some(2));
     work.finish_selection();
     assert!(work.losses().is_empty());
 }
 
-/// The square's arrangement face has no hole ring for the circle inside it,
-/// so it is not the region between them; whole profiles name the hole.
 #[test]
 fn arrangement_region_refuses_a_face_around_a_circular_hole() {
     let outline = line_square("plate", Point2::new(0.0, 0.0), 10.0);

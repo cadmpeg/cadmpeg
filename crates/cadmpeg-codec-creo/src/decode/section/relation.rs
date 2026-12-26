@@ -5,45 +5,25 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
+use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Planar, RadialMeasure};
+use cadmpeg_ir::design::stated_relation::{Place, SketchLocus, StatedRelation};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveAngle, PositiveReal};
 
 use crate::decode::sketch::axis::SectionAxis;
 
-/// A displacement no longer than this has no direction.
 const EPS_DISPLACEMENT: f64 = 1.0e-12;
 
-/// A section entity, or one end or the centre of one.
-#[derive(Debug, Clone, PartialEq)]
-pub(in crate::decode) enum SectionLocus {
-    Entity(SketchEntityId),
-    Start(SketchEntityId),
-    End(SketchEntityId),
-    Center(SketchEntityId),
-}
-
-impl SectionLocus {
-    pub(in crate::decode) const fn entity(&self) -> &SketchEntityId {
-        match self {
-            Self::Entity(entity)
-            | Self::Start(entity)
-            | Self::End(entity)
-            | Self::Center(entity) => entity,
-        }
-    }
-}
-
-/// Two distinct loci that share one section coordinate.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::decode) struct SameCoordinate {
-    first: SectionLocus,
-    second: SectionLocus,
+    first: SketchLocus,
+    second: SketchLocus,
     axis: SectionAxis,
 }
 
 impl SameCoordinate {
     pub(in crate::decode) fn try_new(
-        first: SectionLocus,
-        second: SectionLocus,
+        first: SketchLocus,
+        second: SketchLocus,
         axis: SectionAxis,
     ) -> Result<Self, &'static str> {
         if first == second {
@@ -55,52 +35,37 @@ impl SameCoordinate {
             axis,
         })
     }
-
-    pub(in crate::decode) const fn first(&self) -> &SectionLocus {
-        &self.first
-    }
-
-    pub(in crate::decode) const fn second(&self) -> &SectionLocus {
-        &self.second
-    }
-
-    pub(in crate::decode) const fn axis(&self) -> SectionAxis {
-        self.axis
-    }
 }
 
-/// Two loci whose separation a relation compares.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::decode) struct LocusPair {
-    pub(in crate::decode) first: SectionLocus,
-    pub(in crate::decode) second: SectionLocus,
+    pub(in crate::decode) first: SketchLocus,
+    pub(in crate::decode) second: SketchLocus,
 }
 
-/// What a relation row states. A length is in the file's unit until
-/// [`SectionRelation::read`] converts it.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::decode) enum SectionRelationKind {
     CoincidentLoci {
-        loci: [SectionLocus; 2],
+        loci: [SketchLocus; 2],
     },
     SameCoordinate {
         relation: SameCoordinate,
     },
     PointOnObject {
-        point: SectionLocus,
+        point: SketchLocus,
         entity: SketchEntityId,
     },
     Midpoint {
-        point: SectionLocus,
+        point: SketchLocus,
         entity: SketchEntityId,
     },
     PointCoordinateValues {
-        point: SectionLocus,
+        point: SketchLocus,
         values: [Length; 2],
     },
     MidpointCoordinate {
-        first: SectionLocus,
-        second: SectionLocus,
+        first: SketchLocus,
+        second: SketchLocus,
         axis: SectionAxis,
         value: Length,
     },
@@ -117,14 +82,14 @@ pub(in crate::decode) enum SectionRelationKind {
         second: SketchEntityId,
     },
     Symmetric {
-        first: SectionLocus,
-        second: SectionLocus,
+        first: SketchLocus,
+        second: SketchLocus,
         axis: SketchEntityId,
     },
     PointSymmetric {
-        first: SectionLocus,
-        second: SectionLocus,
-        center: SectionLocus,
+        first: SketchLocus,
+        second: SketchLocus,
+        center: SketchLocus,
     },
     Horizontal {
         entity: SketchEntityId,
@@ -145,8 +110,8 @@ pub(in crate::decode) enum SectionRelationKind {
         second: SketchEntityId,
     },
     TangentLoci {
-        first: SectionLocus,
-        second: SectionLocus,
+        first: SketchLocus,
+        second: SketchLocus,
     },
     Equal {
         first: SketchEntityId,
@@ -164,21 +129,20 @@ pub(in crate::decode) enum SectionRelationKind {
         parameter: ParameterId,
     },
     DistanceLoci {
-        first: SectionLocus,
-        second: SectionLocus,
+        first: SketchLocus,
+        second: SketchLocus,
         parameter: ParameterId,
     },
     DistanceLociValue {
-        first: SectionLocus,
-        second: SectionLocus,
+        first: SketchLocus,
+        second: SketchLocus,
         distance: Length,
         parameter: Option<ParameterId>,
     },
     PolarDistance {
-        first: SectionLocus,
-        second: SectionLocus,
+        first: SketchLocus,
+        second: SketchLocus,
         distance: Length,
-        /// Absent when the displacement has no direction.
         angle: Option<Angle>,
         distance_parameter: Option<ParameterId>,
     },
@@ -197,13 +161,13 @@ pub(in crate::decode) enum SectionRelationKind {
         second: LocusPair,
     },
     HorizontalDistance {
-        first: SectionLocus,
-        second: SectionLocus,
+        first: SketchLocus,
+        second: SketchLocus,
         parameter: ParameterId,
     },
     VerticalDistance {
-        first: SectionLocus,
-        second: SectionLocus,
+        first: SketchLocus,
+        second: SketchLocus,
         parameter: ParameterId,
     },
     Angle {
@@ -219,18 +183,15 @@ pub(in crate::decode) enum SectionRelationKind {
         entity: SketchEntityId,
         parameter: ParameterId,
     },
-    /// A row the decoder frames and does not read as a relation.
     Native {
         native_kind: NonBlankString,
         entities: Vec<SketchEntityId>,
         parameter: Option<ParameterId>,
-        /// Whether the row stores an index of a record it relates.
         indexed: bool,
     },
 }
 
 impl SectionRelationKind {
-    /// Whether the operands and values state the relation.
     pub(in crate::decode) fn is_stated(&self) -> bool {
         match self {
             Self::ProjectedCopy { source, result } => source != result,
@@ -250,95 +211,166 @@ impl SectionRelationKind {
         }
     }
 
-    /// The loci the relation holds between.
-    pub(in crate::decode) fn loci(&self) -> Vec<&SectionLocus> {
+    pub(in crate::decode) fn stated(&self) -> (&str, StatedRelation<'_, Planar>) {
+        use StatedRelation as Stated;
+        fn pair<'a>(
+            first: &'a SketchEntityId,
+            second: &'a SketchEntityId,
+        ) -> [Place<'a, SketchEntityId>; 2] {
+            [(first, None), (second, None)]
+        }
+        fn distance(
+            between: [Place<'_, SketchEntityId>; 2],
+            along: DistanceAxis<Planar>,
+        ) -> StatedRelation<'_, Planar> {
+            StatedRelation::Distance {
+                between,
+                along,
+                doubled: false,
+                signed: false,
+            }
+        }
         match self {
-            Self::CoincidentLoci { loci } => loci.iter().collect(),
-            Self::SameCoordinate { relation } => vec![&relation.first, &relation.second],
-            Self::PointOnObject { point, .. }
-            | Self::Midpoint { point, .. }
-            | Self::PointCoordinateValues { point, .. } => vec![point],
-            Self::MidpointCoordinate { first, second, .. }
-            | Self::Symmetric { first, second, .. }
-            | Self::TangentLoci { first, second }
-            | Self::DistanceLoci { first, second, .. }
-            | Self::DistanceLociValue { first, second, .. }
-            | Self::PolarDistance { first, second, .. }
-            | Self::HorizontalDistance { first, second, .. }
-            | Self::VerticalDistance { first, second, .. } => vec![first, second],
+            Self::CoincidentLoci { loci } => (
+                "coincident_loci",
+                Stated::Coincident(loci.iter().map(SketchLocus::place).collect()),
+            ),
+            Self::SameCoordinate { relation } => {
+                let (first, second) = (relation.first.place(), Some(relation.second.place()));
+                (
+                    "same_coordinate",
+                    match relation.axis {
+                        SectionAxis::U => Stated::Vertical(first, second),
+                        SectionAxis::V => Stated::Horizontal(first, second),
+                    },
+                )
+            }
+            Self::PointOnObject { point, entity } => (
+                "point_on_object",
+                Stated::Coincident(vec![point.place(), (entity, None)]),
+            ),
+            Self::Midpoint { point, entity: of } => (
+                "midpoint",
+                Stated::Midpoint {
+                    point: point.place(),
+                    of,
+                },
+            ),
+            Self::PointCoordinateValues { point, .. } => (
+                "point_coordinate_values",
+                Stated::Other(vec![point.place()]),
+            ),
+            Self::MidpointCoordinate { first, second, .. } => (
+                "midpoint_coordinate",
+                Stated::Other(vec![first.place(), second.place()]),
+            ),
+            Self::ProjectedCopy { source, result } => (
+                "projected_copy",
+                Stated::Other(pair(source, result).to_vec()),
+            ),
+            Self::Concentric { first, second } => {
+                ("concentric", Stated::Concentric(pair(first, second)))
+            }
+            Self::Collinear { first, second } => {
+                ("collinear", Stated::Collinear(pair(first, second)))
+            }
+            Self::Symmetric {
+                first,
+                second,
+                axis,
+            } => (
+                "symmetric",
+                Stated::Symmetric {
+                    members: [first.place(), second.place()],
+                    about: (axis, None),
+                },
+            ),
             Self::PointSymmetric {
                 first,
                 second,
                 center,
-            } => vec![first, second, center],
-            Self::EqualDistance { first, second } => {
-                vec![&first.first, &first.second, &second.first, &second.second]
+            } => (
+                "point_symmetric",
+                Stated::Symmetric {
+                    members: [first.place(), second.place()],
+                    about: center.place(),
+                },
+            ),
+            Self::Horizontal { entity } => ("horizontal", Stated::Horizontal((entity, None), None)),
+            Self::Vertical { entity } => ("vertical", Stated::Vertical((entity, None), None)),
+            Self::Parallel { first, second } => ("parallel", Stated::Parallel(pair(first, second))),
+            Self::Perpendicular { first, second } => {
+                ("perpendicular", Stated::Perpendicular(pair(first, second)))
             }
-            Self::ProjectedCopy { .. }
-            | Self::Concentric { .. }
-            | Self::Collinear { .. }
-            | Self::Horizontal { .. }
-            | Self::Vertical { .. }
-            | Self::Parallel { .. }
-            | Self::Perpendicular { .. }
-            | Self::Tangent { .. }
-            | Self::Equal { .. }
-            | Self::Fixed { .. }
-            | Self::ArcAngle { .. }
-            | Self::Distance { .. }
-            | Self::AngleDifference { .. }
-            | Self::ScalarEquality { .. }
-            | Self::Angle { .. }
-            | Self::Radius { .. }
-            | Self::Diameter { .. }
-            | Self::Native { .. } => Vec::new(),
+            Self::Tangent { first, second } => ("tangent", Stated::Tangent(pair(first, second))),
+            Self::TangentLoci { first, second } => (
+                "tangent_loci",
+                Stated::Tangent([first.place(), second.place()]),
+            ),
+            Self::Equal { first, second } => ("equal", Stated::Equal(pair(first, second))),
+            Self::Fixed { entity } => ("fixed", Stated::Fixed((entity, None))),
+            Self::ArcAngle { entity, .. } => ("arc_angle", Stated::Sweep(entity)),
+            Self::Distance { entities, .. } => (
+                "distance",
+                match entities.as_slice() {
+                    [first, second] => distance(pair(first, second), DistanceAxis::Aligned),
+                    entities => Stated::Other(entities.iter().map(|id| (id, None)).collect()),
+                },
+            ),
+            Self::DistanceLoci { first, second, .. } => (
+                "distance_loci",
+                distance([first.place(), second.place()], DistanceAxis::Aligned),
+            ),
+            Self::DistanceLociValue { first, second, .. } => (
+                "distance_loci_value",
+                distance([first.place(), second.place()], DistanceAxis::Aligned),
+            ),
+            Self::PolarDistance { first, second, .. } => (
+                "polar_distance",
+                Stated::Other(vec![first.place(), second.place()]),
+            ),
+            Self::AngleDifference { .. } => ("angle_difference", Stated::Other(Vec::new())),
+            Self::ScalarEquality { .. } => ("scalar_equality", Stated::Other(Vec::new())),
+            Self::EqualDistance { first, second } => (
+                "equal_distance",
+                Stated::EqualDistance(
+                    [first, second].map(|pair| [pair.first.place(), pair.second.place()]),
+                ),
+            ),
+            Self::HorizontalDistance { first, second, .. } => (
+                "horizontal_distance",
+                distance([first.place(), second.place()], DistanceAxis::Horizontal),
+            ),
+            Self::VerticalDistance { first, second, .. } => (
+                "vertical_distance",
+                distance([first.place(), second.place()], DistanceAxis::Vertical),
+            ),
+            Self::Angle { first, second, .. } => ("angle", Stated::Angle(pair(first, second))),
+            Self::Radius { entity, .. } => (
+                "radius",
+                Stated::Radial {
+                    of: vec![entity],
+                    measure: RadialMeasure::Radius,
+                },
+            ),
+            Self::Diameter { entity, .. } => (
+                "diameter",
+                Stated::Radial {
+                    of: vec![entity],
+                    measure: RadialMeasure::Diameter,
+                },
+            ),
+            Self::Native {
+                native_kind,
+                entities,
+                ..
+            } => (
+                native_kind.as_str(),
+                Stated::Other(entities.iter().map(|id| (id, None)).collect()),
+            ),
         }
     }
 
-    /// The whole entities the relation holds between.
-    pub(in crate::decode) fn entities(&self) -> Vec<&SketchEntityId> {
-        match self {
-            Self::PointOnObject { entity, .. }
-            | Self::Midpoint { entity, .. }
-            | Self::Symmetric { axis: entity, .. }
-            | Self::Horizontal { entity }
-            | Self::Vertical { entity }
-            | Self::Fixed { entity }
-            | Self::ArcAngle { entity, .. }
-            | Self::Radius { entity, .. }
-            | Self::Diameter { entity, .. } => vec![entity],
-            Self::ProjectedCopy {
-                source: first,
-                result: second,
-            }
-            | Self::Concentric { first, second }
-            | Self::Collinear { first, second }
-            | Self::Parallel { first, second }
-            | Self::Perpendicular { first, second }
-            | Self::Tangent { first, second }
-            | Self::Equal { first, second }
-            | Self::Angle { first, second, .. } => vec![first, second],
-            Self::Distance { entities, .. } | Self::Native { entities, .. } => {
-                entities.iter().collect()
-            }
-            Self::CoincidentLoci { .. }
-            | Self::SameCoordinate { .. }
-            | Self::PointCoordinateValues { .. }
-            | Self::MidpointCoordinate { .. }
-            | Self::PointSymmetric { .. }
-            | Self::TangentLoci { .. }
-            | Self::DistanceLoci { .. }
-            | Self::DistanceLociValue { .. }
-            | Self::PolarDistance { .. }
-            | Self::AngleDifference { .. }
-            | Self::ScalarEquality { .. }
-            | Self::EqualDistance { .. }
-            | Self::HorizontalDistance { .. }
-            | Self::VerticalDistance { .. } => Vec::new(),
-        }
-    }
-
-    /// The parameter without which the relation states no value.
     pub(in crate::decode) const fn required_parameter(&self) -> Option<&ParameterId> {
         match self {
             Self::Distance { parameter, .. }
@@ -352,7 +384,18 @@ impl SectionRelationKind {
         }
     }
 
-    /// The parameter slot of a relation that stands without it.
+    pub(in crate::decode) const fn parameter(&self) -> Option<&ParameterId> {
+        match self {
+            Self::DistanceLociValue { parameter, .. }
+            | Self::PolarDistance {
+                distance_parameter: parameter,
+                ..
+            }
+            | Self::Native { parameter, .. } => parameter.as_ref(),
+            _ => self.required_parameter(),
+        }
+    }
+
     pub(in crate::decode) const fn optional_parameter(
         &mut self,
     ) -> Option<&mut Option<ParameterId>> {
@@ -385,17 +428,14 @@ impl SectionRelationKind {
     }
 }
 
-/// One relation of a section.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::decode) struct SectionRelation {
     pub(in crate::decode) id: SketchConstraintId,
     pub(in crate::decode) kind: SectionRelationKind,
-    /// The state the solver row stores; absent where the row stores none.
     pub(in crate::decode) active: Option<bool>,
 }
 
 impl SectionRelation {
-    /// The relation, where its operands and values state one.
     pub(in crate::decode) fn new(
         id: SketchConstraintId,
         kind: SectionRelationKind,
@@ -404,7 +444,6 @@ impl SectionRelation {
         kind.is_stated().then_some(Self { id, kind, active })
     }
 
-    /// The relation with its lengths in millimetres.
     pub(in crate::decode) fn read(
         mut stored: Self,
         length_scale_mm: Option<PositiveReal>,
@@ -418,10 +457,11 @@ impl SectionRelation {
 
 #[cfg(test)]
 mod tests {
-    use super::{LocusPair, SectionLocus, SectionRelation, SectionRelationKind};
+    use super::{SectionRelation, SectionRelationKind, SketchLocus};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
     use cadmpeg_ir::scalar::{Angle, Length, PositiveReal};
+    use cadmpeg_test_support::ids::mint;
 
     fn entity(index: u32) -> SketchEntityId {
         SketchEntityId::mint(format!("creo:test:sketch_entity#{index}")).expect("identity grammar")
@@ -433,7 +473,7 @@ mod tests {
 
     fn relation(kind: SectionRelationKind) -> Option<SectionRelation> {
         SectionRelation::new(
-            SketchConstraintId::mint("creo:test:sketch_constraint#1").expect("identity grammar"),
+            mint::<SketchConstraintId>("creo:test:sketch_constraint#1"),
             kind,
             None,
         )
@@ -441,8 +481,8 @@ mod tests {
 
     fn distance(value: f64) -> SectionRelationKind {
         SectionRelationKind::DistanceLociValue {
-            first: SectionLocus::Start(entity(1)),
-            second: SectionLocus::End(entity(1)),
+            first: SketchLocus::Start(entity(1)),
+            second: SketchLocus::End(entity(1)),
             distance: length(value),
             parameter: None,
         }
@@ -476,8 +516,8 @@ mod tests {
     #[test]
     fn a_kind_without_its_operands_or_value_states_no_relation() {
         let polar = |distance, angle: Option<f64>| SectionRelationKind::PolarDistance {
-            first: SectionLocus::Start(entity(1)),
-            second: SectionLocus::Start(entity(2)),
+            first: SketchLocus::Start(entity(1)),
+            second: SketchLocus::Start(entity(2)),
             distance: length(distance),
             angle: angle.map(|angle| Angle::new(angle).expect("finite angle")),
             distance_parameter: None,
@@ -496,24 +536,5 @@ mod tests {
             result: entity(1),
         })
         .is_none());
-    }
-
-    #[test]
-    fn an_equal_distance_holds_between_four_loci() {
-        let pair = |first, second| LocusPair {
-            first: SectionLocus::Entity(entity(first)),
-            second: SectionLocus::Entity(entity(second)),
-        };
-        let kind = SectionRelationKind::EqualDistance {
-            first: pair(1, 2),
-            second: pair(3, 4),
-        };
-        assert_eq!(
-            kind.loci(),
-            [1, 2, 3, 4]
-                .map(|index| SectionLocus::Entity(entity(index)))
-                .iter()
-                .collect::<Vec<_>>()
-        );
     }
 }

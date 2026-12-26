@@ -4,27 +4,21 @@
 //! open item EV-19): byte runs, `CString` values, the unit names and
 //! `moLengthUserUnits_c` objects, in stream order.
 
-/// One element of the detailing settings.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Detail {
     /// A byte run whose fields `sldprt.md` does not lay out (EV-19); written
     /// as zero bytes. Native parts hold values in most of these runs.
     Run(usize),
-    /// A `CString`.
     Text(&'static str),
     /// The unit names: a u32 count and that many `CString` values.
     UnitNames(&'static [&'static str]),
-    /// A `moLengthUserUnits_c` object with a null dual unit, followed in
-    /// place by a unit's base form and a u16.
     LengthUnit,
 }
 
 use Detail::{LengthUnit, Run, Text, UnitNames};
 
-/// The unit names of the detailing settings.
 const UNIT_NAMES: [&str; 10] = ["m", "mm", "cm", "km", "um", "μm", "nm", "s", "Hz", "Pa"];
 
-/// The count and the total length of the template's non-empty byte runs.
 pub(super) fn zero_runs() -> (usize, usize) {
     DETAILING_14000
         .iter()

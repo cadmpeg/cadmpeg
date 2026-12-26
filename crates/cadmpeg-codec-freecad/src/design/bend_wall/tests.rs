@@ -25,6 +25,8 @@ fn wall(degrees: f64, datum: HeightDatum, position: BendPosition) -> ReadWall {
         relief: None,
         k_factor: None,
         corner: None,
+        unfold: false,
+        flat: None,
     }
 }
 
@@ -95,22 +97,45 @@ fn a_bend_that_takes_the_whole_length_has_no_section() {
     assert!(section(&short, 2.0).is_none());
 }
 
+fn feature_id(name: &str) -> FeatureId {
+    FeatureId::mint(format!("fcstd:design:feature#{name}")).expect("feature id")
+}
+
+fn read_feature(name: &str, operation: ReadOperation) -> ReadFeature {
+    ReadFeature {
+        id: feature_id(name),
+        object: name.to_owned(),
+        kind: String::new(),
+        name: None,
+        ordinal: 0,
+        suppressed: None,
+        refine: None,
+        fuzzy: None,
+        operation,
+        state: BTreeMap::new(),
+        outputs: Vec::new(),
+        dependencies: Vec::new(),
+    }
+}
+
 #[test]
-fn a_gap_is_at_the_start_of_the_edge_unless_the_shape_says_otherwise() {
-    let mut gaps = Gaps {
-        gap1: NonNegativeLength::new(30.0).expect("gap"),
-        gap2: NonNegativeLength::new(20.0).expect("gap"),
-        swapped: false,
+fn a_member_starts_from_the_last_member_that_can_change_the_body() {
+    let features = [
+        read_feature("Plate", ReadOperation::Stored),
+        read_feature("Wall", ReadOperation::Native(BTreeMap::new())),
+        read_feature("Table", ReadOperation::Spreadsheet),
+        read_feature("Fold", ReadOperation::Stored),
+    ];
+    let body = ReadBody {
+        children: ["Plate", "Wall", "Table", "Unread", "Fold"]
+            .map(feature_id)
+            .to_vec(),
+        tip: Some(feature_id("Fold")),
     };
-    assert!(gaps
-        .at_ends()
-        .iter()
-        .zip([30.0, 20.0])
-        .all(|(value, expected)| (value - expected).abs() < EPS));
-    gaps.swapped = true;
-    assert!(gaps
-        .at_ends()
-        .iter()
-        .zip([20.0, 30.0])
-        .all(|(value, expected)| (value - expected).abs() < EPS));
+    let found = entering(&[body], &features);
+    let of = |name: &str| found.get(&feature_id(name)).map(String::as_str);
+    assert_eq!(of("Plate"), None);
+    assert_eq!(of("Wall"), Some("Plate"));
+    assert_eq!(of("Table"), Some("Wall"));
+    assert_eq!(of("Fold"), Some("Wall"));
 }

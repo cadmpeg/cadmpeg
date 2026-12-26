@@ -17,31 +17,20 @@ use crate::xt::node_kind::NodeKind;
 use crate::xt::project::ordered_curve_candidates;
 use crate::xt::record::FixedLayout;
 
-/// One resolved coedge-local 3D curve.
 pub(crate) struct CoedgeCurveFact {
-    /// FIN-carried identity of the owning coedge.
     pub(crate) fin_xmt: u32,
-    /// Neutral curve carrier.
     pub(crate) curve: CurveId,
-    /// Solved curve geometry, used when the shared projection emitted no carrier.
     pub(crate) geometry: CurveGeometry,
-    /// Ordered parameter interval on the carrier.
     pub(crate) parameters: [f64; 2],
 }
 
-/// The coedge-local 3D curves one transmit stream states.
 pub(crate) struct StreamCoedgeCurves {
-    /// Global ordinal of the stream.
     pub(crate) ordinal: usize,
-    /// Resolved local curves.
     pub(crate) facts: Vec<CoedgeCurveFact>,
-    /// Local curve references with no resolvable carrier or interval.
     pub(crate) unresolved: usize,
-    /// Surface curves with no serialized parameter-space carrier.
     pub(crate) unserialized_pcurves: usize,
 }
 
-/// Resolves the FIN-carried coedge-local 3D curves of one transmit stream.
 pub(crate) fn stream_coedge_curves(
     parsed: &ParsedStreams<'_>,
     index: usize,
@@ -103,14 +92,10 @@ pub(crate) fn stream_coedge_curves(
                 (basis, parameters, is_curve)
             }
             None => {
-                // A direct 3D curve reference keeps no local interval; the
-                // shared projection already states it as the edge carrier.
                 continue;
             }
         };
         if !trimmed_basis_is_curve {
-            // A trimmed surface curve states a pcurve, which the shared
-            // projection reads.
             continue;
         }
         let Some((id, geometry)) = curves.get(&basis) else {
@@ -136,14 +121,6 @@ pub(crate) fn stream_coedge_curves(
     })
 }
 
-/// Attaches resolved coedge-local 3D curves to their neutral coedges.
-///
-/// The loss facts keep stream order, and within one stream the two counts
-/// precede the per-FIN facts.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when a coedge identity cannot be minted.
 pub(crate) fn attach_coedge_curves(
     ir: &mut CadIr,
     profiles: XtProfiles<'_>,

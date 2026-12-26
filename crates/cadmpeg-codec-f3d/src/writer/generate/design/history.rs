@@ -15,29 +15,15 @@ use crate::writer::generate::native_bytes::{
     native_i64, native_ident, native_ref, native_subident,
 };
 
-/// The identity of the root `delta_state`.
 pub(super) const ROOT_STATE: u32 = 2;
-/// The identity of the head `delta_state`, the state the Base Feature
-/// commits.
 pub(super) const HEAD_STATE: u32 = 3;
-/// The null history-state identity of an item tail.
 pub(super) const NULL_STATE: u32 = u32::MAX;
 /// The preamble's `history_entry_count`: `1`, the least value the field
 /// stores. asm-open-items.md HS-02 leaves open what it counts.
 const HISTORY_ENTRY_COUNT: i64 = 1;
-/// The flags word of a snapshot stream: no history partition, save-format
-/// revision 1.
 const SNAPSHOT_FLAGS: u64 = 2;
-/// The `scale` word of a snapshot stream.
 const SNAPSHOT_SCALE: f64 = 10.0;
 
-/// `smbh`, written with no history, with the insertion history in place of
-/// its empty history tail. `states` holds, for each state after the root
-/// state in state order, the position of the state's result body among the
-/// `body` records of `smbh`; with at most one entry, one state inserts every
-/// slot. Returns the stream and the notes of the values the specification
-/// does not state: the preamble's `history_entry_count`, and the state of
-/// each record that no result body reaches.
 pub(in crate::writer::generate) fn with_insertion_history(
     smbh: &[u8],
     states: &[usize],
@@ -120,8 +106,6 @@ pub(in crate::writer::generate) fn with_insertion_history(
     Ok((bytes, notes))
 }
 
-/// The states from `root` to `head` in node order: the head, the root, the
-/// state before the head, the state after the root, and so on.
 fn node_order(root: i64, head: i64) -> Vec<i64> {
     let (mut low, mut high) = (root, head);
     let mut order = Vec::new();
@@ -136,12 +120,6 @@ fn node_order(root: i64, head: i64) -> Vec<i64> {
     order
 }
 
-/// The slots each state after the root state inserts, in state order and
-/// ascending: every slot but `0` in one state where `states` holds at most
-/// one body, else in state `k` the slots that the `body` record `states[k]`
-/// of `records` reaches by its references and no earlier state's body
-/// reaches, and the slots no body reaches in the first state. Also returns
-/// the slots no body reaches.
 fn boards(records: &[Record], states: &[usize]) -> Result<(Vec<Vec<i64>>, Vec<usize>), CodecError> {
     let slots = records.len();
     let slot = |index: usize| {
@@ -170,7 +148,6 @@ fn boards(records: &[Record], states: &[usize]) -> Result<(Vec<Vec<i64>>, Vec<us
             start.ok_or_else(|| CodecError::malformed(format_args!("no ASM body {body}")))?;
         let mut stack = vec![start];
         while let Some(index) = stack.pop() {
-            // A record that an earlier body reaches is in that body's state.
             if owner.get(index).copied().flatten().is_some() {
                 continue;
             }
@@ -219,8 +196,6 @@ pub(in crate::writer::generate) fn snapshot(stream: &[u8]) -> Result<Vec<u8>, Co
     with_header(&bytes, SNAPSHOT_FLAGS, SNAPSHOT_SCALE)
 }
 
-/// The solved-model records of `stream`, a B-rep stream written with no
-/// history: the stream without its empty history tail.
 fn model_part(stream: &[u8]) -> Result<&[u8], CodecError> {
     let mut empty_tail = Vec::new();
     native_ident(&mut empty_tail, "delta_state")?;
@@ -245,7 +220,6 @@ fn delta_state(bytes: &mut Vec<u8>, state: i64, links: [i64; 3]) -> Result<(), C
     Ok(())
 }
 
-/// The bulletin-board chain terminator and the `04 0 11` separator.
 fn end_state(bytes: &mut Vec<u8>) {
     native_i64(bytes, 0);
     native_i64(bytes, 0);

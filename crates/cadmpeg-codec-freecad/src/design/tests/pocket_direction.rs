@@ -10,10 +10,6 @@ use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
-/// A Pad sweeps along the sketch normal and a Pocket against it, each reversed
-/// by `Reversed`. A symmetric extent has no direction to flip, a custom
-/// `Direction` is used as stored, and a `ReferenceAxis` direction is stored
-/// already negated for a Pocket.
 #[test]
 fn pocket_sweeps_against_the_sketch_normal() {
     let extent = |kind: &str, properties: &str| {
@@ -80,7 +76,6 @@ fn pocket_sweeps_against_the_sketch_normal() {
     };
     let reversed = prop("Reversed", "PropertyBool", r#"Bool value="true""#);
 
-    // Blind length.
     assert_eq!(extent("PartDesign::Pad", &type_prop(0)).0, 1.0);
     assert_eq!(extent("PartDesign::Pocket", &type_prop(0)).0, -1.0);
     assert_eq!(
@@ -91,7 +86,6 @@ fn pocket_sweeps_against_the_sketch_normal() {
         extent("PartDesign::Pocket", &format!("{}{reversed}", type_prop(0))).0,
         1.0
     );
-    // Through all, up to first, up to face.
     for termination in [1, 2, 3] {
         let (z, _) = extent(
             "PartDesign::Pocket",
@@ -103,7 +97,6 @@ fn pocket_sweeps_against_the_sketch_normal() {
         );
         assert_eq!(z, -1.0, "Pocket termination {termination}");
     }
-    // Two lengths: the second length runs opposite the first, so both flip.
     let (z, two) = extent(
         "PartDesign::Pocket",
         &format!("{}{}", side_prop(1), type_prop(0)),
@@ -112,11 +105,9 @@ fn pocket_sweeps_against_the_sketch_normal() {
     assert!(
         matches!(two, Some(Span::Between { start, end }) if matches!(*start, Limit::Amount(_)) && matches!(*end, Limit::Amount(_)))
     );
-    // Symmetric: no direction to flip.
     let symmetric = format!("{}{}", side_prop(2), type_prop(0));
     assert_eq!(extent("PartDesign::Pocket", &symmetric).0, 1.0);
     assert_eq!(extent("PartDesign::Pad", &symmetric).0, 1.0);
-    // Custom direction is used as stored.
     let custom = format!(
         "{}{}{}",
         type_prop(0),

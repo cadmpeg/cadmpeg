@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
-/// The stale mark edits the stored text of a document whose external subset
-/// declares an entity the text references.
 #[test]
 fn the_stale_mark_keeps_the_text_of_a_document_with_an_unread_external_subset() {
     let source = r#"<!DOCTYPE swSolidWorks SYSTEM 'sw.dtd'><swSolidWorks><swModel swNote="&units;"/><swConfiguration swName="A" swConfigurationNeedsUpdate="NO"/><swConfiguration swName="B" swID="1"/></swSolidWorks>"#;
@@ -30,17 +29,18 @@ fn stale_current_state_marks_active_configuration() {
 
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.design.scopes.push(DesignScope {
-        definition: cadmpeg_ir::ids::ProductDefinitionId::mint("test:model:product-definition#one")
-            .unwrap(),
+        definition: mint::<cadmpeg_ir::ids::ProductDefinitionId>(
+            "test:model:product-definition#one",
+        ),
         roots: Vec::new(),
         active_configuration: None,
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
         unproduced: BTreeSet::new(),
         current: vec![CurrentState {
-            at: Position::After(Member::Feature(
-                cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#one").unwrap(),
-            )),
+            at: Position::After(Member::Feature(mint::<cadmpeg_ir::design::ids::FeatureId>(
+                "test:design:feature#one",
+            ))),
             bodies: Vec::new(),
             poses: BTreeMap::new(),
             status: EvaluationStatus::Stale,

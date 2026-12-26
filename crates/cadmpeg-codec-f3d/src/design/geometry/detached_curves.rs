@@ -8,9 +8,6 @@ use super::{
 use crate::design::sketches::SketchEntity;
 use cadmpeg_ir::design::regions::EPS_CUT_MM;
 
-/// Whether each of `curves`, which are not construction geometry, meets none
-/// of the others. A curve on the same line or circle does not count as met.
-/// `None` when an intersection is unreadable or the budget of `work` ends.
 pub(crate) fn detached_curves(
     curves: &[&SketchEntity],
     tolerance: f64,

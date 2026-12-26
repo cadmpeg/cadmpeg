@@ -6,19 +6,22 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, ResourceLimits};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
+use super::state_view::StateResolutionError;
 use super::{malformed, EditError};
-use crate::design::evaluation::{CurrentState, Evaluation, StateBase, StateContent, StateDelta};
+use crate::design::evaluation::{CurrentState, StateBase, StateDelta};
 use crate::design::ids::EvaluationId;
 use crate::design::names::NameEntry;
 use crate::design::refs::{EntityRef, Position, RecordRef};
 use crate::design::selection::OccurrencePath;
 use crate::document::Topology;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::index::identities::FastBuildHasher;
+use crate::index::identities::{FastBuildHasher, FlatStrMap};
 use crate::schema::{ArenaRecord, EntitySchema};
+use crate::topology::body_reach::select_where;
 use crate::transform::Transform;
 use crate::CadIr;
 
@@ -38,7 +41,6 @@ macro_rules! topology_arenas {
     };
 }
 
-/// A reference to each record of a topology.
 pub(crate) fn record_refs(topology: &Topology) -> Vec<RecordRef> {
     let mut found = Vec::new();
     macro_rules! refer {
@@ -50,7 +52,6 @@ pub(crate) fn record_refs(topology: &Topology) -> Vec<RecordRef> {
     found
 }
 
-/// Every record id of a topology.
 pub(crate) fn ids(topology: &Topology) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     macro_rules! collect {
@@ -62,24 +63,8 @@ pub(crate) fn ids(topology: &Topology) -> BTreeSet<String> {
     found
 }
 
-/// The records of a topology whose ids `keep` holds.
 pub(crate) fn select(topology: &Topology, keep: &BTreeSet<String>) -> Topology {
     select_where(topology, |id| keep.contains(id))
-}
-
-/// The records of a topology whose ids `keep` accepts.
-fn select_where(topology: &Topology, keep: impl Fn(&str) -> bool) -> Topology {
-    let mut selected = Topology::default();
-    macro_rules! copy {
-        ($($field:ident $arm:ident),*) => {
-            $(selected.$field = topology.$field.iter()
-                .filter(|record| keep(record.record_identity()))
-                .cloned()
-                .collect();)*
-        };
-    }
-    topology_arenas!(copy);
-    selected
 }
 
 /// The records of `state` that `base` does not hold with equal content, and a
@@ -147,11 +132,6 @@ pub(crate) fn difference(state: &Topology, base: &Topology) -> (Topology, Vec<Re
     (records, removed)
 }
 
-/// The records of `state` that `base` does not hold with equal content, in
-/// `state`'s order; appends to `removed` a reference to each record of `base`
-/// whose id `state` does not hold, in `base`'s order. Arenas whose ids
-/// strictly ascend, as a held state's do, are walked together; others are
-/// looked up by id, where the last record of an id in `base` is the one held.
 fn differ_arena<T: ArenaRecord + PartialEq + Clone>(
     state: &[T],
     base: &[T],
@@ -196,7 +176,6 @@ fn differ_arena<T: ArenaRecord + PartialEq + Clone>(
         .collect()
 }
 
-/// Removes the records whose ids `drop` holds.
 pub(super) fn remove(topology: &mut Topology, drop: &BTreeSet<String>) {
     if drop.is_empty() {
         return;
@@ -209,7 +188,6 @@ pub(super) fn remove(topology: &mut Topology, drop: &BTreeSet<String>) {
     topology_arenas!(retain);
 }
 
-/// Inserts each record of `records`, or replaces the record of the same id.
 pub(crate) fn upsert(topology: &mut Topology, records: Topology) {
     macro_rules! merge {
         ($($field:ident $arm:ident),*) => {
@@ -234,10 +212,6 @@ pub(crate) fn upsert(topology: &mut Topology, records: Topology) {
     topology_arenas!(merge);
 }
 
-/// The ids of the records the bodies reach: each body, the records whose
-/// parent pointer names a reached record (a region's body, a shell's region,
-/// a face's shell, a loop's face, a coedge's loop), and every record a
-/// reached record names in any other field.
 pub(crate) fn reached(
     topology: &Topology,
     bodies: &[BodyId],
@@ -298,25 +272,20 @@ reaching!(
     crate::geometry::ProceduralCurve,
 );
 
-/// One record of the reach graph.
 struct Indexed<'t> {
     record: &'t (dyn Reaching + Sync),
     parent: Option<&'t str>,
 }
 
-/// The identities of one topology and the children of each record: what every
-/// reach walk of that topology reads, whichever bodies it starts from.
 struct ReachGraph<'t> {
-    slots: HashMap<&'t str, u32, FastBuildHasher>,
+    slots: FlatStrMap<'t, u32>,
     indexed: Vec<Indexed<'t>>,
     ids: Vec<&'t str>,
     record_slots: Vec<u32>,
-    /// The (record, named record) pairs that a replaced parent pointer names.
     replaced: HashSet<(u32, u32), FastBuildHasher>,
     head: Vec<u32>,
     next: Vec<u32>,
     child_slots: Vec<u32>,
-    /// Number of identity hashes performed while indexing.
     hashed: usize,
 }
 
@@ -349,11 +318,11 @@ impl<'t> ExtentIndex<'t> {
     /// Returns [`EditError`] where the references of a reached record cannot
     /// be read.
     pub fn records(&self, bodies: &[BodyId]) -> Result<Topology, EditError> {
-        if bodies.is_empty() || self.graph.slots.is_empty() {
+        if bodies.is_empty() || self.graph.slots.len() == 0 {
             return Ok(Topology::default());
         }
         let walked = self.graph.walk(bodies)?;
-        if walked.reached_count == self.graph.indexed.len() {
+        if walked.reached.len() == self.graph.indexed.len() {
             return Ok(self.topology.clone());
         }
         Ok(select_records(
@@ -362,34 +331,68 @@ impl<'t> ExtentIndex<'t> {
             &walked.visited,
         ))
     }
+
+    /// The id of each record that `bodies` reach, once, in no stated order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError`] where the references of a reached record cannot
+    /// be read.
+    pub fn ids<'b>(
+        &self,
+        bodies: impl IntoIterator<Item = &'b BodyId>,
+    ) -> Result<Vec<&'t str>, EditError> {
+        self.graph
+            .walk(bodies)?
+            .reached
+            .into_iter()
+            .map(|slot| {
+                let slot =
+                    usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
+                Ok(self.graph.ids[slot])
+            })
+            .collect()
+    }
 }
 
-/// The records one walk of a [`ReachGraph`] reached.
+impl Topology {
+    /// [`ExtentIndex::records`] of `bodies`, moved out of the topology.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError`] where the topology cannot be indexed, or the
+    /// references of a reached record cannot be read.
+    pub fn into_extent(self, bodies: &[BodyId]) -> Result<Self, EditError> {
+        let (record_slots, visited) = {
+            let graph = ReachGraph::new(&self)?;
+            let walked = graph.walk(bodies)?;
+            (graph.record_slots, walked.visited)
+        };
+        let mut slots = record_slots.into_iter();
+        let mut extent = Self::default();
+        macro_rules! take {
+            ($($field:ident $arm:ident),*) => {
+                $(extent.$field = self.$field
+                    .into_iter()
+                    .zip(slots.by_ref())
+                    .filter_map(|(record, slot)| slot_visited(&visited, slot).then_some(record))
+                    .collect();)*
+            };
+        }
+        topology_arenas!(take);
+        Ok(extent)
+    }
+}
+
 struct Walked {
     visited: Vec<u64>,
-    reached_count: usize,
-    /// Number of identity hashes the walk performed.
+    /// Each slot of `visited`, once.
+    reached: Vec<u32>,
     hashed: usize,
 }
 
-/// [`reached`], borrowing the ids from `topology`. A record names each id
-/// its typed reference fields hold other than its own; of several records
-/// of one id, the last in arena order names for it.
 fn reach<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Result<Reach<'t>, EditError> {
     reach_in_blocks(topology, bodies, REACH_BLOCK)
-}
-
-/// [`reach`], also returning the number of identity hashes performed.
-pub(super) fn reach_counted<'t>(
-    topology: &'t Topology,
-    bodies: &[BodyId],
-) -> Result<(HashSet<&'t str, FastBuildHasher>, usize), EditError> {
-    if bodies.is_empty() {
-        return Ok((HashSet::default(), 0));
-    }
-    let reached = reach(topology, bodies)?;
-    let hashed = reached.hashed;
-    Ok((reached.into_held(), hashed))
 }
 
 impl<'t> ReachGraph<'t> {
@@ -405,13 +408,10 @@ impl<'t> ReachGraph<'t> {
             return Err(malformed("topology exceeds dense index capacity"));
         }
         let mut hashed = 0_usize;
-        let mut slots: HashMap<&'t str, u32, FastBuildHasher> =
-            HashMap::with_capacity_and_hasher(count, FastBuildHasher::default());
+        let mut slots: FlatStrMap<'t, u32> = FlatStrMap::with_capacity(count);
         let mut indexed: Vec<Indexed<'t>> = Vec::with_capacity(count);
         let mut ids: Vec<&'t str> = Vec::with_capacity(count);
         let mut record_slots: Vec<u32> = Vec::with_capacity(count);
-        // The parent pointers of records that a later record of the same id
-        // replaced in `slots`.
         let mut replaced_raw: Vec<(u32, &'t str)> = Vec::new();
         let mut index = |id: &'t str, record: &'t (dyn Reaching + Sync)| -> Result<(), EditError> {
             hashed += 1;
@@ -419,26 +419,24 @@ impl<'t> ReachGraph<'t> {
                 record,
                 parent: record.parent(),
             };
-            let slot = match slots.entry(id) {
-                std::collections::hash_map::Entry::Occupied(existing) => {
-                    let slot = *existing.get();
-                    let idx =
-                        usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
-                    let old = std::mem::replace(&mut indexed[idx], entry);
-                    if let Some(old_parent) = old.parent {
-                        replaced_raw.push((slot, old_parent));
-                    }
-                    slot
+            let next_slot = u32::try_from(indexed.len())
+                .map_err(|_| malformed("topology exceeds dense index capacity"))?;
+            let mut inserted = false;
+            let slot = *slots.entry_or_insert_with(id, || {
+                inserted = true;
+                next_slot
+            });
+            if inserted {
+                ids.push(id);
+                indexed.push(entry);
+            } else {
+                let idx =
+                    usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
+                let old = std::mem::replace(&mut indexed[idx], entry);
+                if let Some(old_parent) = old.parent {
+                    replaced_raw.push((slot, old_parent));
                 }
-                std::collections::hash_map::Entry::Vacant(vacant) => {
-                    let slot = u32::try_from(indexed.len())
-                        .map_err(|_| malformed("topology exceeds dense index capacity"))?;
-                    vacant.insert(slot);
-                    ids.push(id);
-                    indexed.push(entry);
-                    slot
-                }
-            };
+            }
             record_slots.push(slot);
             Ok(())
         };
@@ -506,8 +504,7 @@ impl<'t> ReachGraph<'t> {
         })
     }
 
-    /// Walks from `bodies`, reading the names of reached records only.
-    fn walk(&self, bodies: &[BodyId]) -> Result<Walked, EditError> {
+    fn walk<'b>(&self, bodies: impl IntoIterator<Item = &'b BodyId>) -> Result<Walked, EditError> {
         let Self {
             slots,
             indexed,
@@ -520,16 +517,14 @@ impl<'t> ReachGraph<'t> {
         let mut hashed = 0_usize;
         let mut visited: Vec<u64> =
             std::iter::repeat_n(0_u64, indexed.len().div_ceil(64)).collect();
-        let mut stack: Vec<u32> = Vec::with_capacity(bodies.len());
+        let mut stack: Vec<u32> = Vec::new();
         for body in bodies {
             hashed += 1;
             if let Some(&slot) = slots.get(body.as_str()) {
                 stack.push(slot);
             }
         }
-        let mut reached_count = 0_usize;
-        // Demand-driven BFS: read `record.names()` only for visited slots
-        // instead of pre-scanning unvisited records across the full document.
+        let mut reached = Vec::new();
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let policy = cadmpeg_core::decode::DecodePolicy::default();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).map_err(malformed)?;
@@ -541,7 +536,7 @@ impl<'t> ReachGraph<'t> {
                 continue;
             }
             visited[word] |= mask;
-            reached_count += 1;
+            reached.push(slot);
             let mut edge = head[idx];
             while edge != u32::MAX {
                 let e_idx =
@@ -566,13 +561,12 @@ impl<'t> ReachGraph<'t> {
         }
         Ok(Walked {
             visited,
-            reached_count,
+            reached,
             hashed,
         })
     }
 }
 
-/// [`reach`], reading the names of `block` records in each task.
 fn reach_in_blocks<'t>(
     topology: &'t Topology,
     bodies: &[BodyId],
@@ -595,11 +589,9 @@ fn reach_in_blocks<'t>(
         .checked_mul(4)
         .is_some_and(|q| q < topology.bodies.len())
     {
-        // Demand-driven BFS: read `record.names()` only for visited slots
-        // instead of pre-scanning unvisited records across the full document.
         let walked = graph.walk(bodies)?;
         return Ok(Reach {
-            whole: walked.reached_count == num_slots,
+            whole: walked.reached.len() == num_slots,
             visited: walked.visited,
             hashed: graph.hashed + walked.hashed,
             slots: graph.slots,
@@ -659,7 +651,6 @@ fn reach_in_blocks<'t>(
             });
             if let Err(error) = visited {
                 failed.push((at, error));
-                // A refusal fuses the session; the next record reads in a new one.
                 ctx = session()?;
             }
             ends.push(names.len());
@@ -671,23 +662,13 @@ fn reach_in_blocks<'t>(
         })
     };
     let schedule = if count >= 4096 {
-        cadmpeg_core::parallelism::Schedule {
-            serial_span: std::time::Duration::ZERO,
-            ..cadmpeg_core::parallelism::Schedule::default()
-        }
+        Schedule::at_once(cadmpeg_core::parallelism())
     } else {
-        cadmpeg_core::parallelism::Schedule::default()
+        Schedule::default()
     };
-    let ordered = schedule.ordered(
-        blocks.len(),
-        |at| named(blocks[at]),
-        || Some(()),
-        |(), at| named(blocks[at]),
-    );
-    let named = ordered
-        .serial
+    let named = schedule
+        .map(blocks.len(), |at| named(blocks[at]))
         .into_iter()
-        .chain(ordered.parallel)
         .collect::<Result<Vec<_>, _>>()
         .map_err(malformed)?;
 
@@ -726,12 +707,8 @@ fn reach_in_blocks<'t>(
     })
 }
 
-/// Records of the reach index whose names one task reads.
 const REACH_BLOCK: usize = 512;
 
-/// The ids each record of one block of the reach index names, in record
-/// order: the names of record `at` end at `ends[at]`. `failed` holds the
-/// records whose names could not be read.
 struct NamedBlock {
     ends: Vec<usize>,
     names: Vec<u32>,
@@ -740,8 +717,6 @@ struct NamedBlock {
 
 type Named = Result<NamedBlock, CodecError>;
 
-/// The records of `topology` whose slots `visited` holds, `record_slots`
-/// naming the slot of each record in arena order.
 fn select_records(topology: &Topology, record_slots: &[u32], visited: &[u64]) -> Topology {
     let mut selected = Topology::default();
     let mut offset = 0usize;
@@ -768,6 +743,292 @@ fn select_records(topology: &Topology, record_slots: &[u32], visited: &[u64]) ->
     selected
 }
 
+/// Which arena of [`Topology`] a [`GlobalRowHandle`] addresses, in canonical
+/// [`topology_arenas!`] order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum TopologyArena {
+    /// `Topology::bodies`
+    Bodies = 0,
+    /// `Topology::regions`
+    Regions = 1,
+    /// `Topology::shells`
+    Shells = 2,
+    /// `Topology::faces`
+    Faces = 3,
+    /// `Topology::loops`
+    Loops = 4,
+    /// `Topology::coedges`
+    Coedges = 5,
+    /// `Topology::edges`
+    Edges = 6,
+    /// `Topology::vertices`
+    Vertices = 7,
+    /// `Topology::points`
+    Points = 8,
+    /// `Topology::surfaces`
+    Surfaces = 9,
+    /// `Topology::curves`
+    Curves = 10,
+    /// `Topology::subds`
+    Subds = 11,
+    /// `Topology::pcurves`
+    Pcurves = 12,
+    /// `Topology::procedural_surfaces`
+    ProceduralSurfaces = 13,
+    /// `Topology::procedural_curves`
+    ProceduralCurves = 14,
+}
+
+impl TopologyArena {
+    /// Number of topology arenas.
+    pub const COUNT: usize = 15;
+
+    /// Every topology arena in canonical [`topology_arenas!`] order.
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::Bodies,
+        Self::Regions,
+        Self::Shells,
+        Self::Faces,
+        Self::Loops,
+        Self::Coedges,
+        Self::Edges,
+        Self::Vertices,
+        Self::Points,
+        Self::Surfaces,
+        Self::Curves,
+        Self::Subds,
+        Self::Pcurves,
+        Self::ProceduralSurfaces,
+        Self::ProceduralCurves,
+    ];
+
+    /// Dense zero-based arena ordinal (`0..TopologyArena::COUNT`).
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Bodies => 0,
+            Self::Regions => 1,
+            Self::Shells => 2,
+            Self::Faces => 3,
+            Self::Loops => 4,
+            Self::Coedges => 5,
+            Self::Edges => 6,
+            Self::Vertices => 7,
+            Self::Points => 8,
+            Self::Surfaces => 9,
+            Self::Curves => 10,
+            Self::Subds => 11,
+            Self::Pcurves => 12,
+            Self::ProceduralSurfaces => 13,
+            Self::ProceduralCurves => 14,
+        }
+    }
+
+    /// Number of records held by `topology` in this arena.
+    #[must_use]
+    pub const fn arena_len(self, topology: &Topology) -> usize {
+        match self {
+            Self::Bodies => topology.bodies.len(),
+            Self::Regions => topology.regions.len(),
+            Self::Shells => topology.shells.len(),
+            Self::Faces => topology.faces.len(),
+            Self::Loops => topology.loops.len(),
+            Self::Coedges => topology.coedges.len(),
+            Self::Edges => topology.edges.len(),
+            Self::Vertices => topology.vertices.len(),
+            Self::Points => topology.points.len(),
+            Self::Surfaces => topology.surfaces.len(),
+            Self::Curves => topology.curves.len(),
+            Self::Subds => topology.subds.len(),
+            Self::Pcurves => topology.pcurves.len(),
+            Self::ProceduralSurfaces => topology.procedural_surfaces.len(),
+            Self::ProceduralCurves => topology.procedural_curves.len(),
+        }
+    }
+}
+
+/// Global row address inside a document's [`Topology`] (`&CadIr::geometry`),
+/// valid even after the originating [`super::state_view::ResolvedStateView`]
+/// drops and regardless of whether that view held a whole or partial extent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct GlobalRowHandle {
+    arena: TopologyArena,
+    global_index: usize,
+}
+
+impl GlobalRowHandle {
+    /// Constructs a handle addressing `global_index` inside `arena`.
+    #[must_use]
+    pub const fn new(arena: TopologyArena, global_index: usize) -> Self {
+        Self {
+            arena,
+            global_index,
+        }
+    }
+
+    /// The [`Topology`] arena addressed by this handle.
+    #[must_use]
+    pub const fn arena(self) -> TopologyArena {
+        self.arena
+    }
+
+    /// The zero-based index inside `&CadIr::geometry.<arena>`.
+    #[must_use]
+    pub const fn global_index(self) -> usize {
+        self.global_index
+    }
+
+    /// Resolves this handle's record identity inside `topology`, if in bounds.
+    #[must_use]
+    pub fn record_identity(self, topology: &Topology) -> Option<&str> {
+        match self.arena {
+            TopologyArena::Bodies => topology
+                .bodies
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Regions => topology
+                .regions
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Shells => topology
+                .shells
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Faces => topology
+                .faces
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Loops => topology
+                .loops
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Coedges => topology
+                .coedges
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Edges => topology
+                .edges
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Vertices => topology
+                .vertices
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Points => topology
+                .points
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Surfaces => topology
+                .surfaces
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Curves => topology
+                .curves
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Subds => topology
+                .subds
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Pcurves => topology
+                .pcurves
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::ProceduralSurfaces => topology
+                .procedural_surfaces
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::ProceduralCurves => topology
+                .procedural_curves
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+        }
+    }
+}
+
+/// Mapping from a [`super::state_view::ResolvedStateView`]'s local per-arena
+/// record indices back to `&CadIr::geometry`.
+#[derive(Debug, Clone, Default)]
+pub(super) enum ExtentLocalToGlobal {
+    /// Not a direct projection of `&CadIr::geometry` (e.g. a resolved evaluation state).
+    #[default]
+    Unavailable,
+    /// The extent holds the entire `&CadIr::geometry` (`local_index == global_index`).
+    Whole,
+    /// The extent selected a subset of `&CadIr::geometry`; each entry stores the
+    /// global index in `&CadIr::geometry` for each local row in that arena.
+    Partial(Box<[Vec<usize>; TopologyArena::COUNT]>),
+}
+
+impl ExtentLocalToGlobal {
+    pub(super) fn project(
+        &self,
+        records: &Topology,
+        arena: TopologyArena,
+        local_index: usize,
+    ) -> Option<GlobalRowHandle> {
+        match self {
+            Self::Unavailable => None,
+            Self::Whole => (local_index < arena.arena_len(records))
+                .then_some(GlobalRowHandle::new(arena, local_index)),
+            Self::Partial(arenas) => arenas[arena.index()]
+                .get(local_index)
+                .copied()
+                .map(|global_index| GlobalRowHandle::new(arena, global_index)),
+        }
+    }
+
+    pub(super) fn is_whole(&self) -> bool {
+        matches!(self, Self::Whole)
+    }
+}
+
+fn empty_local_to_global() -> Box<[Vec<usize>; TopologyArena::COUNT]> {
+    Box::new(std::array::from_fn(|_| Vec::new()))
+}
+
+fn select_records_with_map(
+    topology: &Topology,
+    record_slots: &[u32],
+    visited: &[u64],
+) -> (Topology, Box<[Vec<usize>; TopologyArena::COUNT]>) {
+    let mut selected = Topology::default();
+    let mut map = empty_local_to_global();
+    let mut offset = 0usize;
+    let mut arena_idx = 0usize;
+    macro_rules! copy {
+        ($($field:ident $arm:ident),*) => {
+            $(
+                let len = topology.$field.len();
+                let Some(arena_slots) = record_slots.get(offset..offset + len) else {
+                    return (selected, map);
+                };
+                offset += len;
+                let arena_map = &mut map[arena_idx];
+                arena_idx += 1;
+                selected.$field = topology.$field
+                    .iter()
+                    .enumerate()
+                    .zip(arena_slots)
+                    .filter_map(|((global_index, record), &slot)| {
+                        slot_visited(visited, slot).then(|| {
+                            arena_map.push(global_index);
+                            record.clone()
+                        })
+                    })
+                    .collect();
+            )*
+        };
+    }
+    topology_arenas!(copy);
+    debug_assert_eq!(arena_idx, TopologyArena::COUNT);
+    if offset != record_slots.len() {
+        return (selected, map);
+    }
+    (selected, map)
+}
+
 fn slot_visited(visited: &[u64], slot: u32) -> bool {
     let Ok(idx) = usize::try_from(slot) else {
         return false;
@@ -777,22 +1038,19 @@ fn slot_visited(visited: &[u64], slot: u32) -> bool {
         .is_some_and(|bits| ((bits >> (idx & 63)) & 1) != 0)
 }
 
-/// The ids some bodies reach.
 struct Reach<'t> {
-    slots: HashMap<&'t str, u32, FastBuildHasher>,
+    slots: FlatStrMap<'t, u32>,
     ids: Vec<&'t str>,
     record_slots: Vec<u32>,
     visited: Vec<u64>,
-    /// Whether every id of the topology is reached.
     whole: bool,
-    /// Number of identity hashes performed during the walk.
     hashed: usize,
 }
 
 impl<'t> Reach<'t> {
     fn empty(whole: bool) -> Self {
         Self {
-            slots: HashMap::default(),
+            slots: FlatStrMap::new(),
             ids: Vec::new(),
             record_slots: Vec::new(),
             visited: Vec::new(),
@@ -806,29 +1064,35 @@ impl<'t> Reach<'t> {
     }
 
     fn contains(&self, id: &str) -> bool {
-        if self.slots.is_empty() {
+        if self.slots.len() == 0 {
             return false;
         }
         if self.whole {
-            return self.slots.contains_key(id);
+            return self.slots.get(id).is_some();
         }
         self.slots
             .get(id)
             .is_some_and(|&slot| self.is_slot_reached(slot))
     }
 
-    fn select_topology(&self, topology: &Topology) -> Topology {
-        if self.slots.is_empty() {
-            return Topology::default();
+    fn select_topology_with_map(
+        &self,
+        topology: &Topology,
+    ) -> (Topology, Box<[Vec<usize>; TopologyArena::COUNT]>) {
+        if self.slots.len() == 0 {
+            return (Topology::default(), empty_local_to_global());
         }
         if self.whole {
-            return topology.clone();
+            let map = Box::new(std::array::from_fn(|idx| {
+                (0..TopologyArena::ALL[idx].arena_len(topology)).collect()
+            }));
+            return (topology.clone(), map);
         }
-        select_records(topology, &self.record_slots, &self.visited)
+        select_records_with_map(topology, &self.record_slots, &self.visited)
     }
 
     fn held_ids(&self) -> Vec<&'t str> {
-        if self.slots.is_empty() {
+        if self.slots.len() == 0 {
             return Vec::new();
         }
         if self.whole {
@@ -839,25 +1103,6 @@ impl<'t> Reach<'t> {
         out
     }
 
-    fn into_held(self) -> HashSet<&'t str, FastBuildHasher> {
-        if self.slots.is_empty() {
-            return HashSet::default();
-        }
-        let mut held =
-            HashSet::with_capacity_and_hasher(self.ids.len(), FastBuildHasher::default());
-        if self.whole {
-            for id in self.ids {
-                held.insert(id);
-            }
-            return held;
-        }
-        self.each_visited_id(|id| {
-            held.insert(id);
-        });
-        held
-    }
-
-    /// Visits the id of each visited slot, in slot order.
     fn each_visited_id(&self, mut visit: impl FnMut(&'t str)) {
         for (word_idx, &word) in self.visited.iter().enumerate() {
             let mut bits = word;
@@ -873,7 +1118,13 @@ impl<'t> Reach<'t> {
     }
 }
 
-/// A state as records and maps.
+pub(super) struct Extent<'a> {
+    pub(super) records: Cow<'a, Topology>,
+    pub(super) local_to_global: ExtentLocalToGlobal,
+    pub(super) state: State,
+    pub(super) hashed: usize,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct State {
     pub(super) records: Topology,
@@ -907,7 +1158,6 @@ fn set_all<K: Ord + Clone, V: Clone>(map: &BTreeMap<K, V>) -> BTreeMap<K, Option
 }
 
 impl State {
-    /// The state as a delta over `Empty`.
     pub(super) fn delta(&self) -> StateDelta {
         StateDelta {
             records: self.records.clone(),
@@ -920,7 +1170,6 @@ impl State {
         }
     }
 
-    /// Applies `deltas` in order.
     fn apply_all<'d>(&mut self, deltas: impl Iterator<Item = &'d StateDelta>) {
         let mut deltas = deltas.peekable();
         if deltas.peek().is_some() {
@@ -929,8 +1178,6 @@ impl State {
     }
 }
 
-/// `second` applied after `first`, as one delta over `first`'s base, whose
-/// records are `base_ids`.
 pub(super) fn compose(
     first: &StateDelta,
     second: &StateDelta,
@@ -987,7 +1234,7 @@ impl CadIr {
     ) -> Result<BTreeSet<String>, cadmpeg_core::CodecError> {
         use crate::schema::rewrite::typed::RewriteIdentities;
 
-        let mut held = BTreeSet::new();
+        let mut held: HashSet<&str, FastBuildHasher> = HashSet::default();
         let mut topology = BTreeSet::new();
         let deltas = self
             .design
@@ -1011,18 +1258,19 @@ impl CadIr {
             topology_arenas!(delta_ids);
         }
         let index = crate::index::ModelIndex::build(self);
-        let mut open = BTreeSet::new();
+        let mut seen_open: HashSet<String, FastBuildHasher> = HashSet::default();
         macro_rules! scan {
             ($($field:ident $arm:ident),*) => {$(
                 for record in &state.$field {
                     record.visit_identity_references(ctx, &mut |target| {
                         let inside = held.contains(target);
-                        if (!inside && own.contains(target))
+                        if ((!inside && own.contains(target))
                             || crate::validate::design::resolved::leaves_state(
                                 inside, target, &topology, &index,
-                            )
+                            ))
+                            && !seen_open.contains(target)
                         {
-                            open.insert(target.to_owned());
+                            seen_open.insert(target.to_owned());
                         }
                         Ok(())
                     })?;
@@ -1030,10 +1278,9 @@ impl CadIr {
             )*};
         }
         topology_arenas!(scan);
-        Ok(open)
+        Ok(seen_open.into_iter().collect())
     }
 
-    /// The definition that lists a body among its bodies.
     pub(super) fn body_owner(&self, body: &BodyId) -> Option<&ProductDefinitionId> {
         self.model
             .product_definitions
@@ -1042,9 +1289,6 @@ impl CadIr {
             .map(|definition| &definition.id)
     }
 
-    /// The extent of a current state of `scope`: its bodies and the records
-    /// they reach, their names, the owner of each body that another
-    /// definition than the scope's owns, and its poses.
     pub(super) fn extent(
         &self,
         scope: &ProductDefinitionId,
@@ -1057,23 +1301,40 @@ impl CadIr {
         })
     }
 
-    /// [`Self::extent`] with its records apart, borrowing the current
-    /// geometry where the bodies reach all of it.
     pub(super) fn extent_parts(
         &self,
         scope: &ProductDefinitionId,
         current: &CurrentState,
     ) -> Result<(Cow<'_, Topology>, State), EditError> {
+        let extent = self.extent_parts_projected(scope, current)?;
+        Ok((extent.records, extent.state))
+    }
+
+    pub(super) fn extent_parts_projected(
+        &self,
+        scope: &ProductDefinitionId,
+        current: &CurrentState,
+    ) -> Result<Extent<'_>, EditError> {
+        let spanned = self.spanned_definitions(scope);
+        self.extent_with(scope, current, &spanned, |body| self.body_owner(body))
+    }
+
+    pub(super) fn extent_with<'a>(
+        &'a self,
+        scope: &ProductDefinitionId,
+        current: &CurrentState,
+        spanned: &BTreeSet<&str>,
+        owner: impl Fn(&BodyId) -> Option<&'a ProductDefinitionId>,
+    ) -> Result<Extent<'a>, EditError> {
         let reached = reach(&self.geometry, &current.bodies)?;
-        let records = if reached.whole {
-            Cow::Borrowed(&self.geometry)
+        let (records, local_to_global) = if reached.whole {
+            (Cow::Borrowed(&self.geometry), ExtentLocalToGlobal::Whole)
         } else {
-            Cow::Owned(reached.select_topology(&self.geometry))
+            let (selected, map) = reached.select_topology_with_map(&self.geometry);
+            (Cow::Owned(selected), ExtentLocalToGlobal::Partial(map))
         };
-        let names = self
-            .design
-            .names
-            .entries()
+        let entries = self.design.names.entries();
+        let names = entries
             .iter()
             .filter(|(entity, _)| reached.contains(entity.id()))
             .map(|(entity, entry)| (entity.clone(), entry.clone()))
@@ -1081,11 +1342,10 @@ impl CadIr {
         let owners = current
             .bodies
             .iter()
-            .filter_map(|body| Some((body.clone(), self.body_owner(body)?.clone())))
+            .filter_map(|body| Some((body.clone(), owner(body)?.clone())))
             .filter(|(_, owner)| owner != scope)
             .collect();
-        let bodies: std::collections::BTreeSet<&BodyId> = current.bodies.iter().collect();
-        let spanned = self.spanned_definitions(scope);
+        let bodies: BTreeSet<&BodyId> = current.bodies.iter().collect();
         let instance_bodies = self
             .model
             .product_definitions
@@ -1102,19 +1362,20 @@ impl CadIr {
                 (!kept.is_empty()).then(|| (entry.occurrence.clone(), kept))
             })
             .collect();
-        Ok((
+        Ok(Extent {
             records,
-            State {
+            local_to_global,
+            state: State {
                 names,
                 owners,
                 instance_bodies,
                 poses: current.poses.clone(),
                 ..State::default()
             },
-        ))
+            hashed: reached.hashed + entries.len() + current.bodies.len(),
+        })
     }
 
-    /// The current state of a scope at a position.
     pub(super) fn current_state(
         &self,
         scope: &ProductDefinitionId,
@@ -1127,14 +1388,6 @@ impl CadIr {
             .find(|current| &current.at == at)
     }
 
-    fn evaluation(&self, id: &EvaluationId) -> Option<&Evaluation> {
-        self.design
-            .evaluations
-            .iter()
-            .find(|evaluation| &evaluation.id == id)
-    }
-
-    /// The state an evaluation's base holds.
     pub(super) fn base_state(
         &self,
         scope: &ProductDefinitionId,
@@ -1144,15 +1397,16 @@ impl CadIr {
             StateBase::Empty => Ok(State::default()),
             StateBase::Current(at) => match self.current_state(scope, at) {
                 Some(current) => self.extent(scope, current),
-                None => Ok(State::default()),
+                None => Err(StateResolutionError::MissingCurrentState {
+                    scope: scope.clone(),
+                    at: at.clone(),
+                }
+                .into()),
             },
             StateBase::Evaluation(id) => self.resolved(id),
         }
     }
 
-    /// The records of the state the delta of the evaluation `id` applies to,
-    /// or `None` where the evaluation stores no state or its base does not
-    /// resolve.
     pub(crate) fn evaluation_base_records(&self, id: &str) -> Option<Topology> {
         let evaluation = self
             .design
@@ -1164,12 +1418,6 @@ impl CadIr {
         Some(base.records)
     }
 
-    /// The records of the state the delta of the process state `id` applies
-    /// to: its chain of process bases with each delta applied over the
-    /// design state the chain starts from. `None` where a state of the chain
-    /// stores no content, a base does not resolve, or the chain is a cycle.
-    /// A current design state is the one of the scope whose current states
-    /// hold its position.
     pub(crate) fn process_base_records(&self, id: &str) -> Option<Topology> {
         use crate::process::state::ProcessBase;
         let mut states = HashMap::with_capacity(self.process.states.len());
@@ -1212,57 +1460,18 @@ impl CadIr {
         Some(state.records)
     }
 
-    /// An evaluation's state: its chain of bases with each delta applied.
     pub(super) fn resolved(&self, id: &EvaluationId) -> Result<State, EditError> {
-        let mut chain: Vec<&Evaluation> = Vec::new();
-        let mut seen = HashSet::new();
-        let mut by_id: Option<HashMap<&EvaluationId, &Evaluation>> = None;
-        let mut next = self.evaluation(id);
-        let mut root = State::default();
-        while let Some(evaluation) = next {
-            if !seen.insert(&evaluation.id) {
-                return Err(malformed(format!(
-                    "evaluation {} is its own ancestor",
-                    evaluation.id
-                )));
-            }
-            chain.push(evaluation);
-            next = match &evaluation.content {
-                Some(StateContent {
-                    base: StateBase::Evaluation(base),
-                    ..
-                }) => {
-                    let found = by_id
-                        .get_or_insert_with(|| {
-                            let mut by_id = HashMap::new();
-                            for evaluation in &self.design.evaluations {
-                                by_id.entry(&evaluation.id).or_insert(evaluation);
-                            }
-                            by_id
-                        })
-                        .get(base)
-                        .copied();
-                    if found.is_none() {
-                        root = State::default();
-                    }
-                    found
-                }
-                Some(StateContent { base, .. }) => {
-                    root = self.base_state(&evaluation.scope, base)?;
-                    None
-                }
-                None => None,
-            };
-        }
-        root.apply_all(
-            chain
-                .into_iter()
-                .rev()
-                .filter_map(|evaluation| Some(&evaluation.content.as_ref()?.delta)),
-        );
-        Ok(root)
+        Ok(self
+            .evaluation_resolver()
+            .with_max_cached_states(0)
+            .state(id, &ADMITTED_CHAINS)?)
     }
 }
+
+pub(super) const ADMITTED_CHAINS: ResourceLimits = ResourceLimits {
+    max_state_chain_depth: u64::MAX,
+    ..ResourceLimits::desktop()
+};
 
 #[cfg(test)]
 mod tests;

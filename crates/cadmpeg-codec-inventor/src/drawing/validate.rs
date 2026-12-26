@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeNamespace;
-use cadmpeg_ir::report::check::{Check, Finding};
+use cadmpeg_ir::report::check::{Check, Finding, RuleName};
 use cadmpeg_ir::report::Severity;
 
 use super::{
@@ -18,6 +18,8 @@ use crate::native::{
     StructuralIssueRecord,
 };
 use crate::records::MetaSectionNumber;
+
+const DRAWING_RECORDS: RuleName = cadmpeg_ir::rule_name!("inventor/validate.drawing-records");
 
 pub(crate) fn validate_native(
     ctx: &DecodeContext<'_>,
@@ -38,22 +40,20 @@ pub(crate) fn validate_native(
     let records: Vec<Record> = match namespace.arena_as_for_decode(ctx, "drawing_records") {
         Ok(records) => records,
         Err(error) => {
-            let detail = crate::issue_detail(error.into())?;
-            findings.push(finding(
-                format!("Inventor drawing native records are invalid: {detail}"),
-                None,
-            ));
+            findings.push(error.into_finding(
+                DRAWING_RECORDS,
+                "Inventor drawing native records are invalid",
+            )?);
             return Ok(());
         }
     };
     let tables: Vec<Tables> = match namespace.arena_as_for_decode(ctx, "drawing_reference_tables") {
         Ok(tables) => tables,
         Err(error) => {
-            let detail = crate::issue_detail(error.into())?;
-            findings.push(finding(
-                format!("Inventor drawing reference tables are invalid: {detail}"),
-                None,
-            ));
+            findings.push(error.into_finding(
+                DRAWING_RECORDS,
+                "Inventor drawing reference tables are invalid",
+            )?);
             return Ok(());
         }
     };
@@ -171,11 +171,10 @@ pub(crate) fn validate_native(
         match namespace.arena_as_for_decode(ctx, "drawing_metadata_references") {
             Ok(records) => records,
             Err(error) => {
-                let detail = crate::issue_detail(error.into())?;
-                findings.push(finding(
-                    format!("Inventor drawing metadata references are invalid: {detail}"),
-                    None,
-                ));
+                findings.push(error.into_finding(
+                    DRAWING_RECORDS,
+                    "Inventor drawing metadata references are invalid",
+                )?);
                 return Ok(());
             }
         };
@@ -248,11 +247,10 @@ pub(crate) fn validate_native(
         match namespace.arena_as_for_decode(ctx, "drawing_record_issues") {
             Ok(records) => records,
             Err(error) => {
-                let detail = crate::issue_detail(error.into())?;
-                findings.push(finding(
-                    format!("Inventor drawing refusal records are invalid: {detail}"),
-                    None,
-                ));
+                findings.push(error.into_finding(
+                    DRAWING_RECORDS,
+                    "Inventor drawing refusal records are invalid",
+                )?);
                 return Ok(());
             }
         };
@@ -292,7 +290,7 @@ fn finding(message: String, entity: Option<String>) -> Finding {
     Finding {
         related: Vec::new(),
         check: Check::NativeLinks,
-        rule: cadmpeg_ir::rule_name!("inventor/validate.drawing-records"),
+        rule: DRAWING_RECORDS,
         severity: Severity::Error,
         message,
         entity,

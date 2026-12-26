@@ -40,7 +40,7 @@ fn blind(length: f64) -> NonZeroLength {
 
 fn rectilinear_family(stations: &[(f64, bool)]) -> RectilinearPlaneFamily {
     RectilinearPlaneFamily {
-        normal: [0.0, 1.0, 0.0],
+        normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
         stations: stations
             .iter()
             .map(|(coordinate, reversed)| RectilinearPlaneStation {

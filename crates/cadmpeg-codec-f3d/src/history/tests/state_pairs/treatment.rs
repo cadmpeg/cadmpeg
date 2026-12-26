@@ -4,7 +4,7 @@
 use crate::history::treatment_candidates::{
     treatment_edge_candidates, treatment_radius_candidates,
 };
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalRelation,
     AsmHistoricalSurfaceRadius, AsmHistoricalTopology,
 };
@@ -26,8 +26,8 @@ fn treatment_radius_candidates_require_a_new_radius_carrier_and_deleted_support_
         radial_next: coedge,
     };
     let preceding = AsmHistoricalTopology {
-        faces: vec![10, 11],
-        surfaces: vec![100, 101],
+        faces: vec![10, 11].into(),
+        surfaces: vec![100, 101].into(),
         face_loops: vec![relation(10, vec![110]), relation(11, vec![111])].into(),
         loop_coedges: vec![relation(110, vec![1100]), relation(111, vec![1110])].into(),
         coedge_topology: vec![coedge(1100, 110, 17), coedge(1110, 111, 17)].into(),
@@ -45,8 +45,8 @@ fn treatment_radius_candidates_require_a_new_radius_carrier_and_deleted_support_
         ..AsmHistoricalTopology::default()
     };
     let result = AsmHistoricalTopology {
-        faces: vec![10, 11, 20],
-        surfaces: vec![100, 101, 200],
+        faces: vec![10, 11, 20].into(),
+        surfaces: vec![100, 101, 200].into(),
         surface_radii: vec![AsmHistoricalSurfaceRadius {
             surface: 200,
             radius: 3.0,
@@ -159,10 +159,8 @@ fn treatment_radius_candidates_require_a_new_radius_carrier_and_deleted_support_
     .is_empty());
 }
 
-/// Faces 10 and 11 meet at edge 17 along z, and face 12 caps them at edges
-/// 18 and 19 along y. Blend face 20 on new surface 200 meets all three.
 fn capped_blend(cylinder: bool) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdgeSample,
         AsmHistoricalOptionalCarrierBinding,
     };
@@ -220,13 +218,13 @@ fn capped_blend(cylinder: bool) -> (AsmHistoricalTopology, AsmHistoricalTopology
             origin: Point3::new(0.0, 0.0, 0.0),
             direction,
         });
-        preceding.edge_samples.push(AsmHistoricalEdgeSample {
-            bounds: None,
-            edge,
-            interior: Point3::new(0.0, 0.0, 0.0),
-            tangent: Some(direction),
-            carrier: None,
-        });
+        preceding
+            .edge_samples
+            .push(AsmHistoricalEdgeSample::compact(
+                edge,
+                Point3::new(0.0, 0.0, 0.0),
+                Some(direction),
+            ));
     }
     let mut result = state(&[(10, &[30]), (11, &[31]), (12, &[32]), (20, &[30, 31, 32])]);
     result.surface_radii.push(AsmHistoricalSurfaceRadius {

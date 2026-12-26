@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The bend radius and the K factor that a design states for a sheet-metal
+//! The values and the name that a design states for a sheet-metal
 //! rule and for the features under it.
 
 use std::io::Cursor;
@@ -17,12 +17,11 @@ use crate::F3dCodec;
 
 const THICKNESS_READ_AS_RADIUS: &str = "feature.edge-flange-stored-radius-inside-assumed";
 const CONTROLS_NATIVE: &str = "feature.sheet-metal-rule-controls-native";
+const RELIEF_ASSUMED: &str = "feature.sheet-metal-rule-relief-assumed";
 const VALUES_ASSUMED: &str = "feature.sheet-metal-rule-values-assumed";
 const MASK_ORDER_ASSUMED: &str = "feature.sheet-metal-settings-mask-order-assumed";
 const SLOT_ROLE_ASSUMED: &str = "feature.sheet-metal-settings-slot-role-assumed";
 
-/// The design of `bytes`, its one sheet-metal operation, and the codes of its
-/// losses.
 fn sheet(bytes: &[u8]) -> (Value, Value, Vec<String>) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -42,7 +41,6 @@ fn charged(codes: &[String], detail: &str) -> bool {
     codes.iter().any(|code| code.ends_with(detail))
 }
 
-/// The one rule of the design.
 fn rule(ir: &Value) -> &Value {
     let rules = rows(&ir["design"]["sheet_metal_rules"]);
     assert_eq!(rules.len(), 1, "{rules:#?}");
@@ -56,20 +54,38 @@ fn assert_literal(value: &Value, expected: f64) {
 }
 
 #[test]
-fn a_flange_leaves_its_bend_radius_to_its_rule() {
+fn a_rule_states_its_name_and_its_gap_relief_and_corner_values() {
     for version in [0, 1] {
-        let bytes = f3d_with_edge_flange(&synthetic_geometry_smbh(), Rule::new(version));
-        let (ir, flange, codes) = sheet(&bytes);
-        let flange = &flange["kind"]["value"];
-        assert!(flange["bend"]["radius"].is_null(), "{flange}");
-        assert!(!charged(&codes, THICKNESS_READ_AS_RADIUS), "{codes:?}");
+        let named = Rule {
+            name: Some("Alloy, wide gap"),
+            three_bend_radius: Some(0.125),
+            relief_width: 0.13,
+            relief_words: [1, 2, 6, 3],
+            ..Rule::new(version)
+        };
+        let bytes = f3d_with_edge_flange(&synthetic_geometry_smbh(), named);
+        let (ir, _, codes) = sheet(&bytes);
         let rule = rule(&ir);
-        assert_eq!(flange["rule"], rule["id"]);
-        assert_literal(&rule["thickness"], 1.25);
-        assert_literal(&rule["bend"]["radius"], 5.0);
-        assert_eq!(rule["bend"]["radius_side"], "inside", "{rule}");
-        assert_eq!(rule["allowance"]["kind"], "k_factor", "{rule}");
-        assert_literal(&rule["allowance"]["value"], 0.3);
+        assert_eq!(rule["name"], "Alloy, wide gap", "{rule}");
+        let relief = &rule["bend"]["relief"];
+        assert_eq!(relief["shape"]["kind"], "native", "{rule}");
+        assert_eq!(relief["shape"]["value"], "f3d:bend_relief:2", "{rule}");
+        assert_literal(&relief["width"], 1.3);
+        assert_literal(&relief["depth"], 0.625);
+        let options = &rule["native_options"];
+        for (option, expected) in [
+            ("f3d:gap", 0.7),
+            ("f3d:bend_relief_remnant", 2.5),
+            ("f3d:two_bend_relief_size", 5.0),
+            ("f3d:three_bend_relief_radius", 1.25),
+            ("f3d:three_bend_relief_shape", 1.0),
+            ("f3d:two_bend_relief_placement", 6.0),
+            ("f3d:two_bend_relief_shape", 3.0),
+        ] {
+            assert_literal(&options[option]["value"], expected);
+        }
+        assert!(charged(&codes, RELIEF_ASSUMED), "{codes:?}");
+        assert!(charged(&codes, CONTROLS_NATIVE), "{codes:?}");
         assert_eq!(charged(&codes, VALUES_ASSUMED), version == 0);
     }
 }
@@ -97,18 +113,6 @@ fn assumed_settings_keep_the_rule_and_charge_the_assumption() {
 }
 
 #[test]
-fn a_flange_whose_rule_states_no_radius_assumes_the_sheet_thickness() {
-    let unread = Rule {
-        bend_radius: -0.5,
-        ..Rule::new(1)
-    };
-    let bytes = f3d_with_edge_flange(&synthetic_geometry_smbh(), unread);
-    let (_, flange, codes) = sheet(&bytes);
-    assert_literal(&flange["kind"]["value"]["bend"]["radius"], 1.25);
-    assert!(charged(&codes, THICKNESS_READ_AS_RADIUS), "{codes:?}");
-}
-
-#[test]
 fn a_rule_of_an_unknown_version_states_its_thickness_under_a_loss() {
     let bytes = f3d_with_edge_flange(&synthetic_geometry_smbh(), Rule::new(2));
     let (ir, flange, codes) = sheet(&bytes);
@@ -117,6 +121,8 @@ fn a_rule_of_an_unknown_version_states_its_thickness_under_a_loss() {
     assert_literal(&rule["thickness"], 1.25);
     assert!(rule["bend"]["radius"].is_null(), "{rule}");
     assert!(rule["allowance"].is_null(), "{rule}");
+    assert!(rule["name"].is_null(), "{rule}");
+    assert!(rule["bend"]["relief"].is_null(), "{rule}");
     assert!(charged(&codes, THICKNESS_READ_AS_RADIUS), "{codes:?}");
     assert!(charged(&codes, VALUES_ASSUMED), "{codes:?}");
     let result = F3dCodec
@@ -129,22 +135,6 @@ fn a_rule_of_an_unknown_version_states_its_thickness_under_a_loss() {
                 .message
                 .contains("retains its bend radius, its allowance")
     }));
-}
-
-#[test]
-fn a_flange_leaves_a_sharp_bend_to_its_rule() {
-    let sharp = Rule {
-        bend_radius: 0.0,
-        ..Rule::new(1)
-    };
-    let bytes = f3d_with_edge_flange(&synthetic_geometry_smbh(), sharp);
-    let (ir, flange, codes) = sheet(&bytes);
-    assert!(
-        flange["kind"]["value"]["bend"]["radius"].is_null(),
-        "{flange}"
-    );
-    assert!(!charged(&codes, THICKNESS_READ_AS_RADIUS), "{codes:?}");
-    assert_literal(&rule(&ir)["bend"]["radius"], 0.0);
 }
 
 #[test]

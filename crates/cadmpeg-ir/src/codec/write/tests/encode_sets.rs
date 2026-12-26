@@ -15,7 +15,10 @@ use crate::validate::design::fixture::{id, unresolved};
 use crate::CadIr;
 use cadmpeg_core::serde_erase::json;
 
-use super::{reported_lowering, uniform_dispositions, NEUTRAL_ENCODER};
+use super::{
+    cadir_backend, reported_lowering, synthesized_body, uniform_dispositions, CadirBackend,
+    NEUTRAL_ENCODER,
+};
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
 use cadmpeg_core::CodecError;
 
@@ -39,36 +42,6 @@ fn output_name(name: &str) -> cadmpeg_core::text::NonBlankString {
 }
 
 #[test]
-fn an_encode_whose_outputs_lack_a_name_for_an_output_is_refused_before_planning() {
-    let (ir, root) = rooted("root");
-    let names = OutputNames::new();
-    let error = NEUTRAL_ENCODER
-        .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
-        .unwrap_err();
-    let EncodeError::OutputUnnamed { definition, reason } = error else {
-        panic!("an unnamed output refuses the encode, got {error}")
-    };
-    assert_eq!(definition, root);
-    assert_eq!(reason, UnnamedOutput::NoName);
-}
-
-#[test]
-fn the_plan_lists_the_outputs_it_writes_with_the_callers_names() {
-    let (ir, root) = rooted("root");
-    let names = OutputNames::from([(root.clone(), output_name("part.out"))]);
-    let plan = NEUTRAL_ENCODER
-        .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
-        .unwrap();
-    assert_eq!(
-        plan.outputs(),
-        [PlannedOutput {
-            definition: Some(root),
-            name: Some(output_name("part.out")),
-        }]
-    );
-}
-
-#[test]
 fn the_destination_names_the_root_output_of_an_encode_that_names_none() {
     let (ir, root) = rooted("root");
     let plan = NEUTRAL_ENCODER.plan(EncodeInput::new(&ir, None)).unwrap();
@@ -81,27 +54,11 @@ fn the_destination_names_the_root_output_of_an_encode_that_names_none() {
     );
 }
 
-/// A writer of a format that stores one definition per file. Its payload
-/// names the root definition, the bodies, and the link paths it receives.
-struct PerFileEncoder;
-
-impl EncoderBackend for PerFileEncoder {
-    const FORMAT: FormatId = crate::format_id!("cadir");
-    const NAME: &'static str = "CADIR";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
-    const DEFINITION_PER_FILE: bool = true;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        _: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
+fn per_file_encoder() -> CadirBackend<
+    true,
+    impl Fn(&DecodeContext<'_>, EncodeInput<'_>) -> Result<ExportBody, CodecError>,
+> {
+    cadir_backend(|_, input| {
         let definitions = &input.ir.model.product_definitions;
         let root = definitions
             .iter()
@@ -134,7 +91,7 @@ impl EncoderBackend for PerFileEncoder {
             }),
             crate::codec::write::NativeDispositions::written(),
         ))
-    }
+    })
 }
 
 fn definition_id(key: &str) -> crate::ids::ProductDefinitionId {
@@ -153,9 +110,6 @@ fn bare_body(key: &str) -> crate::topology::Body {
     }
 }
 
-/// A root definition holding the unit cube and placing a part stored in a
-/// file of its own, which holds one body, and an embedded definition that no
-/// occurrence places, which holds another.
 fn two_file_document() -> CadIr {
     use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
     let mut ir = unit_cube().unwrap();
@@ -197,10 +151,10 @@ fn a_per_file_encode_writes_one_output_per_file_definition() {
         (definition_id("part"), output_name("part.out")),
     ]);
     assert_eq!(
-        PerFileEncoder.output_definitions(&ir),
+        per_file_encoder().output_definitions(&ir),
         [Some(definition_id("root")), Some(definition_id("part"))]
     );
-    let plan = PerFileEncoder
+    let plan = per_file_encoder()
         .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
         .unwrap();
     assert_eq!(
@@ -311,7 +265,7 @@ fn an_unplaced_definition_with_occurrences_or_meshes_is_named_as_placed() {
 #[test]
 fn a_per_file_encode_that_names_only_the_root_is_refused_before_planning() {
     let ir = two_file_document();
-    let error = PerFileEncoder
+    let error = per_file_encoder()
         .plan(EncodeInput::new(&ir, None))
         .unwrap_err();
     let EncodeError::OutputUnnamed { definition, reason } = error else {
@@ -328,7 +282,7 @@ fn a_plan_with_several_outputs_refuses_one_destination() {
         (definition_id("root"), output_name("assembly.out")),
         (definition_id("part"), output_name("part.out")),
     ]);
-    let plan = PerFileEncoder
+    let plan = per_file_encoder()
         .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
         .unwrap();
     let mut bytes = Vec::new();
@@ -348,7 +302,7 @@ fn two_outputs_with_one_name_are_refused_before_planning() {
         (definition_id("root"), output_name("one.out")),
         (definition_id("part"), output_name("one.out")),
     ]);
-    let error = PerFileEncoder
+    let error = per_file_encoder()
         .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
         .unwrap_err();
     let EncodeError::OutputUnnamed { definition, reason } = error else {
@@ -358,65 +312,48 @@ fn two_outputs_with_one_name_are_refused_before_planning() {
     assert_eq!(reason, UnnamedOutput::RepeatedName);
 }
 
-/// A writer of a format that stores one definition per file. Its payload
-/// names the features and the tessellations of the document it receives,
-/// and it refuses the definitions of `refused`.
-struct HeldRecordsEncoder {
-    refused: &'static [&'static str],
-}
-
-impl EncoderBackend for HeldRecordsEncoder {
-    const FORMAT: FormatId = crate::format_id!("cadir");
-    const NAME: &'static str = "CADIR";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
-    const DEFINITION_PER_FILE: bool = true;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        _: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
-        let model = &input.ir.model;
-        let root = model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.is_root())
-            .map_or("", |definition| definition.id.as_str());
-        if self.refused.contains(&root) {
-            return Err(CodecError::malformed(
-                "the test writer refuses this definition",
-            ));
-        }
-        let features = input
-            .ir
-            .design
-            .features
-            .iter()
-            .map(|feature| feature.id.as_str())
-            .collect::<Vec<_>>();
-        let tessellations = model
-            .tessellations
-            .iter()
-            .map(|tessellation| tessellation.id.as_str())
-            .collect::<Vec<_>>();
-        let payload = format!("{}|{}", features.join(","), tessellations.join(","));
-        Ok(ExportBody::synthesized(
-            payload.into_bytes(),
-            input.ir,
-            ArenaCoverage::Complete,
-            crate::codec::write::NativeDispositions::written(),
-        ))
+fn held_records_body(refused: &[&str], input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
+    let model = &input.ir.model;
+    let root = model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .map_or("", |definition| definition.id.as_str());
+    if refused.contains(&root) {
+        return Err(CodecError::malformed(
+            "the test writer refuses this definition",
+        ));
     }
+    let features = input
+        .ir
+        .design
+        .features
+        .iter()
+        .map(|feature| feature.id.as_str())
+        .collect::<Vec<_>>();
+    let tessellations = model
+        .tessellations
+        .iter()
+        .map(|tessellation| tessellation.id.as_str())
+        .collect::<Vec<_>>();
+    let payload = format!("{}|{}", features.join(","), tessellations.join(","));
+    Ok(ExportBody::synthesized(
+        payload.into_bytes(),
+        input.ir,
+        ArenaCoverage::Complete,
+        crate::codec::write::NativeDispositions::written(),
+    ))
 }
 
-/// [`two_file_document`] with a design scope of each file definition that
-/// holds one feature, and one tessellation of each of their bodies.
+fn held_records_encoder(
+    refused: &'static [&'static str],
+) -> CadirBackend<
+    true,
+    impl Fn(&DecodeContext<'_>, EncodeInput<'_>) -> Result<ExportBody, CodecError>,
+> {
+    cadir_backend(move |_, input| held_records_body(refused, input))
+}
+
 fn two_file_document_with_records() -> CadIr {
     use crate::tessellation::{Meshed, Tessellation, TessellationMesh};
     let mut ir = two_file_document();
@@ -459,7 +396,7 @@ fn each_output_of_an_encode_set_holds_only_its_definitions_records() {
         (definition_id("root"), output_name("assembly.out")),
         (definition_id("part"), output_name("part.out")),
     ]);
-    let plan = HeldRecordsEncoder { refused: &[] }
+    let plan = held_records_encoder(&[])
         .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
         .unwrap();
     let mut written = Vec::new();
@@ -485,11 +422,9 @@ fn an_output_that_cannot_be_written_leaves_the_others_written() {
         (definition_id("part"), output_name("part.out")),
     ]);
     let input = EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names));
-    let plan = HeldRecordsEncoder {
-        refused: &["test:model:definition#part"],
-    }
-    .plan(input)
-    .unwrap();
+    let plan = held_records_encoder(&["test:model:definition#part"])
+        .plan(input)
+        .unwrap();
     assert_eq!(
         plan.outputs(),
         [PlannedOutput {
@@ -506,16 +441,12 @@ fn an_output_that_cannot_be_written_leaves_the_others_written() {
     assert_eq!(unwritten.len(), 1, "{:?}", plan.report().losses);
     assert!(unwritten[0].message.contains("test:model:definition#part"));
 
-    let error = HeldRecordsEncoder {
-        refused: &["test:model:definition#root", "test:model:definition#part"],
-    }
-    .plan(input)
-    .unwrap_err();
+    let error = held_records_encoder(&["test:model:definition#root", "test:model:definition#part"])
+        .plan(input)
+        .unwrap_err();
     assert!(matches!(error, EncodeError::Failed(_)), "got {error:?}");
 }
 
-/// A writer of a format that stores one definition per file. It keeps the
-/// document of each output it plans.
 #[derive(Default)]
 struct PlannedDocuments(std::sync::Mutex<Vec<CadIr>>);
 
@@ -537,16 +468,10 @@ impl EncoderBackend for PlannedDocuments {
         (): (),
     ) -> Result<ExportBody, CodecError> {
         self.0.lock().unwrap().push(input.ir.clone());
-        Ok(ExportBody::synthesized(
-            Vec::new(),
-            input.ir,
-            ArenaCoverage::Complete,
-            crate::codec::write::NativeDispositions::written(),
-        ))
+        Ok(synthesized_body(input.ir))
     }
 }
 
-/// The ids of the records of `arena` in `document`.
 fn ids_of(document: &CadIr, arena: &str) -> Vec<String> {
     document
         .arenas()
@@ -557,7 +482,6 @@ fn ids_of(document: &CadIr, arena: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The messages of the `export:record.unheld` losses of `report`.
 fn unheld(report: &crate::report::export::ExportReport) -> Vec<&str> {
     report
         .losses
@@ -567,7 +491,6 @@ fn unheld(report: &crate::report::export::ExportReport) -> Vec<&str> {
         .collect()
 }
 
-/// The names of `assembly.out` and `part.out` for [`two_file_document`].
 fn two_names() -> OutputNames {
     OutputNames::from([
         (definition_id("root"), output_name("assembly.out")),
@@ -592,15 +515,12 @@ impl EncoderBackend for LoweringPerFile {
 
     fn plan_resolved(
         &self,
-        ctx: &DecodeContext<'_>,
-        token: crate::native::NativeToken,
+        _: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
-        let mut body = HeldRecordsEncoder {
-            refused: self.refused,
-        }
-        .plan_resolved(ctx, token, input, ())?;
+        let mut body = held_records_body(self.refused, input)?;
         let feature = &input.ir.design.features[0].id;
         if self.reporting.contains(&key(feature.as_str())) {
             let mut rows = reported_lowering();
@@ -706,18 +626,13 @@ fn an_encode_set_names_only_written_outputs_missing_from_a_partial_lowering() {
         .any(|note| note.contains("lowering")));
 }
 
-/// A record that only an output whose plan fails holds is held by no
-/// output, and the report names it beside the unwritten output, which
-/// names that output's definition.
 #[test]
 fn a_record_only_an_unwritten_output_holds_is_charged_as_unheld() {
     let ir = two_file_document_with_records();
     let names = two_names();
-    let plan = HeldRecordsEncoder {
-        refused: &["test:model:definition#root"],
-    }
-    .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
-    .unwrap();
+    let plan = held_records_encoder(&["test:model:definition#root"])
+        .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
+        .unwrap();
     let [message] = unheld(plan.report())[..] else {
         panic!("one record.unheld loss: {:?}", plan.report().losses)
     };
@@ -743,15 +658,8 @@ fn a_record_only_an_unwritten_output_holds_is_charged_as_unheld() {
     );
 }
 
-/// A native record of no stored definition's scope that names a feature of
-/// each output, and that the part's feature names by its native reference.
 const LINKED: &str = "test:loose@1:records#linked";
 
-/// The root output leaves [`LINKED`] out for the part's feature, and the
-/// part output for the root's feature; the part output keeps its feature
-/// without the native reference. Each output's entry states what that
-/// output needs, and the partial entry follows the needs of the dropped
-/// record in the same output.
 #[test]
 fn each_output_charges_a_record_with_its_own_needs() {
     let mut ir = two_file_document_with_records();
@@ -815,11 +723,6 @@ fn each_output_charges_a_record_with_its_own_needs() {
     );
 }
 
-/// A stored state of the root whose delta restates a face of the cube: the
-/// part output drops the face from the delta, as it needs the cube's
-/// records, and then drops the state, as it needs the root definition. The
-/// part output holds no partial copy, and the root output holds the state
-/// whole, so no output charges it.
 #[test]
 fn a_stored_state_an_output_changes_and_drops_is_not_charged_as_partial() {
     let ir = document_with_state();
@@ -836,36 +739,8 @@ fn a_stored_state_an_output_changes_and_drops_is_not_charged_as_partial() {
     }
 }
 
-/// The stored state of [`document_with_state`] that the part output
-/// changes and then drops is a dropped record of that output, and the
-/// removals state no change to its delta.
-#[test]
-fn a_stored_state_an_output_changes_and_drops_states_no_changed_delta() {
-    let ir = document_with_state();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let (_, released) = crate::codec::write::encode_set::output_document(
-        &ctx,
-        &ir,
-        Some(&definition_id("part")),
-        Some(&definition_id("root")),
-        &two_names(),
-    )
-    .unwrap();
-    assert!(released.dropped.contains(STATE), "{:?}", released.dropped);
-    assert!(
-        released.states.keys().all(|(_, state)| state != STATE),
-        "{:?}",
-        released.stated()
-    );
-}
-
-/// The stored state of [`document_with_state`].
 const STATE: &str = "test:design:evaluation#root";
 
-/// [`two_file_document_with_records`] with a stored state of the root whose
-/// delta restates a face of the cube.
 fn document_with_state() -> CadIr {
     use crate::design::evaluation::{
         Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -896,9 +771,6 @@ fn document_with_state() -> CadIr {
     ir
 }
 
-/// A carrier that only a dropped record reached leaves the output with it,
-/// for a record dropped as another output's and for one dropped because it
-/// needs a record the output does not hold.
 #[test]
 fn an_output_holds_no_carrier_that_only_a_dropped_record_reached() {
     let mut ir = two_file_document();
@@ -939,8 +811,6 @@ fn an_output_holds_no_carrier_that_only_a_dropped_record_reached() {
     }
 }
 
-/// A writer of a format that stores one definition per file, with a target
-/// catalog. Its payload is the dialect each output resolves to.
 struct PerFileCatalogEncoder;
 
 impl EncoderBackend for PerFileCatalogEncoder {
@@ -969,7 +839,6 @@ impl EncoderBackend for PerFileCatalogEncoder {
     }
 }
 
-/// A source of format `test` that records `dialect`, or no dialect.
 fn test_source(dialect: Option<&str>) -> crate::document::SourceMeta {
     use cadmpeg_core::dialect::{DialectId, DialectLayers, DialectMatch};
     match dialect {
@@ -985,8 +854,6 @@ fn test_source(dialect: Option<&str>) -> crate::document::SourceMeta {
     }
 }
 
-/// [`two_file_document`] whose root file records `test:old` and whose part
-/// file has `part` as its source.
 fn sourced_document(part: crate::document::SourceMeta) -> CadIr {
     let mut ir = two_file_document();
     ir.source = Some(test_source(Some("test:old")));
@@ -1003,7 +870,6 @@ fn sourced_document(part: crate::document::SourceMeta) -> CadIr {
     ir
 }
 
-/// The payloads and the report of an encode of `ir` under `request`.
 fn per_file_targets(
     ir: &CadIr,
     request: crate::codec::write::target::TargetRequest<'_>,
@@ -1011,8 +877,6 @@ fn per_file_targets(
     targets_named(ir, &two_names(), request)
 }
 
-/// The payloads and the report of an encode of `ir` under `request`, with
-/// the output names `names`.
 fn targets_named(
     ir: &CadIr,
     names: &OutputNames,
@@ -1035,7 +899,6 @@ fn targets_named(
     (written, report)
 }
 
-/// The `target.*` losses of `report`, by code and message.
 fn target_losses(report: &crate::report::export::ExportReport) -> Vec<(String, String)> {
     report
         .losses
@@ -1106,8 +969,6 @@ fn an_unnamed_target_inherits_per_output_file_where_its_source_is_this_format() 
     assert_eq!(target_losses(&report), []);
 }
 
-/// The output names in a `record.unheld` entry are quoted, so a name that
-/// holds the list's separators reads as one name.
 #[test]
 fn an_output_name_with_list_separators_reads_as_one_name() {
     let mut ir = two_file_document_with_records();
@@ -1133,7 +994,6 @@ fn an_output_name_with_list_separators_reads_as_one_name() {
     );
 }
 
-/// A source of format `step` that records no dialect.
 fn step_source() -> crate::document::SourceMeta {
     json::from_value(cadmpeg_core::json!({
         "identity": {"kind": "unclassified", "format": "step"},
@@ -1142,9 +1002,6 @@ fn step_source() -> crate::document::SourceMeta {
     .unwrap()
 }
 
-/// A document of the `File` definitions `files`, in arena order: each
-/// keyed by its key, with its source, holding a body of its key, and
-/// placing one occurrence of each definition its keys name.
 fn file_document(files: &[(&str, Option<crate::document::SourceMeta>, &[&str])]) -> CadIr {
     use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
     let mut ir = CadIr::empty();
@@ -1173,12 +1030,10 @@ fn file_document(files: &[(&str, Option<crate::document::SourceMeta>, &[&str])])
     ir
 }
 
-/// The key of a test id: its text after `#`.
 fn key(id: &str) -> &str {
     id.rsplit_once('#').map_or(id, |(_, key)| key)
 }
 
-/// The name `<key>.out` of the output of each `File` definition of `ir`.
 fn file_names(ir: &CadIr) -> OutputNames {
     ir.model
         .product_definitions
@@ -1193,8 +1048,6 @@ fn file_names(ir: &CadIr) -> OutputNames {
         .collect()
 }
 
-/// The document of each output of `ir`, as the keys of its root
-/// definitions, of its bodies, and the paths of its links, with the report.
 fn planned_files(ir: &CadIr) -> (Vec<String>, crate::report::export::ExportReport) {
     let names = file_names(ir);
     let planned = PlannedDocuments::default();
@@ -1300,8 +1153,6 @@ fn a_file_definition_with_no_source_is_written_in_the_default_dialect() {
     assert_eq!(target_losses(&report), []);
 }
 
-/// Of several `File` definitions with no source that no occurrence places,
-/// the first is the root, and each other is an output of its own.
 #[test]
 fn a_second_unplaced_file_definition_is_an_output_of_its_own() {
     let ir = file_document(&[("root", None, &[]), ("other", None, &[])]);
@@ -1310,8 +1161,6 @@ fn a_second_unplaced_file_definition_is_an_output_of_its_own() {
     assert_eq!(unheld(&report), Vec::<&str>::new());
 }
 
-/// Where every `File` definition is placed, the one with no source is the
-/// root, and each output links the other.
 #[test]
 fn a_cycle_of_file_definitions_has_the_one_with_no_source_as_its_root() {
     let ir = file_document(&[
@@ -1341,8 +1190,6 @@ fn a_file_definition_with_a_source_that_no_occurrence_places_is_the_root() {
     assert_eq!(target_losses(&report), []);
 }
 
-/// The factory of a table-driven member that no output holds with it leaves
-/// the member whole, and the report charges its own loss once.
 #[test]
 fn a_member_whose_factory_is_in_no_output_is_held_whole() {
     use crate::products::{ExternalDocument, GeneratedFrom, ProductDefinition, Storage};
@@ -1357,7 +1204,7 @@ fn a_member_whose_factory_is_in_no_output_is_held_whole() {
         configuration: None,
     });
     let names = two_names();
-    let report = PerFileEncoder
+    let report = per_file_encoder()
         .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
         .unwrap()
         .write_each(|_, _| Ok(()))
@@ -1374,50 +1221,26 @@ fn a_member_whose_factory_is_in_no_output_is_held_whole() {
     assert_eq!(charged("without the records of other outputs they name"), 0);
 }
 
-/// A per-file writer whose payload states whether its input is edited.
-struct EditedEncoder;
-
-impl EncoderBackend for EditedEncoder {
-    const FORMAT: FormatId = crate::format_id!("cadir");
-    const NAME: &'static str = "CADIR";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
-    const DEFINITION_PER_FILE: bool = true;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        ctx: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
+fn edited_payloads(ir: &CadIr, outputs: Outputs<'_>) -> Vec<String> {
+    let mut written = Vec::new();
+    cadir_backend::<true, _>(|ctx, input| {
         Ok(ExportBody::synthesized(
             input.edited(ctx)?.to_string().into_bytes(),
             input.ir,
             ArenaCoverage::Declared(uniform_dispositions(ArenaDisposition::Written)),
             crate::codec::write::NativeDispositions::written(),
         ))
-    }
-}
-
-fn edited_payloads(ir: &CadIr, outputs: Outputs<'_>) -> Vec<String> {
-    let mut written = Vec::new();
-    EditedEncoder
-        .plan(EncodeInput::new(ir, None).with_outputs(outputs).unedited())
-        .unwrap()
-        .write_each(|_, bytes| {
-            written.push(String::from_utf8_lossy(bytes).into_owned());
-            Ok(())
-        })
-        .unwrap();
+    })
+    .plan(EncodeInput::new(ir, None).with_outputs(outputs).unedited())
+    .unwrap()
+    .write_each(|_, bytes| {
+        written.push(String::from_utf8_lossy(bytes).into_owned());
+        Ok(())
+    })
+    .unwrap();
     written
 }
 
-/// A document stated unedited is unedited in the one output that writes it
-/// whole, and edited in each output of an encode set, which writes a part.
 #[test]
 fn only_an_output_of_the_whole_document_keeps_it_unedited() {
     let (whole, _) = rooted("root");

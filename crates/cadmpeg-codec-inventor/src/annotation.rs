@@ -6,8 +6,10 @@
 //! selection item, and a naming selector names that item with a key of the
 //! naming table of the segment. The key selects a name record. A generated
 //! name record matches the generated-name attributes of the active body, and
-//! an edge name record names an edge by its two faces. A frame or datum owner
-//! takes the faces of the tolerance feature that lists it.
+//! an edge name record names an edge by its two faces. Where faces of the body
+//! share one name, the named edges of the selected boundary give the face. A
+//! frame or datum owner takes the faces of the tolerance feature that lists
+//! it. A frame owner lists its frame rows, and each row is one tolerance.
 
 mod names;
 mod records;
@@ -21,15 +23,20 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
-    Deviations, FitDeviations, LimitSide, Tolerance as DimensionTolerance,
+    DeviationPair, FitDeviations, LimitSide, Tolerance as DimensionTolerance,
 };
 use cadmpeg_ir::ids::{EdgeId, FaceId, PmiId};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
+use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::{
     DatumReference, DimensionModifier, FitZone, GeometricToleranceKind, LimitsAndFits,
     PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind as DimensionKind, PmiMagnitude,
-    PmiQuantity, PmiTarget, PmiValue,
+    PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::topology::Unstated;
 
 use crate::design::PmDcParameter;
 use crate::feature::{
@@ -37,27 +44,31 @@ use crate::feature::{
 };
 use crate::loss::InventorLossCode;
 use crate::pmdc::PmDcReference;
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
+use crate::rse::{RseInventory, SegmentKind};
 use names::{
-    edge_name, edge_sketch_name, generated_name, BodyNames, EntityKind, NameFamily, EDGE_NAME,
-    EDGE_SKETCH_NAME, EDGE_SKETCH_NAME_ALT,
+    edge_name, edge_sketch_name, generated_name, sole, Axis, BodyNames, EntityKind, NameFamily,
+    EDGE_NAME, EDGE_SKETCH_NAME, EDGE_SKETCH_NAME_ALT,
 };
 use records::{
-    datum_feature, edge_selector, face_selector, frame_row, geometry_link, naming_table, owner,
-    relation, relation_intent_offset, tolerance_feature, tolerance_owner, trailing_reference,
-    value, Measure, Record, Segment, Selector, ToleranceFeature, Value, DATUM_FEATURE, DATUM_OWNER,
-    EDGE_ITEM, EDGE_SELECTOR, FACE_RELATION, FACE_SELECTOR, FEATURE_FACE_SELECTOR, FRAME_OWNER,
-    FRAME_ROW, GEOMETRY, GEOMETRY_LINK, INTENT, LEADER_OWNER, NAMING_TABLE, PAIR_RELATION,
-    SIZE_RELATION, TOLERANCE_DEVIATION, TOLERANCE_FEATURE, TOLERANCE_SYMMETRIC, WORK_AXIS,
+    axis_selector, datum_feature, datum_frame, edge_selector, face_selector, frame_owner,
+    frame_row, geometry_link, leader_box, leader_owner, leader_text, naming_table, owner, relation,
+    relation_intent_offset, tolerance_feature, tolerance_owner, value, Measure, RecessKind, Record,
+    RowDatums, Segment, Selected, Selector, Shown, ThreadNote, ToleranceFeature, Value,
+    AXIS_SELECTOR, DATUM_FEATURE, DATUM_FRAME, DATUM_OWNER, EDGE_ITEM, EDGE_SELECTOR,
+    FACE_RELATION, FACE_SELECTOR, FEATURE_FACE_SELECTOR, FRAME_OWNER, FRAME_ROW, GEOMETRY,
+    GEOMETRY_LINK, INTENT, LEADER_BOX, LEADER_OWNER, NAMING_TABLE, PAIR_RELATION, SIZE_RELATION,
+    TEXT_TYPE, TOLERANCE_DEVIATION, TOLERANCE_FEATURE, TOLERANCE_SYMMETRIC, WORK_AXIS,
 };
 
-/// Internal centimetres per neutral millimetre.
 const MILLIMETRES_PER_CENTIMETRE: f64 = 10.0;
-/// Byte length of the trailing item, context, key, and flag fields of an edge
-/// selector.
 const EDGE_SELECTOR_TAIL_LEN: usize = 13;
+const AXIS_SELECTOR_TAIL_LEN: usize = 12;
+/// The basic minor diameter of an ISO metric internal thread is its major
+/// diameter less this many pitches, `5 * sqrt(3) / 8`.
+const METRIC_MINOR_PITCHES: f64 = 1.082_531_754_730_548_3;
+/// Thread tables state the minor diameter to a thousandth of a millimetre.
+const EPS_MINOR_DIAMETER_MM: f64 = 0.000_500_001;
 
-/// Segment major versions whose annotation records follow this grammar.
 pub(crate) const fn version_supported(version: u8) -> bool {
     matches!(version, 25 | 28)
 }
@@ -69,8 +80,6 @@ pub(crate) struct Inputs<'a> {
     pub(crate) properties: &'a [PmDcFeatureProperty],
 }
 
-/// A feature label of one segment: the record that it labels, its name, and
-/// its participants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Label {
     owner: u32,
@@ -78,17 +87,13 @@ struct Label {
     participants: Vec<u32>,
 }
 
-/// The face collections and face items of one segment.
 #[derive(Debug, Default)]
 struct Selections {
-    /// Face collection to its face items.
     collections: HashMap<u32, Vec<u32>>,
-    /// Face item to the source indexes of its face selectors.
     face_items: HashMap<u32, Vec<u32>>,
+    axes: HashMap<u32, Axis>,
 }
 
-/// Per-segment indexes from intents to selectors, and the records that
-/// failed their grammar.
 #[derive(Default)]
 struct Joins {
     items: HashMap<u32, Vec<u32>>,
@@ -99,12 +104,9 @@ struct Joins {
     failed_intents: HashSet<u32>,
     failed_items: HashSet<u32>,
     failed_sources: HashSet<u32>,
-    /// The records outside the grammar that only annotations read, with why.
     malformed: Vec<(u32, &'static str)>,
 }
 
-/// The ordinal that a qualified reference at `offset` of a payload names, when
-/// it names a record of one of `types`.
 fn reference_at(
     segment: &Segment<'_>,
     payload: View<'_>,
@@ -218,7 +220,7 @@ impl Joins {
                     }
                 }
             }
-            EDGE_SELECTOR => match edge_selector(ctx, segment, payload) {
+            EDGE_SELECTOR => match edge_selector(segment, payload) {
                 Ok(selector) => self
                     .selectors
                     .entry(selector.item)
@@ -230,6 +232,22 @@ impl Joins {
                         "annotation edge selector is outside the established grammar",
                     ));
                     if let Some(item) = last(EDGE_SELECTOR_TAIL_LEN, &[EDGE_ITEM, WORK_AXIS]) {
+                        self.failed_items.insert(item);
+                    }
+                }
+            },
+            AXIS_SELECTOR => match axis_selector(segment, payload) {
+                Ok(selector) => self
+                    .selectors
+                    .entry(selector.item)
+                    .or_default()
+                    .push(selector),
+                Err(_) => {
+                    self.malformed.push((
+                        record_ordinal,
+                        "annotation axis selector is outside the established grammar",
+                    ));
+                    if let Some(item) = last(AXIS_SELECTOR_TAIL_LEN, &[WORK_AXIS]) {
                         self.failed_items.insert(item);
                     }
                 }
@@ -247,9 +265,6 @@ impl Joins {
         }
     }
 
-    /// The selectors that name a selection item directly or through its
-    /// stored geometry, or `None` when a selector of the item failed its
-    /// grammar.
     fn item_selectors(&self, item: u32) -> Option<Vec<&Selector>> {
         if self.failed_items.contains(&item) {
             return None;
@@ -266,25 +281,17 @@ impl Joins {
     }
 }
 
-/// The joins of one segment that an annotation projection reads.
 struct Scope<'s, 'a, 'm> {
     segment: &'s Segment<'a>,
     joins: &'s Joins,
     parameters: &'s HashMap<u32, f64>,
     selections: &'s Selections,
-    /// The tolerance feature whose label lists each annotation owner, or
-    /// `None` when the labels of two tolerance features list the owner.
     features: &'s HashMap<u32, Option<u32>>,
-    /// Each tolerance feature of the segment, or `None` when it fails its
-    /// grammar.
     tolerance_features: &'s HashMap<u32, Option<ToleranceFeature>>,
-    /// The ordinals that a tolerance feature lists as members.
     members: &'s HashSet<u32>,
     names: &'s BodyNames<'m>,
 }
 
-/// An annotation record outside the established grammar, and the
-/// annotation that it takes out of the document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Malformed {
     pub(crate) segment_token: String,
@@ -293,8 +300,6 @@ pub(crate) struct Malformed {
     pub(crate) annotation: Option<PmiId>,
 }
 
-/// An annotation whose value needs a parameter record that carries no decoded
-/// parameter. The annotation leaves the document with that record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NeedsParameter {
     pub(crate) segment_token: String,
@@ -318,8 +323,6 @@ struct Outcome {
 }
 
 impl Outcome {
-    /// Records that record `ordinal` of `segment` is outside the grammar,
-    /// and the annotation `annotation` it takes out of the document.
     fn refuse(
         &mut self,
         segment: &Segment<'_>,
@@ -336,14 +339,8 @@ impl Outcome {
     }
 }
 
-/// The losses of a projection, the annotation records outside the
-/// established grammar, and the annotations whose value needs a parameter
-/// that is not decoded.
 pub(crate) type Projected = (Vec<LossNote>, Vec<Malformed>, Vec<NeedsParameter>);
 
-/// Projects the part annotations into `ir`. Returns the losses, the
-/// annotation records outside the established grammar, and the dimensions
-/// whose nominal parameter is not decoded.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     inputs: &Inputs<'_>,
@@ -356,16 +353,13 @@ pub(crate) fn project(
         if rse_segment.kind != SegmentKind::PmDc {
             continue;
         }
-        let Some(version) = rse_segment.registry.map(|join| join.version_major) else {
+        let Some(version) = rse_segment.version_major() else {
             continue;
         };
         if !version_supported(version) {
             continue;
         }
-        let SegmentBulkState::Framed(bulk) = &rse_segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = rse_segment.record_table() else {
             continue;
         };
         let segment = Segment {
@@ -422,6 +416,18 @@ pub(crate) fn project(
                     selections
                         .face_items
                         .insert(ordinal, index_references.values().to_vec());
+                }
+                PmDcFeaturePropertyKind::WorkAxis { origin, span, .. } => {
+                    let origin =
+                        origin.map(|coordinate| coordinate.get() * MILLIMETRES_PER_CENTIMETRE);
+                    let span = span.map(cadmpeg_ir::scalar::FiniteReal::get);
+                    selections.axes.insert(
+                        ordinal,
+                        Axis {
+                            origin: Point3::from(origin),
+                            span: Vector3::from(span),
+                        },
+                    );
                 }
                 _ => {}
             }
@@ -523,16 +529,18 @@ fn project_segment(
         .map(|label| (label.owner, label.name.clone()))
         .collect::<HashMap<_, _>>();
     let (mut annotations, datum_ids) = datums(ctx, &scope, &names_by_owner, outcome)?;
+    let mut leaders = Vec::new();
     for label in labels {
         let Some(record) = segment.records.get(&label.owner) else {
             continue;
         };
         if record.type_id == LEADER_OWNER {
-            outcome.leaders_native += 1;
+            leaders.push((record.payload, label));
             continue;
         }
         if record.type_id == FRAME_OWNER {
             annotations.extend(frame(
+                ctx,
                 &scope,
                 &datum_ids,
                 (record.payload, label.owner),
@@ -549,6 +557,19 @@ fn project_segment(
             &scope,
             measure,
             (record.payload, label.owner),
+            label.name.as_deref(),
+            outcome,
+        )? {
+            annotations.push(annotation);
+        }
+    }
+    let emitted_ids: HashSet<PmiId> = annotations.iter().map(|item| item.id.clone()).collect();
+    for (payload, label) in leaders {
+        if let Some(annotation) = leader(
+            ctx,
+            &scope,
+            &emitted_ids,
+            (payload, label.owner),
             label.name.as_deref(),
             outcome,
         )? {
@@ -612,28 +633,40 @@ fn dimension(
     } else {
         1.0
     };
-    let nominal = match value.thread_diameter {
-        Some(diameter) => diameter,
-        None => {
-            let Some(&model_value) = scope.parameters.get(&value.nominal_parameter) else {
-                outcome.needs_parameter.push(NeedsParameter {
-                    segment_token: segment.token.clone(),
-                    parameter: value.nominal_parameter,
-                    annotation: annotation_id(segment, owner_ordinal)?,
-                });
-                return Ok(None);
-            };
-            model_value * scale
+    let nominal = match &value.shown {
+        Shown::Nominal => Err(value.nominal_parameter),
+        Shown::Recess(recess) => Err(recess.diameter),
+        Shown::Thread(thread) => Ok(thread.diameter),
+    }
+    .or_else(|parameter| {
+        scope
+            .parameters
+            .get(&parameter)
+            .map(|model_value| model_value * scale)
+            .ok_or(parameter)
+    });
+    let nominal = match nominal {
+        Ok(nominal) => nominal,
+        Err(parameter) => {
+            outcome.needs_parameter.push(NeedsParameter {
+                segment_token: segment.token.clone(),
+                parameter,
+                annotation: annotation_id(segment, owner_ordinal)?,
+            });
+            return Ok(None);
         }
     };
     let nominal = PmiValue::new(nominal, quantity);
     let Tolerance {
-        tolerance: mut stated,
+        mut stated,
         resolved,
+        kept,
     } = tolerance(&value, scale);
+    let display_without_tolerance =
+        value.display == 1 && stated.is_none() && (!resolved || kept.is_some());
     let mut definition = PmiDimension::new(kind);
     match value.display {
-        1 if !resolved => {}
+        1 if display_without_tolerance => {}
         1 if stated.is_none() => stated = Some(DimensionTolerance::Basic),
         1 => {
             definition
@@ -646,8 +679,7 @@ fn dimension(
         _ => {}
     }
     definition.nominal = nominal.map(Dimension::Literal);
-    let display_without_tolerance = value.display == 1 && !resolved;
-    let displayed_form = stated.is_some() && value.tolerance != 0;
+    let displayed_form = (stated.is_some() || kept.is_some()) && value.tolerance != 0;
     definition.tolerance = stated;
     if !resolved {
         outcome.tolerance_unresolved += 1;
@@ -657,7 +689,9 @@ fn dimension(
     if value.hole_parameters_assumed {
         outcome.hole_parameters_assumed += 1;
     }
-    if value.thread_diameter.is_some() {
+    let assumed_thread =
+        |thread: &ThreadNote| !thread_verified(scope, value.nominal_parameter, thread);
+    if matches!(&value.shown, Shown::Thread(thread) if assumed_thread(thread)) {
         outcome.thread_diameters_assumed += 1;
     }
     let mut annotation = PmiAnnotation::new(
@@ -666,11 +700,23 @@ fn dimension(
         PmiDefinition::Dimension(definition),
     );
     annotation.name = name.map(str::to_owned);
+    annotation.native_options = note_options(scope, &value);
     if display_without_tolerance {
         annotation.native_options.insert(
             cadmpeg_ir::codec_name!("inventor:display"),
             NativeOption::Integer(Dimension::Literal(i64::from(value.display))),
         );
+    }
+    if let Some((lower, upper)) = kept {
+        for (name, deviation) in [
+            (cadmpeg_ir::codec_name!("inventor:lower_deviation"), lower),
+            (cadmpeg_ir::codec_name!("inventor:upper_deviation"), upper),
+        ] {
+            annotation.native_options.insert(
+                name,
+                NativeOption::measured(PmiValue::from_parts(deviation, quantity)),
+            );
+        }
     }
     if displayed_form {
         annotation.source_settings.insert(
@@ -681,12 +727,95 @@ fn dimension(
     Ok(Some(annotation))
 }
 
+/// The facts of a hole note beside the diameter that it shows. A fact whose
+/// parameter has no model value is absent.
+fn note_options(scope: &Scope<'_, '_, '_>, value: &Value) -> NativeOptions {
+    let bore = (
+        cadmpeg_ir::codec_name!("inventor:hole_diameter"),
+        value.nominal_parameter,
+        PmiQuantity::Length,
+    );
+    let (measures, texts) = match &value.shown {
+        Shown::Nominal => (Vec::new(), Vec::new()),
+        Shown::Recess(recess) => {
+            let (name, quantity) = match recess.kind {
+                RecessKind::Counterbore => (
+                    cadmpeg_ir::codec_name!("inventor:counterbore_depth"),
+                    PmiQuantity::Length,
+                ),
+                RecessKind::Countersink => (
+                    cadmpeg_ir::codec_name!("inventor:countersink_angle"),
+                    PmiQuantity::Angle,
+                ),
+            };
+            (vec![bore, (name, recess.extent, quantity)], Vec::new())
+        }
+        Shown::Thread(thread) => (
+            vec![
+                bore,
+                (
+                    cadmpeg_ir::codec_name!("inventor:hole_depth"),
+                    thread.hole_depth,
+                    PmiQuantity::Length,
+                ),
+                (
+                    cadmpeg_ir::codec_name!("inventor:thread_depth"),
+                    thread.thread_depth,
+                    PmiQuantity::Length,
+                ),
+            ],
+            vec![
+                (
+                    cadmpeg_ir::codec_name!("inventor:thread_designation"),
+                    &thread.designation,
+                ),
+                (
+                    cadmpeg_ir::codec_name!("inventor:thread_class"),
+                    &thread.class,
+                ),
+                (
+                    cadmpeg_ir::codec_name!("inventor:tap_drill"),
+                    &thread.tap_drill,
+                ),
+            ],
+        ),
+    };
+    let measures = measures
+        .into_iter()
+        .filter_map(|(name, parameter, quantity)| {
+            let scale = if quantity == PmiQuantity::Length {
+                MILLIMETRES_PER_CENTIMETRE
+            } else {
+                1.0
+            };
+            let value = PmiValue::new(scope.parameters.get(&parameter)? * scale, quantity)?;
+            Some((name, NativeOption::measured(value)))
+        });
+    let texts = texts
+        .into_iter()
+        .map(|(name, text)| (name, NativeOption::text(text.as_str())));
+    measures.chain(texts).collect()
+}
+
+/// Whether the bore of the note is the basic minor diameter of its
+/// designation, so that the note states the thread that its hole holds.
+fn thread_verified(scope: &Scope<'_, '_, '_>, bore: u32, thread: &ThreadNote) -> bool {
+    let minor = thread.diameter - METRIC_MINOR_PITCHES * thread.pitch;
+    thread.untoleranced
+        && scope.parameters.get(&bore).is_some_and(|bore| {
+            (bore * MILLIMETRES_PER_CENTIMETRE - minor).abs() <= EPS_MINOR_DIAMETER_MM
+        })
+}
+
 fn annotation_id(segment: &Segment<'_>, owner: u32) -> Result<PmiId, CodecError> {
-    PmiId::try_from(format!("inventor:annotation:pmi#{}-{owner}", segment.token))
+    row_id(segment, &owner.to_string())
+}
+
+fn row_id(segment: &Segment<'_>, key: &str) -> Result<PmiId, CodecError> {
+    PmiId::try_from(format!("inventor:annotation:pmi#{}-{key}", segment.token))
         .map_err(|_| CodecError::malformed("invalid Inventor annotation identity"))
 }
 
-/// The distinct targets of the intents of an owner.
 fn targets(scope: &Scope<'_, '_, '_>, intents: &[u32], outcome: &mut Outcome) -> Vec<PmiTarget> {
     let mut targets = Vec::new();
     for intent in intents {
@@ -708,8 +837,6 @@ fn targets(scope: &Scope<'_, '_, '_>, intents: &[u32], outcome: &mut Outcome) ->
     targets
 }
 
-/// The faces or edges that the selectors of an intent name, one for each
-/// selection item. `None` marks an unresolved item.
 fn intent_targets(scope: &Scope<'_, '_, '_>, intent: u32) -> Vec<Option<PmiTarget>> {
     scope
         .joins
@@ -724,7 +851,6 @@ fn intent_targets(scope: &Scope<'_, '_, '_>, intent: u32) -> Vec<Option<PmiTarge
         .collect()
 }
 
-/// The target that every selector selects, when they agree.
 fn agreed_target(scope: &Scope<'_, '_, '_>, selectors: &[&Selector]) -> Option<PmiTarget> {
     let mut found: Option<PmiTarget> = None;
     for selector in selectors {
@@ -740,44 +866,88 @@ fn agreed_target(scope: &Scope<'_, '_, '_>, selectors: &[&Selector]) -> Option<P
 
 fn selector_target(scope: &Scope<'_, '_, '_>, selector: &Selector) -> Option<PmiTarget> {
     let table = scope.joins.tables.get(&selector.table)?;
-    if selector.face {
-        let face = name_entity(scope, table, selector.key, EntityKind::Face)?;
-        return Some(PmiTarget::Face {
-            face: FaceId::mint(face).ok()?,
-        });
-    }
-    let ordinal = *table.get(&selector.key)?;
-    let record = scope.segment.records.get(&ordinal)?;
-    if record.type_id == EDGE_SKETCH_NAME || record.type_id == EDGE_SKETCH_NAME_ALT {
-        let name = edge_sketch_name(record.payload).ok()?;
-        let edge = scope.names.select(&name.generated(), EntityKind::Edge)?;
-        return Some(PmiTarget::Edge {
-            edge: EdgeId::mint(edge).ok()?,
-        });
-    }
-    let faces = edge_name(scope.segment.record(ordinal, EDGE_NAME)?).ok()??;
-    let first = name_entity(scope, table, faces[0], EntityKind::Face)?;
-    let second = name_entity(scope, table, faces[1], EntityKind::Face)?;
-    let edge = scope.names.shared_edge(first, second)?;
-    Some(PmiTarget::Edge {
-        edge: EdgeId::mint(edge).ok()?,
+    let face = match &selector.selected {
+        Selected::Face { boundary } => selected_face(scope, table, selector.key, boundary)?,
+        Selected::AxisFace => {
+            let face = sole(named(scope, table, selector.key, EntityKind::Face))?;
+            let axis = scope.selections.axes.get(&selector.item)?;
+            scope.names.coaxial(face, axis).then_some(face)?
+        }
+        Selected::Edge => {
+            let ordinal = *table.get(&selector.key)?;
+            let record = scope.segment.records.get(&ordinal)?;
+            let edge =
+                if record.type_id == EDGE_SKETCH_NAME || record.type_id == EDGE_SKETCH_NAME_ALT {
+                    let name = edge_sketch_name(record.payload).ok()?;
+                    sole(scope.names.matches(&name.generated(), EntityKind::Edge))?
+                } else {
+                    sole(edges_between(scope, table, selector.key)?)?
+                };
+            return Some(PmiTarget::Edge {
+                edge: EdgeId::mint(edge).ok()?,
+            });
+        }
+    };
+    Some(PmiTarget::Face {
+        face: FaceId::mint(face).ok()?,
     })
 }
 
-fn name_entity<'m>(
+/// The face that carries the name of `key`. Pieces of a split face carry one
+/// name; the selected piece is the one that every named edge of `boundary`
+/// with an edge in the body bounds.
+fn selected_face<'m>(
+    scope: &Scope<'_, '_, 'm>,
+    table: &HashMap<u32, u32>,
+    key: u32,
+    boundary: &[u32],
+) -> Option<&'m str> {
+    let faces = named(scope, table, key, EntityKind::Face);
+    if faces.len() < 2 {
+        return sole(faces);
+    }
+    let bounds: Vec<_> = boundary
+        .iter()
+        .filter_map(|entity| edges_between(scope, table, *entity))
+        .filter(|edges| !edges.is_empty())
+        .collect();
+    if bounds.is_empty() {
+        return None;
+    }
+    sole(
+        faces
+            .into_iter()
+            .filter(|face| bounds.iter().all(|edges| scope.names.bounds(face, edges))),
+    )
+}
+
+/// The edges between a face of the first and a face of the second face name
+/// of the edge name record of `key`.
+fn edges_between<'m>(
+    scope: &Scope<'_, '_, 'm>,
+    table: &HashMap<u32, u32>,
+    key: u32,
+) -> Option<HashSet<&'m str>> {
+    let payload = scope.segment.record(*table.get(&key)?, EDGE_NAME)?;
+    let [first, second] = edge_name(payload)
+        .ok()??
+        .map(|face| named(scope, table, face, EntityKind::Face));
+    Some(scope.names.shared_edges(&first, &second))
+}
+
+fn named<'m>(
     scope: &Scope<'_, '_, 'm>,
     table: &HashMap<u32, u32>,
     key: u32,
     kind: EntityKind,
-) -> Option<&'m str> {
-    let record = scope.segment.records.get(table.get(&key)?)?;
-    let family = NameFamily::of(record.type_id)?;
-    let name = generated_name(family, record.payload).ok()?;
-    scope.names.select(&name, kind)
+) -> Vec<&'m str> {
+    let name = table
+        .get(&key)
+        .and_then(|ordinal| scope.segment.records.get(ordinal))
+        .and_then(|record| generated_name(NameFamily::of(record.type_id)?, record.payload).ok());
+    name.map_or_else(Vec::new, |name| scope.names.matches(&name, kind))
 }
 
-/// The targets of a frame or datum owner: those of its intent, or else the
-/// faces of the tolerance feature that lists it.
 fn owner_targets(
     scope: &Scope<'_, '_, '_>,
     owner: u32,
@@ -797,7 +967,6 @@ fn owner_targets(
     found
 }
 
-/// The faces of a tolerance feature and of its member tolerance features.
 fn feature_faces(
     scope: &Scope<'_, '_, '_>,
     feature: u32,
@@ -863,8 +1032,6 @@ fn feature_faces(
     faces
 }
 
-/// The faces that the face selectors listed by a face item select, or
-/// `None` when a listed selector is missing, malformed, or selects nothing.
 fn face_item_faces(scope: &Scope<'_, '_, '_>, item: u32) -> Option<Vec<PmiTarget>> {
     let sources = scope.selections.face_items.get(&item)?;
     let mut faces = Vec::new();
@@ -883,42 +1050,50 @@ fn face_item_faces(scope: &Scope<'_, '_, '_>, item: u32) -> Option<Vec<PmiTarget
     Some(faces)
 }
 
-/// The tolerance of a value record.
 struct Tolerance {
-    tolerance: Option<DimensionTolerance>,
-    /// The tolerance form is one of the established codes.
+    stated: Option<DimensionTolerance>,
     resolved: bool,
+    kept: Option<(FiniteReal, FiniteReal)>,
 }
 
-/// A value record's tolerance: symmetric, deviation, and limit forms are
-/// displays of one pair of deviations (the form stays `inventor:tol_type`);
-/// form 2 holds a designation beside its stored deviations, and form 4 is a
-/// maximum.
 fn tolerance(value: &Value, scale: f64) -> Tolerance {
-    let at = |internal: f64| cadmpeg_ir::scalar::FiniteReal::new(internal * scale);
-    let deviations = |lower: f64, upper: f64| {
-        at(lower)
-            .zip(at(upper))
-            .map(|(lower, upper)| Deviations { lower, upper })
-    };
-    let ordered = |lower: f64, upper: f64| {
-        deviations(lower, upper)
-            .filter(|deviations| deviations.lower.get() <= deviations.upper.get())
+    let at = |internal: f64| FiniteReal::new(internal * scale);
+    let stored = |lower: f64, upper: f64| at(lower).zip(at(upper));
+    let mut kept = None;
+    let mut zone = |lower: f64, upper: f64| {
+        let (lower, upper) = stored(lower, upper)?;
+        match DeviationPair::new(lower, upper) {
+            DeviationPair::Ordered(deviations) => {
+                Some(Some(DimensionTolerance::Deviations(deviations)))
+            }
+            DeviationPair::Equal(_) => {
+                kept = Some((lower, upper));
+                Some(None)
+            }
+            DeviationPair::Reversed(_) => None,
+        }
     };
     let tolerance = match value.tolerance {
         0 => Some(None),
-        TOLERANCE_SYMMETRIC => ordered(-value.upper.abs(), value.upper.abs())
-            .map(|deviations| Some(DimensionTolerance::Deviations(deviations))),
-        TOLERANCE_DEVIATION | 3 => ordered(value.lower, value.upper)
-            .map(|deviations| Some(DimensionTolerance::Deviations(deviations))),
-        2 => deviations(value.lower, value.upper)
+        TOLERANCE_SYMMETRIC => zone(-value.upper.abs(), value.upper.abs()),
+        TOLERANCE_DEVIATION | 3 => zone(value.lower, value.upper),
+        2 => stored(value.lower, value.upper)
             .zip(fit(&value.hole_fit, &value.shaft_fit))
-            .map(|(deviations, (fit, mate))| {
-                let stored = deviations.lower.get() != 0.0 || deviations.upper.get() != 0.0;
+            .map(|((lower, upper), (fit, mate))| {
+                let deviations = match DeviationPair::new(lower, upper) {
+                    DeviationPair::Ordered(deviations) => {
+                        Some(FitDeviations::Unchecked(deviations))
+                    }
+                    DeviationPair::Equal(both) if both.get() == 0.0 => None,
+                    DeviationPair::Equal(_) | DeviationPair::Reversed(_) => {
+                        kept = Some((lower, upper));
+                        None
+                    }
+                };
                 Some(DimensionTolerance::Fit {
                     fit,
                     mate,
-                    deviations: stored.then_some(FitDeviations::Unchecked(deviations)),
+                    deviations,
                 })
             }),
         4 => Some(Some(DimensionTolerance::SingleLimit(LimitSide::Maximum))),
@@ -926,12 +1101,11 @@ fn tolerance(value: &Value, scale: f64) -> Tolerance {
     };
     Tolerance {
         resolved: tolerance.is_some(),
-        tolerance: tolerance.flatten(),
+        stated: tolerance.flatten(),
+        kept,
     }
 }
 
-/// The designations a record stores: the first stored, the hole slot before
-/// the shaft slot, is the dimension's own, and the other is its mate.
 fn fit(hole: &str, shaft: &str) -> Option<(LimitsAndFits, Option<LimitsAndFits>)> {
     let hole = (!hole.is_empty()).then(|| designation(hole, FitZone::Hole));
     let shaft = (!shaft.is_empty()).then(|| designation(shaft, FitZone::Shaft));
@@ -966,8 +1140,6 @@ fn designation(class: &str, zone: FitZone) -> Option<LimitsAndFits> {
     })
 }
 
-/// The datum annotations of a segment, and the datum annotation of each
-/// datum feature.
 fn datums(
     ctx: &DecodeContext<'_>,
     scope: &Scope<'_, '_, '_>,
@@ -1046,22 +1218,15 @@ fn datums(
     Ok((annotations, ids))
 }
 
-/// The identity of the datum system of the frame owner `owner_ordinal`.
-fn datum_system_id(segment: &Segment<'_>, owner_ordinal: u32) -> Result<PmiId, CodecError> {
-    PmiId::try_from(format!(
-        "inventor:annotation:pmi#{}-{owner_ordinal}-datums",
-        segment.token
-    ))
-    .map_err(|_| CodecError::malformed("invalid Inventor datum-system identity"))
-}
-
 fn characteristic(code: u32) -> Option<GeometricToleranceKind> {
     Some(match code {
         1 => GeometricToleranceKind::Straightness,
         2 => GeometricToleranceKind::Flatness,
         3 => GeometricToleranceKind::Roundness,
         5 => GeometricToleranceKind::SurfaceProfile,
+        6 => GeometricToleranceKind::Angularity,
         7 => GeometricToleranceKind::Perpendicularity,
+        8 => GeometricToleranceKind::Parallelism,
         9 => GeometricToleranceKind::Position,
         10 => GeometricToleranceKind::Concentricity,
         11 => GeometricToleranceKind::CircularRunout,
@@ -1071,8 +1236,150 @@ fn characteristic(code: u32) -> Option<GeometricToleranceKind> {
     })
 }
 
-/// A geometric tolerance and its datum system from a frame owner.
+const ZONE_SHAPE_CYLINDRICAL: u32 = 23;
+const ZONE_SHAPE_SPHERICAL: u32 = 42;
+const MATERIAL_LMC: u32 = 15;
+const MATERIAL_MMC: u32 = 16;
+const ZONE_FLAG_STATISTICAL: u32 = 4;
+const ZONE_FLAG_PROJECTED: u32 = 8;
+const ZONE_FLAG_ALL_OVER: u32 = 32;
+const DATUM_FRAME_MATERIAL_NONE: u32 = 1;
+const DATUM_FRAME_MATERIAL_MMC: u32 = 2;
+
+struct Zone {
+    zones: Vec<ToleranceZone>,
+    modifiers: Vec<ToleranceModifier>,
+    all_over: bool,
+}
+
+fn decode_zone_modifiers(
+    zone_modifiers: [u32; 3],
+    second_value: Option<f64>,
+    third_value: Option<f64>,
+) -> Option<Zone> {
+    if third_value.is_some_and(|value| value != 0.0) {
+        return None;
+    }
+    let zones = match zone_modifiers[0] {
+        0 => Vec::new(),
+        ZONE_SHAPE_CYLINDRICAL => vec![ToleranceZone {
+            form: ToleranceZoneForm::CylindricalOrCircular,
+            projections: Vec::new(),
+        }],
+        ZONE_SHAPE_SPHERICAL => vec![ToleranceZone {
+            form: ToleranceZoneForm::Spherical,
+            projections: Vec::new(),
+        }],
+        _ => return None,
+    };
+    let mut modifiers = Vec::new();
+    match zone_modifiers[1] {
+        0 => {}
+        MATERIAL_LMC => modifiers.push(ToleranceModifier::LeastMaterialRequirement),
+        MATERIAL_MMC => modifiers.push(ToleranceModifier::MaximumMaterialRequirement),
+        _ => return None,
+    }
+    match zone_modifiers[2] {
+        0 | ZONE_FLAG_ALL_OVER => {
+            if second_value.is_some_and(|value| value != 0.0) {
+                return None;
+            }
+        }
+        ZONE_FLAG_STATISTICAL => {
+            if second_value.is_some_and(|value| value != 0.0) {
+                return None;
+            }
+            modifiers.push(ToleranceModifier::StatisticalTolerance);
+        }
+        ZONE_FLAG_PROJECTED => {
+            if let Some(value) = second_value {
+                let length = PositiveLength::new(value * MILLIMETRES_PER_CENTIMETRE)?;
+                modifiers.push(ToleranceModifier::ProjectedZone {
+                    length: Some(length),
+                });
+            }
+        }
+        _ => return None,
+    }
+    Some(Zone {
+        zones,
+        modifiers,
+        all_over: zone_modifiers[2] == ZONE_FLAG_ALL_OVER,
+    })
+}
+
+fn v25_datum_modifier(code: u32) -> Option<Vec<DatumModifier>> {
+    match code {
+        0 => Some(Vec::new()),
+        MATERIAL_LMC => Some(vec![DatumModifier::LeastMaterialRequirement]),
+        MATERIAL_MMC => Some(vec![DatumModifier::MaximumMaterialRequirement]),
+        _ => None,
+    }
+}
+
+fn v28_datum_modifier(code: u32) -> Option<Vec<DatumModifier>> {
+    match code {
+        DATUM_FRAME_MATERIAL_NONE => Some(Vec::new()),
+        DATUM_FRAME_MATERIAL_MMC => Some(vec![DatumModifier::MaximumMaterialRequirement]),
+        _ => None,
+    }
+}
+
+fn datum_references(
+    ctx: &DecodeContext<'_>,
+    scope: &Scope<'_, '_, '_>,
+    datum_ids: &HashMap<u32, PmiId>,
+    row: &records::FrameRow,
+) -> Option<Vec<DatumReference>> {
+    if let Some(frame_ord) = row.frame_reference {
+        let payload = scope.segment.record(frame_ord, DATUM_FRAME)?;
+        let slots = datum_frame(ctx, scope.segment, payload).ok()?;
+        return slots
+            .into_iter()
+            .zip(1_u32..)
+            .map(|((datum, material_code), precedence)| {
+                let modifiers = v28_datum_modifier(material_code)?;
+                Some(DatumReference {
+                    datum: datum_ids.get(&datum)?.clone(),
+                    precedence: std::num::NonZeroU32::new(precedence)?,
+                    modifiers,
+                })
+            })
+            .collect();
+    }
+    let RowDatums::Compartments(compartments) = &row.datums else {
+        return None;
+    };
+    let mut references = Vec::new();
+    for ((first, second), precedence) in compartments.iter().zip(1_u32..) {
+        for slot in std::iter::once(first).chain(second) {
+            references.push(DatumReference {
+                datum: datum_ids.get(&slot.datum)?.clone(),
+                precedence: std::num::NonZeroU32::new(precedence)?,
+                modifiers: v25_datum_modifier(slot.material)?,
+            });
+        }
+    }
+    Some(references)
+}
+
+/// Whether the row states its datums in the way of its version, with
+/// established material conditions.
+fn datums_supported(row: &records::FrameRow) -> bool {
+    let RowDatums::Compartments(compartments) = &row.datums else {
+        return false;
+    };
+    if row.frame_reference.is_some() {
+        return compartments.is_empty();
+    }
+    compartments
+        .iter()
+        .flat_map(|(first, second)| std::iter::once(first).chain(second))
+        .all(|slot| v25_datum_modifier(slot.material).is_some())
+}
+
 fn frame(
+    ctx: &DecodeContext<'_>,
     scope: &Scope<'_, '_, '_>,
     datum_ids: &HashMap<u32, PmiId>,
     (payload, owner_ordinal): (View<'_>, u32),
@@ -1080,55 +1387,131 @@ fn frame(
     outcome: &mut Outcome,
 ) -> Result<Vec<PmiAnnotation>, CodecError> {
     let segment = scope.segment;
-    let mut refuse = |ordinal, detail| -> Result<Vec<PmiAnnotation>, CodecError> {
-        let annotation = annotation_id(segment, owner_ordinal)?;
-        outcome.refuse(segment, ordinal, detail, Some(annotation));
-        Ok(Vec::new())
-    };
-    let Ok(intent) = tolerance_owner(segment, payload) else {
-        return refuse(
+    let Ok(owner) = frame_owner(segment, payload) else {
+        outcome.refuse(
+            segment,
             owner_ordinal,
             "frame owner is outside the established grammar",
+            Some(annotation_id(segment, owner_ordinal)?),
         );
+        return Ok(Vec::new());
     };
-    let Some((row_ordinal, row_payload)) =
-        trailing_reference(payload).and_then(|row| Some((row, segment.record(row, FRAME_ROW)?)))
-    else {
-        return refuse(owner_ordinal, "frame owner names no frame row");
+    let rows = owner
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let key = if index == 0 {
+                owner_ordinal.to_string()
+            } else {
+                format!("{owner_ordinal}-{row}")
+            };
+            read_row(ctx, scope, datum_ids, *row, &key, outcome)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let rows: Vec<_> = rows
+        .into_iter()
+        .flatten()
+        .filter(|row| {
+            let attached = owner.intent.is_some() || scope.features.contains_key(&owner_ordinal);
+            let native = row.all_over && attached;
+            outcome.frames_native += usize::from(native);
+            !native
+        })
+        .collect();
+    let mut attached = None;
+    let mut annotations = Vec::new();
+    for row in rows {
+        let targets = if row.all_over {
+            body_targets(scope, outcome)
+        } else {
+            attached
+                .get_or_insert_with(|| {
+                    owner_targets(scope, owner_ordinal, owner.intent.as_slice(), outcome)
+                })
+                .clone()
+        };
+        let mut tolerance = row.tolerance;
+        tolerance.name = name.map(str::to_owned);
+        tolerance.targets = targets.into_iter().map(Into::into).collect();
+        outcome.datum_systems_unresolved += usize::from(tolerance.unstated.is_some());
+        outcome.frames += 1;
+        annotations.extend(row.datum_system);
+        annotations.push(tolerance);
+    }
+    Ok(annotations)
+}
+
+fn body_targets(scope: &Scope<'_, '_, '_>, outcome: &mut Outcome) -> Vec<PmiTarget> {
+    outcome.unresolved_targets += usize::from(scope.names.bodies.is_empty());
+    scope
+        .names
+        .bodies
+        .iter()
+        .map(|body| PmiTarget::Body {
+            body: (*body).clone(),
+        })
+        .collect()
+}
+
+struct RowTolerance {
+    all_over: bool,
+    datum_system: Option<PmiAnnotation>,
+    /// The tolerance, without its name and targets.
+    tolerance: PmiAnnotation,
+}
+
+/// One row of a frame, or `None` with its refusal in `outcome`.
+fn read_row(
+    ctx: &DecodeContext<'_>,
+    scope: &Scope<'_, '_, '_>,
+    datum_ids: &HashMap<u32, PmiId>,
+    row_ordinal: u32,
+    key: &str,
+    outcome: &mut Outcome,
+) -> Result<Option<RowTolerance>, CodecError> {
+    let segment = scope.segment;
+    let id = row_id(segment, key)?;
+    let row = segment
+        .record(row_ordinal, FRAME_ROW)
+        .and_then(|payload| frame_row(segment, payload).ok());
+    let Some(row) = row else {
+        outcome.refuse(
+            segment,
+            row_ordinal,
+            "frame row is outside the established grammar",
+            Some(id),
+        );
+        return Ok(None);
     };
-    let Ok(row) = frame_row(segment, row_payload) else {
-        return refuse(row_ordinal, "frame row is outside the established grammar");
-    };
+    let system_id = row_id(segment, &format!("{key}-datums"))?;
     let kind = characteristic(row.characteristic);
     let magnitude = scope.parameters.get(&row.magnitude).map(|value| {
         PmiValue::new(value * MILLIMETRES_PER_CENTIMETRE, PmiQuantity::Length)
             .and_then(PmiMagnitude::new)
     });
+    let second_value = scope.parameters.get(&row.secondary[0]).copied();
+    let third_value = scope.parameters.get(&row.secondary[1]).copied();
+    let zone = decode_zone_modifiers(row.zone_modifiers, second_value, third_value)
+        .filter(|zone| !zone.all_over || kind == Some(GeometricToleranceKind::SurfaceProfile));
     let native = kind.is_none()
-        || !row.plain
-        || matches!(magnitude, Some(None))
-        || row.secondary.iter().any(|parameter| {
-            scope
-                .parameters
-                .get(parameter)
-                .is_some_and(|value| *value != 0.0)
-        });
+        || !datums_supported(&row)
+        || zone.is_none()
+        || matches!(magnitude, Some(None));
     let missing = std::iter::once(row.magnitude)
         .chain(row.secondary.iter().copied())
         .filter(|parameter| !scope.parameters.contains_key(parameter))
         .collect::<Vec<_>>();
-    let (false, true, Some(kind), Some(Some(magnitude))) =
-        (native, missing.is_empty(), kind, magnitude)
+    let references = datum_references(ctx, scope, datum_ids, &row);
+    let (false, true, Some(kind), Some(Some(magnitude)), Some(zone)) =
+        (native, missing.is_empty(), kind, magnitude, zone)
     else {
         if native {
             outcome.frames_native += 1;
         } else {
-            let mut dropped = vec![annotation_id(segment, owner_ordinal)?];
-            if row.frame_reference.is_none()
-                && !row.datums.is_empty()
-                && row.datums.iter().all(|datum| datum_ids.contains_key(datum))
-            {
-                dropped.push(datum_system_id(segment, owner_ordinal)?);
+            let mut dropped = vec![id];
+            if references.is_some_and(|references| !references.is_empty()) {
+                dropped.push(system_id);
             }
             for parameter in missing {
                 outcome
@@ -1140,76 +1523,90 @@ fn frame(
                     }));
             }
         }
-        return Ok(Vec::new());
+        return Ok(None);
     };
-    let mut annotations = Vec::new();
-    let datum_system = if row.frame_reference.is_some() {
-        outcome.datum_systems_unresolved += 1;
-        None
-    } else {
-        let references: Option<Vec<DatumReference>> = row
-            .datums
-            .iter()
-            .zip(1_u32..)
-            .map(|(datum, precedence)| {
-                Some(DatumReference {
-                    datum: datum_ids.get(datum)?.clone(),
-                    precedence: std::num::NonZeroU32::new(precedence)?,
-                    modifiers: Vec::new(),
-                })
-            })
-            .collect();
-        match references {
-            None => {
-                outcome.datum_systems_unresolved += 1;
-                None
-            }
-            Some(references) if references.is_empty() => None,
-            Some(references) => {
-                let id = datum_system_id(segment, owner_ordinal)?;
-                annotations.push(PmiAnnotation {
-                    unstated: None,
-                    id: id.clone(),
-                    name: None,
-                    visible: None,
-                    targets: Vec::new(),
-                    definition: PmiDefinition::DatumSystem { references },
-                    native_ref: None,
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                });
-                Some(id)
-            }
-        }
-    };
-    annotations.push(PmiAnnotation {
-        unstated: None,
-        id: annotation_id(segment, owner_ordinal)?,
-        name: name.map(str::to_owned),
-        visible: None,
-        targets: owner_targets(scope, owner_ordinal, intent.as_slice(), outcome)
-            .into_iter()
-            .map(Into::into)
-            .collect(),
-        definition: PmiDefinition::GeometricTolerance {
+    let unstated = references.is_none().then_some(Unstated::Members);
+    let datum_system = references
+        .filter(|references| !references.is_empty())
+        .map(|references| {
+            PmiAnnotation::new(
+                system_id,
+                Vec::new(),
+                PmiDefinition::DatumSystem { references },
+            )
+        });
+    let mut tolerance = PmiAnnotation::new(
+        id,
+        Vec::new(),
+        PmiDefinition::GeometricTolerance {
             tolerance: kind,
             magnitude: Some(magnitude),
             defined_unit: None,
             defined_area_unit: None,
             defined_area_second_unit: None,
-            datum_system,
-            modifiers: Vec::new(),
+            datum_system: datum_system.as_ref().map(|system| system.id.clone()),
+            modifiers: zone.modifiers,
             displacement: None,
             maximum_upper: None,
             composite_of: None,
-            zones: Vec::new(),
+            zones: zone.zones,
         },
-        native_ref: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    });
-    outcome.frames += 1;
-    Ok(annotations)
+    );
+    tolerance.unstated = unstated;
+    Ok(Some(RowTolerance {
+        all_over: zone.all_over,
+        datum_system,
+        tolerance,
+    }))
+}
+
+fn leader(
+    ctx: &DecodeContext<'_>,
+    scope: &Scope<'_, '_, '_>,
+    emitted_ids: &HashSet<PmiId>,
+    (payload, owner_ordinal): (View<'_>, u32),
+    name: Option<&str>,
+    outcome: &mut Outcome,
+) -> Result<Option<PmiAnnotation>, CodecError> {
+    let segment = scope.segment;
+    let parsed = (|| -> Option<(records::LeaderOwner, String)> {
+        let owner = leader_owner(segment, payload).ok()?;
+        let box_payload = segment.record(owner.leader_box, LEADER_BOX)?;
+        let text_ordinal = leader_box(segment, box_payload).ok()?;
+        let text_payload = segment.record(text_ordinal, TEXT_TYPE)?;
+        let raw_text = leader_text(ctx, segment, text_payload).ok()?;
+        let text = raw_text.replace("\r\n", "\n").replace('\r', "\n");
+        (!text.trim().is_empty()).then_some((owner, text))
+    })();
+    let Some((owner, text)) = parsed else {
+        outcome.leaders_native += 1;
+        return Ok(None);
+    };
+    let mut semantics = Vec::new();
+    if let Some(attached) = owner.attached {
+        let id = annotation_id(segment, attached)?;
+        if emitted_ids.contains(&id) {
+            semantics.push(id);
+        }
+    }
+    let resolved_targets = if let Some(intent) = owner.intent.filter(|intent| {
+        scope.joins.items.contains_key(intent) || scope.joins.failed_intents.contains(intent)
+    }) {
+        owner_targets(scope, owner_ordinal, &[intent], outcome)
+    } else if let Some(Some(feature)) = scope.features.get(&owner_ordinal) {
+        feature_faces(scope, *feature, None, outcome)
+    } else {
+        Vec::new()
+    };
+    let mut presentation = Presentation::new(Some(text), None, semantics);
+    presentation.form = Some(PresentationForm::Leader { path: Vec::new() });
+    let mut annotation = PmiAnnotation::new(
+        annotation_id(segment, owner_ordinal)?,
+        resolved_targets.into_iter().map(Into::into).collect(),
+        PmiDefinition::Presentation(presentation),
+    );
+    annotation.name = name.map(str::to_owned);
+    Ok(Some(annotation))
 }
 
 fn losses(outcome: &Outcome) -> Vec<LossNote> {
@@ -1246,7 +1643,7 @@ fn losses(outcome: &Outcome) -> Vec<LossNote> {
     }
     if outcome.thread_diameters_assumed > 0 {
         losses.push(InventorLossCode::PmiThreadDiameterAssumed.note(format!(
-            "{} thread hole notes state as their nominal diameter the size of their ISO metric designation, with tolerance form 0; their nominal parameter, tap-drill, class, and tolerance fields are not read",
+            "{} thread hole notes state as their nominal diameter the size of their ISO metric designation, with tolerance form 0; the hole diameter is not the minor diameter of that designation, or a tolerance field is not zero",
             outcome.thread_diameters_assumed
         )));
     }

@@ -18,12 +18,10 @@ use crate::design::shape_copy::{ReadFactors, ReadMirror, ReadOffset, ReadOffsetE
 
 use super::dressup::{face_meeting, offset_join, offset_settings};
 use super::{
-    kinds, plane, unresolved, Boolean, Construction, ConstructionInput, Dimension, EntityRef,
-    FeatureOperation, FinitePoint3, InputReference, Length, LossNote, Members, NativeOption,
-    OperationFamily, Stating,
+    kinds, plane, unresolved, Boolean, Construction, Dimension, EntityRef, FeatureOperation,
+    FinitePoint3, Length, LossNote, Members, NativeOption, OperationFamily, Stating,
 };
 
-/// The design mirror of `read`, and whether a stored operand is not in it.
 pub(super) fn mirror(
     read: &ReadMirror,
     stating: &Stating<'_>,
@@ -42,22 +40,10 @@ pub(super) fn mirror(
         dropped.push("mirror source");
     }
     stating.note(&dropped, losses);
-    let mirror = Construction::<kinds::Plane> {
-        inputs: read
-            .plane
-            .iter()
-            .map(|selection| ConstructionInput {
-                role: None,
-                reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
-                value: None,
-                reversed: None,
-            })
-            .collect(),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: Some(plane(read.origin, read.normal)),
-        resolved_in: BTreeMap::new(),
+    let resolved = Some(plane(read.origin, read.normal));
+    let mirror = match &read.plane {
+        Some(read) => stating.mirror_plane(stating.ordered_selection(read), resolved),
+        None => Construction::new(Vec::new(), resolved),
     };
     let operation = FeatureOperation::Pattern(Box::new(Pattern {
         seeds: PatternSeeds::Bodies {
@@ -75,9 +61,6 @@ pub(super) fn mirror(
     (operation, false)
 }
 
-/// The design scale of `read`, and whether a stored operand is not in it. A
-/// reflection is no scale, so its operands are the options of an unresolved
-/// transformation.
 pub(super) fn scale(
     read: &ReadScale,
     stating: &Stating<'_>,
@@ -153,9 +136,6 @@ pub(super) fn scale(
     (operation, false)
 }
 
-/// The design offset of `read`, and whether a stored operand is not in it. The
-/// offset of a wire in its plane moves no face, so its operands are the options
-/// of an unresolved offset.
 pub(super) fn offset(
     read: &ReadOffset,
     stating: &Stating<'_>,

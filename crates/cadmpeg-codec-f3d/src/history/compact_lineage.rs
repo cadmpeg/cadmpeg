@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Independent lineage selectors for compact edge-treatment scopes.
-use super::face_resolution::{entity_in_brep_source, historical_brep_source};
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::states::history_state_pair;
-use crate::history_records::AsmHistory;
-use crate::ids::member_key;
-use crate::records::{
+use super::brep_source::{entity_in_brep_source, historical_brep_source};
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::states::history_state_pair;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::ids::member_key;
+use cadmpeg_f3d_native::records::{
     feature::scope::DesignParameterScope,
     topology::{
         body_recipe::DesignBodyRecipeOperand,
@@ -195,48 +195,4 @@ pub(crate) fn bind(inputs: Inputs<'_>, bindings: &mut HashMap<String, String>) -
         }
     }
     lineage_scopes
-}
-
-#[cfg(test)]
-mod tests {
-    use super::consensus;
-    use std::collections::HashSet;
-
-    #[test]
-    fn compact_lineage_requires_at_least_one_singleton_selector() {
-        assert_eq!(
-            consensus([HashSet::new(), HashSet::from(["body-a", "body-b"])]),
-            None
-        );
-        assert_eq!(
-            consensus([
-                HashSet::from(["body-a"]),
-                HashSet::new(),
-                HashSet::from(["body-a", "body-b"])
-            ]),
-            Some("body-a")
-        );
-    }
-
-    #[test]
-    fn compact_lineage_rejects_disagreement_even_with_a_majority() {
-        for selectors in [
-            [
-                HashSet::from(["body-a"]),
-                HashSet::from(["body-b"]),
-                HashSet::from(["body-a"]),
-            ],
-            [
-                HashSet::from(["body-b"]),
-                HashSet::from(["body-a"]),
-                HashSet::from(["body-a"]),
-            ],
-        ] {
-            assert_eq!(consensus(selectors), None);
-        }
-        assert_eq!(
-            consensus([HashSet::from(["body-b"]), HashSet::from(["body-b"])]),
-            Some("body-b")
-        );
-    }
 }

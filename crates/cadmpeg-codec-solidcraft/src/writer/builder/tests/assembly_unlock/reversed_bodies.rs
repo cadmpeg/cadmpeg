@@ -16,7 +16,7 @@ fn a_reversed_independent_body_is_imported_and_named_in_the_report() {
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         }));
-    let built = build_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    let built = built_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
     assert_eq!(names_of(&built.document), ["Sketch", "Extrude", "Import1"]);
     assert_eq!(
         built.lowering.features[2].source_operation,

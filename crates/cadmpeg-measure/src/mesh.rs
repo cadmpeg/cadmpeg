@@ -20,20 +20,12 @@ use crate::geom::Aabb;
 use crate::reason::UnavailableReason;
 use crate::tolerance::MESH_FLUX_ROUNDING_UNITS;
 
-/// The closed-form measures of one placed mesh.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct MeshFacts {
-    /// The summed triangle areas.
     pub(crate) area: f64,
-    /// Half the summed triangle perimeters: the largest first-order change
-    /// of the area per unit move of every vertex.
     pub(crate) area_lever: f64,
-    /// The box of the triangle corners.
     pub(crate) aabb: Aabb,
-    /// Whether every triangle side is shared by exactly two triangles that
-    /// traverse it in opposite directions.
     pub(crate) closed: bool,
-    /// The fluxes about the requested reference point.
     pub(crate) flux: Option<Flux>,
 }
 
@@ -53,9 +45,6 @@ fn non_finite() -> MeasureFailure {
     )
 }
 
-/// The measures of `mesh` under `placement`, with its fluxes about `origin`
-/// when given. One work unit is charged per vertex and per triangle for
-/// each pass over them.
 pub(crate) fn mesh_facts(
     eval: &Eval<'_, '_>,
     mesh: &PolygonalSurface,
@@ -137,8 +126,6 @@ pub(crate) fn mesh_facts(
     })
 }
 
-/// The identity of each vertex: the first index with the same stored
-/// coordinates.
 fn vertex_identity(vertices: impl Iterator<Item = Point3>) -> Vec<usize> {
     let mut first: HashMap<[u64; 3], usize> = HashMap::new();
     vertices
@@ -150,8 +137,6 @@ fn vertex_identity(vertices: impl Iterator<Item = Point3>) -> Vec<usize> {
         .collect()
 }
 
-/// Whether every directed side `(p, q)`, `p ≠ q`, of the triangles occurs
-/// once and its reverse occurs once.
 fn closed(identity: &[usize], triangles: &[[u32; 3]]) -> bool {
     let mut sides: HashMap<(usize, usize), u32> = HashMap::new();
     for triangle in triangles {

@@ -11,45 +11,32 @@ use cadmpeg_ir::drawings::DrawingId;
 use crate::drawing::{role_of, LinkTargets, Role};
 use crate::native::{AnnotationRuntimeType, DrawingRecord, SemanticAnnotationRecord};
 
-/// What an annotation lies on.
 #[derive(Debug, Clone)]
 pub(crate) enum On {
     Drawing { id: DrawingId, role: Role },
     Annotation { object: String },
 }
 
-/// What an annotation's stored position is measured from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Frame {
-    /// The stored position is not measured from the host.
     Elsewhere,
-    /// The stored position is measured from the host.
     Host,
-    /// No usable link names the frame of the stored position, so it is read
-    /// in the frame of the page or the clip that lists the annotation. The
-    /// decode charges a loss that names this assumption.
     Listing,
 }
 
-/// What an annotation lies on, and what its stored position is measured
-/// from.
 #[derive(Debug, Clone)]
 pub(crate) struct Host {
     pub(crate) on: On,
     pub(crate) frame: Frame,
-    /// Whether the placement states the parent link, so the link is no
-    /// native option.
     pub(crate) reads_link: bool,
 }
 
 impl Host {
-    /// Whether the stored position is read as a position on the host.
     pub(crate) fn positions(&self) -> bool {
         self.frame != Frame::Elsewhere
     }
 }
 
-/// The host of each annotation object that has one.
 pub(crate) struct Hosts(HashMap<String, Host>);
 
 impl Hosts {
@@ -141,14 +128,11 @@ impl Hosts {
         self.0.get(object)
     }
 
-    /// Whether the annotation object states where it lies.
     pub(crate) fn places(&self, object: &str) -> bool {
         self.0.contains_key(object)
     }
 }
 
-/// The page or the clip that lists each object. A clip that lists an object
-/// places it, where a page lists it too.
 fn listers(drawings: &[DrawingRecord], targets: &LinkTargets) -> HashMap<String, On> {
     let mut listers = HashMap::new();
     for wanted in [Role::Clip, Role::Sheet] {
@@ -173,7 +157,6 @@ fn listers(drawings: &[DrawingRecord], targets: &LinkTargets) -> HashMap<String,
     listers
 }
 
-/// The property whose first link names what the annotation lies on.
 fn parent_property(kind: AnnotationRuntimeType) -> &'static str {
     use AnnotationRuntimeType as Kind;
     match kind {
@@ -202,9 +185,6 @@ fn is_model_space(kind: AnnotationRuntimeType) -> bool {
     )
 }
 
-/// Whether the annotation's stored position is where it is drawn. A
-/// dimension's and a balloon's is where the label is, and what they hold is
-/// not drawn from there.
 fn is_positioned(kind: AnnotationRuntimeType) -> bool {
     use AnnotationRuntimeType as Kind;
     !matches!(
@@ -216,15 +196,6 @@ fn is_positioned(kind: AnnotationRuntimeType) -> bool {
     )
 }
 
-/// What the stored position of an annotation is measured from when no link
-/// names a page, a clip, a view, a group, or an annotation that it lies on.
-/// `unresolved` tells that a parent link is present but names no such target.
-/// A picture, a symbol, a note, and a rich annotation with no parent link are
-/// placed on the page or the clip that lists them. With an unresolved parent
-/// link, their position is measured from a parent that is not there, and the
-/// listing page or clip is the most likely frame. A dimension's X/Y is
-/// measured from the view that its references name; with no such view, the
-/// listing page or clip is the most likely frame.
 fn unlinked_frame(kind: AnnotationRuntimeType, unresolved: bool) -> Frame {
     use AnnotationRuntimeType as Kind;
     match kind {

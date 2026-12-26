@@ -7,8 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::expr::{Expression, ExpressionToken, Neutral, Node};
+use cadmpeg_ir::design::dimension::RefTarget;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::ops::sketch::Sketch;
@@ -118,29 +117,13 @@ impl<'a> Records<'a> {
     }
 }
 
-/// The parameters of this document that the expression of `parameter` names.
 fn targets(parameter: &DesignParameter) -> impl Iterator<Item = &ParameterId> {
-    let mut references: Vec<&ParameterRef> = Vec::new();
-    match &parameter.definition {
-        ParameterDefinition::Expression(Expression::Neutral(Neutral(node))) => {
-            let mut work = vec![node];
-            while let Some(node) = work.pop() {
-                if let Node::Reference(reference) = node {
-                    references.push(reference);
-                }
-                work.extend(node.operands());
-            }
-        }
-        ParameterDefinition::Expression(Expression::Source {
-            tokens, unplaced, ..
-        }) => {
-            references.extend(tokens.iter().filter_map(ExpressionToken::reference));
-            references.extend(unplaced);
-        }
+    let references = match &parameter.definition {
+        ParameterDefinition::Expression(expression) => expression.references(),
         ParameterDefinition::Driven
         | ParameterDefinition::Assigned(_)
-        | ParameterDefinition::Unset => {}
-    }
+        | ParameterDefinition::Unset => Vec::new(),
+    };
     references
         .into_iter()
         .filter_map(|reference| match &reference.target {
@@ -149,7 +132,6 @@ fn targets(parameter: &DesignParameter) -> impl Iterator<Item = &ParameterId> {
         })
 }
 
-/// Each sketch with its entities and constraints.
 fn sketches(ir: &CadIr) -> Result<BTreeMap<&SketchId, (&Sketch, Members<'_>)>, CodecError> {
     let design = &ir.design;
     let mut sketches: BTreeMap<_, _> = design

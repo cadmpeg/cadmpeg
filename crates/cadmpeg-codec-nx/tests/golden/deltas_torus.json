@@ -390,7 +390,7 @@
               "namespace": "nx"
             }
           },
-          "message": "1 Parasolid Deltas stream(s) retain sequentially owned physical records and the exact suffix at the first unsupported or malformed packet. Aggregate selection is unresolved. Paired partitions retain their own semantic input; Deltas streams contribute no semantic bytes.",
+          "message": "1 of 1 Parasolid Deltas stream(s) do not resolve in full. Their records and unread bytes stay native, and each partition keeps its own image: s1: its partition does not frame",
           "severity": "warning"
         },
         {

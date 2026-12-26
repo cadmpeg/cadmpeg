@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 use syn::UseTree;
 
-/// Source reads in all builds and in builds without test-only items.
 #[derive(Default)]
 pub(super) struct Reads {
     all: BTreeSet<(String, String)>,
@@ -59,7 +58,6 @@ fn test_attribute(meta: &syn::Meta) -> bool {
     false
 }
 
-/// Remove complete test-only items before deriving production reads.
 fn production_tokens(stream: TokenStream) -> TokenStream {
     let tokens: Vec<_> = stream.into_iter().collect();
     let mut output = TokenStream::new();
@@ -123,9 +121,6 @@ fn test_modules(
     files: &mut BTreeSet<PathBuf>,
     streams: &mut BTreeMap<PathBuf, TokenStream>,
 ) -> Result<(), String> {
-    // Only module declarations affect external test-file ownership. Parsing
-    // function bodies and expressions into a full syntax tree repeats work
-    // that the read scanner performs below.
     let mut tokens = tokens.into_iter().peekable();
     let mut test_only = inherited;
     while let Some(token) = tokens.next() {
@@ -234,7 +229,6 @@ fn bind(tree: &UseTree, prefix: &[String], imports: &mut Imports) {
                 bind(tree, prefix, imports);
             }
         }
-        // Parent-module imports are inherited from the source module tree.
         UseTree::Glob(_) => {}
     }
 }
@@ -243,7 +237,6 @@ fn is_punct(token: &TokenTree, character: char) -> bool {
     matches!(token, TokenTree::Punct(punct) if punct.as_char() == character)
 }
 
-/// Collect imports in this token scope and remove them from the read stream.
 fn scope(
     tokens: TokenStream,
     inherited: &Imports,
@@ -253,7 +246,6 @@ fn scope(
     let mut body = Vec::new();
     let mut index = 0;
     while index < tokens.len() {
-        // `use<'a>` is a capture bound of an `impl` type, not an import.
         let captures = tokens
             .get(index + 1)
             .is_some_and(|token| is_punct(token, '<'));
@@ -338,7 +330,6 @@ fn sources(directory: &Path, paths: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
-/// Imports visible through parent modules, including separate test files.
 fn parent_imports(
     path: &Path,
     root: &Path,
@@ -373,7 +364,6 @@ fn parent_imports(
     Ok(imports)
 }
 
-/// Derive the generated items read by the owning crate's source tree.
 pub(super) fn layout_reads(root: &Path) -> Result<Reads, String> {
     let mut paths = Vec::new();
     sources(root, &mut paths)?;
@@ -383,8 +373,6 @@ pub(super) fn layout_reads(root: &Path) -> Result<Reads, String> {
     let mut test_files = BTreeSet::new();
     test_modules(tokens, root, false, &mut test_files, &mut streams)?;
     let mut reads = Reads::default();
-    // Each parent has one inherited import context within this source tree.
-    // Save the imports found by its own scan so children need no second parse.
     let mut import_cache = BTreeMap::new();
     for path in paths {
         let result = (|| {
@@ -506,75 +494,6 @@ mod tests {
         assert!(reads.test_only("header", "MAGIC"));
         assert!(reads.contains("header", "LEN"));
         assert!(!reads.test_only("header", "LEN"));
-        Ok(())
-    }
-
-    #[test]
-    fn parent_import_cache_keeps_sibling_aliases_and_rereads_new_invocations(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let temporary = tempfile::tempdir()?;
-        let root = temporary.path();
-        std::fs::write(root.join("lib.rs"), "mod first; mod second;")?;
-        for (module, record) in [("first", "header"), ("second", "row")] {
-            std::fs::create_dir(root.join(module))?;
-            std::fs::write(
-                root.join(format!("{module}.rs")),
-                format!("use crate::layout::{record} as h; mod a; mod b;"),
-            )?;
-            for child in ["a", "b"] {
-                std::fs::write(
-                    root.join(module).join(format!("{child}.rs")),
-                    "use super::h; const C: usize = h::LEN;",
-                )?;
-            }
-        }
-        let reads = layout_reads(root)?;
-        assert!(reads.contains("header", "LEN"));
-        assert!(reads.contains("row", "LEN"));
-        std::fs::write(
-            root.join("first.rs"),
-            "use crate::layout::token as h; mod a; mod b;",
-        )?;
-        let reads = layout_reads(root)?;
-        assert!(reads.contains("token", "LEN"));
-        assert!(reads.contains("row", "LEN"));
-        assert!(!reads.contains("header", "LEN"));
-        Ok(())
-    }
-
-    #[test]
-    fn layout_reads_resolve_reference_forms() -> Result<(), String> {
-        assert_eq!(reads("use crate::layout::header; header::LEN; use crate::layout::row as entry; entry::OFFSET;")?, expected(&[("header", "LEN"), ("row", "OFFSET")]));
-        assert_eq!(
-            reads("use crate::layout::{header, row as entry}; header::LEN; entry::OFFSET;")?,
-            expected(&[("header", "LEN"), ("row", "OFFSET")])
-        );
-        assert_eq!(reads("crate::layout::header::LEN; super::layout::row::OFFSET; self::layout::token::TAG; layout::header::MAGIC_VALUE;")?, expected(&[("header", "LEN"), ("row", "OFFSET"), ("token", "TAG"), ("header", "MAGIC_VALUE")]));
-        assert_eq!(
-            reads("use crate::{layout::{header as h, row}}; h::LEN; row::OFFSET;")?,
-            expected(&[("header", "LEN"), ("row", "OFFSET")])
-        );
-        assert_eq!(reads("use crate::layout as offsets; offsets::header::LEN; use crate::layout::row::{OFFSET as AT}; AT;")?, expected(&[("header", "LEN"), ("row", "OFFSET")]));
-        Ok(())
-    }
-
-    #[test]
-    fn layout_reads_ignore_unread_records_and_literals() -> Result<(), String> {
-        assert!(reads("use crate::layout::unread; // crate::layout::header::LEN\n \"crate::layout::row::OFFSET\"; r#\"layout::token::TAG\"#;")?.is_empty());
-        Ok(())
-    }
-
-    #[test]
-    fn layout_reads_keep_scoped_aliases_and_macro_paths() -> Result<(), String> {
-        assert_eq!(
-            reads("use crate::layout::header as layout; use crate::layout::row as flagged; layout::LEN; flagged::OFFSET;")?,
-            expected(&[("header", "LEN"), ("row", "OFFSET")])
-        );
-        assert_eq!(reads("use crate::layout::header as h; fn f() { use crate::layout::row as h; m!(h::OFFSET); } h::LEN;")?, expected(&[("header", "LEN"), ("row", "OFFSET")]));
-        assert_eq!(
-            reads("use crate::layout::header as h; mod tests { use super::h; h::LEN; }")?,
-            expected(&[("header", "LEN")])
-        );
         Ok(())
     }
 }

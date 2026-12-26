@@ -61,8 +61,6 @@ fuzz_target!(|data: &[u8]| {
             )
             .is_err()
         {
-            // Arbitrary native input can have an unreadable unknown arena or
-            // already own the fixture identity. Neither reaches this export probe.
             return;
         }
         Some(source_fidelity)
@@ -77,8 +75,6 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     if attached_unknown {
-        // Without a retained IGES source image the writer synthesizes and omits
-        // quarantined `unknowns` stubs without charging an extra omission loss.
         assert!(matches!(
             plan.report().write_path(),
             WritePath::Synthesized { .. }

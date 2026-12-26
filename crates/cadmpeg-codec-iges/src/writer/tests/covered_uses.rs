@@ -10,7 +10,7 @@ use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::pcurve::{
-    LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
+    LinePcurve, OffsetPcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
 };
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SurfaceGeometry;
@@ -21,17 +21,10 @@ use cadmpeg_ir::topology::{BodyKind, PcurveUse, Sense};
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
-/// Bound on the distance between a read-back point and its expected place.
 const ON_EDGE: f64 = 1.0e-9;
 
-/// The parameter of the end of a covered B-spline curve; the use covers
-/// `[1, 2]`.
 const NURBS_END: f64 = 3.0;
 
-/// The poles of the covered B-spline curve as fractions of its edge, and
-/// their weights. Its double knots at 1 and 2 put the edge ends on the poles
-/// `2` and `4`; the off-centre middle pole of weight 2 gives the covered
-/// part a parameterization that no refit of its points keeps.
 const NURBS_POLES: [(f64, f64); 7] = [
     (-1.0, 1.0),
     (-0.5, 1.0),
@@ -42,15 +35,10 @@ const NURBS_POLES: [(f64, f64); 7] = [
     (2.0, 1.0),
 ];
 
-/// The poles of the covered B-spline curve that state its restriction to
-/// the covered range `[1, 2]`, in either direction of the curve.
 const COVERED_POLES: std::ops::Range<usize> = 2..5;
 
-/// The parameters, as fractions of a use, at which a written curve is
-/// compared with its source.
 const SAMPLES: [f64; 7] = [0.0, 0.1, 0.25, 0.5, 0.6, 0.85, 1.0];
 
-/// The point at `t` on the line from `from` that reaches `to` at `t = 1`.
 fn along(from: Point2, to: Point2, t: f64) -> Point2 {
     Point2::new(
         t.mul_add(to.u - from.u, from.u),
@@ -58,8 +46,6 @@ fn along(from: Point2, to: Point2, t: f64) -> Point2 {
     )
 }
 
-/// A parameter curve from `start` to `end` with its use, as coedge
-/// `position` of [`cube_with_pcurves`] states it.
 fn carrier(
     id: PcurveId,
     start: Point2,
@@ -119,11 +105,6 @@ fn carrier(
     )
 }
 
-/// The example cube with a parameter curve on each coedge, from the start
-/// to the end of the coedge on the plane of its face. Where `covered`, each
-/// curve reaches past both ends of its coedge and its use covers the middle;
-/// the coedges take in turn a line, a line run backward, a rational quadratic
-/// B-spline and a rational quadratic B-spline run backward.
 pub(super) fn cube_with_pcurves(covered: bool) -> CadIr {
     let mut ir = unit_cube().expect("the example cube builds");
     let arena = DecodeArena::new();
@@ -208,8 +189,7 @@ pub(super) fn cube_with_pcurves(covered: bool) -> CadIr {
     ir
 }
 
-/// `ir` reduced to a sheet of its first face.
-fn first_face_sheet(mut ir: CadIr) -> CadIr {
+pub(super) fn first_face_sheet(mut ir: CadIr) -> CadIr {
     let geometry = &mut ir.geometry;
     geometry.bodies[0].kind = BodyKind::Sheet;
     let face = geometry.faces[0].clone();
@@ -263,20 +243,12 @@ fn first_face_sheet(mut ir: CadIr) -> CadIr {
     ir
 }
 
-/// A parameter curve use of a coedge, lifted onto the support of its face
-/// and run in the direction of the coedge.
 struct Trace {
-    /// The ends of the coedge.
     ends: [Point3; 2],
-    /// The points of the use at the [`SAMPLES`] of its run from the start
-    /// to the end of the coedge.
     samples: Vec<Point3>,
-    /// The degree, the lifted poles, the weights and the knot span of a
-    /// B-spline curve.
     nurbs: Option<(u32, Vec<Point3>, Vec<f64>, f64)>,
 }
 
-/// The parameter curve uses of each coedge of `geometry`, as [`Trace`]s.
 fn traces(geometry: &Topology) -> Vec<Trace> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
@@ -394,13 +366,6 @@ fn traces(geometry: &Topology) -> Vec<Trace> {
     traces
 }
 
-/// Assert that `ir` is written with every face and parameter curve, and
-/// that each read-back parameter curve is the covered part of its source:
-/// it runs between the ends of its coedge through the points of its source
-/// at the same fractions of the use. Each covered B-spline curve reads back
-/// as its restriction to the covered range: the poles [`COVERED_POLES`] of
-/// its source with their weights, over a knot span of the length of the
-/// range.
 fn assert_covered_parts_written(ir: &CadIr) {
     let (losses, read) = written_and_read(ir);
     for code in [
@@ -472,9 +437,6 @@ fn near(first: Point3, second: Point3) -> bool {
         && (first.z - second.z).abs() <= ON_EDGE
 }
 
-/// `ir` with the parameter line of each reversed coedge run in the
-/// direction of its edge, from the end of the coedge to its start, over the
-/// same range.
 fn with_lines_along_reversed_edges(mut ir: CadIr) -> CadIr {
     let reversed = ir
         .geometry
@@ -525,17 +487,41 @@ fn a_brep_face_writes_the_covered_part_of_each_edge_use() {
     assert_covered_parts_written(&cube_with_pcurves(true));
 }
 
+fn unbound_first_pcurve(ir: &mut CadIr) -> PcurveId {
+    let id = ir.geometry.coedges[0].pcurves[0].pcurve.clone();
+    let pcurve = ir.geometry.pcurves.iter_mut().find(|p| p.id == id);
+    pcurve.expect("pcurve").metadata = PcurveMetadata::general(None, None, None);
+    id
+}
+
 #[test]
-fn an_unbounded_parameter_curve_keeps_the_solid_and_its_other_faces() {
+fn an_unbounded_parameter_curve_is_written_over_the_interval_of_its_edge() {
     let mut ir = cube_with_pcurves(false);
-    let pcurve_id = ir.geometry.coedges[0].pcurves[0].pcurve.clone();
-    let pcurve = ir
-        .geometry
-        .pcurves
-        .iter_mut()
-        .find(|p| p.id == pcurve_id)
-        .expect("pcurve");
-    pcurve.metadata = PcurveMetadata::general(None, None, None);
+    unbound_first_pcurve(&mut ir);
+    let (losses, read) = written_and_read(&ir);
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "iges/writer.pcurve-omitted"));
+    assert_eq!(read.geometry.faces.len(), 6);
+    assert_eq!(
+        read.geometry
+            .coedges
+            .iter()
+            .filter(|coedge| !coedge.pcurves.is_empty())
+            .count(),
+        ir.geometry.coedges.len()
+    );
+}
+
+#[test]
+fn an_unbounded_parameter_curve_off_its_edge_keeps_the_solid_and_its_other_faces() {
+    let mut ir = cube_with_pcurves(false);
+    let pcurve_id = unbound_first_pcurve(&mut ir);
+    let pcurve = ir.geometry.pcurves.iter_mut().find(|p| p.id == pcurve_id);
+    pcurve.expect("pcurve").geometry = PcurveGeometry::Line(
+        LinePcurve::try_new(Point2::new(40.0, 40.0), Point2::new(0.6, 0.8))
+            .expect("a unit direction"),
+    );
     let (losses, read) = written_and_read(&ir);
     assert_eq!(read.geometry.bodies.len(), 1);
     assert_eq!(read.geometry.faces.len(), 6);
@@ -550,16 +536,15 @@ fn an_unbounded_parameter_curve_keeps_the_solid_and_its_other_faces() {
 }
 
 #[test]
-fn an_unbounded_parameter_curve_on_a_seam_is_not_discarded() {
+fn an_unbounded_parameter_curve_that_reaches_a_seam_over_no_interval_is_not_discarded() {
     let mut ir = cube_with_pcurves(false);
     let coedge = ir.geometry.coedges[0].clone();
-    let pcurve_id = coedge.pcurves[0].pcurve.clone();
-    ir.geometry
-        .pcurves
-        .iter_mut()
-        .find(|p| p.id == pcurve_id)
-        .expect("pcurve")
-        .metadata = PcurveMetadata::general(None, None, None);
+    let pcurve_id = unbound_first_pcurve(&mut ir);
+    let pcurve = ir.geometry.pcurves.iter_mut().find(|p| p.id == pcurve_id);
+    pcurve.expect("pcurve").geometry = PcurveGeometry::Line(
+        LinePcurve::try_new(Point2::new(40.0, 40.0), Point2::new(0.6, 0.8))
+            .expect("a unit direction"),
+    );
     let other = ir
         .geometry
         .coedges
@@ -567,7 +552,39 @@ fn an_unbounded_parameter_curve_on_a_seam_is_not_discarded() {
         .find(|other| other.owner_loop == coedge.owner_loop && other.id != coedge.id)
         .expect("another use");
     other.edge = coedge.edge;
-    let (result, losses) = super::super::unbounded_uses::omit_unbounded_uses(&ir);
-    assert!(losses.is_empty());
-    assert_eq!(result.geometry.coedges[0].pcurves[0].pcurve, pcurve_id);
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
+        .expect("a write session");
+    let result =
+        super::super::unwritable_uses::bound_or_omit_uses(&ctx, &ir, true).expect("no refusal");
+    assert!(result.losses.is_empty());
+    assert_eq!(result.ir.geometry.coedges[0].pcurves[0].pcurve, pcurve_id);
+}
+
+#[test]
+fn a_parameter_curve_with_no_spline_form_keeps_its_face() {
+    for bounded in [true, false] {
+        let mut ir = cube_with_pcurves(false);
+        let id = ir.geometry.coedges[0].pcurves[0].pcurve.clone();
+        if !bounded {
+            unbound_first_pcurve(&mut ir);
+        }
+        let pcurve = ir.geometry.pcurves.iter_mut().find(|p| p.id == id);
+        let pcurve = pcurve.expect("pcurve");
+        pcurve.geometry = PcurveGeometry::Offset(
+            OffsetPcurve::try_new(0.0, Box::new(pcurve.geometry.clone())).expect("an offset"),
+        );
+        let (losses, read) = written_and_read(&ir);
+        assert_eq!(read.geometry.bodies.len(), 1, "bounded: {bounded}");
+        assert_eq!(read.geometry.faces.len(), 6, "bounded: {bounded}");
+        let omitted = losses
+            .iter()
+            .filter(|loss| loss.code.to_string() == "iges/writer.pcurve-omitted")
+            .collect::<Vec<_>>();
+        let [omitted] = omitted[..] else {
+            panic!("bounded: {bounded}: {omitted:?}");
+        };
+        assert!(omitted.message.contains(ir.geometry.coedges[0].id.as_str()));
+        assert!(omitted.message.contains("no spline form"));
+    }
 }

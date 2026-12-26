@@ -22,16 +22,11 @@ use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 use crate::pmi_words;
 
-/// The aspects of a dimension by the attribute that names them.
 pub(super) enum Sides {
-    /// `dimensional_size.applies_to`.
     Size(u64),
-    /// `relating_shape_aspect` and `related_shape_aspect`.
     Location(u64, u64),
 }
 
-/// The aspects that the dimension attributes name, `None` where an attribute
-/// is not a reference.
 pub(super) fn sides(record: &RawRecord) -> Option<Sides> {
     let inherited = match record.simple_name() {
         Some(name) if name.ends_with("_WITH_DATUM_FEATURE") => 4,
@@ -56,14 +51,12 @@ pub(super) fn sides(record: &RawRecord) -> Option<Sides> {
     ))
 }
 
-/// The aspect that a dimension with a path follows.
 pub(super) fn path(record: &RawRecord) -> Option<u64> {
     introduced(record, "DIMENSIONAL_SIZE_WITH_PATH", 2, 0)
         .or_else(|| introduced(record, "DIMENSIONAL_LOCATION_WITH_PATH", 4, 0))?
         .reference()
 }
 
-/// The `angle_relator` value of an angular size or location.
 pub(super) fn angle_selection(record: &RawRecord) -> Result<Option<AngleSelection>, String> {
     let value = introduced(record, "ANGULAR_LOCATION", 4, 0)
         .or_else(|| introduced(record, "ANGULAR_SIZE", 2, 0));
@@ -78,7 +71,6 @@ pub(super) fn angle_selection(record: &RawRecord) -> Result<Option<AngleSelectio
     }
 }
 
-/// The limit that a type qualifier says the nominal is.
 fn limit_side(qualifier: &str) -> Option<LimitSide> {
     match qualifier.to_ascii_lowercase().as_str() {
         "maximum" => Some(LimitSide::Maximum),
@@ -87,8 +79,6 @@ fn limit_side(qualifier: &str) -> Option<LimitSide> {
     }
 }
 
-/// What the characteristic representations of one dimension state besides its
-/// nominal, its limits and its notes.
 #[derive(Default)]
 pub(super) struct Statements {
     directions: BTreeMap<u64, NonzeroVector<3>>,
@@ -97,7 +87,6 @@ pub(super) struct Statements {
 }
 
 impl Statements {
-    /// States the direction on `dimension`, and charges directions that disagree.
     pub(super) fn apply_direction(
         &self,
         id: u64,
@@ -117,21 +106,17 @@ impl Statements {
         }
     }
 
-    /// The qualifier that the dimension is theoretically exact.
     pub(super) fn theoretical(&self) -> Option<&str> {
         let mut qualifiers = self.qualifiers.iter().map(String::as_str);
         qualifiers.find(|qualifier| pmi_words::is_theoretical(qualifier))
     }
 
-    /// Whether a qualifier states that the nominal is a limit.
     pub(super) fn states_limit(&self) -> bool {
         self.qualifiers
             .iter()
             .any(|qualifier| limit_side(qualifier).is_some())
     }
 
-    /// States the qualifiers except [`Self::theoretical`] on the dimension `annotation`, which
-    /// holds its other tolerances, and charges what it cannot hold.
     pub(super) fn apply_qualifiers(
         &self,
         id: u64,
@@ -164,8 +149,6 @@ impl Statements {
         }
     }
 
-    /// States the value format of dimension `id` on the one dimension
-    /// presentation that depicts it, or else as a setting of the dimension.
     pub(super) fn apply_format(
         &self,
         id: u64,
@@ -222,7 +205,6 @@ impl Statements {
     }
 }
 
-/// The reader of the statements of every dimension.
 pub(super) struct StatementReader<'a, 'b> {
     pub(super) exchange: &'a Exchange,
     pub(super) geometry: &'a GeometryData,
@@ -231,9 +213,6 @@ pub(super) struct StatementReader<'a, 'b> {
 }
 
 impl StatementReader<'_, '_> {
-    /// The statements by dimension: those of each
-    /// `DIMENSIONAL_CHARACTERISTIC_REPRESENTATION`, and the orientation that
-    /// older files give through a property definition.
     pub(super) fn read(mut self) -> BTreeMap<u64, Statements> {
         let mut statements = BTreeMap::<u64, Statements>::new();
         let exchange = self.exchange;
@@ -354,8 +333,6 @@ impl StatementReader<'_, '_> {
         }
     }
 
-    /// The x axis of the placement `item`: its reference direction, less what
-    /// of it lies along the z axis.
     fn x_axis(&self, item: u64) -> Option<cadmpeg_ir::math::Vector3> {
         const EPS_PERPENDICULAR: f64 = 1.0e-12;
         let (_, axis, x) = self.geometry.placements.get(&item)?;
@@ -367,8 +344,6 @@ impl StatementReader<'_, '_> {
         Some(*reference.unwrap_or(x).as_raw())
     }
 
-    /// Reads a qualifier of the nominal, or of the limit item that the type
-    /// qualifier `limit` restates.
     fn qualifier(&mut self, id: u64, limit: Option<&str>, target: &mut Statements) {
         let exchange = self.exchange;
         let Some(record) = exchange.records().get(id) else {
@@ -408,7 +383,6 @@ fn is_tolerance_principle(name: &str) -> bool {
 /// three after it. `NR2..1.3` removes zeros at the ends.
 struct ValueFormat {
     number: NumberFormat,
-    /// Whether `number` is all that the text states.
     whole: bool,
 }
 
@@ -433,12 +407,10 @@ impl ValueFormat {
     }
 }
 
-/// The number format that a value format states.
 pub(crate) fn number_format(text: &str) -> Option<NumberFormat> {
     ValueFormat::parse(text).map(|format| format.number)
 }
 
-/// The kind that the name of a `DIMENSIONAL_SIZE` states.
 pub(super) fn named_size(category: &str) -> Option<PmiDimensionKind> {
     Some(match category.trim().to_ascii_lowercase().as_str() {
         "diameter" => PmiDimensionKind::Diameter,

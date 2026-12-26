@@ -6,13 +6,13 @@ use super::{
     SketchCurveIdentity, SketchEntity, SketchEntityId, SketchGeometry,
 };
 use crate::design::dimensions::project_dimension_constraints;
-use crate::records::dimensions::DesignDimensionPresentationFrame;
 use crate::test_support::sketch_curve_identity;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame;
 
 const STREAM: &str = "f3d:A";
 
-fn class(tag: &str) -> crate::records::references::DesignClassTag {
-    crate::records::references::DesignClassTag::try_from(tag.to_owned()).unwrap()
+fn class(tag: &str) -> cadmpeg_f3d_native::records::references::DesignClassTag {
+    cadmpeg_f3d_native::records::references::DesignClassTag::try_from(tag.to_owned()).unwrap()
 }
 
 fn curve(record_index: u32) -> SketchCurveIdentity {
@@ -42,32 +42,34 @@ fn frame(operands: [u32; 2]) -> DesignDimensionPresentationFrame {
 fn measuring_presentation_frame_precedes_recipe_candidates() {
     let placement = DesignSketchPlacement {
         display_name: None,
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             0,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
         )
         .unwrap(),
         id: format!("{STREAM}:design-sketch-placement#0"),
         scope_record_index: Some(10),
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_100".to_owned())
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "0_100".to_owned(),
+        )
+        .expect("valid entity ID"),
         visibility: None,
         class_tag: class("356"),
         record_index: 11,
         paired_class_tag: class("259"),
     };
-    let parameter = crate::records::parameters::DesignParameter::try_from(
-        crate::records::parameters::DesignParameterDraft {
+    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
             id: format!("{STREAM}:design-parameter#20"),
             byte_offset: 0,
             class_tag: class("305"),
             record_index: 20,
             source_ordinal: 4,
-            source: crate::records::parameters::DesignParameterSource::new(
+            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
                 "Linear Dimension-4".into(),
                 Some(21),
-                Some(crate::records::identity::Located {
-                    value: crate::records::parameters::DesignParameterDiscriminator::Code0,
+                Some(cadmpeg_f3d_native::records::identity::Located {
+                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
                     offset: 22,
                 }),
             )
@@ -75,7 +77,7 @@ fn measuring_presentation_frame_precedes_recipe_candidates() {
             expression: "2 mm".into(),
             expression_offset: 40,
             source_kind_offset: 60,
-            unit: Some(crate::records::identity::RecordedValue {
+            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: "mm".into(),
                 offset: 70,
             }),
@@ -86,8 +88,8 @@ fn measuring_presentation_frame_precedes_recipe_candidates() {
         },
     )
     .unwrap();
-    let owner = crate::records::parameters::DesignParameterOwner::try_from(
-        crate::records::parameters::DesignParameterOwnerWire {
+    let owner = cadmpeg_f3d_native::records::parameters::DesignParameterOwner::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
             id: format!("{STREAM}:design-parameter-owner#21"),
             byte_offset: 0,
             frame_length: 104,
@@ -113,11 +115,9 @@ fn measuring_presentation_frame_precedes_recipe_candidates() {
         std::num::NonZeroU64::new(1).unwrap(),
         0,
     )
-    .bound(crate::records::parameters::DesignCompanionPayload::new(
-        58,
-        200,
-        Vec::new(),
-    ));
+    .bound(
+        cadmpeg_f3d_native::records::parameters::DesignCompanionPayload::new(58, 200, Vec::new()),
+    );
     let recipe = DesignDimensionRecipeRecord {
         id: format!("{STREAM}:design-dimension-recipe-record#30"),
         companion_record_index: 22,

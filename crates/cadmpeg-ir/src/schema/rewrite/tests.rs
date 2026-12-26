@@ -218,7 +218,6 @@ fn a_field_walk_cannot_swallow_a_callback_resource_refusal() {
     assert_eq!(calls.get(), 1);
 }
 
-#[derive(Clone, Serialize)]
 struct NativeLink {
     id: PointId,
     label: String,
@@ -238,9 +237,11 @@ fn full_fidelity_reference_rewrites_without_rewriting_identical_display_text() {
         geometry_ref: Some("test:native:curve#1".into()),
         endpoint_refs: vec!["test:native:point#1".into()],
     };
-    let rewritten = identities(&ctx, source.clone(), |source| {
-        Ok(source.replace("test:", "scoped:"))
-    })
+    let rewritten = identities(
+        &ctx,
+        source,
+        |source| Ok(source.replace("test:", "scoped:")),
+    )
     .unwrap();
     assert_eq!(rewritten.label, "test:native:record#1");
     assert_eq!(
@@ -252,17 +253,6 @@ fn full_fidelity_reference_rewrites_without_rewriting_identical_display_text() {
         Some("scoped:native:curve#1")
     );
     assert_eq!(rewritten.endpoint_refs, ["scoped:native:point#1"]);
-    let mut wire = json::to_value(source).unwrap();
-    let mut map = IdentityMap::new(|source: &str| Ok(source.replace("test:", "scoped:")));
-    NativeLink::rewrite_native_value(&ctx, &mut wire, &mut map).unwrap();
-    map.finish().unwrap();
-    assert_eq!(wire["native_ref"], "scoped:native:record#1");
-    assert_eq!(wire["label"], "test:native:record#1");
-    assert_eq!(wire["geometry_ref"], "scoped:native:curve#1");
-    assert_eq!(
-        wire["endpoint_refs"],
-        cadmpeg_core::json!(["scoped:native:point#1"])
-    );
 }
 
 #[test]

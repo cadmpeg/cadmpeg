@@ -83,8 +83,6 @@ pub(super) fn check_tolerances(ir: &CadIr, findings: &mut Vec<Finding>) {
     }
 }
 
-/// In a Catmull–Clark cage every face side holds one edge use, and the edges
-/// that state a knot interval state one value.
 pub(super) fn check_subdivision_schemes(
     geometry: &crate::document::Topology,
     findings: &mut Vec<Finding>,
@@ -395,7 +393,11 @@ pub(super) fn check_references_with<'ir>(
             ref_error(findings, v.id.as_str(), "point", v.point.as_str());
         }
     }
-    let mut triangle_groups: HashMap<&str, HashSet<&str>> = HashMap::new();
+    let mut triangle_groups: HashMap<
+        &str,
+        HashSet<&str, crate::index::FastBuildHasher>,
+        crate::index::FastBuildHasher,
+    > = HashMap::default();
     for binding in &ir.model.appearance_bindings {
         use crate::appearance::AppearanceTarget;
 
@@ -411,8 +413,6 @@ pub(super) fn check_references_with<'ir>(
                 binding.appearance.as_str(),
             );
         }
-        // A target that names a state resolves in that state's records, which
-        // the typed-reference check resolves.
         if binding.target.state.is_some() {
             continue;
         }

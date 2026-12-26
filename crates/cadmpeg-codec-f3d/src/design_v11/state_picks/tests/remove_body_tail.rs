@@ -85,7 +85,6 @@ fn an_unstored_tail_scope_does_not_pin_a_later_creator() {
 
     let after_creator = held_topology(&["f3d:brep:entity#6"]);
 
-    // Place consumer BEFORE creator in the ordered timeline.
     let features = vec![
         scope_feature(&consumer, operation),
         scope_feature(

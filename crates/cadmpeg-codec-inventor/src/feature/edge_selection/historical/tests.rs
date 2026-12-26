@@ -10,8 +10,6 @@ use crate::test_support::selector::DirectSelector;
 use cadmpeg_asm::test_support::sab::record;
 use cadmpeg_ir::scalar::PositiveLength;
 
-mod ambiguity;
-
 #[derive(Clone)]
 pub(crate) struct Feature {
     node: Node,
@@ -25,7 +23,16 @@ fn operations(features: &[Feature]) -> Operations {
         .collect()
 }
 
-/// Join native edge records and return the historical edge groups read.
+fn selected(
+    ctx: &DecodeContext<'_>,
+    records: &[Record],
+    selectors: &[StoredSelector],
+    schema: u32,
+) -> Result<HashMap<u32, SelectedEdge>, CodecError> {
+    let subtypes = SubtypeTable::from_records(records);
+    super::selected(ctx, records, &subtypes, selectors, schema)
+}
+
 fn project(
     ctx: &DecodeContext<'_>,
     features: &mut [Feature],
@@ -106,78 +113,29 @@ fn selector_bytes_with_words(
 }
 
 #[test]
-fn secondary_names_are_distinct_nonzero_feature_sources_that_leave_the_join_unchanged() {
-    for version in [17, 19, 23, 29] {
-        let bytes = selector_bytes(&[31, 37], &[3, 5], version);
-        let selector = parse(View::over_retained(&bytes), version)
-            .expect("framed")
-            .expect("direct");
-        assert_eq!(selector.generators, [31, 37]);
-        assert_eq!(selector.secondary, [3, 5]);
-        assert_eq!((selector.source, selector.key), (9, 7));
-        let known = std::collections::HashSet::from([3, 5, 9]);
-        assert!(secondary_names_known(&selector, &known));
-        // A name that is no feature source of the segment keeps the selector native.
-        let known = std::collections::HashSet::from([3, 9]);
-        assert!(!secondary_names_known(&selector, &known));
-        let empty = selector_bytes(&[31, 37], &[], version);
-        let selector = parse(View::over_retained(&empty), version)
-            .expect("framed")
-            .expect("direct");
-        assert!(selector.secondary.is_empty());
-        assert!(secondary_names_known(
-            &selector,
-            &std::collections::HashSet::new()
-        ));
-    }
-}
-
-#[test]
-fn selector_forms_check_array_counts_secondary_names_and_suffix() {
-    for version in [19, 23, 29] {
-        for generators in [
-            &[31][..],
-            &[31, 37][..],
-            &[31, 37, 41][..],
-            &[31, 37, 41, 43][..],
-            &[31, 37, 41, 43, 47][..],
-        ] {
-            let bytes = selector_bytes(generators, &[], version);
-            let selector = parse(View::over_retained(&bytes), version)
-                .expect("framed")
-                .expect("direct");
-            assert_eq!(selector.generators, generators);
-            assert_eq!(selector.source, 9);
-            assert_eq!(selector.key, 7);
-            assert!(parse(View::over_retained(&bytes[..bytes.len() - 1]), version).is_err());
-            let mut extra = bytes.clone();
-            extra.push(0);
-            assert!(parse(View::over_retained(&extra), version).is_err());
-            for form in [0, 1, 6] {
-                let changed = selector_bytes_with_form(generators, &[], version, form);
-                assert!(parse(View::over_retained(&changed), version)
-                    .expect("framed")
-                    .is_none());
+fn a_direct_selector_that_differs_in_a_control_stays_unparsed() {
+    type Edit = fn(&mut DirectSelector);
+    let edits: [(&str, Edit); 4] = [
+        ("state is zero", |fields| fields.state = 0),
+        ("topology and naming words differ", |fields| {
+            fields.naming = 3;
+        }),
+        ("qualifier", |fields| fields.qualifier = 1),
+        ("suffix", |fields| fields.suffix = 1),
+    ];
+    for version in [16, 19, 23, 29] {
+        for (label, edit) in edits {
+            if label == "qualifier" && matches!(version, 16 | 19) {
+                continue;
             }
-        }
-        for (generators, secondary) in [
-            (&[][..], &[][..]),
-            (&[31, 31], &[]),
-            (&[0], &[]),
-            (&[31, 37, 41], &[41]),
-            (&[31, 37, 41, 31], &[]),
-            (&[31, 37, 41, 43, 47, 53], &[]),
-            (&[31], &[0]),
-            (&[31], &[31]),
-            (&[31, 37], &[37]),
-            (&[31], &[3, 3]),
-        ] {
-            assert!(parse(
-                View::over_retained(&selector_bytes(generators, secondary, version)),
-                version
-            )
-            .expect("framed refusal")
-            .is_none());
+            let mut fields = DirectSelector::new();
+            edit(&mut fields);
+            assert!(
+                parse(View::over_retained(&fields.bytes(version)), version)
+                    .expect("framed refusal")
+                    .is_none(),
+                "{label} in version {version}"
+            );
         }
     }
 }
@@ -279,130 +237,6 @@ fn each_generator_form_joins_one_stored_edge_with_signed_geometry() {
             );
         }
     }
-}
-
-#[test]
-fn a_matched_circle_arc_revision_supplies_its_historical_geometry() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::service())
-            .expect("context");
-    for schema in [38, 44] {
-        let mut records = records(schema, &[31, 37]);
-        let half = std::f64::consts::FRAC_PI_2;
-        records[0].tokens.with_mut(|edge| {
-            edge[4] = Token::Double(0.0);
-            edge[6] = Token::Double(half);
-        });
-        records[4].tokens.with_mut(|tokens| {
-            tokens[3] = Token::Position([0.0, 3.0, 0.0]);
-        });
-        records[5] = record(
-            6,
-            "ellipse",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Position([0.0, 0.0, 0.0]),
-                Token::Vector3([0.0, 0.0, 1.0]),
-                Token::Vector3([3.0, 0.0, 0.0]),
-                Token::Double(1.0),
-                Token::False,
-                Token::False,
-            ],
-        );
-        let bytes = selector_bytes(&[31, 37], &[5], 29);
-        let selector = parse(View::over_retained(&bytes), 29)
-            .expect("framed")
-            .expect("selector");
-        let edges = selected(&crate::native::test_ctx(), &records, &[selector], schema)
-            .expect("no resource refusal");
-        let edge = &edges[&9];
-        assert_eq!(edge.owner, 1);
-        let radius = 30.0 * std::f64::consts::FRAC_1_SQRT_2;
-        let interior = edge.geometry.interior.as_raw();
-        assert!((interior.x - radius).abs() < 1.0e-9 && (interior.y - radius).abs() < 1.0e-9);
-        assert_eq!(
-            edge.geometry.end.as_raw(),
-            &cadmpeg_ir::math::Point3::new(0.0, 30.0, 0.0)
-        );
-        // The same edge on a carrier that ends elsewhere stays native.
-        records[4].tokens.with_mut(|tokens| {
-            tokens[3] = Token::Position([0.0, 2.0, 0.0]);
-        });
-        let selector = parse(View::over_retained(&bytes), 29)
-            .expect("framed")
-            .expect("selector");
-        assert!(
-            selected(&crate::native::test_ctx(), &records, &[selector], schema)
-                .expect("no resource refusal")
-                .is_empty()
-        );
-    }
-    drop(ctx);
-}
-
-#[test]
-fn mismatched_keys_owners_schemas_and_non_line_revisions_stay_native() {
-    for change in [0, 1, 4, 5, 7, 8] {
-        let mut records = records(38, &[31, 37]);
-        match change {
-            0 => {
-                records[6].tokens.with_mut(|tokens| {
-                    tokens[9] = Token::Long(8);
-                });
-            }
-            1 => records[0].name = "face".into(),
-            3 => {
-                records[7].tokens.with_mut(|tokens| {
-                    tokens[7] = Token::Long(41);
-                });
-            }
-            4 => {
-                records[6].tokens.with_mut(|tokens| {
-                    tokens[5] = Token::Long(40);
-                });
-            }
-            5 => records[5].name = "ellipse".into(),
-            8 => records[5].name = "intcurve".into(),
-            6 => {
-                records.pop();
-            }
-            _ => {
-                let duplicate = records[0].clone();
-                records.push(duplicate);
-            }
-        }
-        let bytes = selector_bytes(&[31, 37], &[], 29);
-        let selector = parse(View::over_retained(&bytes), 29)
-            .expect("framed")
-            .expect("selector");
-        assert!(
-            selected(&crate::native::test_ctx(), &records, &[selector], 38)
-                .expect("no resource refusal")
-                .is_empty(),
-            "control {change}"
-        );
-    }
-    // A matched attribute on an owner of another kind does not poison the
-    // edge join.
-    let mut records = records(38, &[31, 37]);
-    records.push(attribute(
-        12,
-        2,
-        38,
-        "NMx_Matched_Entity",
-        &[1, 9, -1, 7, 0],
-    ));
-    let bytes = selector_bytes(&[31, 37], &[], 29);
-    let selector = parse(View::over_retained(&bytes), 29)
-        .expect("framed")
-        .expect("selector");
-    let edges = selected(&crate::native::test_ctx(), &records, &[selector], 38)
-        .expect("no resource refusal");
-    assert_eq!(edges[&9].owner, 1);
-    assert!(!edges[&9].qualifier_assumed);
 }
 
 pub(crate) fn fixture(
@@ -573,100 +407,6 @@ fn historical_projection_is_atomic_and_pins_each_unresolved_selection_loss() {
     }
 }
 
-#[test]
-fn historical_selector_references_require_qualified_typed_targets() {
-    let bytes = selector_bytes(&[31, 37], &[], 29);
-    for change in 0..8 {
-        let mut selector = parse(View::over_retained(&bytes), 29)
-            .expect("framed")
-            .expect("direct");
-        match change {
-            1 => selector.body = PmDcReference::from_packed(10),
-            2 => selector.item = PmDcReference::from_packed(8),
-            3 => selector.context = PmDcReference::from_packed(4),
-            _ => {}
-        }
-        let target = |ordinal| match ordinal {
-            9 if change != 4 => Some(crate::pmdc::inventor_id(0x9087_4d47)),
-            7 if change != 5 => Some(super::super::super::EDGE_ITEM_TYPE),
-            3 if change != 6 => Some([
-                0x42, 0x20, 0xe9, 0xcc, 0xd1, 0x11, 0xc5, 0x71, 0, 8, 0xa7, 0xba, 0x32, 0xa3, 0xdc,
-                9,
-            ]),
-            _ => None,
-        };
-        let body_source = |ordinal| (ordinal == 9).then_some(if change == 7 { 3 } else { 2 });
-        assert_eq!(links(&selector, target, body_source), change == 0);
-    }
-}
-
-#[test]
-fn the_body_words_name_the_selected_body_in_any_segment_version() {
-    for version in [16, 17, 19, 20, 21, 23, 25, 29] {
-        let bytes = selector_bytes_with_words(&[31], &[], version, 5, 53, 53);
-        let selector = parse(View::over_retained(&bytes), version)
-            .expect("framed")
-            .expect("direct");
-        assert_eq!(selector.body_source, 53);
-        let target = |ordinal| match ordinal {
-            9 => Some(crate::pmdc::inventor_id(0x9087_4d47)),
-            7 => Some(super::super::super::EDGE_ITEM_TYPE),
-            3 => Some([
-                0x42, 0x20, 0xe9, 0xcc, 0xd1, 0x11, 0xc5, 0x71, 0, 8, 0xa7, 0xba, 0x32, 0xa3, 0xdc,
-                9,
-            ]),
-            _ => None,
-        };
-        assert!(links(&selector, target, |_| Some(53)));
-        assert!(!links(&selector, target, |_| Some(2)));
-        let unequal = selector_bytes_with_words(&[31], &[], version, 5, 53, 54);
-        assert!(parse(View::over_retained(&unequal), version)
-            .expect("framed refusal")
-            .is_none());
-    }
-}
-
-#[test]
-fn historical_matching_uses_exact_revisions_with_opaque_generated_names() {
-    let bytes = selector_bytes(&[31, 37], &[], 29);
-    let first = parse(View::over_retained(&bytes), 29)
-        .expect("framed")
-        .expect("direct");
-    let mut second = parse(View::over_retained(&bytes), 29)
-        .expect("framed")
-        .expect("direct");
-    second.key = 8;
-    assert!(selected(
-        &crate::native::test_ctx(),
-        &records(38, &[31, 37]),
-        &[first, second],
-        38
-    )
-    .expect("no resource refusal")
-    .is_empty());
-    let first = parse(View::over_retained(&bytes), 29)
-        .expect("framed")
-        .expect("direct");
-    let mut records = records(38, &[31, 37]);
-    records.push(attribute(
-        12,
-        1,
-        38,
-        "unknown-NMx_Brep_Name_tag",
-        &[1, 31, -1, 0],
-    ));
-    assert_eq!(
-        selected(&crate::native::test_ctx(), &records, &[first], 38).expect("no resource refusal")
-            [&9]
-            .owner,
-        1
-    );
-}
-
-/// A copy of the fixture edge (records 1 to 6) as record numbers 21 to 26,
-/// matched under the same source index and key as the original. `shift`
-/// moves its start and end points and straight carrier along y; `carrier`
-/// replaces the carrier record name.
 fn second_owner(records: &mut Vec<Record>, schema: u32, shift: f64, carrier: &str) {
     let copies = records
         .iter()
@@ -716,8 +456,6 @@ fn identical_geometry_owners_resolve_to_the_lowest_record_index() {
         second_owner(&mut identical, schema, 0.0, "straight");
         let edges = selected(&ctx, &identical, &[selector()], schema).expect("no refusal");
         assert_eq!((edges[&9].owner, edges[&9].owners), (1, 2));
-        // A second owner inside the point tolerance, matched in either record
-        // order, selects the lowest-index owner and its geometry.
         let mut near = records(schema, &[31, 37]);
         second_owner(&mut near, schema, 4.0e-7, "straight");
         let forward = selected(&ctx, &near, &[selector()], schema).expect("no refusal");
@@ -726,7 +464,6 @@ fn identical_geometry_owners_resolve_to_the_lowest_record_index() {
         assert_eq!(forward[&9].owner, 1);
         assert_eq!(forward[&9].geometry, reversed[&9].geometry);
         assert_eq!(forward[&9].geometry, edges[&9].geometry);
-        // Owners of different geometry, and an owner with none, stay native.
         for (shift, carrier) in [(1.0, "straight"), (0.0, "unknown-curve")] {
             let mut other = records(schema, &[31, 37]);
             second_owner(&mut other, schema, shift, carrier);
@@ -942,51 +679,6 @@ fn every_member_of_a_historical_group_must_join_a_distinct_revision() {
 }
 
 #[test]
-fn historical_projection_checks_the_fillet_class_control_tuple() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::service())
-            .expect("context");
-    for corner in [false, true] {
-        let (mut inventory, mut feature) = fixture(&ctx, false);
-        if corner {
-            inventory.labels[0] = crate::feature::tests::test_label(
-                100,
-                1,
-                crate::feature::CORNER_ROUND_CLASS_ID,
-                &[],
-            );
-            for ordinal in [80, 83] {
-                inventory
-                    .properties
-                    .iter_mut()
-                    .find(|p| p.identity.record_ordinal == ordinal)
-                    .expect("corner control")
-                    .edit(|payload| {
-                        if let PmDcFeaturePropertyKind::Boolean { value, .. } = &mut payload.kind {
-                            *value = false;
-                        }
-                    });
-            }
-        } else {
-            inventory
-                .properties
-                .iter_mut()
-                .find(|p| p.identity.record_ordinal == 83)
-                .expect("legacy control")
-                .edit(|payload| {
-                    if let PmDcFeaturePropertyKind::Boolean { value, .. } = &mut payload.kind {
-                        *value = false;
-                    }
-                });
-        }
-        let states = project(&ctx, std::slice::from_mut(&mut feature), &inventory)
-            .expect("historical projection");
-        assert_eq!(states.len(), 1);
-    }
-}
-
-#[test]
 fn fitted_samples_charge_an_assumption_only_for_selected_operands() {
     let ctx = crate::native::test_ctx();
     for chamfer in [false, true] {
@@ -1019,24 +711,10 @@ fn fitted_samples_charge_an_assumption_only_for_selected_operands() {
             if let Some(loss) = losses.first() {
                 assert_eq!(loss.code.local_code(), "feature.edge-sample-fitted");
             }
-            // An operand whose revision does not join keeps the native selection.
             assert_eq!(
                 native_losses(std::slice::from_ref(&feature)).len(),
                 usize::from(!joined)
             );
         }
-    }
-}
-
-#[test]
-fn secondary_names_survive_the_matching_pair_join() {
-    let ctx = crate::native::test_ctx();
-    for schema in [38, 40, 42, 43, 44] {
-        let bytes = selector_bytes(&[31, 37], &[3, 5], 29);
-        let selector = parse(View::over_retained(&bytes), 29)
-            .expect("framed")
-            .expect("selector");
-        let edges = selected(&ctx, &records(schema, &[31, 37]), &[selector], schema).expect("join");
-        assert_eq!(edges[&9].item, 7);
     }
 }

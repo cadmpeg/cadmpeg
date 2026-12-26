@@ -1,0 +1,733 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The two forms of a shape set as sources of one sequence of values.
+
+use std::fmt::Display;
+
+use cadmpeg_core::decode::{bounded_len, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::scalar::{FiniteBinary32, FiniteReal};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
+
+use super::{TextOrientation, TextShapeKind};
+
+pub(super) trait RecordSource {
+    /// The name of the form in error texts.
+    const FORM: &'static str;
+    /// The longest knot vector that a parameter curve keeps when its poles
+    /// and degree ask for a shorter one.
+    const KEPT_PCURVE_KNOTS: usize;
+
+    /// A count of elements that each store `reals` real and `integers` integer
+    /// values. An element that stores no value takes at least one place.
+    fn elements(&mut self, label: &str, reals: usize, integers: usize)
+        -> Result<usize, CodecError>;
+    /// Refuses `count` elements of `reals` real values that the rest of the
+    /// input cannot hold.
+    fn bounded(&self, label: &str, count: usize, reals: usize) -> Result<(), CodecError>;
+    fn real(&mut self, label: &str) -> Result<FiniteReal, CodecError>;
+    fn flag(&mut self, label: &str) -> Result<bool, CodecError>;
+    /// A code that selects the kind of a record.
+    fn code(&mut self, label: &str) -> Result<u8, CodecError>;
+    /// The one-based index of one of `rows`, or zero.
+    fn optional_index(&mut self, label: &str, rows: usize) -> Result<usize, CodecError>;
+    /// The one-based index of one of `rows`.
+    fn index(&mut self, label: &str, rows: usize) -> Result<usize, CodecError>;
+    fn degree(&mut self, label: &str) -> Result<u32, CodecError>;
+    /// A knot of a B-spline of `degree` with its multiplicity.
+    fn knot(&mut self, degree: u32) -> Result<(FiniteReal, usize), CodecError>;
+    fn location_power(&mut self) -> Result<i64, CodecError>;
+    fn normal(&mut self, label: &str) -> Result<FiniteVector3, CodecError>;
+    /// The marker between the nodes and the deflection of an indexed polygon.
+    fn polygon_marker(&mut self) -> Result<(), CodecError>;
+    fn shape_kind(&mut self) -> Result<TextShapeKind, CodecError>;
+    /// The kind and the parameter of the next point representation of a vertex.
+    fn point_representation(&mut self) -> Result<Option<(u8, FiniteReal)>, CodecError>;
+    fn continuity(&mut self) -> Result<String, CodecError>;
+    /// The second of two parameter curves, with the continuity over the seam.
+    fn seam_curve(&mut self, label: &str, rows: usize) -> Result<(usize, String), CodecError>;
+    /// Whether a triangulation index follows the location of a face.
+    fn face_triangulation(&mut self) -> Result<bool, CodecError>;
+    fn shape_flags(&mut self) -> Result<[bool; 7], CodecError>;
+    /// The orientation of the next shape use and its index, counted from the
+    /// last of `shapes`. `None` at the end of the list.
+    fn oriented_shape(
+        &mut self,
+        shapes: usize,
+    ) -> Result<Option<(TextOrientation, usize)>, CodecError>;
+
+    fn point2(&mut self, label: &str) -> Result<FinitePoint2, CodecError> {
+        Ok(FinitePoint2::from_coordinates(
+            self.real(label)?,
+            self.real(label)?,
+        ))
+    }
+
+    fn point3(&mut self, label: &str) -> Result<FinitePoint3, CodecError> {
+        Ok(FinitePoint3::from_coordinates(
+            self.real(label)?,
+            self.real(label)?,
+            self.real(label)?,
+        ))
+    }
+
+    fn vector3(&mut self, label: &str) -> Result<FiniteVector3, CodecError> {
+        Ok(FiniteVector3::from_components(
+            self.real(label)?,
+            self.real(label)?,
+            self.real(label)?,
+        ))
+    }
+}
+
+/// A suffix of the UTF-8 input. ASCII whitespace always falls on character boundaries.
+#[derive(Clone, Copy)]
+pub(super) struct TextLexer<'a> {
+    rest: &'a str,
+}
+
+const SECTIONS: [&str; 8] = [
+    "Locations",
+    "Curve2ds",
+    "Curves",
+    "Polygon3D",
+    "PolygonOnTriangulations",
+    "Surfaces",
+    "Triangulations",
+    "TShapes",
+];
+
+impl<'a> TextLexer<'a> {
+    pub(super) fn new(text: &'a str) -> Self {
+        Self {
+            rest: text.trim_ascii_start(),
+        }
+    }
+
+    pub(super) fn header(&mut self) -> Result<u8, CodecError> {
+        let mut version = None;
+        while let Some(token) = self.peek() {
+            if token == "Locations" {
+                break;
+            }
+            if SECTIONS.contains(&token) {
+                return Err(CodecError::malformed(format_args!(
+                    "text B-rep {token} table is out of order"
+                )));
+            }
+            if let Some(offset) = token.strip_suffix("CASCADE").map(str::len) {
+                let tail = &self.rest[offset..];
+                for (header, number) in [
+                    ("CASCADE Topology V1, (c) Matra-Datavision", 1),
+                    ("CASCADE Topology V2, (c) Matra-Datavision", 2),
+                    ("CASCADE Topology V3, (c) Open Cascade", 3),
+                ] {
+                    if tail.starts_with(header) {
+                        match version.replace(number) {
+                            Some(old) if old == number => {
+                                return Err(CodecError::Malformed(
+                                    "text B-rep has duplicate topology headers".into(),
+                                ))
+                            }
+                            Some(_) => {
+                                return Err(CodecError::Malformed(
+                                    "text B-rep has multiple topology headers".into(),
+                                ))
+                            }
+                            None => {}
+                        }
+                    }
+                }
+            }
+            self.take();
+        }
+        version.ok_or_else(|| {
+            CodecError::Malformed("text B-rep has no supported topology header".into())
+        })
+    }
+
+    pub(super) fn section(&mut self, name: &str) -> Result<usize, CodecError> {
+        let token = self.take();
+        if token != Some(name) {
+            if let Some(found) = token.and_then(|t| SECTIONS.iter().position(|&s| s == t)) {
+                if SECTIONS[..found].contains(&name) {
+                    return Err(CodecError::malformed(format_args!(
+                        "text B-rep {name} table is out of order"
+                    )));
+                }
+                return Err(CodecError::Malformed(
+                    "text B-rep has duplicate section markers".into(),
+                ));
+            }
+            return Err(CodecError::malformed(format_args!(
+                "text B-rep has no {name} table"
+            )));
+        }
+        let count = self
+            .take()
+            .and_then(|s| s.parse::<usize>().ok())
+            .ok_or_else(|| CodecError::malformed(format_args!("invalid {name} count")))?;
+        if !self.fits(count, 1) {
+            return Err(CodecError::malformed(format_args!(
+                "{name} count exceeds remaining input"
+            )));
+        }
+        Ok(count)
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.rest.is_empty()
+    }
+
+    fn fits(&self, count: usize, width: usize) -> bool {
+        let Some(needed) = count.checked_mul(width) else {
+            return false;
+        };
+        needed <= self.rest.len().div_ceil(2)
+            && self.rest.split_ascii_whitespace().take(needed).count() == needed
+    }
+
+    fn take(&mut self) -> Option<&'a str> {
+        if self.rest.is_empty() {
+            return None;
+        }
+        let len = self
+            .rest
+            .as_bytes()
+            .iter()
+            .position(u8::is_ascii_whitespace)
+            .unwrap_or(self.rest.len());
+        let (token, rest) = self.rest.split_at(len);
+        self.rest = rest.trim_ascii_start();
+        Some(token)
+    }
+
+    fn peek(&self) -> Option<&'a str> {
+        self.rest.split_ascii_whitespace().next()
+    }
+
+    fn integer(&mut self, label: &str) -> Result<i64, CodecError> {
+        self.next(label)?.parse().map_err(|_| {
+            CodecError::malformed(format_args!("invalid {label} in text B-rep Curves table"))
+        })
+    }
+
+    pub(super) fn declared(
+        &mut self,
+        label: &str,
+        element_size: usize,
+    ) -> Result<usize, CodecError> {
+        let count = self.count(label, usize::MAX)?;
+        self.fits(count, element_size)
+            .then_some(count)
+            .ok_or_else(|| CodecError::malformed(format_args!("{label} exceeds remaining input")))
+    }
+
+    fn count(&mut self, label: &str, maximum: usize) -> Result<usize, CodecError> {
+        let value = self.integer(label)?;
+        let value = usize::try_from(value)
+            .map_err(|_| CodecError::malformed(format_args!("negative {label}")))?;
+        if value > maximum {
+            return Err(CodecError::malformed(format_args!(
+                "{label} limit exceeded"
+            )));
+        }
+        Ok(value)
+    }
+
+    fn boolean(&mut self, label: &str) -> Result<bool, CodecError> {
+        match self.integer(label)? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(CodecError::malformed(format_args!("invalid {label}"))),
+        }
+    }
+
+    fn finite_real(&mut self, label: &str) -> Result<FiniteReal, CodecError> {
+        let value = self.next(label)?.parse::<f64>().map_err(|_| {
+            CodecError::malformed(format_args!("invalid {label} in text B-rep Curves table"))
+        })?;
+        FiniteReal::new(value).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "non-finite {label} in text B-rep Curves table"
+            ))
+        })
+    }
+
+    fn next(&mut self, label: &str) -> Result<&'a str, CodecError> {
+        self.take().ok_or_else(|| {
+            CodecError::malformed(format_args!("truncated {label} in text B-rep Curves table"))
+        })
+    }
+}
+
+pub(super) struct BinaryCursor<'a> {
+    pub(super) view: View<'a>,
+}
+
+impl<'a> BinaryCursor<'a> {
+    pub(super) fn new(bytes: &'a [u8]) -> Self {
+        Self {
+            view: View::over_retained(bytes),
+        }
+    }
+
+    pub(super) fn remaining(&self) -> usize {
+        self.view.remaining()
+    }
+
+    fn truncated(label: impl Display + Copy) -> CodecError {
+        CodecError::malformed(format_args!("truncated {label}"))
+    }
+
+    fn fits(
+        &self,
+        count: usize,
+        element_size: usize,
+        label: impl Display,
+    ) -> Result<(), CodecError> {
+        bounded_len(
+            cadmpeg_core::decode::u64_from_index(count),
+            element_size,
+            self.remaining(),
+        )
+        .map(drop)
+        .ok_or_else(|| CodecError::malformed(format_args!("{label} count exceeds remaining input")))
+    }
+
+    fn take(&mut self, count: usize, label: impl Display + Copy) -> Result<&'a [u8], CodecError> {
+        self.view.take(count).ok_or_else(|| Self::truncated(label))
+    }
+
+    pub(super) fn line(&mut self, label: &str) -> Result<&'a str, CodecError> {
+        let tail = self.view.unread();
+        let length = tail
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .ok_or_else(|| CodecError::malformed(format_args!("unterminated {label}")))?;
+        let line = self.take(length + 1, label)?;
+        std::str::from_utf8(&line[..length])
+            .map_err(|_| CodecError::malformed(format_args!("non-UTF-8 {label}")))
+    }
+
+    pub(super) fn section_count(&mut self, name: &str) -> Result<usize, CodecError> {
+        let line = loop {
+            let line = self.line(name)?;
+            if !line.trim().is_empty() {
+                break line;
+            }
+        };
+        let mut tokens = line.split_ascii_whitespace();
+        if tokens.next() != Some(name) || tokens.clone().count() != 1 {
+            return Err(CodecError::malformed(format_args!(
+                "binary B-rep expected {name} section, found {line:?}"
+            )));
+        }
+        let count = tokens
+            .next()
+            .and_then(|value| value.parse::<usize>().ok())
+            .ok_or_else(|| CodecError::malformed(format_args!("invalid binary {name} count")))?;
+        self.fits(count, 1, format_args!("binary {name}"))?;
+        Ok(count)
+    }
+
+    fn u8(&mut self, label: impl Display + Copy) -> Result<u8, CodecError> {
+        self.view.u8().ok_or_else(|| Self::truncated(label))
+    }
+
+    fn bool(&mut self, label: impl Display + Copy) -> Result<bool, CodecError> {
+        match self.u8(label)? {
+            0 => Ok(false),
+            1 => Ok(true),
+            other => Err(CodecError::malformed(format_args!(
+                "invalid {label} byte {other}"
+            ))),
+        }
+    }
+
+    pub(super) fn i32(&mut self, label: impl Display + Copy) -> Result<i32, CodecError> {
+        self.view.i32_le().ok_or_else(|| Self::truncated(label))
+    }
+
+    fn non_negative(&mut self, label: impl Display + Copy) -> Result<usize, CodecError> {
+        let value = self.i32(label)?;
+        usize::try_from(value).map_err(|_| CodecError::malformed(format_args!("invalid {label}")))
+    }
+
+    pub(super) fn count(
+        &mut self,
+        label: impl Display + Copy,
+        element_size: usize,
+    ) -> Result<usize, CodecError> {
+        let count = self.non_negative(label)?;
+        bounded_len(
+            cadmpeg_core::decode::u64_from_index(count),
+            element_size,
+            self.remaining(),
+        )
+        .ok_or_else(|| CodecError::malformed(format_args!("{label} exceeds remaining input")))
+    }
+
+    fn finite_f64(&mut self, label: impl Display + Copy) -> Result<FiniteReal, CodecError> {
+        let value = self.view.f64_le().ok_or_else(|| Self::truncated(label))?;
+        FiniteReal::new(value)
+            .ok_or_else(|| CodecError::malformed(format_args!("non-finite {label}")))
+    }
+
+    fn f32(&mut self, label: impl Display + Copy) -> Result<FiniteBinary32, CodecError> {
+        let value = self.view.f32_le().ok_or_else(|| Self::truncated(label))?;
+        FiniteBinary32::new(value)
+            .ok_or_else(|| CodecError::malformed(format_args!("non-finite {label}")))
+    }
+
+    fn finite_vector3_f32(
+        &mut self,
+        label: impl Display + Copy,
+    ) -> Result<FiniteVector3, CodecError> {
+        Ok(FiniteVector3::from_components(
+            self.f32(label)?.into(),
+            self.f32(label)?.into(),
+            self.f32(label)?.into(),
+        ))
+    }
+}
+
+impl RecordSource for TextLexer<'_> {
+    const FORM: &'static str = "text B-rep";
+    const KEPT_PCURVE_KNOTS: usize = 2_000_000;
+
+    fn elements(
+        &mut self,
+        label: &str,
+        reals: usize,
+        integers: usize,
+    ) -> Result<usize, CodecError> {
+        self.declared(label, (reals + integers).max(1))
+    }
+
+    fn bounded(&self, label: &str, count: usize, reals: usize) -> Result<(), CodecError> {
+        if self.fits(count, reals) {
+            return Ok(());
+        }
+        Err(CodecError::malformed(format_args!(
+            "{label} count exceeds available tokens"
+        )))
+    }
+
+    fn real(&mut self, label: &str) -> Result<FiniteReal, CodecError> {
+        self.finite_real(label)
+    }
+
+    fn flag(&mut self, label: &str) -> Result<bool, CodecError> {
+        self.boolean(label)
+    }
+
+    fn code(&mut self, label: &str) -> Result<u8, CodecError> {
+        u8::try_from(self.integer(label)?)
+            .map_err(|_| CodecError::malformed(format_args!("invalid {label}")))
+    }
+
+    fn optional_index(&mut self, label: &str, rows: usize) -> Result<usize, CodecError> {
+        self.count(label, rows)
+    }
+
+    fn index(&mut self, label: &str, rows: usize) -> Result<usize, CodecError> {
+        match self.count(label, rows)? {
+            0 => Err(CodecError::malformed(format_args!("{label} index is zero"))),
+            index => Ok(index),
+        }
+    }
+
+    fn degree(&mut self, label: &str) -> Result<u32, CodecError> {
+        u32::try_from(self.count(label, 64)?)
+            .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))
+    }
+
+    fn knot(&mut self, degree: u32) -> Result<(FiniteReal, usize), CodecError> {
+        let knot = self.finite_real("B-spline knot")?;
+        let multiplicity = self.integer("B-spline knot multiplicity")?;
+        if multiplicity > i64::from(degree) + 1 {
+            return Err(CodecError::Malformed(
+                "B-spline knot multiplicity limit exceeded".into(),
+            ));
+        }
+        let multiplicity = usize::try_from(multiplicity)
+            .map_err(|_| CodecError::Malformed("negative B-spline knot multiplicity".into()))?;
+        Ok((knot, multiplicity))
+    }
+
+    fn location_power(&mut self) -> Result<i64, CodecError> {
+        self.integer("location factor power")
+    }
+
+    fn normal(&mut self, label: &str) -> Result<FiniteVector3, CodecError> {
+        self.vector3(label)
+    }
+
+    fn polygon_marker(&mut self) -> Result<(), CodecError> {
+        if self.next("polygon-on-triangulation parameter marker")? != "p" {
+            return Err(CodecError::Malformed(
+                "polygon-on-triangulation has no parameter marker".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn shape_kind(&mut self) -> Result<TextShapeKind, CodecError> {
+        Ok(match self.next("TShape kind")? {
+            "Ve" => TextShapeKind::Vertex,
+            "Ed" => TextShapeKind::Edge,
+            "Wi" => TextShapeKind::Wire,
+            "Fa" => TextShapeKind::Face,
+            "Sh" => TextShapeKind::Shell,
+            "So" => TextShapeKind::Solid,
+            "CS" => TextShapeKind::CompSolid,
+            "Co" => TextShapeKind::Compound,
+            token => {
+                return Err(CodecError::malformed(format_args!(
+                    "invalid TShape kind {token:?}"
+                )));
+            }
+        })
+    }
+
+    fn point_representation(&mut self) -> Result<Option<(u8, FiniteReal)>, CodecError> {
+        let parameter = self.finite_real("vertex representation parameter")?;
+        let kind = self.code("vertex representation kind")?;
+        Ok((kind != 0).then_some((kind, parameter)))
+    }
+
+    fn continuity(&mut self) -> Result<String, CodecError> {
+        Ok(self.next("edge continuity")?.to_owned())
+    }
+
+    fn seam_curve(&mut self, label: &str, rows: usize) -> Result<(usize, String), CodecError> {
+        let token = self.next(label)?;
+        let split = token
+            .find(|character: char| !character.is_ascii_digit())
+            .unwrap_or(token.len());
+        let (index, joined) = token.split_at(split);
+        let index = index
+            .parse::<usize>()
+            .map_err(|_| CodecError::malformed(format_args!("invalid {label}")))?;
+        if index == 0 || index > rows {
+            return Err(CodecError::malformed(format_args!(
+                "{label} limit exceeded"
+            )));
+        }
+        let continuity = if joined.is_empty() {
+            self.continuity()?
+        } else {
+            joined.to_owned()
+        };
+        Ok((index, continuity))
+    }
+
+    fn face_triangulation(&mut self) -> Result<bool, CodecError> {
+        let marked = self.peek() == Some("2");
+        if marked {
+            self.take();
+        }
+        Ok(marked)
+    }
+
+    fn shape_flags(&mut self) -> Result<[bool; 7], CodecError> {
+        let token = self.next("TShape flags")?;
+        <[u8; 7]>::try_from(token.as_bytes())
+            .ok()
+            .filter(|flags| flags.iter().all(|flag| matches!(flag, b'0' | b'1')))
+            .map(|flags| flags.map(|flag| flag == b'1'))
+            .ok_or_else(|| CodecError::malformed(format_args!("invalid TShape flags {token:?}")))
+    }
+
+    fn oriented_shape(
+        &mut self,
+        shapes: usize,
+    ) -> Result<Option<(TextOrientation, usize)>, CodecError> {
+        let token = self.next("shape use")?;
+        let orientation = match token.as_bytes().first() {
+            Some(b'*') if token.len() == 1 => return Ok(None),
+            Some(b'+') => TextOrientation::Forward,
+            Some(b'-') => TextOrientation::Reversed,
+            Some(b'i') => TextOrientation::Internal,
+            Some(b'e') => TextOrientation::External,
+            _ => {
+                return Err(CodecError::malformed(format_args!(
+                    "invalid shape use {token:?}"
+                )));
+            }
+        };
+        let index = token[1..]
+            .parse::<usize>()
+            .map_err(|_| CodecError::malformed(format_args!("invalid shape use {token:?}")))?;
+        if index == 0 || index > shapes {
+            return Err(CodecError::malformed(format_args!(
+                "shape use index {index} is out of range"
+            )));
+        }
+        Ok(Some((orientation, index)))
+    }
+}
+
+pub(super) fn binary_index(
+    cursor: &mut BinaryCursor<'_>,
+    label: impl Display + Copy,
+    rows: usize,
+) -> Result<usize, CodecError> {
+    let index = usize::try_from(cursor.i32(label)?)
+        .map_err(|_| CodecError::malformed(format_args!("negative {label}")))?;
+    if index > rows {
+        return Err(CodecError::malformed(format_args!(
+            "{label} index {index} exceeds table count {rows}"
+        )));
+    }
+    Ok(index)
+}
+
+pub(super) fn binary_orientation(value: i32) -> Result<TextOrientation, CodecError> {
+    match value {
+        0 => Ok(TextOrientation::Forward),
+        1 => Ok(TextOrientation::Reversed),
+        2 => Ok(TextOrientation::Internal),
+        3 => Ok(TextOrientation::External),
+        other => Err(CodecError::malformed(format_args!(
+            "invalid binary orientation {other}"
+        ))),
+    }
+}
+
+impl RecordSource for BinaryCursor<'_> {
+    const FORM: &'static str = "binary";
+    const KEPT_PCURVE_KNOTS: usize = 1_000_000;
+
+    fn elements(
+        &mut self,
+        label: &str,
+        reals: usize,
+        integers: usize,
+    ) -> Result<usize, CodecError> {
+        self.count(
+            format_args!("binary {label}"),
+            (8 * reals + 4 * integers).max(1),
+        )
+    }
+
+    fn bounded(&self, label: &str, count: usize, reals: usize) -> Result<(), CodecError> {
+        self.fits(count, 8 * reals, format_args!("binary {label}"))
+    }
+
+    fn real(&mut self, label: &str) -> Result<FiniteReal, CodecError> {
+        self.finite_f64(format_args!("binary {label}"))
+    }
+
+    fn flag(&mut self, label: &str) -> Result<bool, CodecError> {
+        self.bool(format_args!("binary {label}"))
+    }
+
+    fn code(&mut self, label: &str) -> Result<u8, CodecError> {
+        self.u8(format_args!("binary {label}"))
+    }
+
+    fn optional_index(&mut self, label: &str, rows: usize) -> Result<usize, CodecError> {
+        binary_index(self, format_args!("binary {label}"), rows)
+    }
+
+    fn index(&mut self, label: &str, rows: usize) -> Result<usize, CodecError> {
+        match self.optional_index(label, rows)? {
+            0 => Err(CodecError::malformed(format_args!(
+                "binary {label} index is zero"
+            ))),
+            index => Ok(index),
+        }
+    }
+
+    fn degree(&mut self, label: &str) -> Result<u32, CodecError> {
+        let degree = self
+            .view
+            .u16_le()
+            .ok_or_else(|| Self::truncated(format_args!("binary {label}")))?;
+        Ok(u32::from(degree))
+    }
+
+    fn knot(&mut self, _degree: u32) -> Result<(FiniteReal, usize), CodecError> {
+        Ok((
+            self.finite_f64("binary B-spline knot")?,
+            self.non_negative("binary B-spline knot multiplicity")?,
+        ))
+    }
+
+    fn location_power(&mut self) -> Result<i64, CodecError> {
+        self.i32("binary location power").map(i64::from)
+    }
+
+    fn normal(&mut self, label: &str) -> Result<FiniteVector3, CodecError> {
+        self.finite_vector3_f32(format_args!("binary {label}"))
+    }
+
+    fn polygon_marker(&mut self) -> Result<(), CodecError> {
+        Ok(())
+    }
+
+    fn shape_kind(&mut self) -> Result<TextShapeKind, CodecError> {
+        Ok(match self.u8("binary TShape kind")? {
+            0 => TextShapeKind::Compound,
+            1 => TextShapeKind::CompSolid,
+            2 => TextShapeKind::Solid,
+            3 => TextShapeKind::Shell,
+            4 => TextShapeKind::Face,
+            5 => TextShapeKind::Wire,
+            6 => TextShapeKind::Edge,
+            7 => TextShapeKind::Vertex,
+            other => {
+                return Err(CodecError::malformed(format_args!(
+                    "invalid binary TShape kind {other}"
+                )));
+            }
+        })
+    }
+
+    fn point_representation(&mut self) -> Result<Option<(u8, FiniteReal)>, CodecError> {
+        match self.u8("binary vertex representation kind")? {
+            0 => Ok(None),
+            kind => Ok(Some((kind, self.real("vertex representation parameter")?))),
+        }
+    }
+
+    fn continuity(&mut self) -> Result<String, CodecError> {
+        Ok(self.u8("binary edge continuity")?.to_string())
+    }
+
+    fn seam_curve(&mut self, label: &str, rows: usize) -> Result<(usize, String), CodecError> {
+        Ok((self.index(label, rows)?, self.continuity()?))
+    }
+
+    fn face_triangulation(&mut self) -> Result<bool, CodecError> {
+        match self.u8("binary face triangulation marker")? {
+            0 | 1 => Ok(false),
+            2 => Ok(true),
+            other => Err(CodecError::malformed(format_args!(
+                "invalid binary face triangulation marker {other}"
+            ))),
+        }
+    }
+
+    fn shape_flags(&mut self) -> Result<[bool; 7], CodecError> {
+        let mut flags = [false; 7];
+        for flag in &mut flags {
+            *flag = self.bool("binary TShape flag")?;
+        }
+        Ok(flags)
+    }
+
+    fn oriented_shape(
+        &mut self,
+        shapes: usize,
+    ) -> Result<Option<(TextOrientation, usize)>, CodecError> {
+        match self.u8("binary shape use orientation")? {
+            b'*' => Ok(None),
+            orientation => Ok(Some((
+                binary_orientation(i32::from(orientation))?,
+                self.index("shape use", shapes)?,
+            ))),
+        }
+    }
+}

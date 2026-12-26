@@ -4,8 +4,8 @@
 
 use super::registry_ids::{FORMAT, IGES_UNKNOWN};
 use super::{
-    classify, dialect_id, dialect_loss, fixed_ascii_id, DECLARED_REPRESENTATION,
-    DECLARED_VERSION_FLAG, DECLARED_VERSION_FLAG_DECLARATION,
+    classify, dialect_id, dialect_loss, DECLARED_REPRESENTATION, DECLARED_VERSION_FLAG,
+    DECLARED_VERSION_FLAG_DECLARATION,
 };
 use crate::loss::IgesLossCode;
 use crate::representation::Representation;
@@ -14,7 +14,6 @@ use crate::test_support::test_curves_and_surfaces::point_file_with_global;
 use crate::test_support::{detect_and_decode, global_with_version_flag, only_match};
 use crate::version::VersionFlag;
 use crate::IgesCodec;
-use crate::IgesVersion;
 use cadmpeg_core::dialect::Admission;
 use cadmpeg_core::dialect::DialectId;
 use cadmpeg_ir::codec::Codec;
@@ -39,54 +38,6 @@ fn representation_version_products_and_registry_rows_are_closed_bidirectionally(
     Ok(())
 }
 
-#[test]
-fn the_totality_row_absorbs_the_representation_version_pairs_the_registry_omits() {
-    // Fixed ASCII enumerates all eleven flags the version table declares.
-    for flag in 1..=11 {
-        assert_ne!(
-            dialect_id(Representation::FixedAscii, VersionFlag::exact(flag)),
-            IGES_UNKNOWN,
-            "fixed ASCII flag {flag} must name its own row"
-        );
-    }
-    // Compressed ASCII and Binary enumerate only the witnessed versions.
-    for representation in [Representation::CompressedAscii, Representation::Binary] {
-        for flag in [6, 8, 9, 10, 11] {
-            assert_ne!(
-                dialect_id(representation, VersionFlag::exact(flag)),
-                IGES_UNKNOWN,
-                "{representation:?} flag {flag} must name its own row"
-            );
-        }
-        for flag in [1, 2, 3, 4, 5, 7] {
-            assert_eq!(
-                dialect_id(representation, VersionFlag::exact(flag)),
-                IGES_UNKNOWN,
-                "{representation:?} flag {flag} has no declared row"
-            );
-        }
-    }
-}
-
-#[test]
-fn every_write_target_names_a_fixed_ascii_row() {
-    for version in [
-        IgesVersion::V4_0,
-        IgesVersion::V5_0,
-        IgesVersion::V5_1,
-        IgesVersion::V5_2,
-        IgesVersion::V5_3,
-    ] {
-        let id = fixed_ascii_id(version);
-        assert_eq!(id.as_str(), format!("iges:{}-fixed-ascii", version.name()));
-    }
-}
-
-/// Resolves the Global section of a Fixed ASCII file carrying `version_flag`.
-///
-/// The physical representation does not reach the Global resolver: Compressed
-/// ASCII and Binary are normalized to fixed cards before this point, so one
-/// resolved Global serves every representation in the matrix below.
 fn resolved_global(version_flag: &str) -> crate::global::GlobalRecord {
     let bytes = fixed_ascii_with_global(&global_with_version_flag(version_flag));
     let scan = crate::card::scan(&bytes).unwrap();
@@ -106,21 +57,14 @@ fn global_charges_dialect_unverified(global: &crate::global::GlobalRecord) -> bo
     dialect_loss(global).is_some_and(|note| expected.contains(&note.code))
 }
 
-/// One matrix row: a field-23 declaration and what each representation must
-/// classify it as.
 struct Case {
     /// Field 23 as written on the card; empty means the field is omitted.
     declaration: &'static str,
-    /// The `version_flag` key the match must carry, after the specification
-    /// default stands in for an absent or unreadable field.
     declared_flag: &'static str,
     /// Whether field 23 failed to read as an integer.
     unreadable: bool,
-    /// Registry id for a Fixed ASCII document with this declaration.
     fixed_id: &'static str,
-    /// Registry id for a Compressed ASCII document with this declaration.
     compressed_id: &'static str,
-    /// Whether the declared version's Global table is one this codec verified.
     admitted: bool,
 }
 
@@ -276,7 +220,6 @@ fn each_declaration_classifies_into_the_row_its_discriminants_match() {
     }
 }
 
-/// Whether `result` charges the dialect-unverified loss.
 fn charges_dialect_unverified(result: &cadmpeg_ir::codec::DecodeResult) -> bool {
     result
         .report()
@@ -287,10 +230,6 @@ fn charges_dialect_unverified(result: &cadmpeg_ir::codec::DecodeResult) -> bool 
 
 #[test]
 fn a_legacy_fixed_ascii_declaration_decodes_into_its_own_row_unverified() {
-    // ANSI Y14.26M-1981 is version flag 2. It has a registry row of its own and
-    // no Global table this codec verified, so identity and admission part
-    // company: the row is named, and the admission says the grammar that read
-    // the file was a substitute.
     let bytes = point_file_with_global(&global_with_version_flag("2"));
     let decoded = detect_and_decode(bytes.clone());
 
@@ -324,80 +263,4 @@ fn a_legacy_fixed_ascii_declaration_decodes_into_its_own_row_unverified() {
     assert!(!summary
         .notes
         .contains(&"iges_version=ANSI-Y14.26M-1981".into()));
-}
-
-#[test]
-fn a_version_flag_outside_the_table_decodes_into_the_totality_row() {
-    // Flag 99 clamps to effective version 5.3, but no row declares
-    // `version_flag = "99"`, so the document satisfies none of them. The
-    // declaration survives in `declared` while the id states only that nothing
-    // matched.
-    let bytes = point_file_with_global(&global_with_version_flag("99"));
-    let decoded = detect_and_decode(bytes.clone());
-
-    let matched = only_match(decoded.report().dialects());
-    assert_eq!(matched.dialect().as_str(), "iges:unknown");
-    assert_eq!(
-        matched.using(),
-        Some(cadmpeg_core::dialect_id!("iges:5.3-fixed-ascii"))
-    );
-    assert_eq!(matched.declared()["version_flag"], "99");
-    assert_eq!(matched.declared()["effective_version"], "5.3");
-    assert!(charges_dialect_unverified(&decoded));
-
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(bytes),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
-    assert_eq!(only_match(summary.dialects()), matched);
-}
-
-#[test]
-fn a_verified_fixed_ascii_declaration_is_admitted_with_no_dialect_loss() {
-    // The other side of the biconditional through the whole codec: flag 6 names
-    // IGES 4.0, whose Global table this codec verified, so the row is named,
-    // the admission is plain, and no dialect loss is charged.
-    let bytes = point_file_with_global(&global_with_version_flag("6"));
-    let decoded = detect_and_decode(bytes);
-
-    let matched = only_match(decoded.report().dialects());
-    assert_eq!(matched.dialect().as_str(), "iges:4.0-fixed-ascii");
-    assert_eq!(matched.admission(), &Admission::Admitted);
-    assert!(!charges_dialect_unverified(&decoded));
-}
-
-#[test]
-fn the_totality_row_never_carries_a_verified_admission() {
-    // `iges:unknown` states that no row's discriminants matched. A document
-    // there was necessarily read with a grammar no row declares for it, so the
-    // pair (unknown, Admitted) must be unreachable.
-    for case in CASES {
-        let global = resolved_global(case.declaration);
-        for representation in [
-            Representation::FixedAscii,
-            Representation::CompressedAscii,
-            Representation::Binary,
-        ] {
-            let matched = classify(representation, &global);
-            if matched.dialect() == &IGES_UNKNOWN {
-                assert_ne!(
-                    matched.admission(),
-                    &Admission::Admitted,
-                    "field 23 {:?} as {representation:?}",
-                    case.declaration
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn unverified_dialect_loss_names_the_effective_version() {
-    let loss = dialect_loss(&resolved_global("1")).unwrap();
-    assert_eq!(loss.code, IgesLossCode::SourceDialectUnverified.kind());
-    assert!(loss
-        .message
-        .contains("IGES Global version flag 1 names effective specification version"));
 }

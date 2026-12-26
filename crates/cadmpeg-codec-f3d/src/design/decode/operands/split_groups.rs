@@ -3,7 +3,7 @@
 use super::construction_groups::RecordFrame;
 use crate::metastream::indexed_record_header_at;
 use crate::metastream::MetaStream;
-use crate::records::entity_header::SegmentTypeData;
+use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
 
 pub(super) fn registered_companion(
     bytes: &[u8],

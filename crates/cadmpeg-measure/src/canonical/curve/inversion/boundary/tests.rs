@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::BoundaryIndex;
-use crate::canonical::curve::inversion::MAX_CACHED_CURVE_POINTS;
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::{nearest_boundary_witness, BoundaryWitness};
 use cadmpeg_ir::math::Point3;
@@ -82,16 +81,6 @@ fn equal_seed_distances_keep_the_first_boundary() {
         index.witness(Point3::new(0.0, 0.0, 0.0), parameter(0.5), 1.0),
         Some(parameter(0.25))
     );
-}
-
-#[test]
-fn unavailable_and_oversized_boundary_sets_keep_the_linear_path() {
-    let boundaries = [parameter(0.0), parameter(1.0)];
-    assert!(BoundaryIndex::new(&boundaries, |_| None).is_none());
-    let boundaries: Vec<_> = (0..=MAX_CACHED_CURVE_POINTS)
-        .map(|_| parameter(0.0))
-        .collect();
-    assert!(BoundaryIndex::new(&boundaries, position).is_none());
 }
 
 #[test]

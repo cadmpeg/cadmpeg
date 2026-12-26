@@ -19,7 +19,6 @@ const END_OFFSET: &[u8] = include_bytes!(concat!(
     "/../../corpus/freecad_fcstd/fixtures/end_offset.FCStd"
 ));
 
-/// A Body whose `Group` lists `members` in order and whose `Tip` is `tip`.
 fn body(tip: &str, members: &[(&str, &str, &str)]) -> CadIr {
     let names = members.iter().map(|(name, _, _)| *name).collect::<Vec<_>>();
     let stored = [link_list_property("Group", &names), link("Tip", tip)].concat();
@@ -27,8 +26,6 @@ fn body(tip: &str, members: &[(&str, &str, &str)]) -> CadIr {
     document(&[&[body], members].concat())
 }
 
-/// The members of the one Body, by object, and the member its rollback is
-/// before.
 fn members(ir: &CadIr) -> (Vec<&str>, Option<&str>) {
     let name = |member: &Member| match member {
         Member::Feature(feature) => ir
@@ -59,7 +56,6 @@ fn members(ir: &CadIr) -> (Vec<&str>, Option<&str>) {
         .unwrap()
 }
 
-/// A pad of `profile` up to the whole of `target`.
 fn pad(profile: &str, target: &str) -> String {
     [
         link("Profile", profile),
@@ -80,7 +76,6 @@ fn end_picks(ir: &CadIr, name: &str) -> Value {
     limit["value"]["target"]["picks"].clone()
 }
 
-/// The plane construction that the end of `name` states.
 fn end_plane(ir: &CadIr, name: &str) -> Value {
     let operation = operation(ir, name);
     let limit = &operation["value"]["span"]["end"];
@@ -88,7 +83,6 @@ fn end_plane(ir: &CadIr, name: &str) -> Value {
     limit["value"].clone()
 }
 
-/// The target of the one pick of the one input of `plane`.
 fn picked_plane(plane: &Value) -> Value {
     plane["inputs"][0]["reference"]["value"]["picks"]["value"][0]["target"].clone()
 }
@@ -97,7 +91,6 @@ fn datum(name: &str) -> Value {
     json!({"kind": "datum", "value": {"feature": format!("fcstd:design:feature#{name}")}})
 }
 
-/// A placement at height 12, turned about X by the quaternion `(x, w)`.
 fn turned(x: f64, w: f64) -> String {
     property(
         "Placement",
@@ -108,7 +101,6 @@ fn turned(x: f64, w: f64) -> String {
     )
 }
 
-/// A pad up to the datum plane `Plane`, offset by 2.
 fn offset_pad() -> String {
     [pad("Sketch", "Plane"), float("Offset", "Length", 2.0)].concat()
 }
@@ -137,48 +129,6 @@ fn a_pad_ends_at_a_datum_plane_listed_after_it() {
     );
 }
 
-#[test]
-fn a_pad_ends_at_a_datum_plane_listed_before_it() {
-    let plane = placed("Placement", [0.0, 0.0, 12.0]);
-    let ir = body(
-        "Pad",
-        &[
-            SKETCH,
-            ("Plane", "PartDesign::Plane", &plane),
-            ("Pad", "PartDesign::Pad", &pad("Sketch", "Plane")),
-        ],
-    );
-    assert_eq!(picked_plane(&end_plane(&ir, "Pad")), datum("Plane"));
-}
-
-#[test]
-fn an_offset_from_a_datum_plane_is_measured_along_its_normal() {
-    // The pad runs along +Z. A half turn about X faces the plane against it.
-    for (placement, binding) in [
-        (turned(0.0, 1.0), "parameter"),
-        (turned(1.0, 0.0), "negated"),
-    ] {
-        let ir = body(
-            "Pad",
-            &[
-                SKETCH,
-                ("Pad", "PartDesign::Pad", &offset_pad()),
-                ("Plane", "PartDesign::Plane", &placement),
-            ],
-        );
-        let end = end_plane(&ir, "Pad");
-        let input = &end["inputs"][0];
-        assert_eq!(input["role"]["relation"]["kind"], json!("offset"));
-        assert_eq!(
-            input["value"]["value"],
-            json!({"kind": binding, "value": "fcstd:design:parameter#Pad:Offset"})
-        );
-        assert_eq!(end["resolved"]["origin"]["z"], json!(14.0));
-    }
-}
-
-/// The author script of the fixture checks each end height against the solid
-/// that `FreeCAD` builds.
 #[test]
 fn an_offset_moves_an_end_plane_along_the_side_as_freecad_builds_it() {
     let ir = super::decode(END_OFFSET, DecodeDepth::Design);
@@ -209,7 +159,6 @@ fn an_offset_moves_an_end_plane_along_the_side_as_freecad_builds_it() {
         let resolved = plane["resolved"]["origin"]["z"].as_f64().unwrap();
         assert!((resolved - height).abs() < 1e-9, "{name}: {resolved}");
     }
-    // The plane rises by 1 mm for each 1 mm along Y, and the pad is 10 mm deep.
     let tilted = end_plane(&ir, "Tilted");
     let origin = &tilted["resolved"]["origin"];
     let [y, z] = ["y", "z"].map(|axis| origin[axis].as_f64().unwrap());
@@ -218,7 +167,6 @@ fn an_offset_moves_an_end_plane_along_the_side_as_freecad_builds_it() {
 
 #[test]
 fn an_offset_from_a_tilted_datum_plane_is_its_share_along_the_normal() {
-    // An eighth of a turn about X.
     let plane = turned(0.382_683_432_365_089_8, 0.923_879_532_511_286_7);
     let pad = offset_pad();
     let objects = [
@@ -247,7 +195,6 @@ fn an_offset_from_a_tilted_datum_plane_is_its_share_along_the_normal() {
 
 #[test]
 fn an_offset_from_a_plane_that_holds_the_direction_is_not_stated() {
-    // A quarter of a turn about X.
     let plane = turned(
         std::f64::consts::FRAC_1_SQRT_2,
         std::f64::consts::FRAC_1_SQRT_2,

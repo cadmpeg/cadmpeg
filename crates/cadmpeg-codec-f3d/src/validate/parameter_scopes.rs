@@ -2,19 +2,21 @@
 //! Validation of parameter scopes and their feature operands.
 
 use super::assembly::{
-    as_built_locator_layout, as_built_operand_frame_link, operand_list_combine_offsets_hold,
-    rigid_alignment_scalars_hold, rigid_group_members_link, valid_assembly_operand_path_link,
-    valid_axial_assembly_targets, valid_class_307_joint_origin_qualifier,
-    valid_class_363_operand_path_link, valid_component_insert_role,
-    valid_component_pattern_occurrences,
+    as_built_locator_layout, as_built_operand_frame_link, combine_form_frame_holds,
+    operand_list_combine_offsets_hold, rigid_alignment_scalars_hold, rigid_group_members_link,
+    valid_assembly_operand_path_link, valid_axial_assembly_targets,
+    valid_class_307_joint_origin_qualifier, valid_class_363_operand_path_link,
+    valid_component_insert_role, valid_component_pattern_occurrences,
 };
 use super::work_geometry::{valid_work_plane_construction, valid_work_point_construction};
 use super::{
     design_stream, push_constant_finding, Ctx, EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E10,
     EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E8,
 };
+use crate::design;
 use crate::design::decode::scopes::extrude::{
     frame_layouts,
+    pick_normal::opposed_normal_admitted,
     place_words::extrude_target_words_admitted,
     side_controls::{extrude_side_controls_admitted, shape_target_ordinal_admitted},
     through_all,
@@ -22,19 +24,114 @@ use crate::design::decode::scopes::extrude::{
 use crate::layout::{
     assembly_operand_path_wrapper as path_wrapper, surface_ruled_controls as ruled_controls,
 };
-use crate::records::feature::scope::{DesignJointOriginTransform, DesignParameterScope};
-use crate::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::{design, ids, records};
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignJointOriginTransform, DesignParameterScope,
+};
+use cadmpeg_f3d_native::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignGroupEntity,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::{HashMap, HashSet};
 
-/// Whether the controls of a ruled surface stand after the header that its
-/// property block gives, and its references stand in the scope reference table.
+pub(super) fn extrude_limit_faces_hold<'a>(
+    scope: &DesignParameterScope,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+) -> bool {
+    let mut held = HashSet::new();
+    scope.extrude_limit_faces().iter().all(|limit| {
+        let mut named = groups
+            .clone()
+            .filter(|group| group.record_index == limit.group_record_index);
+        let (Some(group), None) = (named.next(), named.next()) else {
+            return false;
+        };
+        held.insert(limit.group_record_index)
+            && group.extrude_face_role().is_some()
+            && matches!(group.members(), [member] if member.value == limit.record_index)
+            && group.frame.auxiliary_records.len() == 2
+            && !limit.own.is_same_occurrence(&limit.target)
+            && limit.face.entity == DesignGroupEntity::Face
+    })
+}
+
+pub(super) fn extrude_profile_places_hold<'a>(
+    scope: &DesignParameterScope,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+) -> bool {
+    let selects = design::decode::operands::limit_places::selects_profile;
+    places_hold(scope.extrude_profile_places(), groups, selects)
+}
+
+/// Whether the profile faces of `scope` are one face for each member of one
+/// profile group, in member order and in one component.
+pub(super) fn extrude_profile_faces_hold<'a>(
+    scope: &DesignParameterScope,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+) -> bool {
+    let faces = scope.extrude_profile_faces();
+    let Some(first) = faces.first() else {
+        return true;
+    };
+    let mut named = groups
+        .clone()
+        .filter(|group| group.record_index == first.group_record_index);
+    let (Some(group), None) = (named.next(), named.next()) else {
+        return false;
+    };
+    let mut slots = HashSet::new();
+    design::decode::operands::limit_places::selects_profile(group)
+        && group.frame.auxiliary_records.len() == 2
+        && !first.own.is_same_occurrence(&first.target)
+        && faces
+            .iter()
+            .map(|face| face.record_index)
+            .eq(group.members().iter().map(|member| member.value))
+        && faces.iter().all(|face| {
+            face.group_record_index == first.group_record_index
+                && (&face.own, &face.target) == (&first.own, &first.target)
+                && (&face.brep_source, face.state_id) == (&first.brep_source, first.state_id)
+                && face.face.entity == DesignGroupEntity::Face
+                && slots.insert(face.face.slot)
+        })
+}
+
+pub(super) fn operand_places_hold<'a>(
+    scope: &DesignParameterScope,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+) -> bool {
+    use crate::design::decode::operands::limit_places::{places_operands, selects_operand};
+    (scope.operand_places.is_empty() || places_operands(scope))
+        && places_hold(&scope.operand_places, groups, selects_operand)
+}
+
+fn places_hold<'a>(
+    stored: &[DesignProfilePlaces],
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+    selects: fn(&DesignConstructionOperandGroup) -> bool,
+) -> bool {
+    let mut held = HashSet::new();
+    stored.iter().all(|places| {
+        let mut named = groups
+            .clone()
+            .filter(|group| group.record_index == places.group_record_index);
+        let (Some(group), None) = (named.next(), named.next()) else {
+            return false;
+        };
+        held.insert(places.group_record_index)
+            && selects(group)
+            && group.frame.auxiliary_records.len() == 2
+            && places.own.keys != places.source.keys
+    })
+}
+
 pub(super) fn ruled_surface_operation_valid(
     scope: &DesignParameterScope,
     operation: &records::feature::surface_ops::DesignRuledSurfaceOperation,
@@ -62,8 +159,6 @@ pub(super) fn ruled_surface_operation_valid(
         })
 }
 
-/// Whether the boundary groups and the selection inputs of a ruled surface have
-/// the form that the decoder reads without an assumption.
 pub(super) fn ruled_surface_inputs_hold(
     scope: &DesignParameterScope,
     operation: &records::feature::surface_ops::DesignRuledSurfaceOperation,
@@ -117,9 +212,6 @@ pub(super) fn shape_target_ordinal_valid<'a>(
         && groups.next().is_none()
 }
 
-/// Validate feature parameter scopes and their paired feature-operation frames.
-/// The links resolve into design-intent records, so a document without them
-/// has nothing to check.
 pub(super) fn validate_parameter_scopes(
     ctx: &Ctx,
     findings: &mut Vec<Finding>,
@@ -200,7 +292,7 @@ pub(super) fn validate_parameter_scopes(
                         })
                     }
                     && profile.region_selection.as_ref().is_none_or(|selection| {
-                        super::sketch_scope::profile_region_link(scope, profile, selection)
+                        super::sketch_scope::profile_region_link(profile, selection)
                     })
             };
         let valid_sketch_profile =
@@ -242,8 +334,8 @@ pub(super) fn validate_parameter_scopes(
                 && operation.carrier_frame.is_none_or(|frame| {
                     operation.direction_reference.local_record_index().is_some_and(|record_index| {
                         records_by_index.get(&(native_stream, record_index)).is_some_and(|header| header.byte_offset == frame.primary_offset)
-                            && stream_types.get(&u64::from(record_index)).is_some_and(|(guid, version)| {
-                                guid.eq_ignore_ascii_case(records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID) && *version == frame.version
+                            && stream_types.get(u64::from(record_index)).is_some_and(|(guid, version)| {
+                                guid.eq_ignore_ascii_case(records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID) && version == frame.version
                             })
                             && native_stream.strip_suffix("BulkStream.dat").is_some_and(|prefix| {
                                 native.design_types.iter().filter(|row| {
@@ -282,6 +374,12 @@ pub(super) fn validate_parameter_scopes(
                 .is_none_or(|operation| operation.valid_for_scope(scope))
             && scope
                 .refold_operation()
+                .is_none_or(|operation| operation.valid_for_scope(scope))
+            && scope
+                .rip_operation()
+                .is_none_or(|operation| operation.valid_for_scope(scope))
+            && scope
+                .corner_closure_operation()
                 .is_none_or(|operation| operation.valid_for_scope(scope));
         let base_flange_link = match scope.base_flange_operation() {
             None => true,
@@ -306,9 +404,6 @@ pub(super) fn validate_parameter_scopes(
                 .edge_flange_construction()
                 .is_none_or(|construction| construction.valid_for_scope(scope)),
             Some(operation) => {
-                // The ordered reference table is in record-index order, so the
-                // check is that every role names a distinct table entry and that
-                // the entries no role claims are exactly the width owners.
                 let edge_count = operation.selection.shape().edges().count();
                 let claimed = operation
                     .selection
@@ -594,8 +689,8 @@ pub(super) fn validate_parameter_scopes(
                             && carrier.matches_offsets(origin)
                             && (!carrier.is_identity
                                 || origin.joint_origin_transform
-                                    == crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY)
-                            && carrier.has_registered_types(target, stream_types)
+                                    == cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY)
+                            && carrier.has_registered_types(target, |id| stream_types.get(id))
                             && carrier
                                 .construction_index(
                                     &evidence.prefix,
@@ -671,7 +766,7 @@ pub(super) fn validate_parameter_scopes(
                 let wide_as_built = design::assembly::wide_as_built_scope(scope);
                 let rigid_as_built = design::assembly::rigid_as_built_scope(scope);
                 let as_built_frames = scope.kind()
-                    == crate::records::feature::scope::DesignFeatureKind::AsBuilt
+                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
                     && (scope.frame_length() == 399 || wide_as_built || compact_as_built);
                 let as_built_421_generation = design::assembly::legacy_as_built_421_generation(
                     scope.frame_length(),
@@ -930,7 +1025,7 @@ pub(super) fn validate_parameter_scopes(
                             && native.design_parameter_scopes.iter().any(|target| {
                                 design_stream(&target.id) == native_stream
                                     && target.kind()
-                                        == crate::records::feature::scope::DesignFeatureKind::JointOrigin
+                                        == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::JointOrigin
                                     && target.record_index == record_index
                                     && target.joint_origin_frame().is_some_and(|origin| {
                                         if origin.carrier.is_some() {
@@ -1048,7 +1143,6 @@ pub(super) fn validate_parameter_scopes(
                                 .eq(limit_reference_indices.iter())
                     })
                 } else if wide_frames || compact_wide_frames {
-                    // The wide scope lists its four owners first.
                     scope
                         .reference_members()
                         .values()
@@ -1195,7 +1289,7 @@ pub(super) fn validate_parameter_scopes(
                     (257 | 261 | 267, "264", None) if scope.class_tag.as_str() == "414" => true,
                     (257, "262", None) if scope.class_tag.as_str() == "283" => true,
                     (261, _, None)
-                        if crate::records::feature::assembly_features::legacy_identity_insert_class(
+                        if cadmpeg_f3d_native::records::feature::assembly_features::legacy_identity_insert_class(
                             scope.class_tag.as_str(),
                         ) =>
                     {
@@ -1235,7 +1329,7 @@ pub(super) fn validate_parameter_scopes(
                         })
                     }
                     (
-                        crate::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
+                        cadmpeg_f3d_native::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
                         _,
                         Some(matrix),
                     ) if matrix.carrier_offset.is_none() => {
@@ -1250,7 +1344,7 @@ pub(super) fn validate_parameter_scopes(
                             (395, _) => Some(46),
                             (389, "264") if scope.class_tag.as_str() == "414" => Some(50),
                             (
-                                crate::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
+                                cadmpeg_f3d_native::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
                                 _,
                             ) => Some(u64_from_index(
                                 crate::layout::component_insert_typed_matrix_scope_584_prefix::TRANSFORM,
@@ -1271,7 +1365,7 @@ pub(super) fn validate_parameter_scopes(
                     _ => false,
                 };
                 let frame_matches_transform =
-                    match crate::records::feature::assembly_features::component_insert_tail_form(
+                    match cadmpeg_f3d_native::records::feature::assembly_features::component_insert_tail_form(
                         scope,
                     ) {
                         Some(form) => form.admits(scope, construction),
@@ -1437,27 +1531,21 @@ pub(super) fn validate_parameter_scopes(
                                 header.byte_offset.checked_add(44) == Some(selector_asset_id_offset)
                             })
                     };
-                let compact_scope =
-                    design::decode::scopes::parameter_scope::parameter_scope_payload_length(scope)
-                        == Some(314)
-                        && scope.combine_named_tail().is_none();
-                let extended_reference_scope = scope.class_tag.as_str() == "329"
-                    && scope.paired_class_tag.as_str() == "261"
-                    && scope.canonical_name_frame_length() == Some(363)
-                    && scope.combine_named_tail().is_none();
                 scope.reference_members().len() >= 4
                     && scope.reference_members().len().is_multiple_of(2)
                     && selections.len() == scope.reference_members().len() / 2
                     && actual_selections.len() == selections.len()
                     && actual_selections == expected_selections
                     && operation.tools.iter().all(valid_external)
+                    && combine_form_frame_holds(scope, operation.form)
                     && match operation.form {
                         records::feature::combine::DesignCombineForm::Standard => {
-                            !compact_scope
-                                && !extended_reference_scope
-                                && scope.byte_offset().checked_add(20).is_some_and(
-                                    |expected_offset| operation.operation_offset == expected_offset,
-                                )
+                            scope
+                                .byte_offset()
+                                .checked_add(20)
+                                .is_some_and(|expected_offset| {
+                                    operation.operation_offset == expected_offset
+                                })
                                 && scope.byte_offset().checked_add(25).is_some_and(
                                     |expected_offset| {
                                         operation.keep_tools_offset == expected_offset
@@ -1465,10 +1553,12 @@ pub(super) fn validate_parameter_scopes(
                                 )
                         }
                         records::feature::combine::DesignCombineForm::Compact => {
-                            compact_scope
-                                && scope.byte_offset().checked_add(21).is_some_and(
-                                    |expected_offset| operation.operation_offset == expected_offset,
-                                )
+                            scope
+                                .byte_offset()
+                                .checked_add(21)
+                                .is_some_and(|expected_offset| {
+                                    operation.operation_offset == expected_offset
+                                })
                                 && scope.byte_offset().checked_add(25).is_some_and(
                                     |expected_offset| {
                                         operation.keep_tools_offset == expected_offset
@@ -1476,15 +1566,15 @@ pub(super) fn validate_parameter_scopes(
                                 )
                         }
                         records::feature::combine::DesignCombineForm::OperandLists => {
-                            !compact_scope
-                                && !extended_reference_scope
-                                && operand_list_combine_offsets_hold(scope.byte_offset(), operation)
+                            operand_list_combine_offsets_hold(scope.byte_offset(), operation)
                         }
                         records::feature::combine::DesignCombineForm::ExtendedReference => {
-                            extended_reference_scope
-                                && scope.byte_offset().checked_add(31).is_some_and(
-                                    |expected_offset| operation.operation_offset == expected_offset,
-                                )
+                            scope
+                                .byte_offset()
+                                .checked_add(31)
+                                .is_some_and(|expected_offset| {
+                                    operation.operation_offset == expected_offset
+                                })
                                 && scope.byte_offset().checked_add(30).is_some_and(
                                     |expected_offset| {
                                         operation.keep_tools_offset == expected_offset
@@ -1628,7 +1718,7 @@ pub(super) fn validate_parameter_scopes(
                 && native.design_parameter_scopes.iter().any(|assembly| {
                     design_stream(&assembly.id) == native_stream
                         && assembly.kind()
-                            == crate::records::feature::scope::DesignFeatureKind::Assemble
+                            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Assemble
                         && assembly.assembly_alignment().is_some_and(|alignment| {
                             alignment.operand_frames().is_some_and(|frames| {
                                 frames.iter().any(|frame| {
@@ -1643,7 +1733,7 @@ pub(super) fn validate_parameter_scopes(
                 native.design_parameter_scopes.iter().any(|assembly| {
                     design_stream(&assembly.id) == native_stream
                         && assembly.kind()
-                            == crate::records::feature::scope::DesignFeatureKind::Assemble
+                            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Assemble
                         && assembly.class_tag.as_str() == "276"
                         && assembly.paired_class_tag.as_str() == "258"
                         && assembly.frame_length() == 604
@@ -1656,7 +1746,14 @@ pub(super) fn validate_parameter_scopes(
                             == assembly.byte_offset().checked_add(25)
                 })
             });
-            inline || assembly_operand || single_operand_assembly
+            let placement = design::decode::placement_construction::joint_origins::solved_frame(
+                scope,
+                &native.design_placement_constructions,
+            );
+            inline
+                || assembly_operand
+                || single_operand_assembly
+                || placement.as_ref() == Some(origin)
         });
         let work_point_link = valid_work_point_construction(ctx, scope, native_stream)?;
         let work_plane_link = valid_work_plane_construction(ctx, scope, native_stream);
@@ -1739,19 +1836,18 @@ pub(super) fn validate_parameter_scopes(
                             typed_references
                                 && reference.trailing_zero_count == 0
                                 && reference.operation_prefix_marker_offset.is_none()
-                                && scope.byte_offset().checked_add(u64_from_index(
-                                    crate::layout::typed_reference_extrude_anchor_prefix::LEN,
-                                )) == Some(operation_offset)
+                                && typed_extrude_anchor_valid(
+                                    scope.byte_offset(),
+                                    reference.record_index_offset,
+                                    operation_offset,
+                                )
                         } else {
-                            matches!(reference.trailing_zero_count, 6..=8) && marker_valid
+                            matches!(reference.trailing_zero_count, 6..=8)
+                                && marker_valid
+                                && scope.byte_offset().checked_add(26)
+                                    == Some(reference.record_index_offset)
                         };
-                        scope
-                            .byte_offset()
-                            .checked_add(26)
-                            .is_some_and(|expected_offset| {
-                                reference.record_index_offset == expected_offset
-                            })
-                            && encoding_valid
+                        encoding_valid
                             && scope
                                 .reference_members()
                                 .values()
@@ -1884,9 +1980,9 @@ pub(super) fn validate_parameter_scopes(
                 ruled_surface_operation_valid(scope, operation)
                     && operation.direction.as_ref().is_none_or(|direction| {
                         stream_types
-                            .get(&u64::from(direction.carrier_record_index))
+                            .get(u64::from(direction.carrier_record_index))
                             .is_some_and(|(guid, version)| {
-                                records::feature::surface_ops::DesignRuledSurfaceDirection::carrier_type_holds(guid, *version)
+                                records::feature::surface_ops::DesignRuledSurfaceDirection::carrier_type_holds(guid, version)
                             })
                     })
             }
@@ -1960,6 +2056,15 @@ pub(super) fn validate_parameter_scopes(
                     .extrude_prologue()
                     .is_some_and(|prologue| extrude_target_words_admitted(words, prologue))
             })
+            && extrude_limit_faces_hold(scope, &scope_groups)
+            && scope.extrude_opposed_normal().is_none_or(|opposed| {
+                scope
+                    .extrude_prologue()
+                    .is_some_and(|prologue| opposed_normal_admitted(opposed, prologue))
+            })
+            && extrude_profile_places_hold(scope, &scope_groups)
+            && extrude_profile_faces_hold(scope, &scope_groups)
+            && operand_places_hold(scope, &scope_groups)
             && unique_index;
         if !valid {
             push_constant_finding(
@@ -1992,7 +2097,7 @@ pub(super) fn validate_parameter_scopes(
         }
         if split_face_link
             && scope.split_face_operation().is_some_and(
-                crate::records::feature::split_face::DesignSplitFaceOperation::carrier_type_assumed,
+                cadmpeg_f3d_native::records::feature::split_face::DesignSplitFaceOperation::carrier_type_assumed,
             )
         {
             findings.push(Finding {
@@ -2012,10 +2117,6 @@ pub(super) fn validate_parameter_scopes(
     Ok(())
 }
 
-/// Whether a scope's deleted-member evidence names a held record-timestamp
-/// table owned by the scope whose stored bytes state its header, entries and
-/// owner, and every listed member is a scope reference whose record index has
-/// no indexed header.
 pub(super) fn deleted_members_hold(
     scope: &records::feature::scope::DesignParameterScope,
     records_by_index: &HashMap<(&str, u32), &records::decal::DesignRecordHeader>,
@@ -2049,17 +2150,11 @@ pub(super) fn deleted_members_hold(
     })
 }
 
-/// Entity of the document-root component in a Design that numbers it 3.
 pub(super) const STANDARD_ROOT_COMPONENT_ENTITY: u32 = 3;
-/// Type GUID of the Design component entities.
 pub(super) const COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 
-/// Whether an ACT component link tracks the document-root component. The
-/// root is entity 3 of the component type. A Design whose component type has
-/// no entity 3 (a component saved as its own document) has its root link name
-/// another entity of that type.
 pub(super) fn act_link_is_document_root(
-    native: &crate::native::F3dNative,
+    native: &cadmpeg_f3d_native::native::F3dNative,
     stream: &str,
     tracked: u32,
 ) -> bool {
@@ -2083,38 +2178,56 @@ pub(super) fn act_link_is_document_root(
     !component_entities(STANDARD_ROOT_COMPONENT_ENTITY) && component_entities(tracked)
 }
 
-/// Whether a reference-aware Extrude scope without a prologue reference
-/// starts its operation fields at an admitted offset. The plain form starts
-/// them at offset 24 or 28; a typed-reference scope starts them at offset 22
-/// or 26.
+pub(super) fn typed_extrude_anchor_valid(
+    scope_offset: u64,
+    record_index_offset: u64,
+    operation_offset: u64,
+) -> bool {
+    use crate::layout::compact_typed_reference_extrude_anchor_prefix as compact;
+    use crate::layout::typed_reference_extrude_anchor_prefix as anchor;
+    [
+        (anchor::CONSTRUCTION_GROUP_REFERENCE, anchor::LEN),
+        (compact::CONSTRUCTION_GROUP_REFERENCE, compact::LEN),
+    ]
+    .into_iter()
+    .any(|(reference, operation)| {
+        scope_offset.checked_add(u64_from_index(reference + 1)) == Some(record_index_offset)
+            && scope_offset.checked_add(u64_from_index(operation)) == Some(operation_offset)
+    })
+}
+
 pub(super) fn direct_extrude_operation_valid(
     scope_offset: u64,
     typed_references: bool,
     operation_offset: u64,
 ) -> bool {
-    let admitted: &[usize] = if typed_references {
-        &[
-            crate::layout::typed_reference_extrude_prologue::OPERATION,
-            crate::layout::shifted_typed_reference_extrude_prologue::OPERATION,
-        ]
+    use design::decode::scopes::extrude::specified_color;
+    let (admitted, after_color): (&[usize], &[usize]) = if typed_references {
+        (
+            &[
+                crate::layout::typed_reference_extrude_prologue::OPERATION,
+                crate::layout::shifted_typed_reference_extrude_prologue::OPERATION,
+            ],
+            &[specified_color::TYPED_OPERATION],
+        )
     } else {
-        &[
-            crate::layout::offset_23_extrude_prologue::OPERATION,
-            crate::layout::offset_24_extrude_prologue::OPERATION,
-            crate::layout::compact_shifted_extrude_prologue::OPERATION,
-            crate::layout::shifted_extrude_prologue::OPERATION,
-            28,
-        ]
+        (
+            &[
+                crate::layout::offset_23_extrude_prologue::OPERATION,
+                crate::layout::offset_24_extrude_prologue::OPERATION,
+                crate::layout::compact_shifted_extrude_prologue::OPERATION,
+                crate::layout::shifted_extrude_prologue::OPERATION,
+                28,
+            ],
+            &specified_color::PLAIN_OPERATIONS,
+        )
     };
     admitted
         .iter()
+        .chain(after_color)
         .any(|delta| scope_offset.checked_add(u64_from_index(*delta)) == Some(operation_offset))
 }
 
-/// Whether the span between the empty-slot end of the operation fields and
-/// the first side extent holds whole present extent slots. A present slot
-/// replaces its one-byte absent marker with a reference, which widens the
-/// span by 10 bytes (plain) or 50 bytes (typed) for each of the seven slots.
 pub(super) fn extent_slot_expansion_valid(typed_references: bool, slot_expansion: u64) -> bool {
     let unit = if typed_references { 50 } else { 10 };
     slot_expansion <= 7 * unit && slot_expansion.is_multiple_of(unit)

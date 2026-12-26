@@ -18,7 +18,6 @@ exclude = ["tests/golden/**"]
 [dependencies]
 cadmpeg-container.workspace = true
 cadmpeg-core.workspace = true
-cadmpeg-derive.workspace = true
 cadmpeg-ir.workspace = true
 crc32fast.workspace = true
 flate2.workspace = true

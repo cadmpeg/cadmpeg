@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{MassPropertiesId, PhysicalMaterialId, ProductDefinitionId};
 use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget};
@@ -18,25 +19,18 @@ use crate::ids::{self, kind};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord};
 
-use super::super::geometry::{si_prefix, unit_scale_mm};
-use super::super::{decode_text, string_text, RecordExt, ValueExt};
-use super::collect_unit_records;
+use super::super::{decode_text, measures, string_text, RecordExt, ValueExt};
 
-/// Kilograms in one gram.
-const GRAM_IN_KILOGRAMS: f64 = 1.0e-3;
+const DENSITY: Quantity = Quantity::of(-3, 1, 0, 0);
 
-/// Two densities that differ by at most this fraction of the larger state
-/// the same density.
 const DENSITY_AGREEMENT_RELATIVE_TOLERANCE: f64 = 1.0e-12;
 
-/// What a material property states.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
     Name,
     Density,
 }
 
-/// One read material property and the records it consumed.
 struct Read {
     property: u64,
     value: Value,
@@ -50,8 +44,6 @@ enum Value {
 }
 
 impl Value {
-    /// Whether two statements of one quantity state the same value: the same
-    /// name, or densities within [`DENSITY_AGREEMENT_RELATIVE_TOLERANCE`].
     fn agrees(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Name(left), Self::Name(right)) => left == right,
@@ -64,9 +56,6 @@ impl Value {
     }
 }
 
-/// The material properties that `exchange` states, as physical materials and
-/// mass properties of their product definitions. Returns the records read and
-/// the losses of the properties that stay unread.
 pub(super) fn decode(
     exchange: &Exchange,
     definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
@@ -183,17 +172,17 @@ pub(super) fn decode(
         };
         let read = match kind {
             Kind::Name => material_name(exchange, item, record, &mut losses)
-                .map(|name| (Value::Name(name), None, Vec::new())),
+                .map(|name| (Value::Name(name), None)),
             Kind::Density => density(exchange, record, ctx)?,
         };
-        let (value, unit, mut records) = match read {
+        let (value, unit) = match read {
             Ok(read) => read,
             Err(reason) => {
                 losses.push(unread(reason));
                 continue;
             }
         };
-        records.extend([property, representation, item]);
+        let mut records = vec![property, representation, item];
         records.extend(listed.iter().map(|(relation, _)| *relation));
         by_target.entry((target, kind)).or_default().push(Read {
             property,
@@ -286,16 +275,13 @@ pub(super) fn decode(
         for read in names.iter().chain(&densities) {
             claims.extend(read.records.iter().copied());
             if let Some(unit) = read.unit {
-                collect_unit_records(unit, exchange, &mut claims);
+                measures::claim_unit(exchange, unit, &mut claims, ctx)?;
             }
         }
     }
     Ok((claims, losses))
 }
 
-/// The material name that a `DESCRIPTIVE_REPRESENTATION_ITEM` states in its
-/// description, the last attribute of its descriptive partial in the simple
-/// form and in a complex instance alike.
 fn material_name(
     exchange: &Exchange,
     id: u64,
@@ -321,192 +307,25 @@ fn material_name(
         .ok_or("its item states no material name in its description")
 }
 
-/// A density with its unit record and the records of the conversion-based
-/// units under it, or why the item states none.
-type DensityRead = Result<(Value, Option<u64>, Vec<u64>), &'static str>;
-
-/// The density in kilograms per cubic millimetre that a
-/// `MEASURE_REPRESENTATION_ITEM` states in its unit, with that unit's record
-/// and the records of the conversion-based units under it. The value and unit
-/// follow the item name in the measure partial; where that partial holds
-/// none, as in a complex instance, they are those of its `MEASURE_WITH_UNIT`
-/// partial.
 fn density(
     exchange: &Exchange,
     record: &RawRecord,
     ctx: &DecodeContext<'_>,
-) -> Result<DensityRead, CodecError> {
-    let Some(item) = record.partial("MEASURE_REPRESENTATION_ITEM") else {
+) -> Result<Result<(Value, Option<u64>), &'static str>, CodecError> {
+    if record.partial("MEASURE_REPRESENTATION_ITEM").is_none() {
         return Ok(Err("its item is not a measure representation item"));
-    };
-    let stated = |partial: &crate::parse::PartialRecord, first: usize| {
-        Some((
-            partial.parameters.get(first)?.typed_number()?,
-            partial.parameters.get(first + 1)?.reference()?,
-        ))
-    };
-    let Some((value, unit)) = stated(item, 1).or_else(|| {
-        record
-            .partial("MEASURE_WITH_UNIT")
-            .and_then(|measure| stated(measure, 0))
-    }) else {
+    }
+    let Some((value, unit)) = measures::value_and_unit(record) else {
         return Ok(Err("its measure states no number and unit"));
     };
-    let mut records = Vec::new();
-    let Some(scale) = density_scale(exchange, unit, &mut records, ctx)? else {
+    let Ok((scale, DENSITY)) = measures::canonical(exchange, unit, ctx)? else {
         return Ok(Err(
             "its unit is not one mass unit over the cube of one length unit",
         ));
     };
     Ok(PositiveReal::new(value * scale)
-        .map(|density| (Value::Density(density), Some(unit), records))
+        .map(|density| (Value::Density(density), Some(unit)))
         .ok_or("its density is not a positive number"))
-}
-
-/// Kilograms per cubic millimetre in one unit of the `DERIVED_UNIT` `unit`:
-/// one mass unit at exponent one and one length unit at exponent minus
-/// three. Adds the records of the conversion-based units to `records`.
-fn density_scale(
-    exchange: &Exchange,
-    unit: u64,
-    records: &mut Vec<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<f64>, CodecError> {
-    let Some(elements) = exchange
-        .records()
-        .get(unit)
-        .and_then(|record| record.partial("DERIVED_UNIT"))
-        .and_then(|partial| partial.parameters.first())
-        .and_then(ValueExt::list)
-    else {
-        return Ok(None);
-    };
-    let mut mass = None;
-    let mut length = None;
-    for element in elements {
-        let Some((base, exponent)) = element.reference().and_then(|element| {
-            let element = exchange.records().get(element)?;
-            let element = element.partial("DERIVED_UNIT_ELEMENT")?;
-            Some((
-                element.parameters.first()?.reference()?,
-                element.parameters.get(1)?.number()?,
-            ))
-        }) else {
-            return Ok(None);
-        };
-        if let Some(kilograms) = mass_scale_kg(exchange, base, &mut BTreeSet::new(), ctx)? {
-            if exponent != 1.0 || mass.replace(kilograms).is_some() {
-                return Ok(None);
-            }
-        } else if let Some(millimetres) = unit_scale_mm(base, exchange, &mut BTreeSet::new(), ctx)?
-        {
-            if exponent != -3.0 || length.replace(millimetres.get()).is_some() {
-                return Ok(None);
-            }
-        } else {
-            return Ok(None);
-        }
-        conversion_records(exchange, base, records, ctx)?;
-    }
-    Ok(match (mass, length) {
-        (Some(kilograms), Some(millimetres)) => {
-            Some(kilograms / millimetres.powi(3)).filter(|scale| scale.is_finite() && *scale > 0.0)
-        }
-        _ => None,
-    })
-}
-
-/// Kilograms in one mass unit `unit`: an `SI_UNIT` gram with its prefix, or
-/// a `CONVERSION_BASED_UNIT` of one.
-fn mass_scale_kg(
-    exchange: &Exchange,
-    unit: u64,
-    active: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<f64>, CodecError> {
-    let _depth = ctx.enter_nested("step_mass_unit_scale_walk")?;
-    if !active.insert(unit) {
-        return Ok(None);
-    }
-    let Some(record) = exchange.records().get(unit) else {
-        return Ok(None);
-    };
-    let scale = if let Some(unit) = record.partial("SI_UNIT") {
-        if unit.parameters.get(1).and_then(ValueExt::enumeration) != Some("GRAM") {
-            return Ok(None);
-        }
-        let prefix = match unit.parameters.first() {
-            Some(crate::parse::Value::Omitted) => Some(1.0),
-            Some(crate::parse::Value::Enumeration(prefix)) => si_prefix(prefix),
-            _ => None,
-        };
-        prefix.map(|prefix| prefix * GRAM_IN_KILOGRAMS)
-    } else {
-        if record.partial("MASS_UNIT").is_none() {
-            return Ok(None);
-        }
-        let Some((value, base)) = conversion_factor(exchange, record) else {
-            return Ok(None);
-        };
-        mass_scale_kg(exchange, base, active, ctx)?.map(|base| value * base)
-    };
-    Ok(scale.filter(|scale| scale.is_finite() && *scale > 0.0))
-}
-
-/// The value and the base unit of the factor of a `CONVERSION_BASED_UNIT`.
-fn conversion_factor(exchange: &Exchange, record: &RawRecord) -> Option<(f64, u64)> {
-    let factor = exchange.records().get(
-        record
-            .partial("CONVERSION_BASED_UNIT")?
-            .parameters
-            .get(1)?
-            .reference()?,
-    )?;
-    let parameters = || {
-        factor
-            .partials
-            .iter()
-            .flat_map(|partial| &partial.parameters)
-    };
-    Some((
-        parameters().find_map(ValueExt::typed_number)?,
-        parameters().find_map(ValueExt::reference)?,
-    ))
-}
-
-/// Adds to `records` the factor records, base units and dimensional
-/// exponents of the conversion-based units from `unit` down.
-fn conversion_records(
-    exchange: &Exchange,
-    unit: u64,
-    records: &mut Vec<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    let _depth = ctx.enter_nested("step_conversion_unit_record_walk")?;
-    let Some(record) = exchange.records().get(unit) else {
-        return Ok(());
-    };
-    let Some(conversion) = record.partial("CONVERSION_BASED_UNIT") else {
-        return Ok(());
-    };
-    let Some(factor) = conversion.parameters.get(1).and_then(ValueExt::reference) else {
-        return Ok(());
-    };
-    if records.contains(&factor) {
-        return Ok(());
-    }
-    records.push(factor);
-    records.extend(
-        record
-            .partial("NAMED_UNIT")
-            .and_then(|partial| partial.parameters.first())
-            .and_then(ValueExt::reference),
-    );
-    if let Some((_, base)) = conversion_factor(exchange, record) {
-        records.push(base);
-        conversion_records(exchange, base, records, ctx)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

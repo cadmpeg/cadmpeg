@@ -8,22 +8,16 @@ use cadmpeg_ir::Exactness;
 use cadmpeg_test_support::EditableDecodeResult;
 use std::io::Cursor;
 
-/// A part whose section `name` holds a compressed payload with an undefined
-/// LZW code, followed by a readable compressed section. Returns the bytes,
-/// the damaged section's offset, and its bytes.
 fn damaged_compressed_part(name: &str) -> (Vec<u8>, usize, Vec<u8>) {
     compressed_part(name, 5)
 }
 
-/// [`damaged_compressed_part`] with the first section's TOC row declaring
-/// `expanded` expanded bytes.
 fn compressed_part(name: &str, expanded: usize) -> (Vec<u8>, usize, Vec<u8>) {
     let mut bytes = b"#UGC:2 P test\n#-END_OF_UGC_HEADER\n".to_vec();
     let header_base = bytes.len();
     bytes.extend_from_slice(format!("{:<80}\n", "#UGC_TOC 2 2 81 17").as_bytes());
     let mut damaged = format!("#{name}\n").into_bytes();
     damaged.extend_from_slice(&[0x1f, 0x9d, 0x10, 0x41, 0x58, 0x02]);
-    // A rejected compressed body must not become a raw PSB input.
     damaged.extend_from_slice(b"srf_array\0\xf8\x05");
     let mut readable = b"#SolidPersistTable\n".to_vec();
     readable.extend_from_slice(&[0x1f, 0x9d, 0x10, 0x41, 0x84, 0x0c, 0x01]);
@@ -138,9 +132,6 @@ fn a_pinned_decode_refuses_an_unexpanded_compressed_section() {
     );
 }
 
-/// A section that declares an expansion past the section ceiling is a valid
-/// section the decoder does not expand: one `record.undecoded` gives it up,
-/// and a pinned decode admits it.
 #[test]
 fn a_section_past_the_expansion_ceiling_is_given_up_as_undecoded() {
     let (bytes, section_offset, _) = compressed_part("VisibGeom", 256 * 1024 * 1024 + 1);

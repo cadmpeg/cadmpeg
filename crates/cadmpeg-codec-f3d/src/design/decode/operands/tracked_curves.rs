@@ -4,26 +4,20 @@
 use crate::container::ContainerScan;
 use crate::design::decode::meta::metadata_for_bulk_stream;
 use crate::design::extrusions::Extrusion;
-use crate::ids::native_stream;
 use crate::metastream::{raw_indexed_record_header_at, MetaStream};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{index_from_u64, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
 use std::collections::{BTreeMap, HashMap};
 
-/// A Sketch curve of an exterior loop that gave an Extrude a side face in one
-/// of its computations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TrackedCurve {
     pub(crate) primary_id: u64,
-    /// Zero names no secondary identity.
     pub(crate) secondary_id: u64,
-    /// The primary identities of the curves that met the curve at its first
-    /// and at its second end.
     pub(crate) ends: [Vec<u64>; 2],
 }
 
-/// A type-table row that a record of the table has to select.
 struct Registration {
     guid: &'static str,
     base: &'static str,
@@ -50,10 +44,8 @@ const CURVE: Registration = Registration {
     version: 2,
 };
 
-/// The bytes of a plain and of a typed local reference.
-const REFERENCE_LENGTHS: [usize; 2] = [11, crate::bytes::TYPED_LOCAL_REFERENCE_LEN];
+const REFERENCE_LENGTHS: [usize; 2] = [11, cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN];
 
-/// The primary records of one Design stream.
 struct Records<'a> {
     bytes: &'a [u8],
     meta: &'a MetaStream,
@@ -74,7 +66,6 @@ impl<'a> Records<'a> {
         }
     }
 
-    /// The bytes after the header of record `index`, when its class is `kind`.
     fn body(&self, index: u32, kind: &Registration) -> Option<View<'a>> {
         let at = *self.offsets.get(&u64::from(index))?;
         let header = raw_indexed_record_header_at(self.bytes, at)?;
@@ -99,19 +90,14 @@ impl<'a> Records<'a> {
         Some(view)
     }
 
-    /// The curves of the tracked-results table that the item tail at `tail`
-    /// names. An entry that tracks something else, a run of coincident curves
-    /// as one side face, or a curve of a hole loop, names no curve.
     fn tracked_curves(&self, tail: u64) -> Option<Vec<TrackedCurve>> {
         let at = index_from_u64(tail)?;
         let mut tail = View::over_retained(self.bytes);
         tail.seek(at)?;
-        // The family ordinal, a zero word and the custom label.
         tail.skip(4)?;
         (tail.u32_le()? == 0).then_some(())?;
         let label = tail.u32_le()?;
         tail.skip(usize::try_from(label).ok()?.checked_mul(2)?)?;
-        // A zero word and three state bytes precede the reference.
         (tail.u32_le()? == 0).then_some(())?;
         tail.skip(3)?;
         let mut table = self.body(local_reference(&mut tail)?, &TABLE)?;
@@ -132,7 +118,6 @@ impl<'a> Records<'a> {
     fn curve(&self, entry: u32) -> Option<TrackedCurve> {
         let mut entry = self.body(entry, &ENTRY)?;
         (entry.take(9)? == [0; 9]).then_some(())?;
-        // The longer form stores a zero word before the reference.
         match entry.u8()? {
             0 => {}
             1 if entry.u32_le()? == 0 => {}
@@ -146,7 +131,6 @@ impl<'a> Records<'a> {
             return None;
         }
         let (primary_id, secondary_id) = (record.u64_le()?, record.u64_le()?);
-        // The sense of a curve of an exterior loop, before two operands.
         (record.u32_le()? == 1).then_some(())?;
         record.skip(8)?;
         (record.u64_le()? == 0).then_some(())?;
@@ -163,13 +147,12 @@ impl<'a> Records<'a> {
     }
 }
 
-/// Take a plain or a typed local reference.
 fn local_reference(view: &mut View<'_>) -> Option<u32> {
     let unread = view.unread();
     let (target, length) = REFERENCE_LENGTHS.into_iter().find_map(|length| {
         let typed = length != REFERENCE_LENGTHS[0];
         Some((
-            crate::bytes::local_reference_target(unread, 0, typed)?,
+            cadmpeg_f3d_native::bytes::local_reference_target(unread, 0, typed)?,
             length,
         ))
     })?;
@@ -177,7 +160,6 @@ fn local_reference(view: &mut View<'_>) -> Option<u32> {
     Some(target)
 }
 
-/// Read the tracked curves of each Extrude that names an absent curve.
 pub(crate) fn bind_tracked_curves(
     scan: &ContainerScan,
     extrusions: &mut [Extrusion<'_>],

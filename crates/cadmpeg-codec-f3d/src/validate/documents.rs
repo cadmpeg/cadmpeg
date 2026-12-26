@@ -3,15 +3,13 @@
 //! document.
 
 use super::native_edge_recipe_faces;
-use crate::history_records::AsmHistory;
-use crate::ids::document_prefix;
-use crate::{history, native};
+use crate::history;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::ids::document_prefix;
+use cadmpeg_f3d_native::native;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// The ASM histories of the native namespace by the document that holds them.
-/// Each document releases its projection rows alone, and a history state id is
-/// unique in one document only.
 pub(super) struct DocumentHistories<'a> {
     runs: BTreeMap<&'a str, Vec<&'a [AsmHistory]>>,
     finalized: BTreeSet<&'a str>,
@@ -45,7 +43,6 @@ impl<'a> DocumentHistories<'a> {
         Self { runs, finalized }
     }
 
-    /// The histories of the document that holds the record `id`.
     pub(super) fn of(&self, id: &str) -> Cow<'a, [AsmHistory]> {
         self.in_document(document_prefix(id))
     }
@@ -58,14 +55,10 @@ impl<'a> DocumentHistories<'a> {
         }
     }
 
-    /// Whether the document that holds the record `id` has released the
-    /// projection rows of its histories.
     pub(super) fn is_finalized(&self, id: &str) -> bool {
         self.finalized.contains(document_prefix(id))
     }
 
-    /// Run `bind` over the operands of each document with the histories of
-    /// that document.
     pub(super) fn bind<T, E>(
         &self,
         operands: Vec<T>,
@@ -85,9 +78,6 @@ impl<'a> DocumentHistories<'a> {
         Ok(documents.into_values().flatten().collect())
     }
 
-    /// The history that each scope of `native` binds, by scope id. The scopes
-    /// of a document that keeps its projection rows bind the histories of that
-    /// document.
     pub(super) fn scope_histories(&self, native: &native::F3dNative) -> HashMap<String, String> {
         let bind = |histories: &[AsmHistory]| {
             history::scope_histories::bind_scope_histories(

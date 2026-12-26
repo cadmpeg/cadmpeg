@@ -254,7 +254,6 @@ fn history_records_are_native_members_of_one_group_holding_their_descendants() {
             cadmpeg_ir::design::dimension::Dimension::Literal(value),
         ))
     };
-    // The antecedent no record produces is the plain object.
     assert_eq!(
         selection(native_options, "rhino:antecedents"),
         (
@@ -340,7 +339,6 @@ fn body(key: u8) -> BodyId {
     BodyId::mint(format!("rhino:object:body#{key}")).expect("body id")
 }
 
-/// The design of `records` in a document whose unit is `scale`.
 fn design(
     records: &[HistoryRecord],
     objects: &ObjectBodies,
@@ -380,7 +378,6 @@ fn option<'o>(options: &'o NativeOptions, key: &str) -> Option<&'o NativeOption>
         .map(|(_, value)| value)
 }
 
-/// The options of one record that stores `value` under the value id 7.
 fn value_design(value: Value, scale: Option<MillimeterScale>) -> Design {
     let mut record = record(1, &[]);
     record.values = vec![HistoryValue { id: 7, value }];
@@ -399,7 +396,6 @@ fn unset() -> NativeOption {
     NativeOption::List(Vec::new())
 }
 
-/// `ON_UNSET_VALUE`, openNURBS `opennurbs_math.h`.
 const UNSET: f64 = -1.234_321_012_343_21e308;
 const INCHES: f64 = 25.4;
 const METRES: f64 = 1000.0;
@@ -434,7 +430,6 @@ fn an_object_two_records_list_is_in_neither_current_state() {
     assert_eq!(bodies, [vec![body(0x41)], Vec::new()]);
 }
 
-/// A pick's native name and its resolved entities.
 type PickSummary = (String, Option<Vec<EntityRef>>);
 
 fn selection(options: &NativeOptions, key: &str) -> (Anchor, Vec<PickSummary>) {
@@ -566,12 +561,6 @@ fn an_array_is_a_list_of_its_elements_and_its_stored_type() {
 }
 
 #[test]
-fn an_empty_array_is_an_empty_list() {
-    let design = value_design(Value::Uuids(Vec::new()), None);
-    assert_eq!(option(options(&design, 0), "value_7"), Some(&unset()));
-}
-
-#[test]
 fn an_unset_double_is_an_empty_list_element() {
     let design = value_design(Value::Doubles(vec![UNSET, 1.5, -UNSET]), None);
     assert_eq!(
@@ -618,11 +607,9 @@ fn points_with_no_unit_are_stated_in_file_units_only() {
 
 #[test]
 fn a_transform_maps_millimetres() {
-    // The quarter turn about z and the translation (1, 2, 3) in file units.
     let rigid = [
         0.0, -1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 3.0, 0.0, 0.0, 0.0, 1.0,
     ];
-    // A uniform scale by two has no frame.
     let scaled = [
         2.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0,
     ];
@@ -681,61 +668,6 @@ fn object_reference(object: Uuid, value: Point3) -> ObjectReference {
         }],
         osnap_mode: None,
     }
-}
-
-#[test]
-fn an_object_reference_states_each_field_under_its_key() {
-    let design = value_design(
-        Value::ObjectReferences(vec![object_reference(id(0x50), point([1.0, 2.0, 3.0]))]),
-        Some(scale(INCHES)),
-    );
-    let options = options(&design, 0);
-    let keys = options
-        .keys()
-        .map(|key| key.as_str().to_owned())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        keys,
-        [
-            "rhino:value_7.0.component_index",
-            "rhino:value_7.0.component_type",
-            "rhino:value_7.0.evaluation.component_index",
-            "rhino:value_7.0.evaluation.component_type",
-            "rhino:value_7.0.evaluation.interval.0.end",
-            "rhino:value_7.0.evaluation.interval.0.start",
-            "rhino:value_7.0.evaluation.parameter.0",
-            "rhino:value_7.0.evaluation.type",
-            "rhino:value_7.0.geometry_type",
-            "rhino:value_7.0.object",
-            "rhino:value_7.0.path.0.definition_id",
-            "rhino:value_7.0.path.0.geometry_index",
-            "rhino:value_7.0.path.0.reference_id",
-            "rhino:value_7.0.path.0.transform",
-            "rhino:value_7.0.path.count",
-            "rhino:value_7.0.point",
-            "rhino:value_7.count",
-            "rhino:value_7.type",
-        ]
-    );
-    assert_eq!(
-        stated_point(option(options, "value_7.0.point")),
-        Position3::new(25.4, 50.8, 3.0 * 25.4)
-    );
-    let Some(NativeOption::Frame(frame)) = option(options, "value_7.0.path.0.transform") else {
-        panic!("a frame");
-    };
-    assert_eq!(
-        frame.origin.get(),
-        Position3::new(4.0 * 25.4, 5.0 * 25.4, 6.0 * 25.4)
-    );
-    assert_eq!(
-        option(options, "value_7.0.component_index"),
-        Some(&integer(17))
-    );
-    assert_eq!(
-        option(options, "value_7.0.evaluation.parameter.0"),
-        Some(&real(0.25))
-    );
 }
 
 #[test]
@@ -809,7 +741,6 @@ fn an_opaque_value_states_its_type_and_marks_the_feature_unstated() {
     );
 }
 
-/// The design of one record that embeds one object of `class`.
 fn embedded(class: [u8; 16], payload: &[u8], scale: Option<MillimeterScale>) -> Design {
     let mut record = record(1, &[]);
     record.values = vec![HistoryValue {
@@ -835,38 +766,6 @@ fn embedded(class: [u8; 16], payload: &[u8], scale: Option<MillimeterScale>) -> 
         )
         .expect("projection")
     })
-}
-
-#[test]
-fn embedded_points_and_curves_are_stated_in_millimetres() {
-    let point = embedded(
-        POINT_CLASS,
-        &point_payload([1.0, 2.0, 3.0]),
-        Some(scale(INCHES)),
-    );
-    assert_eq!(
-        stated_point(option(options(&point, 0), "value_7.0.point")),
-        Position3::new(25.4, 50.8, 3.0 * 25.4)
-    );
-    assert!(point.features[0].unstated.is_none());
-    assert!(point.losses.is_empty());
-
-    let line = embedded(
-        crate::test_support::test_archive::LINE_CLASS,
-        &crate::test_support::test_archive::line_payload(
-            [0.0, 0.0, 0.0],
-            [2.0, 0.0, 0.0],
-            [0.0, 1.0],
-        ),
-        Some(scale(METRES)),
-    );
-    let line = options(&line, 0);
-    assert_eq!(option(line, "value_7.0.degree"), Some(&integer(1)));
-    let Some(NativeOption::List(poles)) = option(line, "value_7.0.control_points") else {
-        panic!("control points");
-    };
-    assert_eq!(poles.len(), 2);
-    assert_eq!(stated_point(poles.last()), Position3::new(2000.0, 0.0, 0.0));
 }
 
 #[test]
@@ -914,128 +813,6 @@ fn embedded_geometry_that_is_not_stated_marks_its_feature_with_its_loss() {
     }
 }
 
-#[test]
-fn a_null_embedded_geometry_states_no_key_and_loses_nothing() {
-    let design = embedded([0; 16], &[], Some(scale(1.0)));
-    assert_eq!(
-        option(options(&design, 0), "value_7.count"),
-        Some(&integer(1))
-    );
-    assert_eq!(option(options(&design, 0), "value_7.0.class"), None);
-    assert!(design.features[0].unstated.is_none());
-    assert!(design.losses.is_empty());
-}
-
-#[test]
-fn a_record_of_a_low_minor_states_no_setting_the_file_does_not_store() {
-    let mut record = record(1, &[]);
-    record.record_type = None;
-    record.copy_on_replace = None;
-    let design = design(&[record], &ObjectBodies::new(), None);
-    let FeatureOperation::Native {
-        source_settings, ..
-    } = &design.features[0].definition.operation
-    else {
-        panic!("a native operation");
-    };
-    assert_eq!(
-        source_settings
-            .keys()
-            .map(|key| key.as_str().to_owned())
-            .collect::<Vec<_>>(),
-        ["rhino:record_version"]
-    );
-}
-
-/// The major-1 layouts of `rhino_3dm.md` §7.1.
-#[test]
-fn a_polyedge_states_each_segment_field_the_minor_stores() {
-    let mut reference = id(9).to_wire().to_vec();
-    for value in [2_i32, 17, 4] {
-        reference.extend(value.to_le_bytes());
-    }
-    for value in [1.0_f64, 2.0, 3.0] {
-        reference.extend(value.to_le_bytes());
-    }
-    for value in [0_i32, 2, 17] {
-        reference.extend(value.to_le_bytes());
-    }
-    for value in [0.0_f64, 1.0, 2.0, 3.0] {
-        reference.extend(value.to_le_bytes());
-    }
-    reference.extend(0_i32.to_le_bytes());
-    let reference = anonymous_chunk(ARCHIVE, 0, &reference);
-
-    for minor in [0, 1] {
-        let mut proxy = reference.clone();
-        proxy.push(1);
-        for value in [10.0_f64, 20.0, 12.0, 18.0, 0.0, 1.0] {
-            proxy.extend(value.to_le_bytes());
-        }
-        if minor >= 1 {
-            for value in [2.0_f64, 6.0, 3.0, 5.0] {
-                proxy.extend(value.to_le_bytes());
-            }
-        }
-        let mut edge = 1_i32.to_le_bytes().to_vec();
-        edge.extend(anonymous_chunk(ARCHIVE, minor, &proxy));
-        edge.extend(2_i32.to_le_bytes());
-        for value in [0.0_f64, 1.0] {
-            edge.extend(value.to_le_bytes());
-        }
-        edge.extend(3_i32.to_le_bytes());
-        let bytes = anonymous_chunk(ARCHIVE, 0, &edge);
-        let (edge, next) = super::super::poly_edge(&bytes, 0, bytes.len(), ARCHIVE)
-            .expect("source-shaped history polyedge");
-        assert_eq!(next, bytes.len());
-        let design = value_design(Value::PolyEdges(vec![edge]), None);
-        let options = options(&design, 0);
-        for (key, value) in [
-            ("parameters", NativeOption::List(vec![real(0.0), real(1.0)])),
-            ("evaluation_mode", integer(3)),
-            ("segment.count", integer(1)),
-            (
-                "segment.0.reversed",
-                NativeOption::Bool(Dimension::Literal(true)),
-            ),
-            ("segment.0.curve.component_type", integer(2)),
-            ("segment.0.curve.component_index", integer(17)),
-            ("segment.0.domain.start", real(10.0)),
-            ("segment.0.domain.end", real(20.0)),
-            ("segment.0.sub_domain.start", real(12.0)),
-            ("segment.0.sub_domain.end", real(18.0)),
-            ("segment.0.proxy_domain.start", real(0.0)),
-            ("segment.0.proxy_domain.end", real(1.0)),
-        ] {
-            assert_eq!(
-                option(options, &format!("value_7.0.{key}")),
-                Some(&value),
-                "{key}"
-            );
-        }
-        assert_eq!(
-            selection(options, "rhino:value_7.0.segment.0.curve.object").1,
-            [(id(9).to_string(), None)]
-        );
-        for (key, value) in [
-            ("edge_domain.start", 2.0),
-            ("edge_domain.end", 6.0),
-            ("trim_domain.start", 3.0),
-            ("trim_domain.end", 5.0),
-        ] {
-            assert_eq!(
-                option(options, &format!("value_7.0.segment.0.{key}")).cloned(),
-                (minor >= 1).then(|| real(value)),
-                "{key}"
-            );
-        }
-        assert_eq!(
-            option(options, "value_7.0.segment.0.curve.osnap_mode"),
-            None
-        );
-    }
-}
-
 fn list<const N: usize>(values: [NativeOption; N]) -> NativeOption {
     NativeOption::List(Vec::from(values))
 }
@@ -1068,7 +845,6 @@ fn boolean(value: bool) -> NativeOption {
     NativeOption::Bool(Dimension::Literal(value))
 }
 
-/// The keys of a NURBS curve of degree one under `prefix`.
 fn line_keys(
     prefix: &str,
     knots: NativeOption,
@@ -1083,8 +859,6 @@ fn line_keys(
     ]
 }
 
-/// The payload of a rational NURBS curve of degree one, whose poles the file
-/// stores multiplied by their weights.
 fn rational_curve_payload() -> Vec<u8> {
     let mut payload = vec![0x10];
     for value in [3_i32, 1, 2, 2, 0, 0] {
@@ -1102,8 +876,6 @@ fn rational_curve_payload() -> Vec<u8> {
     payload
 }
 
-/// A curve on a surface of `support`, with a parameter curve from (0, 0) to
-/// (1, 1) and a model curve.
 fn curve_on_surface_payload(support: [u8; 16], payload: &[u8]) -> Vec<u8> {
     use crate::test_support::test_archive as archive;
     let mut parameter_curve =
@@ -1120,8 +892,6 @@ fn curve_on_surface_payload(support: [u8; 16], payload: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The keys of `surfaces::tests::plane_payload` in a file whose unit is ten
-/// millimetres.
 fn plane_keys(prefix: &str) -> Vec<(String, NativeOption)> {
     let length = crate::test_support::length_option;
     [

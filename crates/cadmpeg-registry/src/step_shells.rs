@@ -22,8 +22,6 @@ use cadmpeg_measure::{
     state_document, MeasureError, MeasureInput, MeasureOptions, Measurer, Selection, WorkProfile,
 };
 
-/// [`StepCodec`] with [`StepWriteOptions::region_shells`] measured from the
-/// document it writes.
 pub(crate) struct StepWriter;
 
 impl EncoderBackend for StepWriter {
@@ -55,8 +53,6 @@ impl EncoderBackend for StepWriter {
     }
 }
 
-/// The shell roles of each solid region of `ir` that states every child and
-/// more than one shell.
 fn region_shells(ir: &CadIr) -> Vec<RegionShells> {
     let several: Vec<&Region> = ir
         .geometry
@@ -99,24 +95,35 @@ fn region_shells(ir: &CadIr) -> Vec<RegionShells> {
         .collect()
 }
 
-/// A closed shell whose volume has a certain sign.
+#[derive(Debug, Clone)]
+struct UncertainShell {
+    reason: String,
+    bounds: Option<[Point3; 2]>,
+}
+
+impl From<String> for UncertainShell {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            bounds: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct MeasuredShell {
-    /// Whether the shell bounds material, and not a cavity.
     positive: bool,
     min: Point3,
     max: Point3,
 }
 
 impl MeasuredShell {
-    fn of(row: &BodyMeasures) -> Result<Self, String> {
+    fn of(row: &BodyMeasures) -> Result<Self, UncertainShell> {
         let (volume, error) = match row.volume() {
             Some(Quantity::Measured(volume)) => (
                 volume.value().value.get(),
                 volume.numeric_error().get() + volume.model_uncertainty().get(),
             ),
-            // The measured body states its shell as the outer one. With every
-            // face orientation consistent, only a negative volume conflicts.
             Some(Quantity::Unavailable(volume))
                 if volume.reason() == UnavailableReason::VolumeOrientationConflict
                     && *row.orientation().consistent() == Some(true) =>
@@ -133,17 +140,28 @@ impl MeasuredShell {
                     })
                     .ok_or_else(|| volume.message().to_owned())?
             }
-            Some(Quantity::Unavailable(volume)) => return Err(volume.message().to_owned()),
-            None => return Err("it has no face".to_owned()),
+            Some(Quantity::Unavailable(volume)) => {
+                let bounds = match row.bbox() {
+                    Quantity::Measured(bbox)
+                        if volume.reason() == UnavailableReason::AggregateMemberUnavailable =>
+                    {
+                        Some([bbox.value().min.get(), bbox.value().max.get()])
+                    }
+                    _ => None,
+                };
+                return Err(UncertainShell {
+                    reason: volume.message().to_owned(),
+                    bounds,
+                });
+            }
+            None => return Err("it has no face".to_owned().into()),
         };
         if volume.abs() <= error {
-            return Err(format!(
-                "its volume {volume} mm³ is within its error {error} mm³"
-            ));
+            return Err(format!("its volume {volume} mm³ is within its error {error} mm³").into());
         }
         let bbox = match row.bbox() {
             Quantity::Measured(bbox) => bbox.value(),
-            Quantity::Unavailable(bbox) => return Err(bbox.message().to_owned()),
+            Quantity::Unavailable(bbox) => return Err(bbox.message().to_owned().into()),
         };
         Ok(Self {
             positive: volume > 0.0,
@@ -166,12 +184,10 @@ impl MeasuredShell {
     }
 }
 
-/// Measures each shell as the one shell of a body of its own, so the order of
-/// a region's shells gives no shell a role.
 fn measure_shells<'ir>(
     ir: &CadIr,
     shells: impl Iterator<Item = &'ir ShellId>,
-) -> Result<BTreeMap<&'ir ShellId, Result<MeasuredShell, String>>, MeasureError> {
+) -> Result<BTreeMap<&'ir ShellId, Result<MeasuredShell, UncertainShell>>, MeasureError> {
     let mut records = ir.geometry.clone();
     records.bodies.clear();
     records.regions.clear();
@@ -231,19 +247,25 @@ fn measure_shells<'ir>(
         .collect())
 }
 
-/// The solids that `shells` bound, each its outer shell and then its voids, or
-/// why their roles are not certain.
 fn roles(
     shells: &[ShellId],
-    measured: &BTreeMap<&ShellId, Result<MeasuredShell, String>>,
+    measured: &BTreeMap<&ShellId, Result<MeasuredShell, UncertainShell>>,
 ) -> Result<ShellRoles, String> {
+    if let Some(solid) = around_every_void(shells, measured) {
+        return Ok(ShellRoles::Solids(vec![solid]));
+    }
     let mut outer = Vec::new();
     let mut voids = Vec::new();
     for id in shells {
         match measured.get(id) {
             Some(Ok(shell)) if shell.positive => outer.push((shell, vec![id.clone()])),
             Some(Ok(shell)) => voids.push((id, shell)),
-            Some(Err(reason)) => return Err(format!("shell {id} has no certain sign: {reason}")),
+            Some(Err(uncertain)) => {
+                return Err(format!(
+                    "shell {id} has no certain sign: {}",
+                    uncertain.reason
+                ))
+            }
             None => return Err(format!("shell {id} was not measured")),
         }
     }
@@ -295,9 +317,38 @@ fn roles(
     })
 }
 
-/// A shell of positive volume in the box of another one with no cavity shell
-/// between them, and that other shell. The inner one can be a cavity whose
-/// faces are stated outward.
+fn around_every_void(
+    shells: &[ShellId],
+    measured: &BTreeMap<&ShellId, Result<MeasuredShell, UncertainShell>>,
+) -> Option<Vec<ShellId>> {
+    let mut around = None;
+    let mut voids = Vec::new();
+    for id in shells {
+        match measured.get(id)? {
+            Ok(shell) if shell.positive => return None,
+            Ok(shell) => voids.push((id, shell)),
+            Err(uncertain) => {
+                let [min, max] = uncertain.bounds?;
+                let shell = MeasuredShell {
+                    positive: true,
+                    min,
+                    max,
+                };
+                if around.replace((id, shell)).is_some() {
+                    return None;
+                }
+            }
+        }
+    }
+    let (id, shell) = around?;
+    (!voids.is_empty() && voids.iter().all(|(_, void)| shell.contains(void))).then(|| {
+        std::iter::once(id)
+            .chain(voids.into_iter().map(|(void, _)| void))
+            .cloned()
+            .collect()
+    })
+}
+
 fn unseparated<'a>(
     outer: &'a [(&MeasuredShell, Vec<ShellId>)],
     voids: &[(&ShellId, &MeasuredShell)],

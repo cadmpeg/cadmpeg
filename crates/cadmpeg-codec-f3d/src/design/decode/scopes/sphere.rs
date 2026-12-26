@@ -1,20 +1,20 @@
 use super::shared_frames::{
     exact_fixed_scalar, extrude_operation_at, marked_record_reference, rigid_transform_at,
 };
-use crate::ids::native_stream;
 use crate::layout::{
     marked_sphere_local_frame as marked_frame, sphere_compact_prefix as compact,
     sphere_shifted_prefix as shifted, sphere_typed_prefix as typed,
     unmarked_sphere_local_frame as unmarked_frame,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::primitives::{
+use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::primitives::{
     DesignSphereLocalFrameAssumption, DesignSpherePrimitive,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::parameters::{DesignParameter, DesignParameterOwner};
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::scalar::PositiveReal;
 
 pub(super) fn decode(
@@ -45,8 +45,10 @@ pub(super) fn decode(
         (data.get(operation_at + 4) == Some(&1)).then_some(())?;
         let reference = |ordinal: usize| {
             if is_typed {
-                let (target, guid) =
-                    crate::bytes::typed_local_reference(data, reference_at + ordinal * 51)?;
+                let (target, guid) = cadmpeg_f3d_native::bytes::typed_local_reference(
+                    data,
+                    reference_at + ordinal * 51,
+                )?;
                 let expected = [
                     "7B6C3C2D-4096-4E6D-B225-699E8C2D9355",
                     "D91D429C-1BB5-4640-B49F-69AF14F463E9",
@@ -167,6 +169,3 @@ pub(super) fn decode(
         operation_offset: u64_from_index(start + operation_at),
     })
 }
-
-#[cfg(test)]
-mod tests;

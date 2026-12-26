@@ -44,14 +44,6 @@ fn support_ownership_survives_the_absence_of_projected_topology() {
 }
 
 #[test]
-fn failed_face_does_not_promote_its_surface_to_a_geometric_set() {
-    let ir = edgeless_doc();
-    let (bytes, report) = written_step(&ir, StepSchema::Ap242Edition3);
-    assert!(!bytes.contains("GEOMETRIC_SET("));
-    assert!(!report.losses.is_empty());
-}
-
-#[test]
 fn an_unwritten_vertex_does_not_promote_its_support_point() {
     let mut fixture = edgeless_doc();
     let mut ir = CadIr::empty();

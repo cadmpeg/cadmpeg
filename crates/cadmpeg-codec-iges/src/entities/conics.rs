@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Conic-arc classification and bounded neutral projection.
 
-use super::curve_conversion::angularly_equal;
+use super::curve_conversion::arc_range;
 use super::free_edge::{FreeEdge, FreeSpan};
-use super::geometry::{admit, entry_transform, WireProjectionOutcome};
+use super::geometry::{admit, entry_transform, spline_endpoints_coincide, WireProjectionOutcome};
+use super::ownership::ArcOwners;
 use super::{push_geometry_loss, push_geometry_loss_needing};
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -18,6 +19,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
+use std::cell::LazyCell;
 use std::collections::BTreeSet;
 
 const EPS_CONIC_DEGENERATE: f64 = 1.0e-10;
@@ -47,6 +49,7 @@ pub(super) fn project(
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let mut wire_edges = Vec::new();
+    let owners = LazyCell::new(|| ArcOwners::new(directory, &records));
 
     for entry in directory
         .iter()
@@ -103,27 +106,21 @@ pub(super) fn project(
             );
             continue;
         }
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                push_geometry_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
-        };
+        let transform =
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    push_geometry_loss_needing(
+                        &mut losses,
+                        entry,
+                        message.needs(),
+                        message.cause(),
+                        format_args!("{message}"),
+                    );
+                    continue;
+                }
+            };
         let Some((basis_x, scale_x)) = transform
             .apply_vector(Vector3::new(1.0, 0.0, 0.0))
             .and_then(|v| {
@@ -238,46 +235,14 @@ pub(super) fn project(
             if radius_x <= 0.0 || radius_y <= 0.0 {
                 None
             } else {
-                let radius_x = radius_x * factor * scale_x;
-                let radius_y = radius_y * factor * scale_y;
-                let (major_direction, minor_direction, major_radius, minor_radius) =
-                    if radius_x < radius_y {
-                        (basis_y, basis_x.reversed(), radius_y, radius_x)
-                    } else {
-                        (basis_x, basis_y, radius_x, radius_y)
-                    };
-                let parameter = |point: Point3| {
-                    let delta = point.vector_from(plane_origin.get());
-                    (delta.dot(*minor_direction.as_raw()) / minor_radius)
-                        .atan2(delta.dot(*major_direction.as_raw()) / major_radius)
-                        .rem_euclid(std::f64::consts::TAU)
-                };
-                let raw_start_parameter = parameter(start);
-                let raw_end_parameter = parameter(end);
-                let mut sweep =
-                    (raw_end_parameter - raw_start_parameter).rem_euclid(std::f64::consts::TAU);
-                if angularly_equal(sweep, 0.0) {
-                    sweep = std::f64::consts::TAU;
-                }
-                let start_parameter = if angularly_equal(raw_start_parameter, std::f64::consts::TAU)
-                {
-                    0.0
-                } else {
-                    raw_start_parameter
-                };
-                let Some(payload) = admit(
-                    axis.and_then(|axis| OrthonormalFrame3::from_units(axis, major_direction))
-                        .ok_or("EllipseCurve.axis/major_direction must form an orthonormal frame")
-                        .and_then(|frame| {
-                            let major_radius = PositiveLength::new(major_radius)
-                                .ok_or("EllipseCurve.major_radius must be positive and finite")?;
-                            let minor_radius = PositiveLength::new(minor_radius)
-                                .ok_or("EllipseCurve.minor_radius must be positive and finite")?;
-                            cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_parts(
-                                plane_origin,
-                                frame,
-                                major_radius,
-                                minor_radius,
+                let Some((payload, _)) = admit(
+                    axis.ok_or("EllipseCurve.axis/major_direction must form an orthonormal frame")
+                        .and_then(|axis| {
+                            cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_semiaxes(
+                                plane_origin.get(),
+                                *axis.as_raw(),
+                                *basis_x.as_raw(),
+                                [radius_x * factor * scale_x, radius_y * factor * scale_y],
                             )
                         }),
                     entry,
@@ -285,10 +250,28 @@ pub(super) fn project(
                 ) else {
                     continue;
                 };
-                (sweep > 0.0).then_some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(payload)),
-                    [start_parameter, start_parameter + sweep],
-                ))
+                let major_direction = *payload.frame().reference();
+                let minor_direction = payload.frame().binormal();
+                let [major_radius, minor_radius] =
+                    [payload.major_radius().get(), payload.minor_radius().get()];
+                let parameter = |point: Point3| {
+                    let delta = point.vector_from(plane_origin.get());
+                    (delta.dot(*minor_direction.as_raw()) / minor_radius)
+                        .atan2(delta.dot(*major_direction.as_raw()) / major_radius)
+                };
+                let [first, last] = [start, end].map(parameter);
+                let complete =
+                    spline_endpoints_coincide(start.distance(end), global.minimum_resolution_mm())
+                        && owners.closes(
+                            entry.sequence,
+                            (last - first).rem_euclid(std::f64::consts::TAU),
+                        );
+                arc_range([first, if complete { first } else { last }]).map(|range| {
+                    (
+                        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(payload)),
+                        range,
+                    )
+                })
             }
         } else if zero(coeff_e)
             && coeff_a != 0.0
@@ -553,8 +536,6 @@ pub(super) fn project(
             );
             continue;
         };
-        // CADIR decision: IGES defines the carrier and ordered endpoints but
-        // does not prescribe an endpoint-consistency test or receiver action.
         let resolution = global.minimum_resolution_mm();
         if !endpoint_agrees_with_coefficient_carrier(start, evaluated_start.get(), resolution) {
             push_geometry_loss(&mut losses, entry, Cause::Undecoded, format_args!("conic start point disagrees with the evaluated carrier beyond the minimum resolution"));

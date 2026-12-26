@@ -43,7 +43,6 @@ use crate::brep::{
 use crate::ids::brep as id;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 
-/// The entities of one B-rep, in arena order.
 #[derive(Debug, Default)]
 pub(crate) struct Imported {
     pub(crate) points: Vec<Point>,
@@ -59,18 +58,12 @@ pub(crate) struct Imported {
     pub(crate) shells: Vec<Shell>,
     pub(crate) regions: Vec<Region>,
     pub(crate) kind: Option<BodyKind>,
-    /// The IR face of each `brep:face:id`.
     pub(crate) face_ids: BTreeMap<i64, FaceId>,
-    /// Each face stated partial, with the reason its boundary is not stated
-    /// in full.
     pub(crate) unstated: Vec<String>,
 }
 
-/// Why a B-rep has no neutral form.
 type Refusal = String;
 
-/// A pole of a loop: the position of the coedge before it, when one comes
-/// before it, the pole vertex, and its pcurve with the pcurve's identity.
 type PoleUse = (Option<usize>, usize, Option<(Reference, PcurveId)>);
 
 fn vector(values: [f64; 3]) -> Vector3 {
@@ -86,8 +79,6 @@ fn unit(values: [f64; 3]) -> Option<[f64; 3]> {
     (length.is_finite() && length > 0.0).then(|| values.map(|value| value / length))
 }
 
-/// A frame's origin, unit axis, and unit reference direction, with the
-/// reference direction made orthogonal to the axis.
 fn orthonormal(frame: &Frame, scale: f64) -> Result<(Point3, Vector3, Vector3), Refusal> {
     let axis = unit(frame.axis).ok_or("a frame axis is zero or not finite")?;
     let along = dot(frame.ref_direction, axis);
@@ -101,7 +92,6 @@ fn orthonormal(frame: &Frame, scale: f64) -> Result<(Point3, Vector3, Vector3), 
     Ok((Point3::new(x, y, z), vector(axis), vector(reference)))
 }
 
-/// The factor from a record curve parameter to its IR parameter.
 fn curve_factor(brep: &Brep, curve: Reference, scale: f64) -> f64 {
     match curve {
         (Catalog::Analytic, index) => match brep.analytic_curves.get(index).map(|curve| curve.kind)
@@ -114,8 +104,6 @@ fn curve_factor(brep: &Brep, curve: Reference, scale: f64) -> f64 {
     }
 }
 
-/// Whether a curve is a circle or an ellipse, whose parameter has period
-/// `2π`.
 fn is_periodic_conic(brep: &Brep, curve: Reference) -> bool {
     matches!(curve, (Catalog::Analytic, index)
     if matches!(
@@ -124,8 +112,6 @@ fn is_periodic_conic(brep: &Brep, curve: Reference) -> bool {
     ))
 }
 
-/// The factors from the `(u, v)` of a record surface to its IR
-/// parameters.
 fn chart(brep: &Brep, surface: Reference, scale: f64) -> [f64; 2] {
     let angle = brep.angle_scale;
     let profile = |record: &AnalyticSurface| {
@@ -148,7 +134,6 @@ fn chart(brep: &Brep, surface: Reference, scale: f64) -> [f64; 2] {
     }
 }
 
-/// The weights of a rational record, or `None` when every weight is one.
 fn rational(weights: &[f64]) -> Option<Vec<f64>> {
     weights
         .iter()
@@ -233,8 +218,6 @@ fn curve_geometry(
     }
 }
 
-/// The surface geometry of an analytic or NURBS record. An extrusion or a
-/// revolution returns its construction.
 enum SurfaceShape {
     Solved(SolvedSurfaceGeometry),
     Constructed(Box<ProceduralSurfaceDefinition>),
@@ -456,7 +439,6 @@ fn degenerate(brep: &Brep, edge: usize) -> bool {
     }
 }
 
-/// Adds pcurve `pcurve` as `pcurve_id` and returns its use.
 fn pcurve_use(
     out: &mut Imported,
     brep: &Brep,
@@ -484,12 +466,9 @@ fn catalog_name(catalog: Catalog) -> &'static str {
     catalog.token()
 }
 
-/// Imports the B-rep of definition `key`, its lengths multiplied by `scale`.
 pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Refusal> {
     let mut out = Imported::default();
 
-    // Ownership: each loop in one face, each oriented edge in one loop, each
-    // face in one shell, each shell in at most one solid.
     let mut loop_face = vec![None; brep.loops.len()];
     for (face, record) in brep.faces.iter().enumerate() {
         for loop_ in &record.loops {
@@ -543,7 +522,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         _ => BodyKind::General,
     });
 
-    // Carriers that the topology reaches.
     let mut curve_refs: BTreeSet<(u8, usize)> = BTreeSet::new();
     let catalog_key = |catalog: Catalog| match catalog {
         Catalog::Analytic => 0_u8,
@@ -621,7 +599,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         );
     }
 
-    // Vertices that edges or vertex loops reach.
     let mut used_vertices = BTreeSet::new();
     for edge in &used_edges {
         used_vertices.extend(brep.edges[*edge].vertices);
@@ -649,8 +626,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         });
     }
 
-    // Edges. The IR edge runs from its start to its end in the direction of
-    // increasing curve parameter.
     let edge_ids: BTreeMap<usize, EdgeId> = used_edges
         .iter()
         .map(|edge| (*edge, id::edge(key, *edge)))
@@ -668,8 +643,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
                 let factor = curve_factor(brep, curve, scale);
                 let mut range = record.range.map(|value| value * factor);
                 if is_periodic_conic(brep, curve) {
-                    // The IR anchors a conic range in one turn; whole turns
-                    // name the same points.
                     let turns = (range[0] / std::f64::consts::TAU).floor();
                     range = range.map(|value| value - turns * std::f64::consts::TAU);
                 }
@@ -702,7 +675,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         });
     }
 
-    // Loops and their coedges.
     for (loop_, record) in brep.loops.iter().enumerate() {
         let Some(face) = loop_face[loop_] else {
             continue;
@@ -821,7 +793,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
     }
     radial_rings::link(&mut out.coedges);
 
-    // Faces, shells, regions.
     let written_loops: BTreeSet<LoopId> = out.loops.iter().map(|loop_| loop_.id.clone()).collect();
     for (face, record) in brep.faces.iter().enumerate() {
         let face_id = id::face(key, face);
@@ -832,9 +803,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             .map(|loop_| id::loop_(key, *loop_))
             .filter(|loop_| written_loops.contains(loop_))
             .collect();
-        // A loop with no edge and no vertex, or only degenerate edges, is not
-        // written. A face left with no loop on a closed surface is whole; on
-        // a plane, cylinder, or cone it states no extent and is partial.
         let loops = match loops.split_first() {
             Some((outer, inner)) => FaceLoops::classified(outer.clone(), inner.to_vec()),
             None => {
@@ -890,7 +858,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
 #[cfg(test)]
 mod tests;
 
-/// The B-reps of the `BrepArray` prim `prim`.
 pub(super) fn decoded(
     prim: &crate::stage::Prim<'_>,
     issues: &mut crate::schema::Issues,
@@ -899,8 +866,6 @@ pub(super) fn decoded(
     crate::brep::solid::decode(&packed)
 }
 
-/// Whether `prim` is a fallback of a sibling `BrepArray` prim whose B-reps
-/// decode.
 pub(super) fn is_fallback(
     stage: &crate::stage::Stage<'_>,
     prim: &crate::stage::Prim<'_>,
@@ -950,7 +915,6 @@ pub(super) fn folded(
     .then_some(source)
 }
 
-/// The body key of the B-rep at `ordinal` of the `BrepArray` keyed `key`.
 fn brep_key(key: &str, ordinal: usize) -> String {
     if ordinal == 0 {
         key.to_owned()
@@ -960,8 +924,6 @@ fn brep_key(key: &str, ordinal: usize) -> String {
 }
 
 impl super::Builder<'_, '_, '_, '_> {
-    /// Adds a body for each B-rep of the `BrepArray` prim `prim`, and the
-    /// fallback meshes of `fallbacks` as tessellations of its first body.
     pub(super) fn brep_array(
         &mut self,
         prim: &crate::stage::Prim<'_>,
@@ -1075,50 +1037,12 @@ impl super::Builder<'_, '_, '_, '_> {
             if child.type_name() != Some("GeomSubset") {
                 continue;
             }
-            if let (true, Some((parent_material, outer)), Some((child_material, _))) = (
-                folded,
-                crate::schema::shading::direct_binding(prim),
-                crate::schema::shading::direct_binding(child),
-            ) {
-                let parent_preview = !prim
-                    .relationship_targets("material:binding:preview")
-                    .is_empty();
-                let child_preview = !child
-                    .relationship_targets("material:binding:preview")
-                    .is_empty();
-                if (parent_preview && !child_preview)
-                    || (outer && (parent_preview || !child_preview))
-                {
-                    self.tallies.binding_drops.insert(format!(
-                        "{}: material {child_material}, material {parent_material} from {} takes priority",
-                        child.path, prim.path
-                    ));
-                    continue;
-                }
-            }
-            if child
-                .relationship_targets("material:binding:preview")
-                .is_empty()
-            {
-                if let (Some((target, _)), Some((preview, ancestor))) = (
-                    crate::schema::shading::direct_binding(child),
-                    crate::schema::shading::inherited_preview(stage, child),
-                ) {
-                    self.tallies.binding_drops.insert(format!(
-                        "{}: material:binding {target}, preview {preview} from {ancestor} takes priority",
-                        child.path
-                    ));
-                    if child.in_instance.is_none() {
-                        continue;
-                    }
-                }
+            if folded && self.covers_subset(prim, child) {
+                continue;
             }
             let element = crate::schema::token(child, "elementType", &mut self.issues);
             let indices =
                 crate::schema::integers(child, "indices", &mut self.issues).unwrap_or_default();
-            let bound = crate::schema::shading::direct_binding(child).map(|(target, _)| {
-                crate::schema::shading::material(stage, &target, &mut self.issues)
-            });
             let targets: Option<Vec<cadmpeg_ir::appearance::AppearanceTarget>> =
                 match element.as_deref() {
                     Some("face") => indices
@@ -1142,9 +1066,8 @@ impl super::Builder<'_, '_, '_, '_> {
                         .collect(),
                     _ => None,
                 };
-            let (Some(targets), Some(crate::schema::shading::Bound::Surface(surface))) =
-                (targets, bound)
-            else {
+            let bound = crate::schema::shading::direct_binding(child);
+            let (Some(targets), Some((material, _))) = (targets, bound) else {
                 *self
                     .tallies
                     .brep_subsets
@@ -1152,28 +1075,23 @@ impl super::Builder<'_, '_, '_, '_> {
                     .or_default() += 1;
                 continue;
             };
+            let Some(surface) = self.bound_surface(child, &material) else {
+                continue;
+            };
             let appearance = self.appearance(&surface)?;
             for (ordinal, target) in targets.into_iter().enumerate() {
-                self.ir
-                    .model
-                    .appearance_bindings
-                    .push(cadmpeg_ir::appearance::AppearanceBinding {
-                        id: crate::ids::subset_binding(key, &format!("{}#{ordinal}", child.path)),
-                        target: target.into(),
-                        appearance: appearance.clone(),
-                        precedence: None,
-                        source_entity_id: Some(child.path.clone()),
-                        visible: None,
-                        channels: BTreeMap::new(),
-                        native_ref: None,
-                    });
-                self.admit("usd_appearance")?;
+                self.bind(
+                    appearance.clone(),
+                    crate::ids::subset_binding(key, &format!("{}#{ordinal}", child.path)),
+                    target,
+                    None,
+                    &child.path,
+                )?;
             }
         }
         Ok(())
     }
 
-    /// Binds the material of `prim` to `body`.
     fn body_material(
         &mut self,
         prim: &crate::stage::Prim<'_>,
@@ -1183,15 +1101,7 @@ impl super::Builder<'_, '_, '_, '_> {
         let Some((target, _)) = crate::schema::shading::direct_binding(prim) else {
             return Ok(());
         };
-        if self.preview_replaces(prim, &target) {
-            return Ok(());
-        }
-        let crate::schema::shading::Bound::Surface(surface) =
-            crate::schema::shading::material(self.stage, &target, &mut self.issues)
-        else {
-            self.tallies
-                .binding_drops
-                .insert(format!("{}: material {target}", prim.path));
+        let Some(surface) = self.bound_surface(prim, &target) else {
             return Ok(());
         };
         self.bind_surface(
@@ -1203,8 +1113,6 @@ impl super::Builder<'_, '_, '_, '_> {
         )
     }
 
-    /// Adds fallback mesh `ordinal` of definition `key` as a tessellation of
-    /// `body`.
     fn fallback_mesh(
         &mut self,
         prim: &crate::stage::Prim<'_>,
@@ -1217,44 +1125,32 @@ impl super::Builder<'_, '_, '_, '_> {
         } else {
             format!("{key}/{}", prim.name)
         };
+        let id = crate::ids::tessellation(&tessellation_key);
+        let binding = crate::ids::appearance_binding(&format!("{tessellation_key}#fallback"));
+        self.unconsumed_primvars(prim, super::Role::Mesh);
         let since = self.issues.malformed.len();
-        let mesh = match crate::schema::mesh::read(self.stage, prim, &mut self.issues) {
-            Ok(mesh) => mesh,
+        let built = match crate::schema::mesh::read(self.stage, prim, &mut self.issues) {
+            Ok(mesh) => self
+                .mesh_tessellation(prim, &tessellation_key, &mesh)?
+                .map(|(tessellation, color)| (tessellation, color, mesh)),
             Err(cause) => {
-                let error = self.charge_malformed(
-                    since,
-                    "the mesh states no points, or no face of three points",
-                );
-                self.tallies.given_up.push(GivenUpRecord::new(
-                    crate::ids::tessellation(&tessellation_key),
-                    cause,
-                    error,
-                ));
-                return Ok(());
+                self.give_up_unread_mesh(&tessellation_key, cause, since);
+                None
             }
         };
-        self.ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(
-                mesh.points.len() * super::MESH_VERTEX_BYTES
-                    + mesh.triangles.len() * super::MESH_TRIANGLE_BYTES,
-            ),
-            super::RETAIN_MESH,
-        )?;
-        let space = match self.display_color_space(prim) {
-            crate::color::ColorSpace::Unsupported => None,
-            space => Some(space),
+        let Some((tessellation, color, mesh)) = built else {
+            self.drop_binding_with(prim, binding, &id);
+            return Ok(());
         };
-        let tessellation = match self.tessellation(&tessellation_key, &mesh, space) {
-            Ok(tessellation) => tessellation,
-            Err(reason) => {
-                self.tallies.given_up.push(GivenUpRecord::new(
-                    crate::ids::tessellation(&tessellation_key),
-                    Cause::Undecoded,
-                    reason,
-                ));
-                return Ok(());
-            }
-        };
+        let of_body = self
+            .ir
+            .geometry
+            .bodies
+            .iter()
+            .rfind(|held| held.id == *body);
+        if color.is_some() && color != of_body.and_then(|body| body.color) {
+            self.tallies.display_colors.insert(prim.path.clone());
+        }
         self.ir
             .model
             .tessellations
@@ -1262,82 +1158,28 @@ impl super::Builder<'_, '_, '_, '_> {
                 body: body.clone(),
                 faces: Vec::new(),
             }));
-        let own_binding = crate::schema::shading::direct_binding(prim);
-        if let Some((target, _)) = &own_binding {
-            let inherited = if prim
-                .relationship_targets("material:binding:preview")
-                .is_empty()
-            {
-                crate::schema::shading::inherited_preview(self.stage, prim)
-            } else {
-                None
-            };
-            let emit = if let Some((preview, ancestor)) = inherited {
-                self.tallies.binding_drops.insert(format!(
-                    "{}: material:binding {target}, preview {preview} from {ancestor} takes priority", prim.path
-                ));
-                prim.in_instance.is_some()
-            } else {
-                true
-            };
-            if emit {
-                if let crate::schema::shading::Bound::Surface(surface) =
-                    crate::schema::shading::material(self.stage, target, &mut self.issues)
-                {
-                    let appearance = self.appearance(&surface)?;
-                    self.ir.model.appearance_bindings.push(
-                        cadmpeg_ir::appearance::AppearanceBinding {
-                            id: crate::ids::appearance_binding(&format!(
-                                "{tessellation_key}#fallback"
-                            )),
-                            target: cadmpeg_ir::appearance::AppearanceTarget::Tessellation(
-                                crate::ids::tessellation(&tessellation_key),
-                            )
-                            .into(),
-                            appearance,
-                            precedence: None,
-                            source_entity_id: Some(prim.path.clone()),
-                            visible: None,
-                            channels: BTreeMap::new(),
-                            native_ref: None,
-                        },
-                    );
-                    self.admit("usd_appearance")?;
-                } else {
-                    self.tallies
-                        .binding_drops
-                        .insert(format!("{}: material {target}", prim.path));
-                }
+        if let Some((target, _)) = crate::schema::shading::direct_binding(prim) {
+            if let Some(surface) = self.bound_surface(prim, &target) {
+                self.bind_surface(
+                    &surface,
+                    binding,
+                    cadmpeg_ir::appearance::AppearanceTarget::Tessellation(id),
+                    None,
+                    &prim.path,
+                )?;
             }
         }
         for subset in &mesh.subsets {
             let Some(child) = self.stage.find(&subset.path) else {
                 continue;
             };
-            let parent_preview = !prim
-                .relationship_targets("material:binding:preview")
-                .is_empty();
-            let child_preview = !child
-                .relationship_targets("material:binding:preview")
-                .is_empty();
-            if let (Some((parent, true)), Some((target, _))) =
-                (&own_binding, crate::schema::shading::direct_binding(child))
-            {
-                if parent_preview || !child_preview {
-                    self.tallies.binding_drops.insert(format!(
-                        "{}: material {target}, material {parent} from {} takes priority",
-                        child.path, prim.path
-                    ));
-                    continue;
-                }
+            if !self.covers_subset(prim, child) {
+                self.subset_material(&subset.path, &tessellation_key)?;
             }
-            self.subset_material(&subset.path, &tessellation_key)?;
         }
         self.admit("usd_mesh")
     }
 
-    /// Adds the body of B-rep records `records`, which `prim` defines, or
-    /// gives the reason that the records have no neutral form.
     pub(super) fn brep_body(
         &mut self,
         prim: &crate::stage::Prim<'_>,
@@ -1366,8 +1208,6 @@ impl super::Builder<'_, '_, '_, '_> {
             unstated,
         } = imported;
         let geometry = &mut self.ir.geometry;
-        // A construction that does not attach gives the body up, so none of
-        // its records may stay.
         let kept = (
             geometry.curves.len(),
             geometry.surfaces.len(),

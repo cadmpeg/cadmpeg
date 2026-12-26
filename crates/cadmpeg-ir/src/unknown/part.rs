@@ -10,13 +10,16 @@
 //! `record.undecoded` where they conform and the decoder does not decode
 //! them. Nothing else in the document describes the failure.
 
+pub mod at_offset;
 pub mod outcome;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
+use cadmpeg_core::text::CodecId;
 use cadmpeg_core::CodecError;
 
+use crate::codec::member::Moved;
 use crate::document::CadIr;
 use crate::hash::digest::Sha256Digest;
 use crate::ids::{Identity, UnknownId};
@@ -69,6 +72,17 @@ impl Cause {
             | CodecError::UnsupportedDialect { .. }
             | CodecError::ResourceLimit(_) => Self::Undecoded,
             _ => self,
+        }
+    }
+
+    /// The error of a give-up of this cause with the text `why`: `Malformed`
+    /// for bytes that break the format, `NotImplemented` for a form without
+    /// a reading.
+    #[must_use]
+    pub fn error(self, why: impl Into<String>) -> CodecError {
+        match self {
+            Self::Unreadable => CodecError::Malformed(why.into()),
+            Self::Undecoded => CodecError::NotImplemented(why.into()),
         }
     }
 
@@ -234,8 +248,6 @@ impl GivenUpRecord {
     }
 }
 
-/// The loss of `cause` that names `named` given up: `head`, then the lists
-/// of `tail`, with the ids it carries for the decode wrapper.
 fn charge(cause: Cause, head: &str, named: Identity, tail: Tail) -> LossNote {
     let mut loss = cause.note(message(head, Some(&tail)));
     loss.give_up = Some(Box::new(GiveUpIds::Charge { named, tail }));
@@ -247,11 +259,7 @@ fn charge(cause: Cause, head: &str, named: Identity, tail: Tail) -> LossNote {
 /// wire form leaves them out: its text states them.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum GiveUpIds {
-    /// A give-up's loss: the given-up record or stub, and the lists the
-    /// text names after its head.
     Charge { named: Identity, tail: Tail },
-    /// A `record.dropped-with` note: `record` is dropped only because it
-    /// needs `needs`.
     Needs { record: Identity, needs: Identity },
 }
 
@@ -340,8 +348,38 @@ pub fn map_give_up(
     Ok(())
 }
 
-/// The text that names the ids of `ids` at the head of its message, and
-/// the text of the list that ends it.
+/// Gives the source stream that `loss` names, in its provenance and in the
+/// text of a give-up, the name that `stream` states for it, as when a decoder
+/// moves the records of a component file into the document that places the
+/// file. The root stream has the empty name, as it has for a retained record.
+///
+/// # Errors
+///
+/// [`CodecError::Malformed`] where `stream` states an empty name.
+pub fn rescope_stream(loss: &mut LossNote, stream: Moved<'_>) -> Result<(), CodecError> {
+    let Some(provenance) = &mut loss.provenance else {
+        return Ok(());
+    };
+    let old = provenance.source_stream().map_or("", StreamName::as_str);
+    let Some(new) = stream(old) else {
+        return Ok(());
+    };
+    let new = StreamName::try_from(new).map_err(CodecError::malformed)?;
+    if loss.give_up.is_some() {
+        restate_stream(&mut loss.message, old, &new);
+    }
+    provenance.set_stream(new);
+    Ok(())
+}
+
+fn restate_stream(text: &mut String, old: &str, new: &StreamName) {
+    let field = |stream: &str| format!(" stream={stream:?} offset=");
+    let old = field(old);
+    if let Some(at) = text.find(&old) {
+        text.replace_range(at..at + old.len(), &field(new.as_str()));
+    }
+}
+
 fn give_up_text(ids: &GiveUpIds) -> (String, String) {
     match ids {
         GiveUpIds::Needs { record, needs } => {
@@ -351,8 +389,6 @@ fn give_up_text(ids: &GiveUpIds) -> (String, String) {
     }
 }
 
-/// The given-up record or stub the give-up loss `loss` names, and the
-/// records it names dropped, where `loss` carries them.
 pub(crate) fn charged(loss: &LossNote) -> Option<(&Identity, &[String])> {
     match loss.give_up.as_deref() {
         Some(GiveUpIds::Charge { named, tail }) => Some((named, &tail.dropped)),
@@ -369,9 +405,6 @@ pub fn needs(loss: &LossNote) -> Option<(&Identity, &Identity)> {
     }
 }
 
-/// Adds to the give-up loss `loss` the records `dropped` and
-/// `marked`, and the `stated` outcome of each stored state, and restates its
-/// tail. A loss that carries no give-up is unchanged.
 pub(crate) fn name_released(
     loss: &mut LossNote,
     dropped: impl IntoIterator<Item = String>,
@@ -406,7 +439,7 @@ pub struct Part<'a> {
     offset: u64,
     bytes: PartBytes<'a>,
     holds: BTreeSet<ArenaClass>,
-    containing: Option<Identity>,
+    containing: Vec<Identity>,
     dropped: Vec<Identity>,
     marked: Vec<Identity>,
     lost: Vec<String>,
@@ -418,6 +451,15 @@ enum PartBytes<'a> {
     Inline(&'a [u8]),
     DigestOnly(&'a [u8]),
     Digest { byte_len: u64, sha256: Sha256Digest },
+}
+
+impl PartBytes<'_> {
+    fn byte_len(&self) -> u64 {
+        match self {
+            Self::Inline(bytes) | Self::DigestOnly(bytes) => u64_from_index(bytes.len()),
+            Self::Digest { byte_len, .. } => *byte_len,
+        }
+    }
 }
 
 impl<'a> Part<'a> {
@@ -460,7 +502,7 @@ impl<'a> Part<'a> {
             offset,
             bytes: PartBytes::Inline(bytes),
             holds: holds.into_iter().collect(),
-            containing: None,
+            containing: Vec::new(),
             dropped: Vec::new(),
             marked: Vec::new(),
             lost: Vec::new(),
@@ -487,7 +529,7 @@ impl<'a> Part<'a> {
     /// Links the part to the innermost record that contains it.
     #[must_use]
     pub fn contained_in(mut self, record: Identity) -> Self {
-        self.containing = Some(record);
+        self.containing = vec![record];
         self
     }
 
@@ -541,6 +583,25 @@ impl<'a> Part<'a> {
         self
     }
 
+    fn join(&mut self, other: Self) {
+        if other.bytes.byte_len() > self.bytes.byte_len() {
+            self.bytes = other.bytes;
+        }
+        self.name = self.name.take().or(other.name);
+        self.containing.extend(other.containing);
+        self.holds.extend(other.holds);
+        self.dropped.extend(other.dropped);
+        self.marked.extend(other.marked);
+        self.lost.extend(other.lost);
+        self.consequence = match (self.consequence.take(), other.consequence) {
+            (Some(stated), Some(added)) if stated.split("; ").any(|one| one == added) => {
+                Some(stated)
+            }
+            (Some(stated), Some(added)) => Some(format!("{stated}; {added}")),
+            (stated, added) => stated.or(added),
+        };
+    }
+
     /// The id of the part's stub, minted from codec, part kind, stream, and
     /// offset.
     ///
@@ -559,8 +620,6 @@ impl<'a> Part<'a> {
     }
 }
 
-/// The address a part's stub id is minted from: its kind, stream, and
-/// offset, each length-prefixed.
 fn part_address(kind: &str, stream: Option<&StreamName>, offset: u64) -> Vec<u8> {
     let stream = stream.map_or("", StreamName::as_str);
     let mut address = Vec::new();
@@ -572,9 +631,6 @@ fn part_address(kind: &str, stream: Option<&StreamName>, offset: u64) -> Vec<u8>
     address
 }
 
-/// The address the stub id of a record given up after the decode is minted
-/// from: its kind and its path in the document, each length-prefixed, after
-/// a tag no length of a part's kind takes.
 fn record_address(kind: &str, path: &str) -> Vec<u8> {
     let mut address = (u64::MAX - 1).to_be_bytes().to_vec();
     for field in [kind.as_bytes(), path.as_bytes()] {
@@ -603,23 +659,18 @@ pub struct GivenUpPart {
     stub: NativeUnknownRecord,
     retained: RetainedSourceRecord,
     loss: LossNote,
-    /// The loss message before the records the give-up drops.
     head: String,
     tail: Option<Tail>,
 }
 
-/// The records a give-up drops and marks and the entries it loses, which
-/// its loss names after the head.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Tail {
     dropped: Vec<String>,
     marked: Option<Vec<String>>,
-    /// The outcome of each stored state that the release changed.
     stated: Vec<String>,
     lost: Vec<String>,
 }
 
-/// The loss message of a part: `head`, then the lists of `tail`.
 fn message(head: &str, tail: Option<&Tail>) -> String {
     let mut message = head.to_owned();
     if let Some(tail) = tail {
@@ -628,7 +679,6 @@ fn message(head: &str, tail: Option<&Tail>) -> String {
     message
 }
 
-/// The lists of `tail` as a loss message states them after its head.
 fn tail_text(tail: &Tail) -> String {
     let mut text = format!("; dropped=[{}]", tail.dropped.join(", "));
     if let Some(marked) = &tail.marked {
@@ -648,7 +698,6 @@ fn tail_text(tail: &Tail) -> String {
     text
 }
 
-/// Puts the ids of `more` into the sorted set `ids`.
 fn join_sorted(ids: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
     ids.extend(more);
     ids.sort_unstable();
@@ -656,27 +705,10 @@ fn join_sorted(ids: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
 }
 
 impl GivenUpPart {
-    /// The stub id of a record the decode wrapper gives up after the decode,
-    /// minted from codec, the record's kind, and its path in the document,
-    /// which stand for the part's kind, stream, and offset.
-    ///
-    /// # Errors
-    ///
-    /// [`CodecError::Malformed`] when the codec name cannot open an id.
     pub(crate) fn record_id(codec: &str, kind: &str, path: &str) -> Result<UnknownId, CodecError> {
         part_id(codec, &record_address(kind, path))
     }
 
-    /// A record the decode wrapper gives up after the decode, as a part: its
-    /// kind is the record's, its stream is the record's path in the
-    /// document, its bytes are the record's canonical JSON `text`, kept
-    /// `untyped` with `classes`, and `loss` names it. It sits in no record,
-    /// so its stub links to the document.
-    ///
-    /// # Errors
-    ///
-    /// [`CodecError::Malformed`] when `path` is empty or the codec name
-    /// cannot open an id.
     pub(crate) fn of_record(
         codec: &'static str,
         kind: &'static str,
@@ -813,16 +845,11 @@ impl GivenUpPart {
         if gives_up(&loss.code) {
             restate_record(&mut head, stub.id.as_str(), id.as_str());
         }
-        let old_field = format!(
-            " stream={:?} offset=",
-            stream.as_ref().map_or("", StreamName::as_str)
+        restate_stream(
+            &mut head,
+            stream.as_ref().map_or("", StreamName::as_str),
+            &nested,
         );
-        if let Some(at) = head.find(&old_field) {
-            head.replace_range(
-                at..at + old_field.len(),
-                &format!(" stream={:?} offset=", nested.as_str()),
-            );
-        }
         loss.message = message(&head, tail.as_ref());
         if let Some(GiveUpIds::Charge { named, .. }) = loss.give_up.as_deref_mut() {
             *named = Identity::from(id.clone());
@@ -1019,10 +1046,7 @@ impl GivenUpPart {
         let record = NativeRecord::from(&stub);
         if unknowns_contain(ir, record.id()) || fidelity.retained_record(stub.id.as_str()).is_some()
         {
-            return Err(CodecError::malformed(format_args!(
-                "given-up part {} is already present",
-                stub.id
-            )));
+            return Err(already_present(&stub.id));
         }
         ctx.retain_bytes(u64_from_index(record.text_len()), "given-up part stub")?;
         fidelity.insert_retained_record(stub.id, retained)?;
@@ -1037,85 +1061,81 @@ impl GivenUpPart {
         Ok(loss)
     }
 
-    /// Commits every part, in order.
+    /// Commits every part, in order: one piece, one stub, each of its
+    /// distinct losses.
     ///
-    /// Losses stay in input order. Stubs of one codec enter its `unknowns`
-    /// arena in one merge, in the id order committing each part would leave.
-    /// On failure `ir` and `fidelity` are unchanged.
+    /// A part whose id an earlier part of `parts` has is that piece given up
+    /// again: it adds its links to the stub, and its loss where that differs
+    /// from the losses of the piece so far. A part whose record the document
+    /// held before the call adds no stub, and a loss only where the held record
+    /// spans other source bytes: the call that added the record gave the
+    /// caller a loss for the piece. Losses stay in input order. Stubs of one
+    /// codec enter its `unknowns` arena in one merge, in the id order
+    /// committing each part would leave. On failure `ir` and `fidelity` are
+    /// unchanged.
     ///
     /// # Errors
     ///
     /// A resource refusal for a stub's text, or [`CodecError::Malformed`] when
-    /// a stub or a retained record already holds one of the stub ids, including
-    /// a repeated id in `parts`.
+    /// a stub holds one of the ids and no retained record does.
     pub fn commit_all(
-        parts: Vec<Self>,
+        parts: impl IntoIterator<Item = Self>,
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         fidelity: &mut SourceFidelity,
     ) -> Result<Vec<LossNote>, CodecError> {
-        struct Ready {
-            codec: cadmpeg_core::text::CodecId,
-            record: NativeRecord,
-            id: crate::ids::UnknownId,
-            retained: RetainedSourceRecord,
-            loss: LossNote,
-        }
-        let mut ready = Vec::with_capacity(parts.len());
-        let mut seen = std::collections::BTreeSet::new();
+        let mut losses = Vec::new();
+        let mut admitted = BTreeMap::<UnknownId, Admitted>::new();
         for part in parts {
-            let GivenUpPart {
+            let Self {
                 codec,
                 stub,
                 retained,
                 loss,
                 ..
             } = part;
-            let codec = crate::native::namespace_codec(codec)?;
-            let record = NativeRecord::from(&stub);
-            if !seen.insert(record.id().to_owned())
-                || unknowns_contain(ir, record.id())
-                || fidelity.retained_record(stub.id.as_str()).is_some()
-            {
-                return Err(CodecError::malformed(format_args!(
-                    "given-up part {} is already present",
-                    stub.id
-                )));
-            }
-            ready.push(Ready {
-                codec,
-                record,
-                id: stub.id,
-                retained,
-                loss,
-            });
-        }
-        for part in &ready {
-            ctx.retain_bytes(u64_from_index(part.record.text_len()), "given-up part stub")?;
-        }
-        let mut losses = Vec::with_capacity(ready.len());
-        let mut inserted: Vec<String> = Vec::with_capacity(ready.len());
-        let mut by_codec: std::collections::BTreeMap<
-            cadmpeg_core::text::CodecId,
-            Vec<NativeRecord>,
-        > = std::collections::BTreeMap::new();
-        for part in ready {
-            let Ready {
-                codec,
-                record,
-                id,
-                retained,
-                loss,
-            } = part;
-            if let Err(error) = fidelity.insert_retained_record(id.clone(), retained) {
-                for inserted_id in &inserted {
-                    fidelity.remove_retained_record(inserted_id);
+            if let Some(piece) = admitted.get_mut(&stub.id) {
+                piece.links.extend(stub.links);
+                if piece.losses.iter().all(|&at| losses[at] != loss) {
+                    piece.losses.push(losses.len());
+                    losses.push(loss);
                 }
-                return Err(error.into());
+                continue;
             }
-            inserted.push(id.as_str().to_owned());
+            if let Some(held) = fidelity.retained_record(stub.id.as_str()) {
+                if !same_bytes(held, &retained) {
+                    losses.push(loss);
+                }
+                continue;
+            }
+            if unknowns_contain(ir, stub.id.as_str()) {
+                return Err(already_present(&stub.id));
+            }
+            let piece = Admitted {
+                codec: crate::native::namespace_codec(codec)?,
+                links: stub.links,
+                retained,
+                losses: vec![losses.len()],
+            };
+            admitted.insert(stub.id, piece);
             losses.push(loss);
-            by_codec.entry(codec).or_default().push(record);
+        }
+        let mut by_codec = BTreeMap::<CodecId, Vec<NativeRecord>>::new();
+        let mut kept = Vec::new();
+        for (id, mut piece) in admitted {
+            piece.links.sort();
+            piece.links.dedup();
+            let stub = NativeUnknownRecord {
+                id,
+                links: piece.links,
+            };
+            let record = NativeRecord::from(&stub);
+            ctx.retain_bytes(u64_from_index(record.text_len()), "given-up part stub")?;
+            by_codec.entry(piece.codec).or_default().push(record);
+            kept.push((stub.id, piece.retained));
+        }
+        for (id, retained) in kept {
+            fidelity.insert_retained_record(id, retained)?;
         }
         for (codec, incoming) in by_codec {
             let arena = ir
@@ -1128,6 +1148,23 @@ impl GivenUpPart {
         }
         Ok(losses)
     }
+}
+
+struct Admitted {
+    codec: CodecId,
+    links: Vec<Identity>,
+    retained: RetainedSourceRecord,
+    losses: Vec<usize>,
+}
+
+fn same_bytes(held: &RetainedSourceRecord, given_up: &RetainedSourceRecord) -> bool {
+    held.offset() == given_up.offset()
+        && held.byte_len() == given_up.byte_len()
+        && held.sha256() == given_up.sha256()
+}
+
+fn already_present(id: &UnknownId) -> CodecError {
+    CodecError::malformed(format_args!("given-up part {id} is already present"))
 }
 
 fn unknowns_contain(ir: &CadIr, id: &str) -> bool {
@@ -1178,17 +1215,12 @@ fn merge_sorted_records(arena: &mut Vec<NativeRecord>, mut incoming: Vec<NativeR
     *arena = merged;
 }
 
-/// Restates the give-up loss of the part whose stub id changed
-/// from `from` to `to`, as when a decoder composing several documents
-/// rescopes one document's records. Returns whether `loss` names `from`.
 #[cfg(test)]
 pub(crate) fn restate_loss(loss: &mut LossNote, from: &str, to: &str) -> bool {
     charged(loss).is_some_and(|(named, _)| named.as_str() == from)
         && rescope_give_up(loss, |id| Ok(if id == from { to } else { id }.to_owned())).is_ok()
 }
 
-/// Restates the `record=` field of the loss text `text` from `from` to
-/// `to`. Returns whether `text` names `from`.
 fn restate_record(text: &mut String, from: &str, to: &str) -> bool {
     let field = format!(" record={from}: ");
     let Some(at) = text.find(&field) else {
@@ -1221,7 +1253,6 @@ pub fn link_committed(
     else {
         return Ok(false);
     };
-    // The arena is in identity order only once the document is finalized.
     let found = match arena.binary_search_by(|stub| stub.id().cmp(id)) {
         Ok(at) => Some(at),
         Err(_) => arena.iter().position(|stub| stub.id() == id),
@@ -1258,9 +1289,41 @@ pub trait DecodeParts: sealed::Sealed {
         cause: Cause,
         error: CodecError,
     ) -> Result<GivenUpPart, CodecError>;
+
+    /// Runs `read`, the decode of `part`, inside [`DecodeContext::run_part`].
+    /// A part that does not decode goes to `given_up` for `cause`, as
+    /// [`DecodeParts::give_up_part`] gives it up, and has no value.
+    ///
+    /// # Errors
+    ///
+    /// An error that is fatal to the session, or a resource refusal for the
+    /// retained bytes.
+    fn decode_part<T>(
+        &self,
+        part: Part<'_>,
+        cause: Cause,
+        given_up: &mut Vec<GivenUpPart>,
+        read: impl FnOnce() -> Result<T, CodecError>,
+    ) -> Result<Option<T>, CodecError>;
 }
 
 impl DecodeParts for DecodeContext<'_> {
+    fn decode_part<T>(
+        &self,
+        part: Part<'_>,
+        cause: Cause,
+        given_up: &mut Vec<GivenUpPart>,
+        read: impl FnOnce() -> Result<T, CodecError>,
+    ) -> Result<Option<T>, CodecError> {
+        match self.run_part(read)? {
+            Ok(value) => Ok(Some(value)),
+            Err(error) => {
+                given_up.push(self.give_up_part(part, cause, error)?);
+                Ok(None)
+            }
+        }
+    }
+
     fn give_up_part(
         &self,
         part: Part<'_>,
@@ -1334,6 +1397,9 @@ impl DecodeParts for DecodeContext<'_> {
             stated: Vec::new(),
             lost: part.lost.clone(),
         };
+        let mut links = part.containing;
+        links.sort();
+        links.dedup();
         let loss = charge(cause, &head, Identity::from(id.clone()), tail.clone());
         self.retain_bytes(u64_from_index(loss.message.len()), "given-up part loss")?;
         let provenance = match part.stream.clone() {
@@ -1348,10 +1414,7 @@ impl DecodeParts for DecodeContext<'_> {
             name: part.name,
             stream: part.stream,
             offset: part.offset,
-            stub: NativeUnknownRecord {
-                id,
-                links: part.containing.into_iter().collect(),
-            },
+            stub: NativeUnknownRecord { id, links },
             retained,
             loss,
             head,

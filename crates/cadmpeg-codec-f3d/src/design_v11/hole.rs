@@ -28,20 +28,20 @@ use super::body::{input, names_bodies, Source, MM_PER_CM, TARGET_BODIES};
 use super::pattern::has_role;
 use super::{extrude, read, selections};
 use crate::design::feature_project::hole::{
-    hole_start_faces_only, HOLE_TAP_CLEARANCE, HOLE_TAP_SIMPLE,
+    hole_start_faces_only, start_face_form, HOLE_TAP_CLEARANCE, HOLE_TAP_SIMPLE,
 };
 use crate::design::feature_project::reverse_normal::{foreign_bodies, unverified_bodies};
 use crate::history::body_closures::stable_ref;
 use crate::loss::F3dLossCode;
-use crate::records::dimensions::names_nothing;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::hole::{
-    DesignHoleConstruction, DesignHoleScope, POINT_DATA_EDGE_CENTER,
+use cadmpeg_f3d_native::records::dimensions::names_nothing;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::hole::{
+    DesignHoleConstruction, DesignHoleScope, StartFaceEvidence, POINT_DATA_EDGE_CENTER,
 };
-use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
-use crate::records::recipes::ConstructionRecipeKind;
-use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointInputCarrier;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 fn parameter(role: &str, quantity: Quantity, source: &Source<'_>) -> Option<ParameterId> {
     source
@@ -70,7 +70,6 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
     });
     let direction = match control {
         Some(_) => direction.and_then(UnitVector3::normalized),
-        // The carrier normal without its control states an axis with no side.
         None => {
             if let Some(axis) = direction.and_then(FiniteVector3::new) {
                 native_options.insert(
@@ -83,6 +82,16 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
     };
     if direction.is_none() {
         source.unstated("the drilling direction");
+    } else if control == Some(1)
+        && stored
+            .extent
+            .as_ref()
+            .is_some_and(|extent| extent.leading_word.is_none())
+    {
+        source.assume(
+            F3dLossCode::HoleDirectionControlAssumed,
+            "its direction control 1 is read as in the later type versions, as travel along the normal of its carrier (DR-471)",
+        );
     }
     let shape = HoleShape::Bore(bore(stored, diameter, source));
     let extent = extent(stored, source);
@@ -116,6 +125,14 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
             class: named(&names.fit),
         })
     });
+    let sizing = names.is_some_and(|names| {
+        [&names.fastener, &names.size, &names.fit]
+            .iter()
+            .any(|name| !name.trim().is_empty())
+    });
+    if sized && sizing && standard.is_none() {
+        source.unstated("the standard size");
+    }
     let mut hole = Hole {
         positions: positions(stored.point.as_ref(), source),
         start: start(stored.point.as_ref(), source),
@@ -147,8 +164,6 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
     Some(FeatureOperation::Hole(Box::new(hole)))
 }
 
-/// The participant bodies of the hole: the whole bodies of its one group of
-/// role `0x4` or `0x8`. A hole is a cut.
 fn targets(source: &mut Source<'_>) -> Targets {
     let held = source.holds_bodies();
     source.targets(DesignExtrudeOperation::Cut, held, |source| {
@@ -177,13 +192,10 @@ fn targets(source: &mut Source<'_>) -> Targets {
     })
 }
 
-/// The tap type of a tapped hole.
 const HOLE_TAP_TAPPED: u32 = 2;
 
-/// The tap type of a taper-tapped hole.
 const HOLE_TAP_TAPER_TAPPED: u32 = 3;
 
-/// Note what the bore that a tap type makes is read from.
 fn tap_type(tap: u32, source: &mut Source<'_>) {
     match tap {
         HOLE_TAP_SIMPLE | HOLE_TAP_CLEARANCE | HOLE_TAP_TAPPED => {}
@@ -198,8 +210,6 @@ fn tap_type(tap: u32, source: &mut Source<'_>) {
     }
 }
 
-/// Note a tapped hole whose thread states no minor diameter, the diameter to
-/// which its thread sets the bore.
 fn tapped_bore(hole: &Hole, source: &mut Source<'_>) {
     if hole
         .thread
@@ -213,8 +223,6 @@ fn tapped_bore(hole: &Hole, source: &mut Source<'_>) {
     }
 }
 
-/// The entry points of the hole: the sketch points that place it, else the
-/// stored points, with the edges that a distance measures a point from.
 fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> HolePositions {
     let sketch = point
         .filter(|point| point.placed_by_sketch_points())
@@ -260,6 +268,9 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
             centers: None,
         };
     };
+    if point.is_some_and(DesignHoleConstruction::placed_by_sketch_points) {
+        source.unstated("the sketch point of a position");
+    }
     let references = references(source);
     match placed.as_mut_slice() {
         [entry] => {
@@ -273,7 +284,6 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
     HolePositions::Placed(placed)
 }
 
-/// The edges that point records place the hole on, or at the center of.
 fn edge_places(
     point: Option<&DesignHoleConstruction>,
     entry: &Construction<kinds::Point>,
@@ -299,7 +309,7 @@ fn edge_places(
             .filter(|fraction| (0.0..=1.0).contains(&fraction.get()));
         let Some(fraction) = fraction else {
             source.unstated("the place of a position on its edge");
-            inputs.push(input(picks, Some((Subject::Whole, Relation::Coincident))));
+            inputs.push(ConstructionInput::coincident(picks));
             continue;
         };
         let place = edge_place(fraction.get(), ends, entry.resolved, source);
@@ -328,20 +338,13 @@ fn edge_places(
     inputs
 }
 
-/// Where the ends of an edge show that a stored place on it lies.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EdgePlace {
-    /// At the fraction of the length from the start of the edge.
     FromStart,
-    /// At the fraction of the length from the end of the edge.
     FromEnd,
-    /// The ends do not show the place.
     Open,
 }
 
-/// Where `entry` lies on an edge with these `ends` and the stored place
-/// `fraction`. The segment between the ends shows every place on a straight
-/// edge, and the places `0` and `1` on a curved one.
 fn edge_place(
     fraction: f64,
     ends: Option<[FinitePoint3; 2]>,
@@ -370,8 +373,6 @@ fn edge_place(
     }
 }
 
-/// The edges that a hole lies at a stored distance from. `RefDimN` is the
-/// distance from the edge of the `N`-th edge group.
 fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
     let edges = source
         .read
@@ -413,8 +414,6 @@ fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
         .collect()
 }
 
-/// The start selection keeps a proven direct face. An unproven direct face
-/// permits the carrier's planar Sketch selection to supply the start.
 fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Option<SetSelection> {
     let face = source
         .read
@@ -451,15 +450,18 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
     let record = face.or_else(|| Some(point?.face_selection.as_ref()?.record_index));
     match record {
         Some(record) => {
-            if source
+            first_start_face(source);
+            let evidence = source
                 .read
                 .hole_start_face(source.scope, record)
-                .is_some_and(|(_, placed)| placed)
-            {
-                source.assume(
-                    F3dLossCode::HoleStartFaceAssumed,
-                    "its start face is the one plane face of its input state that holds its positions and faces against its drilling direction; its face selection has no resolved historical face",
-                );
+                .map(|(_, evidence)| evidence);
+            let note = match evidence {
+                None | Some(StartFaceEvidence::Stated) => None,
+                Some(StartFaceEvidence::Placement) => Some("its start face is the one plane face of its input state that holds its positions and faces against its drilling direction; its face selection has no resolved historical face, and its transition does not state the face"),
+                Some(StartFaceEvidence::ReplacedFace) => Some("its start face is the one plane face of its input state that holds its positions, faces against its drilling direction, and is replaced by its transition with a face on the same surface; its face selection has no resolved historical face"),
+            };
+            if let Some(note) = note {
+                source.assume(F3dLossCode::HoleStartFaceAssumed, note);
             }
             Some(source.records([record], "the start face"))
         }
@@ -468,10 +470,35 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
     }
 }
 
-/// The roles of the parameters that the Thread of a hole lists for the hole.
+/// Charge the reading of the first direct face operand as the start face where
+/// the operands do not have a form of start-face operands. The operand that
+/// follows the role-0x5 body is no start-face operand, and a sole operand
+/// leaves no choice.
+fn first_start_face(source: &mut Source<'_>) {
+    let follower = body_follower(source).map(|follower| follower.record);
+    let faces = source.read.direct_faces(source.scope);
+    let starts = faces
+        .iter()
+        .copied()
+        .filter(|operand| Some(operand.record_index()) != follower)
+        .collect::<Vec<_>>();
+    let first_starts = faces.first().map(|operand| operand.record_index())
+        == starts.first().map(|operand| operand.record_index());
+    let known = start_face_form(source.scope, faces)
+        || first_starts && (starts.len() < 2 || start_face_form(source.scope, &starts));
+    let count = faces.len();
+    if !known {
+        source.assume(
+            F3dLossCode::HoleStartFaceAssumed,
+            format_args!(
+                "its start face is the first of its {count} direct face operand(s), which do not have a known form of start-face operands"
+            ),
+        );
+    }
+}
+
 const THREAD_ROLES: [&str; 2] = ["ThreadOffset", "ThreadDepth"];
 
-/// The roles of the parameters that a hole states.
 const SIZE_ROLES: [&str; 9] = [
     "HoleDepth",
     "HoleDiameter",
@@ -579,14 +606,6 @@ fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut So
     }
 }
 
-/// A hole with extent control 0 and a saved depth ends on the face or plane of
-/// its sole group of role 0x5 where it has no depth of its own. A hole with
-/// extent control 1 and only start-face operands is Through All, whether it
-/// keeps its depth in the saved-depth property or as a `HoleDepth` that does
-/// not bound it. A saved-depth Hole with a sole end-face member keeps that
-/// face. A whole-body extent with further operands is Through All with a
-/// loss, whichever one of the two keeps the depth. Any other extent stays
-/// unread with a loss.
 fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Length>> {
     let Some(extent) = &stored.extent else {
         source.unstated("the extent");
@@ -650,10 +669,6 @@ fn end_face(source: &Source<'_>) -> bool {
     source.read.face(source.scope, member.value).is_some()
 }
 
-/// Whether the face operands of a Through All hole name at most its start
-/// face: all of them, or all but the direct operand that follows the
-/// whole-body member of the scope's role-0x5 group where that operand's lanes
-/// name no face or the faces of the whole-body member of the role-0x4 group.
 fn through_all(source: &mut Source<'_>) -> bool {
     let faces = source.read.index.face_operands;
     if hole_start_faces_only(source.scope, faces, None) == Some(true) {
@@ -674,20 +689,11 @@ fn through_all(source: &mut Source<'_>) -> bool {
     true
 }
 
-/// The face operand at the indexed record that immediately follows the
-/// whole-body member of the scope's one role-0x5 group.
 struct BodyFollower {
     record: u32,
-    /// The operand names a face of the whole-body member of the scope's one
-    /// role-0x4 group, else it names no face.
     names_body: bool,
 }
 
-/// The direct `bounded_face` operand whose prefix names nothing, without
-/// alternate selector faces or resolved faces, that follows the role-0x5 body, where its face
-/// lanes and support contexts are empty, or where its two candidate lanes hold
-/// exactly the two or more preceding faces of the role-0x4 body and its
-/// preceding and changed lanes and support contexts hold only those faces.
 fn body_follower(source: &Source<'_>) -> Option<BodyFollower> {
     let body = sole_body(source, DesignOperandRole::ROLE_0X5)?;
     let follower = source.read.face(source.scope, body.next_record_index())?;
@@ -748,8 +754,6 @@ fn body_follower(source: &Source<'_>) -> Option<BodyFollower> {
     })
 }
 
-/// The whole-body recipe operand that is the sole member of the scope's one
-/// group of `role`.
 fn sole_body<'a>(
     source: &Source<'a>,
     role: DesignOperandRole,
@@ -762,4 +766,4 @@ fn sole_body<'a>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::design_v11) mod tests;

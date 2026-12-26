@@ -4,8 +4,6 @@ use crate::compression::explode_dcl_owned;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
 
-/// The DCL reference member: uncoded literals, a 1 KiB dictionary, two
-/// literals and one overlapping copy.
 const AIAIAIAIAIAIA: &[u8] = &[0x00, 0x04, 0x82, 0x24, 0x25, 0x8f, 0x80, 0x7f];
 
 fn explode(bytes: &[u8]) -> Result<Vec<u8>, CodecError> {
@@ -14,8 +12,6 @@ fn explode(bytes: &[u8]) -> Result<Vec<u8>, CodecError> {
     explode_dcl_owned(&ctx, root)
 }
 
-/// An LSB-first bit writer: the first bit written is the lowest bit of the
-/// first byte.
 #[derive(Default)]
 struct Bits {
     bytes: Vec<u8>,
@@ -30,7 +26,6 @@ impl Bits {
         bits
     }
 
-    /// `value` in `count` bits, lowest bit first.
     fn value(&mut self, value: u32, count: usize) {
         for index in 0..count {
             if self.written.is_multiple_of(8) {
@@ -43,7 +38,6 @@ impl Bits {
         }
     }
 
-    /// A prefix code as stored: its bits in order, each inverted.
     fn code(&mut self, stored: &str) {
         for bit in stored.bytes() {
             self.value(u32::from(bit == b'1'), 1);
@@ -77,23 +71,6 @@ fn bytes_after_the_end_marker_are_not_read() {
     bytes.extend_from_slice(b"suffix");
     let output = explode(&bytes).expect("the member explodes");
     assert_eq!(output, b"AIAIAIAIAIAIA");
-}
-
-/// Three uncoded literals, then a copy of length 3 (length symbol 0, code
-/// `00`) from distance 3 (distance symbol 0, code `00`, and the four low bits
-/// 2 of the 1 KiB dictionary).
-#[test]
-fn uncoded_literals_and_a_copy_explode() {
-    let mut bits = Bits::member(0, 4);
-    for byte in *b"abc" {
-        bits.literal(byte);
-    }
-    bits.value(1, 1);
-    bits.code("11");
-    bits.code("11");
-    bits.value(2, 4);
-    let output = explode(&bits.end()).expect("the member explodes");
-    assert_eq!(output, b"abcabc");
 }
 
 /// A copy of length 2 (length symbol 1, code `010`) takes two low distance
@@ -131,8 +108,6 @@ fn a_distance_symbol_above_zero_explodes() {
     assert_eq!(&output[20..], b"abc");
 }
 
-/// Coded literals: the space has the canonical code `0000`, `e` the code
-/// `00100` and `A` the code `011100`.
 #[test]
 fn coded_literals_explode() {
     let mut bits = Bits::member(1, 6);

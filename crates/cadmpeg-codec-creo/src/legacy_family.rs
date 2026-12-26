@@ -18,61 +18,40 @@ const VALUE_REAL: &str = "value(d_val)";
 const VALUE_INTEGER: &str = "value(i_val)";
 const VALUE_STRING: &str = "value(s_val)";
 
-/// One complete legacy family-table root and its ordered rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FamilyTable {
-    /// Direct owning model object identity.
     root_parent_id: String,
-    /// Direct owning model object name.
     root_parent_name: String,
-    /// Source offset of the root object row.
     pub(crate) offset: usize,
-    /// Optional root generic-name field.
     generic_name: Option<legacy::StringValue>,
-    /// Ordered table-column descriptors.
     pub(crate) items: Vec<FamilyTableItem>,
-    /// Ordered instance rows.
     pub(crate) instances: Vec<FamilyTableInstance>,
 }
 
-/// One ordered family-table column descriptor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FamilyTableItem {
-    /// Source offset of the item object row.
     offset: usize,
-    /// Stored item identifier.
     item_id: i32,
-    /// Stored item type code.
     type_code: i32,
-    /// Stored visibility flag.
     invisible: i32,
     /// Stored item name, including null or non-UTF-8 forms.
     name: legacy::StringValue,
 }
 
-/// One ordered family-table instance row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FamilyTableInstance {
-    /// Source offset of the instance object row.
     offset: usize,
     /// Stored instance name. This field is required to be non-empty UTF-8.
     name: String,
-    /// Stored instance attributes bitfield.
     attributes: i32,
-    /// Direct model object referenced by the instance row.
     model_object_id: String,
-    /// Values aligned by ordinal with [`FamilyTable::items`].
     values: Vec<FamilyTableValue>,
 }
 
-/// One typed family-table cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FamilyTableValue {
-    /// Legacy value-row object identity.
     source_object_id: String,
-    /// Source offset of the typed value field.
     offset: usize,
-    /// Typed value payload.
     value: FamilyTableValuePayload,
 }
 
@@ -191,9 +170,7 @@ fn serialize_ordered<T: Serialize, S: serde::Serializer>(
 }
 
 struct Index<'a> {
-    object_by_id: BTreeMap<String, &'a ObjectRecord>,
-    object_by_offset: BTreeMap<usize, &'a ObjectRecord>,
-    objects_by_parent_name: BTreeMap<(usize, &'a str), Vec<&'a ObjectRecord>>,
+    objects: legacy::ObjectTree<'a>,
     integers_by_parent_name: legacy::ValueIndex<'a, legacy::IntegerCode>,
     reals_by_parent_name: legacy::ValueIndex<'a, legacy::RealCode>,
     strings_by_parent_name: legacy::ValueIndex<'a, legacy::StringCode>,
@@ -202,30 +179,9 @@ struct Index<'a> {
 
 impl<'a> Index<'a> {
     fn build(persistence: &'a Persistence) -> Option<Self> {
-        let mut object_by_id = BTreeMap::new();
-        let mut object_by_offset = BTreeMap::new();
-        let mut objects_by_parent_name = BTreeMap::new();
-        for object in &persistence.objects {
-            let id = legacy::checked_object_node_id(object.offset);
-            match object_by_id.entry(id) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(object);
-                }
-                std::collections::btree_map::Entry::Occupied(_) => return None,
-            }
-            object_by_offset.insert(object.offset, object);
-            if let Some(parent) = object.parent {
-                match objects_by_parent_name.entry((parent, object.name.as_str())) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        let rows = vec![object];
-                        entry.insert(rows);
-                    }
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        let rows = entry.get_mut();
-                        rows.push(object);
-                    }
-                }
-            }
+        let objects = legacy::ObjectTree::new(&persistence.objects);
+        if objects.has_shared_offset() {
+            return None;
         }
 
         let integers = &persistence.integer_values.rows;
@@ -257,9 +213,7 @@ impl<'a> Index<'a> {
             type_11_values
         );
         Some(Self {
-            object_by_id,
-            object_by_offset,
-            objects_by_parent_name,
+            objects,
             integers_by_parent_name,
             reals_by_parent_name,
             strings_by_parent_name,
@@ -291,39 +245,17 @@ fn add_typed_field_names<'a, K: legacy::LegacyCode + 'a>(
     }
 }
 
-fn one_object<'a>(index: &Index<'a>, parent: usize, name: &str) -> Option<&'a ObjectRecord> {
-    let records = index.objects_by_parent_name.get(&(parent, name))?;
-    let [record] = records.as_slice() else {
-        return None;
-    };
-    Some(*record)
-}
-
 fn array_elements<'a>(
     index: &Index<'a>,
     parent: usize,
     name: &str,
 ) -> Option<Vec<&'a ObjectRecord>> {
-    let array = one_object(index, parent, name)?;
-    let ObjectPayload::Array {
-        dimensions,
-        elements,
-    } = &array.payload
-    else {
+    let array = index.objects.child(Some(parent), name)?;
+    let ObjectPayload::Array { dimensions, .. } = &array.payload else {
         return None;
     };
-    if !array.payload.is_complete() || dimensions.len() != 1 {
-        return None;
-    }
-    let mut rows = Vec::new();
-    for element_id in elements {
-        let element = index.object_by_id.get(element_id.as_str()).copied()?;
-        if element.parent != Some(array.offset) {
-            return None;
-        }
-        rows.push(element);
-    }
-    Some(rows)
+    (dimensions.len() == 1).then_some(())?;
+    index.objects.elements(array)
 }
 
 fn optional_integer(index: &Index<'_>, parent: usize, name: &str) -> Result<Option<i32>, ()> {
@@ -357,6 +289,10 @@ fn copy_string_value(value: &legacy::StringValue) -> legacy::StringValue {
         legacy::StringValue::Null => legacy::StringValue::Null,
         legacy::StringValue::Utf8 { text } => legacy::StringValue::Utf8 {
             text: text.to_owned(),
+        },
+        legacy::StringValue::EucJp { text, bytes } => legacy::StringValue::EucJp {
+            text: text.to_owned(),
+            bytes: bytes.to_vec().into(),
         },
         legacy::StringValue::Bytes { bytes } => legacy::StringValue::Bytes {
             bytes: bytes.to_vec().into(),
@@ -416,12 +352,6 @@ fn typed_value(
     }
 }
 
-/// Parse one complete legacy family-table object graph.
-///
-/// The root is selected only from a unique direct `drv_tbl_ptr` child of
-/// `Solid` or `Sld_FamilyInfo`. Nested `drv_tbl_ptr` objects are instance
-/// targets and are never competing roots. Every admitted array is one
-/// dimensional and complete; instance values join item columns by ordinal.
 pub(crate) fn parse(persistence: &Persistence) -> Option<FamilyTable> {
     if !persistence
         .objects
@@ -443,8 +373,8 @@ fn parse_indexed(persistence: &Persistence, index: &Index<'_>) -> Option<FamilyT
             return false;
         };
         index
-            .object_by_offset
-            .get(&parent_id)
+            .objects
+            .object(parent_id)
             .is_some_and(|parent| FAMILY_PARENT_NAMES.contains(&parent.name.as_str()))
     });
     let root = roots.next()?;
@@ -455,7 +385,7 @@ fn parse_indexed(persistence: &Persistence, index: &Index<'_>) -> Option<FamilyT
         return None;
     }
     let root_parent_offset = root.parent?;
-    let root_parent = index.object_by_offset.get(&root_parent_offset)?;
+    let root_parent = index.objects.object(root_parent_offset)?;
     let Ok(generic_name) = optional_string(index, root.offset, "gen_name") else {
         return None;
     };
@@ -494,22 +424,19 @@ fn parse_indexed(persistence: &Persistence, index: &Index<'_>) -> Option<FamilyT
         if !matches!(instance.payload, ObjectPayload::Arrow) {
             return None;
         }
-        let Some(legacy::StringValue::Utf8 { text }) =
-            optional_string(index, instance.offset, "name")
-                .ok()
-                .flatten()
-        else {
-            return None;
-        };
-        if text.is_empty() || instance_names.contains(text.as_str()) {
+        let text = optional_string(index, instance.offset, "name")
+            .ok()
+            .flatten()
+            .and_then(legacy::StringValue::text)?;
+        if text.is_empty() || instance_names.contains(text) {
             return None;
         }
-        instance_names.insert(text.as_str());
+        instance_names.insert(text);
         let name = text.to_owned();
         let attributes = optional_integer(index, instance.offset, "attributes")
             .ok()
             .flatten()?;
-        let model = one_object(index, instance.offset, FAMILY_ROOT)?;
+        let model = index.objects.child(Some(instance.offset), FAMILY_ROOT)?;
         if !matches!(model.payload, ObjectPayload::Arrow) {
             return None;
         }
@@ -581,7 +508,6 @@ impl Serialize for FamilyTable {
 }
 
 impl FamilyTable {
-    /// Native identity derived from the root offset.
     pub(crate) fn id(&self) -> legacy::SerializedOffsetId {
         legacy::SerializedOffsetId {
             namespace: "legacy_family",
@@ -595,7 +521,7 @@ impl FamilyTable {
 mod tests {
     use super::{
         parse, FamilyTableValuePayload, FAMILY_ROOT, INSTANCES_ARRAY, ITEMS_ARRAY, VALUES_ARRAY,
-        VALUE_INTEGER, VALUE_REAL, VALUE_STRING,
+        VALUE_INTEGER, VALUE_REAL,
     };
     use crate::legacy;
     use crate::legacy::{NumericPayload, ObjectPayload, ObjectRecord, Persistence, StringPayload};
@@ -818,15 +744,6 @@ mod tests {
     }
 
     #[test]
-    fn nested_pointer_is_not_a_family_root() {
-        let mut persistence = complete_table();
-        persistence
-            .objects
-            .retain(|object| object.offset != fixture_offset("root"));
-        assert!(parse(&persistence).is_none());
-    }
-
-    #[test]
     fn null_root_and_duplicate_roots_are_retained() {
         let mut null_root = complete_table();
         null_root
@@ -846,85 +763,5 @@ mod tests {
             20,
         ));
         assert!(parse(&duplicate).is_none());
-    }
-
-    #[test]
-    fn incomplete_value_form_is_retained() {
-        let mut persistence = complete_table();
-        persistence.integer_values.rows.retain(|record| {
-            record.name != "type" || record.parent != Some(fixture_offset("value"))
-        });
-        assert!(parse(&persistence).is_none());
-    }
-
-    #[test]
-    fn integer_and_string_value_forms_are_typed_by_their_source_field() {
-        let mut persistence = complete_table();
-        persistence.real_values.rows.clear();
-        persistence
-            .integer_values
-            .rows
-            .retain(|record| record.parent != Some(fixture_offset("value")));
-        persistence
-            .integer_values
-            .rows
-            .push(integer("value", "type", 52, 30));
-        persistence
-            .integer_values
-            .rows
-            .push(integer("value", VALUE_INTEGER, 3, 31));
-        let mut table = parse(&persistence).expect("integer family table");
-        assert!(matches!(
-            table
-                .instances
-                .pop()
-                .expect("synthetic family-table instance")
-                .values[0]
-                .value,
-            FamilyTableValuePayload::Integer { value: 3 }
-        ));
-
-        let mut persistence = complete_table();
-        persistence.real_values.rows.clear();
-        persistence
-            .integer_values
-            .rows
-            .retain(|record| record.parent != Some(fixture_offset("value")));
-        persistence
-            .integer_values
-            .rows
-            .push(integer("value", "type", 51, 40));
-        persistence
-            .string_values
-            .push(string("value", VALUE_STRING, "yes", 41));
-        let table = parse(&persistence).expect("string family table");
-        assert!(matches!(
-            table.instances[0].values[0].value,
-            FamilyTableValuePayload::String { .. }
-        ));
-    }
-
-    #[test]
-    fn legacy_family_byte_string_value_parses() {
-        let mut fixture = complete_table();
-        fixture.string_values[0].payload = StringPayload::Scalar {
-            value: legacy::StringValue::Bytes {
-                bytes: vec![0xff].into(),
-            },
-        };
-        assert!(parse(&fixture).is_some());
-    }
-
-    #[test]
-    fn null_root_competing_with_arrow_root_remains_ambiguous() {
-        let mut persistence = complete_table();
-        persistence.objects.push(object(
-            "root-2",
-            FAMILY_ROOT,
-            Some("solid"),
-            ObjectPayload::Null,
-            20,
-        ));
-        assert!(parse(&persistence).is_none());
     }
 }

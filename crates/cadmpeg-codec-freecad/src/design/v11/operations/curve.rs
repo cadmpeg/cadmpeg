@@ -28,8 +28,6 @@ use super::{
 
 const FULL_TURN_TOLERANCE: f64 = 1e-9;
 
-/// The design curve of `read`, and whether a stored operand is not in it. A
-/// curve that no definition holds has its operands as options.
 pub(super) fn state(
     read: &ReadCurve,
     stating: &Stating<'_>,
@@ -125,7 +123,6 @@ pub(super) fn state(
     (curve(definition, NativeOptions::new()), false)
 }
 
-/// The arc about the z axis of the object's frame. A whole turn is a circle.
 fn circle(
     stating: &Stating<'_>,
     radius: PositiveLength,
@@ -208,8 +205,6 @@ fn circle(
     }
 }
 
-/// The point at `position` in `frame`, whose coordinates are the properties
-/// `names`.
 fn point(
     stating: &Stating<'_>,
     frame: Option<&Construction<kinds::Frame>>,
@@ -286,7 +281,6 @@ fn curve(definition: CurveDefinition, native_options: NativeOptions) -> FeatureO
     }))
 }
 
-/// The design helix of `read`, and whether a stored operand is not in it.
 pub(super) fn helix(
     read: &ReadHelix,
     stating: &Stating<'_>,
@@ -363,8 +357,6 @@ pub(super) fn helix(
     (curve(definition, native_options), unstated)
 }
 
-/// The design intersection of the two shapes of `read`, and whether a stored
-/// operand is not in it.
 pub(super) fn section(
     read: &ReadSection,
     stating: &Stating<'_>,
@@ -393,7 +385,6 @@ pub(super) fn section(
     (curve(definition, native_options), false)
 }
 
-/// The design projection of `read`, and whether a stored operand is not in it.
 pub(super) fn projection(
     read: &ReadProjection,
     stating: &Stating<'_>,

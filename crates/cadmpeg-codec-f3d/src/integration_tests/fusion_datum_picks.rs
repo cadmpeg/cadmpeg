@@ -14,8 +14,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::decode;
 use crate::loss::F3dLossCode;
 
-/// Each input of the one work axis or coordinate frame of `ir`: its relation
-/// and the one entity that it resolves to.
 fn inputs(ir: &CadIr) -> Vec<(Option<Relation>, EntityRef)> {
     let mut data = ir.design.features.iter().filter_map(|feature| {
         let FeatureOperation::Datum(datum) = &feature.definition.operation else {
@@ -54,7 +52,6 @@ fn charges(losses: &[LossNote], code: F3dLossCode) -> bool {
     losses.iter().any(|loss| loss.code == code.kind())
 }
 
-/// The axis goes through the vertices (0, 0, 0) and (40, 30, 10) mm.
 #[test]
 fn a_two_point_axis_names_its_vertices() {
     let result = decode(include_bytes!("../../../../corpus/f3d/axis_two_vertices.f3d").to_vec());
@@ -96,8 +93,6 @@ fn a_two_point_axis_names_its_vertices() {
     ));
 }
 
-/// The coordinate system sits at the centre of the top face z = 10 mm, which
-/// gives its origin and its z axis.
 #[test]
 fn a_coordinate_system_names_the_face_that_it_sits_on() {
     let result = decode(include_bytes!("../../../../corpus/f3d/ucs_face_center.f3d").to_vec());

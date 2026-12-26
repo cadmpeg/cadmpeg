@@ -22,7 +22,6 @@ pub(crate) struct CurveOnSurface {
     pub(crate) parameter_curve: DecodedCurve,
     pub(crate) model_curve: Option<DecodedCurve>,
     pub(crate) surface: DecodedSurface,
-    /// The class of the support surface.
     pub(crate) support_class: Uuid,
     pub(crate) warnings: Diagnostics,
 }
@@ -151,13 +150,8 @@ mod tests {
         let mut payload = vec![0x10];
         payload.extend(
             [
-                1.0_f64, 2.0, 3.0, // origin
-                1.0, 0.0, 0.0, // x axis
-                0.0, 1.0, 0.0, // y axis
-                0.0, 0.0, 1.0, // z axis
-                0.0, 0.0, 1.0, -3.0, // equation
-                0.0, 1.0, // U extent
-                0.0, 1.0, // V extent
+                1.0_f64, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0,
+                -3.0, 0.0, 1.0, 0.0, 1.0,
             ]
             .into_iter()
             .flat_map(f64::to_le_bytes),

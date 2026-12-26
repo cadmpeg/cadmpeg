@@ -2,21 +2,16 @@
 //! The XML streams and fixed-form streams of a generated part
 //! (`docs/formats/sldprt.md` §2 `KeyWords`, §8.2).
 
+use cadmpeg_core::xml::{push_xml, XmlPlace};
+
 use super::{ids, Facts, Feature, MATERIAL_NAME, TIME_STAMP};
 
-/// The byte that opens a `KeyWords` payload before its XML declaration.
 const KEYWORDS_LEAD: u8 = 0x86;
 
-/// The XML declaration of the `swXmlContents` payloads, with the line break
-/// after it.
 const XML_DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n";
 
-/// The `swSolidWorks` namespace of `swXmlContents/Features`.
 const FEATURES_NAMESPACE: &str = "http://www.solidworks.com/sw2003/schema";
 
-/// One `KeyWords` record: element tag, identifier, name, type label (empty
-/// for a user sketch, which writes none), whether it is dissectable, and its
-/// dimensions.
 struct Record<'a> {
     tag: &'static str,
     id: u32,
@@ -26,9 +21,6 @@ struct Record<'a> {
     dimensions: Vec<(&'static str, String)>,
 }
 
-/// `swXmlContents/KeyWords`: the lead byte, the XML declaration and a
-/// `Keywords` element holding the configuration and one record per named
-/// tree node, grouped by tag and ordered by identifier compared as text.
 pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
     let mut records = vec![
         Record {
@@ -253,11 +245,11 @@ pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
     xml.push_str("<Keywords id=\"");
     xml.push_str(&TIME_STAMP.to_string());
     xml.push_str("\" Name=\"");
-    push_escaped(&mut xml, facts.name);
+    push_xml(&mut xml, facts.name, XmlPlace::Attribute);
     xml.push_str("\"><Configuration id=\"0\" Name=\"");
-    push_escaped(&mut xml, facts.active);
+    push_xml(&mut xml, facts.active, XmlPlace::Attribute);
     xml.push_str("\" Type=\"ConfigurationManager\" Material=\"");
-    push_escaped(&mut xml, MATERIAL_NAME);
+    push_xml(&mut xml, MATERIAL_NAME, XmlPlace::Attribute);
     xml.push_str("\"/>");
     for record in &records {
         xml.push('<');
@@ -265,11 +257,11 @@ pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
         xml.push_str(" id=\"");
         xml.push_str(&record.id.to_string());
         xml.push_str("\" Name=\"");
-        push_escaped(&mut xml, record.name);
+        push_xml(&mut xml, record.name, XmlPlace::Attribute);
         xml.push('"');
         if !record.label.is_empty() {
             xml.push_str(" Type=\"");
-            push_escaped(&mut xml, record.label);
+            push_xml(&mut xml, record.label, XmlPlace::Attribute);
             xml.push('"');
         }
         if record.dissectable {
@@ -282,7 +274,7 @@ pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
         xml.push('>');
         for (name, text) in &record.dimensions {
             xml.push_str("<Dimension Name=\"");
-            push_escaped(&mut xml, name);
+            push_xml(&mut xml, name, XmlPlace::Attribute);
             xml.push_str("\">");
             xml.push_str(text);
             xml.push_str("</Dimension>");
@@ -297,7 +289,6 @@ pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
     payload
 }
 
-/// Metres to millimetres.
 pub(crate) const MILLIMETRES_PER_METRE: f64 = 1000.0;
 
 /// `swXmlContents/Features`: the `swSolidWorks` document listing the file,
@@ -311,20 +302,19 @@ pub(super) fn features(facts: &Facts<'_>) -> Vec<u8> {
     xml.push_str("\" swObjCount=\"3\"><swHeader swObjCount=\"1\"><swFile id=\"3\" swDocType=\"PART\" swCreationTime=\"");
     xml.push_str(&TIME_STAMP.to_string());
     xml.push_str("\" swPath=\"");
-    push_escaped(&mut xml, &path);
+    push_xml(&mut xml, &path, XmlPlace::Attribute);
     xml.push_str("\"/></swHeader><swModelList swObjCount=\"1\"><swModel id=\"2\" swName=\"");
-    push_escaped(&mut xml, &path);
+    push_xml(&mut xml, &path, XmlPlace::Attribute);
     xml.push_str("\" swConfigurationName=\"");
-    push_escaped(&mut xml, facts.active);
+    push_xml(&mut xml, facts.active, XmlPlace::Attribute);
     xml.push_str("\" swConfigurationId=\"0\" swLastModifiedStamp=\"1\" swConfigurationFlags=\"0\" swFileRef=\"3\"/></swModelList><swConfigurationList swObjCount=\"1\"><swConfiguration id=\"1\" swName=\"");
-    push_escaped(&mut xml, facts.active);
+    push_xml(&mut xml, facts.active, XmlPlace::Attribute);
     xml.push_str("\" swID=\"0\" swReference=\"");
-    push_escaped(&mut xml, facts.name);
+    push_xml(&mut xml, facts.name, XmlPlace::Attribute);
     xml.push_str("\" swMostRecentConfiguration=\"YES\" swConfigurationNeedsUpdate=\"NO\" swModelRef=\"2\"/></swConfigurationList><swExtFeatureList swObjCount=\"0\"/></swSolidWorks>");
     xml.into_bytes()
 }
 
-/// `Contents/View Orientation Data`: an empty `VIEWS` document.
 pub(super) fn view_orientations() -> Vec<u8> {
     b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<VIEWS/>\n".to_vec()
 }
@@ -333,21 +323,4 @@ pub(super) fn view_orientations() -> Vec<u8> {
 /// an empty `CString`.
 pub(super) fn configuration_objects() -> Vec<u8> {
     vec![0, 0, 0, 0, 0xff, 0xfe, 0xff, 0]
-}
-
-/// Escapes `value` as XML attribute text, leaving out the characters XML 1.0
-/// does not admit.
-fn push_escaped(output: &mut String, value: &str) {
-    for character in value.chars() {
-        match character {
-            '\t' | '\n' | '\r' => output.push(' '),
-            character if u32::from(character) < 0x20 => {}
-            '\u{fffe}' | '\u{ffff}' => {}
-            '&' => output.push_str("&amp;"),
-            '"' => output.push_str("&quot;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            _ => output.push(character),
-        }
-    }
 }

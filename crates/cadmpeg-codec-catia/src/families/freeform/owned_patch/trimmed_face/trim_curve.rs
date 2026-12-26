@@ -12,7 +12,6 @@ use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 // resource-cap: MAX_KEPT_POINTS = N
 const MAX_KEPT_POINTS: usize = 4096;
 
-/// A curve whose clones share the points of its spline.
 #[derive(Clone)]
 pub(super) struct TrimCurve {
     geometry: PcurveGeometry,
@@ -58,7 +57,6 @@ impl TrimCurve {
         point
     }
 
-    /// Release the points of the finished fits.
     pub(super) fn release(&self) {
         self.points.take();
     }

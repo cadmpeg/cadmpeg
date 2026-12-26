@@ -1,27 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Procedural-surface byte fixtures for crate tests.
 
-use crate::test_support::test_owned::{
-    owned_test_file, owned_test_file_with_global, OwnedTestEntity,
-};
+use crate::test_support::test_owned::{owned_spec, owned_test_file_with_global, OwnedTestEntity};
 
 pub(crate) fn cacheless_line_tabulated_surface_file() -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(
-            110,
-            0,
-            "DIRECTRX",
-            "00010000",
-            "110,-108.9812949,6.814348186,-2.592356749,-108.9812949,11.76210922,-6.969522429;",
-        ),
-        OwnedTestEntity::new(
-            122,
-            0,
-            "TABULATE",
-            "00000000",
-            "122,1,-108.9812949,6.814348186,-0.592356749;",
-        ),
-    ])
+    owned_spec(
+        "\
+DIRECTRX@00010000 110,-108.9812949,6.814348186,-2.592356749,-108.9812949,11.76210922,-6.969522429;
+TABULATE 122,1,-108.9812949,6.814348186,-0.592356749;",
+    )
 }
 
 pub(crate) fn trimmed_procedural_line_surface_of_revolution_file() -> Vec<u8> {
@@ -91,21 +78,10 @@ pub(crate) fn trimmed_procedural_line_surface_of_revolution_file_with_global(
 }
 
 pub(crate) fn interval_certified_linear_bezier_ruled_surface_file() -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(
-            126,
-            0,
-            "BEZIER1",
-            "00000000",
-            "126,3,3,0,0,1,0,0,0,0,0,1,1,1,1,1,1,1,1,0,0,0,1.000002,0,0,2.000004,0,0,3,0,0,0,1;",
-        ),
-        OwnedTestEntity::new(
-            126,
-            0,
-            "BEZIER2",
-            "00000000",
-            "126,3,3,0,0,1,0,0,0,0,0,1,1,1,1,1,1,1,1,0,1,0,1.000002,1,0,2.000004,1,0,3,1,0,0,1;",
-        ),
-        OwnedTestEntity::new(118, 0, "BZRULED", "00000000", "118,1,3,0,0;"),
-    ])
+    owned_spec(
+        "\
+BEZIER1 126,3,3,0,0,1,0,0,0,0,0,1,1,1,1,1,1,1,1,0,0,0,1.000002,0,0,2.000004,0,0,3,0,0,0,1;
+BEZIER2 126,3,3,0,0,1,0,0,0,0,0,1,1,1,1,1,1,1,1,0,1,0,1.000002,1,0,2.000004,1,0,3,1,0,0,1;
+BZRULED 118,1,3,0,0;",
+    )
 }

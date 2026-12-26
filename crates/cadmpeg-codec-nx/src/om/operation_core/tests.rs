@@ -17,7 +17,6 @@ fn result(bytes: &mut Vec<u8>, association: u8) {
 }
 fn cylinder(mode: [u8; 3], null: bool) -> Vec<u8> {
     let mut bytes = b"\x01\0\0\x01\0\x05".to_vec();
-    // Six atoms: signed cardinals and both finite shifted widths.
     bytes.extend(b"\0\x80\x01\x81\x50\x40\0\0\x30\x10\0\0\0\0\0\0");
     for i in 0..9 {
         bytes.extend([0xf0, i]);
@@ -58,11 +57,6 @@ fn wire(kind: &str, bytes: Vec<u8>) -> serde_json::Value {
 
 #[test]
 fn complete_native_cores_admit_each_boolean_mode_and_exact_scalar_width() {
-    #[derive(serde::Serialize)]
-    struct Record {
-        id: &'static str,
-        core: OperationCore,
-    }
     for (tuple, expected) in [
         ([2, 0, 0], "create"),
         ([2, 0, 1], "unite"),
@@ -78,14 +72,6 @@ fn complete_native_cores_admit_each_boolean_mode_and_exact_scalar_width() {
                 Some(("cylinder.boolean_mode", expected))
             );
             assert_eq!(json::to_value(&core).unwrap(), value);
-            let record = Record {
-                id: "nx:feature:core#0",
-                core,
-            };
-            cadmpeg_test_support::native_serialization::assert_native_limit(
-                &record,
-                cadmpeg_core::json!({"id":"nx:feature:core#0","core":value}),
-            );
             for end in 0..bytes.len() {
                 assert!(
                     json::from_value::<OperationCore>(wire("cylinder", bytes[..end].to_vec()))

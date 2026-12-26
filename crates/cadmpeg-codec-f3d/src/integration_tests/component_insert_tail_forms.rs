@@ -4,23 +4,22 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
-use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::component_insert_frames::{
     compact_carrier, compact_carrier_matrix_at, exact, fixture, generic_carrier,
     shifted_matrix_carrier, tail_form, typed_fixture, Form, Head, IDENTITY, ROLE, SHIFTED_MATRIX,
     TRANSFORM,
 };
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
-/// Whether the native validator rejects `scope` with `construction` as an
-/// invalid paired frame; the relation record is at `relation_at`.
 fn paired_frame_rejected(
     mut scope: DesignParameterScope,
-    construction: crate::records::feature::assembly_features::DesignComponentInsertConstruction,
+    construction: cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentInsertConstruction,
     relation_at: u64,
 ) -> bool {
-    use crate::records::decal::DesignRecordHeader;
-    if let crate::records::feature::scope::DesignScopePayloadMut::ComponentInsert(slot) =
-        scope.payload_mut()
+    use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::ComponentInsert(
+        slot,
+    ) = scope.payload_mut()
     {
         slot.construction = Some(construction);
     }
@@ -138,7 +137,7 @@ fn each_tail_form_decodes_and_validates_as_its_frame() {
             (entry.frame_length, entry.read_as),
             (
                 frame_length,
-                crate::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH
+                cadmpeg_f3d_native::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH
             )
         );
         assert_eq!(construction.neutron_role, ROLE);
@@ -187,19 +186,16 @@ fn each_tail_form_refuses_another_head_and_another_placement() {
     for (carrier, relation_length, form) in untyped {
         let relation_at = u64_from_index(carrier.len());
         let (bytes, scope, scope_at) = fixture(&carrier, relation_length, form);
-        // Another head with the same stored lengths.
         let mut other_head = bytes.clone();
         other_head[scope_at + 20] ^= 1;
         assert!(tail_form(&other_head, &scope).is_none());
-        // A construction whose scope matrix stands elsewhere, or that states
-        // a placement the frame does not have, fails validation.
         let (mut construction, _) = tail_form(&bytes, &scope).unwrap();
         match construction.placement.as_mut() {
             Some(placement) => placement.scope.offset += 1,
             None => {
                 construction.placement = Some(
-                    crate::records::feature::assembly_features::DesignComponentInsertMatrix {
-                        scope: crate::records::identity::Located {
+                    cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentInsertMatrix {
+                        scope: cadmpeg_f3d_native::records::identity::Located {
                             value: TRANSFORM.try_into().unwrap(),
                             offset: scope.byte_offset() + 50,
                         },
@@ -222,8 +218,8 @@ fn each_tail_form_refuses_another_head_and_another_placement() {
             construction.placement = None;
         } else {
             construction.placement = Some(
-                crate::records::feature::assembly_features::DesignComponentInsertMatrix {
-                    scope: crate::records::identity::Located {
+                cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentInsertMatrix {
+                    scope: cadmpeg_f3d_native::records::identity::Located {
                         value: TRANSFORM.try_into().unwrap(),
                         offset: scope.byte_offset() + 90,
                     },

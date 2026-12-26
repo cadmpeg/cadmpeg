@@ -29,7 +29,6 @@ const fn row(
     }
 }
 
-/// A user parameter.
 pub(super) const PARAMETER: TypeRow = row(
     "7A6A3D31-BE74-4E19-9115-20642944C2E4",
     PROPERTY_OWNER_GUID,
@@ -181,20 +180,16 @@ pub(super) const BODY_REFERENCE: TypeRow = row(
     "Body",
 );
 
-/// The ancestor that the paired header of most records names.
 pub(super) const DATA_MODEL_OBJECT: TypeRow =
     row(DATA_MODEL_OBJECT_GUID, DATA_MODEL_ROOT_GUID, 1, "DataModel");
-/// The ancestor that a body tracking entry's paired header names.
 pub(super) const TRACKING_ENTRY: TypeRow = row(
     "5C069ACB-169F-4555-9792-815B4671DDA0",
     DATA_MODEL_OBJECT_GUID,
     1,
     "EntityTracking",
 );
-/// The ancestor that the owner collection's paired header names.
 pub(super) const COLLECTION: TypeRow =
     row(COLLECTION_BASE_GUID, DATA_MODEL_OBJECT_GUID, 2, "DataModel");
-/// The ancestor that the component aggregate's paired header names.
 pub(super) const AGGREGATE: TypeRow = row(
     "42054630-20A0-40E1-B969-CFE9E742F5C9",
     "EAF14CD0-75FD-4770-9C01-ABF1A66C2BCA",
@@ -202,7 +197,6 @@ pub(super) const AGGREGATE: TypeRow = row(
     "Component",
 );
 
-/// The other ancestors a Base Feature design's type table lists.
 pub(super) const ANCESTORS: [TypeRow; 7] = [
     TypeRow {
         guid: DATA_MODEL_ROOT_GUID,
@@ -243,21 +237,18 @@ pub(super) const ANCESTORS: [TypeRow; 7] = [
     ),
 ];
 
-/// The `Sketch` scope.
 pub(super) const SKETCH_SCOPE: TypeRow = row(
     "8DA771B7-52ED-42FC-94E2-2353FE141373",
     "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB",
     5,
     "Fusion",
 );
-/// The sketch container; its Geometry member has the container's index.
 pub(super) const SKETCH_CONTAINER: TypeRow = row(
     "44A64366-4BD3-4B24-881A-F94C206E8F2D",
     SKETCH_GEOMETRY_MEMBER_GUID,
     18,
     "MSketch",
 );
-/// The sketch frame record.
 pub(super) const SKETCH_FRAME: TypeRow = row(
     "F47A46FB-DA27-4AFA-8A72-1B38FA596E23",
     PROPERTY_OWNER_GUID,
@@ -302,8 +293,6 @@ pub(super) const SKETCH_PLACEMENT: TypeRow = row(
     14,
     "Fusion",
 );
-/// A direct persistent selection: a sketch placement path and the axis
-/// selection of a `Revolve`.
 pub(super) const DIRECT_SELECTION: TypeRow = row(
     "5A1BF548-241F-46FD-9FB5-E4B05126EB9D",
     "6144EA59-3ACA-4172-9F14-A6531E94D69B",
@@ -322,8 +311,6 @@ pub(super) const PLACEMENT_TRANSFORM: TypeRow = row(
     0,
     "EntityTracking",
 );
-/// A carrier link: a placement transform target and the links of a
-/// `Revolve`'s axis tracking carrier.
 pub(super) const CARRIER_LINK: TypeRow = row(
     "CB4F4CC2-9D6F-48BA-9B1F-20C1992C9C9C",
     "5C069ACB-169F-4555-9792-815B4671DDA0",
@@ -342,7 +329,6 @@ pub(super) const SKETCHES_ROOT: TypeRow = row(
     0,
     "Geometry",
 );
-/// The type of a sketch container's Geometry member.
 pub(super) const SKETCH_GEOMETRY_MEMBER: TypeRow = row(
     SKETCH_GEOMETRY_MEMBER_GUID,
     COMMON_DATA_COLLECTION_GUID,
@@ -404,8 +390,6 @@ pub(super) const SKETCH_ANCESTORS: [TypeRow; 9] = [
     ),
 ];
 
-/// A construction-operand group: the base type of a sketch placement and
-/// the profile and axis groups of a swept item.
 pub(super) const OPERAND_GROUP: TypeRow = row(
     "2CA5A1CD-C99B-4C9B-91AF-57989148E841",
     "F8CD0BB3-2CE6-4236-8C1B-6D0638BF215F",
@@ -427,56 +411,48 @@ pub(super) const EXTRUDE_SCOPE: TypeRow = row(
     8,
     "Fusion",
 );
-/// The start record of an `Extrude`.
 pub(super) const START_RECORD: TypeRow = row(
     "0897AF07-EF1B-42E5-BDD9-1C746A085CBC",
     SETTINGS_BASE_GUID,
     0,
     "Fusion",
 );
-/// The compact profile-loop selection.
 pub(super) const PROFILE_SELECTION: TypeRow = row(
     "4BD53E5A-0B3E-45E5-AE8B-02044306485A",
     "6144EA59-3ACA-4172-9F14-A6531E94D69B",
     0,
     "Fusion",
 );
-/// The region identity record `N + 3` of a profile selection.
 pub(super) const PROFILE_REGIONS: TypeRow = row(
     "0D57BD2F-D09B-43FC-AD57-1E89A118C453",
     ENTITY_TRACKING_GUID,
     1,
     "Fusion",
 );
-/// A persistent selection identity.
 pub(super) const SELECTION_IDENTITY: TypeRow = row(
     "C46D3EEB-40E1-43FA-83DC-9CB204335417",
     SELECTION_BASE_GUID,
     1,
     "EntityTracking",
 );
-/// A parameter owner.
 pub(super) const PARAMETER_OWNER: TypeRow = row(
     "D91D429C-1BB5-4640-B49F-69AF14F463E9",
     OWNER_BASE_GUID,
     0,
     "Fusion",
 );
-/// A side-face tracking entry.
 pub(super) const SIDE_ENTRY: TypeRow = row(
     "335CC7BD-BBE5-40AA-9E8C-5EC99D427A3A",
     TRACKING_ENTRY_GUID,
     0,
     "EntityTracking",
 );
-/// The tracked sketch-curve identities of a side-face entry.
 pub(super) const CURVE_IDENTITIES: TypeRow = row(
     "2DEE34BE-FA70-4D54-979C-164D86FDA786",
     ENTITY_TRACKING_GUID,
     2,
     "EntityTracking",
 );
-/// The body tracking entry of an `Extrude`.
 pub(super) const BODY_ENTRY: TypeRow = row(
     "ABA79BE7-D8D2-4C17-B59B-C2035E111F77",
     TRACKING_ENTRY_GUID,
@@ -484,7 +460,6 @@ pub(super) const BODY_ENTRY: TypeRow = row(
     "Fusion",
 );
 
-/// The base type of a parameter owner.
 const OWNER_BASE: TypeRow = row(
     OWNER_BASE_GUID,
     "D0D7E795-ECF7-48A8-A7A3-F983C5A29F8B",
@@ -502,28 +477,24 @@ pub(super) const DIMENSION_FRAME_PAIRED: TypeRow = row(
     1,
     "Dimension",
 );
-/// The linear dimension frame.
 pub(super) const LINEAR_FRAME: TypeRow = row(
     "8C780195-72C0-4a56-A911-E43AB14357F2",
     DIMENSION_FRAME_BASE_GUID,
     3,
     "Fusion",
 );
-/// The angular dimension frame.
 pub(super) const ANGULAR_FRAME: TypeRow = row(
     "6EEAFDE5-59C4-424D-8EBE-77CDBC562017",
     DIMENSION_FRAME_BASE_GUID,
     1,
     "Fusion",
 );
-/// The diameter dimension frame.
 pub(super) const DIAMETER_FRAME: TypeRow = row(
     "664AD49F-207F-4CD5-8555-DD269E9F09EA",
     DIMENSION_FRAME_BASE_GUID,
     0,
     "Fusion",
 );
-/// The radial dimension frame.
 pub(super) const RADIAL_FRAME: TypeRow = row(
     "8EDAC24D-35D4-4591-B8E7-B3EA081C9DF0",
     DIMENSION_FRAME_BASE_GUID,
@@ -531,8 +502,6 @@ pub(super) const RADIAL_FRAME: TypeRow = row(
     "Fusion",
 );
 
-/// The base types of the sketch dimension records that the other ancestor
-/// lists leave out, each listed with an empty entity-ID run.
 pub(super) const DIMENSION_ANCESTORS: [TypeRow; 3] = [
     row(
         DIMENSION_FRAME_BASE_GUID,
@@ -554,8 +523,6 @@ pub(super) const WORKPLANE_SCOPE: TypeRow = row(
 );
 const WORKPLANE_SCOPE_BASE_GUID: &str = "3CE194E6-A591-44AB-9AF1-C695B3DCF486";
 
-/// The base types of the `WorkPlane` records that the other ancestor lists
-/// leave out, each listed with an empty entity-ID run.
 pub(super) const WORKPLANE_ANCESTORS: [TypeRow; 2] = [
     row(
         WORKPLANE_SCOPE_BASE_GUID,
@@ -566,8 +533,6 @@ pub(super) const WORKPLANE_ANCESTORS: [TypeRow; 2] = [
     OWNER_BASE,
 ];
 
-/// The base types of the `Extrude` records that the other ancestor lists
-/// leave out, each listed with an empty entity-ID run.
 pub(super) const EXTRUDE_ANCESTORS: [TypeRow; 3] = [
     row(
         SCOPE_BASE_GUID,
@@ -594,28 +559,24 @@ pub(super) const REVOLVE_SCOPE: TypeRow = row(
     2,
     "Fusion",
 );
-/// The start record of a `Revolve`.
 pub(super) const REVOLVE_START: TypeRow = row(
     "63D2920D-7EC2-49C4-9F08-315197F9E657",
     SETTINGS_BASE_GUID,
     0,
     "Fusion",
 );
-/// The axis curve identity of a `Revolve`.
 pub(super) const AXIS_CURVE_IDENTITY: TypeRow = row(
     "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8",
     AXIS_POINT_IDENTITY_GUID,
     0,
     "EntityTracking",
 );
-/// An axis point identity of a `Revolve`'s axis tracking carrier.
 pub(super) const AXIS_POINT_IDENTITY: TypeRow = row(
     AXIS_POINT_IDENTITY_GUID,
     ENTITY_TRACKING_GUID,
     0,
     "EntityTracking",
 );
-/// The axis tracking carrier of a `Revolve`.
 pub(super) const AXIS_CARRIER: TypeRow = row(
     "50AEE8B4-9456-4DD7-847D-6F6C909BBB9D",
     CARRIER_BASE_GUID,
@@ -623,8 +584,6 @@ pub(super) const AXIS_CARRIER: TypeRow = row(
     "EntityTracking",
 );
 
-/// The base types of the `Revolve` records that the other ancestor lists
-/// leave out, each listed with an empty entity-ID run.
 pub(super) const REVOLVE_ANCESTORS: [TypeRow; 4] = [
     EXTRUDE_ANCESTORS[0],
     EXTRUDE_ANCESTORS[1],

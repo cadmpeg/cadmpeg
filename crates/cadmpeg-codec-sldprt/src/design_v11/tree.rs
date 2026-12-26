@@ -25,37 +25,20 @@ use crate::history::classify::{HistoryMetadata, HistoryRoles, PrincipalPlanes};
 use crate::history::project::neutral_feature_id;
 use crate::records::{self, FeatureHistory};
 
-/// The members of a part's timeline and what the parameter projection needs
-/// to know of the tree.
 #[derive(Default, Clone)]
 pub(super) struct Timeline {
-    /// The features, in member order.
     pub(super) features: Vec<Feature>,
-    /// The folders over runs of the members.
     pub(super) folders: Vec<Folder>,
-    /// Feature folders without a readable run of timeline members.
     pub(super) unplaced_folders: Vec<(String, String)>,
-    /// The feature each member node's native record became.
     pub(super) features_by_record: HashMap<String, FeatureId>,
-    /// The native records of the equations folders, whose dimensions are the
-    /// part's global variables.
     pub(super) equation_records: HashSet<String>,
-    /// The feature nodes under a tree node that is no member, by native
-    /// record, with the feature each would have become.
     pub(super) skipped: Vec<(String, FeatureId)>,
-    /// The features outside the timeline that own a sketch no member
-    /// restates: members of the scope's root `Group`, which own their
-    /// dimensions.
     pub(super) grouped: HashSet<FeatureId>,
 }
 
-/// One step of the depth-first walk over a history's tree.
 enum Step<'a> {
-    /// Visit a node and the nodes under it.
     Enter(&'a records::Feature),
-    /// Emit a node after the nodes under it.
     Emit(&'a records::Feature, bool),
-    /// Close the folder whose first member is at `first`.
     CloseFolder {
         first: usize,
         feature: &'a records::Feature,
@@ -87,7 +70,6 @@ impl<'a> NativeTree<'a> {
     }
 }
 
-/// Whether any native tree has a reachable timeline member.
 pub(super) fn has_members(histories: &[FeatureHistory]) -> bool {
     histories.iter().any(|history| {
         let metadata = HistoryMetadata::new(&history.features);
@@ -116,7 +98,6 @@ pub(super) fn has_members(histories: &[FeatureHistory]) -> bool {
     })
 }
 
-/// The timeline of every history, in history order.
 pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecError> {
     let mut timeline = Timeline::default();
     let mut emitted = HashSet::new();
@@ -218,8 +199,6 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
     Ok(timeline)
 }
 
-/// Lists in `timeline.skipped` the feature nodes among `nested`, the nodes
-/// under a tree node that is no member, and the nodes under them.
 fn skip<'a>(
     nested: &[&'a records::Feature],
     children: &HashMap<&str, Vec<&'a records::Feature>>,

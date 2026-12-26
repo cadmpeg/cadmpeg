@@ -2,35 +2,34 @@
 
 use super::mesh;
 use super::meta::CachedDesignPrimaryFrame;
-use crate::bytes::take_reference;
 use crate::container::ContainerScan;
 use crate::layout::indexed_design_record_header as header;
 use crate::layout::mesh_operation_group_prefix as group;
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::paramesh_operation_member_prefix as member;
-use crate::records::feature::mesh_operation::{
-    DesignMeshOperation, DesignMeshSettings, PLANE_CUT_KIND,
-};
-use crate::records::feature::mesh_sources::DesignMeshSource;
-use crate::records::feature::mesh_tessellation::{
-    DesignMeshTessellation, DesignMeshTessellationOperand,
-};
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::records::feature::mesh_operation::{
+    DesignMeshOperation, DesignMeshSettings, PLANE_CUT_KIND,
+};
+use cadmpeg_f3d_native::records::feature::mesh_sources::DesignMeshSource;
+use cadmpeg_f3d_native::records::feature::mesh_tessellation::{
+    DesignMeshTessellation, DesignMeshTessellationOperand,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn scope_bytes<'a>(
     scan: &ContainerScan<'a>,
     scope: &DesignParameterScope,
 ) -> Option<(String, View<'a>)> {
-    let stream = crate::ids::native_stream(&scope.id)?.strip_prefix("f3d:")?;
-    let entry = crate::ids::decode_identity_key_component(stream)?;
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?.strip_prefix("f3d:")?;
+    let entry = cadmpeg_f3d_native::ids::decode_identity_key_component(stream)?;
     let bytes = scan.entry_view(&entry)?;
     Some((entry, bytes))
 }
 
-/// Native evidence for the mesh operations of the timeline.
 #[derive(Default)]
 pub(crate) struct Read {
     pub(crate) tessellations: Vec<(String, DesignMeshTessellation)>,
@@ -53,7 +52,6 @@ impl Read {
     }
 }
 
-/// Read mesh tessellation and source records once per Design stream.
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -93,8 +91,6 @@ pub(crate) fn read(
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                     Err(_) => None,
                 };
-                // A stream whose record index does not read has no record that
-                // an operation can name.
                 let frames = match super::meta::scan_cached_primary_frames(scan, entry.key()) {
                     Ok(frames) => frames.unwrap_or_default(),
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -493,7 +489,6 @@ pub(crate) fn read(
 
 const FACE_GROUPS_KIND: &str = "GenerateFaceGroups";
 
-/// One record reference slot of a mesh operation scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MeshReference<'a> {
     Null,
@@ -503,7 +498,6 @@ pub(crate) enum MeshReference<'a> {
 }
 
 impl MeshReference<'_> {
-    /// The record of the stream that the reference names.
     fn local(self) -> Option<u32> {
         match self {
             Self::Local(target) | Self::TypedLocal { target, .. } => Some(target),
@@ -512,7 +506,6 @@ impl MeshReference<'_> {
     }
 }
 
-/// Read the reference slot at the position of `view` and advance past it.
 fn read_reference_slot<'a>(
     view: &mut View<'a>,
     field: &'static str,
@@ -614,7 +607,6 @@ pub(crate) enum MeshOperationFields {
     Remove,
 }
 
-/// The settings of the operations whose scope the design layer states.
 fn stated_settings(fields: MeshOperationFields) -> Option<DesignMeshSettings> {
     let owner = |record: u32| (record != 0).then_some(record);
     Some(match fields {
@@ -699,20 +691,18 @@ impl std::fmt::Display for MeshOperationFraming {
     }
 }
 
-/// The two selection words after the body reference of a source member: a
-/// reference, the first word, two GUID texts, and the second word.
 fn selection_words(cursor: &mut Cursor<'_>) -> Option<[u32; 2]> {
     cursor.reference("source member selection reference").ok()?;
     let first = cursor.u32("source member selection word").ok()?;
     for _ in 0..2 {
-        let (guid, end) = crate::bytes::lp_utf16_bounded(cursor.bytes, cursor.at, 36..=36)?;
+        let (guid, end) =
+            cadmpeg_f3d_native::bytes::lp_utf16_bounded(cursor.bytes, cursor.at, 36..=36)?;
         cadmpeg_core::text::is_guid_hyphenated(&guid).then_some(())?;
         cursor.at = end;
     }
     Some([first, cursor.u32("source member selection word").ok()?])
 }
 
-/// The records that lead from a mesh operation to the mesh bodies it takes.
 #[derive(Clone, Copy)]
 enum SourceRecord {
     Group,
@@ -720,8 +710,6 @@ enum SourceRecord {
     Body,
 }
 
-/// A cursor over the scope of one operation whose reader keeps each field that
-/// it reads before the framing breaks.
 struct ScopeCursor<'a>(View<'a>);
 
 impl ScopeCursor<'_> {
@@ -923,20 +911,15 @@ pub(crate) fn read_scope(
     })
 }
 
-/// The records of one Design stream that a mesh operation can name.
 pub(crate) struct MeshOperationRecords<'a> {
     bytes: View<'a>,
     meta: std::sync::Arc<crate::metastream::MetaStream>,
     frames: std::sync::Arc<Vec<CachedDesignPrimaryFrame>>,
-    /// The place in `frames` of the frame of each entity.
     frame_of_entity: HashMap<u64, usize>,
-    /// The row that registers each entity, or `None` where two do.
     registrations: HashMap<u64, Option<usize>>,
 }
 
 impl<'a> MeshOperationRecords<'a> {
-    /// `frames` are the primary frames of the stream, each with a header that
-    /// selects a row that registers its entity.
     pub(crate) fn index(
         bytes: View<'a>,
         meta: std::sync::Arc<crate::metastream::MetaStream>,
@@ -1061,7 +1044,6 @@ impl<'a> MeshOperationRecords<'a> {
         self.record(record_index, field, guid, base, module, version)
     }
 
-    /// The bytes of a group or member record that starts with its zero run.
     fn source_list_record(
         &self,
         record_index: u32,

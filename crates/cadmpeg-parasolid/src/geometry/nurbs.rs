@@ -8,12 +8,17 @@
 //! their stored values. The `sense` of the wrapping `B_SURFACE` stays with
 //! the host.
 
+use std::collections::BTreeMap;
+
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsError, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
 };
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::Magnification;
+
+use crate::records::node_type::B_CURVE;
+use crate::records::primary::Node;
 
 const MILLIMETRES_PER_METRE: f64 = Magnification::MILLIMETERS_PER_METER.get();
 
@@ -117,6 +122,34 @@ pub fn b_curve(fields: &CurveFields<'_>) -> Result<BCurve, Refusal> {
     }
 }
 
+/// The neutral geometry of a `B_CURVE` node whose descriptor, control values,
+/// multiplicities, and knots are in `nodes`.
+#[must_use]
+pub fn b_curve_of(nodes: &BTreeMap<u32, Node<'_>>, curve: Node<'_>) -> Option<BCurve> {
+    let referenced = |node: Node<'_>, field: &str| nodes.get(&node.pointer(field)?).copied();
+    if curve.kind() != B_CURVE {
+        return None;
+    }
+    let data = referenced(curve, "nurbs")?;
+    let vertices = referenced(data, "bspline_vertices")?.reals("vertices")?;
+    let multiplicities = referenced(data, "knot_mult")?.shorts("mult")?;
+    let knots = referenced(data, "knots")?.reals("knots")?;
+    b_curve(&CurveFields {
+        degree: u32::from(data.short("degree")?),
+        vertex_count: usize::try_from(data.integer("n_vertices")?).ok()?,
+        vertex_dim: usize::from(data.short("vertex_dim")?),
+        rational: data.logical("rational")?,
+        periodic: data.logical("periodic")?,
+        vertices: &vertices,
+        knots: Knots {
+            count: usize::try_from(data.integer("n_knots")?).ok()?,
+            multiplicities: &multiplicities,
+            values: &knots,
+        },
+    })
+    .ok()
+}
+
 /// The neutral geometry of a `NURBS_SURF`, with its normal reversed when the
 /// host's `B_SURFACE` sense reverses it.
 pub fn b_surface(
@@ -143,12 +176,10 @@ pub fn b_surface(
     .map_err(Refusal::Lanes)
 }
 
-/// `values` in rows of `width`.
 fn rows<T: Clone>(values: &[T], width: usize) -> Vec<Vec<T>> {
     values.chunks(width.max(1)).map(<[T]>::to_vec).collect()
 }
 
-/// The full knot count of `vertex_count` control points of `degree`.
 fn knot_total(vertex_count: usize, degree: u32) -> Result<usize, Refusal> {
     vertex_count
         .checked_add(usize::try_from(degree).map_err(|_| Refusal::Fields)?)
@@ -156,9 +187,6 @@ fn knot_total(vertex_count: usize, degree: u32) -> Result<usize, Refusal> {
         .ok_or(Refusal::Fields)
 }
 
-/// The full knot vector of `knots`: each of the declared distinct knots
-/// repeated by its positive multiplicity. Entries past the declared count
-/// are not read.
 fn expand(knots: &Knots<'_>, expected: usize) -> Result<Vec<f64>, Refusal> {
     let multiplicities = knots
         .multiplicities
@@ -181,7 +209,6 @@ fn expand(knots: &Knots<'_>, expected: usize) -> Result<Vec<f64>, Refusal> {
         .ok_or(Refusal::Fields)
 }
 
-/// The positive weight of a homogeneous control point.
 fn weight(pole: &[f64], rational: bool) -> Result<f64, Refusal> {
     let weight = if rational {
         pole.last().copied().ok_or(Refusal::Fields)?
@@ -211,8 +238,6 @@ fn planar_poles(vertices: &[f64], count: usize, rational: bool) -> Result<Lanes<
     })
 }
 
-/// The `count` poles of `DIMENSION` coordinates at the start of `vertices`, each
-/// followed by its weight when `rational`. The rest of the lane is zero.
 fn poles<P, const DIMENSION: usize>(
     vertices: &[f64],
     count: usize,

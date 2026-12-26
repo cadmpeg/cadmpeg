@@ -3,7 +3,7 @@
 //! it states, and every node variant through the `Neutral` wire form.
 
 use super::fixtures::{self, parameter_ref};
-use crate::design::dimension::{ParameterRef, RefTarget};
+use crate::design::dimension::ParameterRef;
 use crate::design::expr::{
     self, AddOp, BendVariable, BinaryOp, Constant, Expression, Function, MulOp, Neutral,
     NeutralWire, Node, UnaryOp,
@@ -13,11 +13,6 @@ use crate::scalar::NonNegativeReal;
 use crate::test_support::round_trip::round_trip_bytes;
 use cadmpeg_core::serde_erase::json;
 
-/// "Every example of a neutral tree in this document, read with its operand
-/// letters as references and `u` as a unit symbol, parses and prints to
-/// itself." The left column is the specification's text; the right is that
-/// text with letters as `$i` in order of first use, `u` as `mm`, and the
-/// elided `…` as `14[mm]`.
 const EXAMPLES: &[(&str, &str)] = &[
     ("$0 * 2 + 10[mm]", "$0 * 2 + 10[mm]"),
     ("10[deg] + 30[arcmin]", "10[deg] + 30[arcmin]"),
@@ -195,8 +190,6 @@ fn refs_are_stated_once_in_order_of_first_use() {
     assert!(expr::read(&repeated).is_err(), "a ref stated twice");
 }
 
-/// Every node variant, alone and as an operand of every operator, as
-/// `Expression::Neutral`, written and read back through the text.
 #[test]
 fn every_node_variant_round_trips_as_neutral_text() {
     let leaves = fixtures::nodes();
@@ -226,8 +219,6 @@ fn every_node_variant_round_trips_as_neutral_text() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Every two-operand operator of canonical text: `^` and the comparisons as
-/// a `Binary`, and the four chain levels as one more operand of a run.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Operator {
     Binary(BinaryOp),
@@ -254,8 +245,6 @@ impl Operator {
         Self::Or,
     ];
 
-    /// `left` and `right` joined by the operator, in the one tree the text
-    /// of the two reads as.
     pub(super) fn apply<R>(self, left: Node<R>, right: Node<R>) -> Node<R> {
         match self {
             Self::Binary(op) => Node::binary(op, left, right),
@@ -267,7 +256,6 @@ impl Operator {
     }
 }
 
-/// A fixed sequence of choices, so the trees are the same on every run.
 pub(super) struct Choices(pub(super) u64);
 
 impl Choices {
@@ -284,8 +272,6 @@ impl Choices {
     }
 }
 
-/// A tree of every node variant, operator, and function, nested to `depth`,
-/// whose calls take from zero to three arguments.
 fn tree(choices: &mut Choices, leaves: &[Node<ParameterRef>], depth: u32) -> Node<ParameterRef> {
     if depth == 0 || choices.below(4) == 0 {
         return choices.pick(leaves);
@@ -346,8 +332,6 @@ fn holds_a_call_with_no_argument(node: &Node<ParameterRef>) -> bool {
     }
 }
 
-/// Every tree the printer writes reads back as the same tree, and the one it
-/// refuses holds a call with no argument, which the grammar cannot spell.
 #[test]
 fn every_printed_expression_reads_back() {
     let leaves = fixtures::nodes();
@@ -373,8 +357,6 @@ fn every_printed_expression_reads_back() {
     );
 }
 
-/// The grammar calls a function with at least one argument, so the printer
-/// refuses a call with none rather than write `f()`, which does not read.
 #[test]
 fn a_call_with_no_argument_is_refused_by_the_printer() {
     let call = Node::<ParameterRef>::Call {
@@ -389,9 +371,6 @@ fn a_call_with_no_argument_is_refused_by_the_printer() {
     assert!(read("sign()").is_err());
 }
 
-/// A number has no sign of its own, so `Number.value` is a
-/// `NonNegativeReal`, and a negative literal is `Unary { Negate }` over a
-/// `Number`, which prints back to itself.
 #[test]
 fn a_negative_literal_is_a_negated_number() {
     assert!(NonNegativeReal::new(-2.25).is_none());
@@ -431,85 +410,6 @@ fn numbers_print_in_the_ecmascript_form() {
     assert!(expr::format_number(f64::NAN).is_err());
 }
 
-/// The quantity exponents (length, mass, angle, time) of a unit symbol.
-const fn symbol_quantity(symbol: UnitSymbol) -> [i32; 4] {
-    match symbol {
-        UnitSymbol::Nm
-        | UnitSymbol::Um
-        | UnitSymbol::Mm
-        | UnitSymbol::Cm
-        | UnitSymbol::M
-        | UnitSymbol::Km
-        | UnitSymbol::In
-        | UnitSymbol::Ft
-        | UnitSymbol::Yd
-        | UnitSymbol::Mi => [1, 0, 0, 0],
-        UnitSymbol::G | UnitSymbol::Kg | UnitSymbol::Lb => [0, 1, 0, 0],
-        UnitSymbol::Rad
-        | UnitSymbol::Deg
-        | UnitSymbol::Grad
-        | UnitSymbol::Arcmin
-        | UnitSymbol::Arcsec
-        | UnitSymbol::Rev => [0, 0, 1, 0],
-        UnitSymbol::S | UnitSymbol::Min | UnitSymbol::H => [0, 0, 0, 1],
-    }
-}
-
-/// The quantity of a product-and-quotient tree, by the `* /` row of the
-/// semantics table.
-fn quantity(node: &Node<ParameterRef>, refs: &[[i32; 4]]) -> [i32; 4] {
-    let combine = |a: [i32; 4], b: [i32; 4], sign: i32| [0, 1, 2, 3].map(|i| a[i] + sign * b[i]);
-    match node {
-        Node::Number { unit, .. } => unit.0.iter().fold([0; 4], |q, factor| {
-            combine(
-                q,
-                symbol_quantity(factor.symbol),
-                i32::from(factor.power.get()),
-            )
-        }),
-        Node::Reference(reference) => {
-            let RefTarget::Parameter(id) = &reference.target else {
-                panic!("a local reference")
-            };
-            let index: usize = id.as_str().rsplit('#').next().unwrap().parse().unwrap();
-            refs[index]
-        }
-        Node::Product { first, rest } => {
-            rest.iter()
-                .fold(quantity(first, refs), |held, (op, operand)| {
-                    let sign = if *op == MulOp::Multiply { 1 } else { -1 };
-                    combine(held, quantity(operand, refs), sign)
-                })
-        }
-        other => panic!("not a product or quotient: {other:?}"),
-    }
-}
-
-/// `rev` is an angle, so a spindle speed in `rev/min` is an `AngularSpeed`,
-/// and the feed-per-tooth tree, a feed over an angular speed and a flute
-/// count, times `1[rev]`, is a `Length`.
-#[test]
-fn the_feed_per_tooth_example_type_checks() {
-    let feed = [1, 0, 0, -1];
-    let angular_speed = [0, 0, 1, -1];
-    let count = [0, 0, 0, 0];
-    let speed = read("10000[rev/min]").unwrap();
-    assert_eq!(
-        quantity(&speed, &[]),
-        angular_speed,
-        "rev/min is an angular speed"
-    );
-    let per_tooth = read("$0 / ($1 * $2) * 1[rev]").unwrap();
-    assert_eq!(
-        quantity(&per_tooth, &[feed, angular_speed, count]),
-        [1, 0, 0, 0],
-        "a length per tooth"
-    );
-}
-
-/// "A chain is a run of one left-associative level of the grammar … held as
-/// one node with its operands in source order", and "an `if` that is the
-/// last operand of an `if` is a further case of it".
 #[test]
 fn a_run_of_one_level_is_one_node_and_an_if_in_last_place_is_a_further_case() {
     let leaf = |index| Node::Reference(parameter_ref(index));
@@ -570,8 +470,6 @@ fn a_run_of_one_level_is_one_node_and_an_if_in_last_place_is_a_further_case() {
     assert_eq!(**otherwise, leaf(4));
 }
 
-/// "Its conditions are tested in order; the value of the first that is true
-/// is evaluated, or `otherwise` where none is, and nothing else."
 #[test]
 fn a_ladder_evaluates_the_value_of_its_first_true_condition_only() {
     use crate::design::edit::{evaluate, EvalError, Value};

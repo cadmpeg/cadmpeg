@@ -52,6 +52,7 @@ fn selection<O: crate::design::selection::MemberOrder>(index: u32) -> Selection<
 fn sheet(kind: SheetMetalKind) -> FeatureOperation {
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
+        allowance: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }))
@@ -148,14 +149,12 @@ fn apply(rule: &str, body: Option<u32>) -> FeatureOperation {
     })
 }
 
-/// Appends a feature of `operation` to the design.
 fn add(ir: &mut CadIr, key: &str, operation: FeatureOperation) {
     let mut feature = fixture::unresolved(key, OperationFamily::SheetMetal);
     feature.definition.operation = operation;
     ir.design.features.push(feature);
 }
 
-/// Appends `member` to the fixture's timeline.
 fn append(ir: &mut CadIr, member: Member) {
     let timeline = ir
         .design
@@ -171,8 +170,6 @@ fn append(ir: &mut CadIr, member: Member) {
     timeline.push(member);
 }
 
-/// Gives the feature `key` the definition of `operation` in configuration
-/// "large".
 fn in_large(ir: &mut CadIr, key: &str, operation: FeatureOperation) {
     let feature = fixture::feature(key);
     let mut definition = ir
@@ -199,8 +196,6 @@ fn in_large(ir: &mut CadIr, key: &str, operation: FeatureOperation) {
     );
 }
 
-/// The fixture with the timeline ending in an unordered group of the
-/// features `first` and `second`.
 fn grouped(first: FeatureOperation, second: FeatureOperation) -> CadIr {
     let mut ir = fixture::document();
     add(&mut ir, "first", first);
@@ -242,8 +237,6 @@ fn rules_applied_in_order_or_to_no_listed_body_are_not_paired() {
     assert_eq!(ruled(&ir, GOVERN), 0);
 }
 
-/// Gives the feature `key` the suppression `suppressed` in configuration
-/// "large".
 fn suppressed_in_large(ir: &mut CadIr, key: &str, suppressed: bool) {
     let large = ir
         .design
@@ -260,7 +253,6 @@ fn suppressed_in_large(ir: &mut CadIr, key: &str, suppressed: bool) {
     );
 }
 
-/// The feature `key` of the design.
 fn feature_mut<'d>(ir: &'d mut CadIr, key: &str) -> &'d mut crate::design::feature::Feature {
     let feature = fixture::feature(key);
     ir.design
@@ -274,13 +266,10 @@ fn feature_mut<'d>(ir: &'d mut CadIr, key: &str) -> &'d mut crate::design::featu
 fn rules_applied_that_are_never_in_force_together_govern_no_body_together() {
     let mut ir = grouped(apply("a", Some(0)), apply("b", Some(0)));
     assert_eq!(ruled(&ir, GOVERN), 1);
-    // "first" is suppressed in the base and in force in "large", where
-    // "second" is suppressed.
     feature_mut(&mut ir, "first").suppressed = Some(Dimension::Literal(true));
     suppressed_in_large(&mut ir, "first", false);
     suppressed_in_large(&mut ir, "second", true);
     assert_eq!(ruled(&ir, GOVERN), 0);
-    // In force in "large" too, the two govern one body there.
     suppressed_in_large(&mut ir, "second", false);
     assert_eq!(ruled(&ir, GOVERN), 1);
 }
@@ -345,10 +334,8 @@ fn a_suppressed_feature_makes_no_sheet_and_cuts_none() {
     assert_eq!(ruled(&ir, rule), 0);
     ir.design.features[0].suppressed = Some(Dimension::Literal(true));
     assert_eq!(ruled(&ir, rule), 1);
-    // The cut is suppressed wherever the sheet is.
     ir.design.features[1].suppressed = Some(Dimension::Literal(true));
     assert_eq!(ruled(&ir, rule), 0);
-    // In "large" the cut is in force and the sheet is not.
     suppressed_in_large(&mut ir, "fillet", false);
     assert_eq!(ruled(&ir, rule), 1);
 }
@@ -373,8 +360,6 @@ fn a_suppression_bound_to_a_parameter_is_not_judged() {
     assert_eq!(ruled(&ir, rule), 0);
 }
 
-/// A `DeleteBodies` that removes the results of the feature "extrude",
-/// narrowed to `resolved` where that is stated.
 fn delete_extrude(retain: Retention, resolved: Option<Vec<EntityRef>>) -> FeatureOperation {
     let pick = Picked {
         target: PickTarget::FeatureResult(fixture::feature("extrude")),
@@ -413,7 +398,6 @@ fn a_narrowed_delete_removes_no_sheet_whole() {
 #[test]
 fn a_feature_after_the_delete_keeps_no_sheet() {
     let rule = "design.sheet-cut-no-sheet-metal-body";
-    // wall, `then`, `last`, cut.
     let document = |then: FeatureOperation, last: FeatureOperation| {
         let mut ir = fixture::document();
         ir.design.features[0].definition.operation = wall();

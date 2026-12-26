@@ -534,12 +534,12 @@
           "tag": "compact_surface"
         },
         "sldprt:file:block#250": {
-          "offset": 250,
+          "offset": 0,
           "stream": "Contents/Config-1-Partition",
           "tag": "parasolid"
         },
         "sldprt:file:block#8": {
-          "offset": 8,
+          "offset": 0,
           "stream": "Contents/Config-0-Partition",
           "tag": "parasolid"
         },

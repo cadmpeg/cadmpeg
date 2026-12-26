@@ -6,16 +6,18 @@ use cadmpeg_core::decode::u64_from_index;
 mod compact_through_all;
 pub(crate) mod frame_layouts;
 pub(crate) mod legacy_tail;
+pub(crate) mod pick_normal;
 pub(crate) mod place_words;
 pub(crate) mod side_controls;
+pub(crate) mod specified_color;
 pub(crate) mod through_all;
 pub(crate) mod walls;
 
 use super::legacy_class_397;
 use super::legacy_class_415;
 use super::prologue_fields::{
-    extrude_start_at, flag_byte_at, member_slots_end, reference_slots_end, u32_pair_at,
-    unit_normal_at, zeros_in, Fields,
+    extrude_start_at, flag_byte_at, member_slots_end, nullable_slots, reference_slots_end,
+    u32_pair_at, unit_normal_at, zeros_in, Fields,
 };
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::marked_record_reference;
@@ -24,6 +26,7 @@ use crate::layout::class_296_261_legacy_extrude_prefix as class_296_legacy_prefi
 use crate::layout::class_296_261_two_sided_to_faces_extrude_prefix as class_296_two_faces;
 use crate::layout::compact_shifted_extrude_extent_and_table_prefix as compact_extrude_extent;
 use crate::layout::compact_shifted_extrude_prologue as compact_extrude;
+use crate::layout::compact_typed_reference_extrude_anchor_prefix as compact_typed_anchor;
 use crate::layout::current_extrude_non_target_extent_pair as extrude_extent_pair;
 use crate::layout::current_extrude_operation_fields as extrude_fields;
 use crate::layout::current_extrude_shape_target_extent_prefix as extrude_target;
@@ -44,17 +47,19 @@ use crate::layout::shifted_reference_aware_extrude_scope_prefix as shifted_refer
 use crate::layout::shifted_typed_reference_extrude_prologue as shifted_typed;
 use crate::layout::typed_reference_extrude_anchor_prefix as typed_reference_anchor;
 use crate::layout::typed_reference_extrude_prologue as typed_prologue;
-use crate::records::feature::extrude::DesignExtrudeExtent;
-use crate::records::feature::extrude::DesignExtrudeOpaqueDistanceWord;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::extrude::DesignExtrudePrologue;
-use crate::records::feature::extrude::DesignExtrudePrologueReference;
-use crate::records::feature::extrude::DesignExtrudeReferenceType;
-use crate::records::feature::extrude::DesignExtrudeStart;
-use crate::records::feature::extrude::DesignExtrudeTargetOrdinal;
-use crate::records::feature::extrude::{DesignExtrudeDistanceTail, DesignExtrudeMeasurement};
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeExtent;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOpaqueDistanceWord;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudePrologue;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudePrologueReference;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeReferenceType;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeStart;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeTargetOrdinal;
+use cadmpeg_f3d_native::records::feature::extrude::{
+    DesignExtrudeDistanceTail, DesignExtrudeMeasurement,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use frame_layouts::{ScopeFrame, Shifted};
 use std::num::NonZeroU32;
 
@@ -129,31 +134,6 @@ pub(super) struct ExtrudeScopeSpan {
     pub(super) start: usize,
     pub(super) paired_at: usize,
     pub(super) canonical_frame_length: usize,
-}
-
-#[cfg(test)]
-pub(super) fn exact_extrude_prologue(
-    bytes: &[u8],
-    start: usize,
-    paired_at: usize,
-    class_tag: &str,
-    paired_class_tag: &str,
-    reference_count_at: usize,
-    reference_members: &[u32],
-) -> Option<DesignExtrudePrologue> {
-    let span = ExtrudeScopeSpan {
-        start,
-        paired_at,
-        canonical_frame_length: paired_at.checked_sub(start)?,
-    };
-    exact_extrude_prologue_with_canonical_length(
-        bytes,
-        span,
-        class_tag,
-        paired_class_tag,
-        reference_count_at,
-        reference_members,
-    )
 }
 
 pub(super) fn exact_extrude_prologue_with_canonical_length(
@@ -284,6 +264,32 @@ pub(super) fn exact_extrude_prologue_with_canonical_length(
     })
 }
 
+/// Charge what a decoded prologue leaves out or assumes: the display colour of
+/// its property block, and the prefix byte `1` before an operation at offset 24.
+pub(super) fn decoded_prologue_losses(
+    bytes: &[u8],
+    start: usize,
+    scope: &str,
+    prologue: DesignExtrudePrologue,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let color = specified_color::color(bytes, start).map(|[red, green, blue, alpha]| {
+        crate::loss::F3dLossCode::ExtrudeScopeColorOmitted.note(format!(
+            "Extrude scope {scope} holds the display colour ({red}, {green}, {blue}, {alpha}), which the output does not state."
+        ))
+    });
+    let operation = start.checked_add(offset_24_extrude_prologue::OPERATION);
+    let flag = start.checked_add(offset_24_extrude_prologue::PREFIX_FLAG);
+    let prefix = (matches!(prologue, DesignExtrudePrologue::ReferenceAware { .. })
+        && operation.map(u64_from_index) == Some(prologue.operation_offset())
+        && flag.and_then(|at| flag_byte_at(bytes, at)) == Some(true))
+    .then(|| {
+        crate::loss::F3dLossCode::FeatureExtrudePrefixByteAssumed.note(format!(
+            "Extrude scope {scope} stores the prefix byte 1 before its operation; the fields behind it are assumed to have the meaning that they have behind the byte 0 (DR-4586)."
+        ))
+    });
+    color.into_iter().chain(prefix).collect()
+}
+
 pub(super) fn extrude_prologue_loss(
     bytes: &[u8],
     start: usize,
@@ -327,8 +333,6 @@ pub(crate) fn extrude_marked_reference_slots(
     reference_slots(bytes, prologue, false)
 }
 
-/// The seven nullable reference slots between the profile normal and the
-/// first-side extent of `prologue`, in its plain or its typed spelling.
 fn reference_slots(
     bytes: &[u8],
     prologue: DesignExtrudePrologue,
@@ -355,29 +359,12 @@ fn reference_slots(
         ),
         DesignExtrudePrologue::LegacyDistance { .. } => return None,
     };
-    let mut cursor = operation_offset
-        .checked_add(extrude_fields::PROFILE_NORMAL)?
-        .checked_add(24)?;
-    let mut slots = [None; 7];
-    for slot in &mut slots {
-        match bytes.get(cursor)? {
-            0 => cursor = cursor.checked_add(1)?,
-            1 => {
-                let (record_index, width) = if typed {
-                    (
-                        crate::bytes::typed_local_reference_target(bytes, cursor)?,
-                        crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
-                    )
-                } else {
-                    (marked_record_reference(bytes, cursor)?, 11)
-                };
-                *slot = Some(record_index);
-                cursor = cursor.checked_add(width)?;
-            }
-            _ => return None,
-        }
-    }
-    (cursor == first_side_extent_offset).then_some(slots)
+    let (slots, end) = nullable_slots(
+        bytes,
+        operation_offset.checked_add(extrude_fields::LEN)?,
+        typed,
+    )?;
+    (end == first_side_extent_offset).then_some(slots)
 }
 
 pub(crate) fn is_class_296_two_sided_to_faces_scope(scope: &DesignParameterScope) -> bool {
@@ -431,7 +418,6 @@ fn exact_compact_shifted_extrude_prologue(
     Some(prologue)
 }
 
-/// The compact prologues that their frame and their codes settle.
 fn exact_compact_fixed_extrude_prologue(
     bytes: &[u8],
     start: usize,
@@ -584,8 +570,6 @@ fn exact_current_extrude_prologue(
     )
 }
 
-/// The current Extrude prologue at the compact or shifted operation offset
-/// with any travel direction.
 fn exact_slotted_extrude_prologue(
     bytes: &[u8],
     start: usize,
@@ -606,8 +590,8 @@ fn exact_slotted_extrude_prologue(
     )
 }
 
-/// The current Extrude prologue of a solid one-sided distance that holds an
-/// opaque word in its target-option field. Every other form is tried first. An
+/// The current Extrude prologue of a solid distance that holds an opaque word
+/// in its target-option field. Every other form is tried first. An
 /// operation at offset 23 also starts the frame whose side extents are
 /// adjacent, which stores another field there, so that offset takes no word.
 fn exact_opaque_distance_extrude_prologue(
@@ -634,25 +618,18 @@ fn exact_opaque_distance_extrude_prologue(
         })
 }
 
-/// The stored fields that decide whether a distance Extrude can hold an opaque
-/// word, and where.
 #[derive(Clone, Copy)]
 pub(crate) struct OpaqueDistanceWordForm {
-    /// Offset of the operation in its scope.
     pub(crate) operation: usize,
-    /// Whether the scope spells its references in 51 bytes.
     pub(crate) typed: bool,
     pub(crate) direction_face_extend: [u32; 2],
     pub(crate) side_extents: [u32; 2],
     pub(crate) solid: bool,
     pub(crate) start: DesignExtrudeStart,
-    /// Whether the distance tail states a symmetric measurement.
     pub(crate) measured: bool,
 }
 
 impl OpaqueDistanceWordForm {
-    /// Whether this form can hold `word` at `place` bytes after its first-side
-    /// extent.
     pub(crate) fn admits(self, word: NonZeroU32, place: usize) -> bool {
         if place == extrude_extent_pair::TARGET_OPTION {
             self.admits_target_option(word.get())
@@ -667,26 +644,24 @@ impl OpaqueDistanceWordForm {
             && self.start == DesignExtrudeStart::ProfilePlane
             && match (self.direction_face_extend, self.side_extents) {
                 ([1, 2], [1, 0]) => !self.measured,
-                ([2, 2], [1, 1]) => self.typed && word == TYPED_TWO_SIDED_WORD,
-                ([3, 2], [1, 0 | 1]) => self.typed && self.measured,
+                ([2, 2], [1, 1]) => word == TWO_SIDED_WORD,
+                ([3, 2], [1, 0]) => self.typed && self.measured,
+                ([3, 2], [1, 1]) => self.measured,
                 _ => false,
             }
     }
 
-    /// Whether this is a two-sided distance of a typed-reference scope.
-    fn typed_two_sided(self) -> bool {
-        self.typed && self.direction_face_extend[0] == 2 && self.side_extents == [1, 1]
+    fn two_sided(self) -> bool {
+        self.direction_face_extend[0] == 2 && self.side_extents == [1, 1]
     }
 
-    /// Whether the word that ends the distance tail of this form is opaque.
     fn stores_opaque_last_word(self) -> bool {
-        self.typed_two_sided()
-            || (self.typed && self.direction_face_extend[0] == 1 && self.side_extents == [1, 0])
+        self.typed
+            && (self.two_sided()
+                || (self.direction_face_extend[0] == 1 && self.side_extents == [1, 0]))
     }
 }
 
-/// The Extrude prologue of a typed-reference scope, which has only the
-/// typed form.
 pub(super) fn exact_typed_extrude_prologue(
     bytes: &[u8],
     start: usize,
@@ -707,8 +682,6 @@ pub(super) fn exact_typed_extrude_prologue(
     )
 }
 
-/// How the prologue spells its references, and the travel directions that the
-/// compact and shifted operation offsets take.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PrologueSpelling {
     /// Eleven-byte references, with one direction at those offsets.
@@ -719,18 +692,15 @@ enum PrologueSpelling {
     Typed,
 }
 
-/// The prologue spelling and admission scope that one parse attempt accepts.
 #[derive(Clone, Copy)]
 struct PrologueForm {
     legacy_class_415_symmetric_distance: bool,
     spelling: PrologueSpelling,
-    /// Whether the forms of `OpaqueDistanceWordForm` are admitted.
     opaque_distance_word: bool,
 }
 
-/// The current Extrude prologue in one reference spelling. The typed form
-/// stores the operation fields at offset 22 with no prologue reference, and
-/// its present extent slots are 51-byte typed references.
+/// The current Extrude prologue in one reference spelling. The present extent
+/// slots of the typed form are 51-byte typed references.
 fn exact_current_extrude_prologue_with(
     bytes: &[u8],
     start: usize,
@@ -758,7 +728,19 @@ fn exact_current_extrude_prologue_with(
         return None;
     }
     *failure = "prologue prefix or unique referenced operation";
-    let direct_offset = if typed {
+    let names_construction_group = |at: usize| {
+        cadmpeg_f3d_native::bytes::typed_local_reference(bytes, at).is_some_and(
+            |(record_index, guid)| {
+                guid == "2CA5A1CD-C99B-4C9B-91AF-57989148E841"
+                    && reference_members.contains(&record_index)
+            },
+        )
+    };
+    let direct_offset = if let Some(operation) =
+        specified_color::operation_offset(bytes, start, typed)
+    {
+        operation
+    } else if typed {
         let marker = start.checked_add(shifted_typed::MARKER)?;
         if bytes.get(
             start.checked_add(typed_prologue::ZERO_RUN_11)?
@@ -777,16 +759,20 @@ fn exact_current_extrude_prologue_with(
         } else if bytes.get(start.checked_add(shifted_typed::ZERO_RUN_9)?..marker)? == [0; 9]
             && View::u32_le_at(bytes, marker)? == 1
             && bytes.get(start.checked_add(shifted_typed::ZERO_RUN_2)?) == Some(&0)
-            && crate::bytes::typed_local_reference(
-                bytes,
+            && names_construction_group(
                 start.checked_add(typed_reference_anchor::CONSTRUCTION_GROUP_REFERENCE)?,
             )
-            .is_some_and(|(record_index, guid)| {
-                guid == "2CA5A1CD-C99B-4C9B-91AF-57989148E841"
-                    && reference_members.contains(&record_index)
-            })
         {
             start.checked_add(typed_reference_anchor::LEN)?
+        } else if bytes.get(
+            start.checked_add(compact_typed_anchor::ZERO_RUN_10)?
+                ..start.checked_add(compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE)?,
+        )? == [0; 10]
+            && names_construction_group(
+                start.checked_add(compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE)?,
+            )
+        {
+            start.checked_add(compact_typed_anchor::LEN)?
         } else {
             return None;
         }
@@ -824,9 +810,14 @@ fn exact_current_extrude_prologue_with(
     {
         start.checked_add(compact_extrude::OPERATION)?
     } else if bytes.get(
-        start.checked_add(offset_24_extrude_prologue::ZERO_RUN_13)?
-            ..start.checked_add(offset_24_extrude_prologue::OPERATION)?,
-    ) == Some(&[0; 13])
+        start.checked_add(offset_24_extrude_prologue::ZERO_RUN_12)?
+            ..start.checked_add(offset_24_extrude_prologue::PREFIX_FLAG)?,
+    ) == Some(&[0; 12])
+        && flag_byte_at(
+            bytes,
+            start.checked_add(offset_24_extrude_prologue::PREFIX_FLAG)?,
+        )
+        .is_some()
         && matches!(
             View::u32_le_at(
                 bytes,
@@ -852,10 +843,23 @@ fn exact_current_extrude_prologue_with(
     } else {
         start.checked_add(28)?
     };
-    let reference = if typed && direct_offset == start.checked_add(typed_reference_anchor::LEN)? {
-        let reference_offset =
-            start.checked_add(typed_reference_anchor::CONSTRUCTION_GROUP_REFERENCE)?;
-        let (record_index, _) = crate::bytes::typed_local_reference(bytes, reference_offset)?;
+    let typed_reference = [
+        (
+            typed_reference_anchor::LEN,
+            typed_reference_anchor::CONSTRUCTION_GROUP_REFERENCE,
+        ),
+        (
+            compact_typed_anchor::LEN,
+            compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE,
+        ),
+    ]
+    .into_iter()
+    .find(|(operation, _)| typed && start.checked_add(*operation) == Some(direct_offset))
+    .map(|(_, place)| place);
+    let reference = if let Some(place) = typed_reference {
+        let reference_offset = start.checked_add(place)?;
+        let (record_index, _) =
+            cadmpeg_f3d_native::bytes::typed_local_reference(bytes, reference_offset)?;
         Some((
             direct_offset,
             DesignExtrudePrologueReference {
@@ -981,8 +985,11 @@ fn exact_current_extrude_prologue_with(
                 *slot_present = true;
                 let (record_index, width) = if typed {
                     (
-                        crate::bytes::typed_local_reference_target(bytes, extent_cursor)?,
-                        crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
+                        cadmpeg_f3d_native::bytes::typed_local_reference_target(
+                            bytes,
+                            extent_cursor,
+                        )?,
+                        cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN,
                     )
                 } else {
                     (marked_record_reference(bytes, extent_cursor)?, 11)
@@ -1040,7 +1047,9 @@ fn exact_current_extrude_prologue_with(
         && (direct_offset == start.checked_add(compact_extrude::OPERATION)?
             || direct_offset == start.checked_add(shifted_extrude::OPERATION)?)
         && first_side_extent != 1
-        && !(any_direction && direction_face_extend_values[0] == 1 && first_side_extent == 2)
+        && !(any_direction
+            && direction_face_extend_values[0] == 1
+            && matches!(first_side_extent, 2 | 4))
         && !(any_direction
             && direction_face_extend_values[0] == 2
             && first_side_extent == 2
@@ -1155,7 +1164,7 @@ fn exact_current_extrude_prologue_with(
             first_side_extent_offset.checked_add(extrude_extent_pair::TARGET_OPTION)?,
         ) == Some(1)
             && matches!(control, 0 | 1)
-            && matches!(View::u32_le_at(bytes, target_word_at), Some(0 | 1))
+            && matches!(View::u32_le_at(bytes, target_word_at), Some(0..=2))
             && taper_end <= reference_count_at
             && [offset_at, taper_at].into_iter().all(|at| {
                 marked_record_reference(bytes, at)
@@ -1207,8 +1216,7 @@ fn exact_current_extrude_prologue_with(
                     byte_offset: u64_from_index(offset),
                 })
         };
-        let typed_last_word = word_form
-            .stores_opaque_last_word()
+        let last_word = (word_form.stores_opaque_last_word() || word_form.two_sided())
             .then(|| {
                 measurement_word_offset(
                     bytes,
@@ -1220,14 +1228,13 @@ fn exact_current_extrude_prologue_with(
             })
             .flatten();
         match (target_option, tail) {
-            (0, tail) => (tail, typed_last_word.and_then(opaque_word)),
+            (0, tail) => (tail, last_word.and_then(opaque_word)),
             (1, Some(tail)) if !typed => (Some(tail), None),
             (1, None) if mixed_to_face_control.is_some() => (None, None),
             (word, tail)
                 if admits_opaque_word
-                    && (!word_form.typed_two_sided()
-                        || typed_last_word.and_then(|at| View::u32_le_at(bytes, at))
-                            == Some(word)) =>
+                    && (!word_form.two_sided()
+                        || last_word.and_then(|at| View::u32_le_at(bytes, at)) == Some(word)) =>
             {
                 (tail, Some(opaque_word(target_option_offset)?))
             }
@@ -1283,8 +1290,6 @@ fn exact_current_extrude_prologue_with(
             .then_some(DesignExtrudeExtent::SymmetricDistance)
         })
         .or_else(|| {
-            // Dual distance lanes sharing one per-side distance: each side
-            // travels it, as for the settled symmetric Revolve form.
             (direction_face_extend_values == [3, 2] && side_extent_discriminators == [1, 1])
                 .then_some(DesignExtrudeExtent::SymmetricDistance)
         })?;
@@ -1367,7 +1372,7 @@ fn tapered_through_all_tail(
     })
 }
 
-pub(crate) fn assumes_tapered_through_all(prologue: DesignExtrudePrologue) -> bool {
+pub(crate) fn is_tapered_through_all(prologue: DesignExtrudePrologue) -> bool {
     matches!(
         prologue,
         DesignExtrudePrologue::ReferenceAware {
@@ -1384,22 +1389,11 @@ pub(crate) fn assumes_tapered_through_all(prologue: DesignExtrudePrologue) -> bo
     )
 }
 
-/// The target option, and the word that ends the distance tail, of a two-sided
-/// distance Extrude with face-extend option `2` in a typed-reference scope.
-const TYPED_TWO_SIDED_WORD: u32 = 2;
+const TWO_SIDED_WORD: u32 = 2;
 
-/// The places of the word that ends the distance tail of a typed-reference
-/// scope, after its first-side extent: with an absent and with a present
-/// side-two taper slot.
-const TYPED_LAST_WORDS: [usize; 2] = [
-    side_controls::SECOND_FIELDS_END + 2,
-    side_controls::SECOND_FIELDS_END + crate::bytes::TYPED_LOCAL_REFERENCE_LEN + 1,
-];
+const TYPED_LAST_WORDS: [usize; 2] =
+    side_controls::last_words(cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN);
 
-/// The fields after the second-side value of a two-sided or symmetric
-/// distance first side: the prefix and the control word of the second side,
-/// the nullable side-two taper slot, one zero byte, and the measurement word.
-/// A typed scope stores the taper slot as a typed reference.
 fn extrude_distance_tail(
     bytes: &[u8],
     typed: bool,
@@ -1429,8 +1423,6 @@ fn extrude_distance_tail(
     })
 }
 
-/// The offset of the word that ends the distance tail of
-/// `extrude_distance_tail`, before the scope reference count.
 fn measurement_word_offset(
     bytes: &[u8],
     typed: bool,
@@ -1444,8 +1436,8 @@ fn measurement_word_offset(
         1 => {
             let (record_index, width) = if typed {
                 (
-                    crate::bytes::typed_local_reference_target(bytes, at)?,
-                    crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
+                    cadmpeg_f3d_native::bytes::typed_local_reference_target(bytes, at)?,
+                    cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN,
                 )
             } else {
                 (marked_record_reference(bytes, at)?, 11)
@@ -1464,13 +1456,11 @@ fn measurement_word_offset(
     (word.checked_add(4)? <= reference_count_at).then_some(word)
 }
 
-/// The trailing reference of a two-face-target frame.
 #[derive(Clone, Copy)]
 struct TrailingReference {
     count: usize,
     reference: usize,
     padding: usize,
-    /// Whether the reference names a member of the scope.
     member: bool,
 }
 
@@ -1540,8 +1530,6 @@ fn exact_shifted_reference_aware_extrude_prologue(
         .flatten()
 }
 
-/// Whether the span from the first side extent to the trailing GUID holds the
-/// fixed words and the member references of a two-face-target frame.
 fn two_face_tail_holds(
     bytes: &[u8],
     start: usize,
@@ -1598,8 +1586,6 @@ fn two_face_tail_holds(
     })
 }
 
-/// Whether the span from the first side extent to the trailing GUID holds the
-/// fixed words and the member references of the symmetric class-323 frame.
 fn symmetric_through_all_tail_holds(
     bytes: &[u8],
     start: usize,
@@ -1660,13 +1646,9 @@ pub(crate) fn exact_extrude_extent(
     }
 }
 
-/// Which field gives the first-side extent of a one-sided or symmetric shifted
-/// legacy prologue.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LaneSource {
-    /// The scope reference count, which the reference slots do not contradict.
     ReferenceCount,
-    /// The reference slots, which contradict the scope reference count.
     Slots,
 }
 
@@ -1685,9 +1667,6 @@ fn exact_legacy_shifted_extrude_prologue(
     )
 }
 
-/// The shifted legacy prologue whose first-side extent follows its reference
-/// slots at another offset than its reference count selects. The readers of the
-/// current layout take the forms that they admit first.
 fn exact_slot_lane_extrude_prologue(
     bytes: &[u8],
     start: usize,
@@ -1703,8 +1682,6 @@ fn exact_slot_lane_extrude_prologue(
     )
 }
 
-/// Whether the seventh slot, which ends at `end`, names the target group that
-/// the reference ordinal of a shape target at `end` also names.
 fn states_shape_target(bytes: &[u8], end: usize, members: &[u32]) -> Option<bool> {
     let group = marked_record_reference(bytes, end.checked_sub(11)?)?;
     let ordinal = View::u32_le_at(bytes, end)?;
@@ -1716,10 +1693,6 @@ fn states_shape_target(bytes: &[u8], end: usize, members: &[u32]) -> Option<bool
     Some(members.get(ordinal) == Some(&group) && View::u32_le_at(bytes, extent)? == 2)
 }
 
-/// The side extents that `source` gives for a one-sided or symmetric shifted
-/// prologue. `None` when the reference slots contradict the reference count for
-/// [`LaneSource::ReferenceCount`], and when they do not for
-/// [`LaneSource::Slots`].
 fn shifted_lane(
     bytes: &[u8],
     shifted: &Shifted,
@@ -1782,8 +1755,6 @@ fn legacy_shifted_extrude_prologue(
     shifted.complete(fields, side_extents, codes)
 }
 
-/// The side extents of a two-sided shifted prologue, in the tail whose
-/// references and padding `bytes` hold.
 fn two_sided_shifted_extents(
     bytes: &[u8],
     shifted: &Shifted,
@@ -1853,6 +1824,3 @@ fn exact_class_338_two_sided_distance_extrude_prologue(
         .then(|| layout.read(bytes, start))
         .flatten()
 }
-
-#[cfg(test)]
-mod tests;

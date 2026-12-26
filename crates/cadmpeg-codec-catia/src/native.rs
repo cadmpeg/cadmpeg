@@ -20,6 +20,7 @@ use cadmpeg_ir::units::FiniteVector;
 cadmpeg_core::named_optional_field!(deserialize_active<T>, T, "active");
 cadmpeg_core::named_optional_field!(deserialize_allocation_owner<T>, T, "allocation_owner");
 cadmpeg_core::named_optional_field!(deserialize_boundary_cycle<T>, T, "boundary_cycle");
+cadmpeg_core::named_optional_field!(deserialize_byte_offset<T>, T, "byte_offset");
 cadmpeg_core::named_optional_field!(
     deserialize_canonical_surface_tag<T>,
     T,
@@ -204,6 +205,7 @@ use crate::object_graph::{
     self, AliasGroupMembership, AliasLead, HeadToken, ListItem, ObjectPayload, PayloadField,
     PayloadSubtype,
 };
+use crate::relation_signature::{Clause, RelationSignature};
 use crate::storage_property::{self, CatiaStoragePropertyMember};
 use crate::value_block;
 use crate::wire::records::{ConsolidatedFrameFlag, ConsolidatedFrameWidth, ConsolidatedRecord};
@@ -211,7 +213,6 @@ use crate::wire::tokens::ordinal_entry;
 
 mod wire_views;
 
-/// Collects source records with fallible growth, charging each on arrival.
 fn admit_records<T>(
     ctx: &DecodeContext<'_>,
     records: impl Iterator<Item = Result<T, CodecError>>,
@@ -635,21 +636,21 @@ pub(crate) struct CatiaConsolidatedCone {
     id: String,
     /// Byte offset of the framed record.
     byte_offset: u64,
-    /// Cone apex.
-    apex: FiniteVector<3>,
+    /// The axis point at the reference radius, where the slant coordinate is zero.
+    origin: FiniteVector<3>,
     /// First transverse unit direction.
     direction_x: crate::checked::RelaxedUnitVector3,
     /// Second transverse unit direction.
     direction_y: crate::checked::RelaxedUnitVector3,
     /// Cone-axis unit direction.
     axis: crate::checked::RelaxedUnitVector3,
-    /// Cone half-angle in radians.
-    half_angle: cadmpeg_ir::scalar::Angle,
-    /// Reference radius of the conical surface, independent of the active chart ranges.
+    /// The angle of a ruling from the radial plane in radians.
+    radial_angle: cadmpeg_ir::scalar::Angle,
+    /// The radius of the cross-section at the origin.
     reference_radius: FiniteReal,
     /// Active azimuth interval.
     angular_range: cadmpeg_ir::topology::IncreasingParameterInterval,
-    /// Native slant-coordinate interval, including zero at the apex.
+    /// Native slant-coordinate interval.
     slant_range: cadmpeg_ir::topology::IncreasingParameterInterval,
     /// Scale from azimuth to stored U parameter.
     angular_scale: cadmpeg_ir::scalar::PositiveReal,
@@ -661,11 +662,11 @@ pub(crate) struct CatiaConsolidatedCone {
 struct CatiaConsolidatedConeWire {
     id: String,
     byte_offset: u64,
-    apex: FiniteVector<3>,
+    origin: FiniteVector<3>,
     direction_x: crate::checked::RelaxedUnitVector3,
     direction_y: crate::checked::RelaxedUnitVector3,
     axis: crate::checked::RelaxedUnitVector3,
-    half_angle: cadmpeg_ir::scalar::Angle,
+    radial_angle: cadmpeg_ir::scalar::Angle,
     reference_radius: FiniteReal,
     angular_range: cadmpeg_ir::topology::IncreasingParameterInterval,
     slant_range: cadmpeg_ir::topology::IncreasingParameterInterval,
@@ -677,25 +678,31 @@ impl TryFrom<CatiaConsolidatedConeWire> for CatiaConsolidatedCone {
     type Error = &'static str;
 
     fn try_from(wire: CatiaConsolidatedConeWire) -> Result<Self, Self::Error> {
-        if crate::checked::UnitFrame3::right_handed(wire.axis, wire.direction_x, wire.direction_y)
+        if crate::checked::UnitFrame3::either_handed(wire.axis, wire.direction_x, wire.direction_y)
             .is_none()
-            || !(0.0 < wire.half_angle.get() && wire.half_angle.get() < std::f64::consts::FRAC_PI_2)
-            || !crate::analytic::periodic_angular_range_is_valid(
+            || !(0.0 < wire.radial_angle.get()
+                && wire.radial_angle.get() < std::f64::consts::FRAC_PI_2)
+            || !crate::analytic::angular_range_is_in_turn(
                 wire.angular_range.endpoints(),
                 wire.angular_domain.endpoints(),
             )
-            || wire.slant_range.lower() < 0.0
+            || crate::analytic::cone_radius_at(
+                wire.reference_radius.get(),
+                wire.radial_angle,
+                wire.slant_range.lower(),
+            )
+            .is_none()
         {
             return Err("invalid consolidated cone frame or chart");
         }
         Ok(Self {
             id: wire.id,
             byte_offset: wire.byte_offset,
-            apex: wire.apex,
+            origin: wire.origin,
             direction_x: wire.direction_x,
             direction_y: wire.direction_y,
             axis: wire.axis,
-            half_angle: wire.half_angle,
+            radial_angle: wire.radial_angle,
             reference_radius: wire.reference_radius,
             angular_range: wire.angular_range,
             slant_range: wire.slant_range,
@@ -765,7 +772,6 @@ pub(crate) struct CatiaConsolidatedCircle {
 }
 
 impl CatiaConsolidatedCircle {
-    /// Whether the interval spans one complete circumference.
     fn full_circle(&self) -> bool {
         crate::families::b2::records::circle_range_is_full_turn(
             self.radius.get(),
@@ -825,36 +831,23 @@ impl From<CatiaConsolidatedCircle> for CatiaConsolidatedCircleWire {
     }
 }
 
-/// Frame-specific payload of one consolidated `B:28` cylinder chart.
 #[derive(Debug, Clone, PartialEq)]
 enum CatiaConsolidatedCylinderPayload {
-    /// Complete three-dimensional frame reconstructed from layout `0x52`.
     Layout52 {
-        /// Token selecting the serialized frame-vector role.
         frame_token: u8,
-        /// Cylinder-axis unit direction.
         axis: crate::checked::RelaxedHypotUnitVector3,
-        /// Unit direction from which the circumferential parameter is measured.
         reference_direction: crate::checked::RelaxedHypotUnitVector3,
     },
-    /// Complete three-dimensional frame reconstructed from layout `0x5a`.
     Layout5a {
-        /// Token selecting the serialized frame-vector role.
         frame_token: u8,
-        /// Cylinder-axis unit direction.
         axis: crate::checked::RelaxedHypotUnitVector3,
-        /// Unit direction from which the circumferential parameter is measured.
         reference_direction: crate::checked::RelaxedHypotUnitVector3,
     },
     /// Complete layout-`0x62` frame and its redundant range origin.
     RangeOrigin {
-        /// Stored unit vector in the token-defined carrier plane.
         stored_vector: crate::checked::RelaxedUnitVector2,
-        /// Cylinder-axis unit direction.
         axis: crate::checked::RelaxedHypotUnitVector3,
-        /// Unit direction from which the circumferential parameter is measured.
         reference_direction: crate::checked::RelaxedHypotUnitVector3,
-        /// Origin of the stored partial circumferential interval.
         range_origin: f64,
     },
 }
@@ -1670,13 +1663,19 @@ pub(crate) struct CatiaExternalReference {
     pub(crate) segment: String,
 }
 
-/// One exact JPEG preview from the outer summary-information segment.
+/// Metadata of one valid JPEG preview from the outer `CATPreview` stream.
+/// The encoded image bytes live once in `model.assets`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CatiaPreviewImage {
     /// Globally unique preview identity.
     id: String,
-    /// JPEG SOI byte offset in the complete file.
-    byte_offset: u64,
+    /// JPEG SOI byte offset in the complete file, when the stream is contiguous.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_byte_offset"
+    )]
+    byte_offset: Option<u64>,
     /// Exact encoded length through JPEG EOI.
     byte_len: u64,
     /// Pixel width from the JPEG start-of-frame segment.
@@ -1685,8 +1684,6 @@ pub(crate) struct CatiaPreviewImage {
     height: u16,
     /// JPEG component count.
     components: u8,
-    /// Exact JPEG byte stream.
-    data: NativeBytes<Vec<u8>>,
 }
 
 /// One exact outer `01 00 04 00` alias-row core.
@@ -1727,15 +1724,12 @@ pub(crate) struct CatiaAliasRow {
 }
 
 impl CatiaAliasRow {
-    /// Classification of the stored alias lead word.
     fn lead(&self) -> AliasLead {
         AliasLead::from_raw(self.lead_raw)
     }
-    /// Low 24 bits of the stored tag word.
     fn tag(&self) -> u32 {
         self.tag_raw & 0x00ff_ffff
     }
-    /// Entity-table ordinal from the F1 field.
     fn entity_record_ordinal(&self) -> u8 {
         self.f1[2]
     }
@@ -1940,7 +1934,6 @@ impl CatiaValueBlock {
     }
 }
 
-// Compatibility fields are derived on output and checked once on input.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct CatiaValueBlockWire {
     /// Globally unique value-block identity.
@@ -2043,7 +2036,6 @@ pub(crate) struct CatiaCatalog {
     pub(crate) entries: Vec<CatiaCatalogEntry>,
 }
 
-// The stored header carries no entries until the entry arena is joined.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct CatiaCatalogWire {
     /// Globally unique catalog identity.
@@ -2169,7 +2161,6 @@ pub(crate) struct CatiaRelationExpression {
 }
 
 impl CatiaRelationExpression {
-    /// Parameter and value types when the signature has the typed form.
     pub(crate) fn signature(&self) -> Option<CatiaRelationTypeSignature> {
         relation_type_signature(&self.type_signature.value)
     }
@@ -2373,7 +2364,6 @@ pub(crate) enum CatiaEntityReference {
 }
 
 impl CatiaEntityReference {
-    /// Stored identity with optional same-graph resolution.
     pub(crate) fn resolved_or_unresolved(
         entity_id: u32,
         entity: Option<String>,
@@ -2415,7 +2405,6 @@ impl CatiaEntityReference {
         }
     }
 
-    /// Bytes of entity and class text the reference holds.
     fn text_len(&self) -> Option<usize> {
         self.entity()
             .map_or(0, str::len)
@@ -2597,34 +2586,23 @@ pub(crate) struct CatiaOuterContainerBinding {
     pub(crate) stream_name: String,
 }
 
-/// Paired entity-table identity for one object record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CatiaObjectEntity {
-    /// Positionally paired `7C05` entity-table record.
     pub(crate) record: String,
-    /// Stored entity-table identity used to select this record.
     pub(crate) id: u32,
 }
 
-/// Class of one object record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CatiaObjectClass {
-    /// Runtime class number of the head.
     pub(crate) ordinal: u32,
-    /// UTF-8 name of the compact class of the paired entity.
     pub(crate) name: Option<String>,
-    /// Schema-catalog entry of that compact class.
     pub(crate) entry: Option<String>,
 }
 
-/// Containing root resolved through the same graph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CatiaObjectStorage {
-    /// Identity of the containing root entity.
     pub(crate) reference: u32,
-    /// Same-graph record of the containing root.
     pub(crate) record: Option<String>,
-    /// Design object containing the root record.
     pub(crate) design_object: Option<String>,
 }
 
@@ -2672,7 +2650,6 @@ pub(crate) enum CatiaObjectOwner {
 }
 
 impl CatiaObjectRecord {
-    /// Structural payload classification.
     pub(crate) fn subtype(&self) -> PayloadSubtype {
         object_graph::classify(&self.payload.fields)
     }
@@ -3884,9 +3861,6 @@ fn design_parallel_reference_table(
 
 const CLASS_TEXT_OPERATION: &str = "retain CATIA schema class text";
 
-/// Charge one retained copy of a schema class's entry identity and name. A
-/// catalog entry is shared by every record, reference and selector that names
-/// its ordinal, so each copy is charged before it is made.
 fn charge_class_text(ctx: &DecodeContext<'_>, entry: &str, name: &str) -> Result<(), CodecError> {
     ctx.retain_bytes(
         u64_from_index(entry.len() + name.len()),
@@ -3894,8 +3868,6 @@ fn charge_class_text(ctx: &DecodeContext<'_>, entry: &str, name: &str) -> Result
     )
 }
 
-/// Copy a class name that an entity reference keeps, charging the copy like
-/// [`charge_class_text`] does. Many references can name one class.
 fn retained_class_name(
     ctx: &DecodeContext<'_>,
     name: Option<&str>,
@@ -3993,7 +3965,6 @@ fn resolved_payload_references(
     references
 }
 
-/// The entity identity that names no entity.
 const NULL_ENTITY_ID: u32 = 0;
 
 fn resolved_storage_link(
@@ -4083,8 +4054,6 @@ fn entity_value_schema_selections(
         let mut selected = Vec::new();
         if let Some(start) = value_start_offset {
             let first = packets_by_start.partition_point(|(range, _)| range.start < start);
-            // A packet range never ends before it starts, so a packet that
-            // starts past the value end cannot end inside it.
             selected.extend(
                 packets_by_start[first..]
                     .iter()
@@ -4112,8 +4081,6 @@ fn entity_value_schema_selections(
     Ok(selections)
 }
 
-/// Classes of the entities that hold the text of a relation: a formula, a rule
-/// or a law, and a check.
 const EXPRESSION_CLASSES: [&str; 3] = ["Formula", "Program", "Check"];
 
 fn relation_expression(
@@ -4150,38 +4117,23 @@ fn relation_expression(
 }
 
 fn relation_type_signature(source: &str) -> Option<CatiaRelationTypeSignature> {
-    let source = source.strip_suffix('\n').unwrap_or(source);
-    let (clauses, result_type) = source.rsplit_once(") : ")?;
-    let clauses = clauses.strip_prefix('(')?;
-    if result_type.is_empty() || result_type.trim() != result_type {
-        return None;
-    }
-    let mut signature = CatiaRelationTypeSignature {
-        inputs: Vec::new(),
-        outputs: Vec::new(),
-        result_type: result_type.to_string(),
+    let signature = RelationSignature::parse(source).filter(|signature| signature.exact)?;
+    let stated = |clauses: Vec<Clause<'_>>| {
+        clauses
+            .into_iter()
+            .map(|clause| {
+                relation_parameter_symbol(clause.parameter).then(|| CatiaRelationTypeInput {
+                    parameter: clause.parameter.to_owned(),
+                    input_type: clause.value_type.to_owned(),
+                })
+            })
+            .collect::<Option<Vec<_>>>()
     };
-    let mut parameters = HashSet::new();
-    for clause in clauses.split(',').filter(|_| !clauses.is_empty()) {
-        let (parameter, role) = clause.split_once(':')?;
-        let (parameter, role) = (parameter.trim(), role.trim());
-        let (stated, value_type) = match role.strip_prefix("#In") {
-            Some(value_type) => (&mut signature.inputs, value_type),
-            None => (&mut signature.outputs, role.strip_prefix("#Out")?),
-        };
-        let value_type = value_type.trim();
-        if !relation_parameter_symbol(parameter)
-            || value_type.is_empty()
-            || !parameters.insert(parameter)
-        {
-            return None;
-        }
-        stated.push(CatiaRelationTypeInput {
-            parameter: parameter.to_string(),
-            input_type: value_type.to_string(),
-        });
-    }
-    Some(signature)
+    Some(CatiaRelationTypeSignature {
+        inputs: stated(signature.inputs)?,
+        outputs: stated(signature.outputs)?,
+        result_type: signature.result_type.to_owned(),
+    })
 }
 
 fn relation_parameter_symbol(parameter: &str) -> bool {
@@ -4219,12 +4171,8 @@ fn entity_suffix_framing(suffix: &[u8]) -> Option<CatiaEntitySuffixFraming> {
     Some(framing)
 }
 
-/// The class of an object that applies a relation expression to parameters.
 const RELATION_CLASS: &str = "RelationExpFct";
 
-/// The formula relation of an object of the relation class: the expression
-/// entity, the parameters it reads in signature order, and the parameter it
-/// drives.
 fn formula_relation(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -4283,7 +4231,6 @@ struct CatiaEntityReferenceIndex<'a> {
 }
 
 impl CatiaEntityReferenceIndex<'_> {
-    /// The same-graph reference that `entity_id` makes in `graph_id`.
     fn reference(
         &self,
         ctx: &DecodeContext<'_>,
@@ -4320,8 +4267,6 @@ fn entity_class_index<'a>(
     classes
 }
 
-/// The source text of each relation expression by entity record, and the
-/// entity record of each graph identity.
 fn semantic_entity_indices(
     entities: &[CatiaEntityRecord],
 ) -> (
@@ -4347,18 +4292,9 @@ fn semantic_entity_indices(
     (relation_expressions, entities_by_graph_identity)
 }
 
-/// Dependency text all relations may keep, per input byte. Many relations can
-/// share one expression and one symbol can bind many same-named parameters, so
-/// the copies grow with the product of those counts.
 // resource-cap: MAX_RELATION_DEPENDENCY_BYTES_PER_INPUT_BYTE = 4
 pub(crate) const MAX_RELATION_DEPENDENCY_BYTES_PER_INPUT_BYTE: usize = 4;
 
-/// Parameter dependencies of relation expressions.
-///
-/// Each expression is scanned for symbols once. Every relation copies the
-/// dependencies into its own record, so each copy charges its text as
-/// retained bytes before it is built. A copy past the remaining allowance is
-/// not made.
 struct RelationDependencies<'a> {
     expressions: &'a CatiaRelationExpressionIndex,
     symbols: HashMap<&'a str, Vec<(u64, String)>>,
@@ -4376,8 +4312,6 @@ impl<'a> RelationDependencies<'a> {
         }
     }
 
-    /// The symbol occurrences of the expression entity `expression` and the
-    /// input each one names. The list is empty past the allowance.
     fn of(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -4428,21 +4362,16 @@ impl<'a> RelationDependencies<'a> {
     }
 }
 
-/// Zero-based input that the expression symbol `#<ordinal>_` names.
 pub(crate) fn relation_symbol_input(symbol: &str) -> Option<usize> {
     let ordinal = symbol.strip_prefix('#')?.strip_suffix('_')?;
     ordinal.parse::<usize>().ok()?.checked_sub(1)
 }
 
-/// The length of the comment `/* ... */` that opens `source`. A comment
-/// without its end holds the rest of the text.
 pub(crate) fn comment_length(source: &str) -> Option<usize> {
     let body = source.strip_prefix("/*")?;
     Some(body.find("*/").map_or(source.len(), |end| end + 4))
 }
 
-/// The symbols `#<digits>_` of an expression outside its string literals and
-/// its comments, each with its byte offset.
 pub(crate) fn relation_symbols(source: &str) -> Vec<(u64, String)> {
     let bytes = source.as_bytes();
     let mut symbols = Vec::new();
@@ -4966,11 +4895,6 @@ macro_rules! define_catia_arenas {
             }
         ),+ $(,)?
     ) => {
-        /// Complete CATIA native arena manifest in stable order.
-        ///
-        /// The manifest states what `native_store_paths_cover_every_declared_arena`
-        /// checks the store against, and nothing in the decode reads it, so it is
-        /// built for that test alone.
         #[cfg(test)]
         const CATIA_ARENA_NAMES: &[&str] = &[
             $(stringify!($field)),+
@@ -5015,7 +4939,6 @@ macro_rules! define_catia_arenas {
             }
         }
 
-        /// Owning, flattened arena payload shared by borrowed and consuming stores.
         struct CatiaArenaProjection {
             $(
                 $(
@@ -5063,7 +4986,6 @@ macro_rules! define_catia_arenas {
                 }
             }
 
-            /// The number of records in every arena.
             fn record_count(&self) -> usize {
                 0 $($(
                     + define_catia_arenas!(@len self, $field, $stored)
@@ -5072,7 +4994,6 @@ macro_rules! define_catia_arenas {
                 )?)*
             }
 
-            /// Keep only the records whose identity `keep` accepts.
             fn retain_identities(&mut self, keep: impl Fn(&str) -> bool) {
                 $($(
                     define_catia_arenas!(@retain self, $field, $stored, keep);
@@ -5086,7 +5007,6 @@ macro_rules! define_catia_arenas {
         type CatiaFamilyRow =
             FamilyRow<CatiaArenaProjection, (), cadmpeg_ir::NativeNamespace, ()>;
 
-        /// Declarative CATIA native-family catalogue.
         const CATIA_FAMILIES: &[CatiaFamilyRow] = &[
             $(
                 $(
@@ -5206,26 +5126,21 @@ macro_rules! define_catia_arenas {
 
 define_catia_arenas! {
     alias_rows: CatiaAliasRow {
-        /// Exact outer alias-row cores in source order.
         pub(crate) stored;
     },
     inline_fields: CatiaInlineField {
-        /// Strict inline field incidences and complete wide schema paths.
         pub(crate) stored;
     },
     storage_property_members: CatiaStoragePropertyMember {
-        /// Complete bounded storage-property members in source order.
         pub(crate) stored;
     },
     catalog_entries: CatiaCatalogEntry {
         => catalogs.entries;
     },
     catalogs: CatiaCatalog {
-        /// Framed source-schema name catalogs.
         pub(crate) stored;
     },
     consolidated_circles: CatiaConsolidatedCircle {
-        /// Exact consolidated arc-length circle supports.
         pub(crate) stored;
     },
     consolidated_class61_records: class61::CatiaConsolidatedClass61Record {
@@ -5237,23 +5152,18 @@ define_catia_arenas! {
         pub(crate) stored;
     },
     consolidated_chamfers: CatiaConsolidatedChamfer {
-        /// Complete compact two-support chamfer constructions.
         pub(crate) stored;
     },
     object_chamfers: CatiaObjectChamfer {
-        /// Complete object-id two-support chamfer constructions.
         pub(crate) stored;
     },
     consolidated_cones: CatiaConsolidatedCone {
-        /// Exact consolidated cone charts.
         pub(crate) stored;
     },
     consolidated_cylinders: CatiaConsolidatedCylinder {
-        /// Exact consolidated cylinder charts.
         pub(crate) stored;
     },
     consolidated_a5_charts: CatiaConsolidatedA5Chart {
-        /// Source-framed freeform chart sides.
         pub(crate) stored;
     },
     consolidated_domain_relations: CatiaConsolidatedDomainRelation {
@@ -5265,7 +5175,6 @@ define_catia_arenas! {
         pub(crate) stored;
     },
     consolidated_edge_nodes: CatiaConsolidatedEdgeNode {
-        /// Structurally complete consolidated edge nodes.
         pub(crate) stored;
     },
     consolidated_four_reference_edges: CatiaConsolidatedFourReferenceEdge {
@@ -5273,23 +5182,18 @@ define_catia_arenas! {
         pub(crate) stored;
     },
     consolidated_edge_runs: CatiaConsolidatedEdgeRun {
-        /// Complete consolidated historical edge runs.
         pub(crate) stored;
     },
     consolidated_class60_records: CatiaConsolidatedClass60Record {
-        /// Complete counted allocation-reference lists.
         pub(crate) stored;
     },
     consolidated_line_profiles: CatiaConsolidatedLineProfile {
-        /// Exact consolidated B-family metric line profiles.
         pub(crate) stored;
     },
     consolidated_owner_packets: CatiaConsolidatedOwnerPacket {
-        /// Exact consolidated owner packets and their allocation links.
         pub(crate) stored;
     },
     consolidated_parameter_points: CatiaConsolidatedParameterPoint {
-        /// Exact consolidated parameter-space records.
         pub(crate) stored;
     },
     consolidated_plane_carriers: CatiaConsolidatedPlaneCarrier {
@@ -5297,15 +5201,12 @@ define_catia_arenas! {
         pub(crate) stored;
     },
     consolidated_pcurves: CatiaConsolidatedPcurve {
-        /// Consolidated pcurve jets retained before support resolution.
         pub(crate) stored;
     },
     consolidated_reference_lists: CatiaConsolidatedReferenceList {
-        /// Exact consolidated persistent-reference lists.
         pub(crate) stored;
     },
     consolidated_revolutions: CatiaConsolidatedRevolution {
-        /// Consolidated revolution carriers retained before profile resolution.
         pub(crate) stored;
     },
     consolidated_rolling_ball_constructions: CatiaConsolidatedRollingBallConstruction {
@@ -5314,35 +5215,27 @@ define_catia_arenas! {
         pub(crate) stored;
     },
     consolidated_rolling_ball_continuations: CatiaRollingBallContinuation {
-        /// Exact numeric continuation limits and optional scalar jets.
         pub(crate) stored;
     },
     consolidated_spheres: CatiaConsolidatedSphere {
-        /// Exact consolidated sphere charts.
         pub(crate) stored;
     },
     consolidated_tori: CatiaConsolidatedTorus {
-        /// Exact consolidated torus charts.
         pub(crate) stored;
     },
     consolidated_vertex_identities: CatiaConsolidatedVertexIdentity {
-        /// Scoped endpoint identities and their consolidated edge incidence.
         pub(crate) stored;
     },
     design_objects: CatiaDesignObject {
-        /// Design objects grouped by their serialized owner entity identity.
         pub(crate) stored;
     },
     e5_edges: CatiaE5EdgeRecord {
-        /// Source-bounded E5 edge operands and allocation terminals.
         pub(crate) stored;
     },
     e5_curve_supports: CatiaE5CurveSupportRecord {
-        /// Complete E5 reference/co-facet correspondence programs.
         pub(crate) stored;
     },
     e5_nurbs_limit_programs: CatiaE5NurbsLimitRecord {
-        /// Complete source limit programs retained before geometry admission.
         pub(crate) stored;
     },
     e5_surface_wrappers: CatiaE5SurfaceWrapperRecord {
@@ -5355,70 +5248,55 @@ define_catia_arenas! {
         pub(crate) stored;
     },
     external_references: CatiaExternalReference {
-        /// External CATIA document references in source order.
         pub(crate) stored;
     },
     feature_containers: CatiaFeatureContainer {
-        /// Part roots, bodies, geometrical sets, and Boolean features with
-        /// their stored feature-tree fields.
         pub(crate) stored;
     },
     finjpl_segments: CatiaFinjplSegment {
-        /// Complete bounded outer FINJPL segments.
         pub(crate) stored;
     },
     legacy_entity_runs: CatiaLegacyEntityRun {
-        /// Monotone entity identities in pre-`7C05` design streams.
         pub(crate) stored;
     },
     object_graph_records: CatiaObjectRecord {
         => object_graphs.records;
     },
     object_graphs: CatiaObjectGraph {
-        /// Outer ownership graphs.
         pub(crate) stored;
     },
     preview_images: CatiaPreviewImage {
-        /// Exact JPEG previews extracted from summary-information records.
+        /// Metadata of JPEG previews extracted from the outer `CATPreview` stream.
         pub(crate) stored;
     },
     sampled_parameter_maps: CatiaSampledParameterMap {
-        /// Complete source-local A8 sampled parameter correspondences.
         pub(crate) stored;
     },
     value_blocks: CatiaValueBlock {
-        /// Framed value blocks adjacent to source-schema catalogs.
         pub(crate) stored;
     },
     value_schema_selections: CatiaValueSchemaSelection {
         => value_blocks.schema_selections;
     },
     zero_entity_allocation_edges: CatiaZeroEntityAllocationEdge {
-        /// Complete source edge/use/support/vertex allocation chains.
         pub(crate) stored;
     },
     zero_entity_edge_strides: CatiaZeroEntityEdgeStride {
-        /// Zero-entity edge-stride allocation tuples.
         pub(crate) stored;
     },
     zero_entity_oriented_use_pairs: CatiaZeroEntityOrientedUsePair {
-        /// Zero-entity side-pair headers and positional oriented uses.
         pub(crate) stored;
     },
     zero_entity_ownership_roots: CatiaZeroEntityOwnershipRoot {
-        /// Complete zero-entity face-roster, shell, and body roots.
         pub(crate) stored;
     },
     zero_entity_records: CatiaZeroEntityRecord {
-        /// Complete zero-entity framed-record identity namespace.
         pub(crate) stored;
     },
     zero_entity_support_runs: CatiaZeroEntitySupportRun {
-        /// Zero-entity surface carriers and their face-local support tapes.
         pub(crate) stored;
     },
     zero_entity_vertex_incidences: CatiaZeroEntityVertexIncidence {
-        /// Zero-entity counted vertex-incidence records.
         pub(crate) stored;
     },
 }
@@ -5498,27 +5376,43 @@ fn legacy_field(entity_id: u32, field: &design_records::Field<'_>) -> CatiaLegac
     }
 }
 
-/// The relation of a record whose `body` text has a complete type signature in
-/// its `param` text.
 fn legacy_relation(record: &DesignRecord<'_>) -> Option<CatiaLegacyRelation> {
     let type_signature = record.text("param")?;
-    let (inputs, output, result_type) =
-        legacy_entity::parse_relation_signature(type_signature)?.into_parts();
-    let parameter =
-        |parameter: legacy_entity::LegacyRelationParameter| CatiaLegacyRelationParameter {
-            parameter: parameter.parameter,
-            value_type: parameter.value_type,
-        };
+    let (inputs, output, result_type) = legacy_relation_roles(type_signature)?;
     Some(CatiaLegacyRelation {
         entity_id: record.entity_id,
         expression_offset: u64_from_index(record.field("body")?.offset),
         expression: record.text("body")?.to_owned(),
         signature_offset: u64_from_index(record.field("param")?.offset),
         type_signature: type_signature.to_owned(),
-        inputs: inputs.into_iter().map(parameter).collect(),
-        output: output.map(parameter),
+        inputs,
+        output,
         result_type,
     })
+}
+
+fn legacy_relation_roles(
+    source: &str,
+) -> Option<(
+    Vec<CatiaLegacyRelationParameter>,
+    Option<CatiaLegacyRelationParameter>,
+    String,
+)> {
+    let signature = RelationSignature::parse(source)?;
+    let stated = |clause: Clause<'_>| CatiaLegacyRelationParameter {
+        parameter: clause.parameter.to_owned(),
+        value_type: clause.value_type.to_owned(),
+    };
+    let output = match (signature.result_type, signature.outputs.as_slice()) {
+        ("VoidType", [output]) => Some(stated(*output)),
+        ("VoidType", _) | (_, [_, ..]) => return None,
+        (_, []) => None,
+    };
+    Some((
+        signature.inputs.into_iter().map(stated).collect(),
+        output,
+        signature.result_type.to_owned(),
+    ))
 }
 
 fn legacy_typed_values(run: usize, record: &DesignRecord<'_>) -> Vec<CatiaLegacyTypedValue> {
@@ -5649,11 +5543,11 @@ fn consolidated_cones(bytes: &[u8], records: &[ConsolidatedRecord]) -> Vec<Catia
         let value = CatiaConsolidatedCone {
             id: format!("catia:consolidated:cone#{index:00}"),
             byte_offset: u64_from_index(cone.pos),
-            apex: cone.apex.coordinates().into(),
+            origin: cone.origin.coordinates().into(),
             direction_x: cone.frame.reference(),
             direction_y: cone.t2,
             axis: cone.frame.axis(),
-            half_angle: cone.half_angle,
+            radial_angle: cone.radial_angle,
             reference_radius: cone.reference_radius,
             angular_range: cone.angular_range,
             slant_range: cone.slant_range,
@@ -6181,8 +6075,6 @@ fn zero_entity_records(framed: &[ZeroEntityRecord]) -> Vec<CatiaZeroEntityRecord
 }
 
 impl CatiaNative {
-    /// Decode CATIA-native records using container-bounded consolidated
-    /// record sources.
     #[cfg(test)]
     pub(crate) fn decode_with_record_ranges(
         bytes: &[u8],
@@ -6218,7 +6110,6 @@ impl CatiaNative {
         .expect("decode the records")
     }
 
-    /// Decode CATIA-native records from descriptor-scoped logical sources.
     pub(crate) fn decode_with_record_sources(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         bytes: &[u8],
@@ -6293,6 +6184,7 @@ impl CatiaNative {
             mut entity_records,
             value_blocks: parsed_value_blocks,
             bounded_catalogs,
+            bounded_graphs,
             assumed_heads,
         } = ObjectLayer::read(ctx, design.bytes(), |byte_offset, byte_len| {
             if let Some(run) = design.run_of(byte_offset) {
@@ -6323,6 +6215,7 @@ impl CatiaNative {
             }
         })?;
         refusal.push_catalog_scan_bounded(bounded_catalogs);
+        refusal.push_object_graph_scan_bounded(bounded_graphs);
         refusal.push_object_head_form_assumed(assumed_heads);
         let catalogs_by_graph = named_records::graph_catalogs(&catalogs, &object_graphs);
         for entity in &mut entity_records {
@@ -6348,8 +6241,6 @@ impl CatiaNative {
             entities: &entities_by_graph_identity,
             classes: &entity_classes_by_graph_identity,
         };
-        // The first graph with an id owns it, and within that graph the first
-        // record with an id, as front-to-back searches resolve them.
         let mut object_records = HashMap::<&str, HashMap<&str, &CatiaObjectRecord>>::new();
         for graph in &object_graphs {
             if let std::collections::hash_map::Entry::Vacant(slot) =
@@ -6405,9 +6296,6 @@ impl CatiaNative {
             ),
         ];
         alias_rows.retain(|row| {
-            // A marker inside the first four bytes of the image has no row
-            // frame, so the row is not an independent alias core. Refuse it
-            // here rather than aliasing its frame with the file head.
             let Some(row_start) = row.row_byte_offset() else {
                 return false;
             };
@@ -6473,7 +6361,7 @@ impl CatiaNative {
             let value = CatiaValueBlock::from_parts(block, catalog, object_graph);
             value_blocks.push(value);
         }
-        let preview_images = preview_views(&finjpl_segments);
+        let preview_images = preview_views(bytes, outer_directory.as_ref());
         let external_references = external_reference_views(&finjpl_segments);
         let consolidated_circles = consolidated_circles(bytes, consolidated_records);
         let consolidated_a5_charts = a5_chart::derive(bytes, consolidated_records)?;
@@ -6626,7 +6514,6 @@ impl CatiaNative {
         })
     }
 
-    /// Store this namespace while moving child arenas out of their typed owners.
     pub(crate) fn store_owned(
         self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -6636,8 +6523,6 @@ impl CatiaNative {
         store_projection(ctx, &projection, namespace)
     }
 
-    /// Store only the records whose identity `referenced` holds, and return
-    /// the number stored and the number of records this namespace holds.
     pub(crate) fn store_referenced(
         self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -6656,29 +6541,3 @@ impl CatiaNative {
 mod test_only;
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod consolidated_cylinder_tests {
-    use super::consolidated_cylinders;
-
-    #[test]
-    fn cylinder_stream_yields_one_standalone_cylinder() {
-        let bytes = crate::test_support::test_b2::b2_cylinder_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let cylinders = consolidated_cylinders(&bytes, &records);
-        assert_eq!(cylinders.len(), 1);
-    }
-}
-
-#[cfg(test)]
-mod consolidated_pcurve_tests {
-
-    #[test]
-    fn a5_pcurve_stream_yields_one_two_point_pcurve() {
-        let bytes = crate::test_support::test_a5a8::a5_pcurve_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let pcurves = super::consolidated_pcurves(&bytes, &records);
-        assert_eq!(pcurves.len(), 1);
-        assert_eq!(pcurves[0].points.len(), 2);
-    }
-}

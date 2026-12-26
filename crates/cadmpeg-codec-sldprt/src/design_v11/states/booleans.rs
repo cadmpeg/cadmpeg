@@ -7,36 +7,32 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_ir::design::edit::state_view::StateBodies;
 use cadmpeg_ir::design::evaluation::{Evaluation, EvaluationStatus, StateBase};
-use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::ids::{BodyId, FaceId, ProductDefinitionId};
 use cadmpeg_ir::index::FastBuildHasher;
-use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::topology::{Face, Unstated};
 
 use super::super::ops::UNREAD_BOOLEAN;
 
-/// The states of the active configuration that the settlement reads.
 pub(in crate::design_v11) struct Settled<'a> {
     pub(in crate::design_v11) scope: &'a ProductDefinitionId,
     pub(in crate::design_v11) evaluations: Vec<&'a Evaluation>,
     pub(in crate::design_v11) configuration: Option<&'a ConfigurationId>,
-    /// The position and the bodies of the current state.
     pub(in crate::design_v11) current: (&'a Position, &'a [BodyId]),
+    pub(in crate::design_v11) faces: &'a [Face],
+    pub(in crate::design_v11) alone: HashSet<FeatureId>,
 }
 
-/// The state after one feature.
 struct After<'a> {
     bodies: HashSet<&'a str, FastBuildHasher>,
     evaluation: Option<&'a Evaluation>,
 }
 
-/// States the Boolean of each feature of `features` that `unread` names for
-/// [`UNREAD_BOOLEAN`], that `adds` material, and whose states before and
-/// after it settle it, and drops the entry. The result is the features so
-/// settled.
 pub(in crate::design_v11) fn settle(
     features: &mut [Feature],
     states: &Settled<'_>,
@@ -53,17 +49,17 @@ pub(in crate::design_v11) fn settle(
         if !named || !adds(feature) {
             continue;
         }
-        let Some(own) = after.get(&feature.id) else {
-            continue;
-        };
-        let earlier = features[..index]
-            .iter()
-            .rev()
-            .find(|earlier| !super::stateless(earlier));
-        let Some(before) = earlier.and_then(|earlier| after.get(&earlier.id)) else {
-            continue;
-        };
-        if let Some(boolean) = combination(before, own, &feature.id) {
+        let own = after.get(&feature.id);
+        let earlier = features[..index].iter().rev().find(|earlier| {
+            let curve = matches!(earlier.definition.operation, FeatureOperation::Curve(_));
+            !earlier.is_stateless() && (!curve || after.contains_key(&earlier.id))
+        });
+        let before = earlier.and_then(|earlier| after.get(&earlier.id));
+        let stored = before
+            .zip(own)
+            .and_then(|(before, own)| combination(before, own, &feature.id, states.faces));
+        let alone = states.alone.contains(&feature.id);
+        if let Some(boolean) = stored.or_else(|| alone.then_some(Boolean::NewBody)) {
             settled.push((index, boolean));
         }
     }
@@ -85,9 +81,12 @@ pub(in crate::design_v11) fn settle(
     stated
 }
 
-/// A new body where the feature adds bodies and changes no earlier one; a
-/// join where it adds none.
-fn combination(before: &After<'_>, after: &After<'_>, feature: &FeatureId) -> Option<Boolean> {
+fn combination(
+    before: &After<'_>,
+    after: &After<'_>,
+    feature: &FeatureId,
+    faces: &[Face],
+) -> Option<Boolean> {
     if after.bodies.is_subset(&before.bodies) {
         return Some(Boolean::Apply {
             op: BooleanOp::Join,
@@ -95,13 +94,10 @@ fn combination(before: &After<'_>, after: &After<'_>, feature: &FeatureId) -> Op
         });
     }
     let kept = before.bodies.is_subset(&after.bodies);
-    (kept && unchanged(before, after, feature)).then_some(Boolean::NewBody)
+    (kept && unchanged(before, after, feature, faces)).then_some(Boolean::NewBody)
 }
 
-/// Whether the state `before` differs from the state `after` `feature` only
-/// by records that it does not hold. Its evaluation states the difference
-/// where its base is the state `after`.
-fn unchanged(before: &After<'_>, after: &After<'_>, feature: &FeatureId) -> bool {
+fn unchanged(before: &After<'_>, after: &After<'_>, feature: &FeatureId, faces: &[Face]) -> bool {
     let Some(content) = before
         .evaluation
         .and_then(|evaluation| evaluation.content.as_ref())
@@ -116,10 +112,21 @@ fn unchanged(before: &After<'_>, after: &After<'_>, feature: &FeatureId) -> bool
         StateBase::Empty => false,
     };
     let records = &content.delta.records;
-    based && records.bodies.is_empty() && records.faces.is_empty() && records.edges.is_empty()
+    let current = matches!(content.base, StateBase::Current(_));
+    let restated = |face: &Face| {
+        faces.iter().any(|now| {
+            (&now.id, &now.shell, now.sense, &now.loops)
+                == (&face.id, &face.shell, face.sense, &face.loops)
+        })
+    };
+    based
+        && records.bodies.is_empty()
+        && records.edges.is_empty()
+        && records.loops.is_empty()
+        && records.coedges.is_empty()
+        && (records.faces.is_empty() || (current && records.faces.iter().all(restated)))
 }
 
-/// The bodies of the state after each feature.
 fn states_after<'a>(
     states: &Settled<'a>,
     limits: &ResourceLimits,
@@ -159,6 +166,27 @@ fn states_after<'a>(
         }
     }
     after
+}
+
+pub(in crate::design_v11) fn sole_makers(
+    geometry: &Topology,
+    current: &[BodyId],
+    makers: &HashMap<&FaceId, &FeatureId>,
+) -> HashSet<FeatureId> {
+    let owners = geometry.body_owners();
+    let mut sole = HashMap::<&BodyId, Option<&FeatureId>>::new();
+    for face in &geometry.faces {
+        let body = owners.of_face(face);
+        let Some(body) = body.filter(|body| current.contains(body)) else {
+            continue;
+        };
+        let maker = makers.get(&face.id).copied();
+        let held = sole.entry(body).or_insert(maker);
+        if *held != maker {
+            *held = None;
+        }
+    }
+    sole.into_values().flatten().cloned().collect()
 }
 
 fn feature_of(position: &Position) -> Option<&FeatureId> {

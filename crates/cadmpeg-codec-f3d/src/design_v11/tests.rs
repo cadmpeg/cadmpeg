@@ -17,65 +17,49 @@ use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 
 use crate::design::configurations::{Configuration, ParameterCell};
 use crate::design::parameters::{Driven, Owner, Parameter, Value};
-use crate::records::entity_header::{
-    BaseTypeGuid, DesignFeatureTimeline, DesignTimelineFrame, DesignTimelineItemTail, SegmentType,
-    SegmentTypeData,
+use cadmpeg_f3d_native::records::entity_header::{
+    DesignFeatureTimeline, DesignTimelineItemTail, SegmentType,
 };
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
 };
-use crate::records::identity::{Located, ReferenceRun};
+use cadmpeg_f3d_native::records::identity::Located;
 
 mod history_states;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
+const FLAT_PATTERN: &str = "f3d:FlatPatternAssetSubType/Design1/BulkStream.dat";
 const GROUND: &str = "21E03EC1-0E53-406D-A852-6D088D4D1E95";
-
 pub(super) fn timeline(stream: &str, source_ordinal: u32, items: &[u64]) -> DesignFeatureTimeline {
-    let byte_offset = 100 * u64::from(source_ordinal);
-    DesignFeatureTimeline::try_new(
-        crate::ids::native_design_feature_timeline_id_in_stream(stream, byte_offset),
-        DesignTimelineFrame::test_items(
-            byte_offset,
-            items
-                .iter()
-                .map(|&value| Located { value, offset: 0 })
-                .collect(),
-        ),
-        crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
-        std::num::NonZeroU64::new(1).unwrap(),
+    crate::design::test_support::timeline_with(
+        stream,
+        100 * u64::from(source_ordinal),
+        1,
         source_ordinal,
-        std::num::NonZeroU64::new(1).unwrap(),
+        1,
+        items,
     )
-    .unwrap()
 }
 
 fn record_type(guid: &str, entities: Vec<u64>) -> SegmentType {
-    SegmentType::try_new(
+    crate::design::test_support::segment_type(
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#0".to_owned(),
-        SegmentTypeData {
-            byte_offset: 0,
-            type_guid: guid.to_owned().try_into().unwrap(),
-            type_guid_offset: 0,
-            base_type_guid: BaseTypeGuid::Absent,
-            version: 1,
-            version_offset: 0,
-            module: "Fusion".into(),
-            entities: ReferenceRun::unlocated(entities),
-        },
+        0,
+        guid,
+        1,
+        entities,
     )
-    .unwrap()
 }
 
 fn scope(stream: &str, kind: DesignFeatureKind, record: u32) -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#{record}"),
         kind,
         record,
     )
+    .unwrap()
 }
 
-/// The documents that `scopes` and `timelines` state, with the losses charged.
 fn documents(
     scopes: &[DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
@@ -103,65 +87,6 @@ fn members(container: &Container) -> &[Member] {
         panic!("ordered container")
     };
     members
-}
-
-fn tail_flags(suppression: [bool; 2], no_result: bool, rolled_back: bool) -> DesignScopeTailFlags {
-    DesignScopeTailFlags {
-        suppression,
-        unevaluated: false,
-        wide_state: None,
-        state_offset: 0,
-        no_result,
-        rolled_back,
-        no_result_offset: 3,
-        envelope_offset: None,
-    }
-}
-
-/// The rollback marker, the members and the losses of one timeline of
-/// `items`, whose scope tails carry the rolled-back flags in `flags`.
-fn rollback_of(
-    items: &[u64],
-    flags: &[(u32, bool)],
-) -> (
-    Rollback,
-    Vec<Member>,
-    Vec<cadmpeg_ir::report::loss::LossKind>,
-) {
-    let scopes = flags
-        .iter()
-        .map(|&(record, rolled_back)| {
-            let mut scope = scope(STREAM, DesignFeatureKind::Extrude, record);
-            scope.tail_flags = Some(tail_flags([false; 2], false, rolled_back));
-            scope
-        })
-        .collect::<Vec<_>>();
-    let (mut documents, losses) = documents(&scopes, &[timeline(STREAM, 0, items)], &[]);
-    let Container::Ordered {
-        members, rollback, ..
-    } = documents.remove("").unwrap().containers.remove(0)
-    else {
-        panic!("ordered container")
-    };
-    (
-        rollback.expect("the flags state the rollback"),
-        members,
-        losses.into_iter().map(|loss| loss.code).collect(),
-    )
-}
-
-#[test]
-fn a_referenced_design_is_a_document_of_its_own() {
-    const XREF: &str = "role-1/reference-0/occurrence-0@";
-    assert_eq!(crate::ids::document_prefix(STREAM), "");
-    let nested = format!("f3d:{XREF}FusionAssetName[Active]/Design1/BulkStream.dat");
-    assert_eq!(crate::ids::document_prefix(&nested), XREF);
-    let deeper =
-        "f3d:role-1/reference-0/occurrence-0/xref/role-2/reference-1/occurrence-3@Design1/BulkStream.dat";
-    assert_eq!(
-        crate::ids::document_prefix(deeper),
-        "role-1/reference-0/occurrence-0/xref/role-2/reference-1/occurrence-3@"
-    );
 }
 
 fn definition(id: &str, storage: Storage, bodies: &[&str]) -> ProductDefinition {
@@ -263,8 +188,6 @@ fn a_definition_and_its_bodies_belong_to_the_scope_that_spans_it() {
     );
 }
 
-/// A scope over the file-stored definition `scope`, holding one feature per
-/// `(key, owner)`, each naming its owner as its component.
 fn component_document(
     scope: &str,
     definitions: Vec<ProductDefinition>,
@@ -330,7 +253,6 @@ fn component_document(
     (ir, ids, owners)
 }
 
-/// The id of the component of each feature of `ir`.
 fn components(ir: &cadmpeg_ir::CadIr) -> Vec<Option<&str>> {
     ir.design
         .features
@@ -510,8 +432,8 @@ fn a_feature_names_a_component_the_scope_reaches_through_an_occurrence() {
 }
 
 #[test]
-fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+fn a_component_insert_in_a_spanned_component_keeps_none_with_one_loss() {
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     let scope = "f3d:xref/role-1/reference-0/occurrence-0/archive:product-definition#0";
     let owner = "f3d:xref/role-1/reference-0/occurrence-0/model:component#embedded";
     let occurrence = cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#embedded").unwrap();
@@ -520,12 +442,7 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
     let (mut ir, ids, owners) = component_document(
         scope,
         vec![member, definition(owner, Storage::Embedded, &[])],
-        &[
-            ("base", owner),
-            ("cut", owner),
-            ("insert", owner),
-            ("extrude", owner),
-        ],
+        &[("insert", owner), ("cut", owner), ("extrude", owner)],
     );
     ir.model
         .occurrences
@@ -534,22 +451,23 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
             ProductDefinitionId::mint(owner).unwrap(),
             None,
         ));
-    let records = ["Base Feature", "CutPaste", "Component Insert", "Extrude"]
+    let records = ["Component Insert", "CutPaste", "Extrude"]
         .into_iter()
         .enumerate()
         .map(|(index, kind)| {
             let id = format!("{STREAM}:design-parameter-scope#{}", 100 + index);
             ir.design.features[index].native_ref =
                 Some(cadmpeg_ir::ids::Identity::new(id.clone()).unwrap());
-            DesignParameterScope::empty(
+            DesignParameterScope::try_empty(
                 &id,
                 DesignFeatureKind::try_from(kind.to_owned()).unwrap(),
                 100 + u32::try_from(index).unwrap(),
             )
+            .unwrap()
         })
         .collect::<Vec<_>>();
     let mut losses = Vec::new();
-    let unstated = super::unstated_components(&records, &[], &ir.model.product_definitions);
+    let unstated = super::unstated_components(&records);
     super::settle_components(
         &mut ir,
         &[(ProductDefinitionId::mint(scope).unwrap(), ids)],
@@ -557,16 +475,7 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
         &unstated,
         &mut losses,
     );
-    assert!(ir.design.features[..3]
-        .iter()
-        .all(|feature| feature.component.is_none()));
-    assert_eq!(
-        ir.design.features[3]
-            .component
-            .as_ref()
-            .map(ProductDefinitionId::as_str),
-        Some(owner)
-    );
+    assert_eq!(components(&ir), [None, Some(owner), Some(owner)]);
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}")
     };
@@ -575,125 +484,67 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
         crate::loss::F3dLossCode::HistoryMemberComponentUnstated.kind()
     );
     assert!(loss.message.contains(owner));
-    for key in ["base", "cut", "insert"] {
-        assert!(loss.message.contains(&format!("f3d:design:feature#{key}")));
-    }
+    assert!(loss.message.contains("f3d:design:feature#insert"));
+    assert!(!loss.message.contains("f3d:design:feature#cut"));
 }
 
 #[test]
-fn a_base_feature_binding_only_bodies_of_its_owner_names_the_owner() {
-    use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
-    use crate::records::feature::base_feature::{
-        DesignBaseFeatureConstruction, DesignBaseFeatureEntry,
-    };
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    let scope = "f3d:xref/role-1/reference-0/occurrence-0/archive:product-definition#0";
-    let owner = "f3d:xref/role-1/reference-0/occurrence-0/model:component#embedded";
-    let occurrence = cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#embedded").unwrap();
-    let mut member = file_definition(scope);
-    member.occurrences.push(occurrence.clone());
-    let (mut ir, ids, owners) = component_document(
-        scope,
-        vec![
-            member,
-            definition(owner, Storage::Embedded, &["f3d:brep:entity#1"]),
-        ],
-        &[
-            ("held", owner),
-            ("foreign", owner),
-            ("bodiless", owner),
-            ("insert", owner),
-        ],
-    );
-    ir.model
-        .occurrences
-        .push(cadmpeg_ir::products::Occurrence::new(
-            occurrence,
-            ProductDefinitionId::mint(owner).unwrap(),
-            None,
-        ));
-    let binding = |suffix: u64, body: &str| {
-        DesignBodyBinding::try_from(DesignBodyBindingWire {
-            component_owner: None,
-            component_owner_unresolved: false,
-            history_only: false,
-            selector_ordinal: false,
-            consumers: Vec::new(),
-            id: format!("{STREAM}:design-body-binding#{}", suffix * 100),
-            stream: "FusionAssetName[Active]/Design1/BulkStream.dat".to_owned(),
-            pair_count: 1,
-            pair_ordinal: 0,
-            asm_body_key: 7,
-            asm_body_key_offset: suffix * 100,
-            entity_suffix: suffix,
-            entity_suffix_offset: suffix * 100 + 8,
-            blob_name: "BREP.body".to_owned(),
-            blob_name_offset: suffix * 100 + 20,
-            body: Some(BodyId::mint(body).unwrap()),
-        })
-        .unwrap()
-    };
-    let bindings = [
-        binding(20, "f3d:brep:entity#1"),
-        binding(21, "f3d:brep:entity#2"),
-    ];
-    let records = [
-        ("Base Feature", &[20][..]),
-        ("Base Feature", &[21]),
-        ("Base Feature", &[]),
-        ("Component Insert", &[]),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(index, (kind, suffixes))| {
-        let id = format!("{STREAM}:design-parameter-scope#{}", 100 + index);
-        ir.design.features[index].native_ref =
-            Some(cadmpeg_ir::ids::Identity::new(id.clone()).unwrap());
-        let mut record = DesignParameterScope::empty(
-            &id,
-            DesignFeatureKind::try_from(kind.to_owned()).unwrap(),
-            100 + u32::try_from(index).unwrap(),
+fn a_base_feature_names_its_owner_whatever_component_holds_its_body() {
+    use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    const XREF: &str = "f3d:xref/role-1/reference-0/occurrence-0/";
+    let scope = format!("{XREF}archive:product-definition#0");
+    let [owner, other] = ["owner", "other"].map(|key| format!("{XREF}model:component#{key}"));
+    for holder in [&owner, &other] {
+        let held = |component: &String| -> &'static [&'static str] {
+            if component == holder {
+                &["f3d:brep:entity#1"]
+            } else {
+                &[]
+            }
+        };
+        let mut member = file_definition(&scope);
+        let occurrences = [&owner, &other].map(|component| {
+            let id = component.replace("component", "occurrence");
+            cadmpeg_ir::products::Occurrence::new(
+                cadmpeg_ir::ids::OccurrenceId::mint(id).unwrap(),
+                ProductDefinitionId::mint(component).unwrap(),
+                None,
+            )
+        });
+        member
+            .occurrences
+            .extend(occurrences.iter().map(|occurrence| occurrence.id.clone()));
+        let (mut ir, ids, _) = component_document(
+            &scope,
+            vec![
+                member,
+                definition(&owner, Storage::Embedded, held(&owner)),
+                definition(&other, Storage::Embedded, held(&other)),
+            ],
+            &[("base", &owner)],
         );
-        record.product_owner = Some(crate::records::feature::owner::DesignScopeOwner::Component(
-            ProductDefinitionId::mint(owner).unwrap(),
+        ir.model.occurrences.extend(occurrences);
+        let id = format!("{STREAM}:design-parameter-scope#100");
+        ir.design.features[0].native_ref =
+            Some(cadmpeg_ir::ids::Identity::new(id.clone()).unwrap());
+        let mut record =
+            DesignParameterScope::try_empty(&id, DesignFeatureKind::BaseFeature, 100).unwrap();
+        record.product_owner = Some(DesignScopeOwner::Component(
+            ProductDefinitionId::mint(&owner).unwrap(),
         ));
-        if let crate::records::feature::scope::DesignScopePayloadMut::BaseFeature(slot) =
-            record.payload_mut()
-        {
-            let entry = |value: u64| DesignBaseFeatureEntry {
-                value,
-                offset: 0,
-                field: [0; 6],
-            };
-            *slot = Some(DesignBaseFeatureConstruction::TimelineOwnedBodies {
-                parameter_bodies: suffixes.iter().map(|suffix| entry(suffix + 100)).collect(),
-                bodies: suffixes.iter().copied().map(entry).collect(),
-                owner_record: 9,
-                owner_reference_offset: 0,
-                copy_sources: Vec::new(),
-                owner_timeline_name: None,
-                moved_bodies: Vec::new(),
-            });
-        }
-        record
-    })
-    .collect::<Vec<_>>();
-    let unstated = super::unstated_components(&records, &bindings, &ir.model.product_definitions);
-    let mut losses = Vec::new();
-    super::settle_components(
-        &mut ir,
-        &[(ProductDefinitionId::mint(scope).unwrap(), ids)],
-        &owners,
-        &unstated,
-        &mut losses,
-    );
-    assert_eq!(components(&ir), [Some(owner), None, None, None]);
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:?}")
-    };
-    assert!(!loss.message.contains("f3d:design:feature#held"));
-    for key in ["foreign", "bodiless", "insert"] {
-        assert!(loss.message.contains(&format!("f3d:design:feature#{key}")));
+        let stated = super::owning_definition(&ir.model.product_definitions, &[], &record);
+        let feature = ir.design.features[0].id.clone();
+        let mut losses = Vec::new();
+        super::settle_components(
+            &mut ir,
+            &[(ProductDefinitionId::mint(&scope).unwrap(), ids)],
+            &stated.map(|stated| (feature, stated)).into_iter().collect(),
+            &super::unstated_components(std::slice::from_ref(&record)),
+            &mut losses,
+        );
+        assert_eq!(components(&ir), [Some(owner.as_str())], "{holder}");
+        assert!(losses.is_empty(), "{losses:?}");
     }
 }
 
@@ -746,111 +597,10 @@ fn a_component_named_in_one_round_widens_the_span_of_the_next() {
     );
 }
 
-#[test]
-fn a_hosted_owner_outside_the_span_charges_one_loss_for_its_features() {
-    const XREF: &str = "f3d:xref/role-1/reference-0/occurrence-0/";
-    let scope = format!("{XREF}archive:product-definition#0");
-    let unplaced = "f3d:hosted@model:component#unplaced".to_owned();
-    let (mut ir, ids, owners) = component_document(
-        &scope,
-        vec![
-            file_definition(&scope),
-            definition(&unplaced, Storage::Embedded, &[]),
-        ],
-        &[("a", &scope), ("b", &unplaced), ("c", &unplaced)],
-    );
-    let mut losses = Vec::new();
-    super::settle_components(
-        &mut ir,
-        &[(ProductDefinitionId::mint(&scope).unwrap(), ids)],
-        &owners,
-        &BTreeSet::new(),
-        &mut losses,
-    );
-    assert!(ir
-        .design
-        .features
-        .iter()
-        .all(|feature| feature.component.is_none()));
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:?}")
-    };
-    assert_eq!(
-        loss.code,
-        crate::loss::F3dLossCode::HistoryMemberComponentUnstated.kind()
-    );
-    assert!(loss.message.contains(&unplaced));
-    assert!(loss.message.contains("f3d:design:feature#b"));
-    assert!(loss.message.contains("f3d:design:feature#c"));
-}
-
-#[test]
-fn the_scope_owner_needs_no_component_loss() {
-    let scope = "f3d:archive:product-definition#0";
-    let (mut ir, ids, owners) = component_document(
-        scope,
-        vec![file_definition(scope)],
-        &[("a", scope), ("b", scope)],
-    );
-    let mut losses = Vec::new();
-    super::settle_components(
-        &mut ir,
-        &[(ProductDefinitionId::mint(scope).unwrap(), ids)],
-        &owners,
-        &BTreeSet::new(),
-        &mut losses,
-    );
-    assert!(ir
-        .design
-        .features
-        .iter()
-        .all(|feature| feature.component.is_none()));
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn the_root_scope_is_the_root_component_where_its_record_stands_for_the_root() {
-    let root = "f3d:model:component#root";
-    let definitions = [
-        definition(
-            root,
-            ProductDefinition::root(crate::tree::file_root_id(), ExternalDocument::default())
-                .storage,
-            &["f3d:brep:entity#1"],
-        ),
-        definition(
-            "f3d:model:component#a",
-            Storage::Embedded,
-            &["f3d:brep:entity#2"],
-        ),
-    ];
-    let scope = super::scope_definition(&definitions, "").unwrap();
-    assert_eq!(scope.as_str(), root);
-    let scopes = BTreeMap::from([(String::new(), (scope, ()))]);
-    let span = validator_spans(&definitions, &scopes, &[])
-        .remove("")
-        .unwrap();
-    assert_eq!(
-        span.bodies.iter().map(BodyId::as_str).collect::<Vec<_>>(),
-        ["f3d:brep:entity#1", "f3d:brep:entity#2"]
-    );
-    let stated = [definition(
-        crate::tree::file_root_id().as_str(),
-        ProductDefinition::root(crate::tree::file_root_id(), ExternalDocument::default()).storage,
-        &[],
-    )];
-    assert_eq!(
-        super::scope_definition(&stated, ""),
-        Some(crate::tree::file_root_id())
-    );
-}
-
 pub(super) fn parameter_id(key: &str) -> ParameterId {
     ParameterId::mint(format!("f3d:model:parameter#{key}")).unwrap()
 }
 
-/// A parameter that stores `value` in database units, or in no unit where
-/// `unit` is empty.
 pub(super) fn parameter(
     key: &str,
     owner: Option<&str>,
@@ -951,8 +701,6 @@ fn parameters_keep_declared_units_and_stored_values() {
     assert_eq!(projected[3].unit, None);
 }
 
-/// Fusion states a unitless parameter's unit as "No Units". It is a dimensionless real, so an
-/// expression that reads it is a neutral tree that type-checks, not source text.
 #[test]
 fn a_parameter_in_no_units_is_a_dimensionless_real_other_expressions_can_read() {
     use cadmpeg_ir::design::parameter::ParameterDefinition;
@@ -1357,7 +1105,6 @@ fn each_class_of_parameter_the_design_omits_charges_one_loss_naming_them() {
     }
 }
 
-/// The row `key` of the configuration table of the document with `prefix`.
 fn configuration(
     prefix: &str,
     key: &str,
@@ -1589,74 +1336,6 @@ fn rows_and_cells_the_design_omits_are_named_by_one_loss_per_class() {
 }
 
 #[test]
-fn configuration_properties_are_named_by_a_loss() {
-    use crate::loss::F3dLossCode;
-    let root = crate::tree::file_root_id();
-    let scopes = BTreeMap::from([(String::new(), root)]);
-    let row = |key: &str, active: bool, properties: &[(&str, &str)]| {
-        configuration("", key, active, properties)
-    };
-    let legacy = [
-        row("wide", true, &[("property:Part Number", "W-1")]),
-        row(
-            "narrow",
-            false,
-            &[
-                ("property:Part Number", "N-1"),
-                ("suppressed:column-3", "true"),
-                ("parameter:column-4", "4 mm"),
-            ],
-        ),
-        row("plain", false, &[]),
-    ];
-    let mut losses = Vec::new();
-    let projected = super::configurations::project(
-        &legacy,
-        &scopes,
-        &BTreeSet::new(),
-        &BTreeSet::new(),
-        &[],
-        &[],
-        &mut losses,
-    );
-    assert_eq!(projected.records.len(), 3);
-    let [unstated, properties] = losses.as_slice() else {
-        panic!("two losses: {losses:?}")
-    };
-    assert_eq!(
-        unstated.code,
-        F3dLossCode::ConfigurationOverrideUnstated.kind()
-    );
-    assert!(unstated.message.starts_with("2 "), "{}", unstated.message);
-    for key in ["suppressed:column-3", "parameter:column-4"] {
-        assert!(
-            unstated
-                .message
-                .contains(&format!("{key} in {}", legacy[1].id)),
-            "{}",
-            unstated.message
-        );
-    }
-    assert_eq!(
-        properties.code,
-        F3dLossCode::ConfigurationPropertyUnprojected.kind()
-    );
-    assert!(
-        properties
-            .message
-            .ends_with(&format!(": property:Part Number in {}", legacy[0].id)),
-        "{}",
-        properties.message
-    );
-    assert_eq!(
-        projected.records[1].overrides.definitions[&crate::tree::file_root_id()].part_number,
-        Some(cadmpeg_ir::design::configuration::PartNumber::Text(
-            "N-1".to_owned()
-        ))
-    );
-}
-
-#[test]
 fn part_number_and_description_cells_of_other_rows_override_the_scope_definition() {
     use crate::loss::F3dLossCode;
     use cadmpeg_ir::design::configuration::{DefinitionOverride, PartNumber};
@@ -1754,9 +1433,6 @@ fn part_number_and_description_cells_of_other_rows_override_the_scope_definition
     }
 }
 
-/// A feature's parameter takes the local ordinal of its owner record, where
-/// the feature's owner records state distinct ordinals of one parameter
-/// scope.
 #[test]
 fn an_owned_parameter_is_placed_by_its_owner_record() {
     use super::parameters::OwnerPlace;
@@ -1812,9 +1488,10 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
 mod active_configuration;
 mod definition_incomplete;
 pub(super) mod joint_origin_parameters;
+mod linked_items;
 mod member_component;
-mod parameter_display;
 mod parameter_only;
+mod paste_states;
 mod timeline_items;
 mod timeline_match;
 
@@ -1973,6 +1650,49 @@ fn linked_design_bodies_follow_the_settled_host_scope_span() {
     assert!(ir.design.scopes.is_empty());
     assert!(ir.design.features.is_empty());
     assert!(ir.design.containers.is_empty());
+}
+
+fn tail_flags(suppression: [bool; 2], no_result: bool, rolled_back: bool) -> DesignScopeTailFlags {
+    DesignScopeTailFlags {
+        suppression,
+        unevaluated: false,
+        wide_state: None,
+        state_offset: 0,
+        no_result,
+        rolled_back,
+        no_result_offset: 3,
+        envelope_offset: None,
+    }
+}
+
+fn rollback_of(
+    items: &[u64],
+    flags: &[(u32, bool)],
+) -> (
+    Rollback,
+    Vec<Member>,
+    Vec<cadmpeg_ir::report::loss::LossKind>,
+) {
+    let scopes = flags
+        .iter()
+        .map(|&(record, rolled_back)| {
+            let mut scope = scope(STREAM, DesignFeatureKind::Extrude, record);
+            scope.tail_flags = Some(tail_flags([false; 2], false, rolled_back));
+            scope
+        })
+        .collect::<Vec<_>>();
+    let (mut documents, losses) = documents(&scopes, &[timeline(STREAM, 0, items)], &[]);
+    let Container::Ordered {
+        members, rollback, ..
+    } = documents.remove("").unwrap().containers.remove(0)
+    else {
+        panic!("ordered container")
+    };
+    (
+        rollback.expect("the flags state the rollback"),
+        members,
+        losses.into_iter().map(|loss| loss.code).collect(),
+    )
 }
 
 mod rollback;

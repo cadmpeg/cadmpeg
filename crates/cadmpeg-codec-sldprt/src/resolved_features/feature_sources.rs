@@ -11,8 +11,6 @@ pub(crate) struct SourcedFeature<'a> {
 }
 
 impl<'a> SourcedFeature<'a> {
-    /// `feature` with the source it states, or else the one that the lane of
-    /// `names` gives its object.
     fn in_lane(feature: &'a Feature, names: &FeatureObjectNames<'_>) -> Self {
         let mut sourced = Self::from(feature);
         if feature.source_id.is_none() && feature.names_object() {
@@ -42,7 +40,6 @@ impl<'a> From<&'a Feature> for SourcedFeature<'a> {
 #[derive(Clone, Copy)]
 pub(super) enum Lookup<'a> {
     Unique(SourcedFeature<'a>),
-    /// Several features; holds the first.
     Ambiguous(SourcedFeature<'a>),
 }
 
@@ -61,19 +58,16 @@ impl<'a> Lookup<'a> {
     }
 }
 
-/// History features by record id and by object source.
 pub(crate) struct FeatureIndex<'a> {
     by_source: HashMap<u32, Lookup<'a>>,
     by_id: HashMap<&'a str, Lookup<'a>>,
 }
 
 impl<'a> FeatureIndex<'a> {
-    /// `features` by the sources that they state.
     pub(crate) fn new(features: impl IntoIterator<Item = &'a Feature>) -> Self {
         Self::of(features.into_iter().map(SourcedFeature::from))
     }
 
-    /// `features` with the sources that the object names of `lane` add.
     pub(crate) fn for_lane(
         features: impl IntoIterator<Item = &'a Feature>,
         lane: &FeatureInputLane,
@@ -112,12 +106,10 @@ impl<'a> FeatureIndex<'a> {
         self.by_source.get(&source).copied()
     }
 
-    /// The first feature with the id `id`.
     pub(crate) fn first_by_id(&self, id: &str) -> Option<SourcedFeature<'a>> {
         self.by_id(id).map(Lookup::first)
     }
 
-    /// The only feature with the object source `source`.
     pub(crate) fn unique_by_source(&self, source: u32) -> Option<SourcedFeature<'a>> {
         self.by_source(source).and_then(Lookup::unique)
     }

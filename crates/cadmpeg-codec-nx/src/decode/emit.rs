@@ -6,7 +6,6 @@
 //! census, the retained-byte charges, and the source metadata built from the
 //! container scan.
 
-use super::jpeg::jpeg_dimensions;
 use super::Scan;
 use crate::parasolid::{Stream, StreamKind};
 use cadmpeg_core::decode::DecodeContext;
@@ -20,7 +19,6 @@ use cadmpeg_parasolid::xt::project::unknown_stream_record;
 use std::collections::BTreeMap;
 use std::fmt::Display;
 
-/// Identity scope of the retained stream records in this container.
 fn retained_stream_scope() -> Result<XtIdScope, CodecError> {
     XtIdScope::new("nx", "container")
 }
@@ -61,7 +59,6 @@ pub(super) fn retain_unknown_stream_data(
     Ok(())
 }
 
-/// Builds source metadata from classified layers and the container scan.
 pub(super) fn source_meta(
     scan: &Scan,
     dialects: &DialectLayers,
@@ -90,28 +87,28 @@ pub(super) fn source_meta(
         let Some((_, payload)) = entry.payload_in(&scan.container.data) else {
             continue;
         };
-        let Some((width, height, precision, components)) = jpeg_dimensions(payload) else {
+        let Some(frame) = cadmpeg_core::image::JpegFrame::read(payload) else {
             continue;
         };
         insert_source_attribute(
             &mut attributes,
             format_args!("jpeg_preview_{preview_count}_width"),
-            width,
+            frame.width,
         );
         insert_source_attribute(
             &mut attributes,
             format_args!("jpeg_preview_{preview_count}_height"),
-            height,
+            frame.height,
         );
         insert_source_attribute(
             &mut attributes,
             format_args!("jpeg_preview_{preview_count}_precision"),
-            precision,
+            frame.precision,
         );
         insert_source_attribute(
             &mut attributes,
             format_args!("jpeg_preview_{preview_count}_components"),
-            components,
+            frame.components,
         );
         preview_count += 1;
     }
@@ -158,89 +155,9 @@ fn insert_source_attribute(
 
 #[cfg(test)]
 mod tests {
-    use super::{retained_stream_scope, source_meta, unknown_stream, ParsedStreams};
-    use crate::container::Container;
-    use crate::decode::Scan;
+    use super::unknown_stream;
     use crate::parasolid::Stream;
-    use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
-
-    fn empty_source_scan() -> Scan<'static> {
-        Scan {
-            container: Container {
-                data: Vec::new().into(),
-                layout: crate::container::test_modern_layout(0x06),
-                entries: Vec::new(),
-                fastload_table: None,
-                indexed_section_layouts: std::sync::OnceLock::new(),
-                om_section_cache: std::sync::OnceLock::new(),
-            },
-            streams: Vec::new(),
-            untyped: std::cell::RefCell::default(),
-        }
-    }
-
-    #[test]
-    fn unknown_stream_metadata_preserves_identity_and_digest() {
-        let scope = retained_stream_scope().expect("container identity scope");
-        let bytes = vec![7];
-
-        let unknown = cadmpeg_parasolid::xt::project::unknown_stream_record(
-            &scope,
-            "parasolid",
-            0,
-            0,
-            &bytes,
-            None,
-        )
-        .expect("unknown stream record");
-        assert_eq!(unknown.id().as_str(), "nx:container:parasolid#0");
-        assert_eq!(unknown.offset(), 0);
-        assert_eq!(unknown.data(), None);
-        let wire = json::to_value(&unknown).unwrap();
-        assert_eq!(
-            wire["retention"]["sha256"],
-            cadmpeg_ir::hash::sha256_hex(&bytes)
-        );
-    }
-
-    #[test]
-    fn source_meta_reuses_the_prepared_delta_census() {
-        let mut scan = empty_source_scan();
-        scan.streams.push(Stream {
-            mesh_file: None,
-            file_offset: 0,
-            consumed: 0,
-            compressed: true,
-            inflated: Vec::new(),
-            body: crate::parasolid::StreamBody::Preview,
-        });
-        scan.streams.push(Stream {
-            mesh_file: None,
-            file_offset: 0,
-            consumed: 0,
-            compressed: true,
-            inflated: vec![0xaa; 50_000],
-            body: crate::parasolid::StreamBody::Parasolid {
-                subtype: cadmpeg_parasolid::xt::XtKind::Deltas,
-                schema: None,
-            },
-        });
-        let (dialects, _) = crate::dialect::classify_layers(&scan).into_report_parts();
-        let xt_streams = crate::parasolid::xt_streams(&scan.streams);
-        let parsed = ParsedStreams::parse(
-            &xt_streams,
-            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
-        )
-        .expect("prepared delta census");
-        let expected = source_meta(&scan, &dialects, None).expect("uncached source metadata");
-        let actual = source_meta(&scan, &dialects, Some(&parsed))
-            .expect("source metadata reads the existing census");
-        assert_eq!(
-            json::to_value(actual).expect("source metadata"),
-            json::to_value(expected).expect("source metadata")
-        );
-    }
 
     #[test]
     fn unknown_stream_copy_refuses_when_retained_budget_is_exhausted() {

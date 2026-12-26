@@ -716,22 +716,22 @@
           "tag": "displaylist_tessellation"
         },
         "sldprt:file:block#12": {
-          "offset": 12,
+          "offset": 0,
           "stream": "Contents/Config-0-Partition",
           "tag": "parasolid"
         },
         "sldprt:file:block#386": {
-          "offset": 386,
+          "offset": 0,
           "stream": "Contents/DisplayLists",
           "tag": "tessellation"
         },
         "sldprt:file:block#525": {
-          "offset": 525,
+          "offset": 0,
           "stream": "swXmlContents/KeyWords",
           "tag": "unknown"
         },
         "sldprt:file:block#650": {
-          "offset": 650,
+          "offset": 0,
           "stream": "Contents/Features",
           "tag": "unknown"
         },

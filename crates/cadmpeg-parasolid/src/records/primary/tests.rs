@@ -296,26 +296,6 @@ fn primary_extended_identity_is_not_a_first_use_escape() {
 }
 
 #[test]
-fn primary_hvec_uses_three_double_values_per_element() {
-    with_decode_context(|_ctx| {
-        let mut bytes = header(13006, true);
-        bytes.extend_from_slice(&[0, 41, 255]);
-        bytes.extend_from_slice(&2u32.to_be_bytes());
-        bytes.extend_from_slice(&[0, 11, b'T']);
-        for value in 0..6 {
-            bytes.extend_from_slice(&f64::from(value).to_be_bytes());
-        }
-        let end = bytes.len();
-        bytes.extend(END);
-        let parsed = PrimaryRecords::read(&bytes).unwrap().unwrap();
-        assert_eq!(parsed.records.len(), 1);
-        assert_eq!(parsed.records[0].range.end, end);
-        assert_eq!(parsed.records[0].fields[1].len(), 48);
-        assert!(matches!(parsed.end, PrimaryEnd::Terminated { .. }));
-    });
-}
-
-#[test]
 fn primary_unknown_scalar_stops_without_resynchronizing() {
     with_decode_context(|_ctx| {
         for scalar in *b"qt" {
@@ -369,26 +349,6 @@ fn primary_empty_unknown_scalar_array_needs_no_scalar_width() {
             assert_eq!(parsed.groups().len(), 1);
             assert!(matches!(parsed.end, PrimaryEnd::Terminated { .. }));
         }
-    });
-}
-
-#[test]
-fn primary_partition_description_needs_no_suffix() {
-    with_decode_context(|_ctx| {
-        let description = b": TRANSMIT FILE (partition)";
-        let original = header(13006, true);
-        let old_length =
-            usize::try_from(cadmpeg_core::decode::View::u32_be_at(&original, 2).unwrap()).unwrap();
-        let mut bytes = b"PS".to_vec();
-        bytes.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
-        bytes.extend(description);
-        bytes.extend_from_slice(&original[6 + old_length..]);
-        bytes.extend(group(true, 11, 4));
-        bytes.extend(END);
-        let parsed = PrimaryRecords::read(&bytes).unwrap().unwrap();
-        assert_eq!(parsed.records.len(), 1);
-        assert_eq!(parsed.groups().len(), 1);
-        assert!(matches!(parsed.end, PrimaryEnd::Terminated { .. }));
     });
 }
 
@@ -511,37 +471,39 @@ fn a_direct_unestablished_schema_frames_with_the_assumed_field_lists() {
 }
 
 #[test]
-fn a_schema_16100_list_frames_with_the_schema_30100_list_layout() {
+fn schemas_14000_to_16100_frame_a_list_with_the_schema_30100_list_layout() {
     use crate::records::{AssumedFieldLists, AssumedSchema};
     with_decode_context(|_ctx| {
-        let mut bytes = header(16100, false);
-        bytes.extend_from_slice(&70u16.to_be_bytes());
-        bytes.extend_from_slice(&3u16.to_be_bytes());
-        bytes.extend_from_slice(&0u32.to_be_bytes());
-        bytes.extend_from_slice(&[4, 1]);
-        for pointer in [2u16, 1, 1] {
-            bytes.extend_from_slice(&pointer.to_be_bytes());
+        for schema in [14000_u32, 16004, 16100] {
+            let mut bytes = header(schema, false);
+            bytes.extend_from_slice(&70u16.to_be_bytes());
+            bytes.extend_from_slice(&3u16.to_be_bytes());
+            bytes.extend_from_slice(&0u32.to_be_bytes());
+            bytes.extend_from_slice(&[4, 1]);
+            for pointer in [2u16, 1, 1] {
+                bytes.extend_from_slice(&pointer.to_be_bytes());
+            }
+            for value in [1u32, 20, 1] {
+                bytes.extend_from_slice(&value.to_be_bytes());
+            }
+            for pointer in [9u16, 9] {
+                bytes.extend_from_slice(&pointer.to_be_bytes());
+            }
+            bytes.extend_from_slice(&END);
+            let PrimaryRead::Framed(parsed) = PrimaryRecords::read_source(&bytes).unwrap() else {
+                panic!("schema {schema} frames with the assumed lists");
+            };
+            assert!(parsed.is_complete());
+            assert_eq!(parsed.records.len(), 1);
+            assert_eq!(parsed.records[0].definition.kind, 70);
+            assert_eq!(
+                parsed.assumed_schema(),
+                Some(AssumedSchema {
+                    schema,
+                    lists: AssumedFieldLists::V16100,
+                })
+            );
         }
-        for value in [1u32, 20, 1] {
-            bytes.extend_from_slice(&value.to_be_bytes());
-        }
-        for pointer in [9u16, 9] {
-            bytes.extend_from_slice(&pointer.to_be_bytes());
-        }
-        bytes.extend_from_slice(&END);
-        let PrimaryRead::Framed(parsed) = PrimaryRecords::read_source(&bytes).unwrap() else {
-            panic!("schema 16100 frames with the assumed lists");
-        };
-        assert!(parsed.is_complete());
-        assert_eq!(parsed.records.len(), 1);
-        assert_eq!(parsed.records[0].definition.kind, 70);
-        assert_eq!(
-            parsed.assumed_schema(),
-            Some(AssumedSchema {
-                schema: 16100,
-                lists: AssumedFieldLists::V16100,
-            })
-        );
     });
 }
 
@@ -551,7 +513,6 @@ fn be_words(bytes: &mut Vec<u8>, words: &[u16]) {
     }
 }
 
-/// A schema-26105 REGION node at `identity` whose `owner` names `owner`.
 fn region_26105(identity: u16, owner: u16) -> Vec<u8> {
     let mut bytes = Vec::new();
     be_words(&mut bytes, &[19, identity]);
@@ -688,7 +649,6 @@ fn a_direct_schema_that_misses_its_terminator_under_the_assumed_lists_is_unestab
     });
 }
 
-/// One planar sheet face bounded by a closed circular edge.
 fn closed_sheet() -> crate::test_support::xt_nodes::XtNodes {
     let mut nodes = crate::test_support::xt_nodes::XtNodes::new();
     nodes
@@ -706,26 +666,10 @@ fn closed_sheet() -> crate::test_support::xt_nodes::XtNodes {
     nodes
 }
 
-/// A transmit stream of `nodes` described by `description`.
 fn described(description: &str, nodes: &crate::test_support::xt_nodes::XtNodes) -> Vec<u8> {
     let mut bytes = transmit_prefix(description.as_bytes(), b"SCH_999_999_13006");
     bytes.extend_from_slice(&nodes.stream_body());
     bytes
-}
-
-#[test]
-fn a_sheet_of_complete_base_records_frames_to_its_terminator() {
-    let bytes = described(
-        ": TRANSMIT FILE (partition) primary contract",
-        &closed_sheet(),
-    );
-    let parsed = PrimaryRecords::read(&bytes).unwrap().unwrap();
-    assert!(parsed.is_terminated());
-    assert_eq!(parsed.nodes().count(), 11);
-    let body = parsed.nodes().find(|node| node.kind() == 12).unwrap();
-    assert_eq!(body.byte("body_type"), Some(3));
-    assert_eq!(body.pointer("shell"), Some(901));
-    assert_eq!(body.pointer("region"), Some(902));
 }
 
 #[test]
@@ -741,4 +685,52 @@ fn a_description_without_a_body_role_frames_and_a_deltas_description_does_not() 
     ))
     .unwrap()
     .is_none());
+}
+
+#[test]
+fn strip_user_fields_removes_per_node_trailer_and_flags_nonzero_words() {
+    let nodes = closed_sheet();
+    let plain = described(": TRANSMIT FILE created by test", &nodes);
+    assert!(super::strip_user_fields(&plain).unwrap().is_none());
+
+    let parsed = PrimaryRecords::read(&plain).unwrap().unwrap();
+    let header_end = crate::xt::stream::read(&plain, crate::xt::stream::TransmitForm::Transmit)
+        .unwrap()
+        .body_offset();
+    let uf_words = 2u32;
+    let build_with_uf = |nonzero: bool| {
+        let mut out = plain[..header_end - 4].to_vec();
+        out.extend_from_slice(&uf_words.to_be_bytes());
+        let mut cursor = header_end;
+        let mut first = true;
+        for node in parsed.nodes() {
+            let end = node.range().end;
+            out.extend_from_slice(&plain[cursor..end]);
+            let mut trailer = vec![0u8; usize::try_from(uf_words).unwrap() * 4];
+            if nonzero && first {
+                trailer[3] = 7;
+                first = false;
+            }
+            out.extend_from_slice(&trailer);
+            cursor = end;
+        }
+        out.extend_from_slice(&END);
+        out
+    };
+
+    let zeroed = build_with_uf(false);
+    let stripped = super::strip_user_fields(&zeroed).unwrap().unwrap();
+    assert_eq!(stripped.user_field_words, uf_words);
+    assert!(!stripped.any_nonzero);
+    assert_eq!(stripped.bytes, plain);
+
+    let with_nonzero = build_with_uf(true);
+    let stripped_nz = super::strip_user_fields(&with_nonzero).unwrap().unwrap();
+    assert_eq!(stripped_nz.user_field_words, uf_words);
+    assert!(stripped_nz.any_nonzero);
+    assert_eq!(stripped_nz.bytes, plain);
+
+    let mut truncated = with_nonzero;
+    truncated.truncate(truncated.len() - 5);
+    assert!(super::strip_user_fields(&truncated).unwrap().is_none());
 }

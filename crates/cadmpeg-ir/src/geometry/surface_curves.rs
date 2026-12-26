@@ -16,8 +16,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Cache-first shared-context fields absent from the context-first layout.
-// A source states raw scalars; a curve construction holds the admitted form,
-// whose scalars are `FiniteReal` values.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -144,11 +142,6 @@ impl<R, I> SpringLayout<R, I> {
         }
     }
 
-    /// Write the fit tolerance of the cache-first layout's cache form.
-    ///
-    /// The narrow write route: the borrow of the form stays inside this
-    /// method, so the layout lends no interior of the admitted payload that
-    /// holds it. The context-first layout owns no cache form.
     pub(super) fn write_revision_fit_tolerance(
         &mut self,
         write: ToleranceWrite,
@@ -548,10 +541,6 @@ impl SurfaceCurveFamily {
         }
     }
 
-    /// Write the fit tolerance of the revision-gated solved cache.
-    ///
-    /// The narrow write route: the borrow of the cache form stays inside this
-    /// method, so the family lends no admitted interior for writing.
     pub(super) fn write_revision_fit_tolerance(
         &mut self,
         write: ToleranceWrite,

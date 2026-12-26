@@ -166,9 +166,6 @@ fn the_sole_body_record_states_the_target_of_a_listed_cut_between_patterns() {
     }
 }
 
-/// Which of the Boolean features take all bodies in an older document that
-/// stores no body record, and the number of charged losses. Feature `n` of the
-/// result has object `n` in `listed`.
 fn unrecorded(listed: &[Listed]) -> (Vec<bool>, usize) {
     let bytes = extent_document(
         "JMCutoutFunction",
@@ -250,13 +247,10 @@ fn an_older_part_without_records_takes_its_one_body_by_assumption() {
         unrecorded(&listed),
         (vec![false, true, true, false, true], 1)
     );
-    // The suppressed state of a feature does not read.
     listed[3].suppressed = None;
     assert_eq!(unrecorded(&listed), (vec![false; 5], 0));
-    // A feature has an unread effect on bodies.
     listed[3] = entry(3, "JMBodyStateToggleAssocFunction");
     assert_eq!(unrecorded(&listed), (vec![false; 5], 0));
-    // The first feature that can change a body creates none.
     listed[3] = entry(3, "JMProtrusionFunction");
     listed[0] = entry(0, "JMCutoutFunction");
     assert_eq!(unrecorded(&listed), (vec![false; 5], 0));

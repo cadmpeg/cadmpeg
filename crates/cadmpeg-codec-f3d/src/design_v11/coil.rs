@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coils in the v11 design layer (§6.3).
 
-use cadmpeg_ir::design::construction::{kinds, Construction};
+use cadmpeg_ir::design::construction::{kinds, Construction, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -13,17 +13,17 @@ use cadmpeg_ir::design::ops::swept::{
 use cadmpeg_ir::design::options::{BodyForm, Hand, NativeOptions, SolidOutput};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::geometry::parallel::planes;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::Exactness;
 
 use super::body::{input, output, Source, TARGET_BODIES};
 use crate::design::datum::Frame;
 use crate::loss::F3dLossCode;
-use crate::records::feature::coil::{
+use cadmpeg_f3d_native::records::feature::coil::{
     DesignCoilExtent, DesignCoilScope, DesignCoilSection, DesignCoilSectionPlacement,
 };
 
-/// The parameter of `quantity` with `role`, where `admits` holds for its value.
 fn parameter(
     role: &str,
     quantity: Quantity,
@@ -129,8 +129,6 @@ pub(super) fn coil(stored: &DesignCoilScope, source: &mut Source<'_>) -> Feature
     }))
 }
 
-/// The stored frame, turned a half turn about its x axis where the helix
-/// advances against the stored axis.
 fn placement(
     stored: &DesignCoilScope,
     reversed: bool,
@@ -140,22 +138,25 @@ fn placement(
         .placement
         .as_ref()
         .map(|placement| placement.selection_record_index);
-    let resolved = stored
+    let frame = stored
         .placement
         .as_ref()
         .map(|placement| *placement.transform())
         .or_else(|| stored.transform.as_ref().map(|stored| stored.transform))
-        .and_then(|matrix| {
-            let frame = Frame::from(matrix);
-            let advancing = if reversed {
-                frame.turned_about_x()
-            } else {
-                frame
-            };
-            advancing.coordinate_system(&source.read.tolerances)
-        });
+        .map(Frame::from);
+    let resolved = frame.and_then(|frame| {
+        let advancing = if reversed {
+            frame.turned_about_x()
+        } else {
+            frame
+        };
+        advancing.coordinate_system(&source.read.tolerances)
+    });
     if reversed && resolved.is_some() {
         source.mark("value.helix.placement.resolved", Exactness::Derived);
+    }
+    if support.is_some() && resolved.is_none() {
+        source.unstated("the placement frame");
     }
     let reference = match (support, &resolved) {
         (Some(support), _) => {
@@ -164,11 +165,16 @@ fn placement(
                 .as_ref()
                 .and_then(|placement| source.read.coil_support(source.scope, placement));
             Some(match pick {
-                Some(pick) => {
-                    source.assume(
-                        F3dLossCode::CoilSupportSelectionAssumed,
-                        "the placement selection's sole persistent identity is read as its registered origin plane",
-                    );
+                Some((pick, plane)) => {
+                    if !frame
+                        .and_then(|frame| frame.plane(&source.read.tolerances))
+                        .is_some_and(|base| coplanar(&base, &plane))
+                    {
+                        source.assume(
+                            F3dLossCode::CoilSupportSelectionAssumed,
+                            "the placement selection's sole persistent identity is read as its registered origin plane although the stored frame does not lie on that plane (DR-4065H)",
+                        );
+                    }
                     source.selection(vec![pick], "the placement")
                 }
                 None => source.records([support], "the placement"),
@@ -186,9 +192,17 @@ fn placement(
     )
 }
 
-/// A driving length of the helix: the parameter of a positive value, else the
-/// magnitude of a negative value, which advances the helix against the axis of
-/// its stored frame.
+pub(super) fn coplanar(left: &PlaneValue, right: &PlaneValue) -> bool {
+    const EPS_NORMAL: f64 = 1.0e-9;
+    const EPS_DISTANCE_MM: f64 = 1.0e-6;
+    planes(
+        (right.origin.get(), right.normal),
+        (left.origin.get(), left.normal),
+        EPS_NORMAL,
+    )
+    .is_some_and(|(_, distance)| distance.abs() <= EPS_DISTANCE_MM)
+}
+
 struct Driving {
     length: Dimension<PositiveLength>,
     reversed: bool,
@@ -214,8 +228,6 @@ fn driving(role: &str, operand: &'static str, source: &mut Source<'_>) -> Option
     found
 }
 
-/// The driving lengths of one law, where they advance the same way along the
-/// stored axis, and whether that way is against it.
 fn agreeing<const N: usize>(
     lengths: [(Option<Driving>, &'static str, &'static str); N],
     source: &mut Source<'_>,
@@ -244,8 +256,6 @@ fn agreeing<const N: usize>(
 const HEIGHT: &str = "value.helix.shape.value.law.value.height";
 const PITCH: &str = "value.helix.shape.value.law.value.pitch";
 
-/// The path that the two driving dimensions state, and whether the helix
-/// advances against the axis of its stored frame.
 fn shape(source: &mut Source<'_>) -> (HelixShape, bool) {
     let turns = |source: &mut Source<'_>| {
         parameter(
@@ -325,7 +335,8 @@ fn result(source: &mut Source<'_>) -> SolidOutput {
         scope.coil_target_group_admits(group.role(), group.scope_reference_ordinal)
     });
     let groups = groups.collect::<Vec<_>>();
-    let targets = source.targets(operation, !groups.is_empty(), |source| {
+    let held = groups.iter().any(|group| !group.members().is_empty());
+    let targets = source.targets(operation, held, |source| {
         let group = match groups.as_slice() {
             [group] => Some(*group),
             _ => None,

@@ -9,9 +9,6 @@ use crate::report::{
     Severity,
 };
 
-/// Every `native_ref` of a model record names a native record of the document
-/// (part 10, Scope and linkage). Those of an appearance binding and of a
-/// drawing are findings of the rules of their own checks.
 pub(super) fn check_native_links(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
     native_refs::of_model(&ir.model, &mut |owner, target| {
         if !ids.native_record_owns(target.as_str()) {
@@ -36,6 +33,7 @@ mod tests {
     use crate::assets::{Asset, AssetContent, AssetId};
     use crate::declared_measures::{DeclaredMeasure, DeclaredQuantity, DeclaredTarget};
     use crate::document::CadIr;
+    use crate::drawings::{Drawing, DrawingDefinition, DrawingId};
     use crate::ids::{DeclaredMeasureId, Identity, OccurrenceId, ProductDefinitionId};
     use crate::native::NativeRecord;
     use crate::products::{Occurrence, ProductDefinition, Storage};
@@ -86,6 +84,18 @@ mod tests {
         for target in ["test:native:record#2", "other:native:record#1"] {
             let ir = naming(target);
             assert_eq!(unresolved(&ir), ["test:model:layer#1"], "{target}");
+        }
+    }
+
+    #[test]
+    fn a_drawing_names_a_native_record_and_no_model_record() {
+        for (target, resolves) in [(RECORD, true), ("test:model:layer#1", false)] {
+            let mut ir = naming(RECORD);
+            let id = DrawingId::mint("test:model:drawing#1").unwrap();
+            let mut drawing = Drawing::new(id, DrawingDefinition::View(Box::default()));
+            drawing.native_ref = Identity::new(target).ok();
+            ir.model.drawings.push(drawing);
+            assert_eq!(unresolved(&ir).is_empty(), resolves, "{target}");
         }
     }
 

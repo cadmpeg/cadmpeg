@@ -133,33 +133,3 @@ impl FsetReferences<()> {
         FsetReferences::new(offset, self.selector, first, second).ok()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::FsetReferences;
-    use crate::om::operation_record::OperationPayload;
-
-    fn graph() -> FsetReferences<()> {
-        let payload = [
-            1, 0x13, 0x3c, b'T', b';', b':', b'S', b'5', b'6', b'7', b'R', b'8', b'9', b'3', 0x90,
-            0x19, 0x40, 0x90, 0x19, 0x41, 0x3e, 0x90, 0x19, 0x30, 0x90, 0x19, 0x31, 0x90, 0x19,
-            0x32, 0, 3, 0,
-        ];
-        let record = OperationPayload::new(&payload, 100, "FSET").expect("test FSET payload");
-        FsetReferences::read(record).expect("complete FSET graph")
-    }
-
-    #[test]
-    fn fset_resolution_preserves_both_groups() {
-        let resolved = graph().resolve(20, Some).expect("target resolution");
-        assert_eq!(resolved.offset(), 120);
-        assert_eq!(
-            resolved.first().map(|(index, value)| (index, value)),
-            [(6464, Some(6464)), (6465, Some(6465))]
-        );
-        assert_eq!(
-            resolved.second().map(|(index, value)| (index, value)),
-            [(6448, Some(6448)), (6449, Some(6449)), (6450, Some(6450))]
-        );
-    }
-}

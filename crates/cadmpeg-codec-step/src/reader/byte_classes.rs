@@ -43,7 +43,6 @@ pub(super) struct ByteAccounting {
 const BYTES_PER_WORD: usize = 32;
 const LOW_BITS: u64 = 0x5555_5555_5555_5555;
 
-/// One class for each byte of a source; the first claim of a byte stands.
 pub(super) struct ByteClasses {
     words: Vec<u64>,
     len: usize,
@@ -73,8 +72,6 @@ impl ByteClasses {
         Some(ByteClass::from_bits(word >> (2 * (at % BYTES_PER_WORD))))
     }
 
-    /// Give `class` to every byte of `range` that holds no class; `None`
-    /// when the range names bytes past [`Self::len`] or ends before it starts.
     pub(super) fn claim(&mut self, range: &std::ops::Range<usize>, class: ByteClass) -> Option<()> {
         let (start, end) = (range.start, range.end);
         if start > end || end > self.len {
@@ -98,7 +95,6 @@ impl ByteClasses {
         Some(())
     }
 
-    /// The bytes of each class, or `None` when a count does not fit `usize`.
     pub(super) fn counts(&self) -> Option<ByteAccounting> {
         let mut counts = ByteAccounting::default();
         for word in &self.words {

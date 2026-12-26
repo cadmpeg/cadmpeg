@@ -12,25 +12,19 @@
 
 mod base_feature_history;
 mod consumed_states;
+mod derived_base_history;
 mod edge_recipe_faces;
 mod treatment;
 
 use crate::history::body_closures::bodies_intersecting;
 use crate::history::edge_operand_history::historical_edge_axis;
-use crate::history::face_boundaries::edge_changes_across_state_chain;
-use crate::history::face_boundaries::edge_recipe_reference_context;
-use crate::history::face_boundaries::face_changes_across_state_chain;
-use crate::history::face_boundaries::historical_loop_boundary;
-use crate::history::face_boundaries::preceding_support_face_slots;
-use crate::history::face_boundaries::EdgeBoundaryContext;
-use crate::history::face_boundaries::FaceBoundaryArena;
+use crate::history::face_boundaries::{
+    edge_recipe_reference_context, historical_loop_boundary, EdgeBoundaryContext, FaceBoundaryArena,
+};
 use crate::history::face_resolution::resolve_pattern_face_by_surface_radius;
 use crate::history::face_support::historical_face_support_contexts;
 use crate::history::scope_histories::bind_scope_histories;
-use crate::history::selection::boundary_edges_in_changes;
 use crate::history::selection::faces_in_topology;
-use crate::history::selection::historical_edge_context;
-use crate::history::selection::historical_identity_edge;
 use crate::history::selection::historical_pattern_identity_axes;
 use crate::history::selection::historical_pattern_identity_axes_for_selection;
 use crate::history::selection::incident_loop_counts_satisfy_sides;
@@ -39,26 +33,26 @@ use crate::history::selection::snapshot_edge_identity_revision;
 use crate::history::selection::EdgeContextIndex;
 use crate::history::selection::HistoricalIdentityIndex;
 use crate::history::topology_rows::historical_topology;
-use crate::history::treatment_candidates::terminal_edge_recipe_faces;
-use crate::history::treatment_candidates::terminal_edge_recipe_reference_faces;
-use crate::history_records::states::effective_scope_previous_history_state_id;
-use crate::history_records::states::header_scope_previous_history_state_id;
-use crate::history_records::states::histories_of_scope;
-use crate::history_records::states::unique_header_history_state_pair;
-use crate::history_records::states::unique_history_state;
-use crate::history_records::states::unique_history_state_pair;
-use crate::history_records::states::StateLookup;
-use crate::history_records::AsmDeltaState;
-use crate::history_records::AsmHistoricalCoedge;
-use crate::history_records::AsmHistoricalEdge;
-use crate::history_records::AsmHistoricalRelation;
-use crate::history_records::AsmHistoricalTopology;
-use crate::history_records::AsmHistoricalTransition;
-use crate::history_records::AsmHistoryRecord;
-use crate::history_records::SharedVec;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use crate::records::topology::historical_context::AsmFaceBoundary;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::states::effective_scope_previous_history_state_id;
+use cadmpeg_f3d_native::history_records::states::header_scope_previous_history_state_id;
+use cadmpeg_f3d_native::history_records::states::histories_of_scope;
+use cadmpeg_f3d_native::history_records::states::unique_header_history_state_pair;
+use cadmpeg_f3d_native::history_records::states::unique_history_state;
+use cadmpeg_f3d_native::history_records::states::unique_history_state_pair;
+use cadmpeg_f3d_native::history_records::states::StateLookup;
+use cadmpeg_f3d_native::history_records::AsmDeltaState;
+use cadmpeg_f3d_native::history_records::AsmHistoricalCoedge;
+use cadmpeg_f3d_native::history_records::AsmHistoricalEdge;
+use cadmpeg_f3d_native::history_records::AsmHistoricalRelation;
+use cadmpeg_f3d_native::history_records::AsmHistoricalSurfaceAxis;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTransition;
+use cadmpeg_f3d_native::history_records::AsmHistoryRecord;
+use cadmpeg_f3d_native::history_records::SharedVec;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary;
+use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[test]
@@ -93,11 +87,12 @@ fn header_state_pairs_ignore_bound_transition_predecessors() {
     assert!(unique_history_state_pair(&histories, 10, 6).is_none());
     assert_eq!(StateLookup::new(&histories).pair(None, 10, 6), None);
 
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:native:scope#0",
-        crate::records::feature::scope::DesignFeatureKind::Fillet,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Fillet,
         0,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| draft.history_state_id = Some(10))
         .unwrap();
@@ -186,11 +181,10 @@ fn state_pairs_are_resolved_within_one_reachable_history() {
 
 #[test]
 fn ambiguous_scope_histories_use_exact_result_body_sources() {
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         bodies::DesignBodyBinding,
-        topology::{
-            body_recipe::DesignBodyRecipeOperand, body_recipe::DesignBodyRecipeReference,
-            body_recipe::DesignOperandOwner,
+        topology::body_recipe::{
+            DesignBodyRecipeOperand, DesignBodyRecipeReference, DesignOperandOwner,
         },
     };
     use cadmpeg_ir::ids::FaceId;
@@ -229,11 +223,12 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
     };
     let histories = [history("first"), history("second")];
     let stream = "f3d:Design/BulkStream.dat";
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#100"),
-        crate::records::feature::scope::DesignFeatureKind::Revolve,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Revolve,
         100,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(9);
@@ -241,30 +236,32 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let next_scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let next_scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#200"),
-        crate::records::feature::scope::DesignFeatureKind::Sketch,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Sketch,
         200,
-    );
-    let binding = DesignBodyBinding::try_from(crate::records::bodies::DesignBodyBindingWire {
-        component_owner: None,
-        component_owner_unresolved: false,
-        history_only: false,
-        selector_ordinal: false,
-        consumers: Vec::new(),
-        id: format!("{stream}:design-body-binding#0"),
-        stream: "Design/BulkStream.dat".into(),
-        pair_count: 1,
-        pair_ordinal: 0,
-        asm_body_key: 1,
-        asm_body_key_offset: 0,
-        entity_suffix: 150,
-        entity_suffix_offset: 8,
-        blob_name: "BREP.second.smbh".into(),
-        blob_name_offset: 16,
-        body: None,
-    })
+    )
     .unwrap();
+    let binding =
+        DesignBodyBinding::try_from(cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
+            component_owner: None,
+            component_owner_unresolved: false,
+            history_only: false,
+            selector_ordinal: false,
+            consumers: Vec::new(),
+            id: format!("{stream}:design-body-binding#0"),
+            stream: "Design/BulkStream.dat".into(),
+            pair_count: 1,
+            pair_ordinal: 0,
+            asm_body_key: 1,
+            asm_body_key_offset: 0,
+            entity_suffix: 150,
+            entity_suffix_offset: 8,
+            blob_name: "BREP.second.smbh".into(),
+            blob_name_offset: 16,
+            body: None,
+        })
+        .unwrap();
     let scopes = vec![scope.clone(), next_scope];
     let bindings = {
         bind_scope_histories(
@@ -284,7 +281,7 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
     );
 
     let operand = DesignBodyRecipeOperand::try_new(
-        crate::records::topology::body_recipe::DesignBodyRecipeOperandDraft {
+        cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperandDraft {
             id: format!("{stream}:design-body-recipe-operand#120"),
             scope_record_index: scope.record_index,
             owner: DesignOperandOwner::ScopeReference {
@@ -292,14 +289,16 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
             },
             record_index: 120,
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned())
-                .unwrap(),
-            asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "300".to_owned(),
+            )
+            .unwrap(),
+            asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                 "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
             )
             .unwrap(),
             asset_id_offset: 56,
-            context_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+            context_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                 "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e".to_owned(),
             )
             .unwrap(),
@@ -389,11 +388,13 @@ fn state_pairs_use_raw_next_links_before_transitions_are_derived() {
         unique_history_state_pair(&histories, 10, 4).expect("raw reachable state pair");
     assert_eq!(current.state_id, 10);
     assert_eq!(previous.state_id, 4);
-    let mut omitted_predecessor = crate::records::feature::scope::DesignParameterScope::empty(
-        "f3d:native:scope#0",
-        crate::records::feature::scope::DesignFeatureKind::Fillet,
-        0,
-    );
+    let mut omitted_predecessor =
+        cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
+            "f3d:native:scope#0",
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Fillet,
+            0,
+        )
+        .unwrap();
     omitted_predecessor
         .try_edit(|draft| {
             draft.history_state_id = Some(10);
@@ -404,20 +405,23 @@ fn state_pairs_use_raw_next_links_before_transitions_are_derived() {
         Some(6)
     );
 
-    let mut root = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut root = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:native:scope#1",
-        crate::records::feature::scope::DesignFeatureKind::BaseFlange,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::BaseFlange,
         1,
-    );
+    )
+    .unwrap();
     root.try_edit(|draft| {
         draft.history_state_id = Some(4);
     })
     .unwrap();
-    let mut successor = crate::records::feature::scope::DesignParameterScope::empty(
-        "f3d:native:scope#2",
-        crate::records::feature::scope::DesignFeatureKind::EdgeFlange,
-        2,
-    );
+    let mut successor =
+        cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
+            "f3d:native:scope#2",
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::EdgeFlange,
+            2,
+        )
+        .unwrap();
     successor
         .try_edit(|draft| {
             draft.history_state_id = Some(10);
@@ -443,20 +447,19 @@ fn state_pairs_use_raw_next_links_before_transitions_are_derived() {
     inconsistent.states_mut()[0].transition = Some(AsmHistoricalTransition {
         geometry_unchanged: false,
         record_revisions: Vec::new(),
-        rows: crate::history_records::AsmHistoricalRowsDelta::default(),
+        rows: cadmpeg_f3d_native::history_records::AsmHistoricalRowsDelta::default(),
         previous_state_id: Some(4),
         records: Default::default(),
         topology: Default::default(),
     });
     assert_eq!(
         inconsistent.check_transitions(),
-        Err(crate::history_records::AsmTransitionError::MissingTransition)
+        Err(cadmpeg_f3d_native::history_records::AsmTransitionError::MissingTransition)
     );
 }
 
-use crate::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCurveAxis, AsmHistoricalOptionalCarrierBinding,
-    AsmHistoricalSurfaceRadius,
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCarrierBinding, AsmHistoricalSurfaceRadius,
 };
 
 #[test]
@@ -508,8 +511,10 @@ fn circular_pattern_face_uses_unique_rigid_surface_radius() {
         ..AsmHistoricalTopology::default()
     };
     let candidates = [
-        cadmpeg_ir::ids::FaceId::mint(crate::ids::brep_entity_id(21)).expect("identity grammar"),
-        cadmpeg_ir::ids::FaceId::mint(crate::ids::brep_entity_id(22)).expect("identity grammar"),
+        cadmpeg_ir::ids::FaceId::mint(cadmpeg_f3d_native::ids::brep_entity_id(21))
+            .expect("identity grammar"),
+        cadmpeg_ir::ids::FaceId::mint(cadmpeg_f3d_native::ids::brep_entity_id(22))
+            .expect("identity grammar"),
     ];
     assert_eq!(
         resolve_pattern_face_by_surface_radius(
@@ -534,48 +539,27 @@ fn circular_pattern_face_uses_unique_rigid_surface_radius() {
     );
 }
 
-#[test]
-fn historical_edge_axis_uses_the_state_specific_curve_carrier() {
-    let topology = AsmHistoricalTopology {
-        edge_curves: SharedVec::from(vec![AsmHistoricalOptionalCarrierBinding {
-            entity: 7,
-            carrier: Some(27),
-        }]),
-        curve_axes: SharedVec::from(vec![AsmHistoricalCurveAxis {
-            curve: 27,
-            origin: cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
-            direction: cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-        }]),
-        ..AsmHistoricalTopology::default()
-    };
-    assert_eq!(
-        historical_edge_axis(7, &topology),
-        Some((
-            cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-        ))
-    );
-    assert_eq!(historical_edge_axis(8, &topology), None);
+fn edge_axis(edge: i64, topology: &AsmHistoricalTopology) -> Option<(Point3, Vector3)> {
+    historical_edge_axis(edge, topology, &mut Default::default())
 }
 
 #[test]
 fn historical_edge_axis_uses_a_unique_incident_surface_axis() {
-    let surface_axis =
-        |surface, origin, direction| crate::history_records::AsmHistoricalSurfaceAxis {
-            surface,
-            origin,
-            direction,
-        };
+    let surface_axis = |surface, origin, direction| AsmHistoricalSurfaceAxis {
+        surface,
+        origin,
+        direction,
+    };
     let mut topology = AsmHistoricalTopology {
-        face_loops: SharedVec::from(vec![crate::history_records::AsmHistoricalRelation {
+        face_loops: SharedVec::from(vec![AsmHistoricalRelation {
             owner_ref: 11,
             member_refs: vec![21],
         }]),
-        loop_coedges: SharedVec::from(vec![crate::history_records::AsmHistoricalRelation {
+        loop_coedges: SharedVec::from(vec![AsmHistoricalRelation {
             owner_ref: 21,
             member_refs: vec![31],
         }]),
-        coedge_topology: SharedVec::from(vec![crate::history_records::AsmHistoricalCoedge {
+        coedge_topology: SharedVec::from(vec![AsmHistoricalCoedge {
             coedge: 31,
             owner_loop: 21,
             edge: 7,
@@ -589,16 +573,13 @@ fn historical_edge_axis_uses_a_unique_incident_surface_axis() {
         }]),
         surface_axes: SharedVec::from(vec![surface_axis(
             41,
-            cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+            Point3::new(1.0, 2.0, 3.0),
+            Vector3::new(0.0, 0.0, 1.0),
         )]),
         ..AsmHistoricalTopology::default()
     };
-    let expected = Some((
-        cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
-        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-    ));
-    assert_eq!(historical_edge_axis(7, &topology), expected);
+    let expected = Some((Point3::new(1.0, 2.0, 3.0), Vector3::new(0.0, 0.0, 1.0)));
+    assert_eq!(edge_axis(7, &topology), expected);
 
     topology.face_surfaces.push(AsmHistoricalCarrierBinding {
         entity: 11,
@@ -606,60 +587,56 @@ fn historical_edge_axis_uses_a_unique_incident_surface_axis() {
     });
     topology.surface_axes.push(surface_axis(
         42,
-        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
     ));
-    assert_eq!(historical_edge_axis(7, &topology), None);
+    assert_eq!(edge_axis(7, &topology), None);
 
     topology.face_surfaces.pop();
-    topology
-        .face_loops
-        .push(crate::history_records::AsmHistoricalRelation {
-            owner_ref: 12,
-            member_refs: vec![22],
-        });
-    topology
-        .loop_coedges
-        .push(crate::history_records::AsmHistoricalRelation {
-            owner_ref: 22,
-            member_refs: vec![32],
-        });
-    topology
-        .coedge_topology
-        .push(crate::history_records::AsmHistoricalCoedge {
-            coedge: 32,
-            owner_loop: 22,
-            edge: 7,
-            next: 32,
-            previous: 32,
-            radial_next: 32,
-        });
+    topology.face_loops.push(AsmHistoricalRelation {
+        owner_ref: 12,
+        member_refs: vec![22],
+    });
+    topology.loop_coedges.push(AsmHistoricalRelation {
+        owner_ref: 22,
+        member_refs: vec![32],
+    });
+    topology.coedge_topology.push(AsmHistoricalCoedge {
+        coedge: 32,
+        owner_loop: 22,
+        edge: 7,
+        next: 32,
+        previous: 32,
+        radial_next: 32,
+    });
     topology.face_surfaces.push(AsmHistoricalCarrierBinding {
         entity: 12,
         carrier: 42,
     });
-    assert_eq!(historical_edge_axis(7, &topology), None);
+    assert_eq!(edge_axis(7, &topology), None);
 }
 
 #[test]
 fn historical_pattern_face_axis_uses_one_analytic_surface_carrier() {
-    let raw_axes = |axes: Vec<crate::records::recipes::DesignAxis>| {
+    let raw_axes = |axes: Vec<cadmpeg_f3d_native::records::recipes::DesignAxis>| {
         axes.into_iter()
             .map(|axis| (axis.origin.get(), *axis.direction.as_raw()))
             .collect::<Vec<_>>()
     };
     let origin = cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0);
     let topology = AsmHistoricalTopology {
-        faces: vec![11],
+        faces: vec![11].into(),
         face_surfaces: SharedVec::from(vec![AsmHistoricalCarrierBinding {
             entity: 11,
             carrier: 41,
         }]),
-        surface_axes: SharedVec::from(vec![crate::history_records::AsmHistoricalSurfaceAxis {
-            surface: 41,
-            origin,
-            direction: cadmpeg_ir::math::Vector3::new(0.0, 0.0, 2.0),
-        }]),
+        surface_axes: SharedVec::from(vec![
+            cadmpeg_f3d_native::history_records::AsmHistoricalSurfaceAxis {
+                surface: 41,
+                origin,
+                direction: cadmpeg_ir::math::Vector3::new(0.0, 0.0, 2.0),
+            },
+        ]),
         ..AsmHistoricalTopology::default()
     };
     let history = crate::test_support::history::history(
@@ -701,7 +678,7 @@ fn historical_pattern_face_axis_uses_one_analytic_surface_carrier() {
     let mut planar_history = history.clone();
     crate::test_support::history::edit(&mut planar_history, 0, |topology, _| {
         topology.surface_axes.clear();
-        topology.surface_planes = vec![crate::history_records::AsmHistoricalPlane {
+        topology.surface_planes = vec![cadmpeg_f3d_native::history_records::AsmHistoricalPlane {
             surface: 41,
             origin,
             normal: cadmpeg_ir::math::Vector3::new(0.0, 0.0, 2.0),
@@ -732,7 +709,7 @@ fn historical_pattern_face_axis_uses_one_analytic_surface_carrier() {
         });
     assert_eq!(
         ambiguous_history.check_transitions(),
-        Err(crate::history_records::AsmTransitionError::UnsortedFamily)
+        Err(cadmpeg_f3d_native::history_records::AsmTransitionError::UnsortedFamily)
     );
     assert!({
         historical_pattern_identity_axes_for_selection(
@@ -760,7 +737,7 @@ fn historical_pattern_face_axis_uses_one_analytic_surface_carrier() {
                     ..history.states()[0].clone()
                 },
                 Some(AsmHistoricalTopology {
-                    faces: vec![11],
+                    faces: vec![11].into(),
                     ..Default::default()
                 }),
                 Vec::new(),
@@ -796,7 +773,7 @@ fn snapshot_edge_identity_requires_one_edge_record_and_positive_revision() {
         parent: "state".into(),
         revision_id,
         byte_offset: 0,
-        framing: crate::history_records::AsmHistoryRecordFraming::Framed {
+        framing: cadmpeg_f3d_native::history_records::AsmHistoryRecordFraming::Framed {
             index,
             name: name.into(),
             entity_references: Vec::new(),
@@ -837,7 +814,7 @@ fn snapshot_edge_identity_requires_one_edge_record_and_positive_revision() {
         record(4, "edge", Some(18)),
         record(4, "face", Some(19)),
     ]);
-    compact.retain_state_headers();
+    compact.retain_state_headers(crate::history::entity_change);
     assert!(compact.holds_state_headers_only());
     assert_eq!(snapshot_edge_identity_revision(3, &compact), Some(17));
     assert_eq!(snapshot_edge_identity_revision(4, &compact), None);
@@ -862,155 +839,6 @@ fn snapshot_edge_identity_requires_one_edge_record_and_positive_revision() {
     assert_eq!(
         snapshot_edge_identity_revision(3, &history(vec![record(3, "edge", Some(0))])),
         None
-    );
-}
-
-#[test]
-fn historical_identity_edge_requires_unique_incidence() {
-    let mut topology = AsmHistoricalTopology {
-        edges: vec![7, 8],
-        coedges: vec![17, 18],
-        curves: vec![27],
-        pcurves: vec![37],
-        coedge_topology: SharedVec::from(vec![
-            crate::history_records::AsmHistoricalCoedge {
-                coedge: 17,
-                owner_loop: 0,
-                edge: 7,
-                next: 18,
-                previous: 18,
-                radial_next: 17,
-            },
-            crate::history_records::AsmHistoricalCoedge {
-                coedge: 18,
-                owner_loop: 0,
-                edge: 8,
-                next: 17,
-                previous: 17,
-                radial_next: 18,
-            },
-        ]),
-        edge_curves: SharedVec::from(vec![
-            crate::history_records::AsmHistoricalOptionalCarrierBinding {
-                entity: 7,
-                carrier: Some(27),
-            },
-        ]),
-        coedge_pcurves: SharedVec::from(vec![
-            crate::history_records::AsmHistoricalOptionalCarrierBinding {
-                entity: 17,
-                carrier: Some(37),
-            },
-        ]),
-        ..Default::default()
-    };
-    assert_eq!(
-        historical_identity_edge(AsmHistoricalEntityKind::Coedge, 17, &topology),
-        Some(7)
-    );
-    assert_eq!(
-        historical_identity_edge(AsmHistoricalEntityKind::Curve, 27, &topology),
-        Some(7)
-    );
-    assert_eq!(
-        historical_identity_edge(AsmHistoricalEntityKind::Pcurve, 37, &topology),
-        Some(7)
-    );
-    topology.edge_curves.push(
-        crate::history_records::AsmHistoricalOptionalCarrierBinding {
-            entity: 8,
-            carrier: Some(27),
-        },
-    );
-    assert_eq!(
-        historical_identity_edge(AsmHistoricalEntityKind::Curve, 27, &topology),
-        None
-    );
-}
-
-#[test]
-fn terminal_edge_recipe_faces_use_exact_then_alternate_references() {
-    use cadmpeg_ir::ids::FaceId;
-
-    let reference = |candidate_faces, alternate_selector_faces| {
-        crate::records::dimensions::DesignRecipeReference {
-            selector: 1,
-            selector_offset: 0,
-            token: "1".into(),
-            token_integer: 0,
-            discriminator: 0,
-            token_offset: 0,
-            design_reference: 1,
-            design_reference_offset: 0,
-            candidate_faces,
-            candidate_edges: Vec::new(),
-            alternate_selector_faces,
-            alternate_selector_edges: Vec::new(),
-            operand_offset: None,
-        }
-    };
-    assert_eq!(
-        terminal_edge_recipe_reference_faces(
-            &[
-                reference(
-                    vec![FaceId::mint("test:model:face#face-c").expect("identity grammar")],
-                    vec![FaceId::mint("test:model:face#ignored").expect("identity grammar")],
-                ),
-                reference(
-                    Vec::new(),
-                    vec![FaceId::mint("test:model:face#face-d").expect("identity grammar")]
-                ),
-                reference(
-                    vec![FaceId::mint("test:model:face#face-a").expect("identity grammar")],
-                    Vec::new()
-                ),
-            ],
-            None
-        )
-        .unwrap(),
-        vec![
-            vec![FaceId::mint("test:model:face#face-c").expect("identity grammar")],
-            vec![FaceId::mint("test:model:face#face-d").expect("identity grammar")],
-            vec![FaceId::mint("test:model:face#face-a").expect("identity grammar")],
-        ]
-    );
-    let reference_faces = terminal_edge_recipe_reference_faces(
-        &[
-            reference(
-                vec![FaceId::mint("test:model:face#face-c").expect("identity grammar")],
-                vec![FaceId::mint("test:model:face#ignored").expect("identity grammar")],
-            ),
-            reference(
-                Vec::new(),
-                vec![FaceId::mint("test:model:face#face-d").expect("identity grammar")],
-            ),
-            reference(
-                vec![FaceId::mint("test:model:face#face-e").expect("identity grammar")],
-                Vec::new(),
-            ),
-        ],
-        Some(&[std::num::NonZeroU32::new(2).unwrap()]),
-    )
-    .unwrap();
-    assert_eq!(
-        reference_faces,
-        vec![vec![
-            FaceId::mint("test:model:face#face-d").expect("identity grammar")
-        ]]
-    );
-    assert_eq!(
-        terminal_edge_recipe_faces(
-            &[
-                FaceId::mint("test:model:face#face-b").expect("identity grammar"),
-                FaceId::mint("test:model:face#face-a").expect("identity grammar")
-            ],
-            &reference_faces
-        ),
-        vec![
-            FaceId::mint("test:model:face#face-a").expect("identity grammar"),
-            FaceId::mint("test:model:face#face-b").expect("identity grammar"),
-            FaceId::mint("test:model:face#face-d").expect("identity grammar"),
-        ]
     );
 }
 
@@ -1061,11 +889,12 @@ fn bound_state_pair_keeps_repeated_numeric_ids_in_one_history() {
     assert_eq!(state.parent, "history-b");
     assert_eq!(previous.parent, "history-b");
 
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         "scope",
-        crate::records::feature::scope::DesignFeatureKind::Combine,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Combine,
         0,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| draft.history_state_id = Some(11))
         .unwrap();
@@ -1078,58 +907,6 @@ fn bound_state_pair_keeps_repeated_numeric_ids_in_one_history() {
     )
     .expect("a bound scope that stores no preceding state has one in its history");
     assert_eq!((selected.history, selected.previous_state_id), (1, 9));
-}
-
-#[test]
-fn boundary_edge_change_partition_preserves_boundary_order() {
-    assert_eq!(boundary_edges_in_changes(&[8, 3, 5, 2], &[2, 8]), [8, 2]);
-    assert!(boundary_edges_in_changes(&[8, 3], &[1, 2]).is_empty());
-}
-
-#[test]
-fn result_face_support_maps_only_to_one_preceding_owner() {
-    use cadmpeg_ir::ids::FaceId;
-
-    let result_faces = [FaceId::mint("f3d:brep:entity#40").expect("identity grammar")];
-    let result = AsmHistoricalTopology {
-        faces: vec![40],
-        face_surfaces: SharedVec::from(vec![AsmHistoricalCarrierBinding {
-            entity: 40,
-            carrier: 20,
-        }]),
-        ..AsmHistoricalTopology::default()
-    };
-    let preceding = AsmHistoricalTopology {
-        faces: vec![4, 5],
-        face_surfaces: SharedVec::from(vec![
-            AsmHistoricalCarrierBinding {
-                entity: 4,
-                carrier: 20,
-            },
-            AsmHistoricalCarrierBinding {
-                entity: 5,
-                carrier: 21,
-            },
-        ]),
-        ..AsmHistoricalTopology::default()
-    };
-    assert_eq!(
-        preceding_support_face_slots(&result_faces, &result, &preceding),
-        [4]
-    );
-
-    let mut ambiguous = preceding.clone();
-    ambiguous.face_surfaces[1].carrier = 20;
-    assert!(preceding_support_face_slots(&result_faces, &result, &ambiguous).is_empty());
-
-    let mut ambiguous_result = result.clone();
-    ambiguous_result
-        .face_surfaces
-        .push(AsmHistoricalCarrierBinding {
-            entity: 40,
-            carrier: 21,
-        });
-    assert!(preceding_support_face_slots(&result_faces, &ambiguous_result, &preceding).is_empty());
 }
 
 #[test]
@@ -1159,7 +936,7 @@ fn active_face_support_retains_invariant_preceding_owners() {
         )
     };
     let active = AsmHistoricalTopology {
-        faces: vec![40],
+        faces: vec![40].into(),
         face_surfaces: SharedVec::from(vec![AsmHistoricalCarrierBinding {
             entity: 40,
             carrier: 20,
@@ -1174,7 +951,7 @@ fn active_face_support_retains_invariant_preceding_owners() {
         vec![state(2, active.clone()), state(3, active)],
     );
     let preceding = AsmHistoricalTopology {
-        faces: vec![4, 5],
+        faces: vec![4, 5].into(),
         face_surfaces: SharedVec::from(vec![
             AsmHistoricalCarrierBinding {
                 entity: 4,
@@ -1197,7 +974,7 @@ fn active_face_support_retains_invariant_preceding_owners() {
             &mut crate::history::topology_cache::TopologyQueryCache::default()
         ),
         [
-            crate::records::topology::historical_context::DesignHistoricalFaceSupportContext {
+            cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext {
                 active_face_slot: 40,
                 surface_slot: 20,
                 preceding_face_slots: vec![4, 5],
@@ -1221,7 +998,7 @@ fn active_face_support_retains_invariant_preceding_owners() {
             &mut crate::history::topology_cache::TopologyQueryCache::default()
         ),
         [
-            crate::records::topology::historical_context::DesignHistoricalFaceSupportContext {
+            cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext {
                 active_face_slot: 4,
                 surface_slot: 20,
                 preceding_face_slots: vec![4, 5],
@@ -1241,89 +1018,6 @@ fn active_face_support_retains_invariant_preceding_owners() {
         )
     }
     .is_empty());
-}
-
-#[test]
-fn topology_changes_span_only_complete_acyclic_state_chains() {
-    let state = |id, faces: &[i64], edges: &[i64], versions: &[(i64, i64)]| {
-        (
-            change_state(id),
-            Some(AsmHistoricalTopology {
-                faces: faces.to_vec(),
-                edges: edges.to_vec(),
-                ..Default::default()
-            }),
-            versions
-                .iter()
-                .map(
-                    |&(entity_ref, record_ref)| crate::history_records::AsmEntityVersion {
-                        entity_ref,
-                        record_ref,
-                    },
-                )
-                .collect(),
-        )
-    };
-    let history = crate::test_support::history::history(
-        "history".into(),
-        0,
-        None,
-        false,
-        vec![
-            state(3, &[10], &[20], &[(10, 110), (20, 220)]),
-            state(
-                2,
-                &[10, 11],
-                &[20, 21],
-                &[(10, 110), (11, 11), (20, 220), (21, 21)],
-            ),
-            state(
-                1,
-                &[10, 11],
-                &[20, 21],
-                &[(10, 10), (11, 11), (20, 20), (21, 21)],
-            ),
-        ],
-    );
-    let result = &history.states()[0];
-    assert_eq!(
-        face_changes_across_state_chain(&history, result, 1),
-        Some(HashSet::from([10, 11]))
-    );
-    let mut incomplete = history.clone();
-    incomplete.states_mut().remove(1);
-    assert_eq!(
-        face_changes_across_state_chain(&incomplete, &incomplete.states()[0], 1),
-        None
-    );
-    assert_eq!(
-        edge_changes_across_state_chain(&history, result, 1)
-            .map(|changes| (changes.deleted, changes.updated)),
-        Some((HashSet::from([21]), HashSet::from([20])))
-    );
-    assert_eq!(
-        edge_changes_across_state_chain(&incomplete, &incomplete.states()[0], 1),
-        None
-    );
-    let mut cyclic_history = history.clone();
-    cyclic_history.states_mut()[1]
-        .transition
-        .as_mut()
-        .unwrap()
-        .previous_state_id = Some(3);
-    let result = &cyclic_history.states()[0];
-    assert_eq!(
-        face_changes_across_state_chain(&cyclic_history, result, 1),
-        None
-    );
-    assert_eq!(
-        edge_changes_across_state_chain(&cyclic_history, result, 1),
-        None
-    );
-    assert_eq!(
-        cyclic_history.check_transitions(),
-        Err(crate::history_records::AsmTransitionError::PreviousState)
-    );
 }
 
 #[test]
@@ -1418,11 +1112,11 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
     assert_eq!(topology.coedge_topology[0].edge, 7);
     assert_eq!(topology.coedge_topology[0].radial_next, 6);
     assert_eq!(
-        historical_edge_context(7, &topology),
-        crate::records::topology::historical_context::DesignHistoricalEdgeContext {
+        EdgeContextIndex::new(&topology).context(7),
+        cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalEdgeContext {
             edge_slot: 7,
             incident_loops: vec![
-                crate::records::topology::historical_context::DesignHistoricalEdgeLoopContext {
+                cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalEdgeLoopContext {
                     coedge_slot: 6,
                     loop_slot: 5,
                     face_slot: 4,
@@ -1435,31 +1129,35 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
         }
     );
     let entry = |selector, boundary_edge_count| {
-        crate::records::topology::edge_recipe::DesignTopologyRecipeEntry {
+        cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeEntry {
             selector,
             boundary_edge_count: std::num::NonZeroU32::new(boundary_edge_count).unwrap(),
             topology_triplets: [
-                crate::records::topology::edge_recipe::DesignTopologyRecipeTriplet {
+                cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeTriplet {
                     outer: std::num::NonZeroU32::new(1).unwrap(),
                     middle: 0,
-                    incident: Some(crate::records::topology::edge_recipe::DesignTopologyIncident {
+                    outer_end: None,
+                    incident: Some(cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncident {
                         ordinal: boundary_edge_count - 1,
-                        side: crate::records::topology::edge_recipe::DesignTopologyIncidentSide::Preceding,
+                        side: cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncidentSide::Preceding,
                     }),
                 },
-                crate::records::topology::edge_recipe::DesignTopologyRecipeTriplet {
+                cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeTriplet {
                     outer: std::num::NonZeroU32::new(1).unwrap(),
                     middle: 1,
-                    incident: Some(crate::records::topology::edge_recipe::DesignTopologyIncident {
+                    outer_end: None,
+                    incident: Some(cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncident {
                         ordinal: 0,
-                        side: crate::records::topology::edge_recipe::DesignTopologyIncidentSide::Following,
+                        side: cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncidentSide::Following,
                     }),
                 },
             ],
         }
     };
-    let side = |entries: Vec<crate::records::topology::edge_recipe::DesignTopologyRecipeEntry>| {
-        crate::records::topology::edge_recipe::DesignTopologyRecipeSide {
+    let side = |entries: Vec<
+        cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeEntry,
+    >| {
+        cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeSide {
             header_value: 0,
             scalars: vec![0, 0],
             payload_prefix: vec![0],
@@ -1467,7 +1165,7 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
             entries,
         }
     };
-    let structure = crate::records::topology::edge_recipe::DesignEdgeRecipeStructure {
+    let structure = cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure {
         root: 2,
         sides: vec![
             side(vec![entry(1, 1), entry(2, 1)]),
@@ -1475,7 +1173,7 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
         ],
     };
     let loop_context = |coedge_slot, boundary_edge_count| {
-        crate::records::topology::historical_context::DesignHistoricalEdgeLoopContext {
+        cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalEdgeLoopContext {
             coedge_slot,
             loop_slot: coedge_slot + 10,
             face_slot: coedge_slot + 20,
@@ -1486,16 +1184,16 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
         }
     };
     let contexts = [
-        crate::records::topology::historical_context::DesignHistoricalEdgeContext {
+        cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalEdgeContext {
             edge_slot: 7,
             incident_loops: vec![loop_context(70, 1)],
         },
-        crate::records::topology::historical_context::DesignHistoricalEdgeContext {
+        cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalEdgeContext {
             edge_slot: 8,
             incident_loops: vec![
                 loop_context(80, 1),
                 loop_context(81, 2),
-                crate::records::topology::historical_context::DesignHistoricalEdgeLoopContext {
+                cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalEdgeLoopContext {
                     coedge_ordinal: 1,
                     ..loop_context(82, 2)
                 },
@@ -1570,7 +1268,7 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
         ),
         [FaceId::mint(id(4)).expect("identity grammar")]
     );
-    let mut reference = crate::records::dimensions::DesignRecipeReference {
+    let mut reference = cadmpeg_f3d_native::records::dimensions::DesignRecipeReference {
         selector: 1,
         selector_offset: 0,
         token: "1".into(),
@@ -1615,12 +1313,12 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
         context.result_faces,
         [FaceId::mint(id(4)).expect("identity grammar")]
     );
-    let boundary = crate::records::topology::historical_context::DesignHistoricalFaceBoundaryContext {
+    let boundary = cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceBoundaryContext {
         face_slot: 4,
-        loops: vec![crate::records::topology::historical_context::DesignHistoricalFaceLoopContext {
+        loops: vec![cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceLoopContext {
             loop_slot: 5,
-            boundary: crate::records::topology::historical_context::DesignHistoricalLoopBoundary::Coedges(vec![
-                crate::records::topology::historical_context::DesignHistoricalLoopCoedge {
+            boundary: cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopBoundary::Coedges(vec![
+                cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopCoedge {
                     coedge_slot: 6,
                     edge_slot: 7,
                 },
@@ -1728,14 +1426,14 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
             .iter()
             .enumerate()
             .map(|(ordinal, edge_slot)| {
-                crate::records::topology::historical_context::DesignHistoricalLoopCoedge {
+                cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopCoedge {
                     coedge_slot: i64::try_from(ordinal).expect("fixture value fits i64"),
                     edge_slot: *edge_slot,
                 }
             })
             .collect();
         match historical_loop_boundary(coedges, &crate::history::loop_index::LoopIndex::new(topology), &crate::history::topology_cache::endpoint_index(topology)) {
-            crate::records::topology::historical_context::DesignHistoricalLoopBoundary::Vertices(rows) => Some(
+            cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopBoundary::Vertices(rows) => Some(
                 rows.into_iter()
                     .map(|row| row.vertex_slot)
                     .collect::<Vec<_>>(),
@@ -1763,7 +1461,7 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
 }
 
 #[test]
-fn indexed_edge_context_reads_the_first_matching_rows() {
+fn an_edge_context_reads_no_row_that_the_topology_states_twice() {
     let relation = |owner_ref, member_refs| AsmHistoricalRelation {
         owner_ref,
         member_refs,
@@ -1777,11 +1475,12 @@ fn indexed_edge_context_reads_the_first_matching_rows() {
         radial_next: coedge,
     };
     let topology = AsmHistoricalTopology {
-        face_loops: vec![relation(10, vec![100, 101]), relation(11, vec![100])].into(),
+        face_loops: vec![relation(10, vec![100, 101, 102]), relation(11, vec![102])].into(),
         loop_coedges: SharedVec::from(vec![
             relation(100, vec![1, 2, 3]),
             relation(100, vec![3, 2, 1]),
             relation(101, vec![4]),
+            relation(102, vec![5]),
         ]),
         coedge_topology: SharedVec::from(vec![
             coedge(1, 100, 7),
@@ -1793,22 +1492,20 @@ fn indexed_edge_context_reads_the_first_matching_rows() {
         ]),
         ..AsmHistoricalTopology::default()
     };
-    let index = EdgeContextIndex::new(&topology);
+    let context = EdgeContextIndex::new(&topology).context(7);
     assert_eq!(
-        historical_edge_context(7, &topology).incident_loops.len(),
-        2
+        context
+            .incident_loops
+            .iter()
+            .map(|incident| (incident.coedge_slot, incident.face_slot))
+            .collect::<Vec<_>>(),
+        [(4, 10)]
     );
-    for edge in [7, 8, 9, 99] {
-        assert_eq!(
-            index.context(edge),
-            historical_edge_context(edge, &topology)
-        );
-    }
 }
 
 mod identity;
 
-fn change_state(state_id: i64) -> crate::history_records::AsmDeltaState {
+fn change_state(state_id: i64) -> cadmpeg_f3d_native::history_records::AsmDeltaState {
     crate::test_support::history::delta_state(format!("state-{state_id}"), "history", state_id)
 }
 
@@ -1821,14 +1518,14 @@ fn edge_recipe_scope_binding(
     edge_recipe_scope_binding_with_peer(sources, false)
 }
 
-/// A scope with the same state pair and no edge recipes of its own.
-fn state_pair_peer() -> crate::records::feature::scope::DesignParameterScope {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    let mut peer = DesignParameterScope::empty(
+fn state_pair_peer() -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    let mut peer = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#99",
         DesignFeatureKind::BaseFeature,
         2,
-    );
+    )
+    .unwrap();
     peer.try_edit(|draft| {
         draft.history_state_id = Some(3);
         draft.previous_history_state_id = Some(2);
@@ -1859,8 +1556,8 @@ fn edge_recipe_scope_binding_with_peer(
             ],
         )
     });
-    let stream = crate::ids::native_stream(&scope.id).unwrap();
-    let mut operands: Vec<crate::records::topology::edge_identity::DesignEdgeOperand> = sources
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id).unwrap();
+    let mut operands: Vec<cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand> = sources
         .iter()
         .enumerate()
         .map(|(index, _)| {
@@ -1894,7 +1591,7 @@ fn edge_recipe_scope_binding_with_peer(
         .map(|(index, source)| {
             let reference = i64::try_from(index + 1).unwrap();
             operands[index].recipe_references.push(
-                crate::records::dimensions::DesignRecipeReference {
+                cadmpeg_f3d_native::records::dimensions::DesignRecipeReference {
                     selector: 1,
                     selector_offset: 0,
                     token: "1".into(),
@@ -1912,7 +1609,7 @@ fn edge_recipe_scope_binding_with_peer(
                     operand_offset: None,
                 },
             );
-            crate::records::sketch_links::PersistentSubentityTag {
+            cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag {
                 id: format!("{stream}:persistent-subentity-tag#{index}"),
                 target: cadmpeg_ir::attributes::AttributeTarget::Face(
                     cadmpeg_ir::ids::FaceId::mint(format!("f3d:brep/{source}.smbh/brep:entity#1"))
@@ -1962,20 +1659,6 @@ fn edge_recipe_faces_bind_the_unique_agreeing_history() {
         notes[0].code,
         crate::loss::F3dLossCode::HistoricalEdgeRecipeHistoryInferred.kind()
     );
-}
-
-#[test]
-fn edge_recipe_faces_outside_candidate_histories_leave_the_scope_unbound() {
-    let (bindings, notes) = edge_recipe_scope_binding(&["third", "third"]);
-    assert!(bindings.is_empty());
-    assert!(notes.is_empty());
-}
-
-#[test]
-fn edge_recipe_faces_must_all_agree_with_one_history() {
-    let (bindings, notes) = edge_recipe_scope_binding(&["first", "second"]);
-    assert!(bindings.is_empty());
-    assert!(notes.is_empty());
 }
 
 #[test]

@@ -5,6 +5,7 @@
 //! (§5.2, §5.5).
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeSet, HashSet};
 
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
@@ -20,7 +21,6 @@ use super::{assert_no_design_findings, ROOT};
 use crate::history::configuration::ConfigurationSamples;
 use crate::loss::SldprtLossCode;
 
-/// Reproject with the parameter histories used by the decoder.
 pub(in crate::design_v11) fn project_from(
     ir: &mut CadIr,
     histories: &[crate::records::FeatureHistory],
@@ -39,7 +39,6 @@ pub(in crate::design_v11) fn project_from(
     project_from_read(ir, &read, histories, parameter_histories, lanes, equations)
 }
 
-/// Reproject from explicit decoder-owned readings.
 pub(super) fn project_read(
     ir: &mut CadIr,
     read: &crate::design_read::DesignRead,
@@ -119,7 +118,10 @@ pub(in crate::design_v11) fn project_from_read(
     .unwrap();
     ir.design = projection.design;
     ir.model.product_definitions.extend(projection.root);
-    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
+    cadmpeg_ir::design::projection::name_sketch_owners(
+        &mut ir.design,
+        &cadmpeg_ir::codec_id!("sldprt"),
+    );
     losses
 }
 
@@ -159,12 +161,12 @@ fn an_enclosed_profile_keeps_its_swept_owner_and_its_entities() {
                 read.sketches[0].id.clone()
             } else {
                 let mut enclosed = read.sketches[0].clone();
-                enclosed.id = SketchId::mint("synthetic:test:sketch#enclosed").unwrap();
+                enclosed.id = mint::<SketchId>("synthetic:test:sketch#enclosed");
                 enclosed.name = Some("Enclosed".into());
                 let sketch = enclosed.id.clone();
                 read.sketches.push(enclosed);
                 read.sketch_entities.push(SketchEntity::new(
-                    SketchEntityId::mint("synthetic:test:entity#enclosed").unwrap(),
+                    mint::<SketchEntityId>("synthetic:test:entity#enclosed"),
                     sketch.clone(),
                     SketchGeometryDefinition::Circle {
                         center: Point2::new(1.0, 2.0),
@@ -182,10 +184,9 @@ fn an_enclosed_profile_keeps_its_swept_owner_and_its_entities() {
                     .find(|node| node.name.as_deref() == Some("Sketch1"))
                     .unwrap()
                     .clone();
-                explicit.id = cadmpeg_ir::design::ids::FeatureId::mint(
+                explicit.id = mint::<cadmpeg_ir::design::ids::FeatureId>(
                     "synthetic:test:feature#explicit-owner",
-                )
-                .unwrap();
+                );
                 explicit.name = Some("Explicit owner".into());
                 explicit.native_ref = "synthetic:native:feature#explicit-owner".into();
                 explicit.role = Role::Sketch(Some(sketch.clone()));
@@ -304,7 +305,7 @@ fn a_profile_named_by_two_sweeps_keeps_a_separate_owner() {
     let (mut ir, mut read) = super::state_zero::read_fixture_for(ir);
     let native = crate::test_support::native::sldprt_native(&ir);
     let mut profile = read.sketches[0].clone();
-    profile.id = SketchId::mint("synthetic:test:sketch#shared-profile").unwrap();
+    profile.id = mint::<SketchId>("synthetic:test:sketch#shared-profile");
     let sketch = profile.id.clone();
     read.sketches.push(profile);
     let mut consumers = Vec::new();
@@ -383,7 +384,7 @@ fn a_sketch_no_timeline_feature_lists_is_owned_by_a_member_of_one_group() {
         native_ref: None,
     });
     read.sketch_entities.push(SketchEntity::new(
-        SketchEntityId::mint("sldprt:model:sketch-entity#extra:c").unwrap(),
+        mint::<SketchEntityId>("sldprt:model:sketch-entity#extra:c"),
         id,
         SketchGeometryDefinition::Circle {
             center: Point2::new(1.0, 2.0),
@@ -443,10 +444,6 @@ fn a_sketch_no_timeline_feature_lists_is_owned_by_a_member_of_one_group() {
     assert_no_design_findings(&ir);
 }
 
-/// A marker sketch that stays unbound beside the feature's stream sketch
-/// carries no name, so the feature minted to own it holds no name and no
-/// stored record: the name of the native sketch feature stays on that
-/// feature alone.
 #[test]
 fn an_unnamed_unbound_sketch_is_owned_by_an_unnamed_feature() {
     const EXTRA: &str = "sldprt:model:sketch#markers:lane:9";
@@ -472,7 +469,7 @@ fn an_unnamed_unbound_sketch_is_owned_by_an_unnamed_feature() {
         native_ref: None,
     });
     read.sketch_entities.push(SketchEntity::new(
-        SketchEntityId::mint("sldprt:model:sketch-entity#markers:lane:9:0").unwrap(),
+        mint::<SketchEntityId>("sldprt:model:sketch-entity#markers:lane:9:0"),
         id,
         SketchGeometryDefinition::Line {
             start: Point2::new(0.0, 0.0),
@@ -595,9 +592,6 @@ fn a_part_without_history_states_its_sketches_in_one_group_with_its_bodies_unpro
     assert_no_design_findings(&ir);
 }
 
-/// A sketch under the annotations node, which no timeline feature restates,
-/// is the operation of its own feature in the root `Group`: that feature is
-/// a design feature, and it owns the sketch's dimensions.
 #[test]
 fn a_sketch_under_the_annotations_node_is_a_group_member_that_owns_its_dimensions() {
     let ir = super::part_with_history(

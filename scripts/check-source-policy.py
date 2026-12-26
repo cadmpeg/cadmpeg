@@ -42,10 +42,50 @@ _DIALECT_SPEC.loader.exec_module(_DIALECTS)
 GENERATED_DIALECT_PATHS = frozenset(
     owner.path.as_posix() for owner in _DIALECTS.GENERATED_ID_OWNERS.values()
 )
+_FAMILIES_SPEC = importlib.util.spec_from_file_location(
+    "source_policy_codec_families", Path(__file__).with_name("ci_codec_families.py")
+)
+if _FAMILIES_SPEC is None or _FAMILIES_SPEC.loader is None:
+    raise SystemExit("cannot load the codec family ownership map")
+_CODEC_FAMILIES = importlib.util.module_from_spec(_FAMILIES_SPEC)
+sys.modules[_FAMILIES_SPEC.name] = _CODEC_FAMILIES
+_FAMILIES_SPEC.loader.exec_module(_CODEC_FAMILIES)
+CODEC_CRATE_PREFIX = _CODEC_FAMILIES.CODEC_CRATE_PREFIX
 CODEC_FORMATS = {
     owner.path.parts[1]: fmt for fmt, owner in _DIALECTS.GENERATED_ID_OWNERS.items()
-    if owner.path.parts[1].startswith("cadmpeg-codec-")
+    if owner.path.parts[1].startswith(CODEC_CRATE_PREFIX)
 }
+for _codec, _crates in _CODEC_FAMILIES.CODEC_FAMILIES.items():
+    _facade_fmt = CODEC_FORMATS.get(f"{CODEC_CRATE_PREFIX}{_codec}", _codec)
+    for _crate in _crates:
+        CODEC_FORMATS.setdefault(_crate, _facade_fmt)
+
+
+def _is_codec_crate(crate: str) -> bool:
+    return crate.startswith(CODEC_CRATE_PREFIX) or crate in _CODEC_FAMILIES.helper_crates()
+
+
+def _codec_format(crate: str) -> str | None:
+    if crate in CODEC_FORMATS:
+        return CODEC_FORMATS[crate]
+    family = _CODEC_FAMILIES.crate_family(crate)
+    if family is None:
+        return None
+    return CODEC_FORMATS.get(f"{CODEC_CRATE_PREFIX}{family}")
+
+
+def _codec_crate_dirs() -> list[Path]:
+    crates = ROOT / "crates"
+    if not crates.is_dir():
+        return []
+    return sorted(
+        path for path in crates.iterdir()
+        if path.is_dir() and _is_codec_crate(path.name)
+    )
+
+
+def _codec_crate_targets() -> tuple[str, ...]:
+    return tuple(path.relative_to(ROOT).as_posix() for path in _codec_crate_dirs())
 EXPRESSION_FORMAT_ALIASES = {
     "Fusion": "f3d", "FusionCam": "f3d", "SolidWorks": "sldprt", "FreeCad": "fcstd",
 }
@@ -962,7 +1002,8 @@ PLATFORM_LIBM_CALL = re.compile(
 def scan_patterns(path: Path, source: str) -> list[Finding]:
     """Inspect each source pattern once and report its location."""
     rel = relative_path(path)
-    codec = re.match(r"crates/(cadmpeg-codec-[^/]+)/src/(.*)", rel)
+    crate_match = re.match(r"crates/([^/]+)/src/(.*)", rel)
+    codec = crate_match if crate_match is not None and _is_codec_crate(crate_match[1]) else None
     need_saturating = "saturating_" in source
     need_wrapping = "wrapping" in source and (
         "wrapping-exception:" in source or "wrapping_" in source
@@ -1032,7 +1073,7 @@ def scan_patterns(path: Path, source: str) -> list[Finding]:
 
     if codec is not None:
         if need_writer and ("ExpressionDialect" in code or '"' in source):
-            findings.extend(scan_writer_semantics(path, source, code, CODEC_FORMATS.get(codec[1])))
+            findings.extend(scan_writer_semantics(path, source, code, _codec_format(codec[1])))
         if need_namespace:
             findings.extend(scan_native_ownership(rel, source, code, codec[1]))
 
@@ -1631,7 +1672,6 @@ PRODUCTION_DEPENDENCY_HEADER = re.compile(
 TABLE_HEADER = re.compile(r"^\s*\[")
 DEPENDENCY_KEY = re.compile(r"^\s*([A-Za-z0-9_-]+)\s*[.=]")
 
-CODEC_CRATE_PREFIX = "cadmpeg-codec-"
 # Each entry is a reviewed codec-to-codec edge.
 CODEC_DEPENDENCY_ALLOWLIST: set[tuple[str, str]] = set()
 
@@ -1833,31 +1873,53 @@ def dependency_declaration_line(text: str, keys: set[str]) -> int:
 
 
 def scan_codec_dependency() -> list[Finding]:
-    """Report a production dependency of one format codec on another."""
+    """Report disallowed production edges between codec-family crates."""
     findings: list[Finding] = []
     observed: set[tuple[str, str]] = set()
-    for manifest in sorted((ROOT / "crates").glob(f"{CODEC_CRATE_PREFIX}*/Cargo.toml")):
-        dependent = manifest.parent.name
+    workspace = workspace_packages()
+    for crate_dir in _codec_crate_dirs():
+        manifest = crate_dir / "Cargo.toml"
+        if not manifest.is_file():
+            continue
+        dependent = crate_dir.name
+        dependent_family = _CODEC_FAMILIES.crate_family(dependent)
         text = manifest.read_text(encoding="utf-8", errors="replace")
         try:
             data = tomllib.loads(text)
         except tomllib.TOMLDecodeError:
             continue
-        offending: set[str] = set()
+        offending_cross: set[str] = set()
+        offending_family: set[str] = set()
         for table in production_dependency_tables(data):
             for key, value in table.items():
-                package = value.get("package") if isinstance(value, dict) else None
-                dependency = package if isinstance(package, str) else key
-                if not dependency.startswith(CODEC_CRATE_PREFIX) or dependency == dependent:
+                dependency = dependency_package(key, value, workspace)
+                if not _is_codec_crate(dependency) or dependency == dependent:
+                    continue
+                dependency_family = _CODEC_FAMILIES.crate_family(dependency)
+                if (
+                    dependent_family is not None
+                    and dependency_family == dependent_family
+                    and dependent == f"{CODEC_CRATE_PREFIX}{dependent_family}"
+                ):
                     continue
                 observed.add((dependent, dependency))
                 if (dependent, dependency) not in CODEC_DEPENDENCY_ALLOWLIST:
-                    offending.add(key)
-        if offending:
+                    if dependent_family is not None and dependency_family == dependent_family:
+                        offending_family.add(key)
+                    else:
+                        offending_cross.add(key)
+        if offending_family:
             findings.append(Finding(
                 "codec_dependency",
                 manifest.relative_to(ROOT).as_posix(),
-                dependency_declaration_line(text, offending),
+                dependency_declaration_line(text, offending_family),
+                "A codec helper crate depends on another crate in its family; dependencies flow only from the facade crate to its helper crates.",
+            ))
+        if offending_cross:
+            findings.append(Finding(
+                "codec_dependency",
+                manifest.relative_to(ROOT).as_posix(),
+                dependency_declaration_line(text, offending_cross),
                 "A format codec reads another format's code; shared behavior belongs in a shared crate.",
             ))
     for dependent, dependency in sorted(CODEC_DEPENDENCY_ALLOWLIST):
@@ -2625,25 +2687,25 @@ def scan_native_byte_fields(
         return targets
 
     if candidates is None and len(sources) >= 128:
-        codec_targets = tuple(
-            p.relative_to(ROOT).as_posix()
-            for p in sorted((ROOT / "crates").glob(f"{CODEC_CRATE_PREFIX}*"))
-            if p.is_dir()
-        )
-        byte_hits = _rg_matching_files(
-            codec_targets, r"\bVec\s*<\s*u8\s*>|\[\s*u8\s*(?:\]|;)|/\*", multiline=True
-        )
-        serde_hits = _rg_matching_files(
-            codec_targets, r"Serialize|Deserialize|serde", multiline=False
-        )
-        if byte_hits is not None and serde_hits is not None:
-            candidates = byte_hits & serde_hits
+        codec_targets = _codec_crate_targets()
+        if codec_targets:
+            byte_hits = _rg_matching_files(
+                codec_targets, r"\bVec\s*<\s*u8\s*>|\[\s*u8\s*(?:\]|;)|/\*", multiline=True
+            )
+            serde_hits = _rg_matching_files(
+                codec_targets, r"Serialize|Deserialize|serde", multiline=False
+            )
+            if byte_hits is not None and serde_hits is not None:
+                candidates = byte_hits & serde_hits
+        else:
+            candidates = set()
     items = (
         ((path, sources[path]) for path in candidates if path in sources)
         if candidates is not None else sources.items()
     )
     for path, source in items:
-        if not relative_path(path).startswith("crates/cadmpeg-codec-") or not is_production_rs(path):
+        crate_match = re.match(r"crates/([^/]+)/", relative_path(path))
+        if crate_match is None or not _is_codec_crate(crate_match[1]) or not is_production_rs(path):
             continue
         if "u8" not in source or BYTE_TYPE_HINT.search(source) is None:
             continue
@@ -2746,11 +2808,9 @@ def _lpt_path_chunks(paths: list[Path], sources: dict[Path, str], count: int) ->
 
 
 def _native_byte_candidates() -> set[Path] | None:
-    codec_targets = tuple(
-        p.relative_to(ROOT).as_posix()
-        for p in sorted((ROOT / "crates").glob(f"{CODEC_CRATE_PREFIX}*"))
-        if p.is_dir()
-    )
+    codec_targets = _codec_crate_targets()
+    if not codec_targets:
+        return set()
     byte_hits = _rg_matching_files(
         codec_targets, r"\bVec\s*<\s*u8\s*>|\[\s*u8\s*(?:\]|;)|/\*", multiline=True
     )

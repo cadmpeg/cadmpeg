@@ -148,7 +148,8 @@ def normalize_fcstd(target):
             if source_info.filename == "Document.xml" or source_info.filename.endswith(
                 ".txt"
             ):
-                data = re.sub(rb":H(-?[0-9a-fA-F]+)", stable_persistent_id, data)
+                # A type name such as `Part::Helix` holds no persistent ID.
+                data = re.sub(rb"(?<!:):H(-?[0-9a-fA-F]+)", stable_persistent_id, data)
                 data = re.sub(
                     rb"(:H[0-9a-fA-F]+):([0-9a-fA-F]+)",
                     stable_history_tag,

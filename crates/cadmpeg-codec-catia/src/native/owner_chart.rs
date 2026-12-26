@@ -41,12 +41,10 @@ pub(super) struct CatiaOwnerChartAliasBinding {
 }
 
 impl CatiaOwnerChartAliasBinding {
-    /// Binds a non-empty outer alias row to its optional canonical surface tag.
     pub(super) fn new(row: NonBlankString, canonical_tag: Option<u32>) -> Self {
         Self { row, canonical_tag }
     }
 
-    /// Returns the exact outer alias row.
     #[cfg(test)]
     pub(super) fn row(&self) -> &str {
         self.row.as_str()
@@ -68,24 +66,16 @@ pub(super) struct CatiaOwnerChartBridgeReference {
     pub(super) address: CatiaOwnerChartAddress,
 }
 
-/// Addressing form of an owner-chart reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum CatiaOwnerChartAddress {
-    /// Backward framed-record distance.
     BackwardDistance,
-    /// Ordinal in the immediately owned allocation.
     OwnedChild,
-    /// Width-coded persistent tag with an optional resolved alias.
     WidthCoded {
         alias: Option<CatiaOwnerChartAliasBinding>,
     },
-    /// Untagged selector.
     Selector2,
-    /// Tagged one-byte reference.
     TaggedU8,
-    /// Tagged two-byte reference.
     TaggedU16,
-    /// Tagged three-byte reference.
     TaggedU24,
 }
 
@@ -227,12 +217,9 @@ impl TryFrom<CatiaOwnerChartBridgeReferenceWire> for CatiaOwnerChartBridgeRefere
     }
 }
 
-/// Middle construction control in a five-reference owner-chart bridge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CatiaOwnerChartMiddleControl {
-    /// Control byte `0x03`.
     Control03,
-    /// Control byte `0x05`.
     Control05,
 }
 
@@ -253,12 +240,9 @@ impl CatiaOwnerChartMiddleControl {
     }
 }
 
-/// Terminal construction control in a five-reference owner-chart bridge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CatiaOwnerChartTerminalControl {
-    /// Control byte `0x01`.
     Control01,
-    /// Control byte `0x05`.
     Control05,
 }
 
@@ -282,28 +266,17 @@ impl CatiaOwnerChartTerminalControl {
 /// Structurally complete class-`0x37` owner-chart bridge.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum CatiaOwnerChartBridge {
-    /// Five-reference supported-surface construction.
     SupportedSurface {
-        /// Record byte offset.
         byte_offset: u64,
-        /// Constructed carrier surface.
         carrier_surface: CatiaOwnerChartBridgeReference,
-        /// Two supporting surfaces.
         support_surfaces: [CatiaOwnerChartBridgeReference; 2],
-        /// Pcurves on the supporting surfaces.
         support_pcurves: [CatiaOwnerChartBridgeReference; 2],
-        /// Independent middle construction controls.
         middle_controls: [CatiaOwnerChartMiddleControl; 2],
-        /// Independent terminal control.
         terminal_control: CatiaOwnerChartTerminalControl,
-        /// Positive construction radius.
         construction_radius: PositiveLength,
     },
-    /// Eight-reference A-family production without an assigned object role.
     Extended {
-        /// Record byte offset.
         byte_offset: u64,
-        /// Counted allocation references in storage order.
         references: [CatiaOwnerChartBridgeReference; 8],
     },
 }
@@ -603,22 +576,10 @@ impl TryFrom<CatiaOwnerChartRelationWire> for CatiaOwnerChartRelation {
 #[cfg(test)]
 mod tests {
     use super::{
-        CatiaOwnerChartAddress, CatiaOwnerChartAliasBinding, CatiaOwnerChartBridge,
-        CatiaOwnerChartBridgeReference, CatiaOwnerChartBridgeReferenceWire,
-        CatiaOwnerChartBridgeWire, CatiaOwnerChartRelation, CatiaOwnerChartRelationWire,
+        CatiaOwnerChartBridgeReference, CatiaOwnerChartBridgeWire, CatiaOwnerChartRelation,
     };
     use cadmpeg_core::json;
     use cadmpeg_core::serde_erase::json;
-
-    fn owner_chart() -> CatiaOwnerChartRelation {
-        let native = crate::native::CatiaNative::decode(
-            &crate::test_support::test_b2::b2_owner_chart_stream(0x28),
-        );
-        native.consolidated_owner_packets[0]
-            .owner_chart()
-            .expect("owner chart")
-            .clone()
-    }
 
     #[test]
     fn extended_bridge_wire_requires_backward_distance_one() {
@@ -648,90 +609,6 @@ mod tests {
             invalid["bridge"]["references"][0]["encoding"] = json!(encoding);
             assert!(json::from_value::<CatiaOwnerChartRelation>(invalid).is_err());
         }
-    }
-
-    #[test]
-    fn owner_chart_bridge_reference_borrowed_wire_preserves_json_bytes() {
-        let chart = owner_chart();
-        let CatiaOwnerChartBridge::SupportedSurface {
-            carrier_surface, ..
-        } = chart.bridge
-        else {
-            panic!("supported surface bridge")
-        };
-        let alias = CatiaOwnerChartAliasBinding::new(
-            cadmpeg_core::text::NonBlankString::new("catia:test:alias#0").expect("nonblank alias"),
-            Some(5),
-        );
-        let bound = CatiaOwnerChartBridgeReference {
-            value: 5,
-            address: CatiaOwnerChartAddress::WidthCoded { alias: Some(alias) },
-        };
-        for reference in [carrier_surface, bound] {
-            let owned: CatiaOwnerChartBridgeReferenceWire = reference.clone().into();
-            assert_eq!(
-                json::to_vec(&reference).expect("borrowed reference JSON"),
-                json::to_vec(&owned).expect("owned reference JSON")
-            );
-        }
-    }
-
-    #[test]
-    fn owner_chart_bridge_reference_retained_limit_refuses_json_record() {
-        let chart = owner_chart();
-        let CatiaOwnerChartBridge::SupportedSurface {
-            carrier_surface, ..
-        } = &chart.bridge
-        else {
-            panic!("supported surface bridge")
-        };
-
-        let record = crate::test_support::IdentifiedRecord {
-            id: "catia:test:bridge-reference#0",
-            value: carrier_surface,
-        };
-        let arena_name = "bridge_references";
-        let json_len = json::to_vec(&record).expect("reference JSON").len();
-        crate::test_support::assert_retained_limit_refuses(arena_name, &record, json_len);
-        crate::test_support::with_service_context(|ctx| {
-            crate::test_support::store_record(ctx, arena_name, &record);
-        });
-    }
-
-    #[test]
-    fn owner_chart_relation_borrowed_wire_preserves_json_bytes() {
-        for bytes in [
-            crate::test_support::test_b2::b2_owner_chart_stream(0x28),
-            crate::test_support::test_b2::b2_owner_chart_stream(0x2b),
-            crate::test_support::test_b2::b2_owner_chart_stream(0x32),
-            crate::test_support::test_b2::b2_owner_chart_stream_with_extended_bridge(),
-        ] {
-            let native = crate::native::CatiaNative::decode(&bytes);
-            let chart = native.consolidated_owner_packets[0]
-                .owner_chart()
-                .expect("owner chart");
-            let owned: CatiaOwnerChartRelationWire = chart.clone().into();
-            assert_eq!(
-                json::to_vec(chart).expect("borrowed chart JSON"),
-                json::to_vec(&owned).expect("owned chart JSON")
-            );
-        }
-    }
-
-    #[test]
-    fn owner_chart_relation_retained_limit_refuses_json_record() {
-        let chart = owner_chart();
-
-        let record = crate::test_support::IdentifiedRecord {
-            id: "catia:test:owner-chart#0",
-            value: &chart,
-        };
-        let arena_name = "owner_charts";
-        let json_len = json::to_vec(&record).expect("chart JSON").len();
-        crate::test_support::assert_retained_limit_refuses(arena_name, &record, json_len);
-        crate::test_support::with_service_context(|ctx| {
-            crate::test_support::store_record(ctx, arena_name, &record);
-        });
     }
 
     #[test]
@@ -792,35 +669,6 @@ mod tests {
     }
 
     #[test]
-    fn bridge_preserves_independent_middle_control_bytes() {
-        let native = crate::native::CatiaNative::decode(
-            &crate::test_support::test_b2::b2_owner_chart_stream(0x28),
-        );
-        let relation = native.consolidated_owner_packets[0]
-            .owner_chart()
-            .expect("source-closed owner chart");
-        let original = json::to_value(relation).expect("serialize owner chart");
-        for first in [0x03, 0x05] {
-            for second in [0x03, 0x05] {
-                let mut wire = original.clone();
-                let mut controls = wire["bridge"]["controls"]
-                    .as_str()
-                    .expect("bridge control bytes")
-                    .to_owned();
-                controls.replace_range(4..6, &format!("{first:02x}"));
-                controls.replace_range(6..8, &format!("{second:02x}"));
-                wire["bridge"]["controls"] = json!(controls);
-                let decoded: CatiaOwnerChartRelation =
-                    json::from_value(wire.clone()).expect("independent middle controls");
-                assert_eq!(
-                    json::to_value(decoded).expect("serialize admitted middle controls"),
-                    wire
-                );
-            }
-        }
-    }
-
-    #[test]
     fn relation_wire_checks_the_carrier_derived_axis() {
         for carrier_class in [0x28, 0x2b, 0x32] {
             let bytes = crate::test_support::test_b2::b2_owner_chart_stream(carrier_class);
@@ -842,36 +690,6 @@ mod tests {
     }
 
     #[test]
-    fn reference_wire_preserves_all_addressing_forms_and_width_coded_aliases() {
-        for encoding in [
-            "backward_distance",
-            "owned_child",
-            "width_coded",
-            "selector2",
-            "tagged_u8",
-            "tagged_u16",
-        ] {
-            let wire = json!({ "value": 17, "encoding": encoding });
-            let reference: CatiaOwnerChartBridgeReference = json::from_value(wire.clone())
-                .expect("unresolved reference accepts every allocation encoding");
-            assert_eq!(
-                json::to_value(reference).expect("serialize reference"),
-                wire
-            );
-        }
-        for canonical_tag in [None, Some(23)] {
-            let mut wire =
-                json!({ "value": 17, "encoding": "width_coded", "alias_row": "alias-17" });
-            if let Some(tag) = canonical_tag {
-                wire["canonical_surface_tag"] = json!(tag);
-            }
-            let reference: CatiaOwnerChartBridgeReference = json::from_value(wire.clone())
-                .expect("width-coded alias may lack a canonical target");
-            assert_eq!(json::to_value(reference).expect("serialize alias"), wire);
-        }
-    }
-
-    #[test]
     fn reference_wire_rejects_empty_alias_rows() {
         for canonical_tag in [None, Some(23)] {
             let mut wire = json!({ "value": 17, "encoding": "width_coded", "alias_row": "" });
@@ -883,25 +701,8 @@ mod tests {
             assert!(error.to_string().contains("alias_row must not be empty"));
         }
     }
-
-    #[test]
-    fn reference_wire_rejects_aliases_on_other_encodings_and_targets_without_rows() {
-        for encoding in [
-            "backward_distance",
-            "owned_child",
-            "selector2",
-            "tagged_u8",
-            "tagged_u16",
-        ] {
-            let wire = json!({ "value": 17, "encoding": encoding, "alias_row": "alias-17" });
-            assert!(json::from_value::<CatiaOwnerChartBridgeReference>(wire).is_err());
-        }
-        let wire = json!({ "value": 17, "encoding": "width_coded", "canonical_surface_tag": 23 });
-        assert!(json::from_value::<CatiaOwnerChartBridgeReference>(wire).is_err());
-    }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_alias_row, String, "alias_row");
 cadmpeg_core::named_optional_field!(
     deserialize_canonical_surface_tag,

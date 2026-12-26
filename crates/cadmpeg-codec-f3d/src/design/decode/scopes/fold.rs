@@ -1,36 +1,38 @@
 use super::parameter_scope::ParameterScopeSources;
-use super::sheet_metal_rule::{
-    linked_settings_rule, local, rule_values, typed, Types, UNFOLD_GUID,
-};
-use crate::bytes::lp_utf16_bounded;
+use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed, UNFOLD_GUID};
+use crate::design::decode::meta::StreamTypes;
 use crate::layout::sheet_metal_bend_line as line_layout;
 use crate::layout::sheet_metal_fold_scope_prefix as prefix;
 use crate::layout::sheet_metal_unfold_refold_group as group_layout;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
-};
-use crate::records::feature::sheet_metal::fold::{
-    DesignBendLine, DesignBendOperation, DesignRefoldOperation, DesignUnfoldOperation,
-};
-use crate::records::identity::Located;
-use crate::records::sheet_metal_settings::SETTINGS_GUID;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
+use cadmpeg_f3d_native::records::feature::sheet_metal::fold::{
+    DesignBendLine, DesignBendOperation, DesignRefoldOperation, DesignUnfoldOperation,
+};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sheet_metal_settings::SETTINGS_GUID;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 const BEND_LINE_GUID: &str = "88277BC9-C80C-4758-9AD4-DE6CCBEA220A";
 const REFOLD_GUID: &str = "483D584F-29AA-46DA-ABA2-F139B0ED8100";
 const GROUP_GUID: &str = "99F375B3-8331-47DE-9E99-9A0882F2ED29";
-const SELECTION_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
-/// Bytes of the count before the first bend-line reference.
+pub(super) const SELECTION_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 const COUNT_LEN: usize = 4;
 const WRAPPER_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 
-fn scope_prefix<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<View<'a>> {
+pub(super) fn scope_prefix<'a>(
+    bytes: &'a [u8],
+    scope: &DesignParameterScope,
+    end: u64,
+) -> Option<View<'a>> {
     let mut view = View::over_retained(bytes).child(
         usize::try_from(scope.byte_offset()).ok()?,
-        usize::try_from(scope.paired_byte_offset()).ok()?,
+        usize::try_from(end).ok()?,
     )?;
     view.skip(prefix::ZERO_RUN)?;
     if view
@@ -48,12 +50,10 @@ fn scope_prefix<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<Vie
     Some(view)
 }
 
-/// The first reference of `scope` to a bend-line record, and the counted run
-/// that it opens.
 fn bend_line_run<'a>(
     bytes: &'a [u8],
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
 ) -> Option<(View<'a>, usize)> {
     let frame = View::over_retained(bytes).child(
         usize::try_from(scope.byte_offset()).ok()?,
@@ -73,12 +73,10 @@ fn bend_line_run<'a>(
     Some((view, count))
 }
 
-/// The bend-line record that `record` names. It has no paired header, so its
-/// frame ends at the next header of any record.
 fn bend_line(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     record: Located<u32>,
 ) -> Option<DesignBendLine> {
     let mut lines = records.offsets(record.value).iter().filter_map(|start| {
@@ -115,13 +113,12 @@ fn bend_line(
     lines.next().is_none().then_some(line)
 }
 
-/// The bend-line records of `scope`. `None` where one does not read.
 fn bend(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
 ) -> Result<Option<DesignBendOperation>, CodecError> {
     let Some((mut view, count)) = bend_line_run(bytes, scope, types) else {
         return Ok(None);
@@ -158,13 +155,13 @@ fn unfold(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
 ) -> Option<DesignUnfoldOperation> {
     if !typed(types, scope.record_index, UNFOLD_GUID, 0) {
         return None;
     }
-    let mut view = scope_prefix(bytes, scope)?;
+    let mut view = scope_prefix(bytes, scope, scope.paired_byte_offset())?;
     let control = Located {
         offset: u64_from_index(view.position()),
         value: view.u8()?,
@@ -214,7 +211,7 @@ fn group(
     bytes: &[u8],
     start: usize,
     end: usize,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     index: u32,
 ) -> Result<Option<DesignRefoldOperation>, CodecError> {
     let Some(mut view) = View::over_retained(bytes).child(start, end) else {
@@ -270,7 +267,7 @@ pub(super) fn bind(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
     scopes: &mut [DesignParameterScope],
 ) -> Result<(), CodecError> {
@@ -283,7 +280,7 @@ pub(super) fn bind(
         return Ok(());
     }
     let mut groups = Vec::new();
-    for (&index, &(guid, version)) in types {
+    for (index, (guid, version)) in types {
         if !guid.eq_ignore_ascii_case(GROUP_GUID) || version != 0 {
             continue;
         }
@@ -344,6 +341,3 @@ pub(super) fn bind(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

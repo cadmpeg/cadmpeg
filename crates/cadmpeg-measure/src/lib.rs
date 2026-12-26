@@ -79,7 +79,6 @@ pub use budget::{
     MEASURE_PASS_WORK_FLOOR,
 };
 
-/// Items below this count are measured on the calling thread.
 pub(crate) const MIN_PARALLEL_ITEMS: usize = 16;
 
 pub(crate) type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;

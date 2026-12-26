@@ -189,9 +189,6 @@ fn two_studios_with_distinct_histories_repeated_part_and_nested_assembly() {
             {"id": "studio_b", "type": "PARTSTUDIO"}
         ]
     });
-    // Parent subassembly has quarter-turn rotation about Z and translation (10, 20, 5) mm.
-    // Nested part has local translation (30, 40, 0) mm, so world translation is:
-    // R_z(+90) * (30, 40, 0) + (10, 20, 5) = (-40, 30, 0) + (10, 20, 5) = (-30, 50, 5) mm.
     let definition = json!({
         "rootAssembly": {
             "instances": [
@@ -225,7 +222,6 @@ fn two_studios_with_distinct_histories_repeated_part_and_nested_assembly() {
             {"documentId": "document", "elementId": "studio_b", "partId": "part-b", "configuration": "default", "name": "unit cube"}
         ]
     });
-    // Adjust the root FASTENED mate to name the actual root instances.
     let mut definition = definition;
     definition["rootAssembly"]["features"][0]["featureData"]["matedEntities"][0]
         ["matedOccurrence"] = json!(["first_plate"]);
@@ -250,7 +246,6 @@ fn two_studios_with_distinct_histories_repeated_part_and_nested_assembly() {
     let nested_ring = find_occurrence(ir, "nested_ring");
     let suppressed_plate = find_occurrence(ir, "suppressed_plate");
 
-    // Repeated occurrences stay distinct while sharing the same prototype.
     let occ_ids: BTreeSet<_> = [
         &first.id,
         &second.id,
@@ -265,13 +260,11 @@ fn two_studios_with_distinct_histories_repeated_part_and_nested_assembly() {
     assert_eq!(first.prototype, suppressed_plate.prototype);
     assert_ne!(first.prototype, nested_ring.prototype);
 
-    // Visibility, suppression, and occurrence names are preserved.
     assert_eq!(first.name.as_deref(), Some("first_plate"));
     assert_eq!(first.visible, None);
     assert_eq!(second.visible, Some(false));
     assert_eq!(suppressed_plate.suppressed, Some(true));
 
-    // Composed world coordinates along occurrence paths in declared mm units.
     let sub_local = sub.transform.expect("sub transform");
     let ring_local = nested_ring.transform.expect("nested_ring local transform");
     let expected_local = [
@@ -290,7 +283,6 @@ fn two_studios_with_distinct_histories_repeated_part_and_nested_assembly() {
     assert!((mapped.y - 51.0).abs() < TRANSFORM_TOLERANCE);
     assert!((mapped.z - 8.0).abs() < TRANSFORM_TOLERANCE);
 
-    // Each prototype connects to its own Part Studio scope, operations, and current bodies without cross-studio mixing.
     let def_a = find_definition(ir, &first.prototype);
     let def_b = find_definition(ir, &nested_ring.prototype);
     assert!(matches!(
@@ -354,7 +346,6 @@ fn two_studios_with_distinct_histories_repeated_part_and_nested_assembly() {
     assert!(features_a.iter().all(|f| f.component.is_none()));
     assert!(features_b.iter().all(|f| f.component.is_none()));
 
-    // Assembly root scope spans `sub` (`Embedded`), so the assembly Joint states Feature.component.
     let assembly_def = ir
         .model
         .product_definitions
@@ -502,7 +493,6 @@ fn assembly_error_isolation_preserves_valid_studios_and_placements() {
             && l.message.contains("onshape/assembly.record-repeated")
     }));
 
-    // Valid occurrence keeps its first placement and links to valid_studio's DesignScope.
     let good = find_occurrence(ir, "good");
     assert_eq!(
         good.transform.unwrap().affine_rows(),
@@ -516,12 +506,10 @@ fn assembly_error_isolation_preserves_valid_studios_and_placements() {
     assert_eq!(valid_def.bodies.len(), 1);
     assert_eq!(scope_features(ir, &valid_def.id).len(), 3);
 
-    // Missing transform keeps placement unstated (`None`).
     let missing_transform = find_occurrence(ir, "missing_transform");
     assert_eq!(missing_transform.transform, None);
     assert_eq!(missing_transform.prototype, valid_def.id);
 
-    // Unresolved references never attach valid_studio's prototype or bodies.
     for name in ["missing_studio", "bad_config", "bad_part"] {
         let occ = find_occurrence(ir, name);
         assert_ne!(occ.prototype, valid_def.id, "{name}");
@@ -613,7 +601,6 @@ fn excessive_nesting_and_instance_count_limits_preserve_valid_occurrences() {
     let good = find_occurrence(deep_result.ir(), "good");
     assert_eq!(scope_features(deep_result.ir(), &good.prototype).len(), 3);
 
-    // Expanded instance count limit (> 10,000 across subassemblies while each level stays <= 10,000).
     let half_instances: Vec<Value> = (0..5_005)
         .map(|index| {
             json!({

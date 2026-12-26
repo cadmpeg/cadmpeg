@@ -41,7 +41,9 @@ mod caches;
 mod configuration;
 mod configured;
 mod eval;
+mod formulas;
 pub(crate) mod history;
+mod install;
 pub(crate) mod listed;
 mod members;
 mod removal;
@@ -73,20 +75,21 @@ use crate::CadIr;
 pub use configured::{ConfiguredFeature, ConfiguredOccurrence, ConfiguredParameter};
 pub use effective::ResolvedOccurrence;
 pub use eval::{cache_value, evaluate, kind_value, EvalError, Value};
-pub(crate) use eval::{check_types, kind_type, unit_factor, ExpressionSite, Type};
+pub(crate) use eval::{check_types, kind_type, ExpressionSite, Type};
+pub use formulas::Formulas;
 pub use history::query::{DependencyEdge, DependencyImpact, DesignDependencies, HistoryEntry};
 pub(crate) use history::ContainerOrder;
 pub use history::{DependencyEdgeKind, DependencyNode};
-pub use states::ExtentIndex;
+pub use states::{ExtentIndex, GlobalRowHandle, TopologyArena};
 
 /// Whether a decoded parameter expression type-checks against its declared
 /// kind (§5.13). Each reference must have a known neutral kind. No cache is
 /// required, and this check does not evaluate the expression.
 #[must_use]
-pub fn parameter_expression_matches<'a>(
-    node: &Node<ParameterRef>,
+pub fn parameter_expression_matches<'a, R>(
+    node: &Node<R>,
     kind: &ValueKind,
-    kind_of: &dyn Fn(&ParameterRef) -> Option<&'a ValueKind>,
+    kind_of: &dyn Fn(&R) -> Option<&'a ValueKind>,
 ) -> bool {
     check_types(node, ExpressionSite::Parameter, &|reference| {
         kind_of(reference)
@@ -304,9 +307,6 @@ fn findings(document: &CadIr) -> Result<Vec<Finding>, EditError> {
     validate(document).map(|report| report.findings)
 }
 
-/// The Error findings of `after` beyond those of `before`: for each rule
-/// and record, the findings past the count `before` holds. A finding that
-/// names no record counts under its rule alone. A Warning is never added.
 fn added_errors(before: &[Finding], after: &[Finding]) -> Vec<Finding> {
     let rule = |finding: &Finding| (finding.rule.clone(), finding.entity.clone());
     let mut held = std::collections::BTreeMap::<_, usize>::new();
@@ -342,9 +342,6 @@ impl Editor<'_> {
         &self.findings
     }
 
-    /// Applies an edit to a copy of the document, and keeps the copy only
-    /// where the edit succeeds and its result holds no Error finding that
-    /// the document did not hold.
     fn apply<T>(
         &mut self,
         edit: impl FnOnce(&mut CadIr) -> Result<T, EditError>,

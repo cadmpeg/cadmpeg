@@ -567,8 +567,6 @@ mod f3d_corpus {
 
     use crate::binary_support::cadmpeg;
 
-    /// Two sketches, two extrudes of a sketch region, and a combine; the
-    /// solid has plane faces only.
     fn combine_join() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/f3d/combine_join_control.f3d")
     }

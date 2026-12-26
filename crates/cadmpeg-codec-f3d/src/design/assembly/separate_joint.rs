@@ -3,21 +3,20 @@
 //! at another one.
 
 use crate::design::components::paths::LocalOccurrencePaths;
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly::{DesignAssemblyAlignmentForm, DesignAssemblyOperandPath};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::scope_joint::OperandContainer;
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::assembly::{
+    DesignAssemblyAlignmentForm, DesignAssemblyOperandPath,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_joint::OperandContainer;
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;
 
-/// The joint record that a scope states at another index than the one before
-/// it.
 pub(crate) fn reference(scope: &DesignParameterScope) -> Option<&Located<u32>> {
     scope.assembly_alignment()?.joint_reference.as_ref()
 }
 
-/// The index of the joint record that binds to a scope.
 pub(crate) fn joint_record(scope: &DesignParameterScope) -> Option<u32> {
     reference(scope).map_or_else(
         || scope.record_index.checked_sub(1),
@@ -25,11 +24,6 @@ pub(crate) fn joint_record(scope: &DesignParameterScope) -> Option<u32> {
     )
 }
 
-/// Withdraw the operand paths and the joint record of each scope that states
-/// its joint record at another index, unless every key of both paths leads to
-/// a projected occurrence. The scope keeps its connector frames. A scope whose
-/// paths a fixed layout also reads keeps the paths too, and the returned
-/// losses name its motion binding.
 pub(crate) fn withhold_unprojected(
     scopes: &mut [DesignParameterScope],
     paths: &LocalOccurrencePaths,

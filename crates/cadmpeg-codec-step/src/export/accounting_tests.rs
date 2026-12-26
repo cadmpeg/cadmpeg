@@ -6,8 +6,6 @@ use crate::test_support::exchange::{decode_source, written_step};
 use crate::test_support::has_loss;
 use crate::StepSchema;
 
-/// Charging dropped PMI does not end the accounting: content checked after
-/// PMI on a target without semantic PMI is still charged.
 #[test]
 fn pmi_dropped_by_schema_does_not_skip_later_losses() {
     let mut ir = decode_source(include_bytes!(
@@ -130,8 +128,6 @@ fn an_occurrence_of_a_missing_product_is_left_out_of_the_root_and_nested_definit
         product(&mut ir);
         let missing: cadmpeg_ir::ids::OccurrenceId =
             "test:model:occurrence#missing".try_into().unwrap();
-        // The definition that owns the dangling occurrence is the root, or
-        // a definition the root places.
         let owner = &mut ir.model.product_definitions[0];
         owner.occurrences.push(missing.clone());
         if nested {
@@ -186,9 +182,6 @@ fn an_occurrence_of_a_missing_product_is_left_out_of_the_root_and_nested_definit
     }
 }
 
-/// The cage filter and the dangling-occurrence filter compose: the cage body
-/// and the occurrence of a missing product are both left out, each charged,
-/// and the rest is written.
 #[test]
 fn a_cage_body_and_an_occurrence_of_a_missing_product_are_both_left_out() {
     use cadmpeg_ir::products::{ExternalDocument, Occurrence, Storage};

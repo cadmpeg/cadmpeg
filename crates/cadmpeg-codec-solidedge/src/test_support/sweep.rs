@@ -5,17 +5,14 @@ use super::{
     feature_with_groups, part_body, profile_group, Member2d, ProfileFrame, SKETCH_CLASSES,
 };
 
-/// The profile set of trace curve `index` of [`sweep_document`].
 pub(crate) const fn sweep_trace_set(index: u32) -> u32 {
     100 + 10 * index
 }
 
-/// The profile set of section `index` of [`sweep_document`].
 pub(crate) const fn sweep_section_set(index: u32) -> u32 {
     200 + 10 * index
 }
 
-/// The profile groups of one list of [`sweep_document`].
 pub(crate) type SweepGroup<'a> = (&'a ProfileFrame, &'a [Member2d]);
 
 /// A document with one `JMMultiSweepProtrusionFunction` feature, object 10,

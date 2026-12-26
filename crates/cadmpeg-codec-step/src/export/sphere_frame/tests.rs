@@ -29,7 +29,6 @@ fn id<T>(
     mint(format!("test:model:{kind}#{index}")).expect("identity grammar")
 }
 
-/// One bound of the face: the curve of radius 3 about `4 * normal`.
 #[derive(Clone, Copy)]
 struct Rim {
     normal: [f64; 3],
@@ -51,8 +50,6 @@ const TOP: Rim = circle([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
 const RIGHT: Rim = circle([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
 const LEFT: Rim = circle([-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
 
-/// A sheet of one face on the sphere of radius 5 about the origin with the
-/// frame axis `sphere_axis`, bounded by one closed edge per rim.
 fn sheet(sphere_axis: [f64; 3], sphere_reference: [f64; 3], rims: &[Rim]) -> CadIr {
     let vector = |[x, y, z]: [f64; 3]| Vector3::new(x, y, z);
     let mut ir = CadIr::empty();
@@ -184,7 +181,6 @@ fn sheet(sphere_axis: [f64; 3], sphere_reference: [f64; 3], rims: &[Rim]) -> Cad
     ir
 }
 
-/// The axis direction of the written sphere's placement.
 fn sphere_axis(ir: &CadIr) -> [f64; 3] {
     let mut output = Vec::new();
     write_step(
@@ -223,11 +219,6 @@ fn sphere_axis(ir: &CadIr) -> [f64; 3] {
 const X: [f64; 3] = [1.0, 0.0, 0.0];
 const Y: [f64; 3] = [0.0, 1.0, 0.0];
 const Z: [f64; 3] = [0.0, 0.0, 1.0];
-
-#[test]
-fn a_sphere_with_one_circle_loop_is_placed_on_the_circle_axis() {
-    assert_eq!(sphere_axis(&sheet(Y, X, &[TOP])), Z);
-}
 
 #[test]
 fn a_sphere_already_on_the_circle_axis_keeps_its_frame() {

@@ -67,13 +67,13 @@ from a conformant file.
 
 **Need.** Producer documentation or controlled files must establish whether an unreadable field means a default, a null, or a refusal.
 
-### DIR-4065. Type 314 color definitions with noncanonical Directory fields
+### DIR-4065. Type 314 color definitions with out-of-range fallback color
 
-**Question.** Should a Type 314 Form 0 color definition remain usable when its Directory subordinate status is not `Independent`, its entity-use flag is not `Definition`, or its Directory color field lies outside `0..=8`?
+**Question.** Should a Type 314 Form 0 color definition remain usable when its Directory color field lies outside `0..=8`?
 
-**Known.** IGES 5.3 §4.76 defines Type 314 Form 0 RGB percentages in Parameter Data. `crates/cadmpeg-codec-iges/src/entities/presentation.rs:499-510` refuses a Type 314 entry with `record.unreadable` and `iges/presentation.display-data-not-projected` when subordinate status differs from `Independent`, entity-use flag differs from `Definition`, or Directory color is outside `0..=8`. Some producers emit valid RGB Parameter Data under noncanonical Directory status fields, leaving every referencing entity without its resolved color.
+**Known.** IGES 5.3 §4.76 defines Type 314 Form 0 RGB percentages in Parameter Data. `iges.md` retains Type 314 entries with valid RGB percentages, valid optional name (or a delimited `0H` zero-length Hollerith name retained without a name under `iges/parameter.literal-unusable`), valid fallback color in `0..=8`, and valid-but-noncanonical subordinate switch or entity-use flag under `iges/directory.metadata-noncanonical`. `crates/cadmpeg-codec-iges/src/entities/presentation.rs` still refuses a Type 314 entry with `record.unreadable` and `iges/presentation.display-data-not-projected` when its Directory color field lies outside `0..=8` or its status code is undefined.
 
-**Need.** Controlled saves from systems that emit noncanonical Type 314 Directory fields, compared against how receiving CAD tools resolve the referencing entities' colors.
+**Need.** Controlled saves from systems that emit a Type 314 Directory color field outside `0..=8`, compared against how receiving CAD tools resolve the referencing entities' colors.
 
 ### DIR-4065A. Noncanonical Line Font, Entity Use Flag, and dependency fields on Type 102 and Type 142
 
@@ -93,11 +93,11 @@ from a conformant file.
 
 ### DIR-4065C. Receiver tolerance for non-orthonormal Type 124 transformations
 
-**Question.** What receiver tolerance or repair rule applies when a Type 124 transformation matrix has a 3×3 linear part that fails orthonormality under declared-real interval arithmetic?
+**Question.** What repair rule applies when a Type 124 linear part fails orthonormality under declared-real interval arithmetic and its canonical frame can move a model point by the Global minimum resolution or more?
 
-**Known.** `iges.md` notes that IGES 5.3 §4.21 requires an orthonormal linear part (determinant `+1` for Form 0, `-1` for Form 1) and does not prescribe a receiver tolerance. `crates/cadmpeg-codec-iges/src/entities/geometry.rs:899-920,1014-1018` admits a matrix only when column squared norms contain `1.0` and pairwise column dot products contain `0.0` within declared-real precision intervals; otherwise every referencing curve (such as Type 100 arcs and Type 104 conics) fails projection with `record.undecoded` and `iges/geometry.not-projected`.
+**Known.** `iges.md` admits a matrix by its declared-real precision intervals, or when the canonical frame moves no model point by the minimum resolution. A Type 100 arc bounds its own points for the second rule; for every other entity the rule needs a nonzero Global field 20. The rule needs a matrix without a parent. In all other cases every referencing curve (such as Type 100 arcs and Type 104 conics) fails projection with `record.undecoded` and `iges/geometry.not-projected`.
 
-**Need.** Producer files whose rounded Type 124 matrices miss declared-real intervals, compared against receiving systems to establish whether receivers admit a wider tolerance, re-orthonormalize the basis, or reject referencing entities.
+**Need.** Producer files with an unspecified maximum coordinate or a larger deviation, compared against receiving systems to establish whether receivers admit a wider tolerance, re-orthonormalize the basis, or reject referencing entities.
 
 ## 4. Geometry carriers and tolerances
 
@@ -105,7 +105,7 @@ from a conformant file.
 
 **Question.** What join tolerance and transformed-child projection rule apply when a Type 102 composite curve has child endpoints separated past the Global minimum resolution, or carries a Directory transformation when child concatenation fails?
 
-**Known.** `crates/cadmpeg-codec-iges/src/entities/composite.rs:2236-2326` concatenates children only within the Global minimum resolution. Without a Directory transformation, a failed join retains an ordered native composite carrier and charges `iges/curve.composite-carrier-degraded`. With a Directory transformation present, any child refusal, concatenation failure, or endpoint gap drops the entity with `record.undecoded` and `iges/geometry.not-projected`.
+**Known.** `crates/cadmpeg-codec-iges/src/entities/composite.rs:1685-1795` concatenates children only within the Global minimum resolution. Without a Directory transformation, children that join within it once some of them are reversed state an ordered native composite carrier with those children reversed and charge `iges/curve.composite-child-sense-assumed`; any other failed join retains the children as stated in that carrier and charges `iges/curve.composite-carrier-degraded`. With a Directory transformation present, any child refusal, concatenation failure, or endpoint gap drops the entity with `record.undecoded` and `iges/geometry.not-projected`.
 
 **Need.** Exports of Type 102 composite curves with gaps above Global minimum resolution and with Directory transformations, checked in receiving systems for join tolerance and child-placement behavior.
 
@@ -113,43 +113,43 @@ from a conformant file.
 
 ### BND-01. Boundary pcurve outside support domain
 
-**Question.** What disposition applies when a boundary parameter curve leaves the finite parameter domain of its support surface?
+**Question.** What disposition applies when a boundary parameter curve leaves the finite parameter domain of its support surface by a step that is discernible in model space?
 
-**Known.** The decoder charges `iges/topology.boundary-pcurve-outside-support-domain` on both paths (`trimming.rs:2864,2878`). An authoritative pcurve outside the declared support bounds fails the boundary. An alternate pcurve outside the bounds retains the model-space curve.
+**Known.** `iges.md` admits a NURBS or linear parameter curve whose rational Bézier convex hull stays inside the finite support bounds after midpoint subdivision, or whose source control poles (with high-precision decimal real uncertainty intervals floored at `0.5 × 10^(e - f)` for tokens with at least 7 decimal places past the unit and 5 significant digits, or 4 significant digits at 9 or more decimal places) either meet the support bounds or have any remaining excess move the support by less than the Global minimum resolution. For a larger excess the decoder charges `iges/topology.boundary-pcurve-outside-support-domain`. An authoritative pcurve then fails the boundary, and an alternate pcurve is omitted and the model-space curve is kept.
 
-**Need.** Producer files with out-of-domain pcurves must establish the correct disposition for each path.
+**Need.** Producer files with such pcurves must establish the correct disposition for each path.
 
 ### NUR-01. Non-finite NURBS transform result
 
 **Question.** What disposition applies when a NURBS coordinate or parameter transformation produces a non-finite value?
 
-**Known.** When reversed second-rail knots of a Type 118 ruled surface are non-finite, the decoder gives up the surface with one `record.undecoded` whose message names the non-finite knots. When the placement of a Type 122 directrix or a Type 120 generatrix produces a non-finite pole, the decoder gives up the surface in the same way.
+**Known.** When reversed second-rail knots of a Type 118 ruled surface are non-finite, the decoder gives up the surface with one `record.undecoded` whose message names the non-finite knots. When the placement of a Type 122 directrix or a Type 120 generatrix produces a non-finite pole, or the placement of a Type 120 axis produces a non-finite origin, the decoder gives up the surface in the same way. When the length unit or the placement makes a Type 128 pole non-finite, the decoder gives up that Type 128 surface in the same way.
 
 **Need.** A source file that produces a non-finite knot or pole under transformation must show whether the stored values state a finite surface that a different evaluation order reaches. Such a file lets the decoder keep the surface; otherwise the give-up stays.
 
 ### NUR-4065. Type 126 and Type 128 redundant spline claims disagreeing with carrier data
 
-**Question.** When a Type 126 B-spline curve or Type 128 B-spline surface stores `PROP1`–`PROP3` or planarity flags that disagree with its serialized knots, poles, and weights, which representation governs downstream evaluation and export?
+**Question.** When a Type 126 B-spline curve or Type 128 B-spline surface stores `PROP1`–`PROP3` flags or a plane normal that its serialized knots, poles, and weights contradict, which representation governs downstream evaluation and export?
 
-**Known.** `crates/cadmpeg-codec-iges/src/entities/splines.rs` checks planarity, endpoint closure, surface U/V closure, and equal-weight rationality claims against the serialized control geometry. On disagreement it retains the serialized knots, poles, weights, and active bounds, recomputes the property from the carrier, and charges `iges/geometry.spline-claim-recovered`. Disagreement commonly occurs for planarity flags, closure flags, and equal-weight rational flags (`PROP3`).
+**Known.** `iges.md` admits a Type 126 planarity or closure flag that is correct at the Global minimum resolution or at the declared precision of the stored digits. On any other disagreement the decoder retains the serialized knots, poles, weights, and active bounds, recomputes the property from the carrier, and charges `iges/geometry.spline-claim-recovered`. The remaining disagreements are planar curves that state `PROP1 = 0`, plane normals that are zero or not normal to the curve, and equal weights that state `PROP3 = 0`.
 
 **Need.** Producer documentation or controlled files with conflicting `PROP` flags opened in receiving CAD systems to confirm whether receivers trust the serialized mathematics over the declared flags.
 
 ### BND-4065. Curve-on-surface boundary carrier disagreement beyond Global minimum resolution
 
-**Question.** What agreement tolerance and carrier precedence apply when a Type 144 or Type 143 boundary curve's parameter-space image and model-space curve disagree past the Global minimum resolution?
+**Question.** Which carrier governs a boundary segment when its parameter-space image and its model-space curve disagree past the Global minimum resolution and the preference field selects neither of them?
 
-**Known.** `crates/cadmpeg-codec-iges/src/entities/trimming.rs:2972-2983` drops the trimmed face with `record.undecoded` and `iges/geometry.not-projected` when the parameter-space curve and model-space curve disagree past the Global minimum resolution.
+**Known.** `iges.md` gives the rule for a segment whose preference field selects one representation. For `PREF` values `0` and `3`, and for a parameter-preferred Type 141 item with sense `2`, the decoder drops the trimmed face with `record.undecoded` and `iges/geometry.not-projected`.
 
-**Need.** Exports where the 3D and 2D boundary curves separate slightly past Global minimum resolution, checked in receiving systems to establish whether the parameter-space curve, the model-space curve, or a wider tolerance governs trimming.
+**Need.** Exports with these preference values where the 3D and 2D boundary curves separate past the Global minimum resolution, checked in receiving systems to establish whether the parameter-space curve, the model-space curve, or a wider tolerance governs trimming.
 
 ### BND-4065A. Winding of Type 144 boundaries with open or zero-area images
 
-**Question.** Which side of a Type 144 boundary encloses the trimmed face when the boundary has no closed parameter-space image and no planar model-space image, or encloses zero area at the sampling resolution?
+**Question.** Which side of a Type 144 boundary encloses the trimmed face when the boundary has no closed parameter-space image, no verified closed curved-surface preimage, and no planar model-space image, or encloses zero area at the sampling resolution?
 
-**Known.** `iges.md` describes how the decoder orients closed parameter-space images, planar model-space images, and turning boundaries on single-periodic supports. For any remaining open, seam-crossing, or zero-area boundary, the decoder keeps the source traversal order and charges `iges/topology.boundary-winding-unresolved`.
+**Known.** `iges.md` describes how the decoder orients closed parameter-space images (including images unwrapped across integer-period jumps along closed support axes), open parameter-space images closing along a verified degenerate pole, planar model-space images, verified curved-surface model-space preimages, and turning boundaries on single-periodic analytic, NURBS, and procedural supports. For any remaining open, seam-turning, off-surface, or zero-area boundary, and for a zero-area boundary of a Type 108 face, the decoder keeps the source traversal order and charges `iges/topology.boundary-winding-unresolved`.
 
-**Need.** Controlled Type 144 faces with seam-crossing or nearly degenerate boundary loops opened in receiving CAD systems to establish how each system selects the active region.
+**Need.** Controlled Type 144 faces with open, single-turning, or nearly degenerate boundary loops opened in receiving CAD systems to establish how each system selects the active region.
 
 ## 6. Product structure, annotation, and presentation
 
@@ -173,7 +173,7 @@ from a conformant file.
 
 **Question.** Which name applies when one body owner or one Type 510 face has conflicting valid Type 406 Form 15 names?
 
-**Known.** The decoder charges `iges/presentation.body-name-ambiguous` and leaves the body unnamed, and charges `iges/presentation.face-name-ambiguous` and leaves the face unnamed. One function reads the names of both. `iges.md` states that Form 15 attaches one name.
+**Known.** The decoder charges `iges/presentation.body-name-ambiguous` and leaves the body unnamed, and charges `iges/presentation.face-name-ambiguous` and leaves the face unnamed. One function (`entities/properties.rs`, `attached_property`) reads the names of both and of drawings and notes. `iges.md` states that Form 15 attaches one name.
 
 **Need.** A file with conflicting valid names must establish the correct selection rule.
 

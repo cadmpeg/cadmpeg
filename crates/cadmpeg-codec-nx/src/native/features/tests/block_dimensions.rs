@@ -7,8 +7,6 @@ use crate::native::features::{
 };
 use crate::native::om::{ExpressionDeclaration, ExpressionUnit, ParameterFormula};
 
-/// A BLOCK construction bound to parameter 20, with millimeter expressions 20
-/// to 22.
 struct BlockInputs {
     construction: FeatureBlockConstruction,
     binding: FeatureParameterBinding,
@@ -27,8 +25,6 @@ impl BlockInputs {
     }
 }
 
-/// Parameters 20 and 21 are in `section-a`; parameter 22 is in the section and
-/// table that `third` names.
 fn block_inputs((third_section, third_table): (&str, &str)) -> BlockInputs {
     let operation = "nx:feature-history:operation-label#0-1";
     let construction = FeatureBlockConstruction {

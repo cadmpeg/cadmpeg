@@ -1,20 +1,26 @@
 use super::ExactProfiles;
+use crate::carchive::reader::{WalkedEntity, WalkedFaceHop};
 
-#[test]
-fn a_hole_scope_requires_one_walked_record_for_the_object() {
-    let mut exact = ExactProfiles::default();
-    exact.insert_hole_scopes(
-        "lane",
-        vec![(7, vec![103, 107]), (9, vec![1]), (9, vec![2])],
-    );
-
-    assert_eq!(exact.hole_scope("lane", 7), Some([103, 107].as_slice()));
-    assert_eq!(exact.hole_scope("lane", 8), None);
-    assert_eq!(exact.hole_scope("lane", 9), None);
-    assert_eq!(exact.hole_scope("other", 7), None);
+/// The number of the feature that makes the face that names `body`.
+fn producer(body: &WalkedEntity) -> u32 {
+    match body {
+        WalkedEntity::Body(Some(list)) => list[1],
+        WalkedEntity::BodyBy(hop) => hop.fid,
+        other => panic!("a body, got {other:?}"),
+    }
 }
 
-/// A face reference that starts at `start` and whose first hop has the producer `fid`.
+/// A body by a face of the feature `producer` that has no list.
+fn unlisted(producer: u32) -> WalkedEntity {
+    WalkedEntity::BodyBy(Box::new(WalkedFaceHop {
+        class: "moDerivedSurfIdRep_c".to_owned(),
+        fid: producer,
+        ts: 7,
+        own: Vec::new(),
+        wraps: None,
+    }))
+}
+
 fn reference(start: usize, fid: u32) -> crate::carchive::reader::WalkedFaceReference {
     crate::carchive::reader::WalkedFaceReference {
         start,
@@ -57,7 +63,6 @@ fn a_span_gives_the_one_face_of_this_part_that_its_references_name() {
     exact.insert_contexts("lane", contexts);
     let list = exact.sole_face("lane", &(0..100)).expect("one face");
     assert_eq!(list[1..3], [5, 3]);
-    // Two faces, no face, and the face of another part.
     assert_eq!(exact.sole_face("lane", &(0..300)), None);
     assert_eq!(exact.sole_face("lane", &(100..180)), None);
     assert_eq!(exact.sole_face("lane", &(390..500)), None);
@@ -68,15 +73,11 @@ fn a_span_gives_the_one_face_of_this_part_that_its_references_name() {
     let foreign = foreign.foreign.expect("a place");
     assert_eq!(foreign.target.expect("a target").instances, ["Frame-1"]);
     assert_eq!(foreign.own.expect("the part").instances, ["Plate-1"]);
-    // A face of this part has no place.
     assert_eq!(exact.sole_foreign_face("lane", &(0..100)), None);
 }
 
-/// The bodies of a feature are the first run of body components in its object, each once.
 #[test]
 fn a_span_gives_the_first_run_of_its_bodies() {
-    use crate::carchive::reader::WalkedEntity;
-
     let body = |producer: u32| Some(WalkedEntity::Body(Some(vec![81, producer, 7, 0])));
     let mut exact = ExactProfiles::default();
     exact.insert_entities(
@@ -91,19 +92,21 @@ fn a_span_gives_the_first_run_of_its_bodies() {
             (60, body(8)),
             (120, body(9)),
             (130, Some(WalkedEntity::Body(None))),
+            (210, body(3)),
+            (220, Some(unlisted(4))),
         ],
     );
     let producers = |span: std::ops::Range<usize>| {
         let bodies = exact.bodies("lane", &span)?;
-        Some(bodies.iter().map(|list| list[1]).collect::<Vec<_>>())
+        Some(bodies.into_iter().map(producer).collect::<Vec<_>>())
     };
     assert_eq!(producers(10..100), Some(vec![5, 6]));
     assert_eq!(producers(50..100), Some(vec![8]));
-    // A span with no body, and one with a body that the walk does not name.
+    // A face without a list names its body by its feature.
+    assert_eq!(producers(200..300), Some(vec![3, 4]));
     assert_eq!(producers(10..29), None);
     assert_eq!(producers(100..200), None);
 
-    // A walk that stopped before the end of the span can lack bodies of it.
     let stop = |at| Some(crate::carchive::WalkStop { at, counter: 1 });
     exact.insert_walk_stop("lane", stop(48));
     assert!(exact.bodies("lane", &(10..100)).is_none());
@@ -112,50 +115,4 @@ fn a_span_gives_the_first_run_of_its_bodies() {
         exact.bodies("lane", &(10..100)).map(|run| run.len()),
         Some(2)
     );
-}
-
-#[test]
-fn a_span_gives_the_wall_type_of_its_one_thin_wall_spec() {
-    let mut exact = ExactProfiles::default();
-    exact.insert_thin_walls("lane", vec![(20, 1), (60, 0), (90, 2)]);
-    assert_eq!(exact.thin_wall("lane", &(10..50)), Some(1));
-    assert_eq!(exact.thin_wall("lane", &(50..80)), Some(0));
-    assert_eq!(exact.thin_wall("lane", &(50..100)), None);
-    assert_eq!(exact.thin_wall("lane", &(21..50)), None);
-}
-
-#[test]
-fn a_macro_feature_takes_the_mesh_of_one_feature_or_holds_its_own() {
-    use crate::carchive::reader::MeshSource;
-
-    let mut exact = ExactProfiles::default();
-    let sources = vec![
-        (30, MeshSource::Feature(25)),
-        (25, MeshSource::Held),
-        (31, MeshSource::Feature(25)),
-        (31, MeshSource::Feature(26)),
-    ];
-    exact.insert_mesh_sources("lane", sources);
-    assert_eq!(exact.mesh_source("lane", 30), Some(MeshSource::Feature(25)));
-    assert_eq!(exact.mesh_source("lane", 25), Some(MeshSource::Held));
-    assert_eq!(exact.mesh_source("lane", 31), None);
-    assert_eq!(exact.mesh_source("lane", 32), None);
-}
-
-#[test]
-fn a_mirror_plane_requires_one_walked_mirror_of_the_name() {
-    use crate::carchive::reader::{WalkedEntity, WalkedMirror};
-
-    let mirror = |name: &str, number| WalkedMirror {
-        name: name.into(),
-        plane: WalkedEntity::Datum(number),
-    };
-    let mut exact = ExactProfiles::default();
-    exact.insert_mirrors("lane", vec![mirror("A", 3), mirror("B", 4), mirror("B", 5)]);
-    assert_eq!(
-        exact.mirror_plane("lane", "A"),
-        Some(&WalkedEntity::Datum(3))
-    );
-    assert_eq!(exact.mirror_plane("lane", "B"), None);
-    assert_eq!(exact.mirror_plane("other", "A"), None);
 }

@@ -21,11 +21,13 @@ use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::operation::{Curve, Operation, PrincipalPlane, ScalarKind};
 use crate::sketch::record::SketchFrame;
 
-/// The longest chain of definitions that a position is evaluated through.
 // resource-cap: MAX_DEFINITION_DEPTH = 2
 const MAX_DEFINITION_DEPTH: usize = 64;
+const INTERSECTION: &str = "GSMIntersect";
+const MODEL_RESOLUTION_MM: f64 = 1e-3;
+/// The fraction that is the same from each end.
+const HALF_WAY: f64 = 0.5;
 
-/// A position in the model frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Placed {
     Point(Vector3),
@@ -51,11 +53,9 @@ pub(crate) struct FrameAt {
 pub(crate) struct LineAt {
     pub(crate) origin: Vector3,
     pub(crate) direction: UnitVector3,
-    /// The two ends, where the line is bounded.
     pub(crate) ends: Option<[Vector3; 2]>,
 }
 
-/// A position and whether an assumed reading gives it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Position {
     pub(crate) at: Placed,
@@ -108,7 +108,6 @@ impl Placed {
         })
     }
 
-    /// Whether this position is the value of an element of class `class`.
     pub(super) fn places(self, class: &str) -> bool {
         match classes::operation(class) {
             Operation::Point => self.point().is_some(),
@@ -119,12 +118,21 @@ impl Placed {
         }
     }
 
-    /// The one position of an element of class `class` that `stored` states.
+    /// Whether this is a form of an edge, a vertex, or an intersection. The
+    /// stored plane of a face has the outward normal and is no such form.
+    fn lies_on(self, class: &str) -> bool {
+        match self {
+            Self::Point(_) => class.ends_with("VERTEX") || class == INTERSECTION,
+            Self::Line(_) => class.ends_with("EDGE") || class == INTERSECTION,
+            Self::Plane(_) | Self::Frame(_) => false,
+        }
+    }
+
     pub(crate) fn stored(stored: &[StoredElement], class: &str) -> Option<Self> {
         let mut placed = stored
             .iter()
             .filter_map(|element| Self::from_element(*element))
-            .filter(|placed| placed.places(class));
+            .filter(|placed| placed.places(class) || placed.lies_on(class));
         let only = placed.next()?;
         placed.next().is_none().then_some(only)
     }
@@ -164,7 +172,6 @@ impl Placed {
     }
 }
 
-/// The plane through `origin` with a derived horizontal direction.
 fn plane(origin: Vector3, normal: UnitVector3) -> Placed {
     Placed::Plane(PlaneAt {
         origin,
@@ -173,7 +180,6 @@ fn plane(origin: Vector3, normal: UnitVector3) -> Placed {
     })
 }
 
-/// The bounded line from `start` to `end`.
 fn segment(start: Vector3, end: Vector3) -> Option<LineAt> {
     Some(LineAt {
         origin: start,
@@ -182,7 +188,6 @@ fn segment(start: Vector3, end: Vector3) -> Option<LineAt> {
     })
 }
 
-/// The part's own frame.
 const fn model_frame() -> FrameAt {
     FrameAt {
         origin: ORIGIN,
@@ -194,7 +199,6 @@ const fn model_frame() -> FrameAt {
     }
 }
 
-/// The largest deviation of two directions that are parallel.
 const AXIS_EPS: f64 = 1.0e-6;
 
 const ORIGIN: Vector3 = Vector3 {
@@ -203,7 +207,6 @@ const ORIGIN: Vector3 = Vector3 {
     z: 0.0,
 };
 
-/// The position of a principal plane.
 pub(super) const fn principal(plane: PrincipalPlane) -> PlaneAt {
     let (normal, x_axis) = match plane {
         PrincipalPlane::Xy => (UnitVector3::Z_AXIS, UnitVector3::X_AXIS),
@@ -218,33 +221,24 @@ pub(super) const fn principal(plane: PrincipalPlane) -> PlaneAt {
 }
 
 impl FrameAt {
-    /// The model vector with `components` in this frame.
     fn vector(self, [x, y, z]: [f64; 3]) -> Vector3 {
         let [along_x, along_y, along_z] = self.axes.map(|axis| *axis.as_raw());
         along_x.scale(x) + along_y.scale(y) + along_z.scale(z)
     }
 }
 
-/// The frame of a sketch on a plane.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Sketched {
     pub(super) frame: SketchFrame,
-    /// The plane has the normal of the sketch. Without it, the normal can be
-    /// opposite.
     pub(super) same_normal: bool,
 }
 
-/// Evaluates the positions of one object graph.
 pub(super) struct Placements<'r, 'a> {
     named: &'r NamedRecords<'a>,
     graph: &'a str,
-    /// The frame of a sketch on each plane.
     sketched: BTreeMap<u32, Sketched>,
-    /// The display symbol of each entity.
     symbols: &'r BTreeMap<u32, Symbol>,
-    /// The stored geometry of each entity.
     elements: &'r BTreeMap<u32, Vec<StoredElement>>,
-    /// The positions found. An entity under evaluation has none.
     found: BTreeMap<u32, Option<Position>>,
 }
 
@@ -266,7 +260,6 @@ impl<'r, 'a> Placements<'r, 'a> {
         }
     }
 
-    /// The position of the entity `entity_id`.
     pub(super) fn of(&mut self, entity_id: u32) -> Option<Position> {
         self.at(entity_id, 0)
     }
@@ -299,8 +292,6 @@ impl<'r, 'a> Placements<'r, 'a> {
         position
     }
 
-    /// The plane of the sketch on `entity_id`, where that sketch has the normal
-    /// of the plane or not, as `same_normal` states.
     fn sketched(&self, entity_id: u32, same_normal: bool) -> Option<Placed> {
         let sketched = self.sketched.get(&entity_id)?;
         (sketched.same_normal == same_normal).then_some(())?;
@@ -328,7 +319,6 @@ impl<'r, 'a> Placements<'r, 'a> {
         })
     }
 
-    /// The position that the definition of `record` gives.
     fn evaluate(&mut self, record: &'r NamedRecord<'a>, depth: usize) -> Option<Position> {
         let settled = |at| Position { at, assumed: false };
         if let Some(plane) = principal_plane(record) {
@@ -353,6 +343,7 @@ impl<'r, 'a> Placements<'r, 'a> {
             "GSMPointCoord" => self.coordinate_point(&mut definition),
             "GSMPointOnPlane" => self.plane_point(&mut definition),
             "GSMPointBetween" => self.point_between(&mut definition),
+            "GSMPointOnCurve" => self.point_on_curve(&mut definition),
             "GSMLinePtPt" => self.line_between(&mut definition),
             "GSMLinePtDir" => self.line_along(&mut definition),
             _ => None,
@@ -363,7 +354,6 @@ impl<'r, 'a> Placements<'r, 'a> {
         })
     }
 
-    /// The position of the record that field `name` of `definition` selects.
     fn selected(&mut self, definition: &mut Definition<'r, 'a>, name: &str) -> Option<Placed> {
         let entity_id = definition.record.fields().entity(name)?;
         let position = self.at(entity_id, definition.depth)?;
@@ -392,7 +382,6 @@ impl<'r, 'a> Placements<'r, 'a> {
         }
     }
 
-    /// The values that field `name` of `record` selects.
     fn scalars<const N: usize>(&self, record: &NamedRecord<'a>, name: &str) -> Option<[f64; N]> {
         let entities: &[u32; N] = record.fields().entities(name).try_into().ok()?;
         let mut values = [0.0; N];
@@ -406,7 +395,8 @@ impl<'r, 'a> Placements<'r, 'a> {
         Some(values)
     }
 
-    /// The frame of the twelve coordinates that an axis system stores.
+    /// The frame of the twelve coordinates that an axis system stores, with
+    /// its x and y axes made perpendicular to its z axis.
     fn coordinates(&self, record: &NamedRecord<'a>) -> Option<FrameAt> {
         let [ox, oy, oz, axes @ ..] = self.scalars::<12>(record, "_Coord")?;
         let axis = |first: usize| {
@@ -414,13 +404,17 @@ impl<'r, 'a> Placements<'r, 'a> {
         };
         let [x, y, z] = [axis(0)?, axis(3)?, axis(6)?];
         let turned = x.as_raw().cross(*y.as_raw()) - *z.as_raw();
-        (turned.norm() <= AXIS_EPS).then_some(FrameAt {
+        if turned.norm() > AXIS_EPS {
+            return None;
+        }
+        let x = z.perpendicular_direction(*x.as_raw())?;
+        let y = UnitVector3::normalized(z.as_raw().cross(*x.as_raw()))?;
+        Some(FrameAt {
             origin: Vector3::new(ox, oy, oz),
             axes: [x, y, z],
         })
     }
 
-    /// The frame that `RefAxis` selects, or the part's own.
     fn reference_frame(&mut self, definition: &mut Definition<'r, 'a>) -> Option<FrameAt> {
         if !definition.selects("RefAxis") {
             return Some(model_frame());
@@ -431,7 +425,6 @@ impl<'r, 'a> Placements<'r, 'a> {
         }
     }
 
-    /// The point that `RefPoint` selects, or `origin`.
     fn reference_point(
         &mut self,
         definition: &mut Definition<'r, 'a>,
@@ -444,8 +437,6 @@ impl<'r, 'a> Placements<'r, 'a> {
         }
     }
 
-    /// The direction that `Direction` selects: the direction of an element,
-    /// or three components in a frame.
     fn direction(&mut self, definition: &mut Definition<'r, 'a>) -> Option<UnitVector3> {
         let mut direction = Definition {
             record: self.named.target(definition.record, "Direction")?,
@@ -492,6 +483,8 @@ impl<'r, 'a> Placements<'r, 'a> {
 
     fn normal_plane(&mut self, definition: &mut Definition<'r, 'a>) -> Option<Placed> {
         let curve = self.line(definition, "Curve")?;
+        // The definition does not state the sense of the normal.
+        definition.assumed = true;
         Some(plane(self.point(definition, "RefPoint")?, curve.direction))
     }
 
@@ -513,6 +506,8 @@ impl<'r, 'a> Placements<'r, 'a> {
         } else {
             along.cross(second.origin - first.origin)
         };
+        // The definition does not state the sense of the normal.
+        definition.assumed = true;
         Some(plane(first.origin, UnitVector3::normalized(normal)?))
     }
 
@@ -526,6 +521,7 @@ impl<'r, 'a> Placements<'r, 'a> {
             let [constant] = self.scalars(definition.record, "Length")?;
             frame.origin + normal.as_raw().scale(constant / length.get())
         };
+        definition.assumed = true;
         Some(plane(origin, normal))
     }
 
@@ -536,7 +532,6 @@ impl<'r, 'a> Placements<'r, 'a> {
         Some(Placed::Point(origin + frame.vector(values)))
     }
 
-    /// The frame that measures a point on a plane.
     fn plane_frame(&mut self, definition: &mut Definition<'r, 'a>) -> Option<FrameAt> {
         let support = self.plane(definition, "Support")?;
         let origin = self.reference_point(definition, ORIGIN)?;
@@ -547,7 +542,8 @@ impl<'r, 'a> Placements<'r, 'a> {
             origin: origin - normal.scale((origin - support.origin).dot(normal)),
             axes: [
                 h,
-                UnitVector3::normalized(normal.cross(*h.as_raw()))?,
+                second_axis(definition.record)
+                    .or_else(|| UnitVector3::normalized(normal.cross(*h.as_raw())))?,
                 support.normal,
             ],
         })
@@ -567,6 +563,16 @@ impl<'r, 'a> Placements<'r, 'a> {
         let second = self.point(definition, "SecondPoint")?;
         let [ratio] = self.scalars(definition.record, "Ratio")?;
         Some(Placed::Point(first + (second - first).scale(ratio)))
+    }
+
+    fn point_on_curve(&mut self, definition: &mut Definition<'r, 'a>) -> Option<Placed> {
+        if !stays_at_point(self.named, definition.record, "Values") {
+            return None;
+        }
+        let point = self.point(definition, "RefPoint")?;
+        let line = self.line(definition, "Support")?;
+        let gap = (point - line.origin).cross(*line.direction.as_raw()).norm();
+        (gap <= MODEL_RESOLUTION_MM).then_some(Placed::Point(point))
     }
 
     fn line_between(&mut self, definition: &mut Definition<'r, 'a>) -> Option<Placed> {
@@ -607,11 +613,9 @@ impl<'r, 'a> Placements<'r, 'a> {
     }
 }
 
-/// A definition record under evaluation.
 struct Definition<'r, 'a> {
     record: &'r NamedRecord<'a>,
     depth: usize,
-    /// An assumed reading gives the position.
     assumed: bool,
 }
 
@@ -621,12 +625,8 @@ impl Definition<'_, '_> {
     }
 }
 
-/// The classes of the picks of a face of a body. A plane offset from a face
-/// has a normal against the outward normal of the face.
 pub(super) const FACES: [&str; 2] = ["FeatureFSUR", "FeatureRSUR"];
 
-/// The record that defines the element of `record`: the one that `TypeObject`
-/// selects, or `record` itself where its class is that of a definition.
 pub(super) fn definition_record<'r, 'a>(
     named: &'r NamedRecords<'a>,
     record: &'r NamedRecord<'a>,
@@ -638,7 +638,6 @@ pub(super) fn definition_record<'r, 'a>(
     }
 }
 
-/// Whether the definition record `definition` has a settled reading.
 pub(super) fn settled_definition<'a>(
     named: &NamedRecords<'a>,
     definition: &NamedRecord<'a>,
@@ -650,20 +649,76 @@ pub(super) fn settled_definition<'a>(
                 || classes::PRINCIPAL_PLANES.contains(&class)
                 || FACES.contains(&class)
         }),
-        "GSMLinePtPt" => true,
-        "GSMPointCoord" => ["RefAxis", "RefPoint"]
-            .iter()
-            .all(|name| definition.fields().entity(name).is_none()),
+        "GSMLinePtPt" | "GSMPlane2Lines" | "GSMPlaneOffsetPt" | "GSMPointCenter"
+        | "GSMPointCoord" => true,
+        "GSMPlaneNormal" => {
+            definition.fields().entity("RefPoint").is_some()
+                && (!definition.fields().contains("Ratio")
+                    || stays_at_point(named, definition, "Ratio"))
+        }
+        "GSMPointOnCurve" => {
+            definition.fields().entity("RefPoint").is_some()
+                && stays_at_point(named, definition, "Values")
+        }
+        "GSMPlaneBetween" | "GSMPointBetween" => {
+            !against(definition)
+                && definition.fields().entity("Support").is_none()
+                && scalar(named, definition, "Ratio") == Some(HALF_WAY)
+        }
+        "GSMAxisLine" => named
+            .target(definition, "Element")
+            .is_some_and(|element| FACES.contains(&element.class())),
+        "GSMLinePtDir" => {
+            !against(definition)
+                && definition.fields().entity("RefPoint").is_some()
+                && has_components(named, definition)
+        }
+        classes::EXTREMUM => {
+            definition.properties().integer("ExtremumType") == Some(1)
+                && has_components(named, definition)
+                && !["Direction2", "Direction3"]
+                    .iter()
+                    .any(|name| definition.fields().contains(name))
+        }
+        "GSMPlaneEquation" => definition.fields().entity("RefPoint").is_some(),
+        "GSMPointOnPlane" => {
+            second_axis(definition).is_some() && definition.fields().entity("RefPoint").is_none()
+        }
         _ => false,
     }
 }
 
-/// Whether `definition` runs against its reference direction.
+fn scalar(named: &NamedRecords<'_>, definition: &NamedRecord<'_>, name: &str) -> Option<f64> {
+    let &[entity_id] = definition.fields().entities(name) else {
+        return None;
+    };
+    let record = named.record(&definition.entity.object_graph, entity_id)?;
+    record.value()?.real()
+}
+
+/// Whether the value `name` moves the element along its curve by nothing.
+fn stays_at_point(named: &NamedRecords<'_>, definition: &NamedRecord<'_>, name: &str) -> bool {
+    scalar(named, definition, name) == Some(0.0)
+}
+
+/// Whether the direction of `definition` is three components.
+fn has_components(named: &NamedRecords<'_>, definition: &NamedRecord<'_>) -> bool {
+    named
+        .target(definition, "Direction")
+        .is_some_and(|direction| direction.properties().integer("DirType") == Some(1))
+}
+
+pub(super) fn second_axis(definition: &NamedRecord<'_>) -> Option<UnitVector3> {
+    match definition.properties().reals("Position")?.as_slice() {
+        &[x, y, z] => UnitVector3::normalized(Vector3::new(x, y, z)),
+        _ => None,
+    }
+}
+
 pub(super) fn against(definition: &NamedRecord<'_>) -> bool {
     definition.properties().integer("Orientation") == Some(1)
 }
 
-/// The principal plane that `record` is.
 pub(super) fn principal_plane(record: &NamedRecord<'_>) -> Option<PrincipalPlane> {
     crate::design_feature::principal_plane(record.class(), record.second_name().as_deref())
 }

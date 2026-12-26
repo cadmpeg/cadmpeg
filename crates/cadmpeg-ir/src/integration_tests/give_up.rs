@@ -22,7 +22,6 @@ use crate::validate::design::fixture::{document, id, parameter};
 use crate::validate::validate_neutral;
 use crate::{CadIr, DecodeResult};
 
-/// Each Error finding of `ir`, by rule and record.
 fn errors(ir: &CadIr) -> BTreeSet<(String, Option<String>)> {
     validate_neutral(ir)
         .expect("validation runs")
@@ -33,9 +32,6 @@ fn errors(ir: &CadIr) -> BTreeSet<(String, Option<String>)> {
         .collect()
 }
 
-/// The design fixture, whose part also places `bolt`, a part whose scope
-/// holds parameter `length`. The part's scope overrides `length` in the
-/// placed bolt with `expression`.
 fn placing_a_bolt(expression: Expression) -> CadIr {
     let mut ir = document();
     let part: ProductDefinitionId = id("definition", "part");
@@ -95,9 +91,6 @@ fn placing_a_bolt(expression: Expression) -> CadIr {
     ir
 }
 
-/// A scope can pass only the bound of an expression. The CADIR writer
-/// states such an expression `Source` and keeps the scope, so each record
-/// of the scope keeps its scope and container.
 #[test]
 fn the_cadir_writer_keeps_a_scope_that_holds_an_expression_past_its_bound() {
     let ir = placing_a_bolt(Expression::Neutral(negations(MAX_EXPRESSION_DEPTH + 1)));

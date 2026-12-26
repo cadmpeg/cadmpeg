@@ -18,8 +18,6 @@ pub(crate) fn standalone_profile_with_consumer(
     )
 }
 
-/// A listed profile (object 101) and, when given, a part (object 10) whose
-/// function names it at the given offset after the function name.
 pub(crate) fn standalone_profile_with_function(
     list_class: u16,
     member_class: u16,
@@ -28,7 +26,6 @@ pub(crate) fn standalone_profile_with_function(
     standalone_profile_with_slots(list_class, member_class, consumer, &[])
 }
 
-/// The class names of [`standalone_base_tab`], by form.
 const BASE_TAB_CLASSES: [&str; 16] = [
     "ReferencePlaneObject",
     "CLSID_JMPart",
@@ -48,10 +45,6 @@ const BASE_TAB_CLASSES: [&str; 16] = [
     "Double Value Object",
 ];
 
-/// [`standalone_profile_with_function`] with a `JMBaseTabFunction` part
-/// whose profile slot names the listed profile, and whose thickness slot
-/// (name end + 100) and side slot (name end + 128) name `Double Value
-/// Object`s with `thickness` and `side`.
 pub(crate) fn standalone_base_tab(
     list_class: u16,
     member_class: u16,
@@ -66,8 +59,6 @@ pub(crate) fn standalone_base_tab(
     )
 }
 
-/// The listed profile document; `doubles` are (offset after the function
-/// name, value) pairs of `Double Value Object` slots of the part.
 fn standalone_profile_with_slots(
     list_class: u16,
     member_class: u16,
@@ -142,6 +133,7 @@ fn standalone_profile_with_slots(
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", super::cluster_table(&[0])),
         (
             "PSMtypetable",
             if doubles.is_empty() {
@@ -192,6 +184,7 @@ pub(crate) fn protrusion_of_profiles(
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", super::cluster_table(&[0])),
         ("PSMtypetable", type_table(classes, &[])),
     ])
 }

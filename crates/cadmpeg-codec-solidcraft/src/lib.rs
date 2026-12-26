@@ -102,6 +102,10 @@ impl CodecBackend for SolidcraftCodec {
         detect::confidence(ctx, prefix.window())
     }
 
+    fn is_package(members: &[&str]) -> bool {
+        members.contains(&package::MARKER_MEMBER) && members.contains(&package::DOCUMENT_MEMBER)
+    }
+
     fn inspect_impl(
         &self,
         ctx: &DecodeContext<'_>,
@@ -123,7 +127,6 @@ impl CodecBackend for SolidcraftCodec {
 impl EncoderBackend for SolidcraftCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "SolidCraft";
-    /// Generation reads the design layer.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;

@@ -30,8 +30,6 @@ fn lines_sharing_one_endpoint_form_one_component_and_no_profile() {
     assert!(build_profiles(&entities).is_empty());
 }
 
-/// The loops of curves whose end records are named, each curve by its
-/// position and whether the loop reverses it.
 fn loops_of(curves: &[(PlanarCurve, [&str; 2])]) -> Vec<Vec<(usize, bool)>> {
     let entities = (0_u32..)
         .zip(curves)

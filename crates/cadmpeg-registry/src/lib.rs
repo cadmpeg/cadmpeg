@@ -44,6 +44,5 @@ pub use views::{
 
 /// Library entry points for reproducible fragments.
 pub mod repro;
-/// Composed document validation.
 mod validation;
 pub use validation::{check_with_context, validate_native, GeometryFindings};

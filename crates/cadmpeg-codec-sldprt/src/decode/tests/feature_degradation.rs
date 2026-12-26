@@ -10,7 +10,6 @@ use crate::test_support::container::sldprt_with_body;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
-/// Each invalid expression remains on the native record named by its design feature.
 fn assert_native_dimensions(ir: &cadmpeg_ir::CadIr, expected: &[(&str, &str, &str)]) {
     let native = crate::test_support::native::sldprt_native(ir);
     for &(name, dimension, expression) in expected {
@@ -35,7 +34,6 @@ fn assert_native_dimensions(ir: &cadmpeg_ir::CadIr, expected: &[(&str, &str, &st
     }
 }
 
-/// Decodes the triangle part whose Keywords are `keywords`.
 fn decode_keywords_part(keywords: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));

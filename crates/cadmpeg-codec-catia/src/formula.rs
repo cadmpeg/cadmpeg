@@ -2,19 +2,22 @@
 //! Transfer of CATIA named values and their relations to parameters.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::{cache_value, evaluate, EvalError, Value};
-use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral};
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::Tolerances;
 
 use crate::design_v11::history::member_feature_id;
 use crate::legacy_entity::design_records;
@@ -43,23 +46,10 @@ pub(crate) mod record;
 mod table;
 mod value;
 
-/// The relative difference within which an evaluated result is the stored
-/// one.
-const RESULT_RELATIVE_TOLERANCE: f64 = 1e-9;
-
-/// The difference, in canonical units, within which a result that cancels to
-/// zero is the stored one.
-const RESULT_ZERO_TOLERANCE: f64 = 1e-12;
-
-/// The property that has the name of a value which its record stores.
 const OWN_NAME: &str = "name";
 
 const FORMULA_TEXT_OPERATION: &str = "retain CATIA formula output expression";
 
-/// Admits the members of the parameter sets in scope and the named values that
-/// the relations in scope read or drive, and gives each output its relation.
-/// The relations of the graph of `product` are in scope, and the user's values
-/// of its definitions are admitted.
 pub(crate) fn transfer_parameters<'a>(
     ctx: &DecodeContext<'_>,
     named: &NamedRecords<'a>,
@@ -194,7 +184,6 @@ pub(crate) fn transfer_parameters<'a>(
                 expression: reading.expression.clone(),
                 inputs: reading.inputs.clone(),
                 checked,
-                dropped_references: reading.dropped_references,
                 records: [
                     Some(relation_entity),
                     Some(expression_entity),
@@ -212,7 +201,14 @@ pub(crate) fn transfer_parameters<'a>(
             .and_then(|entity| drivers.output_counts.get(entity))
             == Some(&1)
     });
-    for output in cyclic(&drivers.definitions) {
+    let cycles = keyed_cycles(
+        drivers
+            .definitions
+            .iter()
+            .map(|(output, definition)| (output, definition.inputs.iter())),
+    );
+    let cyclic = cycles.members().cloned().collect::<Vec<_>>();
+    for output in cyclic {
         drivers.definitions.remove(&output);
     }
 
@@ -229,7 +225,6 @@ pub(crate) fn transfer_parameters<'a>(
     transfer.untransferred_formula_count -= drivers.definitions.len();
     for (output, definition) in std::mem::take(&mut drivers.definitions) {
         transfer.unchecked_formula_count += usize::from(!definition.checked);
-        transfer.dropped_reference_count += definition.dropped_references;
         consumed.extend(
             definition
                 .records
@@ -279,107 +274,68 @@ pub(crate) fn transfer_parameters<'a>(
         transfer.external_parameter_count += usize::from(candidate.external);
         transfer.parameters.push(candidate.parameter);
     }
-    parameter_names::normalize(&mut transfer.parameters)?;
+    parameter_names::normalize(&mut transfer.parameters);
     Ok(transfer)
 }
 
 #[derive(Default)]
 pub(crate) struct FormulaTransfer {
     pub(crate) typed_parameter_count: usize,
-    /// Active formula relations in scope whose output does not carry the
-    /// expression.
     pub(crate) untransferred_formula_count: usize,
-    /// Active formula relations in scope that read or drive a parameter of
-    /// another document.
     pub(crate) external_formula_count: usize,
-    /// Active relations in scope, other than formulas and equivalences, that
-    /// name a parameter of another document.
     pub(crate) external_relation_count: usize,
-    /// The user's values that repeat a parameter of another document.
     pub(crate) external_parameter_count: usize,
-    /// Formula relations in scope that the document holds inactive.
     pub(crate) inactive_formula_count: usize,
-    /// Transferred formulas whose stored result no evaluation confirms.
     pub(crate) unchecked_formula_count: usize,
-    /// Checks in scope whose predicate defines their result.
     pub(crate) check_count: usize,
-    /// Active rules and laws in scope that state no program.
     pub(crate) untransferred_rule_count: usize,
-    /// Rules and laws in scope that the document holds inactive.
     pub(crate) inactive_rule_count: usize,
-    /// Programs with a stored output that no evaluation confirms.
     pub(crate) unchecked_rule_count: usize,
-    /// Programs that are laws.
     pub(crate) law_count: usize,
     pub(crate) reaction_count: usize,
     pub(crate) rule_base_count: usize,
     pub(crate) optimization_count: usize,
-    /// Design tables that bind a parameter and state no configuration.
     pub(crate) unstated_table_count: usize,
-    /// Parameters with a list or a range of permitted values.
     pub(crate) domain_count: usize,
-    /// Parameters of a quantity without a neutral form.
     pub(crate) native_quantity_count: usize,
-    /// Parameters of entity records whose stored value has no reading.
     pub(crate) unread_value_count: usize,
-    /// Non-set members of parameter sets whose record holds no read named value.
     pub(crate) unread_set_member_count: usize,
-    /// Parameters whose stored number has an assumed unit.
     pub(crate) assumed_unit_count: usize,
-    /// Resolved parameter references in source expressions dropped because their
-    /// byte offset did not slice cleanly.
-    pub(crate) dropped_reference_count: usize,
     pub(crate) legacy: LegacyParameterTransfer,
     pub(crate) consumed_object_records: HashSet<String>,
-    /// The expression entities that relations other than formulas select.
     pub(crate) knowledge_expressions: HashSet<String>,
-    /// The admitted parameters, in source order, after their names are made unique.
     pub(crate) parameters: Vec<Parameter>,
-    /// The rules and the laws, in source order.
     pub(crate) programs: Vec<Program>,
-    /// The table whose rows configure the part.
     pub(crate) table: Option<Table>,
 }
 
-/// The formula of one output parameter.
 struct Definition<'a> {
     expression: Expression,
     inputs: Vec<ParameterId>,
-    /// Its evaluated result is the stored value, or no value is stored.
     checked: bool,
-    /// Resolved parameter references omitted from source expression tokens.
-    dropped_references: usize,
-    /// The records that state the formula.
     records: [Option<&'a CatiaEntityRecord>; 3],
 }
 
-/// A parameter and the reading of its record.
 struct Candidate {
     parameter: Parameter,
     value_type: ValueType,
     source_order: u64,
-    /// Its record is an entity record, not a legacy run.
     from_entity: bool,
-    /// The record states a list or a range of permitted values.
     bounded: bool,
-    /// The value repeats a parameter of another document.
     external: bool,
 }
 
 impl Candidate {
-    /// States that the value repeats a parameter of another document.
     fn mark_external(&mut self) {
         self.external = true;
         self.parameter.options.extend(native_flag("external"));
     }
 }
 
-/// The admitted parameters by identity.
 #[derive(Default)]
 struct Candidates(BTreeMap<ParameterId, Candidate>);
 
 impl Candidates {
-    /// Admits a parameter that holds `stored`.
     fn admit(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -391,7 +347,7 @@ impl Candidates {
         ctx.charge_entities(1, "admit CATIA formula candidate")?;
         let (expression, value) = match value_type.literal(stored) {
             Some((literal, value)) => (Expression::Neutral(Neutral(literal)), Some(value)),
-            None => (source_expression(Vec::new(), Vec::new()), None),
+            None => (Expression::unread(ExpressionDialect::Catia), None),
         };
         self.0.insert(
             id.clone(),
@@ -419,8 +375,6 @@ impl Candidates {
         Ok(())
     }
 
-    /// Admits the named value `named` of `entity`, with the name and the
-    /// permitted values that the properties of its record state.
     fn named(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -451,11 +405,6 @@ impl Candidates {
         Ok(())
     }
 
-    /// The parameter that `entity` is as a member of a parameter set. A value
-    /// type without a neutral quantity gives a parameter of a native kind,
-    /// which holds the stored number. An admitted parameter keeps its kind,
-    /// its value, and its definition. `None` where the entity holds no named
-    /// value.
     fn user(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -483,7 +432,7 @@ impl Candidates {
                     _ => None,
                 };
                 parameter.definition =
-                    ParameterDefinition::Expression(source_expression(Vec::new(), Vec::new()));
+                    ParameterDefinition::Expression(Expression::unread(ExpressionDialect::Catia));
                 if let Some(tolerance) = parameter.tolerance.take() {
                     parameter
                         .options
@@ -494,10 +443,6 @@ impl Candidates {
         Ok(self.0.get_mut(&id))
     }
 
-    /// The operand that `entity` is in a relation that declares it as
-    /// `declared`. A named value is admitted as a parameter. Its record
-    /// states its type, or the declaration where the record names no known
-    /// type. `None` where the record and the declaration state two types.
     fn operand(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -527,15 +472,11 @@ impl Candidates {
         Ok(Some(Operand::Parameter(reference, value_type.kind())))
     }
 
-    /// The stored value of the parameter `id`.
     fn stored(&self, id: &ParameterId) -> Option<Value> {
         let parameter = &self.0.get(id)?.parameter;
         cache_value(&parameter.kind, parameter.value.as_ref()?)
     }
 
-    /// Whether an evaluation confirms the stored value of an output, or `None`
-    /// when it contradicts that value. An output without a stored value has
-    /// nothing to confirm.
     fn confirmed(&self, output: &ParameterId, result: Option<&Value>) -> Option<bool> {
         match (self.stored(output), result) {
             (Some(stored), Some(result)) => agree(&stored, result).then_some(true),
@@ -544,8 +485,6 @@ impl Candidates {
     }
 }
 
-/// Admits each value of a restated run in scope whose record stores a name of
-/// its own.
 fn admit_restated_values(
     ctx: &DecodeContext<'_>,
     native: &CatiaNative,
@@ -571,15 +510,11 @@ fn admit_restated_values(
     Ok(())
 }
 
-/// The type that the record of `named` states. A text needs no quantity, so it
-/// is a text under each type name.
 fn stated_type(named: &NamedValue<'_>) -> Option<ValueType> {
     ValueType::of_name(named.value_type)
         .or_else(|| matches!(named.value, StoredValue::Text(_)).then_some(ValueType::Text))
 }
 
-/// Admits the user's values of the definitions of `product` by the user's
-/// names.
 fn admit_user_values(
     ctx: &DecodeContext<'_>,
     native: &CatiaNative,
@@ -612,8 +547,6 @@ fn admit_user_values(
     Ok(())
 }
 
-/// Charges the expression and the signature of a relation before they are
-/// parsed. Many relations can select one text.
 fn charge_text(
     ctx: &DecodeContext<'_>,
     text: &CatiaRelationExpression,
@@ -630,30 +563,21 @@ fn parameter_target(reference: &ParameterRef) -> Option<&ParameterId> {
     }
 }
 
-/// Whether `entity` is a `Boolean` value that is false.
 fn is_false(entity: &CatiaEntityRecord, catalog: &CatiaCatalog) -> bool {
     named_value(entity, catalog).is_some_and(|named| named.value == StoredValue::Boolean(false))
 }
 
-/// The expression of a relation and its value at the stored inputs.
 struct RelationReading {
     expression: Expression,
-    /// Parameters that the expression names, without a repeated one.
     inputs: Vec<ParameterId>,
-    /// `None` where an operand or a function has no value here.
     result: Option<Value>,
-    /// Resolved parameter references omitted from source expression tokens.
-    dropped_references: usize,
 }
 
-/// The inputs of a relation, and the reading of its expression with them.
 type KnownReading<'a> = (
     &'a [CatiaRelationParameterDependency],
     Option<RelationReading>,
 );
 
-/// The readings of the expression entities. Relations that apply one
-/// expression entity to equal inputs share its reading.
 #[derive(Default)]
 struct Readings<'a>(HashMap<&'a str, Vec<KnownReading<'a>>>);
 
@@ -677,9 +601,6 @@ impl<'a> Readings<'a> {
     }
 }
 
-/// Reads the text of `relation` with its `inputs` as operands, as a value of
-/// the kind `result`. `None` where a symbol names no operand, or as
-/// [`read_text`].
 fn read_relation(
     text: &CatiaRelationExpression,
     relation: &CatiaFormulaRelation,
@@ -704,9 +625,6 @@ fn read_relation(
     read_text(text, &occurrences, &symbols, result, candidates)
 }
 
-/// Reads `text` as a value of the kind `result`. `occurrences` holds each
-/// symbol of the text and its byte offset. `None` where the text has no
-/// reading, or the evaluation fails at the stored inputs.
 fn read_text(
     text: &str,
     occurrences: &[(u64, String)],
@@ -737,83 +655,33 @@ fn read_text(
             (exact.then_some(tree), value)
         }
     };
-    let (expression, dropped_references) = match neutral {
-        Some(tree) => (Expression::Neutral(Neutral(tree)), 0),
-        None => source_text(text, occurrences, symbols),
-    };
+    let expression = neutral.map_or_else(
+        || {
+            let placed = placed_references(occurrences, symbols);
+            Expression::source(ExpressionDialect::Catia, text, placed, [])
+        },
+        |tree| Expression::Neutral(Neutral(tree)),
+    );
     Some(RelationReading {
         expression,
         inputs: read,
         result: value,
-        dropped_references,
     })
 }
 
-fn source_expression(
-    tokens: Vec<ExpressionToken<ParameterRef>>,
-    unplaced: Vec<ParameterRef>,
-) -> Expression {
-    Expression::Source {
-        dialect: ExpressionDialect::Catia,
-        tokens,
-        unplaced,
-    }
-}
-
-/// The text with each symbol of a parameter as a reference. A `Source`
-/// expression holds a text token, so a text that is one symbol stays text and
-/// states its reference unplaced.
-fn source_text(
-    text: &str,
-    occurrences: &[(u64, String)],
-    symbols: &HashMap<&str, &Operand>,
-) -> (Expression, usize) {
-    let (tokens, dropped) = reference_tokens(text, occurrences, symbols);
-    if let [ExpressionToken::Reference(reference)] = tokens.as_slice() {
-        let unplaced = vec![reference.clone()];
-        return (
-            source_expression(vec![ExpressionToken::Text(text.to_owned())], unplaced),
-            dropped,
-        );
-    }
-    (source_expression(tokens, Vec::new()), dropped)
-}
-
-/// `text` as tokens, with each symbol of a parameter as a reference, and the
-/// count of resolved parameter references omitted because their byte offset
-/// did not slice cleanly.
-fn reference_tokens(
-    text: &str,
-    occurrences: &[(u64, String)],
-    symbols: &HashMap<&str, &Operand>,
-) -> (Vec<ExpressionToken<ParameterRef>>, usize) {
-    let mut tokens = Vec::new();
-    let mut at = 0;
-    let mut dropped = 0;
-    for (offset, symbol) in occurrences {
-        let Some(Operand::Parameter(reference, _)) = symbols.get(symbol.as_str()) else {
-            continue;
+fn placed_references<'a>(
+    occurrences: &'a [(u64, String)],
+    symbols: &'a HashMap<&'a str, &'a Operand>,
+) -> impl Iterator<Item = (Range<usize>, ParameterRef)> + 'a {
+    occurrences.iter().filter_map(|(offset, symbol)| {
+        let Operand::Parameter(reference, _) = symbols.get(symbol.as_str())? else {
+            return None;
         };
-        let Some(before) = usize::try_from(*offset)
-            .ok()
-            .and_then(|start| text.get(at..start))
-        else {
-            dropped += 1;
-            continue;
-        };
-        if !before.is_empty() {
-            tokens.push(ExpressionToken::Text(before.to_owned()));
-        }
-        tokens.push(ExpressionToken::Reference(reference.clone()));
-        at += before.len() + symbol.len();
-    }
-    if let Some(rest) = text.get(at..).filter(|rest| !rest.is_empty()) {
-        tokens.push(ExpressionToken::Text(rest.to_owned()));
-    }
-    (tokens, dropped)
+        let start = usize::try_from(*offset).ok()?;
+        Some((start..start + symbol.len(), reference.clone()))
+    })
 }
 
-/// The native option `catia:<name>`.
 fn native_option(name: &str, value: NativeOption) -> Option<(CodecName, NativeOption)> {
     Some((
         CodecName::new(&cadmpeg_ir::codec_id!("catia"), name)?,
@@ -821,15 +689,8 @@ fn native_option(name: &str, value: NativeOption) -> Option<(CodecName, NativeOp
     ))
 }
 
-fn text_value(text: &str) -> Option<NativeOption> {
-    match NonBlankString::new(text.to_owned()) {
-        Some(text) => Some(NativeOption::Text(Dimension::Literal(text))),
-        None => BlankText::new(text.to_owned()).map(NativeOption::Blank),
-    }
-}
-
 fn native_text(name: &str, text: &str) -> Option<(CodecName, NativeOption)> {
-    native_option(name, text_value(text)?)
+    native_option(name, NativeOption::text(text))
 }
 
 fn native_integer(name: &str, value: i32) -> Option<(CodecName, NativeOption)> {
@@ -843,76 +704,21 @@ fn native_flag(name: &str) -> Option<(CodecName, NativeOption)> {
     native_option(name, NativeOption::Bool(Dimension::Literal(true)))
 }
 
-/// Whether two numbers are one stored value.
-fn agree_numbers(stored: f64, value: f64) -> bool {
-    let difference = (stored - value).abs();
-    difference <= RESULT_RELATIVE_TOLERANCE * stored.abs().max(value.abs())
-        || difference <= RESULT_ZERO_TOLERANCE
-}
-
 fn agree(stored: &Value, result: &Value) -> bool {
-    match (stored, result) {
-        (
-            Value::Number {
-                value: stored,
-                quantity: declared,
-            },
-            Value::Number { value, quantity },
-        ) => declared == quantity && agree_numbers(stored.get(), value.get()),
-        (stored, result) => stored == result,
-    }
-}
-
-/// The outputs that depend on themselves, and those that read one of them.
-fn cyclic(definitions: &BTreeMap<ParameterId, Definition<'_>>) -> Vec<ParameterId> {
-    let mut open = HashMap::new();
-    let mut readers = HashMap::<&ParameterId, Vec<&ParameterId>>::new();
-    let mut settled = Vec::new();
-    for (output, definition) in definitions {
-        let mut driven = 0_usize;
-        for input in &definition.inputs {
-            if definitions.contains_key(input) {
-                readers.entry(input).or_default().push(output);
-                driven += 1;
-            }
-        }
-        if driven == 0 {
-            settled.push(output);
-        } else {
-            open.insert(output, driven);
-        }
-    }
-    while let Some(output) = settled.pop() {
-        for reader in readers.remove(output).into_iter().flatten() {
-            let Some(driven) = open.get_mut(reader) else {
-                continue;
-            };
-            *driven -= 1;
-            if *driven == 0 {
-                open.remove(reader);
-                settled.push(reader);
-            }
-        }
-    }
-    open.into_keys().cloned().collect()
+    stored.agrees(result, &Tolerances::default(), false)
 }
 
 #[derive(Default)]
 pub(crate) struct LegacyParameterTransfer {
     pub(crate) parameters: usize,
-    /// Legacy values whose role or type states no known quantity.
     pub(crate) unitless: usize,
-    /// Legacy values that no text states: an inline value without a role, or a
-    /// typed value without a name, identity, or reading.
     pub(crate) unnamed: usize,
-    /// Legacy inline values whose stored real number is not finite.
     pub(crate) unread: usize,
 }
 
 #[derive(Clone, Copy)]
 enum LegacyModelingScope<'a> {
     Unbounded,
-    /// The containers of a part and of its product.
     Unresolved,
     Container(&'a crate::native::CatiaOuterContainerBinding),
 }
@@ -932,8 +738,6 @@ impl<'a> LegacyModelingScope<'a> {
     }
 }
 
-/// A final role segment `Diameter`, `CBDiameter`, or `Radius` is millimetres.
-/// Other roles carry the stored real without a unit.
 fn inline_value_type(name: &str) -> ValueType {
     match name.rsplit('_').next().unwrap_or(name) {
         "Diameter" | "CBDiameter" | "Radius" => ValueType::Length,
@@ -941,8 +745,6 @@ fn inline_value_type(name: &str) -> ValueType {
     }
 }
 
-/// `CATPrtCont` or `CATProdCont` still holds values when no modeling graph
-/// resolves, and when a legacy run is the design of the part.
 fn unresolved_document_run(
     run: &CatiaLegacyEntityRun,
     modeling_scope: LegacyModelingScope<'_>,
@@ -958,12 +760,9 @@ fn unresolved_document_run(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LegacyReading {
     Stated,
-    /// The stored number of an unknown quantity or enumeration.
     Unitless,
 }
 
-/// The type and the value of a legacy named value. A real of an unknown quantity
-/// is a `Real`, and the number of an enumeration value is an `Integer`.
 fn legacy_typed_value(
     typed: &CatiaLegacyTypedValue,
 ) -> Option<(ValueType, StoredValue<'_>, LegacyReading)> {
@@ -1009,9 +808,6 @@ fn legacy_typed_value(
     })
 }
 
-/// Admits the inline values of `run`, and its named typed values where no
-/// graph restates it. The feature of a record with an inline value has the key
-/// of its entity in the graph at `restated`.
 fn admit_legacy_run(
     ctx: &DecodeContext<'_>,
     candidates: &mut Candidates,

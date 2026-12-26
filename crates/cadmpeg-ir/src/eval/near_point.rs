@@ -3,16 +3,18 @@
 
 use super::admission::{self, EvaluationRefusal};
 use super::decode;
+use super::fast_nurbs::LocalSpanPatch;
+use super::foot::{surface_foot, FootAxis, FootJet, FootSearch};
 use super::pole_hull_bounds::{CoarseHullState, COARSE_AXIS, COARSE_NODES};
 use super::surface_local::{
-    nurbs_surface_first_order_with_hint, nurbs_surface_point_only_with_hint,
+    nurbs_surface_first_order_with_patch, nurbs_surface_point_only_with_hint,
 };
 use super::{finite_or_refusal, nurbs_surface_evaluation_cost, EvaluationFailure, SurfacePartials};
 use crate::geometry::nurbs::NurbsSurface;
 use crate::index::FastBuildHasher;
-use crate::math::solve::fast_gauss_newton_step;
-use crate::math::{Point2, Point3, Vector3};
+use crate::math::{Point2, Point3};
 use crate::scalar::{ExtendedReal, FiniteReal};
+use crate::topology::ParameterInterval;
 use crate::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
@@ -26,98 +28,72 @@ pub(super) fn refine_nurbs_surface_parameters(
     surface: &NurbsSurface,
     point: Point3,
     start: FinitePoint2,
-    mut span_hint: SpanHint,
-    [u_domain, v_domain]: [super::ParameterInterval; 2],
+    span_hint: SpanHint,
+    domains: [ParameterInterval; 2],
     budget: &WorkBudget,
 ) -> Result<Option<(FinitePoint2, FinitePoint3)>, ResourceLimit> {
-    let distance = |position: Point3| position.distance(point);
-    let [start_u, start_v] = start.coordinates();
-    let mut parameters = FinitePoint2::from_coordinates(
-        u_domain.project_axis(surface.u_periodic(), ExtendedReal::from_finite(start_u)),
-        v_domain.project_axis(surface.v_periodic(), ExtendedReal::from_finite(start_v)),
-    );
-    let mut last_position: Option<FinitePoint3> = None;
-    for _ in 0..32 {
-        let Some(partials) = finite_or_refusal(
-            admission::EvaluationAdmission::Decode(ctx).within_work_slice(budget, |admission| {
-                nurbs_surface_partials_with_hint(admission, surface, parameters, &mut span_hint)
-            }),
-        )?
-        else {
-            return Ok(None);
-        };
-        let position = partials.point;
-        last_position = Some(position);
-        let residual = Vector3::new(
-            position.x - point.x,
-            position.y - point.y,
-            position.z - point.z,
-        );
-        let Some((step_u, step_v)) = fast_gauss_newton_step(partials.du, partials.dv, residual)
-        else {
-            break;
-        };
-        let current_distance = distance(position.get());
-        let [u, v] = parameters.coordinates();
-        let mut scale = FiniteReal::ONE;
-        let mut accepted = None;
-        for _ in 0..16 {
-            let candidate = FinitePoint2::from_coordinates(
-                u_domain.project_axis(
-                    surface.u_periodic(),
-                    ExtendedReal::stepped(u, scale, step_u),
-                ),
-                v_domain.project_axis(
-                    surface.v_periodic(),
-                    ExtendedReal::stepped(v, scale, step_v),
-                ),
-            );
-            let candidate_position = if same_parameters(candidate, parameters) {
-                position
-            } else {
-                let Some(position) = finite_or_refusal(
-                    admission::EvaluationAdmission::Decode(ctx).within_work_slice(
-                        budget,
-                        |admission| {
-                            nurbs_surface_point_with_hint(
-                                admission,
-                                surface,
-                                candidate,
-                                &mut span_hint,
-                            )
-                        },
-                    ),
-                )?
-                else {
-                    return Ok(None);
-                };
-                position
-            };
-            if distance(candidate_position.get()) <= current_distance {
-                accepted = Some((candidate, candidate_position));
-                break;
-            }
-            scale = scale.halved();
-        }
-        let Some((candidate, candidate_position)) = accepted else {
-            break;
-        };
-        let (moved_u, moved_v) = (candidate.u - parameters.u, candidate.v - parameters.v);
-        parameters = candidate;
-        last_position = Some(candidate_position);
-        if moved_u.abs()
-            <= super::EPS_EVAL_REFINE_NURBS_SURFACE_PARAMETERS_E12 * (1.0 + parameters.u.abs())
-            && moved_v.abs()
-                <= super::EPS_EVAL_REFINE_NURBS_SURFACE_PARAMETERS_E12 * (1.0 + parameters.v.abs())
-        {
-            break;
-        }
-    }
-    Ok(last_position.map(|position| (parameters, position)))
+    finite_or_refusal(
+        admission::EvaluationAdmission::Decode(ctx).within_work_slice(budget, |admission| {
+            let search = nurbs_surface_search(surface, domains, 32, 16);
+            nurbs_surface_foot(admission, surface, point, start, span_hint, &search)
+                .map_err(EvaluationFailure::<Point3>::from)
+        }),
+    )
+    .map(Option::flatten)
 }
 
-/// The parameters of [`super::nurbs_surface_parameter_near_point`] with the
-/// surface point at them. `span_hint` states the spans at the seed.
+fn nurbs_surface_search(
+    surface: &NurbsSurface,
+    [u_domain, v_domain]: [ParameterInterval; 2],
+    steps: usize,
+    trials: usize,
+) -> FootSearch<2> {
+    FootSearch {
+        axes: [
+            FootAxis::over(u_domain, surface.u_periodic()),
+            FootAxis::over(v_domain, surface.v_periodic()),
+        ],
+        steps,
+        trials,
+        reach: 0.0,
+    }
+}
+
+fn nurbs_surface_foot(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    surface: &NurbsSurface,
+    point: Point3,
+    start: FinitePoint2,
+    mut span_hint: SpanHint,
+    search: &FootSearch<2>,
+) -> Result<Option<(FinitePoint2, FinitePoint3)>, EvaluationRefusal> {
+    let mut patch: Option<LocalSpanPatch> = None;
+    let foot = surface_foot(search, point, start.coordinates(), |[u, v]| {
+        let at = FinitePoint2::from_coordinates(u, v);
+        value_or_refusal(nurbs_surface_partials_with_patch(
+            admission,
+            surface,
+            at,
+            &mut span_hint,
+            &mut patch,
+        ))
+        .map(|partials| partials.map(FootJet::from))
+    })?;
+    Ok(foot.map(|foot| {
+        let [u, v] = foot.parameters;
+        (FinitePoint2::from_coordinates(u, v), foot.point)
+    }))
+}
+
+fn value_or_refusal<T, R>(
+    evaluation: Result<T, EvaluationFailure<R>>,
+) -> Result<Option<T>, EvaluationRefusal> {
+    match evaluation {
+        Ok(value) => Ok(Some(value)),
+        Err(failure) => failure.refusal().map_or(Ok(None), Err),
+    }
+}
+
 pub(super) fn nurbs_surface_parameter_and_point_near_point(
     admission: admission::EvaluationAdmission<'_, '_>,
     surface: &NurbsSurface,
@@ -153,7 +129,7 @@ pub(super) fn nurbs_surface_parameter_and_point_near_point(
         if u_start >= u_end || v_start >= v_end {
             return Ok(None);
         }
-        let mut parameters = match seed.and_then(FinitePoint2::new) {
+        let start = match seed.and_then(FinitePoint2::new) {
             Some(seed) => {
                 let [seed_u, seed_v] = seed.coordinates();
                 FinitePoint2::from_coordinates(
@@ -187,16 +163,11 @@ pub(super) fn nurbs_surface_parameter_and_point_near_point(
                     *slot = v;
                 }
                 let mut grid = CoarseGrid::take(surface);
-                // Which of the searches on a surface fills a kept grid
-                // depends on the timing of the threads, so no search pays
-                // for it.
                 let grid_admission = if grid.surface.is_some() {
                     admission::EvaluationAdmission::Standard
                 } else {
                     admission
                 };
-                // A node whose lower bound exceeds the best distance found
-                // cannot be the first minimum, so it is not evaluated.
                 let mut bounds = [0.0_f64; COARSE_NODES];
                 let hull = grid
                     .hull
@@ -263,99 +234,15 @@ pub(super) fn nurbs_surface_parameter_and_point_near_point(
                 best
             }
         };
-        let distance = |left: Point3| left.distance(point);
-        let mut position = None;
-        for _ in 0..MAX_ITERATIONS {
-            let Some(partials) = finite_or_refusal(nurbs_surface_partials_with_hint(
-                admission,
-                surface,
-                parameters,
-                &mut span_hint,
-            ))?
-            else {
-                return Ok(None);
-            };
-            position = Some(partials.point);
-            let current_distance = distance(partials.point.get());
-            if current_distance == 0.0 {
-                break;
-            }
-            let residual = Vector3::new(
-                partials.point.x - point.x,
-                partials.point.y - point.y,
-                partials.point.z - point.z,
-            );
-            let Some((step_u, step_v)) = fast_gauss_newton_step(partials.du, partials.dv, residual)
-            else {
-                break;
-            };
-            let du = partials.du.get();
-            let dv = partials.dv.get();
-            let move_x = du.x * step_u.get() + dv.x * step_v.get();
-            let move_y = du.y * step_u.get() + dv.y * step_v.get();
-            let move_z = du.z * step_u.get() + dv.z * step_v.get();
-            let move_sq = move_x * move_x + move_y * move_y + move_z * move_z;
-            let point_scale = 1.0_f64
-                .max(partials.point.x.abs())
-                .max(partials.point.y.abs())
-                .max(partials.point.z.abs());
-            let tiny_tol = 1.0e-13 * point_scale;
-            let tiny_step =
-                point_scale <= 1.0e100 && move_sq.is_finite() && move_sq <= tiny_tol * tiny_tol;
-            let [u, v] = parameters.coordinates();
-            let mut scale = FiniteReal::ONE;
-            let mut accepted = false;
-            for step_index in 0..MAX_LINE_SEARCH_STEPS {
-                let candidate = FinitePoint2::from_coordinates(
-                    u_domain.project_axis(
-                        surface.u_periodic(),
-                        ExtendedReal::stepped(u, scale, step_u),
-                    ),
-                    v_domain.project_axis(
-                        surface.v_periodic(),
-                        ExtendedReal::stepped(v, scale, step_v),
-                    ),
-                );
-                if same_parameters(candidate, parameters) {
-                    if step_index == 0 {
-                        break;
-                    }
-                    scale = scale.halved();
-                    continue;
-                }
-                let Some(candidate_point) = finite_or_refusal(nurbs_surface_point_with_hint(
-                    admission,
-                    surface,
-                    candidate,
-                    &mut span_hint,
-                ))?
-                else {
-                    return Ok(None);
-                };
-                if !definitely_farther(candidate_point.get(), point, current_distance)
-                    && distance(candidate_point.get()) < current_distance
-                {
-                    parameters = candidate;
-                    position = Some(candidate_point);
-                    accepted = true;
-                    break;
-                }
-                if tiny_step {
-                    break;
-                }
-                scale = scale.halved();
-            }
-            if !accepted {
-                break;
-            }
-        }
-        Ok(position.map(|position| (parameters, position)))
+        let search = nurbs_surface_search(
+            surface,
+            [u_domain, v_domain],
+            MAX_ITERATIONS,
+            MAX_LINE_SEARCH_STEPS,
+        );
+        nurbs_surface_foot(admission, surface, point, start, span_hint, &search)
     })()
     .or_else(EvaluationRefusal::absent)
-}
-
-fn same_parameters(a: FinitePoint2, b: FinitePoint2) -> bool {
-    a.u.to_bits() == b.u.to_bits() && a.v.to_bits() == b.v.to_bits()
 }
 
 /// Returns `true` only when `a.distance(b) > threshold` strictly in IEEE-754
@@ -379,10 +266,7 @@ fn definitely_farther(a: Point3, b: Point3, threshold: f64) -> bool {
     false
 }
 
-/// The most poles of one surface whose coarse grid a thread keeps. A larger
-/// surface takes longer to compare than its grid takes to evaluate.
 const KEPT_SURFACE_POLES: usize = 1 << 12;
-/// The most poles of all the surfaces whose coarse grids a thread keeps.
 const KEPT_POLES: usize = 1 << 16;
 
 thread_local! {
@@ -403,27 +287,18 @@ fn clear_coarse_grids() {
     });
 }
 
-/// The coarse grids one thread keeps, by the address of the surface each was
-/// last searched on.
 struct CoarseGrids {
     grids: HashMap<usize, Box<CoarseGrid>, FastBuildHasher>,
-    /// The poles of the surfaces in `grids`.
     poles: usize,
 }
 
-/// A surface's points and hull cache at the coarse start nodes, so that
-/// searches from no seed on one surface evaluate each node once.
 struct CoarseGrid {
-    /// A copy of the surface with its pole count, or `None` for a surface
-    /// too large to keep.
     surface: Option<(NurbsSurface, usize)>,
-    /// By node index; `None` for a node not evaluated yet.
     points: [Option<(FinitePoint3, SpanHint)>; COARSE_NODES],
     hull: CoarseHullState,
 }
 
 impl CoarseGrid {
-    /// This thread's grid of `surface`, or an empty one.
     fn take(surface: &NurbsSurface) -> Box<Self> {
         let kept = COARSE_GRIDS.with(|grids| {
             let mut grids = grids.borrow_mut();
@@ -449,7 +324,6 @@ impl CoarseGrid {
         })
     }
 
-    /// Keep this grid of `surface` for the next search on it.
     fn keep(self: Box<Self>, surface: &NurbsSurface) {
         static REGISTER_CLEANUP: std::sync::Once = std::sync::Once::new();
         if self.surface.is_none() {
@@ -472,16 +346,13 @@ impl CoarseGrid {
         });
     }
 
-    /// The poles of the kept copy of the surface.
     fn poles(&self) -> usize {
         self.surface.as_ref().map_or(0, |(_, poles)| *poles)
     }
 }
 
-/// The knot spans of the last evaluation, which the next one tries first.
 type SpanHint = Option<[usize; 2]>;
 
-/// The surface point at `at`.
 pub(super) fn nurbs_surface_point_with_hint(
     admission: admission::EvaluationAdmission<'_, '_>,
     surface: &NurbsSurface,
@@ -501,16 +372,19 @@ pub(super) fn nurbs_surface_point_with_hint(
     scratch.settle(result)
 }
 
-/// The surface point at `at` with its first partials, from one pass.
-fn nurbs_surface_partials_with_hint(
+/// The surface point at `at` with its first partials, from one pass, reusing
+/// a cached local span patch across iterates.
+fn nurbs_surface_partials_with_patch(
     admission: admission::EvaluationAdmission<'_, '_>,
     surface: &NurbsSurface,
     at: FinitePoint2,
     span_hint: &mut SpanHint,
+    patch: &mut Option<LocalSpanPatch>,
 ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     let scratch = decode::Scratch::new(admission);
-    let result = nurbs_surface_first_order_with_hint(&scratch, surface, at.u, at.v, span_hint)
-        .and_then(super::SurfaceFirstOrder::partials);
+    let result =
+        nurbs_surface_first_order_with_patch(&scratch, surface, at.u, at.v, span_hint, Some(patch))
+            .and_then(super::SurfaceFirstOrder::partials);
     scratch.settle(result)
 }
 

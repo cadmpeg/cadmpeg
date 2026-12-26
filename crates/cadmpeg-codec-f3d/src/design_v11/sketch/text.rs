@@ -21,8 +21,8 @@ use crate::design::sketches::{
     SketchConstraint, SketchConstraintDefinition as Kind, SketchEntity as Stored,
 };
 use crate::loss::F3dLossCode;
-use crate::records::sketch_geometry::{SketchText as Record, SketchTextLayout};
 use cadmpeg_core::decode::unique_index;
+use cadmpeg_f3d_native::records::sketch_geometry::{SketchText as Record, SketchTextLayout};
 
 pub(super) struct Layouts<'a> {
     records: HashMap<&'a SketchEntityId, Option<&'a SketchConstraint>>,
@@ -173,7 +173,7 @@ fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
             first_reference: Some(index),
             ..
         } => {
-            let parameter = crate::ids::neutral_parameter_id_of(&stored.id, index);
+            let parameter = cadmpeg_f3d_native::ids::neutral_parameter_id_of(&stored.id, index);
             let value = scope.records.stored_value(&parameter, Quantity::LENGTH);
             if !value.is_some_and(|v| scalar_close(v.get(), stored.height.get()))
                 || !scope.parameters.iter().any(|p| {

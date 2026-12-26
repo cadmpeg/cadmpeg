@@ -14,14 +14,12 @@ use super::{
 };
 use crate::layout::fillet_edge_item;
 
-/// One fillet of one radius.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadFillet {
     pub(super) edges: ReadEdges,
     pub(super) radius: PositiveLength,
 }
 
-/// The size of a chamfer.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ReadChamferSize {
     Distance(PositiveLength),
@@ -35,16 +33,14 @@ pub(super) enum ReadChamferSize {
     },
 }
 
-/// One chamfer of one size.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadChamfer {
     pub(super) edges: ReadEdges,
     pub(super) size: ReadChamferSize,
-    /// Whether the two sides of the edge exchange their distances.
     pub(super) flip: bool,
+    pub(super) against: Option<Vec<bool>>,
 }
 
-/// The `Mode` of an offset or a thickness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadOffsetMode {
     Skin,
@@ -52,7 +48,6 @@ pub(super) enum ReadOffsetMode {
     RectoVerso,
 }
 
-/// The `Join` of an offset or a thickness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadOffsetJoin {
     Arc,
@@ -60,19 +55,16 @@ pub(super) enum ReadOffsetJoin {
     Intersection,
 }
 
-/// Which thickness the object is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ThicknessClass {
     PartDesign { reversed: bool },
     Part,
 }
 
-/// One thickness: the faces it opens and the wall it keeps.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadThickness {
     pub(super) class: ThicknessClass,
     pub(super) faces: ReadFaces,
-    /// The stored value, with its sign.
     pub(super) value: NonZeroLength,
     pub(super) mode: Option<ReadOffsetMode>,
     pub(super) join: ReadOffsetJoin,
@@ -81,12 +73,10 @@ pub(crate) struct ReadThickness {
 }
 
 impl ReadThickness {
-    /// The wall thickness, without its side.
     pub(super) fn wall(&self) -> Option<PositiveLength> {
         PositiveLength::new(self.value.get().abs())
     }
 
-    /// Whether the wall grows away from the material.
     pub(super) fn outward(&self) -> bool {
         let positive = self.value.get() > 0.0;
         match self.class {
@@ -96,33 +86,23 @@ impl ReadThickness {
     }
 }
 
-/// Where a draft takes its pull direction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadPullSource {
-    /// Along the normal of the neutral plane.
     NeutralPlane,
-    /// Along the line the `PullDirection` property links.
     Link(ReadSelection),
 }
 
-/// One draft of one angle about a neutral plane.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadDraft {
     pub(super) faces: ReadFaces,
-    /// The `NeutralPlane` selection.
     pub(super) neutral: ReadSelection,
-    /// The resolved neutral plane origin and normal, when read from the linked datum.
     pub(super) neutral_plane: Option<(FinitePoint3, UnitVector3)>,
     pub(super) pull_source: ReadPullSource,
-    /// The pull direction before `Reversed`.
     pub(super) pull: Option<UnitVector3>,
     pub(super) reversed: bool,
-    /// The stored angle, before `Reversed`.
     pub(super) angle: SlopeAngle,
 }
 
-/// The fillet an object of class `kind` states. `None` where an edge has its
-/// own radius or a property holds no value a fillet can use.
 pub(super) fn read_fillet(
     ctx: &DecodeContext<'_>,
     kind: &str,
@@ -149,8 +129,6 @@ pub(super) fn read_fillet(
     Ok(Some(ReadFillet { edges, radius }))
 }
 
-/// The chamfer an object of class `kind` states. `None` where an edge has its
-/// own size or a property holds no value a chamfer can use.
 pub(super) fn read_chamfer(
     ctx: &DecodeContext<'_>,
     kind: &str,
@@ -173,6 +151,7 @@ pub(super) fn read_chamfer(
             edges,
             size,
             flip: flip != legacy_flip,
+            against: None,
         }));
     }
     let (edges, values) = required!(part_edges(ctx, properties, entries, links)?);
@@ -194,6 +173,7 @@ pub(super) fn read_chamfer(
         edges,
         size,
         flip: false,
+        against: None,
     }))
 }
 
@@ -230,7 +210,6 @@ fn chamfer_size(
     }))
 }
 
-/// The edges of a treatment that names them in `Base`.
 fn design_edges(
     ctx: &DecodeContext<'_>,
     kind: &str,
@@ -250,9 +229,7 @@ fn design_edges(
     }))
 }
 
-/// The edges of a Part treatment, which `Edges` numbers, and the sizes it
-/// gives them.
-fn part_edges(
+pub(super) fn part_edges(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     entries: &std::collections::HashMap<&str, &[u8]>,
@@ -272,8 +249,6 @@ fn part_edges(
     )))
 }
 
-/// The thickness an object of class `kind` states. `None` where it selects
-/// nothing or a property holds no value a thickness can use.
 pub(super) fn read_thickness(
     ctx: &DecodeContext<'_>,
     kind: &str,
@@ -340,8 +315,6 @@ pub(super) fn offset_join(
     )
 }
 
-/// The draft the properties state. `None` where it selects nothing or a
-/// property holds no value a draft can use.
 pub(super) fn read_draft(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
@@ -363,17 +336,26 @@ pub(super) fn read_draft(
         references.properties_by_owner,
     );
     let (pull_source, pull) = match linked {
-        Some(property) => (
-            ReadPullSource::Link(links.selection(property)),
-            axis_reference(
+        Some(property) => {
+            let selection = links.selection(property);
+            match axis_reference(
                 ctx,
                 properties,
                 "PullDirection",
-                references.objects,
-                references.properties_by_owner,
-            )?,
+                references,
+                super::axis_line::Edges::Lines,
+            )? {
+                Some(axis) => (
+                    ReadPullSource::Link(super::axis_line::picked(selection, axis.pick)),
+                    Some(axis.direction),
+                ),
+                None => (ReadPullSource::Link(selection), None),
+            }
+        }
+        None => (
+            ReadPullSource::NeutralPlane,
+            neutral_plane.map(|(_, direction)| direction),
         ),
-        None => (ReadPullSource::NeutralPlane, neutral_plane),
     };
     let angle = required!(scalar_named(ctx, properties, "Angle")?);
     Ok(Some(ReadDraft {
@@ -382,16 +364,16 @@ pub(super) fn read_draft(
         neutral_plane: neutral_plane
             .and_then(|(origin, normal)| Some((FinitePoint3::new(origin)?, normal))),
         pull_source,
-        pull: pull.map(|(_, direction)| direction),
+        pull,
         reversed: bool_property(ctx, properties, "Reversed")?.unwrap_or(false),
         angle: required!(SlopeAngle::new(angle.get().to_radians())),
     }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct PartFilletEdge {
-    index: i32,
-    values: [f64; 2],
+pub(super) struct PartFilletEdge {
+    pub(super) index: i32,
+    pub(super) values: [f64; 2],
 }
 
 fn part_fillet_edge_values(

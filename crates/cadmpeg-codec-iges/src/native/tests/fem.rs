@@ -3,46 +3,25 @@
 use cadmpeg_core::json;
 
 use crate::test_support::decode;
-use crate::test_support::test_owned::{owned_test_file_with_global, OwnedTestEntity};
+use crate::test_support::test_owned::{
+    owned_test_file_with_global, parse_owned_entities, OwnedTestEntity,
+};
 
 const GLOBAL_V4: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
 const GLOBAL_V5_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
 
 fn fem_entities() -> Vec<OwnedTestEntity> {
-    vec![
-        OwnedTestEntity::new(134, 0, "NODE", "00000000", "134,1.0,2.0,3.0,0;"),
-        OwnedTestEntity::new(136, 0, "ELEMENT", "00000000", "136,1,1,1,4HBEAM;"),
-        OwnedTestEntity::new(
-            212,
-            0,
-            "CASE",
-            "00000000",
-            "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
-        ),
-        OwnedTestEntity::new(406, 11, "LOAD", "00000000", "406,7,5,1,1,3,10,20;"),
-        OwnedTestEntity::new(
-            138,
-            0,
-            "DISP",
-            "00000000",
-            "138,1,5,1,1,1,0.1,0.2,0.3,0.01,0.02,0.03;",
-        ),
-        OwnedTestEntity::new(
-            146,
-            3,
-            "NRESULT",
-            "00000000",
-            "146,5,0,0.0,3,1,1,1,1.0,2.0,3.0;",
-        ),
-        OwnedTestEntity::new(
-            148,
-            3,
-            "ERESULT",
-            "00000000",
-            "148,5,0,0.0,3,0,1,1,3,1,1,0,1,0,3,4.0,5.0,6.0;",
-        ),
-        OwnedTestEntity::new(418, 0, "CONSTRNT", "00000000", "418,1,1,1,7;"),
-    ]
+    parse_owned_entities(
+        "\
+NODE 134,1.0,2.0,3.0,0;
+ELEMENT 136,1,1,1,4HBEAM;
+CASE 212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;
+LOAD/11 406,7,5,1,1,3,10,20;
+DISP 138,1,5,1,1,1,0.1,0.2,0.3,0.01,0.02,0.03;
+NRESULT/3 146,5,0,0.0,3,1,1,1,1.0,2.0,3.0;
+ERESULT/3 148,5,0,0.0,3,0,1,1,3,1,1,0,1,0,3,4.0,5.0,6.0;
+CONSTRNT 418,1,1,1,7;",
+    )
 }
 
 fn decode_fem(global: &[u8]) -> cadmpeg_ir::codec::DecodeResult {

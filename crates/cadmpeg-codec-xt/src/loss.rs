@@ -12,164 +12,73 @@ use cadmpeg_ir::report::{
     Severity,
 };
 use cadmpeg_parasolid::xt::driver::XtStats;
-use cadmpeg_parasolid::xt::issue::{
-    completion_bound_facts, exhausted_phases, XtLoss, XtProjectIssue,
-};
+use cadmpeg_parasolid::xt::issue::{self, XtCompletionLoss, XtLoss, XtProjectIssue};
 use cadmpeg_parasolid::xt::transfer::assembly::{
     AssemblyIssue, AssumedCause, RootReading, UnplacedCause, TRANSFERRED_FAMILIES,
 };
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("xt");
 
-/// A stable, machine-readable identifier for one transmit-file transfer loss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum XtLossCode {
-    /// The preamble states no stream form; the stream is read as neutral
-    /// binary because it opens with the transmit signature.
     HeaderFormatUndeclared,
-    /// A preamble line is neither a section line nor a `KEY=value;` line.
     HeaderMetadataNoncanonical,
-    /// The stream framed but decoded no surfaces, points, or faces.
     GeometryFramedWithoutCarriers,
-    /// A framed node family has no neutral transfer.
     GeometryFamilyNotTransferred,
-    /// A carrier record states values that construct no neutral carrier.
     GeometryCarrierNotTransferred,
-    /// A carrier transfers under an assumption about an undocumented value.
     GeometryCarrierAssumed,
-    /// A surface curve has no serialized parameter-space carrier.
     GeometryPcurveNotTransferred,
-    /// A bounded geometry completion phase stopped at its work limit.
     GeometryCompletionBudgetExhausted,
-    /// Intersection pcurve completion ended without a certified
-    /// parameterization within its work limits.
     GeometryPcurveCompletionUnresolved,
-    /// Topology, wire, or coedge-local material has no neutral transfer.
     TopologyNotTransferred,
-    /// The stream holds FACE records, and no face of it is emitted.
     TopologyFacesNotEmitted,
-    /// A FIN pcurve attaches without an evaluated edge-vertex incidence.
     TopologyFinPcurveIncidenceAssumed,
-    /// A FIN pcurve whose ends miss its curved edge's vertices does not attach.
     TopologyFinPcurveRejected,
-    /// An edge whose trim limits miss its vertices takes the range that the
-    /// vertices give on its curve.
     TopologyEdgeIntervalReanchored,
-    /// An edge keeps trim limits that evaluate to the points of an
-    /// intersection chart closest to vertices off that chart.
     TopologyEdgeIntervalOffChart,
-    /// An edge keeps its curve without the trim limits that no reading binds.
     TopologyEdgeIntervalDropped,
-    /// The schema declares a base whose field lists are unestablished.
     KernelSchemaBaseUnestablished,
-    /// A direct schema frames with the field lists of an established schema.
     KernelSchemaFieldsAssumed,
-    /// The Parasolid kernel layer is recovered without a verified dialect.
     SourceKernelDialectUnverified,
-    /// Two classified layers collide on one dialect key.
     SourceDialectLayerCollision,
-    /// A text stream stops before its terminator; the later nodes are not
-    /// transferred.
     SourceTextStreamStopped,
-    /// A bare-binary stream does not convert to the neutral-binary form; its
-    /// nodes are not transferred.
     SourceBareStreamUnframed,
-    /// A text token reads with an encoding that the text form does not
-    /// settle.
     KernelTextReadingAssumed,
-    /// An XT attribute row or field does not resolve.
     MetadataAttributeUnresolved,
-    /// An INSTANCE record places no occurrence.
     AssemblyInstanceUnplaced,
-    /// An INSTANCE placement keeps a value under an assumption.
     AssemblyPlacementAssumed,
-    /// A root ASSEMBLY whose INSTANCEs each place a distinct BODY by the
-    /// identity reads as a root part that holds those bodies.
     AssemblyRootPartAssumed,
-    /// A root ASSEMBLY whose one INSTANCE places its part by a TRANSFORM reads
-    /// as the root occurrence of that part at that placement.
     AssemblyRootPlacementAssumed,
-    /// The leading INSTANCEs of an ASSEMBLY each place a BODY by the identity,
-    /// each BODY placed by no other INSTANCE, and read as bodies of the
-    /// ASSEMBLY's part.
     AssemblyPartBodiesAssumed,
-    /// A held BODY stores a `res_linear` that states no linear precision.
     BodyResolutionInvalid,
-    /// No `res_linear` is read for a held BODY.
     BodyResolutionUnread,
-    /// The writer states a procedural carrier as its solved cache, so the
-    /// construction that defines the carrier is not written.
     WriterProceduralReducedToCarrier,
-    /// The writer omits a carrier that no topology references and that has no
-    /// XT record family.
     WriterUnreferencedCarrierOmitted,
-    /// The writer omits a parameter-space curve use with no B-spline form from
-    /// a coedge whose edge states a 3D curve.
     WriterPcurveOmitted,
-    /// The writer states no INSTANCE or ASSEMBLY for an occurrence.
     WriterOccurrenceOmitted,
-    /// The writer states an occurrence under an assumption.
     WriterOccurrenceAssumed,
-    /// The writer states an occurrence of an external or unresolved prototype
-    /// as an INSTANCE of an empty ASSEMBLY, without the document reference.
     WriterPrototypeReferenceOmitted,
-    /// The writer states no name of an occurrence, definition, body, or face,
-    /// and no occurrence visibility.
     WriterNamesOmitted,
-    /// The writer states no part record, so the stream omits every product
-    /// definition.
     WriterProductDefinitionOmitted,
-    /// The writer states a blend radius with the sign of its first support's
-    /// offset side.
     WriterBlendRadiusSignRestated,
-    /// The writer omits a body with no B-Rep region, or a body whose every
-    /// face it omits.
     WriterBodyOmitted,
-    /// The writer states an edge on a degenerate curve with no curve.
     WriterDegenerateCurveOmitted,
-    /// The writer states a procedural edge carrier as its solved cache, and
-    /// the reader drops the edge interval on that B-curve.
     WriterEdgeIntervalDropped,
-    /// The writer states no MESH record for a tessellation.
     WriterTessellationOmitted,
-    /// The writer states a tessellation as a MESH record that holds no
-    /// field for one of its properties.
     WriterMeshDetailOmitted,
-    /// The writer states a mesh body, or a solid body that loses a face, with
-    /// the kind its faces give a reader in place of its source kind.
     WriterBodyKindRestated,
-    /// The writer states an open or non-manifold mesh as a loopless face.
     WriterOpenMeshAssumed,
-    /// The writer states the sample index as the parameter of a polyline
-    /// curve with no source parameters.
     WriterPolylineParameterAssumed,
-    /// The writer omits a parameter-space curve use whose ends miss the edge
-    /// vertices beyond the reader's endpoint allowance.
     WriterPcurveEndsUnreached,
-    /// The writer states a linear sweep whose sweep vector is not a unit
-    /// vector with the unit direction, and scales the sweep parameter of the
-    /// parameter-space curves on the surface by the vector length.
     WriterSweepVectorRestated,
-    /// The writer states an offset that ends its B-spline support at the knot
-    /// rectangle as an offset that continues the support linearly outside it.
     WriterOffsetExtensionRestated,
-    /// The writer omits a face whose surface is opaque or whose construction
-    /// names an opaque carrier.
     WriterFaceOmitted,
-    /// The writer states an edge whose curve is opaque or whose construction
-    /// names an opaque carrier with no curve.
     WriterEdgeCurveOmitted,
-    /// The writer states a polar parameter-space curve as a B-curve fitted on
-    /// the same parameter.
     WriterPcurveFitted,
-    /// The writer states an edge with no interval on a degree-1 B-curve whose
-    /// domain ends are not the edge vertices, and the reader reads the
-    /// interval that the vertices give.
     WriterEdgeIntervalFromVertices,
 }
 
 impl XtLossCode {
-    /// Every code, in declaration order.
     #[cfg(test)]
     pub(crate) const ALL: &'static [Self] = &[
         Self::HeaderFormatUndeclared,
@@ -229,7 +138,6 @@ impl XtLossCode {
         Self::WriterEdgeIntervalFromVertices,
     ];
 
-    /// The stable string identifier. This is the gating contract.
     const fn code(self) -> &'static str {
         match self {
             Self::HeaderFormatUndeclared => "header.format-undeclared",
@@ -290,7 +198,6 @@ impl XtLossCode {
         }
     }
 
-    /// The severity of this loss.
     const fn severity(self) -> Severity {
         match self {
             Self::GeometryFramedWithoutCarriers => Severity::Blocking,
@@ -414,25 +321,21 @@ impl XtLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code.
     pub(crate) fn kind(self) -> LossKind {
         LossKind::namespaced(NAMESPACE, self.code(), self.shared_taxonomy())
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
 }
 
-/// The loss text of one record or span the decode gives up.
 pub(crate) fn give_up_note(fact: &XtLoss) -> LossNote {
     xt_loss(fact).unwrap_or_else(|| {
         XtLossCode::TopologyNotTransferred.note(format!("the decode gives up {fact:?}"))
     })
 }
 
-/// Maps one shared decode fact to the transmit-file loss vocabulary.
 pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
     use XtLossCode as Code;
     if !fact.states_loss() {
@@ -461,6 +364,7 @@ pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         XtLoss::SchemaBaseUnestablished { .. } => Code::KernelSchemaBaseUnestablished,
         XtLoss::SchemaFieldListsAssumed { .. } => Code::KernelSchemaFieldsAssumed,
         XtLoss::CarrierBlendSubtypeAssumed { .. }
+        | XtLoss::CarrierSweptScaleAssumed { .. }
         | XtLoss::CarrierSpunFrameAssumed { .. }
         | XtLoss::CarrierMeshReceiveAssumed { .. }
         | XtLoss::CarrierPolylineParameterAssumed { .. }
@@ -470,6 +374,7 @@ pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         | XtLoss::IntersectionLimitAbsent { .. }
         | XtLoss::IntersectionOffEdgeBoundaryAssumed { .. }
         | XtLoss::CarrierBlendSectionOrderAssumed { .. }
+        | XtLoss::ChartParametersAssumed { .. }
         | XtLoss::ChartTrimBounded { .. }
         | XtLoss::PcurveDomainExtended { .. } => Code::GeometryCarrierAssumed,
         XtLoss::SurfaceCurveUnserialized { .. }
@@ -486,7 +391,6 @@ pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
     Some(code.note(fact.to_string()))
 }
 
-/// Maps one assembly transfer decision to the transmit-file loss vocabulary.
 pub(crate) fn assembly_loss(issue: &AssemblyIssue) -> LossNote {
     match issue {
         AssemblyIssue::RootAssumed {
@@ -555,7 +459,6 @@ pub(crate) fn assembly_loss(issue: &AssemblyIssue) -> LossNote {
     }
 }
 
-/// Maps one shared projection decision to the transmit-file loss vocabulary.
 pub(crate) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {
     let code = match issue {
         XtProjectIssue::FacesNotEmitted { .. } => XtLossCode::TopologyFacesNotEmitted,
@@ -564,43 +467,20 @@ pub(crate) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {
     code.note(issue.to_string())
 }
 
-/// The losses for the bounded geometry phases that stopped at their limits
-/// and for the intersection lanes geometric completion left incomplete.
 pub(crate) fn completion_losses(ir: &CadIr, stats: &XtStats) -> Vec<LossNote> {
-    let completion = &stats.completion;
-    let facts = completion_bound_facts(
-        ir,
-        completion,
-        &stats.lane_attempts,
-        stats.adaptive_geometry_exhausted,
-    );
-    let mut stopped = exhausted_phases(completion, stats.adaptive_geometry_exhausted);
-    if stopped.is_empty() && facts.reports_bounded_completion() {
-        stopped.push("opposite-chart transfer lane slices");
-    }
-    let mut losses = Vec::new();
-    if !stopped.is_empty() {
-        let lanes = if facts.reports_bounded_completion() {
-            format!(
-                "; {} intersection pcurve lane(s) stopped at a work limit",
-                facts.budget_stopped_lanes
-            )
-        } else {
-            String::new()
-        };
-        losses.push(XtLossCode::GeometryCompletionBudgetExhausted.note(format!(
-            "{} stopped at the work limit before every carrier completed{lanes}",
-            stopped.join(", ")
-        )));
-    }
-    if facts.reports_unresolved_completion() {
-        losses.push(XtLossCode::GeometryPcurveCompletionUnresolved.note(format!(
-            "{} intersection pcurve lane(s) have no certified parameterization: {}",
-            facts.geometry_unresolved_count(),
-            facts.unresolved_causes()
-        )));
-    }
-    losses
+    issue::completion_losses(ir, stats)
+        .map(|loss| match loss {
+            XtCompletionLoss::PhasesBounded(message) => {
+                XtLossCode::GeometryCompletionBudgetExhausted.note(message)
+            }
+            XtCompletionLoss::LanesUnresolved(message) => {
+                XtLossCode::GeometryPcurveCompletionUnresolved.note(message)
+            }
+            XtCompletionLoss::IntersectionsRejected(message) => {
+                XtLossCode::GeometryCarrierNotTransferred.note(message)
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

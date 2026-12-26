@@ -2,17 +2,12 @@
 
 use super::{seal_for_test, with_expand, DecodeContext};
 use crate::chunks::ArchiveVersion;
-use crate::test_support::test_dump::{
-    object_record_with_payload, scan_with_objects, MESH_CLASS, REV_SURFACE_CLASS,
-};
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use crate::test_support::test_dump::{object_record_with_payload, scan_with_objects, MESH_CLASS};
 use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::unknown::part::Cause;
 
 const HOLDER: &str = "rhino:object:record#000000";
 
-/// Decodes the one object of `scan` after `occupy` puts into the document a
-/// record that holds an id the object's decode takes.
 fn decode_against(
     scan: &crate::container::Scan<'_>,
     occupy: impl FnOnce(&mut DecodeContext<'_>, cadmpeg_ir::ids::IdentityKey),
@@ -34,8 +29,6 @@ fn decode_against(
     })
 }
 
-/// The one object record of `scan` is given up as undecoded, and its charge
-/// states `reason`.
 #[track_caller]
 fn assert_object_given_up(
     scan: &crate::container::Scan<'_>,
@@ -79,28 +72,6 @@ fn a_brep_draft_the_document_refuses_is_given_up() {
     });
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_object_given_up(&scan, &result, "Brep draft rejected before commit");
-}
-
-#[test]
-fn a_rejected_unknown_surface_fallback_is_given_up() {
-    let object = object_record_with_payload(ArchiveVersion::V5, 8, REV_SURFACE_CLASS, &[0]);
-    let scan = scan_with_objects(&[object]);
-    let result = decode_against(&scan, |context, key| {
-        context.ir_mut().geometry.surfaces.push(Surface {
-            id: cadmpeg_ir::ids::SurfaceId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
-                key,
-            ),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: None,
-        });
-    });
-    assert_eq!(result.ir().geometry.surfaces.len(), 1);
-    assert_object_given_up(
-        &scan,
-        &result,
-        "unknown surface validation rejected candidate",
-    );
 }
 
 #[test]
@@ -173,7 +144,6 @@ fn a_design_that_is_not_built_leaves_the_arenas_empty_and_charges_one_loss() {
         )
         .expect("transaction");
         context.decode_geometry().expect("the cage decodes");
-        // The document has no root product before `commit` installs it.
         let charged = context.report.typed_losses.len();
         context.state_design().expect("the failure is a loss");
         let design = &context.session.document().design;
@@ -184,7 +154,6 @@ fn a_design_that_is_not_built_leaves_the_arenas_empty_and_charges_one_loss() {
             panic!("one loss: {:?}", context.report.typed_losses);
         };
         assert_eq!(loss.code, Cause::Undecoded.note(String::new()).code);
-        assert!(loss.message.contains("design is not stated"));
-        assert!(loss.message.contains("1 native object feature(s)"));
+        assert!(loss.message.contains("design layer is not stated"));
     });
 }

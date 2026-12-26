@@ -60,7 +60,6 @@ pub(super) fn check_linkage(
     check_native_refs(ir, ids, findings);
 }
 
-/// The class home of a record whose identity [`check_identities`] visits.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Home {
     Model,
@@ -99,11 +98,6 @@ macro_rules! visit_identities {
     };
     (@arena $ir:ident, $visit:ident, $field:ident, $home:ident, [$($attribute:meta),*]) => {};
     ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
-        /// Visit the home, arena label, and identity of every record of the
-        /// arenas outside `Topology` that the CADIR wire carries: the model
-        /// arenas first, then the design and process arenas. A design
-        /// scope's identity is the definition whose design it is, so the
-        /// scopes are not visited.
         fn visit_identities<'a>(ir: &'a CadIr, mut visit: impl FnMut(Home, &'static str, &'a str)) {
             $(visit_identities!(@arena ir, visit, $field, $home, [$($attribute),*]);)*
         }
@@ -170,8 +164,6 @@ pub(super) fn check_identities(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut 
     });
 }
 
-/// Every `native_ref` of a design record names a native record of the
-/// document (part 10, Scope and linkage).
 fn check_native_refs(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
     native_refs::of_design(&ir.design, &mut |owner, target| {
         if !ids.native_record_owns(target.as_str()) {

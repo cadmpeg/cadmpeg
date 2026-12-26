@@ -34,8 +34,6 @@ pub(super) fn intersection(options: NativeOptions) -> Projected {
     ))
 }
 
-/// A curve from an equation. The kind of its coordinates is not read; the
-/// record of its relation stands for them.
 pub(super) fn equation(
     frame: Option<&CoordinateFrame>,
     relation: Option<&str>,
@@ -53,8 +51,6 @@ pub(super) fn equation(
     }
 }
 
-/// The frame whose z axis is the direction in which a helix advances and from
-/// whose x axis its start angle is measured.
 fn frame(axis: &HelixAxis) -> Option<FrameValue> {
     let HelixAxis::Placed {
         origin,
@@ -79,8 +75,6 @@ fn frame(axis: &HelixAxis) -> Option<FrameValue> {
     )
 }
 
-/// A helix a relation states by its rise and its turns over one unit of the
-/// relation's parameter.
 pub(super) fn helix(value: &operation::Helix, options: NativeOptions) -> Projected {
     let (radius, rise) = match &value.axis {
         HelixAxis::Placed { radius, pitch, .. } => (*radius, pitch.get() * value.revolutions.get()),

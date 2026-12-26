@@ -14,7 +14,6 @@ use crate::quadrature::{gauss_kronrod_nodes, integrate, integrate_panels, Target
 use crate::reason::UnavailableReason;
 use crate::value::Method;
 
-/// The length of a curve interval.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Length {
     pub(crate) value: f64,
@@ -22,9 +21,6 @@ pub(crate) struct Length {
     pub(crate) method: Method,
 }
 
-/// Exact piecewise chord length of a degree-1 polynomial NURBS curve over
-/// `[low, high]`, returning `Ok(None)` when outside its unwrapped domain or
-/// non-finite.
 fn linear_polynomial_nurbs_length(
     eval: &Eval<'_, '_>,
     chart: &CurveChart<'_>,

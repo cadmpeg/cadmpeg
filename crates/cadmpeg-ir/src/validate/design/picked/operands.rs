@@ -20,14 +20,12 @@ use super::super::sheets;
 use super::apart::straight_length;
 use super::{all_entities, entities, resolved_entities, Entity, Probe};
 
-/// The bodies and faces an operand selection resolves to in a state.
 struct Operands<'a> {
     bodies: BTreeSet<&'a str>,
     faces: BTreeSet<&'a str>,
 }
 
 impl<'a> Operands<'a> {
-    /// The operands, where every pick resolves to bodies and faces.
     fn of<O: MemberOrder>(
         matcher: &Matcher<'a>,
         topology: &StateTopology<'a>,
@@ -47,8 +45,6 @@ impl<'a> Operands<'a> {
         Some(operands)
     }
 
-    /// Whether a face of the state is an operand face or a face of an
-    /// operand body.
     fn holds_face(&self, topology: &StateTopology<'a>, face: &str) -> bool {
         self.faces.contains(face)
             || topology
@@ -56,9 +52,6 @@ impl<'a> Operands<'a> {
                 .is_some_and(|body| self.bodies.contains(body.id.as_str()))
     }
 
-    /// `entity` where it is no entity of the operands: a face neither picked
-    /// nor of a picked body, a body neither picked nor holding a picked face,
-    /// or an edge none of whose faces is an operand's.
     fn outside(&self, topology: &StateTopology<'a>, entity: Entity<'a>) -> Option<&'a str> {
         match entity {
             Entity::Face(face) => (topology.face_body(face).is_some()
@@ -85,8 +78,6 @@ impl<'a> Operands<'a> {
     }
 }
 
-/// The bodies that hold `entity` in the state. `None` where the state does
-/// not say.
 fn holding_bodies<'a>(
     topology: &StateTopology<'a>,
     entity: Entity<'a>,
@@ -106,7 +97,6 @@ fn holding_bodies<'a>(
     (!bodies.is_empty()).then_some(bodies)
 }
 
-/// The selections a joint connector picks through.
 fn connector_selections(connector: &JointConnector) -> Vec<&OrderedSelection> {
     match connector {
         JointConnector::Frame(frame) => input_selections(&frame.inputs),
@@ -118,7 +108,6 @@ fn connector_selections(connector: &JointConnector) -> Vec<&OrderedSelection> {
     }
 }
 
-/// The seed picks of a selection: its named picks or its rule terms' seeds.
 fn seeds<O: MemberOrder>(selection: &Selection<O>) -> Vec<&Picked> {
     match &selection.picks {
         Picks::Named(members) => members.as_slice().iter().collect(),

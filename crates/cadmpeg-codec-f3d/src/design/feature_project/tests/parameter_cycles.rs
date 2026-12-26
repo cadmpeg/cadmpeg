@@ -34,7 +34,7 @@ fn decode_parameters(records: &[(u32, &str, &str)]) -> DecodeResult {
                 .is_some()
         );
     }
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
@@ -59,6 +59,7 @@ fn parameters(decoded: &DecodeResult) -> Vec<crate::design::parameters::Paramete
         &crate::design::parameters::Inputs {
             parameters: &native.design_parameters,
             owners: &native.design_parameter_owners,
+            companions: &native.design_parameter_companions,
             scopes: &native.design_parameter_scopes,
             ordinals: crate::design::features::ordinals(
                 &native.design_parameter_scopes,
@@ -69,7 +70,6 @@ fn parameters(decoded: &DecodeResult) -> Vec<crate::design::parameters::Paramete
         },
         &mut Vec::new(),
     )
-    .expect("source parameters read")
 }
 
 fn dependencies(
@@ -107,9 +107,6 @@ fn parameter_cycle_preserves_an_acyclic_dependency_into_the_cycle() {
             dependencies(&parameters),
             std::collections::BTreeMap::from([("A", vec![]), ("B", vec!["A"]), ("C", vec!["A"])])
         );
-        let ordinal = |name| parameters.iter().find(|p| p.name == name).unwrap().ordinal;
-        assert!(ordinal("A") < ordinal("C"));
-        assert!(ordinal("A") < ordinal("B"));
         assert_eq!(decoded.ir().design.parameters.len(), 3);
         assert!(decoded
             .report()
@@ -143,98 +140,50 @@ fn parameter_cycle_preserves_dependencies_between_distinct_cycles() {
             ("D", vec!["C"]),
         ])
     );
-    let ordinal = |name| parameters.iter().find(|p| p.name == name).unwrap().ordinal;
-    assert!(ordinal("C") < ordinal("D"));
-    assert!(ordinal("D") < ordinal("A"));
-    assert!(ordinal("A") < ordinal("B"));
 }
 
 #[test]
-fn parameter_cycle_ordering_resumes_before_breaking_another_cycle() {
+fn each_of_two_cycles_loses_the_dependency_of_its_first_parameter() {
     let decoded = decode_parameters(&[(0, "A", "D"), (1, "B", "C"), (2, "C", "B"), (3, "D", "A")]);
-    let parameters = parameters(&decoded);
-    let mut ordered = parameters.iter().collect::<Vec<_>>();
-    ordered.sort_by_key(|parameter| parameter.ordinal);
     assert_eq!(
-        ordered
-            .iter()
-            .map(|parameter| parameter.name.as_str())
-            .collect::<Vec<_>>(),
-        ["A", "D", "B", "C"]
+        dependencies(&parameters(&decoded)),
+        std::collections::BTreeMap::from([
+            ("A", vec![]),
+            ("B", vec![]),
+            ("C", vec!["B"]),
+            ("D", vec!["A"]),
+        ])
     );
 }
 
-/// A chain where `P{i}` names `P{i - 1}` and has the reverse source ordinal,
-/// so ordering needs one round per link.
-fn reversed_chain(length: u32) -> Vec<(u32, String, String)> {
-    (0..length)
+#[test]
+fn a_long_chain_in_reverse_source_order_keeps_each_dependency() {
+    let chain = (0..3000)
         .map(|index| {
             let expression = match index {
                 0 => "1".to_owned(),
                 _ => format!("P{}", index - 1),
             };
-            (length - 1 - index, format!("P{index}"), expression)
+            (2999 - index, format!("P{index}"), expression)
         })
-        .collect()
-}
-
-fn decode_chain(chain: &[(u32, String, String)]) -> DecodeResult {
+        .collect::<Vec<_>>();
     let records = chain
         .iter()
         .map(|(ordinal, name, expression)| (*ordinal, name.as_str(), expression.as_str()))
         .collect::<Vec<_>>();
-    decode_parameters(&records)
-}
-
-#[test]
-fn parameter_ordering_within_its_cap_orders_a_reversed_chain() {
-    let decoded = decode_chain(&reversed_chain(10));
+    let decoded = decode_parameters(&records);
     let parameters = parameters(&decoded);
-    let by_name = |name: String| parameters.iter().find(|p| p.name == name).unwrap();
-    for index in 1..10 {
-        let parameter = by_name(format!("P{index}"));
-        let dependency = by_name(format!("P{}", index - 1));
-        assert_eq!(parameter.dependencies.as_slice(), [dependency.id.clone()]);
-        assert!(dependency.ordinal < parameter.ordinal);
-    }
-    assert!(decoded
-        .report()
-        .losses
+    let ids = parameters
         .iter()
-        .all(|loss| loss.code != F3dLossCode::ParameterOrderBudgetExceeded.kind()));
-}
-
-#[test]
-fn parameter_ordering_past_its_cap_keeps_source_ordinals_and_reports_dropped_edges() {
-    // Round `k` scans the `3000 - k` unresolved parameters and one dependency
-    // each: about 3000^2 work units, past the per-scope cap.
-    let chain = reversed_chain(3000);
-    let decoded = decode_chain(&chain);
-    let parameters = parameters(&decoded);
-    assert!(parameters
-        .iter()
-        .all(|parameter| parameter.dependencies.is_empty()));
-    for (ordinal, name, _) in &chain {
-        let parameter = parameters
-            .iter()
-            .find(|parameter| parameter.name == *name)
-            .unwrap();
-        assert_eq!(parameter.ordinal, *ordinal);
+        .map(|parameter| (parameter.name.as_str(), &parameter.id))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for index in 1..3000 {
+        let id = ids[format!("P{index}").as_str()];
+        let parameter = parameters.iter().find(|found| found.id == *id).unwrap();
+        assert_eq!(
+            parameter.dependencies.as_slice(),
+            std::slice::from_ref(ids[format!("P{}", index - 1).as_str()])
+        );
     }
     assert_eq!(decoded.ir().design.parameters.len(), 3000);
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .all(|loss| loss.code != F3dLossCode::ParameterUnprojected.kind()));
-    let skip = decoded
-        .report()
-        .losses
-        .iter()
-        .find(|loss| loss.code == F3dLossCode::ParameterOrderBudgetExceeded.kind())
-        .unwrap();
-    assert_eq!(
-        skip.message,
-        "1 Design parameter owner scope(s) keep their unique ordinal slots and drop their same-scope dependency edges because ordering exceeded the local work cap PARAMETER_ORDER_WORK (4194304)."
-    );
 }

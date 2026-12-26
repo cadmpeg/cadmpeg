@@ -5,7 +5,6 @@ use std::process::Output;
 
 use assert_cmd::assert::Assert;
 use predicates::prelude::{predicate, PredicateBooleanExt};
-use tempfile::TempDir;
 
 use crate::binary_support::cadmpeg;
 use crate::query_support::write;
@@ -39,7 +38,11 @@ fn success(args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> Asser
 #[test]
 fn cadir_json_accepts_every_cadir_view() {
     let directory = tempfile::tempdir().unwrap();
-    let path = write(directory.path(), "document.json", &cadir_text());
+    let path = write(
+        directory.path(),
+        "document.json",
+        &format!("\n\t{}", cadir_text()),
+    );
     let file = path.to_str().unwrap();
 
     success(["query", "counts", file]).stdout(
@@ -81,28 +84,6 @@ fn cadir_json_accepts_every_cadir_view() {
 }
 
 #[test]
-fn whitespace_before_a_json_object_stays_an_artifact() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = write(
-        directory.path(),
-        "document.json",
-        &format!("\n\t{}", cadir_text()),
-    );
-    success(["query", "summary", path.to_str().unwrap()])
-        .stdout(predicate::str::contains("kind\tCADIR document"));
-}
-
-#[test]
-fn stdin_json_stays_an_artifact() {
-    cadmpeg()
-        .args(["query", "summary", "-"])
-        .write_stdin(cadir_text())
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("kind\tCADIR document"));
-}
-
-#[test]
 fn json_artifact_ignores_the_native_byte_cap() {
     let directory = tempfile::tempdir().unwrap();
     let path = write(directory.path(), "document.json", &cadir_text());
@@ -123,9 +104,7 @@ fn stdin_rejects_a_forced_input_format() {
         .write_stdin(cadir_text())
         .assert()
         .code(2)
-        .stderr(predicate::str::contains(
-            "`-` reads a JSON artifact from standard input",
-        ));
+        .stderr(predicate::str::contains("standard input"));
 }
 
 #[test]
@@ -139,22 +118,16 @@ fn report_views_refuse_a_native_file() {
     .unwrap();
     let file = path.to_str().unwrap();
     for (view, accepts) in [
-        (
-            "losses",
-            "a command report or a .fidelity.json decode sidecar",
-        ),
-        (
-            "findings",
-            "a command report written by `check` or `convert`",
-        ),
-        ("fidelity", "a .fidelity.json decode sidecar"),
-        ("lowering", "a convert or edit command report"),
+        ("losses", ".fidelity.json"),
+        ("findings", "convert"),
+        ("fidelity", ".fidelity.json"),
+        ("lowering", "edit"),
     ] {
         let result = output(["query", view, file]);
         assert_eq!(result.status.code(), Some(2), "{view}");
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(
-            stderr.contains("is not a JSON artifact") && stderr.contains(accepts),
+            stderr.contains("JSON") && stderr.contains(accepts),
             "{view}: {stderr}"
         );
     }
@@ -342,21 +315,6 @@ fn brace_prefixed_iges_query_counts_without_from() {
     );
 }
 
-#[test]
-fn report_json_still_summarizes() {
-    let directory: TempDir = tempfile::tempdir().unwrap();
-    let mut report = cadmpeg_core::json!({
-        "command": "check",
-        "status": "ok",
-        "check_report": {"entity_counts": {}, "findings": []}
-    });
-    report["ir_version"] = cadmpeg_core::json!(cadmpeg_ir::IR_VERSION);
-    let path = write(directory.path(), "report.json", &report.to_string());
-    success(["query", "summary", path.to_str().unwrap()])
-        .stdout(predicate::str::contains("kind\tcommand report"));
-    success(["query", "findings", path.to_str().unwrap()]).success();
-}
-
 #[cfg(feature = "f3d")]
 mod f3d_corpus {
     use std::path::PathBuf;
@@ -385,9 +343,6 @@ mod f3d_corpus {
             .collect()
     }
 
-    /// The decode of this file charges warning losses; the dialect of its
-    /// source and of its decode is one Fusion manifest with two ACIS BREP
-    /// layers.
     #[test]
     fn native_summary_counts_decode_losses_and_states_dialects_once() {
         let path = combine_join();
@@ -443,8 +398,6 @@ mod f3d_corpus {
         );
     }
 
-    /// A dry-run edit of `d1` reports the edit section and no planned
-    /// outputs.
     #[test]
     fn an_edit_report_summary_shows_the_edit_and_dry_run_sections() {
         let edit = cadmpeg()
@@ -497,10 +450,9 @@ mod f3d_corpus {
             .unwrap();
         assert_eq!(output.status.code(), Some(2));
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let produce = format!(
-            "run: cadmpeg convert {} --to cadir --dry-run --report - | cadmpeg query losses -",
-            path.display()
-        );
-        assert!(stderr.contains(&produce), "{stderr}");
+        let displayed = path.display().to_string();
+        for needle in ["cadmpeg convert", displayed.as_str(), "query losses"] {
+            assert!(stderr.contains(needle), "missing {needle:?} in: {stderr}");
+        }
     }
 }

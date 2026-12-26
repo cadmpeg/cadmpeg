@@ -9,7 +9,6 @@ use crate::topology::Color;
 use crate::transform::Transform;
 use crate::units::{FinitePoint2, FiniteVector3};
 
-/// The mirror `x -> -x` times two, moved by 10 along x.
 fn mirror() -> Transform {
     Transform::affine([
         [-2.0, 0.0, 0.0, 10.0],
@@ -59,7 +58,6 @@ fn quad() -> TessellationMesh {
     }
 }
 
-/// The normal that the corner order of each triangle gives.
 fn facings(mesh: &Tessellation) -> Vec<Vector3> {
     let vertices = mesh.vertices();
     mesh.triangles()
@@ -200,6 +198,22 @@ fn a_normal_takes_the_inverse_transpose_and_unit_length() {
         .expect("a finite placement");
         let expected = Vector3::new(1.0, 0.0, 2.0).unit().expect("a direction");
         assert!((placed.vertex_normals()[0].get() - expected).norm() <= 2.0 * f64::EPSILON);
+    }
+}
+
+#[test]
+fn a_map_whose_cofactors_overflow_places_a_normal() {
+    for sign in [-1.0, 1.0] {
+        let map = Transform::affine([
+            [sign * 1.0e200, 0.0, 0.0, 0.0],
+            [0.0, 1.0e200, 0.0, 0.0],
+            [0.0, 0.0, 1.0e-200, 0.0],
+        ])
+        .expect("finite");
+        let placed = tessellation(quad())
+            .placed(map)
+            .expect("a finite placement");
+        assert_eq!(placed.vertex_normals()[0].get(), up());
     }
 }
 

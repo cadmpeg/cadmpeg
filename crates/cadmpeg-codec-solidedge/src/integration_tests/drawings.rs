@@ -84,6 +84,7 @@ fn drawing_decode_binds_model_document_and_states_root_and_projection() {
     let bytes = test_support::document(&[
         ("PSMtypetable", types),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", test_support::cluster_table(&[0])),
         ("PSMcluster0", cluster),
         ("JSite7/\x01Ole", link),
     ]);
@@ -147,4 +148,34 @@ fn drawing_decode_binds_model_document_and_states_root_and_projection() {
         .losses
         .iter()
         .all(|loss| loss.code != unread));
+}
+
+#[test]
+fn drawing_without_cluster_table_reads_sheets_with_assumption_loss() {
+    let (cluster, map) = test_support::cluster_and_map(&[
+        test_support::drawing_sheet(1, 1, 0, "First"),
+        test_support::drawing_group(&[1]),
+    ]);
+    let file = test_support::document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        (
+            "PSMtypetable",
+            test_support::type_table(
+                &["JSheets Object", "JSheet Object", "CLSID_JSheetGroup"],
+                &[],
+            ),
+        ),
+    ]);
+    let result = crate::test_support::decode(file);
+    assert_eq!(result.ir().model.drawings.len(), 2);
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "container.cluster-table-assumed")
+            .count(),
+        1
+    );
 }

@@ -18,14 +18,8 @@ use crate::topology::LoopBoundary;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 
-/// Interior parameters of an edge's range, as fractions of the range, at which
-/// the edge carrier is sampled.
 const SHEET_SAMPLE_FRACTIONS: [f64; 3] = [0.25, 0.5, 0.75];
 
-/// The factor by which a sample's distance from one sheet must exceed its
-/// distance from the other before a sample outside its tolerance of both
-/// sheets selects the nearer sheet. An order of magnitude separates an
-/// exporter's placement error on one sheet from a point between the sheets.
 const SHEET_SEPARATION_RATIO: f64 = 10.0;
 
 /// The two sheets of a spindle torus.
@@ -52,7 +46,6 @@ impl Sheet {
     }
 }
 
-/// A spindle torus in its own frame.
 struct Spindle {
     center: Point3,
     axis: [f64; 3],
@@ -75,7 +68,6 @@ impl Spindle {
         })
     }
 
-    /// Distances of `point` from the outer and the inner sheet.
     fn residuals(&self, point: Point3) -> [f64; 2] {
         let offset = [
             point.x - self.center.x,
@@ -92,10 +84,8 @@ impl Spindle {
     }
 }
 
-/// The sheet one face states, or why it states none.
 enum FaceSheet {
     Selected(Sheet),
-    /// The nearer sheet of a sample outside its tolerance of both.
     Assumed {
         sheet: Sheet,
         point: Point3,
@@ -109,15 +99,11 @@ enum FaceSheet {
     Mixed,
 }
 
-/// A point of a face boundary with the tolerance that bounds its distance from
-/// the surface.
 struct Sample {
     point: Point3,
     tolerance: f64,
 }
 
-/// The vertices of a face's boundary and points of its edge carriers at
-/// interior parameters.
 fn face_samples(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,
@@ -185,10 +171,6 @@ fn face_samples(
     Ok(samples)
 }
 
-/// The sheet the off-pole samples of one face fit. A sample within its
-/// tolerance of both sheets lies at a pole. A sample outside its tolerance of
-/// both sheets selects the nearer sheet when the other lies
-/// `SHEET_SEPARATION_RATIO` times farther.
 fn classify(spindle: &Spindle, samples: &[Sample]) -> FaceSheet {
     let mut found = None;
     let mut outside = None;
@@ -228,7 +210,6 @@ fn classify(spindle: &Spindle, samples: &[Sample]) -> FaceSheet {
     }
 }
 
-/// The sheet every face on one surface selects, or the reason for the loss.
 fn surface_sheet(faces: &[(&FaceId, FaceSheet)]) -> Result<Sheet, String> {
     let mut selected: Option<(&FaceId, Sheet)> = None;
     for (face, sheet) in faces {
@@ -285,13 +266,13 @@ pub struct SpindleSheetSelection {
 }
 
 /// States the sheet of each plain spindle torus as a degenerate torus
-/// construction. `id` names a construction from the count of procedural
-/// surfaces before it. `unresolved` and `assumed` word the codec's losses.
+/// construction. `id` names a construction from its surface and the count of
+/// procedural surfaces before it. `unresolved` and `assumed` word the codec's losses.
 pub fn state_spindle_sheets(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-    id: impl Fn(u64) -> ProceduralSurfaceId,
+    id: impl Fn(&SurfaceId, u64) -> ProceduralSurfaceId,
     unresolved: impl Fn(String) -> LossNote,
     assumed: impl Fn(String) -> LossNote,
 ) -> Result<(), CodecError> {
@@ -307,7 +288,10 @@ pub fn state_spindle_sheets(
             }
         };
         let procedural = ProceduralSurface::new(
-            id(u64_from_index(ir.geometry.procedural_surfaces.len())),
+            id(
+                &surface,
+                u64_from_index(ir.geometry.procedural_surfaces.len()),
+            ),
             ProceduralSurfaceDefinition::DegenerateTorus {
                 select_outer: sheet.select_outer(),
             },

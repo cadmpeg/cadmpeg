@@ -3,24 +3,25 @@
 
 use super::Brep;
 use crate::container::ContainerScan;
-use crate::ids::ID_FORMAT;
+use cadmpeg_asm::brep::identity_rewrite::Qualifier;
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_asm::ids::IdFormat;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::ids::ID_FORMAT;
+use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(super) mod ordered;
 
 use ordered::{link_mask, retain_masked, row_mask};
 
-/// The ids of a BREP graph, each held once, and the ids each one depends
-/// on. An id that a row of the graph holds is borrowed from it.
 #[derive(Default)]
 struct BrepAdjacency<'a> {
     nodes: HashMap<Cow<'a, str>, usize, cadmpeg_ir::index::FastBuildHasher>,
@@ -35,7 +36,6 @@ impl<'a> BrepAdjacency<'a> {
         node
     }
 
-    /// The node of `id`, which a row of the graph holds.
     fn held(&mut self, id: &'a str) -> usize {
         match self.nodes.get(id) {
             Some(&node) => node,
@@ -43,7 +43,6 @@ impl<'a> BrepAdjacency<'a> {
         }
     }
 
-    /// The node of `id`.
     fn node(&mut self, id: &str) -> usize {
         match self.nodes.get(id) {
             Some(&node) => node,
@@ -51,14 +50,12 @@ impl<'a> BrepAdjacency<'a> {
         }
     }
 
-    /// Records that `source` depends on `target`.
     fn insert(&mut self, source: &'a str, target: &'a str) {
         let source = self.held(source);
         let target = self.held(target);
         self.edges[source].push(target);
     }
 
-    /// Whether each node is one of `seeds` or one they reach.
     fn reach<'s>(&self, seeds: impl IntoIterator<Item = &'s str>) -> Vec<bool> {
         let mut visited = vec![false; self.edges.len()];
         let mut pending = Vec::new();
@@ -82,8 +79,6 @@ impl<'a> BrepAdjacency<'a> {
     }
 }
 
-/// Records that the node `source`, whose id is `owner`, depends on each id
-/// that `row` refers to other than `owner`.
 fn add_dependencies<T: RewriteIdentities>(
     ctx: &DecodeContext<'_>,
     adjacency: &mut BrepAdjacency<'_>,
@@ -101,8 +96,6 @@ fn add_dependencies<T: RewriteIdentities>(
 }
 
 impl Brep {
-    /// Retain the dependencies rooted at the selected native body selectors,
-    /// read as body ordinals when `ordinals`.
     pub(crate) fn retain_body_keys(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -116,22 +109,101 @@ impl Brep {
         self.retain_bodies(ctx, &selected)
     }
 
-    /// Remove the sketch-region bodies of a blob that stores no body key, when
-    /// the blob's body map holds one selector per remaining body, and number
-    /// the remaining bodies by their selector position. Returns the number of
-    /// removed bodies.
+    pub(crate) fn retain_current_bodies(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        live: &HashSet<u64>,
+        all: &BTreeSet<u64>,
+        ordinals: bool,
+    ) -> Result<Vec<PersistentSubentityTag>, CodecError> {
+        let mut past_tags = {
+            let past = all
+                .iter()
+                .filter(|selector| !live.contains(selector))
+                .filter_map(|selector| {
+                    let keys = self.asm.body_native_keys.iter();
+                    super::resolve_map_selector(keys, *selector, ordinals)
+                        .ok()
+                        .flatten()
+                        .cloned()
+                })
+                .collect::<Vec<_>>();
+            if past.is_empty() || self.persistent_subentity_tags.is_empty() {
+                Vec::new()
+            } else {
+                let reached = self.reached(ctx, &past)?;
+                self.persistent_subentity_tags
+                    .iter()
+                    .zip(link_mask(
+                        &self.persistent_subentity_tags,
+                        &reached,
+                        |tag| &tag.target,
+                    ))
+                    .filter(|(_, keep)| *keep)
+                    .map(|(tag, _)| tag.clone())
+                    .collect::<Vec<_>>()
+            }
+        };
+        self.retain_body_keys(ctx, live, ordinals)?;
+        let kept = self
+            .persistent_subentity_tags
+            .iter()
+            .map(|tag| tag.id.as_str())
+            .collect::<HashSet<_>>();
+        past_tags.retain(|tag| !kept.contains(tag.id.as_str()));
+        for tag in &mut past_tags {
+            tag.set_past();
+        }
+        Ok(past_tags)
+    }
+
+    pub(crate) fn add_past_tags(&mut self, mut past: Vec<PersistentSubentityTag>) {
+        let held = self
+            .persistent_subentity_tags
+            .iter()
+            .flat_map(|tag| {
+                let references = tag.design_references.iter();
+                references.map(move |reference| tag_name(tag, *reference))
+            })
+            .collect::<HashSet<_>>();
+        let is_held =
+            |tag: &PersistentSubentityTag, reference| held.contains(&tag_name(tag, reference));
+        let replaced = past
+            .iter()
+            .filter(|tag| {
+                matches!(tag.target, AttributeTarget::Face(_))
+                    && tag
+                        .design_references
+                        .iter()
+                        .any(|reference| is_held(tag, *reference))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        past.retain_mut(|tag| {
+            let mut references = std::mem::take(&mut tag.design_references);
+            references.retain(|reference| !is_held(tag, *reference));
+            tag.design_references = references;
+            !tag.design_references.is_empty()
+        });
+        drop(held);
+        self.persistent_subentity_tags.append(&mut past);
+        self.replaced_subentity_tags.extend(replaced);
+    }
+
+    /// the remaining bodies by their selector position. Returns the removed
+    /// bodies.
     pub(crate) fn omit_sketch_region_bodies(
         &mut self,
         ctx: &DecodeContext<'_>,
         selector_count: usize,
-    ) -> Result<usize, CodecError> {
+    ) -> Result<Vec<BodyId>, CodecError> {
         if self
             .asm
             .body_native_keys
             .iter()
             .any(|key| key.asm_body_key.is_some())
         {
-            return Ok(0);
+            return Ok(Vec::new());
         }
         let regions = if ctx.wants_native("f3d") {
             self.sketch_region_bodies()
@@ -150,7 +222,7 @@ impl Brep {
             region_bodies(&self.asm, &edges)
         };
         if regions.is_empty() {
-            return Ok(0);
+            return Ok(Vec::new());
         }
         let selected = self
             .asm
@@ -160,7 +232,7 @@ impl Brep {
             .filter(|body| !regions.contains(body))
             .collect::<Vec<_>>();
         if selected.len() != selector_count {
-            return Ok(0);
+            return Ok(Vec::new());
         }
         self.retain_bodies(ctx, &selected)?;
         self.asm
@@ -170,11 +242,11 @@ impl Brep {
             key.body_ordinal = u32::try_from(ordinal)
                 .map_err(|_| CodecError::malformed("F3D BREP body ordinal exceeds u32"))?;
         }
-        Ok(regions.len())
+        let mut regions = regions.into_iter().collect::<Vec<_>>();
+        regions.sort();
+        Ok(regions)
     }
 
-    /// Bodies with at least one edge, whose every edge stores a sketch-curve
-    /// link, and whose faces store no attribute.
     pub(crate) fn sketch_region_bodies(&self) -> HashSet<BodyId> {
         let mut linked_edges = HashSet::new();
         for link in &self.sketch_curve_links {
@@ -251,8 +323,6 @@ impl Brep {
         Ok(())
     }
 
-    /// Whether an id of the graph is one of the bodies `selected`, a body
-    /// that stores no native key, or an id that they depend on.
     fn reached<'a>(
         &'a self,
         ctx: &DecodeContext<'_>,
@@ -307,8 +377,6 @@ impl Brep {
             let source = adjacency.held(owner);
             add_dependencies(ctx, &mut adjacency, source, owner, row)?;
         }
-        // Definitions are attached to carriers even when the carrier has a solved cache.
-        // A tuple is an association, not an unowned row to retain indiscriminately.
         for (carrier, definition) in &self.asm.procedural_surfaces {
             let source = adjacency.held(carrier.as_str());
             add_dependencies(ctx, &mut adjacency, source, carrier.as_str(), definition)?;
@@ -341,8 +409,6 @@ impl Brep {
         Ok(move |id: &str| adjacency.nodes.get(id).is_some_and(|&node| visited[node]))
     }
 
-    /// The id that [`Self::qualify_ids`] gives the body `body` under
-    /// `namespace`.
     pub(crate) fn qualified_body(
         format: IdFormat,
         namespace: &str,
@@ -352,33 +418,87 @@ impl Brep {
             .map_err(CodecError::malformed)
     }
 
-    /// Qualify identity fields while preserving ordinary text and numeric payloads.
-    pub(crate) fn qualify_ids(
+    pub(crate) fn qualify_f3d_links(
         &mut self,
         ctx: &DecodeContext<'_>,
         format: IdFormat,
         namespace: &str,
     ) -> Result<(), CodecError> {
         let qualifier = Qualifier::new(format, namespace);
-        let mut map = qualifier.identity_map(namespace);
-        let source = std::mem::take(self);
-        let rewritten = source.rewrite_identities(ctx, &mut map);
+        for link in &mut self.sketch_curve_links {
+            link.id = qualifier.id(&link.id);
+        }
+        for link in &mut self.persistent_design_links {
+            link.id = qualifier.id(&link.id);
+        }
+        for tag in &mut self.persistent_subentity_tags {
+            tag.id = qualifier.id(&tag.id);
+        }
+        for timestamp in &mut self.creation_timestamps {
+            timestamp.id = qualifier.id(&timestamp.id);
+        }
+        let asm_prefix = format!("{format}:asm:");
+        let qualified_asm = format!("{format}:brep/{namespace}/asm:");
+        let mut map = IdentityMap::new(|source: &str| {
+            if let Some(rest) = source.strip_prefix(&asm_prefix) {
+                let mut out = String::with_capacity(qualified_asm.len() + rest.len());
+                out.push_str(&qualified_asm);
+                out.push_str(rest);
+                Ok(out)
+            } else {
+                Ok(source.to_owned())
+            }
+        });
+        macro_rules! qualify_asm_vec {
+            ($($field:ident),* $(,)?) => {
+                $(
+                    if !self.asm.$field.is_empty() {
+                        let taken = std::mem::take(&mut self.asm.$field);
+                        self.asm.$field = taken.rewrite_identities(ctx, &mut map)?;
+                    }
+                )*
+            };
+        }
+        qualify_asm_vec!(
+            edge_continuities,
+            edge_ownerships,
+            vertex_ownerships,
+            face_sidedness,
+            face_native_keys,
+            tolerant_coedge_parameters,
+            tolerant_edge_tails,
+            tolerant_vertex_tails,
+            mesh_surface_sentinels,
+            transform_hints,
+            body_native_keys,
+            wire_topologies,
+        );
         map.finish()?;
-        *self = rewritten?;
+        let qualified_prefix = format!("{format}:brep/{namespace}/");
+        let unqualified_prefix = format!("{format}:");
+        for attribute in &mut self.asm.attributes {
+            for value in attribute.values.iter_mut().flatten() {
+                if let cadmpeg_ir::attributes::AttributeValue::Reference(reference) = value {
+                    if reference.starts_with(&qualified_prefix) {
+                        reference
+                            .replace_range(unqualified_prefix.len()..qualified_prefix.len(), "");
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
-    /// Gives up each topology record the ASM decode of the BREP entry `entry`
-    /// read and left out, as a part over the record's bytes in the entry's
-    /// stream. The inflated entry bytes are retained in no other record, so
-    /// each part keeps them. A part marks only a shell the graph still
-    /// holds. `namespace` qualifies the ids the parts drop and mark as
-    /// [`Brep::qualify_ids`] qualifies the graph's own.
-    ///
-    /// # Errors
-    ///
-    /// [`CodecError::Malformed`] when a qualified id is no identity, or a
-    /// refusal of the part helper.
+    pub(crate) fn qualify_ids(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        format: IdFormat,
+        namespace: &str,
+    ) -> Result<(), CodecError> {
+        *self = Qualifier::new(format, namespace).qualify(ctx, std::mem::take(self))?;
+        Ok(())
+    }
+
     pub(crate) fn give_up_withheld(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -399,11 +519,7 @@ impl Brep {
             });
         }
         if let Some(namespace) = namespace {
-            let qualifier = Qualifier::new(ID_FORMAT, namespace);
-            let mut map = qualifier.identity_map(namespace);
-            let rewritten = withheld.rewrite_identities(ctx, &mut map);
-            map.finish()?;
-            withheld = rewritten?;
+            withheld = Qualifier::new(ID_FORMAT, namespace).qualify(ctx, withheld)?;
         }
         let stream = scan.entry_stream(entry)?;
         withheld
@@ -416,39 +532,40 @@ impl Brep {
     }
 }
 
-/// What gives each id of the BREP graph of one blob the id it takes in the
-/// graph of that blob's namespace.
-pub(crate) struct Qualifier {
-    /// The text that opens an id of the format.
-    format: String,
-    /// The text that opens a qualified id.
-    qualified: String,
+fn tag_name(tag: &PersistentSubentityTag, reference: i64) -> (bool, &str, u32, u32, i64) {
+    let on_face = matches!(tag.target, AttributeTarget::Face(_));
+    (
+        on_face,
+        tag.token.as_str(),
+        tag.token_integer,
+        tag.discriminator,
+        reference,
+    )
 }
 
-impl Qualifier {
-    pub(crate) fn new(format: IdFormat, namespace: &str) -> Self {
-        Self {
-            format: format!("{format}:"),
-            qualified: format!("{format}:brep/{namespace}/"),
-        }
+pub(crate) fn qualify_tag_ids(
+    tags: &mut [PersistentSubentityTag],
+    format: IdFormat,
+    namespace: &str,
+) {
+    if tags.is_empty() {
+        return;
     }
+    let qualifier = Qualifier::new(format, namespace);
+    for tag in tags {
+        tag.id = qualifier.id(&tag.id);
+    }
+}
 
-    /// The id `source` takes.
-    pub(crate) fn id(&self, source: &str) -> String {
-        let suffix = source.strip_prefix(self.format.as_str()).unwrap_or(source);
-        let mut id = String::with_capacity(self.qualified.len() + suffix.len());
-        id.push_str(&self.qualified);
-        id.push_str(suffix);
-        id
+pub(crate) fn qualify_tags(
+    ctx: &DecodeContext<'_>,
+    tags: Vec<PersistentSubentityTag>,
+    namespace: &str,
+) -> Result<Vec<PersistentSubentityTag>, CodecError> {
+    if tags.is_empty() {
+        return Ok(tags);
     }
-
-    pub(crate) fn identity_map<'a>(&'a self, namespace: &str) -> IdentityMap<'a> {
-        let inserted = format!("brep/{namespace}/");
-        IdentityMap::bijective_prefix(&self.format, &inserted, move |source: &str| {
-            Ok(self.id(source))
-        })
-        .unwrap_or_else(|| IdentityMap::new(move |source: &str| Ok(self.id(source))))
-    }
+    Qualifier::new(ID_FORMAT, namespace).qualify(ctx, tags)
 }
 
 impl RewriteIdentities for Brep {
@@ -487,8 +604,6 @@ impl RewriteIdentities for Brep {
     }
 }
 
-/// [`Brep::sketch_region_bodies`] of a graph whose sketch-curve links are
-/// those its attributes store.
 pub(crate) fn sketch_region_bodies(asm: &AsmBrep) -> HashSet<BodyId> {
     let linked_edges = asm
         .attributes
@@ -502,11 +617,7 @@ pub(crate) fn sketch_region_bodies(asm: &AsmBrep) -> HashSet<BodyId> {
     region_bodies(asm, &linked_edges)
 }
 
-/// Bodies of `asm` with at least one edge, whose every edge is one of
-/// `linked_edges`, and whose faces store no attribute.
 fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId> {
-    type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-    type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
     let mut attributed_faces = FastSet::default();
     for attribute in &asm.attributes {
         if let AttributeTarget::Face(face) = &attribute.target.entity {
@@ -545,11 +656,11 @@ fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId>
                 by_region
             },
         );
-    let mut regions = HashSet::new();
+    let mut bodies = FastMap::<&BodyId, bool>::default();
     for row in &asm.regions {
+        let mut lump_edges = 0_usize;
         let shells = shells.get(row.id.as_str()).map_or(&[][..], Vec::as_slice);
-        let mut edge_count = 0_usize;
-        let is_region = shells.iter().all(|shell| {
+        let linked = shells.iter().all(|shell| {
             shell.wire_edges().next().is_none()
                 && faces_by_shell
                     .get(shell.id.as_str())
@@ -563,18 +674,18 @@ fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId>
                                 .flatten()
                                 .flat_map(|ring| edges_by_loop.get(ring).into_iter().flatten())
                                 .all(|edge| {
-                                    edge_count += 1;
+                                    lump_edges += 1;
                                     linked_edges.contains(edge)
                                 })
                     })
         });
-        if is_region && edge_count != 0 {
-            regions.insert(row.body.clone());
-        } else {
-            regions.remove(&row.body);
-        }
+        *bodies.entry(&row.body).or_insert(true) &= linked && lump_edges != 0;
     }
-    regions
+    bodies
+        .into_iter()
+        .filter(|(_, all_regions)| *all_regions)
+        .map(|(body, _)| body.clone())
+        .collect()
 }
 
 #[cfg(test)]
@@ -624,7 +735,7 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
         let mut brep = graph();
         let original = brep.asm.points[0].position();
-        brep.qualify_ids(&ctx, crate::ids::ID_FORMAT, "source")
+        brep.qualify_ids(&ctx, cadmpeg_f3d_native::ids::ID_FORMAT, "source")
             .unwrap();
         assert_eq!(
             brep.asm.bodies[0].id.as_str(),
@@ -662,7 +773,7 @@ mod tests {
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
             let mut brep = graph();
             let error = if qualification {
-                brep.qualify_ids(&ctx, crate::ids::ID_FORMAT, "source")
+                brep.qualify_ids(&ctx, cadmpeg_f3d_native::ids::ID_FORMAT, "source")
             } else {
                 brep.retain_body_keys(&ctx, &HashSet::new(), false)
             }
@@ -727,5 +838,69 @@ mod tests {
             .iter()
             .any(|surface| surface.id == support));
         ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn direct_namespace_matches_qualify_ids() {
+        let format = cadmpeg_f3d_native::ids::ID_FORMAT;
+        let namespace = "blob-42";
+        let records = vec![cadmpeg_asm::sab::Record {
+            index: 1,
+            name: "point".to_owned(),
+            tokens: cadmpeg_asm::sab::TokenSlice::from_vec(vec![
+                cadmpeg_asm::sab::Token::Ref(-1),
+                cadmpeg_asm::sab::Token::Double(1.0),
+                cadmpeg_asm::sab::Token::Double(2.0),
+                cadmpeg_asm::sab::Token::Double(3.0),
+            ]),
+            offset: 0,
+            len: 0,
+        }];
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut unqualified = crate::brep::decode_with_workers(&ctx, &records, &[], "s", format, 1)
+            .expect("unqualified decode");
+        let mut direct = cadmpeg_asm::ids::with_brep_namespace(Some(namespace), || {
+            let mut part = crate::brep::decode_with_workers(&ctx, &records, &[], "s", format, 1)
+                .expect("direct decode");
+            part.asm
+                .body_native_keys
+                .push(cadmpeg_asm::brep::records::BodyNativeKey {
+                    source_namespace:
+                        cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(format),
+                    record_index: 1,
+                    body: cadmpeg_ir::ids::BodyId::mint(format!(
+                        "{format}:brep/{namespace}/brep:entity#1"
+                    ))
+                    .unwrap(),
+                    body_ordinal: 0,
+                    source_brep: None,
+                    asm_body_key: Some(7),
+                });
+            part
+        });
+        unqualified
+            .asm
+            .body_native_keys
+            .push(cadmpeg_asm::brep::records::BodyNativeKey {
+                source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
+                    format,
+                ),
+                record_index: 1,
+                body: cadmpeg_ir::ids::BodyId::mint(format!("{format}:brep:entity#1")).unwrap(),
+                body_ordinal: 0,
+                source_brep: None,
+                asm_body_key: Some(7),
+            });
+        unqualified
+            .qualify_ids(&ctx, format, namespace)
+            .expect("qualify_ids");
+        direct
+            .qualify_f3d_links(&ctx, format, namespace)
+            .expect("qualify_f3d_links");
+        let q_json = serde_json::to_string(&unqualified).unwrap();
+        let d_json = serde_json::to_string(&direct).unwrap();
+        assert_eq!(d_json, q_json);
     }
 }

@@ -9,17 +9,19 @@ mod sketch;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{ArenaCoverage, ArenaDisposition, ExportBody, NativeDispositions};
+use cadmpeg_ir::codec::write::{
+    lowering::lowering_report, ArenaCoverage, ArenaDisposition, ExportBody, NativeDispositions,
+};
 use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::report::export::{FeatureLowering, LoweringOutcome, LoweringReport};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
-use super::synthesis::{dropped, group, label, omitted_coverage, placement, value};
+use super::synthesis::{
+    dropped, group, label, note_shortened_texts, omitted_coverage, placement, value,
+};
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 
 fn local_settings(settings: &NativeOptions) -> impl Iterator<Item = (&CodecName, &NativeOption)> {
@@ -100,7 +102,6 @@ fn numbered(prefix: &str, index: usize) -> String {
     }
 }
 
-// FlatFace maps an XY support to its own frame.
 fn xy_plane() -> Transform {
     Transform::identity()
 }
@@ -158,27 +159,17 @@ fn origin(builder: &mut FcstdDocumentBuilder, body: &str, index: usize) -> Resul
     Ok(())
 }
 
-fn editable(source: &Feature, target: &str) -> Result<FeatureLowering, CodecError> {
-    let name = NonBlankString::new(target)
-        .ok_or_else(|| CodecError::Malformed("empty FCStd object name".into()))?;
-    Ok(FeatureLowering::for_feature(
-        source,
-        LoweringOutcome::Editable,
-        vec![name],
-    ))
-}
-
 pub(super) fn plan(ir: &CadIr) -> Result<ExportBody, CodecError> {
     let mut losses = Vec::new();
     let plan = plan::lower(ir, &mut losses)?;
     let mut builder = FcstdDocumentBuilder::new("Model");
-    let mut features = Vec::with_capacity(ir.design.features.len());
+    let mut objects = Vec::with_capacity(ir.design.features.len());
     plan.parameters.emit(&mut builder)?;
     if let Some(sheet) = plan.sheet {
         if let Some(text) = &sheet.name {
             label(&mut builder, "Parameters", text)?;
         }
-        features.push(editable(sheet, "Parameters")?);
+        objects.push((sheet, "Parameters".to_owned()));
     }
     let mut bodies: Vec<Vec<String>> = Vec::new();
     let mut pockets = 0;
@@ -213,8 +204,8 @@ pub(super) fn plan(ir: &CadIr) -> Result<ExportBody, CodecError> {
         builder
             .add_dependency(&body, &profile)?
             .add_dependency(&body, &name)?;
-        features.push(editable(step.sketch_feature, &profile)?);
-        features.push(editable(step.feature, &name)?);
+        objects.push((step.sketch_feature, profile.clone()));
+        objects.push((step.feature, name.clone()));
         members.extend([profile, name]);
     }
     for (index, members) in bodies.into_iter().enumerate() {
@@ -241,6 +232,7 @@ pub(super) fn plan(ir: &CadIr) -> Result<ExportBody, CodecError> {
     design.sketches = ArenaDisposition::Reported;
     design.sketch_entities = ArenaDisposition::Reported;
     design.sketch_constraints = ArenaDisposition::Reported;
+    note_shortened_texts(&mut losses, &builder);
     let mut body = ExportBody::synthesized(
         builder.archive_bytes()?,
         ir,
@@ -248,9 +240,15 @@ pub(super) fn plan(ir: &CadIr) -> Result<ExportBody, CodecError> {
         NativeDispositions::dropped("which the FCStd design history does not carry"),
     );
     body.losses = losses;
-    body.lowering = Some(LoweringReport {
-        features,
-        freeze_boundaries: Vec::new(),
-    });
+    body.lowering = Some(lowering_report(
+        ir,
+        objects.iter().map(|(feature, name)| {
+            (
+                *feature,
+                Some(NonBlankString::new(name).into_iter().collect()),
+            )
+        }),
+        [],
+    )?);
     Ok(body)
 }

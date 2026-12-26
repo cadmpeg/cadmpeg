@@ -5,15 +5,17 @@ use std::collections::HashSet;
 use std::hash::Hash;
 use std::ops::{Deref, DerefMut};
 
+use cadmpeg_f3d_native::records::feature::swept_selection::DesignSpatialProfilePiece;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::design::regions::TrimmedUse;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::FaceId;
 
+use crate::design::sketches::{Sketch, SketchEntityUse};
+
 const EMPTY: &str = "a selection has no member";
 const REPEATED: &str = "a selection names a member twice";
 
-/// Members in source order, at least one.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct NonEmpty<T>(Vec<T>);
 
@@ -76,12 +78,9 @@ impl<'a, T> IntoIterator for &'a NonEmpty<T> {
     }
 }
 
-/// One directed use of a sketch curve in a ring.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchProfileBoundaryUse {
     pub(crate) entity: SketchEntityId,
-    /// The parameters of the curve that the ring runs, from 0 to 1 on a line
-    /// and in radians on an arc, a circle and an ellipse.
     pub(crate) parameter_range: DirectedParameterRange,
     pub(crate) reversed: bool,
 }
@@ -120,20 +119,17 @@ impl<'a> From<&'a SketchProfileBoundaryUse> for TrimmedUse<'a> {
     }
 }
 
-/// One connected region of a sketch.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum SketchProfileRegion {
-    /// Whole loops of the sketch.
-    Loops { loops: SketchProfileLoops },
-    /// Rings that change curve where curves cross.
+    Loops {
+        loops: SketchProfileLoops,
+    },
     Trimmed {
         outer_boundary: NonEmpty<SketchProfileBoundaryUse>,
         hole_boundaries: Vec<NonEmpty<SketchProfileBoundaryUse>>,
     },
 }
 
-/// The indices of the loops that bound a region: distinct holes, none of which
-/// is the outer loop.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct SketchProfileLoops {
     outer: u32,
@@ -141,6 +137,28 @@ pub(crate) struct SketchProfileLoops {
 }
 
 impl SketchProfileLoops {
+    fn new(outer: u32, holes: Vec<u32>) -> Result<Self, &'static str> {
+        let mut seen = HashSet::from([outer]);
+        if !holes.iter().all(|hole| seen.insert(*hole)) {
+            return Err(REPEATED);
+        }
+        Ok(Self { outer, holes })
+    }
+
+    pub(crate) fn of_rings(rings: impl IntoIterator<Item = Option<(u32, bool)>>) -> Option<Self> {
+        let mut outer = None;
+        let mut holes = Vec::new();
+        for ring in rings {
+            let (index, hole) = ring?;
+            if hole {
+                holes.push(index);
+            } else if outer.replace(index).is_some() {
+                return None;
+            }
+        }
+        Self::new(outer?, holes).ok()
+    }
+
     pub(crate) fn outer(&self) -> u32 {
         self.outer
     }
@@ -148,17 +166,35 @@ impl SketchProfileLoops {
     pub(crate) fn holes(&self) -> &[u32] {
         &self.holes
     }
+
+    pub(crate) fn indices(&self) -> impl Iterator<Item = u32> + '_ {
+        std::iter::once(self.outer).chain(self.holes.iter().copied())
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum RegionRing<'a> {
+    Loop(&'a [SketchEntityUse]),
+    Trimmed(&'a [SketchProfileBoundaryUse]),
+}
+
+impl<'a> RegionRing<'a> {
+    pub(crate) fn curves(self) -> impl Iterator<Item = &'a SketchEntityId> {
+        let (whole, trimmed) = match self {
+            Self::Loop(uses) => (uses, Default::default()),
+            Self::Trimmed(uses) => (Default::default(), uses),
+        };
+        whole
+            .iter()
+            .map(|use_| &use_.entity)
+            .chain(trimmed.iter().map(|use_| &use_.entity))
+    }
 }
 
 impl SketchProfileRegion {
     pub(crate) fn loops(outer: u32, holes: Vec<u32>) -> Result<Self, &'static str> {
-        let mut seen = HashSet::from([outer]);
-        if !holes.iter().all(|hole| seen.insert(*hole)) {
-            return Err(REPEATED);
-        }
-        Ok(Self::Loops {
-            loops: SketchProfileLoops { outer, holes },
-        })
+        let loops = SketchProfileLoops::new(outer, holes)?;
+        Ok(Self::Loops { loops })
     }
 
     pub(crate) fn trimmed(
@@ -173,16 +209,44 @@ impl SketchProfileRegion {
                 .collect::<Result<_, _>>()?,
         })
     }
+
+    pub(crate) fn rings<'a>(&'a self, sketch: &'a Sketch) -> Option<Vec<RegionRing<'a>>> {
+        match self {
+            Self::Loops { loops } => loops
+                .indices()
+                .map(|index| {
+                    let profile = sketch.profiles.get(usize::try_from(index).ok()?)?;
+                    Some(RegionRing::Loop(profile))
+                })
+                .collect(),
+            Self::Trimmed {
+                outer_boundary,
+                hole_boundaries,
+            } => Some(
+                std::iter::once(outer_boundary)
+                    .chain(hole_boundaries)
+                    .map(|boundary| RegionRing::Trimmed(boundary))
+                    .collect(),
+            ),
+        }
+    }
+
+    pub(crate) fn trimmed_uses(&self) -> impl Iterator<Item = &SketchProfileBoundaryUse> {
+        let (outer, holes) = match self {
+            Self::Trimmed {
+                outer_boundary,
+                hole_boundaries,
+            } => (outer_boundary.as_slice(), hole_boundaries.as_slice()),
+            Self::Loops { .. } => Default::default(),
+        };
+        outer.iter().chain(holes.iter().flatten())
+    }
 }
 
-/// A profile that selects nothing of a spatial sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PlanarProfileRef {
-    /// The record that selects the profile, which is not resolved.
     Native(String),
-    /// Every loop of a sketch.
     Sketch(SketchId),
-    /// Loops of a sketch, by index.
     SketchProfiles {
         sketch: SketchId,
         profiles: NonEmpty<u32>,
@@ -195,18 +259,15 @@ pub(crate) enum PlanarProfileRef {
         sketch: SketchId,
         entities: NonEmpty<SketchEntityId>,
     },
-    /// The records that select the profile in a known sketch.
     SketchSelection {
         sketch: SketchId,
         selections: NonEmpty<String>,
     },
-    /// Faces of a history state, and the groups that select them.
     HistoricalFaces {
         state_id: i64,
         slots: NonEmpty<i64>,
         native: NonEmpty<String>,
     },
-    /// Faces of the bodies of the design.
     Faces(Vec<FaceId>),
 }
 
@@ -255,7 +316,6 @@ impl PlanarProfileRef {
         })
     }
 
-    /// The sketch that the profile lies in.
     pub(crate) fn sketch(&self) -> Option<&SketchId> {
         match self {
             Self::Sketch(sketch)
@@ -270,17 +330,19 @@ impl PlanarProfileRef {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ProfileRef {
-    /// Loops of a spatial sketch, by index.
     SpatialSketchProfiles {
         sketch: SpatialSketchId,
         profiles: NonEmpty<u32>,
     },
-    /// Curves of a spatial sketch, in boundary or path order.
     SpatialSketchEntities {
         sketch: SpatialSketchId,
         entities: NonEmpty<SpatialSketchEntityId>,
     },
-    /// The records that select the profile in a known spatial sketch.
+    /// The curves around the selected regions, each whole or one piece of it.
+    SpatialSketchPieces {
+        sketch: SpatialSketchId,
+        pieces: NonEmpty<DesignSpatialProfilePiece>,
+    },
     SpatialSketchSelection {
         sketch: SpatialSketchId,
         selections: NonEmpty<String>,
@@ -305,6 +367,14 @@ impl ProfileRef {
         Ok(Self::SpatialSketchEntities { sketch, entities })
     }
 
+    pub(crate) fn spatial_sketch_pieces(
+        sketch: SpatialSketchId,
+        pieces: Vec<DesignSpatialProfilePiece>,
+    ) -> Result<Self, &'static str> {
+        let pieces = NonEmpty::try_from(pieces)?;
+        Ok(Self::SpatialSketchPieces { sketch, pieces })
+    }
+
     pub(crate) fn spatial_sketch_selection(
         sketch: SpatialSketchId,
         selections: Vec<String>,
@@ -321,7 +391,6 @@ impl ProfileRef {
     }
 }
 
-/// Curves of one sketch in path order.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PathCurves {
     Sketch {
@@ -351,3 +420,6 @@ impl PathCurves {
         Ok(Self::Spatial { sketch, curves })
     }
 }
+
+#[cfg(test)]
+mod tests;

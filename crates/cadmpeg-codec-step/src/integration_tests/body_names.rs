@@ -49,7 +49,6 @@ fn names(ir: &CadIr) -> Vec<Option<&str>> {
         .collect()
 }
 
-/// The `#n = ` record of `text` whose entity is `entity`.
 fn record<'a>(text: &'a str, entity: &str) -> &'a str {
     text.lines()
         .find(|line| line.contains(&format!(" = {entity}(")))
@@ -64,7 +63,7 @@ fn a_solid_and_a_surface_model_carry_their_body_name_both_ways() {
     ] {
         for name in ["Bracket", "it's a \\ \u{e9}t\u{e9}"] {
             let text = written(&cube(kind, Some(name)));
-            let encoded = crate::strings::encode(name);
+            let encoded = cadmpeg_ir::part21::strings::encode(name);
             assert!(
                 record(&text, entity).contains(&format!("{entity}('{encoded}',")),
                 "{text}"

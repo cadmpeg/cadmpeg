@@ -4,16 +4,27 @@
 
 use crate::kernel_header::RefWidth;
 use crate::nurbs::reader::take_tagged_int;
-use crate::sab::int_le_at;
 use crate::sab::{Record, Token};
 use crate::stream_error::StreamFailure;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::index::FastBuildHasher;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::ops::ControlFlow;
 
+pub mod archive;
 pub mod content;
+
+pub use archive::{
+    symbolic_binding_census, ArchiveKey, ArchiveLease, ArchiveOutcome, ArchiveRecordId,
+    ArchiveRecordKey, ArchiveRevisions, ArchivedRecord, AttributeBase, BinderSubtypeMeta,
+    BindingCensus, BoundRevisions, BoundedSubtypeLeaseCache, ByteSubtypeDef, ByteSubtypeTable,
+    ChunkRef, ChunkSummary, EnclosingScopeNode, ExecutionAuthority, IntegerTag, MaterializeError,
+    MemoryLedger, MemoryReservation, NeedsMaterialization, RawSabArchive, RecordKindTag,
+    ReferenceReach, RevisionId, RevisionMeta, SlotId, SparseChunk, StoragePreference,
+    SubtypeCheckpoint, SubtypeIndexOptions, SubtypeIndexStorage, SubtypeTokens, SymbolicVersions,
+    TokenCursor, MAX_MATERIALIZED_RECORD_BYTES, MAX_RECORD_DESCRIPTOR_BYTES,
+};
 
 /// Classified entity change of a `BulletinBoard` entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,10 +150,8 @@ pub fn materialize_record_table<'a>(
     Some(records)
 }
 
-/// Name of the record that closes the history section.
-const HISTORY_SECTION_END: &str = "End-of-ASM-History-Section";
-/// Name of the record that closes the active record stream.
-const ACTIVE_DATA_END: &str = "End-of-ASM-data";
+pub(crate) const HISTORY_SECTION_END: &str = "End-of-ASM-History-Section";
+pub(crate) const ACTIVE_DATA_END: &str = "End-of-ASM-data";
 
 /// One record of a `delta_state`, as the history walks read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,21 +222,17 @@ fn is_history_boundary_record(record: &StateRecordView<'_>) -> bool {
 pub fn archived_active_record_count(
     states: &[DeltaStateView<'_>],
 ) -> Result<Option<usize>, CodecError> {
-    let mut archived: Vec<i64> = states
+    let archived: Vec<i64> = states
         .iter()
         .flat_map(|state| &state.records)
         .filter_map(|record| record.revision_id)
         .collect();
-    archived.sort_unstable_by(Ord::cmp);
-    let Some(&active_count) = archived.first() else {
+    let Some(&active_count) = archived.iter().min() else {
         return Ok(None);
     };
-    let count = i64::try_from(archived.len())
+    i64::try_from(archived.len())
         .map_err(|_| CodecError::malformed("archived revision count exceeds i64"))?;
-    let Some(end) = active_count.checked_add(count) else {
-        return Ok(None);
-    };
-    if active_count <= 0 || archived.iter().copied().ne(active_count..end) {
+    if active_count <= 0 || contiguous_run(&archived).is_none() {
         return Ok(None);
     }
     Ok(usize::try_from(active_count).ok())
@@ -253,20 +258,59 @@ pub fn insert_only_active_record_count(states: &[DeltaStateView<'_>]) -> Option<
 /// Check the slot coverage of an insert-only chain after the caller has
 /// verified that the stream contains only boundary records.
 pub fn inserted_record_count(states: &[DeltaStateView<'_>]) -> Option<usize> {
-    let mut inserted = BTreeSet::new();
-    for change in states.iter().flat_map(|state| &state.changes) {
+    inserted_count_of_changes(
+        states
+            .iter()
+            .flat_map(|state| state.changes.iter().copied()),
+    )
+}
+
+/// [`inserted_record_count`] over a stream of changes: every change inserts,
+/// and the inserted slots are exactly `1..=M`. Linear time; the seen-bitset
+/// is allocated only after the slot range is checked against the count.
+pub(crate) fn inserted_count_of_changes(
+    changes: impl Iterator<Item = EntityChange>,
+) -> Option<usize> {
+    let mut inserted = Vec::new();
+    for change in changes {
         let new_ref = change.new_ref().filter(|_| change.old_ref().is_none())?;
-        if new_ref <= 0 || inserted.contains(&new_ref) {
+        if new_ref <= 0 {
             return None;
         }
-        inserted.insert(new_ref);
+        inserted.push(new_ref);
     }
-    let &last = inserted.last()?;
-    if inserted.iter().copied().ne(1..=last) {
+    let run = contiguous_run(&inserted)?;
+    if run.start != 1 {
         return None;
     }
-    last.checked_add(1)
-        .and_then(|count| usize::try_from(count).ok())
+    usize::try_from(run.end).ok()
+}
+
+/// The run `first..first + n` that the `n` values of `values` form, each
+/// exactly once, or `None`. Two linear passes: the minimum and maximum bound
+/// the run, and a seen-bitset of `n` bits refuses a repeat. The bitset is
+/// allocated only once `max - min + 1 == n` holds, so a claimed range never
+/// allocates more than the values themselves.
+pub(crate) fn contiguous_run(values: &[i64]) -> Option<std::ops::Range<i64>> {
+    let (&first, rest) = values.split_first()?;
+    let (min, max) = rest.iter().fold((first, first), |(min, max), &value| {
+        (min.min(value), max.max(value))
+    });
+    let count = i64::try_from(values.len()).ok()?;
+    if max.checked_sub(min)?.checked_add(1)? != count {
+        return None;
+    }
+    let mut seen: Vec<u64> = (0..values.len().div_ceil(64)).map(|_| 0_u64).collect();
+    for &value in values {
+        let offset = usize::try_from(value - min).ok()?;
+        let (word, bit) = (offset / 64, 1_u64 << (offset % 64));
+        let cell = seen.get_mut(word)?;
+        if *cell & bit != 0 {
+            return None;
+        }
+        *cell |= bit;
+    }
+    Some(min..min.checked_add(count)?)
 }
 
 /// Node links of one state of a `delta_state` chain.
@@ -549,9 +593,7 @@ pub struct EntityVersionWalker<'a> {
     states: &'a [DeltaStateView<'a>],
     archived: ArchivedIds<'a>,
     rest: std::vec::IntoIter<usize>,
-    /// The state returned last, whose changes are not undone yet.
     current: Option<usize>,
-    /// The chain is complete and `versions` accepts the changes undone so far.
     sound: bool,
     versions: SlotVersions,
 }
@@ -613,10 +655,8 @@ impl<'a> EntityVersionWalker<'a> {
     }
 }
 
-/// The sorted archived revision identifiers of a history.
 struct ArchivedIds<'a> {
     ids: &'a [i64],
-    /// First and last identifier, where the identifiers form one run.
     run: Option<(i64, i64)>,
 }
 
@@ -638,9 +678,6 @@ impl<'a> ArchivedIds<'a> {
         }
     }
 
-    /// Undo `changes` on `versions` in stream order. Returns false at the
-    /// first change that contradicts the map or names an old revision that is
-    /// not archived.
     fn rewind(&self, versions: &mut impl VersionMap, changes: &[EntityChange]) -> bool {
         changes.iter().all(|&change| match change {
             EntityChange::Update { old, new } => {
@@ -718,8 +755,6 @@ pub struct RecordArchiveFrames {
     pub archived: HashMap<i64, Record>,
 }
 
-/// The refusal of a framing failure that must propagate; other failures mean
-/// the stream does not agree with the states.
 fn propagated_error(failure: StreamFailure) -> Option<CodecError> {
     match failure {
         StreamFailure::Resource(error) => Some(error.into()),
@@ -739,13 +774,10 @@ pub fn decode_record_archive(
     bytes: &[u8],
     width: RefWidth,
 ) -> Result<Option<RecordArchiveFrames>, CodecError> {
-    decode_record_archive_with_preframed::<cadmpeg_ir::index::FastBuildHasher>(
-        ctx, states, bytes, width, None,
-    )
+    decode_record_archive_with_frames(ctx, states, bytes, width, None, None)
 }
 
-/// The records that [`crate::sab::frame`] framed from `bytes[start..limit]`
-/// with `width` and no declared entity count.
+/// The records that framing read from `bytes[start..limit]` with `width`.
 #[derive(Debug)]
 pub struct FramedSpan {
     /// Byte offset of the first record.
@@ -758,29 +790,17 @@ pub struct FramedSpan {
     pub records: Vec<Record>,
 }
 
-/// Variant of [`decode_record_archive`] that reuses already-framed history
-/// records keyed by byte offset when their span and name match the stream,
-/// avoiding redundant lexing of archived records.
-pub fn decode_record_archive_with_preframed<S: std::hash::BuildHasher>(
-    ctx: &DecodeContext<'_>,
-    states: &[DeltaStateView<'_>],
-    bytes: &[u8],
-    width: RefWidth,
-    preframed: Option<&mut HashMap<usize, Record, S>>,
-) -> Result<Option<RecordArchiveFrames>, CodecError> {
-    decode_record_archive_with_frames(ctx, states, bytes, width, None, preframed)
-}
-
-/// Variant of [`decode_record_archive_with_preframed`] that also takes the
-/// active records of `active` when it frames the same span with the same
-/// width.
-pub fn decode_record_archive_with_frames<S: std::hash::BuildHasher>(
+/// Variant of [`decode_record_archive`] that takes records that are framed
+/// already: the active records of `active` when it frames the same span with
+/// the same width, and the history records of `preframed` whose length and name
+/// match the stream.
+pub fn decode_record_archive_with_frames(
     ctx: &DecodeContext<'_>,
     states: &[DeltaStateView<'_>],
     bytes: &[u8],
     width: RefWidth,
     active: Option<FramedSpan>,
-    mut preframed: Option<&mut HashMap<usize, Record, S>>,
+    mut preframed: Option<&mut PreframedRecords>,
 ) -> Result<Option<RecordArchiveFrames>, CodecError> {
     let Some(start) = crate::asm_header::record_stream_start(bytes) else {
         return Ok(None);
@@ -1034,7 +1054,7 @@ fn resolve_revisions(
         true
     };
     let ok = if parallel {
-        let workers = cadmpeg_core::parallelism().min(8);
+        let workers = cadmpeg_core::parallelism().min(12);
         let chunk_len = records.len().div_ceil(workers);
         std::thread::scope(|scope| {
             let mut handles = Vec::with_capacity(workers);
@@ -1138,11 +1158,10 @@ pub fn historical_record_archive(
     Some(records)
 }
 
-/// Marker that opens a `delta_state` record: terminator, identifier tag, and the
-/// 11-byte class name.
-const DELTA_STATE_MARKER: &[u8] = b"\x11\x0d\x0bdelta_state";
+/// Marker that opens a `delta_state` record: the terminator of the record
+/// before it, identifier tag, and the 11-byte class name.
+pub const DELTA_STATE_MARKER: &[u8] = b"\x11\x0d\x0bdelta_state";
 
-/// Tags of the integers of a `delta_state` header, in stream order.
 const HEADER_TAGS: [u8; 8] = [0x04, 0x04, 0x04, 0x0c, 0x0c, 0x0c, 0x0c, 0x0c];
 
 /// Byte offsets of every `delta_state` marker of a history stream, in stream order.
@@ -1188,9 +1207,6 @@ impl DeltaStateHeader {
         (self.next >= 0).then_some(self.next)
     }
 
-    /// Read the header of the `delta_state` record whose marker is at
-    /// `offset`. `None` where the record states no state: its marker ends the
-    /// stream, or no state body follows the header.
     fn read(bytes: &[u8], offset: usize, width: RefWidth) -> Result<Option<Self>, DeltaStateFault> {
         let mut position = offset + DELTA_STATE_MARKER.len();
         if position >= bytes.len() {
@@ -1264,6 +1280,14 @@ pub enum StateRecords {
     },
 }
 
+/// The offset after the `04 0 11` sequence at `position` that separates a state
+/// body from the records after it. `None` where no such sequence is stored.
+#[must_use]
+pub fn after_state_separator(bytes: &[u8], mut position: usize, width: RefWidth) -> Option<usize> {
+    (take_tagged_int(bytes, &mut position, 0x04, width)? == 0 && bytes.get(position) == Some(&0x11))
+        .then_some(position + 1)
+}
+
 /// Frame the records of the state whose bulletin boards end at `state_end`;
 /// `next_delta` is the marker offset of the next state. A resource or
 /// operation failure is an error; any other framing failure is
@@ -1275,13 +1299,8 @@ pub fn frame_state_records(
     next_delta: Option<usize>,
     width: RefWidth,
 ) -> Result<StateRecords, CodecError> {
-    let mut start = state_end + usize::from(bytes.get(state_end) == Some(&0x11));
-    if bytes.get(start) == Some(&0x04)
-        && int_le_at(bytes, start + 1, width) == Some(0)
-        && bytes.get(start + 1 + width.bytes()) == Some(&0x11)
-    {
-        start += 2 + width.bytes();
-    }
+    let start = state_end + usize::from(bytes.get(state_end) == Some(&0x11));
+    let start = after_state_separator(bytes, start, width).unwrap_or(start);
     let limit = next_delta.map_or(bytes.len(), |offset| offset + 1);
     if start >= limit {
         return Ok(StateRecords::Empty);
@@ -1306,17 +1325,11 @@ pub fn snapshot_revision_ids(
     changes: impl Iterator<Item = EntityChange>,
     snapshot_record_count: usize,
 ) -> Option<std::ops::Range<i64>> {
-    let mut old_references: Vec<i64> = changes.filter_map(EntityChange::old_ref).collect();
-    old_references.sort_unstable_by(Ord::cmp);
-    let &first = old_references.first()?;
-    let count = i64::try_from(old_references.len()).ok()?;
-    let end = first.checked_add(count)?;
-    if old_references.iter().copied().ne(first..end)
-        || snapshot_record_count != old_references.len()
-    {
+    let old_references: Vec<i64> = changes.filter_map(EntityChange::old_ref).collect();
+    if old_references.is_empty() || snapshot_record_count != old_references.len() {
         return None;
     }
-    Some(first..end)
+    contiguous_run(&old_references)
 }
 
 /// One record framed in a `delta_state` span.
@@ -1408,45 +1421,30 @@ pub fn frame_history_chain(
     bytes: &[u8],
     width: RefWidth,
 ) -> Result<ChainFraming, CodecError> {
-    frame_history_chain_inner::<cadmpeg_ir::index::FastBuildHasher>(ctx, bytes, width, None)
+    frame_history_chain_inner(ctx, bytes, width, None)
 }
 
+/// Framed history records, by byte offset.
+pub type PreframedRecords = HashMap<usize, Record, FastBuildHasher>;
+
 /// Variant of [`frame_history_chain`] that also returns the framed [`Record`]
-/// values keyed by byte offset so a subsequent [`decode_record_archive_with_preframed`]
+/// values keyed by byte offset so a subsequent [`decode_record_archive_with_frames`]
 /// call can reuse them without re-lexing archived records.
 pub fn frame_history_chain_with_preframed(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     width: RefWidth,
-) -> Result<(ChainFraming, HashMap<usize, Record>), CodecError> {
-    let mut preframed = HashMap::new();
+) -> Result<(ChainFraming, PreframedRecords), CodecError> {
+    let mut preframed = PreframedRecords::default();
     let framing = frame_history_chain_inner(ctx, bytes, width, Some(&mut preframed))?;
     Ok((framing, preframed))
 }
 
-/// Variant of [`frame_history_chain_with_preframed`] storing preframed records
-/// in a map using [`cadmpeg_ir::index::FastBuildHasher`].
-pub fn frame_history_chain_with_preframed_fast(
+fn frame_history_chain_inner(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     width: RefWidth,
-) -> Result<
-    (
-        ChainFraming,
-        HashMap<usize, Record, cadmpeg_ir::index::FastBuildHasher>,
-    ),
-    CodecError,
-> {
-    let mut preframed = HashMap::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
-    let framing = frame_history_chain_inner(ctx, bytes, width, Some(&mut preframed))?;
-    Ok((framing, preframed))
-}
-
-fn frame_history_chain_inner<S: std::hash::BuildHasher>(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    width: RefWidth,
-    mut preframed: Option<&mut HashMap<usize, Record, S>>,
+    mut preframed: Option<&mut PreframedRecords>,
 ) -> Result<ChainFraming, CodecError> {
     let offsets = delta_state_offsets(bytes);
     let Some(&start) = offsets.first() else {

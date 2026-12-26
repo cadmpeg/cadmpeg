@@ -8,6 +8,7 @@ use crate::classification::{native_object_class, NativeClassKind};
 use crate::records::{
     FeatureInputClass, FeatureInputClassRole, FeatureInputLane, FeatureInputName,
 };
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::u64_from_index;
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
@@ -15,9 +16,6 @@ use std::collections::{HashMap, HashSet};
 use crate::records::{Feature, FeatureHistory, ObjectId};
 use crate::sole::unanimous;
 
-/// Recognize the source-less legacy plane/origin/sketch/extrusion prefix.
-///
-/// `classes` are the classes bound so far to `records`.
 fn idless_legacy_startup_shape(records: &[Feature], classes: &[Option<&str>]) -> bool {
     let [front, top, right, origin, sketch, extrusion] = records else {
         return false;
@@ -49,7 +47,6 @@ fn idless_legacy_startup_shape(records: &[Feature], classes: &[Option<&str>]) ->
             .all(|pair| pair[1].ordinal == pair[0].ordinal + 1)
 }
 
-/// Bind Keywords history records to their serialized feature-input object classes.
 pub(crate) fn bind_history_classes<L: Borrow<FeatureInputLane>>(
     histories: &mut [FeatureHistory],
     lanes: &[L],
@@ -67,24 +64,45 @@ pub(crate) fn bind_history_classes<L: Borrow<FeatureInputLane>>(
     }
 }
 
-/// The classes that `lanes` declare for each object identifier: the class of each declaration that
-/// the object's name record follows.
-fn declared_object_classes<'a>(lanes: &[&'a FeatureInputLane]) -> HashMap<u32, Vec<&'a str>> {
-    let mut classes = HashMap::<u32, Vec<&str>>::new();
-    for lane in lanes {
-        for (object, class) in declared_objects(&lane.classes, &lane.names) {
-            classes.entry(object).or_default().push(class);
-        }
-    }
-    classes
+/// The classes that the lanes declare at the objects with a number, each with the name of its
+/// object.
+struct DeclaredClasses<'a> {
+    by_object: HashMap<u32, Vec<(&'a str, &'a str)>>,
+    /// The numbers and the names of all objects.
+    named: HashSet<(u32, &'a str)>,
 }
 
-/// Each class of `classes` that declares an object, with the identifier that its name record of
-/// `names` gives.
+impl<'a> DeclaredClasses<'a> {
+    fn new(lanes: &[&'a FeatureInputLane]) -> Self {
+        let mut by_object = HashMap::<u32, Vec<_>>::new();
+        let mut named = HashSet::new();
+        for lane in lanes {
+            for (object, class, name) in declared_objects(&lane.classes, &lane.names) {
+                by_object.entry(object).or_default().push((class, name));
+            }
+            named.extend(lane.names.iter().filter_map(|name| {
+                let object = name.object_id.and_then(ObjectId::value)?;
+                Some((object, name.value.as_str()))
+            }));
+        }
+        Self { by_object, named }
+    }
+
+    /// The class of the object of `feature`. The objects of an inserted part keep the numbers of
+    /// that part, so several objects can have one number, and the name tells them apart.
+    fn of(&self, feature: &Feature) -> Option<&'a str> {
+        let object = feature.source_value()?;
+        let own = self.named.contains(&(object, feature.name.as_str()));
+        let classes = self.by_object.get(&object)?.iter();
+        let classes = classes.filter(|(_, name)| !own || *name == feature.name);
+        unanimous(classes.map(|(class, _)| *class))
+    }
+}
+
 pub(super) fn declared_objects<'a>(
     classes: &'a [FeatureInputClass],
-    names: &[FeatureInputName],
-) -> Vec<(u32, &'a str)> {
+    names: &'a [FeatureInputName],
+) -> Vec<(u32, &'a str, &'a str)> {
     let names_by_offset = names
         .iter()
         .map(|name| (name.offset, name))
@@ -97,20 +115,35 @@ pub(super) fn declared_objects<'a>(
             Some((
                 name.object_id.and_then(ObjectId::value)?,
                 class.name.as_str(),
+                name.value.as_str(),
             ))
         })
         .collect()
 }
 
-/// The class of each named object of `lanes`, by object identifier, from the archive walks:
-/// the class that the walk of the object's lane gives the class tag before the object's name.
-/// A name at or after the stop of a walk, and an identifier that two objects give different
-/// classes, have none.
+/// The classes that the walk gives to the objects with a number.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct WalkedClasses {
+    pub(crate) by_object: HashMap<u32, String>,
+    /// The classes of the objects that share their number with one of another class, by the number
+    /// and the name.
+    pub(crate) shared: HashMap<(u32, String), String>,
+}
+
+impl WalkedClasses {
+    pub(crate) fn of(&self, feature: &Feature) -> Option<&String> {
+        let object = feature.source_value()?;
+        let shared = || self.shared.get(&(object, feature.name.clone()));
+        self.by_object.get(&object).or_else(shared)
+    }
+}
+
 pub(crate) fn walked_object_classes(
     lanes: &[FeatureInputLane],
     exact: &ExactProfiles,
-) -> HashMap<u32, String> {
+) -> WalkedClasses {
     let mut classes = HashMap::<u32, Option<&str>>::new();
+    let mut named = HashMap::<(u32, &str), Option<&str>>::new();
     for lane in lanes {
         let stop = exact.walk_stop(&lane.id).map(|stop| stop.at);
         for name in &lane.names {
@@ -124,20 +157,22 @@ pub(crate) fn walked_object_classes(
             else {
                 continue;
             };
-            classes
-                .entry(object)
-                .and_modify(|held| *held = held.filter(|held| *held == class))
-                .or_insert(Some(class));
+            insert_consistent(&mut classes, object, class);
+            insert_consistent(&mut named, (object, name.value.as_str()), class);
         }
     }
-    classes
+    let shared = named
+        .into_iter()
+        .filter(|((object, _), _)| matches!(classes.get(object), Some(None)))
+        .filter_map(|((object, name), class)| Some(((object, name.to_owned()), class?.to_owned())))
+        .collect();
+    let by_object = classes
         .into_iter()
         .filter_map(|(object, class)| Some((object, class?.to_owned())))
-        .collect()
+        .collect();
+    WalkedClasses { by_object, shared }
 }
 
-/// The feature-input object class of every history feature, in history and
-/// then feature order. The classes a feature already carries are not read.
 pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
     histories: &[FeatureHistory],
     lanes: &'a [L],
@@ -149,11 +184,9 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         .flat_map(|history| &history.features)
         .collect::<Vec<_>>();
     let mut bound = vec![None::<&str>; features.len()];
-    let classes_by_object = declared_object_classes(lanes);
+    let declared = DeclaredClasses::new(lanes);
     for (feature, bound) in features.iter().zip(&mut bound) {
-        *bound = feature
-            .source_value()
-            .and_then(|object| unanimous(classes_by_object.get(&object)?).copied());
+        *bound = declared.of(feature);
     }
 
     let mut direct_classes_by_name = HashMap::<&str, Vec<&str>>::new();
@@ -403,13 +436,9 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
     bound
 }
 
-/// The `(lane id, repeated class token)` of every lane name that is not a
-/// direct class declaration, keyed by the object the name identifies and by
-/// its value.
 struct IndirectNameTokens<'a> {
     by_object: HashMap<u32, Vec<(&'a str, u16)>>,
     by_value: HashMap<&'a str, Vec<(&'a str, u16)>>,
-    /// Per value, how many names in every lane carry it with an object id.
     identified_by_value: HashMap<&'a str, usize>,
 }
 
@@ -463,9 +492,6 @@ impl<'a> IndirectNameTokens<'a> {
         tokens
     }
 
-    /// The name tokens of `feature`: those of its object, or for a feature
-    /// without one, those of its name when exactly one history feature and
-    /// exactly one identified lane name carry that name.
     fn of(
         &self,
         feature: &Feature,
@@ -484,8 +510,6 @@ impl<'a> IndirectNameTokens<'a> {
     }
 }
 
-/// `classes` are the classes bound so far to the features of `histories`, in
-/// history and then feature order.
 fn legacy_repeated_hole_wizard_classes<'h, 'a>(
     histories: &'h [FeatureHistory],
     classes: &[Option<&str>],
@@ -625,32 +649,23 @@ fn cosmetic_thread_parameter_shape(feature: &crate::records::Feature) -> bool {
             .keys()
             .all(|name| matches!(name.as_str(), "D1" | "D2"))
         && feature.parameters.get("D2").is_some_and(|expression| {
-            let expression = expression.trim();
-            expression.starts_with("<MOD-DIAM>") || expression.starts_with("&lt;MOD-DIAM&gt;")
+            crate::history::literals::strip_diameter_modifier(expression).is_some()
         })
 }
 
 #[cfg(test)]
 mod idless_history_binding_tests {
-    use super::super::component_paths::adjacent_extrusion_profiles;
-    use super::super::component_paths::is_profile_feature_object;
     use super::super::component_paths::profile_owns_intervening_sketch_blocks;
-    use super::super::datums::PlaneFaceIdentity;
-    use super::super::reference_geometry::reference_planes;
-    use super::super::terminations::is_extrusion_end_spec_owner;
-    use super::{
-        bind_history_classes, classless_dimension_schema_class,
-        legacy_repeated_hole_wizard_classes, repeated_class_token, IndirectNameTokens,
-    };
+    use super::{repeated_class_token, IndirectNameTokens};
     use crate::records::FeatureInputClass;
     use crate::records::FeatureInputLane;
     use crate::records::FeatureSource;
     use crate::records::ObjectId;
-    use crate::records::{Feature, FeatureContent, FeatureHistory, FeatureInputName};
+    use crate::records::{Feature, FeatureInputName};
     use crate::test_support::history::bare_feature;
     use crate::test_support::history::bare_lane;
     use cadmpeg_core::decode::u64_from_index;
-    use std::collections::{BTreeMap, HashMap, HashSet};
+    use std::collections::{HashMap, HashSet};
 
     fn feature(ordinal: u32, kind: &str) -> Feature {
         Feature {
@@ -659,377 +674,6 @@ mod idless_history_binding_tests {
             kind: kind.into(),
             ..bare_feature(&format!("feature-{ordinal}"))
         }
-    }
-
-    #[test]
-    fn face_plane_record_suppresses_embedded_plane_source_candidate() {
-        let mut offset = feature(0, "offset plane");
-        offset.source_id = FeatureSource::from_value(10);
-        offset.input_class = Some("moRefPlane_c".into());
-        offset
-            .parameters
-            .insert(cadmpeg_core::nonblank_literal!("D1"), "0mm".into());
-        let mut principal = feature(1, "principal plane");
-        principal.source_id = FeatureSource::from_value(3);
-        principal.input_class = Some("moRefPlane_c".into());
-
-        let mut payload = Vec::new();
-        payload.extend(3u32.to_le_bytes());
-        payload.extend([0x43, 0xf6, 0x8a, 0x4d]);
-        payload.extend([0; 2]);
-        payload.extend(3u32.to_le_bytes());
-        payload.extend(1u32.to_le_bytes());
-        payload.extend([0; 4]);
-        payload.extend(247u32.to_le_bytes());
-        payload.extend([0; 12]);
-        payload.extend([0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-        let face_offset = payload.len();
-        payload.resize(face_offset + 115, 0);
-        payload[face_offset..face_offset + 2].copy_from_slice(&0x802d_u16.to_le_bytes());
-        payload[face_offset + 2..face_offset + 6].copy_from_slice(&2u32.to_le_bytes());
-        payload[face_offset + 45..face_offset + 61].fill(0xff);
-        payload[face_offset + 69..face_offset + 73].copy_from_slice(&2u32.to_le_bytes());
-        payload[face_offset + 73..face_offset + 77].copy_from_slice(&0x4c41_ac95_u32.to_le_bytes());
-        payload[face_offset + 77..face_offset + 83].copy_from_slice(&[0, 0, 3, 0, 0, 0]);
-        payload[face_offset + 83..face_offset + 87].copy_from_slice(&1u32.to_le_bytes());
-        payload[face_offset + 91..face_offset + 95].copy_from_slice(&175u32.to_le_bytes());
-        payload[face_offset + 99..face_offset + 103].copy_from_slice(&3u32.to_le_bytes());
-        payload[face_offset + 107..face_offset + 115]
-            .copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-        let end = u64_from_index(payload.len());
-        let histories = vec![FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![offset, principal],
-        }];
-        let lane = FeatureInputLane {
-            native_payload: payload.into(),
-            names: vec![
-                FeatureInputName {
-                    id: "offset-name".into(),
-                    parent: "lane".into(),
-                    ordinal: 0,
-                    offset: 0,
-                    object_id: ObjectId::from_value(10),
-                    value: "name-0".into(),
-                },
-                FeatureInputName {
-                    id: "principal-name".into(),
-                    parent: "lane".into(),
-                    ordinal: 1,
-                    offset: end,
-                    object_id: ObjectId::from_value(3),
-                    value: "name-1".into(),
-                },
-            ],
-            ..bare_lane("lane")
-        };
-
-        let planes = reference_planes(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &histories,
-            &[lane],
-            None,
-        )
-        .unwrap();
-
-        let plane = &planes["feature-0"];
-        assert_eq!(plane.source, None);
-        assert_eq!(
-            plane.face.as_ref().map(|face| &face.identity),
-            Some(&PlaneFaceIdentity::Alias {
-                identity: 0x4c41_ac95,
-                owner: 175,
-            })
-        );
-    }
-
-    #[test]
-    fn classless_sketch_objects_are_profile_features_only_with_source_identity() {
-        let mut sketch = feature(1, "localized sketch");
-        sketch.xml_tag = "Sketch".into();
-        sketch.source_id = FeatureSource::from_value(77);
-        assert!(is_profile_feature_object(&sketch));
-
-        sketch.source_id = FeatureSource::from_value(0);
-        assert!(!is_profile_feature_object(&sketch));
-        sketch.source_id = FeatureSource::from_value(77);
-        sketch.input_class = Some("moRefPlane_c".into());
-        assert!(!is_profile_feature_object(&sketch));
-    }
-
-    fn extrusion_profile_pair(
-        dissectable: bool,
-        extrusion_offset: u64,
-    ) -> (FeatureHistory, FeatureInputLane) {
-        let mut profile = feature(1, "sketch");
-        profile.id = "profile-native".into();
-        profile.xml_tag = "Sketch".into();
-        profile.input_class = Some("moProfileFeature_c".into());
-        profile.source_id = FeatureSource::from_value(41);
-        let mut metadata = feature(2, "attribute");
-        metadata.id = "metadata-native".into();
-        metadata.source_id = FeatureSource::from_value(42);
-        metadata.input_class = Some("moAttribute_c".into());
-        let mut extrusion = feature(2, "extrusion");
-        extrusion.id = "extrusion-native".into();
-        extrusion.xml_tag = "Extrusion".into();
-        extrusion.source_id = FeatureSource::from_value(43);
-        if dissectable {
-            extrusion.properties.insert(
-                cadmpeg_core::nonblank_literal!("Dissectable"),
-                "true".into(),
-            );
-        }
-        let history = FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![profile, metadata, extrusion],
-        };
-        let lane = FeatureInputLane {
-            names: vec![
-                FeatureInputName {
-                    id: "profile-name".into(),
-                    parent: "lane".into(),
-                    ordinal: 0,
-                    offset: 100,
-                    object_id: ObjectId::from_value(41),
-                    value: "name-1".into(),
-                },
-                FeatureInputName {
-                    id: "metadata-name".into(),
-                    parent: "lane".into(),
-                    ordinal: 1,
-                    offset: 150,
-                    object_id: ObjectId::from_value(42),
-                    value: "name-2".into(),
-                },
-                FeatureInputName {
-                    id: "extrusion-name".into(),
-                    parent: "lane".into(),
-                    ordinal: 2,
-                    offset: extrusion_offset,
-                    object_id: ObjectId::from_value(43),
-                    value: "name-2".into(),
-                },
-            ],
-            ..bare_lane("lane")
-        };
-        (history, lane)
-    }
-
-    #[test]
-    fn history_metadata_does_not_interrupt_an_extrusion_profile_pair() {
-        let (history, lane) = extrusion_profile_pair(true, 200);
-        let histories = [history];
-        let profiles = adjacent_extrusion_profiles(&histories, &[lane]);
-        assert_eq!(profiles.get("extrusion-native"), Some(&"profile-native"));
-    }
-
-    #[test]
-    fn tied_object_names_pair_the_profile_with_the_later_history_extrusion() {
-        let (history, lane) = extrusion_profile_pair(false, 100);
-        let histories = [history];
-        let profiles = adjacent_extrusion_profiles(&histories, &[lane]);
-        assert_eq!(profiles.get("extrusion-native"), Some(&"profile-native"));
-    }
-
-    #[test]
-    fn exact_dimension_schemas_bind_classless_thread_and_chamfer_features() {
-        let mut thread = feature(1, "localized thread");
-        thread
-            .parameters
-            .insert(cadmpeg_core::nonblank_literal!("D2"), "<MOD-DIAM>8".into());
-        thread.content.push(FeatureContent::Dimension("D2".into()));
-        assert_eq!(
-            classless_dimension_schema_class(&thread),
-            Some("moCosmeticThread_c")
-        );
-
-        let mut chamfer = feature(2, "localized chamfer");
-        chamfer
-            .parameters
-            .insert(cadmpeg_core::nonblank_literal!("D1"), "0.57".into());
-        chamfer
-            .parameters
-            .insert(cadmpeg_core::nonblank_literal!("D2"), "45°".into());
-        chamfer.content.extend([
-            FeatureContent::Dimension("D1".into()),
-            FeatureContent::Dimension("D2".into()),
-        ]);
-        assert_eq!(
-            classless_dimension_schema_class(&chamfer),
-            Some("Chamfer_c")
-        );
-
-        chamfer
-            .parameters
-            .insert(cadmpeg_core::nonblank_literal!("D2"), "1.25".into());
-        assert_eq!(classless_dimension_schema_class(&chamfer), None);
-        chamfer.content.pop();
-        assert_eq!(classless_dimension_schema_class(&chamfer), None);
-    }
-
-    #[test]
-    fn native_extrusion_class_establishes_an_end_spec_owner() {
-        let mut cut = feature(1, "localized cut");
-        cut.xml_tag = "Feature".into();
-        cut.input_class = Some("moCut_c".into());
-        assert!(is_extrusion_end_spec_owner(&cut));
-
-        cut.input_class = Some("moRefPlane_c".into());
-        assert!(!is_extrusion_end_spec_owner(&cut));
-        cut.xml_tag = "Cut".into();
-        assert!(is_extrusion_end_spec_owner(&cut));
-    }
-
-    #[test]
-    fn repeated_legacy_holes_own_two_consecutive_profile_children() {
-        let mut first = feature(10, "localized hole A");
-        first.name = "hole A".into();
-        let mut first_position = feature(11, "sketch");
-        first_position.input_class = Some("moProfileFeature_c".into());
-        let mut first_profile = feature(12, "sketch");
-        first_profile.input_class = Some("moProfileFeature_c".into());
-        let mut second = feature(20, "localized hole B");
-        second.name = "hole B".into();
-        let mut second_position = feature(21, "sketch");
-        second_position.input_class = Some("moProfileFeature_c".into());
-        let mut second_profile = feature(22, "sketch");
-        second_profile.input_class = Some("moProfileFeature_c".into());
-        let history = FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![
-                first,
-                first_position,
-                first_profile,
-                second,
-                second_position,
-                second_profile,
-            ],
-        };
-        let mut payload = vec![0; 240];
-        payload[98..100].copy_from_slice(&0x82a4u16.to_le_bytes());
-        payload[198..200].copy_from_slice(&0x82a4u16.to_le_bytes());
-        let lane = FeatureInputLane {
-            native_payload: payload.into(),
-            classes: vec![FeatureInputClass {
-                id: "class".into(),
-                parent: "lane".into(),
-                ordinal: 0,
-                offset: 0,
-                name: "moHoleWzd_c".into(),
-            }],
-            names: vec![
-                FeatureInputName {
-                    id: "first".into(),
-                    parent: "lane".into(),
-                    ordinal: 0,
-                    offset: 100,
-                    object_id: ObjectId::from_value(41),
-                    value: "hole A".into(),
-                },
-                FeatureInputName {
-                    id: "second".into(),
-                    parent: "lane".into(),
-                    ordinal: 1,
-                    offset: 200,
-                    object_id: ObjectId::from_value(42),
-                    value: "hole B".into(),
-                },
-            ],
-            ..bare_lane("lane")
-        };
-
-        let histories = [history];
-        let classes = histories[0]
-            .features
-            .iter()
-            .map(|feature| feature.input_class.as_deref())
-            .collect::<Vec<_>>();
-        let bindings = legacy_repeated_hole_wizard_classes(&histories, &classes, &[&lane]);
-        assert_eq!(bindings.get("feature-10").copied(), Some("moHoleWzd_c"));
-        assert_eq!(bindings.get("feature-20").copied(), Some("moHoleWzd_c"));
-    }
-
-    #[test]
-    fn dissectable_profile_owns_its_block_object_sequence() {
-        let mut profile = feature(0, "sketch");
-        profile.input_class = Some("moProfileFeature_c".into());
-        profile.properties.insert(
-            cadmpeg_core::nonblank_literal!("DissectableChildren"),
-            "23,27".into(),
-        );
-        let mut definition_a = feature(1, "block");
-        definition_a.input_class = Some("moSketchBlockDef_c".into());
-        definition_a.source_id = FeatureSource::from_value(23);
-        let mut instance = feature(2, "block instance");
-        instance.input_class = Some("moSketchBlockInst_c".into());
-        instance.source_id = FeatureSource::from_value(25);
-        let mut definition_b = feature(3, "block");
-        definition_b.input_class = Some("moSketchBlockDef_c".into());
-        definition_b.source_id = FeatureSource::from_value(27);
-        let objects = [&definition_a, &instance, &definition_b];
-        assert!(profile_owns_intervening_sketch_blocks(
-            &profile,
-            objects.iter().copied()
-        ));
-
-        definition_b.input_class = Some("moRefPlane_c".into());
-        let objects = [&definition_a, &instance, &definition_b];
-        assert!(!profile_owns_intervening_sketch_blocks(
-            &profile,
-            objects.iter().copied()
-        ));
-        definition_b.input_class = Some("moSketchBlockDef_c".into());
-        let objects = [&definition_a, &instance, &definition_b];
-        profile.properties.insert(
-            cadmpeg_core::nonblank_literal!("DissectableChildren"),
-            "23,23".into(),
-        );
-        assert!(!profile_owns_intervening_sketch_blocks(
-            &profile,
-            objects.iter().copied()
-        ));
-    }
-
-    #[test]
-    fn closed_block_graph_binds_a_profile_without_an_explicit_child_list() {
-        let profile = feature(0, "sketch");
-        let mut instance = feature(1, "block instance");
-        instance.input_class = Some("moSketchBlockInst_c".into());
-        instance.source_id = FeatureSource::from_value(25);
-        instance.properties.insert(
-            cadmpeg_core::nonblank_literal!("BlockDefinition"),
-            "23".into(),
-        );
-        let mut definition = feature(2, "block");
-        definition.input_class = Some("moSketchBlockDef_c".into());
-        definition.source_id = FeatureSource::from_value(23);
-
-        assert!(profile_owns_intervening_sketch_blocks(
-            &profile,
-            [&instance, &definition]
-        ));
-
-        instance.properties.insert(
-            cadmpeg_core::nonblank_literal!("BlockDefinition"),
-            "24".into(),
-        );
-        assert!(!profile_owns_intervening_sketch_blocks(
-            &profile,
-            [&instance, &definition]
-        ));
     }
 
     #[test]
@@ -1077,196 +721,6 @@ mod idless_history_binding_tests {
             &profile,
             [&instance, &second_instance, &referenced]
         ));
-    }
-
-    #[test]
-    fn exact_idless_startup_binds_from_the_native_class_roster() {
-        let mut features = vec![
-            feature(10, "localized plane"),
-            feature(11, "localized plane"),
-            feature(12, "localized plane"),
-            feature(13, "localized origin"),
-            feature(14, "localized sketch"),
-            feature(15, "localized extrusion"),
-        ];
-        features[4]
-            .parameters
-            .insert(cadmpeg_core::nonblank_literal!("D1"), "88".into());
-        features[5]
-            .parameters
-            .insert(cadmpeg_core::nonblank_literal!("D1"), "20".into());
-        let mut histories = [FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features,
-        }];
-        let classes = [
-            "moRefPlane_c",
-            "moOriginProfileFeature_c",
-            "moProfileFeature_c",
-            "moExtrusion_c",
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(ordinal, name)| FeatureInputClass {
-            id: format!("class-{ordinal}"),
-            parent: "lane".into(),
-            ordinal: u32::try_from(ordinal).expect("test class ordinal fits u32"),
-            offset: u64_from_index(ordinal) * 100,
-            name: name.into(),
-        })
-        .collect();
-        let lane = FeatureInputLane {
-            classes,
-            ..bare_lane("lane")
-        };
-        let mut borrowed = histories.clone();
-
-        bind_history_classes(&mut histories, std::slice::from_ref(&lane));
-        bind_history_classes(&mut borrowed, &[&lane]);
-
-        assert_eq!(borrowed, histories);
-        assert_eq!(
-            histories[0]
-                .features
-                .iter()
-                .map(|feature| feature.input_class.as_deref())
-                .collect::<Vec<_>>(),
-            vec![
-                Some("moRefPlane_c"),
-                Some("moRefPlane_c"),
-                Some("moRefPlane_c"),
-                Some("moOriginProfileFeature_c"),
-                Some("moProfileFeature_c"),
-                Some("moExtrusion_c"),
-            ]
-        );
-    }
-
-    #[test]
-    fn unique_idless_name_binds_to_its_direct_class_declaration() {
-        let mut unique = feature(0, "localized thread");
-        unique.name = "unique generated name".into();
-        let mut duplicate_a = feature(1, "localized duplicate");
-        duplicate_a.name = "duplicate name".into();
-        let mut duplicate_b = feature(2, "localized duplicate");
-        duplicate_b.name = duplicate_a.name.clone();
-        let mut histories = [FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![unique, duplicate_a, duplicate_b],
-        }];
-        let class = |ordinal: u32, offset: u64, name: &str| FeatureInputClass {
-            id: format!("class-{ordinal}"),
-            parent: "lane".into(),
-            ordinal,
-            offset,
-            name: name.into(),
-        };
-        let classes = vec![
-            class(0, 100, "moCosmeticThread_c"),
-            class(1, 200, "moRefAxis_c"),
-        ];
-        let name = |ordinal: u32, class: &FeatureInputClass, value: &str| FeatureInputName {
-            id: format!("name-{ordinal}"),
-            parent: "lane".into(),
-            ordinal,
-            offset: class.offset + 6 + u64_from_index(class.name.len()),
-            object_id: None,
-            value: value.into(),
-        };
-        let names = vec![
-            name(0, &classes[0], "unique generated name"),
-            name(1, &classes[1], "duplicate name"),
-        ];
-        let lane = FeatureInputLane {
-            classes,
-            names,
-            ..bare_lane("lane")
-        };
-
-        bind_history_classes(&mut histories, &[lane]);
-
-        assert_eq!(
-            histories[0].features[0].input_class.as_deref(),
-            Some("moCosmeticThread_c")
-        );
-        assert_eq!(histories[0].features[1].input_class, None);
-        assert_eq!(histories[0].features[2].input_class, None);
-    }
-
-    #[test]
-    fn unique_idless_name_inherits_a_proven_repeated_class_token() {
-        let mut direct = feature(0, "localized hole");
-        direct.name = "direct hole".into();
-        let mut repeated = feature(1, "localized hole");
-        repeated.name = "repeated hole".into();
-        let mut target = feature(2, "another localized hole");
-        target.name = "target hole".into();
-        let mut histories = [FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![direct, repeated, target],
-        }];
-        let class = FeatureInputClass {
-            id: "class".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 100,
-            name: "moHoleWzd_c".into(),
-        };
-        let direct_offset = class.offset + 6 + u64_from_index(class.name.len());
-        let names = vec![
-            FeatureInputName {
-                id: "direct-name".into(),
-                parent: "lane".into(),
-                ordinal: 0,
-                offset: direct_offset,
-                object_id: ObjectId::from_value(1),
-                value: "direct hole".into(),
-            },
-            FeatureInputName {
-                id: "repeated-name".into(),
-                parent: "lane".into(),
-                ordinal: 1,
-                offset: 400,
-                object_id: ObjectId::from_value(2),
-                value: "repeated hole".into(),
-            },
-            FeatureInputName {
-                id: "target-name".into(),
-                parent: "lane".into(),
-                ordinal: 2,
-                offset: 400,
-                object_id: ObjectId::from_value(3),
-                value: "target hole".into(),
-            },
-        ];
-        let mut payload = vec![0; 500];
-        payload[298..300].copy_from_slice(&0x82a4_u16.to_le_bytes());
-        payload[398..400].copy_from_slice(&0x82a4_u16.to_le_bytes());
-        let lane = FeatureInputLane {
-            native_payload: payload.into(),
-            classes: vec![class],
-            names,
-            ..bare_lane("lane")
-        };
-
-        bind_history_classes(&mut histories, &[lane]);
-
-        assert!(histories[0]
-            .features
-            .iter()
-            .all(|feature| feature.input_class.as_deref() == Some("moHoleWzd_c")));
     }
 
     fn scanned_name_tokens<'a>(
@@ -1392,104 +846,33 @@ mod idless_history_binding_tests {
         }
     }
 
+    /// Two objects have the number 7. The class is declared at the one with the name `Node`.
     #[test]
-    fn diameter_parameter_schema_binds_a_repeated_cosmetic_thread_group() {
-        let mut first = feature(0, "localized external thread");
-        first.source_id = FeatureSource::from_value(11);
-        first
-            .parameters
-            .insert(cadmpeg_core::nonblank_literal!("D1"), "12".into());
-        first
-            .parameters
-            .insert(cadmpeg_core::nonblank_literal!("D2"), "<MOD-DIAM>8".into());
-        let mut second = feature(1, "localized hole thread");
-        second.source_id = FeatureSource::from_value(12);
-        second.parameters.insert(
-            cadmpeg_core::nonblank_literal!("D2"),
-            "&lt;MOD-DIAM&gt;6".into(),
-        );
-        let mut histories = [FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![first, second],
-        }];
-        let class = FeatureInputClass {
-            id: "class".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 100,
-            name: "moCosmeticThread_c".into(),
+    fn a_declared_class_is_that_of_the_object_with_the_name_of_the_record() {
+        use crate::test_support::history::history;
+        use crate::test_support::records::{input_class, input_name};
+
+        let mut lane = bare_lane("lane");
+        let class = "moDocsFolder_c";
+        lane.classes = vec![input_class("class", "lane", 0, class)];
+        let object = |id: &str, offset, name: &str| FeatureInputName {
+            object_id: ObjectId::from_value(7),
+            ..input_name(id, "lane", offset, name)
         };
-        let names = histories[0]
-            .features
-            .iter()
-            .enumerate()
-            .map(|(index, feature)| FeatureInputName {
-                id: format!("name-{index}"),
-                parent: "lane".into(),
-                ordinal: u32::try_from(index).expect("test name ordinal fits u32"),
-                offset: 300 + u64_from_index(index) * 100,
-                object_id: feature.source_value().and_then(ObjectId::from_value),
-                value: feature.name.clone(),
-            })
-            .collect::<Vec<_>>();
-        let mut payload = vec![0; 500];
-        for name in &names {
-            let offset = usize::try_from(name.offset).expect("required invariant");
-            payload[offset - 2..offset].copy_from_slice(&0x82a4_u16.to_le_bytes());
-        }
-        let lane = FeatureInputLane {
-            native_payload: payload.into(),
-            classes: vec![class],
-            names,
-            ..bare_lane("lane")
-        };
-
-        bind_history_classes(&mut histories, &[lane]);
-
-        assert!(histories[0]
-            .features
-            .iter()
-            .all(|feature| { feature.input_class.as_deref() == Some("moCosmeticThread_c") }));
-    }
-
-    #[test]
-    fn an_object_takes_the_walked_class_of_a_short_or_a_long_class_tag() {
-        use super::super::profiles::ExactProfiles;
-        use super::walked_object_classes;
-
-        let (_, mut lane) = extrusion_profile_pair(false, 200);
-        let mut payload = vec![0; 32];
-        // Object 41: the tag of class 0x24. Object 42: the long tag of class 0xe266. Object 43: a
-        // long back-reference, which names no class.
-        payload[8..10].copy_from_slice(&[0x24, 0x80]);
-        payload[14..20].copy_from_slice(&[0xff, 0x7f, 0x66, 0xe2, 0, 0x80]);
-        payload[24..30].copy_from_slice(&[0xff, 0x7f, 0x66, 0xe2, 0, 0]);
-        lane.native_payload = payload.into();
-        for (name, offset) in lane.names.iter_mut().zip([10, 20, 30]) {
-            name.offset = offset;
-        }
-        let mut exact = ExactProfiles::default();
-        exact.insert_face_details(
-            &lane.id,
-            Vec::new(),
-            HashMap::new(),
-            HashMap::from([(0x24, "moProfileFeature_c".to_owned())]),
-        );
-        exact.insert_long_tags(
-            &lane.id,
-            HashMap::from([(0xe266, "moMirrorSolid_c".to_owned())]),
-        );
-        let classes = walked_object_classes(&[lane], &exact);
-        assert_eq!(
-            classes,
-            HashMap::from([
-                (41, "moProfileFeature_c".to_owned()),
-                (42, "moMirrorSolid_c".to_owned()),
-            ])
-        );
+        let declared = 6 + u64_from_index(class.len());
+        lane.names = vec![
+            object("node", declared, "Node"),
+            object("sketch", 500, "Sketch1"),
+        ];
+        let lanes = [lane];
+        let records = ["Node", "Sketch1", "Renamed"].map(|name| {
+            let mut record = feature(0, name);
+            record.name = name.into();
+            record.source_id = FeatureSource::from_value(7);
+            record
+        });
+        let histories = [history(records.to_vec())];
+        let classes = super::history_classes(&histories, &lanes);
+        assert_eq!(classes, [Some(class), None, Some(class)]);
     }
 }

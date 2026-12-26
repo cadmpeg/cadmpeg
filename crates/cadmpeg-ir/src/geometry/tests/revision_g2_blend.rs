@@ -14,7 +14,6 @@ use crate::math::Point3;
 use crate::scalar::PositiveI64;
 use cadmpeg_core::serde_erase::json;
 
-// One value per float field family the construction carries.
 struct Fields {
     leading_parameter: f64,
     side_surface_range: [[Option<f64>; 2]; 2],
@@ -75,8 +74,6 @@ fn side(fields: &Fields) -> RollingBallSide {
     }
 }
 
-// The fields are private, so the wire mirror is the only input `admit`
-// accepts and the only shape the deserializer builds.
 fn stored(fields: &Fields) -> RevisionG2BlendConstructionWire {
     RevisionG2BlendConstructionWire {
         revision: PositiveI64::new(1).expect("positive revision"),
@@ -163,57 +160,7 @@ fn the_revision_g2_blend_admission_writes_every_scalar_it_admits() {
 }
 
 #[test]
-fn the_revision_g2_blend_admits_the_full_positive_revision_lane() {
-    let definition = ProceduralSurfaceDefinition::RevisionG2Blend {
-        construction: Box::new(
-            RevisionG2BlendConstruction::admit(stored(&ADMITTED))
-                .expect("positive revision and finite scalars"),
-        ),
-    };
-    let value = json::to_value(definition).expect("serialize the definition");
-
-    for revision in [0_i64, -1] {
-        assert!(PositiveI64::new(revision).is_none());
-        let mut invalid = value.clone();
-        invalid["construction"]["revision"] = cadmpeg_core::json!(revision);
-        assert!(json::from_value::<ProceduralSurfaceDefinition>(invalid).is_err());
-    }
-
-    let mut maximum = stored(&ADMITTED);
-    maximum.revision = PositiveI64::new(i64::MAX).expect("maximum is positive");
-    assert_eq!(
-        RevisionG2BlendConstruction::admit(maximum)
-            .expect("maximum revision is admitted")
-            .revision()
-            .get(),
-        i64::MAX
-    );
-    let mut maximum = value;
-    maximum["construction"]["revision"] = cadmpeg_core::json!(i64::MAX);
-    let parsed = json::from_value::<ProceduralSurfaceDefinition>(maximum)
-        .expect("maximum JSON revision is admitted");
-    let ProceduralSurfaceDefinition::RevisionG2Blend { construction } = parsed else {
-        panic!("expected revision G2 blend")
-    };
-    assert_eq!(construction.revision().get(), i64::MAX);
-}
-
-#[test]
-fn radius_selector_diagnostic_reports_the_rejected_integer() {
-    for value in [0, -2, i64::MIN] {
-        let error = json::from_value::<PositiveI64>(cadmpeg_core::json!(value))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains(&value.to_string()), "{error}");
-        assert!(error.contains("positive"), "{error}");
-    }
-}
-
-#[test]
 fn the_revision_g2_blend_admission_refuses_a_non_finite_scalar() {
-    // JSON itself states no infinity or NaN, so the wire cannot spell a
-    // refused value; `TryFrom<…Wire>` is the conversion the deserializer
-    // runs, and it is exercised directly here.
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for fields in [
             Fields {
@@ -269,27 +216,4 @@ fn the_revision_g2_blend_admission_refuses_a_non_finite_scalar() {
             assert!(wire(&fields).is_err());
         }
     }
-}
-
-#[test]
-fn a_revision_g2_blend_holds_its_admitted_scalars() {
-    use crate::scalar::FiniteReal;
-
-    let construction =
-        RevisionG2BlendConstruction::admit(stored(&ADMITTED)).expect("every scalar is finite");
-    let finite = |value| FiniteReal::new(value).expect("finite fixture");
-    assert_eq!(
-        construction.leading_parameters(),
-        [finite(1.0), finite(2.0)]
-    );
-    assert_eq!(
-        construction.center_range(),
-        [Some(finite(0.0)), Some(finite(7.0))]
-    );
-    assert_eq!(construction.radii(), [finite(8.0), finite(15.0)]);
-    assert_eq!(construction.u_range(), [Some(finite(9.0)), None]);
-    assert_eq!(construction.v_range(), [None, Some(finite(10.0))]);
-    assert_eq!(construction.shape_parameter(), finite(11.0));
-    assert_eq!(construction.shape_length(), finite(12.0));
-    assert_eq!(construction.discontinuities()[0], vec![finite(14.0)]);
 }

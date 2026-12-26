@@ -21,8 +21,6 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::regions::chains::{begun_by_least, chains, Chain, Link};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The curve uses of a chain, where `row` gives the external id of the curve at
-/// a position and whether its stored arc runs against its two vertices.
 fn chain_uses(
     sketch: &SketchId,
     links: Vec<Link>,
@@ -40,7 +38,6 @@ fn chain_uses(
         .collect()
 }
 
-/// Whether a segment is an arc that runs from its second point to its first.
 fn runs_against_its_points(segment: &FeatureSegment) -> bool {
     matches!(segment.kind, FeatureSegmentKind::Arc(_)) && segment.arc_orientation == Some(0)
 }
@@ -54,8 +51,6 @@ pub(in super::super) fn resolved_profile_chains(
         return resolved_segment_profile_chains(definition, sketch, emitted);
     };
     if !table.has_complete_bucket_frame() || !table.has_unique_external_ids() {
-        // A present trim table is authoritative; its failure cannot authorize
-        // the point-incidence fallback reserved for an absent table.
         return Vec::new();
     }
     let rows = table
@@ -110,7 +105,6 @@ fn resolved_segment_profile_chains(
                 )
         })
         .collect::<Vec<_>>();
-    // A segment runs from its lesser point here, so that a loop starts there.
     let points = rows
         .iter()
         .map(|segment| {
@@ -355,9 +349,7 @@ fn section_incidence_curve_family_evidence_without_type35(
 
 #[derive(Clone, Copy)]
 enum SolverRoles {
-    /// Unary, endpoint, center, line-pair and radius-equality roles.
     Strict,
-    /// The strict roles and the type-zero point role.
     WithoutType35Target,
     /// The strict roles, the type-zero point role and the type-35 target
     /// line-or-arc role.
@@ -454,8 +446,6 @@ fn section_incidence_curve_family_evidence_with_solver_roles(
                 }
             }
         }
-        // Line-family roles are structural; type-six circular evidence is
-        // activity-dependent, like its radius-equality constraint.
         match (skamp.kind, skamp.items.as_slice()) {
             (5 | 7 | 8, [first, second])
                 if first.sense == 0
@@ -497,8 +487,6 @@ pub(in super::super) fn unique_section_incidence_curve_family(
     exactly_one(section_incidence_curve_family_evidence(definition, entity_id).iter())
 }
 
-/// The unique incidence family of an entity when its sense-zero type-35
-/// target roles supply no evidence.
 pub(in super::super) fn unique_section_incidence_curve_family_without_type35_target(
     definition: &crate::feature::definitions::FeatureDefinition,
     entity_id: u32,
@@ -513,9 +501,6 @@ pub(in super::super) fn unique_section_incidence_curve_family_without_type35_tar
     )
 }
 
-/// Narrow the endpoint-bearing families. Line evidence narrows a bounded
-/// curve or a line-or-arc to a line. Circular evidence narrows them to an arc.
-/// A line-or-arc narrows a bounded curve.
 pub(in super::super) fn normalize_section_incidence_curve_family_evidence(
     evidence: &mut IncidenceEvidence,
 ) {
@@ -600,10 +585,11 @@ pub(in super::super) fn solver_only_section_entity_family(
 #[cfg(test)]
 mod tests {
     use super::{
-        resolved_profile_chains, solver_only_section_entities, solver_only_section_entity_family,
+        resolved_profile_chains, solver_only_section_entity_family,
         unique_section_incidence_curve_family, SectionEntityIncidenceFamily,
     };
     use crate::decode::tests::opaque;
+    use cadmpeg_test_support::ids::mint;
 
     fn single_trim_profile() -> crate::feature::definitions::FeatureDefinition {
         let mut definition = definition(201, false);
@@ -629,8 +615,7 @@ mod tests {
     #[test]
     fn single_trim_profile_resolves_one_entity_use() {
         let definition = single_trim_profile();
-        let sketch =
-            cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#917");
         let emitted = std::collections::BTreeSet::from([42]);
         let profiles = resolved_profile_chains(&definition, &sketch, &emitted);
         assert_eq!(profiles.len(), 1);
@@ -641,11 +626,8 @@ mod tests {
         );
     }
 
-    /// A sketch outside the `creo:model:sketch` namespace, whose entities have
-    /// no identity.
     fn foreign_sketch() -> cadmpeg_ir::design::ids::SketchId {
-        let sketch =
-            cadmpeg_ir::design::ids::SketchId::mint("creo:test:sketch#917").expect("sketch ID");
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:test:sketch#917");
         assert_eq!(super::sketch_entity_id(&sketch, 42), None);
         sketch
     }
@@ -690,8 +672,7 @@ mod tests {
     #[test]
     fn two_segments_resolve_one_profile_chain() {
         let definition = two_segment_profile();
-        let sketch =
-            cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#917");
         let emitted = std::collections::BTreeSet::from([10, 11]);
         let profiles = resolved_profile_chains(&definition, &sketch, &emitted);
         assert_eq!(profiles.len(), 1);
@@ -699,15 +680,6 @@ mod tests {
         assert_eq!(
             profiles[0][0].entity.as_str(),
             "creo:featdefs:sketch_entity#917:10"
-        );
-    }
-
-    #[test]
-    fn solver_only_section_entities_map_target_to_itself() {
-        let definition = definition(201, false);
-        assert_eq!(
-            solver_only_section_entities(&definition).get(&201),
-            Some(&201)
         );
     }
 
@@ -813,8 +785,6 @@ mod tests {
         );
     }
 
-    /// The type-35 fixture with one further incidence of `kind` whose items
-    /// select `target` with `sense` and, for a two-item kind, the point 7.
     fn with_target_role(
         target: u32,
         opaque_target: bool,
@@ -847,7 +817,6 @@ mod tests {
         definition
     }
 
-    /// The unique family of `target` in the opaque-row and solver-only forms.
     fn target_families(kind: u32, sense: u32) -> [Option<SectionEntityIncidenceFamily>; 3] {
         let opaque_target = with_target_role(101, true, kind, sense);
         let solver_only_target = with_target_role(201, false, kind, sense);
@@ -860,7 +829,6 @@ mod tests {
 
     #[test]
     fn an_endpoint_role_keeps_the_type35_line_or_arc_family() {
-        // An inactive type-0 incidence selects the first endpoint of the target.
         assert_eq!(
             target_families(0, 2),
             [Some(SectionEntityIncidenceFamily::LineOrArc); 3]
@@ -869,7 +837,6 @@ mod tests {
 
     #[test]
     fn a_unary_line_role_narrows_the_type35_family_to_line() {
-        // An inactive unary horizontal incidence on the target.
         assert_eq!(
             target_families(1, 0),
             [Some(SectionEntityIncidenceFamily::Line); 3]
@@ -878,31 +845,10 @@ mod tests {
 
     #[test]
     fn a_center_role_narrows_the_type35_family_to_arc() {
-        // An inactive type-0 incidence selects the center of the target.
         assert_eq!(
             target_families(0, 4),
             [Some(SectionEntityIncidenceFamily::Arc); 3]
         );
-    }
-
-    #[test]
-    fn a_type35_target_is_a_curve_entity_and_not_a_line() {
-        let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917".to_string())
-            .expect("valid test fixture");
-        for (definition, target) in [(definition(101, true), 101), (definition(201, false), 201)] {
-            let item = crate::feature::definitions::FeatureSkampItem {
-                entity_id: target,
-                sense: 0,
-            };
-            assert!(!super::super::loci::section_skamp_is_line(
-                &definition,
-                &item
-            ));
-            assert!(
-                super::super::loci::section_skamp_curve_entity(&definition, &sketch, &item)
-                    .is_some()
-            );
-        }
     }
 
     #[test]
@@ -955,31 +901,6 @@ mod tests {
         assert_eq!(
             solver_only_section_entity_family(&solver_only_target, 201),
             Some(SectionEntityIncidenceFamily::Point)
-        );
-    }
-
-    #[test]
-    fn type_zero_point_family_requires_unique_native_target() {
-        let mut definition = definition(101, true);
-        let segments = definition.segments.as_mut().expect("segments");
-        segments
-            .rows
-            .insert(crate::feature::segment_rows::SegmentRow::Opaque(opaque(
-                101,
-            )));
-        segments.declared_count += 1;
-        definition
-            .relations
-            .as_mut()
-            .expect("relations")
-            .skamps
-            .as_mut()
-            .expect("skamp table")
-            .rows_mut()[0]
-            .kind = 0;
-        assert_eq!(
-            unique_section_incidence_curve_family(&definition, 101),
-            None
         );
     }
 

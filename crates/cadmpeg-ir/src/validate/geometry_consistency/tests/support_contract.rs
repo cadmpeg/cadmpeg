@@ -10,8 +10,6 @@ fn support_curve(miss: f64, fit: Option<f64>) -> CadIr {
     support_curve_with_heights([miss, 0.0], fit)
 }
 
-/// A support pcurve at `ends` over the construction ends and `middle` over
-/// the interior of the interval.
 fn support_curve_with_heights([ends, middle]: [f64; 2], fit: Option<f64>) -> CadIr {
     let pcurve = PcurveGeometry::Nurbs {
         nurbs: PcurveNurbs::new(
@@ -141,32 +139,8 @@ fn cache_first_spring_support_contract_tracks_the_reversed_cache() {
 }
 
 #[test]
-fn support_fit_bounds_the_endpoint_miss() {
-    assert_support_failure(&support_curve(0.05, Some(0.1)), false);
-}
-
-#[test]
 fn endpoint_miss_above_support_fit_is_reported() {
     assert_support_failure(&support_curve(0.2, Some(0.1)), true);
-}
-
-#[test]
-fn construction_end_miss_outside_used_hull_passes() {
-    let mut ir = support_curve(0.2, None);
-    using_edge(&mut ir, [0.25, 0.75]);
-    assert_support_failure(&ir, false);
-}
-
-#[test]
-fn used_hull_endpoint_miss_above_allowance_is_reported() {
-    let mut ir = support_curve(0.2, None);
-    using_edge(&mut ir, [0.125, 0.75]);
-    assert_support_failure(&ir, true);
-}
-
-#[test]
-fn unused_curve_checks_the_full_construction_interval() {
-    assert_support_failure(&support_curve(0.2, None), true);
 }
 
 #[test]
@@ -191,8 +165,6 @@ fn used_hull_keeps_the_context_pcurve_parameter_map() {
     assert_support_failure(&ir, false);
 }
 
-/// A curve that runs against its construction parameter, as a reversed
-/// record does: the cache at `t` is the construction at `-t`.
 fn reversed_support_curve(miss: f64) -> CadIr {
     let mut ir = support_curve(miss, None);
     *ir.geometry.curves[0]

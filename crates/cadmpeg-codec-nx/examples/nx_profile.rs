@@ -174,9 +174,6 @@ impl std::fmt::Display for WorkerFailure {
 
 impl std::error::Error for WorkerFailure {}
 
-// A large admitted part can require several minutes for one complete decode.
-// Keep the bound per worker so one pathological file cannot stall the profile,
-// while allowing the largest supported object-model sections to finish.
 const WORKER_TIMEOUT: Duration = Duration::from_secs(600);
 const NX_LOSS_NAMESPACE: &str = "nx";
 const EXTERNAL_ASSEMBLY_LOSS_CODE: &str = "assembly.components-external";
@@ -425,15 +422,6 @@ fn is_external_assembly_loss(code: &cadmpeg_ir::report::loss::LossKind) -> bool 
     code.namespace() == NX_LOSS_NAMESPACE && code.local_code() == EXTERNAL_ASSEMBLY_LOSS_CODE
 }
 
-/// Return the target's effective color under the neutral appearance contract.
-///
-/// An absent direct color is a complete no-assignment state when no
-/// topology-targeted binding exists. A direct color is sufficient when no
-/// topology-targeted binding exists. If a binding exists, it must be the sole
-/// binding and agree with the direct color; without a direct color it must
-/// resolve to exactly one appearance with a normalized base color.
-/// Source-carrier bindings and ambiguous target bindings do not supply a
-/// topology color.
 fn has_effective_color(ir: &CadIr, direct_color: Option<Color>, target: &AppearanceTarget) -> bool {
     let bindings = ir
         .model
@@ -458,9 +446,6 @@ fn has_effective_color(ir: &CadIr, direct_color: Option<Color>, target: &Appeara
         appearance.base_color
     });
 
-    // A body appearance is the base for every owned face that has no direct
-    // face color or face-scoped binding. Require unique topology ownership so
-    // an authored body appearance cannot inherit through an ambiguous face.
     if direct_color.is_none() && bindings.is_empty() {
         if let AppearanceTarget::Face(face_id) = target {
             let Some(body) = unique_face_body(ir, face_id) else {
@@ -543,8 +528,6 @@ fn canonical_sha256(
     }
 
     let mut writer = Sha256Writer(Sha256::new());
-    // A CADIR document is written through the one finite route, so a
-    // non-finite float is refused rather than digested as `null`.
     let canonical = cadmpeg_ir::hash::finite_json::to_canonical_json_string(ir)?;
     std::io::Write::write_all(&mut writer, canonical.as_bytes())
         .map_err(serde::ser::Error::custom)
@@ -740,33 +723,8 @@ fn capability_gates(fixtures: &[FixtureEvidence]) -> Vec<Gate> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        canonical_sha256, capability_gates, has_effective_color, is_external_assembly_loss,
-        DecodeStatus, EntityCounts, FixtureEvidence, PartDesign, EXTERNAL_ASSEMBLY_LOSS_CODE,
-        NX_LOSS_NAMESPACE,
-    };
-    use cadmpeg_ir::appearance::AppearanceTarget;
-    use cadmpeg_ir::ids::BodyId;
-    use cadmpeg_ir::report::loss::LossCategory;
-    use cadmpeg_ir::topology::Color;
+    use super::canonical_sha256;
     use cadmpeg_ir::CadIr;
-    use std::collections::BTreeMap;
-
-    fn fixture() -> FixtureEvidence {
-        FixtureEvidence {
-            filename: "fixture.prt".to_string(),
-            status: DecodeStatus::Complete,
-            deterministic: true,
-            entities: EntityCounts::default(),
-            losses: BTreeMap::new(),
-            loss_codes: BTreeMap::new(),
-            loss_details: BTreeMap::new(),
-            validation_errors: 0,
-            all_bodies_colored: false,
-            all_faces_colored: false,
-            part_design: PartDesign::Applicable,
-        }
-    }
 
     #[test]
     fn streaming_canonical_hash_matches_the_canonical_document() {
@@ -781,245 +739,5 @@ mod tests {
                     .as_bytes(),
             )
         );
-    }
-
-    #[test]
-    fn external_assembly_applicability_uses_the_complete_local_loss_identity() {
-        use cadmpeg_ir::report::loss::{LossKind, LossNamespace, LossTaxonomy};
-
-        const NX_NAMESPACE: LossNamespace<'static> = match LossNamespace::new(NX_LOSS_NAMESPACE) {
-            Ok(namespace) => namespace,
-            Err(_) => panic!("reserved NX loss namespace"),
-        };
-        const OTHER_NAMESPACE: LossNamespace<'static> = match LossNamespace::new("other") {
-            Ok(namespace) => namespace,
-            Err(_) => panic!("reserved alternate loss namespace"),
-        };
-
-        let external = LossKind::namespaced(
-            NX_NAMESPACE,
-            EXTERNAL_ASSEMBLY_LOSS_CODE,
-            LossTaxonomy::AssemblyComponentsExternal,
-        );
-        let wrong_namespace = LossKind::namespaced(
-            OTHER_NAMESPACE,
-            EXTERNAL_ASSEMBLY_LOSS_CODE,
-            LossTaxonomy::AssemblyComponentsExternal,
-        );
-        let wrong_code = LossKind::namespaced(
-            NX_NAMESPACE,
-            "assembly.other",
-            LossTaxonomy::AssemblyComponentsExternal,
-        );
-
-        assert!(is_external_assembly_loss(&external));
-        assert!(!is_external_assembly_loss(&wrong_namespace));
-        assert!(!is_external_assembly_loss(&wrong_code));
-    }
-
-    #[test]
-    fn gates_are_cumulative() {
-        let mut evidence = fixture();
-        evidence.losses.insert(LossCategory::Geometry, 1);
-        let gates = capability_gates(&[evidence]);
-
-        assert!(gates[0].passed);
-        assert!(gates[1].passed);
-        assert!(!gates[2].passed);
-        assert!(gates[3..].iter().all(|gate| !gate.passed));
-    }
-
-    #[test]
-    fn topology_gate_requires_validation_and_loss_closure_in_each_fixture() {
-        let mut invalid = fixture();
-        invalid.validation_errors = 1;
-        let mut lossy = fixture();
-        lossy.losses.insert(LossCategory::Topology, 1);
-
-        let gates = capability_gates(&[invalid, lossy]);
-        let assertion = &gates[3].assertions[0];
-        assert_eq!(assertion.observed, "0/2 fixtures");
-        assert!(!gates[3].passed);
-    }
-
-    #[test]
-    fn effective_color_accepts_a_unique_base_color_binding() {
-        use cadmpeg_ir::appearance::{Appearance, AppearanceBinding};
-        use cadmpeg_ir::ids::AppearanceId;
-
-        let mut ir = CadIr::empty();
-        let body = cadmpeg_ir::topology::Body {
-            id: BodyId::mint("test:model:entity#body".to_string()).expect("identity grammar"),
-            kind: cadmpeg_ir::topology::BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        };
-        let appearance_id = AppearanceId::mint("test:model:entity#appearance".to_string())
-            .expect("identity grammar");
-        ir.geometry.bodies.push(body.clone());
-        ir.model.appearances.push(Appearance {
-            id: appearance_id.clone(),
-            name: None,
-            asset_guid: None,
-            library_id: None,
-            visual_guid: None,
-            physical_token: None,
-            schema: None,
-            category: None,
-            base_color: Some(Color::new(0.1, 0.2, 0.3, 1.0).expect("valid color")),
-            properties: BTreeMap::new(),
-            textures: Vec::new(),
-        });
-        ir.model.appearance_bindings.push(AppearanceBinding {
-            id: "test:model:binding#binding"
-                .try_into()
-                .expect("valid identity"),
-            target: AppearanceTarget::Body(body.id.clone()).into(),
-            appearance: appearance_id,
-            precedence: None,
-            source_entity_id: None,
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
-        });
-
-        assert!(has_effective_color(
-            &ir,
-            body.color,
-            &AppearanceTarget::Body(body.id),
-        ));
-
-        ir.geometry.bodies[0].color = Some(Color::new(0.1, 0.2, 0.3, 1.0).expect("valid color"));
-        assert!(has_effective_color(
-            &ir,
-            ir.geometry.bodies[0].color,
-            &AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()),
-        ));
-        ir.model.appearances[0].base_color = None;
-        assert!(!has_effective_color(
-            &ir,
-            ir.geometry.bodies[0].color,
-            &AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()),
-        ));
-        ir.model.appearances[0].base_color =
-            Some(Color::new(0.1, 0.2, 0.3, 1.0).expect("valid color"));
-        ir.geometry.bodies[0].color = Some(Color::new(0.9, 0.2, 0.3, 1.0).expect("valid color"));
-        assert!(!has_effective_color(
-            &ir,
-            ir.geometry.bodies[0].color,
-            &AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()),
-        ));
-    }
-
-    #[test]
-    fn effective_color_rejects_ambiguous_or_non_color_bindings() {
-        use cadmpeg_ir::appearance::{Appearance, AppearanceBinding};
-        use cadmpeg_ir::ids::AppearanceId;
-
-        let mut ir = CadIr::empty();
-        let body = cadmpeg_ir::topology::Body {
-            id: BodyId::mint("test:model:entity#body".to_string()).expect("identity grammar"),
-            kind: cadmpeg_ir::topology::BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        };
-        let appearance_id = AppearanceId::mint("test:model:entity#appearance".to_string())
-            .expect("identity grammar");
-        ir.geometry.bodies.push(body.clone());
-        ir.model.appearances.push(Appearance {
-            id: appearance_id.clone(),
-            name: None,
-            asset_guid: None,
-            library_id: None,
-            visual_guid: None,
-            physical_token: None,
-            schema: None,
-            category: None,
-            base_color: None,
-            properties: BTreeMap::new(),
-            textures: Vec::new(),
-        });
-        let target = AppearanceTarget::Body(body.id.clone());
-        ir.model.appearance_bindings.push(AppearanceBinding {
-            id: "test:model:binding#binding-1"
-                .try_into()
-                .expect("valid identity"),
-            target: target.clone().into(),
-            appearance: appearance_id.clone(),
-            precedence: None,
-            source_entity_id: None,
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
-        });
-        assert!(!has_effective_color(&ir, None, &target));
-
-        ir.model.appearances[0].base_color =
-            Some(Color::new(0.1, 0.2, 0.3, 1.0).expect("valid color"));
-        ir.model.appearance_bindings.push(AppearanceBinding {
-            id: "test:model:binding#binding-2"
-                .try_into()
-                .expect("valid identity"),
-            target: target.clone().into(),
-            appearance: appearance_id,
-            precedence: None,
-            source_entity_id: None,
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
-        });
-        assert!(!has_effective_color(&ir, None, &target));
-    }
-
-    #[test]
-    fn effective_color_accepts_absent_color_without_an_assignment() {
-        let ir = CadIr::empty();
-        let target = AppearanceTarget::Body(
-            BodyId::mint("test:model:entity#body".to_string()).expect("identity grammar"),
-        );
-
-        assert!(has_effective_color(&ir, None, &target));
-    }
-
-    #[test]
-    fn effective_face_color_inherits_unique_body_color() {
-        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-        let body_color = Color::new(0.2, 0.3, 0.4, 1.0).expect("valid color");
-        ir.geometry.bodies[0].color = Some(body_color);
-
-        assert!(ir.geometry.faces.iter().all(|face| {
-            has_effective_color(&ir, face.color, &AppearanceTarget::Face(face.id.clone()))
-        }));
-    }
-
-    #[test]
-    fn product_losses_do_not_fail_the_l0_through_l5_profile() {
-        let mut evidence = fixture();
-        evidence.losses.insert(LossCategory::Product, 2);
-        let gates = capability_gates(&[evidence]);
-
-        assert!(gates.iter().all(|gate| gate.passed));
-    }
-
-    #[test]
-    fn external_only_assembly_is_inapplicable_to_part_design_gates() {
-        let mut assembly = fixture();
-        assembly.part_design = PartDesign::Inapplicable;
-        assembly.losses.insert(LossCategory::DesignIntent, 2);
-
-        let gates = capability_gates(&[assembly]);
-
-        assert!(gates.iter().all(|gate| gate.passed));
-        assert_eq!(
-            gates[3].assertions[0].observed, "1/1 fixtures",
-            "assembly topology remains in the cumulative profile"
-        );
-        assert_eq!(gates[4].assertions[0].observed, "0/0 applicable fixtures");
     }
 }

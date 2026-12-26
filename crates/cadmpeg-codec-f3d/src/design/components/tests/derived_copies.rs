@@ -10,13 +10,15 @@ fn derived_scope(
     record: u32,
     construction: DesignDerivedInstanceConstruction,
 ) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
-        crate::records::feature::scope::DesignFeatureKind::DerivedInstance,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DerivedInstance,
         record,
-    );
-    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-        scope.payload_mut()
+    )
+    .unwrap();
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::DerivedInstance(
+        slot,
+    ) = scope.payload_mut()
     {
         *slot = Some(construction);
     }
