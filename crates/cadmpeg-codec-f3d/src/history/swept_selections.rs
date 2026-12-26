@@ -325,6 +325,9 @@ impl OperandSources<'_> {
             ProfileRef::SpatialSketchEntities { entities, .. } => Some(
                 DesignSelectedProfile::SpatialEntities(entities.iter().cloned().collect()),
             ),
+            ProfileRef::SpatialSketchPieces { pieces, .. } => Some(
+                DesignSelectedProfile::SpatialPieces(pieces.as_slice().to_vec()),
+            ),
             ProfileRef::SpatialSketchSelection { sketch, .. } => {
                 Some(DesignSelectedProfile::WithinSpatialSketch(sketch.clone()))
             }
@@ -379,14 +382,20 @@ impl OperandSources<'_> {
     }
 }
 
-/// The boundary curves of the profiles of a spatial Sketch that `profile`
-/// selects, profile by profile.
+/// The boundary curves that `profile` selects in a spatial Sketch, profile by
+/// profile, or the stated pieces around its regions.
 fn spatial_profile_curves(
     profile: &ProfileRef,
     spatial_sketches: &[SpatialSketch],
 ) -> Option<DesignSelectedProfile> {
-    let ProfileRef::SpatialSketchProfiles { sketch, profiles } = profile else {
-        return None;
+    let (sketch, profiles) = match profile {
+        ProfileRef::SpatialSketchProfiles { sketch, profiles } => (sketch, profiles),
+        ProfileRef::SpatialSketchPieces { pieces, .. } => {
+            return Some(DesignSelectedProfile::SpatialPieces(
+                pieces.as_slice().to_vec(),
+            ));
+        }
+        _ => return None,
     };
     let held = spatial_sketches
         .iter()

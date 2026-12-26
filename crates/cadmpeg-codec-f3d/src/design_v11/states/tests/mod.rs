@@ -101,10 +101,7 @@ fn a_step_adds_the_changed_and_new_records_and_removes_the_absent_ones() {
     let current = points(vec![point("3", 5.0)]);
     let mut delta = StateDelta::default();
     let versions = Versions::new(&head, &Current::new(&current));
-    step(
-        &before, &after, &head, &current, &versions, None, &mut delta,
-    )
-    .expect("the step");
+    step(&before, &after, &head, &current, &versions, &mut delta).expect("the step");
     assert_eq!(delta.records.points, [point("2", 2.0), point("3", 5.0)]);
     assert_eq!(delta.removed, [RecordRef::Point(point("4", 0.0).id)]);
 }
@@ -601,8 +598,6 @@ fn walks(
                         notes: records.notes.clone(),
                         helix_axes_assumed: records.helix_axes_assumed,
                         sequence: 0,
-                        dirty: None,
-                        prior: None,
                     });
                 stepper.state(found, records);
             }
@@ -639,8 +634,6 @@ fn records(records: Topology) -> StateRecords {
         notes: Vec::new(),
         helix_axes_assumed: 0,
         sequence: 0,
-        dirty: None,
-        prior: None,
     }
 }
 
@@ -1446,8 +1439,6 @@ fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<HistoryRead, String>>, U
                 notes: Vec::new(),
                 helix_axes_assumed: 0,
                 sequence: 0,
-                dirty: None,
-                prior: None,
             }),
         )],
     ))];
