@@ -141,6 +141,9 @@ pub(crate) struct DocHeader {
     pub(crate) page: PageInfo,
     /// User origin `(x, y)` in millimetres.
     pub(crate) user_origin_mm: [f64; 2],
+    /// Whether any legacy Pascal string carried non-ASCII bytes that could not
+    /// be unambiguously decoded as Shift-JIS.
+    pub(crate) legacy_text_unverified: bool,
 }
 
 /// Returns whether `(format_version, doc_len)` matches a verified document header layout.
@@ -253,6 +256,7 @@ pub(crate) fn parse_doc_header(
         angle_unit,
         page,
         user_origin_mm: [origin_x, origin_y],
+        legacy_text_unverified: false,
     }))
 }
 
@@ -328,24 +332,54 @@ fn legacy_doc_header_offsets(doc_len: usize) -> Option<(usize, usize)> {
     }
 }
 
-fn decode_pascal_str(bytes: &[u8], offset: usize, room: usize) -> String {
+fn is_japanese_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{3000}'..='\u{30ff}'
+            | '\u{3400}'..='\u{4dbf}'
+            | '\u{4e00}'..='\u{9fff}'
+            | '\u{ff01}'..='\u{ff9f}'
+    )
+}
+
+/// Decodes a legacy Pascal string. Valid Shift-JIS sequences whose non-ASCII
+/// characters are all Japanese Kana, CJK, or fullwidth forms are decoded as
+/// Shift-JIS; other non-ASCII sequences stay Latin-1 and report `true` for
+/// `unverified_encoding`.
+fn decode_pascal_str(bytes: &[u8], offset: usize, room: usize) -> (String, bool) {
     let Some(end) = offset.checked_add(room) else {
-        return String::new();
+        return (String::new(), false);
     };
     let Some(slice) = bytes.get(offset..end) else {
-        return String::new();
+        return (String::new(), false);
     };
     let Some(&raw_len) = slice.first() else {
-        return String::new();
+        return (String::new(), false);
     };
     let Some(max_len) = slice.len().checked_sub(1) else {
-        return String::new();
+        return (String::new(), false);
     };
     let text_len = usize::from(raw_len).min(max_len);
     let Some(text_slice) = slice.get(1..1 + text_len) else {
-        return String::new();
+        return (String::new(), false);
     };
-    text_slice.iter().map(|&byte| char::from(byte)).collect()
+    if text_slice.is_ascii() {
+        return (
+            text_slice.iter().map(|&byte| char::from(byte)).collect(),
+            false,
+        );
+    }
+    if let Some(decoded) =
+        encoding_rs::SHIFT_JIS.decode_without_bom_handling_and_without_replacement(text_slice)
+    {
+        if decoded.chars().all(|c| c.is_ascii() || is_japanese_char(c)) {
+            return (decoded.into_owned(), false);
+        }
+    }
+    (
+        text_slice.iter().map(|&byte| char::from(byte)).collect(),
+        true,
+    )
 }
 
 fn parse_legacy_doc_header(
@@ -373,11 +407,14 @@ fn parse_legacy_doc_header(
         Some(2) => AngleUnit::Gradians,
         other => AngleUnit::Unknown(other),
     };
-    let parse_legacy_unit = |name_off: usize, upi_off: usize| -> Option<UnitSystemInfo> {
+    let mut legacy_text_unverified = false;
+    let mut parse_legacy_unit = |name_off: usize, upi_off: usize| -> Option<UnitSystemInfo> {
         let units_per_inch =
             View::f64_le_at(bytes, upi_off).filter(|val| val.is_finite() && *val > 0.0)?;
+        let (name, unverified) = decode_pascal_str(bytes, name_off, NAME_STR63_LEN);
+        legacy_text_unverified |= unverified;
         Some(UnitSystemInfo {
-            name: decode_pascal_str(bytes, name_off, NAME_STR63_LEN),
+            name,
             mark: String::new(),
             format: UnitFormat::Unknown(None),
             units_per_inch,
@@ -431,6 +468,7 @@ fn parse_legacy_doc_header(
         angle_unit,
         page,
         user_origin_mm: [0.0, 0.0],
+        legacy_text_unverified,
     })
 }
 
@@ -861,16 +899,24 @@ impl DocumentTables {
                         }
                         continue;
                     };
-                    if let Some(entry) = parse_layer(ctx, rec, layout, tables.layers.len())? {
-                        tables.layers.push(entry);
-                    } else {
+                    let Some((entry, unverified)) =
+                        parse_layer(ctx, rec, layout, tables.layers.len())?
+                    else {
                         tables
                             .losses
                             .push(VwxLossCode::ContainerNoncanonical.note(format!(
                                 "layer record {} is shorter than required header fields",
                                 rec.index()
                             )));
+                        continue;
+                    };
+                    if unverified {
+                        tables.losses.push(VwxLossCode::RecordFieldsIncomplete.note(format!(
+                            "layer record {} contains non-ASCII legacy text with no declared codepage; decoded as Latin-1",
+                            rec.index()
+                        )));
                     }
+                    tables.layers.push(entry);
                 }
                 _ => {}
             }
@@ -942,7 +988,12 @@ fn parse_name_list(
             let Some(ref_num) = View::u32_le_at(slot, 0) else {
                 return Ok(());
             };
-            let text = decode_pascal_str(slot, 4, NAME_STR63_LEN);
+            let (text, unverified) = decode_pascal_str(slot, 4, NAME_STR63_LEN);
+            if unverified {
+                tables.losses.push(VwxLossCode::RecordFieldsIncomplete.note(format!(
+                    "legacy name entry {ref_num} contains non-ASCII bytes with no declared codepage; decoded as Latin-1"
+                )));
+            }
             retain_name_entry(ctx, text.len())?;
             tables.names.names.insert(ref_num, text);
         }
@@ -1238,7 +1289,7 @@ fn parse_layer(
     rec: Record<'_>,
     layout: LayerLayout,
     order: usize,
-) -> Result<Option<LayerEntry>, CodecError> {
+) -> Result<Option<(LayerEntry, bool)>, CodecError> {
     let p = rec.payload();
     let min_len = match layout.texts {
         Some(texts_off) => texts_off,
@@ -1272,12 +1323,9 @@ fn parse_layer(
         other => LayerKind::Unknown(other),
     };
 
-    let (name, title, level) = if let Some(pascal_off) = layout.pascal_name {
-        (
-            decode_pascal_str(p, pascal_off, NAME_STR63_LEN),
-            String::new(),
-            String::new(),
-        )
+    let (name, title, level, legacy_unverified) = if let Some(pascal_off) = layout.pascal_name {
+        let (decoded, unverified) = decode_pascal_str(p, pascal_off, NAME_STR63_LEN);
+        (decoded, String::new(), String::new(), unverified)
     } else if let Some(texts_off) = layout.texts {
         let mut texts = [String::new(), String::new(), String::new()];
         let mut cursor = View::over_retained(p.get(texts_off..).unwrap_or(&[]));
@@ -1295,9 +1343,9 @@ fn parse_layer(
             *slot = ctx.utf16le_lossy_text(text_bytes, len / 2, false, "vwx.layer-text")?;
         }
         let [first, second, third] = texts;
-        (first, second, third)
+        (first, second, third, false)
     } else {
-        (String::new(), String::new(), String::new())
+        (String::new(), String::new(), String::new(), false)
     };
     let is_private = name.starts_with("__NNA_");
     let retain = u64_from_index(name.len())
@@ -1307,19 +1355,22 @@ fn parse_layer(
         .ok_or_else(|| CodecError::Malformed("layer retention charge overflow".into()))?;
     ctx.retain_bytes(retain, "vwx.layer")?;
 
-    Ok(Some(LayerEntry {
-        record_index: rec.index(),
-        ref_num: rec.ref_num(),
-        order,
-        kind,
-        visibility,
-        elevation_mm,
-        scale,
-        name,
-        title,
-        level,
-        is_private,
-    }))
+    Ok(Some((
+        LayerEntry {
+            record_index: rec.index(),
+            ref_num: rec.ref_num(),
+            order,
+            kind,
+            visibility,
+            elevation_mm,
+            scale,
+            name,
+            title,
+            level,
+            is_private,
+        },
+        legacy_unverified,
+    )))
 }
 
 fn parse_dcdn_palette(
@@ -1692,5 +1743,22 @@ mod tests {
             .iter()
             .any(|loss| crate::loss::VwxLossCode::LayoutUnsupported.matches(loss)));
         ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn decodes_shift_jis_pascal_strings_and_flags_ambiguous_non_ascii() {
+        let mut sjis = vec![12_u8];
+        sjis.extend_from_slice(b"\x83~\x83\x8a\x83\x81\x81[\x83g\x83\x8b");
+        sjis.resize(64, 0);
+        let (text, unverified) = super::decode_pascal_str(&sjis, 0, 64);
+        assert_eq!(text, "ミリメートル");
+        assert!(!unverified);
+
+        let mut latin = vec![4_u8];
+        latin.extend_from_slice(b"Caf\xe9");
+        latin.resize(64, 0);
+        let (text, unverified) = super::decode_pascal_str(&latin, 0, 64);
+        assert_eq!(text, "Café");
+        assert!(unverified);
     }
 }

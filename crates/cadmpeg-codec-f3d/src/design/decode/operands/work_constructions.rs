@@ -6,6 +6,7 @@ use super::entity_selections::{
 };
 use super::recipe_operands::parse_vertex_recipe;
 use crate::container::ContainerScan;
+use crate::design::datum::entity_scopes::EntityScopes;
 use crate::design::decode::placement_construction::work_planes::{
     has_operand, solved_frame, unique_placement, ANGLE_REF_TYPE, LINE_ANGLE_REF_TYPE,
     TANGENT_REF_TYPE, THREE_POINT_REF_TYPE,
@@ -65,20 +66,7 @@ pub(crate) fn bind_work_point_input_carriers(
         let key = (stream, header.record_index);
         header_index.insert(key, header);
     }
-    let mut work_planes: HashMap<String, HashMap<u32, u32>> = HashMap::new();
-    for scope in scopes.iter().filter(|scope| {
-        scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
-    }) {
-        let (Some(stream), Some(preceding_index)) =
-            (native_stream(&scope.id), scope.record_index.checked_sub(1))
-        else {
-            continue;
-        };
-        work_planes
-            .entry(stream.to_owned())
-            .or_default()
-            .insert(preceding_index, scope.record_index);
-    }
+    let entity_scopes = EntityScopes::new(scopes);
     for scope in scopes.iter_mut().filter(|scope| {
         scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPoint
     }) {
@@ -172,14 +160,8 @@ pub(crate) fn bind_work_point_input_carriers(
                         }
                         crate::design::decode::meta::OriginEntity::Axis(_) => None,
                     });
-                let work_plane_scope_record_index = u32::try_from(selection.primary_identity)
-                    .ok()
-                    .and_then(|primary_identity| {
-                        work_planes
-                            .get(stream.as_str())
-                            .and_then(|indices| indices.get(&primary_identity))
-                            .copied()
-                    });
+                let work_plane_scope_record_index =
+                    entity_scopes.work_plane(&stream, selection.primary_identity);
                 let (Ok(asset_id), Ok(context_id)) = (
                     cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                         selection.asset_id,

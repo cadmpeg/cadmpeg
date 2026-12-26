@@ -316,3 +316,10 @@ date = 2026-12-05
 level = 2
 files = 7
 result = "all 7 packages validate cleanly with placed tessellations, product occurrences, and bound appearances"
+
+[[evaluation]]
+dialect = "vwx:document"
+date = 2026-12-26
+level = 2
+files = 438
+result = "all 438 evaluated files pass decode and validation with zero unreadable Parasolid bodies, zero body.decode-pending, and zero viewport.curves-pending; 410 files at format versions 195, 199, 203, and 210 through 232 transfer placed points, analytic curves and surfaces, NURBS, meshes, units, and model-space placement with 1,306 stored-cache body kind and face matches and all measurable volumes and areas within 1e-4 relative error; 18 files at versions 146 through 176 and 10 files at versions 182 through 186 pass validation with layout.unsupported for unverified legacy geometry and structure; versions 200 through 202 have no evaluated files and emit layout.unsupported; open profile-reconstruction, resource-ceiling, and unread-record accounting findings plus legacy bands block L3"

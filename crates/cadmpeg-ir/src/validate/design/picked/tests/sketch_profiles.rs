@@ -18,8 +18,8 @@ use crate::design::ops::sketch::{
 use crate::design::ops::swept::Revolve;
 use crate::design::options::{BodyForm, CornerRound, SolidOutput, Thickness, ThinWall, WallSide};
 use crate::design::selection::{
-    Anchor, BoundaryUse, MemberOrder, Members, OrderedSelection, PickTarget, Picked, Picks,
-    Selection, SketchRegion,
+    Anchor, BoundaryUse, MemberOrder, Members, OrderedSelection, PickDomain, PickTarget, Picked,
+    Picks, Selection, SketchRegion,
 };
 use crate::document::CadIr;
 use crate::geometry::analytic::{CircleCurve, LineCurve};
@@ -27,7 +27,7 @@ use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::geometry::InlineCurve;
 use crate::math::{Point2, Point3, Vector3};
-use crate::scalar::{Angle, PositiveLength};
+use crate::scalar::{Angle, FiniteReal, PositiveLength};
 use crate::topology::IncreasingParameterInterval;
 use crate::units::FinitePoint3;
 use crate::units::{UnitVector2, UnitVector3};
@@ -372,5 +372,29 @@ fn a_profile_chain_reads_the_pieces_of_a_spatial_sketch() {
     with(&mut ir, |_| chain(4, WallSide::Inside));
     assert!(ruled(&ir, side).is_empty());
     with(&mut ir, |_| chain(3, WallSide::Left));
+    assert!(ruled(&ir, side).is_empty());
+}
+
+#[test]
+fn a_piece_of_a_curve_states_no_closed_or_open_chain() {
+    let side = "design.wall-side-profile-closure";
+    let mut ir = fixture::document();
+    let around = sketched(&mut ir, square());
+    with(&mut ir, |_| revolve(curves(&around), WallSide::Left, None));
+    assert_eq!(ruled(&ir, side).len(), 1);
+    with(&mut ir, |_| {
+        let mut picks: Vec<_> = around
+            .iter()
+            .cloned()
+            .map(|id| Picked::new(PickTarget::SketchEntity(id)))
+            .collect();
+        picks[0].domain = Some(PickDomain::EdgeInterval {
+            start: FiniteReal::new(0.0).unwrap(),
+            end: FiniteReal::new(0.5).unwrap(),
+        });
+        let mut profile: OrderedSelection = curves(&around);
+        profile.picks = Picks::Named(Members::new(picks).unwrap());
+        revolve(profile, WallSide::Left, None)
+    });
     assert!(ruled(&ir, side).is_empty());
 }

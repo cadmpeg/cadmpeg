@@ -5,29 +5,29 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::{
-    DimensionDisplay, HorizontalAnchor, Placement, PmiAnnotation, PmiDefinition, PmiDimension,
+    DimensionDisplay, HorizontalAnchor, PmiAnnotation, PmiDefinition, PmiDimension,
     PmiDimensionKind, PmiQuantity, PmiValue, Presentation, PresentationForm, TextAnchor, TextStyle,
     VerticalAnchor,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 
 use crate::loss::VwxLossCode;
 use crate::records::{kind, RecordTree};
-use crate::tables::{DocumentTables, LayerKind};
+use crate::structure::{self, FieldValue};
+use crate::tables::DocumentTables;
 
-use super::drawings::DrawingsIndex;
+use super::drawings::{placement_for_record, DrawingsIndex};
 use super::offsets::{
-    decode_utf16le_cstr_printable, decode_utf16le_strict, dimension_layout, f64_at, text_layout,
-    u16_at, u32_at, DimensionLayout, TextLayout,
+    decode_utf16le_cstr_printable, decode_utf16le_strict, dimension_layout, text_layout,
+    DimensionLayout, TextLayout,
 };
 
 const FONT_TABLE_KIND: u8 = 74;
@@ -36,10 +36,9 @@ const FONT_NAME_OFF: usize = 4;
 const FONT_NAME_LEN: usize = 512;
 const MM_PER_POINT: f64 = 25.4 / 72.0;
 
-const KIND_RECORD_FORMAT: u8 = kind::RECORD_FORMAT;
-const KIND_RECORD_INSTANCE: u8 = kind::RECORD;
-const FORMAT_FIELD_STRIDE: usize = 136;
 const MIN_ROTATION_RAD: f64 = 1.0e-12;
+const MIN_AXIS_NORM: f64 = 1.0e-6;
+const MIN_LEADER_COORD: f64 = 1.0e-9;
 
 /// Parsed `type 74` font table indexed 0-based (matching text run font indices).
 #[derive(Debug, Default)]
@@ -48,20 +47,22 @@ pub(crate) struct FontTable {
 }
 
 impl FontTable {
-    pub(crate) fn from_tree(tree: &RecordTree<'_>) -> Self {
+    pub(crate) fn from_tree(tree: &RecordTree<'_>) -> (Self, bool) {
+        let mut saw_damaged = false;
         for rec in tree.iter() {
             if rec.rec_type() != FONT_TABLE_KIND {
                 continue;
             }
             if let Some(table) = Self::parse(rec.payload()) {
-                return table;
+                return (table, saw_damaged);
             }
+            saw_damaged = true;
         }
-        Self::default()
+        (Self::default(), saw_damaged)
     }
 
     pub(crate) fn parse(payload: &[u8]) -> Option<Self> {
-        let count = usize::from(u16_at(payload, 0)?);
+        let count = usize::from(View::u16_le_at(payload, 0)?);
         let expected = 2usize.checked_add(count.checked_mul(FONT_ENTRY_STRIDE)?)?;
         if payload.len() != expected {
             return None;
@@ -124,17 +125,17 @@ fn decode_v_align(byte: u8) -> Option<(VerticalAnchor, bool)> {
 }
 
 fn parse_text_record(payload: &[u8], tl: TextLayout, fonts: &FontTable) -> TextParseResult {
-    let Some(cc) = u16_at(payload, tl.char_count).map(usize::from) else {
+    let Some(cc) = View::u16_le_at(payload, tl.char_count).map(usize::from) else {
         return TextParseResult::Damaged;
     };
     if cc == 0 {
         return TextParseResult::MissingCharacters;
     }
     let (Some(y_mm), Some(x_mm), Some(sin_t), Some(cos_t)) = (
-        f64_at(payload, tl.transform6),
-        f64_at(payload, tl.transform6 + 8),
-        f64_at(payload, tl.transform6 + 16),
-        f64_at(payload, tl.transform6 + 24),
+        View::f64_le_at(payload, tl.transform6),
+        View::f64_le_at(payload, tl.transform6 + 8),
+        View::f64_le_at(payload, tl.transform6 + 16),
+        View::f64_le_at(payload, tl.transform6 + 24),
     ) else {
         return TextParseResult::Damaged;
     };
@@ -145,9 +146,9 @@ fn parse_text_record(payload: &[u8], tl: TextLayout, fonts: &FontTable) -> TextP
         return TextParseResult::Damaged;
     };
     let (Some(lc), Some(rc), Some(sc)) = (
-        u16_at(payload, tl.line_count).map(usize::from),
-        u16_at(payload, tl.line_count + 2).map(usize::from),
-        u16_at(payload, tl.line_count + 4).map(usize::from),
+        View::u16_le_at(payload, tl.line_count).map(usize::from),
+        View::u16_le_at(payload, tl.line_count + 2).map(usize::from),
+        View::u16_le_at(payload, tl.line_count + 4).map(usize::from),
     ) else {
         return TextParseResult::Damaged;
     };
@@ -200,12 +201,12 @@ fn parse_text_record(payload: &[u8], tl: TextLayout, fonts: &FontTable) -> TextP
     let text = raw_text.replace("\r\n", "\n").replace('\r', "\n");
 
     let run0 = &payload[head..head + tl.run_size];
-    let font_idx = u16_at(run0, tl.run_font_off).map(usize::from);
+    let font_idx = View::u16_le_at(run0, tl.run_font_off).map(usize::from);
     let font_family = font_idx.and_then(|i| fonts.get(i).map(str::to_owned));
     let size_pt = if tl.run_size_is_f64 {
-        f64_at(run0, 0).filter(|v| v.is_finite() && *v > 0.0)
+        View::f64_le_at(run0, 0).filter(|v| v.is_finite() && *v > 0.0)
     } else {
-        u16_at(run0, 0).map(f64::from).filter(|v| *v > 0.0)
+        View::u16_le_at(run0, 0).map(f64::from).filter(|v| *v > 0.0)
     };
 
     let (v_anchor, approx_v) = decode_v_align(v_raw).unzip();
@@ -247,58 +248,6 @@ fn build_text_style(
     (!style.is_empty()).then_some(style)
 }
 
-fn placement_for_record(
-    tree: &RecordTree<'_>,
-    tables: &DocumentTables,
-    drawings: &DrawingsIndex,
-    rec_idx: u32,
-    at: Option<FiniteVector<2>>,
-    rotation: Option<Angle>,
-) -> (Placement, f64) {
-    let mut cur = tree.parent(rec_idx);
-    while let Some(anc) = cur {
-        if let Some(vp_id) = drawings
-            .viewport_by_anno_group
-            .get(&anc)
-            .or_else(|| drawings.viewport_by_annm_group.get(&anc))
-            .or_else(|| drawings.viewport_by_record.get(&anc))
-        {
-            return (
-                Placement::Drawing {
-                    on: vp_id.clone(),
-                    at,
-                    rotation,
-                },
-                1.0,
-            );
-        }
-        if let Some(sheet_id) = drawings.sheet_by_layer_record.get(&anc) {
-            return (
-                Placement::Drawing {
-                    on: sheet_id.clone(),
-                    at,
-                    rotation,
-                },
-                1.0,
-            );
-        }
-        cur = tree.parent(anc);
-    }
-    let layer_scale = tree
-        .layer_of(rec_idx)
-        .and_then(|layer_idx| tables.layers.iter().find(|l| l.record_index == layer_idx))
-        .filter(|l| l.kind == LayerKind::Design && l.scale.is_finite() && l.scale > 0.0)
-        .map_or(1.0, |l| l.scale);
-    (
-        Placement::Plane {
-            plane: Transform::identity(),
-            at,
-            rotation,
-        },
-        layer_scale,
-    )
-}
-
 fn pmi_id(prefix: &str, rec_idx: u32) -> Option<PmiId> {
     PmiId::mint(format!("vwx:pmi:{prefix}#{rec_idx}")).ok()
 }
@@ -318,101 +267,28 @@ struct DimEmit<'a> {
     fonts: &'a FontTable,
 }
 
-struct FormatSchema {
-    text_field: Option<(u16, u16)>,
-    lead_x: Option<(u16, u16)>,
-    lead_y: Option<(u16, u16)>,
-    sec_x: Option<(u16, u16)>,
-    sec_y: Option<(u16, u16)>,
-    field_count: usize,
+enum DimOutcome {
+    Emitted { unparsed_angular: bool },
+    UnsupportedKind,
+    Damaged,
 }
 
-fn collect_callout_formats(tree: &RecordTree<'_>) -> BTreeMap<u32, FormatSchema> {
-    let mut out = BTreeMap::new();
-    for rec in tree.iter() {
-        if rec.rec_type() != KIND_RECORD_FORMAT || rec.ref_num() == 0 {
-            continue;
-        }
-        let pl = rec.payload();
-        let Some(fc) = u32_at(pl, 0).and_then(|v| usize::try_from(v).ok()) else {
-            continue;
-        };
-        let Some(expected) = fc
-            .checked_mul(FORMAT_FIELD_STRIDE)
-            .and_then(|v| 16usize.checked_add(v))
-        else {
-            continue;
-        };
-        if pl.len() != expected {
-            continue;
-        }
-        let mut schema = FormatSchema {
-            text_field: None,
-            lead_x: None,
-            lead_y: None,
-            sec_x: None,
-            sec_y: None,
-            field_count: fc,
-        };
-        for i in 0..fc {
-            let entry = 16 + i * FORMAT_FIELD_STRIDE;
-            let (Some(kind_code), Some(fo)) = (u16_at(pl, entry), u16_at(pl, entry + 2)) else {
-                break;
-            };
-            let Some(name) =
-                decode_utf16le_cstr_printable(&pl[entry + 8..entry + FORMAT_FIELD_STRIDE])
-            else {
-                continue;
-            };
-            match name.as_str() {
-                "Text" => schema.text_field = Some((kind_code, fo)),
-                "__LeadingLeaderPointX" => schema.lead_x = Some((kind_code, fo)),
-                "__LeadingLeaderPointY" => schema.lead_y = Some((kind_code, fo)),
-                "__SecondaryLeaderPointX" => schema.sec_x = Some((kind_code, fo)),
-                "__SecondaryLeaderPointY" => schema.sec_y = Some((kind_code, fo)),
-                _ => {}
-            }
-        }
-        if schema.text_field.is_some() && schema.lead_x.is_some() && schema.lead_y.is_some() {
-            out.insert(rec.ref_num(), schema);
-        }
-    }
-    out
-}
-
-fn read_record_string(pl: &[u8], off0: usize, fo: u16) -> Option<String> {
-    let base = off0.checked_add(usize::from(fo))?;
-    let byte_len = usize::try_from(u32_at(pl, base)?).ok()?;
-    let rel_off = usize::try_from(u32_at(pl, base.checked_add(4)?)?).ok()?;
-    if byte_len == 0 {
-        return None;
-    }
-    let start = off0.checked_add(rel_off)?;
-    let end = start.checked_add(byte_len)?;
-    let raw = pl.get(start..end)?;
-    decode_utf16le_strict(raw).map(|s| s.replace("\r\n", "\n").replace('\r', "\n"))
-}
-
-fn read_record_f64(pl: &[u8], off0: usize, fo: u16) -> Option<f64> {
-    let base = off0.checked_add(usize::from(fo))?;
-    f64_at(pl, base).filter(|v| v.is_finite())
-}
-
-fn find_first_text_in_subtree(tree: &RecordTree<'_>, root_idx: u32) -> Option<u32> {
+fn collect_texts_in_subtree(tree: &RecordTree<'_>, root_idx: u32) -> Vec<u32> {
+    let mut found = Vec::new();
     let mut stack = vec![root_idx];
     while let Some(cur) = stack.pop() {
         let Some(rec) = tree.get(cur) else {
             continue;
         };
         if cur != root_idx && rec.rec_type() == kind::TEXT {
-            return Some(cur);
+            found.push(cur);
         }
         let children: Vec<u32> = tree.children(cur).collect();
         for c in children.into_iter().rev() {
             stack.push(c);
         }
     }
-    None
+    found
 }
 
 fn annotation_shell(id: PmiId, name: Option<String>, definition: PmiDefinition) -> PmiAnnotation {
@@ -432,12 +308,17 @@ fn annotation_shell(id: PmiId, name: Option<String>, definition: PmiDefinition) 
 #[derive(Default)]
 struct AnnotationFlags {
     unmapped_layout: u64,
+    damaged_font_table: bool,
     missing_text: u64,
     damaged_text: u64,
     multirun_text: u64,
     approx_anchor: u64,
     dim_partial: u64,
+    dim_unsupported_kind: u64,
+    dim_extra_texts: u64,
+    dim_unparsed_angular: u64,
     callout_partial: u64,
+    callout_bad_transform: u64,
 }
 
 struct AnnEnv<'a, 'b> {
@@ -446,32 +327,34 @@ struct AnnEnv<'a, 'b> {
     tables: &'a DocumentTables,
     drawings: &'a DrawingsIndex,
     format_version: u32,
+    work: &'a WorkBudget,
 }
 
 /// Emit text (`type 10`), dimension (`type 63`), and `Callout` plug-in object
 /// (`type 86`) PMI annotations.
 pub(super) fn emit_annotations(
-    ctx: &DecodeContext<'_>,
-    tree: &RecordTree<'_>,
-    tables: &DocumentTables,
+    env: &super::ProjectEnv<'_, '_>,
     drawings: &DrawingsIndex,
-    format_version: u32,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let env = AnnEnv {
-        ctx,
-        tree,
-        tables,
+    let ann_env = AnnEnv {
+        ctx: env.ctx,
+        tree: env.tree,
+        tables: env.tables,
         drawings,
-        format_version,
+        format_version: env.format_version,
+        work: env.work,
     };
-    let fonts = FontTable::from_tree(tree);
-    let t_layout = text_layout(format_version);
-    let mut flags = AnnotationFlags::default();
-    let consumed_texts = emit_dimensions(&env, t_layout, &fonts, ir, losses, &mut flags)?;
-    emit_texts(&env, t_layout, &fonts, &consumed_texts, ir, &mut flags)?;
-    emit_callouts(&env, ir, &mut flags)?;
+    let (fonts, damaged_font_table) = FontTable::from_tree(env.tree);
+    let t_layout = text_layout(env.format_version);
+    let mut flags = AnnotationFlags {
+        damaged_font_table,
+        ..AnnotationFlags::default()
+    };
+    let consumed_texts = emit_dimensions(&ann_env, t_layout, &fonts, ir, losses, &mut flags)?;
+    emit_texts(&ann_env, t_layout, &fonts, &consumed_texts, ir, &mut flags)?;
+    emit_callouts(&ann_env, ir, &mut flags)?;
     push_annotation_losses(&flags, losses);
     Ok(())
 }
@@ -494,8 +377,12 @@ fn emit_dimensions(
             flags.unmapped_layout += 1;
             continue;
         };
-        let child_text_idx = find_first_text_in_subtree(env.tree, rec.index());
-        if let Some(ti) = child_text_idx {
+        let child_texts = collect_texts_in_subtree(env.tree, rec.index());
+        let child_text_idx = child_texts.first().copied();
+        if child_texts.len() > 1 {
+            flags.dim_extra_texts += u64::try_from(child_texts.len() - 1).unwrap_or(0);
+        }
+        for ti in child_texts {
             consumed_texts.insert(ti);
         }
         let dim = DimEmit {
@@ -505,10 +392,19 @@ fn emit_dimensions(
             t_layout,
             fonts,
         };
-        if emit_dimension(env.ctx, env.tree, env.tables, env.drawings, &dim, ir)? {
-            flags.dim_partial += 1;
-        } else {
-            losses.push(VwxLossCode::RecordDamaged.note("skipped damaged dimension record"));
+        match emit_dimension(env.ctx, env.tree, env.tables, env.drawings, &dim, ir)? {
+            DimOutcome::Emitted { unparsed_angular } => {
+                flags.dim_partial += 1;
+                if unparsed_angular {
+                    flags.dim_unparsed_angular += 1;
+                }
+            }
+            DimOutcome::UnsupportedKind => {
+                flags.dim_unsupported_kind += 1;
+            }
+            DimOutcome::Damaged => {
+                losses.push(VwxLossCode::RecordDamaged.note("skipped damaged dimension record"));
+            }
         }
     }
     Ok(consumed_texts)
@@ -572,12 +468,45 @@ fn emit_texts(
     Ok(())
 }
 
+fn find_field_text(values: &[(String, FieldValue)], name: &str) -> Option<String> {
+    values.iter().find_map(|(k, v)| match (k.as_str(), v) {
+        (n, FieldValue::Text(s)) if n == name && !s.is_empty() => {
+            Some(s.replace("\r\n", "\n").replace('\r', "\n"))
+        }
+        _ => None,
+    })
+}
+
+fn find_field_f64(values: &[(String, FieldValue)], name: &str) -> Option<f64> {
+    values.iter().find_map(|(k, v)| match (k.as_str(), v) {
+        (n, FieldValue::Float(f)) if n == name && f.is_finite() => Some(*f),
+        _ => None,
+    })
+}
+
 fn emit_callouts(
     env: &AnnEnv<'_, '_>,
     ir: &mut CadIr,
     flags: &mut AnnotationFlags,
 ) -> Result<(), CodecError> {
-    let callout_formats = collect_callout_formats(env.tree);
+    let has_pio_record = env.tree.iter().any(|rec| {
+        rec.rec_type() == kind::PLUG_IN_OBJECT
+            && env.tree.children(rec.index()).any(|idx| {
+                env.tree
+                    .get(idx)
+                    .is_some_and(|c| c.rec_type() == kind::RECORD)
+            })
+    });
+    if !has_pio_record {
+        return Ok(());
+    }
+    // Format definitions are already charged during structure decoding.
+    let scan = structure::collect_record_formats(env.ctx, env.tree, env.tables, env.work, false)?;
+    let callout_formats: BTreeMap<u32, _> = scan
+        .formats
+        .into_iter()
+        .filter(|(_, fmt)| fmt.name == "Callout")
+        .collect();
     if callout_formats.is_empty() {
         return Ok(());
     }
@@ -589,38 +518,58 @@ fn emit_callouts(
             let Some(child) = env.tree.get(child_idx) else {
                 continue;
             };
-            if child.rec_type() != KIND_RECORD_INSTANCE {
+            if child.rec_type() != kind::RECORD {
                 continue;
             }
-            let pl = child.payload();
-            let Some(fmt_ref) = u32_at(pl, 0) else {
+            let Some(fmt_ref) = View::u32_le_at(child.payload(), 0) else {
                 continue;
             };
-            let Some(schema) = callout_formats.get(&fmt_ref) else {
+            let Some(fmt) = callout_formats.get(&fmt_ref) else {
                 continue;
             };
-            let Some(fc) = u16_at(pl, 4).map(usize::from) else {
+            let Some(parsed) =
+                structure::parse_record_48_with_format(env.ctx, env.tree.layout(), child, fmt)?
+            else {
                 continue;
             };
-            if fc != schema.field_count {
-                continue;
-            }
-            let off0 = 6 + fc;
-            let Some((_, text_fo)) = schema.text_field else {
-                continue;
-            };
-            let text = read_record_string(pl, off0, text_fo);
-            let path = read_callout_path(pl, off0, schema);
+            let text = find_field_text(&parsed.values, "Text");
+            let path = read_callout_path(&parsed.values);
             if text.is_none() && path.is_empty() {
                 continue;
             }
             let Some(id) = pmi_id("callout", rec.index()) else {
                 continue;
             };
-            let (placement, _scale) =
-                placement_for_record(env.tree, env.tables, env.drawings, rec.index(), None, None);
+            let (at, rotation) =
+                match structure::parse_pio_transform_for_version(rec, env.format_version) {
+                    Some(xform) => {
+                        let rows = xform.affine_rows();
+                        let at = FiniteVector::new([rows[0][3], rows[1][3]]);
+                        let rot_rad = rows[1][0].atan2(rows[0][0]);
+                        let rot = (rot_rad.is_finite() && rot_rad.abs() > MIN_ROTATION_RAD)
+                            .then(|| Angle::new(rot_rad))
+                            .flatten();
+                        (at, rot)
+                    }
+                    None => {
+                        flags.callout_bad_transform += 1;
+                        (None, None)
+                    }
+                };
+            let (placement, _scale) = placement_for_record(
+                env.tree,
+                env.tables,
+                env.drawings,
+                rec.index(),
+                at,
+                rotation,
+            );
             let mut pres = Presentation::new(text, Some(placement), Vec::new());
-            pres.form = Some(PresentationForm::Leader { path });
+            pres.form = Some(if path.is_empty() {
+                PresentationForm::Note
+            } else {
+                PresentationForm::Leader { path }
+            });
             let mut ann = annotation_shell(id, None, PmiDefinition::Presentation(pres));
             ann.native_ref =
                 cadmpeg_ir::native::native_record_id(format!("vwx:rec#{}", rec.index()));
@@ -633,19 +582,24 @@ fn emit_callouts(
     Ok(())
 }
 
-fn read_callout_path(pl: &[u8], off0: usize, schema: &FormatSchema) -> Vec<FiniteVector<2>> {
+fn read_callout_path(values: &[(String, FieldValue)]) -> Vec<FiniteVector<2>> {
     let mut path = Vec::new();
-    for pair in [(schema.lead_x, schema.lead_y), (schema.sec_x, schema.sec_y)] {
-        if let (Some((_, x_fo)), Some((_, y_fo))) = pair {
-            if let (Some(x), Some(y)) = (
-                read_record_f64(pl, off0, x_fo),
-                read_record_f64(pl, off0, y_fo),
-            ) {
-                if let Some(pt) = FiniteVector::new([x, y]) {
-                    path.push(pt);
-                }
+    for (xk, yk) in [
+        ("__LeadingLeaderPointX", "__LeadingLeaderPointY"),
+        ("__SecondaryLeaderPointX", "__SecondaryLeaderPointY"),
+    ] {
+        if let (Some(x), Some(y)) = (find_field_f64(values, xk), find_field_f64(values, yk)) {
+            if let Some(pt) = FiniteVector::new([x, y]) {
+                path.push(pt);
             }
         }
+    }
+    // Omit degenerate all-origin placeholder leader pairs.
+    if path.iter().all(|pt| {
+        let [x, y] = pt.get();
+        x.abs() <= MIN_LEADER_COORD && y.abs() <= MIN_LEADER_COORD
+    }) {
+        path.clear();
     }
     path
 }
@@ -655,6 +609,11 @@ fn push_annotation_losses(flags: &AnnotationFlags, losses: &mut Vec<LossNote>) {
         losses.push(
             VwxLossCode::LayoutUnsupported
                 .note("text or dimension records exist in an unverified format version layout"),
+        );
+    }
+    if flags.damaged_font_table {
+        losses.push(
+            VwxLossCode::RecordDamaged.note("one or more font table records could not be parsed"),
         );
     }
     if flags.missing_text > 0 {
@@ -685,6 +644,30 @@ fn push_annotation_losses(flags: &AnnotationFlags, losses: &mut Vec<LossNote>) {
                 "dimension tolerance text, override flags, and associativity are not mapped",
             ));
     }
+    if flags.dim_unsupported_kind > 0 {
+        losses.push(VwxLossCode::LayoutUnsupported.note(format!(
+            "{} dimension record(s) use an unsupported dimension kind",
+            flags.dim_unsupported_kind
+        )));
+    }
+    if flags.dim_extra_texts > 0 {
+        losses.push(VwxLossCode::DimensionPartial.note(format!(
+            "{} additional child text record(s) under dimensions were omitted",
+            flags.dim_extra_texts
+        )));
+    }
+    if flags.dim_unparsed_angular > 0 {
+        losses.push(VwxLossCode::DimensionPartial.note(format!(
+            "{} angular dimension nominal value(s) could not be parsed from degree text",
+            flags.dim_unparsed_angular
+        )));
+    }
+    if flags.callout_bad_transform > 0 {
+        losses.push(VwxLossCode::RecordDamaged.note(format!(
+            "{} callout placement transform(s) could not be read",
+            flags.callout_bad_transform
+        )));
+    }
     if flags.callout_partial > 0 {
         losses.push(
             VwxLossCode::CalloutPartial
@@ -700,33 +683,33 @@ fn emit_dimension(
     drawings: &DrawingsIndex,
     dim: &DimEmit<'_>,
     ir: &mut CadIr,
-) -> Result<bool, CodecError> {
+) -> Result<DimOutcome, CodecError> {
     let dim_idx = dim.dim_idx;
     let dl = dim.dl;
     let Some(rec) = tree.get(dim_idx) else {
-        return Ok(false);
+        return Ok(DimOutcome::Damaged);
     };
     let pl = rec.payload();
-    let Some(kind_code) = u16_at(pl, dl.kind) else {
-        return Ok(false);
+    let Some(kind_code) = View::u16_le_at(pl, dl.kind) else {
+        return Ok(DimOutcome::Damaged);
     };
     let (Some(y1), Some(x1), Some(y2), Some(x2)) = (
-        f64_at(pl, dl.points),
-        f64_at(pl, dl.points + 8),
-        f64_at(pl, dl.points + 16),
-        f64_at(pl, dl.points + 24),
+        View::f64_le_at(pl, dl.points),
+        View::f64_le_at(pl, dl.points + 8),
+        View::f64_le_at(pl, dl.points + 16),
+        View::f64_le_at(pl, dl.points + 24),
     ) else {
-        return Ok(false);
+        return Ok(DimOutcome::Damaged);
     };
     if !x1.is_finite() || !y1.is_finite() || !x2.is_finite() || !y2.is_finite() {
-        return Ok(false);
+        return Ok(DimOutcome::Damaged);
     }
     let dim_kind = match kind_code {
         0 | 1 => PmiDimensionKind::Linear,
         3 => PmiDimensionKind::Radius,
         4 => PmiDimensionKind::Diameter,
         5 => PmiDimensionKind::Angular,
-        _ => return Ok(false),
+        _ => return Ok(DimOutcome::UnsupportedKind),
     };
     let is_angular = dim_kind.is_angular();
 
@@ -739,6 +722,7 @@ fn emit_dimension(
     });
 
     let mut semantic = PmiDimension::new(dim_kind);
+    let mut unparsed_angular = false;
     if is_angular {
         if let Some(rad) = decoded_child
             .as_ref()
@@ -746,6 +730,25 @@ fn emit_dimension(
         {
             if let Some(val) = PmiValue::new(rad, PmiQuantity::Angle) {
                 semantic.nominal = Some(Dimension::Literal(val));
+            }
+        } else {
+            unparsed_angular = true;
+        }
+    } else if matches!(kind_code, 0 | 1) {
+        if let (Some(dir_y), Some(dir_x)) = (
+            View::f64_le_at(pl, dl.points + 40),
+            View::f64_le_at(pl, dl.points + 48),
+        ) {
+            if dir_x.is_finite() && dir_y.is_finite() {
+                let norm = f64::hypot(dir_x, dir_y);
+                if norm > MIN_AXIS_NORM {
+                    let span = ((x2 - x1) * dir_x + (y2 - y1) * dir_y).abs() / norm;
+                    if span.is_finite() && span > 0.0 {
+                        if let Some(val) = PmiValue::new(span, PmiQuantity::Length) {
+                            semantic.nominal = Some(Dimension::Literal(val));
+                        }
+                    }
+                }
             }
         }
     } else {
@@ -758,7 +761,7 @@ fn emit_dimension(
     }
 
     let (Some(sem_id), Some(pres_id)) = (pmi_id("dim_sem", dim_idx), pmi_id("dim", dim_idx)) else {
-        return Ok(false);
+        return Ok(DimOutcome::Damaged);
     };
     let mut sem_ann = annotation_shell(sem_id.clone(), None, PmiDefinition::Dimension(semantic));
     sem_ann.native_ref = cadmpeg_ir::native::native_record_id(format!("vwx:rec#{dim_idx}"));
@@ -804,5 +807,5 @@ fn emit_dimension(
     ctx.charge_entities(2, "vwx.dimension")?;
     ir.model.pmi.push(sem_ann);
     ir.model.pmi.push(pres_ann);
-    Ok(true)
+    Ok(DimOutcome::Emitted { unparsed_angular })
 }

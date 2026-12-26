@@ -190,7 +190,7 @@ fn discover(
             .iter()
             .map(cadmpeg_ir::unknown::part::GivenUpPart::loss),
     );
-    (admitted.occurrences, losses, admitted.superseded)
+    (admitted.occurrences, losses, admitted.superseded.count())
 }
 
 const OWNER_TYPE: &str = "904F885E-D859-4755-A7EF-6EBED8732FAD";

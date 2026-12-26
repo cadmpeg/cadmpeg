@@ -250,7 +250,7 @@ that identify the side of the travel.
 
 **Question.** Which rules give the in-plane X axis of an attached frame, and which input roles do the attachment modes and references with no stored example have?
 
-**Known.** `F16h` and `normal_planes.FCStd` establish `NormalToEdge` for one edge, and `F16f` establishes `TangentPlane` for a cylindrical face and then a vertex on it (`freecad_fcstd.md` §8, Attachment roles). `support` in `crates/cadmpeg-codec-freecad/src/design/v11/sketches.rs` gives every other case one input with no role and emits `fcstd/design.sketch-support-unread` for a sketch or `fcstd/feature.operand-not-transferred` for a datum.
+**Known.** `F16h` and `normal_planes.FCStd` establish `NormalToEdge` for one edge, and `F16f` establishes `TangentPlane` for a cylindrical face and then a vertex on it (`freecad_fcstd.md` §8, Attachment roles). `TwoPointLine` states coincidence on one line or two vertices where the stored frame agrees (§8, Attachment roles). `support` in `crates/cadmpeg-codec-freecad/src/design/v11/sketches.rs` gives unsupported cases one input with no role and emits `fcstd/design.sketch-support-unread` for a sketch or `fcstd/feature.operand-not-transferred` for a datum.
 
 **Need.** Saved objects of these kinds, each with its resolved `Placement`:
 

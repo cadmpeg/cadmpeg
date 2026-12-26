@@ -26,6 +26,7 @@ pub(crate) enum VwxLossCode {
     ScenePending,
     ShapeHiddenSides,
     ShapeDamaged,
+    ShapeUnverified,
     StepDamaged,
     StepUnverified,
     StepMissingBody,
@@ -42,6 +43,7 @@ pub(crate) enum VwxLossCode {
     StylesNative,
     WorksheetsNative,
     ThumbnailsSkipped,
+    ImageBudgetExceeded,
     RecordDamaged,
 }
 }
@@ -96,6 +98,7 @@ impl VwxLossCode {
                 ("shape.hidden-sides", LossTaxonomy::AttributesNotTransferred)
             }
             Self::ShapeDamaged => ("shape.damaged", LossTaxonomy::MissingGeometryStream),
+            Self::ShapeUnverified => ("shape.unverified", LossTaxonomy::SourceDialectUnverified),
             Self::StepDamaged => ("step.damaged", LossTaxonomy::ObjectRecordsUntransferred),
             Self::StepUnverified => ("step.unverified", LossTaxonomy::SourceDialectUnverified),
             Self::StepMissingBody => ("step.missing-body", LossTaxonomy::MissingGeometryStream),
@@ -131,6 +134,10 @@ impl VwxLossCode {
             ),
             Self::ThumbnailsSkipped => (
                 "thumbnails.skipped",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::ImageBudgetExceeded => (
+                "image.budget-exceeded",
                 LossTaxonomy::ObjectRecordsUntransferred,
             ),
             Self::RecordDamaged => ("record.damaged", LossTaxonomy::DecodeDiagnostic),
@@ -188,6 +195,7 @@ mod tests {
             (VwxLossCode::ScenePending, "scene.decode-pending"),
             (VwxLossCode::ShapeHiddenSides, "shape.hidden-sides"),
             (VwxLossCode::ShapeDamaged, "shape.damaged"),
+            (VwxLossCode::ShapeUnverified, "shape.unverified"),
             (VwxLossCode::StepDamaged, "step.damaged"),
             (VwxLossCode::StepUnverified, "step.unverified"),
             (VwxLossCode::StepMissingBody, "step.missing-body"),
@@ -207,6 +215,7 @@ mod tests {
             (VwxLossCode::StylesNative, "styles.native"),
             (VwxLossCode::WorksheetsNative, "worksheets.native"),
             (VwxLossCode::ThumbnailsSkipped, "thumbnails.skipped"),
+            (VwxLossCode::ImageBudgetExceeded, "image.budget-exceeded"),
             (VwxLossCode::RecordDamaged, "record.damaged"),
         ];
         assert_eq!(VwxLossCode::ALL.len(), expected.len());

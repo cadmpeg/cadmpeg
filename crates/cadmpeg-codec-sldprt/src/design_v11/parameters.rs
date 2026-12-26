@@ -666,6 +666,8 @@ pub(super) struct Readings<'a> {
     pub(super) length_places: Option<u32>,
     pub(super) bound: HashMap<ParameterId, ValueKind>,
     pub(super) conic_ratio: HashSet<ParameterId>,
+    /// The parameters a helix bound as its number of turns.
+    pub(super) turns: HashSet<ParameterId>,
     pub(super) measured: HashMap<ParameterId, DimensionDisplay>,
     pub(super) driven: HashSet<ParameterId>,
     pub(super) manager: HashMap<ParameterId, f64>,
@@ -686,6 +688,7 @@ impl<'a> Readings<'a> {
             length_places,
             bound: HashMap::new(),
             conic_ratio: HashSet::new(),
+            turns: HashSet::new(),
             measured: HashMap::new(),
             driven: HashSet::new(),
             manager,
@@ -1460,7 +1463,20 @@ fn conic_ratio(entry: &Entry<'_>, readings: &Readings<'_>) -> Option<Reading> {
     if !readings.conic_ratio.contains(&entry.id) {
         return None;
     }
-    let number = conic_rho_number(entry.text)?;
+    dimensionless(conic_rho_number(entry.text)?)
+}
+
+/// The number of turns of a helix, which its text shows as a bare number, where no
+/// record gives the dimension a value.
+fn turns(entry: &Entry<'_>, readings: &Readings<'_>) -> Option<Reading> {
+    if !readings.turns.contains(&entry.id) {
+        return None;
+    }
+    dimensionless(entry.text.trim().parse().ok()?)
+}
+
+/// The reading of a dimension that holds the bare real `number`.
+fn dimensionless(number: f64) -> Option<Reading> {
     Some(Reading {
         kind: ValueKind::Quantity(Quantity::REAL),
         expression: Expression::Neutral(Neutral(Node::literal(number, Unit::default())?)),
@@ -1474,8 +1490,13 @@ fn conic_ratio(entry: &Entry<'_>, readings: &Readings<'_>) -> Option<Reading> {
     })
 }
 
-fn with_conic_ratio(entry: &Entry<'_>, readings: &Readings<'_>, reading: Reading) -> Reading {
-    conic_ratio(entry, readings).unwrap_or(reading)
+/// `reading`, or the conic ratio or the turns of a helix when `entry` is one.
+fn with_bare_number(entry: &Entry<'_>, readings: &Readings<'_>, reading: Reading) -> Reading {
+    if let Some(ratio) = conic_ratio(entry, readings) {
+        return ratio;
+    }
+    let turns = reading.value.is_none().then(|| turns(entry, readings));
+    turns.flatten().unwrap_or(reading)
 }
 
 /// The reading of `entry`. Keywords shows a length rounded to the document's
@@ -1710,7 +1731,7 @@ fn read(
         if let Some((node, literal)) =
             displayed_literal(number, &kind, value.as_ref(), readings.length_unit)
         {
-            return with_conic_ratio(
+            return with_bare_number(
                 entry,
                 readings,
                 Reading {
@@ -1738,7 +1759,7 @@ fn read(
             unread.unwrap_or(Unvalued::Kind)
         },
     );
-    with_conic_ratio(
+    with_bare_number(
         entry,
         readings,
         Reading {

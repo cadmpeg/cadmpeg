@@ -2,45 +2,13 @@
 
 # Vectorworks open items
 
-### VW-03. Parasolid body carrier framing and placement transforms
+### VW-03. Elevated symbol-instance height and per-body visibility flags
 
-**Question.** How are visibility and appearance attributes bound to embedded Parasolid neutral-binary transmit streams and native 3D records?
+**Question.** Do symbol instances (type `15`) placed on an elevated design layer store absolute Z or layer-relative Z when the symbol definition itself was created at `z = 0`, and how should object/class visibility flags propagate onto individual emitted bodies?
 
-**Known.** Section 19 of a type `114` solid cache record frames each plain `PS\x00\x00` neutral-binary transmit stream without a section header prefix. One transmit unit equals `10 m` (`10_000 mm`). CSG solids (type `84`), NURBS surfaces (type `113`), walls (type `68`), slabs (type `71`), layers (type `31`), and poly-meshes (type `85`) store geometry in parent coordinates; extrudes (type `24`), sweeps (type `34`), plug-in objects (type `86`), and primitives (type `95`) store section `19` caches in local coordinates under their own 12-double row-vector matrices. Helper groups (`gchw`, `ggcw`, `cotq`, `porc`, `onna`, `mnna`, `hcac`), viewports (type `122`), CSG operand children, and duplicate child faces under plug-in objects with direct section `19` caches are excluded.
+**Known.** Names, palette colors, textures, classes, layers, and symbol/plug-in-object occurrence placements are bound onto emitted bodies, tessellations, and wire shapes via `SolidOwnerHint`. Extrudes (type `24`), primitives (type `95`), CSG solids (type `84`), and 3D plug-in objects (type `86`) store absolute world Z; child extrudes inside 3D plug-in objects stay in local frame at `z = 0`. Symbol instances on elevated design layers are left unshifted and emit `vwx:layout.unsupported`.
 
-**Need.** Bind object and class names, colors, visibility, textures, and symbol instance placements onto the emitted IR items using each owning record's UUID identity.
-
-### VW-14. Multiple extrude (type 38) cached-body coordinate frame
-
-**Question.** Are cached section `19` bodies under multiple extrudes (type `38`) stored in local or parent coordinates when the record carries a non-identity matrix?
-
-**Known.** The matrix offset at `ab + 0x40` matches extrudes (type `24`) and sweeps (type `34`), and the decoder composes it while reporting `vwx:solid.body-partial` when the matrix is non-identity.
-
-**Need.** Save minimal documents with translated and rotated multiple extrudes carrying cached section `19` bodies and compare decoded bounds against the stored 3D box and plan box.
-
-### VW-15. Procedural extrudes, sweeps, and multiple extrudes without section 19 caches
-
-**Question.** How should extrudes (type `24`), sweeps (type `34`), and multiple extrudes (type `38`) without a cached section `19` Parasolid body be reconstructed from their profile and operation records?
-
-**Known.** The solid decoder reports `vwx:solid.cache-missing` with the per-type record count when no section `19` cache is present.
-
-**Need.** Decode each operation's profile geometry, height, sweep angle, pitch, and vector fields and build the corresponding swept or extruded B-rep solids.
-
-### VW-16. Type 25 3D polygon open versus closed flag
-
-**Question.** Which field inside a type `25` 3D polygon record distinguishes an open polyline from a closed polygon whose final vertex is not repeated?
-
-**Known.** Exact length and 3D bounding box checks hold for both format versions `195` through `199` and `203` through `232`. The decoder treats a polyline as closed only when its first and last stored vertices coincide.
-
-**Need.** Save two identical 3D polygons differing only in the closed checkbox and diff the record header and payload bytes.
-
-### VW-17. Additional type 95 primitive kinds and non-round variants
-
-**Question.** What exact parameter layouts describe non-round ellipsoids, elliptical or oblique cones, and other type `95` primitive kinds beyond round spheres (kind `0`), hemispheres (kind `4`), and right circular cones (kind `3`)?
-
-**Known.** Non-round and unrecognized kind values fall back to the child type `85` poly-mesh.
-
-**Need.** Save minimal documents containing ellipsoids, elliptical cones, and oblique cones and compare the parameters at `ab + 0x98` against the type `85` mesh vertices.
+**Need.** Save a minimal document with a visible symbol instance whose definition lives at `z = 0` placed on an elevated design layer and compare against an export; finalize per-body visibility propagation alongside class visibility overrides.
 
 ### VW-04. Legacy 84-byte (`0x54`) outer header and non-little-endian body framing
 
@@ -78,7 +46,7 @@
 
 **Question.** What editing or continuity state does polyline (type `21`) vertex flag bit `0x40` encode, what does header byte `ab_rel + 1` indicate when the final vertex lacks bit `0x80`, and what do polygon (type `5`) closed bytes above `1` on two-vertex records mean?
 
-**Known.** Polyline vertices store a `u32` LE flags word at `+0x10` where bit `0x80` controls outgoing side visibility and `(flags >> 8) & 0xff` selects vertex kind `0` through `4`. Bit `0x40` appears alongside bit `0x80` (`0xc0`) on some corner vertices. Header byte `ab_rel + 1` takes value `0` or `1`. Two-vertex polygon records occasionally carry closed bytes above `1` with nonzero `ab_rel + 0` bytes.
+**Known.** Polyline vertices store a `u32` LE flags word at `+0x10` where bit `0x80` controls outgoing side visibility and `(flags >> 8) & 0xff` selects vertex kind `0` through `4`. Bit `0x40` appears alongside bit `0x80` (`0xc0`) on some corner vertices. Header byte `ab_rel + 1` takes value `0` or `1`; when bit `0` is set without final vertex flag `0x80`, the polyline stays open and reports `vwx:shape.unverified`. Two-vertex polygon records occasionally carry closed bytes above `1` with nonzero `ab_rel + 0` bytes and report `vwx:shape.unverified`.
 
 **Need.** Save minimal polyline and two-vertex polygon documents toggling closed state, hidden edges, vertex smoothing, and endpoint markers, then diff `ab_rel..ab_rel + 2` and each vertex `flags` word.
 
@@ -121,3 +89,35 @@
 **Known.** Text records whose `t6` falls outside their bbox are rare and retain no child user-data transform; complex line types store repeated geometry outside the dashed segment array.
 
 **Need.** Compare minimal documents with moved/flipped text blocks and custom complex line types to confirm the exact origin transform and geometry block layout.
+
+### VW-14. Multiple extrude (type 38) cached-body coordinate frame
+
+**Question.** Are cached section `19` bodies under multiple extrudes (type `38`) stored in local or parent coordinates when the record carries a non-identity matrix?
+
+**Known.** The matrix offset at `ab + 0x40` matches extrudes (type `24`) and sweeps (type `34`), and the decoder composes it while reporting `vwx:solid.body-partial` when the matrix is non-identity.
+
+**Need.** Save minimal documents with translated and rotated multiple extrudes carrying cached section `19` bodies and compare decoded bounds against the stored 3D box and plan box.
+
+### VW-15. Remaining procedural solids without section 19 caches
+
+**Question.** How should pitched sweeps (type `34`), non-polygonal or non-planar multiple extrudes (type `38`), self-crossing sweeps, and CSG solids (type `84`) without a cached section `19` Parasolid body be reconstructed?
+
+**Known.** Extrudes (type `24`), zero-pitch sweeps (type `34`) whose profiles stay on one side of the revolution axis, and proven planar polygonal multiple extrudes (type `38` with `GRID42` `rings == 2` frustums and apex-collapsed pyramids) reconstruct exact B-rep solids and sheets from their profiles and parameters. Unhandled records report `vwx:solid.cache-missing`: helical pitched sweeps, sweeps whose profiles cross or lie wholly on the revolution axis, zero-area degenerate extrudes, non-polygonal or non-planar multiple extrudes, and CSG solids without section `19` caches. Filled arc profiles (type `6` with fill enabled) inside sweeps are read as open arcs rather than pie wedges.
+
+**Need.** Establish exact reconstruction rules for non-polygonal and non-planar multiple extrudes, helical pitched sweeps, filled-arc sweep profiles, and CSG evaluation when no section `19` cache exists.
+
+### VW-16. Type 25 3D polygon open versus closed flag
+
+**Question.** Which field inside a type `25` 3D polygon record distinguishes an open polyline from a closed polygon whose final vertex is not repeated?
+
+**Known.** Exact length and 3D bounding box checks hold for both format versions `195` through `199` and `203` through `232`. The decoder treats a polyline as closed only when its first and last stored vertices coincide.
+
+**Need.** Save two identical 3D polygons differing only in the closed checkbox and diff the record header and payload bytes.
+
+### VW-17. Additional type 95 primitive kinds and non-round variants
+
+**Question.** What exact parameter layouts describe non-round ellipsoids, elliptical or oblique cones, and other type `95` primitive kinds beyond round spheres (kind `0`), hemispheres (kind `4`), and right circular cones (kind `3`)?
+
+**Known.** Non-round and unrecognized kind values fall back to the child type `85` poly-mesh.
+
+**Need.** Save minimal documents containing ellipsoids, elliptical cones, and oblique cones and compare the parameters at `ab + 0x98` against the type `85` mesh vertices.

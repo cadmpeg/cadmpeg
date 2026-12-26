@@ -575,6 +575,7 @@ fn a_chamfer_states_the_form_the_sizes_and_the_side_of_each_set() {
     assert!(stated.noted(F3dLossCode::ChamferReferenceFaceAssumed));
     assert!(!stated.noted(F3dLossCode::ChamferTangentChainAssumed));
     assert!(stated.noted(F3dLossCode::ChamferParameterValueAssumed));
+    assert!(!stated.noted(F3dLossCode::FeatureParameterValueUnbound));
     let held = chamfer(&stated);
     assert_eq!(
         held.controls.corner_style,
@@ -1463,5 +1464,9 @@ fn a_fixed_radius_binds_its_parameter_where_both_have_one_value() {
         if !bound {
             assert_eq!(size, Some(radius(5.0)));
         }
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureParameterValueUnbound),
+            !bound
+        );
     }
 }

@@ -4,7 +4,6 @@
 
 use super::own_name::change_boundary;
 use super::prior_feature::{deletion_topologies, without_face};
-use crate::history::binding_histories::BindingHistories;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
 use crate::loss::F3dLossCode;
 use crate::test_support::history::{
@@ -94,7 +93,7 @@ pub(super) fn bind_member(
             std::slice::from_ref(scope),
             std::slice::from_ref(&group),
             &[],
-            BindingHistories::Shared(std::slice::from_ref(&history)),
+            std::slice::from_ref(&history),
             &HashMap::from([(scope.id.clone(), history.id.clone())]),
         )
     })

@@ -4,17 +4,16 @@
 //! `109`), worksheets (`18`, `56`, `60`), placed bitmaps (`14`), and embedded
 //! image fills / shader bitmaps (`119`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, PmiId};
 use cadmpeg_ir::native::{NativeRecord, NativeToken};
-use cadmpeg_ir::pmi::{Placement, PmiAnnotation, PmiDefinition, Presentation, PresentationForm};
+use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, Presentation, PresentationForm};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 use serde_json::{Map, Value};
 
@@ -22,10 +21,10 @@ use crate::loss::VwxLossCode;
 use crate::records::{kind, RecordTree};
 use crate::tables::DocumentTables;
 
-use super::drawings::DrawingsIndex;
+use super::drawings::{placement_for_record, DrawingsIndex};
 use super::offsets::{
-    bitmap_layout, decode_utf16le_strict, f64_at, hatch_layout, image_media_type, is_orthonormal,
-    matrix3_at, skip_dexa_prefix, trim_image_tail, u16_at, u32_at, worksheet_layout, BBox2,
+    bitmap_layout, decode_utf16le_strict, hatch_layout, image_media_type, is_orthonormal,
+    matrix3_at, skip_dexa_prefix, trim_image_tail, worksheet_layout, BBox2,
 };
 
 const KIND_BITMAP: u8 = 14;
@@ -39,6 +38,7 @@ const KIND_VIEW: u8 = kind::VIEW;
 const KIND_SAVED_VIEW: u8 = kind::SAVED_VIEW;
 const HATCH_LEVEL_STRIDE: usize = 60;
 const GRADIENT_STOP_STRIDE: usize = 24;
+const LINE_TYPE_DASHED_LEN: usize = 274;
 const WS_CELL_HEAD: usize = 106;
 const WS_VALUE_ROOM: usize = 34;
 const MIN_ROTATION_RAD: f64 = 1.0e-12;
@@ -68,67 +68,6 @@ fn set_opt_name(fields: &mut Map<String, Value>, tables: &DocumentTables, ref_nu
     }
 }
 
-fn find_image_in_119(payload: &[u8]) -> Option<(&[u8], &'static str)> {
-    // Reversed 4-byte format tag sits in payload +0x40..+0x60 (0x48 in 203+, 0x50 in 195).
-    let tag_slice = payload.get(0x40..payload.len().min(0x68))?;
-    let expect_png = memchr::memmem::find(tag_slice, b" gnp").is_some();
-    let expect_jpg = memchr::memmem::find(tag_slice, b"gepj").is_some();
-    if !expect_png && !expect_jpg {
-        return None;
-    }
-    let scan_end = payload.len().min(280);
-    let scan_start = 130.min(scan_end);
-    let slice = &payload[scan_start..scan_end];
-    let (rel, media_type) = if expect_png {
-        (
-            memchr::memmem::find(slice, b"\x89PNG\r\n\x1a\n")?,
-            "image/png",
-        )
-    } else {
-        (memchr::memmem::find(slice, b"\xff\xd8\xff")?, "image/jpeg")
-    };
-    let raw = &payload[scan_start + rel..];
-    let trimmed = trim_image_tail(raw, media_type);
-    (!trimmed.is_empty()).then_some((trimmed, media_type))
-}
-
-fn placement_for_bitmap(
-    tree: &RecordTree<'_>,
-    drawings: &DrawingsIndex,
-    rec_idx: u32,
-    at: Option<FiniteVector<2>>,
-    rotation: Option<Angle>,
-) -> Placement {
-    let mut cur = tree.parent(rec_idx);
-    while let Some(anc) = cur {
-        if let Some(vp_id) = drawings
-            .viewport_by_anno_group
-            .get(&anc)
-            .or_else(|| drawings.viewport_by_annm_group.get(&anc))
-            .or_else(|| drawings.viewport_by_record.get(&anc))
-        {
-            return Placement::Drawing {
-                on: vp_id.clone(),
-                at,
-                rotation,
-            };
-        }
-        if let Some(sheet_id) = drawings.sheet_by_layer_record.get(&anc) {
-            return Placement::Drawing {
-                on: sheet_id.clone(),
-                at,
-                rotation,
-            };
-        }
-        cur = tree.parent(anc);
-    }
-    Placement::Plane {
-        plane: Transform::identity(),
-        at,
-        rotation,
-    }
-}
-
 /// Summary of worksheet cell contents extracted from a `type 18` record.
 struct WorksheetSummary {
     cols: u16,
@@ -145,9 +84,9 @@ fn parse_worksheet(
     payload: &[u8],
     dims_off: usize,
     slot_table_off: usize,
-) -> Option<WorksheetSummary> {
-    let cols = u16_at(payload, dims_off)?;
-    let rows = u16_at(payload, dims_off + 2)?;
+) -> Option<(WorksheetSummary, bool)> {
+    let cols = View::u16_le_at(payload, dims_off)?;
+    let rows = View::u16_le_at(payload, dims_off + 2)?;
     let slot_count = (usize::from(cols) + 1).checked_mul(usize::from(rows) + 1)?;
     let table_bytes = slot_count.checked_mul(8)?;
     let table_end = slot_table_off.checked_add(table_bytes)?;
@@ -161,12 +100,13 @@ fn parse_worksheet(
     let mut formula_cells = 0_u64;
     let mut db_row_cells = 0_u64;
     let mut samples = Vec::new();
+    let mut saw_unknown_cell = false;
     let mut prev_end = 0_usize;
 
     for s in 0..slot_count {
         let entry = slot_table_off + s * 8;
-        let _flag = u32_at(payload, entry)?;
-        let end_rel = usize::try_from(u32_at(payload, entry + 4)?).ok()?;
+        let _flag = View::u32_le_at(payload, entry)?;
+        let end_rel = usize::try_from(View::u32_le_at(payload, entry + 4)?).ok()?;
         if end_rel == 0 {
             continue;
         }
@@ -180,31 +120,46 @@ fn parse_worksheet(
         }
         prev_end = end_abs;
         let cell = &payload[start_abs..end_abs];
-        if cell.len() < WS_CELL_HEAD {
+        // Database row header blocks begin with u16 kind 4.
+        if cell.len() >= 18 && View::u16_le_at(cell, 0) == Some(4) {
+            db_row_cells += 1;
+            non_empty_cells += 1;
             continue;
         }
-        let kind_code = cell[WS_CELL_HEAD - 2];
+        if cell.len() < WS_CELL_HEAD + 6 {
+            continue;
+        }
+        let kind_code = cell[WS_CELL_HEAD];
+        let Some(count) =
+            View::u32_le_at(cell, WS_CELL_HEAD + 2).and_then(|v| usize::try_from(v).ok())
+        else {
+            saw_unknown_cell = true;
+            continue;
+        };
         let mut sample_val = None;
         match kind_code {
             0 => {
-                // Text cell: count of UTF-16LE chars sits at cell + 144 (after 106 head + 34 value + 4).
-                if let Some(cnt) = u16_at(cell, WS_CELL_HEAD + WS_VALUE_ROOM + 4).map(usize::from) {
-                    if cnt == 0 && cell.len() == WS_CELL_HEAD + WS_VALUE_ROOM + 8 {
-                        continue;
-                    }
-                    text_cells += 1;
-                    non_empty_cells += 1;
-                    let text_start = WS_CELL_HEAD + WS_VALUE_ROOM + 6;
-                    if let Some(text_end) = cnt
-                        .checked_mul(2)
-                        .and_then(|bytes| text_start.checked_add(bytes))
-                    {
-                        if let Some(raw) = cell.get(text_start..text_end) {
-                            if let Some(text) = decode_utf16le_strict(raw) {
-                                if !text.is_empty() {
-                                    sample_val = Some(Value::String(text));
-                                }
-                            }
+                if count == 0 && cell.len() == WS_CELL_HEAD + 6 + WS_VALUE_ROOM + 2 {
+                    continue;
+                }
+                let text_start = WS_CELL_HEAD + 6 + WS_VALUE_ROOM;
+                let Some(text_end) = count
+                    .checked_mul(2)
+                    .and_then(|bytes| text_start.checked_add(bytes))
+                else {
+                    saw_unknown_cell = true;
+                    continue;
+                };
+                if cell.len() != text_end {
+                    saw_unknown_cell = true;
+                    continue;
+                }
+                text_cells += 1;
+                non_empty_cells += 1;
+                if let Some(raw) = cell.get(text_start..text_end) {
+                    if let Some(text) = decode_utf16le_strict(raw) {
+                        if !text.is_empty() {
+                            sample_val = Some(Value::String(text));
                         }
                     }
                 }
@@ -216,22 +171,53 @@ fn parse_worksheet(
                     number_cells += 1;
                 }
                 non_empty_cells += 1;
-                let val_type = cell.get(WS_CELL_HEAD + 4).copied();
-                if val_type == Some(0) {
-                    if let Some(num) = f64_at(cell, WS_CELL_HEAD + 6).filter(|v| v.is_finite()) {
-                        sample_val = serde_json::Number::from_f64(num).map(Value::Number);
+                let val_off = WS_CELL_HEAD + 6;
+                let val_type = cell.get(val_off).copied();
+                match val_type {
+                    Some(0) => {
+                        if let Some(num) =
+                            View::f64_le_at(cell, val_off + 2).filter(|v| v.is_finite())
+                        {
+                            sample_val = serde_json::Number::from_f64(num).map(Value::Number);
+                        }
                     }
-                } else if val_type == Some(1) {
-                    if let Some(&b) = cell.get(WS_CELL_HEAD + 6) {
-                        sample_val = Some(Value::Bool(b != 0));
+                    Some(7) => {
+                        if let Some(num) = View::i32_le_at(cell, val_off + 2) {
+                            sample_val = Some(Value::from(num));
+                        }
+                    }
+                    Some(1) => {
+                        if let Some(b) = View::u32_le_at(cell, val_off + 2) {
+                            sample_val = Some(Value::Bool(b != 0));
+                        }
+                    }
+                    Some(5) => {
+                        if let Some(tlen) =
+                            View::u32_le_at(cell, val_off + 2).and_then(|v| usize::try_from(v).ok())
+                        {
+                            let tstart = val_off + 6;
+                            if let Some(tend) = tlen
+                                .checked_mul(2)
+                                .and_then(|bytes| tstart.checked_add(bytes))
+                            {
+                                if let Some(raw) = cell.get(tstart..tend) {
+                                    if let Some(text) = decode_utf16le_strict(raw) {
+                                        sample_val = Some(Value::String(text));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Some(4) => {
+                        sample_val = Some(Value::String("#ERROR".to_owned()));
+                    }
+                    _ => {
+                        saw_unknown_cell = true;
                     }
                 }
             }
-            4 => {
-                db_row_cells += 1;
-                non_empty_cells += 1;
-            }
             _ => {
+                saw_unknown_cell = true;
                 non_empty_cells += 1;
             }
         }
@@ -246,16 +232,19 @@ fn parse_worksheet(
         }
     }
 
-    Some(WorksheetSummary {
-        cols,
-        rows,
-        non_empty_cells,
-        text_cells,
-        number_cells,
-        formula_cells,
-        db_row_cells,
-        samples,
-    })
+    Some((
+        WorksheetSummary {
+            cols,
+            rows,
+            non_empty_cells,
+            text_cells,
+            number_cells,
+            formula_cells,
+            db_row_cells,
+            samples,
+        },
+        saw_unknown_cell,
+    ))
 }
 
 fn push_style_record(
@@ -270,9 +259,10 @@ fn push_style_record(
     match rt {
         kind::HATCH => {
             let Some(hl) = h_layout else {
+                out.skipped_pre195.insert(rt);
                 return;
             };
-            let Some(count) = u16_at(pl, hl.level_count).map(usize::from) else {
+            let Some(count) = View::u16_le_at(pl, hl.level_count).map(usize::from) else {
                 out.damaged += 1;
                 return;
             };
@@ -299,11 +289,20 @@ fn push_style_record(
             set_opt_name(&mut fields, tables, ref_num);
             if pl.len() == 18 {
                 fields.insert("repr".to_owned(), Value::String("stub".to_owned()));
-            } else if pl.len() >= 18 && pl[7] == 3 {
+            } else if pl.len() == LINE_TYPE_DASHED_LEN && pl[7] == 3 {
                 let count = usize::from(pl[17]);
+                let Some(needed) = count.checked_mul(8).and_then(|b| 18_usize.checked_add(b))
+                else {
+                    out.damaged += 1;
+                    return;
+                };
+                if needed > pl.len() {
+                    out.damaged += 1;
+                    return;
+                }
                 let mut dashes = Vec::new();
                 for i in 0..count {
-                    if let Some(d) = f64_at(pl, 18 + i * 8).filter(|v| v.is_finite()) {
+                    if let Some(d) = View::f64_le_at(pl, 18 + i * 8).filter(|v| v.is_finite()) {
                         if let Some(n) = serde_json::Number::from_f64(d) {
                             dashes.push(Value::Number(n));
                         }
@@ -321,7 +320,7 @@ fn push_style_record(
             push_native(&mut out.styles, "line_type", rec_idx, fields);
         }
         kind::GRADIENT => {
-            let Some(count) = u16_at(pl, 2).map(usize::from) else {
+            let Some(count) = View::u16_le_at(pl, 2).map(usize::from) else {
                 out.damaged += 1;
                 return;
             };
@@ -347,7 +346,7 @@ fn push_style_record(
             fields.insert("kind".to_owned(), Value::String("tile".to_owned()));
             set_opt_name(&mut fields, tables, ref_num);
             if pl.len() == 42 {
-                if let Some(bg) = u16_at(pl, 8) {
+                if let Some(bg) = View::u16_le_at(pl, 8) {
                     fields.insert("background_index".to_owned(), Value::from(bg));
                 }
             }
@@ -357,7 +356,7 @@ fn push_style_record(
             let mut fields = Map::new();
             fields.insert("kind".to_owned(), Value::String("text_style".to_owned()));
             set_opt_name(&mut fields, tables, ref_num);
-            if let Some(inches) = f64_at(pl, 8).filter(|v| v.is_finite() && *v > 0.0) {
+            if let Some(inches) = View::f64_le_at(pl, 8).filter(|v| v.is_finite() && *v > 0.0) {
                 if let Some(n) = serde_json::Number::from_f64(inches * 72.0) {
                     fields.insert("size_pt".to_owned(), Value::Number(n));
                 }
@@ -382,16 +381,15 @@ fn push_bitmap_record(
     ref_num: u32,
     pl: &[u8],
     ir: &mut CadIr,
-    damaged: &mut u64,
-    budget_drops: &mut u64,
+    out: &mut ResourceBuckets,
 ) {
     let start = skip_dexa_prefix(pl, bctx.bl.image);
     let Some(slice) = pl.get(start..) else {
-        *damaged += 1;
+        out.damaged += 1;
         return;
     };
     let Some(media_type) = image_media_type(slice) else {
-        *damaged += 1;
+        out.damaged += 1;
         return;
     };
     let bytes = trim_image_tail(slice, media_type);
@@ -413,13 +411,26 @@ fn push_bitmap_record(
                 let at = BBox2::read(pl)
                     .map(BBox2::center)
                     .and_then(FiniteVector::new);
-                let rotation = matrix3_at(pl, bctx.bl.matrix)
-                    .filter(|m| is_orthonormal(*m))
-                    .map(|m| m[1].atan2(m[0]))
-                    .filter(|a| a.is_finite() && a.abs() > MIN_ROTATION_RAD)
-                    .and_then(Angle::new);
-                let placement =
-                    placement_for_bitmap(bctx.tree, bctx.drawings, rec_idx, at, rotation);
+                let rotation = match matrix3_at(pl, bctx.bl.matrix) {
+                    Some(m) if is_orthonormal(m) => {
+                        let a = m[1].atan2(m[0]);
+                        (a.is_finite() && a.abs() > MIN_ROTATION_RAD)
+                            .then(|| Angle::new(a))
+                            .flatten()
+                    }
+                    Some(_) | None => {
+                        out.non_ortho_bitmaps += 1;
+                        None
+                    }
+                };
+                let (placement, _scale) = placement_for_record(
+                    bctx.tree,
+                    bctx.tables,
+                    bctx.drawings,
+                    rec_idx,
+                    at,
+                    rotation,
+                );
                 let mut pres = Presentation::new(None, Some(placement), Vec::new());
                 pres.form = Some(PresentationForm::Image);
                 pres.assets.push(asset_id);
@@ -437,7 +448,7 @@ fn push_bitmap_record(
             }
         }
         Ok(None) => {}
-        Err(_) => *budget_drops += 1,
+        Err(_) => out.budget_drops += 1,
     }
 }
 
@@ -446,8 +457,11 @@ struct ResourceBuckets {
     saved_views: Vec<NativeRecord>,
     styles: Vec<NativeRecord>,
     worksheets: Vec<NativeRecord>,
+    skipped_pre195: BTreeSet<u8>,
     skipped_thumbnails: u64,
     budget_drops: u64,
+    non_ortho_bitmaps: u64,
+    unverified_class_list_images: u64,
     damaged: u64,
 }
 
@@ -458,6 +472,7 @@ pub(super) struct ResourceEnv<'a, 'b> {
     pub(super) tree: &'a RecordTree<'b>,
     pub(super) tables: &'a DocumentTables,
     pub(super) drawings: &'a DrawingsIndex,
+    pub(super) embedded_119_records: &'a BTreeSet<u32>,
     pub(super) format_version: u32,
 }
 
@@ -479,6 +494,7 @@ pub(super) fn emit_resources(
         match rt {
             KIND_SAVED_VIEW => {
                 if env.format_version < 195 {
+                    out.skipped_pre195.insert(rt);
                     continue;
                 }
                 if let Some(view_idx) = env
@@ -495,6 +511,7 @@ pub(super) fn emit_resources(
             }
             kind::HATCH | kind::LINE_TYPE | kind::GRADIENT | KIND_TILE | KIND_TEXT_STYLE => {
                 if env.format_version < 195 {
+                    out.skipped_pre195.insert(rt);
                     continue;
                 }
                 push_style_record(
@@ -508,6 +525,10 @@ pub(super) fn emit_resources(
                 );
             }
             kind::WORKSHEET => {
+                if env.format_version < 203 {
+                    out.skipped_pre195.insert(rt);
+                    continue;
+                }
                 push_worksheet_summary(
                     pl,
                     rec.index(),
@@ -519,6 +540,7 @@ pub(super) fn emit_resources(
             }
             KIND_WS_PLACEMENT => {
                 if env.format_version < 195 {
+                    out.skipped_pre195.insert(rt);
                     continue;
                 }
                 let ref_off = if env.format_version <= 203 {
@@ -531,7 +553,7 @@ pub(super) fn emit_resources(
                     "kind".to_owned(),
                     Value::String("worksheet_placement".to_owned()),
                 );
-                if let Some(ws_ref) = u32_at(pl, ref_off) {
+                if let Some(ws_ref) = View::u32_le_at(pl, ref_off) {
                     fields.insert("worksheet_ref".to_owned(), Value::from(ws_ref));
                 }
                 push_native(
@@ -543,6 +565,7 @@ pub(super) fn emit_resources(
             }
             KIND_WS_SUBROW => {
                 if env.format_version < 195 {
+                    out.skipped_pre195.insert(rt);
                     continue;
                 }
                 let dims_off = if env.format_version <= 203 {
@@ -555,7 +578,10 @@ pub(super) fn emit_resources(
                     "kind".to_owned(),
                     Value::String("worksheet_subrow".to_owned()),
                 );
-                if let (Some(rows), Some(cols)) = (u16_at(pl, dims_off), u16_at(pl, dims_off + 2)) {
+                if let (Some(rows), Some(cols)) = (
+                    View::u16_le_at(pl, dims_off),
+                    View::u16_le_at(pl, dims_off + 2),
+                ) {
                     fields.insert("rows".to_owned(), Value::from(rows));
                     fields.insert("cols".to_owned(), Value::from(cols));
                 }
@@ -570,19 +596,17 @@ pub(super) fn emit_resources(
                         drawings: env.drawings,
                         bl,
                     };
-                    push_bitmap_record(
-                        &bctx,
-                        rec.index(),
-                        rec.ref_num(),
-                        pl,
-                        ir,
-                        &mut out.damaged,
-                        &mut out.budget_drops,
-                    );
+                    push_bitmap_record(&bctx, rec.index(), rec.ref_num(), pl, ir, &mut out);
+                } else {
+                    out.skipped_pre195.insert(rt);
                 }
             }
             kind::BITMAP_FILL => {
                 if env.format_version < 195 {
+                    out.skipped_pre195.insert(rt);
+                    continue;
+                }
+                if env.embedded_119_records.contains(&rec.index()) {
                     continue;
                 }
                 let parent_type = env
@@ -598,10 +622,14 @@ pub(super) fn emit_resources(
                     out.skipped_thumbnails += 1;
                     continue;
                 }
-                let Some((bytes, media_type)) = find_image_in_119(pl) else {
+                let Some((media_type, bytes)) = crate::structure::extract_image_119_payload(pl)
+                else {
                     out.damaged += 1;
                     continue;
                 };
+                if parent_type == Some(KIND_IMAGE_FILL_FOLDER) {
+                    out.unverified_class_list_images += 1;
+                }
                 let Ok(asset_id) = AssetId::mint(format!("vwx:asset:image_fill#{}", rec.index()))
                 else {
                     continue;
@@ -638,10 +666,13 @@ fn push_worksheet_summary(
     let Some(wl) = w_layout else {
         return;
     };
-    let Some(ws) = parse_worksheet(pl, wl.dims, wl.slot_table) else {
+    let Some((ws, saw_unknown_cell)) = parse_worksheet(pl, wl.dims, wl.slot_table) else {
         out.damaged += 1;
         return;
     };
+    if saw_unknown_cell {
+        out.damaged += 1;
+    }
     let mut fields = Map::new();
     fields.insert("kind".to_owned(), Value::String("worksheet".to_owned()));
     set_opt_name(&mut fields, tables, ref_num);
@@ -700,6 +731,25 @@ fn flush_resource_arenas(
             "worksheets retained as compact native summaries because CADIR has no document spreadsheet arena",
         ));
     }
+    if !out.skipped_pre195.is_empty() {
+        let kinds: Vec<String> = out.skipped_pre195.iter().map(u8::to_string).collect();
+        losses.push(VwxLossCode::LayoutUnsupported.note(format!(
+            "resource record type(s) {} skipped in an unverified format version layout",
+            kinds.join(",")
+        )));
+    }
+    if out.unverified_class_list_images > 0 {
+        losses.push(VwxLossCode::LayoutUnsupported.note(format!(
+            "{} image fill asset(s) under class/list container (type 57) are not fully verified across 3 design groups",
+            out.unverified_class_list_images
+        )));
+    }
+    if out.non_ortho_bitmaps > 0 {
+        losses.push(VwxLossCode::LayoutUnsupported.note(format!(
+            "{} placed bitmap(s) have non-orthonormal transform matrices; rotation omitted",
+            out.non_ortho_bitmaps
+        )));
+    }
     if out.skipped_thumbnails > 0 {
         losses.push(
             VwxLossCode::ThumbnailsSkipped
@@ -707,10 +757,10 @@ fn flush_resource_arenas(
         );
     }
     if out.budget_drops > 0 {
-        losses.push(
-            VwxLossCode::RecordDamaged
-                .note("one or more embedded images exceeded the decode retention budget"),
-        );
+        losses.push(VwxLossCode::ImageBudgetExceeded.note(format!(
+            "{} embedded image(s) exceeded the decode retention budget",
+            out.budget_drops
+        )));
     }
     if out.damaged > 0 {
         losses.push(

@@ -196,24 +196,41 @@ fn build_text_payload_v232(spec: &TextFixture<'_>) -> Vec<u8> {
     pl
 }
 
-fn build_dim_payload_v232(kind_code: u16, x1: f64, y1: f64, x2: f64, y2: f64) -> Vec<u8> {
-    let mut pl = vec![0_u8; 0x80];
+fn build_dim_payload_v232(
+    kind_code: u16,
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    dir: [f64; 2],
+) -> Vec<u8> {
+    let mut pl = vec![0_u8; 0x90];
     pl[0x4c..0x4e].copy_from_slice(&kind_code.to_le_bytes());
-    for (i, v) in [y1, x1, y2, x2, 5.0, 0.0].into_iter().enumerate() {
+    for (i, v) in [y1, x1, y2, x2, 5.0, dir[1], dir[0]]
+        .into_iter()
+        .enumerate()
+    {
         pl[0x4e + i * 8..0x4e + (i + 1) * 8].copy_from_slice(&v.to_le_bytes());
     }
     pl
 }
 
-fn build_callout_format_and_instance(fmt_ref: u32, text: &str) -> (Vec<u8>, Vec<u8>) {
+fn build_callout_format_and_instance(
+    fmt_ref: u32,
+    text: &str,
+    lead: [f64; 2],
+    flags_hi: u16,
+    skip_pad: u16,
+) -> (Vec<u8>, Vec<u8>) {
     let fields = [
         ("Text", 4_u16, 0_u16),
         ("__LeadingLeaderPointX", 3_u16, 8_u16),
-        ("__LeadingLeaderPointY", 3_u16, 16_u16),
+        ("__LeadingLeaderPointY", 3_u16, 18_u16),
     ];
     let fc = fields.len();
     let mut p47 = Vec::new();
-    p47.extend_from_slice(&u32::try_from(fc).unwrap().to_le_bytes());
+    p47.extend_from_slice(&u16::try_from(fc).unwrap().to_le_bytes());
+    p47.extend_from_slice(&flags_hi.to_le_bytes());
     p47.extend_from_slice(&[0_u8; 12]);
     for (name, kind_code, fo) in fields {
         let mut entry = vec![0_u8; 136];
@@ -224,21 +241,25 @@ fn build_callout_format_and_instance(fmt_ref: u32, text: &str) -> (Vec<u8>, Vec<
         p47.extend_from_slice(&entry);
     }
     let text_bytes = utf16le(text);
+    let skip = u16::try_from(fc).unwrap() + skip_pad;
     let mut p48 = Vec::new();
     p48.extend_from_slice(&fmt_ref.to_le_bytes());
-    p48.extend_from_slice(&u16::try_from(fc).unwrap().to_le_bytes());
-    p48.extend_from_slice(&vec![1_u8; fc]);
-    // Fixed buffer of 24 bytes: Text(8) + lead_x(8) + lead_y(8)
+    p48.extend_from_slice(&skip.to_le_bytes());
+    p48.extend_from_slice(&vec![1_u8; usize::from(skip)]);
+    // Fixed buffer of 28 bytes: Text(8) + lead_x(10) + lead_y(10)
     p48.extend_from_slice(&u32::try_from(text_bytes.len()).unwrap().to_le_bytes());
-    p48.extend_from_slice(&24_u32.to_le_bytes());
-    p48.extend_from_slice(&12.5_f64.to_le_bytes());
-    p48.extend_from_slice(&7.25_f64.to_le_bytes());
+    p48.extend_from_slice(&28_u32.to_le_bytes());
+    p48.extend_from_slice(&lead[0].to_le_bytes());
+    p48.extend_from_slice(&0_u16.to_le_bytes());
+    p48.extend_from_slice(&lead[1].to_le_bytes());
+    p48.extend_from_slice(&0_u16.to_le_bytes());
     p48.extend_from_slice(&text_bytes);
     (p47, p48)
 }
 
 fn build_worksheet_payload_v232() -> Vec<u8> {
-    // 2 cols x 2 rows => 3x3 = 9 slots. Populate slot 4 with text "Qty", slot 5 with number 42.0, slot 8 empty->formula.
+    // 2 cols x 2 rows => 3x3 = 9 slots.
+    // Slot 4: text "Qty", slot 5: number 17.25, slot 7: formula 51.75, slot 8: DB row header (u16 == 4).
     let cols = 2_u16;
     let rows = 2_u16;
     let slot_table_off = 0x1da_usize;
@@ -249,24 +270,59 @@ fn build_worksheet_payload_v232() -> Vec<u8> {
     pl[0x70..0x72].copy_from_slice(&cols.to_le_bytes());
     pl[0x72..0x74].copy_from_slice(&rows.to_le_bytes());
 
-    let mut cell_text = vec![0_u8; 106 + 34 + 6];
-    cell_text[104] = 0; // text
-    let qty = utf16le("Qty");
-    cell_text[144..146].copy_from_slice(&3_u16.to_le_bytes());
-    cell_text.extend_from_slice(&qty);
+    let mut cell_text = vec![0_u8; 106 + 6 + 34];
+    cell_text[106] = 0; // text
+    cell_text[108..112].copy_from_slice(&3_u32.to_le_bytes());
+    cell_text.extend_from_slice(&utf16le("Qty"));
     pl.extend_from_slice(&cell_text);
     let end1 = pl.len() - base_off;
     pl[slot_table_off + 4 * 8 + 4..slot_table_off + 4 * 8 + 8]
         .copy_from_slice(&u32::try_from(end1).unwrap().to_le_bytes());
 
-    let mut cell_num = vec![0_u8; 106 + 34];
-    cell_num[104] = 2; // number
-    cell_num[110] = 0; // f64 token
-    cell_num[112..120].copy_from_slice(&42.0_f64.to_le_bytes());
+    let mut cell_num = vec![0_u8; 106 + 6 + 34];
+    cell_num[106] = 2; // number
+    cell_num[108..112].copy_from_slice(&14_u32.to_le_bytes());
+    cell_num[112] = 0; // f64 token
+    cell_num[114..122].copy_from_slice(&17.25_f64.to_le_bytes());
+    cell_num.extend_from_slice(&[0_u8; 12]);
+    cell_num.extend_from_slice(&[0x90, 0x06]);
     pl.extend_from_slice(&cell_num);
     let end2 = pl.len() - base_off;
     pl[slot_table_off + 5 * 8 + 4..slot_table_off + 5 * 8 + 8]
         .copy_from_slice(&u32::try_from(end2).unwrap().to_le_bytes());
+
+    let mut cell_formula = vec![0_u8; 106 + 6 + 34];
+    cell_formula[106] = 1; // formula
+    cell_formula[108..112].copy_from_slice(&16_u32.to_le_bytes());
+    cell_formula[112] = 0; // f64 token
+    cell_formula[114..122].copy_from_slice(&51.75_f64.to_le_bytes());
+    cell_formula.extend_from_slice(&[0_u8; 14]);
+    cell_formula.extend_from_slice(&[0x90, 0x06]);
+    pl.extend_from_slice(&cell_formula);
+    let end3 = pl.len() - base_off;
+    pl[slot_table_off + 7 * 8 + 4..slot_table_off + 7 * 8 + 8]
+        .copy_from_slice(&u32::try_from(end3).unwrap().to_le_bytes());
+
+    let mut db_row = vec![0_u8; 34];
+    db_row[0..2].copy_from_slice(&4_u16.to_le_bytes());
+    pl.extend_from_slice(&db_row);
+    let end4 = pl.len() - base_off;
+    pl[slot_table_off + 8 * 8 + 4..slot_table_off + 8 * 8 + 8]
+        .copy_from_slice(&u32::try_from(end4).unwrap().to_le_bytes());
+    pl
+}
+
+fn build_pio86_payload_v232(t: [f64; 3]) -> Vec<u8> {
+    let mut pl = vec![0_u8; 0xf0 - 0x50 + 12 * 8];
+    let axes = [1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    let m_off = 0xf0 - 0x50;
+    let o_off = 0x138 - 0x50;
+    for (i, v) in axes.into_iter().enumerate() {
+        pl[m_off + i * 8..m_off + (i + 1) * 8].copy_from_slice(&v.to_le_bytes());
+    }
+    for (i, v) in t.into_iter().enumerate() {
+        pl[o_off + i * 8..o_off + (i + 1) * 8].copy_from_slice(&v.to_le_bytes());
+    }
     pl
 }
 
@@ -293,6 +349,7 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
         (12, "Saved Isometric"),
         (13, "Steel Hatch"),
         (14, "Schedule"),
+        (40, "Callout"),
     ]));
     // Font table with repeating font code (32) to verify 0-based index lookup.
     body.extend_from_slice(&build_record(
@@ -304,8 +361,8 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
         [0; 16],
         &build_font_table(&[(32, "First Font"), (32, "Second Font")]),
     ));
-    // Callout record format (type 47).
-    let (p47, p48) = build_callout_format_and_instance(40, "Callout note");
+    // Callout record format (type 47) with nonzero flags_hi=3 and byte skip != field count.
+    let (p47, p48) = build_callout_format_and_instance(40, "Callout note", [12.5, 7.25], 3, 2);
     body.extend_from_slice(&build_record(
         layout,
         kind::RECORD_FORMAT,
@@ -342,7 +399,7 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
     ));
     push_end(&mut body, layout, 0x2000);
 
-    let mut lt_pl = vec![0_u8; 18 + 16];
+    let mut lt_pl = vec![0_u8; 274];
     lt_pl[7] = 3;
     lt_pl[16] = 1;
     lt_pl[17] = 2;
@@ -383,7 +440,7 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
 
     // Shader bitmap container (type 93) with embedded type 119 PNG.
     body.extend_from_slice(&build_record(layout, 93, 0, 0, root_addr, [0; 16], &[]));
-    let mut shader_img = vec![0_u8; 160];
+    let mut shader_img = vec![0_u8; 0x9a];
     shader_img[0x48..0x4c].copy_from_slice(b" gnp");
     shader_img.extend_from_slice(TINY_PNG);
     body.extend_from_slice(&build_record(
@@ -590,7 +647,7 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
             include_chars: false,
         }),
     ));
-    // Valid linear dimension + child text.
+    // Constrained horizontal linear dimension with differing X and Y -> projects onto X axis (41.5, not hypot).
     body.extend_from_slice(&build_record(
         layout,
         kind::DIMENSION,
@@ -598,7 +655,7 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
         0,
         sheet_addr,
         [0; 16],
-        &build_dim_payload_v232(0, 5.0, 0.0, 45.0, 0.0),
+        &build_dim_payload_v232(0, 5.5, 3.25, 47.0, 11.75, [1.0, 0.0]),
     ));
     let dim_addr = 0x5200_u64;
     body.extend_from_slice(&build_record(
@@ -609,7 +666,7 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
         dim_addr,
         [0; 16],
         &build_text_payload_v232(&TextFixture {
-            text: "40",
+            text: "41,5",
             x: 25.0,
             y: 5.0,
             angle_deg: 0.0,
@@ -630,7 +687,7 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
         0,
         sheet_addr,
         [0; 16],
-        &build_dim_payload_v232(5, 40.0, 0.0, 0.0, 40.0),
+        &build_dim_payload_v232(5, 40.0, 0.0, 0.0, 40.0, [0.0, 1.0]),
     ));
     let ang_addr = 0x5210_u64;
     body.extend_from_slice(&build_record(
@@ -654,7 +711,7 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
         }),
     ));
     push_end(&mut body, layout, ang_addr);
-    // Damaged dimension (unknown kind=99) -> RecordDamaged, sibling records remain intact.
+    // Unsupported dimension kind=99 -> LayoutUnsupported, sibling records remain intact.
     body.extend_from_slice(&build_record(
         layout,
         kind::DIMENSION,
@@ -662,9 +719,9 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
         0,
         sheet_addr,
         [0; 16],
-        &build_dim_payload_v232(99, 0.0, 0.0, 1.0, 1.0),
+        &build_dim_payload_v232(99, 0.0, 0.0, 1.0, 1.0, [1.0, 0.0]),
     ));
-    // Callout PIO (86) + child instance (48).
+    // Callout PIO (86) with real placement transform + child instance (48).
     body.extend_from_slice(&build_record(
         layout,
         kind::PLUG_IN_OBJECT,
@@ -672,7 +729,7 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
         0,
         sheet_addr,
         [0; 16],
-        &[0_u8; 8],
+        &build_pio86_payload_v232([20.0, 10.0, 0.0]),
     ));
     body.extend_from_slice(&build_record(
         layout,
@@ -747,19 +804,6 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
             Some("Front Caption")
         );
         assert!((v.scale.unwrap().get() - 0.02).abs() < 1e-9);
-        assert!(matches!(
-            v.derivation,
-            Some(cadmpeg_ir::drawings::ViewDerivation::Section { .. })
-        ));
-        assert_eq!(v.curves.len(), 1);
-        assert!(matches!(
-            &v.curves[0].geometry,
-            cadmpeg_ir::drawings::DrawingCurveGeometry::Line { start, end }
-                if (start.get()[0] - 20.0).abs() < 1e-9
-                    && (start.get()[1] - 10.0).abs() < 1e-9
-                    && (end.get()[0] - 60.0).abs() < 1e-9
-                    && (end.get()[1] - 10.0).abs() < 1e-9
-        ));
         assert!(matches!(v.derivation, Some(ViewDerivation::Section { .. })));
         let dir = *v.direction.unwrap().as_raw();
         let xdir = *v.x_direction.unwrap().as_raw();
@@ -793,12 +837,12 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
         );
     }
 
-    // Linear and angular dimensions.
+    // Constrained linear dimension projects onto horizontal axis (41.5, not diagonal 42.3615).
     assert!(ir.model.pmi.iter().any(|p| match &p.definition {
         PmiDefinition::Dimension(d) => {
             d.dimension == PmiDimensionKind::Linear
                 && d.literal_nominal().is_some_and(|v| {
-                    v.quantity == PmiQuantity::Length && (v.value.get() - 40.0).abs() < 1e-6
+                    v.quantity == PmiQuantity::Length && (v.value.get() - 41.5).abs() < 1e-6
                 })
         }
         _ => false,
@@ -814,10 +858,15 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
         _ => false,
     }));
 
-    // Callout leader.
+    // Callout leader with type 86 placement transform applied.
     assert!(ir.model.pmi.iter().any(|p| match &p.definition {
         PmiDefinition::Presentation(pr) => {
             matches!(&pr.form, Some(PresentationForm::Leader { path }) if path.len() == 1)
+                && matches!(
+                    &pr.placement,
+                    Some(Placement::Drawing { at: Some(at), .. })
+                        if (at.get()[0] - 20.0).abs() < 1e-6 && (at.get()[1] - 10.0).abs() < 1e-6
+                )
                 && pr.text.as_deref() == Some("Callout note")
         }
         _ => false,
@@ -830,7 +879,40 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
         .expect("vwx native namespace");
     assert!(ns.arenas().contains_key("saved_views"));
     assert!(ns.arenas().contains_key("styles"));
-    assert!(ns.arenas().contains_key("worksheets"));
+    let ws_arena = ns.arenas().get("worksheets").expect("worksheets arena");
+    let ws_rec = ws_arena
+        .iter()
+        .find(|r| {
+            r.fields().ok().is_some_and(|f| {
+                f.get("kind").and_then(serde_json::Value::as_str) == Some("worksheet")
+            })
+        })
+        .expect("worksheet summary");
+    let ws_fields = ws_rec.fields().expect("worksheet fields");
+    assert_eq!(
+        ws_fields
+            .get("text_cells")
+            .and_then(serde_json::Value::as_u64),
+        Some(1)
+    );
+    assert_eq!(
+        ws_fields
+            .get("number_cells")
+            .and_then(serde_json::Value::as_u64),
+        Some(1)
+    );
+    assert_eq!(
+        ws_fields
+            .get("formula_cells")
+            .and_then(serde_json::Value::as_u64),
+        Some(1)
+    );
+    assert_eq!(
+        ws_fields
+            .get("db_row_cells")
+            .and_then(serde_json::Value::as_u64),
+        Some(1)
+    );
 
     // Every sheets loss code emitted and validated cleanly.
     let losses = &decoded.report().losses;
@@ -844,7 +926,7 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
         VwxLossCode::StylesNative,
         VwxLossCode::WorksheetsNative,
         VwxLossCode::ThumbnailsSkipped,
-        VwxLossCode::RecordDamaged,
+        VwxLossCode::LayoutUnsupported,
     ] {
         assert!(
             losses.iter().any(|l| code.matches(l)),
@@ -883,4 +965,137 @@ fn emits_preview_unavailable_when_document_lacks_preview() {
         .losses
         .iter()
         .any(|l| VwxLossCode::PreviewUnavailable.matches(l)));
+}
+
+#[test]
+fn rejects_corrupt_dashed_linetype_degenerate_dim_axis_and_zero_origin_callout() {
+    let layout = RecordHeaderLayout::V200;
+    let root_addr = 0x1000_u64;
+    let mut body = Vec::new();
+    body.extend_from_slice(&build_name_list_v200(&[(10, "Sheet"), (40, "Callout")]));
+    // Truncated dashed line type (len=34 != 274) -> RecordDamaged.
+    let mut bad_lt = vec![0_u8; 34];
+    bad_lt[7] = 3;
+    bad_lt[17] = 2;
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::LINE_TYPE,
+        0,
+        0,
+        root_addr,
+        [0; 16],
+        &bad_lt,
+    ));
+    // Corrupt font table -> RecordDamaged.
+    body.extend_from_slice(&build_record(
+        layout,
+        74,
+        0,
+        0,
+        root_addr,
+        [0; 16],
+        &[1, 0, 0, 0],
+    ));
+    // Callout format and instance with (0,0) leader placeholder.
+    let (p47, p48) = build_callout_format_and_instance(40, "Zero leader", [0.0, 0.0], 0, 0);
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::RECORD_FORMAT,
+        40,
+        0,
+        root_addr,
+        [0; 16],
+        &p47,
+    ));
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::LAYER,
+        10,
+        0,
+        root_addr,
+        [0; 16],
+        &build_sheet_layer_payload_v232("Sheet", "", "", [100.0, 0.0, 0.0, 200.0]),
+    ));
+    let sheet_addr = 0x2000_u64;
+    // Constrained linear dimension with degenerate (0,0) axis -> nominal omitted.
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::DIMENSION,
+        0,
+        0,
+        sheet_addr,
+        [0; 16],
+        &build_dim_payload_v232(0, 5.5, 3.25, 47.0, 11.75, [0.0, 0.0]),
+    ));
+    // Viewport with mismatched visibility tail length -> RecordDamaged (not silent drop).
+    let front_vm = [1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0];
+    let mut bad_vp = build_viewport_payload_v232("Bad", 50.0, front_vm, &[(10, 0)], &[]);
+    bad_vp.push(0);
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::VIEWPORT,
+        0,
+        0,
+        sheet_addr,
+        [0; 16],
+        &bad_vp,
+    ));
+    // Zero-origin callout -> Note form with placement at [20, 10].
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::PLUG_IN_OBJECT,
+        0,
+        0,
+        sheet_addr,
+        [0; 16],
+        &build_pio86_payload_v232([20.0, 10.0, 0.0]),
+    ));
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::RECORD,
+        0,
+        0,
+        0x2100,
+        [0; 16],
+        &p48,
+    ));
+    push_end(&mut body, layout, 0x2100);
+    push_end(&mut body, layout, sheet_addr);
+    push_end(&mut body, layout, root_addr);
+
+    let doc_hdr = build_doc_header(0x9e0, 0, 25.4, "Millimeters", "mm", 0, [0.0, 0.0]);
+    let file = build_vwx(&VwxFixtureSpec {
+        version_banner: "VW24.0.0 VW32.1.0",
+        format_version: 232,
+        doc_header_override: Some(&doc_hdr),
+        body_bytes: &body,
+        ..VwxFixtureSpec::default()
+    });
+    let decoded = decode_bytes(&file);
+    let ir = decoded.ir();
+    assert!(ir.model.pmi.iter().any(|p| matches!(
+        &p.definition,
+        PmiDefinition::Dimension(d) if d.literal_nominal().is_none()
+    )));
+    assert!(ir.model.pmi.iter().any(|p| matches!(
+        &p.definition,
+        PmiDefinition::Presentation(pr)
+            if matches!(pr.form, Some(PresentationForm::Note))
+                && pr.text.as_deref() == Some("Zero leader")
+                && matches!(
+                    &pr.placement,
+                    Some(Placement::Drawing { at: Some(at), .. })
+                        if (at.get()[0] - 20.0).abs() < 1e-6 && (at.get()[1] - 10.0).abs() < 1e-6
+                )
+    )));
+    let losses = &decoded.report().losses;
+    assert!(losses
+        .iter()
+        .any(|l| VwxLossCode::RecordDamaged.matches(l) && l.message.contains("font table")));
+    assert!(losses
+        .iter()
+        .any(|l| VwxLossCode::RecordDamaged.matches(l) && l.message.contains("viewport")));
+    assert!(losses
+        .iter()
+        .any(|l| VwxLossCode::RecordDamaged.matches(l) && l.message.contains("style, worksheet")));
 }

@@ -23,8 +23,8 @@ use crate::loss::VwxLossCode;
 use crate::records::{RecordHeaderLayout, RecordTree};
 use crate::shapes;
 use crate::snappy::{self, ExpandOutcome};
-use crate::structure::{self, StructureInputs};
-use crate::tables::{self, DocumentTables};
+use crate::structure::{self, OwnerHintTarget, SolidOwnerHint, StructureInputs};
+use crate::tables::{self, DocumentTables, LayerKind};
 
 /// Base work allowance for unpacking and walking a `Vectorworks` body stream;
 /// larger inputs scale with physical input byte length.
@@ -147,6 +147,11 @@ pub(crate) fn decode(
                         });
                         ir.model.product_definitions.push(root_def);
                     }
+                    if doc_header.legacy_text_unverified {
+                        losses.push(VwxLossCode::RecordFieldsIncomplete.note(
+                            "legacy document header contains non-ASCII text with no declared codepage; decoded as Latin-1",
+                        ));
+                    }
                     parsed_doc_header = Some(doc_header);
                 }
                 Err(loss) => losses.push(loss),
@@ -168,6 +173,12 @@ pub(crate) fn decode(
         } else if let Some(layout) =
             RecordHeaderLayout::for_format_version(opened.header.format_version)
         {
+            if matches!(opened.header.format_version, 200..=202) {
+                losses.push(VwxLossCode::LayoutUnsupported.note(format!(
+                    "record header layout for format version {} is unverified; reading with the format 203+ layout",
+                    opened.header.format_version
+                )));
+            }
             attributes.insert(
                 cadmpeg_core::nonblank_const!("vwx.record_header_len"),
                 layout.header_len().to_string(),
@@ -342,71 +353,25 @@ pub(crate) fn decode(
                 }
                 losses.extend(std::mem::take(&mut doc_tables.losses));
 
-                let (wire_bodies, features, sketches) = shapes::decode_shapes_and_steps(
-                    ctx,
-                    &tree,
-                    &doc_tables,
-                    opened.header.format_version,
-                    &work,
-                    &mut ir,
-                    &mut losses,
-                )?;
-                if wire_bodies > 0 {
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.wire_body_count"),
-                        wire_bodies.to_string(),
-                    );
-                }
-                if features > 0 {
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.feature_count"),
-                        features.to_string(),
-                    );
-                }
-                if sketches > 0 {
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.sketch_count"),
-                        sketches.to_string(),
-                    );
-                }
-
-                structure::decode_structure(
-                    &StructureInputs {
-                        ctx,
-                        tree: &tree,
-                        doc_header: parsed_doc_header.as_ref(),
-                        tables: &doc_tables,
-                        format_version: opened.header.format_version,
-                        solid_hints: &[],
-                        work: &work,
-                    },
-                    &mut ir,
-                    &mut losses,
-                )?;
-
-                crate::sheets::project(
-                    &crate::sheets::ProjectEnv {
-                        ctx,
-                        token,
-                        tree: &tree,
-                        tables: &doc_tables,
-                        format_version: opened.header.format_version,
-                        work: &work,
-                    },
-                    &mut ir,
-                    &mut losses,
-                )?;
+                let skip_layers: BTreeSet<u32> = doc_tables
+                    .layers
+                    .iter()
+                    .filter(|l| l.kind != LayerKind::Design || l.is_private)
+                    .map(|l| l.record_index)
+                    .collect();
 
                 let solids_outcome = crate::solids::decode_solids(
-                    ctx,
-                    &tree,
-                    opened.header.format_version,
-                    &work,
+                    &crate::solids::SolidsInputs {
+                        ctx,
+                        tree: &tree,
+                        skip_layers: &skip_layers,
+                        format_version: opened.header.format_version,
+                        work: &work,
+                    },
                     &mut ir,
                     &mut source_fidelity,
                     &mut losses,
                 )?;
-                transferred = solids_outcome.has_geometry;
                 if solids_outcome.emitted_body_count > 0 {
                     attributes.insert(
                         cadmpeg_core::nonblank_const!("vwx.emitted_body_count"),
@@ -419,27 +384,25 @@ pub(crate) fn decode(
                         solids_outcome.emitted_mesh_count.to_string(),
                     );
                 }
+                let mut solid_hints: Vec<SolidOwnerHint> =
+                    Vec::with_capacity(solids_outcome.emitted.len());
                 if !solids_outcome.emitted.is_empty() {
                     let mut linked_symdef = 0_u64;
                     let mut linked_layer = 0_u64;
-                    let mut linked_ids = 0_u64;
-                    let mut body_ids = Vec::new();
                     for entry in &solids_outcome.emitted {
-                        let has_identity = entry.uuid != [0_u8; 16]
-                            || entry.ref_num != 0
-                            || entry.record_index > 0;
-                        let has_target = match &entry.geometry {
+                        match &entry.geometry {
                             crate::solids::EmittedGeometry::Body(id) => {
-                                body_ids.push(id.clone());
-                                !id.as_str().is_empty()
+                                solid_hints.push(SolidOwnerHint {
+                                    record_index: entry.record_index,
+                                    target: OwnerHintTarget::Body(id.clone()),
+                                });
                             }
                             crate::solids::EmittedGeometry::Tessellation(id) => {
-                                !id.as_str().is_empty()
+                                solid_hints.push(SolidOwnerHint {
+                                    record_index: entry.record_index,
+                                    target: OwnerHintTarget::Tessellation(id.clone()),
+                                });
                             }
-                        };
-                        if has_identity && has_target && (entry.rec_type > 0 || entry.class_num > 0)
-                        {
-                            linked_ids += 1;
                         }
                         if entry.owner_layer_record.is_some() {
                             linked_layer += 1;
@@ -448,21 +411,6 @@ pub(crate) fn decode(
                             linked_symdef += 1;
                         }
                     }
-                    if !body_ids.is_empty() {
-                        if ir.model.product_definitions.is_empty() {
-                            ir.model.product_definitions.push(ProductDefinition::root(
-                                root_definition_id(),
-                                ExternalDocument::default(),
-                            ));
-                        }
-                        if let Some(root_def) = ir.model.product_definitions.first_mut() {
-                            root_def.bodies.extend(body_ids);
-                        }
-                    }
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.emitted_linked_count"),
-                        linked_ids.to_string(),
-                    );
                     if linked_layer > 0 {
                         attributes.insert(
                             cadmpeg_core::nonblank_const!("vwx.emitted_layer_linked_count"),
@@ -476,6 +424,72 @@ pub(crate) fn decode(
                         );
                     }
                 }
+
+                let shapes_outcome = shapes::decode_shapes_and_steps(
+                    &shapes::ShapesInputs {
+                        ctx,
+                        tree: &tree,
+                        tables: &doc_tables,
+                        solids_emitted: &solids_outcome.emitted,
+                        format_version: opened.header.format_version,
+                        work: &work,
+                    },
+                    &mut ir,
+                    &mut losses,
+                )?;
+                if shapes_outcome.wire_bodies > 0 {
+                    attributes.insert(
+                        cadmpeg_core::nonblank_const!("vwx.wire_body_count"),
+                        shapes_outcome.wire_bodies.to_string(),
+                    );
+                }
+                if !ir.design.features.is_empty() {
+                    attributes.insert(
+                        cadmpeg_core::nonblank_const!("vwx.feature_count"),
+                        ir.design.features.len().to_string(),
+                    );
+                }
+                if shapes_outcome.sketches > 0 {
+                    attributes.insert(
+                        cadmpeg_core::nonblank_const!("vwx.sketch_count"),
+                        shapes_outcome.sketches.to_string(),
+                    );
+                }
+                solid_hints.extend(shapes_outcome.owner_hints);
+                transferred = solids_outcome.has_geometry
+                    || !ir.geometry.bodies.is_empty()
+                    || !ir.model.tessellations.is_empty()
+                    || !ir.geometry.surfaces.is_empty()
+                    || !ir.geometry.points.is_empty();
+
+                let structure_outcome = structure::decode_structure(
+                    &StructureInputs {
+                        ctx,
+                        tree: &tree,
+                        doc_header: parsed_doc_header.as_ref(),
+                        tables: &doc_tables,
+                        format_version: opened.header.format_version,
+                        solid_hints: &solid_hints,
+                        work: &work,
+                    },
+                    &mut ir,
+                    &mut losses,
+                )?;
+                shapes::reconcile_scope_bodies(&mut ir);
+
+                crate::sheets::project(
+                    &crate::sheets::ProjectEnv {
+                        ctx,
+                        token,
+                        tree: &tree,
+                        tables: &doc_tables,
+                        embedded_119_records: &structure_outcome.embedded_119_records,
+                        format_version: opened.header.format_version,
+                        work: &work,
+                    },
+                    &mut ir,
+                    &mut losses,
+                )?;
 
                 let inv = inventory_payloads(&tree, &work)?;
                 attributes.insert(
@@ -505,16 +519,22 @@ pub(crate) fn decode(
                         "body payload scan reached its work bound; counts may be incomplete",
                     ));
                 }
-                if inv.parasolid_stream_count > 0 && !transferred {
+                if solids_outcome.undecoded_parasolid_streams > 0 {
                     losses.push(VwxLossCode::BodiesPending.note(format!(
-                        "{} embedded Parasolid transmit stream(s) found; B-rep body decoding is pending",
-                        inv.parasolid_stream_count
+                        "{} embedded Parasolid transmit stream(s) remain undecoded",
+                        solids_outcome.undecoded_parasolid_streams
                     )));
                 }
-                if walk.record_count > 0 {
+                let unread_records = count_unread_records(&tree);
+                if !unread_records.is_empty() {
+                    let total: u64 = unread_records.values().sum();
+                    let detail = unread_records
+                        .iter()
+                        .map(|(rt, n)| format!("{rt}={n}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
                     losses.push(VwxLossCode::ScenePending.note(format!(
-                        "{} Vectorworks body record(s) found; scene object decoding is pending",
-                        walk.record_count
+                        "{total} Vectorworks record(s) of unread type(s) remain unparsed: {detail}"
                     )));
                 }
             }
@@ -539,6 +559,78 @@ pub(crate) fn decode(
     })
 }
 
+fn count_unread_records(tree: &RecordTree<'_>) -> BTreeMap<u8, u64> {
+    use crate::records::kind;
+    let mut unread = BTreeMap::new();
+    for rec in tree.iter() {
+        let rt = rec.rec_type();
+        let handled = matches!(
+            rt,
+            kind::END
+                | kind::LINE
+                | kind::RECTANGLE
+                | kind::OVAL
+                | kind::POLYGON
+                | kind::ARC
+                | kind::LOCUS_3D
+                | kind::TEXT
+                | kind::GROUP
+                | kind::ROUNDED_RECTANGLE
+                | 14 // placed bitmap
+                | kind::SYMBOL
+                | kind::SYMBOL_DEFINITION
+                | kind::LOCUS
+                | kind::WORKSHEET
+                | 19 // material (reported via VW-05)
+                | kind::POLYLINE
+                | kind::EXTRUDE
+                | kind::POLYGON_3D
+                | kind::LAYER
+                | kind::REF_TABLE
+                | kind::SWEEP
+                | kind::MULTIPLE_EXTRUDE
+                | kind::MESH
+                | kind::MESH_FACE
+                | kind::VIEW
+                | kind::RECORD_FORMAT
+                | kind::RECORD
+                | kind::SAVED_VIEW
+                | kind::NAME_LIST
+                | 56 // worksheet placement
+                | kind::CLASS_LIST
+                | 60 // worksheet subrow
+                | kind::DIMENSION
+                | kind::HATCH
+                | kind::WALL
+                | kind::SLAB
+                | kind::USER_DATA
+                | 83 // roof
+                | kind::CSG_SOLID
+                | kind::POLY_MESH
+                | kind::PLUG_IN_OBJECT
+                | 92 // symbol folder
+                | 93 // shader bitmap container
+                | kind::CLASS
+                | kind::SOLID
+                | kind::LINE_TYPE
+                | kind::TEXTURE
+                | 108 // tile
+                | 109 // text style
+                | 110 // associative constraint (reported via ConstraintUnread)
+                | kind::NURBS_CURVE
+                | kind::NURBS_SURFACE
+                | kind::BODY
+                | kind::BITMAP_FILL
+                | kind::GRADIENT
+                | kind::VIEWPORT
+        );
+        if !handled {
+            *unread.entry(rt).or_default() += 1;
+        }
+    }
+    unread
+}
+
 fn inventory_payloads(
     tree: &RecordTree<'_>,
     work: &WorkBudget,
@@ -551,6 +643,9 @@ fn inventory_payloads(
 
     for rec in tree.iter() {
         let payload = rec.payload();
+        // Keep a single monotonic transmit-marker cursor so dense `PS\0\0` bytes
+        // cannot trigger repeated 256-byte window scans (O(n) total per payload).
+        let mut next_tx: Option<usize> = None;
         for offset in ps_finder.find_iter(payload) {
             if !work.charge() {
                 inv.capped = true;
@@ -559,22 +654,31 @@ fn inventory_payloads(
             let window_end = offset
                 .checked_add(MAX_PARASOLID_HEADER_WINDOW)
                 .map_or(payload.len(), |end| end.min(payload.len()));
-            if let Some(window) = payload.get(offset..window_end) {
-                if transmit_finder.find(window).is_some() {
-                    inv.parasolid_stream_count =
-                        inv.parasolid_stream_count.checked_add(1).ok_or_else(|| {
-                            CodecError::Malformed("Parasolid stream counter overflow".into())
-                        })?;
+            if next_tx.is_none_or(|tx| tx < offset) {
+                match transmit_finder.find(&payload[offset..]) {
+                    Some(rel) => next_tx = offset.checked_add(rel),
+                    None => break,
                 }
+            }
+            if next_tx.is_some_and(|tx| tx < window_end) {
+                inv.parasolid_stream_count =
+                    inv.parasolid_stream_count.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("Parasolid stream counter overflow".into())
+                    })?;
             }
         }
 
+        let mut schema_skip_until = 0_usize;
         for offset in schema_finder.find_iter(payload) {
+            if offset < schema_skip_until {
+                continue;
+            }
             if !work.charge() {
                 inv.capped = true;
                 return Ok(inv);
             }
             if let Some(token) = parse_schema_token(payload, offset) {
+                schema_skip_until = offset.checked_add(token.len()).unwrap_or(payload.len());
                 if inv.parasolid_schemas.len() < MAX_PARASOLID_SCHEMAS {
                     inv.parasolid_schemas.insert(token);
                 }

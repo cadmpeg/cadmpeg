@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{DecodeContext, View as ByteView, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -15,8 +15,10 @@ use cadmpeg_ir::drawings::{
     Drawing, DrawingCurve, DrawingDefinition, DrawingId, Placed, ScaleFrom, Sheet, View,
 };
 use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::pmi::Placement;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 
 use crate::curves::{self, Shape2d};
@@ -25,8 +27,7 @@ use crate::records::{kind, RecordTree};
 use crate::tables::{DocumentTables, LayerKind, Visibility};
 
 use super::offsets::{
-    decode_utf16le_cstr_printable, f64_at, i16_at, is_orthonormal, matrix3_at, u16_at, u32_at,
-    viewport_layout, BBox2,
+    decode_utf16le_cstr_printable, is_orthonormal, matrix3_at, viewport_layout, BBox2,
 };
 
 const TAG_ANNO_REV: [u8; 4] = *b"onna";
@@ -132,6 +133,58 @@ fn viewport_drawing_id(ref_num: u32, record_index: u32) -> Option<DrawingId> {
     DrawingId::mint(raw).ok()
 }
 
+pub(super) fn placement_for_record(
+    tree: &RecordTree<'_>,
+    tables: &DocumentTables,
+    drawings: &DrawingsIndex,
+    rec_idx: u32,
+    at: Option<FiniteVector<2>>,
+    rotation: Option<Angle>,
+) -> (Placement, f64) {
+    let mut cur = tree.parent(rec_idx);
+    while let Some(anc) = cur {
+        if let Some(vp_id) = drawings
+            .viewport_by_anno_group
+            .get(&anc)
+            .or_else(|| drawings.viewport_by_annm_group.get(&anc))
+            .or_else(|| drawings.viewport_by_record.get(&anc))
+        {
+            return (
+                Placement::Drawing {
+                    on: vp_id.clone(),
+                    at,
+                    rotation,
+                },
+                1.0,
+            );
+        }
+        if let Some(sheet_id) = drawings.sheet_by_layer_record.get(&anc) {
+            return (
+                Placement::Drawing {
+                    on: sheet_id.clone(),
+                    at,
+                    rotation,
+                },
+                1.0,
+            );
+        }
+        cur = tree.parent(anc);
+    }
+    let layer_scale = tree
+        .layer_of(rec_idx)
+        .and_then(|layer_idx| tables.layers.iter().find(|l| l.record_index == layer_idx))
+        .filter(|l| l.kind == LayerKind::Design && l.scale.is_finite() && l.scale > 0.0)
+        .map_or(1.0, |l| l.scale);
+    (
+        Placement::Plane {
+            plane: Transform::identity(),
+            at,
+            rotation,
+        },
+        layer_scale,
+    )
+}
+
 /// Convert the viewport's `world_to_view` orthonormal 3x3 matrix `vm` into
 /// CADIR `(direction, x_direction)`.
 ///
@@ -148,7 +201,6 @@ pub(super) fn viewport_axes_from_matrix(
     let z_raw = [vm[2], vm[5], vm[8]];
     let x_dir = NonzeroVector::new(x_raw)?;
     let dir = NonzeroVector::new(z_raw)?;
-    // Verify not parallel (guaranteed by orthonormality, double-checked here).
     let cross = [
         z_raw[1] * x_raw[2] - z_raw[2] * x_raw[1],
         z_raw[2] * x_raw[0] - z_raw[0] * x_raw[2],
@@ -186,9 +238,11 @@ pub(super) fn emit_drawings(
     let vp_layout = viewport_layout(format_version);
     let mut saw_unmapped_vp = false;
     let mut crop_or_cache_vp_count = 0_u64;
+    let mut greyed_sheets = 0_u64;
+    let mut vp_notes = ViewportNotes::default();
 
     for layer in &tables.layers {
-        if layer.kind != LayerKind::Sheet {
+        if layer.kind != LayerKind::Sheet || layer.is_private {
             continue;
         }
         let Some(sheet_rec) = tree.get(layer.record_index) else {
@@ -205,6 +259,9 @@ pub(super) fn emit_drawings(
             sheet_drawing.name = Some(layer.name.clone());
         }
         let (vis_label, vis_bool) = visibility_label(layer.visibility);
+        if layer.visibility == Visibility::Greyed {
+            greyed_sheets = greyed_sheets.checked_add(1).unwrap_or(greyed_sheets);
+        }
         sheet_drawing.visible = vis_bool;
         set_text_setting(&mut sheet_drawing.source_settings, "visibility", vis_label);
         if !layer.title.trim().is_empty() {
@@ -247,7 +304,13 @@ pub(super) fn emit_drawings(
                 format_version,
                 work,
             };
-            match decode_viewport(&vp_env, child_idx, &mut index, &mut crop_or_cache_vp_count) {
+            match decode_viewport(
+                &vp_env,
+                child_idx,
+                &mut index,
+                &mut crop_or_cache_vp_count,
+                &mut vp_notes,
+            ) {
                 Ok(Some((vp_drawing, placed))) => {
                     index
                         .viewport_by_record
@@ -269,11 +332,44 @@ pub(super) fn emit_drawings(
         ir.model.drawings.push(sheet_drawing);
     }
 
+    if greyed_sheets > 0 {
+        losses.push(VwxLossCode::VisibilityGreyedReduced.note(format!(
+            "{greyed_sheets} sheet layer(s) use greyed visibility, emitted as visible"
+        )));
+    }
     if saw_unmapped_vp {
         losses.push(
             VwxLossCode::LayoutUnsupported
                 .note("viewport records exist in an unverified format version layout"),
         );
+    }
+    if vp_notes.unverified_v220 > 0 {
+        losses.push(VwxLossCode::LayoutUnsupported.note(
+            "viewport layout for format version 220 is not fully verified across 3 design groups",
+        ));
+    }
+    if vp_notes.unverified_v223 > 0 {
+        losses.push(VwxLossCode::LayoutUnsupported.note(
+            "viewport layout for format version 223 is not fully verified across 3 design groups",
+        ));
+    }
+    if vp_notes.unverified_sheet_rotation > 0 {
+        losses.push(VwxLossCode::LayoutUnsupported.note(format!(
+            "{} viewport sheet rotation(s) are not fully verified across 3 design groups",
+            vp_notes.unverified_sheet_rotation
+        )));
+    }
+    if vp_notes.unverified_section > 0 {
+        losses.push(VwxLossCode::LayoutUnsupported.note(format!(
+            "{} viewport section derivation(s) from hcsc groups are not fully verified across 3 design groups",
+            vp_notes.unverified_section
+        )));
+    }
+    if vp_notes.bad_title > 0 {
+        losses.push(VwxLossCode::RecordDamaged.note(format!(
+            "{} viewport caption(s) exceeded 128 bytes or contained invalid control characters",
+            vp_notes.bad_title
+        )));
     }
     if crop_or_cache_vp_count > 0 {
         losses.push(VwxLossCode::ViewportCurvesPending.note(
@@ -283,43 +379,66 @@ pub(super) fn emit_drawings(
     Ok(index)
 }
 
+#[derive(Default)]
+struct ViewportNotes {
+    unverified_v220: u64,
+    unverified_v223: u64,
+    unverified_sheet_rotation: u64,
+    unverified_section: u64,
+    bad_title: u64,
+}
+
 fn read_visibility_lists(
+    ctx: &DecodeContext<'_>,
+    work: &WorkBudget,
     payload: &[u8],
     vis_counts_off: usize,
     tables: &DocumentTables,
     settings: &mut NativeOptions,
-) -> bool {
+) -> Result<bool, CodecError> {
     let (Some(layer_count), Some(class_count)) = (
-        u16_at(payload, vis_counts_off),
-        u16_at(payload, vis_counts_off + 2),
+        ByteView::u16_le_at(payload, vis_counts_off),
+        ByteView::u16_le_at(payload, vis_counts_off + 2),
     ) else {
-        return false;
+        return Ok(false);
     };
     let Some(total_vis) = usize::from(layer_count).checked_add(usize::from(class_count)) else {
-        return false;
+        return Ok(false);
     };
     let Some(expected_end) = vis_counts_off
         .checked_add(4)
         .and_then(|v| v.checked_add(total_vis.checked_mul(8)?))
     else {
-        return false;
+        return Ok(false);
     };
     if expected_end != payload.len() {
-        return true;
+        return Ok(false);
     }
-    let mut layer_vis = Vec::with_capacity(usize::from(layer_count));
-    let mut class_vis = Vec::with_capacity(usize::from(class_count));
+    let retain_base = u64::try_from(total_vis)
+        .ok()
+        .and_then(|n| n.checked_mul(u64::try_from(std::mem::size_of::<NativeOption>()).ok()?))
+        .ok_or_else(|| CodecError::Malformed("viewport visibility retention overflow".into()))?;
+    ctx.retain_bytes(retain_base, "vwx.viewport-vis")?;
+    let mut layer_vis = Vec::new();
+    let mut class_vis = Vec::new();
     for i in 0..total_vis {
+        if !work.charge() {
+            return Ok(false);
+        }
         let entry = vis_counts_off + 4 + i * 8;
-        let (Some(target_ref), Some(vis_code)) =
-            (u32_at(payload, entry), i16_at(payload, entry + 4))
-        else {
-            break;
+        let (Some(target_ref), Some(vis_code)) = (
+            ByteView::u32_le_at(payload, entry),
+            ByteView::i16_le_at(payload, entry + 4),
+        ) else {
+            return Ok(false);
         };
         let label = tables
             .names
             .get(target_ref)
             .map_or_else(|| format!("#{target_ref}"), str::to_owned);
+        let label_bytes = u64::try_from(label.len())
+            .map_err(|_| CodecError::Malformed("viewport visibility label overflow".into()))?;
+        ctx.retain_bytes(label_bytes, "vwx.viewport-vis")?;
         let pair = NativeOption::List(vec![
             NativeOption::text(label),
             NativeOption::text(format_vis_i16(vis_code)),
@@ -342,7 +461,7 @@ fn read_visibility_lists(
             let _ = state_option(settings, key, NativeOption::List(class_vis));
         }
     }
-    true
+    Ok(true)
 }
 
 fn group_tag(tree: &RecordTree<'_>, group_idx: u32) -> Option<[u8; 4]> {
@@ -443,7 +562,7 @@ fn collect_group_curves(
                 continue;
             };
             let rt = rec.rec_type();
-            if rt == kind::USER_DATA {
+            if rt == kind::USER_DATA || rt == kind::END || rt == 14 {
                 continue;
             }
             if rt == kind::GROUP {
@@ -476,6 +595,7 @@ fn classify_viewport_groups(
     index: &mut DrawingsIndex,
     settings: &mut NativeOptions,
     view: &mut View,
+    vp_notes: &mut ViewportNotes,
 ) -> bool {
     let mut saw_pending = false;
     for child_idx in env.tree.children(vp_idx) {
@@ -504,6 +624,10 @@ fn classify_viewport_groups(
                     origin: None,
                     normal: None,
                 });
+                vp_notes.unverified_section = vp_notes
+                    .unverified_section
+                    .checked_add(1)
+                    .unwrap_or(vp_notes.unverified_section);
             }
             let stats = collect_group_curves(env, child_idx, &mut view.curves);
             let (child_key, curve_key) = if tag == TAG_CROP_REV {
@@ -537,6 +661,7 @@ fn decode_viewport(
     vp_idx: u32,
     index: &mut DrawingsIndex,
     crop_or_cache_vp_count: &mut u64,
+    vp_notes: &mut ViewportNotes,
 ) -> Result<Option<(Drawing, Placed)>, CodecError> {
     let ctx = env.ctx;
     let tree = env.tree;
@@ -552,6 +677,17 @@ fn decode_viewport(
     let Some(vp_id) = viewport_drawing_id(rec.ref_num(), vp_idx) else {
         return Ok(None);
     };
+    if env.format_version == 220 {
+        vp_notes.unverified_v220 = vp_notes
+            .unverified_v220
+            .checked_add(1)
+            .unwrap_or(vp_notes.unverified_v220);
+    } else if env.format_version == 223 {
+        vp_notes.unverified_v223 = vp_notes
+            .unverified_v223
+            .checked_add(1)
+            .unwrap_or(vp_notes.unverified_v223);
+    }
     let mut view = View::default();
     let mut drawing = Drawing::new(vp_id.clone(), DrawingDefinition::View(Box::default()));
     drawing.native_ref = native_record_id(format!("vwx:rec#{vp_idx}"));
@@ -562,7 +698,7 @@ fn decode_viewport(
     }
 
     // Scale: Vectorworks stores denominator S for 1:S; CADIR expects sheet/view = 1/S.
-    if let Some(vw_scale) = f64_at(payload, vl.scale) {
+    if let Some(vw_scale) = ByteView::f64_le_at(payload, vl.scale) {
         if vw_scale.is_finite() && vw_scale > 0.0 {
             if let Some(scale) = PositiveReal::new(1.0 / vw_scale) {
                 view.scale = Some(scale);
@@ -585,11 +721,33 @@ fn decode_viewport(
     }
 
     // Title/caption from fixed null-terminated UTF-16LE slot.
-    let title_cap = vl.title.checked_add(128).unwrap_or(payload.len());
-    let title_end = vl.view_matrix.min(title_cap).min(payload.len());
+    let title_end = vl.view_matrix.min(payload.len());
     if vl.title < title_end {
-        if let Some(title) = decode_utf16le_cstr_printable(&payload[vl.title..title_end]) {
-            view.caption = NonBlankString::new(&title);
+        let slot = &payload[vl.title..title_end];
+        let mut units_len = 0_usize;
+        let mut bad_ctrl = false;
+        for i in 0..(slot.len() / 2) {
+            let Some(u) = ByteView::u16_le_at(slot, i * 2) else {
+                break;
+            };
+            if u == 0 {
+                break;
+            }
+            if u < 0x20 && u != 0x07 {
+                bad_ctrl = true;
+            }
+            units_len += 1;
+        }
+        let is_empty_sentinel = units_len == 1 && ByteView::u16_le_at(slot, 0) == Some(0x07);
+        if units_len > 64 || bad_ctrl {
+            vp_notes.bad_title = vp_notes
+                .bad_title
+                .checked_add(1)
+                .unwrap_or(vp_notes.bad_title);
+        } else if !is_empty_sentinel && units_len > 0 {
+            if let Some(title) = decode_utf16le_cstr_printable(&slot[..units_len * 2]) {
+                view.caption = NonBlankString::new(&title);
+            }
         }
     }
 
@@ -602,7 +760,14 @@ fn decode_viewport(
     }
 
     // Tail visibility list: u16 layer_count, u16 class_count, then (lc + cc) * 8 B.
-    if !read_visibility_lists(payload, vl.vis_counts, tables, &mut drawing.source_settings) {
+    if !read_visibility_lists(
+        ctx,
+        env.work,
+        payload,
+        vl.vis_counts,
+        tables,
+        &mut drawing.source_settings,
+    )? {
         return Ok(None);
     }
 
@@ -613,12 +778,18 @@ fn decode_viewport(
             bbox.center()
         })
         .or_else(|| {
-            let y = f64_at(payload, vl.offset_yx)?;
-            let x = f64_at(payload, vl.offset_yx + 8)?;
+            let y = ByteView::f64_le_at(payload, vl.offset_yx)?;
+            let x = ByteView::f64_le_at(payload, vl.offset_yx + 8)?;
             (x.is_finite() && y.is_finite()).then_some([x, y])
         })
         .and_then(FiniteVector::new);
     let rotation = matrix3_at(payload, vl.sheet_matrix).and_then(rotation_from_sheet_matrix);
+    if rotation.is_some() {
+        vp_notes.unverified_sheet_rotation = vp_notes
+            .unverified_sheet_rotation
+            .checked_add(1)
+            .unwrap_or(vp_notes.unverified_sheet_rotation);
+    }
 
     // Record child viewport groups tagged by grandchild type 76 raw 4-byte reversed tags.
     if classify_viewport_groups(
@@ -628,6 +799,7 @@ fn decode_viewport(
         index,
         &mut drawing.source_settings,
         &mut view,
+        vp_notes,
     ) {
         *crop_or_cache_vp_count += 1;
     }
