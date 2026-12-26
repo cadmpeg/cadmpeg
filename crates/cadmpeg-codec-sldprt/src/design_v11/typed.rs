@@ -40,6 +40,8 @@ pub(super) struct Typed<'a> {
     pub(super) names: Names<'a>,
     pub(super) bound: HashMap<ParameterId, ValueKind>,
     pub(super) conic_ratio: HashSet<ParameterId>,
+    /// The parameters a helix bound as its number of turns.
+    pub(super) turns: HashSet<ParameterId>,
     pub(super) measured: HashMap<ParameterId, DimensionDisplay>,
     pub(super) references: HashSet<ParameterId>,
     pub(super) loss: Option<LossNote>,
@@ -247,6 +249,7 @@ pub(super) fn project<'a>(
     context.surfaces = &no_solid.surfaces;
     context.faces = &no_solid.faces;
     let mut conic_ratio: HashSet<ParameterId> = operations.conic_ratio.iter().cloned().collect();
+    let mut turns: HashSet<ParameterId> = operations.turns.iter().cloned().collect();
     let mut external = operations.foreign.definitions.clone();
     for (configuration, read) in scope.configured {
         context.read = read;
@@ -267,6 +270,7 @@ pub(super) fn project<'a>(
             push_unread(projected.table_pattern_unread_operands());
         }
         conic_ratio.extend(projected.conic_ratio.iter().cloned());
+        turns.extend(projected.turns.iter().cloned());
         external.extend(projected.foreign.definitions);
         configured_kinds.extend(projected.bound);
         let mut unread = read.objects.unread.clone();
@@ -391,6 +395,7 @@ pub(super) fn project<'a>(
             .filter_map(|(parameter, quantity)| Some((parameter, quantity?)))
             .collect(),
         conic_ratio,
+        turns,
         sketches,
         names,
         loss,
