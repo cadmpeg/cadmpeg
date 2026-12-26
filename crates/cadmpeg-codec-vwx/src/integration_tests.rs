@@ -7,12 +7,17 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, InspectOptions};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeFailure, DecodeOptions};
+use cadmpeg_ir::design::units::UnitSymbol;
+use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::ContainerKind;
 
 use crate::loss::VwxLossCode;
+use crate::records::{kind, RecordHeaderLayout};
 use crate::test_support::{
-    build_record_stream, build_vwx, frame_snappy_blocks, snappy_block_from_literal,
-    snappy_rle_block, VwxFixtureSpec,
+    build_class_record, build_dcdn_palette, build_doc_header, build_layer_record,
+    build_name_list_v195, build_name_list_v200, build_record, build_ref_table, build_vwx,
+    build_vwx_legacy84, frame_snappy_blocks, snappy_block_from_literal, snappy_rle_block,
+    VwxFixtureSpec,
 };
 use crate::VwxCodec;
 
@@ -26,7 +31,7 @@ fn detect_bytes(bytes: &[u8]) -> Confidence {
 }
 
 #[test]
-fn detects_vwx_documents_and_rejects_non_vwx_inputs() {
+fn detects_modern_and_legacy_vwx_documents_and_rejects_non_vwx_inputs() {
     let vwx = build_vwx(&VwxFixtureSpec::default());
     assert_eq!(detect_bytes(&vwx), Confidence::High);
 
@@ -35,6 +40,9 @@ fn detects_vwx_documents_and_rejects_non_vwx_inputs() {
         ..VwxFixtureSpec::default()
     });
     assert_eq!(detect_bytes(&vw_short_banner), Confidence::High);
+
+    let legacy = build_vwx_legacy84("VW12.5 VW12.5", 125, 0x20, &[]);
+    assert_eq!(detect_bytes(&legacy), Confidence::High);
 
     assert_eq!(detect_bytes(b"PK\x03\x04not a vwx"), Confidence::No);
     assert_eq!(detect_bytes(&vwx[..0x50]), Confidence::No);
@@ -46,7 +54,25 @@ fn detects_vwx_documents_and_rejects_non_vwx_inputs() {
 
 #[test]
 fn inspects_uncompressed_and_snappy_documents_without_leaking_serial() {
-    let records = build_record_stream(&[b"record-a", b"record-b"]);
+    let mut records = Vec::new();
+    records.extend_from_slice(&build_record(
+        RecordHeaderLayout::V195,
+        kind::USER_DATA,
+        0,
+        0,
+        0x1000,
+        [0; 16],
+        b"record-a",
+    ));
+    records.extend_from_slice(&build_record(
+        RecordHeaderLayout::V195,
+        kind::END,
+        0,
+        0,
+        0x1000,
+        [0; 16],
+        &[],
+    ));
     let raw_vwx = build_vwx(&VwxFixtureSpec {
         version_banner: "VectorWorks 195",
         format_version: 195,
@@ -113,8 +139,10 @@ fn inspects_uncompressed_and_snappy_documents_without_leaking_serial() {
 #[test]
 fn decodes_container_only_without_expanding_body() {
     let bad_snappy_payload = [0x04, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff];
+    let doc = build_doc_header(0x9e0, 0, 25.4, "Millimeters", "mm", 0, [10.0, 20.0]);
     let vwx = build_vwx(&VwxFixtureSpec {
         compression: 1,
+        doc_header_override: Some(&doc),
         serial_bytes: b"PRIVATE-KEY-99",
         body_bytes: &bad_snappy_payload,
         ..VwxFixtureSpec::default()
@@ -124,6 +152,16 @@ fn decodes_container_only_without_expanding_body() {
         ..DecodeOptions::default()
     };
     let decoded = VwxCodec.decode(&mut Cursor::new(&vwx), &options).unwrap();
+    assert_eq!(decoded.ir().up_axis, Some(UpAxis::Z));
+    let root_def = &decoded.ir().model.product_definitions[0];
+    assert_eq!(
+        root_def.units.as_ref().map(|u| u.length),
+        Some(UnitSymbol::Mm)
+    );
+    assert_eq!(
+        root_def.units.as_ref().and_then(|u| u.angle),
+        Some(UnitSymbol::Deg)
+    );
     let source = decoded.ir().source.as_ref().unwrap();
     assert_eq!(
         source
@@ -162,64 +200,200 @@ fn decodes_container_only_without_expanding_body() {
 }
 
 #[test]
-fn decodes_snappy_body_counts_parasolid_streams_and_emits_pending_losses() {
-    let ps_payload_1 =
-        b"prefix PS\x00\x00\x00\x10TRANSMIT FILE synthetic SCH_3301154_33103_13006 end";
-    let ps_payload_2 =
-        b"PS\x00\x00 header TRANSMIT FILE synthetic SCH_2800151_28002_13006 \x89PNG\r\n\x1a\n";
-    let records = build_record_stream(&[ps_payload_1, ps_payload_2, b"plain-scene-record"]);
-    let snappy_body = frame_snappy_blocks(&[snappy_block_from_literal(&records)]);
+fn decodes_nested_containers_tables_and_both_compressions() {
+    for (ver, layout, doc_len, shift, compressed) in [
+        (195, RecordHeaderLayout::V195, 0x9c0, -12, false),
+        (210, RecordHeaderLayout::V200, 0x9e0, 0, true),
+    ] {
+        let doc = build_doc_header(
+            doc_len,
+            shift,
+            1.0,
+            "Feet & Inches",
+            "\"",
+            0,
+            [500.0, 250.0],
+        );
+        let mut records = Vec::new();
+        records.extend_from_slice(&build_ref_table(layout, ver, &[(0, 0), (0x2000, 0)]));
+        let names = if ver == 195 {
+            build_name_list_v195(&[(0, ""), (2, "None"), (9, "GroupA")])
+        } else {
+            build_name_list_v200(&[(0, ""), (2, "None"), (9, "GroupA")])
+        };
+        records.extend_from_slice(&names);
+        records.extend_from_slice(&build_dcdn_palette(layout, 0x1000));
+        records.extend_from_slice(&build_class_record(layout, 2, 0x1000, 0x80, 0));
+        records.extend_from_slice(&build_layer_record(
+            layout, ver, 1, 0x1000, 1, 0, 1219.2, 48.0, "Layer-1", "", "",
+        ));
+        records.extend_from_slice(&build_record(
+            layout,
+            kind::GROUP,
+            9,
+            2,
+            0x2000,
+            [1; 16],
+            b"group",
+        ));
+        records.extend_from_slice(&build_record(
+            layout,
+            kind::BODY,
+            0,
+            2,
+            0x3000,
+            [2; 16],
+            b"prefix PS\x00\x00\x00\x10TRANSMIT FILE synthetic SCH_3301154_33103_13006 end",
+        ));
+        records.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x3000, [0; 16], &[]));
+        records.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x2000, [0; 16], &[]));
+        records.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x1000, [0; 16], &[]));
+
+        let body_bytes = if compressed {
+            frame_snappy_blocks(&[snappy_block_from_literal(&records)])
+        } else {
+            records
+        };
+        let vwx = build_vwx(&VwxFixtureSpec {
+            version_banner: if ver == 195 {
+                "VectorWorks 195"
+            } else {
+                "VectorWorks 210"
+            },
+            format_version: ver,
+            compression: u16::from(compressed),
+            doc_header_override: Some(&doc),
+            body_bytes: &body_bytes,
+            ..VwxFixtureSpec::default()
+        });
+
+        let decoded = VwxCodec
+            .decode(&mut Cursor::new(&vwx), &DecodeOptions::default())
+            .unwrap();
+        let ir = decoded.ir();
+        assert_eq!(ir.up_axis, Some(UpAxis::Z));
+        assert_eq!(
+            ir.model.product_definitions[0]
+                .units
+                .as_ref()
+                .map(|u| u.length),
+            Some(UnitSymbol::In)
+        );
+        let attrs = &ir.source.as_ref().unwrap().attributes;
+        assert_eq!(
+            attrs.get("vwx.record_count").map(String::as_str),
+            Some("10")
+        );
+        assert_eq!(attrs.get("vwx.name_count").map(String::as_str), Some("3"));
+        assert_eq!(
+            attrs.get("vwx.ref_table_slots").map(String::as_str),
+            Some("2")
+        );
+        assert_eq!(attrs.get("vwx.class_count").map(String::as_str), Some("1"));
+        assert_eq!(attrs.get("vwx.layer_count").map(String::as_str), Some("1"));
+        assert_eq!(
+            attrs.get("vwx.palette_count").map(String::as_str),
+            Some("3")
+        );
+        assert_eq!(
+            attrs.get("vwx.parasolid_stream_count").map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            attrs.get("vwx.parasolid_schemas").map(String::as_str),
+            Some("SCH_3301154_33103_13006")
+        );
+        assert!(decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| VwxLossCode::BodiesPending.matches(loss)));
+        assert!(decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| VwxLossCode::ScenePending.matches(loss)));
+        assert!(!decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| VwxLossCode::RecordTruncated.matches(loss)
+                || VwxLossCode::RecordTreeAnomaly.matches(loss)));
+    }
+}
+
+#[test]
+fn reports_wrong_parent_address_and_cutoff_record_preserving_prefix() {
+    let layout = RecordHeaderLayout::V200;
+    let doc = build_doc_header(0x9e0, 0, 25.4, "Millimeters", "mm", 0, [0.0, 0.0]);
+    let mut records = Vec::new();
+    records.extend_from_slice(&build_record(
+        layout,
+        kind::LAYER,
+        1,
+        0,
+        0x1000,
+        [0; 16],
+        &vec![0_u8; 0x250],
+    ));
+    records.extend_from_slice(&build_record(
+        layout,
+        kind::LINE,
+        2,
+        0,
+        0x2000,
+        [0; 16],
+        b"child",
+    ));
+    records.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x2000, [0; 16], &[]));
+    records.extend_from_slice(&build_record(
+        layout,
+        kind::LINE,
+        3,
+        0,
+        0x1000,
+        [0; 16],
+        b"sibling",
+    ));
+    // Reopens closed container address 0x2000.
+    records.extend_from_slice(&build_record(
+        layout,
+        kind::LINE,
+        4,
+        0,
+        0x2000,
+        [0; 16],
+        b"anomaly",
+    ));
+    let mut truncated = build_record(layout, kind::LINE, 5, 0, 0x1000, [0; 16], b"cut-off-bytes");
+    truncated.truncate(truncated.len() - 5);
+    records.extend_from_slice(&truncated);
+
     let vwx = build_vwx(&VwxFixtureSpec {
-        compression: 1,
-        body_bytes: &snappy_body,
+        compression: 0,
+        doc_header_override: Some(&doc),
+        body_bytes: &records,
         ..VwxFixtureSpec::default()
     });
-
-    let options = DecodeOptions {
-        demand: DecodeDepth::Design.into(),
-        ..DecodeOptions::default()
-    };
-    let decoded = VwxCodec.decode(&mut Cursor::new(&vwx), &options).unwrap();
-    let source = decoded.ir().source.as_ref().unwrap();
+    let decoded = VwxCodec
+        .decode(&mut Cursor::new(&vwx), &DecodeOptions::default())
+        .unwrap();
+    let attrs = &decoded.ir().source.as_ref().unwrap().attributes;
+    assert_eq!(attrs.get("vwx.record_count").map(String::as_str), Some("5"));
     assert_eq!(
-        source
-            .attributes
-            .get("vwx.record_count")
-            .map(String::as_str),
-        Some("3")
-    );
-    assert_eq!(
-        source
-            .attributes
-            .get("vwx.parasolid_stream_count")
-            .map(String::as_str),
-        Some("2")
-    );
-    assert_eq!(
-        source
-            .attributes
-            .get("vwx.parasolid_schemas")
-            .map(String::as_str),
-        Some("SCH_2800151_28002_13006,SCH_3301154_33103_13006")
-    );
-    assert_eq!(
-        source
-            .attributes
-            .get("vwx.png_image_count")
-            .map(String::as_str),
+        attrs.get("vwx.tree_anomalies").map(String::as_str),
         Some("1")
     );
-
     assert!(decoded
         .report()
         .losses
         .iter()
-        .any(|loss| VwxLossCode::BodiesPending.matches(loss)));
+        .any(|loss| VwxLossCode::RecordTreeAnomaly.matches(loss)));
     assert!(decoded
         .report()
         .losses
         .iter()
-        .any(|loss| VwxLossCode::ScenePending.matches(loss)));
+        .any(|loss| VwxLossCode::RecordTruncated.matches(loss)));
 }
 
 #[test]
@@ -236,6 +410,47 @@ fn emits_container_noncanonical_when_header_lengths_disagree() {
         .losses
         .iter()
         .any(|loss| VwxLossCode::ContainerNoncanonical.matches(loss)));
+}
+
+#[test]
+fn emits_layout_unsupported_for_legacy84_big_endian_and_unknown_version() {
+    let legacy = build_vwx_legacy84("VW12.5 VW12.5", 125, 0x20, b"opaque");
+    let decoded_legacy = VwxCodec
+        .decode(&mut Cursor::new(&legacy), &DecodeOptions::default())
+        .unwrap();
+    assert!(decoded_legacy
+        .report()
+        .losses
+        .iter()
+        .any(|loss| VwxLossCode::LayoutUnsupported.matches(loss)));
+
+    let big_endian = build_vwx(&VwxFixtureSpec {
+        body_flags: 0x0000,
+        body_bytes: b"opaque",
+        ..VwxFixtureSpec::default()
+    });
+    let decoded_be = VwxCodec
+        .decode(&mut Cursor::new(&big_endian), &DecodeOptions::default())
+        .unwrap();
+    assert!(decoded_be
+        .report()
+        .losses
+        .iter()
+        .any(|loss| VwxLossCode::LayoutUnsupported.matches(loss)));
+
+    let unknown_ver = build_vwx(&VwxFixtureSpec {
+        format_version: 299,
+        body_bytes: b"opaque",
+        ..VwxFixtureSpec::default()
+    });
+    let decoded_ver = VwxCodec
+        .decode(&mut Cursor::new(&unknown_ver), &DecodeOptions::default())
+        .unwrap();
+    assert!(decoded_ver
+        .report()
+        .losses
+        .iter()
+        .any(|loss| VwxLossCode::LayoutUnsupported.matches(loss)));
 }
 
 #[test]
@@ -275,10 +490,22 @@ fn emits_body_unreadable_for_corrupt_snappy_and_unknown_compression() {
 
 #[test]
 fn emits_body_scan_capped_when_record_walk_exceeds_work_budget() {
-    // 262,200 empty 8-byte records (~2.1 MiB unpacked) compressed into one small Snappy RLE block.
-    let empty_record = 8_u64.to_le_bytes();
-    let block = snappy_rle_block(&empty_record, 262_200 * 8);
-    let snappy_body = frame_snappy_blocks(&[block]);
+    let header = build_record(
+        RecordHeaderLayout::V200,
+        kind::USER_DATA,
+        0,
+        0,
+        0x1000,
+        [0; 16],
+        &[],
+    );
+    let payload_len = 1_200_000_usize;
+    let total_len = u64::try_from(header.len() + payload_len).unwrap();
+    let mut rec_prefix = header;
+    rec_prefix[0..8].copy_from_slice(&total_len.to_le_bytes());
+    let head_block = snappy_block_from_literal(&rec_prefix);
+    let payload_block = snappy_rle_block(b"PS\x00\x00", payload_len);
+    let snappy_body = frame_snappy_blocks(&[head_block, payload_block]);
     let vwx = build_vwx(&VwxFixtureSpec {
         compression: 1,
         body_bytes: &snappy_body,

@@ -10,35 +10,73 @@ A Vectorworks `.vwx` file is a binary document composed of three contiguous regi
 
 ## 1. Outer header
 
-Modern Vectorworks documents begin with a 148-byte (`0x94`) big-endian outer header. Earlier Vectorworks 12.5 documents use an 84-byte (`0x54`) outer header.
+Modern Vectorworks documents begin with a 148-byte (`0x94`) big-endian outer header. Earlier Vectorworks 12.5 documents use an 84-byte (`0x54`) outer header that shares bytes `0x00..0x46` and ends before offsets `0x54`, `0x62`, and `0x90`.
 
 | Offset | Size | Type | Meaning |
 | --- | --- | --- | --- |
 | `0x00` | 4 | `u32` BE | Document header record length in bytes (`doc_len`, nonzero). |
 | `0x04` | 4 | `u32` BE | Reserved zero (`0`). |
-| `0x08` | 4 | `u32` BE | Outer header length in bytes (`0x00000094` = 148; `0x00000054` = 84 in Vectorworks 12.5). |
+| `0x08` | 4 | `u32` BE | Outer header length in bytes (`0x00000094` = 148; `0x00000054` = 84). |
 | `0x0c` | 2 | `[u8; 2]` | Fixed tag `0x00 0x20`. |
-| `0x0e` | 18 | ASCII NUL-terminated | Version banner string starting with `VectorWorks ` (for example, `VectorWorks 195`, `VectorWorks 203`, `VectorWorks 210`) or `VW` (for example, `VW21.0.3 VW27.0.5`, `VW24.0.0 VW26.0.4`). |
+| `0x0e` | 18 | ASCII NUL-terminated | Version banner string starting with `VectorWorks ` or `VW`. |
 | `0x20` | 14 | ASCII NUL-terminated | License/serial prefix string (omitted from decoded metadata and dialect declarations). |
 | `0x34` | 4 | `u32` BE | Internal format version integer (for example, `195`, `203`, `210`, `214`). |
-| `0x38` | 2 | `u16` BE | Body endianness and flags (`0x0100` for little-endian body). |
+| `0x38` | 2 | `u16` BE | Body endianness and flags (`0x0100` for little-endian body; `0x0000` for big-endian). |
 | `0x3a` | 12 | `[u8; 12]` | Fixed ASCII marker `VectorWorks\0`. |
-| `0x54` | 4 | `u32` BE | Declared total file length in bytes. |
-| `0x62` | 18 | ASCII NUL-terminated | Optional build identifier string of the form `BUILD: <number>`. |
-| `0x90` | 2 | `u16` BE | Body compression flag: `0` = raw uncompressed body, `1` = Snappy-framed block stream. |
+| `0x54` | 4 | `u32` BE | Declared total file length in bytes (148-byte header only). |
+| `0x62` | 18 | ASCII NUL-terminated | Optional build identifier string of the form `BUILD: <number>` (148-byte header only). |
+| `0x90` | 2 | `u16` BE | Body compression flag: `0` = raw uncompressed body, `1` = Snappy-framed block stream (148-byte header only). |
 
 ### Detection signature
 
 A byte stream matches `vwx:document` when all of the following hold:
 
-- Length is at least `0x94` bytes.
-- `doc_len` at `0x00` is nonzero, the `u32` BE at `0x04` is `0`, `hdr_len` at `0x08` is `0x94`, and bytes `0x0c..0x0e` equal `0x00 0x20`.
+- Length is at least `hdr_len` bytes (`0x94` or `0x54`).
+- `doc_len` at `0x00` is nonzero, the `u32` BE at `0x04` is `0`, `hdr_len` at `0x08` is `0x94` or `0x54`, and bytes `0x0c..0x0e` equal `0x00 0x20`.
 - The NUL-terminated ASCII banner at `0x0e..0x20` begins with `VW` or `VectorWorks `.
 - Bytes `0x3a..0x46` equal `VectorWorks\0`.
 
 ## 2. Document header record
 
-The document header record spans `[hdr_len, hdr_len + doc_len)`. Its first 4 bytes store `doc_len` again as a little-endian `u32`. A mismatch between the outer header `doc_len` and this little-endian length prefix, or between the declared file length at `0x54` and the actual input length, is noncanonical.
+The document header record spans `[hdr_len, hdr_len + doc_len)`. In 148-byte header documents, its first 4 bytes store `doc_len` again as a little-endian `u32`. A mismatch between the outer header `doc_len` and this little-endian length prefix, or between the declared file length at `0x54` and the actual input length, is noncanonical.
+
+Verified document header lengths shift internal offsets relative to the `0x9e0`-byte baseline:
+
+| Document header length | Format versions | Shift |
+| --- | --- | --- |
+| `0x9c0` | `195` | `-12` bytes |
+| `0x9d4` | `199` | `-12` bytes |
+| `0x9dc` | `203` | `-4` bytes |
+| `0x9e0` | `210` through `232` | `0` bytes |
+
+All offsets below are before applying the shift for `doc_len`:
+
+| Offset | Size | Type | Meaning |
+| --- | --- | --- | --- |
+| `0xf6` | 2 | `u16` LE | Printable page columns. |
+| `0xf8` | 2 | `u16` LE | Printable page rows. |
+| `0xfc` | 8 | `f64` LE | Printable page width in inches. |
+| `0x104` | 8 | `f64` LE | Printable page height in inches. |
+| `0x116` | 2 | `u16` LE | Angle unit (`0` degrees, `1` radians, `2` gradians). |
+| `0x118` | 8 | `f64` LE | Primary length units per inch. |
+| `0x120` | 8 | `f64` LE | Primary area units per square inch. |
+| `0x128` | 8 | `f64` LE | Primary volume units per cubic inch. |
+| `0x130` | 2 | `u16` LE | Primary display format (`0` decimal, `1` fractional, `2` decimal feet/inches, `3` fractional feet/inches). |
+| `0x132` | `0x2a` | UTF-16LE | Primary length unit name (NUL-terminated). |
+| `0x15c` | `0x12` | UTF-16LE | Primary length unit mark (NUL-terminated). |
+| `0x1d0` | 4 | `u32` LE | Primary display precision. |
+| `0x1d4` | 2 | `u16` LE | Primary unit formatting flags. |
+| `0x1d6` | 2 | `u16` LE | Primary dimension precision. |
+| `0x1e4` | `0x2a` | UTF-16LE | Primary area unit name (NUL-terminated). |
+| `0x20e` | `0x1a` | UTF-16LE | Primary area unit mark (NUL-terminated). |
+| `0x228` | 2 | `u16` LE | Primary area precision. |
+| `0x22c` | `0x2a` | UTF-16LE | Primary volume unit name (NUL-terminated). |
+| `0x256` | `0x1a` | UTF-16LE | Primary volume unit mark (NUL-terminated). |
+| `0x270` | 2 | `u16` LE | Primary volume precision. |
+| `0x882` | 8 | `f64` LE | User origin Y coordinate in millimetres. |
+| `0x88a` | 8 | `f64` LE | User origin X coordinate in millimetres. |
+
+The secondary unit system repeats the primary unit layout (`0x118` through `0x272`) at a stride of `+0x5c6` bytes. Scene coordinates remain right-handed Z-up millimetres regardless of display units.
 
 ## 3. Body stream
 
@@ -51,14 +89,64 @@ The body stream spans `[hdr_len + doc_len, EOF)`.
   - `compressed_len`: `u32` LE nonzero byte length of the block payload.
   - `payload`: `compressed_len` bytes forming one raw Snappy block stream (base-128 varint uncompressed length followed by literal and copy elements, up to 1 MiB uncompressed per block).
 
-### 3.2 Record framing
+### 3.2 Record framing and header
 
-The unpacked body stream is a sequence of contiguous 64-bit length-prefixed records running to EOF with zero remaining bytes:
+The unpacked body stream is a sequence of contiguous 64-bit little-endian length-prefixed records running to EOF with zero remaining bytes:
 
-- `record_len`: `u64` LE total record length in bytes, including the 8-byte length field (`record_len >= 8`).
-- `record_payload`: `record_len - 8` bytes.
+- `record_len`: `u64` LE total record length in bytes, including the 8-byte length field (`record_len >= header_len`).
+- Format versions `195` and `199` use a 72-byte (`0x48`) record header. Format versions `200` through `232` use an 80-byte (`0x50`) record header with 8 trailing reserved zero bytes at `0x48..0x50`.
 
-## 4. Embedded kernel and image payloads
+| Offset | Size | Type | Meaning |
+| --- | --- | --- | --- |
+| `0x00` | 8 | `u64` LE | Total record length in bytes, including this field. |
+| `0x08` | 8 | `u64` LE | Record header marker value. |
+| `0x10` | 8 | `u64` LE | Optional object address or zero. |
+| `0x19` | 1 | `u8` | Record type number. |
+| `0x1a` | 4 | `u32` LE | Object reference number (`0` when unnamed or unreferenced). |
+| `0x1f` | 1 | `u8` | Record flags byte. |
+| `0x20` | 4 | `u32` LE | Class reference number. |
+| `0x24` | 2 | `u16` LE | By-class attribute flags. |
+| `0x26` | 8 | `u64` LE | Memory address of the parent object at save time. |
+| `0x2e` | 2 | `u16` LE | Record storage kind tag. |
+| `0x38` | 16 | `[u8; 16]` | Object UUID (zero when unset). |
+
+### 3.3 Record tree rule
+
+Records appear in depth-first pre-order. The parent address at `0x26` encodes tree structure against an open stack of ancestor frames initialized with the first record's parent address as the document root:
+
+- A parent address present on the open stack unwinds the stack to that frame and attaches the record as a child of that frame.
+- A nonzero parent address absent from the open stack opens a new child frame under the immediately preceding record.
+- A zero parent address attaches the record to the active frame without pushing onto the stack.
+- A type `0` record (`header_len + 8` bytes total) terminates the children of its enclosing container, or the document root at EOF.
+
+## 4. Document tables
+
+Payload offsets below are measured from the start of the record payload (`header_len`).
+
+- **Reference table (type `33`):** `u32` LE count at `+0x00`, followed by 12-byte slots `(u64 LE address, u32 LE extra)` from `+0x04`. Format versions `195` and `199` store `count + 1` slots; format versions `200` through `232` store `count` slots.
+- **Name list (type `55`):** 12-byte head with `u32` LE `count` at `+0x08`.
+  - Format versions `200` through `232`: `count` interleaved entries of `(u32 LE ref_num, u32 LE byte_len, UTF-16LE[byte_len])` from `+0x0c`.
+  - Format versions `195` and `199`: `count + 1` entries in split arrays, starting with `count + 1` 12-byte structs `(u32 LE ref_num, u32 LE reserved0, u32 LE reserved1)` at `+0x0c`, followed immediately by `count + 1` length-prefixed UTF-16LE strings `(u32 LE byte_len, UTF-16LE[byte_len])`.
+- **Classes (type `94`):** fixed 108-byte payload across format versions `195` through `232`:
+  - `+0x00`: `u8` class flags (bit `0x80` = apply class attributes at creation).
+  - `+0x04`: `u16` LE fill palette index; `+0x06`: `u16` LE pen palette index.
+  - `+0x0a`: `i32` LE pen style; `+0x0e`: `u16` LE line weight; `+0x10`: `i32` LE fill style.
+  - `+0x66`: `u8` visibility (`0` visible, `2` greyed, `0xff` invisible).
+  - Class names resolve by `ref_num` in the name list.
+- **Layers (type `31`):** payload offsets depend on format version:
+
+| Field | Format versions `195`, `199`, `203` | Format versions `210` through `220` | Format version `223` | Format versions `228` through `232` |
+| --- | --- | --- | --- | --- |
+| Visibility (`i16` LE: `0` visible, `-1` invisible, `2` greyed) | `+0x84` | `+0x88` | `+0x88` | `+0x88` |
+| Layer scale (`f64` LE) | `+0xa4` | `+0xa8` | `+0xa8` | `+0xa8` |
+| Elevation in mm (`f64` LE) | `+0x1ba` | `+0x1be` | `+0x1be` | `+0x1be` |
+| Layer type (`u8`: `1` design, `2` sheet) | `+0x1e8` | `+0x1ec` | `+0x1fe` | `+0x1fc` |
+| Length-prefixed UTF-16LE texts (name, title, level) | `+0x23e` | `+0x242` | `+0x254` | `+0x252` |
+
+- **User data (type `76`):** payloads beginning with `TDMD` contain a 16-byte header (`"TDMD"`, `u16` LE version, 4-byte key stored in reverse byte order, `u16` LE field count, `u32` LE body size), followed by a field directory of `(u16 LE field_number, u32 LE offset)` entries relative to the start of the body and typed field payloads `(u16 LE kind, u32 LE count, bytes)`. Other user-data records begin with a 4-byte tag.
+- **Colour palette (`TDMD:DCDN`):** document-level `TDMD` record with logical key `DCDN`. Field `1` holds the `u32` LE count in use. Fields `2`, `3`, `4`, and `5` hold cyan, magenta, yellow, and black channels as `f32` LE arrays in `[0, 1]`. Conversion to sRGB uses `(1 - ink) * (1 - black)`. Palette contents vary per document.
+
+## 5. Embedded kernel and image payloads
 
 Unpacked body records contain embedded payloads identified by their native headers:
 

@@ -9,8 +9,11 @@ cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VwxLossCode {
     ContainerNoncanonical,
+    LayoutUnsupported,
     BodyUnreadable,
     BodyScanCapped,
+    RecordTruncated,
+    RecordTreeAnomaly,
     BodiesPending,
     ScenePending,
 }
@@ -23,8 +26,16 @@ impl VwxLossCode {
                 "container.noncanonical",
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
+            Self::LayoutUnsupported => {
+                ("layout.unsupported", LossTaxonomy::SourceDialectUnverified)
+            }
             Self::BodyUnreadable => ("body.unreadable", LossTaxonomy::MissingGeometryStream),
             Self::BodyScanCapped => ("body.scan-capped", LossTaxonomy::DecodeDiagnostic),
+            Self::RecordTruncated => ("record.truncated", LossTaxonomy::MissingGeometryStream),
+            Self::RecordTreeAnomaly => (
+                "record.tree-anomaly",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
             Self::BodiesPending => ("body.decode-pending", LossTaxonomy::GeometryNotTransferred),
             Self::ScenePending => (
                 "scene.decode-pending",
@@ -55,8 +66,11 @@ mod tests {
     fn loss_codes_match_contract() {
         let expected = [
             (VwxLossCode::ContainerNoncanonical, "container.noncanonical"),
+            (VwxLossCode::LayoutUnsupported, "layout.unsupported"),
             (VwxLossCode::BodyUnreadable, "body.unreadable"),
             (VwxLossCode::BodyScanCapped, "body.scan-capped"),
+            (VwxLossCode::RecordTruncated, "record.truncated"),
+            (VwxLossCode::RecordTreeAnomaly, "record.tree-anomaly"),
             (VwxLossCode::BodiesPending, "body.decode-pending"),
             (VwxLossCode::ScenePending, "scene.decode-pending"),
         ];
