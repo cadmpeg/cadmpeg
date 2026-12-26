@@ -403,3 +403,19 @@ fn a_start_by_its_own_name_charges_the_direction_to_a_target() {
         }
     }
 }
+
+#[test]
+fn a_target_of_an_archive_member_states_its_placement_whether_or_not_it_moved() {
+    for z in [17.0, 30.0] {
+        let stated = to_other_component(z).in_archive().stated();
+        let Some(NativeOption::Frame(frame)) = kept(&stated) else {
+            panic!("the placement at the pick: {:?}", kept(&stated))
+        };
+        assert!((frame.origin.get().z - 7.0).abs() < 1e-9, "{frame:?}");
+        assert!(noted_with(
+            &stated,
+            OMITTED,
+            "component of a target of the extent"
+        ));
+    }
+}

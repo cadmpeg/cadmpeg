@@ -191,3 +191,53 @@ fn a_target_in_a_component_that_moved_is_charged_beside_the_placement() {
     assert!(option(&stated).is_some());
     assert!(stated.lost(STORED) && stated.lost(HOLDER));
 }
+
+/// [`of_root_sketch`] as a member of an archive.
+fn of_member(z: f64) -> Document {
+    let mut document = of_root_sketch(z).in_archive();
+    let sketch = add_sketch(&mut document);
+    document
+        .sketch_components
+        .insert(sketch.clone(), crate::tree::file_root_id());
+    document.records.design_parameter_scopes[0]
+        .swept_selection
+        .as_mut()
+        .unwrap()
+        .profile = Some(DesignSelectedProfile::Sketch(sketch));
+    document
+}
+
+#[test]
+fn a_revolution_of_an_archive_member_places_the_profile_and_the_axis() {
+    for z in [10.0, 30.0] {
+        let stated = of_member(z).stated();
+        assert_eq!(contexts(&stated), [None, None], "{z}");
+        let Some(NativeOption::Frame(frame)) = option(&stated) else {
+            panic!("a frame: {:?}", option(&stated))
+        };
+        assert_eq!(frame.origin.get(), Point3::new(0.0, 0.0, -10.0));
+        assert!(stated.lost(STORED) && !stated.lost(HOLDER), "{z}");
+    }
+}
+
+#[test]
+fn a_member_operand_that_no_placement_covers_is_charged() {
+    let target: Change = |document| {
+        document.records.design_parameter_scopes[0]
+            .operand_places
+            .push(places(120, place(&[], 0.5)));
+    };
+    let unread: Change = |document| document.member_owner = None;
+    for change in [target, unread] {
+        let mut document = of_member(10.0);
+        change(&mut document);
+        let stated = document.stated();
+        assert!(option(&stated).is_some());
+        assert!(stated.lost(HOLDER), "{:?}", stated.losses);
+    }
+    let mut document = of_member(10.0);
+    document.records.design_parameter_scopes[0]
+        .operand_places
+        .truncate(1);
+    assert_charged_alone(&document.stated(), true);
+}

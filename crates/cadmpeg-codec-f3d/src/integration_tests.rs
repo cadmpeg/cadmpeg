@@ -3,6 +3,7 @@
 
 mod act_links;
 mod align;
+mod archive_profile_placement;
 mod archive_session;
 mod archive_states;
 mod body_appearances;

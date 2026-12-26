@@ -182,6 +182,8 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) outside_design: Vec<u32>,
     pub(in crate::design_v11) occurrences: Vec<Occurrence>,
     pub(in crate::design_v11) component: Option<ProductDefinitionId>,
+    /// The model owner of a feature of an archive member.
+    pub(in crate::design_v11) member_owner: Option<ProductDefinitionId>,
     pub(in crate::design_v11) sketch_components:
         HashMap<cadmpeg_ir::design::ids::SketchId, ProductDefinitionId>,
 }
@@ -217,6 +219,7 @@ impl Document {
             outside_design: Vec::new(),
             occurrences: Vec::new(),
             component: None,
+            member_owner: None,
             sketch_components: HashMap::new(),
         }
     }
@@ -291,6 +294,45 @@ impl Document {
         self
     }
 
+    /// The same document as a member of an archive, whose features state no
+    /// component.
+    pub(in crate::design_v11) fn in_archive(mut self) -> Self {
+        let records = &mut self.records;
+        let ids = records
+            .design_parameter_scopes
+            .iter_mut()
+            .map(|scope| &mut scope.id)
+            .chain(
+                records
+                    .design_construction_operand_groups
+                    .iter_mut()
+                    .map(|group| &mut group.id),
+            )
+            .chain(
+                records
+                    .design_face_operands
+                    .iter_mut()
+                    .map(|operand| &mut operand.id),
+            )
+            .chain(
+                records
+                    .design_entity_selection_operands
+                    .iter_mut()
+                    .map(|operand| &mut operand.id),
+            )
+            .chain(
+                records
+                    .design_sketch_placements
+                    .iter_mut()
+                    .map(|placement| &mut placement.id),
+            );
+        for id in ids {
+            *id = id.replacen("f3d:", "f3d:part.f3d@", 1);
+        }
+        self.member_owner = self.component.take();
+        self
+    }
+
     pub(in crate::design_v11) fn id(&self) -> FeatureId {
         crate::record_ids::neutral_feature_id(&self.records.design_parameter_scopes[0])
     }
@@ -347,7 +389,9 @@ impl Document {
             .map(crate::record_ids::neutral_feature_id)
             .collect::<BTreeSet<_>>();
         let root = crate::tree::file_root_id();
-        let definitions = BTreeMap::from([(String::new(), root.clone())]);
+        let document =
+            cadmpeg_f3d_native::ids::document_prefix(&self.records.design_parameter_scopes[0].id);
+        let definitions = BTreeMap::from([(document.to_owned(), root.clone())]);
         let mut spanned = BTreeSet::from([root.clone()]);
         spanned.extend(self.definitions.iter().map(|held| held.id.clone()));
         let places = Places::new(
@@ -382,6 +426,11 @@ impl Document {
         }
         read.tolerances = self.ir.tolerances;
         read.sketch_components = self.sketch_components.clone();
+        read.member_owners = self
+            .member_owner
+            .iter()
+            .map(|owner| (self.id(), owner.clone()))
+            .collect();
         let mut features = [Feature {
             unstated: None,
             id: self.id(),

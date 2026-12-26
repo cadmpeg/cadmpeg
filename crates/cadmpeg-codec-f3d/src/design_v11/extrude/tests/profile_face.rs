@@ -181,3 +181,15 @@ fn a_profile_face_in_a_component_pasted_into_another_one_is_named_where_it_is() 
         assert!(!stated.noted(UNRESOLVED));
     }
 }
+
+#[test]
+fn a_profile_face_of_an_archive_member_keeps_the_placement_whether_or_not_it_moved() {
+    for z in [17.0, 30.0] {
+        let stated = of_other_component(z).in_archive().stated();
+        let Some(NativeOption::Frame(frame)) = placement(&stated) else {
+            panic!("the placement at the pick: {:?}", placement(&stated))
+        };
+        assert!((frame.origin.get().z - 7.0).abs() < 1e-9, "{frame:?}");
+        assert!(noted_with(&stated, OMITTED, "f3d:ProfilePlacement"));
+    }
+}

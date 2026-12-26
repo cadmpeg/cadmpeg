@@ -12,7 +12,7 @@ use cadmpeg_f3d_native::records::feature::scope::DesignSweepScope;
 
 const HOLDER: &str = "the component that holds a selection of the feature";
 
-fn of_root_operand(held: DesignParameterScope, z: f64) -> Stated {
+fn of_root_operand(held: DesignParameterScope, z: f64) -> Document {
     let mut document = Document::new([held])
         .groups([
             group(0, 100, &[101], DesignOperandRole::PROFILE),
@@ -27,7 +27,7 @@ fn of_root_operand(held: DesignParameterScope, z: f64) -> Stated {
         own: place(&["1"], 1.0),
         source: place(&[], 0.0),
     }];
-    document.stated()
+    document
 }
 
 fn sweep() -> DesignScopePayload {
@@ -62,18 +62,31 @@ fn loft() -> DesignScopePayload {
     }))
 }
 
+const HELD: [fn() -> DesignParameterScope; 4] = [
+    || scope(sweep()),
+    || scope(loft()),
+    || scope(DesignFeatureKind::BaseFlange),
+    || scope(DesignFeatureKind::ContourFlange),
+];
+
 #[test]
 fn an_operand_whose_component_moved_since_the_pick_is_charged() {
-    let held: [fn() -> DesignParameterScope; 4] = [
-        || scope(sweep()),
-        || scope(loft()),
-        || scope(DesignFeatureKind::BaseFlange),
-        || scope(DesignFeatureKind::ContourFlange),
-    ];
-    for held in held {
+    for held in HELD {
         for (z, charged) in [(10.0, false), (30.0, true)] {
-            let stated = of_root_operand(held(), z);
+            let stated = of_root_operand(held(), z).stated();
             assert_eq!(stated.lost(HOLDER), charged, "{z}: {:?}", stated.losses);
+        }
+    }
+}
+
+#[test]
+fn an_operand_of_an_archive_member_in_another_frame_is_charged_where_it_did_not_move() {
+    for held in HELD {
+        for (own, charged) in [(1.0, true), (0.0, false)] {
+            let mut document = of_root_operand(held(), 10.0).in_archive();
+            document.records.design_parameter_scopes[0].operand_places[0].own = place(&["1"], own);
+            let stated = document.stated();
+            assert_eq!(stated.lost(HOLDER), charged, "{own}: {:?}", stated.losses);
         }
     }
 }

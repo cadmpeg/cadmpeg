@@ -795,10 +795,22 @@ pub(crate) fn project_with_states(
                 .filter(|entity| read.unordered_sketches.contains(&entity.sketch))
                 .map(|entity| entity.id.clone()),
         );
+        read.member_owners = projected
+            .features
+            .iter()
+            .filter(|feature| is_of_member(feature))
+            .filter_map(|feature| Some((feature.id.clone(), owners.get(&feature.id)?.clone())))
+            .collect();
         let components = projected
             .features
             .iter()
-            .filter_map(|feature| Some((&feature.id, feature.component.as_ref()?)))
+            .filter_map(|feature| {
+                let component = feature.component.as_ref();
+                Some((
+                    &feature.id,
+                    component.or_else(|| read.member_owners.get(&feature.id))?,
+                ))
+            })
             .collect::<HashMap<_, _>>();
         read.sketch_components
             .extend(scope_sketches.records.iter().filter_map(|sketch| {
@@ -1414,6 +1426,15 @@ fn joint_inputs<'a>(
 }
 
 const SETTLE_ROUNDS: usize = 4;
+
+fn is_of_member(feature: &cadmpeg_ir::design::feature::Feature) -> bool {
+    feature
+        .native_ref
+        .as_ref()
+        .map(cadmpeg_ir::ids::Identity::as_str)
+        .and_then(cadmpeg_f3d_native::ids::native_stream)
+        .is_some_and(|stream| !cadmpeg_f3d_native::ids::document_prefix(stream).is_empty())
+}
 
 fn member_component(
     feature: &cadmpeg_ir::design::feature::Feature,

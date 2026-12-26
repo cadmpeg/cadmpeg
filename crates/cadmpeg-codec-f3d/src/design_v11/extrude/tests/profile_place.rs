@@ -13,6 +13,7 @@ use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfile
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 const PLACEMENT: &str = "f3d:ProfilePlacement";
+const HOLDER: &str = "the component that holds the profile selection";
 const OMITTED: F3dLossCode = F3dLossCode::FeatureDesignOperandOmitted;
 
 pub(in crate::design_v11) fn component(name: &str) -> ProductDefinitionId {
@@ -264,6 +265,83 @@ fn a_component_that_the_design_does_not_confirm_is_charged_where_one_moved() {
     for (change, z, charged) in cases {
         let mut document = of_root_sketch(z);
         change(&mut document);
+        assert_charged_alone(&document.stated(), charged);
+    }
+}
+
+/// [`of_root_sketch`] as a member of an archive.
+fn of_member(z: f64) -> Document {
+    let mut document = of_root_sketch(z).in_archive();
+    document.sketch_components.clear();
+    let sketch = add_sketch(&mut document);
+    document
+        .sketch_components
+        .insert(sketch, crate::tree::file_root_id());
+    document
+}
+
+#[test]
+fn a_profile_of_an_archive_member_states_the_placement_whether_or_not_it_moved() {
+    for z in [10.0, 30.0] {
+        let stated = of_member(z).stated();
+        assert_eq!(height(&stated), Some(-10.0), "{z}");
+        assert_eq!(context(&stated), None, "{z}");
+        assert!(noted_with(&stated, OMITTED, PLACEMENT), "{z}");
+        assert!(!noted_with(&stated, OMITTED, HOLDER), "{z}");
+    }
+}
+
+#[test]
+fn a_profile_of_an_archive_member_with_one_frame_states_nothing() {
+    let mut document = of_member(10.0);
+    places(&mut document, place(&["1"], 1.0), place(&[], 1.0));
+    assert!(silent(&document.stated()));
+}
+
+#[test]
+fn a_member_component_that_does_not_read_is_charged_beside_the_placement() {
+    let path: Change = |document| places(document, place(&["3"], 1.0), place(&[], 0.0));
+    let feature: Change = |document| document.member_owner = None;
+    let sketch: Change = |document| document.sketch_components.clear();
+    for change in [path, feature, sketch] {
+        let mut document = of_member(10.0);
+        change(&mut document);
+        let stated = document.stated();
+        assert_eq!(height(&stated), Some(-10.0));
+        assert!(noted_with(&stated, OMITTED, PLACEMENT));
+        assert!(noted_with(&stated, OMITTED, HOLDER), "{:?}", stated.losses);
+    }
+}
+
+#[test]
+fn a_member_component_that_contradicts_its_path_states_no_placement() {
+    let feature: Change = |document| document.member_owner = Some(component("other"));
+    let sketch: Change = |document| {
+        for held in document.sketch_components.values_mut() {
+            *held = component("n");
+        }
+    };
+    for change in [feature, sketch] {
+        let mut document = of_member(10.0);
+        change(&mut document);
+        assert_charged_alone(&document.stated(), true);
+    }
+}
+
+#[test]
+fn a_member_profile_with_two_groups_of_places_states_no_placement() {
+    for (z, charged) in [(0.0, false), (1.0, true)] {
+        let mut document = of_member(10.0);
+        let extrude = document.records.design_parameter_scopes[0].extrude_mut();
+        let held = &mut extrude.unwrap().extrude_profile_places;
+        *held = vec![
+            DesignProfilePlaces {
+                group_record_index: 100,
+                own: place(&["1"], z),
+                source: place(&[], 0.0),
+            };
+            2
+        ];
         assert_charged_alone(&document.stated(), charged);
     }
 }
