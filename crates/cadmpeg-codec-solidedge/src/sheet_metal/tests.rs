@@ -293,6 +293,24 @@ fn sheet_metal_table_with_renumbered_row_indices_reads_its_rule() {
         panic!("expected a literal bend radius");
     };
     assert!((radius.get() - 2.0).abs() <= EPS_VALUE);
+    let Some(BendAllowance::KFactor(Dimension::Literal(factor))) = &rule.allowance else {
+        panic!("expected KFactor allowance in neutral-factor-only table");
+    };
+    assert!((factor.get() - 0.35).abs() <= EPS_VALUE);
+    assert!(!codes(&result).contains(&"sheet-metal.bend-method-unread".to_owned()));
+
+    // A table that lists bend deduction without a bend method still reports bend-method-unread.
+    let with_deduction = keyed_variable_table(&[
+        (0x0400_0000, 2, 1, 0.0015),
+        (0x0500_0000, 3, 1, 0.002),
+        (0x0800_0000, 6, 58, 0.35),
+        (0x0b00_0000, 9, 1, 0.003),
+    ]);
+    let ambiguous = base_tab(0.0015, 2.0, Some(with_deduction));
+    assert!(ambiguous.ir().design.sheet_metal_rules[0]
+        .allowance
+        .is_none());
+    assert!(codes(&ambiguous).contains(&"sheet-metal.bend-method-unread".to_owned()));
 }
 
 fn tab_document(

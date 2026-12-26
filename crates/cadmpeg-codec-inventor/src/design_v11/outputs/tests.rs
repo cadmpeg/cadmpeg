@@ -58,6 +58,53 @@ fn a_new_body_extrusion_generates_its_result_body() {
 }
 
 #[test]
+fn a_new_body_boundary_patch_generates_its_result_body() {
+    use cadmpeg_ir::design::ops::surface::{Patch, PatchBounds};
+    use cadmpeg_ir::design::options::{SheetOutput, Solidify};
+    use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
+
+    let patch_op = || {
+        FeatureOperation::Patch(Box::new(Patch {
+            bounds: PatchBounds::Profile(Selection {
+                at: Anchor::Input,
+                picks: Picks::Unread,
+                native: None,
+            }),
+            passing: None,
+            planar: None,
+            simplified: None,
+            output: SheetOutput {
+                solid: Some(Solidify::Sheet),
+                boolean: Some(Boolean::NewBody),
+            },
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+        }))
+    };
+
+    let (mut ir, body) = part(join(), join());
+    ir.design.features[0].definition.operation = patch_op();
+    project(
+        &mut ir,
+        &[result("first", "w1"), result("second", "w1")],
+        &wrappers(&[("w1", &body)]),
+    );
+    assert_eq!(
+        generated(&ir, &body),
+        Some(mint::<FeatureId>("inventor:design:feature#first"))
+    );
+
+    let (mut ir, body) = part(Boolean::NewBody, join());
+    ir.design.features[1].definition.operation = patch_op();
+    project(
+        &mut ir,
+        &[result("first", "w1"), result("second", "w2")],
+        &wrappers(&[("w1", &body), ("w2", &body)]),
+    );
+    assert_eq!(generated(&ir, &body), None);
+}
+
+#[test]
 fn a_body_that_two_new_body_results_name_stays_unstated() {
     let (mut ir, body) = part(Boolean::NewBody, Boolean::NewBody);
     project(

@@ -10,6 +10,7 @@ mod recovery;
 mod support;
 mod transforms;
 mod units;
+mod unplaced;
 
 use support::{install_definitions, static_definition};
 

@@ -724,3 +724,105 @@ fn older_named_constraint_classes_decode_at_current_lengths_only() {
         vec!["1 profile member(s) of class CLSID_JVert2d are not read: unexpected record length"]
     );
 }
+
+#[test]
+fn ref_plane_proxy_projects_collinear_point_on_tangent_and_linear_dim() {
+    use cadmpeg_ir::design::selection::PrincipalEntity;
+
+    let mut xz_plane = [0_u8; 100];
+    // origin (0,0,0), normal (0,-1,0) => intersects XY sketch plane on XAxis (v = 0).
+    xz_plane[37 + 8..37 + 16].copy_from_slice(&(-1.0_f64).to_le_bytes());
+
+    let mut proxy = [0_u8; 673];
+    proxy[8..12].copy_from_slice(&0x8000_0025_u32.to_le_bytes());
+    proxy[20..25].copy_from_slice(&[0xC8, 0x04, 0x93, 0x48, 0x00]);
+    for from_end in [176usize, 148usize] {
+        let slot = 673 - from_end;
+        proxy[slot..slot + 4].copy_from_slice(&0x10_u32.to_le_bytes());
+        proxy[slot + 4..slot + 8].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+        proxy[slot + 8..slot + 12].copy_from_slice(&400_u32.to_le_bytes());
+    }
+
+    // Collinear line 200 on v=0 with proxy 401.
+    let mut col = vec![0_u8; 22 - 8];
+    put_u32(&mut col, 8, 200);
+    put_u32(&mut col, 12, 401);
+
+    // Point-on: midpoint of line 201 (from (0,-10) to (0,10)) lies on v=0.
+    let mut po = vec![0_u8; 34 - 8];
+    put_u32(&mut po, 8, 201);
+    put_u32(&mut po, 12, 401);
+    put_u32(&mut po, 30, 0x20);
+
+    // Tangent: circle 202 centered at (0, 5 mm) with radius 5 mm tangent to v=0.
+    let mut tan = vec![0_u8; 22 - 8];
+    put_u32(&mut tan, 8, 202);
+    put_u32(&mut tan, 12, 401);
+
+    // Linear dim: parallel line 203 at v=12 mm with stored distance 0.012 m.
+    let mut dim = vec![0_u8; 260 - 8];
+    dim[8 - 8] = 1; // KIND_LINEAR
+    put_u32(&mut dim, 144, 2);
+    put_u32(&mut dim, 148, 203);
+    put_u32(&mut dim, 148 + 26, 0x1);
+    put_u32(&mut dim, 148 + 38, 401);
+    put_u32(&mut dim, 148 + 38 + 26, 0);
+    put_f64(&mut dim, 144 + 20 + 76, 0.012);
+
+    // Refusal case: line 203 is NOT collinear with v=0, so this collinear must stay unread.
+    let mut bad_col = vec![0_u8; 22 - 8];
+    put_u32(&mut bad_col, 8, 203);
+    put_u32(&mut bad_col, 12, 401);
+
+    let doc = build_doc(
+        &[200, 201, 202, 203, 300, 301, 302, 303, 304],
+        vec![
+            (200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.02, 0.0)),
+            (201, "CLSID_JLine2d", line_body(0.0, -0.01, 0.0, 0.01)),
+            (202, "CLSID_JCircle2d", circle_body(0.0, 0.005, 0.005)),
+            (203, "CLSID_JLine2d", line_body(0.0, 0.012, 0.02, 0.012)),
+            (300, "CLSID_JColinear2d", col),
+            (301, "CLSID_JPointOn2d", po),
+            (302, "CLSID_JTangent2d", tan),
+            (303, "CLSID_JDim", dim),
+            (304, "CLSID_JColinear2d", bad_col),
+            (400, "ReferencePlaneObject", xz_plane[8..].to_vec()),
+            (401, "CLSID_JMTopologyProxy", proxy[8..].to_vec()),
+        ],
+    );
+    let result = decode(doc);
+    assert_checks(&result);
+    let rels = &result.ir().design.sketch_constraints;
+    assert!(rels.iter().any(|c| matches!(
+        c.relation,
+        SketchRelation::Collinear {
+            b: Operand::Frame(PrincipalEntity::XAxis),
+            ..
+        }
+    )));
+    assert!(rels.iter().any(|c| matches!(
+        c.relation,
+        SketchRelation::Coincident {
+            b: Operand::Frame(PrincipalEntity::XAxis),
+            ..
+        }
+    )));
+    assert!(rels.iter().any(|c| matches!(
+        c.relation,
+        SketchRelation::Tangent {
+            b: Operand::Frame(PrincipalEntity::XAxis),
+            ..
+        }
+    )));
+    assert!(rels.iter().any(|c| matches!(
+        c.relation,
+        SketchRelation::Distance {
+            b: Operand::Frame(PrincipalEntity::XAxis),
+            ..
+        }
+    )));
+    assert_eq!(
+        messages(&result, "sketch.relations-unread"),
+        vec!["1 profile member(s) of class CLSID_JColinear2d are not read: proxy operand"]
+    );
+}
