@@ -7,9 +7,9 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 
 use super::{
-    decompress, decrypt, directory, document_path, module, module_names, presence, project_id,
-    switches, version_header, Directory, DIRECTORY, HOST_CLASS, HOST_DATA, MODULE, MODULE_NAMES,
-    MODULE_SOURCE, PRESENCE, PROJECT, SWITCHES, VERSION_HEADER,
+    decompress, decrypt, directory, document_path, project_id, switches, Directory, DIRECTORY,
+    HOST_CLASS, HOST_DATA, MODULE, MODULE_NAMES, MODULE_SOURCE, PRESENCE, PROJECT, SWITCHES,
+    VERSION_HEADER,
 };
 use crate::loss::IronCadLossCode;
 use crate::test_support::{framed, scene_cfb};
@@ -181,14 +181,28 @@ fn scene_streams() -> Vec<(&'static str, Vec<u8>)> {
     streams
 }
 
-fn decode(streams: &[(&'static str, Vec<u8>)], options: &DecodeOptions) -> DecodeResult {
+fn decode(streams: &[(&'static str, Vec<u8>)]) -> DecodeResult {
     let streams: Vec<(&str, &[u8])> = streams
         .iter()
         .map(|(name, data)| (*name, data.as_slice()))
         .collect();
     IronCadCodec
-        .decode(&mut Cursor::new(scene_cfb(&streams)), options)
+        .decode(
+            &mut Cursor::new(scene_cfb(&streams)),
+            &DecodeOptions::default(),
+        )
         .unwrap()
+}
+
+/// Decodes the scene whose stream `name` holds `data` instead.
+fn decode_with(name: &str, data: &[u8]) -> DecodeResult {
+    let mut streams = scene_streams();
+    for (stored, bytes) in &mut streams {
+        if *stored == name {
+            *bytes = data.to_vec();
+        }
+    }
+    decode(&streams)
 }
 
 /// The streams of the VBA project that `result` charges as undecoded.
@@ -219,7 +233,7 @@ fn attribute<'a>(result: &'a DecodeResult, key: &str) -> Option<&'a str> {
 
 #[test]
 fn a_project_without_macros_states_its_identity() {
-    let result = decode(&scene_streams(), &DecodeOptions::default());
+    let result = decode(&scene_streams());
     assert_eq!(pending(&result), Vec::<&str>::new());
     for (key, value) in [
         ("vba_project_name", "Macros"),
@@ -243,38 +257,11 @@ fn a_project_without_macros_states_its_identity() {
 }
 
 #[test]
-fn macro_source_stays_undecoded_beside_the_project_identity() {
-    let mut streams = scene_streams();
-    for (name, data) in &mut streams {
-        if *name == MODULE {
-            *data = module_stream(&format!("{MODULE_SOURCE}Sub Run()\r\nEnd Sub\r\n"));
-        }
-    }
-    let result = decode(&streams, &DecodeOptions::default());
-    assert_eq!(pending(&result), [MODULE]);
-    assert_eq!(attribute(&result, "vba_project_name"), Some("Macros"));
-}
-
-#[test]
-fn streams_that_need_an_undecoded_directory_stay_undecoded() {
-    let mut streams = scene_streams();
-    for (name, data) in &mut streams {
-        if *name == DIRECTORY {
-            data.truncate(40);
-        }
-    }
-    let result = decode(&streams, &DecodeOptions::default());
-    assert_eq!(pending(&result), [DIRECTORY, MODULE, PROJECT]);
-    assert_eq!(attribute(&result, "vba_project_name"), None);
-    assert_eq!(attribute(&result, "vba_project_id"), None);
-}
-
-#[test]
 fn a_second_module_stream_is_charged() {
     let other = "apc/The VBA Project/_VBA_Project/VBA/Module1";
     let mut streams = scene_streams();
     streams.push((other, module_stream("Sub Run()\r\nEnd Sub\r\n")));
-    let result = decode(&streams, &DecodeOptions::default());
+    let result = decode(&streams);
     let code = IronCadLossCode::SceneStreamsPending.note("").code;
     assert!(result
         .report()
@@ -396,16 +383,6 @@ fn other_directory_values_are_refused() {
 }
 
 #[test]
-fn only_the_document_module_attributes_are_admitted() {
-    let empty = module_stream(MODULE_SOURCE);
-    assert_eq!(module(view(&empty), CACHE.len()), Ok(()));
-    assert!(module(view(&empty), CACHE.len() + 1).is_err());
-    assert!(module(view(&empty), empty.len() + 1).is_err());
-    let exposed = MODULE_SOURCE.replace("VB_Exposed = True", "VB_Exposed = False");
-    assert!(module(view(&module_stream(&exposed)), CACHE.len()).is_err());
-}
-
-#[test]
 fn a_protected_or_extended_project_is_refused() {
     let id = |text: &str, name: &str| {
         project_id(view(text.as_bytes()), name)
@@ -435,24 +412,6 @@ fn a_protection_setting_that_is_not_hexadecimal_is_refused() {
 }
 
 #[test]
-fn host_records_are_checked() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    assert_eq!(
-        document_path(&ctx, view(&host_data(HOST_CLASS, "C:\\é.ics", 8))).as_deref(),
-        Ok("C:\\é.ics")
-    );
-    let trailing = [host_data(HOST_CLASS, "a", 1), vec![0]].concat();
-    for data in [
-        host_data(HOST_CLASS, "a", 2),
-        host_data("{00000000-0000-0000-0000-000000000000}", "a", 1),
-        trailing,
-        vec![],
-    ] {
-        assert!(document_path(&ctx, view(&data)).is_err());
-    }
-}
-
-#[test]
 fn a_switch_with_another_value_is_refused() {
     for (name, values) in SWITCHES {
         assert_eq!(switches(view(&switch_stream(values)), values), Ok(()));
@@ -470,16 +429,58 @@ fn a_switch_with_another_value_is_refused() {
 }
 
 #[test]
-fn the_remaining_streams_are_checked() {
-    assert_eq!(presence(view(&[1, 0, 0, 0])), Ok(()));
-    assert!(presence(view(&[0, 0, 0, 0])).is_err());
-    assert!(presence(view(&[1, 0, 0, 0, 0])).is_err());
+fn a_host_path_outside_ascii_is_read() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    assert_eq!(
+        document_path(&ctx, view(&host_data(HOST_CLASS, "C:\\é.ics", 8))).as_deref(),
+        Ok("C:\\é.ics")
+    );
+}
 
-    assert_eq!(version_header(view(&[0xcc, 0x61, 1, 0, 0])), Ok(()));
-    assert!(version_header(view(&[0xcc, 0x61, 1, 0])).is_err());
-    assert!(version_header(view(&[0xcd, 0x61, 1, 0, 0])).is_err());
+#[test]
+fn a_stream_of_another_form_stays_undecoded_alone() {
+    let exposed = MODULE_SOURCE.replace("VB_Exposed = True", "VB_Exposed = False");
+    for (name, data) in [
+        (PRESENCE, vec![0; 4]),
+        (PRESENCE, vec![1, 0, 0, 0, 0]),
+        (VERSION_HEADER, vec![0xcc, 0x61, 1, 0]),
+        (VERSION_HEADER, vec![0xcd, 0x61, 1, 0, 0]),
+        (VERSION_HEADER, vec![0xcc, 0x61, 1, 0, 1]),
+        (MODULE_NAMES, name_map().repeat(2)),
+        (
+            MODULE,
+            module_stream(&format!("{MODULE_SOURCE}Sub Run()\r\nEnd Sub\r\n")),
+        ),
+        (MODULE, module_stream(&exposed)),
+        (MODULE, compress(MODULE_SOURCE.as_bytes())),
+        (MODULE, CACHE[1..].to_vec()),
+        (
+            PROJECT,
+            open_project().replace("Macros", "Other").into_bytes(),
+        ),
+        (HOST_DATA, host_data(HOST_CLASS, "a", 2)),
+        (HOST_DATA, host_data(ID, "a", 1)),
+        (HOST_DATA, host_data(HOST_CLASS, "", 0)),
+        (HOST_DATA, [host_data(HOST_CLASS, "a", 1), vec![0]].concat()),
+    ] {
+        let result = decode_with(name, &data);
+        assert_eq!(pending(&result), [name], "{data:02x?}");
+        assert_eq!(attribute(&result, "vba_project_name"), Some("Macros"));
+        assert_eq!(
+            attribute(&result, "vba_project_id").is_some(),
+            name != PROJECT
+        );
+        assert_eq!(
+            attribute(&result, "vba_document_path").is_some(),
+            name != HOST_DATA
+        );
+    }
+}
 
-    assert_eq!(module_names(view(&name_map())), Ok(()));
-    let two = [name_map(), name_map()].concat();
-    assert!(module_names(view(&two)).is_err());
+#[test]
+fn streams_that_need_an_undecoded_directory_stay_undecoded() {
+    let result = decode_with(DIRECTORY, &directory_stream(&directory_records()[1..]));
+    assert_eq!(pending(&result), [DIRECTORY, MODULE, PROJECT]);
+    assert_eq!(attribute(&result, "vba_project_name"), None);
+    assert_eq!(attribute(&result, "vba_project_id"), None);
 }
