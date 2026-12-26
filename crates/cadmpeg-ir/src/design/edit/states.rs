@@ -746,6 +746,292 @@ fn select_records(topology: &Topology, record_slots: &[u32], visited: &[u64]) ->
     selected
 }
 
+/// Which arena of [`Topology`] a [`GlobalRowHandle`] addresses, in canonical
+/// [`topology_arenas!`] order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum TopologyArena {
+    /// `Topology::bodies`
+    Bodies = 0,
+    /// `Topology::regions`
+    Regions = 1,
+    /// `Topology::shells`
+    Shells = 2,
+    /// `Topology::faces`
+    Faces = 3,
+    /// `Topology::loops`
+    Loops = 4,
+    /// `Topology::coedges`
+    Coedges = 5,
+    /// `Topology::edges`
+    Edges = 6,
+    /// `Topology::vertices`
+    Vertices = 7,
+    /// `Topology::points`
+    Points = 8,
+    /// `Topology::surfaces`
+    Surfaces = 9,
+    /// `Topology::curves`
+    Curves = 10,
+    /// `Topology::subds`
+    Subds = 11,
+    /// `Topology::pcurves`
+    Pcurves = 12,
+    /// `Topology::procedural_surfaces`
+    ProceduralSurfaces = 13,
+    /// `Topology::procedural_curves`
+    ProceduralCurves = 14,
+}
+
+impl TopologyArena {
+    /// Number of topology arenas.
+    pub const COUNT: usize = 15;
+
+    /// Every topology arena in canonical [`topology_arenas!`] order.
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::Bodies,
+        Self::Regions,
+        Self::Shells,
+        Self::Faces,
+        Self::Loops,
+        Self::Coedges,
+        Self::Edges,
+        Self::Vertices,
+        Self::Points,
+        Self::Surfaces,
+        Self::Curves,
+        Self::Subds,
+        Self::Pcurves,
+        Self::ProceduralSurfaces,
+        Self::ProceduralCurves,
+    ];
+
+    /// Dense zero-based arena ordinal (`0..TopologyArena::COUNT`).
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Bodies => 0,
+            Self::Regions => 1,
+            Self::Shells => 2,
+            Self::Faces => 3,
+            Self::Loops => 4,
+            Self::Coedges => 5,
+            Self::Edges => 6,
+            Self::Vertices => 7,
+            Self::Points => 8,
+            Self::Surfaces => 9,
+            Self::Curves => 10,
+            Self::Subds => 11,
+            Self::Pcurves => 12,
+            Self::ProceduralSurfaces => 13,
+            Self::ProceduralCurves => 14,
+        }
+    }
+
+    /// Number of records held by `topology` in this arena.
+    #[must_use]
+    pub const fn arena_len(self, topology: &Topology) -> usize {
+        match self {
+            Self::Bodies => topology.bodies.len(),
+            Self::Regions => topology.regions.len(),
+            Self::Shells => topology.shells.len(),
+            Self::Faces => topology.faces.len(),
+            Self::Loops => topology.loops.len(),
+            Self::Coedges => topology.coedges.len(),
+            Self::Edges => topology.edges.len(),
+            Self::Vertices => topology.vertices.len(),
+            Self::Points => topology.points.len(),
+            Self::Surfaces => topology.surfaces.len(),
+            Self::Curves => topology.curves.len(),
+            Self::Subds => topology.subds.len(),
+            Self::Pcurves => topology.pcurves.len(),
+            Self::ProceduralSurfaces => topology.procedural_surfaces.len(),
+            Self::ProceduralCurves => topology.procedural_curves.len(),
+        }
+    }
+}
+
+/// Global row address inside a document's [`Topology`] (`&CadIr::geometry`),
+/// valid even after the originating [`super::state_view::ResolvedStateView`]
+/// drops and regardless of whether that view held a whole or partial extent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct GlobalRowHandle {
+    arena: TopologyArena,
+    global_index: usize,
+}
+
+impl GlobalRowHandle {
+    /// Constructs a handle addressing `global_index` inside `arena`.
+    #[must_use]
+    pub const fn new(arena: TopologyArena, global_index: usize) -> Self {
+        Self {
+            arena,
+            global_index,
+        }
+    }
+
+    /// The [`Topology`] arena addressed by this handle.
+    #[must_use]
+    pub const fn arena(self) -> TopologyArena {
+        self.arena
+    }
+
+    /// The zero-based index inside `&CadIr::geometry.<arena>`.
+    #[must_use]
+    pub const fn global_index(self) -> usize {
+        self.global_index
+    }
+
+    /// Resolves this handle's record identity inside `topology`, if in bounds.
+    #[must_use]
+    pub fn record_identity(self, topology: &Topology) -> Option<&str> {
+        match self.arena {
+            TopologyArena::Bodies => topology
+                .bodies
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Regions => topology
+                .regions
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Shells => topology
+                .shells
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Faces => topology
+                .faces
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Loops => topology
+                .loops
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Coedges => topology
+                .coedges
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Edges => topology
+                .edges
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Vertices => topology
+                .vertices
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Points => topology
+                .points
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Surfaces => topology
+                .surfaces
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Curves => topology
+                .curves
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Subds => topology
+                .subds
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::Pcurves => topology
+                .pcurves
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::ProceduralSurfaces => topology
+                .procedural_surfaces
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+            TopologyArena::ProceduralCurves => topology
+                .procedural_curves
+                .get(self.global_index)
+                .map(ArenaRecord::record_identity),
+        }
+    }
+}
+
+/// Mapping from a [`super::state_view::ResolvedStateView`]'s local per-arena
+/// record indices back to `&CadIr::geometry`.
+#[derive(Debug, Clone, Default)]
+pub(super) enum ExtentLocalToGlobal {
+    /// Not a direct projection of `&CadIr::geometry` (e.g. a resolved evaluation state).
+    #[default]
+    Unavailable,
+    /// The extent holds the entire `&CadIr::geometry` (`local_index == global_index`).
+    Whole,
+    /// The extent selected a subset of `&CadIr::geometry`; each entry stores the
+    /// global index in `&CadIr::geometry` for each local row in that arena.
+    Partial(Box<[Vec<usize>; TopologyArena::COUNT]>),
+}
+
+impl ExtentLocalToGlobal {
+    pub(super) fn project(
+        &self,
+        records: &Topology,
+        arena: TopologyArena,
+        local_index: usize,
+    ) -> Option<GlobalRowHandle> {
+        match self {
+            Self::Unavailable => None,
+            Self::Whole => (local_index < arena.arena_len(records))
+                .then_some(GlobalRowHandle::new(arena, local_index)),
+            Self::Partial(arenas) => arenas[arena.index()]
+                .get(local_index)
+                .copied()
+                .map(|global_index| GlobalRowHandle::new(arena, global_index)),
+        }
+    }
+
+    pub(super) fn is_whole(&self) -> bool {
+        matches!(self, Self::Whole)
+    }
+}
+
+fn empty_local_to_global() -> Box<[Vec<usize>; TopologyArena::COUNT]> {
+    Box::new(std::array::from_fn(|_| Vec::new()))
+}
+
+fn select_records_with_map(
+    topology: &Topology,
+    record_slots: &[u32],
+    visited: &[u64],
+) -> (Topology, Box<[Vec<usize>; TopologyArena::COUNT]>) {
+    let mut selected = Topology::default();
+    let mut map = empty_local_to_global();
+    let mut offset = 0usize;
+    let mut arena_idx = 0usize;
+    macro_rules! copy {
+        ($($field:ident $arm:ident),*) => {
+            $(
+                let len = topology.$field.len();
+                let Some(arena_slots) = record_slots.get(offset..offset + len) else {
+                    return (selected, map);
+                };
+                offset += len;
+                let arena_map = &mut map[arena_idx];
+                arena_idx += 1;
+                selected.$field = topology.$field
+                    .iter()
+                    .enumerate()
+                    .zip(arena_slots)
+                    .filter_map(|((global_index, record), &slot)| {
+                        slot_visited(visited, slot).then(|| {
+                            arena_map.push(global_index);
+                            record.clone()
+                        })
+                    })
+                    .collect();
+            )*
+        };
+    }
+    topology_arenas!(copy);
+    debug_assert_eq!(arena_idx, TopologyArena::COUNT);
+    if offset != record_slots.len() {
+        return (selected, map);
+    }
+    (selected, map)
+}
+
 fn slot_visited(visited: &[u64], slot: u32) -> bool {
     let Ok(idx) = usize::try_from(slot) else {
         return false;
@@ -792,14 +1078,20 @@ impl<'t> Reach<'t> {
             .is_some_and(|&slot| self.is_slot_reached(slot))
     }
 
-    fn select_topology(&self, topology: &Topology) -> Topology {
+    fn select_topology_with_map(
+        &self,
+        topology: &Topology,
+    ) -> (Topology, Box<[Vec<usize>; TopologyArena::COUNT]>) {
         if self.slots.is_empty() {
-            return Topology::default();
+            return (Topology::default(), empty_local_to_global());
         }
         if self.whole {
-            return topology.clone();
+            let map = Box::new(std::array::from_fn(|idx| {
+                (0..TopologyArena::ALL[idx].arena_len(topology)).collect()
+            }));
+            return (topology.clone(), map);
         }
-        select_records(topology, &self.record_slots, &self.visited)
+        select_records_with_map(topology, &self.record_slots, &self.visited)
     }
 
     fn held_ids(&self) -> Vec<&'t str> {
@@ -831,6 +1123,7 @@ impl<'t> Reach<'t> {
 
 pub(super) struct Extent<'a> {
     pub(super) records: Cow<'a, Topology>,
+    pub(super) local_to_global: ExtentLocalToGlobal,
     pub(super) state: State,
     pub(super) hashed: usize,
 }
@@ -1015,9 +1308,17 @@ impl CadIr {
         scope: &ProductDefinitionId,
         current: &CurrentState,
     ) -> Result<(Cow<'_, Topology>, State), EditError> {
-        let spanned = self.spanned_definitions(scope);
-        let extent = self.extent_with(scope, current, &spanned, |body| self.body_owner(body))?;
+        let extent = self.extent_parts_projected(scope, current)?;
         Ok((extent.records, extent.state))
+    }
+
+    pub(super) fn extent_parts_projected(
+        &self,
+        scope: &ProductDefinitionId,
+        current: &CurrentState,
+    ) -> Result<Extent<'_>, EditError> {
+        let spanned = self.spanned_definitions(scope);
+        self.extent_with(scope, current, &spanned, |body| self.body_owner(body))
     }
 
     pub(super) fn extent_with<'a>(
@@ -1028,10 +1329,11 @@ impl CadIr {
         owner: impl Fn(&BodyId) -> Option<&'a ProductDefinitionId>,
     ) -> Result<Extent<'a>, EditError> {
         let reached = reach(&self.geometry, &current.bodies)?;
-        let records = if reached.whole {
-            Cow::Borrowed(&self.geometry)
+        let (records, local_to_global) = if reached.whole {
+            (Cow::Borrowed(&self.geometry), ExtentLocalToGlobal::Whole)
         } else {
-            Cow::Owned(reached.select_topology(&self.geometry))
+            let (selected, map) = reached.select_topology_with_map(&self.geometry);
+            (Cow::Owned(selected), ExtentLocalToGlobal::Partial(map))
         };
         let entries = self.design.names.entries();
         let names = entries
@@ -1064,6 +1366,7 @@ impl CadIr {
             .collect();
         Ok(Extent {
             records,
+            local_to_global,
             state: State {
                 names,
                 owners,
