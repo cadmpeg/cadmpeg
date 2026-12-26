@@ -387,6 +387,7 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/rvt_codec", "minimal", &synthetic_rvt_seed()?)?;
     write_seed("seeds/jt_codec", "minimal", &synthetic_jt_seed()?)?;
     write_seed("seeds/dwg_codec", "minimal", &synthetic_dwg_seed())?;
+    write_seed("seeds/zw3d_codec", "minimal", &synthetic_zw3d_seed())?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -985,6 +986,20 @@ fn synthetic_dwg_seed() -> Vec<u8> {
     file[CRC_OFF..CRC_OFF + 2].copy_from_slice(&crc.to_le_bytes());
     file[CRC_OFF + 2..CRC_OFF + 18].copy_from_slice(&SENTINEL);
     file.to_vec()
+}
+
+fn synthetic_zw3d_seed() -> Vec<u8> {
+    // Minimal 768-byte Z3 asterisk-padded preamble plus representative body markers.
+    let mut file = vec![b'*'; 0x300];
+    file[0x000..0x002].copy_from_slice(b"Z3");
+    file[0x07F] = b'\n';
+    file[0x080..0x082].copy_from_slice(b"@,");
+    file[0x0FF] = b'\n';
+    file[0x17F] = b'\n';
+    file[0x1FF] = b'\n';
+    file[0x2FF] = b'\n';
+    file.extend_from_slice(b"WINDOWSNT 0000 CGAT DMAT");
+    file
 }
 
 fn synthetic_registry_seed() -> Vec<u8> {
