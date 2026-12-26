@@ -1920,9 +1920,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let developable_claim_usable = record
-            .integer(4)
-            .is_some_and(|value| matches!(value, 0 | 1));
+        let developable_claim = record.integer(4).filter(|value| matches!(value, 0 | 1));
         if entry.transform != 0 {
             super::push_geometry_loss(
                 &mut losses,
@@ -2061,23 +2059,20 @@ pub(super) fn project(
                 ),
             ),
         )?;
-        super::push_attributed_loss(
-            &mut losses,
-            entry,
-            if developable_claim_usable {
-                IgesLossCode::RuledDevelopabilityNotTransferred
-            } else {
-                IgesLossCode::RuledDevelopabilityRecovered
-            },
-            format_args!(
-                "{}",
-                if developable_claim_usable {
-                    "Type 118 developability is retained only in the native entity record"
-                } else {
-                    "Type 118 developability claim is unusable; retained the surface defined by its readable rails and direction"
-                }
-            ),
-        );
+        let developability = match developable_claim {
+            Some(0) => None,
+            Some(_) => Some((
+                IgesLossCode::RuledDevelopabilityNotTransferred,
+                "Type 118 developability is retained only in the native entity record",
+            )),
+            None => Some((
+                IgesLossCode::RuledDevelopabilityRecovered,
+                "Type 118 developability claim is unusable; retained the surface defined by its readable rails and direction",
+            )),
+        };
+        if let Some((code, message)) = developability {
+            super::push_attributed_loss(&mut losses, entry, code, format_args!("{message}"));
+        }
         decoded.insert(entry.sequence);
     }
 

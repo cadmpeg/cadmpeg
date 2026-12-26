@@ -864,6 +864,26 @@ fn ruled_rails_over_the_blend_limit_are_skipped_with_a_loss() {
 }
 
 #[test]
+fn only_a_stated_developability_claim_is_reported_as_not_transferred() {
+    let ruled = |claim: &str| {
+        decode(owned_test_file(&[
+            OwnedTestEntity::new(110, 0, "RAIL1", "00010000", "110,0,0,0,1,0,0;"),
+            OwnedTestEntity::new(110, 0, "RAIL2", "00010000", "110,0,1,0,1,1,1;"),
+            OwnedTestEntity::new(118, 1, "RULED", "00000000", format!("118,1,3,0,{claim};")),
+        ]))
+    };
+    assert_lossless(&ruled("0"));
+    crate::test_support::assert_single_loss(
+        &ruled("1"),
+        IgesLossCode::RuledDevelopabilityNotTransferred,
+    );
+    crate::test_support::assert_single_loss(
+        &ruled("2"),
+        IgesLossCode::RuledDevelopabilityRecovered,
+    );
+}
+
+#[test]
 fn homogeneous_ruled_carrier_splits_mismatched_knot_partitions() {
     let first = NurbsCurve::from_lanes(
         1,

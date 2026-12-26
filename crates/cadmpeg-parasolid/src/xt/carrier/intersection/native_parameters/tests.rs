@@ -21,7 +21,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::{
-    chart_tangents, native_chart_parameters, shared_chart_parameters, PointChart, SpinePoints,
+    chart_tangents, chart_work_limit, native_chart_parameters, shared_chart_parameters,
+    solve_shared_chart_batch, PointChart, SpinePoints,
 };
 use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_POINT_CHART_GEOMETRY_WORK};
 use crate::xt::emitted::replay_solves::ReplaySolves;
@@ -784,4 +785,90 @@ fn a_linear_sweep_goes_on_straight_past_its_directrix() {
             assert!(foot.point.distance(past) < 1.0e-9, "{:?}", foot.point);
         }
     });
+}
+
+#[test]
+fn parallel_chart_batch_matches_serial_under_tight_budget_and_duplicate_keys() {
+    let mut model = Model::new();
+    let round = model.cylinder();
+    let [plane, blend] = model.sloped_blend(&round);
+    let supports = [&blend, &plane];
+    let points = ANGLES
+        .map(|angle| FinitePoint3::new(plane_contact(angle).0).expect("a finite point"))
+        .to_vec();
+    let make_chart = |number: u32| PointChart::new(points.clone(), f64::from(number), 1.5);
+    let single_work = model.evaluated_within(MAX_POINT_CHART_GEOMETRY_WORK, |index, budget| {
+        let _ = shared_chart_parameters(None, index, supports, &make_chart(0), budget)
+            .expect("the evaluation stays within limits");
+        budget.consumed()
+    });
+    let work_limit = chart_work_limit(&make_chart(0)).expect("chart work limit fits in usize");
+
+    let run_batch = |numbers: &[u32], limit: usize, workers: usize, use_solves: bool| {
+        let solves = ReplaySolves::default();
+        let charts: Vec<PointChart> = numbers.iter().copied().map(&make_chart).collect();
+        let (solved, consumed, exhausted) = model.evaluated_within(limit, |index, budget| {
+            let out = solve_shared_chart_batch(
+                use_solves.then_some(&solves),
+                index,
+                &model.ir.geometry.surfaces,
+                &charts,
+                |chart| Some((supports, chart)),
+                budget,
+                workers,
+            )
+            .expect("the evaluation stays within limits");
+            (out, budget.consumed(), budget.exhausted())
+        });
+        let cached: Vec<bool> = if use_solves {
+            model.evaluated_within(0, |index, budget| {
+                (0..6_u32)
+                    .map(|number| {
+                        shared_chart_parameters(
+                            Some(&solves),
+                            index,
+                            supports,
+                            &make_chart(number),
+                            budget,
+                        )
+                        .expect("zero-work lookup stays within limits")
+                        .is_some()
+                    })
+                    .collect()
+            })
+        } else {
+            Vec::new()
+        };
+        (solved, consumed, exhausted, cached)
+    };
+
+    // 1. Tight budget below work_limit: no speculative cache leak on rejected charts.
+    let tight = 2 * single_work + single_work / 2;
+    let distinct = [0, 1, 2, 3, 4];
+    let serial_tight = run_batch(&distinct, tight, 1, true);
+    let parallel_tight = run_batch(&distinct, tight, 4, true);
+    assert_eq!(parallel_tight, serial_tight);
+    assert_eq!(
+        parallel_tight.3,
+        vec![true, true, false, false, false, false]
+    );
+
+    // 2. Budget allowing the first chart to commit in parallel while later charts hit the limit.
+    let partial = work_limit + single_work / 2;
+    let serial_partial = run_batch(&distinct, partial, 1, true);
+    let parallel_partial = run_batch(&distinct, partial, 4, true);
+    assert_eq!(parallel_partial, serial_partial);
+
+    // 3. Duplicate keys within the same batch: full budget and tight budget.
+    let duplicates = [0, 1, 0, 2, 1, 3];
+    for limit in [MAX_POINT_CHART_GEOMETRY_WORK, tight, partial] {
+        let serial_dup = run_batch(&duplicates, limit, 1, true);
+        let parallel_dup = run_batch(&duplicates, limit, 4, true);
+        assert_eq!(parallel_dup, serial_dup);
+    }
+
+    // 4. Without ReplaySolves, duplicate keys still match serial bit-for-bit.
+    let serial_no_solves = run_batch(&duplicates, MAX_POINT_CHART_GEOMETRY_WORK, 1, false);
+    let parallel_no_solves = run_batch(&duplicates, MAX_POINT_CHART_GEOMETRY_WORK, 4, false);
+    assert_eq!(parallel_no_solves, serial_no_solves);
 }

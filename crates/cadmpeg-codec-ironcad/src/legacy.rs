@@ -12,6 +12,9 @@ use cadmpeg_core::decode::{ParseError, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 
+use crate::feature_objects::{frame, FRAME_PREFIX, PLACEMENT_TABLE};
+use crate::parameter_table::ParameterTable;
+
 pub(crate) const ACCESS_TAG_V14: u16 = 0xfffb;
 pub(crate) const ACCESS_TAG_V11: u16 = 0xfffd;
 
@@ -24,15 +27,8 @@ const PLACEMENT_ITEM: u16 = 0x04;
 const ITEM_LEN: usize = 24;
 const ITEM_FLAGS: [u16; 3] = [0x0000, 0x0014, 0x8003];
 
-const PLACEMENT_KIND_A: u32 = 4;
-const PLACEMENT_KIND_B: u32 = 6;
-const PARAM_UNSET: u16 = 0x1000;
-const PARAM_SET: u16 = 0x0000;
-const SUBTYPE_INT: u16 = 0x0100;
-
 const M_TO_MM: f64 = 1000.0;
 const CM_TO_MM: f64 = 10.0;
-const EPS_AXIS: f64 = 1.0e-12;
 
 // resource-cap: MAX_TREE_DEPTH = 1
 const MAX_TREE_DEPTH: usize = 64;
@@ -104,6 +100,7 @@ pub(crate) struct LegacyShapeContents {
 
 #[derive(Debug, Clone)]
 pub(crate) struct LegacyPartRecord<'a> {
+    pub(crate) id: u32,
     pub(crate) name: String,
     pub(crate) transform: Option<Transform>,
     pub(crate) sats: Vec<View<'a>>,
@@ -330,108 +327,11 @@ pub(crate) fn parse_placement_transform(
     span: Range<usize>,
     version: LegacyVersion,
 ) -> Option<Transform> {
-    let start = shape_data.start().checked_add(span.start)?;
-    let end = shape_data.start().checked_add(span.end)?;
-    let mut cursor = shape_data.child(start, end)?;
-    let _flags = cursor.req_u32_le().ok()?;
-    let _marker = cursor.req_i32_le().ok()?;
-    if cursor.req_u32_le().ok()? != PLACEMENT_KIND_A
-        || cursor.req_u32_le().ok()? != PLACEMENT_KIND_B
-        || cursor.req_u32_le().ok()? != 0
-    {
-        return None;
-    }
-    let count = cursor.req_u32_le().ok()?;
-    let count = cursor.counted(u64::from(count), 22)?;
-    let mut translation = [0.0_f64; 3];
-    let mut axis = [0.0_f64; 3];
-    let mut angle = 0.0_f64;
-    for _ in 0..count.get() {
-        if cursor.req_u32_le().ok()? != 0 {
-            return None;
-        }
-        let slot = cursor.req_u32_le().ok()?;
-        if cursor.req_u32_le().ok()? != 1 {
-            return None;
-        }
-        let has_formula = cursor.req_u32_le().ok()?;
-        if has_formula != 0 {
-            cursor.req_take(8).ok()?;
-            let flen = usize::from(cursor.req_u8().ok()?);
-            cursor.req_take(flen).ok()?;
-        }
-        let subtype = cursor.req_u16_le().ok()?;
-        if cursor.req_u16_le().ok()? != 1 {
-            return None;
-        }
-        let flag = cursor.req_u16_le().ok()?;
-        match flag {
-            PARAM_UNSET => {}
-            PARAM_SET => match subtype {
-                1 | 2 | 4 => {
-                    let value = cursor.req_f64_le().ok()?;
-                    if !value.is_finite() {
-                        return None;
-                    }
-                    match slot {
-                        1 => translation[0] = value,
-                        2 => translation[1] = value,
-                        3 => translation[2] = value,
-                        4 => axis[0] = value,
-                        5 => axis[1] = value,
-                        6 => axis[2] = value,
-                        7 => angle = value,
-                        _ => {}
-                    }
-                }
-                SUBTYPE_INT => {
-                    cursor.req_take(4).ok()?;
-                }
-                _ => return None,
-            },
-            _ => return None,
-        }
-    }
-    let scale = version.translation_to_mm();
-    let t = [
-        translation[0] * scale,
-        translation[1] * scale,
-        translation[2] * scale,
-    ];
-    let r = rodrigues(axis, angle);
-    Transform::from_matrix([
-        [r[0][0], r[0][1], r[0][2], t[0]],
-        [r[1][0], r[1][1], r[1][2], t[1]],
-        [r[2][0], r[2][1], r[2][2], t[2]],
-        [0.0, 0.0, 0.0, 1.0],
-    ])
-}
-
-fn rodrigues(axis: [f64; 3], angle: f64) -> [[f64; 3]; 3] {
-    let norm = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
-    if norm < EPS_AXIS || angle.abs() < EPS_AXIS {
-        return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    }
-    let [ax, ay, az] = [axis[0] / norm, axis[1] / norm, axis[2] / norm];
-    let (sin_a, cos_a) = angle.sin_cos();
-    let one_minus_cos = 1.0 - cos_a;
-    [
-        [
-            one_minus_cos * ax * ax + cos_a,
-            one_minus_cos * ax * ay - sin_a * az,
-            one_minus_cos * ax * az + sin_a * ay,
-        ],
-        [
-            one_minus_cos * ax * ay + sin_a * az,
-            one_minus_cos * ay * ay + cos_a,
-            one_minus_cos * ay * az - sin_a * ax,
-        ],
-        [
-            one_minus_cos * ax * az - sin_a * ay,
-            one_minus_cos * ay * az + sin_a * ax,
-            one_minus_cos * az * az + cos_a,
-        ],
-    ]
+    let item = shape_data.window().get(span)?;
+    let (table, _) = ParameterTable::read(item.get(FRAME_PREFIX..)?)?;
+    (table.kind == PLACEMENT_TABLE)
+        .then(|| frame(&table, version.translation_to_mm()))
+        .flatten()
 }
 
 /// Reads the `Brep Data` byte offset stored at the start of a `ver=0x14`
@@ -554,13 +454,13 @@ pub(crate) fn embedded_shape_data_sats<'a>(
 }
 
 /// Collects active feature-shape SAT records in `brep` within `0..limit`,
-/// skipping empty 4-byte placeholder records and any offset belonging to an
-/// active part result.
+/// each with the offset of its record, skipping empty 4-byte placeholder
+/// records and any offset belonging to an active part result.
 pub(crate) fn feature_records_in_range<'a>(
     brep: View<'a>,
     limit: usize,
     part_offsets: &[usize],
-) -> Vec<View<'a>> {
+) -> Vec<(usize, View<'a>)> {
     let mut out = Vec::new();
     let bytes = brep.window();
     let limit = limit.min(bytes.len());
@@ -579,7 +479,7 @@ pub(crate) fn feature_records_in_range<'a>(
         if rlen != 4 && !part_offsets.contains(&pos) {
             if let Some(rec_view) = brep.child(brep.start() + pos + 4, brep.start() + end) {
                 if let Ok(sats) = parse_sat_record_body(rec_view) {
-                    out.extend(sats);
+                    out.extend(sats.into_iter().map(|sat| (pos, sat)));
                 } else {
                     break;
                 }
@@ -660,6 +560,7 @@ pub(crate) fn resolve_parts<'a>(
                 })?;
                 let (end, sats) = brep_record_sats(brep, offset)?;
                 out.push(LegacyPartRecord {
+                    id: part.id,
                     name: part.name.clone(),
                     transform,
                     sats,
@@ -670,6 +571,7 @@ pub(crate) fn resolve_parts<'a>(
             (LegacyVersion::V11, _) => {
                 let sats = embedded_shape_data_sats(shape_data, &part.brep_span)?;
                 out.push(LegacyPartRecord {
+                    id: part.id,
                     name: part.name.clone(),
                     transform,
                     sats,
