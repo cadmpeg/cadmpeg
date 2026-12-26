@@ -48,6 +48,8 @@ fn parameter(
 
 #[test]
 fn constraint_options_require_one_scalar_across_all_candidates() {
+    type Case<'a> = (&'a [(u32, &'a str)], &'a [u32]);
+
     let definition = ProductDefinitionId::mint("synthetic:model:definition#root").unwrap();
     let definitions = BTreeMap::from([(String::new(), definition)]);
     let feature_id = FeatureId::mint("synthetic:design:feature#set").unwrap();
@@ -85,7 +87,6 @@ fn constraint_options_require_one_scalar_across_all_candidates() {
             },
         ],
     };
-    type Case<'a> = (&'a [(u32, &'a str)], &'a [u32]);
     let cases: &[Case<'_>] = &[
         (&[], &[301, 302]),
         (&[(301, "cm")], &[302]),
