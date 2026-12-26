@@ -1,6 +1,6 @@
 # IronCAD open items
 
-### DR-1063A. Slots of the sweep definition without a known meaning
+### DR-5236. Slots of the sweep definition without a known meaning
 
 **Question.** What do the slots `3`, `4`, `13`, `14`, `16`, `38`, `42`, `47`, `62`, `75`, and `78` of table 13 store, and in which direction does a revolution of less than a full turn go?
 
@@ -8,7 +8,7 @@
 
 **Need.** Save one extruded block, then save it again after a draft of the side faces, after a blend of the start face, after a chamfer of the end face, and after a shell. Save one revolved shape with a turn of 90° and of 270°. Compare table 13 and the kernel record of the shape after each change.
 
-### DR-1063B. Edges and form of an edge treatment
+### DR-5236A. Edges and form of an edge treatment
 
 **Question.** Which record of an edge treatment names the edges that it changes, and which value selects a blend of one radius, a blend of two radii, or a chamfer?
 
@@ -16,7 +16,7 @@
 
 **Need.** Save a block with a blend on one edge, then on two edges, then with two radii, then with a chamfer in its place. Compare table 17 and the items of the edge treatment with the edges of the part result.
 
-### DR-1063C. Source of a linked shape
+### DR-5236B. Source of a linked shape
 
 **Question.** Which record names the shape that a linked shape repeats?
 
@@ -24,7 +24,7 @@
 
 **Need.** Save a part with one hole, then add one linked copy and one copy that is not linked. Compare the objects of `Shape Contents` and the nodes of `Public Access`.
 
-### DR-1063D. Kernel records that are not the full sweep, and the order of the shapes
+### DR-5236C. Kernel records that are not the full sweep, and the order of the shapes
 
 **Question.** Which rule shortens the kernel record of a shape below its stored depth, and in which order do the shapes of a part apply when the first stored shape removes material?
 
@@ -32,7 +32,7 @@
 
 **Need.** Save a block with a hole whose depth is larger than the block, then increase the depth of the hole only. Save a part to which the hole is added before the block that it cuts. Compare table 13, the kernel record of the hole, and the order of the objects of `Shape Contents`.
 
-### DR-1063E. Shapes of a version `0x11` scene
+### DR-5236D. Shapes of a version `0x11` scene
 
 **Question.** Where does a version `0x11` scene store the solid of a shape?
 
