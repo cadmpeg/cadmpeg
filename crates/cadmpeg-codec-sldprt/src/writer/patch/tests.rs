@@ -400,7 +400,12 @@ fn an_edit_of_a_start_offset_reaches_the_scalar_that_holds_it() {
     let unbound = parameters.iter_mut().find(|stated| stated.id == offset.id);
     unbound.unwrap().native_ref = None;
     let (report, bytes) = write(&ir, source.source_fidelity());
-    assert_eq!(dropped(&report), Vec::<&str>::new());
+    let messages = dropped(&report);
+    let reference = format!("design.parameters[{}].native_ref", offset.id);
+    assert!(
+        matches!(messages.as_slice(), [message] if message.ends_with(&reference)),
+        "{messages:?}"
+    );
     assert!((stored_mm(decode(bytes).ir()) - edited).abs() < 1.0e-9);
 }
 
