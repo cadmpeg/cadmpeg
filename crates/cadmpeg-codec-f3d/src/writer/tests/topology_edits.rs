@@ -160,7 +160,6 @@ fn body_key_edit_in_a_blob_read_by_ordinal_is_refused() {
     }
 }
 
-#[test]
 /// The snapshot pair at offset 40 belongs to the edited body. The pair at
 /// offset 140 has the same key, names the blob `second` and joins the body
 /// `other`. A pair without a solved body joins none.

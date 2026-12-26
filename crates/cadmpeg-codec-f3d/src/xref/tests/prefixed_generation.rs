@@ -7,7 +7,9 @@ use super::compact_generation::carrier;
 use super::legacy_path_pose::{legacy_carrier_bytes, LegacyTestElem};
 use crate::layout::legacy_attributed_external_placement_prefix as prefix;
 use crate::loss::F3dLossCode;
-use crate::test_support::component_design::{nested_local_component_design_with, ExtraRecord};
+use crate::test_support::component_design::{
+    nested_local_component_design_with, BodyMapForm, ExtraRecord,
+};
 use crate::test_support::component_insert_fixture::unbound_matrix_insert;
 use crate::test_support::{
     local_reference, lp_ascii, lp_utf16, typed_cross_document_reference, typed_local_reference,
@@ -220,7 +222,7 @@ fn placement_below_a_repeated_component(own_poses: &[(u64, [[f64; 4]; 4])]) -> V
             payload: path[11..].to_vec(),
         });
     }
-    let (bulk, meta) = nested_local_component_design_with(&[], &[], &records);
+    let (bulk, meta) = nested_local_component_design_with(&[], BodyMapForm::Modern, &[], &records);
     let redirections =
         crate::test_support::assembly_fixture::redirections_json("root.f3d", &[("part.f3d", ROLE)]);
     crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets(
