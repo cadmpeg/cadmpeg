@@ -2,7 +2,7 @@
 //! Procedural carriers: bounded supports, directly evaluated extrusions,
 //! and solved caches with an admitted fit tolerance.
 
-use cadmpeg_ir::codec::write::approximation::linear_sweep_directrix;
+use cadmpeg_ir::eval::approximation::linear_sweep_directrix;
 use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;

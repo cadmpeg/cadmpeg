@@ -289,8 +289,10 @@ impl DesignDependencies {
         }
     }
 
+    /// The features and parameters that `features` name and that are neither
+    /// among them nor in `kept`.
     #[must_use]
-    pub(crate) fn named_outside(
+    pub fn named_outside(
         &self,
         features: &[FeatureId],
         kept: &BTreeSet<FeatureId>,

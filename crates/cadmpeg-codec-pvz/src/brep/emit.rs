@@ -39,9 +39,10 @@ use super::eval::{curve_interval, dot, nearest_distance, norm, scale};
 use super::frames::{self, CarrierRefusal, CurveChart, SurfaceChart, UvMap, MILLIMETRES_PER_METRE};
 use super::model::{CurveGeometry, ExactModel, SurfaceGeometry, Vec2, Vec3};
 use super::residue;
-use super::resolve::{domain_point, PcurveSlot, ENDPOINT_TOLERANCE};
+use super::resolve::{domain_point, PcurveSlot};
 use super::topology::{self, Topology};
 use crate::loss::PvzLossCode;
+use crate::tolerance::ENDPOINT_TOLERANCE;
 
 const RESIDUAL_MARGIN: f64 = 1.5;
 const SPREAD_MARGIN: f64 = 1.5;
