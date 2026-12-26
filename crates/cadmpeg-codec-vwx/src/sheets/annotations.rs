@@ -431,7 +431,7 @@ fn annotation_shell(id: PmiId, name: Option<String>, definition: PmiDefinition) 
 
 #[derive(Default)]
 struct AnnotationFlags {
-    unmapped_text: u64,
+    unmapped_layout: u64,
     missing_text: u64,
     damaged_text: u64,
     multirun_text: u64,
@@ -491,7 +491,7 @@ fn emit_dimensions(
             continue;
         }
         let Some(dl) = d_layout else {
-            flags.dim_partial += 1;
+            flags.unmapped_layout += 1;
             continue;
         };
         let child_text_idx = find_first_text_in_subtree(env.tree, rec.index());
@@ -527,7 +527,7 @@ fn emit_texts(
             continue;
         }
         let Some(tl) = t_layout else {
-            flags.unmapped_text += 1;
+            flags.unmapped_layout += 1;
             continue;
         };
         match parse_text_record(rec.payload(), tl, fonts) {
@@ -651,10 +651,10 @@ fn read_callout_path(pl: &[u8], off0: usize, schema: &FormatSchema) -> Vec<Finit
 }
 
 fn push_annotation_losses(flags: &AnnotationFlags, losses: &mut Vec<LossNote>) {
-    if flags.unmapped_text > 0 {
+    if flags.unmapped_layout > 0 {
         losses.push(
             VwxLossCode::LayoutUnsupported
-                .note("text records exist in an unverified format version layout"),
+                .note("text or dimension records exist in an unverified format version layout"),
         );
     }
     if flags.missing_text > 0 {

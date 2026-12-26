@@ -327,11 +327,14 @@ pub(crate) fn decode(
                 losses.extend(doc_tables.losses.clone());
 
                 crate::sheets::project(
-                    ctx,
-                    token,
-                    &tree,
-                    &doc_tables,
-                    opened.header.format_version,
+                    &crate::sheets::ProjectEnv {
+                        ctx,
+                        token,
+                        tree: &tree,
+                        tables: &doc_tables,
+                        format_version: opened.header.format_version,
+                        work: &work,
+                    },
                     &mut ir,
                     &mut losses,
                 )?;

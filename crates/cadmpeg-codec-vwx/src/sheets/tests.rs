@@ -532,7 +532,7 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
         &[0; 16],
     ));
     push_end(&mut body, layout, crop_addr);
-    // Section cut group -> ViewDerivation::Section.
+    // Section cut group -> ViewDerivation::Section with one exact 2D line curve.
     body.extend_from_slice(&build_record(
         layout,
         kind::GROUP,
@@ -551,6 +551,20 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
         sect_addr,
         [0; 16],
         b"hcsc",
+    ));
+    let mut sect_line = [0_u8; 0x3c];
+    sect_line[0x18..0x20].copy_from_slice(&10.0_f64.to_le_bytes()); // y1
+    sect_line[0x20..0x28].copy_from_slice(&20.0_f64.to_le_bytes()); // x1
+    sect_line[0x28..0x30].copy_from_slice(&10.0_f64.to_le_bytes()); // y2
+    sect_line[0x30..0x38].copy_from_slice(&60.0_f64.to_le_bytes()); // x2
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::LINE,
+        0,
+        0,
+        sect_addr,
+        [0; 16],
+        &sect_line,
     ));
     push_end(&mut body, layout, sect_addr);
     push_end(&mut body, layout, vp_addr);
@@ -733,6 +747,19 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
             Some("Front Caption")
         );
         assert!((v.scale.unwrap().get() - 0.02).abs() < 1e-9);
+        assert!(matches!(
+            v.derivation,
+            Some(cadmpeg_ir::drawings::ViewDerivation::Section { .. })
+        ));
+        assert_eq!(v.curves.len(), 1);
+        assert!(matches!(
+            &v.curves[0].geometry,
+            cadmpeg_ir::drawings::DrawingCurveGeometry::Line { start, end }
+                if (start.get()[0] - 20.0).abs() < 1e-9
+                    && (start.get()[1] - 10.0).abs() < 1e-9
+                    && (end.get()[0] - 60.0).abs() < 1e-9
+                    && (end.get()[1] - 10.0).abs() < 1e-9
+        ));
         assert!(matches!(v.derivation, Some(ViewDerivation::Section { .. })));
         let dir = *v.direction.unwrap().as_raw();
         let xdir = *v.x_direction.unwrap().as_raw();

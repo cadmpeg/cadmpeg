@@ -14,6 +14,7 @@
 //! <!-- /generated: capability vwx -->
 
 mod container;
+mod curves;
 mod decode;
 mod dialect;
 mod loss;

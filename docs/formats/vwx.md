@@ -189,7 +189,7 @@ Viewports (type `122`) project to `DrawingDefinition::View` records placed on th
 
 - The orientation matrix maps model vectors to view vectors, so column `0` (`[m0, m3, m6]`) is `x_direction` and column `2` (`[m2, m5, m8]`) is `direction` (model toward viewer).
 - The visibility tail contains `(layer_count + class_count)` 8-byte entries: `(u32 LE ref_num, i16 LE vis, u8, u8)` where `vis` is `0` visible, `-1` invisible, or `2` greyed.
-- Child groups (type `11`) are identified by grandchild type `76` raw 4-byte reversed tags: `onna` (annotations), `mnna` (annotation markers), `porc` (crop), `hcac` (cached line work), and `hcsc` (section cut).
+- Child groups (type `11`) are identified by grandchild type `76` raw 4-byte reversed tags: `onna` (annotations), `mnna` (annotation markers), `porc` (crop), `hcac` (cached line work), and `hcsc` (section cut). For format versions `195` through `232`, supported 2D shape records inside `porc`, `hcac`, and `hcsc` (including nested groups) decode through the shared 2D curve reader into `Drawing::curves`, and unreadable or unsupported records report `vwx:viewport.curves-pending`.
 
 ### 5.3 Font table (type `74`), text (type `10`), dimensions (type `63`), and callouts (type `86`)
 

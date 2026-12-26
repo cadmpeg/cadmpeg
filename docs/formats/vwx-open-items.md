@@ -20,13 +20,13 @@
 
 ## Pending slice items
 
-### VW-sheets-1. Viewport crop and cached line-work curve extraction
+### VW-sheets-1. Viewport crop separation and legacy curve layouts
 
-**Question.** How should viewport crop groups (`porc`), cached hidden-line groups (`hcac`), and section-cut groups (`hcsc`) project exact 2D geometry into `Drawing::curves`?
+**Question.** How should viewport crop boundaries (`porc`) be separated from cached hidden-line geometry (`hcac`) and section-cut geometry (`hcsc`) in CADIR, and how are 2D shape records inside viewport groups encoded before format version `195`?
 
-**Known.** Child groups carry their tags in grandchild type `76` raw 4-byte reversed records, and their geometry child counts are stored in viewport `source_settings`. Curve transfer waits on the shared 2D curve reader.
+**Known.** Child groups carry their tags in grandchild type `76` raw 4-byte reversed records. For format versions `195` through `232`, supported 2D shape records inside `porc`, `hcac`, and `hcsc` decode into `Drawing::curves` via the shared 2D curve reader, while per-group child and curve counts are stored in viewport `source_settings`. Unsupported or unreadable records report `vwx:viewport.curves-pending`.
 
-**Need.** Connect viewport crop, cache, and section-cut groups to the shared 2D curve reader once merged.
+**Need.** Decide whether CADIR `View` should carry a dedicated crop outline separate from `View::curves`, and inspect minimal pre-`195` documents containing viewport crops and cached line work.
 
 ### VW-sheets-2. Dimension tolerances, overrides, and associativity
 

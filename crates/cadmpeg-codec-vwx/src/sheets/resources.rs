@@ -478,6 +478,9 @@ pub(super) fn emit_resources(
         let pl = rec.payload();
         match rt {
             KIND_SAVED_VIEW => {
+                if env.format_version < 195 {
+                    continue;
+                }
                 if let Some(view_idx) = env
                     .tree
                     .children(rec.index())
@@ -491,6 +494,9 @@ pub(super) fn emit_resources(
                 }
             }
             kind::HATCH | kind::LINE_TYPE | kind::GRADIENT | KIND_TILE | KIND_TEXT_STYLE => {
+                if env.format_version < 195 {
+                    continue;
+                }
                 push_style_record(
                     rec.index(),
                     rt,
@@ -576,6 +582,9 @@ pub(super) fn emit_resources(
                 }
             }
             kind::BITMAP_FILL => {
+                if env.format_version < 195 {
+                    continue;
+                }
                 let parent_type = env
                     .tree
                     .parent(rec.index())

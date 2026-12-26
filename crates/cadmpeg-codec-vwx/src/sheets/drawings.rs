@@ -4,19 +4,22 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{CodecId, CodecName};
 use cadmpeg_ir::design::options::{state_option, NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, Placed, ScaleFrom, Sheet, View};
+use cadmpeg_ir::drawings::{
+    Drawing, DrawingCurve, DrawingDefinition, DrawingId, Placed, ScaleFrom, Sheet, View,
+};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
 use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 
+use crate::curves::{self, Shape2d};
 use crate::loss::VwxLossCode;
 use crate::records::{kind, RecordTree};
 use crate::tables::{DocumentTables, LayerKind, Visibility};
@@ -175,6 +178,7 @@ pub(super) fn emit_drawings(
     tree: &RecordTree<'_>,
     tables: &DocumentTables,
     format_version: u32,
+    work: &WorkBudget,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<DrawingsIndex, CodecError> {
@@ -235,15 +239,15 @@ pub(super) fn emit_drawings(
                 saw_unmapped_vp = true;
                 continue;
             };
-            match decode_viewport(
+            let vp_env = ViewportEnv {
                 ctx,
                 tree,
                 tables,
-                child_idx,
                 vl,
-                &mut index,
-                &mut crop_or_cache_vp_count,
-            ) {
+                format_version,
+                work,
+            };
+            match decode_viewport(&vp_env, child_idx, &mut index, &mut crop_or_cache_vp_count) {
                 Ok(Some((vp_drawing, placed))) => {
                     index
                         .viewport_by_record
@@ -273,7 +277,7 @@ pub(super) fn emit_drawings(
     }
     if crop_or_cache_vp_count > 0 {
         losses.push(VwxLossCode::ViewportCurvesPending.note(
-            "viewport crop and cached line-work curves are pending the shared 2D curve reader",
+            "one or more viewport crop, cache, or section-cut records could not be converted to exact 2D curves",
         ));
     }
     Ok(index)
@@ -364,23 +368,124 @@ fn group_tag(tree: &RecordTree<'_>, group_idx: u32) -> Option<[u8; 4]> {
     None
 }
 
+struct ViewportEnv<'a, 'b> {
+    ctx: &'a DecodeContext<'b>,
+    tree: &'a RecordTree<'b>,
+    tables: &'a DocumentTables,
+    vl: super::offsets::ViewportLayout,
+    format_version: u32,
+    work: &'a WorkBudget,
+}
+
+struct GroupCurveStats {
+    child_count: i64,
+    added: usize,
+    closed_shapes: usize,
+    had_pending: bool,
+}
+
+fn append_shape_curves(
+    shape: &Shape2d,
+    curves_out: &mut Vec<DrawingCurve>,
+    stats: &mut GroupCurveStats,
+) {
+    if shape.is_closed {
+        stats.closed_shapes += 1;
+    }
+    if shape.segments.is_empty() && shape.point.is_none() && shape.raw_vertex_count > 0 {
+        stats.had_pending = true;
+    }
+    for seg in &shape.segments {
+        let Some(geometry) = seg.curve.to_drawing_curve() else {
+            stats.had_pending = true;
+            continue;
+        };
+        let curve = DrawingCurve {
+            geometry,
+            visibility: None,
+            displayed: Some(seg.visible),
+            source: None,
+        };
+        if curve.is_valid() {
+            curves_out.push(curve);
+            stats.added += 1;
+        } else {
+            stats.had_pending = true;
+        }
+    }
+    for hole in &shape.holes {
+        append_shape_curves(hole, curves_out, stats);
+    }
+}
+
+fn collect_group_curves(
+    env: &ViewportEnv<'_, '_>,
+    group_idx: u32,
+    curves_out: &mut Vec<DrawingCurve>,
+) -> GroupCurveStats {
+    let mut stack = vec![group_idx];
+    let mut child_count = 0_usize;
+    let mut stats = GroupCurveStats {
+        child_count: 0,
+        added: 0,
+        closed_shapes: 0,
+        had_pending: false,
+    };
+    while let Some(cur) = stack.pop() {
+        let children: Vec<u32> = env.tree.children(cur).collect();
+        for gc in children.into_iter().rev() {
+            if !env.work.charge() {
+                stats.had_pending = true;
+                stats.child_count = i64::try_from(child_count).unwrap_or(0);
+                return stats;
+            }
+            let Some(rec) = env.tree.get(gc) else {
+                continue;
+            };
+            let rt = rec.rec_type();
+            if rt == kind::USER_DATA {
+                continue;
+            }
+            if rt == kind::GROUP {
+                stack.push(gc);
+                continue;
+            }
+            child_count += 1;
+            if env.format_version < 195 || !curves::is_shape_2d(rt) {
+                stats.had_pending = true;
+                continue;
+            }
+            match curves::read_shape_2d(env.tree, rec, env.format_version, env.work) {
+                Ok(Some(shape)) => {
+                    append_shape_curves(&shape, curves_out, &mut stats);
+                }
+                Ok(None) | Err(_) => {
+                    stats.had_pending = true;
+                }
+            }
+        }
+    }
+    stats.child_count = i64::try_from(child_count).unwrap_or(0);
+    stats
+}
+
 fn classify_viewport_groups(
-    tree: &RecordTree<'_>,
+    env: &ViewportEnv<'_, '_>,
     vp_idx: u32,
     vp_id: &DrawingId,
     index: &mut DrawingsIndex,
     settings: &mut NativeOptions,
     view: &mut View,
 ) -> bool {
-    let mut saw_crop_or_cache = false;
-    for child_idx in tree.children(vp_idx) {
-        let Some(child) = tree.get(child_idx) else {
+    let mut saw_pending = false;
+    for child_idx in env.tree.children(vp_idx) {
+        let Some(child) = env.tree.get(child_idx) else {
             continue;
         };
         if child.rec_type() != kind::GROUP {
             continue;
         }
-        let Some(tag) = group_tag(tree, child_idx) else {
+        let Some(tag) = group_tag(env.tree, child_idx) else {
             continue;
         };
         if tag == TAG_ANNO_REV {
@@ -391,36 +496,8 @@ fn classify_viewport_groups(
             index
                 .viewport_by_annm_group
                 .insert(child_idx, vp_id.clone());
-        } else if tag == TAG_CROP_REV {
-            let geom_count = tree
-                .children(child_idx)
-                .filter(|&gc| {
-                    tree.get(gc)
-                        .is_some_and(|r| r.rec_type() != kind::USER_DATA)
-                })
-                .count();
-            if let Ok(count) = i64::try_from(geom_count) {
-                set_int_setting(settings, "crop_child_count", count);
-                if count > 0 {
-                    saw_crop_or_cache = true;
-                }
-            }
-        } else if tag == TAG_CACH_REV {
-            let geom_count = tree
-                .children(child_idx)
-                .filter(|&gc| {
-                    tree.get(gc)
-                        .is_some_and(|r| r.rec_type() != kind::USER_DATA)
-                })
-                .count();
-            if let Ok(count) = i64::try_from(geom_count) {
-                set_int_setting(settings, "cache_child_count", count);
-                if count > 0 {
-                    saw_crop_or_cache = true;
-                }
-            }
-        } else if tag == TAG_SECT_REV {
-            if view.derivation.is_none() {
+        } else if tag == TAG_CROP_REV || tag == TAG_CACH_REV || tag == TAG_SECT_REV {
+            if tag == TAG_SECT_REV && view.derivation.is_none() {
                 view.derivation = Some(cadmpeg_ir::drawings::ViewDerivation::Section {
                     of: None,
                     mark: None,
@@ -428,33 +505,43 @@ fn classify_viewport_groups(
                     normal: None,
                 });
             }
-            let geom_count = tree
-                .children(child_idx)
-                .filter(|&gc| {
-                    tree.get(gc)
-                        .is_some_and(|r| r.rec_type() != kind::USER_DATA)
-                })
-                .count();
-            if let Ok(count) = i64::try_from(geom_count) {
-                set_int_setting(settings, "section_cut_child_count", count);
-                if count > 0 {
-                    saw_crop_or_cache = true;
+            let stats = collect_group_curves(env, child_idx, &mut view.curves);
+            let (child_key, curve_key) = if tag == TAG_CROP_REV {
+                ("crop_child_count", "crop_curve_count")
+            } else if tag == TAG_CACH_REV {
+                ("cache_child_count", "cache_curve_count")
+            } else {
+                ("section_cut_child_count", "section_cut_curve_count")
+            };
+            set_int_setting(settings, child_key, stats.child_count);
+            if stats.added > 0 {
+                if let Ok(n) = i64::try_from(stats.added) {
+                    set_int_setting(settings, curve_key, n);
                 }
+            }
+            if tag == TAG_CROP_REV && stats.closed_shapes > 0 {
+                if let Ok(n) = i64::try_from(stats.closed_shapes) {
+                    set_int_setting(settings, "crop_closed_shape_count", n);
+                }
+            }
+            if stats.had_pending {
+                saw_pending = true;
             }
         }
     }
-    saw_crop_or_cache
+    saw_pending
 }
 
 fn decode_viewport(
-    ctx: &DecodeContext<'_>,
-    tree: &RecordTree<'_>,
-    tables: &DocumentTables,
+    env: &ViewportEnv<'_, '_>,
     vp_idx: u32,
-    vl: super::offsets::ViewportLayout,
     index: &mut DrawingsIndex,
     crop_or_cache_vp_count: &mut u64,
 ) -> Result<Option<(Drawing, Placed)>, CodecError> {
+    let ctx = env.ctx;
+    let tree = env.tree;
+    let tables = env.tables;
+    let vl = env.vl;
     let Some(rec) = tree.get(vp_idx) else {
         return Ok(None);
     };
@@ -535,7 +622,7 @@ fn decode_viewport(
 
     // Record child viewport groups tagged by grandchild type 76 raw 4-byte reversed tags.
     if classify_viewport_groups(
-        tree,
+        env,
         vp_idx,
         &vp_id,
         index,
