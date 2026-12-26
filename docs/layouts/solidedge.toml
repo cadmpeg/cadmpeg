@@ -2355,29 +2355,29 @@ anchor = "| 68 | `u32` identifier of the seed feature |"
 [[record]]
 name = "smart_pattern_group"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/patterns.rs"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/patterns/occurrences.rs"
 section = "8.3"
 anchor = "A smart pattern group is a `CLSID_JMGroup` entry of the navigator."
-size = 56
+size = 48
 
 [[record.gap]]
 offset = 0
 size = 40
-note = "§8.3 states no field before the occurrence count."
+note = "Fields before the instance counts."
 
 [[record.field]]
-name = "occurrence_count"
+name = "first_count"
 offset = 40
 type = "u32"
 source = "spec"
-anchor = "| 40 | `u32` occurrence count `n` (`n >= 2`) |"
+anchor = "| 40 | `u32` first count |"
 
 [[record.field]]
-name = "header"
+name = "second_count"
 offset = 44
-type = "u32[3]"
+type = "u32"
 source = "spec"
-anchor = "| 44 | three `u32` header words: `1`, `0`, `1` |"
+anchor = "| 44 | `u32` second count, `1` for a circular pattern |"
 
 [[record]]
 name = "smart_pattern_driver"
@@ -10660,3 +10660,89 @@ offset = 408
 type = "u32"
 source = "spec"
 anchor = "point count `n`\n(`u32`) at offset 408"
+
+[[record]]
+name = "pattern_occurrence_table"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/patterns/occurrences.rs"
+section = "8.1"
+anchor = "| `E` + 74 | `u32` occurrence count `n` |"
+size = 78
+note = "Offsets start after the parameter GUID, with the older parameter shift when applicable."
+
+[[record.gap]]
+offset = 0
+size = 74
+note = "Fields before the occurrence count."
+
+[[record.field]]
+name = "count"
+offset = 74
+type = "u32"
+source = "spec"
+anchor = "| `E` + 74 | `u32` occurrence count `n` |"
+
+[[record]]
+name = "pattern_occurrence"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/patterns/occurrences.rs"
+section = "8.1"
+anchor = "An entry of the occurrence table has 12 bytes:"
+size = 12
+
+[[record.field]]
+name = "first_index"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "| 0 | `u16` index along the first direction, from 0 |"
+
+[[record.field]]
+name = "second_index"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "| 2 | `u16` index along the second direction, from 0 |"
+
+[[record.field]]
+name = "suppressed"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "| 4 | `u32` suppression state: `0` active, `1` suppressed |"
+
+[[record.field]]
+name = "suppressed_repeat"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` suppression state, repeated |"
+
+[[record]]
+name = "smart_pattern_occurrence"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/patterns/occurrences.rs"
+section = "8.3"
+anchor = "An occurrence entry has these fields:"
+size = 12
+
+[[record.field]]
+name = "made"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "| 0 | `u32` made state: `1` for a copy, `0` for the seed or a suppressed occurrence |"
+
+[[record.field]]
+name = "separator"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "| 4 | `u32` `1` |"
+
+[[record.field]]
+name = "name_length"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` name byte count, with its zero byte |"

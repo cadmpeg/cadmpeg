@@ -2251,6 +2251,27 @@ occurrence of the GUID `{0145EEC0-1602-11CE-B7EE-08003601E53B}` in it. With
 | `E` + 30 | `u32` second count |
 | `E` + 34 | `f64` first spacing, or the angle between instances |
 | `E` + 42 | `f64` second spacing |
+| `E` + 74 | `u32` occurrence count `n` |
+| `E` + 78 | `n` occurrence entries |
+
+An entry of the occurrence table has 12 bytes:
+
+| Entry offset | Field |
+| ---: | --- |
+| 0 | `u16` index along the first direction, from 0 |
+| 2 | `u16` index along the second direction, from 0 |
+| 4 | `u32` suppression state: `0` active, `1` suppressed |
+| 8 | `u32` suppression state, repeated |
+
+The table includes the seed at `(0, 0)`. A rectangular pattern has first count
+times second count entries. A circular pattern has first count entries with
+second index zero. The second index changes first. The stored indices give the
+position of each entry. A suppressed occurrence adds no geometry. The other
+occurrences keep their positions. The decoder states suppressed occurrences as
+skipped instances. A count mismatch, a repeated or out-of-range index, a
+suppressed seed, an unknown state, unequal state words, or a truncated table
+charges `feature.pattern-occurrences-unread`. A fast pattern then states every
+occurrence as active. A smart pattern can use its group entries (§8.3).
 
 An older object of class `Rectangular Pattern Object` can store each of these
 fields 8 bytes earlier: the kind at `E` + 6, the counts at `E` + 18 and
@@ -2278,7 +2299,8 @@ the profile normal `A` (§5.1). For a `JMSmartPatternFunction` circular pattern
 result-group order: `1` steps counter-clockwise so result group `r` (counted
 from `0`) is instance `[r + 1]`, and `0` steps clockwise so, for a full-turn
 pattern, result group `r` is instance `[count - (r + 1)]` in the
-counter-clockwise frame convention. For a partial circular pattern (count above
+counter-clockwise frame convention. Skipped indices use the same conversion
+for a full-turn clockwise arc. For a partial circular pattern (count above
 `1` and `count` times the step more than `1e-4` rad from a full turn) whose
 `CLSID_JArc2d` direction byte is `0`, the turning direction of the pattern
 layout is not confirmed for `JMFastPatternFunction`, `JMBodyPatternFunction`,
@@ -2359,6 +2381,30 @@ repeated seed counts once, at its first position. Any other seed outside
 the feature list leaves the feature unresolved, and the loss names the class of
 the seed. Links to several parts do not establish which part result the mirror
 uses.
+
+A mirror of a smart pattern names all active result parts as its seeds. The
+smart group stands for these copies and excludes its original seeds.
+
+A mirror can name the carrier part of an earlier listed fast pattern as a
+seed. Its copy list pairs that carrier with a `JMFastPatternFunction` copy.
+The copied carrier's seed list selects the reading:
+
+- If every seed names a part in the mirror copy list, the mirror makes a mirror
+  image of the pattern occurrences. The pattern and any other mirror seeds each
+  occur once in the seed selection.
+- If the mirror names only one fast pattern and the copied seed list equals the
+  original seed list, the mirror makes a second pattern of the original seeds.
+  Each linear run direction is reflected about the mirror plane. A circular
+  pattern keeps its axis and reverses its angular pitch. Counts, spacing
+  magnitudes, and skipped indices stay the same.
+
+The second reading requires a mirror plane that contains the profile normal
+within `1e-6`. A circular pattern also requires the axis origin on the plane
+within `1e-3` mm. Other planes, other mixed seed selections, unread copy lists,
+and unequal original seed lists leave the mirror unresolved with
+`feature.pattern-unread`. A mirror-image reading of a circular fast pattern or
+of a pattern whose profile normal is outside the plane reports
+`feature.mirror-layout-assumed`. See DR-TODO.
 
 The mirror plane is a `ReferencePlaneObject`, the plane about which the seed
 is mirrored. Its object stores three `f64` at offset 13, a point on the plane,
@@ -2453,30 +2499,39 @@ predecessor. The results are not feature-tree items.
 
 A smart pattern group is a `CLSID_JMGroup` entry of the navigator. It stores the
 counted function name `JMSmartPatternFunction` in its own object, and it names
-no carrier part. It stores the number of its occurrences, the seed included, and
-then one counted ASCII name for each occurrence:
+no carrier part. It stores two counts and one entry for each occurrence,
+the seed included:
 
 | Offset | Field |
 | ---: | --- |
-| 40 | `u32` occurrence count `n` (`n >= 2`) |
-| 44 | three `u32` header words: `1`, `0`, `1` |
-| 56 | `n` occurrence name entries |
+| 40 | `u32` first count |
+| 44 | `u32` second count, `1` for a circular pattern |
+| 48 | occurrence entries, first count times second count |
 
-Each occurrence name entry is a `u32` byte count followed by an ASCII name with
-its terminal zero byte. Every entry before the last is followed by two `u32`
-words equal to `1`. The last entry is followed by one `u32` word equal to `0`.
-With `P` the offset after that `0` word:
+An occurrence entry has these fields:
+
+| Entry offset | Field |
+| ---: | --- |
+| 0 | `u32` made state: `1` for a copy, `0` for the seed or a suppressed occurrence |
+| 4 | `u32` `1` |
+| 8 | `u32` name byte count, with its zero byte |
+| 12 | ASCII occurrence name and one zero byte |
+
+The second index changes first. The first entry is the seed and stores made
+state `0`. Each later entry with made state `0` is suppressed. The product of
+the counts is at least two. With `P` the offset after the last name:
 
 | Offset | Field |
 | ---: | --- |
-| `P` | `u32` seed count `m` (`m >= 1`) |
-| `P` + 4 | `m` `u32` seed identifiers |
-| `P` + 4 + 4·`m` | `u32` `1` |
-| `P` + 8 + 4·`m` | result list |
+| `P` | `u32` `0` |
+| `P` + 4 | `u32` seed count `m` (`m >= 1`) |
+| `P` + 8 | `m` `u32` seed identifiers |
+| `P` + 8 + 4·`m` | `u32` `1` |
+| `P` + 12 + 4·`m` | result list |
 
 The result list has the grammar of form 3 in §9.1: the form byte `3`, the `u32`
-count `n - 1`, the bitmap bytes, then the entries. Each entry names one
-`CLSID_JMGroup` object that the navigator does not list. That result group
+count of active non-seed occurrences, the bitmap bytes, then the entries. Each
+entry names one `CLSID_JMGroup` object that the navigator does not list. That result group
 lists the `m` parts of one copy occurrence:
 
 | Offset | Field |
@@ -2498,9 +2553,20 @@ group stores its pattern driver identifier 68 bytes after the name end:
 
 When the driver is a `CLSID_JProfile` holding a single `CLSID_JPattern2d`, the
 decoder reads the layout as in §8.1, verifies that the layout instance count
-equals `n`, and resolves the `m` seed identifiers as in §8.2. When the driver
-is a `CLSID_JMPattern3dCurve`, or when the counts disagree, the group stays
+equals the product of the group counts, and resolves the `m` seed identifiers
+as in §8.2. When the driver is a `CLSID_JMPattern3dCurve`, or when the counts disagree, the group stays
 unresolved with `feature.pattern-unread`. See DR-4525.
+
+The group can store the fast-pattern seed list (§8.1) after its function name.
+When present, this list must equal the earlier list in stored order. An empty,
+malformed, or different seed list leaves the group unresolved. The decoder takes
+suppression from the pattern-2d occurrence table. When that table does not read,
+it uses the group entries when both run counts agree. A different distribution
+of the same total count keeps the layout and reports
+`feature.pattern-occurrences-unread`. When both read and differ, the table
+prevails and the decoder charges `feature.pattern-occurrences-unread`. An unread result list
+keeps the layout, gives no result-part ownership or instance links, and charges
+`feature.pattern-occurrences-unread`. Result parts keep the feature order of §4.2 and are not separate feature-tree items.
 
 A listed `CLSID_JMGroup` storing the counted function name
 `JMUserDefinedPatternFunction` with the same `m`-entry header (`u32` count `m`

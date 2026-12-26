@@ -135,6 +135,7 @@ pub(crate) enum SolidEdgeLossCode {
     FaceProducerUnlinked,
     FacePatternCopyUnstated,
     FeaturePatternUnread,
+    FeaturePatternOccurrencesUnread,
     FeatureConstructionOffsetAssumed,
     FeatureConstructionOffsetUnread,
     FeatureConstructionExtrudeAssumed,
@@ -673,6 +674,10 @@ impl SolidEdgeLossCode {
             Self::FeatureSweepCurvePathAssumed => (
                 "feature.sweep-curve-path-assumed",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeaturePatternOccurrencesUnread => (
+                "feature.pattern-occurrences-unread",
+                LossTaxonomy::RecordNotTyped,
             ),
             Self::FeaturePatternUnread => ("feature.pattern-unread", LossTaxonomy::RecordNotTyped),
             Self::AssemblyOccurrenceOrderAssumed => (

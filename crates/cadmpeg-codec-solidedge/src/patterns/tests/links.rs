@@ -955,3 +955,86 @@ fn mirror_copy_list_without_result_group_header_is_rejected() {
         .iter()
         .any(|loss| loss.code.local_code() == "feature.pattern-unread"));
 }
+
+#[test]
+fn pattern_tables_producer_links_use_active_occurrence_positions() {
+    use crate::face_names::ProducerLink;
+    use crate::features::{Kind, Listed};
+    use crate::test_support::pattern_tables as tables;
+    use crate::test_support::{Member2d, PatternSpec};
+    use cadmpeg_ir::design::names::{InstanceIndex, NameKind, TopoName};
+
+    let listed = [
+        Listed {
+            object: 10,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 13,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 11,
+            kind: Kind::Group,
+            suppressed: Some(false),
+        },
+    ];
+    for (direction, instance) in [(1, 2), (0, 1)] {
+        let arc = [Member2d::DirectedArc([0.0, 0.0, 0.01, 0.0, TAU], direction)];
+        let spec = PatternSpec {
+            frame: &XY,
+            seed: 13,
+            kind: 2,
+            counts: [3, 1],
+            steps: [TAU / 3.0, 0.0],
+            geometry: &arc,
+            guid: true,
+        };
+        for with_table in [false, true] {
+            let entries = [[0, 0, 0, 0], [1, 0, 1, 1], [2, 0, 0, 0]];
+            let mut objects =
+                tables::table_objects(&spec, with_table.then_some(entries.as_slice()));
+            objects.retain(|object| object.id != 12);
+            objects
+                .iter_mut()
+                .find(|object| object.id == 11)
+                .unwrap()
+                .body = tables::smart_body([3, 1], &[0, 0, 1], &[10, 13], &[(30, 2)]);
+            objects.push(tables::object(30, 2, tables::smart_results(&[40, 41])));
+            objects.push(tables::object(
+                40,
+                1,
+                tables::chained("JMProtrusionFunction", 13),
+            ));
+            objects.push(tables::object(
+                41,
+                1,
+                tables::chained("JMProtrusionFunction", 40),
+            ));
+            objects.sort_by_key(|object| object.id);
+            let links = project_links(
+                &dressup_pattern_classes("CLSID_JMPattern3dCurve"),
+                &objects,
+                &listed,
+            );
+            for (copy, seed) in [(40, 10), (41, 13)] {
+                assert_eq!(
+                    links.get(copy),
+                    Some(&ProducerLink::Instance {
+                        group: feature_id(11),
+                        instance: InstanceIndex(vec![instance]),
+                        of: Box::new(TopoName::Generated {
+                            kind: NameKind::Face,
+                            feature: feature_id(seed),
+                            role: None,
+                            generator: None,
+                            index: None
+                        }),
+                    })
+                );
+            }
+        }
+    }
+}

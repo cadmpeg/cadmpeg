@@ -405,14 +405,6 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save an older document with a user-defined pattern of two features, then a copy with a third feature in the pattern. Save a mirror of one feature, then a copy that mirrors two features, and a copy with only the mirror plane changed. Compare the group objects.
 
-### DR-4389A. Smart pattern skipped instances and remaining header words
-
-**Question.** How does a smart pattern group store a skipped occurrence, and what do the three header words at offset 44 state?
-
-**Known.** Section 8.3 states the occurrence entries, the seed count and seed list, the result groups, and the driver slot at function-name end + 68. When the driver is a `CLSID_JProfile` with one `CLSID_JPattern2d`, the decoder reads the layout and checks that its instance count equals the occurrence count `n`. When the counts disagree, the group stays unresolved with `feature.pattern-unread`.
-
-**Need.** Save a smart rectangular pattern of one cutout, then a copy with one occurrence suppressed, and a copy with only the suppression reversed. Compare the occurrence entries, header words, result list, and `CLSID_JPattern2d` counts.
-
 ### DR-4389B. Procedural features under a `PROCEDURE` part owner
 
 **Question.** Which objects held by a `CLSID_JMPartOwner` named `PROCEDURE` represent independent model features that belong in the design timeline?
@@ -898,3 +890,11 @@ bytes, operand entries and trailing value block.
 **Known.** Section 8.1 states the `JMFastMirrorFunction` seed list at function-name end `+ 88` and the `JMFastPatternFunction` seed list at `+ 116` (header `0x80000010`, `u32` count, mark `0x80000000` or `0x10` when count is zero, entries at stride `20`). When count is `0` with mark `0x10`, the wrapper group slot still names an earlier feature, while the carrier stores no seed and the feature leaves no surviving faces; the decoder refuses the empty list with `feature.pattern-unread`. For multi-seed `JMFastMirrorFunction` and `JMFastPatternFunction` carriers, `SolidEdge/MNKR_ATTR_CID` names only the carrier object and `MONIKER/MONIKER_DATA_ATTRIB` carries only the body GUID index and creation-order face index, so faces emit `TopoName::Generated` and the document charges `face.pattern-copy-unstated` (§12.1).
 
 **Need.** Save a part with a multi-seed fast mirror and a multi-seed fast pattern, then delete the sole mirrored seed in a copy (leaving an empty fast mirror if retained) and compare the carrier seed list, trailing carrier bytes, and `SolidEdge/MNKR_ATTR_CID` and `MONIKER/MONIKER_DATA_ATTRIB` face attributes.
+
+### DR-TODO. Mirror of a fast pattern about other planes
+
+**Question.** Where does a mirror of only a fast pattern place its occurrences when the mirror plane does not contain the profile normal or the circular pattern axis?
+
+**Known.** Section 8.2 states the two readings selected by the copied carrier seed list. A second pattern of the original seeds has reflected linear directions or reversed circular pitch. This reading requires the plane to contain the profile normal and the circular axis. A mirror image of a circular pattern, or of a pattern whose profile normal is outside the plane, uses `feature.mirror-layout-assumed`.
+
+**Need.** Save a circular fast pattern and a mirror of only the pattern about a plane parallel to its axis at a distance from it. Save a rectangular fast pattern and a mirror about an oblique plane. Save each again with the original seed also selected. Compare the copy seed lists, occurrence positions, and STEP geometry.

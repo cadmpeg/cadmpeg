@@ -100,15 +100,16 @@ fn smart_pattern_candidates(
     group: &Object<'_>,
 ) -> Option<AtomicGroup> {
     let smart = smart_pattern_operands(group)?;
+    let results = smart.results?;
     let mut parts = BTreeMap::new();
-    for &id in &smart.results {
+    for &id in &results {
         for part_id in smart_pattern_result_parts(cluster, types, id, smart.seeds.len())? {
             let part = of_class(cluster, types, part_id, PART_CLASS)?;
             parts.insert(part.id, predecessor(&part)?);
         }
     }
     Some(AtomicGroup {
-        groups: smart.results,
+        groups: results,
         parts,
     })
 }
