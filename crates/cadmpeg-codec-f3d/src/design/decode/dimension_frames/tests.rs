@@ -496,7 +496,17 @@ fn a_position_without_ordered_references_does_not_end_an_interval() {
         let held = bound[0].payload().unwrap();
         assert_eq!((held.byte_offset(), held.byte_length()), payload, "{kind}");
         let passed = crate::design::decode::parameters::companions_past_a_position(&bound, &bounds);
-        assert_eq!(passed.values().sum::<usize>(), charged, "{kind}");
+        assert_eq!(
+            passed
+                .values()
+                .map(crate::loss::named_records::NamedRecords::count)
+                .sum::<usize>(),
+            charged,
+            "{kind}"
+        );
+        for names in passed.values() {
+            assert!(names.to_string().contains(bound[0].id()));
+        }
     }
 }
 

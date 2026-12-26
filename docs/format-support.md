@@ -78,6 +78,9 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Onshape bundle                                     | L4    |
 | Parasolid transmit files                           | L0    |
 | Shapr3D `.shapr`                                   | L4    |
+| Vectorworks `.vwx`                                 | L0    |
+| 3DXML (`.3dxml`)                                   | L0    |
+| SketchUp `.skp`                                    | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -878,6 +881,78 @@ Content detection, container inspection, streaming SQLite 3 table reading, conne
 - **Write:** None.
 
 See [`formats/shapr3d.md`](formats/shapr3d.md) and [`formats/shapr3d-open-items.md`](formats/shapr3d-open-items.md).
+
+## Vectorworks `.vwx`
+
+**Container and kernel:** Binary document opening with a 148-byte big-endian outer header carrying the `VectorWorks\0` marker, followed by a length-prefixed document header record and an uncompressed or Snappy-framed body stream of 64-bit length-prefixed records containing embedded Parasolid neutral-binary transmit streams.
+
+<!-- generated: dialects vwx -->
+
+**Ladder: L0.**
+
+| Dialect        | Read     | Write |
+| -------------- | -------- | ----- |
+| `vwx:document` | detected | none  |
+| `vwx:unknown`  | refused  | none  |
+
+<!-- /generated: dialects vwx -->
+
+Content detection, outer header parsing, document-header framing, Snappy block framing and bounded decompression, 64-bit record stream walking, and embedded Parasolid transmit stream inventory establish L0. Geometry transfer from embedded Parasolid streams and scene object decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and outer header:** Detects the 148-byte big-endian outer header (`0x94` bytes, `0x00 0x20` tag, version banner, and `VectorWorks\0` marker at `0x3a`), validates document-header and declared file lengths (reporting mismatches as `vwx:container.noncanonical`), parses format version, optional build string, and body compression flag (`0` uncompressed, `1` Snappy-framed blocks), omits the license/serial slice (`0x20..0x2e`), and counts Snappy block frames during `inspect` without decompressing payloads.
+- **Body stream:** Expands Snappy-framed blocks under `DecodeContext` expansion bounds and `WorkBudget`, walks the 64-bit little-endian length-prefixed record stream, inventories embedded Parasolid transmit streams, distinct `SCH_*` schema tokens, and embedded PNG signatures into `SourceMeta` attributes, and reports unreadable streams (`vwx:body.unreadable`), work caps (`vwx:body.scan-capped`), pending Parasolid body decoding (`vwx:body.decode-pending`), and pending scene record decoding (`vwx:scene.decode-pending`).
+- **Write:** None.
+
+See [`formats/vwx.md`](formats/vwx.md) and [`formats/vwx-open-items.md`](formats/vwx-open-items.md).
+
+## 3DXML (`.3dxml`)
+
+<!-- generated: dialects 3dxml -->
+
+**Ladder: L0.**
+
+| Dialect         | Read     | Write |
+| --------------- | -------- | ----- |
+| `3dxml:archive` | detected | none  |
+| `3dxml:xml`     | detected | none  |
+| `3dxml:unknown` | refused  | none  |
+
+<!-- /generated: dialects 3dxml -->
+
+- **Container:** Detects and inspects ZIP archives containing `Manifest.xml` (`3dxml:archive`) and standalone UTF-8 `<Model_3dxml>` XML documents (`3dxml:xml`), classifying manifest, root document, `.3DRep`/`.cgr` model data, auxiliary `.3dxml`, preview image, image, signature, and metadata entries.
+- **Metadata and inventory:** Parses `Manifest.xml` (`<Root>`, `<Date>`, `<WithAuthoringData>`) and `<Model_3dxml>` (`<Header>` fields, `<ProductStructure>` reference and instance counts, representation format counts, `<CATMaterialRef>`, `<CATRepImage>`, and `<DefaultView>` sections) into `SourceMeta` attributes and dialect declarations.
+- **Geometry, assembly, and materials:** Emits explicit pending loss codes (`3dxml:body.decode-pending`, `3dxml:assembly.decode-pending`, `3dxml:material.decode-pending`) when representations, product structure, or material/image definitions are present.
+- **Write:** None.
+
+See [`formats/3dxml.md`](formats/3dxml.md) and [`formats/3dxml-open-items.md`](formats/3dxml-open-items.md).
+
+## SketchUp `.skp`
+
+**Container:** Classic flat MFC binary stream (`skp:classic`, versions through 20) or VFF-prefixed embedded ZIP archive (`skp:vff`, versions 21 and later) holding `meta/meta.dat`, `model.dat`, XML materials and styles, and optional PNG preview thumbnails.
+
+<!-- generated: dialects skp -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `skp:classic` | detected | none  |
+| `skp:vff`     | detected | none  |
+| `skp:unknown` | refused  | none  |
+
+<!-- /generated: dialects skp -->
+
+Content detection, container inspection, header/metadata extraction, and PNG preview embedding establish L0 across both `skp:classic` and `skp:vff`. Model geometry and material decoding remain pending.
+
+### Read profile
+
+- **Container and metadata (Partial):** Detects and classifies `skp:classic` and `skp:vff` from the UTF-16LE `SketchUp Model` preamble, version string, and framing marker (`CVersionMap` or `VFF` + embedded ZIP). Extracts version, model GUID, saved path, save timestamp, `CVersionMap` entry count, VFF schema versions, units name, save history client, `model.dat` top-level section count, and embedded PNG preview thumbnails (`CDib` or `meta/*_thumbnail.png`) into `SourceMeta` and `ir.model.assets`.
+- **Geometry and appearances (None):** Reports `skp:geometry.decode-pending` and `skp:appearance.decode-pending`.
+- **Write:** None.
+
+See [`formats/skp.md`](formats/skp.md) and [`formats/skp-open-items.md`](formats/skp-open-items.md).
 
 ## Maintaining these profiles
 
