@@ -235,22 +235,48 @@ pub(crate) fn tab_profiles(
     })
 }
 
+pub(super) fn strided_profile_ids(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    mut at: Option<usize>,
+    limit: Option<u32>,
+) -> (Vec<u32>, bool) {
+    let limit = match limit {
+        Some(n) => match usize::try_from(n) {
+            Ok(max) => Some(max),
+            Err(_) => return (Vec::new(), true),
+        },
+        None => None,
+    };
+    let mut profiles = Vec::new();
+    while limit.is_none_or(|max| profiles.len() < max) {
+        let Some(id) = at
+            .and_then(|offset| View::u32_le_at(object.bytes, offset))
+            .filter(|&id| pattern_profile::names_profile(cluster, types, id))
+        else {
+            return (profiles, limit.is_some());
+        };
+        profiles.push(id);
+        at = at.and_then(|offset| offset.checked_add(LOFT_SECTION_STRIDE));
+    }
+    (profiles, false)
+}
+
 fn profile_run(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
 ) -> Vec<u32> {
-    let mut profiles = Vec::new();
-    let mut at = end.checked_add(PROFILE_AFTER_NAME);
-    while let Some(id) = at.and_then(|at| View::u32_le_at(object.bytes, at)) {
-        if !pattern_profile::names_profile(cluster, types, id) {
-            break;
-        }
-        profiles.push(id);
-        at = at.and_then(|at| at.checked_add(LOFT_SECTION_STRIDE));
-    }
-    profiles
+    strided_profile_ids(
+        cluster,
+        types,
+        object,
+        end.checked_add(PROFILE_AFTER_NAME),
+        None,
+    )
+    .0
 }
 
 pub(crate) fn extrusion_profiles(
@@ -1168,20 +1194,14 @@ fn profile_words(
         if !run.is_empty() {
             return run.into_iter().map(Ok).collect();
         }
-        let header = end.checked_add(sweep_profile_lists::FIRST_HEADER);
-        if header.and_then(|at| View::u32_le_at(object.bytes, at))
-            == Some(sweep_list_header::OPENING_VALUE)
-            && header
-                .and_then(|at| at.checked_add(4))
-                .and_then(|at| View::u32_le_at(object.bytes, at))
-                == Some(0)
-        {
-            return vec![Err(())];
-        }
-        return vec![end
+        return match end
             .checked_add(PROFILE_AFTER_NAME)
             .and_then(|at| View::u32_le_at(object.bytes, at))
-            .ok_or(())];
+            .filter(|&id| id != 0)
+        {
+            Some(id) => vec![Ok(id)],
+            None => vec![Err(())],
+        };
     }
     if matches!(function.as_str(), SWEEP_FUNCTION | SWEEP_CUTOUT_FUNCTION) {
         return match sweep_profiles(object, end) {
@@ -1274,6 +1294,7 @@ struct EmitState<'a> {
     source_curves: BTreeSet<u32>,
     contexts: Vec<PendingSketch>,
     shared_owners: Vec<SharedSketchOwner>,
+    shared_profiles: BTreeSet<u32>,
 }
 
 fn emit_sketch_group(
@@ -1323,10 +1344,19 @@ fn emit_sketch_group(
                 .iter()
                 .any(|(curve_id, _)| !prof.construction.contains(curve_id))
     });
-    let needs_shared_owner = group_profiles.len() >= 2
-        && !has_direct
-        && (distinct_claimers.len() > 1 || has_unclaimed_nonempty);
-    let shared_set_id = set_id.filter(|&id| {
+    let has_shared_profile = group_profiles
+        .iter()
+        .any(|(pid, _)| state.shared_profiles.contains(pid));
+    let needs_shared_owner = !has_direct
+        && (has_shared_profile
+            || (group_profiles.len() >= 2
+                && (distinct_claimers.len() > 1 || has_unclaimed_nonempty)));
+    let shared_owner_candidate = if group_profiles.len() >= 2 {
+        set_id
+    } else {
+        set_id.or(Some(primary_profile))
+    };
+    let shared_set_id = shared_owner_candidate.filter(|&id| {
         if !needs_shared_owner {
             return false;
         }
@@ -1695,7 +1725,7 @@ pub(crate) fn project(
 ) -> Result<(), CodecError> {
     let feature_indices = crate::features::feature_indices(&ir.design.features);
     let profile_sets = profile_sets::index(cluster, types);
-    let mut claimed = BTreeSet::new();
+    let mut claimed = BTreeMap::<u32, u32>::new();
     let mut groups = Vec::<ProfileGroup>::new();
     let mut group_of_set = BTreeMap::<u32, usize>::new();
     let mut claim_order = 0_usize;
@@ -1708,6 +1738,7 @@ pub(crate) fn project(
         source_curves: BTreeSet::new(),
         contexts: Vec::new(),
         shared_owners: Vec::new(),
+        shared_profiles: BTreeSet::new(),
     };
     for &(set_id, reason) in &profile_sets.skipped {
         state.losses.push(
@@ -1764,13 +1795,25 @@ pub(crate) fn project(
             if !direct && loose.contains(&profile_id) {
                 continue;
             }
-            if !claimed.insert(profile_id) {
-                state.losses.push(SolidEdgeLossCode::SketchUnread.note(format!(
-                    "profile object {profile_id:#x} is named by more than one feature; the sketch is \
-                     stated once"
-                )));
+            if !direct && !pattern_profile::names_profile(cluster, types, profile_id) {
+                if let Err(reason) = read_profile(cluster, types, profile_id, &mut None) {
+                    state
+                        .losses
+                        .push(SolidEdgeLossCode::SketchUnread.note(format!(
+                        "profile object {profile_id:#x} of feature object {:#x} does not read: \
+                         {reason}; no sketch is stated",
+                        entry.object
+                    )));
+                }
                 continue;
             }
+            if let Some(&first_feature) = claimed.get(&profile_id) {
+                if first_feature != entry.object {
+                    state.shared_profiles.insert(profile_id);
+                }
+                continue;
+            }
+            claimed.insert(profile_id, entry.object);
             let claim = Claim {
                 feature_object: entry.object,
                 direct,

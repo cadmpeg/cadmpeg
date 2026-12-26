@@ -365,54 +365,46 @@ fn walk_header(bytes: &[u8], first_class_at: usize, stated: usize) -> Option<Vec
     Some(leaves)
 }
 
-/// The `0x02 93 42 02` edge moniker records in a sequentially framed proxy
-/// header, in stored order. Returns `None` when the header does not frame
-/// cleanly, holds another moniker tag, or does not carry `stated` records.
-pub(crate) fn edge_monikers(
-    bytes: &[u8],
-    first_class_at: usize,
-    stated: usize,
-) -> Option<Vec<&[u8]>> {
-    let leaves = walk_header(bytes, first_class_at, stated)?;
-    if leaves.is_empty() || leaves.len() != stated {
-        return None;
-    }
-    leaves.into_iter().map(|entry| entry.leaf.edge()).collect()
+/// Which moniker records to extract from a sequentially framed proxy header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MonikerQuery {
+    /// `0x02 93 42 02` edge monikers matching `stated` 1-to-1.
+    Edge,
+    /// `0x01 93 42 02` face monikers matching `stated` 1-to-1.
+    Face,
+    /// `0x02 93 42 02` start-edge monikers wrapped by `SEGetSmoothEdgeSeq`
+    /// whose leaf count differs from `stated` (§7.6).
+    SmoothEdgeSeq,
 }
 
-/// The `0x02 93 42 02` start-edge monikers of a framed `SEGetSmoothEdgeSeq`
-/// selector proxy whose leaf count differs from `stated` (§7.6).
-pub(crate) fn smooth_edge_seq_monikers(
+/// Extract moniker slices from a sequentially framed proxy header according to
+/// `query`. Returns `None` when the header does not frame cleanly, holds
+/// another moniker tag, or disagrees with the expected leaf count.
+pub(crate) fn monikers(
     bytes: &[u8],
     first_class_at: usize,
     stated: usize,
+    query: MonikerQuery,
 ) -> Option<Vec<&[u8]>> {
     let leaves = walk_header(bytes, first_class_at, stated)?;
-    if leaves.is_empty() || leaves.len() == stated {
+    let count_ok = match query {
+        MonikerQuery::Edge | MonikerQuery::Face => leaves.len() == stated,
+        MonikerQuery::SmoothEdgeSeq => leaves.len() != stated,
+    };
+    if leaves.is_empty() || !count_ok {
         return None;
     }
     leaves
         .into_iter()
-        .map(|entry| {
-            let raw = entry.leaf.edge()?;
-            (entry.selector == Some(SMOOTH_EDGE_SEQ_NAME)).then_some(raw)
+        .map(|entry| match query {
+            MonikerQuery::Edge => entry.leaf.edge(),
+            MonikerQuery::Face => entry.leaf.face(),
+            MonikerQuery::SmoothEdgeSeq => {
+                let raw = entry.leaf.edge()?;
+                (entry.selector == Some(SMOOTH_EDGE_SEQ_NAME)).then_some(raw)
+            }
         })
         .collect()
-}
-
-/// The `0x01 93 42 02` face moniker records in a sequentially framed proxy
-/// header, in stored order. Returns `None` when the header does not frame
-/// cleanly, holds another moniker tag, or does not carry `stated` records.
-pub(crate) fn face_monikers(
-    bytes: &[u8],
-    first_class_at: usize,
-    stated: usize,
-) -> Option<Vec<&[u8]>> {
-    let leaves = walk_header(bytes, first_class_at, stated)?;
-    if leaves.is_empty() || leaves.len() != stated {
-        return None;
-    }
-    leaves.into_iter().map(|entry| entry.leaf.face()).collect()
 }
 
 /// Validate a `0x42` moniker record prefix and read its GUID array.

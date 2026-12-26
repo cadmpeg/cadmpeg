@@ -64,6 +64,7 @@ pub(crate) struct FlangeSpec {
     pub(crate) edge_start: [f64; 3],
     pub(crate) edge_direction: [f64; 3],
     pub(crate) edge_length: f64,
+    pub(crate) extra_edge_records: usize,
     pub(crate) unread_edge_records: usize,
 }
 
@@ -97,6 +98,7 @@ impl Default for FlangeSpec {
             edge_start: [0.04, 0.03, 0.001],
             edge_direction: [-1.0, 0.0, 0.0],
             edge_length: 0.04,
+            extra_edge_records: 0,
             unread_edge_records: 0,
         }
     }
@@ -108,11 +110,33 @@ fn proxy_body(spec: &FlangeSpec) -> Vec<u8> {
     // The geometry class identifier ends at `base - 2` and the geometry kind
     // byte of a straight edge precedes the start point (§7.6).
     let tail = [0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02];
+    let total_records =
+        u32::try_from(1 + spec.extra_edge_records + spec.unread_edge_records).unwrap();
+    body[base - 17 - 8 - 9..base - 17 - 8 - 5].copy_from_slice(&total_records.to_le_bytes());
     body[base - 11 - 8..base - 1 - 8].copy_from_slice(&tail);
     body[base - 1 - 8] = 3;
     put_reals(&mut body, base, &spec.edge_start);
     put_reals(&mut body, base + 24, &spec.edge_direction);
     put_reals(&mut body, base + 56, &[spec.edge_length]);
+    for extra in 0..spec.extra_edge_records {
+        let mut rec = vec![0_u8; 438];
+        rec[6..16].copy_from_slice(&tail);
+        rec[16] = 3;
+        let shift = f64::from(u32::try_from(extra + 1).unwrap()) * 0.01;
+        let start = [
+            spec.edge_start[0],
+            spec.edge_start[1] + shift,
+            spec.edge_start[2],
+        ];
+        for (i, v) in start.iter().enumerate() {
+            rec[17 + i * 8..25 + i * 8].copy_from_slice(&v.to_le_bytes());
+        }
+        for (i, v) in spec.edge_direction.iter().enumerate() {
+            rec[41 + i * 8..49 + i * 8].copy_from_slice(&v.to_le_bytes());
+        }
+        rec[73..81].copy_from_slice(&spec.edge_length.to_le_bytes());
+        body.extend_from_slice(&rec);
+    }
     for _ in 0..spec.unread_edge_records {
         body.extend_from_slice(&tail);
         body.push(17);

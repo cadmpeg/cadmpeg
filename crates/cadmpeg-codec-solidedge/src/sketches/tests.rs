@@ -745,3 +745,162 @@ fn a_shared_sketch_goes_in_before_its_user_and_moves_the_folders() {
     assert_eq!(*members, ["a", "set", "b", "c", "d"].map(member));
     assert_eq!(*folders, [folder("all", 0, 4), folder("users", 2, 3)]);
 }
+
+#[test]
+fn two_cutouts_with_zero_profile_slot_do_not_claim_duplicate_profile_zero() {
+    use crate::test_support::{
+        cluster_and_map, cluster_table, decode, document, messages, navigator_body, part_body,
+        type_table, Object, EXTENT_CLASSES,
+    };
+    let mut cut1 = part_body("JMCutoutFunction");
+    cut1.resize(cut1.len() + 200, 0);
+    let mut cut2 = part_body("JMCutoutFunction");
+    cut2.resize(cut2.len() + 200, 0);
+    let objects = [
+        Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: Vec::new(),
+        },
+        Object {
+            id: 2,
+            form: 0,
+            flags: 0,
+            body: Vec::new(),
+        },
+        Object {
+            id: 3,
+            form: 0,
+            flags: 0,
+            body: Vec::new(),
+        },
+        Object {
+            id: 10,
+            form: 1,
+            flags: 0,
+            body: cut1,
+        },
+        Object {
+            id: 11,
+            form: 1,
+            flags: 0,
+            body: cut2,
+        },
+        Object {
+            id: 4,
+            form: 2,
+            flags: 0,
+            body: navigator_body([1, 2, 3], &[10, 11]),
+        },
+    ];
+    let (cluster, map) = cluster_and_map(&objects);
+    let result = decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", cluster_table(&[0])),
+        ("PSMtypetable", type_table(&EXTENT_CLASSES, &[])),
+    ]));
+    for msg in messages(&result, "sketch.unread") {
+        assert!(
+            !msg.contains("named by more than one feature"),
+            "zero profile slot should not collide in claimed: {msg}"
+        );
+    }
+}
+
+#[test]
+fn two_features_sharing_one_profile_both_resolve_stated_sketch() {
+    use crate::test_support::{
+        cluster_and_map, cluster_table, decode, document, navigator_body, part_body_with_profile,
+        profile_group, slot_object, square, type_table, Object, ProfileFrame, Slot, EXTENT_CLASSES,
+        EXTENT_SET,
+    };
+    let xy = ProfileFrame {
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        x_axis: [1.0, 0.0, 0.0],
+    };
+    let make_extrude = |base_slot_id: u32, extra: &mut Vec<Object>| {
+        let mut body = part_body_with_profile("JMProtrusionFunction", 72, EXTENT_SET + 1);
+        let end = body.len() - 72 - 4;
+        body.resize(end + 256, 0);
+        for (i, (after, slot)) in [
+            (100_usize, Slot::Double(13.0)),
+            (128, Slot::Double(2.0)),
+            (184, Slot::Dim(0.01)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = base_slot_id + u32::try_from(i).unwrap();
+            body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+            extra.push(slot_object(id, slot).unwrap());
+        }
+        body
+    };
+    let mut objects = vec![
+        Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: Vec::new(),
+        },
+        Object {
+            id: 2,
+            form: 0,
+            flags: 0,
+            body: Vec::new(),
+        },
+        Object {
+            id: 3,
+            form: 0,
+            flags: 0,
+            body: Vec::new(),
+        },
+    ];
+    let body1 = make_extrude(400, &mut objects);
+    let body2 = make_extrude(410, &mut objects);
+    objects.push(Object {
+        id: 10,
+        form: 1,
+        flags: 0,
+        body: body1,
+    });
+    objects.push(Object {
+        id: 11,
+        form: 1,
+        flags: 0,
+        body: body2,
+    });
+    objects.push(Object {
+        id: 4,
+        form: 2,
+        flags: 0,
+        body: navigator_body([1, 2, 3], &[10, 11]),
+    });
+    objects.extend(profile_group(EXTENT_SET, &xy, 1, 200, &square()));
+    let (cluster, map) = cluster_and_map(&objects);
+    let result = decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", cluster_table(&[0])),
+        ("PSMtypetable", type_table(&EXTENT_CLASSES, &[])),
+    ]));
+    let extrudes = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.definition.operation,
+                cadmpeg_ir::design::feature::FeatureOperation::Extrude(_)
+            )
+        })
+        .count();
+    assert_eq!(
+        extrudes, 2,
+        "both features referencing one shared profile should decode as extrudes"
+    );
+}

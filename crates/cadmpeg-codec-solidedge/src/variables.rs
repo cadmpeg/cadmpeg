@@ -1127,6 +1127,14 @@ fn link_sketch_dimensions(
                     if let Dimension::Literal(len) = *value {
                         if same_value(len.get(), *param_val) {
                             *value = Dimension::Parameter(param_id.clone());
+                        } else {
+                            losses.push(SolidEdgeLossCode::ParameterLinkMismatch.note(format!(
+                                "sketch dimension object {member:#x}: parameter {} holds \
+                                 {param_val} but the sketch constraint states {}; the constraint \
+                                 keeps its literal value",
+                                param_id.as_str(),
+                                len.get()
+                            )));
                         }
                     }
                 }
@@ -1140,8 +1148,38 @@ fn link_sketch_dimensions(
                     if let Dimension::Literal(ang) = *value {
                         if same_value(ang.get(), *param_val) {
                             *value = Dimension::Parameter(param_id.clone());
+                        } else {
+                            losses.push(SolidEdgeLossCode::ParameterLinkMismatch.note(format!(
+                                "sketch dimension object {member:#x}: parameter {} holds \
+                                 {param_val} but the sketch constraint states {}; the constraint \
+                                 keeps its literal value",
+                                param_id.as_str(),
+                                ang.get()
+                            )));
                         }
                     }
+                }
+                (
+                    SketchRelation::Distance {
+                        value: Dimension::Literal(_),
+                        ..
+                    }
+                    | SketchRelation::Radial {
+                        value: Dimension::Literal(_),
+                        ..
+                    }
+                    | SketchRelation::Angle {
+                        value: Dimension::Literal(_),
+                        ..
+                    },
+                    _,
+                ) => {
+                    losses.push(SolidEdgeLossCode::ParameterLinkMismatch.note(format!(
+                        "sketch dimension object {member:#x}: parameter {} has a different \
+                         quantity from the sketch constraint; the constraint keeps its literal \
+                         value",
+                        param_id.as_str()
+                    )));
                 }
                 _ => {}
             }

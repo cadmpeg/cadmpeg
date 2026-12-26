@@ -1690,7 +1690,13 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
     let mut losses = Vec::new();
     project(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
     ctx.finish_session().unwrap();
-    assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>(),
+        ["parameters.link-mismatch"]
+    );
     let loose = param_named(&ir, "LooseDiam").value.as_ref();
     let header = cadmpeg_ir::scalar::FiniteReal::new(10.0).unwrap();
     assert_eq!(loose, Some(&ParameterValue::Number(header)));
@@ -1722,4 +1728,71 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
         SketchRelation::Distance { value: Dimension::Literal(len), .. } if (len.get() - 99.0).abs() < EPS_VAL
     ));
     assert_eq!(neutral_errors(&ir), Vec::<String>::new());
+}
+
+#[test]
+fn mismatched_sketch_dimension_link_emits_parameter_link_mismatch() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use cadmpeg_ir::design::ids::{ParameterId, SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ops::sketch::{
+        DistanceAxis, Operand, SketchConstraint, SketchRelation,
+    };
+    use cadmpeg_ir::design::units::Quantity;
+    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::CadIr;
+
+    let sketch = SketchId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch"),
+        10_u64,
+    );
+    let p0 = SketchEntityId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch-entity"),
+        1_u64,
+    );
+    let p1 = SketchEntityId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch-entity"),
+        2_u64,
+    );
+    let mut ir = CadIr::empty();
+    ir.design.sketch_constraints.push(SketchConstraint {
+        id: crate::sketches::constraint_id(10, 302),
+        sketch: sketch.clone(),
+        name: None,
+        relation: SketchRelation::Distance {
+            a: Operand::Entity(p0),
+            b: Operand::Entity(p1),
+            along: Some(DistanceAxis::Horizontal),
+            doubled: None,
+            value: Dimension::Literal(Length::new(10.0).unwrap()),
+        },
+        active: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+        native_ref: None,
+    });
+    let scope_sketches = BTreeMap::from([(sketch, BTreeSet::from([10_u32]))]);
+    let param_id = ParameterId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "parameter"),
+        302_u64,
+    );
+    for (qty, val) in [(Quantity::LENGTH, 25.0), (Quantity::ANGLE, 10.0)] {
+        let dim_links = BTreeMap::from([(302_u32, (param_id.clone(), qty, val))]);
+        let mut losses = Vec::new();
+        super::link_sketch_dimensions(
+            &scope_sketches,
+            &dim_links,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &mut ir,
+            &mut losses,
+        );
+        assert!(
+            losses
+                .iter()
+                .any(|loss| loss.code.local_code() == "parameters.link-mismatch"),
+            "expected parameters.link-mismatch for ({qty:?}, {val}), got: {losses:?}"
+        );
+    }
 }

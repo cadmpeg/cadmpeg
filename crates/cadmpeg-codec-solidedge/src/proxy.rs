@@ -119,7 +119,7 @@ pub(crate) fn has_several_records(bytes: &[u8]) -> bool {
 }
 
 pub(crate) fn selects_several_edges(proxy: &Object<'_>) -> bool {
-    let (picks, unread) = edge_picks(proxy);
+    let (picks, unread, _) = edge_picks(proxy);
     picks.iter().chain(&unread).nth(1).is_some()
 }
 
@@ -418,52 +418,55 @@ fn face_witness_at(bytes: &[u8], at: usize) -> Option<Witness> {
 /// header frames sequentially and states one record.
 pub(crate) fn single_face_moniker(bytes: &[u8]) -> Option<&[u8]> {
     let first_class_at = geometry_at(bytes)?.checked_sub(GEOMETRY_CLASS_BYTES)?;
-    let mut records = monikers::face_monikers(bytes, first_class_at, 1)?.into_iter();
+    let mut records =
+        monikers::monikers(bytes, first_class_at, 1, monikers::MonikerQuery::Face)?.into_iter();
     let first = records.next()?;
     records.next().is_none().then_some(first)
 }
 
-fn framed_monikers<'a, T>(
+fn framed_monikers<'a>(
     bytes: &'a [u8],
     records: &[usize],
-    reader: fn(&'a [u8], usize, usize) -> Option<Vec<T>>,
-) -> Option<Vec<T>> {
+    query: monikers::MonikerQuery,
+) -> Option<Vec<&'a [u8]>> {
     let first_class_at = records.first()?.checked_sub(GEOMETRY_CLASS_BYTES)?;
     if stated_records(bytes) != Some(records.len()) {
         return None;
     }
-    reader(bytes, first_class_at, records.len())
+    monikers::monikers(bytes, first_class_at, records.len(), query)
 }
 
 /// The faces a proxy selects, one pick for each geometry record, and whether
 /// each of them states its surface and their number is the stored one. Two
 /// faces can share one surface, so each pick carries its `0x01 93 42 02`
 /// moniker when the header frames cleanly, or its object and record index. A
-/// record of another geometry class leaves the selection unread.
+/// record of another geometry class stays a witnessless named pick and marks
+/// the selection incomplete.
 pub(crate) fn face_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O>, bool) {
     let mut picks = Vec::new();
     let records: Vec<usize> = geometry_records(proxy.bytes).collect();
     let mut complete = stated_records(proxy.bytes) == Some(records.len());
-    let monikers = framed_monikers(proxy.bytes, &records, monikers::face_monikers);
+    let monikers = framed_monikers(proxy.bytes, &records, monikers::MonikerQuery::Face);
     for (index, at) in (0_i64..).zip(records) {
-        if !FACE_CLASSES
+        let known_class = FACE_CLASSES
             .iter()
-            .any(|class| geometry_class(proxy.bytes, at, *class).is_some())
-        {
-            return selection(Vec::new(), false);
-        }
-        let witness = face_witness_at(proxy.bytes, at);
+            .any(|class| geometry_class(proxy.bytes, at, *class).is_some());
+        let witness = known_class
+            .then(|| face_witness_at(proxy.bytes, at))
+            .flatten();
         complete &= witness.is_some();
-        let native = monikers
-            .as_ref()
-            .and_then(|list| usize::try_from(index).ok().and_then(|i| list.get(i)))
-            .map_or_else(
-                || record_name(proxy, index),
-                |raw| NativeName {
-                    codec: cadmpeg_ir::codec_id!("solidedge"),
-                    value: NativeNameValue::Bytes(Base64Bytes(raw.to_vec())),
-                },
-            );
+        let native = known_class
+            .then(|| {
+                monikers
+                    .as_ref()
+                    .and_then(|list| usize::try_from(index).ok().and_then(|i| list.get(i)))
+                    .map(|raw| NativeName {
+                        codec: cadmpeg_ir::codec_id!("solidedge"),
+                        value: NativeNameValue::Bytes(Base64Bytes(raw.to_vec())),
+                    })
+            })
+            .flatten()
+            .unwrap_or_else(|| record_name(proxy, index));
         picks.push(native_pick(Some(native), witness));
     }
     selection(picks, complete)
@@ -482,10 +485,15 @@ fn record_name(proxy: &Object<'_>, index: i64) -> NativeName {
 /// returns a G1 tangent-connected rule selection retaining all geometry
 /// witnesses in `resolved`.
 pub(crate) fn dressup_edge_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O>, bool) {
-    let (picks, unread) = edge_picks(proxy);
-    if !picks.is_empty() && unread.is_empty() && picks.iter().all(|pick| pick.native.is_none()) {
+    let (picks, unread, count_matches) = edge_picks(proxy);
+    if count_matches
+        && !picks.is_empty()
+        && unread.is_empty()
+        && picks.iter().all(|pick| pick.native.is_none())
+    {
         let records: Vec<usize> = geometry_records(proxy.bytes).collect();
-        let raw_seeds = framed_monikers(proxy.bytes, &records, monikers::smooth_edge_seq_monikers);
+        let raw_seeds =
+            framed_monikers(proxy.bytes, &records, monikers::MonikerQuery::SmoothEdgeSeq);
         if let Some(raw_seeds) = raw_seeds {
             let mut seed_picks = Vec::with_capacity(raw_seeds.len());
             for raw in raw_seeds {
@@ -526,19 +534,20 @@ pub(crate) fn dressup_edge_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Sel
             }
         }
     }
-    edge_selection_from(picks, unread)
+    edge_selection_from(picks, unread, count_matches)
 }
 
 pub(crate) fn edge_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O>, bool) {
-    let (picks, unread) = edge_picks(proxy);
-    edge_selection_from(picks, unread)
+    let (picks, unread, count_matches) = edge_picks(proxy);
+    edge_selection_from(picks, unread, count_matches)
 }
 
 fn edge_selection_from<O: MemberOrder>(
     mut picks: Vec<Picked>,
     mut unread: Vec<Picked>,
+    count_matches: bool,
 ) -> (Selection<O>, bool) {
-    let complete = unread.is_empty();
+    let complete = unread.is_empty() && count_matches;
     if !picks.is_empty() {
         picks.append(&mut unread);
     }
@@ -590,11 +599,11 @@ pub(crate) fn curve_path(
     proxy: &Object<'_>,
     owner: &FeatureId,
 ) -> Result<(OrderedSelection, bool), String> {
-    let (mut picks, mut unread) = edge_picks(proxy);
+    let (mut picks, mut unread, count_matches) = edge_picks(proxy);
     if picks.is_empty() {
         return Err("the path curve does not store a readable edge".to_owned());
     }
-    let complete = unread.is_empty();
+    let complete = unread.is_empty() && count_matches;
     picks.append(&mut unread);
     for pick in &mut picks {
         pick.target = PickTarget::Native {
@@ -609,15 +618,17 @@ pub(crate) fn curve_path(
     }
 }
 
-/// The distinct edges of the records that read, and one named pick for each
-/// other record. When the header frames sequentially as `0x02 93 42 02` edge
+/// The distinct edges of the records that read, one named pick for each
+/// other record, and whether the proxy states the same number of records as
+/// were parsed. When the header frames sequentially as `0x02 93 42 02` edge
 /// monikers matching the stated geometry record count, each readable pick
 /// preserves that moniker verbatim in `native`.
-fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>) {
+fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>, bool) {
     let mut picks: Vec<Picked> = Vec::new();
     let mut unread: Vec<Picked> = Vec::new();
     let records: Vec<usize> = geometry_records(proxy.bytes).collect();
-    let monikers = framed_monikers(proxy.bytes, &records, monikers::edge_monikers);
+    let count_matches = stated_records(proxy.bytes) == Some(records.len());
+    let monikers = framed_monikers(proxy.bytes, &records, monikers::MonikerQuery::Edge);
     for (index, at) in (0_i64..).zip(records) {
         match edge_witness(proxy.bytes, at) {
             Some(witness) => {
@@ -636,7 +647,7 @@ fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>) {
             None => unread.push(native_pick(Some(record_name(proxy, index)), None)),
         }
     }
-    (picks, unread)
+    (picks, unread, count_matches)
 }
 
 fn native_pick(native: Option<NativeName>, witness: Option<Witness>) -> Picked {
