@@ -190,16 +190,23 @@ fn picked_by(
     after: &[Block],
     travel: &ExtrudeTravel,
 ) -> Option<Vec<BTreeSet<String>>> {
+    picked_between([body(before), body(after)], travel)
+}
+
+fn picked_between(
+    [before, after]: [AsmHistoricalTopology; 2],
+    travel: &ExtrudeTravel,
+) -> Option<Vec<BTreeSet<String>>> {
     let states = [(2, after), (1, before)]
         .into_iter()
-        .map(|(state, blocks)| {
+        .map(|(state, topology)| {
             (
                 delta_state(
                     format!("synthetic:test:state#{state}"),
                     "synthetic:test:history#changed-material",
                     state,
                 ),
-                Some(body(blocks)),
+                Some(topology),
                 Vec::new(),
             )
         })
@@ -405,4 +412,53 @@ fn a_cut_that_adds_material_shows_no_region() {
         block(12, [2.0, 3.0], -1.0, 4.0),
     ];
     assert_eq!(picked(&before, &after, DesignExtrudeOperation::Cut), None);
+}
+
+/// The same faces, with those of block `slot` in a body of their own.
+fn with_own_body(mut topology: AsmHistoricalTopology, slot: i64) -> AsmHistoricalTopology {
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    let (own, others) = topology
+        .faces
+        .iter()
+        .copied()
+        .partition::<Vec<_>, _>(|face| face / 1000 == slot);
+    let shells = vec![relation(SHELL, others), relation(SHELL + 3, own)];
+    topology.shell_faces = shells.into();
+    topology.bodies.push(BODY + 3);
+    topology.regions.push(REGION + 3);
+    topology.shells.push(SHELL + 3);
+    topology
+        .body_regions
+        .push(relation(BODY + 3, vec![REGION + 3]));
+    topology
+        .region_shells
+        .push(relation(REGION + 3, vec![SHELL + 3]));
+    topology
+}
+
+#[test]
+fn a_join_that_copies_another_target_body_shows_no_region() {
+    let shown = |other: Block, operation| {
+        let target = block(10, [0.0, 1.0], 0.0, 1.0);
+        let joined = [
+            target,
+            other,
+            block(12, [1.0, 2.0], 0.0, 2.0),
+            block(13, [2.0, 3.0], 0.0, 3.0),
+        ];
+        let states =
+            [&[target, other][..], &joined].map(|blocks| with_own_body(body(blocks), other.slot));
+        let through = travel(operation, TravelSides::One(TravelEnd::ThroughAll));
+        picked_between(states, &through).map(|regions| regions.len())
+    };
+    let whole = block(11, [1.0, 2.0], 0.0, 2.0);
+    let lower = block(11, [1.0, 2.0], 0.0, 1.0);
+    let beside = block(11, [4.0, 5.0], 0.0, 2.0);
+    assert_eq!(shown(whole, DesignExtrudeOperation::Join), None);
+    assert_eq!(shown(lower, DesignExtrudeOperation::Join), Some(2));
+    assert_eq!(shown(beside, DesignExtrudeOperation::Join), Some(2));
+    assert_eq!(shown(whole, DesignExtrudeOperation::NewBody), Some(2));
 }
