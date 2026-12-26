@@ -24,8 +24,8 @@ use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection,
-    PickContext, PickResolution, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm, Selection,
-    SelectionRule, UnresolvedPick, Witness,
+    PickContext, PickDomain, PickResolution, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm,
+    Selection, SelectionRule, UnresolvedPick, Witness,
 };
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
@@ -39,10 +39,11 @@ use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
 use super::combine_tools::{self, Inserted};
-use super::joint::Places;
+use super::joint::{NamedPlace, Places};
 use super::records::Records;
 use super::unresolved_reason;
 use super::{selections, sketch};
+use crate::design::datum::entity_scopes::EntityScopes;
 use crate::design::decode::meta::{
     classify_origin_entity, component_origins, is_construction_axis_entity,
     is_construction_plane_entity, sole_origin, OriginClassification, OriginEntity,
@@ -102,6 +103,7 @@ pub(super) struct Index<'a> {
     combine_deletions: HashMap<String, bool>,
     pub(super) face_operands: &'a [DesignFaceOperand],
     scopes: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>>,
+    entity_scopes: EntityScopes,
     groups: HashMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
     faces: HashMap<OperandKey<'a>, Option<&'a DesignFaceOperand>>,
     direct_faces: HashMap<(&'a str, u32), Vec<&'a DesignFaceOperand>>,
@@ -508,6 +510,7 @@ impl<'a> Index<'a> {
             scopes: unique_index(records.design_parameter_scopes.iter().filter_map(|scope| {
                 Some(((native_stream(&scope.id)?, scope.record_index), scope))
             })),
+            entity_scopes: EntityScopes::new(&records.design_parameter_scopes),
             groups,
             faces: unique_index(records.design_face_operands.iter().filter_map(|operand| {
                 let stream = native_stream(&operand.id)?;
@@ -1539,6 +1542,33 @@ impl<'a> Read<'a> {
         } = self.scope;
         let own = places.named(&limit.own.keys, definition)?;
         let target = places.named(&limit.target.keys, definition)?;
+        Some(self.reach_between(own, target, component))
+    }
+
+    /// As [`Self::limit_reach`], also for an occurrence that another component
+    /// holds since the pick.
+    pub(super) fn profile_face_reach(
+        &self,
+        face: &DesignExtrudeLimitFace,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<LimitReach> {
+        let Scope {
+            definition, places, ..
+        } = self.scope;
+        let own = places.named_since(&face.own.keys, definition)?;
+        let target = places.named_since(&face.target.keys, definition)?;
+        Some(self.reach_between(own, target, component))
+    }
+
+    fn reach_between(
+        &self,
+        own: NamedPlace<'_>,
+        target: NamedPlace<'_>,
+        component: Option<&ProductDefinitionId>,
+    ) -> LimitReach {
+        let Scope {
+            definition, places, ..
+        } = self.scope;
         let placement = own
             .placement
             .zip(target.placement)
@@ -1558,11 +1588,11 @@ impl<'a> Read<'a> {
             };
             Some(self.context_between(own, target.path))
         };
-        Some(LimitReach {
+        LimitReach {
             context,
             placement,
             own_confirmed,
-        })
+        }
     }
 
     fn context_between(&self, own: Option<OccurrencePath>, target: OccurrencePath) -> PickContext {
@@ -1994,6 +2024,7 @@ impl<'a> Read<'a> {
         }
     }
 
+    /// where it reads.
     pub(super) fn axis_entity(
         &self,
         scope: &'a DesignParameterScope,
@@ -2013,22 +2044,22 @@ impl<'a> Read<'a> {
         if let Some(axis) = self.origin_axis(scope, identity) {
             return Some((principal(OriginEntity::Axis(axis)), None));
         }
-        let record = u32::try_from(identity).ok()?.checked_add(1)?;
-        let axis = self
-            .scope(scope, record)
-            .filter(|axis| axis.kind() == DesignFeatureKind::WorkAxis)?;
+        let axis = self.work_axis_for_identity(scope, identity)?;
         let line = crate::design::datum::axis::solved_line(axis);
         self.datum(axis).map(|pick| (pick.target, line))
     }
 
+    /// The work plane that the persistent identity `primary_identity` names.
     pub(super) fn work_plane_for_identity(
         &self,
         scope: &'a DesignParameterScope,
         primary_identity: u64,
     ) -> Option<&'a DesignParameterScope> {
-        let record = u32::try_from(primary_identity).ok()?.checked_add(1)?;
+        let record = self
+            .index
+            .entity_scopes
+            .work_plane(native_stream(&scope.id)?, primary_identity)?;
         self.scope(scope, record)
-            .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)
     }
 
     fn work_plane(
@@ -2304,6 +2335,12 @@ impl<'a> Read<'a> {
         }
     }
 
+    /// The pick of the plane that the direct selection `selection` of `scope`
+    /// names, where the selection stores no secondary identity: the origin
+    /// plane of the one origin of the stream whose identity is its primary
+    /// identity, or else the work plane that its primary identity names, where
+    /// the type table lists that identity as a construction plane and as no
+    /// origin entity.
     pub(super) fn selected_plane(
         &self,
         scope: &'a DesignParameterScope,
@@ -2323,11 +2360,7 @@ impl<'a> Read<'a> {
         {
             return None;
         }
-        let record = u32::try_from(identity).ok()?.checked_add(1)?;
-        let plane = self
-            .scope(scope, record)
-            .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)?;
-        self.datum(plane)
+        self.datum(self.work_plane_for_identity(scope, identity)?)
     }
 
     pub(super) fn direction_pick(
@@ -2379,26 +2412,25 @@ impl<'a> Read<'a> {
         if classify_origin_entity(types, stream, identity) != OriginClassification::NotOrigin {
             return None;
         }
-        let datum = self.scope(scope, u32::try_from(identity).ok()?.checked_add(1)?)?;
+        let plane = is_construction_plane_entity(types, stream, identity)
+            .then(|| self.work_plane_for_identity(scope, identity))
+            .flatten();
+        let datum = plane.or_else(|| self.work_axis(scope, identity))?;
         let has_scope_owner =
             scope.product_owner.is_some() && scope.product_owner == datum.product_owner;
         if !has_scope_owner && !self.has_sole_origin(scope) {
             return None;
         }
-        let along = match datum.kind() {
-            DesignFeatureKind::WorkPlane
-                if is_construction_plane_entity(types, stream, identity) =>
-            {
-                super::datum::work_plane(datum, &self.tolerances)?.normal
-            }
-            DesignFeatureKind::WorkAxis if is_construction_axis_entity(types, stream, identity) => {
-                crate::design::datum::axis::direction(datum)?
-            }
-            _ => return None,
+        let along = if plane.is_some() {
+            super::datum::work_plane(datum, &self.tolerances)?.normal
+        } else {
+            crate::design::datum::axis::direction(datum)?
         };
         Some((self.datum(datum)?.target, along))
     }
 
+    /// The work axis that `identity` names, where the type table lists
+    /// `identity` as an axis and as no origin entity.
     pub(super) fn work_axis(
         &self,
         scope: &'a DesignParameterScope,
@@ -2411,9 +2443,20 @@ impl<'a> Read<'a> {
         {
             return None;
         }
-        let record = u32::try_from(identity).ok()?.checked_add(1)?;
+        self.work_axis_for_identity(scope, identity)
+    }
+
+    /// The work axis that the persistent identity `identity` names.
+    fn work_axis_for_identity(
+        &self,
+        scope: &'a DesignParameterScope,
+        identity: u64,
+    ) -> Option<&'a DesignParameterScope> {
+        let record = self
+            .index
+            .entity_scopes
+            .work_axis(native_stream(&scope.id)?, identity)?;
         self.scope(scope, record)
-            .filter(|axis| axis.kind() == DesignFeatureKind::WorkAxis)
     }
 
     pub(super) fn sketch_for_scope(
@@ -2881,6 +2924,21 @@ impl<'a> Read<'a> {
                 .map(|id| {
                     let pick = || selections::picked(PickTarget::SpatialSketchEntity(id.clone()));
                     self.spatial_entity_ids.contains(id).then(pick)
+                })
+                .collect::<Option<_>>()?,
+            DesignSelectedProfile::SpatialPieces(pieces) => pieces
+                .iter()
+                .map(|piece| {
+                    let pick = || {
+                        let mut pick = selections::picked(PickTarget::SpatialSketchEntity(
+                            piece.entity.clone(),
+                        ));
+                        pick.domain = piece
+                            .interval
+                            .map(|[start, end]| PickDomain::EdgeInterval { start, end });
+                        pick
+                    };
+                    self.spatial_entity_ids.contains(&piece.entity).then(pick)
                 })
                 .collect::<Option<_>>()?,
             DesignSelectedProfile::WithinSketch(sketch) => {

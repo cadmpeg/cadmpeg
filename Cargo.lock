@@ -251,6 +251,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-3dxml"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+]
+
+[[package]]
 name = "cadmpeg-codec-alibre"
 version = "0.7.17"
 dependencies = [
@@ -441,6 +453,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-prc"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+ "memchr",
+]
+
+[[package]]
 name = "cadmpeg-codec-pvz"
 version = "0.7.17"
 dependencies = [
@@ -475,6 +500,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-rvt"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "zip",
+]
+
+[[package]]
 name = "cadmpeg-codec-sat"
 version = "0.7.17"
 dependencies = [
@@ -497,6 +534,18 @@ dependencies = [
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "serde_json",
+ "zip",
+]
+
+[[package]]
+name = "cadmpeg-codec-skp"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
  "zip",
 ]
 
@@ -590,6 +639,18 @@ dependencies = [
  "serde_json",
  "unicode-ident",
  "zmij",
+]
+
+[[package]]
+name = "cadmpeg-codec-vwx"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "memchr",
+ "serde_json",
 ]
 
 [[package]]
@@ -744,6 +805,7 @@ name = "cadmpeg-registry"
 version = "0.7.17"
 dependencies = [
  "cadmpeg-asm",
+ "cadmpeg-codec-3dxml",
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-creo",
@@ -755,15 +817,19 @@ dependencies = [
  "cadmpeg-codec-ironcad",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
+ "cadmpeg-codec-prc",
  "cadmpeg-codec-pvz",
  "cadmpeg-codec-rhino",
+ "cadmpeg-codec-rvt",
  "cadmpeg-codec-sat",
  "cadmpeg-codec-shapr3d",
+ "cadmpeg-codec-skp",
  "cadmpeg-codec-sldprt",
  "cadmpeg-codec-solidcraft",
  "cadmpeg-codec-solidedge",
  "cadmpeg-codec-step",
  "cadmpeg-codec-usd",
+ "cadmpeg-codec-vwx",
  "cadmpeg-codec-xt",
  "cadmpeg-container",
  "cadmpeg-core",

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod row_bounds;
+
 use crate::surface::complete_surface_array_bounds;
 use crate::surface::counted_row_bounds;
 use crate::surface::rows;

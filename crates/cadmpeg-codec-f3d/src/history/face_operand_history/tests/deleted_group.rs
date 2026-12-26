@@ -4,7 +4,6 @@
 
 use super::own_name::change_boundary;
 use super::prior_feature::{deletion_topologies, without_face};
-use crate::history::binding_histories::BindingHistories;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
 use crate::loss::F3dLossCode;
 use crate::test_support::history::{
@@ -73,7 +72,12 @@ pub(super) fn bind_member(
         false,
         vec![state(2, Some(1), result), state(1, None, previous)],
     );
-    let mut group = super::group(0x10_0000_0000, 21, 10);
+    let role = if scope.kind() == DesignFeatureKind::Extrude {
+        0x41_0000_0000
+    } else {
+        0x10_0000_0000
+    };
+    let mut group = super::group(role, 21, 10);
     group.scope_reference_ordinal = 0;
     let first = group.members()[0].offset;
     let located = (0..).zip(members).map(|(ordinal, &value)| Located {
@@ -89,7 +93,7 @@ pub(super) fn bind_member(
             std::slice::from_ref(scope),
             std::slice::from_ref(&group),
             &[],
-            BindingHistories::Shared(std::slice::from_ref(&history)),
+            std::slice::from_ref(&history),
             &HashMap::from([(scope.id.clone(), history.id.clone())]),
         )
     })
@@ -100,7 +104,7 @@ pub(super) fn bind_member(
         losses.into_iter().map(|loss| loss.code).collect(),
     )
 }
-fn copied_body() -> (DesignFaceOperand, AsmHistoricalTopology) {
+pub(super) fn copied_body() -> (DesignFaceOperand, AsmHistoricalTopology) {
     let mut topology = two_tetrahedra_topology();
     let names = (0..4).map(|face| face_name_tag(100 + face, "copied", &[face, 9]));
     let copies = (0..4).map(|face| face_name_tag(104 + face, "copied", &[face]));
@@ -161,7 +165,7 @@ fn a_move_selects_no_bound_face_that_it_leaves_unchanged() {
 /// The recipe of face 100 with the Design references `references`, and
 /// `topology` with a tag under the same name on each face. The faces 104 to 107
 /// of a second body carry the names of the faces 100 to 103.
-fn named_by_references(
+pub(super) fn named_by_references(
     mut topology: AsmHistoricalTopology,
     references: [i64; 4],
 ) -> (DesignFaceOperand, AsmHistoricalTopology) {

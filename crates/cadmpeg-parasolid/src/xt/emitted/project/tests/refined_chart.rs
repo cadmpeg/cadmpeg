@@ -3,21 +3,24 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
-use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
+use cadmpeg_ir::geometry::legacy_cache::{CacheContract, LegacyCache};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{
     Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
 };
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
-    SurfaceGeometry,
+    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId, ShellId,
-    SurfaceId, VertexId,
+    CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
+    ProceduralSurfaceId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{
@@ -513,4 +516,181 @@ fn a_copy_of_a_chart_past_its_end_refines_onto_the_same_supports() {
         .unwrap()
         .get();
     assert!(end.distance(on_circle(past)) <= REFINED_CHORD_TOLERANCE_MM);
+}
+
+/// A unit ball between the floor `z = 0` and a cylinder of radius 4 about the
+/// z axis, and a ball of radius 1.5 between the floor and that ball's pipe,
+/// inside its bend. The two pipes are tangent along the outer ball's contact,
+/// a circle, which a polyline chart of three chords follows. Each spine is a
+/// polyline of its circle of centres.
+fn chart_on_two_tangent_blends(outer_first: bool) -> (ProjectedBrep, f64, f64) {
+    const SMALL: f64 = 1.0;
+    const LARGE: f64 = 1.5;
+    const WALL: f64 = 4.0;
+    // The inner centres lie at radius 5 and height 1. The outer centres touch
+    // them from the floor: the centre distance 2.5 has the height part 0.5.
+    let inner_ring = WALL + SMALL;
+    let outer_ring = inner_ring - 6.0_f64.sqrt();
+    let share = LARGE / (SMALL + LARGE);
+    let contact_ring = outer_ring + (inner_ring - outer_ring) * share;
+    let contact_height = LARGE + (SMALL - LARGE) * share;
+
+    let polyline = |radius: f64, height: f64, angles: &[f64]| {
+        let parameters: Vec<f64> = angles.iter().map(|angle| angle * radius).collect();
+        let mut knots = vec![parameters[0]];
+        knots.extend_from_slice(&parameters);
+        knots.push(parameters[parameters.len() - 1]);
+        NurbsCurve::from_lanes(
+            1,
+            knots,
+            angles
+                .iter()
+                .map(|angle| Point3::new(radius * angle.cos(), radius * angle.sin(), height))
+                .collect(),
+            None,
+            false,
+        )
+        .unwrap()
+    };
+    let spine_angles: Vec<f64> = (0..=8).map(|index| f64::from(index) * 0.2).collect();
+    let solved = |name: &str, geometry: SolvedSurfaceGeometry| Surface {
+        id: SurfaceId::mint(key(name)).unwrap(),
+        source_object: None,
+        geometry: SurfaceGeometry::Solved(geometry),
+    };
+    let floor = solved(
+        "floor",
+        SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        ),
+    );
+    let wall = solved(
+        "wall",
+        SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                WALL,
+            )
+            .unwrap(),
+        ),
+    );
+    let (floor_id, wall_id) = (floor.id.clone(), wall.id.clone());
+    let mut brep = ProjectedBrep {
+        surfaces: vec![floor, wall],
+        ..ProjectedBrep::default()
+    };
+    let inner = SurfaceId::mint(key("inner")).unwrap();
+    let outer = SurfaceId::mint(key("outer")).unwrap();
+    for (name, supports, radius, spine) in [
+        (
+            "inner",
+            [&floor_id, &wall_id],
+            SMALL,
+            polyline(inner_ring, SMALL, &spine_angles),
+        ),
+        (
+            "outer",
+            [&floor_id, &inner],
+            LARGE,
+            polyline(outer_ring, LARGE, &spine_angles),
+        ),
+    ] {
+        let spine_id = CurveId::mint(key(&format!("{name}-spine"))).unwrap();
+        brep.curves.push(Curve {
+            id: spine_id.clone(),
+            parameter_range: None,
+            source_object: None,
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spine)),
+        });
+        let construction = ProceduralSurfaceId::mint(key(&format!("{name}-blend"))).unwrap();
+        let blend = BlendSurfacePayload::try_new(
+            supports.map(|support| {
+                Some(BlendSupport {
+                    surface: support.clone(),
+                    reversed: false,
+                })
+            }),
+            Some(spine_id),
+            BlendRadiusLaw::Constant {
+                signed_radius: cadmpeg_ir::scalar::Length::new(radius).unwrap(),
+            },
+            BlendCrossSection::Circular,
+            CacheContract::from_form(None),
+        )
+        .unwrap();
+        brep.procedural_surfaces.push(ProceduralSurface::new(
+            construction.clone(),
+            ProceduralSurfaceDefinition::Blend(blend),
+            None,
+        ));
+        brep.surfaces.push(Surface {
+            id: SurfaceId::mint(key(name)).unwrap(),
+            source_object: None,
+            geometry: SurfaceGeometry::Procedural {
+                construction,
+                cache: None,
+            },
+        });
+    }
+    let chart = polyline(contact_ring, contact_height, &[0.3, 0.63, 0.96, 1.29]);
+    let range = [0.3 * contact_ring, 1.29 * contact_ring];
+    let side = |surface: &SurfaceId| IntcurveSupportSide {
+        surface: Some(surface.clone()),
+        pcurve: None,
+    };
+    let mut sides = [side(&inner), side(&outer)];
+    if outer_first {
+        sides.reverse();
+    }
+    let context =
+        IntcurveSupportContext::try_new(sides, range, [Vec::new(), Vec::new(), Vec::new()])
+            .unwrap();
+    let construction = ProceduralCurveId::mint(key("contact")).unwrap();
+    brep.procedural_curves.push(ProceduralCurve::new(
+        construction.clone(),
+        ProceduralCurveDefinition::Intersection {
+            context,
+            asm: None,
+            cache: Some(LegacyCache::try_new(STATED_FIT_TOLERANCE).unwrap()),
+        },
+    ));
+    brep.curves.push(Curve {
+        id: CurveId::mint(key("contact-curve")).unwrap(),
+        parameter_range: None,
+        source_object: None,
+        geometry: CurveGeometry::Procedural {
+            construction,
+            cache: Some(SolvedCurveGeometry::Nurbs(chart)),
+        },
+    });
+    (brep, contact_ring, contact_height)
+}
+
+#[test]
+fn a_chart_between_a_blend_and_the_blend_it_rolls_on_follows_the_contact() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    for outer_first in [false, true] {
+        let (mut brep, ring, height) = chart_on_two_tangent_blends(outer_first);
+        let refined = refine_intersection_charts(&ctx, None, &mut brep).unwrap();
+        assert_eq!(refined.len(), 1, "{outer_first}");
+        let geometry = &brep.curves[2].geometry;
+        for step in 0..=60 {
+            let parameter = ring * (0.3 + 0.99 * f64::from(step) / 60.0);
+            let point = crate::xt::emitted::evaluate::curve_point(&ctx, geometry, parameter)
+                .unwrap()
+                .unwrap()
+                .get();
+            let miss = (point.x.hypot(point.y) - ring).hypot(point.z - height);
+            assert!(miss <= REFINED_END_GAP, "{outer_first} {step}: {miss}");
+        }
+    }
 }

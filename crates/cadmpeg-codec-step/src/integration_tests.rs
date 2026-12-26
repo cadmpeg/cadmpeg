@@ -35,6 +35,7 @@ use crate::{StepCodec, StepSchema, StepWriteOptions};
 
 mod measured_geometry;
 mod nist_pmi_conformance;
+mod semantic_text;
 mod validation_properties;
 
 fn assert_valid(result: &EditableDecodeResult) {
@@ -169,3 +170,5 @@ mod reflected_and_visibility;
 mod tolerant_edges;
 
 mod projection_offsets;
+
+mod revolved_spheres;
