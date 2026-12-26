@@ -296,3 +296,68 @@ fn hidden_bounded_arcs_must_prove_the_same_circle_as_visible_ones() {
         );
     }
 }
+
+#[test]
+fn hole_circle_with_an_interval_from_its_samples_carries_no_interval_loss() {
+    let mut face = PlanarFace::new(
+        &[vec![
+            arc_edge(10, [0.0, 0.0], 3.0, [0.0, std::f64::consts::PI]),
+            line_edge(11, [[-3.0, 0.0], [0.0, -2.0]]),
+            line_edge(12, [[0.0, -2.0], [3.0, 0.0]]),
+        ]],
+        false,
+    );
+    face.scan
+        .features
+        .rows
+        .push(crate::feature::rows::FeatureRow {
+            feature_id: 50,
+            root_schema_class: Some(crate::feature::schema::SchemaClass::Hole),
+            stream_offset: 0,
+            body: vec![0; 2].try_into().expect("row body"),
+            body_offset: 0,
+            offset: 0,
+        });
+    let row = &mut face.scan.curves.topology_rows[0];
+    row.feature_id = 50;
+    row.faces[1] = NonZeroU32::new(6);
+    face.ir
+        .geometry
+        .surfaces
+        .push(crate::test_support::model_surface(
+            6,
+            cadmpeg_ir::geometry::SolvedSurfaceGeometry::Sphere(
+                cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    3.0,
+                )
+                .expect("sphere"),
+            ),
+        ));
+    face.scan
+        .curves
+        .two_chart_pcurves
+        .push(crate::curve::TwoChartPcurveSamples {
+            curve_id: 10,
+            faces: [FACE, 6],
+            samples: [0.0, 0.25, 0.5, 0.75, 1.0]
+                .map(|turn: f64| turn * std::f64::consts::PI)
+                .map(|angle| [[3.0 * angle.cos(), 3.0 * angle.sin()], [angle, 0.0]])
+                .to_vec(),
+            offset: 0,
+        });
+    let (_, losses) = face.transfer();
+    let edge = face
+        .ir
+        .geometry
+        .edges
+        .iter()
+        .find(|edge| edge.id.as_str() == "creo:visibgeom:edge#10")
+        .expect("circle edge");
+    assert!(edge.carrier.param_range().is_some());
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CreoLossCode::HoleCircleIntervalUnresolved.kind()));
+}

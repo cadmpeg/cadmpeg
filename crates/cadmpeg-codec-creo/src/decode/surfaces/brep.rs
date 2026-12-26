@@ -4722,6 +4722,7 @@ pub(in super::super) fn transfer_native_brep(
         } else if let Some(position) = exact_curves.unique(curve.as_str()) {
             let candidate = &mut ir.geometry.curves[position];
             let mut geometry = source_carriers.curve_geometry(candidate).clone();
+            let mut refused_samples = None;
             let derived_line = (curve_evidence.derived_intersections.contains(&curve)
                 || proved_generators.contains(curve_id))
                 && matches!(geometry.solved(), Some(SolvedCurveGeometry::Line(_)));
@@ -4756,7 +4757,7 @@ pub(in super::super) fn transfer_native_brep(
                                 range = Some(sampled_range);
                                 sampled_sweep_circles.insert(*curve_id);
                             }
-                            SampledCircleRange::Refused(loss) => losses.push(*loss),
+                            SampledCircleRange::Refused(loss) => refused_samples = Some(loss),
                             SampledCircleRange::Unrelated => {}
                         }
                         if unrelated {
@@ -4793,7 +4794,7 @@ pub(in super::super) fn transfer_native_brep(
                                     range = Some(hole_range);
                                     sampled_hole_circles.insert(*curve_id);
                                 }
-                                SampledCircleRange::Refused(loss) => losses.push(*loss),
+                                SampledCircleRange::Refused(loss) => refused_samples = Some(loss),
                                 SampledCircleRange::Unrelated => {}
                             }
                         }
@@ -4831,6 +4832,9 @@ pub(in super::super) fn transfer_native_brep(
                         widen_gap(&mut vertex_gaps, vertex, gap);
                     }
                 }
+            }
+            if range.is_none() {
+                losses.extend(refused_samples.map(|loss| *loss));
             }
             if range.is_some_and(|range| {
                 (range[1] - range[0]).abs() < std::f64::consts::TAU - EPS_FULL_TURN_AGREE
