@@ -317,13 +317,21 @@ impl EdgeOperandPlan<'_> {
                 result_topology,
                 topology,
             };
-            match bind_historical_edge_operand(
+            let reading = bind_historical_edge_operand(
                 operand,
                 &transition,
                 &self.recipe_record_indices,
                 &mut caches,
                 &mut batch.face_boundaries,
-            ) {
+            )
+            .map(|reading| {
+                if select_tagged_edge(operand, &transition, &mut caches.pick_tags) {
+                    EdgeReading::Plain
+                } else {
+                    reading
+                }
+            });
+            match reading {
                 Ok(EdgeReading::Plain) => {}
                 Ok(reading) => {
                     let edges = if reading == EdgeReading::DifferingNames {
@@ -532,6 +540,67 @@ pub(super) struct EdgeOperandCaches<'a> {
     pub(super) topology_queries: TopologyQueryCache<'a>,
     pub(super) recipe_topologies: RecipeTopologyCache<'a>,
     transition_edge_sets: FastMap<*const AsmDeltaState, Option<TransitionEdgeSets>>,
+    pick_tags: SnapshotCache<'a, AsmHistoricalTopology, super::pick_tags::PickTagIndex>,
+}
+
+/// Select the one edge of the preceding state that is tagged with the record
+/// index of `operand`, in place of the edge that its recipe gives. Of several
+/// such edges, the edge that the recipe gives stands unless it is the one edge
+/// of another member of the scope: the members select distinct edges, so the
+/// operand takes the edge that they leave. Returns whether the tags change the
+/// reading.
+fn select_tagged_edge<'a>(
+    operand: &mut cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand,
+    transition: &EdgeOperandTransition<'_, 'a>,
+    pick_tags: &mut SnapshotCache<'a, AsmHistoricalTopology, super::pick_tags::PickTagIndex>,
+) -> bool {
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Edge;
+
+    let topology = transition.topology;
+    let index = pick_tags.get(topology, super::pick_tags::PickTagIndex::new);
+    let record = operand.record_index();
+    let tagged = index.entities(Edge, record);
+    let left = match tagged {
+        [] => return false,
+        [edge] => vec![*edge],
+        _ => {
+            let taken = |edge: i64| {
+                topology
+                    .pick_tags
+                    .iter()
+                    .filter(|row| row.entity_kind == Edge && row.entity_ref == edge)
+                    .flat_map(|row| &row.picks)
+                    .any(|&pick| {
+                        pick != record
+                            && index.sole(Edge, pick) == Some(edge)
+                            && transition
+                                .scope
+                                .reference_members()
+                                .values()
+                                .any(|member| *member == pick)
+                    })
+            };
+            if !operand
+                .resolved_edge_slot
+                .is_some_and(|edge| tagged.contains(&edge) && taken(edge))
+            {
+                return false;
+            }
+            tagged
+                .iter()
+                .copied()
+                .filter(|edge| !taken(*edge))
+                .collect()
+        }
+    };
+    operand.recipe_state_id = Some(transition.previous.state_id);
+    operand.resolved_edge_slot = match left[..] {
+        [edge] => Some(edge),
+        _ => None,
+    };
+    operand.clause_edge_slots = left;
+    operand.two_clause_edge_slot.0 = None;
+    true
 }
 
 pub(super) fn bind_historical_edge_operand<'a>(
@@ -1967,4 +2036,70 @@ fn bind_cross_history_pattern_direction_edges(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The edges that the tags of `picks` leave to the operand with record
+    /// index 20, whose recipe gives edge 17, in a scope with the members 20
+    /// and 30.
+    fn left_by_tags(picks: &[(i64, &[u32])]) -> Option<(Option<i64>, Vec<i64>)> {
+        use crate::test_support::history::{delta_state, edge_operand, referencing_history_scope};
+        use cadmpeg_f3d_native::history_records::AsmHistoricalPickTags;
+        use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+        use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+
+        let scope = referencing_history_scope(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+            DesignFeatureKind::Chamfer,
+            10,
+            2,
+            1,
+            vec![20, 30],
+        );
+        let topology = AsmHistoricalTopology {
+            edges: vec![17, 18, 19].into(),
+            pick_tags: picks
+                .iter()
+                .map(|&(entity_ref, picks)| AsmHistoricalPickTags {
+                    entity_ref,
+                    entity_kind: AsmHistoricalEntityKind::Edge,
+                    picks: picks.to_vec(),
+                })
+                .collect(),
+            ..AsmHistoricalTopology::default()
+        };
+        let history = AsmHistory::new("history".into(), 0, None, false, Vec::new());
+        let [previous, state] = [1, 2].map(|id| delta_state(format!("state#{id}"), "history", id));
+        let mut operand = edge_operand("f3d:Design/BulkStream.dat", 20);
+        operand.resolved_edge_slot = Some(17);
+        select_tagged_edge(
+            &mut operand,
+            &EdgeOperandTransition {
+                scope: &scope,
+                history: &history,
+                state: &state,
+                previous: &previous,
+                result_topology: &topology,
+                topology: &topology,
+            },
+            &mut SnapshotCache::default(),
+        )
+        .then_some((operand.resolved_edge_slot, operand.clause_edge_slots))
+    }
+
+    #[test]
+    fn several_tagged_edges_leave_the_edge_that_no_other_member_has() {
+        let several =
+            |other: &[u32], last: &[u32]| left_by_tags(&[(17, other), (18, &[20]), (19, last)]);
+        assert_eq!(several(&[20], &[]), None);
+        assert_eq!(several(&[20, 30], &[]), Some((Some(18), vec![18])));
+        assert_eq!(several(&[20, 30], &[20]), Some((None, vec![18, 19])));
+        // The pick 40 belongs to another feature, and the pick 30 has several
+        // edges itself.
+        assert_eq!(several(&[20, 40], &[]), None);
+        assert_eq!(several(&[20, 30], &[30]), None);
+    }
 }

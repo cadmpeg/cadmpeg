@@ -589,6 +589,26 @@ pub(crate) fn history_scope(
     scope
 }
 
+/// An edge operand of the scope with record index 10 without a recipe program.
+pub(crate) fn edge_operand(
+    stream: &str,
+    record_index: u32,
+) -> cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand {
+    json::from_value(cadmpeg_core::json!({
+        "id": format!("{stream}:design-edge-operand#{record_index}"),
+        "scope_record_index": 10, "scope_reference_ordinal": 0,
+        "record_index": record_index, "byte_offset": 0, "class_tag": "297",
+        "paired_byte_offset": 16, "paired_class_tag": "259",
+        "recipe_record_index": record_index + 3, "recipe_record_byte_offset": 32,
+        "recipe_id": format!("{stream}:construction-recipe#{}", record_index + 3),
+        "recipe_prefix_offset": 43, "recipe_prefix_bytes": "",
+        "recipe_references": [], "recipe_program_offset": 0, "recipe_program": [],
+        "changed_boundary_edge_slots": [], "deleted_boundary_edge_slots": [],
+        "next_record_index": record_index + 4, "next_byte_offset": 160
+    }))
+    .unwrap()
+}
+
 pub(crate) fn single_loop_faces(boundaries: &[(i64, &[i64])]) -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology::default();
     for &(face, edges) in boundaries {

@@ -420,6 +420,9 @@ pub struct AsmHistoricalTopology {
     /// Persistent tag groups attached to face and edge revisions in this state.
     #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
     pub persistent_subentity_tags: SharedVec<AsmHistoricalPersistentSubentityTag>,
+    /// The picks that the faces and edges of this state are tagged with.
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub pick_tags: SharedVec<AsmHistoricalPickTags>,
     /// The last persistent design link of each body in this state.
     #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
     pub body_design_links: SharedVec<AsmHistoricalBodyDesignLink>,
@@ -1546,6 +1549,22 @@ pub struct AsmHistoricalPersistentSubentityTag {
     pub ordinal: u32,
 }
 
+/// The Design picks whose record indices the tracking attributes of one
+/// historical face or edge store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AsmHistoricalPickTags {
+    pub entity_ref: i64,
+    pub entity_kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind,
+    /// Distinct Design record indices in ascending order.
+    pub picks: Vec<u32>,
+}
+
+impl AsmHistoricalRow for AsmHistoricalPickTags {
+    fn key(&self) -> i64 {
+        self.entity_ref
+    }
+}
+
 /// The last persistent design link attached to one historical body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AsmHistoricalBodyDesignLink {
@@ -2623,6 +2642,8 @@ pub struct AsmHistoricalRowsDelta {
     pub curve_axes: AsmHistoricalRowDelta<AsmHistoricalCurveAxis>,
     #[serde(default, skip_serializing_if = "AsmHistoricalRowDelta::is_empty")]
     pub persistent_subentity_tags: AsmHistoricalRowDelta<AsmHistoricalEntityTags>,
+    #[serde(default, skip_serializing_if = "AsmHistoricalRowDelta::is_empty")]
+    pub pick_tags: AsmHistoricalRowDelta<AsmHistoricalPickTags>,
     #[serde(default, skip_serializing_if = "AsmHistoricalRowDelta::is_empty")]
     pub body_regions: AsmHistoricalRowDelta<AsmHistoricalRelation>,
     #[serde(default, skip_serializing_if = "AsmHistoricalRowDelta::is_empty")]

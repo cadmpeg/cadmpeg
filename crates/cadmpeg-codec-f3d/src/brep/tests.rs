@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{body_link_groups, persistent_subentity_tags, Brep};
+use super::{body_link_groups, persistent_subentity_tags, tracked_pick, Brep};
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
 use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_asm::brep::AsmBrep;
@@ -10,8 +10,7 @@ use cadmpeg_f3d_native::records::sketch_links::{
     PersistentDesignLink, PersistentSubentityTag, SketchCurveLink,
 };
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::ids::{FaceId, RegionId};
+use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, RegionId};
 use cadmpeg_ir::topology::{Body, BodyKind, Region};
 use std::collections::HashSet;
 
@@ -53,6 +52,75 @@ fn generic_tag_attribute(
         .map(Some)
         .collect(),
     }
+}
+
+/// An attribute of `target` that stores the pick values `values`.
+fn tracking_attribute(target: AttributeTarget, values: &[i64]) -> SourceAttribute {
+    SourceAttribute {
+        id: "f3d:brep:attribute#1".try_into().expect("valid identity"),
+        target: target.into(),
+        name: "ATTRIB_CUSTOM-attrib".into(),
+        values: std::iter::once(AttributeValue::String("FPM_tracked_attrib_def".into()))
+            .chain(values.iter().copied().map(AttributeValue::Integer))
+            .map(Some)
+            .collect(),
+    }
+}
+
+#[test]
+fn a_tracking_attribute_stores_the_record_index_of_one_pick() {
+    for (values, pick) in [
+        (&[1, 52][..], Some(52)),
+        (&[2, 52][..], None),
+        (&[1, -1][..], None),
+        (&[1][..], None),
+        (&[1, 52, 0][..], None),
+    ] {
+        let face = AttributeTarget::Face(FaceId::mint("f3d:test:face#1").unwrap());
+        assert_eq!(tracked_pick(&tracking_attribute(face, values)), pick);
+    }
+}
+
+#[test]
+fn a_state_lists_the_picks_of_its_faces_and_edges_by_entity() {
+    use cadmpeg_f3d_native::history_records::AsmHistoricalPickTags;
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+
+    let face =
+        |slot: i64| AttributeTarget::Face(FaceId::mint(format!("f3d:brep:entity#{slot}")).unwrap());
+    let edge =
+        |slot: i64| AttributeTarget::Edge(EdgeId::mint(format!("f3d:brep:entity#{slot}")).unwrap());
+    let body = AttributeTarget::Body(BodyId::mint("f3d:brep:entity#1").unwrap());
+    let asm = AsmBrep {
+        attributes: [
+            (face(7), 52),
+            (edge(3), 60),
+            (face(7), 41),
+            (body, 9),
+            (face(5), 52),
+        ]
+        .into_iter()
+        .map(|(target, pick)| tracking_attribute(target, &[1, pick]))
+        .collect(),
+        ..AsmBrep::default()
+    };
+    let topology =
+        crate::history::topology_rows::historical_topology_with_tags(&Brep::from_asm(asm).unwrap())
+            .unwrap()
+            .unwrap();
+    let row = |entity_ref, entity_kind, picks: &[u32]| AsmHistoricalPickTags {
+        entity_ref,
+        entity_kind,
+        picks: picks.to_vec(),
+    };
+    assert_eq!(
+        topology.pick_tags,
+        vec![
+            row(3, AsmHistoricalEntityKind::Edge, &[60]),
+            row(5, AsmHistoricalEntityKind::Face, &[52]),
+            row(7, AsmHistoricalEntityKind::Face, &[41, 52]),
+        ]
+    );
 }
 
 #[test]

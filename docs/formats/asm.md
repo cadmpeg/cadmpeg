@@ -361,6 +361,8 @@ Color and feature-tag attributes can coexist on one chain. Forward chain order g
 
 `NEUTRON_Material_attrib_def` is face-owned appearance metadata: the family string is followed by one tagged integer `1` and a tagged 36-character GUID string, which ends the payload. The GUID joins the face to its per-face appearance assignment in the Fusion Design stream ([`f3d.md` §3.2](f3d.md#32-materials)).
 
+`FPM_tracked_attrib_def` ties a body, a face or an edge to one pick of the design: the family string is followed by one tagged integer `1` and one tagged integer, which ends the payload. The second integer is the record index of the pick in the Fusion Design stream ([`f3d.md` §3.1](f3d.md#31-design-metadata), "Tracking attribute of a pick"). One entity can carry several of these attributes, each with another record index, and several entities can carry one record index.
+
 `no_combine_attribute-st-attrib` is a marker attribute: the standard attribute record followed by one boolean, with no other payload. It marks a face excluded from coplanar-face merging during Boolean and combine operations; carried on sheet-metal flange faces.
 
 `string_attrib-name_attrib-gen-attrib` stores the four ASM keep/copy/ignore/copy integer flags, a tagged attribute-name string, and a tagged value string. Attribute name `name` assigns the value as the owning body or face display name. The record participates in the ordinary attribute-ref chain between direct-color attributes and persistent-design attributes.

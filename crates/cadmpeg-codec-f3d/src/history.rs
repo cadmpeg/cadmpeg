@@ -100,6 +100,7 @@ mod loop_index;
 mod mirror_result;
 mod output_chain;
 mod own_edge;
+mod pick_tags;
 mod recipe_index;
 pub(crate) mod reference_edge;
 mod reference_face;
